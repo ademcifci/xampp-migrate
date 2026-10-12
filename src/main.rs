@@ -1,0 +1,731 @@
+use clap::{Parser, Subcommand};
+use std::path::PathBuf;
+
+use xampp_migrate::audit::{run_audit, write_audit_report};
+use xampp_migrate::backup::{latest_backup_dir, run_backup, BackupOptions};
+use xampp_migrate::discover::discover;
+use xampp_migrate::phase::Phase;
+use xampp_migrate::plan::MigrationPlan;
+use xampp_migrate::apache_smoke::apache_smoke_test;
+use xampp_migrate::config_pack::{build_config_package, ConfigPackageOptions};
+use xampp_migrate::isolate::{run_isolate, run_validate};
+use xampp_migrate::prepare::{run_prepare, PrepareOptions};
+use xampp_migrate::stage::{staged_xampp_root, run_stage, StageOptions};
+use xampp_migrate::test_db::{
+    import_backup_sql, init_test_database, start_test_database, stop_test_database,
+};
+use xampp_migrate::verify::verify_backup;
+use xampp_migrate::cutover::{
+    build_plan, execute_cutover, run_backup_services, run_gates, CutoverOptions,
+};
+use xampp_migrate::cutover_wizard::{
+    ensure_session, list_step_descriptions, load_session, parse_step_id, run_step,
+    start_session, write_default_profile, WizardContext,
+};
+use xampp_migrate::rehearse::{run_rehearsal, RehearseOptions};
+use xampp_migrate::wordpress::{blocked_from_plan, scan_wordpress_sites};
+use xampp_migrate::wordpress_rollout::{
+    configure_site_db, load_catalog, prepare_rollout_http, rollout_readiness,
+};
+
+#[derive(Parser)]
+#[command(
+    name = "xampp-migrate",
+    version,
+    about = "Guided XAMPP backup and migration assistant for Windows"
+)]
+struct Cli {
+    /// XAMPP installation root (default: auto-detect)
+    #[arg(long, global = true)]
+    xampp_root: Option<PathBuf>,
+
+    /// Workspace for backups, reports, and staged installs
+    #[arg(long, global = true, default_value = r"D:\xampp-migrate-work")]
+    work_root: PathBuf,
+
+    #[command(subcommand)]
+    command: Commands,
+}
+
+#[derive(Subcommand)]
+enum Commands {
+    /// List workflow phases (read-only)
+    Phases,
+    /// Auto-detect XAMPP and print JSON
+    Detect,
+    /// Read-only audit; writes report under work_root/reports
+    Audit,
+    /// Create migration-plan.json from current install
+    Plan,
+    /// Logical DB export + file copy (excludes mysql/data)
+    Backup {
+        #[arg(long)]
+        skip_file_copy: bool,
+        #[arg(long)]
+        db_password: Option<String>,
+        /// Only these databases (default: all visible user DBs)
+        #[arg(long)]
+        database: Vec<String>,
+        #[arg(long)]
+        exclude_database: Vec<String>,
+    },
+    /// Verify an existing backup folder (or latest under work_root)
+    Verify {
+        #[arg(long)]
+        backup_path: Option<PathBuf>,
+    },
+    /// Download (or verify) official XAMPP ZIP and extract under work_root/staged
+    Stage {
+        #[arg(long, default_value = "8.2.12")]
+        version: String,
+        #[arg(long)]
+        archive_path: Option<PathBuf>,
+        #[arg(long)]
+        backup_path: Option<PathBuf>,
+        #[arg(long)]
+        skip_backup_check: bool,
+        /// Allow staging when backup verification reports partial/failed DB exports
+        #[arg(long)]
+        allow_partial_backup: bool,
+    },
+    /// Read-only compare existing install vs staged tree
+    Prepare {
+        #[arg(long, default_value = "8.2.12")]
+        staged_version: String,
+        #[arg(long)]
+        backup_path: Option<PathBuf>,
+    },
+    /// Write path-rewritten config package from staged defaults (does not install)
+    ConfigPackage {
+        #[arg(long, default_value = "8.2.12")]
+        staged_version: String,
+        #[arg(long, default_value = "D:/xampp")]
+        target_root: String,
+    },
+    /// Isolated test stack on staged XAMPP (ports 8080 / 3307)
+    Test {
+        #[command(subcommand)]
+        command: TestCommands,
+    },
+    /// Scan WordPress sites under staged (or live) htdocs
+    Wordpress {
+        #[command(subcommand)]
+        command: WordpressCommands,
+    },
+    /// Read-only cutover rehearsal checklist (no system changes)
+    Rehearse {
+        #[arg(long, default_value = "8.2.12")]
+        staged_version: String,
+        #[arg(long, default_value = r"D:\xampp-original")]
+        rollback_root: PathBuf,
+    },
+    /// Cutover planning, gates, and safe pre-cutover actions
+    Cutover {
+        #[command(subcommand)]
+        command: CutoverCommands,
+    },
+}
+
+#[derive(Subcommand)]
+enum CutoverCommands {
+    /// Write phased cutover plan JSON (manual runbook)
+    Plan {
+        #[arg(long, default_value = "8.2.12")]
+        staged_version: String,
+        #[arg(long, default_value = r"D:\xampp-original")]
+        rollback_root: PathBuf,
+    },
+    /// Blocking/review gate checklist for cutover
+    Gates {
+        #[arg(long, default_value = "8.2.12")]
+        staged_version: String,
+        #[arg(long, default_value = r"D:\xampp-original")]
+        rollback_root: PathBuf,
+    },
+    /// Export sc.exe service config to work_root/service-backup
+    BackupServices {
+        #[arg(long)]
+        service: Vec<String>,
+    },
+    /// Always fails: confirms gates; production switch remains manual
+    Execute {
+        #[arg(long, default_value = "8.2.12")]
+        staged_version: String,
+        #[arg(long, default_value = r"D:\xampp-original")]
+        rollback_root: PathBuf,
+        #[arg(long)]
+        approve: bool,
+    },
+    /// Guided cutover session (dry-run on production by default)
+    Wizard {
+        #[command(subcommand)]
+        command: WizardCommands,
+    },
+}
+
+#[derive(Subcommand)]
+enum WizardCommands {
+    /// List wizard steps and default mode (safe / dry_run / live)
+    ListSteps {
+        #[arg(long)]
+        allow_production_reads: bool,
+        #[arg(long)]
+        allow_production_cutover: bool,
+    },
+    /// Create or reset cutover-wizard-session.json
+    Start {
+        #[arg(long, default_value = "8.2.12")]
+        staged_version: String,
+        #[arg(long, default_value = r"D:\xampp-original")]
+        rollback_root: PathBuf,
+        #[arg(long)]
+        allow_production_reads: bool,
+        #[arg(long)]
+        allow_production_cutover: bool,
+    },
+    /// Print current session JSON
+    Status,
+    /// Write default assembly-profile.json under work-root/cutover-wizard/
+    WriteProfile,
+    /// Run one wizard step (default: current step from session)
+    Run {
+        #[arg(long)]
+        step: Option<String>,
+        #[arg(long)]
+        allow_production_reads: bool,
+        #[arg(long)]
+        allow_production_cutover: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum TestCommands {
+    /// Rewrite staged configs for isolated HTTP/MariaDB test ports
+    Isolate {
+        #[arg(long, default_value = "8.2.12")]
+        staged_version: String,
+    },
+    /// Offline validation + httpd -t on staged tree
+    Validate {
+        #[arg(long, default_value = "8.2.12")]
+        staged_version: String,
+    },
+    /// Copy bundled MariaDB template into work_root/isolated-mariadb
+    DbInit {
+        #[arg(long, default_value = "8.2.12")]
+        staged_version: String,
+    },
+    /// Start isolated MariaDB on 127.0.0.1:3307
+    DbStart {
+        #[arg(long, default_value = "8.2.12")]
+        staged_version: String,
+    },
+    /// Stop isolated MariaDB started by db-start
+    DbStop,
+    /// Import successful SQL files from backup into running test DB
+    DbImport {
+        #[arg(long, default_value = "8.2.12")]
+        staged_version: String,
+        #[arg(long)]
+        backup_path: Option<PathBuf>,
+        #[arg(long)]
+        db_password: Option<String>,
+    },
+    /// Foreground Apache smoke test on 127.0.0.1:8080
+    ApacheSmoke {
+        #[arg(long, default_value = "8.2.12")]
+        staged_version: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum WordpressCommands {
+    Scan {
+        #[arg(long, default_value = "8.2.12")]
+        staged_version: String,
+        /// Scan live htdocs instead of staged
+        #[arg(long)]
+        live: bool,
+        #[arg(long)]
+        blocked_database: Vec<String>,
+    },
+    /// Read-only rollout readiness against isolated MariaDB on 3307
+    Readiness {
+        #[arg(long, default_value = "8.2.12")]
+        staged_version: String,
+        #[arg(long)]
+        site: Option<String>,
+        #[arg(long)]
+        db_password: Option<String>,
+    },
+    /// Preview or apply dedicated DB user + staged wp-config (requires --approve)
+    ConfigureDb {
+        #[arg(long)]
+        site: String,
+        #[arg(long, default_value = "8.2.12")]
+        staged_version: String,
+        #[arg(long)]
+        db_password: Option<String>,
+        #[arg(long)]
+        approve: bool,
+    },
+    /// Preview or apply local HTTP guards for one catalog site
+    PrepareHttp {
+        #[arg(long)]
+        site: String,
+        #[arg(long, default_value = "8.2.12")]
+        staged_version: String,
+        #[arg(long)]
+        approve: bool,
+    },
+    /// Write default rollout catalog to work_root (edit before rollout)
+    InitCatalog,
+}
+
+fn main() -> anyhow::Result<()> {
+    let cli = Cli::parse();
+
+    match cli.command {
+        Commands::Phases => {
+            for phase in Phase::all() {
+                let flag = if phase.is_destructive() { "destructive" } else { "safe" };
+                println!("{:<16} {}", phase.label(), flag);
+            }
+        }
+        Commands::Detect => {
+            let install = match cli.xampp_root.as_deref() {
+                Some(p) => discover(Some(p))?,
+                None => discover(None)?,
+            };
+            println!("{}", serde_json::to_string_pretty(&install)?);
+        }
+        Commands::Audit => {
+            let report = run_audit(cli.xampp_root.as_deref(), &cli.work_root)?;
+            let path = write_audit_report(&report, &cli.work_root)?;
+            println!("Audit report: {}", path.display());
+            for f in &report.findings {
+                println!("[{}] {} — {}", severity_label(&f.severity), f.area, f.message);
+            }
+            if !report.workflow.blockers.is_empty() {
+                eprintln!("Blockers: {}", report.workflow.blockers.join("; "));
+                std::process::exit(2);
+            }
+        }
+        Commands::Plan => {
+            let install = discover(cli.xampp_root.as_deref())?;
+            let plan = MigrationPlan::from_install(&install, &cli.work_root);
+            let path = plan.save(&cli.work_root)?;
+            println!("Migration plan: {}", path.display());
+            println!("Next recommended phase: {}", plan.next_recommended_phase().label());
+        }
+        Commands::Backup {
+            skip_file_copy,
+            db_password,
+            database,
+            exclude_database,
+        } => {
+            let manifest = run_backup(BackupOptions {
+                xampp_root: cli.xampp_root,
+                work_root: cli.work_root.clone(),
+                databases: database,
+                exclude_databases: exclude_database,
+                skip_file_copy,
+                db_password,
+            })?;
+            let backup_dir = latest_backup_dir(&cli.work_root).expect("backup dir");
+            println!("Backup folder: {}", backup_dir.display());
+            println!("Summary: {}", manifest.summary_label());
+            let failed = manifest.databases.iter().filter(|d| !d.success).count();
+            if failed > 0 {
+                eprintln!("{} database export(s) failed — see database-failures.json", failed);
+            }
+        }
+        Commands::Verify { backup_path } => {
+            let dir = backup_path
+                .or_else(|| latest_backup_dir(&cli.work_root))
+                .ok_or_else(|| anyhow::anyhow!("no backup folder; pass --backup-path"))?;
+            let report = verify_backup(&dir);
+            println!("{}", serde_json::to_string_pretty(&report)?);
+            if !report.errors.is_empty() {
+                std::process::exit(2);
+            }
+        }
+        Commands::Stage {
+            version,
+            archive_path,
+            backup_path,
+            skip_backup_check,
+            allow_partial_backup,
+        } => {
+            let report = run_stage(StageOptions {
+                work_root: cli.work_root.clone(),
+                version,
+                archive_path,
+                backup_path,
+                skip_backup_check,
+                allow_partial_backup,
+            })?;
+            println!("Staged XAMPP at: {}", report.xampp_root.display());
+            println!("Archive SHA256: {}", report.archive_sha256);
+            if let Some(s) = &report.verify_summary {
+                println!("Backup check: {}", s);
+            }
+            for w in &report.warnings {
+                eprintln!("warning: {}", w);
+            }
+        }
+        Commands::Prepare {
+            staged_version,
+            backup_path,
+        } => {
+            let source = cli
+                .xampp_root
+                .or_else(|| discover(None).ok().map(|i| i.root))
+                .ok_or_else(|| anyhow::anyhow!("could not detect XAMPP root; pass --xampp-root"))?;
+            let report = run_prepare(PrepareOptions {
+                source_root: source,
+                work_root: cli.work_root.clone(),
+                staged_version,
+                backup_path,
+            })?;
+            println!("Prepare report: {}", report.report_path.display());
+            println!(
+                "Ready for planning: {}; ready for cutover: {}",
+                report.ready_for_planning,
+                report.ready_for_cutover
+            );
+            for w in &report.warnings {
+                eprintln!("warning: {}", w);
+            }
+            if !report.ready_for_planning {
+                std::process::exit(2);
+            }
+        }
+        Commands::ConfigPackage {
+            staged_version,
+            target_root,
+        } => {
+            let manifest = build_config_package(ConfigPackageOptions {
+                work_root: cli.work_root.clone(),
+                staged_version,
+                target_xampp_root: target_root,
+            })?;
+            println!("Config package: {}", manifest.package_dir.display());
+            println!("Files: {}", manifest.files_written.join(", "));
+        }
+        Commands::Test { command } => {
+            let production = cli
+                .xampp_root
+                .or_else(|| discover(None).ok().map(|i| i.root))
+                .ok_or_else(|| anyhow::anyhow!("pass --xampp-root for test commands"))?;
+            match command {
+                TestCommands::Isolate { staged_version } => {
+                    let r = run_isolate(&cli.work_root, &staged_version, &production)?;
+                    println!("Isolated staged tree: {}", r.staged_root.display());
+                    println!("Report: {}", r.report_path.display());
+                }
+                TestCommands::Validate { staged_version } => {
+                    let r = run_validate(&cli.work_root, &staged_version, &production)?;
+                    println!("Validation passed: {}", r.report_path.display());
+                }
+                TestCommands::DbInit { staged_version } => {
+                    let r = init_test_database(&cli.work_root, &staged_version, &production)?;
+                    println!("Test DB data: {}", r.data_dir.display());
+                    println!("Config: {}", r.config_file.display());
+                }
+                TestCommands::DbStart { staged_version } => {
+                    let pid = start_test_database(&cli.work_root, &staged_version)?;
+                    println!("MariaDB test server started (pid {}) on port 3307", pid);
+                }
+                TestCommands::DbStop => {
+                    stop_test_database(&cli.work_root)?;
+                    println!("Stop signal sent to test MariaDB");
+                }
+                TestCommands::DbImport {
+                    staged_version,
+                    backup_path,
+                    db_password,
+                } => {
+                    let dir = backup_path
+                        .or_else(|| latest_backup_dir(&cli.work_root))
+                        .ok_or_else(|| anyhow::anyhow!("no backup folder"))?;
+                    let pw = db_password
+                        .or_else(|| std::env::var("XAMPP_MIGRATE_DB_PASSWORD").ok());
+                    let names = import_backup_sql(
+                        &cli.work_root,
+                        &staged_version,
+                        &dir,
+                        pw.as_deref(),
+                    )?;
+                    println!("Imported {} database(s): {}", names.len(), names.join(", "));
+                }
+                TestCommands::ApacheSmoke { staged_version } => {
+                    let r = apache_smoke_test(&cli.work_root, &staged_version)?;
+                    println!("URL: {}", r.url);
+                    if !r.body_matches {
+                        anyhow::bail!("Apache smoke test failed");
+                    }
+                    println!("Apache smoke test passed");
+                }
+            }
+        }
+        Commands::Wordpress { command } => {
+            match command {
+                WordpressCommands::Scan {
+                    staged_version,
+                    live,
+                    blocked_database,
+                } => {
+                    let htdocs = if live {
+                        discover(cli.xampp_root.as_deref())?.htdocs
+                    } else {
+                        staged_xampp_root(&cli.work_root, &staged_version).join("htdocs")
+                    };
+                    let blocked = if blocked_database.is_empty() {
+                        blocked_from_plan(&cli.work_root)
+                    } else {
+                        blocked_database
+                    };
+                    let report = scan_wordpress_sites(&htdocs, &cli.work_root, &blocked)?;
+                    println!("WordPress scan: {}", report.report_path.display());
+                    println!("{} site(s) found", report.sites.len());
+                    for site in &report.sites {
+                        println!(
+                            "{} — {:?} — {}",
+                            site.site_folder,
+                            site.status,
+                            site.reason
+                        );
+                    }
+                }
+                WordpressCommands::Readiness {
+                    staged_version,
+                    site,
+                    db_password,
+                } => {
+                    let pw = db_password
+                        .or_else(|| std::env::var("XAMPP_MIGRATE_DB_PASSWORD").ok());
+                    let rows = rollout_readiness(
+                        &cli.work_root,
+                        &staged_version,
+                        site.as_deref(),
+                        pw.as_deref(),
+                    )?;
+                    for row in &rows {
+                        println!(
+                            "{} — {:?} — db={} tables={}",
+                            row.site,
+                            row.state,
+                            row.db_exists,
+                            row.base_tables
+                        );
+                    }
+                }
+                WordpressCommands::ConfigureDb {
+                    site,
+                    staged_version,
+                    db_password,
+                    approve,
+                } => {
+                    let pw = db_password
+                        .or_else(|| std::env::var("XAMPP_MIGRATE_DB_PASSWORD").ok());
+                    let report = configure_site_db(
+                        &cli.work_root,
+                        &staged_version,
+                        &site,
+                        approve,
+                        pw.as_deref(),
+                    )?;
+                    println!("Report: {}", report.report_dir.display());
+                    if report.preview {
+                        println!("PREVIEW only — rerun with --approve to apply");
+                    }
+                }
+                WordpressCommands::PrepareHttp {
+                    site,
+                    staged_version,
+                    approve,
+                } => {
+                    let report =
+                        prepare_rollout_http(&cli.work_root, &staged_version, &site, approve)?;
+                    println!("URL: {}", report.url);
+                    println!("Report: {}", report.report_dir.display());
+                    if !approve {
+                        println!("PREVIEW only — rerun with --approve to apply");
+                    }
+                }
+                WordpressCommands::InitCatalog => {
+                    let catalog = load_catalog(&cli.work_root);
+                    let path = cli.work_root.join("wordpress-rollout-catalog.json");
+                    std::fs::write(&path, serde_json::to_string_pretty(&catalog)?)?;
+                    println!("Wrote {}", path.display());
+                }
+            }
+        }
+        Commands::Cutover { command } => {
+            let production = cli
+                .xampp_root
+                .or_else(|| discover(None).ok().map(|i| i.root))
+                .ok_or_else(|| anyhow::anyhow!("pass --xampp-root"))?;
+            let opts = |staged_version: String, rollback_root: PathBuf| CutoverOptions {
+                work_root: cli.work_root.clone(),
+                production_root: production.clone(),
+                staged_version,
+                rollback_root,
+            };
+            match command {
+                CutoverCommands::Plan {
+                    staged_version,
+                    rollback_root,
+                } => {
+                    let plan = build_plan(&opts(staged_version, rollback_root))?;
+                    println!("Cutover plan: {}", plan.report_path.display());
+                    for phase in &plan.phases {
+                        println!("{} — {}", phase.id, phase.title);
+                    }
+                }
+                CutoverCommands::Gates {
+                    staged_version,
+                    rollback_root,
+                } => {
+                    let report = run_gates(&opts(staged_version, rollback_root))?;
+                    println!("Decision: {}", report.decision);
+                    println!("Report: {}", report.report_path.display());
+                    for c in &report.checks {
+                        println!(
+                            "[{}] {} — {}",
+                            status_label_rehearse(&c.status),
+                            c.name,
+                            c.detail
+                        );
+                    }
+                    if report.decision == "NO_GO" {
+                        std::process::exit(2);
+                    }
+                }
+                CutoverCommands::BackupServices { service } => {
+                    let report = run_backup_services(&cli.work_root, service)?;
+                    println!("Service backup: {}", report.backup_dir.display());
+                    for s in &report.services {
+                        println!("{} — {}", s.name, s.image_path);
+                    }
+                }
+                CutoverCommands::Execute {
+                    staged_version,
+                    rollback_root,
+                    approve,
+                } => {
+                    execute_cutover(&opts(staged_version, rollback_root), approve)?;
+                    println!("Cutover execute is not automated; follow the plan.");
+                }
+                CutoverCommands::Wizard { command } => {
+                    match command {
+                        WizardCommands::ListSteps {
+                            allow_production_reads,
+                            allow_production_cutover,
+                        } => {
+                            let steps = list_step_descriptions(
+                                allow_production_cutover,
+                                allow_production_reads,
+                            );
+                            println!("{}", serde_json::to_string_pretty(&steps)?);
+                        }
+                        WizardCommands::Start {
+                            staged_version,
+                            rollback_root,
+                            allow_production_reads,
+                            allow_production_cutover,
+                        } => {
+                            let session = start_session(
+                                cli.work_root.clone(),
+                                production.clone(),
+                                staged_version,
+                                rollback_root,
+                                allow_production_cutover,
+                            )?;
+                            println!("Wizard session started.");
+                            println!("{}", serde_json::to_string_pretty(&session)?);
+                            if !allow_production_reads {
+                                eprintln!("note: production reads disabled — cold snapshot and httpd -t will dry-run");
+                            }
+                            if !allow_production_cutover {
+                                eprintln!("note: production writes disabled — service stop/promote/rollback will dry-run");
+                            }
+                        }
+                        WizardCommands::Status => {
+                            let session = load_session(&cli.work_root)
+                                .ok_or_else(|| anyhow::anyhow!("no session; run cutover wizard start"))?;
+                            println!("{}", serde_json::to_string_pretty(&session)?);
+                        }
+                        WizardCommands::WriteProfile => {
+                            let path = write_default_profile(&cli.work_root)?;
+                            println!("Wrote {}", path.display());
+                        }
+                        WizardCommands::Run {
+                            step,
+                            allow_production_reads,
+                            allow_production_cutover,
+                        } => {
+                            let mut session = ensure_session(&cli.work_root)?;
+                            let step_id = match step {
+                                Some(name) => parse_step_id(&name)?,
+                                None => session.current_step,
+                            };
+                            let ctx = WizardContext {
+                                allow_production_writes: allow_production_cutover,
+                                allow_production_reads: allow_production_reads,
+                            };
+                            let report = run_step(&mut session, step_id, &ctx)?;
+                            println!("{}", serde_json::to_string_pretty(&report)?);
+                            println!("Next step: {:?}", session.current_step);
+                        }
+                    }
+                }
+            }
+        }
+        Commands::Rehearse {
+            staged_version,
+            rollback_root,
+        } => {
+            let production = cli
+                .xampp_root
+                .or_else(|| discover(None).ok().map(|i| i.root))
+                .ok_or_else(|| anyhow::anyhow!("pass --xampp-root"))?;
+            let report = run_rehearsal(RehearseOptions {
+                work_root: cli.work_root.clone(),
+                production_root: production,
+                staged_version,
+                rollback_root,
+            })?;
+            println!("Decision: {}", report.decision);
+            println!("Report: {}", report.report_path.display());
+            for c in &report.checks {
+                println!("[{}] {} — {}", status_label_rehearse(&c.status), c.name, c.detail);
+            }
+            if report.decision == "NO_GO" {
+                std::process::exit(2);
+            }
+        }
+    }
+
+    Ok(())
+}
+
+fn status_label_rehearse(s: &xampp_migrate::rehearse::CheckStatus) -> &'static str {
+    use xampp_migrate::rehearse::CheckStatus;
+    match s {
+        CheckStatus::Pass => "PASS",
+        CheckStatus::Review => "REVIEW",
+        CheckStatus::Blocker => "BLOCK",
+        CheckStatus::Info => "INFO",
+    }
+}
+
+fn severity_label(s: &xampp_migrate::manifest::FindingSeverity) -> &'static str {
+    use xampp_migrate::manifest::FindingSeverity;
+    match s {
+        FindingSeverity::Info => "INFO",
+        FindingSeverity::Warn => "WARN",
+        FindingSeverity::Blocker => "BLOCK",
+    }
+}

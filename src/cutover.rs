@@ -1,0 +1,374 @@
+use chrono::Utc;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use crate::backup::latest_backup_dir;
+use crate::discover::{discover, list_services_via_sc};
+use crate::error::{MigrateError, Result};
+use crate::isolate::run_validate;
+use crate::manifest::WorkspaceLayout;
+use crate::ports::is_port_free;
+use crate::rehearse::{CheckStatus, RehearsalCheck};
+use crate::services::{backup_services, service_backup_exists};
+use crate::stage::staged_xampp_root;
+use crate::verify::verify_backup;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CutoverPlan {
+    pub created_at: chrono::DateTime<Utc>,
+    pub production_root: PathBuf,
+    pub staged_root: PathBuf,
+    pub rollback_root: PathBuf,
+    pub work_root: PathBuf,
+    pub phases: Vec<CutoverPhase>,
+    pub report_path: PathBuf,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CutoverPhase {
+    pub id: String,
+    pub title: String,
+    pub manual: bool,
+    pub steps: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CutoverGatesReport {
+    pub created_at: chrono::DateTime<Utc>,
+    pub decision: String,
+    pub blockers: u32,
+    pub report_path: PathBuf,
+    pub checks: Vec<RehearsalCheck>,
+}
+
+pub struct CutoverOptions {
+    pub work_root: PathBuf,
+    pub production_root: PathBuf,
+    pub staged_version: String,
+    pub rollback_root: PathBuf,
+}
+
+pub fn build_plan(opts: &CutoverOptions) -> Result<CutoverPlan> {
+    let staged = staged_xampp_root(&opts.work_root, &opts.staged_version);
+    let stamp = Utc::now().format("%Y%m%d-%H%M%S");
+    let report_path = WorkspaceLayout::new(opts.work_root.clone())
+        .reports
+        .join(format!("CutoverPlan-{stamp}"))
+        .join("cutover-plan.json");
+
+    let phases = vec![
+        phase(
+            "A",
+            "Rollback design and backup verification",
+            true,
+            &[
+                "Verify logical SQL backups and file backup manifest",
+                "Create verified cold copy of original MariaDB datadir (mysql stopped)",
+                "Export Windows service registrations (cutover backup-services)",
+                "Confirm rollback path is free",
+            ],
+        ),
+        phase(
+            "B",
+            "Assemble production tree plan",
+            true,
+            &[
+                "Review config packages under reports/ConfigPackage-*",
+                "Plan htdocs and non-WordPress assets separately from staged defaults",
+                "Never merge live mysql/data with candidate datadir",
+            ],
+        ),
+        phase(
+            "C",
+            "Maintenance window — freeze and shutdown",
+            true,
+            &[
+                "Stop writers; stop test Apache on 8080 and isolated DB on 3307/3309",
+                "Stop production Apache then MariaDB via Service Control Manager",
+                "If mysql will not stop cleanly, abort cutover",
+            ],
+        ),
+        phase(
+            "D",
+            "Preserve original and deploy upgraded tree",
+            true,
+            &[
+                "Move/rename production to rollback_root",
+                "Populate production_root from approved assembly + overlays",
+                "Apply Master/Apache/WordPress packages; verify hashes",
+            ],
+        ),
+        phase(
+            "E",
+            "Offline final-path validation",
+            true,
+            &[
+                "php -m / httpd -t on final paths",
+                "MariaDB my.ini datadir and port 3306",
+                "Remove staging-only WordPress guards and test URLs",
+            ],
+        ),
+        phase(
+            "F",
+            "Start services and smoke test",
+            true,
+            &[
+                "Start mysql then Apache",
+                "HTTP/HTTPS and application smoke tests",
+                "Keep rollback tree intact for acceptance period",
+            ],
+        ),
+    ];
+
+    if let Some(parent) = report_path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+
+    let plan = CutoverPlan {
+        created_at: Utc::now(),
+        production_root: opts.production_root.clone(),
+        staged_root: staged,
+        rollback_root: opts.rollback_root.clone(),
+        work_root: opts.work_root.clone(),
+        phases,
+        report_path: report_path.clone(),
+    };
+    std::fs::write(&report_path, serde_json::to_string_pretty(&plan)?)?;
+    Ok(plan)
+}
+
+pub fn run_gates(opts: &CutoverOptions) -> Result<CutoverGatesReport> {
+    let mut checks = Vec::new();
+    let staged = staged_xampp_root(&opts.work_root, &opts.staged_version);
+
+    if opts.production_root.is_dir() {
+        push(&mut checks, "Production root", CheckStatus::Pass, opts.production_root.display().to_string());
+    } else {
+        push(&mut checks, "Production root", CheckStatus::Blocker, "missing");
+    }
+
+    if staged.is_dir() {
+        push(&mut checks, "Staged root", CheckStatus::Pass, staged.display().to_string());
+    } else {
+        push(&mut checks, "Staged root", CheckStatus::Blocker, "run stage first");
+    }
+
+    if opts.rollback_root.exists() {
+        push(
+            &mut checks,
+            "Rollback destination",
+            CheckStatus::Blocker,
+            format!("{} exists", opts.rollback_root.display()),
+        );
+    } else {
+        push(
+            &mut checks,
+            "Rollback destination",
+            CheckStatus::Pass,
+            "available",
+        );
+    }
+
+    if let Some(dir) = latest_backup_dir(&opts.work_root) {
+        let v = verify_backup(&dir);
+        push(
+            &mut checks,
+            "Backup verify",
+            if v.errors.is_empty() {
+                CheckStatus::Pass
+            } else {
+                CheckStatus::Blocker
+            },
+            v.summary,
+        );
+    } else {
+        push(&mut checks, "Backup verify", CheckStatus::Blocker, "no backup");
+    }
+
+    if service_backup_exists(&opts.work_root) {
+        push(&mut checks, "Service backup", CheckStatus::Pass, "service-backup present");
+    } else {
+        push(
+            &mut checks,
+            "Service backup",
+            CheckStatus::Review,
+            "run: xampp-migrate cutover backup-services",
+        );
+    }
+
+    let cold = opts.work_root.join("mysql-data-recovery").join("ibdata1");
+    push(
+        &mut checks,
+        "Cold DB snapshot marker",
+        if cold.is_file() {
+            CheckStatus::Review
+        } else {
+            CheckStatus::Blocker
+        },
+        if cold.is_file() {
+            "ibdata1 present under mysql-data-recovery"
+        } else {
+            "no cold snapshot; do not cut over"
+        }
+        .to_string(),
+    );
+
+    let validate = run_validate(&opts.work_root, &opts.staged_version, &opts.production_root);
+    push(
+        &mut checks,
+        "Staged isolate validate",
+        if validate.is_ok() {
+            CheckStatus::Pass
+        } else {
+            CheckStatus::Review
+        },
+        if validate.is_ok() {
+            "httpd -t and path checks passed"
+        } else {
+            "run test isolate && test validate"
+        }
+        .to_string(),
+    );
+
+    if latest_config_package(&opts.work_root).is_some() {
+        push(&mut checks, "Config package", CheckStatus::Pass, "found under reports/");
+    } else {
+        push(
+            &mut checks,
+            "Config package",
+            CheckStatus::Review,
+            "run config-package",
+        );
+    }
+
+    let php = staged.join("php").join("php.exe");
+    if php.is_file() {
+        let ver = Command::new(&php).args(["-v"]).output();
+        let ok = ver.map(|o| String::from_utf8_lossy(&o.stdout).contains("8.2")).unwrap_or(false);
+        push(
+            &mut checks,
+            "Staged PHP",
+            if ok { CheckStatus::Pass } else { CheckStatus::Review },
+            if ok { "PHP 8.2.x detected" } else { "check PHP version" }.to_string(),
+        );
+    }
+
+    for port in [80, 443, 3306] {
+        push(
+            &mut checks,
+            format!("Port {}", port),
+            CheckStatus::Info,
+            if is_port_free(port) {
+                "free on 127.0.0.1"
+            } else {
+                "in use (expected if production running)"
+            }
+            .to_string(),
+        );
+    }
+
+    if let Ok(_install) = discover(Some(&opts.production_root)) {
+        let needle = opts.production_root.to_string_lossy().to_lowercase();
+        let n = list_services_via_sc()
+            .unwrap_or_default()
+            .iter()
+            .filter(|s| s.image_path.to_lowercase().contains(&needle))
+            .count();
+        push(
+            &mut checks,
+            "Production services",
+            CheckStatus::Review,
+            format!("{n} registration(s) reference production path"),
+        );
+    }
+
+    let blockers = checks
+        .iter()
+        .filter(|c| c.status == CheckStatus::Blocker)
+        .count();
+    let decision = if blockers > 0 {
+        "NO_GO"
+    } else {
+        "GATES_CLEARED_FOR_MANUAL_CUTOVER"
+    };
+
+    let stamp = Utc::now().format("%Y%m%d-%H%M%S");
+    let report_path = WorkspaceLayout::new(opts.work_root.clone())
+        .reports
+        .join(format!("CutoverGates-{stamp}"))
+        .join("gates-report.json");
+
+    if let Some(parent) = report_path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+
+    let report = CutoverGatesReport {
+        created_at: Utc::now(),
+        decision: decision.to_string(),
+        blockers: blockers as u32,
+        report_path: report_path.clone(),
+        checks,
+    };
+    std::fs::write(&report_path, serde_json::to_string_pretty(&report)?)?;
+    Ok(report)
+}
+
+pub fn execute_cutover(opts: &CutoverOptions, approve: bool) -> Result<()> {
+    let gates = run_gates(opts)?;
+    if gates.decision == "NO_GO" {
+        return Err(MigrateError::GateBlocked(format!(
+            "{} blocker(s); see {}",
+            gates.blockers,
+            gates.report_path.display()
+        )));
+    }
+    if !approve {
+        return Err(MigrateError::GateBlocked(
+            "preview only: pass --approve to acknowledge manual cutover is still required".into(),
+        ));
+    }
+    Err(MigrateError::GateBlocked(
+        "Automated production cutover is intentionally not implemented. Follow cutover-plan.json and the runbook; use approved manual steps only.".into(),
+    ))
+}
+
+pub fn run_backup_services(work_root: &Path, names: Vec<String>) -> Result<crate::services::ServiceBackupReport> {
+    backup_services(work_root, &names)
+}
+
+fn latest_config_package(work_root: &Path) -> Option<PathBuf> {
+    let reports = work_root.join("reports");
+    if !reports.is_dir() {
+        return None;
+    }
+    let mut dirs: Vec<PathBuf> = std::fs::read_dir(reports)
+        .ok()?
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name()
+                .map(|n| n.to_string_lossy().starts_with("ConfigPackage-"))
+                .unwrap_or(false)
+        })
+        .collect();
+    dirs.sort();
+    dirs.pop()
+}
+
+fn phase(id: &str, title: &str, manual: bool, steps: &[&str]) -> CutoverPhase {
+    CutoverPhase {
+        id: id.to_string(),
+        title: title.to_string(),
+        manual,
+        steps: steps.iter().map(|s| s.to_string()).collect(),
+    }
+}
+
+fn push(checks: &mut Vec<RehearsalCheck>, name: impl Into<String>, status: CheckStatus, detail: impl Into<String>) {
+    checks.push(RehearsalCheck {
+        name: name.into(),
+        status,
+        detail: detail.into(),
+    });
+}

@@ -1,0 +1,77 @@
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+fn default_allow_partial_backup() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AppSettings {
+    pub work_root: String,
+    pub xampp_root: Option<String>,
+    pub staged_version: String,
+    pub rollback_root: String,
+    #[serde(default = "default_allow_partial_backup")]
+    pub allow_partial_backup: bool,
+    /// Empty = export all detected user databases
+    #[serde(default)]
+    pub backup_databases: Vec<String>,
+    #[serde(default)]
+    pub backup_exclude_databases: Vec<String>,
+    #[serde(default)]
+    pub skip_file_copy: bool,
+    /// Local XAMPP ZIP for stage; empty = download official build
+    #[serde(default)]
+    pub stage_archive_path: String,
+    #[serde(default)]
+    pub skip_stage_backup_check: bool,
+    /// Empty = CLI defaults (Apache2.4 + mysql)
+    #[serde(default)]
+    pub service_backup_names: Vec<String>,
+    /// Must also set env XAMPP_MIGRATE_ALLOW_PRODUCTION_WRITES=1 to mutate production paths.
+    #[serde(default)]
+    pub allow_production_cutover: bool,
+    /// Cold DB snapshot + httpd -t; optional env XAMPP_MIGRATE_ALLOW_PRODUCTION_READS=1.
+    #[serde(default)]
+    pub allow_production_readonly_access: bool,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            work_root: r"D:\xampp-migrate-work".to_string(),
+            xampp_root: None,
+            staged_version: "8.2.12".to_string(),
+            rollback_root: r"D:\xampp-original".to_string(),
+            allow_partial_backup: true,
+            backup_databases: Vec::new(),
+            backup_exclude_databases: Vec::new(),
+            skip_file_copy: false,
+            stage_archive_path: String::new(),
+            skip_stage_backup_check: false,
+            service_backup_names: Vec::new(),
+            allow_production_cutover: false,
+            allow_production_readonly_access: false,
+        }
+    }
+}
+
+pub struct AppState {
+    pub settings: Mutex<AppSettings>,
+}
+
+impl AppState {
+    pub fn work_root(&self) -> PathBuf {
+        self.settings.lock().unwrap().work_root.clone().into()
+    }
+
+    pub fn xampp_root(&self) -> Option<PathBuf> {
+        self.settings
+            .lock()
+            .unwrap()
+            .xampp_root
+            .clone()
+            .map(PathBuf::from)
+    }
+}

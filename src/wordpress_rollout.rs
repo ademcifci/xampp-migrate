@@ -1,0 +1,532 @@
+use chrono::Utc;
+use rand::Rng;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use crate::error::{MigrateError, Result};
+use crate::manifest::WorkspaceLayout;
+use crate::stage::staged_xampp_root;
+use crate::test_db::mysql_query;
+use crate::wp_config::{has_define, replace_define_value, sql_literal, wp_define};
+
+const TEST_DB_HOST: &str = "127.0.0.1:3307";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RolloutSiteSpec {
+    pub folder: String,
+    pub database: String,
+    pub mysql_user: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RolloutCatalog {
+    pub sites: BTreeMap<String, RolloutSiteSpec>,
+}
+
+impl Default for RolloutCatalog {
+    fn default() -> Self {
+        let sites = [
+            ("wp-clone-test", "wp-clone-test", "wp_clone_test"),
+            ("a11y-bytes", "a11ybytes", "wp_a11ybytes"),
+            ("a11ycamp", "aycampor_content", "wp_a11ycamp"),
+            ("a11y-camp-wc", "camp21", "wp_camp21"),
+            ("acwd", "ademccom_wp", "wp_acwd"),
+            ("recreate", "2020_recreateweb", "wp_recreate"),
+            ("tubilitycare", "tubilitycare", "wp_tubility"),
+        ];
+        let mut map = BTreeMap::new();
+        for (folder, db, user) in sites {
+            map.insert(
+                folder.to_string(),
+                RolloutSiteSpec {
+                    folder: folder.to_string(),
+                    database: db.to_string(),
+                    mysql_user: user.to_string(),
+                },
+            );
+        }
+        Self { sites: map }
+    }
+}
+
+pub fn load_catalog(work_root: &Path) -> RolloutCatalog {
+    let path = work_root.join("wordpress-rollout-catalog.json");
+    if path.is_file() {
+        if let Ok(raw) = std::fs::read_to_string(&path) {
+            if let Ok(c) = serde_json::from_str(&raw) {
+                return c;
+            }
+        }
+    }
+    RolloutCatalog::default()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ReadinessState {
+    Ready,
+    MissingDatabase,
+    NoBaseTables,
+    ExistingNamedAccountManualReview,
+    AlreadyIsolatedManualReview,
+    TargetUserAlreadyExists,
+    NotInCatalog,
+    ErrorRequiresReview,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReadinessRow {
+    pub site: String,
+    pub database: String,
+    pub new_user: String,
+    pub db_exists: bool,
+    pub base_tables: u32,
+    pub target_user_exists: bool,
+    pub state: ReadinessState,
+}
+
+pub fn rollout_readiness(
+    work_root: &Path,
+    staged_version: &str,
+    site_filter: Option<&str>,
+    root_password: Option<&str>,
+) -> Result<Vec<ReadinessRow>> {
+    let catalog = load_catalog(work_root);
+    let names: Vec<String> = if let Some(s) = site_filter {
+        vec![s.to_string()]
+    } else {
+        catalog.sites.keys().cloned().collect()
+    };
+
+    let mut rows = Vec::new();
+    for site in names {
+        let row = match readiness_one(work_root, staged_version, &catalog, &site, root_password) {
+            Ok(r) => r,
+            Err(_) => ReadinessRow {
+                site,
+                database: String::new(),
+                new_user: String::new(),
+                db_exists: false,
+                base_tables: 0,
+                target_user_exists: false,
+                state: ReadinessState::ErrorRequiresReview,
+            },
+        };
+        rows.push(row);
+    }
+
+    let stamp = Utc::now().format("%Y%m%d-%H%M%S");
+    let dir = WorkspaceLayout::new(work_root.to_path_buf())
+        .reports
+        .join(format!("WordPressRollout-{stamp}"));
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(dir.join("readiness.json"), serde_json::to_string_pretty(&rows)?)?;
+    Ok(rows)
+}
+
+fn readiness_one(
+    work_root: &Path,
+    staged_version: &str,
+    catalog: &RolloutCatalog,
+    site: &str,
+    root_password: Option<&str>,
+) -> Result<ReadinessRow> {
+    let spec = catalog
+        .sites
+        .get(site)
+        .ok_or_else(|| MigrateError::Other("site not in rollout catalog".into()))?;
+
+    let config = staged_wp_config(work_root, staged_version, site)?;
+    let text = std::fs::read_to_string(&config)?;
+    let db = wp_define(&text, "DB_NAME").ok_or_else(|| MigrateError::Other("DB_NAME".into()))?;
+    let user = wp_define(&text, "DB_USER").ok_or_else(|| MigrateError::Other("DB_USER".into()))?;
+    let host = wp_define(&text, "DB_HOST").ok_or_else(|| MigrateError::Other("DB_HOST".into()))?;
+
+    if db.value != spec.database {
+        return Err(MigrateError::GateBlocked("database name mismatch".into()));
+    }
+
+    let db_lit = sql_literal(&db.value);
+    let exists = mysql_query(
+        work_root,
+        staged_version,
+        format!("SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME={db_lit};"),
+        root_password,
+    )?
+    .trim()
+    == "1";
+
+    let base_tables = if exists {
+        mysql_query(
+            work_root,
+            staged_version,
+            format!(
+                "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA={db_lit} AND TABLE_TYPE='BASE TABLE';"
+            ),
+            root_password,
+        )?
+        .trim()
+        .parse()
+        .unwrap_or(0)
+    } else {
+        0
+    };
+
+    let user_lit = sql_literal(&spec.mysql_user);
+    let target_user_exists = mysql_query(
+        work_root,
+        staged_version,
+        format!(
+            "SELECT COUNT(*) FROM mysql.user WHERE User={user_lit} AND Host='127.0.0.1';"
+        ),
+        root_password,
+    )?
+    .trim()
+    == "1";
+
+    let state = if !exists {
+        ReadinessState::MissingDatabase
+    } else if base_tables == 0 {
+        ReadinessState::NoBaseTables
+    } else if user.value != "root" {
+        ReadinessState::ExistingNamedAccountManualReview
+    } else if host.value == TEST_DB_HOST {
+        ReadinessState::AlreadyIsolatedManualReview
+    } else if target_user_exists {
+        ReadinessState::TargetUserAlreadyExists
+    } else {
+        ReadinessState::Ready
+    };
+
+    Ok(ReadinessRow {
+        site: site.to_string(),
+        database: spec.database.clone(),
+        new_user: spec.mysql_user.clone(),
+        db_exists: exists,
+        base_tables,
+        target_user_exists,
+        state,
+    })
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConfigureDbReport {
+    pub site: String,
+    pub approved: bool,
+    pub preview: bool,
+    pub created_user: bool,
+    pub config_updated: bool,
+    pub authentication_passed: bool,
+    pub report_dir: PathBuf,
+}
+
+pub fn configure_site_db(
+    work_root: &Path,
+    staged_version: &str,
+    site: &str,
+    approve: bool,
+    root_password: Option<&str>,
+) -> Result<ConfigureDbReport> {
+    if site.contains(['\\', '/']) {
+        return Err(MigrateError::Other("invalid site name".into()));
+    }
+    let catalog = load_catalog(work_root);
+    let spec = catalog
+        .sites
+        .get(site)
+        .ok_or_else(|| MigrateError::GateBlocked("site not in catalog".into()))?;
+
+    let config = staged_wp_config(work_root, staged_version, site)?;
+    let bytes = std::fs::read(&config)?;
+    let content = String::from_utf8_lossy(&bytes).to_string();
+
+    let readiness = readiness_one(work_root, staged_version, &catalog, site, root_password)?;
+    if readiness.state != ReadinessState::Ready {
+        return Err(MigrateError::GateBlocked(format!(
+            "rollout blocked: {:?}",
+            readiness.state
+        )));
+    }
+
+    let stamp = Utc::now().format("%Y%m%d-%H%M%S");
+    let report_dir = WorkspaceLayout::new(work_root.to_path_buf())
+        .reports
+        .join(format!("ConfigureSiteDbUser-{stamp}"));
+    std::fs::create_dir_all(&report_dir)?;
+
+    if !approve {
+        let report = ConfigureDbReport {
+            site: site.to_string(),
+            approved: false,
+            preview: true,
+            created_user: false,
+            config_updated: false,
+            authentication_passed: false,
+            report_dir: report_dir.clone(),
+        };
+        std::fs::write(report_dir.join("result.json"), serde_json::to_string_pretty(&report)?)?;
+        return Ok(report);
+    }
+
+    let new_pw = generate_password();
+    let new_user = &spec.mysql_user;
+    let db = &spec.database;
+
+    let account = mysql_account(new_user);
+    let create_sql = format!(
+        "CREATE USER {account} IDENTIFIED BY {pw};",
+        account = account,
+        pw = sql_literal(&new_pw)
+    );
+    mysql_query(work_root, staged_version, &create_sql, root_password)?;
+
+    let grant_sql = format!(
+        "GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, ALTER, INDEX, CREATE TEMPORARY TABLES, LOCK TABLES ON `{db}`.* TO {account}; FLUSH PRIVILEGES;",
+        db = db.replace('`', "``"),
+        account = account
+    );
+    mysql_query(work_root, staged_version, &grant_sql, root_password)?;
+
+    let auth_ok = mysql_query_as_user(
+        work_root,
+        staged_version,
+        new_user,
+        &new_pw,
+        db,
+        "SELECT 1;",
+    )
+    .is_ok();
+
+    let mut new_content = content.clone();
+    for (key, val) in [
+        ("DB_HOST", TEST_DB_HOST),
+        ("DB_USER", new_user.as_str()),
+        ("DB_PASSWORD", new_pw.as_str()),
+    ] {
+        new_content = replace_define_value(&new_content, key, val)
+            .ok_or_else(|| MigrateError::Other(format!("replace {key} failed")))?;
+    }
+
+    let stage = staged_xampp_root(work_root, staged_version);
+    php_lint(&stage, &new_content)?;
+
+    std::fs::write(report_dir.join("wp-config.php.before"), &bytes)?;
+    std::fs::write(&config, &new_content)?;
+
+    let report = ConfigureDbReport {
+        site: site.to_string(),
+        approved: true,
+        preview: false,
+        created_user: true,
+        config_updated: true,
+        authentication_passed: auth_ok,
+        report_dir: report_dir.clone(),
+    };
+    std::fs::write(report_dir.join("result.json"), serde_json::to_string_pretty(&report)?)?;
+    Ok(report)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PrepareHttpReport {
+    pub site: String,
+    pub url: String,
+    pub approved: bool,
+    pub config_updated: bool,
+    pub guard_created: bool,
+    pub report_dir: PathBuf,
+}
+
+pub fn prepare_rollout_http(
+    work_root: &Path,
+    staged_version: &str,
+    site: &str,
+    approve: bool,
+) -> Result<PrepareHttpReport> {
+    let catalog = load_catalog(work_root);
+    let spec = catalog
+        .sites
+        .get(site)
+        .ok_or_else(|| MigrateError::GateBlocked("site not in catalog".into()))?;
+
+    let site_dir = staged_xampp_root(work_root, staged_version)
+        .join("htdocs")
+        .join(site);
+    let config = site_dir.join("wp-config.php");
+    let content = std::fs::read_to_string(&config)?;
+
+    let db = wp_define(&content, "DB_NAME").map(|d| d.value);
+    let user = wp_define(&content, "DB_USER").map(|d| d.value);
+    let host = wp_define(&content, "DB_HOST").map(|d| d.value);
+
+    if db.as_deref() != Some(&spec.database)
+        || user.as_deref() != Some(&spec.mysql_user)
+        || host.as_deref() != Some(TEST_DB_HOST)
+    {
+        return Err(MigrateError::GateBlocked(
+            "configure dedicated DB account first".into(),
+        ));
+    }
+
+    for key in [
+        "WP_HOME",
+        "WP_SITEURL",
+        "DISABLE_WP_CRON",
+        "WP_HTTP_BLOCK_EXTERNAL",
+        "DISALLOW_FILE_EDIT",
+    ] {
+        if has_define(&content, key) {
+            return Err(MigrateError::GateBlocked(format!(
+                "existing {key} requires manual review"
+            )));
+        }
+    }
+    if content.contains("XAMPP_ROLLOUT_GUARD_BEGIN") {
+        return Err(MigrateError::GateBlocked("rollout guard already present".into()));
+    }
+
+    let url = format!("http://127.0.0.1:8080/{}", site);
+    let stamp = Utc::now().format("%Y%m%d-%H%M%S");
+    let report_dir = WorkspaceLayout::new(work_root.to_path_buf())
+        .reports
+        .join(format!("PrepareRolloutSite-{stamp}"));
+    std::fs::create_dir_all(&report_dir)?;
+
+    if !approve {
+        let report = PrepareHttpReport {
+            site: site.to_string(),
+            url: url.clone(),
+            approved: false,
+            config_updated: false,
+            guard_created: false,
+            report_dir: report_dir.clone(),
+        };
+        std::fs::write(report_dir.join("result.json"), serde_json::to_string_pretty(&report)?)?;
+        return Ok(report);
+    }
+
+    let backup_dir = report_dir.join("private-backup");
+    std::fs::create_dir_all(&backup_dir)?;
+    std::fs::copy(&config, backup_dir.join("wp-config.php"))?;
+
+    let block = format!(
+        r"// XAMPP_ROLLOUT_GUARD_BEGIN - staged-only settings
+define('WP_HOME', '{url}');
+define('WP_SITEURL', '{url}');
+define('DISABLE_WP_CRON', true);
+define('WP_HTTP_BLOCK_EXTERNAL', true);
+define('DISALLOW_FILE_EDIT', true);
+// XAMPP_ROLLOUT_GUARD_END
+"
+    );
+
+    let new_raw = if let Some(rest) = content.strip_prefix("<?php") {
+        format!("<?php\r\n{block}{rest}")
+    } else {
+        return Err(MigrateError::Other("nonstandard wp-config header".into()));
+    };
+
+    let stage = staged_xampp_root(work_root, staged_version);
+    php_lint(&stage, &new_raw)?;
+
+    let mu_dir = site_dir.join("wp-content").join("mu-plugins");
+    std::fs::create_dir_all(&mu_dir)?;
+    let mu_file = mu_dir.join("xampp-isolated-http-guard.php");
+    const GUARD: &str = r"<?php
+if (!defined('ABSPATH')) { exit; }
+add_filter('pre_wp_mail', function ($pre) { return true; }, PHP_INT_MAX);
+add_filter('pre_http_request', function ($pre) {
+    return new WP_Error('xampp_staged_http_blocked', 'External WordPress HTTP API blocked in XAMPP test.');
+}, PHP_INT_MAX);
+";
+    std::fs::write(&mu_file, GUARD)?;
+    std::fs::write(&config, &new_raw)?;
+
+    let report = PrepareHttpReport {
+        site: site.to_string(),
+        url,
+        approved: true,
+        config_updated: true,
+        guard_created: true,
+        report_dir: report_dir.clone(),
+    };
+    std::fs::write(report_dir.join("result.json"), serde_json::to_string_pretty(&report)?)?;
+    Ok(report)
+}
+
+fn staged_wp_config(work_root: &Path, staged_version: &str, site: &str) -> Result<PathBuf> {
+    let path = staged_xampp_root(work_root, staged_version)
+        .join("htdocs")
+        .join(site)
+        .join("wp-config.php");
+    if !path.is_file() {
+        return Err(MigrateError::Other(format!("missing {}", path.display())));
+    }
+    Ok(path)
+}
+
+fn generate_password() -> String {
+    const CHARSET: &[u8] =
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    let mut rng = rand::thread_rng();
+    (0..32)
+        .map(|_| CHARSET[rng.gen_range(0..CHARSET.len())] as char)
+        .collect()
+}
+
+fn php_lint(stage: &Path, source: &str) -> Result<()> {
+    let php = stage.join("php").join("php.exe");
+    let tmp = stage.join(format!(
+        ".xampp-lint-{}.php",
+        Utc::now().timestamp_nanos_opt().unwrap_or(0)
+    ));
+    std::fs::write(&tmp, source)?;
+    let output = Command::new(&php).args(["-l"]).arg(&tmp).output();
+    std::fs::remove_file(&tmp).ok();
+    let out = output.map_err(|e| MigrateError::ToolMissing(e.to_string()))?;
+    if !out.status.success() {
+        return Err(MigrateError::Other("php -l failed for wp-config".into()));
+    }
+    Ok(())
+}
+
+fn mysql_account(user: &str) -> String {
+    format!(
+        "'{}'@'127.0.0.1'",
+        user.replace('\'', "''")
+    )
+}
+
+fn mysql_query_as_user(
+    work_root: &Path,
+    staged_version: &str,
+    user: &str,
+    password: &str,
+    database: &str,
+    sql: &str,
+) -> Result<String> {
+    let stage = staged_xampp_root(work_root, staged_version);
+    let mysql = stage.join("mysql").join("bin").join("mysql.exe");
+    let mut cmd = Command::new(&mysql);
+    cmd.args([
+        "--no-defaults",
+        "--protocol=tcp",
+        "--host=127.0.0.1",
+        &format!("--port={}", crate::test_db::TEST_DB_PORT as u16),
+        &format!("--user={}", user),
+        &format!("--database={}", database),
+        "-N",
+        "-B",
+        "-e",
+        sql,
+    ]);
+    cmd.env("MYSQL_PWD", password);
+    let out = cmd.output().map_err(|e| MigrateError::Other(e.to_string()))?;
+    if !out.status.success() {
+        return Err(MigrateError::Other(
+            String::from_utf8_lossy(&out.stderr).to_string(),
+        ));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}

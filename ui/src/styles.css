@@ -1,0 +1,199 @@
+:root {
+  font-family: "Segoe UI", system-ui, sans-serif;
+  color: #1a1a1a;
+  background: #f4f6f8;
+  line-height: 1.45;
+}
+
+body {
+  margin: 0;
+}
+
+.app {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 1.25rem 1.5rem 2rem;
+}
+
+header h1 {
+  margin: 0 0 0.25rem;
+  font-size: 1.75rem;
+}
+
+.subtitle {
+  margin: 0 0 1.25rem;
+  color: #555;
+}
+
+.card {
+  background: #fff;
+  border: 1px solid #d8dee4;
+  border-radius: 10px;
+  padding: 1rem 1.25rem;
+  margin-bottom: 1rem;
+}
+
+label {
+  display: block;
+  margin-bottom: 0.75rem;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+input {
+  display: block;
+  width: 100%;
+  margin-top: 0.35rem;
+  padding: 0.5rem 0.6rem;
+  border: 1px solid #c5cdd6;
+  border-radius: 6px;
+  font: inherit;
+  box-sizing: border-box;
+}
+
+.path-row {
+  display: flex;
+  gap: 0.5rem;
+  align-items: stretch;
+  margin-top: 0.35rem;
+}
+
+.path-row input {
+  margin-top: 0;
+  flex: 1;
+}
+
+button.browse,
+button.pick-zip,
+button.secondary {
+  flex-shrink: 0;
+  background: #fff;
+  color: #2f6fed;
+}
+
+.path-row button.secondary {
+  white-space: nowrap;
+}
+
+label.checkbox {
+  font-weight: 500;
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+
+label.checkbox input {
+  width: auto;
+  margin-top: 0.2rem;
+}
+
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-bottom: 0.75rem;
+}
+
+.tab {
+  background: #fff;
+  color: #333;
+  border-color: #c5cdd6;
+}
+
+.tab.active {
+  background: #2f6fed;
+  color: #fff;
+  border-color: #2f6fed;
+}
+
+.tab-panel[hidden] {
+  display: none;
+}
+
+.status {
+  min-height: 1.25rem;
+  font-size: 0.9rem;
+  color: #2f6fed;
+  margin: 0 0 0.5rem;
+}
+
+.button-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+button {
+  font: inherit;
+  padding: 0.5rem 0.85rem;
+  border-radius: 6px;
+  border: 1px solid #2f6fed;
+  background: #2f6fed;
+  color: #fff;
+  cursor: pointer;
+}
+
+button:hover {
+  background: #255ed0;
+}
+
+#save-settings {
+  margin-top: 0.5rem;
+  background: #fff;
+  color: #2f6fed;
+}
+
+.hint {
+  font-size: 0.85rem;
+  color: #666;
+  margin-top: 0.75rem;
+}
+
+.safe-banner {
+  background: #eef6ff;
+  border: 1px solid #b8d4f0;
+  border-radius: 8px;
+  padding: 0.65rem 0.85rem;
+}
+
+label.checkbox.danger {
+  color: #8a1f1f;
+  font-weight: 600;
+}
+
+.wizard-steps {
+  margin: 0.75rem 0 0;
+  padding-left: 1.25rem;
+  font-size: 0.9rem;
+}
+
+.wizard-steps li {
+  margin-bottom: 0.35rem;
+}
+
+.wizard-steps li.current {
+  font-weight: 700;
+  color: #2f6fed;
+}
+
+.wizard-steps li.done {
+  color: #2d6a3a;
+}
+
+#output {
+  min-height: 200px;
+  max-height: 420px;
+  overflow: auto;
+  background: #0f1720;
+  color: #e8eef5;
+  padding: 0.75rem 1rem;
+  border-radius: 8px;
+  font-size: 0.82rem;
+  white-space: pre-wrap;
+  word-break: break-word;
+}

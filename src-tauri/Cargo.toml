@@ -1,0 +1,24 @@
+[package]
+name = "xampp-migrate-gui"
+version = "0.7.2"
+description = "XAMPP Migrate desktop assistant"
+authors = ["XAMPP Migrate"]
+edition = "2021"
+
+[lib]
+name = "xampp_migrate_gui_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "xampp-migrate-gui"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+xampp-migrate = { path = ".." }
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

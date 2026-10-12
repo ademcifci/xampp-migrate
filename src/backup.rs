@@ -1,0 +1,131 @@
+use chrono::Utc;
+use std::path::{Path, PathBuf};
+
+use crate::discover::discover;
+use crate::hash::sha256_file;
+use crate::jobs::{mysqldump_database, robocopy_xampp_files};
+use crate::manifest::{BackupManifest, DatabaseExportRecord, FileCopySummary, WorkspaceLayout};
+
+pub struct BackupOptions {
+    pub xampp_root: Option<PathBuf>,
+    pub work_root: PathBuf,
+    pub databases: Vec<String>,
+    pub exclude_databases: Vec<String>,
+    pub skip_file_copy: bool,
+    pub db_password: Option<String>,
+}
+
+pub fn run_backup(opts: BackupOptions) -> std::io::Result<BackupManifest> {
+    let layout = WorkspaceLayout::new(opts.work_root.clone());
+    layout.ensure_dirs()?;
+
+    let install = discover(opts.xampp_root.as_deref()).map_err(|e| {
+        std::io::Error::new(std::io::ErrorKind::NotFound, e.to_string())
+    })?;
+
+    let stamp = Utc::now().format("%Y%m%d-%H%M%S");
+    let backup_dir = layout.backups.join(stamp.to_string());
+    std::fs::create_dir_all(&backup_dir)?;
+    let sql_dir = backup_dir.join("sql");
+    std::fs::create_dir_all(&sql_dir)?;
+
+    let mut records = Vec::new();
+    let password = opts
+        .db_password
+        .or_else(|| std::env::var("XAMPP_MIGRATE_DB_PASSWORD").ok());
+
+    let db_list = if opts.databases.is_empty() {
+        install.detected_databases.clone()
+    } else {
+        opts.databases.clone()
+    };
+
+    for name in db_list {
+        if opts
+            .exclude_databases
+            .iter()
+            .any(|e| e.eq_ignore_ascii_case(&name))
+        {
+            continue;
+        }
+        let sql_file = sql_dir.join(format!("{name}.sql"));
+        let dump_result = mysqldump_database(&install.root, &name, &sql_file, password.as_deref());
+        match dump_result {
+            Ok(()) => {
+                let bytes = std::fs::metadata(&sql_file)?.len();
+                let sha256 = sha256_file(&sql_file)?;
+                records.push(DatabaseExportRecord {
+                    name: name.clone(),
+                    sql_file: sql_file.strip_prefix(&backup_dir).unwrap_or(&sql_file).to_path_buf(),
+                    bytes,
+                    sha256,
+                    success: true,
+                    error: None,
+                });
+            }
+            Err(e) => {
+                records.push(DatabaseExportRecord {
+                    name: name.clone(),
+                    sql_file: sql_file.clone(),
+                    bytes: 0,
+                    sha256: String::new(),
+                    success: false,
+                    error: Some(e.to_string()),
+                });
+            }
+        }
+    }
+
+    let file_copy = if opts.skip_file_copy {
+        None
+    } else {
+        let files_dest = backup_dir.join("files");
+        let log_path = backup_dir.join("robocopy.log");
+        let copy = robocopy_xampp_files(&install.root, &files_dest, &log_path)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e.to_string()))?;
+        Some(FileCopySummary {
+            tool: "robocopy".into(),
+            exit_code: copy.exit_code,
+            log_path: log_path
+                .strip_prefix(&backup_dir)
+                .unwrap_or(&log_path)
+                .to_path_buf(),
+            dirs_copied: copy.dirs_copied,
+            files_copied: copy.files_copied,
+            files_skipped: copy.files_skipped,
+            files_failed: copy.files_failed,
+        })
+    };
+
+    let manifest = BackupManifest {
+        schema_version: BackupManifest::SCHEMA_VERSION,
+        created_at: Utc::now(),
+        xampp_root: install.root.clone(),
+        install_snapshot: install,
+        databases: records,
+        excluded_databases: opts.exclude_databases,
+        file_copy,
+        notes: vec![
+            "mysql/data was excluded from file copy; use SQL exports for databases.".into(),
+            "Set XAMPP_MIGRATE_DB_PASSWORD or pass --db-password for logical exports.".into(),
+        ],
+    };
+
+    manifest.save(&backup_dir)?;
+    Ok(manifest)
+}
+
+pub fn latest_backup_dir(work_root: &Path) -> Option<PathBuf> {
+    let backups = work_root.join("backups");
+    if !backups.is_dir() {
+        return None;
+    }
+    let mut dirs: Vec<PathBuf> = std::fs::read_dir(backups)
+        .ok()?
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| p.is_dir())
+        .collect();
+    dirs.sort();
+    dirs.pop()
+}

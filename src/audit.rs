@@ -1,0 +1,123 @@
+use chrono::Utc;
+use std::path::{Path, PathBuf};
+
+use crate::discover::{discover, scan_wordpress_sites};
+use crate::manifest::{AuditReport, Finding, FindingSeverity, WorkspaceLayout};
+use crate::phase::WorkflowStatus;
+
+pub fn run_audit(xampp_root: Option<&Path>, work_root: &Path) -> std::io::Result<AuditReport> {
+    let layout = WorkspaceLayout::new(work_root.to_path_buf());
+    layout.ensure_dirs()?;
+
+    let install = discover(xampp_root).map_err(|e| std::io::Error::new(std::io::ErrorKind::NotFound, e.to_string()))?;
+    let mut findings = Vec::new();
+    let mut workflow = WorkflowStatus::new();
+
+    findings.push(Finding {
+        severity: FindingSeverity::Info,
+        area: "install".into(),
+        message: format!("XAMPP root: {}", install.root.display()),
+    });
+
+    if install.apache.is_some() {
+        findings.push(Finding {
+            severity: FindingSeverity::Info,
+            area: "apache".into(),
+            message: install
+                .apache
+                .as_ref()
+                .map(|a| a.version_hint.clone())
+                .unwrap_or_default(),
+        });
+    } else {
+        findings.push(Finding {
+            severity: FindingSeverity::Blocker,
+            area: "apache".into(),
+            message: "httpd.exe not found".into(),
+        });
+        workflow.blockers.push("Apache binary missing".into());
+    }
+
+    if install.mysql.is_some() {
+        findings.push(Finding {
+            severity: FindingSeverity::Info,
+            area: "mysql".into(),
+            message: install
+                .mysql
+                .as_ref()
+                .map(|m| m.version_hint.clone())
+                .unwrap_or_default(),
+        });
+    } else {
+        findings.push(Finding {
+            severity: FindingSeverity::Blocker,
+            area: "mysql".into(),
+            message: "mysqld.exe not found".into(),
+        });
+        workflow.blockers.push("MariaDB/MySQL binary missing".into());
+    }
+
+    for svc in &install.services {
+        findings.push(Finding {
+            severity: FindingSeverity::Info,
+            area: "service".into(),
+            message: format!("{} — {} — {}", svc.name, svc.state, svc.image_path),
+        });
+    }
+
+    if install.detected_databases.is_empty() {
+        findings.push(Finding {
+            severity: FindingSeverity::Warn,
+            area: "database".into(),
+            message: "No user databases listed (server down or set XAMPP_MIGRATE_DB_PASSWORD for root)".into(),
+        });
+    } else {
+        findings.push(Finding {
+            severity: FindingSeverity::Info,
+            area: "database".into(),
+            message: format!(
+                "{} user database(s) visible via SHOW DATABASES",
+                install.detected_databases.len()
+            ),
+        });
+    }
+
+    let wp = scan_wordpress_sites(&install.htdocs);
+    findings.push(Finding {
+        severity: FindingSeverity::Info,
+        area: "wordpress".into(),
+        message: format!(
+            "{} WordPress site(s) with wp-config.php under htdocs",
+            wp.len()
+        ),
+    });
+
+    findings.push(Finding {
+        severity: FindingSeverity::Info,
+        area: "workspace".into(),
+        message: format!("Work root: {}", layout.work_root.display()),
+    });
+
+    if workflow.blockers.is_empty() {
+        workflow.advance_to(crate::phase::Phase::Plan);
+    }
+
+    Ok(AuditReport {
+        created_at: Utc::now(),
+        install,
+        workflow,
+        findings,
+    })
+}
+
+pub fn write_audit_report(report: &AuditReport, work_root: &Path) -> std::io::Result<PathBuf> {
+    let layout = WorkspaceLayout::new(work_root.to_path_buf());
+    layout.ensure_dirs()?;
+    let stamp = report.created_at.format("%Y%m%d-%H%M%S");
+    let dir = layout.reports.join(format!("Audit-{stamp}"));
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join("audit-report.json");
+    let json = serde_json::to_string_pretty(report)?;
+    std::fs::write(&path, json)?;
+    Ok(path)
+}

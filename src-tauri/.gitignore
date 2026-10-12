@@ -1,0 +1,3 @@
+# Covered by ../.gitignore (workspace target/ and gen/)
+/target/
+/gen/

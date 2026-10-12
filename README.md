@@ -1,0 +1,162 @@
+# xampp-migrate
+
+Windows CLI for **discovering** a XAMPP install, **auditing**, **planning**, **backing up**, **verifying**, **staging** a new official XAMPP build, **preparing** a read-only cutover report, and building a **config package** with path rewrites.
+
+It generalizes the PowerShell archive in the parent folder: manifests, SHA256 checks, Robocopy with `mysql\data` excluded, verified SourceForge ZIP staging, and explicit phases instead of hard-coded `D:\` paths.
+
+## Requirements
+
+- Windows 10/11
+- [Rust](https://rustup.rs/) 1.75+ (to build)
+- An existing XAMPP layout (`apache`, `mysql`, `php`, `htdocs`)
+- For database listing/backup: MariaDB/MySQL running and credentials via `XAMPP_MIGRATE_DB_PASSWORD` or `--db-password`
+- Network access for `stage` download (or supply `--archive-path`)
+
+## Build
+
+### CLI
+
+```powershell
+cd D:\dev\XAMPP-Upgrade\xampp-migrate
+cargo build --release -p xampp-migrate
+.\installer\build-release.ps1   # optional: copy to dist\
+```
+
+Binary: `target\release\xampp-migrate.exe`
+
+### Desktop app (Tauri)
+
+```powershell
+npm install
+npm run tauri:dev      # development
+npm run tauri:build    # release installer
+```
+
+See [docs/GUI.md](docs/GUI.md).
+
+## Install (local)
+
+```powershell
+cargo install --path . --force
+```
+
+## Recommended workflow
+
+```powershell
+$work = 'D:\xampp-migrate-work'
+
+xampp-migrate audit --work-root $work
+xampp-migrate plan --work-root $work
+
+$env:XAMPP_MIGRATE_DB_PASSWORD = 'your-root-password'
+xampp-migrate backup --work-root $work
+xampp-migrate verify --work-root $work
+
+# Partial backups need --allow-partial-backup on stage
+xampp-migrate stage --work-root $work --allow-partial-backup
+
+xampp-migrate prepare --work-root $work
+xampp-migrate config-package --work-root $work --target-root D:/xampp
+
+# Isolated test stack (staged tree only)
+xampp-migrate test isolate --work-root $work
+xampp-migrate test validate --work-root $work
+xampp-migrate test db-init --work-root $work
+xampp-migrate test db-start --work-root $work
+xampp-migrate test db-import --work-root $work
+xampp-migrate test apache-smoke --work-root $work
+xampp-migrate test db-stop --work-root $work
+
+xampp-migrate wordpress init-catalog --work-root $work
+xampp-migrate wordpress readiness --work-root $work
+xampp-migrate wordpress configure-db --work-root $work --site wp-clone-test
+xampp-migrate wordpress configure-db --work-root $work --site wp-clone-test --approve
+xampp-migrate wordpress prepare-http --work-root $work --site wp-clone-test --approve
+xampp-migrate rehearse --work-root $work --xampp-root D:\xampp
+
+xampp-migrate cutover plan --work-root $work --xampp-root D:\xampp
+xampp-migrate cutover gates --work-root $work --xampp-root D:\xampp
+xampp-migrate cutover backup-services --work-root $work
+# execute always stops: manual cutover only
+xampp-migrate cutover execute --work-root $work --xampp-root D:\xampp --approve
+```
+
+Interactive helper: `.\scripts\wizard.ps1`
+
+Use a local ZIP instead of download:
+
+```powershell
+xampp-migrate stage --work-root $work --archive-path 'D:\Downloads\xampp-windows-x64-8.2.12-0-VS16.zip' --allow-partial-backup
+```
+
+## Commands
+
+| Command | Purpose |
+|---------|---------|
+| `phases` | List migration phases |
+| `detect` | JSON install snapshot |
+| `audit` | Read-only audit report |
+| `plan` | Write `migration-plan.json` |
+| `backup` | SQL dumps + Robocopy files |
+| `verify` | Check manifest hashes |
+| `stage` | Verify ZIP SHA256, extract to `staged/xampp-8.2.12/` |
+| `prepare` | Compare live vs staged (read-only) |
+| `config-package` | Path-rewritten `php.ini`, `my.ini`, phpMyAdmin config |
+| `test isolate` | Staged Apache 8080 + MariaDB 3307 config |
+| `test validate` | Config checks + `httpd -t` |
+| `test db-init` / `db-start` / `db-stop` | Isolated MariaDB under `isolated-mariadb/` |
+| `test db-import` | Load backup SQL into test DB on 3307 |
+| `test apache-smoke` | Short-lived HTTP check on 8080 |
+| `wordpress scan` | Inventory `wp-config.php` sites + rollout status |
+| `wordpress readiness` / `configure-db` / `prepare-http` | Staged rollout (preview unless `--approve`) |
+| `rehearse` | Read-only cutover checklist |
+| `cutover plan` / `gates` / `backup-services` | Cutover prep |
+| `cutover wizard list-steps` | Wizard step list + default mode |
+| `cutover wizard start` | New `cutover-wizard-session.json` |
+| `cutover wizard run` | Run current (or `--step`) wizard step |
+| `cutover wizard status` / `write-profile` | Session JSON / assembly profile template |
+
+Desktop app: [docs/GUI.md](docs/GUI.md). Guided cutover: [docs/CUTOVER_WIZARD.md](docs/CUTOVER_WIZARD.md).
+
+## Workspace layout
+
+```
+work-root/
+  migration-plan.json
+  cutover-wizard-session.json
+  cutover-wizard/assembly-profile.json
+  cutover-wizard/promotion-preview/
+  mysql-data-recovery/            # cold datadir copy (wizard step)
+  backups/<timestamp>/...
+  staged/xampp-8.2.12/xampp/    # after stage
+  reports/
+    Audit-*/
+    Stage-*/
+    Prepare-*/
+    ConfigPackage-*/
+```
+
+## Roadmap
+
+See [docs/FEATURE_MATRIX.md](docs/FEATURE_MATRIX.md).
+
+## Safety
+
+- **Stage** only downloads/extracts beside your install; it does not register services or replace production paths.
+- **Config package** writes under `reports/`; it does not install files into production.
+- **Cutover wizard** defaults to dry-run on production; enable reads/writes only with explicit flags (see CUTOVER_WIZARD.md).
+- **Legacy `cutover execute`** remains blocked.
+- Do not treat SQL verification as a restore test. Use `mysql-data-recovery` (wizard cold snapshot) for DR planning.
+
+### Example: safe wizard dry run (CLI)
+
+```powershell
+$w = 'D:\xampp-migrate-work'
+xampp-migrate cutover wizard start --work-root $w --xampp-root D:\xampp
+xampp-migrate cutover wizard run --work-root $w
+# repeat run until complete; production steps print planned_commands only
+```
+
+## License
+
+MIT

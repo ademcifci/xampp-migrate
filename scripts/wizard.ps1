@@ -1,0 +1,36 @@
+# Interactive wrapper around xampp-migrate CLI (staged / work-root only by default).
+param(
+    [string]$Exe = "",
+    [string]$WorkRoot = "D:\xampp-migrate-work",
+    [string]$XamppRoot = "",
+    [switch]$CutoverWizard
+)
+
+$ErrorActionPreference = "Stop"
+if (-not $Exe) {
+    $built = Join-Path $PSScriptRoot "..\target\release\xampp-migrate.exe"
+    $Exe = if (Test-Path $built) { $built } else { "xampp-migrate" }
+}
+
+function Invoke-Migrate([string[]]$Args) {
+    & $Exe @Args
+    if ($LASTEXITCODE -ne 0) { throw "xampp-migrate failed: $Args" }
+}
+
+$common = @("--work-root", $WorkRoot)
+if ($XamppRoot) { $common += @("--xampp-root", $XamppRoot) }
+
+if ($CutoverWizard) {
+    Write-Host "Cutover wizard (production dry-run unless you pass allow flags)" -ForegroundColor Cyan
+    Invoke-Migrate @("cutover", "wizard", "start") + $common
+    Write-Host "Run: $Exe cutover wizard run $($common -join ' ')" -ForegroundColor Yellow
+    exit 0
+}
+
+Write-Host "XAMPP migrate wizard (read-only / staged only)" -ForegroundColor Cyan
+Invoke-Migrate @("audit") + $common
+Invoke-Migrate @("plan") + $common
+Write-Host "`nNext: backup, verify, stage, test isolate, wordpress rollout" -ForegroundColor Yellow
+Invoke-Migrate @("cutover", "gates") + $common
+Write-Host "Optional: cutover wizard — .\wizard.ps1 -CutoverWizard" -ForegroundColor Yellow
+Write-Host "Done. Review reports under $WorkRoot\reports" -ForegroundColor Green

@@ -1,0 +1,59 @@
+mod commands;
+mod settings_store;
+mod state;
+
+use state::{AppSettings, AppState};
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let initial = settings_store::load(&AppSettings::default().work_root)
+        .unwrap_or_else(AppSettings::default);
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .manage(AppState {
+            settings: std::sync::Mutex::new(initial),
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::get_settings,
+            commands::set_settings,
+            commands::pick_folder,
+            commands::pick_zip_file,
+            commands::list_xampp_services,
+            commands::list_phases,
+            commands::detect_install,
+            commands::run_audit_cmd,
+            commands::run_plan_cmd,
+            commands::run_rehearsal_cmd,
+            commands::run_cutover_gates,
+            commands::run_cutover_plan,
+            commands::run_backup_cmd,
+            commands::run_latest_backup_path,
+            commands::run_verify_cmd,
+            commands::run_stage_cmd,
+            commands::run_prepare_cmd,
+            commands::run_isolate_cmd,
+            commands::run_validate_cmd,
+            commands::run_db_init_cmd,
+            commands::run_db_start_cmd,
+            commands::run_db_stop_cmd,
+            commands::run_db_import_cmd,
+            commands::run_apache_smoke_cmd,
+            commands::run_wordpress_scan,
+            commands::run_wordpress_readiness,
+            commands::run_wordpress_init_catalog,
+            commands::run_wordpress_configure_db,
+            commands::run_wordpress_prepare_http,
+            commands::run_config_package,
+            commands::run_service_backup,
+            commands::run_port_check,
+            commands::run_cutover_execute,
+            commands::cutover_wizard_list_steps,
+            commands::cutover_wizard_get_session,
+            commands::cutover_wizard_start,
+            commands::cutover_wizard_run_current,
+            commands::cutover_wizard_write_profile,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}

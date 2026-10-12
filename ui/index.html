@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>XAMPP Migrate</title>
+    <link rel="stylesheet" href="/src/styles.css" />
+  </head>
+  <body>
+    <div class="app">
+      <header>
+        <h1>XAMPP Migrate</h1>
+        <p class="subtitle">Guided backup, staging, and cutover preparation for Windows XAMPP</p>
+      </header>
+
+      <section class="card">
+        <h2>Paths</h2>
+        <label>
+          Work root
+          <div class="path-row">
+            <input id="work-root" type="text" />
+            <button type="button" class="browse" data-target="work-root">Browse…</button>
+          </div>
+        </label>
+        <label>
+          XAMPP root (optional)
+          <div class="path-row">
+            <input id="xampp-root" type="text" placeholder="Auto-detect if empty" />
+            <button type="button" class="browse" data-target="xampp-root">Browse…</button>
+          </div>
+        </label>
+        <label>
+          Staged version
+          <input id="staged-version" type="text" value="8.2.12" />
+        </label>
+        <label>
+          Rollback path
+          <div class="path-row">
+            <input id="rollback-root" type="text" />
+            <button type="button" class="browse" data-target="rollback-root">Browse…</button>
+          </div>
+        </label>
+        <label class="checkbox">
+          <input id="allow-partial-backup" type="checkbox" checked />
+          Allow staging when backup is partial (matches CLI <code>--allow-partial-backup</code>)
+        </label>
+        <label>
+          MariaDB root password (session only, not saved)
+          <input id="db-password" type="password" autocomplete="off" />
+        </label>
+        <label class="checkbox">
+          <input id="allow-production-readonly" type="checkbox" />
+          Allow reading production paths (cold DB snapshot, <code>httpd -t</code>) — no writes; optional <code>XAMPP_MIGRATE_ALLOW_PRODUCTION_READS=1</code>
+        </label>
+        <label class="checkbox danger">
+          <input id="allow-production-cutover" type="checkbox" />
+          Allow production cutover writes (requires <code>XAMPP_MIGRATE_ALLOW_PRODUCTION_WRITES=1</code> at launch; default off)
+        </label>
+        <button id="save-settings" type="button">Save settings</button>
+      </section>
+
+      <nav class="tabs" role="tablist" aria-label="Workflow">
+        <button type="button" class="tab active" data-tab="discover" role="tab">Discover</button>
+        <button type="button" class="tab" data-tab="backup" role="tab">Backup &amp; stage</button>
+        <button type="button" class="tab" data-tab="test" role="tab">Test stack</button>
+        <button type="button" class="tab" data-tab="wordpress" role="tab">WordPress</button>
+        <button type="button" class="tab" data-tab="cutover" role="tab">Cutover</button>
+        <button type="button" class="tab" data-tab="wizard" role="tab">Cutover wizard</button>
+      </nav>
+
+      <section class="card tab-panel active" id="panel-discover" role="tabpanel">
+        <h2>Discover &amp; plan</h2>
+        <div class="button-row">
+          <button id="btn-detect" type="button">Detect install</button>
+          <button id="btn-audit" type="button">Run audit</button>
+          <button id="btn-migration-plan" type="button">Write migration plan</button>
+          <button id="btn-phases" type="button">List phases</button>
+          <button id="btn-ports" type="button">Check ports</button>
+        </div>
+      </section>
+
+      <section class="card tab-panel" id="panel-backup" role="tabpanel" hidden>
+        <h2>Backup &amp; stage</h2>
+        <label>
+          Backup folder (verify / stage / import)
+          <div class="path-row">
+            <input id="backup-path" type="text" placeholder="Latest under work root if empty" />
+            <button type="button" class="browse" data-target="backup-path">Browse…</button>
+            <button id="btn-use-latest-backup" type="button" class="secondary">Use latest</button>
+          </div>
+        </label>
+        <label>
+          Include databases (comma-separated)
+          <input id="backup-databases" type="text" placeholder="Empty = all detected user DBs" />
+        </label>
+        <label>
+          Exclude databases (comma-separated)
+          <input id="backup-exclude-databases" type="text" placeholder="Optional" />
+        </label>
+        <label class="checkbox">
+          <input id="skip-file-copy" type="checkbox" />
+          Skip XAMPP file copy (<code>--skip-file-copy</code>, SQL export only)
+        </label>
+        <label>
+          Stage from local ZIP (optional)
+          <div class="path-row">
+            <input id="stage-archive-path" type="text" placeholder="Empty = download official ZIP" />
+            <button type="button" class="pick-zip" data-target="stage-archive-path">Browse…</button>
+          </div>
+        </label>
+        <label class="checkbox">
+          <input id="skip-stage-backup-check" type="checkbox" />
+          Skip backup verification when staging (<code>--skip-backup-check</code>)
+        </label>
+        <label>
+          Windows service names for backup (comma-separated)
+          <input id="service-backup-names" type="text" placeholder="Empty = Apache2.4, mysql" />
+        </label>
+        <div class="button-row">
+          <button id="btn-backup" type="button">Run backup</button>
+          <button id="btn-verify" type="button">Verify backup</button>
+          <button id="btn-stage" type="button">Stage XAMPP</button>
+          <button id="btn-prepare" type="button">Prepare (compare)</button>
+          <button id="btn-config-package" type="button">Build config package</button>
+          <button id="btn-service-backup" type="button">Backup Windows services</button>
+          <button id="btn-list-services" type="button" class="secondary">List XAMPP services</button>
+        </div>
+        <p class="hint">Backup and stage can take a long time; the UI stays responsive while they run.</p>
+      </section>
+
+      <section class="card tab-panel" id="panel-test" role="tabpanel" hidden>
+        <h2>Isolated test stack</h2>
+        <div class="button-row">
+          <button id="btn-isolate" type="button">Isolate staged configs</button>
+          <button id="btn-validate" type="button">Validate configs</button>
+          <button id="btn-db-init" type="button">Init test database</button>
+          <button id="btn-db-start" type="button">Start test MariaDB</button>
+          <button id="btn-db-stop" type="button">Stop test MariaDB</button>
+          <button id="btn-db-import" type="button">Import latest backup SQL</button>
+          <button id="btn-apache-smoke" type="button">Apache smoke test</button>
+        </div>
+        <p class="hint">Uses ports 3307 (MariaDB) and 8080 (Apache). Run isolate before smoke test.</p>
+      </section>
+
+      <section class="card tab-panel" id="panel-wordpress" role="tabpanel" hidden>
+        <h2>WordPress</h2>
+        <label>
+          Site folder (under htdocs)
+          <input id="wp-site" type="text" placeholder="e.g. mysite" />
+        </label>
+        <label class="checkbox">
+          <input id="wp-live-scan" type="checkbox" />
+          Scan live production htdocs (default: staged tree)
+        </label>
+        <label class="checkbox">
+          <input id="wp-approve" type="checkbox" />
+          Apply changes (unchecked = preview only)
+        </label>
+        <div class="button-row">
+          <button id="btn-wp-scan" type="button">Scan sites</button>
+          <button id="btn-wp-catalog" type="button">Export catalog JSON</button>
+          <button id="btn-wp-readiness" type="button">Rollout readiness</button>
+          <button id="btn-wp-configure-db" type="button">Configure DB user</button>
+          <button id="btn-wp-prepare-http" type="button">Prepare HTTP rollout</button>
+        </div>
+      </section>
+
+      <section class="card tab-panel" id="panel-wizard" role="tabpanel" hidden>
+        <h2>Guided cutover wizard</h2>
+        <p class="hint safe-banner">
+          Safe mode: production XAMPP is <strong>not</strong> modified unless you enable production cutover in Paths and set
+          <code>XAMPP_MIGRATE_ALLOW_PRODUCTION_WRITES=1</code> before launching the app.
+        </p>
+        <div class="button-row">
+          <button id="btn-wizard-start" type="button">Start / reset session</button>
+          <button id="btn-wizard-refresh" type="button" class="secondary">Refresh session</button>
+          <button id="btn-wizard-run" type="button">Run current step</button>
+          <button id="btn-wizard-profile" type="button" class="secondary">Write default assembly profile</button>
+        </div>
+        <ol id="wizard-steps" class="wizard-steps"></ol>
+      </section>
+
+      <section class="card tab-panel" id="panel-cutover" role="tabpanel" hidden>
+        <h2>Cutover readiness</h2>
+        <div class="button-row">
+          <button id="btn-rehearse" type="button">Rehearse</button>
+          <button id="btn-gates" type="button">Cutover gates</button>
+          <button id="btn-plan" type="button">Cutover plan</button>
+          <button id="btn-cutover-why-blocked" type="button" class="secondary">Why execute is blocked</button>
+        </div>
+        <p class="hint">Automated production cutover is intentionally blocked; use the plan and manual steps.</p>
+      </section>
+
+      <section class="card">
+        <h2>Output</h2>
+        <p id="status" class="status" aria-live="polite"></p>
+        <pre id="output" aria-live="polite"></pre>
+      </section>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
