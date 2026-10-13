@@ -9,7 +9,7 @@ It generalizes the PowerShell archive in the parent folder: manifests, SHA256 ch
 - Windows 10/11
 - [Rust](https://rustup.rs/) 1.75+ (to build)
 - An existing XAMPP layout (`apache`, `mysql`, `php`, `htdocs`)
-- For database listing/backup: MariaDB/MySQL running and credentials via `XAMPP_MIGRATE_DB_PASSWORD` or `--db-password`
+- For database listing/backup: MariaDB/MySQL running and credentials via the `XAMPP_MIGRATE_DB_PASSWORD` env var (no `--db-password` CLI flag, so the password never sits in plaintext in this process's own command line)
 - Network access for `stage` download (or supply `--archive-path`)
 
 ## Build

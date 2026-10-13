@@ -357,14 +357,20 @@ fn run_promote_tree(
         .work_root
         .join("cutover-wizard")
         .join("promote-to-production-robocopy.log");
-    let result = robocopy_mirror(&preview, prod, &log)?;
-    require_complete_copy(&result, "promote preview to production")?;
+    mirror_or_incomplete(
+        session,
+        robocopy_mirror(&preview, prod, &log),
+        "promote preview to production",
+    )?;
     let db_log = session
         .work_root
         .join("cutover-wizard")
         .join("promote-to-production-db-robocopy.log");
-    let db_result = robocopy_mirror(&db_snapshot, &prod.join("mysql").join("data"), &db_log)?;
-    require_complete_copy(&db_result, "restore mysql/data from cold snapshot")?;
+    mirror_or_incomplete(
+        session,
+        robocopy_mirror(&db_snapshot, &prod.join("mysql").join("data"), &db_log),
+        "restore mysql/data from cold snapshot",
+    )?;
     let snapshot_age = snapshot_newest_mtime(&db_snapshot)
         .map(|t| format!("{}", chrono::DateTime::<Utc>::from(t).format("%Y-%m-%d %H:%M:%S UTC")))
         .unwrap_or_else(|| "unknown".into());
@@ -395,6 +401,66 @@ fn require_complete_copy(result: &RobocopyResult, what: &str) -> Result<()> {
         )));
     }
     Ok(())
+}
+
+/// Writes `cutover-wizard/promote-incomplete.json` recording which step of
+/// the production swap failed. Separate from the session file so a GUI (or
+/// the next `Status`/session load) can detect this exact state — production
+/// already renamed away from its pre-cutover tree but not fully repopulated
+/// — and keep warning about it even across restarts, rather than relying on
+/// the operator having seen the one-time error text.
+fn write_promote_incomplete_marker(
+    session: &CutoverWizardSession,
+    failed_step: &str,
+    detail: &str,
+) -> Option<PathBuf> {
+    let path = session
+        .work_root
+        .join("cutover-wizard")
+        .join("promote-incomplete.json");
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).ok()?;
+    }
+    let marker = serde_json::json!({
+        "at": Utc::now(),
+        "failed_step": failed_step,
+        "detail": detail,
+        "action_required": "Production has been renamed to the rollback path but not fully \
+            repopulated. Do not start production services. Run RollbackProduction now.",
+    });
+    std::fs::write(&path, serde_json::to_string_pretty(&marker).ok()?).ok()?;
+    Some(path)
+}
+
+/// After the point of no return (`rename(prod, rollback)`), any failure
+/// copying the preview tree or mysql/data back into `prod` leaves production
+/// half-promoted. Wrap each post-rename copy so that failure here is
+/// unmistakable — distinct wording, an explicit "do not start production"
+/// instruction, and a durable marker file — rather than a generic robocopy
+/// error that looks the same as any other failed step.
+fn mirror_or_incomplete(
+    session: &CutoverWizardSession,
+    result: Result<RobocopyResult>,
+    what: &str,
+) -> Result<RobocopyResult> {
+    fn incomplete_error(
+        session: &CutoverWizardSession,
+        what: &str,
+        detail: String,
+    ) -> MigrateError {
+        let marker = write_promote_incomplete_marker(session, what, &detail);
+        let marker_note = marker
+            .map(|p| format!(" Details recorded at {}.", p.display()))
+            .unwrap_or_default();
+        MigrateError::GateBlocked(format!(
+            "production is swapped but incomplete: {what} failed ({detail}). \
+             Do NOT start production services — run \"Rollback production\" now.{marker_note}"
+        ))
+    }
+
+    let result = result.map_err(|e| incomplete_error(session, what, e.to_string()))?;
+    require_complete_copy(&result, what).map_err(|e| incomplete_error(session, what, e.to_string()))?;
+    Ok(result)
 }
 
 /// True if production was stopped again (`last_stop`) more recently than the
@@ -723,6 +789,81 @@ mod tests {
         let msg = err.to_string();
         assert!(msg.contains("cold DB snapshot"));
         assert!(msg.contains('3'));
+    }
+
+    /// Session with a unique scratch `work_root` under the OS temp dir, so
+    /// marker-file tests don't collide with each other or with a real
+    /// work-root. Callers are responsible for cleaning it up.
+    fn temp_session(tag: &str) -> CutoverWizardSession {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let work_root = std::env::temp_dir().join(format!("xampp-migrate-test-{tag}-{nanos}"));
+        CutoverWizardSession {
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+            work_root,
+            production_root: PathBuf::from("P"),
+            staged_version: "8.2.12".into(),
+            rollback_root: PathBuf::from("R"),
+            current_step: WizardStepId::PromoteTree,
+            history: Vec::new(),
+            production_writes_enabled: true,
+            promote_live_completed: false,
+        }
+    }
+
+    fn marker_path(session: &CutoverWizardSession) -> PathBuf {
+        session
+            .work_root
+            .join("cutover-wizard")
+            .join("promote-incomplete.json")
+    }
+
+    #[test]
+    fn mirror_or_incomplete_blocks_and_writes_marker_on_partial_copy() {
+        let session = temp_session("partial-copy");
+        let err = mirror_or_incomplete(
+            &session,
+            Ok(robocopy_result(Some(2))),
+            "promote preview to production",
+        )
+        .expect_err("should block on failed files");
+        let msg = err.to_string();
+        assert!(msg.contains("Rollback production"), "{msg}");
+        assert!(msg.contains("promote preview to production"), "{msg}");
+        assert!(marker_path(&session).is_file());
+        let _ = std::fs::remove_dir_all(&session.work_root);
+    }
+
+    #[test]
+    fn mirror_or_incomplete_blocks_and_writes_marker_on_robocopy_error() {
+        let session = temp_session("robocopy-error");
+        let err = mirror_or_incomplete(
+            &session,
+            Err(MigrateError::Other("robocopy.exe not found".into())),
+            "restore mysql/data from cold snapshot",
+        )
+        .expect_err("should propagate robocopy failure");
+        let msg = err.to_string();
+        assert!(msg.contains("Rollback production"), "{msg}");
+        assert!(msg.contains("robocopy.exe not found"), "{msg}");
+        assert!(marker_path(&session).is_file());
+        let _ = std::fs::remove_dir_all(&session.work_root);
+    }
+
+    #[test]
+    fn mirror_or_incomplete_passes_through_on_success_without_marker() {
+        let session = temp_session("success");
+        let result = mirror_or_incomplete(
+            &session,
+            Ok(robocopy_result(Some(0))),
+            "promote preview to production",
+        );
+        assert!(result.is_ok());
+        assert!(!marker_path(&session).exists());
+        let _ = std::fs::remove_dir_all(&session.work_root);
     }
 
     #[test]

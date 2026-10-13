@@ -4,6 +4,7 @@ use std::process::Command;
 
 use crate::error::{MigrateError, Result};
 
+#[derive(Debug)]
 pub struct RobocopyResult {
     pub exit_code: i32,
     pub log_path: PathBuf,

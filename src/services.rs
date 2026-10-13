@@ -74,9 +74,14 @@ pub fn backup_services(work_root: &Path, service_names: &[String]) -> Result<Ser
 }
 
 /// Rejects names that could escape `backup_dir` when joined into a file path
-/// (e.g. `--service "../../elsewhere"`). Mirrors `backup::is_safe_db_name`.
+/// (e.g. `--service "../../elsewhere"`), or that `sc.exe` could otherwise
+/// misparse as a flag rather than a positional service name. Mirrors
+/// `backup::is_safe_db_name`.
 fn is_safe_service_name(name: &str) -> bool {
-    !name.is_empty() && !name.contains(['\\', '/']) && !name.contains("..")
+    !name.is_empty()
+        && !name.contains(['\\', '/'])
+        && !name.contains("..")
+        && !name.starts_with('-')
 }
 
 pub fn service_backup_exists(work_root: &Path) -> bool {
@@ -127,6 +132,15 @@ mod tests {
     #[test]
     fn rejects_empty_name() {
         assert!(!is_safe_service_name(""));
+    }
+
+    #[test]
+    fn rejects_leading_dash() {
+        // sc.exe takes the service name as a positional argument, but
+        // reject this anyway for consistency with is_safe_db_name and in
+        // case this value is ever reused somewhere flag parsing applies.
+        assert!(!is_safe_service_name("-verbose"));
+        assert!(!is_safe_service_name("--help"));
     }
 
     #[test]

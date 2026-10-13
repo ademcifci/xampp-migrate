@@ -61,8 +61,6 @@ enum Commands {
     Backup {
         #[arg(long)]
         skip_file_copy: bool,
-        #[arg(long)]
-        db_password: Option<String>,
         /// Only these databases (default: all visible user DBs)
         #[arg(long)]
         database: Vec<String>,
@@ -231,8 +229,6 @@ enum TestCommands {
         staged_version: String,
         #[arg(long)]
         backup_path: Option<PathBuf>,
-        #[arg(long)]
-        db_password: Option<String>,
     },
     /// Foreground Apache smoke test on 127.0.0.1:8080
     ApacheSmoke {
@@ -258,8 +254,6 @@ enum WordpressCommands {
         staged_version: String,
         #[arg(long)]
         site: Option<String>,
-        #[arg(long)]
-        db_password: Option<String>,
     },
     /// Preview or apply dedicated DB user + staged wp-config (requires --approve)
     ConfigureDb {
@@ -267,8 +261,6 @@ enum WordpressCommands {
         site: String,
         #[arg(long, default_value = "8.2.12")]
         staged_version: String,
-        #[arg(long)]
-        db_password: Option<String>,
         #[arg(long)]
         approve: bool,
     },
@@ -323,17 +315,20 @@ fn main() -> anyhow::Result<()> {
         }
         Commands::Backup {
             skip_file_copy,
-            db_password,
             database,
             exclude_database,
         } => {
+            // No --db-password flag: a CLI arg would sit in plaintext in this
+            // process's own command line for as long as it runs (visible via
+            // `Get-CimInstance Win32_Process` etc.). Use the env var instead;
+            // run_backup falls back to it internally.
             let manifest = run_backup(BackupOptions {
                 xampp_root: cli.xampp_root,
                 work_root: cli.work_root.clone(),
                 databases: database,
                 exclude_databases: exclude_database,
                 skip_file_copy,
-                db_password,
+                db_password: None,
             })?;
             let backup_dir = latest_backup_dir(&cli.work_root)
                 .ok_or_else(|| anyhow::anyhow!("backup dir not found after backup completed"))?;
@@ -451,13 +446,11 @@ fn main() -> anyhow::Result<()> {
                 TestCommands::DbImport {
                     staged_version,
                     backup_path,
-                    db_password,
                 } => {
                     let dir = backup_path
                         .or_else(|| latest_backup_dir(&cli.work_root))
                         .ok_or_else(|| anyhow::anyhow!("no backup folder"))?;
-                    let pw = db_password
-                        .or_else(|| std::env::var("XAMPP_MIGRATE_DB_PASSWORD").ok());
+                    let pw = std::env::var("XAMPP_MIGRATE_DB_PASSWORD").ok();
                     let names = import_backup_sql(
                         &cli.work_root,
                         &staged_version,
@@ -508,10 +501,8 @@ fn main() -> anyhow::Result<()> {
                 WordpressCommands::Readiness {
                     staged_version,
                     site,
-                    db_password,
                 } => {
-                    let pw = db_password
-                        .or_else(|| std::env::var("XAMPP_MIGRATE_DB_PASSWORD").ok());
+                    let pw = std::env::var("XAMPP_MIGRATE_DB_PASSWORD").ok();
                     let rows = rollout_readiness(
                         &cli.work_root,
                         &staged_version,
@@ -531,11 +522,9 @@ fn main() -> anyhow::Result<()> {
                 WordpressCommands::ConfigureDb {
                     site,
                     staged_version,
-                    db_password,
                     approve,
                 } => {
-                    let pw = db_password
-                        .or_else(|| std::env::var("XAMPP_MIGRATE_DB_PASSWORD").ok());
+                    let pw = std::env::var("XAMPP_MIGRATE_DB_PASSWORD").ok();
                     let report = configure_site_db(
                         &cli.work_root,
                         &staged_version,
