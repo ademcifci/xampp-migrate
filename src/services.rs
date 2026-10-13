@@ -33,6 +33,14 @@ pub fn backup_services(work_root: &Path, service_names: &[String]) -> Result<Ser
         service_names.to_vec()
     };
 
+    for name in &names {
+        if !is_safe_service_name(name) {
+            return Err(MigrateError::Other(format!(
+                "invalid service name '{name}' (path separators not allowed)"
+            )));
+        }
+    }
+
     let backup_dir = WorkspaceLayout::new(work_root.to_path_buf()).work_root.join("service-backup");
     std::fs::create_dir_all(&backup_dir)?;
 
@@ -63,6 +71,12 @@ pub fn backup_services(work_root: &Path, service_names: &[String]) -> Result<Ser
         serde_json::to_string_pretty(&report)?,
     )?;
     Ok(report)
+}
+
+/// Rejects names that could escape `backup_dir` when joined into a file path
+/// (e.g. `--service "../../elsewhere"`). Mirrors `backup::is_safe_db_name`.
+fn is_safe_service_name(name: &str) -> bool {
+    !name.is_empty() && !name.contains(['\\', '/']) && !name.contains("..")
 }
 
 pub fn service_backup_exists(work_root: &Path) -> bool {
@@ -96,4 +110,28 @@ fn extract_image_path(sc_qc: &str) -> String {
         }
     }
     String::new()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_path_traversal_attempts() {
+        assert!(!is_safe_service_name("../evil"));
+        assert!(!is_safe_service_name("..\\evil"));
+        assert!(!is_safe_service_name("a/b"));
+        assert!(!is_safe_service_name("a\\b"));
+    }
+
+    #[test]
+    fn rejects_empty_name() {
+        assert!(!is_safe_service_name(""));
+    }
+
+    #[test]
+    fn accepts_ordinary_service_names() {
+        assert!(is_safe_service_name("Apache2.4"));
+        assert!(is_safe_service_name("mysql"));
+    }
 }

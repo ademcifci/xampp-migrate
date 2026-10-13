@@ -224,6 +224,19 @@ pub fn step_completed(session: &CutoverWizardSession, step: WizardStepId) -> boo
         .unwrap_or(false)
 }
 
+/// Timestamp of the most recent *completed* record of `step`, if any (not a
+/// dry run, not skipped, not failed). Used to detect production having been
+/// stopped again more recently than a dependent step (e.g. the cold DB
+/// snapshot) last completed, which signals that step needs to be re-run.
+pub fn last_completed_at(session: &CutoverWizardSession, step: WizardStepId) -> Option<DateTime<Utc>> {
+    session
+        .history
+        .iter()
+        .rev()
+        .find(|r| r.step == step && matches!(r.outcome, StepOutcome::Completed))
+        .map(|r| r.at)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -286,5 +299,38 @@ mod tests {
             record(WizardStepId::StopProductionServices, StepOutcome::Failed),
         ]);
         assert!(!step_completed(&session, WizardStepId::StopProductionServices));
+    }
+
+    fn record_at(step: WizardStepId, outcome: StepOutcome, at: DateTime<Utc>) -> StepRecord {
+        StepRecord {
+            step,
+            outcome,
+            at,
+            summary: String::new(),
+            report_path: None,
+        }
+    }
+
+    #[test]
+    fn last_completed_at_is_none_when_step_never_completed() {
+        let session = session_with_history(vec![]);
+        assert!(last_completed_at(&session, WizardStepId::ColdDbSnapshot).is_none());
+
+        let session = session_with_history(vec![record(
+            WizardStepId::ColdDbSnapshot,
+            StepOutcome::DryRun,
+        )]);
+        assert!(last_completed_at(&session, WizardStepId::ColdDbSnapshot).is_none());
+    }
+
+    #[test]
+    fn last_completed_at_returns_timestamp_of_most_recent_completion() {
+        let t1 = Utc::now();
+        let t2 = t1 + chrono::Duration::seconds(60);
+        let session = session_with_history(vec![
+            record_at(WizardStepId::ColdDbSnapshot, StepOutcome::Completed, t1),
+            record_at(WizardStepId::ColdDbSnapshot, StepOutcome::Completed, t2),
+        ]);
+        assert_eq!(last_completed_at(&session, WizardStepId::ColdDbSnapshot), Some(t2));
     }
 }

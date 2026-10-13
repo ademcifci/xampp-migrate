@@ -10,10 +10,11 @@ use crate::cutover_wizard::safety::{
     require_production_writes,
 };
 use crate::cutover_wizard::session::{
-    CutoverWizardSession, StepOutcome, WizardStepId, record_step, save_session, step_completed,
+    last_completed_at, CutoverWizardSession, StepOutcome, WizardStepId, record_step, save_session,
+    step_completed,
 };
 use crate::error::{MigrateError, Result};
-use crate::jobs::{robocopy_mirror, robocopy_xampp_files};
+use crate::jobs::{robocopy_mirror, robocopy_xampp_files, RobocopyResult};
 use crate::ports::is_port_free;
 use crate::stage::staged_xampp_root;
 use crate::test_db::stop_test_database;
@@ -312,7 +313,8 @@ fn run_promote_tree(
             .work_root
             .join("cutover-wizard")
             .join("promote-htdocs-resync-robocopy.log");
-        robocopy_mirror(&prod.join("htdocs"), &preview.join("htdocs"), &htdocs_resync_log)?;
+        let result = robocopy_mirror(&prod.join("htdocs"), &preview.join("htdocs"), &htdocs_resync_log)?;
+        require_complete_copy(&result, "htdocs resync from production")?;
     }
     let missing_entries = missing_htdocs_entries(&prod.join("htdocs"), &preview.join("htdocs"));
     if !missing_entries.is_empty() {
@@ -332,6 +334,22 @@ fn run_promote_tree(
             db_snapshot.display()
         )));
     }
+    if !is_port_free(3306) {
+        return Err(MigrateError::GateBlocked(
+            "production MariaDB is listening on 3306 again; it must stay stopped from \
+             Cold DB snapshot through Promote tree, or the snapshot is stale — re-run \
+             Cold DB snapshot after stopping it".into(),
+        ));
+    }
+    let last_stop = last_completed_at(session, WizardStepId::StopProductionServices);
+    let last_snapshot = last_completed_at(session, WizardStepId::ColdDbSnapshot);
+    if snapshot_is_stale(last_stop, last_snapshot) {
+        return Err(MigrateError::GateBlocked(
+            "production was stopped again after the cold DB snapshot was taken in this \
+             session; re-run Cold DB snapshot so it reflects the current maintenance \
+             window".into(),
+        ));
+    }
     std::fs::rename(prod, rollback)?;
     session.promote_live_completed = true;
     save_session(session)?;
@@ -339,12 +357,14 @@ fn run_promote_tree(
         .work_root
         .join("cutover-wizard")
         .join("promote-to-production-robocopy.log");
-    robocopy_mirror(&preview, prod, &log)?;
+    let result = robocopy_mirror(&preview, prod, &log)?;
+    require_complete_copy(&result, "promote preview to production")?;
     let db_log = session
         .work_root
         .join("cutover-wizard")
         .join("promote-to-production-db-robocopy.log");
-    robocopy_mirror(&db_snapshot, &prod.join("mysql").join("data"), &db_log)?;
+    let db_result = robocopy_mirror(&db_snapshot, &prod.join("mysql").join("data"), &db_log)?;
+    require_complete_copy(&db_result, "restore mysql/data from cold snapshot")?;
     let snapshot_age = snapshot_newest_mtime(&db_snapshot)
         .map(|t| format!("{}", chrono::DateTime::<Utc>::from(t).format("%Y-%m-%d %H:%M:%S UTC")))
         .unwrap_or_else(|| "unknown".into());
@@ -358,6 +378,36 @@ fn run_promote_tree(
         report_path: None,
         planned_commands: planned,
     })
+}
+
+/// Robocopy's own exit code is 0-7 ("success", possibly with skipped/failed
+/// files) even when individual files failed to copy — locked handles,
+/// transient I/O — so `run_robocopy` returning `Ok` is not the same as every
+/// file actually landing. Callers that feed the result straight into a
+/// production swap must check this explicitly rather than trust the exit
+/// code alone.
+fn require_complete_copy(result: &RobocopyResult, what: &str) -> Result<()> {
+    let failed = result.files_failed.unwrap_or(0);
+    if failed > 0 {
+        return Err(MigrateError::GateBlocked(format!(
+            "{what}: robocopy reported {failed} failed file(s); see {}",
+            result.log_path.display()
+        )));
+    }
+    Ok(())
+}
+
+/// True if production was stopped again (`last_stop`) more recently than the
+/// cold DB snapshot was taken (`last_snapshot`) — i.e. the snapshot predates
+/// the current maintenance window and may be missing writes made while
+/// production was briefly live again. `None` for either side (step never
+/// completed in this session) is not itself a staleness signal; the
+/// `snapshot_has_data` directory check already covers "no snapshot at all".
+fn snapshot_is_stale(
+    last_stop: Option<chrono::DateTime<Utc>>,
+    last_snapshot: Option<chrono::DateTime<Utc>>,
+) -> bool {
+    matches!((last_stop, last_snapshot), (Some(stop), Some(snap)) if snap < stop)
 }
 
 fn missing_htdocs_entries(prod_htdocs: &std::path::Path, preview_htdocs: &std::path::Path) -> Vec<String> {
@@ -643,4 +693,56 @@ pub struct StepDescription {
     pub touches_production: bool,
     pub reads_production: bool,
     pub default_mode: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn robocopy_result(files_failed: Option<u64>) -> RobocopyResult {
+        RobocopyResult {
+            exit_code: 1,
+            log_path: PathBuf::from("robocopy.log"),
+            dirs_copied: Some(1),
+            files_copied: Some(10),
+            files_skipped: Some(0),
+            files_failed,
+        }
+    }
+
+    #[test]
+    fn require_complete_copy_passes_with_no_failures() {
+        assert!(require_complete_copy(&robocopy_result(Some(0)), "test").is_ok());
+        assert!(require_complete_copy(&robocopy_result(None), "test").is_ok());
+    }
+
+    #[test]
+    fn require_complete_copy_blocks_on_any_failed_file() {
+        let err = require_complete_copy(&robocopy_result(Some(3)), "cold DB snapshot")
+            .expect_err("should block on failed files");
+        let msg = err.to_string();
+        assert!(msg.contains("cold DB snapshot"));
+        assert!(msg.contains('3'));
+    }
+
+    #[test]
+    fn snapshot_not_stale_when_either_side_never_ran() {
+        assert!(!snapshot_is_stale(None, None));
+        assert!(!snapshot_is_stale(Some(Utc::now()), None));
+        assert!(!snapshot_is_stale(None, Some(Utc::now())));
+    }
+
+    #[test]
+    fn snapshot_not_stale_when_snapshot_taken_after_last_stop() {
+        let stop = Utc::now();
+        let snap = stop + chrono::Duration::seconds(30);
+        assert!(!snapshot_is_stale(Some(stop), Some(snap)));
+    }
+
+    #[test]
+    fn snapshot_stale_when_production_stopped_again_after_snapshot() {
+        let snap = Utc::now();
+        let stop = snap + chrono::Duration::seconds(30);
+        assert!(snapshot_is_stale(Some(stop), Some(snap)));
+    }
 }
