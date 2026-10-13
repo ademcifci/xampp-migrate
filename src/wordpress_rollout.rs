@@ -28,10 +28,12 @@ pub struct RolloutCatalog {
 /// The real default catalog lives in a local, gitignored seed file
 /// (`wordpress-rollout-catalog.default.json`, embedded at compile time via
 /// `include_str!`) so this machine's actual site/database/user names never
-/// land in tracked source. If that file is ever missing or malformed (e.g.
-/// after a fresh clone without it), this falls back to an empty catalog
-/// rather than failing the build or panicking at runtime — `wordpress
-/// init-catalog` then just writes an empty template to fill in by hand.
+/// land in tracked source. `build.rs` seeds an empty placeholder for that
+/// file when it's missing (e.g. right after a fresh clone), so the
+/// `include_str!` below always has something to compile against. If the
+/// seed is empty or malformed, this falls back to an empty catalog at
+/// runtime rather than panicking — `wordpress init-catalog` then just writes
+/// an empty template to fill in by hand.
 impl Default for RolloutCatalog {
     fn default() -> Self {
         const SEED: &str = include_str!("wordpress-rollout-catalog.default.json");
