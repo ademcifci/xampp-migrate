@@ -178,6 +178,11 @@ pub fn record_step(
     summary: String,
     report_path: Option<PathBuf>,
 ) -> Result<()> {
+    // A failed step must stay "current" rather than advancing past it, so
+    // step_completed() keeps reporting it as not done and the operator (or a
+    // later gate like PromoteTree) is forced to retry it rather than silently
+    // proceeding as if it had succeeded.
+    let advance = !matches!(outcome, StepOutcome::Failed);
     session.history.push(StepRecord {
         step,
         outcome,
@@ -186,8 +191,10 @@ pub fn record_step(
         report_path,
     });
     session.updated_at = Utc::now();
-    if let Some(next) = step.next() {
-        session.current_step = next;
+    if advance {
+        if let Some(next) = step.next() {
+            session.current_step = next;
+        }
     }
     save_session(session)
 }
@@ -332,5 +339,66 @@ mod tests {
             record_at(WizardStepId::ColdDbSnapshot, StepOutcome::Completed, t2),
         ]);
         assert_eq!(last_completed_at(&session, WizardStepId::ColdDbSnapshot), Some(t2));
+    }
+
+    /// Session with a unique scratch `work_root` under the OS temp dir, so
+    /// `record_step`'s `save_session` call has somewhere real to write
+    /// without colliding with other tests or a real work-root. Callers are
+    /// responsible for cleaning it up.
+    fn temp_session(tag: &str, current_step: WizardStepId) -> CutoverWizardSession {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let work_root = std::env::temp_dir().join(format!("xampp-migrate-test-session-{tag}-{nanos}"));
+        CutoverWizardSession {
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+            work_root,
+            production_root: PathBuf::from("P"),
+            staged_version: "8.2.12".into(),
+            rollback_root: PathBuf::from("R"),
+            current_step,
+            history: Vec::new(),
+            production_writes_enabled: false,
+            promote_live_completed: false,
+        }
+    }
+
+    #[test]
+    fn record_step_does_not_advance_current_step_on_failure() {
+        let mut session = temp_session("failed", WizardStepId::StopProductionServices);
+        record_step(
+            &mut session,
+            WizardStepId::StopProductionServices,
+            StepOutcome::Failed,
+            "sc.exe stop did not take effect".into(),
+            None,
+        )
+        .unwrap();
+        assert_eq!(session.current_step, WizardStepId::StopProductionServices);
+        assert!(matches!(
+            session.history.last().unwrap().outcome,
+            StepOutcome::Failed
+        ));
+        let _ = std::fs::remove_dir_all(&session.work_root);
+    }
+
+    #[test]
+    fn record_step_advances_current_step_on_completion() {
+        let mut session = temp_session("completed", WizardStepId::StopProductionServices);
+        record_step(
+            &mut session,
+            WizardStepId::StopProductionServices,
+            StepOutcome::Completed,
+            "stopped".into(),
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            session.current_step,
+            WizardStepId::StopProductionServices.next().unwrap()
+        );
+        let _ = std::fs::remove_dir_all(&session.work_root);
     }
 }

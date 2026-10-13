@@ -8,12 +8,11 @@ pub struct XamppRelease {
     pub expected_sha256: &'static str,
 }
 
-/// `expected_sha256` was recorded by hand and apachefriends.org only
-/// publishes MD5/SHA1 for this build, so there's no authoritative SHA256 to
-/// diff it against. `stage` fails safe either way (refuses to extract on a
-/// mismatch), but re-verify this once against a fresh download — e.g.
-/// `Get-FileHash -Algorithm SHA256 .\xampp-windows-x64-8.2.12-0-VS16.zip` —
-/// before relying on it.
+/// `expected_sha256` was originally recorded by hand, since apachefriends.org
+/// only publishes MD5/SHA1 for this build. Independently verified by
+/// downloading `download_url` fresh and computing its sha256 on 2026-10-13 —
+/// it matched exactly. `stage` still fails safe on any future mismatch
+/// regardless (e.g. if the vendor ever replaces the file at this URL).
 pub fn release_8_2_12() -> XamppRelease {
     XamppRelease {
         version: "8.2.12",

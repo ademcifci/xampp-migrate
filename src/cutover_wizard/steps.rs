@@ -2,6 +2,7 @@ use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::process::Command;
+use std::time::Duration;
 
 use crate::cutover::{build_plan, run_backup_services, run_gates, CutoverOptions};
 use crate::cutover_wizard::assembly::{apply_htdocs_overlay, load_profile};
@@ -16,8 +17,15 @@ use crate::cutover_wizard::session::{
 use crate::error::{MigrateError, Result};
 use crate::jobs::{robocopy_mirror, robocopy_xampp_files, RobocopyResult};
 use crate::ports::is_port_free;
+use crate::services::wait_for_service_state;
 use crate::stage::staged_xampp_root;
 use crate::test_db::stop_test_database;
+
+/// How long to wait for `sc.exe stop`/`start` to actually take effect before
+/// treating it as failed. `sc.exe`'s own exit code only reflects whether the
+/// request was accepted, not whether the service got there.
+const STOP_SERVICE_TIMEOUT: Duration = Duration::from_secs(30);
+const START_SERVICE_TIMEOUT: Duration = Duration::from_secs(45);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StepRunReport {
@@ -50,40 +58,51 @@ pub fn run_step(
 ) -> Result<StepRunReport> {
     let dry_run_writes = !production_writes_allowed(ctx.allow_production_writes);
     let dry_run_reads = !production_reads_allowed(ctx.allow_production_reads);
-    let report = match step {
-        WizardStepId::Initialize => run_initialize(session, ctx)?,
-        WizardStepId::RunGates => run_gates_step(session)?,
-        WizardStepId::WriteCutoverPlan => run_plan_step(session)?,
-        WizardStepId::BackupServices => run_backup_services_step(session)?,
+    let result: Result<StepRunReport> = match step {
+        WizardStepId::Initialize => run_initialize(session, ctx),
+        WizardStepId::RunGates => run_gates_step(session),
+        WizardStepId::WriteCutoverPlan => run_plan_step(session),
+        WizardStepId::BackupServices => run_backup_services_step(session),
         WizardStepId::ColdDbSnapshot => {
-            run_cold_db_snapshot(session, dry_run_reads, ctx.allow_production_reads)?
+            run_cold_db_snapshot(session, dry_run_reads, ctx.allow_production_reads)
         }
-        WizardStepId::StopTestStack => run_stop_test_stack(session)?,
-        WizardStepId::AssemblyPreview => run_assembly_preview(session)?,
+        WizardStepId::StopTestStack => run_stop_test_stack(session),
+        WizardStepId::AssemblyPreview => run_assembly_preview(session),
         WizardStepId::StopProductionServices => {
             run_stop_production(
                 dry_run_writes,
                 ctx.allow_production_writes,
                 &["Apache2.4", "mysql"],
-            )?
+            )
         }
         WizardStepId::PromoteTree => {
-            run_promote_tree(session, dry_run_writes, ctx.allow_production_writes)?
+            run_promote_tree(session, dry_run_writes, ctx.allow_production_writes)
         }
         WizardStepId::ValidateProduction => {
-            run_validate_production(session, dry_run_reads, ctx.allow_production_reads)?
+            run_validate_production(session, dry_run_reads, ctx.allow_production_reads)
         }
         WizardStepId::StartProductionServices => {
             run_start_production(
                 dry_run_writes,
                 ctx.allow_production_writes,
                 &["mysql", "Apache2.4"],
-            )?
+            )
         }
         WizardStepId::RollbackProduction => {
-            run_rollback_production(session, dry_run_writes, ctx.allow_production_writes)?
+            run_rollback_production(session, dry_run_writes, ctx.allow_production_writes)
         }
-        WizardStepId::Complete => run_complete(session)?,
+        WizardStepId::Complete => run_complete(session),
+    };
+    let report = match result {
+        Ok(report) => report,
+        Err(e) => {
+            // Best-effort: a failure to persist this record must not mask
+            // the original error, and a failed step must not advance
+            // current_step past itself (see record_step) so it can be
+            // retried instead of silently looking like it never ran.
+            let _ = record_step(session, step, StepOutcome::Failed, e.to_string(), None);
+            return Err(e);
+        }
     };
     let outcome = if report.skipped {
         StepOutcome::Skipped
@@ -234,15 +253,15 @@ fn run_stop_production(
     }
     require_production_writes(allow_writes, "Stopping production services")?;
     for name in services {
-        let status = Command::new("sc.exe").args(["stop", name]).status();
-        if status.is_err() {
-            return Err(MigrateError::Other(format!("failed to stop service {}", name)));
-        }
+        let _ = Command::new("sc.exe").args(["stop", name]).status();
+        wait_for_service_state(name, false, STOP_SERVICE_TIMEOUT).map_err(|e| {
+            MigrateError::GateBlocked(format!("failed to confirm {name} stopped: {e}"))
+        })?;
     }
     Ok(StepRunReport {
         step: WizardStepId::StopProductionServices,
         skipped: false,
-        summary: "Production services stop requested via sc.exe".into(),
+        summary: "Production services stopped and confirmed via sc.exe query".into(),
         dry_run: false,
         report_path: None,
         planned_commands: planned,
@@ -651,8 +670,15 @@ fn run_rollback_production(
             rollback.display()
         )));
     }
+    // Rollback must proceed even if a service won't cooperate — that's the
+    // whole point of this step — so failures here are collected as warnings
+    // rather than aborting the file-swap below.
+    let mut service_warnings = Vec::new();
     for name in ["Apache2.4", "mysql"] {
         let _ = Command::new("sc.exe").args(["stop", name]).status();
+        if let Err(e) = wait_for_service_state(name, false, STOP_SERVICE_TIMEOUT) {
+            service_warnings.push(e.to_string());
+        }
     }
     let stamp = Utc::now().format("%Y%m%d-%H%M%S");
     let displaced = session
@@ -667,14 +693,24 @@ fn run_rollback_production(
     save_session(session)?;
     for name in ["mysql", "Apache2.4"] {
         let _ = Command::new("sc.exe").args(["start", name]).status();
+        if let Err(e) = wait_for_service_state(name, true, START_SERVICE_TIMEOUT) {
+            service_warnings.push(e.to_string());
+        }
+    }
+    let mut summary = format!(
+        "Restored production from rollback; displaced tree at {}",
+        displaced.display()
+    );
+    if !service_warnings.is_empty() {
+        summary.push_str(&format!(
+            " — WARNING: service state not confirmed: {}",
+            service_warnings.join("; ")
+        ));
     }
     Ok(StepRunReport {
         step: WizardStepId::RollbackProduction,
         skipped: false,
-        summary: format!(
-            "Restored production from rollback; displaced tree at {}",
-            displaced.display()
-        ),
+        summary,
         dry_run: false,
         report_path: Some(displaced),
         planned_commands: planned,
@@ -703,11 +739,14 @@ fn run_start_production(
     require_production_writes(allow_writes, "Starting production services")?;
     for name in services {
         let _ = Command::new("sc.exe").args(["start", name]).status();
+        wait_for_service_state(name, true, START_SERVICE_TIMEOUT).map_err(|e| {
+            MigrateError::GateBlocked(format!("failed to confirm {name} started: {e}"))
+        })?;
     }
     Ok(StepRunReport {
         step: WizardStepId::StartProductionServices,
         skipped: false,
-        summary: "Production services start requested via sc.exe".into(),
+        summary: "Production services started and confirmed via sc.exe query".into(),
         dry_run: false,
         report_path: None,
         planned_commands: planned,

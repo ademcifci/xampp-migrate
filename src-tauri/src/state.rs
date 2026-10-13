@@ -30,10 +30,13 @@ pub struct AppSettings {
     #[serde(default)]
     pub service_backup_names: Vec<String>,
     /// Must also set env XAMPP_MIGRATE_ALLOW_PRODUCTION_WRITES=1 to mutate production paths.
-    #[serde(default)]
+    /// Never persisted to disk (see settings_store::save) so a restart always
+    /// requires fresh opt-in rather than silently reloading "writes enabled".
+    #[serde(default, skip_serializing)]
     pub allow_production_cutover: bool,
     /// Cold DB snapshot + httpd -t; optional env XAMPP_MIGRATE_ALLOW_PRODUCTION_READS=1.
-    #[serde(default)]
+    /// Never persisted to disk — see allow_production_cutover above.
+    #[serde(default, skip_serializing)]
     pub allow_production_readonly_access: bool,
 }
 

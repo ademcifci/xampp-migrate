@@ -2,6 +2,7 @@ use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 use crate::error::{MigrateError, Result};
 use crate::manifest::WorkspaceLayout;
@@ -117,6 +118,38 @@ fn extract_image_path(sc_qc: &str) -> String {
     String::new()
 }
 
+/// True if `sc query` output reports the state we're waiting for. `sc.exe`'s
+/// own exit code only reflects whether a stop/start request was accepted,
+/// not whether the service actually got there, so callers must poll this
+/// instead of trusting `Command::status()` alone.
+fn state_matches(sc_query_output: &str, want_running: bool) -> bool {
+    let target = if want_running { "RUNNING" } else { "STOPPED" };
+    sc_query_output.to_uppercase().contains(target)
+}
+
+/// Polls `sc query <name>` until it reports the desired run state or
+/// `timeout` elapses. Used by the cutover wizard to confirm a stop/start
+/// request actually completed before relying on it (e.g. before renaming
+/// the production tree out from under a service that might still be
+/// running).
+pub fn wait_for_service_state(name: &str, want_running: bool, timeout: Duration) -> Result<()> {
+    let start = Instant::now();
+    loop {
+        if let Ok(out) = run_sc(&["query", name]) {
+            if state_matches(&out, want_running) {
+                return Ok(());
+            }
+        }
+        if start.elapsed() >= timeout {
+            let target = if want_running { "RUNNING" } else { "STOPPED" };
+            return Err(MigrateError::Other(format!(
+                "service {name} did not reach {target} within {timeout:?}"
+            )));
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -147,5 +180,31 @@ mod tests {
     fn accepts_ordinary_service_names() {
         assert!(is_safe_service_name("Apache2.4"));
         assert!(is_safe_service_name("mysql"));
+    }
+
+    // Verbatim shape of real `sc query <name>` output.
+    const RUNNING_OUTPUT: &str = "SERVICE_NAME: Apache2.4\r\n        TYPE               : 10  WIN32_OWN_PROCESS\r\n        STATE              : 4  RUNNING\r\n                                (STOPPABLE, NOT_PAUSABLE, ACCEPTS_SHUTDOWN)\r\n";
+    const STOPPED_OUTPUT: &str = "SERVICE_NAME: mysql\r\n        TYPE               : 10  WIN32_OWN_PROCESS\r\n        STATE              : 1  STOPPED\r\n";
+
+    #[test]
+    fn state_matches_detects_running() {
+        assert!(state_matches(RUNNING_OUTPUT, true));
+        assert!(!state_matches(RUNNING_OUTPUT, false));
+    }
+
+    #[test]
+    fn state_matches_detects_stopped() {
+        assert!(state_matches(STOPPED_OUTPUT, false));
+        assert!(!state_matches(STOPPED_OUTPUT, true));
+    }
+
+    #[test]
+    fn state_matches_is_false_on_unrelated_text() {
+        assert!(!state_matches("", true));
+        assert!(!state_matches("", false));
+        assert!(!state_matches(
+            "FAILED 1060: The specified service does not exist",
+            true
+        ));
     }
 }

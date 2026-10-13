@@ -147,7 +147,7 @@ See [docs/FEATURE_MATRIX.md](docs/FEATURE_MATRIX.md).
 - **Cutover wizard** defaults to dry-run on production; enable reads/writes only with explicit flags (see CUTOVER_WIZARD.md).
 - **Legacy `cutover execute`** remains blocked.
 - Do not treat SQL verification as a restore test. Use `mysql-data-recovery` (wizard cold snapshot) for DR planning.
-- The pinned SHA256 for the XAMPP 8.2.12 ZIP in `release.rs` was recorded by hand (apachefriends.org only publishes MD5/SHA1 for it); re-verify it once with `Get-FileHash -Algorithm SHA256` against a fresh download before first use.
+- The pinned SHA256 for the XAMPP 8.2.12 ZIP in `release.rs` was originally recorded by hand (apachefriends.org only publishes MD5/SHA1 for it) and has since been independently verified against a fresh download (2026-10-13, exact match).
 
 ### Example: safe wizard dry run (CLI)
 

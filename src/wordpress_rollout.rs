@@ -15,7 +15,6 @@ const TEST_DB_HOST: &str = "127.0.0.1:3307";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RolloutSiteSpec {
-    pub folder: String,
     pub database: String,
     pub mysql_user: String,
 }

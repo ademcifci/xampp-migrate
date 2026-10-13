@@ -122,12 +122,6 @@ pub fn run_stage(opts: StageOptions) -> Result<StageReport> {
             archive_sha256
         )));
     }
-    warnings.push(
-        "expected_sha256 for this XAMPP release was hand-recorded, not sourced from a \
-         vendor-published checksum (apachefriends only publishes MD5/SHA1 for this build). \
-         Independently verify it once (e.g. Get-FileHash -Algorithm SHA256) if you haven't."
-            .into(),
-    );
 
     std::fs::create_dir_all(&stage_parent)?;
     extract_zip(&archive, &stage_parent)?;
