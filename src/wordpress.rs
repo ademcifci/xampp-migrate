@@ -1,6 +1,7 @@
 use chrono::Utc;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use crate::error::{MigrateError, Result};
@@ -60,6 +61,12 @@ pub fn scan_wordpress_sites(
     }
 
     let mut pending = vec![htdocs.to_path_buf()];
+    // Canonicalized directories already queued, so a directory symlink or
+    // NTFS junction under htdocs that loops back on an ancestor (or itself)
+    // can't make this scan run forever. Best-effort: if canonicalize fails
+    // for a given directory it's still scanned once via `pending`, just
+    // without loop protection for that one entry.
+    let mut visited: HashSet<PathBuf> = std::fs::canonicalize(htdocs).into_iter().collect();
     let mut configs = Vec::new();
     let mut scan_errors = Vec::new();
 
@@ -77,6 +84,11 @@ pub fn scan_wordpress_sites(
                 let name = entry.file_name().to_string_lossy().to_lowercase();
                 if SKIP_DIRS.contains(&name.as_str()) {
                     continue;
+                }
+                if let Ok(canon) = std::fs::canonicalize(&path) {
+                    if !visited.insert(canon) {
+                        continue;
+                    }
                 }
                 pending.push(path);
             } else if entry.file_name() == "wp-config.php" {
@@ -195,4 +207,64 @@ fn wp_setting(source: &str, name: &str) -> Option<String> {
     );
     let re = Regex::new(&pattern).ok()?;
     re.captures(source).map(|c| c[1].to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Builds `root/htdocs/site/wp-config.php` plus a directory symlink
+    /// `root/htdocs/site/loop` pointing back at `root/htdocs` itself, so a
+    /// scan that didn't guard against cycles would recurse forever. Returns
+    /// `None` if this sandbox can't create directory symlinks (e.g. no
+    /// Developer Mode / admin on this Windows host), so the test can skip
+    /// itself on an environment limitation rather than fail on it.
+    fn make_cyclic_htdocs(tag: &str) -> Option<PathBuf> {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("xampp-migrate-wp-scan-test-{tag}-{nanos}"));
+        let htdocs = root.join("htdocs");
+        let site = htdocs.join("site");
+        std::fs::create_dir_all(&site).unwrap();
+        std::fs::write(
+            site.join("wp-config.php"),
+            "<?php\ndefine('DB_NAME', 'x');\ndefine('DB_USER', 'y');\ndefine('DB_HOST', 'z');\n",
+        )
+        .unwrap();
+
+        let loop_link = site.join("loop");
+        #[cfg(windows)]
+        let created = std::os::windows::fs::symlink_dir(&htdocs, &loop_link).is_ok();
+        #[cfg(not(windows))]
+        let created = std::os::unix::fs::symlink(&htdocs, &loop_link).is_ok();
+
+        if !created {
+            let _ = std::fs::remove_dir_all(&root);
+            return None;
+        }
+        Some(htdocs)
+    }
+
+    #[test]
+    fn scan_terminates_on_a_directory_symlink_cycle() {
+        let Some(htdocs) = make_cyclic_htdocs("cycle") else {
+            eprintln!("skipping: this sandbox can't create directory symlinks");
+            return;
+        };
+        let root = htdocs.parent().unwrap().to_path_buf();
+        let work_root = root.join("work");
+
+        let report = scan_wordpress_sites(&htdocs, &work_root, &[])
+            .expect("scan should terminate and succeed despite the symlink cycle");
+        assert_eq!(
+            report.sites.len(),
+            1,
+            "expected exactly one real wp-config.php, got {:?}",
+            report.sites
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

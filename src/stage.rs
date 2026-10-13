@@ -187,9 +187,42 @@ fn read_header(path: &Path, len: usize) -> std::io::Result<Vec<u8>> {
     Ok(buf)
 }
 
+/// Defense-in-depth ceiling against a pathological compression ratio (zip
+/// bomb) — well above any real XAMPP build (a few hundred MB uncompressed),
+/// so this only ever fires on an adversarial archive. The SHA256 pin in
+/// `release.rs` is the primary guard against a tampered download; this
+/// backstops it in case that pin is ever repointed at an untrusted file.
+const MAX_TOTAL_UNCOMPRESSED_BYTES: u64 = 8 * 1024 * 1024 * 1024; // 8 GiB
+const MAX_ZIP_ENTRIES: usize = 100_000;
+
+/// Checked against the archive's own declared metadata (entry count, total
+/// uncompressed size) before any entry is extracted, so a failure here never
+/// leaves a partially-extracted tree on disk.
+fn check_zip_safety_limits(entry_count: usize, total_uncompressed: u64) -> Result<()> {
+    if entry_count > MAX_ZIP_ENTRIES {
+        return Err(MigrateError::Other(format!(
+            "ZIP has {entry_count} entries, exceeding the {MAX_ZIP_ENTRIES} entry safety limit; refusing to extract"
+        )));
+    }
+    if total_uncompressed > MAX_TOTAL_UNCOMPRESSED_BYTES {
+        return Err(MigrateError::Other(format!(
+            "ZIP declares {total_uncompressed} bytes uncompressed, exceeding the {MAX_TOTAL_UNCOMPRESSED_BYTES} byte safety limit; refusing to extract (possible zip bomb)"
+        )));
+    }
+    Ok(())
+}
+
 fn extract_zip(archive: &Path, dest: &Path) -> Result<()> {
     let file = File::open(archive).map_err(MigrateError::from)?;
     let mut zip = zip::ZipArchive::new(file).map_err(|e| MigrateError::Other(e.to_string()))?;
+
+    let mut total_uncompressed: u64 = 0;
+    for i in 0..zip.len() {
+        let entry = zip.by_index(i).map_err(|e| MigrateError::Other(e.to_string()))?;
+        total_uncompressed = total_uncompressed.saturating_add(entry.size());
+    }
+    check_zip_safety_limits(zip.len(), total_uncompressed)?;
+
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i).map_err(|e| MigrateError::Other(e.to_string()))?;
         let raw_name = entry.name().to_string();
@@ -233,4 +266,34 @@ pub fn staged_xampp_root(work_root: &Path, version: &str) -> PathBuf {
         .staged
         .join(format!("xampp-{version}"))
         .join("xampp")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_too_many_entries() {
+        let err = check_zip_safety_limits(MAX_ZIP_ENTRIES + 1, 0).expect_err("should reject");
+        assert!(err.to_string().contains("entries"), "{err}");
+    }
+
+    #[test]
+    fn rejects_oversized_uncompressed_total() {
+        let err = check_zip_safety_limits(1, MAX_TOTAL_UNCOMPRESSED_BYTES + 1)
+            .expect_err("should reject");
+        assert!(err.to_string().contains("uncompressed"), "{err}");
+    }
+
+    #[test]
+    fn accepts_ordinary_archive_sizes() {
+        // Roughly the shape of a real XAMPP 8.2.12 build: tens of thousands
+        // of files, a few hundred MB uncompressed.
+        assert!(check_zip_safety_limits(40_000, 600 * 1024 * 1024).is_ok());
+    }
+
+    #[test]
+    fn accepts_exactly_at_the_limits() {
+        assert!(check_zip_safety_limits(MAX_ZIP_ENTRIES, MAX_TOTAL_UNCOMPRESSED_BYTES).is_ok());
+    }
 }
