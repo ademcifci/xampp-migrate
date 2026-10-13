@@ -22,15 +22,16 @@ Cold snapshot copies **to** `work-root/mysql-data-recovery/` (satisfies gate mar
 2. Run cutover gates  
 3. Write cutover plan JSON  
 4. Backup Windows service configs  
-5. **Cold DB snapshot** → `mysql-data-recovery`  
-6. Stop isolated test MariaDB  
-7. **Assembly preview** — staged tree → `cutover-wizard/promotion-preview/`; optional htdocs overlay from latest backup per profile  
-8. Stop production services (dry run by default)  
-9. Promote tree (dry run by default)  
+5. Stop isolated test MariaDB  
+6. **Assembly preview** — staged tree → `cutover-wizard/promotion-preview/`; optional htdocs overlay from latest backup per profile  
+7. Stop production services (dry run by default)  
+8. **Cold DB snapshot** → `mysql-data-recovery` (runs after production services stop, since MariaDB must be stopped first)  
+9. Promote tree (dry run by default). Resyncs htdocs from the now-quiesced production tree, swaps production for the preview, then restores `mysql/data` from the cold snapshot. Copies use robocopy `/COPY:DAT` (data/attributes/timestamps only, not ACLs) — any custom NTFS permissions on folders under the old production tree (e.g. write access a PHP app needs on an uploads/cache directory) are **not** preserved and must be re-applied manually after promotion if any exist.  
 10. Validate production `httpd -t` (dry run until reads enabled)  
 11. Start production services (dry run by default)  
-12. **Rollback production** — restores rollback path if a live promote was recorded  
-13. Complete  
+12. Complete  
+
+**Rollback production** is not part of the automatic forward sequence — it must be invoked explicitly (CLI `--step rollback_production`, or the dedicated confirm-gated button in the GUI), never auto-run as "the next step" after a successful cutover. See [Rollback](#rollback) below.
 
 ## Assembly profile
 

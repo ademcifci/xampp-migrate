@@ -48,6 +48,17 @@ pub fn run_backup(opts: BackupOptions) -> std::io::Result<BackupManifest> {
         {
             continue;
         }
+        if !is_safe_db_name(&name) {
+            records.push(DatabaseExportRecord {
+                name: name.clone(),
+                sql_file: PathBuf::new(),
+                bytes: 0,
+                sha256: String::new(),
+                success: false,
+                error: Some("invalid database name (path separators not allowed)".into()),
+            });
+            continue;
+        }
         let sql_file = sql_dir.join(format!("{name}.sql"));
         let dump_result = mysqldump_database(&install.root, &name, &sql_file, password.as_deref());
         match dump_result {
@@ -82,7 +93,7 @@ pub fn run_backup(opts: BackupOptions) -> std::io::Result<BackupManifest> {
         let files_dest = backup_dir.join("files");
         let log_path = backup_dir.join("robocopy.log");
         let copy = robocopy_xampp_files(&install.root, &files_dest, &log_path)
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e.to_string()))?;
+            .map_err(|e| std::io::Error::other(e.to_string()))?;
         Some(FileCopySummary {
             tool: "robocopy".into(),
             exit_code: copy.exit_code,
@@ -115,6 +126,12 @@ pub fn run_backup(opts: BackupOptions) -> std::io::Result<BackupManifest> {
     Ok(manifest)
 }
 
+/// Rejects names that could escape `sql_dir` when joined into a file path
+/// (e.g. `--databases "../../elsewhere"`).
+fn is_safe_db_name(name: &str) -> bool {
+    !name.contains(['\\', '/']) && !name.contains("..") && !name.starts_with('-')
+}
+
 pub fn latest_backup_dir(work_root: &Path) -> Option<PathBuf> {
     let backups = work_root.join("backups");
     if !backups.is_dir() {
@@ -128,4 +145,31 @@ pub fn latest_backup_dir(work_root: &Path) -> Option<PathBuf> {
         .collect();
     dirs.sort();
     dirs.pop()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_path_traversal_attempts() {
+        assert!(!is_safe_db_name("../evil"));
+        assert!(!is_safe_db_name("..\\evil"));
+        assert!(!is_safe_db_name("a/b"));
+        assert!(!is_safe_db_name("a\\b"));
+    }
+
+    #[test]
+    fn rejects_leading_dash() {
+        // mysqldump/mysql would otherwise read this as a flag, not a
+        // positional database name, since it's appended as the last arg.
+        assert!(!is_safe_db_name("-verbose"));
+        assert!(!is_safe_db_name("--help"));
+    }
+
+    #[test]
+    fn accepts_ordinary_database_names() {
+        assert!(is_safe_db_name("wp_clone_test"));
+        assert!(is_safe_db_name("a11ybytes"));
+    }
 }

@@ -192,8 +192,15 @@ fn extract_zip(archive: &Path, dest: &Path) -> Result<()> {
     let mut zip = zip::ZipArchive::new(file).map_err(|e| MigrateError::Other(e.to_string()))?;
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i).map_err(|e| MigrateError::Other(e.to_string()))?;
-        let name = entry.name().replace('/', std::path::MAIN_SEPARATOR_STR);
-        let out = dest.join(name);
+        let raw_name = entry.name().to_string();
+        let name = raw_name.replace('/', std::path::MAIN_SEPARATOR_STR);
+        let rel = Path::new(&name);
+        if rel.is_absolute() || rel.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+            return Err(MigrateError::Other(format!(
+                "unsafe ZIP entry path: {raw_name}"
+            )));
+        }
+        let out = dest.join(rel);
         if entry.is_dir() {
             std::fs::create_dir_all(&out)?;
         } else {

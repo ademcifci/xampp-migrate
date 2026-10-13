@@ -6,8 +6,9 @@ use state::{AppSettings, AppState};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let initial = settings_store::load(&AppSettings::default().work_root)
-        .unwrap_or_else(AppSettings::default);
+    let boot_work_root = settings_store::load_last_work_root()
+        .unwrap_or_else(|| AppSettings::default().work_root);
+    let initial = settings_store::load(&boot_work_root).unwrap_or_default();
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -52,6 +53,7 @@ pub fn run() {
             commands::cutover_wizard_get_session,
             commands::cutover_wizard_start,
             commands::cutover_wizard_run_current,
+            commands::cutover_wizard_rollback_production,
             commands::cutover_wizard_write_profile,
         ])
         .run(tauri::generate_context!())

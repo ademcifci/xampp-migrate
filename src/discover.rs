@@ -14,6 +14,11 @@ pub struct XamppInstall {
     pub htdocs: PathBuf,
     pub services: Vec<ServiceInfo>,
     pub detected_databases: Vec<String>,
+    /// Set when database discovery (SHOW DATABASES) was attempted but failed
+    /// (unreachable/unauthenticated server) — distinguishes that from an
+    /// install that genuinely has zero user databases.
+    #[serde(default)]
+    pub database_discovery_error: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -29,7 +34,7 @@ pub struct ServiceInfo {
     pub image_path: String,
 }
 
-const COMMON_ROOTS: &[&str] = &[
+pub const COMMON_ROOTS: &[&str] = &[
     r"C:\xampp",
     r"D:\xampp",
     r"E:\xampp",
@@ -58,7 +63,10 @@ pub fn discover(xampp_root: Option<&Path>) -> Result<XamppInstall> {
     let php = component_version(&root.join("php").join("php.exe"));
 
     let services = list_xampp_services(&root);
-    let databases = list_databases(&root).unwrap_or_default();
+    let (databases, database_discovery_error) = match list_databases(&root) {
+        Ok(dbs) => (dbs, None),
+        Err(e) => (Vec::new(), Some(e.to_string())),
+    };
 
     let htdocs = root.join("htdocs");
     Ok(XamppInstall {
@@ -69,6 +77,7 @@ pub fn discover(xampp_root: Option<&Path>) -> Result<XamppInstall> {
         htdocs,
         services,
         detected_databases: databases,
+        database_discovery_error,
     })
 }
 
@@ -219,12 +228,13 @@ pub fn list_databases(root: &Path) -> Result<Vec<String>> {
         "-h127.0.0.1",
     ]);
     if let Some(pw) = password {
-        cmd.arg(format!("-p{}", pw));
+        cmd.env("MYSQL_PWD", pw);
     }
 
     let output = cmd.output().map_err(|e| MigrateError::ToolMissing(e.to_string()))?;
     if !output.status.success() {
-        return Ok(Vec::new());
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(MigrateError::Other(format!("SHOW DATABASES failed: {stderr}")));
     }
 
     let stdout = String::from_utf8_lossy(&output.stdout);

@@ -48,24 +48,26 @@ pub fn apache_smoke_test(work_root: &Path, staged_version: &str) -> Result<Smoke
         .spawn()
         .map_err(|e| MigrateError::ToolMissing(e.to_string()))?;
 
-    wait_until_port_busy(8080, Duration::from_secs(30))?;
-
-    let url = format!("http://127.0.0.1:8080/{token}.txt");
-    let client = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(10))
-        .build()
-        .map_err(|e| MigrateError::Other(e.to_string()))?;
-    let body = client.get(&url).send().and_then(|r| r.text());
-    let matches = body.map(|b| b.trim() == token).unwrap_or(false);
+    let wait_result = wait_until_port_busy(8080, Duration::from_secs(30));
+    let result = wait_result.and_then(|_| {
+        let url = format!("http://127.0.0.1:8080/{token}.txt");
+        let client = reqwest::blocking::Client::builder()
+            .timeout(Duration::from_secs(10))
+            .build()
+            .map_err(|e| MigrateError::Other(e.to_string()))?;
+        let body = client.get(&url).send().and_then(|r| r.text());
+        let matches = body.map(|b| b.trim() == token).unwrap_or(false);
+        Ok(SmokeResult {
+            url,
+            body_matches: matches,
+        })
+    });
 
     let _ = child.kill();
     let _ = child.wait();
     std::fs::remove_file(test_file).ok();
 
-    Ok(SmokeResult {
-        url,
-        body_matches: matches,
-    })
+    result
 }
 
 fn wait_until_port_busy(port: u16, timeout: Duration) -> Result<()> {

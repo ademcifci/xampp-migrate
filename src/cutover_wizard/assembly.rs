@@ -15,7 +15,7 @@ pub struct AssemblyProfile {
 impl Default for AssemblyProfile {
     fn default() -> Self {
         Self {
-            overlay_htdocs_from_latest_backup: false,
+            overlay_htdocs_from_latest_backup: true,
         }
     }
 }

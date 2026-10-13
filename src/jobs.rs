@@ -13,22 +13,27 @@ pub struct RobocopyResult {
     pub files_failed: Option<u64>,
 }
 
-/// File-tree copy excluding live MariaDB datadir (same policy as the PowerShell toolkit).
-pub fn robocopy_xampp_files(
-    xampp_root: &Path,
+/// Shared robocopy invocation: `/MIR` mirror with `/COPY:DAT`, optionally
+/// excluding one directory (`/XD`) from the source tree. Both
+/// `robocopy_xampp_files` and `robocopy_mirror` go through this so the two
+/// differ only in whether they pass an exclusion — never in the rest of the
+/// invocation or exit-code/log handling.
+fn run_robocopy(
+    source: &Path,
     destination: &Path,
     log_path: &Path,
+    exclude_dir: Option<&Path>,
 ) -> Result<RobocopyResult> {
     std::fs::create_dir_all(destination)?;
 
     let mut cmd = Command::new("robocopy.exe");
-    cmd.arg(xampp_root)
+    cmd.arg(source)
         .arg(destination)
-        .args(["/E", "/COPY:DAT", "/R:2", "/W:2", "/NFL", "/NDL", "/NP"])
-        .args(["/XD"])
-        .arg(xampp_root.join("mysql").join("data"))
-        .args(["/LOG+"])
-        .arg(log_path);
+        .args(["/MIR", "/COPY:DAT", "/R:2", "/W:2", "/NFL", "/NDL", "/NP"]);
+    if let Some(xd) = exclude_dir {
+        cmd.args(["/XD"]).arg(xd);
+    }
+    cmd.args(["/LOG+"]).arg(log_path);
 
     let status = cmd.status().map_err(|e| MigrateError::ToolMissing(e.to_string()))?;
     let code = status.code().unwrap_or(8);
@@ -50,6 +55,22 @@ pub fn robocopy_xampp_files(
         files_skipped: summary.skipped,
         files_failed: summary.failed,
     })
+}
+
+/// File-tree copy excluding live MariaDB datadir (same policy as the PowerShell toolkit).
+/// Use this specifically when `xampp_root` is (or may be) a full XAMPP tree
+/// that could itself contain a `mysql/data` — e.g. a live install, or a
+/// freshly-extracted vendor ZIP that ships its own stock datadir — and that
+/// data must never be copied alongside it. For a plain, no-exclusion copy
+/// (isolated test-DB seeding, cold-snapshot copies, where the source *is*
+/// already just a datadir or has no `mysql/data` under it), use
+/// `robocopy_mirror` instead.
+pub fn robocopy_xampp_files(
+    xampp_root: &Path,
+    destination: &Path,
+    log_path: &Path,
+) -> Result<RobocopyResult> {
+    run_robocopy(xampp_root, destination, log_path, Some(&xampp_root.join("mysql").join("data")))
 }
 
 struct RobocopySummary {
@@ -81,8 +102,12 @@ fn parse_robocopy_log(path: &Path) -> RobocopySummary {
     }
 }
 
+/// Plain generic mirror, no exclusions. Do not use this when `source` could
+/// be a full XAMPP tree carrying its own `mysql/data` (live install or a
+/// freshly-extracted vendor ZIP) — use `robocopy_xampp_files` there instead,
+/// so that data is never silently copied alongside everything else.
 pub fn robocopy_mirror(source: &Path, destination: &Path, log_path: &Path) -> Result<RobocopyResult> {
-    robocopy_xampp_files(source, destination, log_path)
+    run_robocopy(source, destination, log_path, None)
 }
 
 pub fn mysqldump_database(
@@ -108,7 +133,7 @@ pub fn mysqldump_database(
         "-uroot",
     ]);
     if let Some(pw) = password {
-        cmd.arg(format!("-p{}", pw));
+        cmd.env("MYSQL_PWD", pw);
     }
     cmd.arg(database);
 

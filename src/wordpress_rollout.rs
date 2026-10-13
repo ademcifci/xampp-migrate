@@ -25,38 +25,46 @@ pub struct RolloutCatalog {
     pub sites: BTreeMap<String, RolloutSiteSpec>,
 }
 
+/// The real default catalog lives in a local, gitignored seed file
+/// (`wordpress-rollout-catalog.default.json`, embedded at compile time via
+/// `include_str!`) so this machine's actual site/database/user names never
+/// land in tracked source. If that file is ever missing or malformed (e.g.
+/// after a fresh clone without it), this falls back to an empty catalog
+/// rather than failing the build or panicking at runtime — `wordpress
+/// init-catalog` then just writes an empty template to fill in by hand.
 impl Default for RolloutCatalog {
     fn default() -> Self {
-        let sites = [
-            ("wp-clone-test", "wp-clone-test", "wp_clone_test"),
-            ("a11y-bytes", "a11ybytes", "wp_a11ybytes"),
-            ("a11ycamp", "aycampor_content", "wp_a11ycamp"),
-            ("a11y-camp-wc", "camp21", "wp_camp21"),
-            ("acwd", "ademccom_wp", "wp_acwd"),
-            ("recreate", "2020_recreateweb", "wp_recreate"),
-            ("tubilitycare", "tubilitycare", "wp_tubility"),
-        ];
-        let mut map = BTreeMap::new();
-        for (folder, db, user) in sites {
-            map.insert(
-                folder.to_string(),
-                RolloutSiteSpec {
-                    folder: folder.to_string(),
-                    database: db.to_string(),
-                    mysql_user: user.to_string(),
-                },
-            );
-        }
-        Self { sites: map }
+        const SEED: &str = include_str!("wordpress-rollout-catalog.default.json");
+        serde_json::from_str(SEED).unwrap_or_else(|_| RolloutCatalog {
+            sites: BTreeMap::new(),
+        })
     }
+}
+
+/// Identifiers that flow into generated SQL (`sql_literal`/`mysql_account`)
+/// or PHP (`replace_define_value`) are restricted to a safe charset. This
+/// is a defense-in-depth check, not the only escaping: it protects a
+/// hand-edited `wordpress-rollout-catalog.json` from introducing values
+/// that would otherwise rely solely on string escaping being correct.
+fn is_safe_identifier(s: &str) -> bool {
+    !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
 pub fn load_catalog(work_root: &Path) -> RolloutCatalog {
     let path = work_root.join("wordpress-rollout-catalog.json");
     if path.is_file() {
         if let Ok(raw) = std::fs::read_to_string(&path) {
-            if let Ok(c) = serde_json::from_str(&raw) {
-                return c;
+            if let Ok(c) = serde_json::from_str::<RolloutCatalog>(&raw) {
+                let sites = c
+                    .sites
+                    .into_iter()
+                    .filter(|(folder, spec)| {
+                        is_safe_identifier(folder)
+                            && is_safe_identifier(&spec.database)
+                            && is_safe_identifier(&spec.mysql_user)
+                    })
+                    .collect();
+                return RolloutCatalog { sites };
             }
         }
     }
@@ -287,7 +295,11 @@ pub fn configure_site_db(
         db = db.replace('`', "``"),
         account = account
     );
-    mysql_query(work_root, staged_version, &grant_sql, root_password)?;
+    if let Err(e) = mysql_query(work_root, staged_version, &grant_sql, root_password) {
+        let drop_sql = format!("DROP USER IF EXISTS {account};");
+        let _ = mysql_query(work_root, staged_version, &drop_sql, root_password);
+        return Err(e);
+    }
 
     let auth_ok = mysql_query_as_user(
         work_root,
@@ -298,6 +310,23 @@ pub fn configure_site_db(
         "SELECT 1;",
     )
     .is_ok();
+
+    if !auth_ok {
+        let report = ConfigureDbReport {
+            site: site.to_string(),
+            approved: true,
+            preview: false,
+            created_user: true,
+            config_updated: false,
+            authentication_passed: false,
+            report_dir: report_dir.clone(),
+        };
+        std::fs::write(report_dir.join("result.json"), serde_json::to_string_pretty(&report)?)?;
+        return Err(MigrateError::GateBlocked(format!(
+            "created MySQL user {new_user} but authentication check failed; wp-config.php left untouched (see {})",
+            report_dir.display()
+        )));
+    }
 
     let mut new_content = content.clone();
     for (key, val) in [
@@ -494,7 +523,7 @@ fn php_lint(stage: &Path, source: &str) -> Result<()> {
 fn mysql_account(user: &str) -> String {
     format!(
         "'{}'@'127.0.0.1'",
-        user.replace('\'', "''")
+        crate::wp_config::escape_sql_string(user)
     )
 }
 
@@ -513,7 +542,7 @@ fn mysql_query_as_user(
         "--no-defaults",
         "--protocol=tcp",
         "--host=127.0.0.1",
-        &format!("--port={}", crate::test_db::TEST_DB_PORT as u16),
+        &format!("--port={}", crate::test_db::TEST_DB_PORT),
         &format!("--user={}", user),
         &format!("--database={}", database),
         "-N",

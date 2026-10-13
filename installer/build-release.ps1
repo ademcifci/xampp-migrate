@@ -1,4 +1,8 @@
-# Build release binary and optional zip for distribution.
+# Builds and copies ONLY the CLI binary (xampp-migrate.exe) to dist/.
+# This does not build the desktop GUI and does not regenerate the Vite
+# frontend bundle under dist/assets — for the GUI app, use
+# `npm run tauri:build` instead (its beforeBuildCommand reruns
+# `npm run build` to refresh dist/ before bundling).
 param(
     [string]$OutDir = "$PSScriptRoot\..\dist"
 )

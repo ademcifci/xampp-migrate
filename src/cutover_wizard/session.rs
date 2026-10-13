@@ -24,20 +24,28 @@ pub enum WizardStepId {
 }
 
 impl WizardStepId {
+    /// Normal forward sequence of the wizard. `RollbackProduction` is
+    /// deliberately excluded: it must only ever be invoked explicitly (by
+    /// name on the CLI, or via a dedicated confirm-gated action in the GUI),
+    /// never auto-run as "the next step" after a successful cutover.
+    ///
+    /// `StopProductionServices` runs before `ColdDbSnapshot` and `PromoteTree`
+    /// on purpose: the cold datadir copy requires MariaDB stopped, and
+    /// promoting the tree resyncs htdocs from the now-quiesced production
+    /// root, so both need production already stopped by the time they run.
     pub fn all_in_order() -> &'static [WizardStepId] {
         &[
             WizardStepId::Initialize,
             WizardStepId::RunGates,
             WizardStepId::WriteCutoverPlan,
             WizardStepId::BackupServices,
-            WizardStepId::ColdDbSnapshot,
             WizardStepId::StopTestStack,
             WizardStepId::AssemblyPreview,
             WizardStepId::StopProductionServices,
+            WizardStepId::ColdDbSnapshot,
             WizardStepId::PromoteTree,
             WizardStepId::ValidateProduction,
             WizardStepId::StartProductionServices,
-            WizardStepId::RollbackProduction,
             WizardStepId::Complete,
         ]
     }
@@ -200,4 +208,83 @@ pub fn ensure_session(work_root: &Path) -> Result<CutoverWizardSession> {
             "no cutover wizard session; run Initialize first".into(),
         )
     })
+}
+
+/// True only if the most recent record of `step` in this session actually
+/// completed (not a dry run, not skipped, not failed). Used to guard
+/// production-touching steps against being invoked out of order via
+/// `--step`, which bypasses the normal `current_step` sequencing.
+pub fn step_completed(session: &CutoverWizardSession, step: WizardStepId) -> bool {
+    session
+        .history
+        .iter()
+        .rev()
+        .find(|r| r.step == step)
+        .map(|r| matches!(r.outcome, StepOutcome::Completed))
+        .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn session_with_history(history: Vec<StepRecord>) -> CutoverWizardSession {
+        CutoverWizardSession {
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+            work_root: PathBuf::from("W"),
+            production_root: PathBuf::from("P"),
+            staged_version: "8.2.12".into(),
+            rollback_root: PathBuf::from("R"),
+            current_step: WizardStepId::Complete,
+            history,
+            production_writes_enabled: false,
+            promote_live_completed: false,
+        }
+    }
+
+    fn record(step: WizardStepId, outcome: StepOutcome) -> StepRecord {
+        StepRecord {
+            step,
+            outcome,
+            at: Utc::now(),
+            summary: String::new(),
+            report_path: None,
+        }
+    }
+
+    #[test]
+    fn step_never_run_is_not_completed() {
+        let session = session_with_history(vec![]);
+        assert!(!step_completed(&session, WizardStepId::StopProductionServices));
+    }
+
+    #[test]
+    fn dry_run_skipped_or_failed_is_not_completed() {
+        for outcome in [StepOutcome::DryRun, StepOutcome::Skipped, StepOutcome::Failed] {
+            let session = session_with_history(vec![record(
+                WizardStepId::StopProductionServices,
+                outcome,
+            )]);
+            assert!(!step_completed(&session, WizardStepId::StopProductionServices));
+        }
+    }
+
+    #[test]
+    fn completed_outcome_is_completed() {
+        let session = session_with_history(vec![record(
+            WizardStepId::StopProductionServices,
+            StepOutcome::Completed,
+        )]);
+        assert!(step_completed(&session, WizardStepId::StopProductionServices));
+    }
+
+    #[test]
+    fn most_recent_record_wins_when_step_ran_more_than_once() {
+        let session = session_with_history(vec![
+            record(WizardStepId::StopProductionServices, StepOutcome::Completed),
+            record(WizardStepId::StopProductionServices, StepOutcome::Failed),
+        ]);
+        assert!(!step_completed(&session, WizardStepId::StopProductionServices));
+    }
 }

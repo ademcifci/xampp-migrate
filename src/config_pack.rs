@@ -2,6 +2,7 @@
 //! Does not overwrite live or staged trees until explicitly approved in a future command.
 
 use chrono::Utc;
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -21,6 +22,8 @@ pub struct ConfigPackageReport {
     pub files_written: Vec<String>,
     pub source_staged_root: PathBuf,
     pub target_xampp_root: String,
+    #[serde(default)]
+    pub warnings: Vec<String>,
 }
 
 pub struct ConfigPackageOptions {
@@ -48,13 +51,15 @@ pub fn build_config_package(opts: ConfigPackageOptions) -> Result<ConfigPackageR
         .join(format!("ConfigPackage-{stamp}"));
 
     let mut files_written = Vec::new();
+    let mut warnings = Vec::new();
     for rel in PACKAGE_FILES {
         let src = staged.join(rel);
         if !src.is_file() {
             continue;
         }
         let text = std::fs::read_to_string(&src).map_err(MigrateError::from)?;
-        let rewritten = rewrite_paths(&text, &target);
+        let (rewritten, substitutions) = crate::path_rewrite::rewrite_known_roots(&text, None, &target);
+        let rewritten = rewrite_staging_ports(&rewritten);
         let adjusted = adjust_ini_extensions(&rewritten, rel, &target);
         let dest = package_dir.join(rel);
         if let Some(parent) = dest.parent() {
@@ -62,6 +67,23 @@ pub fn build_config_package(opts: ConfigPackageOptions) -> Result<ConfigPackageR
         }
         std::fs::write(&dest, adjusted)?;
         files_written.push(rel.replace('\\', "/"));
+
+        // phpMyAdmin's config.inc.php legitimately may contain no absolute
+        // XAMPP root path; php.ini/my.ini always should.
+        if substitutions == 0 && (rel.ends_with("php.ini") || rel.ends_with("my.ini")) {
+            warnings.push(format!(
+                "no path substitutions made in {rel}; the staged file may use an \
+                 install root this tool doesn't recognize — verify its paths manually \
+                 before applying this config package"
+            ));
+        }
+        if rel.ends_with("my.ini") && still_references_test_port(&rewritten) {
+            warnings.push(format!(
+                "{rel} still references the isolated test port (3307/3309) after the \
+                 revert rewrite — do not apply this config package until the port is \
+                 fixed manually"
+            ));
+        }
     }
 
     if files_written.is_empty() {
@@ -76,6 +98,7 @@ pub fn build_config_package(opts: ConfigPackageOptions) -> Result<ConfigPackageR
         files_written,
         source_staged_root: staged,
         target_xampp_root: target,
+        warnings,
     };
     std::fs::write(
         package_dir.join("package-manifest.json"),
@@ -95,23 +118,25 @@ fn normalize_target_root(raw: &str) -> Result<String> {
     Ok(trimmed.replace('\\', "/"))
 }
 
-fn rewrite_paths(text: &str, target: &str) -> String {
-    let patterns = [
-        (r"D:/xampp", target),
-        (r"D:\xampp", target),
-        (r"d:/xampp", target),
-        (r"d:\xampp", target),
-        (r"C:/xampp", target),
-        (r"C:\xampp", target),
-    ];
-    let mut out = text.to_string();
-    for (from, to) in patterns {
-        out = out.replace(from, to);
-    }
-    // MariaDB staging port → production default in my.ini only when clearly present.
-    out = out.replace("port=3307", "port=3306");
-    out = out.replace("port=3309", "port=3306");
-    out
+/// MariaDB staging port → production default in my.ini only when clearly present.
+///
+/// Matches `port` on its own line with any amount of whitespace around `=`
+/// (XAMPP's stock my.ini uses e.g. `port            = 3306` under [client]
+/// and `port= 3306` under [mysqld]) rather than the exact substring
+/// `port=3307`, which those real-world lines don't contain.
+fn rewrite_staging_ports(text: &str) -> String {
+    let re = Regex::new(r"(?m)^(\s*port\s*=\s*)(3307|3309)\s*$").unwrap();
+    re.replace_all(text, "${1}3306").to_string()
+}
+
+/// True if `text` still has an active (uncommented) line pointing at the
+/// isolated/test MariaDB port after `rewrite_staging_ports` has run —
+/// signals that the revert didn't fully apply and the file needs review
+/// before being used in production.
+fn still_references_test_port(text: &str) -> bool {
+    Regex::new(r"(?m)^\s*port\s*=\s*(3307|3309)\s*$")
+        .unwrap()
+        .is_match(text)
 }
 
 fn adjust_ini_extensions(text: &str, rel: &str, target: &str) -> String {
@@ -132,4 +157,34 @@ fn adjust_ini_extensions(text: &str, rel: &str, target: &str) -> String {
         lines.push(format!("extension_dir = \"{}\"", ext_dir));
     }
     lines.join("\r\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Exact line formats from a real stock XAMPP my.ini: [client] uses
+    // padded alignment, [mysqld] has no space before '='. A naive
+    // `.replace("port=3307", "port=3306")` matches neither.
+    const ISOLATED_MY_INI: &str = "[client]\r\nport            = 3307\r\n[mysqld]\r\nport= 3307\r\n";
+
+    #[test]
+    fn reverts_test_port_regardless_of_surrounding_whitespace() {
+        let out = rewrite_staging_ports(ISOLATED_MY_INI);
+        assert!(!still_references_test_port(&out), "{out}");
+        assert!(out.contains("port            = 3306"));
+        assert!(out.contains("port= 3306"));
+    }
+
+    #[test]
+    fn detects_leftover_test_port_reference() {
+        assert!(still_references_test_port(ISOLATED_MY_INI));
+        assert!(!still_references_test_port(&rewrite_staging_ports(ISOLATED_MY_INI)));
+    }
+
+    #[test]
+    fn leaves_unrelated_port_like_text_alone() {
+        let text = "; port=3307 is just a comment example, not a directive";
+        assert_eq!(rewrite_staging_ports(text), text);
+    }
 }

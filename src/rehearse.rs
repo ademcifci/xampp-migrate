@@ -124,11 +124,7 @@ pub fn run_rehearsal(opts: RehearseOptions) -> Result<RehearsalReport> {
     let isolated = opts.work_root.join("isolated-mariadb").join("data").join("mysql");
     checks.push(check(
         "Isolated MariaDB data",
-        if isolated.is_dir() {
-            CheckStatus::Review
-        } else {
-            CheckStatus::Review
-        },
+        CheckStatus::Review,
         if isolated.is_dir() {
             "present; confirm imports and grants".to_string()
         } else {

@@ -48,6 +48,16 @@ pub fn require_production_writes(settings_flag: bool, action: &str) -> Result<()
     }
 }
 
+/// Lowercased path string with trailing separators trimmed, for the
+/// best-effort fallback comparison below (used only when canonicalize
+/// fails, e.g. the target doesn't exist yet).
+fn normalize_for_compare(p: &Path) -> String {
+    p.to_string_lossy()
+        .to_lowercase()
+        .trim_end_matches(['\\', '/'])
+        .to_string()
+}
+
 /// Returns true if `path` is under `production_root` (best-effort canonical compare).
 pub fn path_is_under_production(production_root: &Path, path: &Path) -> bool {
     let prod = std::fs::canonicalize(production_root).ok();
@@ -55,9 +65,13 @@ pub fn path_is_under_production(production_root: &Path, path: &Path) -> bool {
     match (prod, target) {
         (Some(p), Some(t)) => t.starts_with(p),
         _ => {
-            let p = production_root.to_string_lossy().to_lowercase();
-            let t = path.to_string_lossy().to_lowercase();
-            t.starts_with(&p)
+            let p = normalize_for_compare(production_root);
+            let t = normalize_for_compare(path);
+            // Require a full path-segment match so a trailing separator on
+            // either side doesn't cause a false negative, and a sibling
+            // directory that merely shares the prefix (e.g. "D:\xampp2"
+            // against "D:\xampp") doesn't cause a false positive.
+            t == p || t.starts_with(&format!("{p}\\")) || t.starts_with(&format!("{p}/"))
         }
     }
 }
@@ -71,4 +85,34 @@ pub fn assert_target_not_production(
         require_production_writes(settings_flag, "Writing under the production XAMPP root")?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // These exercise the fallback (non-canonicalized) branch by using
+    // paths that don't exist on disk, so `std::fs::canonicalize` fails
+    // for both sides and the string-based comparison is what's tested.
+
+    #[test]
+    fn trailing_slash_on_production_root_still_matches_exact_target() {
+        let prod = Path::new(r"D:\xampp-does-not-exist\");
+        let target = Path::new(r"D:\xampp-does-not-exist");
+        assert!(path_is_under_production(prod, target));
+    }
+
+    #[test]
+    fn sibling_directory_with_shared_prefix_is_not_production() {
+        let prod = Path::new(r"D:\xampp-does-not-exist");
+        let target = Path::new(r"D:\xampp-does-not-exist-2\htdocs");
+        assert!(!path_is_under_production(prod, target));
+    }
+
+    #[test]
+    fn real_subdirectory_is_under_production() {
+        let prod = Path::new(r"D:\xampp-does-not-exist");
+        let target = Path::new(r"D:\xampp-does-not-exist\htdocs\site");
+        assert!(path_is_under_production(prod, target));
+    }
 }

@@ -1,5 +1,5 @@
 use serde::Serialize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
 
@@ -56,7 +56,7 @@ fn optional_path(value: Option<String>) -> Option<PathBuf> {
     })
 }
 
-fn resolve_backup_dir(work_root: &PathBuf, backup_path: Option<String>) -> Result<PathBuf, String> {
+fn resolve_backup_dir(work_root: &Path, backup_path: Option<String>) -> Result<PathBuf, String> {
     if let Some(p) = backup_path {
         let trimmed = p.trim();
         if !trimmed.is_empty() {
@@ -94,7 +94,9 @@ pub fn get_settings(state: State<AppState>) -> AppSettings {
 #[tauri::command]
 pub fn set_settings(state: State<AppState>, settings: AppSettings) -> Result<(), String> {
     *state.settings.lock().unwrap() = settings.clone();
-    settings_store::save(&settings.work_root, &settings)
+    settings_store::save(&settings.work_root, &settings)?;
+    settings_store::save_last_work_root(&settings.work_root);
+    Ok(())
 }
 
 #[tauri::command]
@@ -378,8 +380,8 @@ pub fn run_db_start_cmd(state: State<AppState>) -> Result<serde_json::Value, Str
 
 #[tauri::command]
 pub fn run_db_stop_cmd(state: State<AppState>) -> Result<(), String> {
-    let work = state.work_root();
-    stop_test_database(&work).map_err(map_err)?;
+    let s = state.settings.lock().unwrap().clone();
+    stop_test_database(&PathBuf::from(&s.work_root), &s.staged_version).map_err(map_err)?;
     Ok(())
 }
 
@@ -390,6 +392,7 @@ pub async fn run_db_import_cmd(
     db_password: Option<String>,
 ) -> Result<serde_json::Value, String> {
     let s = state.settings.lock().unwrap().clone();
+    let db_password = db_password.or_else(|| std::env::var("XAMPP_MIGRATE_DB_PASSWORD").ok());
     tauri::async_runtime::spawn_blocking(move || {
         let work = PathBuf::from(&s.work_root);
         let dir = resolve_backup_dir(&work, backup_path)?;
@@ -443,6 +446,7 @@ pub fn run_wordpress_readiness(
     db_password: Option<String>,
 ) -> Result<serde_json::Value, String> {
     let s = state.settings.lock().unwrap().clone();
+    let db_password = db_password.or_else(|| std::env::var("XAMPP_MIGRATE_DB_PASSWORD").ok());
     let rows = rollout_readiness(
         &PathBuf::from(&s.work_root),
         &s.staged_version,
@@ -475,6 +479,7 @@ pub fn run_wordpress_configure_db(
         return Err("site folder name is required".to_string());
     }
     let s = state.settings.lock().unwrap().clone();
+    let db_password = db_password.or_else(|| std::env::var("XAMPP_MIGRATE_DB_PASSWORD").ok());
     let report = configure_site_db(
         &PathBuf::from(&s.work_root),
         &s.staged_version,
@@ -518,7 +523,12 @@ pub fn run_config_package(state: State<AppState>) -> Result<String, String> {
         target_xampp_root: target,
     })
     .map_err(map_err)?;
-    Ok(report.package_dir.display().to_string())
+    let mut out = report.package_dir.display().to_string();
+    for w in &report.warnings {
+        out.push_str("\nWarning: ");
+        out.push_str(w);
+    }
+    Ok(out)
 }
 
 #[tauri::command]
@@ -632,6 +642,31 @@ pub fn cutover_wizard_run_current(state: State<AppState>) -> Result<serde_json::
         allow_production_reads: s.allow_production_readonly_access,
     };
     let report = run_step(&mut session, step, &ctx).map_err(map_err)?;
+    Ok(serde_json::json!({
+        "step_report": report,
+        "session": session,
+        "production_writes_allowed": production_writes_allowed(s.allow_production_cutover),
+        "production_reads_allowed": xampp_migrate::cutover_wizard::production_reads_allowed(
+            s.allow_production_readonly_access,
+        ),
+    }))
+}
+
+#[tauri::command]
+pub fn cutover_wizard_rollback_production(state: State<AppState>) -> Result<serde_json::Value, String> {
+    let s = state.settings.lock().unwrap().clone();
+    let work = PathBuf::from(&s.work_root);
+    let mut session = ensure_session(&work).map_err(map_err)?;
+    let ctx = WizardContext {
+        allow_production_writes: s.allow_production_cutover,
+        allow_production_reads: s.allow_production_readonly_access,
+    };
+    let report = run_step(
+        &mut session,
+        xampp_migrate::cutover_wizard::WizardStepId::RollbackProduction,
+        &ctx,
+    )
+    .map_err(map_err)?;
     Ok(serde_json::json!({
         "step_report": report,
         "session": session,

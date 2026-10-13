@@ -116,7 +116,7 @@ pub fn start_test_database(work_root: &Path, staged_version: &str) -> Result<u32
     Ok(pid)
 }
 
-pub fn stop_test_database(work_root: &Path) -> Result<()> {
+pub fn stop_test_database(work_root: &Path, staged_version: &str) -> Result<()> {
     let pid_file = WorkspaceLayout::new(work_root.to_path_buf())
         .work_root
         .join("isolated-mariadb")
@@ -125,11 +125,53 @@ pub fn stop_test_database(work_root: &Path) -> Result<()> {
         return Ok(());
     }
     let pid = std::fs::read_to_string(&pid_file)?.trim().parse::<u32>().ok();
-    if let Some(id) = pid {
-        let _ = Command::new("taskkill.exe").args(["/PID", &id.to_string(), "/F"]).status();
+
+    // Try a clean shutdown first so the isolated datadir isn't left in a
+    // crash-recovery state by a force-kill.
+    if let Ok(paths) = isolated_paths(work_root, staged_version) {
+        if let Some(bin_dir) = paths.mysqld.parent() {
+            let mysqladmin = bin_dir.join("mysqladmin.exe");
+            if mysqladmin.is_file() {
+                let _ = Command::new(&mysqladmin)
+                    .args([
+                        "--no-defaults",
+                        "--protocol=tcp",
+                        "--host=127.0.0.1",
+                        &format!("--port={}", TEST_DB_PORT),
+                        "-uroot",
+                        "shutdown",
+                    ])
+                    .status();
+                for _ in 0..20 {
+                    if is_port_free(TEST_DB_PORT) {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(500));
+                }
+            }
+        }
+    }
+
+    // Fall back to a force-kill only if the port is still bound, and only
+    // if the recorded PID still actually belongs to mysqld — guards
+    // against killing an unrelated process that reused a stale PID.
+    if !is_port_free(TEST_DB_PORT) {
+        if let Some(id) = pid {
+            if pid_belongs_to_mysqld(id) {
+                let _ = Command::new("taskkill.exe").args(["/PID", &id.to_string(), "/F"]).status();
+            }
+        }
     }
     std::fs::remove_file(pid_file).ok();
     Ok(())
+}
+
+fn pid_belongs_to_mysqld(pid: u32) -> bool {
+    Command::new("tasklist.exe")
+        .args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"])
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).to_lowercase().contains("mysqld.exe"))
+        .unwrap_or(false)
 }
 
 pub fn import_backup_sql(
@@ -140,7 +182,7 @@ pub fn import_backup_sql(
 ) -> Result<Vec<String>> {
     let paths = isolated_paths(work_root, staged_version)?;
     let manifest = crate::manifest::BackupManifest::load(backup_dir)
-        .map_err(|e| MigrateError::InvalidManifest(e))?;
+        .map_err(MigrateError::InvalidManifest)?;
 
     let mut imported = Vec::new();
     let mysql = paths.mysql_client;
@@ -163,7 +205,7 @@ pub fn import_backup_sql(
             "-uroot",
         ]);
         if let Some(pw) = db_password {
-            cmd.arg(format!("-p{}", pw));
+            cmd.env("MYSQL_PWD", pw);
         }
         cmd.arg(&rec.name);
 
@@ -232,13 +274,22 @@ pub fn mysql_query(
         "-uroot",
         "-N",
         "-B",
-        "-e",
-        sql.as_ref(),
     ]);
     if let Some(pw) = password {
         cmd.env("MYSQL_PWD", pw);
     }
-    let out = cmd.output().map_err(|e| MigrateError::Other(e.to_string()))?;
+    // SQL is piped via stdin (not `-e`) so generated secrets (e.g. a fresh
+    // CREATE USER ... IDENTIFIED BY password) never appear in the process
+    // command line.
+    cmd.stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = cmd.spawn().map_err(|e| MigrateError::Other(e.to_string()))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        use std::io::Write;
+        stdin.write_all(sql.as_ref().as_bytes())?;
+    }
+    let out = child.wait_with_output()?;
     if !out.status.success() {
         return Err(MigrateError::Other(
             String::from_utf8_lossy(&out.stderr).trim().to_string(),

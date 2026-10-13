@@ -77,6 +77,14 @@ fn run_sc(args: &[&str]) -> Result<String> {
         .map_err(|e| MigrateError::ToolMissing(e.to_string()))?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
+    if !output.status.success() {
+        return Err(MigrateError::Other(format!(
+            "sc.exe {} failed: {}{}",
+            args.join(" "),
+            stdout,
+            stderr
+        )));
+    }
     Ok(format!("{}{}", stdout, stderr))
 }
 

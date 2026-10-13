@@ -112,6 +112,10 @@ async function renderWizardSteps(session: WizardSession | null) {
       .map((h) => h.step),
   );
   const current = session?.current_step ?? "";
+  // innerHTML here is safe only because every interpolated field (title, cls, mode)
+  // comes from the fixed Rust WizardStepId enum, never from file/user-derived data.
+  // If this ever renders scanned site names, wp-config values, or log lines, switch
+  // to textContent/DOM nodes instead.
   list.innerHTML = steps
     .map((s) => {
       const cls = [
@@ -398,18 +402,39 @@ $("btn-wizard-start").addEventListener("click", () =>
 $("btn-wizard-refresh").addEventListener("click", () =>
   runAction("Refreshing…", () => refreshWizardSession()),
 );
-$("btn-wizard-run").addEventListener("click", () =>
-  runAction("Running wizard step…", async () => {
+$("btn-wizard-run").addEventListener("click", async () => {
+  const session = await invoke<WizardSession | null>("cutover_wizard_get_session");
+  const steps = await invoke<WizardStepDesc[]>("cutover_wizard_list_steps");
+  const current = steps.find((s) => s.id === session?.current_step);
+  if (current?.touches_production || current?.reads_production) {
+    const verb = current.touches_production ? "writes to" : "reads from";
+    const ok = await confirmApply(
+      `This step ("${current.title}") ${verb} production. Continue?`,
+    );
+    if (!ok) return;
+  }
+  await runAction("Running wizard step…", async () => {
     const result = await invoke("cutover_wizard_run_current");
     await refreshWizardSession();
     return result;
-  }),
-);
+  });
+});
 $("btn-wizard-profile").addEventListener("click", () =>
   runAction("Writing profile…", async () => ({
     assembly_profile: await invoke<string>("cutover_wizard_write_profile"),
   })),
 );
+$("btn-wizard-rollback").addEventListener("click", async () => {
+  const ok = await confirmApply(
+    "This stops production services and restores the pre-cutover tree, undoing a promoted cutover. Continue?",
+  );
+  if (!ok) return;
+  await runAction("Rolling back production…", async () => {
+    const result = await invoke("cutover_wizard_rollback_production");
+    await refreshWizardSession();
+    return result;
+  });
+});
 
 $("btn-cutover-why-blocked").addEventListener("click", () =>
   runAction("Checking cutover policy…", async () => {

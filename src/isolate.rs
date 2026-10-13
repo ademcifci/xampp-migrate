@@ -151,6 +151,12 @@ pub fn run_validate(
     {
         problems.push("MariaDB port=3307 not found in my.ini".into());
     }
+    if !Regex::new(r"(?mi)^\s*bind-address\s*=\s*127\.0\.0\.1\s*$")
+        .unwrap()
+        .is_match(&mysql_text)
+    {
+        problems.push("MariaDB bind-address=127.0.0.1 not found (active, uncommented) in my.ini".into());
+    }
 
     let expected_root = stage.join("apache").to_string_lossy().replace('\\', "/");
     if !apache_text.contains(&format!("ServerRoot \"{}\"", expected_root)) {
@@ -197,22 +203,9 @@ pub fn run_validate(
 
 fn rewrite_xampp_paths(path: &Path, old_root: &Path, new_root: &Path) -> Result<()> {
     let content = std::fs::read_to_string(path).map_err(MigrateError::from)?;
-    let old_fwd = old_root.to_string_lossy().replace('\\', "/");
-    let old_bck = old_root.to_string_lossy().to_string();
     let new_fwd = new_root.to_string_lossy().replace('\\', "/");
-    let new_bck = new_root.to_string_lossy().to_string();
-
-    let mut out = content
-        .replace(&old_fwd, &new_fwd)
-        .replace(&old_bck, &new_bck)
-        .replace("C:/xampp", &new_fwd)
-        .replace("C:\\xampp", &new_bck)
-        .replace("D:/xampp", &new_fwd)
-        .replace("D:\\xampp", &new_bck);
-
-    let slash_root = format!("{}/", new_fwd.trim_end_matches('/'));
-    out = out.replace("/xampp/", &slash_root);
-
+    let (out, _substitutions) =
+        crate::path_rewrite::rewrite_known_roots(&content, Some(old_root), &new_fwd);
     std::fs::write(path, out).map_err(MigrateError::from)?;
     Ok(())
 }
@@ -259,13 +252,32 @@ fn patch_httpd_conf(path: &Path, stage: &Path) -> Result<()> {
 
 fn patch_my_ini(path: &Path) -> Result<()> {
     let text = std::fs::read_to_string(path).map_err(MigrateError::from)?;
-    let port = Regex::new(r"(?m)^(\s*port\s*=\s*)3306\s*$").unwrap();
-    let bind = Regex::new(r"(?m)^(\s*bind-address\s*=\s*).*$").unwrap();
-    let out = bind
-        .replace_all(&port.replace_all(&text, "${1}3307"), "${1}127.0.0.1")
-        .to_string();
+    let out = patch_my_ini_text(&text)?;
     std::fs::write(path, out).map_err(MigrateError::from)?;
     Ok(())
+}
+
+fn patch_my_ini_text(text: &str) -> Result<String> {
+    let port = Regex::new(r"(?m)^(\s*port\s*=\s*)3306\s*$").unwrap();
+    let text = port.replace_all(text, "${1}3307").to_string();
+
+    // Stock XAMPP ships bind-address commented out (e.g. `# bind-address="127.0.0.1"`,
+    // `# bind-address = ::1`), so a regex anchored on an active directive never
+    // matches it. Strip every bind-address line — commented or not, so we don't
+    // end up with a stray duplicate directive — then insert exactly one active
+    // line right after [mysqld] to force the isolated test instance to loopback.
+    let bind_line = Regex::new(r"(?mi)^[ \t]*#?[ \t]*bind-address\s*=.*\r?\n?").unwrap();
+    let text = bind_line.replace_all(&text, "").to_string();
+
+    let mysqld_header = Regex::new(r"(?m)^\[mysqld\]\s*$").unwrap();
+    if !mysqld_header.is_match(&text) {
+        return Err(MigrateError::Other(
+            "my.ini missing [mysqld] section; cannot set bind-address".into(),
+        ));
+    }
+    Ok(mysqld_header
+        .replace(&text, "[mysqld]\r\nbind-address = 127.0.0.1")
+        .to_string())
 }
 
 fn apache_config_test(stage: &Path, httpd_conf: &Path) -> Result<(i32, Vec<String>)> {
@@ -291,7 +303,63 @@ fn apache_config_test(stage: &Path, httpd_conf: &Path) -> Result<(i32, Vec<Strin
     Ok((output.status.code().unwrap_or(-1), lines))
 }
 
-fn processes_under_tree(_root: &Path) -> Result<bool> {
-    // Lightweight check: if httpd/mysqld listen from staged path, operator must stop manually.
-    Ok(false)
+fn processes_under_tree(root: &Path) -> Result<bool> {
+    let root_canon = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let mut root_str = root_canon.to_string_lossy().to_lowercase();
+    if let Some(stripped) = root_str.strip_prefix(r"\\?\") {
+        root_str = stripped.to_string();
+    }
+    let root_str = format!("{}\\", root_str.trim_end_matches('\\'));
+    let output = Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "Get-CimInstance Win32_Process | Select-Object -ExpandProperty ExecutablePath",
+        ])
+        .output()
+        .map_err(|e| MigrateError::ToolMissing(e.to_string()))?;
+    if !output.status.success() {
+        return Err(MigrateError::Other(
+            "failed to enumerate running processes".into(),
+        ));
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    Ok(text.lines().any(|line| {
+        let l = line.trim().to_lowercase();
+        !l.is_empty() && l.starts_with(&root_str)
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Verbatim shape of a real stock XAMPP my.ini: bind-address is shipped
+    // commented out, in two variants (IPv4 and IPv6), under [mysqld].
+    const STOCK_MY_INI: &str = "[client]\r\nport            = 3306\r\nsocket          = \"D:/xampp/mysql/mysql.sock\"\r\n\r\n[mysqld]\r\nport= 3306\r\nsocket = \"D:/xampp/mysql/mysql.sock\"\r\n# bind-address=\"127.0.0.1\" \r\n# bind-address = ::1          # for ipv6\r\ndatadir = \"D:/xampp/mysql/data\"\r\n";
+
+    #[test]
+    fn activates_bind_address_despite_commented_stock_lines() {
+        let out = patch_my_ini_text(STOCK_MY_INI).unwrap();
+        assert_eq!(
+            out.matches("bind-address").count(),
+            1,
+            "expected exactly one bind-address line, got:\n{out}"
+        );
+        assert!(out.contains("[mysqld]\r\nbind-address = 127.0.0.1"));
+        assert!(!out.to_lowercase().contains("# bind-address"));
+    }
+
+    #[test]
+    fn still_rewrites_port_despite_whitespace_variants() {
+        let out = patch_my_ini_text(STOCK_MY_INI).unwrap();
+        assert!(out.contains("port            = 3307"));
+        assert!(out.contains("port= 3307"));
+    }
+
+    #[test]
+    fn errors_when_mysqld_section_missing() {
+        assert!(patch_my_ini_text("port=3306\r\n").is_err());
+    }
 }

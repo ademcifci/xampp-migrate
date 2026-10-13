@@ -10,10 +10,10 @@ use crate::cutover_wizard::safety::{
     require_production_writes,
 };
 use crate::cutover_wizard::session::{
-    CutoverWizardSession, StepOutcome, WizardStepId, record_step, save_session,
+    CutoverWizardSession, StepOutcome, WizardStepId, record_step, save_session, step_completed,
 };
 use crate::error::{MigrateError, Result};
-use crate::jobs::robocopy_mirror;
+use crate::jobs::{robocopy_mirror, robocopy_xampp_files};
 use crate::ports::is_port_free;
 use crate::stage::staged_xampp_root;
 use crate::test_db::stop_test_database;
@@ -60,16 +60,28 @@ pub fn run_step(
         WizardStepId::StopTestStack => run_stop_test_stack(session)?,
         WizardStepId::AssemblyPreview => run_assembly_preview(session)?,
         WizardStepId::StopProductionServices => {
-            run_stop_production(session, dry_run_writes, &["Apache2.4", "mysql"])?
+            run_stop_production(
+                dry_run_writes,
+                ctx.allow_production_writes,
+                &["Apache2.4", "mysql"],
+            )?
         }
-        WizardStepId::PromoteTree => run_promote_tree(session, dry_run_writes)?,
+        WizardStepId::PromoteTree => {
+            run_promote_tree(session, dry_run_writes, ctx.allow_production_writes)?
+        }
         WizardStepId::ValidateProduction => {
             run_validate_production(session, dry_run_reads, ctx.allow_production_reads)?
         }
         WizardStepId::StartProductionServices => {
-            run_start_production(session, dry_run_writes, &["mysql", "Apache2.4"])?
+            run_start_production(
+                dry_run_writes,
+                ctx.allow_production_writes,
+                &["mysql", "Apache2.4"],
+            )?
         }
-        WizardStepId::RollbackProduction => run_rollback_production(session, dry_run_writes)?,
+        WizardStepId::RollbackProduction => {
+            run_rollback_production(session, dry_run_writes, ctx.allow_production_writes)?
+        }
         WizardStepId::Complete => run_complete(session)?,
     };
     let outcome = if report.skipped {
@@ -145,7 +157,7 @@ fn run_backup_services_step(session: &CutoverWizardSession) -> Result<StepRunRep
 }
 
 fn run_stop_test_stack(session: &CutoverWizardSession) -> Result<StepRunReport> {
-    stop_test_database(&session.work_root)?;
+    stop_test_database(&session.work_root, &session.staged_version)?;
     Ok(StepRunReport {
         step: WizardStepId::StopTestStack,
         skipped: false,
@@ -171,7 +183,10 @@ fn run_assembly_preview(session: &CutoverWizardSession) -> Result<StepRunReport>
         .work_root
         .join("cutover-wizard")
         .join("promotion-preview-robocopy.log");
-    robocopy_mirror(&staged, &preview, &log)?;
+    // `staged` is a full vendor XAMPP tree and ships its own stock
+    // mysql/data — exclude it explicitly so that never lands in the
+    // promotion preview (and thus never transiently in production either).
+    robocopy_xampp_files(&staged, &preview, &log)?;
     let profile = load_profile(&session.work_root);
     let overlay_log = apply_htdocs_overlay(&session.work_root, &preview)?;
     let manifest_path = session.work_root.join("cutover-wizard").join("promotion-preview-manifest.json");
@@ -198,8 +213,8 @@ fn run_assembly_preview(session: &CutoverWizardSession) -> Result<StepRunReport>
 }
 
 fn run_stop_production(
-    session: &CutoverWizardSession,
     dry_run: bool,
+    allow_writes: bool,
     services: &[&str],
 ) -> Result<StepRunReport> {
     let mut planned = Vec::new();
@@ -216,7 +231,7 @@ fn run_stop_production(
             planned_commands: planned,
         });
     }
-    require_production_writes(session.production_writes_enabled, "Stopping production services")?;
+    require_production_writes(allow_writes, "Stopping production services")?;
     for name in services {
         let status = Command::new("sc.exe").args(["stop", name]).status();
         if status.is_err() {
@@ -233,7 +248,11 @@ fn run_stop_production(
     })
 }
 
-fn run_promote_tree(session: &mut CutoverWizardSession, dry_run: bool) -> Result<StepRunReport> {
+fn run_promote_tree(
+    session: &mut CutoverWizardSession,
+    dry_run: bool,
+    allow_writes: bool,
+) -> Result<StepRunReport> {
     let prod = &session.production_root;
     let rollback = &session.rollback_root;
     let preview = session
@@ -241,22 +260,38 @@ fn run_promote_tree(session: &mut CutoverWizardSession, dry_run: bool) -> Result
         .join("cutover-wizard")
         .join("promotion-preview")
         .join(&session.staged_version);
+    let db_snapshot = session.work_root.join("mysql-data-recovery");
     let planned = vec![
         format!("verify rollback path free: {}", rollback.display()),
+        format!(
+            "resync htdocs (quiesced production -> preview): {}/htdocs -> {}/htdocs",
+            prod.display(),
+            preview.display()
+        ),
         format!("move {} -> {}", prod.display(), rollback.display()),
         format!("mirror {} -> {}", preview.display(), prod.display()),
+        format!(
+            "mirror {} -> {}/mysql/data",
+            db_snapshot.display(),
+            prod.display()
+        ),
     ];
     if dry_run {
         return Ok(StepRunReport {
             step: WizardStepId::PromoteTree,
             skipped: false,
-            summary: "Dry run: would rename production to rollback and promote preview (no changes made)".into(),
+            summary: "Dry run: would resync htdocs from live production, rename production to rollback, promote preview, and restore mysql/data from cold snapshot (no changes made)".into(),
             dry_run: true,
             report_path: None,
             planned_commands: planned,
         });
     }
-    require_production_writes(session.production_writes_enabled, "Promoting tree to production")?;
+    require_production_writes(allow_writes, "Promoting tree to production")?;
+    if !step_completed(session, WizardStepId::StopProductionServices) {
+        return Err(MigrateError::GateBlocked(
+            "StopProductionServices has not completed in this session; run it (live, not dry-run) before PromoteTree".into(),
+        ));
+    }
     if rollback.exists() {
         return Err(MigrateError::GateBlocked(format!(
             "rollback path already exists: {}",
@@ -268,22 +303,86 @@ fn run_promote_tree(session: &mut CutoverWizardSession, dry_run: bool) -> Result
             "run Assembly preview before promote".into(),
         ));
     }
+    // Production services are stopped earlier in the wizard sequence, so the
+    // live htdocs tree is quiesced here — resync it into the preview so the
+    // promoted content always matches what was actually live at cutover time,
+    // not whatever was last captured by a possibly days-old backup.
+    if prod.join("htdocs").is_dir() {
+        let htdocs_resync_log = session
+            .work_root
+            .join("cutover-wizard")
+            .join("promote-htdocs-resync-robocopy.log");
+        robocopy_mirror(&prod.join("htdocs"), &preview.join("htdocs"), &htdocs_resync_log)?;
+    }
+    let missing_entries = missing_htdocs_entries(&prod.join("htdocs"), &preview.join("htdocs"));
+    if !missing_entries.is_empty() {
+        return Err(MigrateError::GateBlocked(format!(
+            "promotion preview is missing entr{} present in production htdocs: {}; \
+             run Write default assembly profile + Assembly preview (with htdocs overlay enabled) before promoting",
+            if missing_entries.len() == 1 { "y" } else { "ies" },
+            missing_entries.join(", ")
+        )));
+    }
+    let snapshot_has_data = std::fs::read_dir(&db_snapshot)
+        .map(|mut it| it.next().is_some())
+        .unwrap_or(false);
+    if !snapshot_has_data {
+        return Err(MigrateError::GateBlocked(format!(
+            "cold DB snapshot not found at {}; run Cold DB snapshot before promoting",
+            db_snapshot.display()
+        )));
+    }
     std::fs::rename(prod, rollback)?;
+    session.promote_live_completed = true;
+    save_session(session)?;
     let log = session
         .work_root
         .join("cutover-wizard")
         .join("promote-to-production-robocopy.log");
     robocopy_mirror(&preview, prod, &log)?;
-    session.promote_live_completed = true;
-    save_session(session)?;
+    let db_log = session
+        .work_root
+        .join("cutover-wizard")
+        .join("promote-to-production-db-robocopy.log");
+    robocopy_mirror(&db_snapshot, &prod.join("mysql").join("data"), &db_log)?;
+    let snapshot_age = snapshot_newest_mtime(&db_snapshot)
+        .map(|t| format!("{}", chrono::DateTime::<Utc>::from(t).format("%Y-%m-%d %H:%M:%S UTC")))
+        .unwrap_or_else(|| "unknown".into());
     Ok(StepRunReport {
         step: WizardStepId::PromoteTree,
         skipped: false,
-        summary: "Production tree swapped using promotion preview".into(),
+        summary: format!(
+            "Production tree swapped using promotion preview; mysql/data restored from cold snapshot (snapshot captured {snapshot_age})"
+        ),
         dry_run: false,
         report_path: None,
         planned_commands: planned,
     })
+}
+
+fn missing_htdocs_entries(prod_htdocs: &std::path::Path, preview_htdocs: &std::path::Path) -> Vec<String> {
+    let list_entries = |p: &std::path::Path| -> std::collections::BTreeSet<String> {
+        std::fs::read_dir(p)
+            .map(|it| {
+                it.filter_map(|e| e.ok())
+                    .filter_map(|e| e.file_name().into_string().ok())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let prod_entries = list_entries(prod_htdocs);
+    let preview_entries = list_entries(preview_htdocs);
+    prod_entries.difference(&preview_entries).cloned().collect()
+}
+
+fn snapshot_newest_mtime(dir: &std::path::Path) -> Option<std::time::SystemTime> {
+    walkdir::WalkDir::new(dir)
+        .into_iter()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_type().is_file())
+        .filter_map(|e| e.metadata().ok())
+        .filter_map(|m| m.modified().ok())
+        .max()
 }
 
 fn run_cold_db_snapshot(
@@ -311,6 +410,11 @@ fn run_cold_db_snapshot(
         });
     }
     require_production_reads(allow_reads, "Cold DB snapshot")?;
+    if !step_completed(session, WizardStepId::StopProductionServices) {
+        return Err(MigrateError::GateBlocked(
+            "StopProductionServices has not completed in this session; run it (live, not dry-run) before Cold DB snapshot".into(),
+        ));
+    }
     if !source.is_dir() {
         return Err(MigrateError::Other(format!(
             "production datadir not found: {}",
@@ -392,6 +496,7 @@ fn run_validate_production(
 fn run_rollback_production(
     session: &mut CutoverWizardSession,
     dry_run: bool,
+    allow_writes: bool,
 ) -> Result<StepRunReport> {
     let prod = &session.production_root;
     let rollback = &session.rollback_root;
@@ -423,7 +528,7 @@ fn run_rollback_production(
             planned_commands: planned,
         });
     }
-    require_production_writes(session.production_writes_enabled, "Production rollback")?;
+    require_production_writes(allow_writes, "Production rollback")?;
     if !rollback.is_dir() {
         return Err(MigrateError::GateBlocked(format!(
             "rollback path missing: {}",
@@ -461,8 +566,8 @@ fn run_rollback_production(
 }
 
 fn run_start_production(
-    session: &CutoverWizardSession,
     dry_run: bool,
+    allow_writes: bool,
     services: &[&str],
 ) -> Result<StepRunReport> {
     let planned: Vec<String> = services
@@ -479,7 +584,7 @@ fn run_start_production(
             planned_commands: planned,
         });
     }
-    require_production_writes(session.production_writes_enabled, "Starting production services")?;
+    require_production_writes(allow_writes, "Starting production services")?;
     for name in services {
         let _ = Command::new("sc.exe").args(["start", name]).status();
     }

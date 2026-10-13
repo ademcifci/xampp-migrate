@@ -11,6 +11,7 @@ pub mod hash;
 pub mod jobs;
 pub mod manifest;
 pub mod phase;
+pub mod path_rewrite;
 pub mod plan;
 pub mod ports;
 pub mod prepare;

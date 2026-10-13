@@ -214,21 +214,24 @@ pub fn run_gates(opts: &CutoverOptions) -> Result<CutoverGatesReport> {
         .to_string(),
     );
 
+    let isolate_attempted = staged.join("apache\\conf\\httpd.conf").is_file();
     let validate = run_validate(&opts.work_root, &opts.staged_version, &opts.production_root);
+    let validate_status = if validate.is_ok() {
+        CheckStatus::Pass
+    } else if isolate_attempted {
+        CheckStatus::Blocker
+    } else {
+        CheckStatus::Review
+    };
     push(
         &mut checks,
         "Staged isolate validate",
-        if validate.is_ok() {
-            CheckStatus::Pass
-        } else {
-            CheckStatus::Review
+        validate_status,
+        match &validate {
+            Ok(_) => "httpd -t and path checks passed".to_string(),
+            Err(e) if isolate_attempted => format!("isolate was run but validate failed: {e}"),
+            Err(_) => "run test isolate && test validate".to_string(),
         },
-        if validate.is_ok() {
-            "httpd -t and path checks passed"
-        } else {
-            "run test isolate && test validate"
-        }
-        .to_string(),
     );
 
     if latest_config_package(&opts.work_root).is_some() {

@@ -1,8 +1,35 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::state::AppSettings;
 
 const FILE_NAME: &str = "xampp-migrate-ui-settings.json";
+const POINTER_FILE_NAME: &str = "last-work-root.json";
+
+/// Fixed, work-root-independent location used only to remember which
+/// work_root the real settings file lives under across app restarts.
+fn pointer_path() -> PathBuf {
+    match std::env::var("APPDATA") {
+        Ok(appdata) => Path::new(&appdata).join("xampp-migrate").join(POINTER_FILE_NAME),
+        Err(_) => PathBuf::from(POINTER_FILE_NAME),
+    }
+}
+
+pub fn save_last_work_root(work_root: &str) {
+    let path = pointer_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let json = serde_json::json!({ "work_root": work_root });
+    if let Ok(text) = serde_json::to_string_pretty(&json) {
+        let _ = std::fs::write(path, text);
+    }
+}
+
+pub fn load_last_work_root() -> Option<String> {
+    let raw = std::fs::read_to_string(pointer_path()).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    value.get("work_root")?.as_str().map(String::from)
+}
 
 pub fn load(work_root: &str) -> Option<AppSettings> {
     let path = Path::new(work_root).join(FILE_NAME);

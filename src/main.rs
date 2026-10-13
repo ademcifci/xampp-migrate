@@ -221,7 +221,10 @@ enum TestCommands {
         staged_version: String,
     },
     /// Stop isolated MariaDB started by db-start
-    DbStop,
+    DbStop {
+        #[arg(long, default_value = "8.2.12")]
+        staged_version: String,
+    },
     /// Import successful SQL files from backup into running test DB
     DbImport {
         #[arg(long, default_value = "8.2.12")]
@@ -332,7 +335,8 @@ fn main() -> anyhow::Result<()> {
                 skip_file_copy,
                 db_password,
             })?;
-            let backup_dir = latest_backup_dir(&cli.work_root).expect("backup dir");
+            let backup_dir = latest_backup_dir(&cli.work_root)
+                .ok_or_else(|| anyhow::anyhow!("backup dir not found after backup completed"))?;
             println!("Backup folder: {}", backup_dir.display());
             println!("Summary: {}", manifest.summary_label());
             let failed = manifest.databases.iter().filter(|d| !d.success).count();
@@ -412,6 +416,9 @@ fn main() -> anyhow::Result<()> {
             })?;
             println!("Config package: {}", manifest.package_dir.display());
             println!("Files: {}", manifest.files_written.join(", "));
+            for w in &manifest.warnings {
+                eprintln!("Warning: {w}");
+            }
         }
         Commands::Test { command } => {
             let production = cli
@@ -437,8 +444,8 @@ fn main() -> anyhow::Result<()> {
                     let pid = start_test_database(&cli.work_root, &staged_version)?;
                     println!("MariaDB test server started (pid {}) on port 3307", pid);
                 }
-                TestCommands::DbStop => {
-                    stop_test_database(&cli.work_root)?;
+                TestCommands::DbStop { staged_version } => {
+                    stop_test_database(&cli.work_root, &staged_version)?;
                     println!("Stop signal sent to test MariaDB");
                 }
                 TestCommands::DbImport {
@@ -673,7 +680,7 @@ fn main() -> anyhow::Result<()> {
                             };
                             let ctx = WizardContext {
                                 allow_production_writes: allow_production_cutover,
-                                allow_production_reads: allow_production_reads,
+                                allow_production_reads,
                             };
                             let report = run_step(&mut session, step_id, &ctx)?;
                             println!("{}", serde_json::to_string_pretty(&report)?);
