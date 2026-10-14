@@ -1,33 +1,44 @@
 # Feature matrix
 
-## v0.7 (current)
+## v0.7.2 (current)
 
 | Capability | Status |
 |------------|--------|
 | CLI: discover, audit, plan, backup, verify, stage, prepare, config-package | Done |
+| CLI: `release list` / `release pin` (live SourceForge discovery, SHA256 trust pinning beyond 8.2.12) | Done |
 | CLI: test stack (isolate, validate, db-*, apache-smoke) | Done |
 | CLI: WordPress scan, readiness, configure-db, prepare-http (preview/approve) | Done |
 | CLI: rehearse, cutover plan/gates/backup-services/execute (blocked) | Done |
-| CLI: `cutover wizard` (list-steps, start, run, status, write-profile) | Done |
-| Tauri GUI (tabs + cutover wizard + safety flags) | Done |
+| CLI: `cutover wizard` (list-steps, start, run, status, write-profile), `--preserve-acls`, `stage --force` | Done |
+| Tauri GUI (tabs + cutover wizard + safety flags), version picker (list/refresh/pin), `--preserve-acls` checkbox | Done |
 | Guided cutover wizard (session, dry-run, assembly profile, rollback step) | Done |
+| Wizard session locking (`cutover-wizard-session.lock`, stale-PID recovery) | Done |
+| Apache/MySQL service name resolution by image path (not hardcoded `Apache2.4`/`mysql`); service-backup gate matches resolved names | Done |
 | Production writes | Opt-in: setting + `XAMPP_MIGRATE_ALLOW_PRODUCTION_WRITES=1` |
 | Production reads (cold snapshot, httpd -t) | Opt-in: setting + `XAMPP_MIGRATE_ALLOW_PRODUCTION_READS=1` |
 | One-shot automated cutover execute | Intentionally blocked |
 | Rich per-site assembly / vhost merge rules | Partial (`overlay_htdocs_from_latest_backup` only) |
 | PowerShell `scripts/wizard.ps1` | Minimal audit/plan/gates wrapper |
+| Automated tests: unit (library + GUI commands) + integration (`tests/*.rs`: fake ZIP staging, real-robocopy backup/verify, wizard dry-run) + Playwright UI smoke | Done — no GitHub Actions by design; run locally via `scripts/check.ps1` |
 
 ## Safety model (summary)
 
 - Default wizard/CLI run: **no production writes**; production-affecting steps return **dry run** + planned commands.
-- Work-root artifacts: backups, staged tree, promotion preview, `mysql-data-recovery`, reports, session JSON.
+- Work-root artifacts: backups, staged tree, promotion preview, `mysql-data-recovery`, reports, session JSON, `known-releases.json`, `cutover-wizard-session.lock`.
 - See [CUTOVER_WIZARD.md](CUTOVER_WIZARD.md) and [GUI.md](GUI.md).
+
+## Release trust model
+
+- Builtin, hand-verified seed (8.2.12) + user pins in `known-releases.json`; `stage` only ever trusts what's in that table.
+- `release pin <version> --approve`: downloads, computes SHA256 locally (the real trust anchor), cross-checks SourceForge's published MD5 when available.
+- `release list` (offline, pinned only) / `release list --online` (live SourceForge feed, flags unpinned versions).
 
 ## WordPress rollout
 
 - Catalog: `wordpress-rollout-catalog.json` (`wordpress init-catalog`)
 - Test MariaDB on **3307** with imported SQL from backup
 - **configure-db** / **prepare-http**: staged tree; `--approve` to apply
+- Site discovery is recursive with cycle protection (`discover::find_wp_config_paths`), shared by `audit`/`plan`'s count and the full `wordpress scan` — the two no longer disagree about nested installs
 
 ## Rehearse & gates
 
