@@ -69,10 +69,12 @@ pub fn run_step(
         WizardStepId::StopTestStack => run_stop_test_stack(session),
         WizardStepId::AssemblyPreview => run_assembly_preview(session),
         WizardStepId::StopProductionServices => {
+            let (apache, mysql) =
+                crate::services::resolve_production_services(&session.production_root);
             run_stop_production(
                 dry_run_writes,
                 ctx.allow_production_writes,
-                &["Apache2.4", "mysql"],
+                &[apache.as_str(), mysql.as_str()],
             )
         }
         WizardStepId::PromoteTree => {
@@ -82,10 +84,13 @@ pub fn run_step(
             run_validate_production(session, dry_run_reads, ctx.allow_production_reads)
         }
         WizardStepId::StartProductionServices => {
+            let (apache, mysql) =
+                crate::services::resolve_production_services(&session.production_root);
             run_start_production(
+                session,
                 dry_run_writes,
                 ctx.allow_production_writes,
-                &["mysql", "Apache2.4"],
+                &[mysql.as_str(), apache.as_str()],
             )
         }
         WizardStepId::RollbackProduction => {
@@ -422,21 +427,46 @@ fn require_complete_copy(result: &RobocopyResult, what: &str) -> Result<()> {
     Ok(())
 }
 
+fn promote_incomplete_marker_path(session: &CutoverWizardSession) -> PathBuf {
+    session
+        .work_root
+        .join("cutover-wizard")
+        .join("promote-incomplete.json")
+}
+
+/// Refuses to proceed while `promote-incomplete.json` exists — i.e. a prior
+/// promote renamed production away from its pre-cutover tree but failed to
+/// fully repopulate it. Starting services against that half-repopulated
+/// tree is exactly the state this marker exists to prevent; the operator
+/// must run `RollbackProduction` (which doesn't touch this marker) or
+/// manually confirm production is intact and delete the marker themselves.
+fn ensure_not_promote_incomplete(session: &CutoverWizardSession) -> Result<()> {
+    let marker = promote_incomplete_marker_path(session);
+    if marker.is_file() {
+        return Err(MigrateError::GateBlocked(format!(
+            "production is marked incomplete from a failed promote ({}); do NOT start \
+             services on a half-repopulated tree — run RollbackProduction, or delete this \
+             marker only after manually confirming production is fully repopulated",
+            marker.display()
+        )));
+    }
+    Ok(())
+}
+
 /// Writes `cutover-wizard/promote-incomplete.json` recording which step of
 /// the production swap failed. Separate from the session file so a GUI (or
 /// the next `Status`/session load) can detect this exact state — production
 /// already renamed away from its pre-cutover tree but not fully repopulated
 /// — and keep warning about it even across restarts, rather than relying on
-/// the operator having seen the one-time error text.
+/// the operator having seen the one-time error text. `StartProductionServices`
+/// checks this same path and refuses to run while it exists (see
+/// `run_start_production`).
 fn write_promote_incomplete_marker(
     session: &CutoverWizardSession,
     failed_step: &str,
     detail: &str,
 ) -> Option<PathBuf> {
-    let path = session
-        .work_root
-        .join("cutover-wizard")
-        .join("promote-incomplete.json");
+    let path = promote_incomplete_marker_path(session);
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).ok()?;
     }
@@ -635,13 +665,14 @@ fn run_rollback_production(
 ) -> Result<StepRunReport> {
     let prod = &session.production_root;
     let rollback = &session.rollback_root;
+    let (apache, mysql) = crate::services::resolve_production_services(prod);
     let planned = vec![
-        "sc.exe stop Apache2.4".into(),
-        "sc.exe stop mysql".into(),
+        format!("sc.exe stop {apache}"),
+        format!("sc.exe stop {mysql}"),
         format!("move {} -> work-root/displaced-promoted", prod.display()),
         format!("move {} -> {}", rollback.display(), prod.display()),
-        "sc.exe start mysql".into(),
-        "sc.exe start Apache2.4".into(),
+        format!("sc.exe start {mysql}"),
+        format!("sc.exe start {apache}"),
     ];
     if !session.promote_live_completed {
         return Ok(StepRunReport {
@@ -674,7 +705,7 @@ fn run_rollback_production(
     // whole point of this step — so failures here are collected as warnings
     // rather than aborting the file-swap below.
     let mut service_warnings = Vec::new();
-    for name in ["Apache2.4", "mysql"] {
+    for name in [apache.as_str(), mysql.as_str()] {
         let _ = Command::new("sc.exe").args(["stop", name]).status();
         if let Err(e) = wait_for_service_state(name, false, STOP_SERVICE_TIMEOUT) {
             service_warnings.push(e.to_string());
@@ -691,7 +722,7 @@ fn run_rollback_production(
     std::fs::rename(rollback, prod)?;
     session.promote_live_completed = false;
     save_session(session)?;
-    for name in ["mysql", "Apache2.4"] {
+    for name in [mysql.as_str(), apache.as_str()] {
         let _ = Command::new("sc.exe").args(["start", name]).status();
         if let Err(e) = wait_for_service_state(name, true, START_SERVICE_TIMEOUT) {
             service_warnings.push(e.to_string());
@@ -718,6 +749,7 @@ fn run_rollback_production(
 }
 
 fn run_start_production(
+    session: &CutoverWizardSession,
     dry_run: bool,
     allow_writes: bool,
     services: &[&str],
@@ -737,6 +769,7 @@ fn run_start_production(
         });
     }
     require_production_writes(allow_writes, "Starting production services")?;
+    ensure_not_promote_incomplete(session)?;
     for name in services {
         let _ = Command::new("sc.exe").args(["start", name]).status();
         wait_for_service_state(name, true, START_SERVICE_TIMEOUT).map_err(|e| {
@@ -902,6 +935,26 @@ mod tests {
         );
         assert!(result.is_ok());
         assert!(!marker_path(&session).exists());
+        let _ = std::fs::remove_dir_all(&session.work_root);
+    }
+
+    #[test]
+    fn ensure_not_promote_incomplete_passes_when_no_marker() {
+        let session = temp_session("no-marker");
+        assert!(ensure_not_promote_incomplete(&session).is_ok());
+        let _ = std::fs::remove_dir_all(&session.work_root);
+    }
+
+    #[test]
+    fn ensure_not_promote_incomplete_blocks_when_marker_present() {
+        let session = temp_session("marker-present");
+        let marker = marker_path(&session);
+        std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
+        std::fs::write(&marker, "{}").unwrap();
+        let err = ensure_not_promote_incomplete(&session).expect_err("should block");
+        let msg = err.to_string();
+        assert!(msg.contains("RollbackProduction"), "{msg}");
+        assert!(msg.contains("promote-incomplete.json"), "{msg}");
         let _ = std::fs::remove_dir_all(&session.work_root);
     }
 

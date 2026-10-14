@@ -85,6 +85,49 @@ fn is_safe_service_name(name: &str) -> bool {
         && !name.starts_with('-')
 }
 
+/// Finds the production Apache/MySQL service names by image path instead of
+/// assuming the stock `Apache2.4`/`mysql` SCM names. A portable XAMPP
+/// install, a renamed service, or a non-default install can use different
+/// names — silently stopping/starting the wrong (or no) service here is
+/// exactly the "cold snapshot or promote while still active" risk this
+/// guards against. Falls back to the stock names only when discovery finds
+/// nothing under `production_root`, so a standard XAMPP install behaves
+/// exactly as before. Reuses `discover::list_services_via_sc`, which is
+/// O(n) over every Windows service — noticeably slow on a busy machine, but
+/// this runs once per wizard step, not in a hot loop.
+pub fn resolve_production_services(production_root: &Path) -> (String, String) {
+    let services = crate::discover::list_services_via_sc().unwrap_or_default();
+    resolve_services_from_list(&services, production_root)
+}
+
+/// Pure matching logic split out from `resolve_production_services` so it's
+/// testable without a real `sc.exe` call.
+fn resolve_services_from_list(
+    services: &[crate::discover::ServiceInfo],
+    production_root: &Path,
+) -> (String, String) {
+    let needle = production_root.to_string_lossy().to_lowercase();
+    let under_root: Vec<_> = services
+        .iter()
+        .filter(|s| s.image_path.to_lowercase().contains(&needle))
+        .collect();
+
+    let find = |markers: &[&str], default: &str| {
+        under_root
+            .iter()
+            .find(|s| {
+                let p = s.image_path.to_lowercase();
+                markers.iter().any(|m| p.contains(m))
+            })
+            .map(|s| s.name.clone())
+            .unwrap_or_else(|| default.to_string())
+    };
+
+    let apache = find(&["httpd.exe", "\\apache\\"], DEFAULT_SERVICES[0]);
+    let mysql = find(&["mysqld.exe", "\\mysql\\"], DEFAULT_SERVICES[1]);
+    (apache, mysql)
+}
+
 pub fn service_backup_exists(work_root: &Path) -> bool {
     let dir = work_root.join("service-backup");
     dir.join("Apache2.4-service.txt").is_file() && dir.join("mysql-service.txt").is_file()
@@ -153,6 +196,42 @@ pub fn wait_for_service_state(name: &str, want_running: bool, timeout: Duration)
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::discover::ServiceInfo;
+
+    fn svc(name: &str, image_path: &str) -> ServiceInfo {
+        ServiceInfo {
+            name: name.to_string(),
+            state: "RUNNING".to_string(),
+            image_path: image_path.to_string(),
+        }
+    }
+
+    #[test]
+    fn resolves_renamed_services_by_image_path() {
+        let services = vec![
+            svc("XamppApache", r#""D:\xampp\apache\bin\httpd.exe" -k runservice"#),
+            svc("XamppMariaDB", r#""D:\xampp\mysql\bin\mysqld.exe" --defaults-file=..."#),
+            svc("UnrelatedService", r#"C:\Windows\System32\svchost.exe -k netsvcs"#),
+        ];
+        let (apache, mysql) = resolve_services_from_list(&services, Path::new(r"D:\xampp"));
+        assert_eq!(apache, "XamppApache");
+        assert_eq!(mysql, "XamppMariaDB");
+    }
+
+    #[test]
+    fn falls_back_to_defaults_when_nothing_found_under_production_root() {
+        let services = vec![svc("Apache2.4", r#""C:\other-xampp\apache\bin\httpd.exe""#)];
+        let (apache, mysql) = resolve_services_from_list(&services, Path::new(r"D:\xampp"));
+        assert_eq!(apache, "Apache2.4");
+        assert_eq!(mysql, "mysql");
+    }
+
+    #[test]
+    fn matches_case_insensitively() {
+        let services = vec![svc("MyApache", r#""D:\XAMPP\APACHE\BIN\HTTPD.EXE""#)];
+        let (apache, _) = resolve_services_from_list(&services, Path::new(r"d:\xampp"));
+        assert_eq!(apache, "MyApache");
+    }
 
     #[test]
     fn rejects_path_traversal_attempts() {
