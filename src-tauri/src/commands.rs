@@ -279,10 +279,21 @@ pub async fn run_backup_cmd(
         let dir = latest_backup_dir(&PathBuf::from(&s.work_root))
             .map(|d| d.display().to_string())
             .unwrap_or_default();
+        let failed_exports = manifest.databases.iter().filter(|d| !d.success).count();
+        // Mirrors the CLI's exit(2) on a failed export unless --allow-partial
+        // is passed: without this, a GUI-only operator could easily miss a
+        // failed dump buried in the JSON result instead of seeing it fail.
+        // Reuses the existing allow_partial_backup setting (already the
+        // stage gate's opt-in) rather than adding a second flag.
+        if failed_exports > 0 && !s.allow_partial_backup {
+            return Err(format!(
+                "{failed_exports} database export(s) failed — see database-failures.json in {dir}"
+            ));
+        }
         Ok(serde_json::json!({
             "backup_dir": dir,
             "summary": manifest.summary_label(),
-            "failed_exports": manifest.databases.iter().filter(|d| !d.success).count(),
+            "failed_exports": failed_exports,
         }))
     })
     .await

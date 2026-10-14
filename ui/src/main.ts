@@ -329,11 +329,19 @@ $("btn-use-latest-backup").addEventListener("click", () =>
 
 $("btn-backup").addEventListener("click", () =>
   runAction("Backup in progress…", async () => {
-    const result = await invoke<{ backup_dir?: string }>("run_backup_cmd", {
-      dbPassword: dbPassword(),
-    });
-    if (result?.backup_dir) input("backup-path").value = result.backup_dir;
-    return result;
+    try {
+      const result = await invoke<{ backup_dir?: string }>("run_backup_cmd", {
+        dbPassword: dbPassword(),
+      });
+      if (result?.backup_dir) input("backup-path").value = result.backup_dir;
+      return result;
+    } finally {
+      // run_backup_cmd now rejects when a DB export failed and
+      // allow_partial_backup is off — the backup folder still exists
+      // (just incomplete), so populate backup-path either way instead of
+      // only on the success path.
+      await refreshLatestBackupPath().catch(() => undefined);
+    }
   }),
 );
 $("btn-verify").addEventListener("click", () =>

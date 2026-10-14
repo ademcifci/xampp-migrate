@@ -222,6 +222,79 @@ async function testWizardConfirmDialog(browser) {
   }
 }
 
+async function testBackupPartialFailureSurfacing(browser) {
+  console.log("Backup: partial-failure surfacing + backup-path refresh");
+
+  for (const allowPartial of [false, true]) {
+    const label = `allow_partial_backup=${allowPartial}`;
+    const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
+    page.on("pageerror", (err) => console.log("  [pageerror]", err.message));
+
+    await withMockedTauri(
+      page,
+      (cmd, args, state) => {
+        switch (cmd) {
+          case "get_settings":
+            return {
+              work_root: "D:\\xampp-migrate-work", xampp_root: null, staged_version: "8.2.12",
+              rollback_root: "D:\\xampp-original", allow_partial_backup: state.allowPartial,
+              backup_databases: [], backup_exclude_databases: [], skip_file_copy: false,
+              stage_archive_path: "", skip_stage_backup_check: false, service_backup_names: [],
+              allow_production_cutover: false, allow_production_readonly_access: false,
+            };
+          case "set_settings":
+          case "cutover_wizard_get_session":
+            return null;
+          case "list_known_releases":
+          case "cutover_wizard_list_steps":
+            return [];
+          case "run_backup_cmd":
+            // Mirrors src-tauri/src/commands.rs's run_backup_cmd: rejects
+            // when a DB export failed and allow_partial_backup is off,
+            // otherwise resolves with failed_exports in the payload.
+            if (!state.allowPartial) {
+              throw new Error(
+                "2 database export(s) failed — see database-failures.json in D:\\xampp-migrate-work\\backups\\20260101-000000",
+              );
+            }
+            return {
+              backup_dir: "D:\\xampp-migrate-work\\backups\\20260101-000000",
+              summary: "PARTIAL BACKUP",
+              failed_exports: 2,
+            };
+          case "run_latest_backup_path":
+            return "D:\\xampp-migrate-work\\backups\\20260101-000000";
+          default:
+            return null;
+        }
+      },
+      { allowPartial },
+    );
+
+    await page.goto(BASE_URL, { waitUntil: "networkidle" });
+    await page.waitForTimeout(300);
+    await page.click('[data-tab="backup"]');
+    await page.waitForTimeout(100);
+    await page.click("#btn-backup");
+    await page.waitForTimeout(400);
+
+    const backupPathValue = await page.inputValue("#backup-path");
+    check(
+      `${label}: backup-path populated after attempt (success or failure)`,
+      backupPathValue.includes("20260101-000000"),
+    );
+
+    const outputText = await page.textContent("#output");
+    if (allowPartial) {
+      check(`${label}: result surfaced in output`, outputText.includes("PARTIAL BACKUP"));
+    } else {
+      check(`${label}: failure surfaced in output, not silently swallowed`, outputText.includes("database export(s) failed"));
+    }
+
+    await page.close();
+  }
+}
+
 async function main() {
   console.log(`Starting vite dev server on port ${PORT}...`);
   // `npm run dev` (not `npx vite`) so this resolves the project's own
@@ -254,6 +327,7 @@ async function main() {
     try {
       await testVersionPicker(browser);
       await testWizardConfirmDialog(browser);
+      await testBackupPartialFailureSurfacing(browser);
     } finally {
       await browser.close();
     }
