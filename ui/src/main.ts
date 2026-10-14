@@ -486,7 +486,15 @@ $("btn-wizard-run").addEventListener("click", async () => {
   const session = await invoke<WizardSession | null>("cutover_wizard_get_session");
   const steps = await invoke<WizardStepDesc[]>("cutover_wizard_list_steps");
   const current = steps.find((s) => s.id === session?.current_step);
-  if (current?.touches_production || current?.reads_production) {
+  // default_mode is computed server-side from the real settings flag AND
+  // env var (XAMPP_MIGRATE_ALLOW_PRODUCTION_WRITES/_READS) together — the
+  // same check the step itself enforces — so this reflects what will
+  // actually happen, not just whether the step *could* touch production.
+  // Confirming "this writes to production" on a step that's actually
+  // about to dry-run (env var unset) was a confusing false alarm; skipping
+  // the confirm on a step that's really about to go live was the opposite,
+  // worse problem.
+  if (current?.default_mode === "live") {
     const verb = current.touches_production ? "writes to" : "reads from";
     const ok = await confirmApply(
       `This step ("${current.title}") ${verb} production. Continue?`,
