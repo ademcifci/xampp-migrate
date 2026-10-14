@@ -23,6 +23,8 @@ pub struct ServiceBackupEntry {
 }
 
 const DEFAULT_SERVICES: &[&str] = &["Apache2.4", "mysql"];
+const APACHE_MARKERS: &[&str] = &["httpd.exe", "\\apache\\"];
+const MYSQL_MARKERS: &[&str] = &["mysqld.exe", "\\mysql\\"];
 
 pub fn backup_services(work_root: &Path, service_names: &[String]) -> Result<ServiceBackupReport> {
     let names: Vec<String> = if service_names.is_empty() {
@@ -123,14 +125,43 @@ fn resolve_services_from_list(
             .unwrap_or_else(|| default.to_string())
     };
 
-    let apache = find(&["httpd.exe", "\\apache\\"], DEFAULT_SERVICES[0]);
-    let mysql = find(&["mysqld.exe", "\\mysql\\"], DEFAULT_SERVICES[1]);
+    let apache = find(APACHE_MARKERS, DEFAULT_SERVICES[0]);
+    let mysql = find(MYSQL_MARKERS, DEFAULT_SERVICES[1]);
     (apache, mysql)
 }
 
+fn image_path_matches(image_path: &str, markers: &[&str]) -> bool {
+    let p = image_path.to_lowercase();
+    markers.iter().any(|m| p.contains(m))
+}
+
+/// True if `service-backup/service-backup-manifest.json` records backups
+/// for services that *look like* Apache/MySQL — matched by their recorded
+/// `image_path` (same markers `resolve_production_services` uses), not by
+/// files literally named `Apache2.4-service.txt`/`mysql-service.txt`. A
+/// renamed service (`XamppApache`, a portable install, etc.) writes its
+/// backup files under its own real name; the old filename check could
+/// never recognize that as covering Apache/MySQL even when it did,
+/// leaving the cutover gate stuck on REVIEW ("run backup-services") after
+/// an operator already had run it.
 pub fn service_backup_exists(work_root: &Path) -> bool {
-    let dir = work_root.join("service-backup");
-    dir.join("Apache2.4-service.txt").is_file() && dir.join("mysql-service.txt").is_file()
+    let manifest_path = work_root
+        .join("service-backup")
+        .join("service-backup-manifest.json");
+    let Ok(raw) = std::fs::read_to_string(&manifest_path) else {
+        return false;
+    };
+    let Ok(report) = serde_json::from_str::<ServiceBackupReport>(&raw) else {
+        return false;
+    };
+    report
+        .services
+        .iter()
+        .any(|e| image_path_matches(&e.image_path, APACHE_MARKERS))
+        && report
+            .services
+            .iter()
+            .any(|e| image_path_matches(&e.image_path, MYSQL_MARKERS))
 }
 
 fn run_sc(args: &[&str]) -> Result<String> {
@@ -264,6 +295,97 @@ mod tests {
         let services = vec![svc("MyApache", r#""D:\XAMPP\APACHE\BIN\HTTPD.EXE""#)];
         let (apache, _) = resolve_services_from_list(&services, Path::new(r"d:\xampp"));
         assert_eq!(apache, "MyApache");
+    }
+
+    fn temp_work_root(tag: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        std::env::temp_dir().join(format!("xampp-migrate-test-svcbackup-{tag}-{nanos}"))
+    }
+
+    fn write_manifest(work_root: &Path, entries: Vec<ServiceBackupEntry>) {
+        let dir = work_root.join("service-backup");
+        std::fs::create_dir_all(&dir).unwrap();
+        let report = ServiceBackupReport {
+            created_at: Utc::now(),
+            backup_dir: dir.clone(),
+            services: entries,
+        };
+        std::fs::write(
+            dir.join("service-backup-manifest.json"),
+            serde_json::to_string_pretty(&report).unwrap(),
+        )
+        .unwrap();
+    }
+
+    fn entry(name: &str, image_path: &str) -> ServiceBackupEntry {
+        ServiceBackupEntry {
+            name: name.to_string(),
+            sc_qc_path: PathBuf::new(),
+            query_state_path: PathBuf::new(),
+            image_path: image_path.to_string(),
+        }
+    }
+
+    #[test]
+    fn service_backup_exists_recognizes_renamed_services_by_image_path() {
+        let work_root = temp_work_root("renamed");
+        write_manifest(
+            &work_root,
+            vec![
+                entry("XamppApache", r#""D:\xampp\apache\bin\httpd.exe" -k runservice"#),
+                entry("XamppMariaDB", r#""D:\xampp\mysql\bin\mysqld.exe" --defaults-file=..."#),
+            ],
+        );
+        assert!(
+            service_backup_exists(&work_root),
+            "a backup of renamed services should count, not just stock Apache2.4/mysql filenames"
+        );
+        let _ = std::fs::remove_dir_all(&work_root);
+    }
+
+    #[test]
+    fn service_backup_exists_false_when_manifest_missing() {
+        let work_root = temp_work_root("missing");
+        assert!(!service_backup_exists(&work_root));
+    }
+
+    #[test]
+    fn service_backup_exists_false_when_only_unrelated_services_backed_up() {
+        let work_root = temp_work_root("unrelated");
+        write_manifest(
+            &work_root,
+            vec![entry("Spooler", r#"C:\Windows\System32\spoolsv.exe"#)],
+        );
+        assert!(!service_backup_exists(&work_root));
+        let _ = std::fs::remove_dir_all(&work_root);
+    }
+
+    #[test]
+    fn service_backup_exists_false_when_only_one_of_apache_mysql_present() {
+        let work_root = temp_work_root("half");
+        write_manifest(
+            &work_root,
+            vec![entry("Apache2.4", r#""D:\xampp\apache\bin\httpd.exe""#)],
+        );
+        assert!(!service_backup_exists(&work_root));
+        let _ = std::fs::remove_dir_all(&work_root);
+    }
+
+    #[test]
+    fn service_backup_exists_true_for_stock_names_unchanged_behavior() {
+        let work_root = temp_work_root("stock");
+        write_manifest(
+            &work_root,
+            vec![
+                entry("Apache2.4", r#""D:\xampp\apache\bin\httpd.exe" -k runservice"#),
+                entry("mysql", r#"D:\xampp\mysql\bin\mysqld.exe --defaults-file=..."#),
+            ],
+        );
+        assert!(service_backup_exists(&work_root));
+        let _ = std::fs::remove_dir_all(&work_root);
     }
 
     #[test]
