@@ -1,9 +1,9 @@
 use clap::{Parser, Subcommand};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use xampp_migrate::audit::{run_audit, write_audit_report};
 use xampp_migrate::backup::{latest_backup_dir, run_backup, BackupOptions};
-use xampp_migrate::discover::discover;
+use xampp_migrate::discover::{discover, is_probable_xampp, COMMON_ROOTS};
 use xampp_migrate::phase::Phase;
 use xampp_migrate::plan::MigrationPlan;
 use xampp_migrate::apache_smoke::apache_smoke_test;
@@ -318,6 +318,7 @@ enum WordpressCommands {
 
 fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
+    warn_on_drive_mismatch(&cli);
 
     match cli.command {
         Commands::Phases => {
@@ -815,5 +816,64 @@ fn severity_label(s: &xampp_migrate::manifest::FindingSeverity) -> &'static str 
         FindingSeverity::Info => "INFO",
         FindingSeverity::Warn => "WARN",
         FindingSeverity::Blocker => "BLOCK",
+    }
+}
+
+/// Catches the most common footgun around this tool's hardcoded Windows
+/// drive-letter defaults (`D:\xampp-migrate-work`, `D:\xampp-original`):
+/// silently writing backups/rollback state to a different drive than the
+/// one XAMPP is actually installed on. Cheap (only `Path::is_dir()` checks
+/// against the same `COMMON_ROOTS` list `discover` already uses for its
+/// fast path — no subprocess spawns) and advisory only: it never changes
+/// `--work-root`/`--rollback-root`, just makes the mismatch visible instead
+/// of a surprise days later when the backup folder isn't where expected.
+fn warn_on_drive_mismatch(cli: &Cli) {
+    let xampp_root = cli
+        .xampp_root
+        .clone()
+        .filter(|p| p.is_dir())
+        .or_else(|| COMMON_ROOTS.iter().map(PathBuf::from).find(|p| is_probable_xampp(p)));
+
+    let (Some(xampp_root), Some(xampp_drive), Some(work_drive)) = (
+        xampp_root.clone(),
+        xampp_root.as_deref().and_then(drive_letter),
+        drive_letter(&cli.work_root),
+    ) else {
+        return;
+    };
+
+    if !xampp_drive.eq_ignore_ascii_case(&work_drive) {
+        eprintln!(
+            "note: XAMPP found at {} (drive {xampp_drive}:) but --work-root ({}) is on {work_drive}: \
+             — pass --work-root (and --rollback-root, for cutover commands) explicitly if that split isn't intended",
+            xampp_root.display(),
+            cli.work_root.display()
+        );
+    }
+}
+
+fn drive_letter(p: &Path) -> Option<String> {
+    p.components().find_map(|c| match c {
+        std::path::Component::Prefix(prefix) => {
+            Some(prefix.as_os_str().to_string_lossy().trim_end_matches(':').to_string())
+        }
+        _ => None,
+    })
+}
+
+#[cfg(test)]
+mod drive_mismatch_tests {
+    use super::drive_letter;
+    use std::path::Path;
+
+    #[test]
+    fn extracts_drive_letter_from_windows_path() {
+        assert_eq!(drive_letter(Path::new(r"D:\xampp-migrate-work")), Some("D".to_string()));
+        assert_eq!(drive_letter(Path::new(r"C:\xampp")), Some("C".to_string()));
+    }
+
+    #[test]
+    fn none_for_a_relative_path() {
+        assert_eq!(drive_letter(Path::new("relative/path")), None);
     }
 }
