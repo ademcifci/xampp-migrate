@@ -141,6 +141,23 @@ work-root/
     ConfigPackage-*/
 ```
 
+## Testing
+
+No CI — everything runs locally.
+
+```powershell
+.\scripts\check.ps1                  # cargo test/clippy (workspace) + UI typecheck/build
+.\scripts\check.ps1 -IncludeUiSmoke  # + Playwright UI smoke test (one-time: npx playwright install chromium)
+```
+
+| Layer | Where |
+|-------|-------|
+| Unit tests | `src/**/*.rs` (`#[cfg(test)]` modules) and `src-tauri/src/commands.rs` |
+| Integration tests | `tests/*.rs` — fake ZIP fixtures, temp work-roots, real robocopy/sc.exe against fake install trees; no network, no real XAMPP or Windows services required |
+| UI smoke test | `ui-tests/smoke.mjs` (`npm run test:ui`) — drives the real compiled frontend in headless Chromium against a mocked Tauri IPC bridge |
+
+The wizard's integration tests deliberately never go live (production writes/reads both disabled) — this project's own dev machine runs real XAMPP services, and a test that accidentally issued a real `sc.exe stop` could take down a developer's running Apache/MySQL. Dry-run mode is guaranteed safe while still exercising the same `run_step` dispatch, session locking, and recording a live run goes through.
+
 ## Roadmap
 
 See [docs/FEATURE_MATRIX.md](docs/FEATURE_MATRIX.md).
