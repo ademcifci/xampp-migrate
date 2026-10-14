@@ -15,7 +15,7 @@ use crate::cutover_wizard::session::{
     step_completed,
 };
 use crate::error::{MigrateError, Result};
-use crate::jobs::{robocopy_mirror, robocopy_xampp_files, RobocopyResult};
+use crate::jobs::{robocopy_mirror, robocopy_mirror_preserving_acls, robocopy_xampp_files, RobocopyResult};
 use crate::ports::is_port_free;
 use crate::services::wait_for_service_state;
 use crate::stage::staged_xampp_root;
@@ -337,7 +337,11 @@ fn run_promote_tree(
             .work_root
             .join("cutover-wizard")
             .join("promote-htdocs-resync-robocopy.log");
-        let result = robocopy_mirror(&prod.join("htdocs"), &preview.join("htdocs"), &htdocs_resync_log)?;
+        let result = if session.preserve_promote_acls {
+            robocopy_mirror_preserving_acls(&prod.join("htdocs"), &preview.join("htdocs"), &htdocs_resync_log)?
+        } else {
+            robocopy_mirror(&prod.join("htdocs"), &preview.join("htdocs"), &htdocs_resync_log)?
+        };
         require_complete_copy(&result, "htdocs resync from production")?;
     }
     let missing_entries = missing_htdocs_entries(&prod.join("htdocs"), &preview.join("htdocs"));
@@ -387,11 +391,12 @@ fn run_promote_tree(
         .work_root
         .join("cutover-wizard")
         .join("promote-to-production-robocopy.log");
-    mirror_or_incomplete(
-        session,
-        robocopy_mirror(&preview, prod, &log),
-        "promote preview to production",
-    )?;
+    let promote_result = if session.preserve_promote_acls {
+        robocopy_mirror_preserving_acls(&preview, prod, &log)
+    } else {
+        robocopy_mirror(&preview, prod, &log)
+    };
+    mirror_or_incomplete(session, promote_result, "promote preview to production")?;
     let db_log = session
         .work_root
         .join("cutover-wizard")
@@ -895,6 +900,7 @@ mod tests {
             history: Vec::new(),
             production_writes_enabled: true,
             promote_live_completed: false,
+            preserve_promote_acls: false,
         }
     }
 

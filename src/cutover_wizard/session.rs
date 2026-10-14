@@ -122,6 +122,13 @@ pub struct CutoverWizardSession {
     pub production_writes_enabled: bool,
     #[serde(default)]
     pub promote_live_completed: bool,
+    /// If true, PromoteTree's htdocs-resync and preview-to-production
+    /// copies use `/COPY:DATSO` (preserves NTFS ACLs/ownership) instead of
+    /// the default `/COPY:DAT`. Requires running elevated; see
+    /// `jobs::robocopy_mirror_preserving_acls`. Default false — matches
+    /// pre-existing behavior for anyone not opting in.
+    #[serde(default)]
+    pub preserve_promote_acls: bool,
 }
 
 const SESSION_FILE: &str = "cutover-wizard-session.json";
@@ -154,6 +161,7 @@ pub fn start_session(
     staged_version: String,
     rollback_root: PathBuf,
     production_writes_enabled: bool,
+    preserve_promote_acls: bool,
 ) -> Result<CutoverWizardSession> {
     let session = CutoverWizardSession {
         created_at: Utc::now(),
@@ -166,6 +174,7 @@ pub fn start_session(
         history: Vec::new(),
         production_writes_enabled,
         promote_live_completed: false,
+        preserve_promote_acls,
     };
     save_session(&session)?;
     Ok(session)
@@ -260,6 +269,7 @@ mod tests {
             history,
             production_writes_enabled: false,
             promote_live_completed: false,
+            preserve_promote_acls: false,
         }
     }
 
@@ -362,6 +372,7 @@ mod tests {
             history: Vec::new(),
             production_writes_enabled: false,
             promote_live_completed: false,
+            preserve_promote_acls: false,
         }
     }
 

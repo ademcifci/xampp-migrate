@@ -211,6 +211,11 @@ enum WizardCommands {
         allow_production_reads: bool,
         #[arg(long)]
         allow_production_cutover: bool,
+        /// PromoteTree's htdocs-resync and preview-to-production copies use
+        /// robocopy /COPY:DATSO (preserves NTFS ACLs/ownership) instead of
+        /// the default /COPY:DAT. Requires running elevated.
+        #[arg(long)]
+        preserve_acls: bool,
     },
     /// Print current session JSON
     Status,
@@ -666,6 +671,7 @@ fn main() -> anyhow::Result<()> {
                             rollback_root,
                             allow_production_reads,
                             allow_production_cutover,
+                            preserve_acls,
                         } => {
                             let session = start_session(
                                 cli.work_root.clone(),
@@ -673,6 +679,7 @@ fn main() -> anyhow::Result<()> {
                                 staged_version,
                                 rollback_root,
                                 allow_production_cutover,
+                                preserve_acls,
                             )?;
                             println!("Wizard session started.");
                             println!("{}", serde_json::to_string_pretty(&session)?);

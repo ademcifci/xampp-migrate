@@ -659,6 +659,9 @@ pub fn cutover_wizard_start(state: State<AppState>) -> Result<serde_json::Value,
         s.staged_version.clone(),
         PathBuf::from(&s.rollback_root),
         s.allow_production_cutover,
+        // ACL-preserving promote copies (robocopy /COPY:DATSO) are CLI-only
+        // for now — see `xampp-migrate cutover wizard start --preserve-acls`.
+        false,
     )
     .map_err(map_err)?;
     serde_json::to_value(&session).map_err(|e| e.to_string())

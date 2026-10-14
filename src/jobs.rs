@@ -14,23 +14,25 @@ pub struct RobocopyResult {
     pub files_failed: Option<u64>,
 }
 
-/// Shared robocopy invocation: `/MIR` mirror with `/COPY:DAT`, optionally
-/// excluding one directory (`/XD`) from the source tree. Both
-/// `robocopy_xampp_files` and `robocopy_mirror` go through this so the two
-/// differ only in whether they pass an exclusion — never in the rest of the
-/// invocation or exit-code/log handling.
+/// Shared robocopy invocation: `/MIR` mirror with a configurable `/COPY:`
+/// flag set, optionally excluding one directory (`/XD`) from the source
+/// tree. `robocopy_xampp_files`, `robocopy_mirror`, and
+/// `robocopy_mirror_preserving_acls` all go through this so they differ
+/// only in copy flags / exclusion — never in the rest of the invocation or
+/// exit-code/log handling.
 fn run_robocopy(
     source: &Path,
     destination: &Path,
     log_path: &Path,
     exclude_dir: Option<&Path>,
+    copy_flags: &str,
 ) -> Result<RobocopyResult> {
     std::fs::create_dir_all(destination)?;
 
     let mut cmd = Command::new("robocopy.exe");
     cmd.arg(source)
         .arg(destination)
-        .args(["/MIR", "/COPY:DAT", "/R:2", "/W:2", "/NFL", "/NDL", "/NP"]);
+        .args(["/MIR", &format!("/COPY:{copy_flags}"), "/R:2", "/W:2", "/NFL", "/NDL", "/NP"]);
     if let Some(xd) = exclude_dir {
         cmd.args(["/XD"]).arg(xd);
     }
@@ -71,7 +73,13 @@ pub fn robocopy_xampp_files(
     destination: &Path,
     log_path: &Path,
 ) -> Result<RobocopyResult> {
-    run_robocopy(xampp_root, destination, log_path, Some(&xampp_root.join("mysql").join("data")))
+    run_robocopy(
+        xampp_root,
+        destination,
+        log_path,
+        Some(&xampp_root.join("mysql").join("data")),
+        "DAT",
+    )
 }
 
 struct RobocopySummary {
@@ -108,7 +116,28 @@ fn parse_robocopy_log(path: &Path) -> RobocopySummary {
 /// freshly-extracted vendor ZIP) — use `robocopy_xampp_files` there instead,
 /// so that data is never silently copied alongside everything else.
 pub fn robocopy_mirror(source: &Path, destination: &Path, log_path: &Path) -> Result<RobocopyResult> {
-    run_robocopy(source, destination, log_path, None)
+    run_robocopy(source, destination, log_path, None, "DAT")
+}
+
+/// Same as `robocopy_mirror` but with `/COPY:DATSO` — also preserves NTFS
+/// ACLs (S) and ownership (O), not just data/attributes/timestamps. Requires
+/// the invoking process to hold the privileges needed to set ACLs/ownership
+/// on the destination (effectively: running elevated); without that,
+/// robocopy reports per-file failures for the ACL/owner writes, which
+/// `require_complete_copy` (the caller's responsibility, not this
+/// function's) will then correctly block on rather than silently
+/// proceeding with a partially-secured copy.
+///
+/// Opt-in — see the cutover wizard's `--preserve-acls` flag — because the
+/// default `/COPY:DAT` always works without elevation, and this should
+/// never become the silent default for a tool whose whole design
+/// philosophy is "don't require elevation you didn't ask for."
+pub fn robocopy_mirror_preserving_acls(
+    source: &Path,
+    destination: &Path,
+    log_path: &Path,
+) -> Result<RobocopyResult> {
+    run_robocopy(source, destination, log_path, None, "DATSO")
 }
 
 pub fn mysqldump_database(
