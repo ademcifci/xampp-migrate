@@ -36,7 +36,11 @@ fn run_robocopy(
     if let Some(xd) = exclude_dir {
         cmd.args(["/XD"]).arg(xd);
     }
-    cmd.args(["/LOG+"]).arg(log_path);
+    // Must be one argument, not `/LOG+` and the path as two separate argv
+    // entries — robocopy rejects that as an invalid parameter (verified
+    // against the real binary). `/LOG+:` specifically (not `/LOG:`) to
+    // append rather than overwrite, matching this function's doc comment.
+    cmd.arg(format!("/LOG+:{}", log_path.display()));
 
     let status = cmd.status().map_err(|e| MigrateError::ToolMissing(e.to_string()))?;
     let code = status.code().unwrap_or(8);
@@ -89,26 +93,50 @@ struct RobocopySummary {
     failed: Option<u64>,
 }
 
+/// Robocopy's summary block has two rows shaped like:
+/// `  Dirs :   Total   Copied   Skipped  Mismatch    FAILED    Extras`
+/// `  Files :  Total   Copied   Skipped  Mismatch    FAILED    Extras`
+/// — six numbers per row, not a separately labeled "Skipped:"/"Failed:"
+/// line. Previous versions of this parser grabbed the first number after
+/// the label (Total, not Copied) for dirs/files, and looked for
+/// "Skipped:"/"Failed:" lines that robocopy's actual output never
+/// produces — meaning `files_failed` was *always* `None`, which made
+/// `require_complete_copy`'s partial-copy safety check (used to block a
+/// production promote) permanently inert. Fixed and verified against real
+/// robocopy.exe output — see tests below and the fixture in
+/// `backup_verify_integration.rs`.
 fn parse_robocopy_log(path: &Path) -> RobocopySummary {
     let text = std::fs::read_to_string(path).unwrap_or_default();
-    let dirs_re = Regex::new(r"Dirs\s*:\s*(\d+)").ok();
-    let files_re = Regex::new(r"Files\s*:\s*(\d+)").ok();
-    let skip_re = Regex::new(r"Skipped\s*:\s*(\d+)").ok();
-    let fail_re = Regex::new(r"Failed\s*:\s*(\d+)").ok();
-
-    fn cap(re: &Option<Regex>, text: &str) -> Option<u64> {
-        re.as_ref()
-            .and_then(|r| r.captures(text))
-            .and_then(|c| c.get(1))
-            .and_then(|m| m.as_str().parse().ok())
-    }
+    let dirs_row = capture_summary_row(&text, "Dirs");
+    let files_row = capture_summary_row(&text, "Files");
 
     RobocopySummary {
-        dirs: cap(&dirs_re, &text),
-        files: cap(&files_re, &text),
-        skipped: cap(&skip_re, &text),
-        failed: cap(&fail_re, &text),
+        dirs: dirs_row.map(|r| r.copied),
+        files: files_row.map(|r| r.copied),
+        skipped: files_row.map(|r| r.skipped),
+        failed: files_row.map(|r| r.failed),
     }
+}
+
+#[derive(Clone, Copy)]
+struct SummaryRow {
+    copied: u64,
+    skipped: u64,
+    failed: u64,
+}
+
+fn capture_summary_row(text: &str, label: &str) -> Option<SummaryRow> {
+    let re = Regex::new(&format!(
+        r"{label}\s*:\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)"
+    ))
+    .ok()?;
+    let caps = re.captures(text)?;
+    let num = |i: usize| caps.get(i)?.as_str().parse::<u64>().ok();
+    Some(SummaryRow {
+        copied: num(2)?,
+        skipped: num(3)?,
+        failed: num(5)?,
+    })
 }
 
 /// Plain generic mirror, no exclusions. Do not use this when `source` could
@@ -185,4 +213,93 @@ pub fn mysqldump_database(
 
     std::fs::write(output_sql, &out.stdout)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Captured verbatim from a real `robocopy.exe` run against a fixture
+    // tree (Dirs: 6 total, 4 copied, 2 skipped because they already
+    // existed at the destination; Files: 1 total, 1 copied).
+    const REAL_SUCCESS_LOG: &str = "\
+-------------------------------------------------------------------------------
+   ROBOCOPY     ::     Robust File Copy for Windows
+-------------------------------------------------------------------------------
+
+  Started : Wednesday, 14 October 2026 9:49:49 PM
+   Source : C:\\fake\\src\\
+     Dest : C:\\fake\\dst\\
+
+    Files : *.*
+
+ Exc Dirs : C:\\fake\\src\\mysql\\data
+
+  Options : *.* /NDL /NFL /S /E /DCOPY:DA /COPY:DAT /PURGE /MIR /NP /R:2 /W:2
+
+------------------------------------------------------------------------------
+
+
+------------------------------------------------------------------------------
+
+               Total    Copied   Skipped  Mismatch    FAILED    Extras
+    Dirs :         6         4         2         0         0         0
+   Files :         1         1         0         0         0         0
+   Bytes :        16        16         0         0         0         0
+   Times :   0:00:00   0:00:00                       0:00:00   0:00:00
+
+
+   Speed :              16,000 Bytes/sec.
+   Speed :               0.916 MegaBytes/min.
+   Ended : Wednesday, 14 October 2026 9:49:49 PM
+";
+
+    #[test]
+    fn parses_copied_column_not_total_from_real_robocopy_output() {
+        let dirs = capture_summary_row(REAL_SUCCESS_LOG, "Dirs").unwrap();
+        assert_eq!(dirs.copied, 4, "must be the Copied column (4), not Total (6)");
+        assert_eq!(dirs.skipped, 2);
+        assert_eq!(dirs.failed, 0);
+
+        let files = capture_summary_row(REAL_SUCCESS_LOG, "Files").unwrap();
+        assert_eq!(files.copied, 1);
+        assert_eq!(files.skipped, 0);
+        assert_eq!(files.failed, 0);
+    }
+
+    #[test]
+    fn parse_robocopy_log_populates_all_four_fields_not_just_dirs_and_files() {
+        let dir = std::env::temp_dir().join(format!(
+            "xampp-migrate-test-robocopy-log-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let log_path = dir.join("robocopy.log");
+        std::fs::write(&log_path, REAL_SUCCESS_LOG).unwrap();
+
+        let summary = parse_robocopy_log(&log_path);
+        assert_eq!(summary.dirs, Some(4));
+        assert_eq!(summary.files, Some(1));
+        // Previously always None: the old regex looked for standalone
+        // "Skipped:"/"Failed:" lines robocopy never actually produces.
+        assert_eq!(summary.skipped, Some(0));
+        assert_eq!(summary.failed, Some(0));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn detects_a_nonzero_failed_count_in_the_files_row() {
+        // Same verified shape as REAL_SUCCESS_LOG with the Files row's
+        // FAILED column (5th number) changed from 0 to 2.
+        let log_with_failures = REAL_SUCCESS_LOG.replace(
+            "   Files :         1         1         0         0         0         0",
+            "   Files :         3         1         0         0         2         0",
+        );
+        let files = capture_summary_row(&log_with_failures, "Files").unwrap();
+        assert_eq!(files.failed, 2, "require_complete_copy depends on this being nonzero");
+    }
 }
