@@ -170,6 +170,39 @@ fn state_matches(sc_query_output: &str, want_running: bool) -> bool {
     sc_query_output.to_uppercase().contains(target)
 }
 
+/// True if `tasklist` output lists `image_name` as a running process.
+/// Split out from `mysqld_process_running` so it's testable without a real
+/// `tasklist.exe` call.
+fn tasklist_reports_running(tasklist_csv_output: &str, image_name: &str) -> bool {
+    tasklist_csv_output
+        .to_lowercase()
+        .contains(&image_name.to_lowercase())
+}
+
+/// True if any `mysqld.exe` process is currently running, checked via
+/// `tasklist` independent of port state. `is_port_free(3306)` alone proves
+/// nothing: it says nothing about a process that crashed into a zombie
+/// state and is still flushing/closing datadir file handles, or one bound
+/// to a non-default port or socket. Used as a second, independent signal
+/// before trusting a cold datadir copy or a production tree swap — see
+/// `cutover_wizard::steps::run_cold_db_snapshot` / `run_promote_tree`.
+///
+/// Fails closed: if `tasklist.exe` itself can't be run, this returns `true`
+/// (assume it might still be running) rather than silently skipping the
+/// check — the whole point is to block an unsafe cold copy, not to
+/// optimistically allow one past a step that errored out.
+pub fn mysqld_process_running() -> bool {
+    match Command::new("tasklist.exe")
+        .args(["/FI", "IMAGENAME eq mysqld.exe", "/FO", "CSV", "/NH"])
+        .output()
+    {
+        Ok(out) if out.status.success() => {
+            tasklist_reports_running(&String::from_utf8_lossy(&out.stdout), "mysqld.exe")
+        }
+        _ => true,
+    }
+}
+
 /// Polls `sc query <name>` until it reports the desired run state or
 /// `timeout` elapses. Used by the cutover wizard to confirm a stop/start
 /// request actually completed before relying on it (e.g. before renaming
@@ -231,6 +264,18 @@ mod tests {
         let services = vec![svc("MyApache", r#""D:\XAMPP\APACHE\BIN\HTTPD.EXE""#)];
         let (apache, _) = resolve_services_from_list(&services, Path::new(r"d:\xampp"));
         assert_eq!(apache, "MyApache");
+    }
+
+    #[test]
+    fn tasklist_detects_running_process() {
+        let csv = "\"mysqld.exe\",\"12345\",\"Services\",\"0\",\"123,456 K\"\r\n";
+        assert!(tasklist_reports_running(csv, "mysqld.exe"));
+    }
+
+    #[test]
+    fn tasklist_detects_no_matching_process() {
+        let no_match = "INFO: No tasks are running which match the specified criteria.\r\n";
+        assert!(!tasklist_reports_running(no_match, "mysqld.exe"));
     }
 
     #[test]

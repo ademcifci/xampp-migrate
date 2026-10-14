@@ -365,6 +365,12 @@ fn run_promote_tree(
              Cold DB snapshot after stopping it".into(),
         ));
     }
+    if crate::services::mysqld_process_running() {
+        return Err(MigrateError::GateBlocked(
+            "mysqld.exe is still running (checked independent of port state) — it must be \
+             fully stopped before the production tree is swapped out from under it".into(),
+        ));
+    }
     let last_stop = last_completed_at(session, WizardStepId::StopProductionServices);
     let last_snapshot = last_completed_at(session, WizardStepId::ColdDbSnapshot);
     if snapshot_is_stale(last_stop, last_snapshot) {
@@ -589,6 +595,12 @@ fn run_cold_db_snapshot(
     if !is_port_free(3306) {
         return Err(MigrateError::GateBlocked(
             "port 3306 is in use — stop production MariaDB before cold snapshot".into(),
+        ));
+    }
+    if crate::services::mysqld_process_running() {
+        return Err(MigrateError::GateBlocked(
+            "mysqld.exe is still running (checked independent of port state) — the datadir \
+             copy is only safe once it has fully exited".into(),
         ));
     }
     std::fs::create_dir_all(&dest)?;
