@@ -217,6 +217,10 @@ function wpApprove(): boolean {
   return (document.getElementById("wp-approve") as HTMLInputElement).checked;
 }
 
+function stageForce(): boolean {
+  return (document.getElementById("stage-force") as HTMLInputElement).checked;
+}
+
 function wpLiveScan(): boolean {
   return (document.getElementById("wp-live-scan") as HTMLInputElement).checked;
 }
@@ -339,7 +343,7 @@ $("btn-verify").addEventListener("click", () =>
 );
 $("btn-stage").addEventListener("click", () =>
   runAction("Staging (download/extract)…", () =>
-    invoke("run_stage_cmd", { backupPath: backupPath() }),
+    invoke("run_stage_cmd", { backupPath: backupPath(), force: stageForce() }),
   ),
 );
 $("btn-refresh-versions").addEventListener("click", () =>

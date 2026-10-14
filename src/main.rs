@@ -92,6 +92,9 @@ enum Commands {
         /// Allow staging when backup verification reports partial/failed DB exports
         #[arg(long)]
         allow_partial_backup: bool,
+        /// Remove an existing staged/xampp-{version} directory and re-extract
+        #[arg(long)]
+        force: bool,
     },
     /// Read-only compare existing install vs staged tree
     Prepare {
@@ -395,6 +398,7 @@ fn main() -> anyhow::Result<()> {
             backup_path,
             skip_backup_check,
             allow_partial_backup,
+            force,
         } => {
             let report = run_stage(StageOptions {
                 work_root: cli.work_root.clone(),
@@ -403,6 +407,7 @@ fn main() -> anyhow::Result<()> {
                 backup_path,
                 skip_backup_check,
                 allow_partial_backup,
+                force,
             })?;
             println!("Staged XAMPP at: {}", report.xampp_root.display());
             println!("Archive SHA256: {}", report.archive_sha256);

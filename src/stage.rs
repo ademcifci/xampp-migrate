@@ -31,6 +31,9 @@ pub struct StageOptions {
     pub backup_path: Option<PathBuf>,
     pub skip_backup_check: bool,
     pub allow_partial_backup: bool,
+    /// Remove an existing `staged/xampp-{version}` directory and re-extract,
+    /// instead of refusing. Operators previously had to delete it by hand.
+    pub force: bool,
 }
 
 pub fn run_stage(opts: StageOptions) -> Result<StageReport> {
@@ -46,10 +49,18 @@ pub fn run_stage(opts: StageOptions) -> Result<StageReport> {
 
     let stage_parent = layout.staged.join(format!("xampp-{}", release.version));
     if stage_parent.exists() {
-        return Err(MigrateError::Other(format!(
-            "staging directory already exists: {}",
-            stage_parent.display()
-        )));
+        if !opts.force {
+            return Err(MigrateError::Other(format!(
+                "staging directory already exists: {} (pass --force to remove and re-extract)",
+                stage_parent.display()
+            )));
+        }
+        std::fs::remove_dir_all(&stage_parent).map_err(|e| {
+            MigrateError::Other(format!(
+                "--force: failed to remove existing staging directory {}: {e}",
+                stage_parent.display()
+            ))
+        })?;
     }
 
     let mut warnings = Vec::new();

@@ -309,6 +309,7 @@ pub fn run_verify_cmd(
 pub async fn run_stage_cmd(
     state: State<'_, AppState>,
     backup_path: Option<String>,
+    force: bool,
 ) -> Result<serde_json::Value, String> {
     let s = state.settings.lock().unwrap().clone();
     let backup = optional_path(backup_path);
@@ -321,6 +322,7 @@ pub async fn run_stage_cmd(
             backup_path: backup,
             skip_backup_check: s.skip_stage_backup_check,
             allow_partial_backup: s.allow_partial_backup,
+            force,
         })
         .map_err(map_err)?;
         serde_json::to_value(&report).map_err(|e| e.to_string())
