@@ -13,6 +13,7 @@ type AppSettings = {
   stage_archive_path: string;
   skip_stage_backup_check: boolean;
   service_backup_names: string[];
+  preserve_promote_acls: boolean;
   allow_production_cutover: boolean;
   allow_production_readonly_access: boolean;
 };
@@ -90,6 +91,8 @@ function readForm(): AppSettings {
     skip_stage_backup_check: (document.getElementById("skip-stage-backup-check") as HTMLInputElement)
       .checked,
     service_backup_names: splitCsv(input("service-backup-names").value),
+    preserve_promote_acls: (document.getElementById("preserve-promote-acls") as HTMLInputElement)
+      .checked,
     allow_production_cutover: (document.getElementById("allow-production-cutover") as HTMLInputElement)
       .checked,
     allow_production_readonly_access: (
@@ -153,6 +156,8 @@ function writeForm(s: AppSettings) {
   (document.getElementById("skip-stage-backup-check") as HTMLInputElement).checked =
     s.skip_stage_backup_check ?? false;
   input("service-backup-names").value = joinCsv(s.service_backup_names);
+  (document.getElementById("preserve-promote-acls") as HTMLInputElement).checked =
+    s.preserve_promote_acls ?? false;
   (document.getElementById("allow-production-cutover") as HTMLInputElement).checked =
     s.allow_production_cutover ?? false;
   (document.getElementById("allow-production-readonly") as HTMLInputElement).checked =

@@ -29,6 +29,12 @@ pub struct AppSettings {
     /// Empty = CLI defaults (Apache2.4 + mysql)
     #[serde(default)]
     pub service_backup_names: Vec<String>,
+    /// PromoteTree's htdocs-resync and preview-to-production copies use
+    /// robocopy /COPY:DATSO (preserves NTFS ACLs/ownership) instead of the
+    /// default /COPY:DAT. Requires running elevated. Matches the CLI's
+    /// `cutover wizard start --preserve-acls`.
+    #[serde(default)]
+    pub preserve_promote_acls: bool,
     /// Must also set env XAMPP_MIGRATE_ALLOW_PRODUCTION_WRITES=1 to mutate production paths.
     /// Never persisted to disk (see settings_store::save) so a restart always
     /// requires fresh opt-in rather than silently reloading "writes enabled".
@@ -54,6 +60,7 @@ impl Default for AppSettings {
             stage_archive_path: String::new(),
             skip_stage_backup_check: false,
             service_backup_names: Vec::new(),
+            preserve_promote_acls: false,
             allow_production_cutover: false,
             allow_production_readonly_access: false,
         }

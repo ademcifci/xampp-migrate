@@ -179,6 +179,10 @@
           Safe mode: production XAMPP is <strong>not</strong> modified unless you enable production cutover in Paths and set
           <code>XAMPP_MIGRATE_ALLOW_PRODUCTION_WRITES=1</code> before launching the app.
         </p>
+        <label class="checkbox">
+          <input id="preserve-promote-acls" type="checkbox" />
+          Preserve NTFS ACLs/ownership on promote (<code>robocopy /COPY:DATSO</code> instead of <code>/COPY:DAT</code>; requires running elevated) — set before <strong>Start / reset session</strong>
+        </label>
         <div class="button-row">
           <button id="btn-wizard-start" type="button">Start / reset session</button>
           <button id="btn-wizard-refresh" type="button" class="secondary">Refresh session</button>
