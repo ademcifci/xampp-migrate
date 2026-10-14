@@ -1,4 +1,5 @@
 mod assembly;
+mod lock;
 mod safety;
 mod session;
 mod steps;

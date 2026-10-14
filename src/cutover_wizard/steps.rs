@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use crate::cutover::{build_plan, run_backup_services, run_gates, CutoverOptions};
 use crate::cutover_wizard::assembly::{apply_htdocs_overlay, load_profile};
+use crate::cutover_wizard::lock::acquire_session_lock;
 use crate::cutover_wizard::safety::{
     production_reads_allowed, production_writes_allowed, require_production_reads,
     require_production_writes,
@@ -56,6 +57,11 @@ pub fn run_step(
     step: WizardStepId,
     ctx: &WizardContext,
 ) -> Result<StepRunReport> {
+    // Held for the whole step, not just the final save_session() write: two
+    // CLI/GUI processes running *different* steps concurrently against the
+    // same session is exactly the interleaving this guards against, not
+    // just two writes landing at the same instant.
+    let _lock = acquire_session_lock(&session.work_root)?;
     let dry_run_writes = !production_writes_allowed(ctx.allow_production_writes);
     let dry_run_reads = !production_reads_allowed(ctx.allow_production_reads);
     let result: Result<StepRunReport> = match step {
