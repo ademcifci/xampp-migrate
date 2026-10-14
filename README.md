@@ -52,7 +52,9 @@ $env:XAMPP_MIGRATE_DB_PASSWORD = 'your-root-password'
 xampp-migrate backup --work-root $work
 xampp-migrate verify --work-root $work
 
-# Partial backups need --allow-partial-backup on stage
+# backup exits 2 if any DB export failed (pass --allow-partial on backup
+# itself to exit 0 instead); stage separately needs --allow-partial-backup
+# to proceed past a backup already marked partial/failed
 xampp-migrate stage --work-root $work --allow-partial-backup
 
 xampp-migrate prepare --work-root $work

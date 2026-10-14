@@ -118,7 +118,7 @@ pub fn run_backup(opts: BackupOptions) -> std::io::Result<BackupManifest> {
         file_copy,
         notes: vec![
             "mysql/data was excluded from file copy; use SQL exports for databases.".into(),
-            "Set XAMPP_MIGRATE_DB_PASSWORD or pass --db-password for logical exports.".into(),
+            "Set XAMPP_MIGRATE_DB_PASSWORD for logical exports (env-only; there is no --db-password flag).".into(),
         ],
     };
 

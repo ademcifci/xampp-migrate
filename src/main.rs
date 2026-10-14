@@ -68,6 +68,11 @@ enum Commands {
         database: Vec<String>,
         #[arg(long)]
         exclude_database: Vec<String>,
+        /// Exit 0 even if one or more database exports failed (default:
+        /// exit 2, matching audit/verify, so a failed export can't silently
+        /// flow into stage/cutover unnoticed)
+        #[arg(long)]
+        allow_partial: bool,
     },
     /// Verify an existing backup folder (or latest under work_root)
     Verify {
@@ -343,6 +348,7 @@ fn main() -> anyhow::Result<()> {
             skip_file_copy,
             database,
             exclude_database,
+            allow_partial,
         } => {
             // No --db-password flag: a CLI arg would sit in plaintext in this
             // process's own command line for as long as it runs (visible via
@@ -363,6 +369,9 @@ fn main() -> anyhow::Result<()> {
             let failed = manifest.databases.iter().filter(|d| !d.success).count();
             if failed > 0 {
                 eprintln!("{} database export(s) failed — see database-failures.json", failed);
+                if !allow_partial {
+                    std::process::exit(2);
+                }
             }
         }
         Commands::Verify { backup_path } => {
