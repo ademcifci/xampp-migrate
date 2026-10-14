@@ -322,24 +322,122 @@ pub fn list_databases(root: &Path) -> Result<Vec<String>> {
     Ok(dbs)
 }
 
-pub fn scan_wordpress_sites(htdocs: &Path) -> Vec<PathBuf> {
+const WP_SCAN_SKIP_DIRS: &[&str] = &[
+    "node_modules",
+    ".git",
+    "vendor",
+    "dist",
+    "build",
+    ".next",
+    ".cache",
+];
+
+/// Recursive, cycle-safe walk collecting every `wp-config.php` path under
+/// `htdocs` — shared by `scan_wordpress_sites` below (site folders, for
+/// audit/plan's lightweight count) and `wordpress::scan_wordpress_sites`
+/// (full per-site inspection, for `wordpress scan`/rollout), so the two no
+/// longer disagree about which installs exist just because one walked only
+/// htdocs's immediate children (see docs/AUDIT.md finding D). A directory
+/// symlink/junction loop can't make this run forever: `visited` tracks
+/// canonicalized directories already queued.
+pub fn find_wp_config_paths(htdocs: &Path) -> (Vec<PathBuf>, Vec<String>) {
     if !htdocs.is_dir() {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
-    let mut sites = Vec::new();
-    for entry in std::fs::read_dir(htdocs).into_iter().flatten().flatten() {
-        let path = entry.path();
-        if path.is_dir() && path.join("wp-config.php").is_file() {
-            sites.push(path);
+    let mut pending = vec![htdocs.to_path_buf()];
+    let mut visited: std::collections::HashSet<PathBuf> =
+        std::fs::canonicalize(htdocs).into_iter().collect();
+    let mut configs = Vec::new();
+    let mut scan_errors = Vec::new();
+
+    while let Some(dir) = pending.pop() {
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(e) => e,
+            Err(e) => {
+                scan_errors.push(format!("{}: {}", dir.display(), e));
+                continue;
+            }
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                let name = entry.file_name().to_string_lossy().to_lowercase();
+                if WP_SCAN_SKIP_DIRS.contains(&name.as_str()) {
+                    continue;
+                }
+                if let Ok(canon) = std::fs::canonicalize(&path) {
+                    if !visited.insert(canon) {
+                        continue;
+                    }
+                }
+                pending.push(path);
+            } else if entry.file_name() == "wp-config.php" {
+                configs.push(path);
+            }
         }
     }
+    configs.sort();
+    (configs, scan_errors)
+}
+
+/// Site folders (the directory directly containing `wp-config.php`) found
+/// anywhere under `htdocs`, recursively. Used by `audit`/`plan` for a
+/// lightweight site count — for the full per-site database/readiness
+/// inspection used by the `wordpress scan` command and rollout, see
+/// `wordpress::scan_wordpress_sites`.
+pub fn scan_wordpress_sites(htdocs: &Path) -> Vec<PathBuf> {
+    let (configs, _scan_errors) = find_wp_config_paths(htdocs);
+    let mut sites: Vec<PathBuf> = configs
+        .into_iter()
+        .filter_map(|config| config.parent().map(|p| p.to_path_buf()))
+        .collect();
     sites.sort();
+    sites.dedup();
     sites
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        std::env::temp_dir().join(format!("xampp-migrate-test-wpscan-{tag}-{nanos}"))
+    }
+
+    #[test]
+    fn scan_wordpress_sites_finds_nested_installs_not_just_immediate_children() {
+        // Regression test for docs/AUDIT.md finding D: this used to only
+        // check htdocs's immediate children, so a site nested a level
+        // deeper (a common layout: htdocs/clients/acme/wp-config.php)
+        // would never show up in audit/plan's count, even though the
+        // recursive `wordpress scan` command found it fine.
+        let htdocs = temp_dir("nested").join("htdocs");
+        std::fs::create_dir_all(htdocs.join("top-level-site")).unwrap();
+        std::fs::write(htdocs.join("top-level-site").join("wp-config.php"), "").unwrap();
+        std::fs::create_dir_all(htdocs.join("clients").join("acme")).unwrap();
+        std::fs::write(
+            htdocs.join("clients").join("acme").join("wp-config.php"),
+            "",
+        )
+        .unwrap();
+
+        let sites = scan_wordpress_sites(&htdocs);
+        assert_eq!(sites.len(), 2, "{sites:?}");
+        assert!(sites.iter().any(|p| p.ends_with("top-level-site")));
+        assert!(sites.iter().any(|p| p.ends_with("acme")));
+
+        let _ = std::fs::remove_dir_all(htdocs.parent().unwrap());
+    }
+
+    #[test]
+    fn scan_wordpress_sites_empty_for_missing_htdocs() {
+        let htdocs = temp_dir("missing").join("htdocs");
+        assert!(scan_wordpress_sites(&htdocs).is_empty());
+    }
 
     #[test]
     fn parses_array_shaped_cim_output() {

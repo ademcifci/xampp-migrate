@@ -1,7 +1,6 @@
 use chrono::Utc;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use crate::error::{MigrateError, Result};
@@ -38,16 +37,6 @@ pub struct WordPressScanReport {
     pub scan_errors: Vec<String>,
 }
 
-const SKIP_DIRS: &[&str] = &[
-    "node_modules",
-    ".git",
-    "vendor",
-    "dist",
-    "build",
-    ".next",
-    ".cache",
-];
-
 pub fn scan_wordpress_sites(
     htdocs: &Path,
     work_root: &Path,
@@ -60,44 +49,11 @@ pub fn scan_wordpress_sites(
         )));
     }
 
-    let mut pending = vec![htdocs.to_path_buf()];
-    // Canonicalized directories already queued, so a directory symlink or
-    // NTFS junction under htdocs that loops back on an ancestor (or itself)
-    // can't make this scan run forever. Best-effort: if canonicalize fails
-    // for a given directory it's still scanned once via `pending`, just
-    // without loop protection for that one entry.
-    let mut visited: HashSet<PathBuf> = std::fs::canonicalize(htdocs).into_iter().collect();
-    let mut configs = Vec::new();
-    let mut scan_errors = Vec::new();
-
-    while let Some(dir) = pending.pop() {
-        let entries = match std::fs::read_dir(&dir) {
-            Ok(e) => e,
-            Err(e) => {
-                scan_errors.push(format!("{}: {}", dir.display(), e));
-                continue;
-            }
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                let name = entry.file_name().to_string_lossy().to_lowercase();
-                if SKIP_DIRS.contains(&name.as_str()) {
-                    continue;
-                }
-                if let Ok(canon) = std::fs::canonicalize(&path) {
-                    if !visited.insert(canon) {
-                        continue;
-                    }
-                }
-                pending.push(path);
-            } else if entry.file_name() == "wp-config.php" {
-                configs.push(path);
-            }
-        }
-    }
-
-    configs.sort();
+    // Shared with discover::scan_wordpress_sites (audit/plan's lightweight
+    // site count) so the two can no longer disagree about which installs
+    // exist just because one of them only walked htdocs's immediate
+    // children — see docs/AUDIT.md finding D.
+    let (configs, scan_errors) = crate::discover::find_wp_config_paths(htdocs);
 
     let mut sites = Vec::new();
     for config in configs {
