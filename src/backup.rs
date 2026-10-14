@@ -132,6 +132,13 @@ fn is_safe_db_name(name: &str) -> bool {
     !name.contains(['\\', '/']) && !name.contains("..") && !name.starts_with('-')
 }
 
+/// Picks the lexicographically-last entry under `work_root/backups/` as
+/// "latest" — correct only because `run_backup` always names that
+/// directory `%Y%m%d-%H%M%S` (zero-padded, fixed width), which sorts
+/// identically whether compared as strings or as timestamps. If that
+/// naming ever changes to something not sortable this way (or a backup
+/// folder is ever renamed/copied in by hand), this silently picks the
+/// wrong one instead of erroring.
 pub fn latest_backup_dir(work_root: &Path) -> Option<PathBuf> {
     let backups = work_root.join("backups");
     if !backups.is_dir() {

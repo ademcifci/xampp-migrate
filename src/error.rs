@@ -1,5 +1,22 @@
 use thiserror::Error;
 
+/// Error-handling convention across this crate (noted as a low-priority
+/// consistency item in docs/AUDIT.md — documented rather than refactored,
+/// since unifying three call sites' error types isn't worth the churn for
+/// a tool with one real consumer, the CLI/GUI in this same workspace):
+///
+/// - Most of the library (`cutover_wizard`, `stage`, `services`, `release`,
+///   `wordpress_rollout`, ...) returns `Result<T>` (this module's alias)
+///   using `MigrateError`, since callers routinely need to distinguish a
+///   gate-blocked/dry-run outcome from a hard I/O failure.
+/// - `audit`/`backup` return `std::io::Result<T>` directly — their only
+///   failure modes really are I/O, and `discover()`'s `MigrateError` gets
+///   converted via `std::io::Error::new` at the one call site that needs
+///   it, rather than threading a second error type through for no benefit.
+/// - `main.rs` (the CLI binary) uses `anyhow::Result` throughout, since a
+///   binary's `main` just needs to print and exit, not pattern-match on
+///   error variants — `MigrateError`/`io::Error` both convert into it via
+///   `anyhow`'s blanket `std::error::Error` impl.
 #[derive(Debug, Error)]
 pub enum MigrateError {
     #[error("XAMPP installation not found at {0}")]

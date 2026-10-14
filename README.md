@@ -83,7 +83,7 @@ xampp-migrate cutover backup-services --work-root $work
 xampp-migrate cutover execute --work-root $work --xampp-root D:\xampp --approve
 ```
 
-Interactive helper: `.\scripts\wizard.ps1`
+Helper script: `.\scripts\wizard.ps1` — runs `audit`, `plan`, and `cutover gates` (and, with `-CutoverWizard`, starts a wizard session) and prints the next commands to run; it does not drive backup/stage/the wizard loop itself, so you still run those steps by hand.
 
 Use a local ZIP instead of download:
 
