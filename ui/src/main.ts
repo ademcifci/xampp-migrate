@@ -368,8 +368,20 @@ $("btn-pin-version").addEventListener("click", async () => {
   );
   if (!ok) return;
   await runAction(`Pinning ${version}…`, async () => {
-    const result = await invoke("pin_release_cmd", { version, approve: true });
+    const result = await invoke<{ sourceforge_md5_matched?: boolean }>("pin_release_cmd", {
+      version,
+      approve: true,
+    });
     await loadVersionOptions(true);
+    // SHA256 (computed locally from the actual download) is still the real
+    // trust anchor either way — this is weaker than a cross-checked pin,
+    // not unsafe, but easy to miss buried in the rest of the JSON result.
+    if (result?.sourceforge_md5_matched === false) {
+      return {
+        warning: `No MD5 published in the SourceForge feed for ${version} to cross-check against — pinned on SHA256 alone.`,
+        ...result,
+      };
+    }
     return result;
   });
 });

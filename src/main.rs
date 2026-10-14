@@ -765,6 +765,19 @@ fn main() -> anyhow::Result<()> {
                     "SourceForge MD5 cross-check: {}",
                     if report.sourceforge_md5_matched { "matched" } else { "unavailable" }
                 );
+                // SHA256 (computed locally from the actual download) is still
+                // the real trust anchor either way — this is weaker than a
+                // cross-checked pin, not unsafe, but easy to miss among the
+                // other printed lines unless it's called out on its own.
+                if !report.sourceforge_md5_matched {
+                    eprintln!(
+                        "WARNING: no MD5 published in the SourceForge feed for {} to cross-check \
+                         against — {} on SHA256 alone. Worth double-checking this is really the \
+                         official XAMPP build before relying on it in production runbooks.",
+                        report.version,
+                        if report.pinned { "pinned" } else { "would pin" }
+                    );
+                }
                 if report.pinned {
                     println!("Pinned {} into known-releases.json — `stage --version {}` will now trust it.", report.version, report.version);
                 } else {
