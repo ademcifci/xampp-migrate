@@ -7,210 +7,328 @@
     <link rel="stylesheet" href="/src/styles.css" />
   </head>
   <body>
-    <div class="app">
-      <header>
-        <h1>XAMPP Migrate</h1>
-        <p class="subtitle">Guided backup, staging, and cutover preparation for Windows XAMPP</p>
+    <a class="skip-link" href="#guide-main">Skip to main content</a>
+    <div class="app guide-app">
+      <header class="app-header">
+        <div class="brand">
+          <h1>XAMPP Migrate</h1>
+          <p class="subtitle">Follow the steps below — production stays safe until you explicitly enable cutover.</p>
+        </div>
+        <div class="header-meta">
+          <span id="step-badge" class="step-badge">Step 1 of 9</span>
+        </div>
       </header>
 
-      <section class="card">
-        <h2>Paths</h2>
-        <label>
-          Work root
-          <div class="path-row">
-            <input id="work-root" type="text" />
-            <button type="button" class="browse" data-target="work-root">Browse…</button>
-          </div>
-        </label>
-        <label>
-          XAMPP root (optional)
-          <div class="path-row">
-            <input id="xampp-root" type="text" placeholder="Auto-detect if empty" />
-            <button type="button" class="browse" data-target="xampp-root">Browse…</button>
-          </div>
-        </label>
-        <label>
-          Staged version
-          <div class="path-row">
-            <select id="staged-version"></select>
-            <button type="button" class="secondary" id="btn-refresh-versions">Refresh online</button>
-            <button type="button" class="secondary" id="btn-pin-version">Pin selected</button>
-          </div>
-        </label>
-        <label>
-          Rollback path
-          <div class="path-row">
-            <input id="rollback-root" type="text" />
-            <button type="button" class="browse" data-target="rollback-root">Browse…</button>
-          </div>
-        </label>
-        <label class="checkbox">
-          <input id="allow-partial-backup" type="checkbox" />
-          Allow staging when backup is partial (matches CLI <code>--allow-partial-backup</code>)
-        </label>
-        <label>
-          MariaDB root password (session only, not saved)
-          <input id="db-password" type="password" autocomplete="off" />
-        </label>
-        <label class="checkbox">
-          <input id="allow-production-readonly" type="checkbox" />
-          Allow reading production paths (cold DB snapshot, <code>httpd -t</code>) — no writes; optional <code>XAMPP_MIGRATE_ALLOW_PRODUCTION_READS=1</code>
-        </label>
-        <label class="checkbox danger">
-          <input id="allow-production-cutover" type="checkbox" />
-          Allow production cutover writes (requires <code>XAMPP_MIGRATE_ALLOW_PRODUCTION_WRITES=1</code> at launch; default off)
-        </label>
-        <button id="save-settings" type="button">Save settings</button>
-      </section>
+      <div class="guide-layout">
+        <nav class="guide-rail card" aria-label="Migration steps">
+          <ol id="guide-progress" class="guide-progress"></ol>
+        </nav>
 
-      <nav class="tabs" role="tablist" aria-label="Workflow">
-        <button type="button" class="tab active" data-tab="discover" role="tab">Discover</button>
-        <button type="button" class="tab" data-tab="backup" role="tab">Backup &amp; stage</button>
-        <button type="button" class="tab" data-tab="test" role="tab">Test stack</button>
-        <button type="button" class="tab" data-tab="wordpress" role="tab">WordPress</button>
-        <button type="button" class="tab" data-tab="cutover" role="tab">Cutover</button>
-        <button type="button" class="tab" data-tab="wizard" role="tab">Cutover wizard</button>
-      </nav>
+        <main class="guide-main" id="guide-main">
+          <section class="step-header card" aria-labelledby="step-title">
+            <h2 id="step-title" tabindex="-1">Paths &amp; settings</h2>
+            <p id="step-desc" class="step-desc"></p>
+          </section>
 
-      <section class="card tab-panel active" id="panel-discover" role="tabpanel">
-        <h2>Discover &amp; plan</h2>
-        <div class="button-row">
-          <button id="btn-detect" type="button">Detect install</button>
-          <button id="btn-audit" type="button">Run audit</button>
-          <button id="btn-migration-plan" type="button">Write migration plan</button>
-          <button id="btn-phases" type="button">List phases</button>
-          <button id="btn-ports" type="button">Check ports</button>
-        </div>
-      </section>
+          <!-- Step 1: Setup -->
+          <section class="step-panel card" data-guide-step="setup">
+            <div class="field-grid">
+              <label>
+                Work root
+                <div class="path-row">
+                  <input id="work-root" type="text" />
+                  <button
+                    type="button"
+                    class="browse secondary"
+                    data-target="work-root"
+                    aria-label="Browse for work root folder"
+                  >
+                    Browse…
+                  </button>
+                </div>
+              </label>
+              <label>
+                XAMPP root
+                <div class="path-row">
+                  <input id="xampp-root" type="text" placeholder="Auto-detect if empty" />
+                  <button
+                    type="button"
+                    class="browse secondary"
+                    data-target="xampp-root"
+                    aria-label="Browse for XAMPP root folder"
+                  >
+                    Browse…
+                  </button>
+                </div>
+              </label>
+              <label>
+                Target XAMPP version
+                <div class="path-row">
+                  <select id="staged-version"></select>
+                  <button type="button" class="secondary" id="btn-refresh-versions">Refresh online</button>
+                  <button type="button" class="secondary" id="btn-pin-version">Pin selected</button>
+                </div>
+              </label>
+              <label>
+                Rollback path (for cutover)
+                <div class="path-row">
+                  <input id="rollback-root" type="text" />
+                  <button
+                    type="button"
+                    class="browse secondary"
+                    data-target="rollback-root"
+                    aria-label="Browse for rollback path folder"
+                  >
+                    Browse…
+                  </button>
+                </div>
+              </label>
+              <label for="db-password">MariaDB root password</label>
+              <span id="db-password-hint" class="field-hint">Session only — not saved to disk</span>
+              <input
+                id="db-password"
+                type="password"
+                autocomplete="off"
+                placeholder="For backup &amp; test DB import"
+                aria-describedby="db-password-hint"
+              />
+            </div>
+            <details class="details-block">
+              <summary>Backup &amp; staging options</summary>
+              <label class="checkbox">
+                <input id="allow-partial-backup" type="checkbox" />
+                Allow staging when backup is partial
+              </label>
+              <label>
+                Include databases (comma-separated)
+                <input id="backup-databases" type="text" placeholder="Empty = all detected user DBs" />
+              </label>
+              <label>
+                Exclude databases
+                <input id="backup-exclude-databases" type="text" placeholder="Optional" />
+              </label>
+              <label class="checkbox">
+                <input id="skip-file-copy" type="checkbox" />
+                Skip file copy (SQL export only)
+              </label>
+              <label>
+                Stage from local ZIP
+                <div class="path-row">
+                  <input id="stage-archive-path" type="text" placeholder="Empty = download official ZIP" />
+                  <button
+                    type="button"
+                    class="pick-zip secondary"
+                    data-target="stage-archive-path"
+                    aria-label="Browse for stage archive ZIP file"
+                  >
+                    Browse…
+                  </button>
+                </div>
+              </label>
+              <label class="checkbox">
+                <input id="skip-stage-backup-check" type="checkbox" />
+                Skip backup check when staging
+              </label>
+              <label class="checkbox">
+                <input id="stage-force" type="checkbox" />
+                Force re-stage (remove existing staged folder)
+              </label>
+              <label>
+                Service names for backup (comma-separated)
+                <input id="service-backup-names" type="text" placeholder="Empty = auto-detect Apache/MySQL" />
+              </label>
+            </details>
+            <div class="action-row">
+              <button type="button" id="save-settings" class="secondary">Save settings</button>
+            </div>
+          </section>
 
-      <section class="card tab-panel" id="panel-backup" role="tabpanel" hidden>
-        <h2>Backup &amp; stage</h2>
-        <label>
-          Backup folder (verify / stage / import)
-          <div class="path-row">
-            <input id="backup-path" type="text" placeholder="Latest under work root if empty" />
-            <button type="button" class="browse" data-target="backup-path">Browse…</button>
-            <button id="btn-use-latest-backup" type="button" class="secondary">Use latest</button>
-          </div>
-        </label>
-        <label>
-          Include databases (comma-separated)
-          <input id="backup-databases" type="text" placeholder="Empty = all detected user DBs" />
-        </label>
-        <label>
-          Exclude databases (comma-separated)
-          <input id="backup-exclude-databases" type="text" placeholder="Optional" />
-        </label>
-        <label class="checkbox">
-          <input id="skip-file-copy" type="checkbox" />
-          Skip XAMPP file copy (<code>--skip-file-copy</code>, SQL export only)
-        </label>
-        <label>
-          Stage from local ZIP (optional)
-          <div class="path-row">
-            <input id="stage-archive-path" type="text" placeholder="Empty = download official ZIP" />
-            <button type="button" class="pick-zip" data-target="stage-archive-path">Browse…</button>
-          </div>
-        </label>
-        <label class="checkbox">
-          <input id="skip-stage-backup-check" type="checkbox" />
-          Skip backup verification when staging (<code>--skip-backup-check</code>)
-        </label>
-        <label class="checkbox">
-          <input id="stage-force" type="checkbox" />
-          Force re-stage: remove an existing staged/xampp-&lt;version&gt; directory first (<code>--force</code>)
-        </label>
-        <label>
-          Windows service names for backup (comma-separated)
-          <input id="service-backup-names" type="text" placeholder="Empty = Apache2.4, mysql" />
-        </label>
-        <div class="button-row">
-          <button id="btn-backup" type="button">Run backup</button>
-          <button id="btn-verify" type="button">Verify backup</button>
-          <button id="btn-stage" type="button">Stage XAMPP</button>
-          <button id="btn-prepare" type="button">Prepare (compare)</button>
-          <button id="btn-config-package" type="button">Build config package</button>
-          <button id="btn-service-backup" type="button">Backup Windows services</button>
-          <button id="btn-list-services" type="button" class="secondary">List XAMPP services</button>
-        </div>
-        <p class="hint">Backup and stage can take a long time; the UI stays responsive while they run.</p>
-      </section>
+          <!-- Step 2: Discover -->
+          <section class="step-panel card" data-guide-step="discover" hidden>
+            <p class="lead">Confirm your install is healthy before changing anything.</p>
+            <div class="action-row">
+              <button type="button" id="btn-discover-bundle" class="primary-action">Detect &amp; run audit</button>
+              <button type="button" id="btn-detect" class="secondary">Detect only</button>
+              <button type="button" id="btn-audit" class="secondary">Audit only</button>
+              <button type="button" id="btn-ports" class="secondary">Check ports</button>
+            </div>
+          </section>
 
-      <section class="card tab-panel" id="panel-test" role="tabpanel" hidden>
-        <h2>Isolated test stack</h2>
-        <div class="button-row">
-          <button id="btn-isolate" type="button">Isolate staged configs</button>
-          <button id="btn-validate" type="button">Validate configs</button>
-          <button id="btn-db-init" type="button">Init test database</button>
-          <button id="btn-db-start" type="button">Start test MariaDB</button>
-          <button id="btn-db-stop" type="button">Stop test MariaDB</button>
-          <button id="btn-db-import" type="button">Import latest backup SQL</button>
-          <button id="btn-apache-smoke" type="button">Apache smoke test</button>
-        </div>
-        <p class="hint">Uses ports 3307 (MariaDB) and 8080 (Apache). Run isolate before smoke test.</p>
-      </section>
+          <!-- Step 3: Plan -->
+          <section class="step-panel card" data-guide-step="plan" hidden>
+            <p class="lead">Write <code>migration-plan.json</code> under your work root.</p>
+            <div class="action-row">
+              <button type="button" id="btn-migration-plan" class="primary-action">Write migration plan</button>
+              <button type="button" id="btn-phases" class="secondary">List phases</button>
+            </div>
+          </section>
 
-      <section class="card tab-panel" id="panel-wordpress" role="tabpanel" hidden>
-        <h2>WordPress</h2>
-        <label>
-          Site folder (under htdocs)
-          <input id="wp-site" type="text" placeholder="e.g. mysite" />
-        </label>
-        <label class="checkbox">
-          <input id="wp-live-scan" type="checkbox" />
-          Scan live production htdocs (default: staged tree)
-        </label>
-        <label class="checkbox">
-          <input id="wp-approve" type="checkbox" />
-          Apply changes (unchecked = preview only)
-        </label>
-        <div class="button-row">
-          <button id="btn-wp-scan" type="button">Scan sites</button>
-          <button id="btn-wp-catalog" type="button">Export catalog JSON</button>
-          <button id="btn-wp-readiness" type="button">Rollout readiness</button>
-          <button id="btn-wp-configure-db" type="button">Configure DB user</button>
-          <button id="btn-wp-prepare-http" type="button">Prepare HTTP rollout</button>
-        </div>
-      </section>
+          <!-- Step 4: Backup -->
+          <section
+            class="step-panel card"
+            data-guide-step="backup"
+            hidden
+            aria-describedby="backup-run-hint"
+          >
+            <p class="lead">Export databases and copy files (excluding live <code>mysql/data</code>).</p>
+            <label>
+              Backup folder
+              <div class="path-row">
+                <input id="backup-path" type="text" placeholder="Latest under work root if empty" />
+                <button
+                  type="button"
+                  class="browse secondary"
+                  data-target="backup-path"
+                  aria-label="Browse for backup folder"
+                >
+                  Browse…
+                </button>
+                <button id="btn-use-latest-backup" type="button" class="secondary">Use latest</button>
+              </div>
+            </label>
+            <div class="action-row">
+              <button type="button" id="btn-backup" class="primary-action">Run backup</button>
+              <button type="button" id="btn-verify" class="secondary">Verify backup</button>
+            </div>
+            <p id="backup-run-hint" class="hint">
+              Large installs can take a while; the window stays responsive.
+            </p>
+          </section>
 
-      <section class="card tab-panel" id="panel-wizard" role="tabpanel" hidden>
-        <h2>Guided cutover wizard</h2>
-        <p class="hint safe-banner">
-          Safe mode: production XAMPP is <strong>not</strong> modified unless you enable production cutover in Paths and set
-          <code>XAMPP_MIGRATE_ALLOW_PRODUCTION_WRITES=1</code> before launching the app.
-        </p>
-        <label class="checkbox">
-          <input id="preserve-promote-acls" type="checkbox" />
-          Preserve NTFS ACLs/ownership on promote (<code>robocopy /COPY:DATSO</code> instead of <code>/COPY:DAT</code>; requires running elevated) — set before <strong>Start / reset session</strong>
-        </label>
-        <div class="button-row">
-          <button id="btn-wizard-start" type="button">Start / reset session</button>
-          <button id="btn-wizard-refresh" type="button" class="secondary">Refresh session</button>
-          <button id="btn-wizard-run" type="button">Run current step</button>
-          <button id="btn-wizard-profile" type="button" class="secondary">Write default assembly profile</button>
-        </div>
-        <div class="button-row">
-          <button id="btn-wizard-rollback" type="button" class="secondary">Rollback production (emergency)</button>
-        </div>
-        <ol id="wizard-steps" class="wizard-steps"></ol>
-      </section>
+          <!-- Step 5: Stage -->
+          <section class="step-panel card" data-guide-step="stage" hidden>
+            <p class="lead">Download or verify the official ZIP, extract beside your install, and prepare configs.</p>
+            <div class="action-row">
+              <button type="button" id="btn-stage" class="primary-action">Stage XAMPP</button>
+              <button type="button" id="btn-prepare" class="secondary">Prepare (compare)</button>
+              <button type="button" id="btn-config-package" class="secondary">Config package</button>
+              <button type="button" id="btn-service-backup" class="secondary">Backup services</button>
+              <button type="button" id="btn-list-services" class="secondary">List services</button>
+            </div>
+          </section>
 
-      <section class="card tab-panel" id="panel-cutover" role="tabpanel" hidden>
-        <h2>Cutover readiness</h2>
-        <div class="button-row">
-          <button id="btn-rehearse" type="button">Rehearse</button>
-          <button id="btn-gates" type="button">Cutover gates</button>
-          <button id="btn-plan" type="button">Cutover plan</button>
-          <button id="btn-cutover-why-blocked" type="button" class="secondary">Why execute is blocked</button>
-        </div>
-        <p class="hint">Automated production cutover is intentionally blocked; use the plan and manual steps.</p>
-      </section>
+          <!-- Step 6: Test stack -->
+          <section class="step-panel card" data-guide-step="test" hidden>
+            <p class="lead">Run the new stack on ports <strong>8080</strong> (Apache) and <strong>3307</strong> (MariaDB).</p>
+            <ol class="sequence-list" aria-label="Isolated test stack sequence">
+              <li>
+                <span class="seq-num" aria-hidden="true">1</span>
+                <button type="button" id="btn-isolate">Isolate staged configs</button>
+              </li>
+              <li>
+                <span class="seq-num" aria-hidden="true">2</span>
+                <button type="button" id="btn-validate">Validate (<code>httpd -t</code>)</button>
+              </li>
+              <li>
+                <span class="seq-num" aria-hidden="true">3</span>
+                <button type="button" id="btn-db-init">Init test database</button>
+              </li>
+              <li>
+                <span class="seq-num" aria-hidden="true">4</span>
+                <button type="button" id="btn-db-start">Start test MariaDB</button>
+              </li>
+              <li>
+                <span class="seq-num" aria-hidden="true">5</span>
+                <button type="button" id="btn-db-import">Import backup SQL</button>
+              </li>
+              <li>
+                <span class="seq-num" aria-hidden="true">6</span>
+                <button type="button" id="btn-apache-smoke">Apache smoke test</button>
+              </li>
+              <li>
+                <span class="seq-num" aria-hidden="true">7</span>
+                <button type="button" id="btn-db-stop" class="secondary">Stop test MariaDB</button>
+              </li>
+            </ol>
+          </section>
 
-      <section class="card">
-        <h2>Output</h2>
-        <p id="status" class="status" aria-live="polite"></p>
-        <pre id="output" aria-live="polite"></pre>
-      </section>
+          <!-- Step 7: WordPress (optional) -->
+          <section class="step-panel card" data-guide-step="wordpress" hidden>
+            <p class="lead">Optional — only if you host WordPress under <code>htdocs</code>.</p>
+            <label>
+              Site folder
+              <input id="wp-site" type="text" placeholder="e.g. mysite" />
+            </label>
+            <label class="checkbox">
+              <input id="wp-live-scan" type="checkbox" />
+              Scan live htdocs (default: staged)
+            </label>
+            <label class="checkbox">
+              <input id="wp-approve" type="checkbox" />
+              Apply changes (unchecked = preview only)
+            </label>
+            <div class="action-row">
+              <button type="button" id="btn-wp-scan" class="primary-action">Scan sites</button>
+              <button type="button" id="btn-wp-catalog" class="secondary">Export catalog</button>
+              <button type="button" id="btn-wp-readiness" class="secondary">Readiness</button>
+              <button type="button" id="btn-wp-configure-db" class="secondary">Configure DB</button>
+              <button type="button" id="btn-wp-prepare-http" class="secondary">Prepare HTTP</button>
+            </div>
+          </section>
+
+          <!-- Step 8: Cutover readiness -->
+          <section class="step-panel card" data-guide-step="readiness" hidden>
+            <p class="lead">Read-only checks before the maintenance window.</p>
+            <div class="action-row">
+              <button type="button" id="btn-rehearse" class="primary-action">Rehearse</button>
+              <button type="button" id="btn-gates" class="secondary">Cutover gates</button>
+              <button type="button" id="btn-plan" class="secondary">Cutover plan</button>
+              <button type="button" id="btn-cutover-why-blocked" class="secondary">Why execute is blocked</button>
+            </div>
+          </section>
+
+          <!-- Step 9: Cutover wizard -->
+          <section class="step-panel card" data-guide-step="cutover-wizard" hidden>
+            <div class="callout safe-banner">
+              Production is <strong>not</strong> modified unless you enable cutover below and set
+              <code>XAMPP_MIGRATE_ALLOW_PRODUCTION_WRITES=1</code> before launching the app.
+            </div>
+            <label class="checkbox">
+              <input id="allow-production-readonly" type="checkbox" />
+              Allow reading production (cold snapshot, <code>httpd -t</code>) — optional
+              <code>XAMPP_MIGRATE_ALLOW_PRODUCTION_READS=1</code>
+            </label>
+            <label class="checkbox danger">
+              <input id="allow-production-cutover" type="checkbox" />
+              Allow production cutover writes — requires
+              <code>XAMPP_MIGRATE_ALLOW_PRODUCTION_WRITES=1</code>
+            </label>
+            <label class="checkbox">
+              <input id="preserve-promote-acls" type="checkbox" />
+              Preserve NTFS ACLs on promote (<code>/COPY:DATSO</code>, elevated) — set before starting session
+            </label>
+            <div class="action-row">
+              <button type="button" id="btn-wizard-start" class="primary-action">Start / reset session</button>
+              <button type="button" id="btn-wizard-run">Run current step</button>
+              <button type="button" id="btn-wizard-profile" class="secondary">Assembly profile</button>
+              <button type="button" id="btn-wizard-refresh" class="secondary">Refresh</button>
+            </div>
+            <div class="action-row">
+              <button type="button" id="btn-wizard-rollback" class="danger-outline">Rollback production (emergency)</button>
+            </div>
+            <ol id="wizard-steps" class="wizard-steps" aria-label="Cutover wizard session steps"></ol>
+          </section>
+
+          <footer class="guide-footer card">
+            <button type="button" id="btn-guide-back" class="secondary">Back</button>
+            <button type="button" id="btn-guide-skip" class="secondary" hidden>Skip optional step</button>
+            <p id="guide-end-hint" class="guide-end-hint" hidden>
+              Last step — use the migration steps list to review earlier steps.
+            </p>
+            <button type="button" id="btn-guide-next" class="primary-action">Continue</button>
+          </footer>
+
+          <section class="output-card card" id="results-region" aria-labelledby="output-title">
+            <h3 id="output-title" class="output-title">Results</h3>
+            <p id="status" class="status" role="status" aria-live="polite"></p>
+            <pre id="output" tabindex="0" aria-label="Detailed command output"></pre>
+          </section>
+        </main>
+      </div>
+
+      <!-- Legacy tab hook for UI smoke test -->
+      <button type="button" id="tab-compat-wizard" data-tab="wizard" hidden aria-hidden="true" tabindex="-1"></button>
+      <button type="button" id="tab-compat-backup" data-tab="backup" hidden aria-hidden="true" tabindex="-1"></button>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>

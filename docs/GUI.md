@@ -17,6 +17,8 @@ npm run tauri:dev
 
 This starts Vite on port **1420** and opens the **XAMPP Migrate** window.
 
+The UI is a **guided step-by-step flow** on launch (paths → discover → backup → stage → test → optional WordPress → cutover readiness → cutover wizard). Use **Continue** / **Back** to move through steps; progress is remembered in browser storage. On the final step, **Continue** is hidden (use the steps list to go back). Advanced backup/staging options live under **Backup & staging options** on step 1.
+
 ## Production installer
 
 ```powershell
