@@ -99,7 +99,9 @@ xampp-migrate stage --work-root $work --archive-path 'D:\Downloads\xampp-windows
 | `plan` | Write `migration-plan.json` |
 | `backup` | SQL dumps + Robocopy files |
 | `verify` | Check manifest hashes |
-| `stage` | Verify ZIP SHA256, extract to `staged/xampp-8.2.12/` |
+| `release list` / `release list --online` | Pinned (trusted) versions / live SourceForge list |
+| `release pin <version>` | Download, verify, and (with `--approve`) trust a new version for `stage` |
+| `stage` | Verify ZIP SHA256, extract to `staged/xampp-<version>/` |
 | `prepare` | Compare live vs staged (read-only) |
 | `config-package` | Path-rewritten `php.ini`, `my.ini`, phpMyAdmin config |
 | `test isolate` | Staged Apache 8080 + MariaDB 3307 config |
@@ -128,7 +130,8 @@ work-root/
   cutover-wizard/promotion-preview/
   mysql-data-recovery/            # cold datadir copy (wizard step)
   backups/<timestamp>/...
-  staged/xampp-8.2.12/xampp/    # after stage
+  staged/xampp-<version>/xampp/    # after stage
+  known-releases.json             # pinned XAMPP versions (release pin)
   reports/
     Audit-*/
     Stage-*/
@@ -147,7 +150,7 @@ See [docs/FEATURE_MATRIX.md](docs/FEATURE_MATRIX.md).
 - **Cutover wizard** defaults to dry-run on production; enable reads/writes only with explicit flags (see CUTOVER_WIZARD.md).
 - **Legacy `cutover execute`** remains blocked.
 - Do not treat SQL verification as a restore test. Use `mysql-data-recovery` (wizard cold snapshot) for DR planning.
-- The pinned SHA256 for the XAMPP 8.2.12 ZIP in `release.rs` was originally recorded by hand (apachefriends.org only publishes MD5/SHA1 for it) and has since been independently verified against a fresh download (2026-10-13, exact match).
+- **Release trust model**: `stage` only ever trusts a version listed in `known-releases.json` under your work-root. The 8.2.12 entry is built in — its SHA256 was originally recorded by hand (apachefriends.org only publishes MD5/SHA1) and independently verified against a fresh download (2026-10-13, exact match). Any other version must go through `release pin <version> --approve`, which downloads it, computes the SHA256 itself, cross-checks it against the MD5 SourceForge's file feed publishes for that exact file, and only then writes the pin. `stage` fails safe (refuses to extract) on any future hash mismatch regardless of how a version was pinned.
 
 ### Example: safe wizard dry run (CLI)
 

@@ -1,33 +1,100 @@
 use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+use crate::error::Result;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct XamppRelease {
-    pub version: &'static str,
-    pub zip_name: &'static str,
-    pub download_url: &'static str,
-    pub expected_sha256: &'static str,
+    pub version: String,
+    pub zip_name: String,
+    pub download_url: String,
+    pub expected_sha256: String,
 }
+
+const KNOWN_RELEASES_FILENAME: &str = "known-releases.json";
 
 /// `expected_sha256` was originally recorded by hand, since apachefriends.org
 /// only publishes MD5/SHA1 for this build. Independently verified by
 /// downloading `download_url` fresh and computing its sha256 on 2026-10-13 —
 /// it matched exactly. `stage` still fails safe on any future mismatch
 /// regardless (e.g. if the vendor ever replaces the file at this URL).
-pub fn release_8_2_12() -> XamppRelease {
-    XamppRelease {
-        version: "8.2.12",
-        zip_name: "xampp-windows-x64-8.2.12-0-VS16.zip",
+///
+/// This is the only release trusted out of the box. Any other version must
+/// go through `release pin`, which downloads it, computes its SHA256 itself,
+/// cross-checks that against the MD5 SourceForge's file feed publishes for
+/// the same file, and only then records it into `known-releases.json` next
+/// to it — the same manual process this entry went through, made repeatable.
+fn builtin_releases() -> Vec<XamppRelease> {
+    vec![XamppRelease {
+        version: "8.2.12".to_string(),
+        zip_name: "xampp-windows-x64-8.2.12-0-VS16.zip".to_string(),
         download_url:
-            "https://downloads.sourceforge.net/project/xampp/XAMPP%20Windows/8.2.12/xampp-windows-x64-8.2.12-0-VS16.zip",
-        expected_sha256: "5F925BDB474D1DAEC61461CE76649B2464E446F95342254248369A3043066108",
-    }
+            "https://downloads.sourceforge.net/project/xampp/XAMPP%20Windows/8.2.12/xampp-windows-x64-8.2.12-0-VS16.zip"
+                .to_string(),
+        expected_sha256: "5F925BDB474D1DAEC61461CE76649B2464E446F95342254248369A3043066108".to_string(),
+    }]
 }
 
-pub fn by_version(version: &str) -> Option<XamppRelease> {
-    match version {
-        "8.2.12" => Some(release_8_2_12()),
-        _ => None,
+pub fn known_releases_path(work_root: &Path) -> PathBuf {
+    work_root.join(KNOWN_RELEASES_FILENAME)
+}
+
+/// Built-in releases merged with any locally pinned ones (pinned entries
+/// take precedence by version, in case a pin is ever re-run to update one).
+/// Only what the user has actually pinned via `release pin` — never
+/// includes the builtin seed. Keeping this separate from
+/// `load_known_releases` means `pin_release` can rewrite the file with
+/// just the user's own pins, so a future correction to a builtin entry
+/// (e.g. the 8.2.12 seed) isn't silently shadowed by a stale copy of the
+/// old builtin value that got frozen into this file by an unrelated pin.
+fn load_pinned_only(work_root: &Path) -> Vec<XamppRelease> {
+    std::fs::read_to_string(known_releases_path(work_root))
+        .ok()
+        .and_then(|text| serde_json::from_str::<Vec<XamppRelease>>(&text).ok())
+        .unwrap_or_default()
+}
+
+pub fn load_known_releases(work_root: &Path) -> Vec<XamppRelease> {
+    let mut releases = builtin_releases();
+    for p in load_pinned_only(work_root) {
+        match releases.iter_mut().find(|r| r.version == p.version) {
+            Some(existing) => *existing = p,
+            None => releases.push(p),
+        }
     }
+    releases.sort_by_key(|r| version_key(&r.version));
+    releases
+}
+
+pub fn by_version(work_root: &Path, version: &str) -> Option<XamppRelease> {
+    load_known_releases(work_root)
+        .into_iter()
+        .find(|r| r.version == version)
+}
+
+/// Writes (or updates) one pinned release into `known-releases.json` under
+/// `work_root`. Only `release pin` should call this, after it has already
+/// downloaded the file and verified its hash — this function itself does no
+/// verification, it only persists what the caller already checked.
+pub fn pin_release(work_root: &Path, release: XamppRelease) -> Result<()> {
+    let mut releases = load_pinned_only(work_root);
+    releases.retain(|r| r.version != release.version);
+    releases.push(release);
+    releases.sort_by_key(|r| version_key(&r.version));
+    let json = serde_json::to_string_pretty(&releases)?;
+    std::fs::write(known_releases_path(work_root), json)?;
+    Ok(())
+}
+
+/// Parses a dotted version string into comparable numeric segments so
+/// "8.2.4" < "8.2.12" (plain string/lexicographic compare would get this
+/// backwards). Non-numeric segments sort as 0, which only matters for
+/// malformed input that should never reach here.
+pub fn version_key(version: &str) -> Vec<u32> {
+    version
+        .split('.')
+        .map(|part| part.parse::<u32>().unwrap_or(0))
+        .collect()
 }
 
 /// ZIP local file header magic: PK\x03\x04, PK\x05\x06 (empty), PK\x07\x08 (spanned).
@@ -42,11 +109,85 @@ pub fn is_zip_magic(header: &[u8]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::is_zip_magic;
+    use super::*;
+    use std::fs;
 
     #[test]
     fn zip_magic() {
         assert!(is_zip_magic(&[0x50, 0x4B, 0x03, 0x04]));
         assert!(!is_zip_magic(&[0x00, 0x00, 0x00, 0x00]));
+    }
+
+    #[test]
+    fn version_key_orders_numerically_not_lexicographically() {
+        assert!(version_key("8.2.4") < version_key("8.2.12"));
+        assert!(version_key("8.1.25") < version_key("8.2.0"));
+    }
+
+    #[test]
+    fn builtin_release_resolves_without_any_pinned_file() {
+        let dir = std::env::temp_dir().join(format!("xampp-migrate-test-{}", rand_suffix()));
+        let release = by_version(&dir, "8.2.12").expect("builtin release");
+        assert_eq!(release.zip_name, "xampp-windows-x64-8.2.12-0-VS16.zip");
+    }
+
+    #[test]
+    fn pin_release_persists_and_round_trips() {
+        let dir = std::env::temp_dir().join(format!("xampp-migrate-test-{}", rand_suffix()));
+        fs::create_dir_all(&dir).unwrap();
+
+        assert!(by_version(&dir, "8.3.1").is_none());
+
+        pin_release(
+            &dir,
+            XamppRelease {
+                version: "8.3.1".to_string(),
+                zip_name: "xampp-windows-x64-8.3.1-0-VS16.zip".to_string(),
+                download_url: "https://example.invalid/xampp-windows-x64-8.3.1-0-VS16.zip"
+                    .to_string(),
+                expected_sha256: "a".repeat(64),
+            },
+        )
+        .unwrap();
+
+        let resolved = by_version(&dir, "8.3.1").expect("pinned release");
+        assert_eq!(resolved.expected_sha256, "a".repeat(64));
+
+        // Builtin entry must still resolve alongside the pinned one.
+        assert!(by_version(&dir, "8.2.12").is_some());
+
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn pin_release_overwrites_existing_pin_for_same_version() {
+        let dir = std::env::temp_dir().join(format!("xampp-migrate-test-{}", rand_suffix()));
+        fs::create_dir_all(&dir).unwrap();
+
+        let make = |sha: &str| XamppRelease {
+            version: "8.3.2".to_string(),
+            zip_name: "xampp-windows-x64-8.3.2-0-VS16.zip".to_string(),
+            download_url: "https://example.invalid/xampp-windows-x64-8.3.2-0-VS16.zip"
+                .to_string(),
+            expected_sha256: sha.to_string(),
+        };
+
+        pin_release(&dir, make(&"1".repeat(64))).unwrap();
+        pin_release(&dir, make(&"2".repeat(64))).unwrap();
+
+        let releases = load_known_releases(&dir);
+        let matching: Vec<_> = releases.iter().filter(|r| r.version == "8.3.2").collect();
+        assert_eq!(matching.len(), 1, "must not duplicate pins for the same version");
+        assert_eq!(matching[0].expected_sha256, "2".repeat(64));
+
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    fn rand_suffix() -> u64 {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos() as u64
     }
 }

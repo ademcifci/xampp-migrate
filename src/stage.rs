@@ -34,10 +34,10 @@ pub struct StageOptions {
 }
 
 pub fn run_stage(opts: StageOptions) -> Result<StageReport> {
-    let release = by_version(&opts.version).ok_or_else(|| {
+    let release = by_version(&opts.work_root, &opts.version).ok_or_else(|| {
         MigrateError::Other(format!(
-            "unsupported XAMPP version {}; only 8.2.12 is configured",
-            opts.version
+            "unsupported XAMPP version {}; run `release list` to see pinned versions, or `release pin {}` to pin a new one",
+            opts.version, opts.version
         ))
     })?;
 
@@ -93,7 +93,7 @@ pub fn run_stage(opts: StageOptions) -> Result<StageReport> {
     let user_supplied_archive = opts.archive_path.is_some();
     let archive = opts
         .archive_path
-        .unwrap_or_else(|| layout.work_root.join(release.zip_name));
+        .unwrap_or_else(|| layout.work_root.join(&release.zip_name));
 
     if !archive.is_file() {
         if user_supplied_archive {
@@ -115,7 +115,7 @@ pub fn run_stage(opts: StageOptions) -> Result<StageReport> {
     }
 
     let archive_sha256 = sha256_file(&archive)?;
-    if !archive_sha256.eq_ignore_ascii_case(release.expected_sha256) {
+    if !archive_sha256.eq_ignore_ascii_case(&release.expected_sha256) {
         return Err(MigrateError::Other(format!(
             "ZIP SHA256 mismatch. Expected {} but got {}. Do not extract.",
             release.expected_sha256,
@@ -162,7 +162,7 @@ fn download_release(release: &crate::release::XamppRelease, dest: &Path) -> Resu
         .map_err(|e| MigrateError::Other(e.to_string()))?;
 
     let response = client
-        .get(release.download_url)
+        .get(&release.download_url)
         .send()
         .map_err(|e| MigrateError::Other(format!("download failed: {e}")))?;
 

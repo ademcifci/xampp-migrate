@@ -17,6 +17,7 @@ pub mod ports;
 pub mod prepare;
 pub mod rehearse;
 pub mod release;
+pub mod release_discovery;
 pub mod services;
 pub mod wp_config;
 pub mod wordpress_rollout;

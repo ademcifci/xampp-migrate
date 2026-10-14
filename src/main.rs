@@ -23,6 +23,8 @@ use xampp_migrate::cutover_wizard::{
     start_session, write_default_profile, WizardContext,
 };
 use xampp_migrate::rehearse::{run_rehearsal, RehearseOptions};
+use xampp_migrate::release::load_known_releases;
+use xampp_migrate::release_discovery::{fetch_available_versions, pin_version};
 use xampp_migrate::wordpress::{blocked_from_plan, scan_wordpress_sites};
 use xampp_migrate::wordpress_rollout::{
     configure_site_db, load_catalog, prepare_rollout_http, rollout_readiness,
@@ -121,6 +123,30 @@ enum Commands {
     Cutover {
         #[command(subcommand)]
         command: CutoverCommands,
+    },
+    /// List or pin XAMPP Windows versions available to stage
+    Release {
+        #[command(subcommand)]
+        command: ReleaseCommands,
+    },
+}
+
+#[derive(Subcommand)]
+enum ReleaseCommands {
+    /// Show pinned (trusted) versions, or the live SourceForge list
+    List {
+        /// Fetch the live version list from SourceForge instead of only
+        /// showing what's already pinned locally
+        #[arg(long)]
+        online: bool,
+    },
+    /// Download a version, verify its hash, and pin it for `stage` to trust
+    Pin {
+        version: String,
+        /// Write the pin to known-releases.json (without this, only shows
+        /// what would be pinned)
+        #[arg(long)]
+        approve: bool,
     },
 }
 
@@ -679,6 +705,51 @@ fn main() -> anyhow::Result<()> {
                 }
             }
         }
+        Commands::Release { command } => match command {
+            ReleaseCommands::List { online } => {
+                if online {
+                    let discovered = fetch_available_versions()?;
+                    let pinned = load_known_releases(&cli.work_root);
+                    println!("{:<10} {:>10} {:<10} ZIP", "VERSION", "SIZE(MB)", "PINNED");
+                    for r in &discovered {
+                        let is_pinned = pinned.iter().any(|p| p.version == r.version);
+                        let size_mb = r
+                            .size_bytes
+                            .map(|b| format!("{}", b / 1_000_000))
+                            .unwrap_or_else(|| "?".into());
+                        println!(
+                            "{:<10} {:>10} {:<10} {}",
+                            r.version,
+                            size_mb,
+                            if is_pinned { "yes" } else { "no" },
+                            r.zip_name
+                        );
+                    }
+                    println!("\nUnpinned versions are not trusted by `stage` yet — run `release pin <version> --approve` first.");
+                } else {
+                    let pinned = load_known_releases(&cli.work_root);
+                    println!("{:<10} ZIP", "VERSION");
+                    for r in &pinned {
+                        println!("{:<10} {}", r.version, r.zip_name);
+                    }
+                    println!("\n(`release list --online` shows the live SourceForge list, including versions not yet pinned.)");
+                }
+            }
+            ReleaseCommands::Pin { version, approve } => {
+                let report = pin_version(&cli.work_root, &version, approve)?;
+                println!("Archive: {}", report.archive_path.display());
+                println!("SHA256:  {}", report.sha256);
+                println!(
+                    "SourceForge MD5 cross-check: {}",
+                    if report.sourceforge_md5_matched { "matched" } else { "unavailable" }
+                );
+                if report.pinned {
+                    println!("Pinned {} into known-releases.json — `stage --version {}` will now trust it.", report.version, report.version);
+                } else {
+                    println!("Not pinned (preview only) — rerun with --approve to trust this hash for `stage --version {}`.", report.version);
+                }
+            }
+        },
         Commands::Rehearse {
             staged_version,
             rollback_root,
