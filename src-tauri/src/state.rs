@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 fn default_allow_partial_backup() -> bool {
-    true
+    false
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -47,7 +47,7 @@ impl Default for AppSettings {
             xampp_root: None,
             staged_version: "8.2.12".to_string(),
             rollback_root: r"D:\xampp-original".to_string(),
-            allow_partial_backup: true,
+            allow_partial_backup: false,
             backup_databases: Vec::new(),
             backup_exclude_databases: Vec::new(),
             skip_file_copy: false,

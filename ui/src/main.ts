@@ -145,7 +145,7 @@ function writeForm(s: AppSettings) {
   setStagedVersion(s.staged_version);
   input("rollback-root").value = s.rollback_root;
   (document.getElementById("allow-partial-backup") as HTMLInputElement).checked =
-    s.allow_partial_backup ?? true;
+    s.allow_partial_backup ?? false;
   input("backup-databases").value = joinCsv(s.backup_databases);
   input("backup-exclude-databases").value = joinCsv(s.backup_exclude_databases);
   (document.getElementById("skip-file-copy") as HTMLInputElement).checked = s.skip_file_copy ?? false;

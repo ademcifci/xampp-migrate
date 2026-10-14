@@ -65,7 +65,22 @@ pub fn run_audit(xampp_root: Option<&Path>, work_root: &Path) -> std::io::Result
         });
     }
 
-    if install.detected_databases.is_empty() {
+    if let Some(err) = &install.database_discovery_error {
+        // Distinct from "genuinely zero databases" below: here discovery was
+        // *attempted and failed* (unreachable server, bad credentials), so
+        // we actually don't know what's in there. Treating this the same as
+        // a legitimately empty install let plan/backup look "fine" while
+        // silently backing up nothing — see audit.
+        findings.push(Finding {
+            severity: FindingSeverity::Blocker,
+            area: "database".into(),
+            message: format!(
+                "Database discovery failed, so the database list below is unknown, not empty: {err}. \
+                 Fix connectivity/XAMPP_MIGRATE_DB_PASSWORD before trusting backup/plan."
+            ),
+        });
+        workflow.blockers.push("Database discovery failed".into());
+    } else if install.detected_databases.is_empty() {
         findings.push(Finding {
             severity: FindingSeverity::Warn,
             area: "database".into(),
