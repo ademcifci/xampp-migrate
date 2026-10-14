@@ -31,7 +31,11 @@
         </label>
         <label>
           Staged version
-          <input id="staged-version" type="text" value="8.2.12" />
+          <div class="path-row">
+            <select id="staged-version"></select>
+            <button type="button" class="secondary" id="btn-refresh-versions">Refresh online</button>
+            <button type="button" class="secondary" id="btn-pin-version">Pin selected</button>
+          </div>
         </label>
         <label>
           Rollback path

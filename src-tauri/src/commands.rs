@@ -330,6 +330,39 @@ pub async fn run_stage_cmd(
 }
 
 #[tauri::command]
+pub fn list_known_releases(state: State<AppState>) -> Result<serde_json::Value, String> {
+    let releases = xampp_migrate::release::load_known_releases(&state.work_root());
+    serde_json::to_value(&releases).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn list_available_releases_online() -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let releases =
+            xampp_migrate::release_discovery::fetch_available_versions().map_err(map_err)?;
+        serde_json::to_value(&releases).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn pin_release_cmd(
+    state: State<'_, AppState>,
+    version: String,
+    approve: bool,
+) -> Result<serde_json::Value, String> {
+    let work_root = state.work_root();
+    tauri::async_runtime::spawn_blocking(move || {
+        let report = xampp_migrate::release_discovery::pin_version(&work_root, &version, approve)
+            .map_err(map_err)?;
+        serde_json::to_value(&report).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 pub fn run_isolate_cmd(state: State<AppState>) -> Result<serde_json::Value, String> {
     let s = state.settings.lock().unwrap().clone();
     let prod = production_root(&state)?;

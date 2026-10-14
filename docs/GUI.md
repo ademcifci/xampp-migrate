@@ -45,12 +45,15 @@ IPC commands (Rust → UI):
 | Settings | `get_settings`, `set_settings`, `pick_folder`, `pick_zip_file`, `list_xampp_services` |
 | Discover | `detect_install`, `run_audit_cmd`, `run_plan_cmd`, `list_phases`, `run_port_check` |
 | Backup & stage | `run_backup_cmd`, `run_latest_backup_path`, `run_verify_cmd`, `run_stage_cmd`, `run_prepare_cmd`, `run_config_package`, `run_service_backup` |
+| Releases | `list_known_releases` (pinned, offline), `list_available_releases_online` (live SourceForge list), `pin_release_cmd` (download + verify + trust a version) |
 | Test stack | `run_isolate_cmd`, `run_validate_cmd`, `run_db_init_cmd`, `run_db_start_cmd`, `run_db_stop_cmd`, `run_db_import_cmd`, `run_apache_smoke_cmd` |
 | WordPress | `run_wordpress_scan`, `run_wordpress_init_catalog`, `run_wordpress_readiness`, `run_wordpress_configure_db`, `run_wordpress_prepare_http` |
 | Cutover | `run_rehearsal_cmd`, `run_cutover_gates`, `run_cutover_plan`, `run_cutover_execute` (always blocked; surfaces policy message) |
 | Cutover wizard | `cutover_wizard_start`, `cutover_wizard_get_session`, `cutover_wizard_list_steps`, `cutover_wizard_run_current`, `cutover_wizard_rollback_production`, `cutover_wizard_write_profile` — see [CUTOVER_WIZARD.md](CUTOVER_WIZARD.md). CLI: `cutover wizard …` |
 
 Backup, stage, DB import, and Apache smoke run on background threads so the window stays responsive. WordPress configure/prepare default to **preview** unless you check **Apply changes**. Automated production cutover execute remains CLI-blocked.
+
+**Staged version** is a dropdown, not free text: it loads from the locally pinned list (`known-releases.json` under work-root) on startup, **Refresh online** repopulates it from the live SourceForge feed and labels anything not yet pinned, and **Pin selected** downloads that version, verifies its hash, and (after a confirmation dialog) trusts it for `stage` — same flow as the CLI's `release pin <version> --approve`.
 
 Build the desktop app only via `npm run tauri:build` (its `beforeBuildCommand` reruns `npm run build`, which regenerates `dist/` from `ui/src` before bundling). `installer/build-release.ps1` only builds and copies the CLI binary — it does not rebuild or touch `dist/`, so it is not a substitute for `npm run tauri:build` when you need the GUI.
 

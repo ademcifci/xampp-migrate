@@ -17,6 +17,21 @@ type AppSettings = {
   allow_production_readonly_access: boolean;
 };
 
+type KnownRelease = {
+  version: string;
+  zip_name: string;
+  download_url: string;
+  expected_sha256: string;
+};
+
+type DiscoveredRelease = {
+  version: string;
+  zip_name: string;
+  download_url: string;
+  size_bytes: number | null;
+  sourceforge_md5: string | null;
+};
+
 type WizardStepDesc = {
   id: string;
   title: string;
@@ -83,10 +98,51 @@ function readForm(): AppSettings {
   };
 }
 
+function stagedVersionSelect(): HTMLSelectElement {
+  return document.getElementById("staged-version") as HTMLSelectElement;
+}
+
+// Loads the version dropdown either from what's already pinned locally
+// (fast, offline — used on startup) or the live SourceForge list (explicit
+// "Refresh online" click). Versions/labels built here are always Rust-side
+// values already constrained to digit/dot characters (see release.rs's
+// version regex), so interpolating them into option text is safe — never
+// file- or user-derived text.
+async function loadVersionOptions(online: boolean) {
+  const pinned = await invoke<KnownRelease[]>("list_known_releases");
+  const pinnedVersions = new Set(pinned.map((p) => p.version));
+  const rows = online
+    ? (await invoke<DiscoveredRelease[]>("list_available_releases_online")).map((d) => ({
+        version: d.version,
+        label: pinnedVersions.has(d.version) ? d.version : `${d.version} (not pinned)`,
+      }))
+    : pinned.map((p) => ({ version: p.version, label: p.version }));
+
+  const select = stagedVersionSelect();
+  const current = select.value;
+  select.innerHTML = rows
+    .map((r) => `<option value="${r.version}">${r.label}</option>`)
+    .join("");
+  if (rows.some((r) => r.version === current)) {
+    select.value = current;
+  }
+}
+
+function setStagedVersion(version: string) {
+  const select = stagedVersionSelect();
+  if (!Array.from(select.options).some((o) => o.value === version)) {
+    const opt = document.createElement("option");
+    opt.value = version;
+    opt.textContent = version;
+    select.appendChild(opt);
+  }
+  select.value = version;
+}
+
 function writeForm(s: AppSettings) {
   input("work-root").value = s.work_root;
   input("xampp-root").value = s.xampp_root ?? "";
-  input("staged-version").value = s.staged_version;
+  setStagedVersion(s.staged_version);
   input("rollback-root").value = s.rollback_root;
   (document.getElementById("allow-partial-backup") as HTMLInputElement).checked =
     s.allow_partial_backup ?? true;
@@ -232,6 +288,7 @@ function initBrowse() {
 }
 
 async function loadSettings() {
+  await loadVersionOptions(false).catch(() => undefined);
   const s = await invoke<AppSettings>("get_settings");
   writeForm(s);
   await refreshLatestBackupPath().catch(() => undefined);
@@ -285,6 +342,25 @@ $("btn-stage").addEventListener("click", () =>
     invoke("run_stage_cmd", { backupPath: backupPath() }),
   ),
 );
+$("btn-refresh-versions").addEventListener("click", () =>
+  runAction("Fetching live version list from SourceForge…", async () => {
+    await loadVersionOptions(true);
+    return "Version list refreshed. Versions marked \"(not pinned)\" need Pin before Stage will trust them.";
+  }),
+);
+$("btn-pin-version").addEventListener("click", async () => {
+  const version = stagedVersionSelect().value;
+  if (!version) return;
+  const ok = await confirmApply(
+    `Download XAMPP ${version} and pin its hash so Stage will trust it? This downloads the ZIP (~150-250 MB) and verifies it against SourceForge before trusting it.`,
+  );
+  if (!ok) return;
+  await runAction(`Pinning ${version}…`, async () => {
+    const result = await invoke("pin_release_cmd", { version, approve: true });
+    await loadVersionOptions(true);
+    return result;
+  });
+});
 $("btn-prepare").addEventListener("click", () =>
   runAction("Comparing install vs staged…", () =>
     invoke("run_prepare_cmd", { backupPath: backupPath() }),

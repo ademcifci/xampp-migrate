@@ -58,7 +58,8 @@ input {
   margin-top: 0.35rem;
 }
 
-.path-row input {
+.path-row input,
+.path-row select {
   margin-top: 0;
   flex: 1;
 }
