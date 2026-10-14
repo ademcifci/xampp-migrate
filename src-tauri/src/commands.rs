@@ -721,3 +721,74 @@ pub fn cutover_wizard_write_profile(state: State<AppState>) -> Result<String, St
     let path = write_default_profile(&work).map_err(map_err)?;
     Ok(path.display().to_string())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn optional_path_none_for_missing_or_blank_input() {
+        assert_eq!(optional_path(None), None);
+        assert_eq!(optional_path(Some(String::new())), None);
+        assert_eq!(optional_path(Some("   ".to_string())), None);
+    }
+
+    #[test]
+    fn optional_path_trims_and_wraps_a_real_value() {
+        assert_eq!(
+            optional_path(Some("  D:\\xampp-migrate-work  ".to_string())),
+            Some(PathBuf::from("D:\\xampp-migrate-work"))
+        );
+    }
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("xampp-migrate-gui-test-{tag}-{nanos}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn resolve_backup_dir_errors_clearly_when_an_explicit_path_does_not_exist() {
+        let work_root = temp_dir("resolve-backup-missing");
+        let err = resolve_backup_dir(&work_root, Some(r"D:\does-not-exist-at-all".to_string()))
+            .expect_err("a nonexistent explicit backup path should error, not silently fall back");
+        assert!(err.contains("not found"), "{err}");
+        let _ = std::fs::remove_dir_all(&work_root);
+    }
+
+    #[test]
+    fn resolve_backup_dir_uses_the_explicit_path_when_it_exists() {
+        let work_root = temp_dir("resolve-backup-explicit");
+        let explicit = work_root.join("some-backup-dir");
+        std::fs::create_dir_all(&explicit).unwrap();
+        let resolved = resolve_backup_dir(&work_root, Some(explicit.display().to_string())).unwrap();
+        assert_eq!(resolved, explicit);
+        let _ = std::fs::remove_dir_all(&work_root);
+    }
+
+    #[test]
+    fn resolve_backup_dir_falls_back_to_latest_when_path_is_blank_or_absent() {
+        let work_root = temp_dir("resolve-backup-latest");
+        std::fs::create_dir_all(work_root.join("backups").join("20260101-000000")).unwrap();
+        let resolved = resolve_backup_dir(&work_root, None).unwrap();
+        assert_eq!(resolved, work_root.join("backups").join("20260101-000000"));
+
+        let resolved_blank = resolve_backup_dir(&work_root, Some("  ".to_string())).unwrap();
+        assert_eq!(resolved_blank, work_root.join("backups").join("20260101-000000"));
+
+        let _ = std::fs::remove_dir_all(&work_root);
+    }
+
+    #[test]
+    fn resolve_backup_dir_errors_clearly_when_nothing_to_fall_back_to() {
+        let work_root = temp_dir("resolve-backup-none");
+        let err = resolve_backup_dir(&work_root, None)
+            .expect_err("no explicit path and no backups directory should error");
+        assert!(err.contains("run backup first"), "{err}");
+        let _ = std::fs::remove_dir_all(&work_root);
+    }
+}
