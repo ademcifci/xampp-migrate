@@ -103,6 +103,19 @@ pub fn rollout_readiness(
     root_password: Option<&str>,
 ) -> Result<Vec<ReadinessRow>> {
     let catalog = load_catalog(work_root);
+    // A fresh clone's catalog is empty by design (see RolloutCatalog's
+    // Default impl) until `wordpress init-catalog` is run and the result
+    // edited by hand. Sweeping an empty catalog with no --site filter used
+    // to silently return zero rows — indistinguishable from "all sites
+    // ready" at a glance — rather than telling the operator there's
+    // nothing to check yet.
+    if site_filter.is_none() && catalog.sites.is_empty() {
+        return Err(MigrateError::Other(
+            "rollout catalog is empty — run `wordpress init-catalog`, then add site(s) to \
+             wordpress-rollout-catalog.json before checking readiness"
+                .into(),
+        ));
+    }
     let names: Vec<String> = if let Some(s) = site_filter {
         vec![s.to_string()]
     } else {
@@ -145,7 +158,13 @@ fn readiness_one(
     let spec = catalog
         .sites
         .get(site)
-        .ok_or_else(|| MigrateError::Other("site not in rollout catalog".into()))?;
+        .ok_or_else(|| {
+            MigrateError::Other(
+                "site not in rollout catalog; run `wordpress init-catalog` and add it to \
+                 wordpress-rollout-catalog.json"
+                    .into(),
+            )
+        })?;
 
     let config = staged_wp_config(work_root, staged_version, site)?;
     let text = std::fs::read_to_string(&config)?;
@@ -245,7 +264,13 @@ pub fn configure_site_db(
     let spec = catalog
         .sites
         .get(site)
-        .ok_or_else(|| MigrateError::GateBlocked("site not in catalog".into()))?;
+        .ok_or_else(|| {
+            MigrateError::GateBlocked(
+                "site not in rollout catalog; run `wordpress init-catalog` and add it to \
+                 wordpress-rollout-catalog.json"
+                    .into(),
+            )
+        })?;
 
     let config = staged_wp_config(work_root, staged_version, site)?;
     let bytes = std::fs::read(&config)?;
@@ -378,7 +403,13 @@ pub fn prepare_rollout_http(
     let spec = catalog
         .sites
         .get(site)
-        .ok_or_else(|| MigrateError::GateBlocked("site not in catalog".into()))?;
+        .ok_or_else(|| {
+            MigrateError::GateBlocked(
+                "site not in rollout catalog; run `wordpress init-catalog` and add it to \
+                 wordpress-rollout-catalog.json"
+                    .into(),
+            )
+        })?;
 
     let site_dir = staged_xampp_root(work_root, staged_version)
         .join("htdocs")
@@ -559,4 +590,51 @@ fn mysql_query_as_user(
         ));
     }
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Writes an explicit, deterministically-empty catalog file to a fresh
+    /// temp work-root — deliberately not relying on `RolloutCatalog::default()`
+    /// being empty, since that falls back to this machine's real (gitignored,
+    /// non-empty) local seed file when one exists.
+    fn temp_work_root_with_empty_catalog(tag: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let work_root = std::env::temp_dir().join(format!("xampp-migrate-test-wp-{tag}-{nanos}"));
+        std::fs::create_dir_all(&work_root).unwrap();
+        std::fs::write(
+            work_root.join("wordpress-rollout-catalog.json"),
+            r#"{"sites":{}}"#,
+        )
+        .unwrap();
+        work_root
+    }
+
+    #[test]
+    fn rollout_readiness_errors_clearly_on_empty_catalog_with_no_site_filter() {
+        let work_root = temp_work_root_with_empty_catalog("sweep");
+        let err = rollout_readiness(&work_root, "8.2.12", None, None)
+            .expect_err("empty catalog with no --site should error, not silently return zero rows");
+        let msg = err.to_string();
+        assert!(msg.contains("init-catalog"), "{msg}");
+        let _ = std::fs::remove_dir_all(&work_root);
+    }
+
+    #[test]
+    fn rollout_readiness_with_explicit_site_filter_does_not_hit_the_empty_catalog_guard() {
+        // An explicit --site should still be attempted (and fail per-row
+        // with ErrorRequiresReview from readiness_one, not the catalog-wide
+        // "nothing to check" error) even against an empty catalog, since
+        // the operator named a specific site they expect to find.
+        let work_root = temp_work_root_with_empty_catalog("explicit-site");
+        let rows = rollout_readiness(&work_root, "8.2.12", Some("not-cataloged"), None).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].state, ReadinessState::ErrorRequiresReview);
+        let _ = std::fs::remove_dir_all(&work_root);
+    }
 }
