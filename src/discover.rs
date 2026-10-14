@@ -155,7 +155,74 @@ fn list_xampp_services(root: &Path) -> Vec<ServiceInfo> {
         .collect()
 }
 
+/// One PowerShell/CIM call instead of `sc query` plus one `sc qc`
+/// subprocess per service — hundreds of subprocess spawns on a busy
+/// machine (called from discover, gates, and rehearse paths; see audit).
+/// Falls back to the slower per-service `sc.exe` path if PowerShell is
+/// unavailable or returns something unparseable, so service discovery
+/// never silently returns nothing just because the fast path failed.
 pub fn list_services_via_sc() -> std::io::Result<Vec<ServiceInfo>> {
+    match list_services_via_cim() {
+        Ok(services) => Ok(services),
+        Err(_) => list_services_via_sc_slow(),
+    }
+}
+
+fn list_services_via_cim() -> std::io::Result<Vec<ServiceInfo>> {
+    let output = Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "Get-CimInstance Win32_Service | Select-Object Name,State,PathName | ConvertTo-Json -Compress",
+        ])
+        .output()?;
+    if !output.status.success() {
+        return Err(std::io::Error::other("powershell Get-CimInstance Win32_Service failed"));
+    }
+    parse_cim_services_json(&String::from_utf8_lossy(&output.stdout))
+}
+
+#[derive(Deserialize)]
+struct CimService {
+    #[serde(rename = "Name")]
+    name: Option<String>,
+    #[serde(rename = "State")]
+    state: Option<String>,
+    #[serde(rename = "PathName")]
+    path_name: Option<String>,
+}
+
+/// `ConvertTo-Json` collapses a single-element pipeline result to a bare
+/// object instead of a one-element array — a well-known PowerShell gotcha —
+/// so both shapes have to be accepted here.
+fn parse_cim_services_json(text: &str) -> std::io::Result<Vec<ServiceInfo>> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Err(std::io::Error::other("empty CIM service list output"));
+    }
+    let raw: serde_json::Value =
+        serde_json::from_str(trimmed).map_err(std::io::Error::other)?;
+    let items: Vec<CimService> = match raw {
+        serde_json::Value::Array(_) => {
+            serde_json::from_value(raw).map_err(std::io::Error::other)?
+        }
+        other => vec![serde_json::from_value(other).map_err(std::io::Error::other)?],
+    };
+    Ok(items
+        .into_iter()
+        .map(|c| ServiceInfo {
+            name: c.name.unwrap_or_default(),
+            state: c.state.unwrap_or_default(),
+            image_path: c.path_name.unwrap_or_default(),
+        })
+        .collect())
+}
+
+/// Original `sc query state= all` + one `sc qc <name>` per service.
+/// Deliberately kept as a fallback for `list_services_via_sc` rather than
+/// removed — see its doc comment.
+fn list_services_via_sc_slow() -> std::io::Result<Vec<ServiceInfo>> {
     let output = Command::new("sc.exe").args(["query", "state=", "all"]).output()?;
     let text = String::from_utf8_lossy(&output.stdout);
     parse_sc_query_output(&text)
@@ -268,4 +335,53 @@ pub fn scan_wordpress_sites(htdocs: &Path) -> Vec<PathBuf> {
     }
     sites.sort();
     sites
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_array_shaped_cim_output() {
+        let json = r#"[{"Name":"Apache2.4","State":"Running","PathName":"\"C:\\xampp\\apache\\bin\\httpd.exe\" -k runservice"},{"Name":"mysql","State":"Stopped","PathName":"\"C:\\xampp\\mysql\\bin\\mysqld.exe\" --defaults-file=x"}]"#;
+        let services = parse_cim_services_json(json).unwrap();
+        assert_eq!(services.len(), 2);
+        assert_eq!(services[0].name, "Apache2.4");
+        assert_eq!(services[0].state, "Running");
+        assert!(services[1].image_path.contains("mysqld.exe"));
+    }
+
+    #[test]
+    fn parses_single_object_cim_output_as_one_element() {
+        // ConvertTo-Json collapses a single pipeline result to a bare
+        // object instead of a one-element array.
+        let json = r#"{"Name":"Spooler","State":"Running","PathName":"C:\\Windows\\System32\\spoolsv.exe"}"#;
+        let services = parse_cim_services_json(json).unwrap();
+        assert_eq!(services.len(), 1);
+        assert_eq!(services[0].name, "Spooler");
+    }
+
+    #[test]
+    fn empty_output_is_an_error_not_an_empty_list() {
+        // Distinguishes "PowerShell produced nothing" (fall back to the
+        // slow path) from "there are genuinely zero services" (never
+        // actually happens on Windows, but this keeps the two cases from
+        // being silently conflated).
+        assert!(parse_cim_services_json("").is_err());
+        assert!(parse_cim_services_json("   ").is_err());
+    }
+
+    #[test]
+    fn garbage_output_is_an_error() {
+        assert!(parse_cim_services_json("not json").is_err());
+    }
+
+    #[test]
+    fn missing_fields_default_to_empty_strings_rather_than_failing() {
+        let json = r#"[{"Name":"Weird","State":null}]"#;
+        let services = parse_cim_services_json(json).unwrap();
+        assert_eq!(services[0].name, "Weird");
+        assert_eq!(services[0].state, "");
+        assert_eq!(services[0].image_path, "");
+    }
 }
