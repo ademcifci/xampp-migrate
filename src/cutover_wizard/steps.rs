@@ -376,9 +376,9 @@ fn run_promote_tree(
         ));
     }
     if crate::services::mysqld_process_running() {
-        return Err(MigrateError::GateBlocked(
-            "mysqld.exe is still running (checked independent of port state) — it must be \
-             fully stopped before the production tree is swapped out from under it".into(),
+        return Err(mysqld_running_error(
+            &session.work_root,
+            "it must be fully stopped before the production tree is swapped out from under it",
         ));
     }
     let last_stop = last_completed_at(session, WizardStepId::StopProductionServices);
@@ -457,6 +457,25 @@ fn promote_incomplete_marker_path(session: &CutoverWizardSession) -> PathBuf {
 /// tree is exactly the state this marker exists to prevent; the operator
 /// must run `RollbackProduction` (which doesn't touch this marker) or
 /// manually confirm production is intact and delete the marker themselves.
+/// `services::mysqld_process_running()` fails closed on *any* mysqld.exe on
+/// the machine, not just production's — correct for safety, but a
+/// forgotten isolated test MariaDB (port 3307) is a far more likely cause
+/// of that block than an unrelated second install, and a generic message
+/// gave no hint which one it was. Names the isolated instance specifically
+/// when its own tracked PID is what's actually still alive.
+fn mysqld_running_error(work_root: &std::path::Path, why: &str) -> MigrateError {
+    let hint = if crate::test_db::isolated_test_db_is_running(work_root) {
+        "this looks like the isolated test MariaDB (port 3307), not production — run \
+         `test db-stop` first"
+            .to_string()
+    } else {
+        "checked independent of port state, so this blocks on any mysqld.exe on the machine, \
+         not only production's"
+            .to_string()
+    };
+    MigrateError::GateBlocked(format!("mysqld.exe is still running — {why}; {hint}"))
+}
+
 fn ensure_not_promote_incomplete(session: &CutoverWizardSession) -> Result<()> {
     let marker = promote_incomplete_marker_path(session);
     if marker.is_file() {
@@ -609,9 +628,9 @@ fn run_cold_db_snapshot(
         ));
     }
     if crate::services::mysqld_process_running() {
-        return Err(MigrateError::GateBlocked(
-            "mysqld.exe is still running (checked independent of port state) — the datadir \
-             copy is only safe once it has fully exited".into(),
+        return Err(mysqld_running_error(
+            &session.work_root,
+            "the datadir copy is only safe once it has fully exited",
         ));
     }
     std::fs::create_dir_all(&dest)?;

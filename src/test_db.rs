@@ -174,6 +174,24 @@ fn pid_belongs_to_mysqld(pid: u32) -> bool {
         .unwrap_or(false)
 }
 
+/// True if the isolated test MariaDB (port 3307) has a live mysqld.exe
+/// process recorded in its PID file. Used to give a specific, actionable
+/// message when `services::mysqld_process_running()` — which checks for
+/// *any* mysqld.exe on the machine, not just production's — blocks a cold
+/// snapshot or promote: "a forgotten test DB" is a far more likely cause
+/// of that block than a second real XAMPP install, and the generic
+/// message alone gave no hint which one it was.
+pub fn isolated_test_db_is_running(work_root: &Path) -> bool {
+    let pid_file = work_root.join("isolated-mariadb").join("mysqld.pid");
+    let Ok(contents) = std::fs::read_to_string(&pid_file) else {
+        return false;
+    };
+    let Ok(pid) = contents.trim().parse::<u32>() else {
+        return false;
+    };
+    pid_belongs_to_mysqld(pid)
+}
+
 pub fn import_backup_sql(
     work_root: &Path,
     staged_version: &str,
@@ -310,4 +328,44 @@ fn wait_for_port(port: u16, timeout: Duration) -> Result<()> {
         "timed out waiting for port {}",
         port
     )))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_work_root(tag: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        std::env::temp_dir().join(format!("xampp-migrate-test-testdb-{tag}-{nanos}"))
+    }
+
+    #[test]
+    fn isolated_test_db_is_running_false_when_no_pid_file() {
+        let work_root = temp_work_root("no-pid-file");
+        assert!(!isolated_test_db_is_running(&work_root));
+    }
+
+    #[test]
+    fn isolated_test_db_is_running_false_for_garbage_pid_file_contents() {
+        let work_root = temp_work_root("garbage-pid");
+        let dir = work_root.join("isolated-mariadb");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("mysqld.pid"), "not-a-pid").unwrap();
+        assert!(!isolated_test_db_is_running(&work_root));
+        let _ = std::fs::remove_dir_all(&work_root);
+    }
+
+    #[test]
+    fn isolated_test_db_is_running_false_for_a_pid_that_is_not_mysqld() {
+        // This test process's own PID is definitely not mysqld.exe.
+        let work_root = temp_work_root("not-mysqld-pid");
+        let dir = work_root.join("isolated-mariadb");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("mysqld.pid"), std::process::id().to_string()).unwrap();
+        assert!(!isolated_test_db_is_running(&work_root));
+        let _ = std::fs::remove_dir_all(&work_root);
+    }
 }
