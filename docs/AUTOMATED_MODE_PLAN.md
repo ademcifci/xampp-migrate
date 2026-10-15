@@ -67,7 +67,7 @@ These were found while researching this plan. **§3.1 and §3.2 are worth fixing
 > | 3.5 progress/cancel | `0128b7b` | Per-phase progress plus elapsed time, not per-file counts (robocopy runs with `/NFL`, and the safety checks depend on its logs). Also fixed: Promote didn't require a completed Assembly preview, accepted a snapshot whose last attempt failed, and the robocopy log parser read the first (oldest) summary of an appended log |
 > | 3.6 health check | `085106a` | Two new wizard steps around the maintenance window |
 >
-> Still open from elsewhere in this plan: §3.1's config carry-over (Q4), §6.3 marker-before-rename, the §7 small items, and restarting the original services when the run fails before the point of no return (§6.1, part of the orchestrator).
+> Also done since: §6.3 marker-before-rename, the §7 resolved service names and PHP version check (`9d54cd1`), and M0b / Q4 as recommended: vhosts carry-over, a differences report, and a required review step before Promote. Still open: restarting the original services when the run fails before the point of no return (§6.1, part of the orchestrator), and the optional same-volume rename optimization (§7).
 
 ### 3.1 Critical: isolated test configs get promoted to production
 

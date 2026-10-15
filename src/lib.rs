@@ -1,6 +1,7 @@
 pub mod apache_smoke;
 pub mod audit;
 pub mod backup;
+pub mod config_diff;
 pub mod config_pack;
 pub mod cutover;
 pub mod cutover_wizard;

@@ -793,7 +793,14 @@ function wireActions() {
     const session = await invoke<WizardSession | null>("cutover_wizard_get_session");
     const steps = await invoke<WizardStepDesc[]>("cutover_wizard_list_steps");
     const current = steps.find((s) => s.id === session?.current_step);
-    if (current?.default_mode === "live") {
+    if (current?.id === "review_config_differences") {
+      const ok = await confirmApply(
+        "Mark the configuration differences as reviewed? They're listed in the Assembly preview " +
+          "result and in cutover-wizard/config-differences.json. Settings and files that only your " +
+          "current install has will not be carried over to the new version.",
+      );
+      if (!ok) return;
+    } else if (current?.default_mode === "live") {
       const verb = current.touches_production ? "writes to" : "reads from";
       const ok = await confirmApply(
         `This step ("${current.title}") ${verb} production. Continue?`,

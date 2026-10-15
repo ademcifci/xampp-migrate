@@ -113,6 +113,7 @@ pub fn run_step(
         WizardStepId::ColdDbSnapshot => run_cold_db_snapshot(session, !reads_ok, reads_ok),
         WizardStepId::StopTestStack => run_stop_test_stack(session),
         WizardStepId::AssemblyPreview => run_assembly_preview(session),
+        WizardStepId::ReviewConfigDifferences => run_review_config_differences(session),
         WizardStepId::CaptureHealthBaseline => run_capture_health_baseline(session),
         WizardStepId::HealthCheck => run_health_check(session),
         WizardStepId::StopProductionServices => {
@@ -270,15 +271,21 @@ fn run_assembly_preview(session: &CutoverWizardSession) -> Result<StepRunReport>
         &preview,
         &session.production_root,
     )?;
+    let carried_over = crate::config_diff::carry_over(&session.production_root, &preview)?;
     let profile = load_profile(&session.work_root);
     let overlay_log = apply_htdocs_overlay(&session.work_root, &preview)?;
     ensure_production_configs(&preview, &session.work_root)?;
+    let differences = crate::config_diff::compare(&session.production_root, &preview);
+    let differences_path = config_differences_path(session);
+    crate::config_diff::save(&differences, &differences_path)?;
     let manifest_path = session.work_root.join("cutover-wizard").join("promotion-preview-manifest.json");
     let manifest = serde_json::json!({
         "created_at": Utc::now(),
         "source_staged": staged,
         "preview_dir": preview,
         "production_configs_written": production_configs,
+        "carried_over_from_production": carried_over,
+        "config_differences": differences_path,
         "assembly_profile": profile,
         "htdocs_overlay_log": overlay_log,
         "note": "Preview only — production tree is untouched",
@@ -288,13 +295,55 @@ fn run_assembly_preview(session: &CutoverWizardSession) -> Result<StepRunReport>
         step: WizardStepId::AssemblyPreview,
         skipped: false,
         summary: format!(
-            "Copied staged tree to preview at {} (not production)",
-            preview.display()
+            "Copied staged tree to preview at {} (not production). Config differences: {}. Review {} before continuing",
+            preview.display(),
+            differences.summary(),
+            differences_path.display()
         ),
         dry_run: false,
         report_path: Some(manifest_path),
         planned_commands: vec![],
     })
+}
+
+fn config_differences_path(session: &CutoverWizardSession) -> PathBuf {
+    session.work_root.join("cutover-wizard").join("config-differences.json")
+}
+
+/// Running this step is the operator's acknowledgement of the differences
+/// report written by Assembly preview. Promote requires it to be newer
+/// than the latest preview.
+fn run_review_config_differences(session: &CutoverWizardSession) -> Result<StepRunReport> {
+    let path = config_differences_path(session);
+    if !step_completed(session, WizardStepId::AssemblyPreview) || !path.is_file() {
+        return Err(MigrateError::GateBlocked(
+            "no configuration differences report; run Assembly preview first".into(),
+        ));
+    }
+    let raw = std::fs::read_to_string(&path)?;
+    let differences: crate::config_diff::ConfigDifferences = serde_json::from_str(&raw)?;
+    Ok(StepRunReport {
+        step: WizardStepId::ReviewConfigDifferences,
+        skipped: false,
+        summary: format!(
+            "Reviewed: {}. {} item(s) from the current install will not be carried over",
+            differences.summary(),
+            differences.not_carried_over_count()
+        ),
+        dry_run: false,
+        report_path: Some(path),
+        planned_commands: vec![],
+    })
+}
+
+fn config_review_is_current(session: &CutoverWizardSession) -> bool {
+    match (
+        last_completed_at(session, WizardStepId::ReviewConfigDifferences),
+        last_completed_at(session, WizardStepId::AssemblyPreview),
+    ) {
+        (Some(review), Some(preview)) => review >= preview,
+        _ => false,
+    }
 }
 
 fn health_baseline_path(session: &CutoverWizardSession) -> PathBuf {
@@ -487,6 +536,13 @@ fn run_promote_tree(
         // copy leaves a partial tree behind.
         return Err(MigrateError::GateBlocked(
             "Assembly preview has not completed in this session; run it before promote".into(),
+        ));
+    }
+    if !config_review_is_current(session) {
+        return Err(MigrateError::GateBlocked(
+            "the configuration differences for the current preview haven't been reviewed; \
+             run Review config differences (after the latest Assembly preview) before promoting"
+                .into(),
         ));
     }
     let snapshot_attempt_failed = session
@@ -1313,11 +1369,58 @@ mod tests {
         session.history.extend([
             completed(WizardStepId::StopProductionServices, StepOutcome::Completed),
             completed(WizardStepId::AssemblyPreview, StepOutcome::Completed),
+            completed(WizardStepId::ReviewConfigDifferences, StepOutcome::Completed),
             completed(WizardStepId::ColdDbSnapshot, StepOutcome::Completed),
             completed(WizardStepId::ColdDbSnapshot, StepOutcome::Failed),
         ]);
         let err = run_promote_tree(&mut session, false, true).unwrap_err();
         assert!(err.to_string().contains("last Cold DB snapshot attempt failed"), "{err}");
+        let _ = std::fs::remove_dir_all(&session.work_root);
+    }
+
+    #[test]
+    fn promote_requires_a_review_newer_than_the_latest_preview() {
+        let mut session = temp_session("promote-review-stale");
+        let preview = session
+            .work_root
+            .join("cutover-wizard")
+            .join("promotion-preview")
+            .join(&session.staged_version);
+        std::fs::create_dir_all(&preview).unwrap();
+        let mut review = completed(WizardStepId::ReviewConfigDifferences, StepOutcome::Completed);
+        review.at = Utc::now() - chrono::Duration::minutes(5);
+        session.history.extend([
+            completed(WizardStepId::StopProductionServices, StepOutcome::Completed),
+            review,
+            // Preview rebuilt after the review: the review no longer counts.
+            completed(WizardStepId::AssemblyPreview, StepOutcome::Completed),
+        ]);
+        let err = run_promote_tree(&mut session, false, true).unwrap_err();
+        assert!(err.to_string().contains("haven't been reviewed"), "{err}");
+        let _ = std::fs::remove_dir_all(&session.work_root);
+    }
+
+    #[test]
+    fn review_step_needs_a_differences_report() {
+        let session = temp_session("review-no-report");
+        let err = run_review_config_differences(&session).unwrap_err();
+        assert!(err.to_string().contains("run Assembly preview first"), "{err}");
+    }
+
+    #[test]
+    fn review_step_summarizes_the_report() {
+        let mut session = temp_session("review-ok");
+        session
+            .history
+            .push(completed(WizardStepId::AssemblyPreview, StepOutcome::Completed));
+        let diff = crate::config_diff::ConfigDifferences {
+            carried_over: vec!["apache/conf/extra/httpd-vhosts.conf".into()],
+            files_only_in_current: vec!["apache/conf/ssl.crt/site.crt".into()],
+            files: vec![],
+        };
+        crate::config_diff::save(&diff, &config_differences_path(&session)).unwrap();
+        let report = run_review_config_differences(&session).unwrap();
+        assert!(report.summary.contains("1 item(s) from the current install will not be carried over"), "{}", report.summary);
         let _ = std::fs::remove_dir_all(&session.work_root);
     }
 
