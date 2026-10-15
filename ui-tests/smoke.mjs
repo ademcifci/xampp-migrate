@@ -471,14 +471,23 @@ async function autopilotMock(cmd, args, state) {
   ];
   // statuses: one letter per cutover task (d=done p=pending f=failed s=skipped).
   const letters = { d: "done", p: "pending", f: "failed", s: "skipped", c: "cancelled" };
-  const makeCutover = (cutoverState, codes, { rehearsal = false, messages = {}, ponr = false, note = "" } = {}) => ({
+  const makeCutover = (
+    cutoverState,
+    codes,
+    { rehearsal = false, messages = {}, ponr = false, note = "", rollback = null } = {},
+  ) => ({
     rehearsal,
     started_at: new Date().toISOString(),
     state: cutoverState,
     tasks: cutoverTasks.map((t, i) => ({ task: t.id, status: letters[codes[i]], message: messages[t.id] || "" })),
     point_of_no_return_passed: ponr,
     services_note: note,
+    auto_rollback: true,
+    rollback,
+    finalized_at: null,
+    old_install_deleted: false,
   });
+  const backToNormal = "Back to how it was before: 3 of 3 URL(s) answering, MariaDB responding";
   if (!state.cutover && state.launchCutover) {
     state.cutover = makeCutover(...state.launchCutover);
   }
@@ -595,6 +604,15 @@ async function autopilotMock(cmd, args, state) {
         state.currentRun = prepared();
         throw new Error("port 3306 is in use");
       }
+      if (outcome === "rolled_back") {
+        state.cutover = makeCutover("rolled_back", "dddddddfp", {
+          messages: { health_check: "post-cutover health check found 1 regression(s): http://localhost/shop/ 200 -> 500" },
+          ponr: true,
+          rollback: { automatic: true, status: "done", message: "Restored production from rollback", health: backToNormal },
+        });
+        state.currentRun = prepared();
+        throw new Error("post-cutover health check found 1 regression(s)");
+      }
       if (outcome === "needs_rollback") {
         state.cutover = makeCutover("needs_rollback", "dddddfppp", {
           messages: { validate_production: "httpd -t failed: syntax error" },
@@ -610,6 +628,20 @@ async function autopilotMock(cmd, args, state) {
       state.currentRun = prepared();
       return state.currentRun;
     }
+    case "autopilot_recover":
+      state.recoverArgs = args;
+      state.cutover = {
+        ...state.cutover,
+        state: "rolled_back",
+        rollback: { automatic: false, status: "done", message: "Restored production from rollback", health: backToNormal },
+      };
+      state.currentRun = prepared();
+      return state.currentRun;
+    case "autopilot_finalize":
+      state.finalizeArgs = args;
+      state.cutover = { ...state.cutover, finalized_at: new Date().toISOString(), old_install_deleted: args.deleteOldInstall };
+      state.currentRun = prepared();
+      return state.currentRun;
     case "autopilot_config_differences":
       return {
         summary: "x", not_carried_over: 1,
@@ -817,7 +849,7 @@ async function testUpgradeConfirmation(browser) {
   console.log("Automatic upgrade: confirm page, administrator rights, typed confirmation");
   let page = await openAutopilotPage(browser, { ...readyRun, elevated: false });
   check("a prepared run opens on Ready to upgrade", (await apTitle(page)) === "Ready to upgrade");
-  check("it's step 9 of 10", (await page.textContent("#ap-step-badge")) === "Step 9 of 10");
+  check("it's step 9 of 11", (await page.textContent("#ap-step-badge")) === "Step 9 of 11");
   check("summary names the rollback folder", (await page.textContent("#ap-confirm-summary")).includes("D:\\xampp-before-upgrade"));
   check("summary shows the downtime estimate", (await page.textContent("#ap-confirm-summary")).includes("About 5 minute(s)"));
   check("steps are listed", (await page.$$eval("#ap-confirm-steps li", (l) => l.length)) === 9);
@@ -863,20 +895,98 @@ async function testUpgradeRun(browser) {
   await page.waitForTimeout(400);
 
   check("upgrading page shown", (await apTitle(page)) === "Upgrading");
-  check("it's step 10 of 10", (await page.textContent("#ap-step-badge")) === "Step 10 of 10");
+  check("it's step 10 of 11", (await page.textContent("#ap-step-badge")) === "Step 10 of 11");
   check("the typed folder is cleared", (await page.inputValue("#ap-confirm-path")) === "");
   check("the swap is marked in progress", (await page.textContent("#ap-cutover-tasks li[aria-current=step]"))?.includes("Swap in the new version"));
   check("point of no return shown", await page.isVisible("#ap-ponr"));
   check("cancel disabled past the point of no return", await page.isDisabled("#ap-cancel"));
   check("point of no return announced", (await page.textContent("#ap-live")).includes("can't be cancelled"));
 
+  check("auto-rollback is on by default", (await mockState(page)).upgradeArgs?.autoRollback === true);
   await page.evaluate(() => (window.__mockState.release = true));
   await page.waitForTimeout(400);
-  check("success reported", (await page.textContent("#ap-cutover-outcome-text")).includes("8.2.12 is installed and running"));
-  check("success includes the health check", (await page.textContent("#ap-cutover-outcome-text")).includes("No regressions"));
-  check("success says where the old install is", (await page.textContent("#ap-cutover-outcome-text")).includes("D:\\xampp-before-upgrade"));
-  check("focus moves to the outcome", (await focusedId(page)) === "ap-cutover-outcome-text");
-  check("no rollback offered after success", await page.isHidden("#ap-cutover-wizard"));
+  check("success opens Finished", (await apTitle(page)) === "Finished");
+  check("it's step 11 of 11", (await page.textContent("#ap-step-badge")) === "Step 11 of 11");
+  check("focus moves to the Finished heading", (await focusedId(page)) === "ap-title");
+  check("success reported", (await page.textContent("#ap-finish-lead")).includes("8.2.12 is installed and running"));
+  check("success includes the health check", (await page.textContent("#ap-finish-summary")).includes("No regressions"));
+  check("success says where the old install is", (await page.textContent("#ap-finish-summary")).includes("D:\\xampp-before-upgrade"));
+  check("deleting the old install is off by default", !(await page.isChecked("#ap-delete-old")));
+
+  await page.click("#ap-finalize");
+  await page.waitForTimeout(300);
+  check("finalize keeps the old install unless asked", (await mockState(page)).finalizeArgs?.deleteOldInstall === false);
+  check("finalized note shown", (await page.textContent("#ap-finalized")).includes("still in D:\\xampp-before-upgrade"));
+  check("finalize controls gone", await page.isHidden("#ap-finalize"));
+  check("focus moves to the finalized note", (await focusedId(page)) === "ap-finalized");
+  await page.close();
+}
+
+async function testFinalizeDeletingOldInstall(browser) {
+  console.log("Automatic upgrade: finalize and delete the old install");
+  const page = await openAutopilotPage(browser, {
+    ...readyRun,
+    launchCutover: ["completed", "ddddddddd", { messages: { health_check: "No regressions" }, ponr: true }],
+  });
+  check("a finished upgrade reopens on Finished", (await apTitle(page)) === "Finished");
+  await page.check("#ap-delete-old");
+  await page.click("#ap-finalize");
+  await page.waitForTimeout(300);
+  check("deleting is sent when ticked", (await mockState(page)).finalizeArgs?.deleteOldInstall === true);
+  check("deleted note shown", (await page.textContent("#ap-finalized")).includes("was deleted"));
+  check("summary says the old install is gone", (await page.textContent("#ap-finish-summary")).includes("Deleted"));
+  await page.close();
+}
+
+async function testAutoRollbackAndRecovery(browser) {
+  console.log("Automatic upgrade: automatic rollback, putting it back by hand, recover after a crash");
+  let page = await openAutopilotPage(browser, { ...readyRun, elevated: true, release: true, upgradeOutcome: "rolled_back" });
+  await page.check("#ap-reviewed");
+  await page.fill("#ap-confirm-path", "D:\\xampp");
+  await page.click("#ap-upgrade");
+  await page.waitForTimeout(400);
+  const auto = await page.textContent("#ap-cutover-outcome-text");
+  check("auto-rollback names the failed step", auto.includes("“Check your sites after the upgrade”"));
+  check("auto-rollback says it was put back", auto.includes("put back automatically and is running"));
+  check("auto-rollback reports the sites afterwards", auto.includes("Back to how it was before"));
+  check("auto-rollback offers to try again", await page.isVisible("#ap-cutover-back"));
+  check("nothing left to recover", await page.isHidden("#ap-recover"));
+  await page.close();
+
+  page = await openAutopilotPage(browser, { ...readyRun, elevated: true, release: true, upgradeOutcome: "needs_rollback" });
+  await page.check("#ap-auto-rollback", { force: true });
+  await page.uncheck("#ap-auto-rollback");
+  await page.check("#ap-reviewed");
+  await page.fill("#ap-confirm-path", "D:\\xampp");
+  await page.click("#ap-upgrade");
+  await page.waitForTimeout(400);
+  check("unticked auto-rollback is sent", (await mockState(page)).upgradeArgs?.autoRollback === false);
+  check("recovery form offered", await page.isVisible("#ap-recover-form"));
+  check("recovery button names the action", (await page.textContent("#ap-recover-go")) === "Put my old XAMPP back");
+  await page.click("#ap-recover-go");
+  await page.waitForTimeout(200);
+  check("recovery needs the typed folder", await page.isVisible("#ap-recover-path-error"));
+  check("nothing recovered yet", (await mockState(page)).recoverArgs === undefined);
+  await page.fill("#ap-recover-path", "D:\\xampp");
+  await page.click("#ap-recover-go");
+  await page.waitForTimeout(400);
+  check("recovery sent the typed folder", (await mockState(page)).recoverArgs?.typedPath === "D:\\xampp");
+  const manual = await page.textContent("#ap-cutover-outcome-text");
+  check("put back by hand is reported", manual.includes("Your old XAMPP was put back and is running"));
+  check("recovery moves focus to the outcome", (await focusedId(page)) === "ap-cutover-outcome-text");
+  await page.close();
+
+  page = await openAutopilotPage(browser, {
+    ...readyRun,
+    elevated: false,
+    launchCutover: ["interrupted", "dddfppppp", { messages: { cold_db_snapshot: "interrupted" } }],
+  });
+  check("an interrupted upgrade reopens on the upgrade page", (await apTitle(page)) === "Upgrading");
+  check("interrupted offers Recover", (await page.textContent("#ap-recover-go")) === "Recover");
+  check("recover needs administrator rights first", await page.isVisible("#ap-recover-admin"));
+  await page.click("#ap-recover-relaunch");
+  await page.waitForTimeout(200);
+  check("recover can restart as administrator", (await mockState(page)).relaunched === true);
   await page.close();
 }
 
@@ -919,7 +1029,8 @@ async function testUpgradeFailures(browser) {
   check("late failure names the step", late.includes("“Check the new configuration”: httpd -t failed: syntax error. Your old XAMPP"));
   check("late failure says where the old install is", late.includes("moved to D:\\xampp-before-upgrade"));
   check("late failure warns not to start services", late.includes("Don't start Apache or MariaDB by hand"));
-  check("late failure offers rollback", await page.isVisible("#ap-cutover-wizard"));
+  check("late failure offers to put it back", await page.isVisible("#ap-recover-form"));
+  check("late failure also offers the wizard", await page.isVisible("#ap-cutover-wizard"));
   check("late failure doesn't offer to try again", await page.isHidden("#ap-cutover-back"));
   await page.click("#ap-cutover-wizard");
   await page.waitForTimeout(300);
@@ -934,7 +1045,7 @@ async function testUpgradeNeedsRollbackOnLaunch(browser) {
     launchCutover: ["needs_rollback", "dddddfppp", { messages: { validate_production: "httpd -t failed" }, ponr: true }],
   });
   check("opens on the upgrade page", (await apTitle(page)) === "Upgrading");
-  check("explains it needs a rollback", (await page.textContent("#ap-cutover-outcome-text")).includes("Roll back"));
+  check("explains it needs putting back", (await page.textContent("#ap-cutover-outcome-text")).includes("put your old XAMPP back"));
   check("offers the cutover wizard", await page.isVisible("#ap-cutover-wizard"));
   check("no confirmation offered", await page.isHidden("#ap-upgrade"));
   await page.close();
@@ -983,6 +1094,8 @@ async function main() {
       await testUpgradeRehearsal(browser);
       await testUpgradeFailures(browser);
       await testUpgradeNeedsRollbackOnLaunch(browser);
+      await testFinalizeDeletingOldInstall(browser);
+      await testAutoRollbackAndRecovery(browser);
     } finally {
       await browser.close();
     }

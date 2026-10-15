@@ -197,7 +197,7 @@ pub async fn autopilot_rehearse_cutover(
 ) -> Result<AutopilotRun, String> {
     let work_root = state.work_root();
     run_job(app, &state, move || {
-        autopilot::start_cutover(&work_root, None).map_err(map_err)?;
+        autopilot::start_cutover(&work_root, None, false).map_err(map_err)?;
         reload(&work_root)
     })
     .await
@@ -211,12 +211,50 @@ pub async fn autopilot_upgrade(
     app: AppHandle,
     state: State<'_, AppState>,
     typed_path: String,
+    auto_rollback: bool,
 ) -> Result<AutopilotRun, String> {
     let work_root = state.work_root();
-    let session = ensure_session(&work_root).map_err(map_err)?;
-    let authorization = ProductionAuthorization::by_confirmation(&typed_path, &session).map_err(map_err)?;
+    let authorization = confirm(&work_root, &typed_path)?;
     run_job(app, &state, move || {
-        autopilot::start_cutover(&work_root, Some(authorization)).map_err(map_err)?;
+        autopilot::start_cutover(&work_root, Some(authorization), auto_rollback).map_err(map_err)?;
+        reload(&work_root)
+    })
+    .await
+}
+
+/// Same rules as `autopilot_upgrade`: typed path + administrator, used for
+/// this one call.
+fn confirm(work_root: &Path, typed_path: &str) -> Result<ProductionAuthorization, String> {
+    let session = ensure_session(work_root).map_err(map_err)?;
+    ProductionAuthorization::by_confirmation(typed_path, &session).map_err(map_err)
+}
+
+/// After an upgrade stopped part-way: puts the old install back, or just
+/// restarts the services if production was never swapped.
+#[tauri::command]
+pub async fn autopilot_recover(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    typed_path: String,
+) -> Result<AutopilotRun, String> {
+    let work_root = state.work_root();
+    let authorization = confirm(&work_root, &typed_path)?;
+    run_job(app, &state, move || {
+        autopilot::recover(&work_root, authorization).map_err(map_err)?;
+        reload(&work_root)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn autopilot_finalize(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    delete_old_install: bool,
+) -> Result<AutopilotRun, String> {
+    let work_root = state.work_root();
+    run_job(app, &state, move || {
+        autopilot::finalize(&work_root, delete_old_install).map_err(map_err)?;
         reload(&work_root)
     })
     .await

@@ -1,6 +1,6 @@
 # Automated mode ("installer-style") — feasibility and plan
 
-**Status:** In progress. M0, M0b, M1, M3, M4 done; M2 largely done; next is M5 (see "Where we're up to")
+**Status:** In progress. M0, M0b, M1, M3, M4, M5 done; M2 largely done; next is M6, the real rehearsal on a VM (see "Where we're up to")
 **Date:** 2026-10-15 (plan written), last updated 2026-10-16
 **Applies to:** xampp-migrate v0.7.2
 
@@ -19,6 +19,7 @@ Start here when picking this up in a new session.
 | **M0b** (Q4) | vhosts carried over; `config-differences.json` report; required **Review config differences** wizard step | `8e2b756` |
 | **M1** | `src/autopilot/`: preparation-phase orchestrator with a persisted run file, resume, pause for manual testing, cancel, crash recovery, run lock, input validation, downtime estimate | `50c9d4d` |
 | **M2** | Mostly covered by the §3.5 work. Per-file progress counts were dropped on purpose (robocopy runs with `/NFL` and the safety checks parse its logs), so progress is per phase plus elapsed time | `0128b7b` |
+| **M5** (Q2) | Automatic rollback after a failure past the point of no return, health-check regressions included (pre-ticked on page 9), then a health recheck against the baseline; `recover_with` ("Put my old XAMPP back" / "Recover" on page 10), which decides from the disk whether to roll back or only restart the services; page 11 **Finished** with **Finalize** and an opt-in delete of the old install (refused unless it looks like XAMPP and is clear of the XAMPP and work folders); IPC `autopilot_recover`, `autopilot_finalize`; 11 more orchestrator tests, Playwright for each path | the `M5:` commit |
 | **M4** | `src/autopilot/cutover.rs`: cutover orchestrator over the remaining wizard steps, with rehearsal (no authorization, everything dry-runs) and live modes; pages 9 (Ready to upgrade: summary, administrator check + Restart as administrator, reviewed checkbox, typed confirmation, Rehearse first) and 10 (Upgrading: progress, point-of-no-return marker, outcome); IPC `autopilot_upgrade`, `autopilot_rehearse_cutover`, `autopilot_list_cutover_tasks`; 13 orchestrator unit tests, 2 real-executor rehearsal tests, Playwright for pages 9–10 | the `M4:` commit |
 | **M3** | Mode chooser on launch; installer pages 1–8 plus a Resume page (`ui/src/autopilot.ts`); IPC in `src-tauri/src/autopilot_commands.rs`; pre-flight checks (`autopilot::run_preflight`: folders, ports, services, admin rights, audit, disk space per §6.4); Playwright click-through, cancel/resume, and resume-on-launch tests | the `M3:` commit |
 
@@ -27,9 +28,9 @@ Also fixed during M3:
 - **The automatic run's Audit and Migration-plan tasks ignored the password typed into the GUI.** They called `discover()`, which only reads `XAMPP_MIGRATE_DB_PASSWORD`, so on any root with a password the audit blocked with "Database discovery failed". `discover_with_password` / `run_audit_with_password` now take it explicitly; the env-var versions are unchanged.
 - **`validate_inputs` now rejects a rollback folder on a different drive from XAMPP.** Promote renames production to the rollback path, and a rename can't cross drives. Before, that only failed inside the maintenance window (safely: the rename is all-or-nothing).
 
-Decisions taken: **Q1** yes (GUI only; the CLI keeps the env var), **Q3** relaunch elevated on request, **Q4** vhosts carry-over + differences report + required review, **Q8** no code signing for now (2026-10-16). Still open: **Q2** (auto-rollback default), **Q5** and **Q6**, **Q7** (CLI `auto` command). M3 uses the recommendations as **UI defaults** until you decide: pause for manual testing is off (Q5), and every WordPress site with a catalog entry is ticked (Q6; sites without one are listed but can't be chosen, since rehearsal needs the catalog's database and account names). Both are one-line changes in `ui/src/autopilot.ts`.
+Decisions taken: **Q1** yes (GUI only; the CLI keeps the env var), **Q2** yes, auto-rollback by default (2026-10-16), **Q3** relaunch elevated on request, **Q4** vhosts carry-over + differences report + required review, **Q8** no code signing for now (2026-10-16). Still open: **Q5** and **Q6**, **Q7** (CLI `auto` command). M3 uses the recommendations as **UI defaults** until you decide: pause for manual testing is off (Q5), and every WordPress site with a catalog entry is ticked (Q6; sites without one are listed but can't be chosen, since rehearsal needs the catalog's database and account names). Both are one-line changes in `ui/src/autopilot.ts`.
 
-### How the automatic upgrade works now (after M4)
+### How the automatic upgrade works now (after M5)
 
 - **Pages 1–8** prepare, as in M3. Page 8 now leads on to page 9; **Use the cutover wizard instead** still hands off to Advanced mode, which continues the same session.
 - **Page 9, Ready to upgrade** summarises what changes, the estimated downtime, and where the old install goes. It needs the **reviewed** checkbox (the Review config differences acknowledgement) and the XAMPP folder typed exactly. If the app isn't elevated, it offers **Restart as administrator** instead. The elevated instance finds the run through the saved work folder and opens page 9 again. No run ID is passed, and the typed path is asked for again. **Rehearse first** runs the whole cutover with every production step as a dry run, and needs neither.
@@ -37,21 +38,23 @@ Decisions taken: **Q1** yes (GUI only; the CLI keeps the env var), **Q3** relaun
 - **The authorization** is created inside `autopilot_upgrade` from the typed path and dropped when that call returns. It isn't stored in the app state (unlike the Advanced wizard's) or on disk, so every attempt confirms again.
 - **Live runs never report a dry run as success.** If a production step comes back as a dry run (the authorization didn't cover the session), the cutover stops and treats it as a failure.
 - **Failure before the swap** (including Promote's own pre-rename checks, which act as the final gate): if stopping the services had started, they're started again before the error is shown (§6.1). The run is `Failed` or `Cancelled`, production is as it was, and page 9 can try again.
-- **Failure after the swap** marks the run `NeedsRollback`. The page says not to start the services by hand and offers the cutover wizard, whose **Rollback production** needs the Advanced authorization (administrator + typed path). A new attempt is refused until the rollback is done. A crash mid-cutover loads as `Interrupted` and is treated the same way.
-- **The health check** finding regressions after the services are started also ends as `NeedsRollback`, with the new version running. M5 should decide whether that case offers to keep the new version.
+- **Failure after the swap** (Q2): with **put it back automatically** ticked on page 9 (the default), the orchestrator runs the wizard's Rollback production straight away, using the same authorization, and checks the sites against the baseline again. The run ends `RolledBack`, and page 9 can try again. This includes the post-cutover health check finding regressions: §3.6 counts that as a failure, so a working new install with one broken site is rolled back too.
+- **Without auto-rollback, or if the rollback itself fails**, the run is `NeedsRollback`. Page 10 offers **Put my old XAMPP back**, which needs the typed path and administrator rights again. The cutover wizard's Rollback production still works too. A new attempt is refused until it's put back.
+- **A crash mid-cutover** loads as `Interrupted`, and page 10 offers **Recover**. `recover_with` decides from the disk, not the run file: if production was renamed (session flag or promote marker), it rolls back; if not, it only starts the services again.
+- **Page 11, Finished**: the health check result, then **Finalize**. Until then the old install stays put and rollback works. **Also delete my old install** is off by default, asks again, and is refused unless the folder looks like XAMPP and doesn't overlap the XAMPP or work folders.
 - **The pause-for-testing page** lists the test URLs as text to copy rather than links: the app has no opener plugin, so links wouldn't open the system browser.
 
-### Next: M5, failure handling and finishing
+### Next: M6, a real rehearsal on a Windows VM
 
-What's needed, concretely:
+Nothing in M4 or M5 has run against a real XAMPP yet. M6 is the only real proof:
 
-1. **Decide Q2** (roll back automatically after a failure past the point of no return?), then implement it in `cutover::fail`. It needs the live authorization, which `start_cutover_with` already holds for the duration of the call.
-2. **Roll back from page 10**: a **Roll back** button for `NeedsRollback`/`Interrupted` that confirms the typed path again and runs `WizardStepId::RollbackProduction` through the same orchestrator style (uncancellable, recorded in the run), then re-runs the health check against the baseline (§6.2 step 3).
-3. **Page 11, Finish**: on success, the health results and **Finalize**, which states plainly what it removes and offers to delete the rollback folder. Until then, rollback stays available.
-4. **Resume after a crash**: `Interrupted` before the point of no return (stop or snapshot) should restart the services and allow Try again; after it, go straight to Roll back. Today both send you to the wizard.
-5. **Tests**: injected failures at each cutover task, with and without auto-rollback, using the fake executor in `cutover.rs`; Playwright for Roll back and Finish.
+1. A disposable Windows VM with an older XAMPP, a few sample WordPress sites, and a snapshot taken first. Leave its antivirus **on**: builds are unsigned (Q8), so expect a detection; note what flags what, then exclude only the app's folder.
+2. Two clean runs end to end in automatic mode, including **Restart as administrator** (the UAC prompt) and the elevated app reopening page 9.
+3. Forced failures: one before the swap (stop MariaDB by hand after Stop so the snapshot's checks fail, or similar) to check the services come back; one after it (break `httpd.conf` in the preview) to check auto-rollback, and the same with auto-rollback off, then **Put my old XAMPP back**.
+4. A crash: kill the app during "Copy the database files", relaunch, **Recover**; and again during "Swap in the new version" if it can be timed.
+5. Record the measured downtime against the estimate, and anything surprising, in this file.
 
-Then **M6**: a real rehearsal on a Windows VM, with the VM's antivirus on (builds are unsigned, Q8).
+Also still open: Q5, Q6, Q7.
 
 ### Not yet exercised for real
 
@@ -373,7 +376,7 @@ Pre-flight must check free space up front. Rough need on the work drive: backup 
 | # | Question | Recommendation |
 |---|----------|----------------|
 | Q1 | Replace the env-var requirement in the GUI's automated mode with typed confirmation + elevation (§3.3)? | **Yes.** The CLI keeps the env var. |
-| Q2 | Roll back automatically on failure after the point of no return? | **Yes, by default**, as a pre-ticked option on page 9. |
+| Q2 | Roll back automatically on failure after the point of no return? | **Decided 2026-10-16: yes**, as a pre-ticked option on page 9. Health-check regressions count as a failure (§3.6). Built in M5. |
 | Q3 | Elevation: relaunch elevated only for cutover, or run the whole app as admin? | **Relaunch for cutover only.** |
 | Q4 | Production config customizations (vhosts, `php.ini`, `my.ini` tuning): carry over, and how? | **Start narrow:** carry over `httpd-vhosts.conf` as-is (paths rewritten) and show a **diff report** for `php.ini`/`my.ini`/`httpd.conf` on page 8 that the user must acknowledge. Automatic merge of directive-level changes is a separate, later project. |
 | Q5 | Pause on page 8 so the user can click through sites on the test stack? | **Yes, opt-in** (off by default to keep the flow Next-Next). |
@@ -395,8 +398,8 @@ Effort figures are rough working-day estimates for one developer familiar with t
 | **M2. Progress + cancellation** — mostly done (no per-file counts) | robocopy log tailing, file pre-count, child kill on cancel, downtime estimate | Cancel mid-backup leaves no half-state that blocks a retry; progress events observed in a test sink | 2–3 |
 | **M3. Installer UI, pages 1–8** — **done** | mode selector, pages, Back/Next rules, pre-flight list, progress page, test results page | Playwright: full click-through against a mocked IPC bridge, including cancel and resume | 4–5 |
 | **M4. Authorization + elevation + cutover phase** — **done** | `Authorization` type, page 9, elevated relaunch and handoff, cutover tasks, final gate, health baseline + post-check | Dry-run integration test of the full cutover phase. Unit tests: authorization can't be created without confirmation, isn't persisted, and is bound to its run/paths | 4–6 |
-| **M5. Failure handling** — **next** (restart-on-early-failure already done in M4) | restart-on-early-failure, auto-rollback policy, Resume page paths, finish/finalize | Injected-failure tests at each cutover task (dry-run plus fake trees) | 3–4 |
-| **M6. Real-world rehearsal** | end-to-end on a **Windows VM** with a real older XAMPP, sample WordPress sites, and a renamed-services variant. Run it with the VM's antivirus **on**, so a quarantine shows up here rather than on a user's machine. Builds are unsigned (Q8), so expect a detection: record which product flags what, then exclude only the app's folder for the run | Two clean runs, one forced-failure run that rolls back cleanly, measured downtime recorded in docs | 2–3 |
+| **M5. Failure handling** — **done** | restart-on-early-failure, auto-rollback policy, Resume page paths, finish/finalize | Injected-failure tests at each cutover task (dry-run plus fake trees) | 3–4 |
+| **M6. Real-world rehearsal** — **next** | end-to-end on a **Windows VM** with a real older XAMPP, sample WordPress sites, and a renamed-services variant. Run it with the VM's antivirus **on**, so a quarantine shows up here rather than on a user's machine. Builds are unsigned (Q8), so expect a detection: record which product flags what, then exclude only the app's folder for the run | Two clean runs, one forced-failure run that rolls back cleanly, measured downtime recorded in docs | 2–3 |
 
 **Total:** roughly 24–33 days.
 

@@ -293,7 +293,15 @@
             <p>
               If something fails before your current XAMPP is moved aside, Apache and MariaDB are
               started again and nothing is changed. From that point on the upgrade can't be
-              cancelled, and if it fails you'll need to roll back to your old install.
+              cancelled, and if it fails your old install is put back.
+            </p>
+            <div class="checkbox-row">
+              <input id="ap-auto-rollback" type="checkbox" checked aria-describedby="ap-auto-rollback-hint" />
+              <label for="ap-auto-rollback">If the upgrade fails after my old XAMPP is moved aside, put it back automatically</label>
+            </div>
+            <p id="ap-auto-rollback-hint" class="field-hint checkbox-hint">
+              Recommended. Your sites are then checked against how they were before the upgrade. If
+              you untick this, a failure stops and waits for you to put it back.
             </p>
             <div class="checkbox-row">
               <input id="ap-reviewed" type="checkbox" aria-describedby="ap-reviewed-error" />
@@ -342,11 +350,59 @@
             <div id="ap-cutover-outcome" class="outcome" hidden>
               <p id="ap-cutover-outcome-text"></p>
               <p id="ap-cutover-services" hidden></p>
+              <div id="ap-recover" hidden>
+                <div id="ap-recover-admin" class="callout safe-banner" hidden>
+                  <p>
+                    This needs administrator rights. The app restarts as administrator and opens
+                    this page again.
+                  </p>
+                  <button type="button" id="ap-recover-relaunch" class="secondary">Restart as administrator</button>
+                </div>
+                <div id="ap-recover-form" hidden>
+                  <div class="field">
+                    <label for="ap-recover-path">Type the XAMPP folder to confirm <span class="req">(required)</span></label>
+                    <p id="ap-recover-path-hint" class="field-hint">
+                      Type <code id="ap-recover-path-expected"></code> exactly.
+                    </p>
+                    <input id="ap-recover-path" type="text" spellcheck="false" autocomplete="off" required
+                      aria-required="true" aria-describedby="ap-recover-path-hint ap-recover-path-error" />
+                    <p id="ap-recover-path-error" class="field-error" hidden></p>
+                  </div>
+                  <div class="action-row">
+                    <button type="button" id="ap-recover-go" class="danger">Put my old XAMPP back</button>
+                  </div>
+                </div>
+              </div>
               <div class="action-row">
                 <button type="button" id="ap-cutover-back" class="secondary" hidden>Back to Ready to upgrade</button>
-                <button type="button" id="ap-cutover-wizard" class="primary-action" hidden>Open the cutover wizard</button>
+                <button type="button" id="ap-cutover-wizard" class="secondary" hidden>Open the cutover wizard</button>
               </div>
             </div>
+          </div>
+
+          <!-- Page 11 -->
+          <div class="auto-page" data-auto-page="finish" hidden>
+            <p id="ap-finish-lead" class="lead"></p>
+            <dl id="ap-finish-summary" class="summary-list"></dl>
+            <div id="ap-finalize-form">
+              <h3 class="block-title">Finalize</h3>
+              <p>
+                Finalize once you're happy with the new version. Until then, the cutover wizard's
+                Rollback production can switch back to your old install.
+              </p>
+              <div class="checkbox-row">
+                <input id="ap-delete-old" type="checkbox" aria-describedby="ap-delete-old-hint" />
+                <label for="ap-delete-old">Also delete my old install</label>
+              </div>
+              <p id="ap-delete-old-hint" class="field-hint checkbox-hint">
+                Deletes <code id="ap-delete-old-path"></code>. This can't be undone, and you won't be
+                able to roll back afterwards.
+              </p>
+              <div class="action-row">
+                <button type="button" id="ap-finalize" class="primary-action">Finalize</button>
+              </div>
+            </div>
+            <p id="ap-finalized" class="result-line" tabindex="-1" hidden></p>
           </div>
 
           <!-- Shown on launch when an earlier run stopped part-way -->

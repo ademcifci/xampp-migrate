@@ -108,6 +108,8 @@ pub enum CutoverState {
     Cancelled,
     /// Stopped after production was renamed away: it needs a rollback.
     NeedsRollback,
+    /// Stopped after the swap, then the old install was put back.
+    RolledBack,
     /// The app closed or crashed while the cutover was running.
     Interrupted,
 }
@@ -122,6 +124,22 @@ pub struct CutoverRecord {
     pub finished_at: Option<DateTime<Utc>>,
     #[serde(default)]
     pub message: String,
+}
+
+/// Putting the old install back after a failed swap.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RollbackRecord {
+    /// Started by the failure itself (auto-rollback), not by the operator.
+    pub automatic: bool,
+    pub status: TaskStatus,
+    pub started_at: DateTime<Utc>,
+    #[serde(default)]
+    pub finished_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub message: String,
+    /// The health check against the pre-cutover baseline, after rolling back.
+    #[serde(default)]
+    pub health: String,
 }
 
 /// The cutover phase of a run. The authorization that allowed it is never
@@ -141,10 +159,20 @@ pub struct CutoverRun {
     /// stopped them; empty if they were never stopped.
     #[serde(default)]
     pub services_note: String,
+    /// Roll back on its own after a failure past the point of no return.
+    #[serde(default)]
+    pub auto_rollback: bool,
+    #[serde(default)]
+    pub rollback: Option<RollbackRecord>,
+    /// The operator accepted the upgrade (Finish page).
+    #[serde(default)]
+    pub finalized_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub old_install_deleted: bool,
 }
 
 impl CutoverRun {
-    pub fn new(rehearsal: bool) -> Self {
+    pub fn new(rehearsal: bool, auto_rollback: bool) -> Self {
         Self {
             rehearsal,
             started_at: Utc::now(),
@@ -162,6 +190,10 @@ impl CutoverRun {
                 .collect(),
             point_of_no_return_passed: false,
             services_note: String::new(),
+            auto_rollback,
+            rollback: None,
+            finalized_at: None,
+            old_install_deleted: false,
         }
     }
 
@@ -263,11 +295,20 @@ pub fn load_run(work_root: &Path) -> Result<Option<AutopilotRun>> {
     if run.state == RunState::Preparing && run.tasks.iter().any(|r| r.status == TaskStatus::Failed) {
         run.state = RunState::Failed;
     }
-    if let Some(c) = run.cutover.as_mut().filter(|c| c.state == CutoverState::Running) {
-        c.state = CutoverState::Interrupted;
-        for r in c.tasks.iter_mut().filter(|r| r.status == TaskStatus::Running) {
-            r.status = TaskStatus::Failed;
-            r.message = "interrupted (the app closed or crashed while this was running)".into();
+    const INTERRUPTED: &str = "interrupted (the app closed or crashed while this was running)";
+    if let Some(c) = run.cutover.as_mut() {
+        if c.state == CutoverState::Running {
+            c.state = CutoverState::Interrupted;
+            for r in c.tasks.iter_mut().filter(|r| r.status == TaskStatus::Running) {
+                r.status = TaskStatus::Failed;
+                r.message = INTERRUPTED.into();
+            }
+        }
+        // A rollback cut short: production may be half-restored.
+        if let Some(rb) = c.rollback.as_mut().filter(|rb| rb.status == TaskStatus::Running) {
+            rb.status = TaskStatus::Failed;
+            rb.message = INTERRUPTED.into();
+            c.state = CutoverState::Interrupted;
         }
     }
     Ok(Some(run))

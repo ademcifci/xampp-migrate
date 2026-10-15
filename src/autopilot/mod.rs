@@ -14,7 +14,8 @@ use std::path::Path;
 use crate::cutover_wizard::ProductionAuthorization;
 
 pub use cutover::{
-    start_cutover_with, CutoverExecutor, CutoverOutcome, CutoverTask, RealCutoverExecutor,
+    finalize_with, recover_with, start_cutover_with, CutoverExecutor, CutoverOutcome, CutoverTask,
+    RealCutoverExecutor, RecoverOutcome, ROLLBACK_HEALTH_TITLE, ROLLBACK_TITLE,
 };
 pub use executor::RealExecutor;
 pub use preflight::{run_preflight, CheckStatus, PreflightCheck, PreflightReport};
@@ -24,7 +25,7 @@ pub use prepare::{
 };
 pub use run::{
     load_run, run_path, AutopilotInputs, AutopilotRun, CutoverRecord, CutoverRun, CutoverState,
-    DowntimeEstimate, RunState, Secrets, TaskRecord, TaskStatus,
+    DowntimeEstimate, RollbackRecord, RunState, Secrets, TaskRecord, TaskStatus,
 };
 
 use crate::error::Result;
@@ -42,6 +43,18 @@ pub fn continue_after_tests(work_root: &Path, secrets: &Secrets) -> Result<Prepa
 }
 
 /// `None` rehearses (every production step dry-runs); `Some` upgrades.
-pub fn start_cutover(work_root: &Path, authorization: Option<ProductionAuthorization>) -> Result<CutoverOutcome> {
-    start_cutover_with(work_root, authorization, &RealCutoverExecutor)
+pub fn start_cutover(
+    work_root: &Path,
+    authorization: Option<ProductionAuthorization>,
+    auto_rollback: bool,
+) -> Result<CutoverOutcome> {
+    start_cutover_with(work_root, authorization, auto_rollback, &RealCutoverExecutor)
+}
+
+pub fn recover(work_root: &Path, authorization: ProductionAuthorization) -> Result<RecoverOutcome> {
+    recover_with(work_root, authorization, &RealCutoverExecutor)
+}
+
+pub fn finalize(work_root: &Path, delete_old_install: bool) -> Result<()> {
+    finalize_with(work_root, delete_old_install)
 }

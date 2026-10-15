@@ -82,7 +82,7 @@ fn prepared(tag: &str) -> Fixture {
 #[test]
 fn rehearsal_runs_the_real_steps_as_dry_runs_and_changes_nothing() {
     let f = prepared("rehearsal");
-    let outcome = start_cutover(&f.work, None).unwrap();
+    let outcome = start_cutover(&f.work, None, false).unwrap();
     assert_eq!(outcome, CutoverOutcome::Rehearsed);
 
     let c = load_run(&f.work).unwrap().unwrap().cutover.unwrap();
@@ -123,7 +123,7 @@ fn a_reset_session_is_refused_before_anything_runs() {
         false,
     )
     .unwrap();
-    let err = start_cutover(&f.work, None).unwrap_err();
+    let err = start_cutover(&f.work, None, false).unwrap_err();
     assert!(err.to_string().contains("hasn't been assembled"), "{err}");
     let run = load_run(&f.work).unwrap().unwrap();
     assert!(run.cutover.is_none());

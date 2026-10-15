@@ -1,4 +1,4 @@
-// Automatic (installer-style) upgrade: pages 1-10 of
+// Automatic (installer-style) upgrade: pages 1-11 of
 // docs/AUTOMATED_MODE_PLAN.md §2.2, plus a Resume page. The work happens in
 // the library's autopilot module; this only collects inputs and shows
 // progress and results.
@@ -30,7 +30,21 @@ type TaskRecord = {
 
 type RunState = "preparing" | "paused_for_tests" | "ready_for_review" | "failed" | "cancelled";
 
-type CutoverState = "running" | "completed" | "failed" | "cancelled" | "needs_rollback" | "interrupted";
+type CutoverState =
+  | "running"
+  | "completed"
+  | "failed"
+  | "cancelled"
+  | "needs_rollback"
+  | "rolled_back"
+  | "interrupted";
+
+type RollbackRecord = {
+  automatic: boolean;
+  status: TaskStatus;
+  message: string;
+  health: string;
+};
 
 type CutoverRun = {
   rehearsal: boolean;
@@ -39,6 +53,10 @@ type CutoverRun = {
   tasks: TaskRecord[];
   point_of_no_return_passed: boolean;
   services_note: string;
+  auto_rollback?: boolean;
+  rollback?: RollbackRecord | null;
+  finalized_at?: string | null;
+  old_install_deleted?: boolean;
 };
 
 export type AutopilotRun = {
@@ -87,6 +105,7 @@ type PageId =
   | "results"
   | "confirm"
   | "upgrading"
+  | "finish"
   | "resume";
 
 /** The numbered installer pages; Resume sits outside the sequence. */
@@ -101,6 +120,7 @@ const PAGES: { id: PageId; title: string }[] = [
   { id: "results", title: "Test results" },
   { id: "confirm", title: "Ready to upgrade" },
   { id: "upgrading", title: "Upgrading" },
+  { id: "finish", title: "Finished" },
 ];
 /** Back works up to here; from Preparing on the flow is forward-only. */
 const LAST_INPUT_PAGE: PageId = "preflight";
@@ -132,6 +152,9 @@ const SUMMARY_TASKS: { task: string; label: string }[] = [
 /** Cutover task whose start is treated as the point of no return: the
  *  UI stops offering Cancel there (the backend ignores it after the swap). */
 const PROMOTE_TASK = "promote_tree";
+/** Progress message the backend sends when it starts rolling back
+ *  (autopilot::ROLLBACK_TITLE). */
+const ROLLBACK_PROGRESS = "Put your old XAMPP back";
 
 const APP_TITLE = "XAMPP Migrate";
 const TEST_SITE_BASE = "http://127.0.0.1:8080/";
@@ -223,6 +246,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     if (id === "preflight") await runChecks();
     if (id === "results") await renderResults();
     if (id === "confirm") await renderConfirm();
+    if (id === "finish") renderFinish();
   }
 
   function clearErrors() {
@@ -299,6 +323,10 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     jobMessage = message;
     renderJobProgress();
     const cutoverPage = page === "upgrading";
+    if (cutoverPage && message === ROLLBACK_PROGRESS) {
+      $("ap-live").textContent = "The upgrade failed. Putting your old XAMPP back.";
+      return;
+    }
     if (page !== "preparing" && !cutoverPage) return;
     const titles = cutoverPage ? cutoverTitles : taskTitles;
     const records = cutoverPage ? run?.cutover?.tasks : run?.tasks;
@@ -843,9 +871,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
       steps.appendChild(li);
     }
     $("ap-confirm-path-expected").textContent = i.production_root;
-    const elevated = await invoke<boolean>("get_elevation_status").catch(() => false);
-    $("ap-admin-needed").hidden = !!elevated;
-    $("ap-authorize").hidden = !elevated;
+    await showAdminOrForm("ap-admin-needed", "ap-authorize");
   }
 
   /** Same comparison as the backend's ProductionAuthorization, so a typo
@@ -862,13 +888,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
       setFieldError("ap-reviewed", "Confirm you've reviewed the settings that won't carry over.");
       invalid.push("ap-reviewed");
     }
-    if (!typed.trim()) {
-      setFieldError("ap-confirm-path", "Type the XAMPP folder to confirm the upgrade.");
-      invalid.push("ap-confirm-path");
-    } else if (normalizePath(typed) !== normalizePath(current().production_root)) {
-      setFieldError("ap-confirm-path", `That doesn't match. Type ${current().production_root}.`);
-      invalid.push("ap-confirm-path");
-    }
+    if (!checkTypedPath("ap-confirm-path")) invalid.push("ap-confirm-path");
     if (invalid.length) {
       field(invalid[0]).focus();
       return;
@@ -881,7 +901,8 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     );
     if (!ok) return;
     field("ap-confirm-path").value = "";
-    await runCutover(() => invoke<AutopilotRun>("autopilot_upgrade", { typedPath: typed }), false);
+    const autoRollback = field("ap-auto-rollback").checked;
+    await runCutover(() => invoke<AutopilotRun>("autopilot_upgrade", { typedPath: typed, autoRollback }), false);
   }
 
   async function relaunchElevated() {
@@ -915,6 +936,27 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     };
   }
 
+  /** Shows the administrator notice or the confirmation form. */
+  async function showAdminOrForm(adminId: string, formId: string) {
+    const elevated = await invoke<boolean>("get_elevation_status").catch(() => false);
+    $(adminId).hidden = !!elevated;
+    $(formId).hidden = !elevated;
+  }
+
+  /** Field-level check of a typed confirmation; true if it matches. */
+  function checkTypedPath(id: string): boolean {
+    const typed = field(id).value;
+    if (!typed.trim()) {
+      setFieldError(id, "Type the XAMPP folder to confirm.");
+      return false;
+    }
+    if (normalizePath(typed) !== normalizePath(current().production_root)) {
+      setFieldError(id, `That doesn't match. Type ${current().production_root}.`);
+      return false;
+    }
+    return true;
+  }
+
   /** Runs a rehearsal or the upgrade, then shows how it ended. */
   async function runCutover(call: () => Promise<AutopilotRun>, rehearsal: boolean) {
     await loadCutoverTitles();
@@ -939,11 +981,94 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
       setBusy(false);
     }
     $("ap-ponr").hidden = true;
+    // "Don't close the app" no longer applies; the outcome says what did.
+    if (!rehearsal) $("ap-upgrading-lead").textContent = "";
     // A cutover record older than this attempt means it never started.
     const c = run?.cutover;
     const started = !!c && Date.parse(c.started_at) >= startedAt - 1000;
+    if (started && c && !c.rehearsal && c.state === "completed") {
+      showPage("finish");
+      return;
+    }
     renderCutoverTasks();
     showCutoverOutcome(started ? null : (error ?? "unknown error"), true);
+  }
+
+  async function recover() {
+    clearErrors();
+    if (!checkTypedPath("ap-recover-path")) {
+      field("ap-recover-path").focus();
+      return;
+    }
+    const typed = field("ap-recover-path").value;
+    const ok = await ask(
+      "Put your old XAMPP back? Apache and MariaDB are stopped, the new version is moved aside, and " +
+        "your old install is restored and started. If the upgrade never got as far as moving it, " +
+        "Apache and MariaDB are just started again.",
+      { title: "Put your old XAMPP back?", kind: "warning", okLabel: "Put it back", cancelLabel: "Cancel" },
+    );
+    if (!ok) return;
+    field("ap-recover-path").value = "";
+    $("ap-cutover-outcome").hidden = true;
+    setBusy(true, "Putting your old XAMPP back…", false);
+    let error: string | null = null;
+    try {
+      run = await invoke<AutopilotRun>("autopilot_recover", { typedPath: typed });
+    } catch (e) {
+      error = String(e);
+      run = await invoke<AutopilotRun | null>("autopilot_get_run").catch(() => run);
+    } finally {
+      setBusy(false);
+    }
+    renderCutoverTasks();
+    showCutoverOutcome(null, true, error);
+  }
+
+  // ---- page 11: finish ----------------------------------------------------
+
+  function renderFinish() {
+    const c = run?.cutover;
+    const i = current();
+    $("ap-finish-lead").textContent = `XAMPP ${i.staged_version} is installed and running.`;
+    const dl = $("ap-finish-summary");
+    dl.replaceChildren();
+    const health = c?.tasks.find((r) => r.task === "health_check")?.message;
+    if (health) summaryRow(dl, "Your sites", health);
+    summaryRow(dl, "XAMPP folder", i.production_root);
+    summaryRow(dl, "Old install", c?.old_install_deleted ? "Deleted" : i.rollback_root);
+    $("ap-delete-old-path").textContent = i.rollback_root;
+    const finalized = !!c?.finalized_at;
+    $("ap-finalize-form").hidden = finalized;
+    const note = $("ap-finalized");
+    note.hidden = !finalized;
+    if (finalized) {
+      note.textContent = c?.old_install_deleted
+        ? "Finalized. Your old install was deleted."
+        : `Finalized. Your old install is still in ${i.rollback_root}; delete it when you no longer need it.`;
+    }
+  }
+
+  async function finalize() {
+    const deleteOld = field("ap-delete-old").checked;
+    if (deleteOld) {
+      const ok = await ask(
+        `Delete your old install at ${current().rollback_root}? This can't be undone, and you won't be ` +
+          "able to roll back afterwards.",
+        { title: "Delete the old install?", kind: "warning", okLabel: "Delete it", cancelLabel: "Cancel" },
+      );
+      if (!ok) return;
+    }
+    setBusy(true, deleteOld ? "Deleting the old install…" : "Finalizing…", false);
+    try {
+      run = await invoke<AutopilotRun>("autopilot_finalize", { deleteOldInstall: deleteOld });
+    } catch (e) {
+      setBusy(false);
+      showError(`Couldn't finalize: ${String(e)}`);
+      return;
+    }
+    setBusy(false);
+    renderFinish();
+    $("ap-finalized").focus();
   }
 
   function stoppedCutoverTask(c: CutoverRun): { title: string; rec: TaskRecord } | null {
@@ -960,13 +1085,15 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     return !t || /[.!?]$/.test(t) ? t : `${t}.`;
   }
 
-  /** `notStarted` is the error when the attempt never got going. */
-  function showCutoverOutcome(notStarted: string | null, moveFocus: boolean) {
+  /** `notStarted` is the error when the attempt never got going; `extra`
+   *  an error from a recovery attempt that didn't change the state. */
+  function showCutoverOutcome(notStarted: string | null, moveFocus: boolean, extra: string | null = null) {
     const c = run?.cutover;
     const i = current();
     let text = "";
     let offerBack = false;
     let offerWizard = false;
+    let offerRecover = false;
     if (notStarted || !c) {
       text = `The upgrade didn't start: ${sentence(notStarted ?? "")} Nothing was changed.`;
       offerBack = true;
@@ -995,18 +1122,35 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
           text = `${what} stopped at ${where}: ${sentence(stop?.rec.message)} Your XAMPP wasn't changed.`;
           offerBack = true;
           break;
-        case "needs_rollback":
+        case "needs_rollback": {
+          const rb = c.rollback;
+          const rollbackFailed =
+            rb?.status === "failed"
+              ? ` ${rb.automatic ? "Putting it back automatically" : "Putting it back"} failed too: ${sentence(rb.message)}`
+              : "";
           text =
             `The upgrade stopped at ${where}: ${sentence(stop?.rec.message)} Your old XAMPP had already been ` +
-            `moved to ${i.rollback_root}. Don't start Apache or MariaDB by hand. Roll back with the cutover ` +
-            "wizard's Rollback production, which puts your old install back.";
+            `moved to ${i.rollback_root}.${rollbackFailed} Don't start Apache or MariaDB by hand: put your ` +
+            "old XAMPP back below.";
+          offerRecover = true;
           offerWizard = true;
           break;
+        }
+        case "rolled_back": {
+          const rb = c.rollback;
+          text =
+            `The upgrade stopped at ${where}: ${sentence(stop?.rec.message)} ` +
+            `${rb?.automatic ? "Your old XAMPP was put back automatically" : "Your old XAMPP was put back"} and ` +
+            `is running. ${sentence(rb?.health)}`;
+          offerBack = true;
+          break;
+        }
         case "interrupted":
           text =
             `The upgrade was interrupted during ${where}, so your XAMPP may be partly changed. Don't start ` +
-            "Apache or MariaDB by hand. Open the cutover wizard and use Rollback production to put your old " +
-            "install back.";
+            "Apache or MariaDB by hand. Recover below: the app checks whether your old XAMPP was moved " +
+            "aside, puts it back if it was, and otherwise starts Apache and MariaDB again.";
+          offerRecover = true;
           offerWizard = true;
           break;
         case "running":
@@ -1014,6 +1158,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
           break;
       }
     }
+    if (extra) text += ` That didn't work: ${sentence(extra)}`;
     const outcome = $("ap-cutover-outcome-text");
     outcome.textContent = text;
     const services = $("ap-cutover-services");
@@ -1021,6 +1166,13 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     services.hidden = !c?.services_note;
     button("ap-cutover-back").hidden = !offerBack;
     button("ap-cutover-wizard").hidden = !offerWizard;
+    $("ap-recover").hidden = !offerRecover;
+    if (offerRecover) {
+      $("ap-recover-path-expected").textContent = i.production_root;
+      button("ap-recover-go").textContent =
+        c?.state === "interrupted" ? "Recover" : "Put my old XAMPP back";
+      showAdminOrForm("ap-recover-admin", "ap-recover-form").catch(() => undefined);
+    }
     $("ap-cutover-outcome").hidden = false;
     if (moveFocus) {
       outcome.setAttribute("tabindex", "-1");
@@ -1154,6 +1306,15 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
   });
   button("ap-cutover-back").addEventListener("click", () => showPage("confirm"));
   button("ap-cutover-wizard").addEventListener("click", () => host.openCutoverWizard());
+  button("ap-recover-relaunch").addEventListener("click", () => {
+    relaunchElevated().catch((e) => showError(String(e)));
+  });
+  button("ap-recover-go").addEventListener("click", () => {
+    recover().catch((e) => showError(String(e)));
+  });
+  button("ap-finalize").addEventListener("click", () => {
+    finalize().catch((e) => showError(String(e)));
+  });
 
   return {
     async enter() {
@@ -1179,6 +1340,10 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
         // A live upgrade that finished or needs attention shows how it
         // ended; otherwise (including after Restart as administrator) the
         // next thing to do is confirm the upgrade.
+        if (c && !c.rehearsal && c.state === "completed") {
+          showPage("finish", false);
+          return;
+        }
         if (c && !c.rehearsal && c.state !== "failed" && c.state !== "cancelled") {
           showPage("upgrading", false);
           $("ap-upgrading-lead").textContent = "";
