@@ -1065,3 +1065,12 @@ button.danger-outline:disabled {
   border-color: #94a3b8;
   color: #64748b;
 }
+
+.checkbox-row.danger label {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.details-block .field:first-of-type {
+  margin-top: 0.75rem;
+}

@@ -467,111 +467,87 @@
 
           <!-- Step 1: Setup -->
           <section class="step-panel card" data-guide-step="setup">
-            <div class="field-grid">
-              <label>
-                Work root
+              <div class="field">
+                <label for="work-root">Work root</label>
+                <p id="work-root-hint" class="field-hint">Backups, reports, the downloaded version and the test copy go here. It must be outside the XAMPP folder.</p>
                 <div class="path-row">
-                  <input id="work-root" type="text" />
-                  <button
-                    type="button"
-                    class="browse secondary"
-                    data-target="work-root"
-                    aria-label="Browse for work root folder"
-                  >
-                    Browse…
-                  </button>
+                  <input id="work-root" type="text" spellcheck="false" autocomplete="off" aria-describedby="work-root-hint" />
+                  <button type="button" class="browse secondary" data-target="work-root" aria-label="Browse for the work root folder">Browse…</button>
                 </div>
-              </label>
-              <label>
-                XAMPP root
+              </div>
+              <div class="field">
+                <label for="xampp-root">XAMPP root</label>
+                <p id="xampp-root-hint" class="field-hint">The install to upgrade. Leave it empty to detect it automatically.</p>
                 <div class="path-row">
-                  <input id="xampp-root" type="text" placeholder="Auto-detect if empty" />
-                  <button
-                    type="button"
-                    class="browse secondary"
-                    data-target="xampp-root"
-                    aria-label="Browse for XAMPP root folder"
-                  >
-                    Browse…
-                  </button>
+                  <input id="xampp-root" type="text" spellcheck="false" autocomplete="off" aria-describedby="xampp-root-hint" />
+                  <button type="button" class="browse secondary" data-target="xampp-root" aria-label="Browse for the XAMPP root folder">Browse…</button>
                 </div>
-              </label>
-              <label>
-                Target XAMPP version
+              </div>
+              <div class="field">
+                <label for="staged-version">Target XAMPP version</label>
+                <p id="staged-version-hint" class="field-hint">Only pinned versions (with a recorded checksum) can be staged. Refresh online to see newer releases, then pin one.</p>
                 <div class="path-row">
-                  <select id="staged-version"></select>
-                  <button type="button" class="secondary" id="btn-refresh-versions">Refresh online</button>
-                  <button type="button" class="secondary" id="btn-pin-version">Pin selected</button>
+                  <select id="staged-version" aria-describedby="staged-version-hint"></select>
+                    <button type="button" class="secondary" id="btn-refresh-versions">Refresh online</button>
+                    <button type="button" class="secondary" id="btn-pin-version">Pin selected</button>
                 </div>
-              </label>
-              <label>
-                Rollback path (for cutover)
+              </div>
+              <div class="field">
+                <label for="rollback-root">Rollback path</label>
+                <p id="rollback-root-hint" class="field-hint">Production is moved here during the cutover, so you can switch back. It must not exist yet, and must be on the same drive as XAMPP.</p>
                 <div class="path-row">
-                  <input id="rollback-root" type="text" />
-                  <button
-                    type="button"
-                    class="browse secondary"
-                    data-target="rollback-root"
-                    aria-label="Browse for rollback path folder"
-                  >
-                    Browse…
-                  </button>
+                  <input id="rollback-root" type="text" spellcheck="false" autocomplete="off" aria-describedby="rollback-root-hint" />
+                  <button type="button" class="browse secondary" data-target="rollback-root" aria-label="Browse for the rollback path folder">Browse…</button>
                 </div>
-              </label>
-              <label for="db-password">MariaDB root password</label>
-              <span id="db-password-hint" class="field-hint">Session only — not saved to disk</span>
-              <input
-                id="db-password"
-                type="password"
-                autocomplete="off"
-                placeholder="For backup &amp; test DB import"
-                aria-describedby="db-password-hint"
-              />
-            </div>
+              </div>
+              <div class="field">
+                <label for="db-password">MariaDB root password</label>
+                <p id="db-password-hint" class="field-hint">Used for the backup and the test database import. Kept for this session only, never saved. Leave it empty if root has no password.</p>
+                <input id="db-password" type="password" autocomplete="off" aria-describedby="db-password-hint" />
+              </div>
             <details class="details-block">
               <summary>Backup &amp; staging options</summary>
-              <label class="checkbox">
-                <input id="allow-partial-backup" type="checkbox" />
-                Allow staging when backup is partial
-              </label>
-              <label>
-                Include databases (comma-separated)
-                <input id="backup-databases" type="text" placeholder="Empty = all detected user DBs" />
-              </label>
-              <label>
-                Exclude databases
-                <input id="backup-exclude-databases" type="text" placeholder="Optional" />
-              </label>
-              <label class="checkbox">
+              <div class="field">
+                <label for="backup-databases">Include databases</label>
+                <p id="backup-databases-hint" class="field-hint">Comma-separated names. Leave it empty to back up every user database.</p>
+                <input id="backup-databases" type="text" spellcheck="false" autocomplete="off" aria-describedby="backup-databases-hint" />
+              </div>
+              <div class="field">
+                <label for="backup-exclude-databases">Exclude databases</label>
+                <p id="backup-exclude-databases-hint" class="field-hint">Comma-separated names to leave out.</p>
+                <input id="backup-exclude-databases" type="text" spellcheck="false" autocomplete="off" aria-describedby="backup-exclude-databases-hint" />
+              </div>
+              <div class="checkbox-row">
+                <input id="allow-partial-backup" type="checkbox" aria-describedby="allow-partial-backup-hint" />
+                <label for="allow-partial-backup">Allow staging when the backup is partial</label>
+              </div>
+              <p id="allow-partial-backup-hint" class="field-hint checkbox-hint">Not recommended: databases that failed to export won't be in the test copy.</p>
+              <div class="checkbox-row">
                 <input id="skip-file-copy" type="checkbox" />
-                Skip file copy (SQL export only)
-              </label>
-              <label>
-                Stage from local ZIP
+                <label for="skip-file-copy">Skip the file copy (SQL export only)</label>
+              </div>
+              <div class="field">
+                <label for="stage-archive-path">Stage from a local ZIP</label>
+                <p id="stage-archive-path-hint" class="field-hint">Leave it empty to download the official ZIP.</p>
                 <div class="path-row">
-                  <input id="stage-archive-path" type="text" placeholder="Empty = download official ZIP" />
-                  <button
-                    type="button"
-                    class="pick-zip secondary"
-                    data-target="stage-archive-path"
-                    aria-label="Browse for stage archive ZIP file"
-                  >
-                    Browse…
-                  </button>
+                  <input id="stage-archive-path" type="text" spellcheck="false" autocomplete="off" aria-describedby="stage-archive-path-hint" />
+                  <button type="button" class="pick-zip secondary" data-target="stage-archive-path" aria-label="Browse for a local XAMPP ZIP">Browse…</button>
                 </div>
-              </label>
-              <label class="checkbox">
+              </div>
+              <div class="checkbox-row">
                 <input id="skip-stage-backup-check" type="checkbox" />
-                Skip backup check when staging
-              </label>
-              <label class="checkbox">
-                <input id="stage-force" type="checkbox" />
-                Force re-stage (remove existing staged folder)
-              </label>
-              <label>
-                Service names for backup (comma-separated)
-                <input id="service-backup-names" type="text" placeholder="Empty = detect from the XAMPP folder" />
-              </label>
+                <label for="skip-stage-backup-check">Skip the backup check when staging</label>
+              </div>
+              <div class="checkbox-row">
+                <input id="stage-force" type="checkbox" aria-describedby="stage-force-hint" />
+                <label for="stage-force">Force re-stage</label>
+              </div>
+              <p id="stage-force-hint" class="field-hint checkbox-hint">Removes the existing staged folder first.</p>
+              <div class="field">
+                <label for="service-backup-names">Service names for backup</label>
+                <p id="service-backup-names-hint" class="field-hint">Comma-separated. Leave it empty to detect them from the XAMPP folder.</p>
+                <input id="service-backup-names" type="text" spellcheck="false" autocomplete="off" aria-describedby="service-backup-names-hint" />
+              </div>
             </details>
             <div class="action-row">
               <button type="button" id="save-settings" class="secondary">Save settings</button>
@@ -606,21 +582,15 @@
             aria-describedby="backup-run-hint"
           >
             <p class="lead">Export databases and copy files (excluding live <code>mysql/data</code>).</p>
-            <label>
-              Backup folder
+            <div class="field">
+              <label for="backup-path">Backup folder</label>
+              <p id="backup-path-hint" class="field-hint">Used by Verify, Stage and the test database import. Leave it empty to use the latest backup under the work root.</p>
               <div class="path-row">
-                <input id="backup-path" type="text" placeholder="Latest under work root if empty" />
-                <button
-                  type="button"
-                  class="browse secondary"
-                  data-target="backup-path"
-                  aria-label="Browse for backup folder"
-                >
-                  Browse…
-                </button>
-                <button id="btn-use-latest-backup" type="button" class="secondary">Use latest</button>
+                <input id="backup-path" type="text" spellcheck="false" autocomplete="off" aria-describedby="backup-path-hint" />
+                <button type="button" class="browse secondary" data-target="backup-path" aria-label="Browse for the backup folder">Browse…</button>
+                  <button id="btn-use-latest-backup" type="button" class="secondary">Use latest</button>
               </div>
-            </label>
+            </div>
             <div class="action-row">
               <button type="button" id="btn-backup" class="primary-action">Run backup</button>
               <button type="button" id="btn-verify" class="secondary">Verify backup</button>
@@ -652,7 +622,7 @@
               </li>
               <li>
                 <span class="seq-num" aria-hidden="true">2</span>
-                <button type="button" id="btn-validate">Validate (<code>httpd -t</code>)</button>
+                <button type="button" id="btn-validate">Validate configuration (httpd -t)</button>
               </li>
               <li>
                 <span class="seq-num" aria-hidden="true">3</span>
@@ -680,18 +650,21 @@
           <!-- Step 7: WordPress (optional) -->
           <section class="step-panel card" data-guide-step="wordpress" hidden>
             <p class="lead">Optional — only if you host WordPress under <code>htdocs</code>.</p>
-            <label>
-              Site folder
-              <input id="wp-site" type="text" placeholder="e.g. mysite" />
-            </label>
-            <label class="checkbox">
-              <input id="wp-live-scan" type="checkbox" />
-              Scan live htdocs (default: staged)
-            </label>
-            <label class="checkbox">
-              <input id="wp-approve" type="checkbox" />
-              Apply changes (unchecked = preview only)
-            </label>
+            <div class="field">
+              <label for="wp-site">Site folder</label>
+              <p id="wp-site-hint" class="field-hint">The site's folder under htdocs, for example <code>mysite</code>. Leave it empty to check every site in the catalog.</p>
+              <input id="wp-site" type="text" spellcheck="false" autocomplete="off" aria-describedby="wp-site-hint" />
+            </div>
+            <div class="checkbox-row">
+              <input id="wp-live-scan" type="checkbox" aria-describedby="wp-live-scan-hint" />
+              <label for="wp-live-scan">Scan the live htdocs</label>
+            </div>
+            <p id="wp-live-scan-hint" class="field-hint checkbox-hint">By default the scan looks at the staged copy.</p>
+            <div class="checkbox-row">
+              <input id="wp-approve" type="checkbox" aria-describedby="wp-approve-hint" />
+              <label for="wp-approve">Apply changes</label>
+            </div>
+            <p id="wp-approve-hint" class="field-hint checkbox-hint">Unticked, Configure DB and Prepare HTTP only show what they would change.</p>
             <div class="action-row">
               <button type="button" id="btn-wp-scan" class="primary-action">Scan sites</button>
               <button type="button" id="btn-wp-catalog" class="secondary">Export catalog</button>
@@ -715,8 +688,8 @@
           <!-- Step 9: Cutover wizard -->
           <section class="step-panel card" data-guide-step="cutover-wizard" hidden>
             <div class="callout safe-banner">
-              Production is <strong>not</strong> modified unless you authorize it below, or enable
-              cutover and set <code>XAMPP_MIGRATE_ALLOW_PRODUCTION_WRITES=1</code> before launching the app.
+              Production is <strong>not</strong> modified unless you authorize it below. Until then,
+              steps that would change production only show what they would do.
             </div>
             <div class="authorize-block" role="group" aria-labelledby="admin-rights-title">
               <h3 id="admin-rights-title" class="block-title">Administrator rights</h3>
@@ -731,11 +704,11 @@
               <h3 id="authorize-title" class="block-title">Authorize production changes</h3>
               <p id="authorize-help" class="hint">
                 Lets this wizard session stop services, swap the production tree, and read production
-                files, without the environment variable. Needs administrator rights. Applies only to the
-                current session and is forgotten when the app closes or the session is reset.
+                files. Needs administrator rights. Applies only to the current session and is forgotten
+                when the app closes or the session is reset.
               </p>
-              <label>
-                Type the production XAMPP folder to confirm
+              <div class="field">
+                <label for="authorize-path">Type the production XAMPP folder to confirm</label>
                 <input
                   id="authorize-path"
                   type="text"
@@ -743,27 +716,35 @@
                   spellcheck="false"
                   aria-describedby="authorize-help authorization-status"
                 />
-              </label>
+              </div>
               <div class="action-row">
                 <button type="button" id="btn-authorize" class="danger-outline">Authorize</button>
                 <button type="button" id="btn-revoke-authorization" class="secondary" hidden>Revoke</button>
               </div>
               <p id="authorization-status" class="hint"></p>
             </div>
-            <label class="checkbox">
-              <input id="allow-production-readonly" type="checkbox" />
-              Allow reading production (cold snapshot, <code>httpd -t</code>) — optional
-              <code>XAMPP_MIGRATE_ALLOW_PRODUCTION_READS=1</code>
-            </label>
-            <label class="checkbox danger">
-              <input id="allow-production-cutover" type="checkbox" />
-              Allow production cutover writes — requires
-              <code>XAMPP_MIGRATE_ALLOW_PRODUCTION_WRITES=1</code>
-            </label>
-            <label class="checkbox">
-              <input id="preserve-promote-acls" type="checkbox" />
-              Preserve NTFS ACLs on promote (<code>/COPY:DATSO</code>, elevated) — set before starting session
-            </label>
+            <div class="checkbox-row">
+              <input id="preserve-promote-acls" type="checkbox" aria-describedby="preserve-promote-acls-hint" />
+              <label for="preserve-promote-acls">Preserve NTFS permissions when promoting</label>
+            </div>
+            <p id="preserve-promote-acls-hint" class="field-hint checkbox-hint">Copies with <code>/COPY:DATSO</code>. Needs administrator rights. Set it before starting the session.</p>
+            <details class="details-block">
+              <summary>Environment-variable opt-in (instead of authorizing above)</summary>
+              <p class="field-hint">
+                The command line's way in. These only take effect if the matching environment variable
+                was set before the app started; authorizing above is simpler.
+              </p>
+              <div class="checkbox-row">
+                <input id="allow-production-readonly" type="checkbox" aria-describedby="allow-production-readonly-hint" />
+                <label for="allow-production-readonly">Allow reading production (cold snapshot, httpd -t)</label>
+              </div>
+              <p id="allow-production-readonly-hint" class="field-hint checkbox-hint">Also needs <code>XAMPP_MIGRATE_ALLOW_PRODUCTION_READS=1</code>.</p>
+              <div class="checkbox-row danger">
+                <input id="allow-production-cutover" type="checkbox" aria-describedby="allow-production-cutover-hint" />
+                <label for="allow-production-cutover">Allow production cutover writes</label>
+              </div>
+              <p id="allow-production-cutover-hint" class="field-hint checkbox-hint">Also needs <code>XAMPP_MIGRATE_ALLOW_PRODUCTION_WRITES=1</code>.</p>
+            </details>
             <div class="action-row">
               <button type="button" id="btn-wizard-start" class="primary-action">Start / reset session</button>
               <button type="button" id="btn-wizard-run">Run current step</button>
@@ -793,7 +774,8 @@
               <p id="job-progress" class="hint"></p>
               <button type="button" id="btn-cancel-job" class="secondary">Cancel</button>
             </div>
-            <pre id="output" tabindex="0" aria-label="Detailed command output"></pre>
+            <p id="output-empty" class="hint">Nothing has run on this step yet.</p>
+            <pre id="output" tabindex="0" aria-label="Detailed command output" hidden></pre>
           </section>
         </main>
       </div>

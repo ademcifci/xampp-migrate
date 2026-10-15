@@ -103,7 +103,7 @@ const GUIDE_STEPS: GuideStepDef[] = [
     id: "cutover-wizard",
     title: "Cutover wizard",
     description:
-      "Step through the guided cutover session. Production stays in dry-run until you enable writes and the env var.",
+      "Run the cutover one step at a time. Steps that change production are dry runs until you authorize them.",
   },
 ];
 
@@ -135,9 +135,33 @@ const resultsRegion = $("results-region");
 let guideIndex = 0;
 let busy = false;
 
+// Each step keeps its own last result, so moving between steps never
+// shows one step's output under another.
+type StepResult = { output: string | null; status: string; kind: "success" | "error" };
+const stepResults = new Map<string, StepResult>();
+
+function currentStepId(): string {
+  return GUIDE_STEPS[guideIndex].id;
+}
+
+function showOutput(text: string | null) {
+  output.textContent = text ?? "";
+  output.hidden = text === null;
+  $("output-empty").hidden = text !== null;
+}
+
 function log(data: unknown) {
   const text = typeof data === "string" ? data : JSON.stringify(data, null, 2);
-  output.textContent = text;
+  showOutput(text);
+  const prev = stepResults.get(currentStepId());
+  stepResults.set(currentStepId(), { output: text, status: prev?.status ?? "", kind: prev?.kind ?? "success" });
+}
+
+function restoreStepResult() {
+  const r = stepResults.get(currentStepId());
+  showOutput(r?.output ?? null);
+  if (r?.status) setStatusMessage(r.status, r.kind, false);
+  else setStatusMessage("", "idle", false);
 }
 
 function statusSummary(message: string, maxLen = 220): string {
@@ -146,7 +170,15 @@ function statusSummary(message: string, maxLen = 220): string {
   return `${line.slice(0, maxLen - 1)}…`;
 }
 
-function setStatusMessage(message: string, kind: "idle" | "working" | "success" | "error") {
+function setStatusMessage(
+  message: string,
+  kind: "idle" | "working" | "success" | "error",
+  remember = true,
+) {
+  if (remember && (kind === "success" || kind === "error")) {
+    const prev = stepResults.get(currentStepId());
+    stepResults.set(currentStepId(), { output: prev?.output ?? null, status: message, kind });
+  }
   statusEl.classList.remove("status-error", "status-success");
   if (kind === "idle") {
     statusEl.textContent = "";
@@ -486,6 +518,7 @@ function showGuideStep(index: number) {
     const on = panel.dataset.guideStep === step.id;
     panel.hidden = !on;
   });
+  restoreStepResult();
 
   const skipBtn = $("btn-guide-skip") as HTMLButtonElement;
   skipBtn.hidden = !step.optional;

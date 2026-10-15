@@ -1077,6 +1077,68 @@ async function testUpgradeNeedsRollbackOnLaunch(browser) {
   await page.close();
 }
 
+async function testAdvancedLayoutAndResults(browser) {
+  console.log("Advanced mode: labels, checkbox layout, results per step");
+  const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
+  page.on("pageerror", (err) => console.log("  [pageerror]", err.message));
+  await withMockedTauri(page, (cmd) => {
+    switch (cmd) {
+      case "get_settings":
+        return {
+          work_root: "D:\\xampp-migrate-work", xampp_root: null, staged_version: "8.2.12",
+          rollback_root: "D:\\xampp-original", allow_partial_backup: false,
+          backup_databases: [], backup_exclude_databases: [], skip_file_copy: false,
+          stage_archive_path: "", skip_stage_backup_check: false, service_backup_names: [],
+          allow_production_cutover: false, allow_production_readonly_access: false,
+        };
+      case "list_known_releases":
+      case "cutover_wizard_list_steps":
+        return [];
+      case "run_audit_cmd":
+        return { report_path: "audit.json", findings: [], blockers: [] };
+      case "detect_install":
+        return { root: "D:\\xampp" };
+      default:
+        return null;
+    }
+  });
+  await page.goto(BASE_URL, { waitUntil: "networkidle" });
+  await page.waitForTimeout(300);
+  await page.click("#mode-advanced");
+  await page.waitForTimeout(100);
+
+  // The Browse button is no longer part of the input's name.
+  const nameOf = (label) => page.getByLabel(label, { exact: true }).getAttribute("id");
+  check("Work root is labelled on its own", (await nameOf("Work root")) === "work-root");
+  check("Rollback path is labelled on its own", (await nameOf("Rollback path")) === "rollback-root");
+  check("fields have hints", (await page.getAttribute("#work-root", "aria-describedby")) === "work-root-hint");
+  check("no placeholder as instructions", (await page.getAttribute("#db-password", "placeholder")) === null);
+
+  await page.click("#tab-compat-wizard");
+  await page.waitForTimeout(200);
+  await page.click("summary:has-text('Environment-variable opt-in')");
+  const box = await page.locator("#allow-production-cutover").boundingBox();
+  const label = await page.locator("label[for=allow-production-cutover]").boundingBox();
+  check("checkbox sits beside its label", Math.abs(box.y - label.y) < 12 && label.x > box.x);
+
+  await page.click("#guide-progress li:nth-child(2) button");
+  await page.waitForTimeout(100);
+  check("an unrun step says so", await page.isVisible("#output-empty"));
+  check("and shows no output box", await page.isHidden("#output"));
+  await page.click("#btn-discover-bundle");
+  await page.waitForTimeout(300);
+  check("running shows the output", (await page.textContent("#output")).includes("audit.json"));
+  await page.click("#btn-guide-next");
+  await page.waitForTimeout(100);
+  check("the next step doesn't show it", await page.isHidden("#output"));
+  check("nor its status", (await page.textContent("#status")) === "");
+  await page.click("#btn-guide-back");
+  await page.waitForTimeout(100);
+  check("going back shows it again", (await page.textContent("#output")).includes("audit.json"));
+  check("with its status", (await page.textContent("#status")).includes("Done"));
+  await page.close();
+}
+
 async function main() {
   console.log(`Starting vite dev server on port ${PORT}...`);
   // `npm run dev` (not `npx vite`) so this resolves the project's own
@@ -1112,6 +1174,7 @@ async function main() {
       await testBackupPartialFailureSurfacing(browser);
       await testAuthorizeFlow(browser);
       await testJobProgressAndCancel(browser);
+      await testAdvancedLayoutAndResults(browser);
       await testAutopilotClickThrough(browser);
       await testAutopilotCancelAndResume(browser);
       await testAutopilotResumeOnLaunch(browser);
