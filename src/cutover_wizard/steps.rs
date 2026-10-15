@@ -222,7 +222,7 @@ fn run_plan_step(session: &CutoverWizardSession) -> Result<StepRunReport> {
 }
 
 fn run_backup_services_step(session: &CutoverWizardSession) -> Result<StepRunReport> {
-    let report = run_backup_services(&session.work_root, vec![])?;
+    let report = run_backup_services(&session.work_root, Some(&session.production_root), vec![])?;
     Ok(StepRunReport {
         step: WizardStepId::BackupServices,
         skipped: false,
@@ -575,7 +575,25 @@ fn promote_after_rename(
     planned: Vec<String>,
 ) -> Result<StepRunReport> {
     let prod = session.production_root.clone();
-    std::fs::rename(&prod, &session.rollback_root)?;
+    // Written before the rename and removed only once both copies finish,
+    // so a crash or power loss anywhere in between still leaves it behind.
+    // Refuse to start the swap without that protection.
+    write_promote_incomplete_marker(
+        session,
+        "promote in progress",
+        "the promote did not finish; production may be renamed away or partly repopulated",
+    )
+    .ok_or_else(|| {
+        MigrateError::GateBlocked(format!(
+            "could not write {} before the production swap; not starting it",
+            promote_incomplete_marker_path(session).display()
+        ))
+    })?;
+    if let Err(e) = std::fs::rename(&prod, &session.rollback_root) {
+        // rename is all-or-nothing: production is untouched.
+        let _ = std::fs::remove_file(promote_incomplete_marker_path(session));
+        return Err(e.into());
+    }
     session.promote_live_completed = true;
     save_session(session)?;
     let log = session
@@ -597,6 +615,7 @@ fn promote_after_rename(
         robocopy_mirror(db_snapshot, &prod.join("mysql").join("data"), &db_log),
         "restore mysql/data from cold snapshot",
     )?;
+    std::fs::remove_file(promote_incomplete_marker_path(session))?;
     let snapshot_age = snapshot_newest_mtime(db_snapshot)
         .map(|t| format!("{}", chrono::DateTime::<Utc>::from(t).format("%Y-%m-%d %H:%M:%S UTC")))
         .unwrap_or_else(|| "unknown".into());
@@ -661,8 +680,22 @@ fn mysqld_running_error(work_root: &std::path::Path, why: &str) -> MigrateError 
     MigrateError::GateBlocked(format!("mysqld.exe is still running — {why}; {hint}"))
 }
 
+/// A marker left by a promote that stopped before its rename took effect:
+/// no live promote recorded, rollback path absent, production still in
+/// place. Production was never touched, so the marker is safe to clear.
+/// (Also the state right after a successful rollback.)
+fn marker_is_stale(session: &CutoverWizardSession) -> bool {
+    !session.promote_live_completed
+        && !session.rollback_root.exists()
+        && session.production_root.is_dir()
+}
+
 fn ensure_not_promote_incomplete(session: &CutoverWizardSession) -> Result<()> {
     let marker = promote_incomplete_marker_path(session);
+    if marker.is_file() && marker_is_stale(session) {
+        std::fs::remove_file(&marker)?;
+        return Ok(());
+    }
     if marker.is_file() {
         return Err(MigrateError::GateBlocked(format!(
             "production is marked incomplete from a failed promote ({}); do NOT start \
@@ -910,7 +943,11 @@ fn run_rollback_production(
         format!("sc.exe start {mysql}"),
         format!("sc.exe start {apache}"),
     ];
-    if !session.promote_live_completed {
+    // The marker counts too: a crash right after the rename can happen
+    // before promote_live_completed was saved.
+    let promote_started = session.promote_live_completed
+        || (promote_incomplete_marker_path(session).is_file() && !marker_is_stale(session));
+    if !promote_started {
         return Ok(StepRunReport {
             step: WizardStepId::RollbackProduction,
             skipped: true,
@@ -1281,6 +1318,53 @@ mod tests {
         ]);
         let err = run_promote_tree(&mut session, false, true).unwrap_err();
         assert!(err.to_string().contains("last Cold DB snapshot attempt failed"), "{err}");
+        let _ = std::fs::remove_dir_all(&session.work_root);
+    }
+
+    fn write_marker(session: &CutoverWizardSession) {
+        let marker = marker_path(session);
+        std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
+        std::fs::write(&marker, "{}").unwrap();
+    }
+
+    #[test]
+    fn stale_marker_is_cleared_when_production_was_never_renamed() {
+        let mut session = temp_session("marker-stale");
+        session.production_root = session.work_root.join("prod");
+        session.rollback_root = session.work_root.join("rollback-absent");
+        std::fs::create_dir_all(&session.production_root).unwrap();
+        write_marker(&session);
+        assert!(ensure_not_promote_incomplete(&session).is_ok());
+        assert!(!marker_path(&session).exists());
+        let _ = std::fs::remove_dir_all(&session.work_root);
+    }
+
+    #[test]
+    fn marker_without_saved_promote_flag_still_allows_rollback() {
+        // Crash right after the rename, before promote_live_completed was
+        // saved: production gone, rollback tree present, marker present.
+        let mut session = temp_session("marker-crash");
+        session.production_root = session.work_root.join("prod-gone");
+        session.rollback_root = session.work_root.join("rollback");
+        std::fs::create_dir_all(&session.rollback_root).unwrap();
+        write_marker(&session);
+        assert!(ensure_not_promote_incomplete(&session).is_err(), "must still block Start");
+        let report = run_rollback_production(&mut session, true, false).unwrap();
+        assert!(!report.skipped, "rollback must be offered, not skipped");
+        let _ = std::fs::remove_dir_all(&session.work_root);
+    }
+
+    #[test]
+    fn failed_rename_leaves_no_marker_behind() {
+        let mut session = temp_session("marker-rename-fails");
+        session.production_root = session.work_root.join("prod-does-not-exist");
+        session.rollback_root = session.work_root.join("rollback");
+        std::fs::create_dir_all(&session.work_root).unwrap();
+        let preview = session.work_root.join("preview");
+        let snapshot = session.work_root.join("snapshot");
+        assert!(promote_after_rename(&mut session, &preview, &snapshot, vec![]).is_err());
+        assert!(!marker_path(&session).exists());
+        assert!(!session.promote_live_completed);
         let _ = std::fs::remove_dir_all(&session.work_root);
     }
 

@@ -26,7 +26,8 @@ pub struct AppSettings {
     pub stage_archive_path: String,
     #[serde(default)]
     pub skip_stage_backup_check: bool,
-    /// Empty = CLI defaults (Apache2.4 + mysql)
+    /// Empty = the Apache/MySQL services registered for the XAMPP root
+    /// (stock Apache2.4 + mysql only if none are found)
     #[serde(default)]
     pub service_backup_names: Vec<String>,
     /// PromoteTree's htdocs-resync and preview-to-production copies use

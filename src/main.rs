@@ -176,6 +176,8 @@ enum CutoverCommands {
     },
     /// Export sc.exe service config to work_root/service-backup
     BackupServices {
+        /// Service to back up (repeatable). Default: the Apache/MySQL
+        /// services registered for the XAMPP root.
         #[arg(long)]
         service: Vec<String>,
     },
@@ -646,7 +648,7 @@ fn main() -> anyhow::Result<()> {
                     }
                 }
                 CutoverCommands::BackupServices { service } => {
-                    let report = run_backup_services(&cli.work_root, service)?;
+                    let report = run_backup_services(&cli.work_root, Some(&production), service)?;
                     println!("Service backup: {}", report.backup_dir.display());
                     for s in &report.services {
                         println!("{} — {}", s.name, s.image_path);

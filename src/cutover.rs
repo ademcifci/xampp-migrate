@@ -258,13 +258,20 @@ pub fn run_gates_scoped(opts: &CutoverOptions, scope: GateScope) -> Result<Cutov
 
     let php = staged.join("php").join("php.exe");
     if php.is_file() {
+        let expected = expected_php_prefix(&opts.staged_version);
         let ver = Command::new(&php).args(["-v"]).output();
-        let ok = ver.map(|o| String::from_utf8_lossy(&o.stdout).contains("8.2")).unwrap_or(false);
+        let ok = ver
+            .map(|o| String::from_utf8_lossy(&o.stdout).contains(&expected))
+            .unwrap_or(false);
         push(
             &mut checks,
             "Staged PHP",
             if ok { CheckStatus::Pass } else { CheckStatus::Review },
-            if ok { "PHP 8.2.x detected" } else { "check PHP version" }.to_string(),
+            if ok {
+                format!("{expected}x detected")
+            } else {
+                format!("expected {expected}x for XAMPP {}; check PHP version", opts.staged_version)
+            },
         );
     }
 
@@ -347,7 +354,21 @@ pub fn execute_cutover(opts: &CutoverOptions, approve: bool) -> Result<()> {
     ))
 }
 
-pub fn run_backup_services(work_root: &Path, names: Vec<String>) -> Result<crate::services::ServiceBackupReport> {
+/// Empty `names` = the Apache/MySQL services registered for
+/// `production_root` (resolved by image path, so renamed services are
+/// found); stock names only when there's no root to resolve against.
+pub fn run_backup_services(
+    work_root: &Path,
+    production_root: Option<&Path>,
+    names: Vec<String>,
+) -> Result<crate::services::ServiceBackupReport> {
+    let names = match (names.is_empty(), production_root) {
+        (true, Some(root)) => {
+            let (apache, mysql) = crate::services::resolve_production_services(root);
+            vec![apache, mysql]
+        }
+        _ => names,
+    };
     backup_services(work_root, &names)
 }
 
@@ -368,6 +389,17 @@ fn latest_config_package(work_root: &Path) -> Option<PathBuf> {
         .collect();
     dirs.sort();
     dirs.pop()
+}
+
+/// XAMPP for Windows versions track the bundled PHP version (XAMPP 8.2.12
+/// ships PHP 8.2.12), so the staged build's major.minor is what `php -v`
+/// should report: "PHP 8.2." for "8.2.12".
+fn expected_php_prefix(staged_version: &str) -> String {
+    let mut parts = staged_version.split('.');
+    match (parts.next(), parts.next()) {
+        (Some(major), Some(minor)) => format!("PHP {major}.{minor}."),
+        _ => format!("PHP {staged_version}"),
+    }
 }
 
 fn phase(id: &str, title: &str, manual: bool, steps: &[&str]) -> CutoverPhase {
@@ -423,6 +455,14 @@ mod tests {
         assert_eq!(snapshot_check(&pre).status, CheckStatus::Info);
         assert_eq!(pre.blockers + 1, full.blockers);
         let _ = std::fs::remove_dir_all(&o.work_root);
+    }
+
+    #[test]
+    fn php_check_follows_the_staged_version() {
+        assert_eq!(expected_php_prefix("8.2.12"), "PHP 8.2.");
+        assert_eq!(expected_php_prefix("8.1.25"), "PHP 8.1.");
+        // "PHP 8.2." must not match "PHP 8.20.x".
+        assert!(!"PHP 8.20.1 (cli)".contains(&expected_php_prefix("8.2.12")));
     }
 
     #[test]

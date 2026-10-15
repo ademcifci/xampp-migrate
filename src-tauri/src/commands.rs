@@ -624,7 +624,9 @@ pub fn run_config_package(state: State<AppState>) -> Result<String, String> {
 pub fn run_service_backup(state: State<AppState>) -> Result<serde_json::Value, String> {
     let s = state.settings.lock().unwrap().clone();
     let work = state.work_root();
-    let report = run_backup_services(&work, s.service_backup_names.clone()).map_err(map_err)?;
+    let prod = production_root(&state).ok();
+    let report = run_backup_services(&work, prod.as_deref(), s.service_backup_names.clone())
+        .map_err(map_err)?;
     serde_json::to_value(&report).map_err(|e| e.to_string())
 }
 
