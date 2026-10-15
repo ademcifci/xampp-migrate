@@ -9,7 +9,21 @@ use crate::manifest::WorkspaceLayout;
 use crate::ports::assert_ports_free;
 use crate::stage::staged_xampp_root;
 
-const CONFIG_FILES: &[&str] = &[
+/// Suffixes isolate appends when commenting out these Includes; also what
+/// `production_config` matches to re-enable them.
+pub(crate) const SSL_INCLUDE_DISABLED_NOTE: &str = "(disabled for isolated HTTP testing)";
+pub(crate) const VHOSTS_INCLUDE_DISABLED_NOTE: &str = "(review first)";
+
+/// Pristine (pre-isolate) copies of the staged tree's config files, scoped
+/// per staged version so re-staging a different version can never restore
+/// another version's configs. `stage` clears it on every fresh extraction.
+pub fn isolation_backup_dir(work_root: &Path, staged_version: &str) -> PathBuf {
+    work_root
+        .join("isolation-original-config")
+        .join(staged_version)
+}
+
+pub(crate) const CONFIG_FILES: &[&str] = &[
     "apache\\conf\\httpd.conf",
     "apache\\conf\\extra\\httpd-ssl.conf",
     "apache\\conf\\extra\\httpd-xampp.conf",
@@ -52,7 +66,7 @@ pub fn run_isolate(
     }
 
     let layout = WorkspaceLayout::new(work_root.to_path_buf());
-    let backup_dir = layout.work_root.join("isolation-original-config");
+    let backup_dir = isolation_backup_dir(work_root, staged_version);
     std::fs::create_dir_all(&backup_dir)?;
 
     for rel in CONFIG_FILES {
@@ -201,7 +215,7 @@ pub fn run_validate(
     Ok(report)
 }
 
-fn rewrite_xampp_paths(path: &Path, old_root: &Path, new_root: &Path) -> Result<()> {
+pub(crate) fn rewrite_xampp_paths(path: &Path, old_root: &Path, new_root: &Path) -> Result<()> {
     let content = std::fs::read_to_string(path).map_err(MigrateError::from)?;
     let new_fwd = new_root.to_string_lossy().replace('\\', "/");
     let (out, _substitutions) =
@@ -210,7 +224,7 @@ fn rewrite_xampp_paths(path: &Path, old_root: &Path, new_root: &Path) -> Result<
     Ok(())
 }
 
-fn patch_httpd_conf(path: &Path, stage: &Path) -> Result<()> {
+pub(crate) fn patch_httpd_conf(path: &Path, stage: &Path) -> Result<()> {
     let text = std::fs::read_to_string(path).map_err(MigrateError::from)?;
     let apache_root = stage.join("apache").to_string_lossy().replace('\\', "/");
 
@@ -236,13 +250,13 @@ fn patch_httpd_conf(path: &Path, stage: &Path) -> Result<()> {
     out = ssl_inc
         .replace_all(
             &out,
-            "# Include conf/extra/httpd-ssl.conf  (disabled for isolated HTTP testing)",
+            format!("# Include conf/extra/httpd-ssl.conf  {SSL_INCLUDE_DISABLED_NOTE}"),
         )
         .to_string();
     out = vhost_inc
         .replace_all(
             &out,
-            "# Include conf/extra/httpd-vhosts.conf  (review first)",
+            format!("# Include conf/extra/httpd-vhosts.conf  {VHOSTS_INCLUDE_DISABLED_NOTE}"),
         )
         .to_string();
 
@@ -250,7 +264,7 @@ fn patch_httpd_conf(path: &Path, stage: &Path) -> Result<()> {
     Ok(())
 }
 
-fn patch_my_ini(path: &Path) -> Result<()> {
+pub(crate) fn patch_my_ini(path: &Path) -> Result<()> {
     let text = std::fs::read_to_string(path).map_err(MigrateError::from)?;
     let out = patch_my_ini_text(&text)?;
     std::fs::write(path, out).map_err(MigrateError::from)?;

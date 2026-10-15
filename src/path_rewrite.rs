@@ -62,6 +62,19 @@ fn replace_boundary_aware(text: &str, from: &str, to: &str) -> (String, usize) {
     (result, count)
 }
 
+/// True if `root` (either slash style, ASCII case-insensitive) appears in
+/// `text` as a real path root, by the same boundary rule as the rewrites.
+pub fn contains_root(text: &str, root: &Path) -> bool {
+    let fwd = root
+        .to_string_lossy()
+        .trim_end_matches(['/', '\\'])
+        .replace('\\', "/");
+    let bck = fwd.replace('/', "\\");
+    [fwd, bck]
+        .iter()
+        .any(|variant| replace_boundary_aware(text, variant, "").1 > 0)
+}
+
 /// Replaces every occurrence of a known XAMPP root — the shared
 /// `COMMON_ROOTS` list, plus `extra_old_root` when given (e.g. the actually
 /// detected production root) — with `new_root`. Returns the rewritten text

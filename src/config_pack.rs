@@ -124,7 +124,7 @@ fn normalize_target_root(raw: &str) -> Result<String> {
 /// (XAMPP's stock my.ini uses e.g. `port            = 3306` under [client]
 /// and `port= 3306` under [mysqld]) rather than the exact substring
 /// `port=3307`, which those real-world lines don't contain.
-fn rewrite_staging_ports(text: &str) -> String {
+pub(crate) fn rewrite_staging_ports(text: &str) -> String {
     let re = Regex::new(r"(?m)^(\s*port\s*=\s*)(3307|3309)\s*$").unwrap();
     re.replace_all(text, "${1}3306").to_string()
 }
@@ -133,7 +133,7 @@ fn rewrite_staging_ports(text: &str) -> String {
 /// isolated/test MariaDB port after `rewrite_staging_ports` has run —
 /// signals that the revert didn't fully apply and the file needs review
 /// before being used in production.
-fn still_references_test_port(text: &str) -> bool {
+pub(crate) fn still_references_test_port(text: &str) -> bool {
     Regex::new(r"(?m)^\s*port\s*=\s*(3307|3309)\s*$")
         .unwrap()
         .is_match(text)

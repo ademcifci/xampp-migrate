@@ -62,6 +62,17 @@ pub fn run_stage(opts: StageOptions) -> Result<StageReport> {
             ))
         })?;
     }
+    // Any isolate backup for this version belongs to a tree that no longer
+    // exists; isolate would otherwise restore it over the fresh extraction.
+    let iso_backup = crate::isolate::isolation_backup_dir(&opts.work_root, &release.version);
+    if iso_backup.exists() {
+        std::fs::remove_dir_all(&iso_backup).map_err(|e| {
+            MigrateError::Other(format!(
+                "failed to clear stale isolate config backup {}: {e}",
+                iso_backup.display()
+            ))
+        })?;
+    }
 
     let mut warnings = Vec::new();
     let mut verify_summary = None;

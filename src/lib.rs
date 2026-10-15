@@ -15,6 +15,7 @@ pub mod path_rewrite;
 pub mod plan;
 pub mod ports;
 pub mod prepare;
+pub mod production_config;
 pub mod rehearse;
 pub mod release;
 pub mod release_discovery;

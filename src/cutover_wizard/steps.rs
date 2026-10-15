@@ -18,6 +18,7 @@ use crate::cutover_wizard::session::{
 use crate::error::{MigrateError, Result};
 use crate::jobs::{robocopy_mirror, robocopy_mirror_preserving_acls, robocopy_xampp_files, RobocopyResult};
 use crate::ports::is_port_free;
+use crate::production_config::{ensure_production_configs, write_production_configs};
 use crate::services::wait_for_service_state;
 use crate::stage::staged_xampp_root;
 use crate::test_db::stop_test_database;
@@ -218,13 +219,21 @@ fn run_assembly_preview(session: &CutoverWizardSession) -> Result<StepRunReport>
     // mysql/data — exclude it explicitly so that never lands in the
     // promotion preview (and thus never transiently in production either).
     robocopy_xampp_files(&staged, &preview, &log)?;
+    let production_configs = write_production_configs(
+        &session.work_root,
+        &session.staged_version,
+        &preview,
+        &session.production_root,
+    )?;
     let profile = load_profile(&session.work_root);
     let overlay_log = apply_htdocs_overlay(&session.work_root, &preview)?;
+    ensure_production_configs(&preview, &session.work_root)?;
     let manifest_path = session.work_root.join("cutover-wizard").join("promotion-preview-manifest.json");
     let manifest = serde_json::json!({
         "created_at": Utc::now(),
         "source_staged": staged,
         "preview_dir": preview,
+        "production_configs_written": production_configs,
         "assembly_profile": profile,
         "htdocs_overlay_log": overlay_log,
         "note": "Preview only — production tree is untouched",
@@ -334,6 +343,9 @@ fn run_promote_tree(
             "run Assembly preview before promote".into(),
         ));
     }
+    // Re-checked here, not just at Assembly preview: the preview may predate
+    // this check or have been edited since.
+    ensure_production_configs(&preview, &session.work_root)?;
     // Production services are stopped earlier in the wizard sequence, so the
     // live htdocs tree is quiesced here — resync it into the preview so the
     // promoted content always matches what was actually live at cutover time,
