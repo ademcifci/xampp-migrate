@@ -37,8 +37,21 @@ fn acquire_session_lock_with_timeout(
     timeout: Duration,
     poll_interval: Duration,
 ) -> Result<SessionLock> {
+    acquire_lock_file(work_root, LOCK_FILE, "a wizard step", timeout, poll_interval)
+}
+
+/// Same lock mechanics (create-new file holding our PID, stale-PID
+/// recovery) for another lock file under `work_root`. `holder` names what
+/// the other process is doing, for the contention error.
+pub(crate) fn acquire_lock_file(
+    work_root: &Path,
+    file_name: &str,
+    holder: &str,
+    timeout: Duration,
+    poll_interval: Duration,
+) -> Result<SessionLock> {
     std::fs::create_dir_all(work_root)?;
-    let path = work_root.join(LOCK_FILE);
+    let path = work_root.join(file_name);
     let start = Instant::now();
     loop {
         match OpenOptions::new().write(true).create_new(true).open(&path) {
@@ -59,7 +72,7 @@ fn acquire_session_lock_with_timeout(
                 }
                 if start.elapsed() >= timeout {
                     return Err(MigrateError::GateBlocked(format!(
-                        "another xampp-migrate process is running a wizard step on this \
+                        "another xampp-migrate process is running {holder} on this \
                          work-root ({}); wait for it to finish, or delete the lock file if \
                          you're sure nothing else is running",
                         path.display()

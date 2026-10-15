@@ -1,4 +1,5 @@
 pub mod apache_smoke;
+pub mod autopilot;
 pub mod audit;
 pub mod backup;
 pub mod config_diff;

@@ -1,0 +1,291 @@
+//! Orchestration of the automatic upgrade's preparation phase: ordering,
+//! persistence, resume, pause, cancel, and crash recovery. Uses a fake
+//! executor (the real tasks need a real XAMPP, MariaDB, and Apache), so it
+//! never touches this machine's XAMPP.
+
+use std::cell::RefCell;
+use std::collections::HashSet;
+use std::path::PathBuf;
+
+use xampp_migrate::autopilot::{
+    continue_after_tests_with, load_run, resume_prepare_with, run_path, start_prepare_with,
+    validate_inputs, AutopilotInputs, AutopilotRun, PrepareExecutor, PrepareOutcome, PrepareTask,
+    RunState, Secrets, TaskResult, TaskStatus,
+};
+use xampp_migrate::jobs::{with_job, JobControl};
+use xampp_migrate::MigrateError;
+
+#[derive(Default)]
+struct FakeExecutor {
+    calls: RefCell<Vec<PrepareTask>>,
+    fail_once: RefCell<Option<PrepareTask>>,
+    cancel_at: RefCell<Option<PrepareTask>>,
+    invalid: RefCell<HashSet<PrepareTask>>,
+}
+
+impl PrepareExecutor for FakeExecutor {
+    fn execute(&self, task: PrepareTask, _run: &AutopilotRun, _secrets: &Secrets) -> Result<TaskResult, MigrateError> {
+        self.calls.borrow_mut().push(task);
+        if *self.fail_once.borrow() == Some(task) {
+            *self.fail_once.borrow_mut() = None;
+            return Err(MigrateError::Other(format!("{task:?} broke")));
+        }
+        if *self.cancel_at.borrow() == Some(task) {
+            *self.cancel_at.borrow_mut() = None;
+            return Err(MigrateError::Cancelled);
+        }
+        let output = if task == PrepareTask::EstimateDowntime {
+            serde_json::json!({
+                "bytes_to_copy": 1000, "measured_bytes_per_sec": 10.0,
+                "estimated_seconds": 190, "note": "fake"
+            })
+        } else {
+            serde_json::Value::Null
+        };
+        Ok(TaskResult {
+            message: "ok".into(),
+            output,
+            skipped: false,
+        })
+    }
+
+    fn still_valid(&self, task: PrepareTask, _run: &AutopilotRun) -> bool {
+        !self.invalid.borrow().contains(&task)
+    }
+}
+
+impl FakeExecutor {
+    fn take_calls(&self) -> Vec<PrepareTask> {
+        std::mem::take(&mut *self.calls.borrow_mut())
+    }
+}
+
+struct Fixture {
+    root: PathBuf,
+    inputs: AutopilotInputs,
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+fn fixture(tag: &str) -> Fixture {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!("xampp-migrate-autopilot-{tag}-{nanos}"));
+    let production_root = root.join("xampp");
+    std::fs::create_dir_all(&production_root).unwrap();
+    let inputs = AutopilotInputs {
+        work_root: root.join("work"),
+        production_root,
+        rollback_root: root.join("xampp-original"),
+        staged_version: "9.9.9".into(),
+        archive_path: None,
+        databases: vec![],
+        exclude_databases: vec![],
+        allow_partial_backup: false,
+        wordpress_sites: vec![],
+        preserve_acls: false,
+        keep_test_stack_running: false,
+    };
+    Fixture { root, inputs }
+}
+
+fn secrets() -> Secrets {
+    Secrets {
+        db_password: Some("hunter2-not-persisted".into()),
+    }
+}
+
+fn order_without_pause() -> Vec<PrepareTask> {
+    PrepareTask::all_in_order()
+        .iter()
+        .copied()
+        .filter(|t| *t != PrepareTask::PauseForManualTesting)
+        .collect()
+}
+
+fn tasks_from(first: PrepareTask) -> Vec<PrepareTask> {
+    order_without_pause()
+        .into_iter()
+        .skip_while(|t| *t != first)
+        .collect()
+}
+
+fn run(f: &Fixture) -> AutopilotRun {
+    load_run(&f.inputs.work_root).unwrap().unwrap()
+}
+
+#[test]
+fn full_run_executes_every_task_in_order_and_is_ready_for_review() {
+    let f = fixture("full");
+    let exec = FakeExecutor::default();
+    let outcome = start_prepare_with(f.inputs.clone(), &secrets(), &exec).unwrap();
+    assert_eq!(outcome, PrepareOutcome::ReadyForReview);
+    assert_eq!(exec.take_calls(), order_without_pause());
+
+    let r = run(&f);
+    assert_eq!(r.state, RunState::ReadyForReview);
+    assert_eq!(r.record(PrepareTask::PauseForManualTesting).status, TaskStatus::Skipped);
+    assert!(r
+        .tasks
+        .iter()
+        .all(|t| matches!(t.status, TaskStatus::Done | TaskStatus::Skipped)));
+    assert_eq!(r.downtime_estimate.as_ref().map(|e| e.estimated_seconds), Some(190));
+}
+
+#[test]
+fn failure_stops_the_run_and_resume_picks_up_at_the_failed_task() {
+    let f = fixture("fail-resume");
+    let exec = FakeExecutor::default();
+    *exec.fail_once.borrow_mut() = Some(PrepareTask::Stage);
+
+    let err = start_prepare_with(f.inputs.clone(), &secrets(), &exec).unwrap_err();
+    assert!(err.to_string().contains("Stage broke"), "{err}");
+    let r = run(&f);
+    assert_eq!(r.state, RunState::Failed);
+    assert_eq!(r.record(PrepareTask::Stage).status, TaskStatus::Failed);
+    assert_eq!(r.record(PrepareTask::CompareInstalls).status, TaskStatus::Pending);
+    exec.take_calls();
+
+    let outcome = resume_prepare_with(&f.inputs.work_root, &secrets(), &exec).unwrap();
+    assert_eq!(outcome, PrepareOutcome::ReadyForReview);
+    assert_eq!(exec.take_calls(), tasks_from(PrepareTask::Stage), "earlier tasks must not re-run");
+}
+
+#[test]
+fn pause_waits_for_the_operator_then_continues_without_redoing_work() {
+    let f = fixture("pause");
+    let mut inputs = f.inputs.clone();
+    inputs.keep_test_stack_running = true;
+    let exec = FakeExecutor::default();
+
+    let outcome = start_prepare_with(inputs, &secrets(), &exec).unwrap();
+    assert_eq!(outcome, PrepareOutcome::PausedForTests);
+    assert_eq!(exec.take_calls().last(), Some(&PrepareTask::WordPressRehearsal));
+    assert_eq!(run(&f).state, RunState::PausedForTests);
+
+    // A plain resume (e.g. app restarted) stays paused and redoes nothing.
+    let outcome = resume_prepare_with(&f.inputs.work_root, &secrets(), &exec).unwrap();
+    assert_eq!(outcome, PrepareOutcome::PausedForTests);
+    assert!(exec.take_calls().is_empty());
+
+    let outcome = continue_after_tests_with(&f.inputs.work_root, &secrets(), &exec).unwrap();
+    assert_eq!(outcome, PrepareOutcome::ReadyForReview);
+    assert_eq!(exec.take_calls(), tasks_from(PrepareTask::Rehearse));
+    assert_eq!(run(&f).record(PrepareTask::PauseForManualTesting).status, TaskStatus::Done);
+}
+
+#[test]
+fn a_task_whose_outputs_vanished_reruns_with_everything_after_it() {
+    let f = fixture("invalid");
+    let exec = FakeExecutor::default();
+    start_prepare_with(f.inputs.clone(), &secrets(), &exec).unwrap();
+    exec.take_calls();
+
+    exec.invalid.borrow_mut().insert(PrepareTask::Stage);
+    resume_prepare_with(&f.inputs.work_root, &secrets(), &exec).unwrap();
+    assert_eq!(exec.take_calls(), tasks_from(PrepareTask::Stage));
+}
+
+#[test]
+fn cancel_is_recorded_and_resume_reruns_the_cancelled_task() {
+    let f = fixture("cancel");
+    let exec = FakeExecutor::default();
+    *exec.cancel_at.borrow_mut() = Some(PrepareTask::Backup);
+
+    let err = start_prepare_with(f.inputs.clone(), &secrets(), &exec).unwrap_err();
+    assert!(matches!(err, MigrateError::Cancelled), "{err}");
+    let r = run(&f);
+    assert_eq!(r.state, RunState::Cancelled);
+    assert_eq!(r.record(PrepareTask::Backup).status, TaskStatus::Cancelled);
+    exec.take_calls();
+
+    resume_prepare_with(&f.inputs.work_root, &secrets(), &exec).unwrap();
+    assert_eq!(exec.take_calls(), tasks_from(PrepareTask::Backup));
+}
+
+#[test]
+fn error_while_the_job_is_cancelled_counts_as_a_cancel() {
+    // Backup surfaces cancellation as an io::Error string, not
+    // MigrateError::Cancelled; the job's cancel flag decides.
+    let f = fixture("cancel-flag");
+    let exec = FakeExecutor::default();
+    *exec.fail_once.borrow_mut() = Some(PrepareTask::Audit);
+    let ctrl = JobControl::new(None);
+    ctrl.cancel_flag().store(true, std::sync::atomic::Ordering::SeqCst);
+    let err = with_job(ctrl, || start_prepare_with(f.inputs.clone(), &secrets(), &exec)).unwrap_err();
+    assert!(matches!(err, MigrateError::Cancelled), "{err}");
+    assert_eq!(run(&f).record(PrepareTask::Audit).status, TaskStatus::Cancelled);
+}
+
+#[test]
+fn a_task_left_running_by_a_crash_is_reported_failed_and_rerun() {
+    let f = fixture("crash");
+    let exec = FakeExecutor::default();
+    start_prepare_with(f.inputs.clone(), &secrets(), &exec).unwrap();
+    exec.take_calls();
+
+    // Simulate dying mid-Stage: rewrite the run file with Stage running.
+    let path = run_path(&f.inputs.work_root);
+    let mut json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    json["state"] = "preparing".into();
+    for t in json["tasks"].as_array_mut().unwrap() {
+        if t["task"] == "stage" {
+            t["status"] = "running".into();
+        }
+    }
+    std::fs::write(&path, serde_json::to_string(&json).unwrap()).unwrap();
+
+    let r = run(&f);
+    assert_eq!(r.state, RunState::Failed);
+    assert_eq!(r.record(PrepareTask::Stage).status, TaskStatus::Failed);
+    assert!(r.record(PrepareTask::Stage).message.contains("interrupted"));
+
+    resume_prepare_with(&f.inputs.work_root, &secrets(), &exec).unwrap();
+    assert_eq!(exec.take_calls(), tasks_from(PrepareTask::Stage));
+}
+
+#[test]
+fn a_second_run_cannot_start_while_one_holds_the_lock() {
+    let f = fixture("lock");
+    std::fs::create_dir_all(&f.inputs.work_root).unwrap();
+    // Our own PID: a live holder, so the lock is not treated as stale.
+    std::fs::write(
+        f.inputs.work_root.join("autopilot-run.lock"),
+        std::process::id().to_string(),
+    )
+    .unwrap();
+    let exec = FakeExecutor::default();
+    let err = start_prepare_with(f.inputs.clone(), &secrets(), &exec).unwrap_err();
+    assert!(err.to_string().contains("an automatic upgrade"), "{err}");
+    assert!(exec.take_calls().is_empty());
+}
+
+#[test]
+fn unsafe_inputs_are_rejected_before_anything_runs() {
+    let f = fixture("inputs");
+    let mut inside = f.inputs.clone();
+    inside.work_root = f.inputs.production_root.join("work");
+    assert!(validate_inputs(&inside).unwrap_err().to_string().contains("inside the XAMPP folder"));
+
+    let existing_rollback = f.inputs.clone();
+    std::fs::create_dir_all(&existing_rollback.rollback_root).unwrap();
+    assert!(validate_inputs(&existing_rollback).unwrap_err().to_string().contains("already exists"));
+
+    let mut missing = f.inputs.clone();
+    missing.production_root = f.root.join("no-such-xampp");
+    assert!(validate_inputs(&missing).is_err());
+}
+
+#[test]
+fn the_database_password_is_never_written_to_the_run_file() {
+    let f = fixture("secret");
+    start_prepare_with(f.inputs.clone(), &secrets(), &FakeExecutor::default()).unwrap();
+    let raw = std::fs::read_to_string(run_path(&f.inputs.work_root)).unwrap();
+    assert!(!raw.contains("hunter2"));
+}

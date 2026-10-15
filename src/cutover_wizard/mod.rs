@@ -1,5 +1,5 @@
 mod assembly;
-mod lock;
+pub(crate) mod lock;
 mod safety;
 mod session;
 mod steps;

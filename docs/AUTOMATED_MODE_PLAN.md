@@ -148,6 +148,13 @@ After Start production, the only verification is `sc query` (service running) pl
 
 ## 4. Architecture
 
+> **Status (2026-10-15): M1 done** (`src/autopilot/`). Differences from the design below, decided while building it:
+> - No separate `ProgressSink`/`CancelToken`: the orchestrator reuses `jobs::JobControl` from §3.5.
+> - Tasks run behind a `PrepareExecutor` trait. `RealExecutor` calls the existing library functions; the integration tests (`tests/autopilot_prepare_integration.rs`) drive the orchestrator with a fake one, since the real tasks need a real XAMPP, MariaDB, and Apache.
+> - The preparation phase ends at Assembly preview + downtime estimate. Review config differences and the health baseline are wizard steps that run at the start of the cutover phase (M4), closest to the maintenance window.
+> - A new run clears the tool's own test database folder and re-stages with `--force`, so every run starts clean; a resumed run skips tasks that already finished and whose outputs still exist.
+
+
 ### 4.1 Where the code goes
 
 ```

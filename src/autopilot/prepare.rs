@@ -1,0 +1,302 @@
+use chrono::Utc;
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+use std::time::Duration;
+
+use crate::cutover_wizard::lock::acquire_lock_file;
+use crate::error::{MigrateError, Result};
+
+use super::run::{
+    load_run, save_run, AutopilotInputs, AutopilotRun, DowntimeEstimate, RunState, Secrets, TaskStatus,
+};
+
+const LOCK_FILE: &str = "autopilot-run.lock";
+
+/// The preparation phase, in order. Nothing here writes to production:
+/// it reads production (audit, backup, baseline-style checks) and builds
+/// everything else under the work root.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum PrepareTask {
+    ResetTestStack,
+    Audit,
+    MigrationPlan,
+    Backup,
+    VerifyBackup,
+    Stage,
+    CompareInstalls,
+    ConfigPackage,
+    IsolateTestStack,
+    ValidateTestStack,
+    InitTestDb,
+    StartTestDb,
+    ImportTestDb,
+    ApacheSmokeTest,
+    WordPressRehearsal,
+    PauseForManualTesting,
+    Rehearse,
+    StartWizardSession,
+    WizardInitialize,
+    WizardPreflightGates,
+    WizardCutoverPlan,
+    WizardServiceBackup,
+    WizardStopTestStack,
+    WizardAssemblyPreview,
+    EstimateDowntime,
+}
+
+impl PrepareTask {
+    pub fn all_in_order() -> &'static [PrepareTask] {
+        use PrepareTask::*;
+        &[
+            ResetTestStack,
+            Audit,
+            MigrationPlan,
+            Backup,
+            VerifyBackup,
+            Stage,
+            CompareInstalls,
+            ConfigPackage,
+            IsolateTestStack,
+            ValidateTestStack,
+            InitTestDb,
+            StartTestDb,
+            ImportTestDb,
+            ApacheSmokeTest,
+            WordPressRehearsal,
+            PauseForManualTesting,
+            Rehearse,
+            StartWizardSession,
+            WizardInitialize,
+            WizardPreflightGates,
+            WizardCutoverPlan,
+            WizardServiceBackup,
+            WizardStopTestStack,
+            WizardAssemblyPreview,
+            EstimateDowntime,
+        ]
+    }
+
+    pub fn title(self) -> &'static str {
+        use PrepareTask::*;
+        match self {
+            ResetTestStack => "Clear leftovers from an earlier test stack",
+            Audit => "Audit the current install",
+            MigrationPlan => "Write the migration plan",
+            Backup => "Back up databases and files",
+            VerifyBackup => "Verify the backup",
+            Stage => "Download, verify, and extract the new XAMPP",
+            CompareInstalls => "Compare the current and new installs",
+            ConfigPackage => "Build the production config package",
+            IsolateTestStack => "Set up the isolated test stack",
+            ValidateTestStack => "Validate the test stack's configuration",
+            InitTestDb => "Create the test database",
+            StartTestDb => "Start the test database",
+            ImportTestDb => "Import the backup into the test database",
+            ApacheSmokeTest => "Check the test web server responds",
+            WordPressRehearsal => "Rehearse WordPress sites on the test stack",
+            PauseForManualTesting => "Wait while you try the sites on the test stack",
+            Rehearse => "Rehearse the cutover checklist",
+            StartWizardSession => "Start the cutover session",
+            WizardInitialize => "Initialize the cutover session",
+            WizardPreflightGates => "Run the pre-flight gates",
+            WizardCutoverPlan => "Write the cutover plan",
+            WizardServiceBackup => "Back up the Windows service settings",
+            WizardStopTestStack => "Stop the test database",
+            WizardAssemblyPreview => "Assemble the new install (production untouched)",
+            EstimateDowntime => "Estimate the downtime",
+        }
+    }
+}
+
+/// What a task produced.
+#[derive(Debug, Clone, Default)]
+pub struct TaskResult {
+    pub message: String,
+    pub output: serde_json::Value,
+    /// Nothing to do (e.g. no WordPress sites selected).
+    pub skipped: bool,
+}
+
+/// Runs individual tasks. The orchestrator owns ordering, persistence,
+/// resume, pause, and cancel; this owns what each task does.
+pub trait PrepareExecutor {
+    fn execute(&self, task: PrepareTask, run: &AutopilotRun, secrets: &Secrets) -> Result<TaskResult>;
+
+    /// Whether a task that already finished in this run still has its
+    /// outputs on disk. False forces it, and everything after it, to re-run.
+    fn still_valid(&self, _task: PrepareTask, _run: &AutopilotRun) -> bool {
+        true
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrepareOutcome {
+    PausedForTests,
+    ReadyForReview,
+}
+
+/// Fails if the inputs are unsafe to run with at all.
+pub fn validate_inputs(inputs: &AutopilotInputs) -> Result<()> {
+    let block = |m: String| Err(MigrateError::GateBlocked(m));
+    if !inputs.production_root.is_dir() {
+        return block(format!("XAMPP folder not found: {}", inputs.production_root.display()));
+    }
+    if inputs.rollback_root.exists() {
+        return block(format!(
+            "rollback folder already exists: {}; choose a new path",
+            inputs.rollback_root.display()
+        ));
+    }
+    let under = |child: &Path, parent: &Path| {
+        crate::cutover_wizard::path_is_under_production(parent, child)
+    };
+    if under(&inputs.work_root, &inputs.production_root) {
+        return block("the work folder can't be inside the XAMPP folder (the backup would copy itself)".into());
+    }
+    if under(&inputs.production_root, &inputs.work_root) {
+        return block("the XAMPP folder can't be inside the work folder".into());
+    }
+    if under(&inputs.rollback_root, &inputs.production_root) {
+        return block("the rollback folder can't be inside the XAMPP folder".into());
+    }
+    if inputs.staged_version.trim().is_empty() {
+        return block("no target version selected".into());
+    }
+    Ok(())
+}
+
+/// Starts a fresh run (replacing any previous run file) and runs it.
+pub fn start_prepare_with(
+    inputs: AutopilotInputs,
+    secrets: &Secrets,
+    exec: &dyn PrepareExecutor,
+) -> Result<PrepareOutcome> {
+    validate_inputs(&inputs)?;
+    let work_root = inputs.work_root.clone();
+    let _lock = lock(&work_root)?;
+    let mut run = AutopilotRun::new(inputs);
+    save_run(&mut run)?;
+    drive(&mut run, secrets, exec)
+}
+
+/// Continues the run in `work_root` from where it stopped.
+pub fn resume_prepare_with(
+    work_root: &Path,
+    secrets: &Secrets,
+    exec: &dyn PrepareExecutor,
+) -> Result<PrepareOutcome> {
+    let _lock = lock(work_root)?;
+    let mut run = existing_run(work_root)?;
+    drive(&mut run, secrets, exec)
+}
+
+/// The operator is done trying the test stack; carry on.
+pub fn continue_after_tests_with(
+    work_root: &Path,
+    secrets: &Secrets,
+    exec: &dyn PrepareExecutor,
+) -> Result<PrepareOutcome> {
+    let _lock = lock(work_root)?;
+    let mut run = existing_run(work_root)?;
+    run.tests_reviewed = true;
+    save_run(&mut run)?;
+    drive(&mut run, secrets, exec)
+}
+
+fn lock(work_root: &Path) -> Result<crate::cutover_wizard::lock::SessionLock> {
+    acquire_lock_file(
+        work_root,
+        LOCK_FILE,
+        "an automatic upgrade",
+        Duration::ZERO,
+        Duration::from_millis(50),
+    )
+}
+
+fn existing_run(work_root: &Path) -> Result<AutopilotRun> {
+    load_run(work_root)?.ok_or_else(|| {
+        MigrateError::GateBlocked(format!("no automatic upgrade run in {}", work_root.display()))
+    })
+}
+
+fn drive(run: &mut AutopilotRun, secrets: &Secrets, exec: &dyn PrepareExecutor) -> Result<PrepareOutcome> {
+    run.state = RunState::Preparing;
+    save_run(run)?;
+    // Once any task runs again, everything after it runs again too: its
+    // earlier results were built on the old output.
+    let mut rerun_rest = false;
+
+    for &task in PrepareTask::all_in_order() {
+        let status = run.record(task).status;
+        let finished = matches!(status, TaskStatus::Done | TaskStatus::Skipped);
+        if finished && !rerun_rest && exec.still_valid(task, run) {
+            continue;
+        }
+
+        if task == PrepareTask::PauseForManualTesting {
+            if !run.inputs.keep_test_stack_running {
+                set_finished(run, task, TaskStatus::Skipped, "not requested".into());
+                continue;
+            }
+            if run.tests_reviewed {
+                set_finished(run, task, TaskStatus::Done, "you confirmed the test stack checks".into());
+                continue;
+            }
+            let rec = run.record_mut(task);
+            rec.status = TaskStatus::Pending;
+            rec.message = "waiting for you to finish trying the sites".into();
+            run.state = RunState::PausedForTests;
+            save_run(run)?;
+            return Ok(PrepareOutcome::PausedForTests);
+        }
+
+        rerun_rest = true;
+        {
+            let rec = run.record_mut(task);
+            rec.status = TaskStatus::Running;
+            rec.started_at = Some(Utc::now());
+            rec.finished_at = None;
+            rec.message.clear();
+        }
+        save_run(run)?;
+        crate::jobs::report_progress(task.title());
+
+        match exec.execute(task, run, secrets) {
+            Ok(result) => {
+                let status = if result.skipped { TaskStatus::Skipped } else { TaskStatus::Done };
+                if task == PrepareTask::EstimateDowntime {
+                    run.downtime_estimate = serde_json::from_value::<DowntimeEstimate>(result.output.clone()).ok();
+                }
+                run.record_mut(task).output = result.output;
+                set_finished(run, task, status, result.message);
+                save_run(run)?;
+            }
+            Err(e) => {
+                // Some tasks surface cancellation as their own error type
+                // (backup returns io::Error); the job flag is authoritative.
+                let cancelled = matches!(e, MigrateError::Cancelled) || crate::jobs::cancel_requested();
+                let (status, state) = if cancelled {
+                    (TaskStatus::Cancelled, RunState::Cancelled)
+                } else {
+                    (TaskStatus::Failed, RunState::Failed)
+                };
+                set_finished(run, task, status, e.to_string());
+                run.state = state;
+                save_run(run)?;
+                return Err(if cancelled { MigrateError::Cancelled } else { e });
+            }
+        }
+    }
+
+    run.state = RunState::ReadyForReview;
+    save_run(run)?;
+    Ok(PrepareOutcome::ReadyForReview)
+}
+
+fn set_finished(run: &mut AutopilotRun, task: PrepareTask, status: TaskStatus, message: String) {
+    let rec = run.record_mut(task);
+    rec.status = status;
+    rec.finished_at = Some(Utc::now());
+    rec.message = message;
+}

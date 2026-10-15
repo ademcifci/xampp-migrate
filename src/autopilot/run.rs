@@ -1,0 +1,190 @@
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+use crate::error::{MigrateError, Result};
+
+use super::prepare::PrepareTask;
+
+const RUN_FILE: &str = "autopilot-run.json";
+
+/// Everything the operator chose on the input pages. Persisted with the run
+/// so a resume uses the same choices. Secrets are not in here.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AutopilotInputs {
+    pub work_root: PathBuf,
+    pub production_root: PathBuf,
+    pub rollback_root: PathBuf,
+    pub staged_version: String,
+    /// Local XAMPP ZIP; None = download the pinned release.
+    #[serde(default)]
+    pub archive_path: Option<PathBuf>,
+    /// Empty = every detected database.
+    #[serde(default)]
+    pub databases: Vec<String>,
+    #[serde(default)]
+    pub exclude_databases: Vec<String>,
+    #[serde(default)]
+    pub allow_partial_backup: bool,
+    /// WordPress site folders to rehearse on the test stack; empty = skip.
+    #[serde(default)]
+    pub wordpress_sites: Vec<String>,
+    #[serde(default)]
+    pub preserve_acls: bool,
+    /// Pause after the test-stack checks so the operator can try the sites.
+    #[serde(default)]
+    pub keep_test_stack_running: bool,
+}
+
+/// Never persisted: re-entered on every launch.
+#[derive(Clone, Default)]
+pub struct Secrets {
+    pub db_password: Option<String>,
+}
+
+impl std::fmt::Debug for Secrets {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Secrets")
+            .field("db_password", &self.db_password.as_ref().map(|_| "<redacted>"))
+            .finish()
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskStatus {
+    Pending,
+    Running,
+    Done,
+    Skipped,
+    Failed,
+    Cancelled,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TaskRecord {
+    pub task: PrepareTask,
+    pub status: TaskStatus,
+    #[serde(default)]
+    pub started_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub finished_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub message: String,
+    /// The task's own result (report paths, counts, ...).
+    #[serde(default)]
+    pub output: serde_json::Value,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RunState {
+    Preparing,
+    /// Waiting for the operator to finish trying the test stack.
+    PausedForTests,
+    /// Preparation finished; production untouched. Next: review + cutover.
+    ReadyForReview,
+    Failed,
+    Cancelled,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DowntimeEstimate {
+    pub bytes_to_copy: u64,
+    pub measured_bytes_per_sec: f64,
+    pub estimated_seconds: u64,
+    pub note: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AutopilotRun {
+    pub id: String,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub inputs: AutopilotInputs,
+    pub state: RunState,
+    pub tasks: Vec<TaskRecord>,
+    #[serde(default)]
+    pub tests_reviewed: bool,
+    #[serde(default)]
+    pub downtime_estimate: Option<DowntimeEstimate>,
+}
+
+impl AutopilotRun {
+    pub fn new(inputs: AutopilotInputs) -> Self {
+        let now = Utc::now();
+        Self {
+            id: now.format("%Y%m%d-%H%M%S").to_string(),
+            created_at: now,
+            updated_at: now,
+            inputs,
+            state: RunState::Preparing,
+            tasks: PrepareTask::all_in_order()
+                .iter()
+                .map(|t| TaskRecord {
+                    task: *t,
+                    status: TaskStatus::Pending,
+                    started_at: None,
+                    finished_at: None,
+                    message: String::new(),
+                    output: serde_json::Value::Null,
+                })
+                .collect(),
+            tests_reviewed: false,
+            downtime_estimate: None,
+        }
+    }
+
+    pub fn record(&self, task: PrepareTask) -> &TaskRecord {
+        self.tasks
+            .iter()
+            .find(|r| r.task == task)
+            .expect("every prepare task has a record")
+    }
+
+    pub(crate) fn record_mut(&mut self, task: PrepareTask) -> &mut TaskRecord {
+        self.tasks
+            .iter_mut()
+            .find(|r| r.task == task)
+            .expect("every prepare task has a record")
+    }
+
+    pub fn output_of(&self, task: PrepareTask) -> &serde_json::Value {
+        &self.record(task).output
+    }
+}
+
+pub fn run_path(work_root: &Path) -> PathBuf {
+    work_root.join(RUN_FILE)
+}
+
+/// Loads the run, turning any task left `Running` (the process died
+/// mid-task) into `Failed` so a resume re-runs it.
+pub fn load_run(work_root: &Path) -> Result<Option<AutopilotRun>> {
+    let path = run_path(work_root);
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let raw = std::fs::read_to_string(&path)?;
+    let mut run: AutopilotRun = serde_json::from_str(&raw)
+        .map_err(|e| MigrateError::Other(format!("unreadable {}: {e}", path.display())))?;
+    for r in run.tasks.iter_mut().filter(|r| r.status == TaskStatus::Running) {
+        r.status = TaskStatus::Failed;
+        r.message = "interrupted (the app closed or crashed while this was running)".into();
+    }
+    if run.state == RunState::Preparing && run.tasks.iter().any(|r| r.status == TaskStatus::Failed) {
+        run.state = RunState::Failed;
+    }
+    Ok(Some(run))
+}
+
+pub fn save_run(run: &mut AutopilotRun) -> Result<()> {
+    run.updated_at = Utc::now();
+    std::fs::create_dir_all(&run.inputs.work_root)?;
+    let path = run_path(&run.inputs.work_root);
+    // Write-then-rename so a crash mid-write can't leave a truncated file.
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, serde_json::to_string_pretty(run)?)?;
+    std::fs::rename(&tmp, &path)?;
+    Ok(())
+}
