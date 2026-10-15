@@ -19,7 +19,7 @@ Cold snapshot copies **to** `work-root/mysql-data-recovery/` (satisfies gate mar
 ## Steps (in order)
 
 1. Initialize session  
-2. Run cutover gates  
+2. Run cutover gates — **pre-flight** scope: everything except the cold DB snapshot (which can only be taken once production is stopped, and which Promote requires). `NO_GO` fails the step and the wizard stays on it. The CLI `cutover gates` and the GUI readiness tab still run the full set.  
 3. Write cutover plan JSON  
 4. Backup Windows service configs  
 5. Stop isolated test MariaDB  

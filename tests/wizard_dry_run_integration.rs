@@ -131,3 +131,34 @@ fn production_write_steps_refuse_to_go_live_without_both_opt_ins() {
 
     let _ = std::fs::remove_dir_all(&work_root);
 }
+
+#[test]
+fn run_gates_step_fails_and_stays_current_on_preflight_no_go() {
+    // Empty work root: no staged tree, no backup, fake production root —
+    // pre-flight gates must say NO_GO, and the wizard must not advance.
+    let work_root = temp_dir("wizard-gates-no-go");
+    let mut session = start_session(
+        work_root.clone(),
+        work_root.join("fake-production-root-does-not-exist"),
+        "9.9.9".to_string(),
+        work_root.join("fake-rollback-root-does-not-exist"),
+        false,
+        false,
+    )
+    .unwrap();
+    run_step(&mut session, WizardStepId::Initialize, &DRY_RUN_CTX).unwrap();
+    assert_eq!(session.current_step, WizardStepId::RunGates);
+
+    let err = run_step(&mut session, WizardStepId::RunGates, &DRY_RUN_CTX)
+        .expect_err("NO_GO must fail the step, not just be reported");
+    let msg = err.to_string();
+    assert!(msg.contains("NO_GO"), "{msg}");
+    assert!(msg.contains("Production root"), "{msg}");
+    assert_eq!(session.current_step, WizardStepId::RunGates);
+    assert!(matches!(
+        session.history.last().unwrap().outcome,
+        StepOutcome::Failed
+    ));
+
+    let _ = std::fs::remove_dir_all(&work_root);
+}

@@ -4,7 +4,10 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::time::Duration;
 
-use crate::cutover::{build_plan, run_backup_services, run_gates, CutoverOptions};
+use crate::cutover::{
+    build_plan, run_backup_services, run_gates_scoped, CutoverOptions, GateScope, DECISION_NO_GO,
+};
+use crate::rehearse::CheckStatus;
 use crate::cutover_wizard::assembly::{apply_htdocs_overlay, load_profile};
 use crate::cutover_wizard::lock::acquire_session_lock;
 use crate::cutover_wizard::safety::{
@@ -155,7 +158,23 @@ fn run_initialize(session: &mut CutoverWizardSession, ctx: &WizardContext) -> Re
 }
 
 fn run_gates_step(session: &CutoverWizardSession) -> Result<StepRunReport> {
-    let gates = run_gates(&cutover_opts(session))?;
+    // Pre-flight scope: the cold snapshot comes later in this sequence, so
+    // the full gate set would always say NO_GO here and had to be advisory.
+    // This one is blocking.
+    let gates = run_gates_scoped(&cutover_opts(session), GateScope::PreFlight)?;
+    if gates.decision == DECISION_NO_GO {
+        let blockers: Vec<String> = gates
+            .checks
+            .iter()
+            .filter(|c| c.status == CheckStatus::Blocker)
+            .map(|c| format!("{}: {}", c.name, c.detail))
+            .collect();
+        return Err(MigrateError::GateBlocked(format!(
+            "pre-flight gates NO_GO ({}); see {}",
+            blockers.join("; "),
+            gates.report_path.display()
+        )));
+    }
     Ok(StepRunReport {
         step: WizardStepId::RunGates,
         skipped: false,

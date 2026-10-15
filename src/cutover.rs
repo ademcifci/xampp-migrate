@@ -42,6 +42,19 @@ pub struct CutoverGatesReport {
     pub checks: Vec<RehearsalCheck>,
 }
 
+/// Which gate set to evaluate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GateScope {
+    /// Everything that can be true before the maintenance window. The cold
+    /// DB snapshot can only be taken once production is stopped, so its
+    /// absence is not a blocker here.
+    PreFlight,
+    /// The full set, including the cold snapshot (manual cutover readiness).
+    Full,
+}
+
+pub const DECISION_NO_GO: &str = "NO_GO";
+
 pub struct CutoverOptions {
     pub work_root: PathBuf,
     pub production_root: PathBuf,
@@ -139,6 +152,10 @@ pub fn build_plan(opts: &CutoverOptions) -> Result<CutoverPlan> {
 }
 
 pub fn run_gates(opts: &CutoverOptions) -> Result<CutoverGatesReport> {
+    run_gates_scoped(opts, GateScope::Full)
+}
+
+pub fn run_gates_scoped(opts: &CutoverOptions, scope: GateScope) -> Result<CutoverGatesReport> {
     let mut checks = Vec::new();
     let staged = staged_xampp_root(&opts.work_root, &opts.staged_version);
 
@@ -198,21 +215,15 @@ pub fn run_gates(opts: &CutoverOptions) -> Result<CutoverGatesReport> {
     }
 
     let cold = opts.work_root.join("mysql-data-recovery").join("ibdata1");
-    push(
-        &mut checks,
-        "Cold DB snapshot marker",
-        if cold.is_file() {
-            CheckStatus::Review
-        } else {
-            CheckStatus::Blocker
-        },
-        if cold.is_file() {
-            "ibdata1 present under mysql-data-recovery"
-        } else {
-            "no cold snapshot; do not cut over"
-        }
-        .to_string(),
-    );
+    let (cold_status, cold_detail) = match (cold.is_file(), scope) {
+        (true, _) => (CheckStatus::Review, "ibdata1 present under mysql-data-recovery"),
+        (false, GateScope::Full) => (CheckStatus::Blocker, "no cold snapshot; do not cut over"),
+        (false, GateScope::PreFlight) => (
+            CheckStatus::Info,
+            "not taken yet; taken after production stops, and required by Promote",
+        ),
+    };
+    push(&mut checks, "Cold DB snapshot marker", cold_status, cold_detail);
 
     let isolate_attempted = staged.join("apache\\conf\\httpd.conf").is_file();
     let validate = run_validate(&opts.work_root, &opts.staged_version, &opts.production_root);
@@ -290,10 +301,10 @@ pub fn run_gates(opts: &CutoverOptions) -> Result<CutoverGatesReport> {
         .iter()
         .filter(|c| c.status == CheckStatus::Blocker)
         .count();
-    let decision = if blockers > 0 {
-        "NO_GO"
-    } else {
-        "GATES_CLEARED_FOR_MANUAL_CUTOVER"
+    let decision = match (blockers > 0, scope) {
+        (true, _) => DECISION_NO_GO,
+        (false, GateScope::Full) => "GATES_CLEARED_FOR_MANUAL_CUTOVER",
+        (false, GateScope::PreFlight) => "PREFLIGHT_CLEARED",
     };
 
     let stamp = Utc::now().format("%Y%m%d-%H%M%S");
@@ -319,7 +330,7 @@ pub fn run_gates(opts: &CutoverOptions) -> Result<CutoverGatesReport> {
 
 pub fn execute_cutover(opts: &CutoverOptions, approve: bool) -> Result<()> {
     let gates = run_gates(opts)?;
-    if gates.decision == "NO_GO" {
+    if gates.decision == DECISION_NO_GO {
         return Err(MigrateError::GateBlocked(format!(
             "{} blocker(s); see {}",
             gates.blockers,
@@ -374,4 +385,55 @@ fn push(checks: &mut Vec<RehearsalCheck>, name: impl Into<String>, status: Check
         status,
         detail: detail.into(),
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn opts(tag: &str) -> CutoverOptions {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let work_root = std::env::temp_dir().join(format!("xampp-migrate-gates-{tag}-{nanos}"));
+        std::fs::create_dir_all(&work_root).unwrap();
+        CutoverOptions {
+            production_root: work_root.join("fake-production-does-not-exist"),
+            rollback_root: work_root.join("fake-rollback-does-not-exist"),
+            staged_version: "9.9.9".into(),
+            work_root,
+        }
+    }
+
+    fn snapshot_check(report: &CutoverGatesReport) -> &RehearsalCheck {
+        report
+            .checks
+            .iter()
+            .find(|c| c.name == "Cold DB snapshot marker")
+            .unwrap()
+    }
+
+    #[test]
+    fn missing_snapshot_blocks_full_gates_but_not_preflight() {
+        let o = opts("scope");
+        let full = run_gates_scoped(&o, GateScope::Full).unwrap();
+        let pre = run_gates_scoped(&o, GateScope::PreFlight).unwrap();
+        assert_eq!(snapshot_check(&full).status, CheckStatus::Blocker);
+        assert_eq!(snapshot_check(&pre).status, CheckStatus::Info);
+        assert_eq!(pre.blockers + 1, full.blockers);
+        let _ = std::fs::remove_dir_all(&o.work_root);
+    }
+
+    #[test]
+    fn preflight_still_no_go_on_other_blockers() {
+        let o = opts("preflight-no-go");
+        let pre = run_gates_scoped(&o, GateScope::PreFlight).unwrap();
+        assert_eq!(pre.decision, DECISION_NO_GO);
+        assert!(pre
+            .checks
+            .iter()
+            .any(|c| c.name == "Production root" && c.status == CheckStatus::Blocker));
+        let _ = std::fs::remove_dir_all(&o.work_root);
+    }
 }
