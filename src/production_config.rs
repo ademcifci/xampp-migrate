@@ -131,6 +131,24 @@ pub fn production_config_problems(preview_root: &Path, work_root: &Path) -> Vec<
     problems
 }
 
+/// `production_config_problems` for a live production tree, plus a check
+/// that its core configs actually reference that tree.
+pub fn production_root_config_problems(production_root: &Path, work_root: &Path) -> Vec<String> {
+    let mut problems = production_config_problems(production_root, work_root);
+    for rel in ["apache\\conf\\httpd.conf", "mysql\\bin\\my.ini"] {
+        if let Ok(text) = std::fs::read_to_string(production_root.join(rel)) {
+            if !crate::path_rewrite::contains_root(&text, production_root) {
+                problems.push(format!(
+                    "{} never references the production root {}",
+                    rel.replace('\\', "/"),
+                    production_root.display()
+                ));
+            }
+        }
+    }
+    problems
+}
+
 /// `production_config_problems` as a blocking error.
 pub fn ensure_production_configs(preview_root: &Path, work_root: &Path) -> Result<()> {
     let problems = production_config_problems(preview_root, work_root);
@@ -304,6 +322,28 @@ datadir = \"C:/xampp/mysql/data\"\r\n";
         // "E:\prod-xampp" is a string prefix of the production root used in
         // the fixture, but not a path root of it.
         let problems = production_config_problems(&f.preview, Path::new(r"E:\prod-xampp"));
+        assert!(problems.is_empty(), "{problems:?}");
+    }
+
+    #[test]
+    fn production_root_check_passes_promoted_configs_and_flags_foreign_roots() {
+        let f = isolated_fixture("prod-root");
+        write_production_configs(&f.work_root, "9.9.9", &f.preview, &f.production).unwrap();
+        // The preview stands in for production after a promote: its configs
+        // are rooted at f.production, so checked against that root they pass...
+        let as_if_promoted = production_root_config_problems(&f.preview, &f.work_root);
+        assert_eq!(
+            as_if_promoted
+                .iter()
+                .filter(|p| p.contains("never references"))
+                .count(),
+            2,
+            "preview path isn't the configs' root, so both should be flagged: {as_if_promoted:?}"
+        );
+        // ...and a tree whose configs point at its own root is clean.
+        let own_root = f.work_root.join("own-root");
+        write_production_configs(&f.work_root, "9.9.9", &own_root, &own_root).unwrap();
+        let problems = production_root_config_problems(&own_root, Path::new(r"Q:\unrelated-work"));
         assert!(problems.is_empty(), "{problems:?}");
     }
 

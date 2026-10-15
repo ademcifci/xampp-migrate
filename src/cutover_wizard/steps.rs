@@ -18,7 +18,9 @@ use crate::cutover_wizard::session::{
 use crate::error::{MigrateError, Result};
 use crate::jobs::{robocopy_mirror, robocopy_mirror_preserving_acls, robocopy_xampp_files, RobocopyResult};
 use crate::ports::is_port_free;
-use crate::production_config::{ensure_production_configs, write_production_configs};
+use crate::production_config::{
+    ensure_production_configs, production_root_config_problems, write_production_configs,
+};
 use crate::services::wait_for_service_state;
 use crate::stage::staged_xampp_root;
 use crate::test_db::stop_test_database;
@@ -702,10 +704,19 @@ fn run_validate_production(
             stderr
         )));
     }
+    // httpd -t only proves the syntax is valid; a config still pointed at
+    // the test stack or the work folder passes it.
+    let problems = production_root_config_problems(&session.production_root, &session.work_root);
+    if !problems.is_empty() {
+        return Err(MigrateError::GateBlocked(format!(
+            "production configs are not pointed at production: {}",
+            problems.join("; ")
+        )));
+    }
     Ok(StepRunReport {
         step: WizardStepId::ValidateProduction,
         skipped: false,
-        summary: "httpd -t passed on production paths (read-only check)".into(),
+        summary: "httpd -t passed and configs point at the production root and ports (read-only check)".into(),
         dry_run: false,
         report_path: None,
         planned_commands: vec![cmd],
