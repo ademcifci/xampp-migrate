@@ -113,6 +113,8 @@ pub fn run_step(
         WizardStepId::ColdDbSnapshot => run_cold_db_snapshot(session, !reads_ok, reads_ok),
         WizardStepId::StopTestStack => run_stop_test_stack(session),
         WizardStepId::AssemblyPreview => run_assembly_preview(session),
+        WizardStepId::CaptureHealthBaseline => run_capture_health_baseline(session),
+        WizardStepId::HealthCheck => run_health_check(session),
         WizardStepId::StopProductionServices => {
             let (apache, mysql) =
                 crate::services::resolve_production_services(&session.production_root);
@@ -291,6 +293,99 @@ fn run_assembly_preview(session: &CutoverWizardSession) -> Result<StepRunReport>
         ),
         dry_run: false,
         report_path: Some(manifest_path),
+        planned_commands: vec![],
+    })
+}
+
+fn health_baseline_path(session: &CutoverWizardSession) -> PathBuf {
+    session.work_root.join("cutover-wizard").join("health-baseline.json")
+}
+
+fn run_capture_health_baseline(session: &CutoverWizardSession) -> Result<StepRunReport> {
+    crate::jobs::report_progress("Checking production sites and MariaDB");
+    let snapshot = crate::health::capture(&session.production_root);
+    let path = health_baseline_path(session);
+    crate::health::save(&snapshot, &path)?;
+    let ok = snapshot.responding_urls();
+    let mut summary = format!(
+        "Baseline: {ok} of {} URL(s) answering 2xx/3xx; MariaDB {}",
+        snapshot.http.len(),
+        if snapshot.db.responding { "responding" } else { "not responding" }
+    );
+    if ok == 0 && !snapshot.db.responding {
+        summary.push_str(
+            " — WARNING: production isn't answering, so the post-cutover check will have nothing to compare against",
+        );
+    }
+    Ok(StepRunReport {
+        step: WizardStepId::CaptureHealthBaseline,
+        skipped: false,
+        summary,
+        dry_run: false,
+        report_path: Some(path),
+        planned_commands: vec![],
+    })
+}
+
+const HEALTH_CHECK_ATTEMPTS: u32 = 4;
+const HEALTH_CHECK_RETRY_DELAY: Duration = Duration::from_secs(5);
+
+fn run_health_check(session: &CutoverWizardSession) -> Result<StepRunReport> {
+    if !step_completed(session, WizardStepId::StartProductionServices) {
+        // Production wasn't started (live) by this session, so there's no
+        // cutover result to check.
+        return Ok(StepRunReport {
+            step: WizardStepId::HealthCheck,
+            skipped: true,
+            summary: "Skipped: Start production services did not run live in this session".into(),
+            dry_run: true,
+            report_path: None,
+            planned_commands: vec!["compare production HTTP/MariaDB against health-baseline.json".into()],
+        });
+    }
+    let baseline_path = health_baseline_path(session);
+    let baseline = crate::health::load(&baseline_path).map_err(|e| {
+        MigrateError::GateBlocked(format!(
+            "no health baseline from before the cutover ({e}); check the sites by hand"
+        ))
+    })?;
+    // Services report "running" before every site is ready, so a regression
+    // gets a few retries before it counts.
+    let mut attempt = 1;
+    let (current, regressions) = loop {
+        crate::jobs::report_progress(&format!(
+            "Checking production against the baseline (attempt {attempt} of {HEALTH_CHECK_ATTEMPTS})"
+        ));
+        let current = crate::health::recheck(&baseline);
+        let regressions = crate::health::regressions(&baseline, &current);
+        if regressions.is_empty() || attempt == HEALTH_CHECK_ATTEMPTS {
+            break (current, regressions);
+        }
+        crate::jobs::check_cancelled()?;
+        std::thread::sleep(HEALTH_CHECK_RETRY_DELAY);
+        attempt += 1;
+    };
+    let path = session.work_root.join("cutover-wizard").join("health-check.json");
+    crate::health::save(&current, &path)?;
+    if !regressions.is_empty() {
+        return Err(MigrateError::GateBlocked(format!(
+            "post-cutover health check found {} regression(s): {}. Review {} and consider Rollback production",
+            regressions.len(),
+            regressions.join("; "),
+            path.display()
+        )));
+    }
+    Ok(StepRunReport {
+        step: WizardStepId::HealthCheck,
+        skipped: false,
+        summary: format!(
+            "No regressions: {} of {} URL(s) answering, MariaDB {}",
+            current.responding_urls(),
+            current.http.len(),
+            if current.db.responding { "responding" } else { "not responding (was not responding before either)" }
+        ),
+        dry_run: false,
+        report_path: Some(path),
         planned_commands: vec![],
     })
 }
@@ -1187,6 +1282,69 @@ mod tests {
         let err = run_promote_tree(&mut session, false, true).unwrap_err();
         assert!(err.to_string().contains("last Cold DB snapshot attempt failed"), "{err}");
         let _ = std::fs::remove_dir_all(&session.work_root);
+    }
+
+    fn closed_port() -> u16 {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        drop(l);
+        port
+    }
+
+    #[test]
+    fn health_check_skips_when_production_was_not_started_live() {
+        let session = temp_session("health-skip");
+        let report = run_health_check(&session).unwrap();
+        assert!(report.skipped);
+    }
+
+    #[test]
+    fn health_check_blocks_without_a_baseline() {
+        let mut session = temp_session("health-no-baseline");
+        session
+            .history
+            .push(completed(WizardStepId::StartProductionServices, StepOutcome::Completed));
+        let err = run_health_check(&session).unwrap_err();
+        assert!(err.to_string().contains("no health baseline"), "{err}");
+        let _ = std::fs::remove_dir_all(&session.work_root);
+    }
+
+    #[test]
+    fn health_check_passes_when_nothing_that_worked_broke() {
+        let mut session = temp_session("health-pass");
+        session
+            .history
+            .push(completed(WizardStepId::StartProductionServices, StepOutcome::Completed));
+        // Baseline where nothing was answering (closed local ports), so a
+        // recheck that also gets nothing is not a regression.
+        let port = closed_port();
+        let baseline = crate::health::HealthSnapshot {
+            taken_at: Utc::now(),
+            http: vec![crate::health::HttpProbe {
+                url: format!("http://127.0.0.1:{port}/"),
+                status: None,
+                error: Some("refused".into()),
+            }],
+            db: crate::health::DbProbe {
+                port: closed_port(),
+                responding: false,
+                detail: String::new(),
+            },
+        };
+        crate::health::save(&baseline, &health_baseline_path(&session)).unwrap();
+        let report = run_health_check(&session).unwrap();
+        assert!(!report.skipped && !report.dry_run);
+        assert!(report.summary.contains("No regressions"), "{}", report.summary);
+        let _ = std::fs::remove_dir_all(&session.work_root);
+    }
+
+    #[test]
+    fn health_steps_sit_around_the_maintenance_window() {
+        let order = WizardStepId::all_in_order();
+        let pos = |s| order.iter().position(|x| *x == s).unwrap();
+        assert!(pos(WizardStepId::CaptureHealthBaseline) < pos(WizardStepId::StopProductionServices));
+        assert!(pos(WizardStepId::HealthCheck) > pos(WizardStepId::StartProductionServices));
+        assert!(pos(WizardStepId::HealthCheck) < pos(WizardStepId::Complete));
     }
 
     #[test]

@@ -9,6 +9,7 @@ pub mod elevation;
 pub mod isolate;
 pub mod error;
 pub mod hash;
+pub mod health;
 pub mod jobs;
 pub mod manifest;
 pub mod phase;

@@ -15,10 +15,12 @@ pub enum WizardStepId {
     ColdDbSnapshot,
     StopTestStack,
     AssemblyPreview,
+    CaptureHealthBaseline,
     StopProductionServices,
     PromoteTree,
     ValidateProduction,
     StartProductionServices,
+    HealthCheck,
     RollbackProduction,
     Complete,
 }
@@ -41,11 +43,14 @@ impl WizardStepId {
             WizardStepId::BackupServices,
             WizardStepId::StopTestStack,
             WizardStepId::AssemblyPreview,
+            // Last moment production is still live and untouched.
+            WizardStepId::CaptureHealthBaseline,
             WizardStepId::StopProductionServices,
             WizardStepId::ColdDbSnapshot,
             WizardStepId::PromoteTree,
             WizardStepId::ValidateProduction,
             WizardStepId::StartProductionServices,
+            WizardStepId::HealthCheck,
             WizardStepId::Complete,
         ]
     }
@@ -59,6 +64,8 @@ impl WizardStepId {
             WizardStepId::ColdDbSnapshot => "Cold copy MariaDB datadir to work root (reads production; no writes there)",
             WizardStepId::StopTestStack => "Stop isolated test MariaDB (work root only)",
             WizardStepId::AssemblyPreview => "Build promotion preview under work root",
+            WizardStepId::CaptureHealthBaseline => "Capture production health baseline (HTTP + MariaDB, read-only)",
+            WizardStepId::HealthCheck => "Post-cutover health check against the baseline",
             WizardStepId::StopProductionServices => "Stop production Apache/MySQL",
             WizardStepId::PromoteTree => "Swap production and rollback trees",
             WizardStepId::ValidateProduction => "Validate production config (read-only)",
