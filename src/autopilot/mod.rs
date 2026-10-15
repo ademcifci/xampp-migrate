@@ -4,12 +4,14 @@
 //! (production changes) is not here yet.
 
 mod executor;
+mod preflight;
 mod prepare;
 mod run;
 
 use std::path::Path;
 
 pub use executor::RealExecutor;
+pub use preflight::{run_preflight, CheckStatus, PreflightCheck, PreflightReport};
 pub use prepare::{
     continue_after_tests_with, resume_prepare_with, start_prepare_with, validate_inputs,
     PrepareExecutor, PrepareOutcome, PrepareTask, TaskResult,

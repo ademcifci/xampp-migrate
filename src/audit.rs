@@ -1,15 +1,25 @@
 use chrono::Utc;
 use std::path::{Path, PathBuf};
 
-use crate::discover::{discover, scan_wordpress_sites};
+use crate::discover::{discover_with_password, scan_wordpress_sites};
 use crate::manifest::{AuditReport, Finding, FindingSeverity, WorkspaceLayout};
 use crate::phase::WorkflowStatus;
 
 pub fn run_audit(xampp_root: Option<&Path>, work_root: &Path) -> std::io::Result<AuditReport> {
+    let password = std::env::var("XAMPP_MIGRATE_DB_PASSWORD").ok();
+    run_audit_with_password(xampp_root, work_root, password.as_deref())
+}
+
+/// `run_audit` with an explicit root password (see `discover_with_password`).
+pub fn run_audit_with_password(
+    xampp_root: Option<&Path>,
+    work_root: &Path,
+    db_password: Option<&str>,
+) -> std::io::Result<AuditReport> {
     let layout = WorkspaceLayout::new(work_root.to_path_buf());
     layout.ensure_dirs()?;
 
-    let install = discover(xampp_root).map_err(|e| std::io::Error::new(std::io::ErrorKind::NotFound, e.to_string()))?;
+    let install = discover_with_password(xampp_root, db_password).map_err(|e| std::io::Error::new(std::io::ErrorKind::NotFound, e.to_string()))?;
     let mut findings = Vec::new();
     let mut workflow = WorkflowStatus::new();
 

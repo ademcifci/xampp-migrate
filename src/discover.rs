@@ -43,6 +43,13 @@ pub const COMMON_ROOTS: &[&str] = &[
 ];
 
 pub fn discover(xampp_root: Option<&Path>) -> Result<XamppInstall> {
+    let password = std::env::var("XAMPP_MIGRATE_DB_PASSWORD").ok();
+    discover_with_password(xampp_root, password.as_deref())
+}
+
+/// `discover` with an explicit root password for the database listing,
+/// for callers holding one in memory (the GUI) rather than in the env.
+pub fn discover_with_password(xampp_root: Option<&Path>, db_password: Option<&str>) -> Result<XamppInstall> {
     let root = match xampp_root {
         Some(p) => {
             if !is_probable_xampp(p) {
@@ -63,7 +70,7 @@ pub fn discover(xampp_root: Option<&Path>) -> Result<XamppInstall> {
     let php = component_version(&root.join("php").join("php.exe"));
 
     let services = list_xampp_services(&root);
-    let (databases, database_discovery_error) = match list_databases(&root) {
+    let (databases, database_discovery_error) = match list_databases_with_password(&root, db_password) {
         Ok(dbs) => (dbs, None),
         Err(e) => (Vec::new(), Some(e.to_string())),
     };
@@ -279,12 +286,17 @@ fn xampp_root_from_image_path(image_path: &str) -> Option<PathBuf> {
 
 /// Lists user databases via local mysql client. Requires reachable server and credentials.
 pub fn list_databases(root: &Path) -> Result<Vec<String>> {
+    let password = std::env::var("XAMPP_MIGRATE_DB_PASSWORD").ok();
+    list_databases_with_password(root, password.as_deref())
+}
+
+/// `list_databases` with an explicit root password (None = no password).
+pub fn list_databases_with_password(root: &Path, password: Option<&str>) -> Result<Vec<String>> {
     let mysql = root.join("mysql").join("bin").join("mysql.exe");
     if !mysql.is_file() {
         return Ok(Vec::new());
     }
 
-    let password = std::env::var("XAMPP_MIGRATE_DB_PASSWORD").ok();
     let mut cmd = Command::new(&mysql);
     cmd.args([
         "-N",

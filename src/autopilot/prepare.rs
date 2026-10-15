@@ -160,6 +160,14 @@ pub fn validate_inputs(inputs: &AutopilotInputs) -> Result<()> {
     if under(&inputs.rollback_root, &inputs.production_root) {
         return block("the rollback folder can't be inside the XAMPP folder".into());
     }
+    // Promote renames production to the rollback path, and a rename can't
+    // cross drives. Caught here rather than inside the maintenance window.
+    if !crate::disk::same_drive(&inputs.rollback_root, &inputs.production_root) {
+        return block(format!(
+            "the rollback folder must be on the same drive as the XAMPP folder ({})",
+            inputs.production_root.display()
+        ));
+    }
     if inputs.staged_version.trim().is_empty() {
         return block("no target version selected".into());
     }

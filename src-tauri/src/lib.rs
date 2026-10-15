@@ -1,3 +1,4 @@
+mod autopilot_commands;
 mod commands;
 mod elevated_launch;
 mod settings_store;
@@ -67,6 +68,17 @@ pub fn run() {
             commands::cutover_wizard_revoke_authorization,
             commands::cutover_wizard_authorization_status,
             commands::relaunch_elevated,
+            autopilot_commands::autopilot_suggest_inputs,
+            autopilot_commands::autopilot_validate_inputs,
+            autopilot_commands::autopilot_list_databases,
+            autopilot_commands::autopilot_list_wordpress_sites,
+            autopilot_commands::autopilot_preflight,
+            autopilot_commands::autopilot_list_tasks,
+            autopilot_commands::autopilot_get_run,
+            autopilot_commands::autopilot_start_prepare,
+            autopilot_commands::autopilot_resume,
+            autopilot_commands::autopilot_continue_after_tests,
+            autopilot_commands::autopilot_config_differences,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -38,7 +38,7 @@ use xampp_migrate::wordpress_rollout::{
 };
 use xampp_migrate::stage::staged_xampp_root;
 
-fn map_err(e: xampp_migrate::MigrateError) -> String {
+pub(crate) fn map_err(e: xampp_migrate::MigrateError) -> String {
     e.to_string()
 }
 
@@ -47,7 +47,7 @@ pub const JOB_PROGRESS_EVENT: &str = "job-progress";
 /// Runs `f` on a blocking worker as the app's current job: progress is
 /// emitted as `job-progress` events and `cancel_job` can stop it at the
 /// library's cancellation points.
-async fn run_job<T: Send + 'static>(
+pub(crate) async fn run_job<T: Send + 'static>(
     app: AppHandle,
     state: &AppState,
     f: impl FnOnce() -> Result<T, String> + Send + 'static,

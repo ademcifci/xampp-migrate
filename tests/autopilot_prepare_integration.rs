@@ -280,6 +280,14 @@ fn unsafe_inputs_are_rejected_before_anything_runs() {
     let mut missing = f.inputs.clone();
     missing.production_root = f.root.join("no-such-xampp");
     assert!(validate_inputs(&missing).is_err());
+
+    // Promote renames production to the rollback path; renames can't
+    // cross drives. Pick a drive letter that isn't the fixture's.
+    let mut other_drive = f.inputs.clone();
+    let here = xampp_migrate::disk::drive_of(&f.root).unwrap_or_default();
+    let elsewhere = if here.starts_with('q') { r"R:\xampp-original" } else { r"Q:\xampp-original" };
+    other_drive.rollback_root = PathBuf::from(elsewhere);
+    assert!(validate_inputs(&other_drive).unwrap_err().to_string().contains("same drive"));
 }
 
 #[test]

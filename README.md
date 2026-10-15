@@ -34,6 +34,25 @@ npm run tauri:build    # release installer
 
 See [docs/GUI.md](docs/GUI.md).
 
+### Antivirus false positives
+
+The binaries this project builds aren't code-signed, and they do things that heuristic scanners treat as suspicious: they download files, run `robocopy`, `sc.exe`, and `mysqldump`, stop and start Windows services, and can restart themselves as administrator. On the development machine, ESET's machine-learning detection reported the CLI's test binary (`target\debug\deps\xampp_migrate-*.exe`) as an **ML/Augur trojan** and quarantined it as soon as cargo built it. The same happened with the source as it was before that day's changes, so it isn't tied to a particular change. Only ESET has been seen doing this so far, but other antivirus products may do the same.
+
+**What it looks like:**
+
+- `cargo test`: `could not execute process ... (never executed)`, with `The system cannot find the file specified. (os error 2)` or `Access is denied. (os error 5)`.
+- `cargo build` or `cargo clippy`: `failed to link or copy ... build-script-build.exe ... Access is denied. (os error 5)`.
+
+**What to do:**
+
+1. Check your antivirus's quarantine or detection history first, and confirm that what it caught is a file under this repo's `target\` folder.
+2. Exclude **only** `target\`, not the whole repo or your dev folder. In ESET: Advanced setup (F5) → Exclusions → Performance exclusions, add `D:\dev\XAMPP-Upgrade\xampp-migrate\target\*` (the menu sits under Detection engine or Protections, depending on the version). In Microsoft Defender, from an administrator PowerShell: `Add-MpPreference -ExclusionPath "D:\dev\XAMPP-Upgrade\xampp-migrate\target"`.
+3. Report the false positive to the vendor (for ESET, from the quarantined item, or by email to samples@eset.com).
+
+You don't need to restore the quarantined file; the next build recreates it.
+
+**Release builds** (`xampp-migrate.exe`, the desktop app, and its MSI/NSIS installers) are unsigned too, so expect the same detection on other people's machines. There are no plans to sign them for now. Don't hand builds to anyone without warning them, and never ask anyone to turn their antivirus off to run one.
+
 ## Install (local)
 
 ```powershell
@@ -149,6 +168,8 @@ No CI — everything runs locally.
 .\scripts\check.ps1                  # cargo test/clippy (workspace) + UI typecheck/build
 .\scripts\check.ps1 -IncludeUiSmoke  # + Playwright UI smoke test (one-time: npx playwright install chromium)
 ```
+
+If a test binary "can't be found" or a build fails with "Access is denied" on an `.exe` under `target\`, see [Antivirus false positives](#antivirus-false-positives).
 
 | Layer | Where |
 |-------|-------|

@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { ask } from "@tauri-apps/plugin-dialog";
+import { initAutopilot, type AutopilotRun } from "./autopilot";
 
 type AppSettings = {
   work_root: string;
@@ -564,8 +565,60 @@ function initGuideNav() {
     }
   });
 
-  $("tab-compat-wizard").addEventListener("click", () => goToGuideStepId("cutover-wizard"));
-  $("tab-compat-backup").addEventListener("click", () => goToGuideStepId("backup"));
+  $("tab-compat-wizard").addEventListener("click", () => {
+    showMode("advanced");
+    goToGuideStepId("cutover-wizard");
+  });
+  $("tab-compat-backup").addEventListener("click", () => {
+    showMode("advanced");
+    goToGuideStepId("backup");
+  });
+}
+
+type Mode = "choose" | "auto" | "advanced";
+
+const MODE_ROOTS: Record<Mode, { app: string; main: string }> = {
+  choose: { app: "mode-app", main: "mode-main" },
+  auto: { app: "auto-app", main: "auto-main" },
+  advanced: { app: "advanced-app", main: "guide-main" },
+};
+
+// Each mode is its own screen; only one is in the page at a time. Focus
+// moves to the new screen's heading, except on launch.
+function showMode(mode: Mode, moveFocus = true) {
+  for (const [m, ids] of Object.entries(MODE_ROOTS)) {
+    $(ids.app).hidden = m !== mode;
+  }
+  $("skip-link").setAttribute("href", `#${MODE_ROOTS[mode].main}`);
+  if (mode === "choose") {
+    document.title = `How do you want to upgrade? — ${APP_TITLE}`;
+    if (moveFocus) ($("mode-title") as HTMLHeadingElement).focus();
+  } else if (mode === "advanced") {
+    showGuideStep(guideIndex);
+  }
+}
+
+const autopilot = initAutopilot({
+  openCutoverWizard() {
+    showMode("advanced");
+    goToGuideStepId("cutover-wizard");
+    // The automatic run saved its folders and version as the settings.
+    loadSettings()
+      .then(() => refreshWizardSession())
+      .catch((e) => setStatusMessage(`Could not load settings: ${statusSummary(String(e))}`, "error"));
+  },
+  changeMode() {
+    showMode("choose");
+  },
+});
+
+function initModes() {
+  $("mode-auto").addEventListener("click", () => {
+    showMode("auto");
+    autopilot.enter().catch((e) => setStatusMessage(String(e), "error"));
+  });
+  $("mode-advanced").addEventListener("click", () => showMode("advanced"));
+  $("advanced-change-mode").addEventListener("click", () => showMode("choose"));
 }
 
 function initBrowse() {
@@ -889,11 +942,25 @@ function wireActions() {
 initBrowse();
 initGuideNav();
 wireActions();
-listen<string>("job-progress", (e) => onJobProgress(e.payload)).catch(() => {
+initModes();
+// One listener for both modes; each ignores events while it isn't busy.
+listen<string>("job-progress", (e) => {
+  onJobProgress(e.payload);
+  autopilot.onProgress(e.payload);
+}).catch(() => {
   // Progress is a convenience; actions still work without it.
 });
 guideIndex = loadGuideIndex();
-showGuideStep(guideIndex);
+showMode("choose", false);
+
+// An automatic run in the work folder opens straight to where it stopped.
+invoke<AutopilotRun | null>("autopilot_get_run")
+  .then(async (run) => {
+    if (!run) return;
+    showMode("auto");
+    await autopilot.openRun(run);
+  })
+  .catch(() => undefined);
 
 loadSettings()
   .then(() => refreshWizardSession())

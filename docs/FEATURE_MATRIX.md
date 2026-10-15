@@ -19,7 +19,10 @@
 | Wizard pre-flight gates (blocking `NO_GO`), health baseline + post-cutover health check steps | Done |
 | Admin-rights checks for live service steps; GUI Restart as administrator | Done |
 | Progress + Cancel for backup, stage, pin, wizard steps (safe cancel points; partial outputs cleaned up) | Done |
-| Automatic upgrade: preparation-phase orchestrator (`src/autopilot/`) | Library done; no UI yet (see AUTOMATED_MODE_PLAN.md) |
+| Automatic upgrade: preparation-phase orchestrator (`src/autopilot/`) | Done |
+| Code signing of release binaries (CLI, desktop app, installers) | Not planned for now (decided 2026-10-16; AUTOMATED_MODE_PLAN.md Q8). Unsigned builds trigger antivirus false positives (ESET "ML/Augur"); see README, "Antivirus false positives" |
+| Automatic upgrade: installer-style GUI, pages 1–8 (mode chooser, folders, version, database, options, pre-flight checks, preparing, test results) + Resume page | Done; the cutover phase hands off to the wizard in Advanced mode (see AUTOMATED_MODE_PLAN.md, M4) |
+| Pre-flight checks: folders (incl. rollback on the same drive), ports, Windows services, admin rights, audit, disk space | Done (`autopilot::run_preflight`) |
 | Production writes | Opt-in: setting + `XAMPP_MIGRATE_ALLOW_PRODUCTION_WRITES=1`, or in the GUI, authorize in-app (administrator + typed production path, current session only) |
 | Production reads (cold snapshot, httpd -t) | Opt-in: setting + `XAMPP_MIGRATE_ALLOW_PRODUCTION_READS=1` |
 | One-shot automated cutover execute | Intentionally blocked |

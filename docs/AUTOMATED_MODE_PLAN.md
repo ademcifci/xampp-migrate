@@ -1,7 +1,7 @@
 # Automated mode ("installer-style") — feasibility and plan
 
-**Status:** In progress. M0, M0b, M1 done; M2 largely done; next is M3 (see "Where we're up to")
-**Date:** 2026-10-15 (plan written), last updated 2026-10-15
+**Status:** In progress. M0, M0b, M1, M3 done; M2 largely done; next is M4 (see "Where we're up to")
+**Date:** 2026-10-15 (plan written), last updated 2026-10-16
 **Applies to:** xampp-migrate v0.7.2
 
 ---
@@ -19,22 +19,32 @@ Start here when picking this up in a new session.
 | **M0b** (Q4) | vhosts carried over; `config-differences.json` report; required **Review config differences** wizard step | `8e2b756` |
 | **M1** | `src/autopilot/`: preparation-phase orchestrator with a persisted run file, resume, pause for manual testing, cancel, crash recovery, run lock, input validation, downtime estimate | `50c9d4d` |
 | **M2** | Mostly covered by the §3.5 work. Per-file progress counts were dropped on purpose (robocopy runs with `/NFL` and the safety checks parse its logs), so progress is per phase plus elapsed time | `0128b7b` |
+| **M3** | Mode chooser on launch; installer pages 1–8 plus a Resume page (`ui/src/autopilot.ts`); IPC in `src-tauri/src/autopilot_commands.rs`; pre-flight checks (`autopilot::run_preflight`: folders, ports, services, admin rights, audit, disk space per §6.4); Playwright click-through, cancel/resume, and resume-on-launch tests | the `M3:` commit |
 
-Decisions taken: **Q1** yes (GUI only; the CLI keeps the env var), **Q3** relaunch elevated on request, **Q4** vhosts carry-over + differences report + required review. Still open: **Q2** (auto-rollback default), **Q5** (pause for manual testing: built as an opt-in in M1, but the UI default is undecided), **Q6** (which WordPress sites by default), **Q7** (CLI `auto` command).
+Also fixed during M3:
 
-### Next: M3, the installer UI (pages 1–8 in §2.2)
+- **The automatic run's Audit and Migration-plan tasks ignored the password typed into the GUI.** They called `discover()`, which only reads `XAMPP_MIGRATE_DB_PASSWORD`, so on any root with a password the audit blocked with "Database discovery failed". `discover_with_password` / `run_audit_with_password` now take it explicitly; the env-var versions are unchanged.
+- **`validate_inputs` now rejects a rollback folder on a different drive from XAMPP.** Promote renames production to the rollback path, and a rename can't cross drives. Before, that only failed inside the maintenance window (safely: the rename is all-or-nothing).
+
+Decisions taken: **Q1** yes (GUI only; the CLI keeps the env var), **Q3** relaunch elevated on request, **Q4** vhosts carry-over + differences report + required review, **Q8** no code signing for now (2026-10-16). Still open: **Q2** (auto-rollback default), **Q5** and **Q6**, **Q7** (CLI `auto` command). M3 uses the recommendations as **UI defaults** until you decide: pause for manual testing is off (Q5), and every WordPress site with a catalog entry is ticked (Q6; sites without one are listed but can't be chosen, since rehearsal needs the catalog's database and account names). Both are one-line changes in `ui/src/autopilot.ts`.
+
+### How M3 ends today
+
+When preparation finishes, page 8 shows the test results, the downtime estimate, and the config differences, then offers **Continue in the cutover wizard**. That opens Advanced mode on the wizard, which continues the same session from **Review config differences**: the automatic run already completed the wizard's steps up to Assembly preview. The run's folders and version are saved as the app settings when it starts, so the wizard works on the same install.
+
+The pause-for-testing page lists the test URLs as text to copy rather than links: the app has no opener plugin, so links wouldn't open the system browser.
+
+### Next: M4, the cutover phase (pages 9–10)
 
 What's needed, concretely:
 
-1. **Tauri commands** in `src-tauri/src/commands.rs` wrapping `xampp_migrate::autopilot`:
-   - `autopilot_validate_inputs(inputs)`: calls `validate_inputs` (page 2).
-   - `autopilot_get_run()`: calls `load_run(work_root)` to drive the Resume page on launch.
-   - `autopilot_start_prepare(inputs, db_password)`, `autopilot_resume(db_password)`, `autopilot_continue_after_tests(db_password)`: each through the existing `run_job` helper, so progress events and `cancel_job` already work.
-   - Pre-flight checks for page 6 can reuse the audit, the port check, `get_elevation_status`, and service detection. Disk space is still unwritten (§6.4).
-2. **UI**: a mode selector on launch ("Automatic upgrade (recommended)" vs "Advanced (step by step)"; the existing guide stays as Advanced), then pages 1–8. Page 7 renders `AutopilotRun.tasks` (status per task, with `message`) plus the existing `job-progress` row and Cancel. Page 8 shows the smoke test/WordPress results and, if paused, a "Continue" button that calls `autopilot_continue_after_tests`. It also shows the config differences report (the cutover phase's first step acknowledges it).
-3. **Tests**: Playwright in `ui-tests/smoke.mjs` with the mocked IPC bridge (the mock already supports `transformCallback`/events). Click through the pages, then cover cancel and resume.
+1. **Library** (`src/autopilot/cutover.rs`): a cutover orchestrator that drives `cutover_wizard::run_step` for the remaining steps in `WizardStepId::all_in_order()` order: ReviewConfigDifferences (the page-9 acknowledgement), CaptureHealthBaseline, StopProductionServices, ColdDbSnapshot, PromoteTree (its pre-rename checks are the final gate), ValidateProduction, StartProductionServices, HealthCheck, Complete. It needs a `WizardContext` holding a `ProductionAuthorization`. Record progress in the run file (new `RunState`s for the cutover, plus `point_of_no_return_passed` from the session's promote flags/marker).
+2. **Authorization + elevation handoff**: page 9 takes the typed production path. If the process isn't elevated, call `relaunch_elevated`; the elevated instance finds the run (state "ready to upgrade") on launch, opens page 9 again, and asks for the typed path again, because authorization is never persisted. Only then is `ProductionAuthorization::by_confirmation` created and the cutover started.
+3. **Cancel before the point of no return** restarts the original services (§6.1); after it, Cancel is disabled (Promote already runs `uncancellable`).
+4. **UI**: page 9 (summary of what changes, downtime estimate, rollback folder, typed confirmation, Upgrade now) and page 10 (progress with a visible "point of no return passed" marker). Replace page 8's hand-off button with Next.
+5. **Tests**: dry-run integration test of the whole cutover phase against fake trees (see `tests/wizard_dry_run_integration.rs`); unit tests that authorization can't be created without confirmation, isn't persisted, and is bound to its run and paths; Playwright for pages 9–10 with the mocked bridge.
 
-After M3: **M4** (cutover phase in the orchestrator: Review config differences → health baseline → stop → snapshot → promote → validate → start → health check, gated by `ProductionAuthorization`; page 9 confirmation; elevated relaunch handoff via the run file), then **M5** (failure handling: restart services on early failure, the auto-rollback policy per Q2, Resume/Finish/Finalize), then **M6** (real rehearsal on a Windows VM).
+Then **M5** (failure handling: restart services on early failure, the auto-rollback policy per Q2, Resume/Finish/Finalize) and **M6** (real rehearsal on a Windows VM).
 
 ### Not yet exercised for real
 
@@ -46,8 +56,9 @@ M6 on a disposable VM is the only real proof of these.
 
 ### Working conventions
 
-- Before committing, run `.\scripts\check.ps1 -IncludeUiSmoke`: cargo test + clippy `-D warnings` + UI build + Playwright. Don't pipe it through `2>&1` in Windows PowerShell 5.1, which turns cargo's stderr into errors.
+- Before committing, run `.\scripts\check.ps1 -IncludeUiSmoke`: cargo test + clippy `-D warnings` + UI build + Playwright. Don't pipe it through `2>&1` (or `*>`) in Windows PowerShell 5.1, which turns cargo's stderr into errors.
 - Tests must never perform live production actions on the dev machine. Use dry-run mode, fake trees, a fake executor, or closed local ports.
+- ESET quarantines one of the test binaries as an "ML/Augur" trojan (a false positive). If cargo reports a test binary it "could not execute" or "Access is denied" on an `.exe` under `target\`, exclude `target\` as the README's "Antivirus false positives" section describes.
 - Wizard step order lives in `WizardStepId::all_in_order()` (`src/cutover_wizard/session.rs`). The preparation task order lives in `PrepareTask::all_in_order()` (`src/autopilot/prepare.rs`).
 
 ---
@@ -361,6 +372,7 @@ Pre-flight must check free space up front. Rough need on the work drive: backup 
 | Q5 | Pause on page 8 so the user can click through sites on the test stack? | **Yes, opt-in** (off by default to keep the flow Next-Next). |
 | Q6 | WordPress rollout steps in automated mode: all detected sites, selected sites, or skip? | **Selected sites**, defaulting to all with a catalog entry. |
 | Q7 | Add `xampp-migrate auto` to the CLI too? | **Later.** The library design (§4.1) allows it, but the GUI comes first. |
+| Q8 | Code-sign the release binaries before anyone else runs them? Unsigned builds already trigger ESET's "ML/Augur" detection on the dev machine. **Decided 2026-10-16: not for now.** Recommended was yes, before M6. Costs checked then: Microsoft's Azure Artifact Signing is US$9.99/month but only for individuals in the US/Canada (organisations: US, Canada, EU, UK); an OV certificate is about US$200–400/year and needs a hardware token or cloud HSM. Neither removes SmartScreen warnings straight away. Revisit before builds go to anyone else. |
 
 ---
 
@@ -374,10 +386,10 @@ Effort figures are rough working-day estimates for one developer familiar with t
 | **M0b. Config carry-over (Q4)** — **done** | vhosts carry-over + diff report | Diff report generated in prepare; vhosts present in preview with production paths | 2–3 |
 | **M1. Orchestrator core** — **done** | `autopilot` module, run file, task list, resume/skip logic, ProgressSink, CancelToken; preparation phase end to end | Integration test: preparation phase against a fake XAMPP tree + fake ZIP (reuse `tests/` fixtures), resumes correctly after an injected failure | 4–5 |
 | **M2. Progress + cancellation** — mostly done (no per-file counts) | robocopy log tailing, file pre-count, child kill on cancel, downtime estimate | Cancel mid-backup leaves no half-state that blocks a retry; progress events observed in a test sink | 2–3 |
-| **M3. Installer UI, pages 1–8** — **next** | mode selector, pages, Back/Next rules, pre-flight list, progress page, test results page | Playwright: full click-through against a mocked IPC bridge, including cancel and resume | 4–5 |
-| **M4. Authorization + elevation + cutover phase** | `Authorization` type, page 9, elevated relaunch and handoff, cutover tasks, final gate, health baseline + post-check | Dry-run integration test of the full cutover phase. Unit tests: authorization can't be created without confirmation, isn't persisted, and is bound to its run/paths | 4–6 |
+| **M3. Installer UI, pages 1–8** — **done** | mode selector, pages, Back/Next rules, pre-flight list, progress page, test results page | Playwright: full click-through against a mocked IPC bridge, including cancel and resume | 4–5 |
+| **M4. Authorization + elevation + cutover phase** — **next** | `Authorization` type, page 9, elevated relaunch and handoff, cutover tasks, final gate, health baseline + post-check | Dry-run integration test of the full cutover phase. Unit tests: authorization can't be created without confirmation, isn't persisted, and is bound to its run/paths | 4–6 |
 | **M5. Failure handling** | restart-on-early-failure, auto-rollback policy, Resume page paths, finish/finalize | Injected-failure tests at each cutover task (dry-run plus fake trees) | 3–4 |
-| **M6. Real-world rehearsal** | end-to-end on a **Windows VM** with a real older XAMPP, sample WordPress sites, and a renamed-services variant | Two clean runs, one forced-failure run that rolls back cleanly, measured downtime recorded in docs | 2–3 |
+| **M6. Real-world rehearsal** | end-to-end on a **Windows VM** with a real older XAMPP, sample WordPress sites, and a renamed-services variant. Run it with the VM's antivirus **on**, so a quarantine shows up here rather than on a user's machine. Builds are unsigned (Q8), so expect a detection: record which product flags what, then exclude only the app's folder for the run | Two clean runs, one forced-failure run that rolls back cleanly, measured downtime recorded in docs | 2–3 |
 
 **Total:** roughly 24–33 days.
 
@@ -399,3 +411,4 @@ Automated tests must never perform live production actions on the dev machine, w
 | Custom configs silently lost | High for sites with vhosts | Q4 carry-over + mandatory diff acknowledgement |
 | Rollback itself fails (locked files, services refuse to start) | Severe | Existing warning collection; Finish page gives explicit manual instructions and log paths; the rollback folder is never auto-deleted |
 | Users treat "Finish" as "safe to delete the rollback folder" | Medium | Rollback stays available until an explicit **Finalize**, which states plainly what it removes |
+| Antivirus quarantines the unsigned app (already seen: ESET "ML/Augur" on a dev build). Mid-cutover, a quarantined binary could stop the upgrade past the point of no return | High | Code signing (Q8: not for now, so this risk stays open); M6 with antivirus on; report false positives to vendors; warn anyone given a build. The run file and `promote-incomplete.json` marker already let a restarted app find a half-finished promote and offer rollback |

@@ -7,8 +7,316 @@
     <link rel="stylesheet" href="/src/styles.css" />
   </head>
   <body>
-    <a class="skip-link" href="#guide-main">Skip to main content</a>
-    <div class="app guide-app">
+    <a class="skip-link" id="skip-link" href="#mode-main">Skip to main content</a>
+
+    <!-- Mode selection, shown on launch unless an automatic run exists -->
+    <div class="app narrow-app" id="mode-app">
+      <header class="app-header">
+        <div class="brand">
+          <h1>XAMPP Migrate</h1>
+          <p class="subtitle">Upgrade XAMPP without putting your current install at risk.</p>
+        </div>
+      </header>
+      <main id="mode-main" class="mode-main">
+        <h2 id="mode-title" class="page-title" tabindex="-1">How do you want to upgrade?</h2>
+        <ul class="mode-choices">
+          <li class="card mode-choice">
+            <h3>Automatic upgrade</h3>
+            <p>
+              Answer a few questions, then the app backs up your install, downloads and checks the
+              new version, and tests it with your data. Your current XAMPP isn't changed during any
+              of this.
+            </p>
+            <button type="button" id="mode-auto" class="primary-action">Automatic upgrade (recommended)</button>
+          </li>
+          <li class="card mode-choice">
+            <h3>Advanced</h3>
+            <p>Run each stage yourself, in order, and see its full output.</p>
+            <button type="button" id="mode-advanced" class="secondary">Advanced (step by step)</button>
+          </li>
+        </ul>
+      </main>
+    </div>
+
+    <!-- Automatic upgrade (installer-style): pages 1-8 of docs/AUTOMATED_MODE_PLAN.md §2.2 -->
+    <div class="app narrow-app" id="auto-app" hidden>
+      <header class="app-header">
+        <div class="brand">
+          <h1>XAMPP Migrate</h1>
+          <p class="subtitle">Automatic upgrade</p>
+        </div>
+        <div class="header-meta">
+          <span id="ap-step-badge" class="step-badge"></span>
+          <button type="button" id="ap-change-mode" class="secondary">Change mode</button>
+        </div>
+      </header>
+
+      <main id="auto-main" class="auto-main">
+        <section class="card auto-card" aria-labelledby="ap-title">
+          <h2 id="ap-title" class="page-title" tabindex="-1">Welcome</h2>
+
+          <div id="ap-error" class="error-summary" tabindex="-1" hidden>
+            <h3 class="error-summary-title">There's a problem</h3>
+            <p id="ap-error-text"></p>
+          </div>
+
+          <!-- Page 1 -->
+          <div class="auto-page" data-auto-page="welcome">
+            <p class="lead">The upgrade happens in two parts.</p>
+            <ol class="plain-steps">
+              <li>
+                <strong>Prepare.</strong> The app backs up your databases and files, downloads and
+                checks the new version, and runs a test copy of it with your data on ports 8080 and
+                3307. Your current XAMPP keeps running and isn't changed.
+              </li>
+              <li>
+                <strong>Upgrade.</strong> XAMPP is stopped, the new version is swapped in, and it's
+                started again. This is the only part with downtime, and it only happens after you
+                confirm it.
+              </li>
+            </ol>
+            <p>
+              Preparing can take a while on a large install, mostly copying files. You can cancel it
+              at any point and resume later.
+            </p>
+          </div>
+
+          <!-- Page 2 -->
+          <div class="auto-page" data-auto-page="locations" hidden>
+            <p class="lead">Check where things are and where they should go.</p>
+            <div class="field">
+              <label for="ap-production-root">XAMPP folder <span class="req">(required)</span></label>
+              <p id="ap-production-root-hint" class="field-hint">
+                The install to upgrade. It was detected automatically; change it if it's wrong.
+              </p>
+              <div class="path-row">
+                <input id="ap-production-root" type="text" spellcheck="false" autocomplete="off" required
+                  aria-required="true" aria-describedby="ap-production-root-hint ap-production-root-error" />
+                <button type="button" class="secondary ap-browse" data-target="ap-production-root"
+                  aria-label="Browse for the XAMPP folder">Browse…</button>
+              </div>
+              <p id="ap-production-root-error" class="field-error" hidden></p>
+            </div>
+            <div class="field">
+              <label for="ap-work-root">Work folder <span class="req">(required)</span></label>
+              <p id="ap-work-root-hint" class="field-hint">
+                Backups, the downloaded version, and the test copy go here. It needs plenty of free
+                space and must be outside the XAMPP folder.
+              </p>
+              <div class="path-row">
+                <input id="ap-work-root" type="text" spellcheck="false" autocomplete="off" required
+                  aria-required="true" aria-describedby="ap-work-root-hint ap-work-root-error" />
+                <button type="button" class="secondary ap-browse" data-target="ap-work-root"
+                  aria-label="Browse for the work folder">Browse…</button>
+              </div>
+              <p id="ap-work-root-error" class="field-error" hidden></p>
+            </div>
+            <div class="field">
+              <label for="ap-rollback-root">Rollback folder <span class="req">(required)</span></label>
+              <p id="ap-rollback-root-hint" class="field-hint">
+                During the upgrade your current XAMPP is moved here, so you can go back to it. It
+                must be a new folder on the same drive as XAMPP.
+              </p>
+              <input id="ap-rollback-root" type="text" spellcheck="false" autocomplete="off" required
+                aria-required="true" aria-describedby="ap-rollback-root-hint ap-rollback-root-error" />
+              <p id="ap-rollback-root-error" class="field-error" hidden></p>
+            </div>
+          </div>
+
+          <!-- Page 3 -->
+          <div class="auto-page" data-auto-page="version" hidden>
+            <p class="lead">Choose the XAMPP version to upgrade to.</p>
+            <div class="field">
+              <label for="ap-version">New XAMPP version <span class="req">(required)</span></label>
+              <p id="ap-version-hint" class="field-hint">
+                Only versions with a recorded checksum can be installed. Check online to see newer
+                releases; a new one has to be pinned (downloaded and checksummed) first.
+              </p>
+              <div class="path-row">
+                <select id="ap-version" required aria-required="true"
+                  aria-describedby="ap-version-hint ap-version-error"></select>
+                <button type="button" id="ap-versions-online" class="secondary">Check online</button>
+                <button type="button" id="ap-pin-version" class="secondary">Pin selected version</button>
+              </div>
+              <p id="ap-version-error" class="field-error" hidden></p>
+            </div>
+            <div class="field">
+              <label for="ap-archive">Local XAMPP ZIP (optional)</label>
+              <p id="ap-archive-hint" class="field-hint">Leave it empty to download the official release.</p>
+              <div class="path-row">
+                <input id="ap-archive" type="text" spellcheck="false" autocomplete="off"
+                  aria-describedby="ap-archive-hint" />
+                <button type="button" class="secondary" id="ap-pick-archive"
+                  aria-label="Browse for a local XAMPP ZIP">Browse…</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Page 4 -->
+          <div class="auto-page" data-auto-page="database" hidden>
+            <p class="lead">The backup exports your databases from the running MariaDB as root.</p>
+            <div class="field">
+              <label for="ap-db-password">MariaDB root password</label>
+              <p id="ap-db-password-hint" class="field-hint">
+                Leave it empty if root has no password (the XAMPP default). It's kept in memory only
+                and never saved.
+              </p>
+              <input id="ap-db-password" type="password" autocomplete="off"
+                aria-describedby="ap-db-password-hint" />
+            </div>
+            <div class="action-row">
+              <button type="button" id="ap-test-db" class="secondary">Test connection</button>
+            </div>
+            <p id="ap-db-result" class="result-line" role="status"></p>
+          </div>
+
+          <!-- Page 5 -->
+          <div class="auto-page" data-auto-page="options" hidden>
+            <p class="lead">The defaults suit most installs.</p>
+            <fieldset class="option-group">
+              <legend>Databases to back up and test</legend>
+              <p id="ap-db-list-hint" class="field-hint"></p>
+              <div id="ap-db-list" class="checkbox-list"></div>
+            </fieldset>
+            <fieldset class="option-group">
+              <legend>WordPress sites to try on the test copy</legend>
+              <p id="ap-wp-hint" class="field-hint">
+                Each chosen site gets its own database account on the test copy and is checked there.
+                Only sites in the rollout catalog can be chosen.
+              </p>
+              <p id="ap-wp-status" class="result-line" role="status"></p>
+              <div id="ap-wp-list" class="checkbox-list"></div>
+            </fieldset>
+            <fieldset class="option-group">
+              <legend>Other options</legend>
+              <div class="checkbox-row">
+                <input id="ap-keep-test-stack" type="checkbox" aria-describedby="ap-keep-test-stack-hint" />
+                <label for="ap-keep-test-stack">Pause so I can try my sites on the test copy</label>
+              </div>
+              <p id="ap-keep-test-stack-hint" class="field-hint checkbox-hint">
+                Preparation stops once the test copy is running, and carries on when you say so.
+              </p>
+              <div class="checkbox-row">
+                <input id="ap-preserve-acls" type="checkbox" aria-describedby="ap-preserve-acls-hint" />
+                <label for="ap-preserve-acls">Keep NTFS file permissions on the new install</label>
+              </div>
+              <p id="ap-preserve-acls-hint" class="field-hint checkbox-hint">
+                Only needed if you've set custom permissions on XAMPP's files. Needs administrator rights.
+              </p>
+              <div class="checkbox-row">
+                <input id="ap-allow-partial" type="checkbox" aria-describedby="ap-allow-partial-hint" />
+                <label for="ap-allow-partial">Carry on if some databases can't be exported</label>
+              </div>
+              <p id="ap-allow-partial-hint" class="field-hint checkbox-hint">
+                Not recommended: those databases would be missing from the backup and the test copy.
+              </p>
+            </fieldset>
+          </div>
+
+          <!-- Page 6 -->
+          <div class="auto-page" data-auto-page="preflight" hidden>
+            <p class="lead">Read-only checks of your install and this computer. Nothing is changed.</p>
+            <ul id="ap-checks" class="check-list" aria-label="Check results"></ul>
+            <p id="ap-checks-summary" class="result-line" role="status"></p>
+            <div id="ap-ack-row" class="checkbox-row" hidden>
+              <input id="ap-ack" type="checkbox" aria-describedby="ap-ack-error" />
+              <label for="ap-ack">I've read the warnings and want to continue</label>
+            </div>
+            <p id="ap-ack-error" class="field-error" hidden></p>
+            <div class="action-row">
+              <button type="button" id="ap-rerun-checks" class="secondary">Run the checks again</button>
+            </div>
+          </div>
+
+          <!-- Page 7 -->
+          <div class="auto-page" data-auto-page="preparing" hidden>
+            <p class="lead">
+              Your current XAMPP isn't being changed. You can cancel at any time and resume later.
+            </p>
+            <p id="ap-task-count" class="result-line"></p>
+            <ol id="ap-tasks" class="task-list" aria-label="Preparation tasks"></ol>
+            <div id="ap-run-outcome" class="outcome" hidden>
+              <p id="ap-run-outcome-text"></p>
+              <div class="field">
+                <label for="ap-retry-password">MariaDB root password</label>
+                <p id="ap-retry-password-hint" class="field-hint">
+                  Kept from earlier unless you've closed the app since; it's never saved.
+                </p>
+                <input id="ap-retry-password" type="password" autocomplete="off"
+                  aria-describedby="ap-retry-password-hint" />
+              </div>
+              <div class="action-row">
+                <button type="button" id="ap-retry" class="primary-action">Resume</button>
+                <button type="button" id="ap-start-over" class="secondary">Start over</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Page 8 -->
+          <div class="auto-page" data-auto-page="results" hidden>
+            <div id="ap-paused" hidden>
+              <p class="lead">
+                The test copy of the new version is running with your data. Try your sites on it,
+                then continue.
+              </p>
+              <p>Open these addresses in your browser:</p>
+              <ul id="ap-test-urls" class="url-list"></ul>
+              <div class="action-row">
+                <button type="button" id="ap-continue-tests" class="primary-action">I've finished testing, continue</button>
+              </div>
+            </div>
+            <div id="ap-ready" hidden>
+              <p class="lead">Preparation is finished and your current XAMPP hasn't been changed.</p>
+              <h3 class="block-title">Test results</h3>
+              <dl id="ap-summary" class="summary-list"></dl>
+              <h3 class="block-title">Settings that won't carry over</h3>
+              <div id="ap-differences"></div>
+              <h3 class="block-title">Next: the upgrade</h3>
+              <p>
+                The upgrade itself (stopping XAMPP and swapping in the new version) isn't automatic
+                yet. The cutover wizard in Advanced mode carries on from here, starting with a review
+                of the settings above.
+              </p>
+              <div class="action-row">
+                <button type="button" id="ap-open-wizard" class="primary-action">Continue in the cutover wizard</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Shown on launch when an earlier run stopped part-way -->
+          <div class="auto-page" data-auto-page="resume" hidden>
+            <p id="ap-resume-text" class="lead"></p>
+            <div class="field">
+              <label for="ap-resume-password">MariaDB root password</label>
+              <p id="ap-resume-password-hint" class="field-hint">
+                Asked again because it's never saved. Leave it empty if root has no password.
+              </p>
+              <input id="ap-resume-password" type="password" autocomplete="off"
+                aria-describedby="ap-resume-password-hint" />
+            </div>
+            <div class="action-row">
+              <button type="button" id="ap-resume" class="primary-action">Resume</button>
+              <button type="button" id="ap-resume-start-over" class="secondary">Start over</button>
+            </div>
+          </div>
+
+          <div id="ap-job-row" class="job-row" hidden>
+            <!-- Not a live region: it updates twice a second. Task changes
+                 are announced through #ap-live instead. -->
+            <p id="ap-job-progress" class="hint"></p>
+            <button type="button" id="ap-cancel" class="secondary">Cancel</button>
+          </div>
+          <p id="ap-live" class="sr-only" role="status"></p>
+        </section>
+
+        <footer class="guide-footer card" id="ap-footer">
+          <button type="button" id="ap-back" class="secondary">Back</button>
+          <button type="button" id="ap-next" class="primary-action">Next</button>
+        </footer>
+      </main>
+    </div>
+
+    <div class="app guide-app" id="advanced-app" hidden>
       <header class="app-header">
         <div class="brand">
           <h1>XAMPP Migrate</h1>
@@ -16,6 +324,7 @@
         </div>
         <div class="header-meta">
           <span id="step-badge" class="step-badge">Step 1 of 9</span>
+          <button type="button" id="advanced-change-mode" class="secondary">Change mode</button>
         </div>
       </header>
 
@@ -363,10 +672,11 @@
         </main>
       </div>
 
-      <!-- Legacy tab hook for UI smoke test -->
-      <button type="button" id="tab-compat-wizard" data-tab="wizard" class="visually-hidden" aria-hidden="true" tabindex="-1"></button>
-      <button type="button" id="tab-compat-backup" data-tab="backup" class="visually-hidden" aria-hidden="true" tabindex="-1"></button>
     </div>
+
+    <!-- Legacy tab hooks for the UI smoke test; they open Advanced mode -->
+    <button type="button" id="tab-compat-wizard" data-tab="wizard" class="visually-hidden" aria-hidden="true" tabindex="-1"></button>
+    <button type="button" id="tab-compat-backup" data-tab="backup" class="visually-hidden" aria-hidden="true" tabindex="-1"></button>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

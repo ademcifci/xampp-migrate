@@ -17,7 +17,11 @@ npm run tauri:dev
 
 This starts Vite on port **1420** and opens the **XAMPP Migrate** window.
 
-The UI is a **guided step-by-step flow** on launch (paths → discover → backup → stage → test → optional WordPress → cutover readiness → cutover wizard). Use **Continue** / **Back** to move through steps; progress is remembered in browser storage. On the final step, **Continue** is hidden (use the steps list to go back). Advanced backup/staging options live under **Backup & staging options** on step 1.
+On launch the app asks which mode to use. If an automatic upgrade is already under way in the work folder, it skips the question and opens that run (the Resume page, or the test results if preparation finished or paused).
+
+**Automatic upgrade** (`ui/src/autopilot.ts`) is installer-style: Welcome → Folders → New version → Database → Options → Pre-flight checks → Preparing → Test results. Back works up to the pre-flight checks; from Preparing on it's forward-only. Preparation runs unattended with progress and Cancel, and never changes production. A failed or cancelled run can be resumed from the task that stopped. When preparation finishes, **Continue in the cutover wizard** opens Advanced mode on the wizard, which carries on from the same session. The automatic cutover phase is milestone M4 in [AUTOMATED_MODE_PLAN.md](AUTOMATED_MODE_PLAN.md).
+
+**Advanced** is the **guided step-by-step flow** (paths → discover → backup → stage → test → optional WordPress → cutover readiness → cutover wizard). Use **Continue** / **Back** to move through steps; progress is remembered in browser storage. On the final step, **Continue** is hidden (use the steps list to go back). Advanced backup/staging options live under **Backup & staging options** on step 1.
 
 ## Production installer
 
@@ -29,6 +33,8 @@ Artifacts:
 
 - `src-tauri/target/release/xampp-migrate-gui.exe`
 - Bundled MSI/NSIS under `src-tauri/target/release/bundle/` (when bundling succeeds)
+
+These aren't code-signed, and antivirus products may flag them: ESET's machine-learning detection already quarantines one of this project's test binaries as an "ML/Augur" trojan. See [Antivirus false positives](../README.md#antivirus-false-positives) in the README before sharing a build.
 
 ## Architecture
 
@@ -53,6 +59,7 @@ IPC commands (Rust → UI):
 | Cutover | `run_rehearsal_cmd`, `run_cutover_gates`, `run_cutover_plan`, `run_cutover_execute` (always blocked; surfaces policy message) |
 | Cutover wizard | `cutover_wizard_start`, `cutover_wizard_get_session`, `cutover_wizard_list_steps`, `cutover_wizard_run_current`, `cutover_wizard_rollback_production`, `cutover_wizard_write_profile`, `cutover_wizard_authorize`, `cutover_wizard_revoke_authorization`, `cutover_wizard_authorization_status` — see [CUTOVER_WIZARD.md](CUTOVER_WIZARD.md). CLI: `cutover wizard …` |
 | Elevation | `get_elevation_status`, `relaunch_elevated` (UAC prompt; the current window closes once the elevated one launches) |
+| Automatic upgrade | `autopilot_suggest_inputs`, `autopilot_validate_inputs`, `autopilot_list_databases`, `autopilot_list_wordpress_sites`, `autopilot_preflight`, `autopilot_list_tasks`, `autopilot_get_run`, `autopilot_start_prepare`, `autopilot_resume`, `autopilot_continue_after_tests`, `autopilot_config_differences` (`src-tauri/src/autopilot_commands.rs`). Starting a run saves its folders and version as the app settings, so Advanced mode and the next launch work on the same install. |
 
 Backup, stage, DB import, Apache smoke, release pin, and cutover wizard steps run on background threads so the window stays responsive. Backup, stage, pin, and wizard steps also report progress (`job-progress` events) under the status line, with elapsed time and a **Cancel** button (`cancel_job`). Cancel stops at the next safe point: between database dumps, mid-copy (robocopy and mysqldump are killed), or mid-download/extract. A cancelled backup removes its own partial folder, a cancelled stage removes its partial extraction, and downloads go to a `.part` file that's renamed only once complete. Work past Promote's point of no return, and the whole Rollback step, ignore cancel. WordPress configure/prepare default to **preview** unless you check **Apply changes**. Automated production cutover execute remains CLI-blocked.
 

@@ -1,5 +1,5 @@
 use serde_json::json;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use crate::cutover_wizard::{
     ensure_session, load_session, run_step, start_session, write_default_profile, WizardContext,
@@ -57,16 +57,6 @@ fn wizard_step(run: &AutopilotRun, step: WizardStepId) -> Result<TaskResult> {
     done(report.summary.clone(), serde_json::to_value(&report)?)
 }
 
-fn dir_size(path: &Path) -> u64 {
-    walkdir::WalkDir::new(path)
-        .into_iter()
-        .filter_map(|e| e.ok())
-        .filter(|e| e.file_type().is_file())
-        .filter_map(|e| e.metadata().ok())
-        .map(|m| m.len())
-        .sum()
-}
-
 impl PrepareExecutor for RealExecutor {
     fn execute(&self, task: PrepareTask, run: &AutopilotRun, secrets: &Secrets) -> Result<TaskResult> {
         let i = &run.inputs;
@@ -100,7 +90,7 @@ impl PrepareExecutor for RealExecutor {
                 )
             }
             PrepareTask::Audit => {
-                let report = crate::audit::run_audit(Some(prod), work).map_err(io)?;
+                let report = crate::audit::run_audit_with_password(Some(prod), work, password.as_deref()).map_err(io)?;
                 let path = crate::audit::write_audit_report(&report, work).map_err(io)?;
                 if !report.workflow.blockers.is_empty() {
                     return Err(MigrateError::GateBlocked(format!(
@@ -115,7 +105,7 @@ impl PrepareExecutor for RealExecutor {
                 )
             }
             PrepareTask::MigrationPlan => {
-                let install = crate::discover::discover(Some(prod))?;
+                let install = crate::discover::discover_with_password(Some(prod), password.as_deref())?;
                 let plan = crate::plan::MigrationPlan::from_install(&install, work);
                 let path = plan.save(work).map_err(io)?;
                 done("Plan written", json!({ "plan_path": path }))
@@ -302,8 +292,8 @@ impl PrepareExecutor for RealExecutor {
                     (Some(s), Some(f)) => (f - s).num_milliseconds().max(1) as f64 / 1000.0,
                     _ => return Err(MigrateError::Other("no timing recorded for the preview copy".into())),
                 };
-                let preview_bytes = dir_size(&preview_dir(run));
-                let datadir_bytes = dir_size(&prod.join("mysql").join("data"));
+                let preview_bytes = crate::disk::dir_size(&preview_dir(run));
+                let datadir_bytes = crate::disk::dir_size(&prod.join("mysql").join("data"));
                 let rate = (preview_bytes as f64 / elapsed).max(1.0);
                 // Cutover copies the preview into production once, and the
                 // datadir twice (cold snapshot, then restore).

@@ -137,6 +137,10 @@ async function testVersionPicker(browser) {
 
   await page.goto(BASE_URL, { waitUntil: "networkidle" });
   await page.waitForTimeout(300);
+  check("launch shows the mode chooser", await page.isVisible("#mode-auto"));
+  await page.click("#mode-advanced");
+  await page.waitForTimeout(100);
+  check("Advanced opens the step-by-step guide", await page.isVisible("#advanced-app"));
 
   const initial = await page.$$eval("#staged-version option", (o) => o.map((x) => x.value));
   check("offline load shows only the pinned version", JSON.stringify(initial) === JSON.stringify(["8.2.12"]));
@@ -436,6 +440,309 @@ async function testJobProgressAndCancel(browser) {
   await page.close();
 }
 
+// ---- Automatic upgrade (installer-style pages) --------------------------
+
+// Shared mock for the automatic-upgrade tests. Self-contained, because it's
+// serialized into the page (see withMockedTauri); per-test behaviour comes
+// from `state`. Shapes mirror src-tauri/src/autopilot_commands.rs.
+async function autopilotMock(cmd, args, state) {
+  const inputs = () => ({
+    work_root: "D:\\xampp-migrate-work", production_root: "D:\\xampp",
+    rollback_root: "D:\\xampp-before-upgrade", staged_version: "8.2.12", archive_path: null,
+    databases: [], exclude_databases: [], allow_partial_backup: false, wordpress_sites: [],
+    preserve_acls: false, keep_test_stack_running: false,
+  });
+  const tasks = [
+    { id: "audit", title: "Audit the current install" },
+    { id: "backup", title: "Back up databases and files" },
+    { id: "apache_smoke_test", title: "Check the test web server responds" },
+    { id: "pause_for_manual_testing", title: "Wait while you try the sites on the test stack" },
+  ];
+  const makeRun = (runState, statuses, messages = {}) => ({
+    id: "20261016-090000",
+    created_at: "2026-10-16T09:00:00Z",
+    inputs: { ...inputs(), ...(state.runInputs || {}) },
+    state: runState,
+    tasks: tasks.map((t, i) => ({ task: t.id, status: statuses[i], message: messages[t.id] || "" })),
+    downtime_estimate: runState === "ready_for_review" ? { estimated_seconds: 250, note: "Rough." } : null,
+  });
+  const smokeOk = { apache_smoke_test: "Test web server answered at http://127.0.0.1:8080/" };
+  const emit = (payload) =>
+    window.__callbacks?.[state.progressHandler]?.({ event: "job-progress", id: 1, payload });
+  if (!state.currentRun && state.launchRun) {
+    state.currentRun = makeRun(...state.launchRun);
+  }
+
+  switch (cmd) {
+    case "get_settings":
+      return {
+        work_root: "D:\\xampp-migrate-work", xampp_root: null, staged_version: "8.2.12",
+        rollback_root: "D:\\xampp-original", allow_partial_backup: false,
+        backup_databases: [], backup_exclude_databases: [], skip_file_copy: false,
+        stage_archive_path: "", skip_stage_backup_check: false, service_backup_names: [],
+        allow_production_cutover: false, allow_production_readonly_access: false,
+      };
+    case "plugin:event|listen":
+      if (args.event === "job-progress") state.progressHandler = args.handler;
+      return 1;
+    case "plugin:dialog|message":
+      return args?.buttons?.OkCancelCustom?.[0] ?? "Yes";
+    case "list_known_releases":
+      return [{ version: "8.2.12", zip_name: "x.zip", download_url: "u", expected_sha256: "f" }];
+    case "cutover_wizard_list_steps":
+      return [];
+    case "autopilot_get_run":
+      return state.currentRun ?? null;
+    case "autopilot_suggest_inputs":
+      return inputs();
+    case "autopilot_validate_inputs":
+      state.validated = args.inputs;
+      return [];
+    case "autopilot_list_databases":
+      state.dbArgs = args;
+      return ["shop", "blog"];
+    case "autopilot_list_wordpress_sites":
+      return [{ folder: "blog", in_catalog: true }, { folder: "legacy", in_catalog: false }];
+    case "autopilot_list_tasks":
+      return tasks;
+    case "autopilot_preflight":
+      state.preflightCalls = (state.preflightCalls || 0) + 1;
+      if (state.preflightCalls === 1 && state.firstPreflightBlocked) {
+        return {
+          checks: [{ id: "production_db", title: "Current database server", status: "fail", detail: "Nothing is answering on port 3306." }],
+          blocked: true, warnings: 0,
+        };
+      }
+      return {
+        checks: [
+          { id: "audit", title: "Audit of the current install", status: "pass", detail: "No blockers" },
+          { id: "production_web", title: "Current web server", status: "warn", detail: "Nothing is answering on port 80." },
+        ],
+        blocked: false, warnings: 1,
+      };
+    case "autopilot_start_prepare":
+      state.startArgs = args;
+      emit(tasks[0].title);
+      emit(tasks[1].title);
+      if (state.blockUntilCancel) {
+        // Like the real command: runs until cancel_job flips the flag.
+        while (!state.cancelled) await new Promise((r) => setTimeout(r, 50));
+        state.currentRun = makeRun("cancelled", ["done", "cancelled", "pending", "pending"]);
+        throw new Error("cancelled");
+      }
+      state.currentRun = makeRun("ready_for_review", ["done", "done", "done", "skipped"], smokeOk);
+      return state.currentRun;
+    case "cancel_job":
+      state.cancelled = true;
+      return true;
+    case "autopilot_resume":
+      state.resumeArgs = args;
+      state.currentRun = makeRun("paused_for_tests", ["done", "done", "done", "pending"], smokeOk);
+      return state.currentRun;
+    case "autopilot_continue_after_tests":
+      state.continued = true;
+      state.currentRun = makeRun("ready_for_review", ["done", "done", "done", "done"], smokeOk);
+      return state.currentRun;
+    case "autopilot_config_differences":
+      return {
+        summary: "x", not_carried_over: 1,
+        report_path: "D:\\xampp-migrate-work\\cutover-wizard\\config-differences.json",
+        differences: {
+          files_only_in_current: [],
+          files: [{ file: "php\\php.ini", only_in_current: [], changed: [{ setting: "memory_limit", current: "512M", new: "128M" }] }],
+        },
+      };
+    default:
+      return null;
+  }
+}
+
+const mockState = (page) => page.evaluate(() => window.__mockState);
+const focusedId = (page) => page.evaluate(() => document.activeElement?.id ?? "");
+const apTitle = (page) => page.textContent("#ap-title");
+
+async function openAutopilotPage(browser, initialState) {
+  const page = await browser.newPage({ viewport: { width: 1000, height: 900 } });
+  page.on("pageerror", (err) => console.log("  [pageerror]", err.message));
+  await withMockedTauri(page, autopilotMock, initialState);
+  await page.goto(BASE_URL, { waitUntil: "networkidle" });
+  await page.waitForTimeout(300);
+  return page;
+}
+
+async function clickThroughToPreflight(page) {
+  await page.click("#mode-auto");
+  await page.waitForTimeout(200);
+  // Welcome -> Folders -> New version -> Database.
+  for (let i = 0; i < 3; i++) {
+    await page.click("#ap-next");
+    await page.waitForTimeout(200);
+  }
+  await page.fill("#ap-db-password", "pw");
+  await page.click("#ap-test-db");
+  await page.waitForTimeout(200);
+  await page.click("#ap-next");
+  await page.waitForTimeout(300);
+  await page.click("#ap-next");
+  await page.waitForTimeout(300);
+}
+
+async function testAutopilotClickThrough(browser) {
+  console.log("Automatic upgrade: click through pages 1-8");
+  const page = await openAutopilotPage(browser, { firstPreflightBlocked: true });
+
+  await page.click("#mode-auto");
+  await page.waitForTimeout(200);
+  check("automatic mode opens on Welcome", (await apTitle(page)) === "Welcome");
+  check("focus moves to the page heading", (await focusedId(page)) === "ap-title");
+  check("no Back on the first page", await page.isHidden("#ap-back"));
+
+  await page.click("#ap-next");
+  await page.waitForTimeout(200);
+  check("Next goes to Folders", (await apTitle(page)) === "Folders");
+  check("folders are prefilled", (await page.inputValue("#ap-production-root")) === "D:\\xampp");
+
+  await page.fill("#ap-rollback-root", "");
+  await page.click("#ap-next");
+  await page.waitForTimeout(200);
+  check("empty required folder stays on the page", (await apTitle(page)) === "Folders");
+  check("empty folder gets an inline error", (await page.textContent("#ap-rollback-root-error")).includes("rollback folder"));
+  check("empty folder is marked invalid", (await page.getAttribute("#ap-rollback-root", "aria-invalid")) === "true");
+  check("focus moves to the invalid field", (await focusedId(page)) === "ap-rollback-root");
+
+  await page.fill("#ap-rollback-root", "D:\\xampp-before-upgrade");
+  await page.click("#ap-next");
+  await page.waitForTimeout(200);
+  check("valid folders go to New version", (await apTitle(page)) === "New version");
+  check("folders were validated by the backend", (await mockState(page)).validated?.rollback_root === "D:\\xampp-before-upgrade");
+
+  await page.click("#ap-back");
+  await page.waitForTimeout(100);
+  check("Back returns to Folders", (await apTitle(page)) === "Folders");
+  await page.click("#ap-next");
+  await page.waitForTimeout(200);
+
+  check("pinned version is listed", (await page.$$eval("#ap-version option", (o) => o.map((x) => x.value))).includes("8.2.12"));
+  await page.click("#ap-next");
+  await page.waitForTimeout(200);
+  check("Next goes to Database", (await apTitle(page)) === "Database");
+
+  await page.fill("#ap-db-password", "pw");
+  await page.click("#ap-test-db");
+  await page.waitForTimeout(200);
+  check("test connection lists the databases", (await page.textContent("#ap-db-result")).includes("Found 2 database(s)"));
+  check("password sent to the connection test", (await mockState(page)).dbArgs?.dbPassword === "pw");
+
+  await page.click("#ap-next");
+  await page.waitForTimeout(300);
+  check("Next goes to Options", (await apTitle(page)) === "Options");
+  check("found databases are offered, all ticked", (await page.$$eval('input[name="ap-db"]', (b) => b.filter((x) => x.checked).length)) === 2);
+  check("catalog WordPress site ticked by default", await page.isChecked("#ap-wp-blog"));
+  check("site outside the catalog can't be chosen", await page.isDisabled("#ap-wp-legacy"));
+  check("pause for testing is off by default", !(await page.isChecked("#ap-keep-test-stack")));
+  await page.uncheck("#ap-db-blog");
+
+  await page.click("#ap-next");
+  await page.waitForTimeout(300);
+  check("Next goes to Pre-flight checks", (await apTitle(page)) === "Pre-flight checks");
+  check("Next is labelled Start preparing", (await page.textContent("#ap-next")) === "Start preparing");
+  check("failed check is shown with a text status", (await page.textContent("#ap-checks")).includes("Failed:"));
+
+  await page.click("#ap-next");
+  await page.waitForTimeout(200);
+  check("failed checks block starting", (await mockState(page)).startArgs === undefined);
+  check("blocked start shows the error summary", await page.isVisible("#ap-error"));
+  check("focus moves to the error summary", (await focusedId(page)) === "ap-error");
+
+  await page.click("#ap-rerun-checks");
+  await page.waitForTimeout(300);
+  check("re-run clears the failure", !(await page.textContent("#ap-checks")).includes("Failed:"));
+  check("warnings ask for acknowledgement", await page.isVisible("#ap-ack-row"));
+
+  await page.click("#ap-next");
+  await page.waitForTimeout(200);
+  check("unacknowledged warnings block starting", (await mockState(page)).startArgs === undefined);
+  check("acknowledgement error shown", await page.isVisible("#ap-ack-error"));
+
+  await page.check("#ap-ack");
+  await page.click("#ap-next");
+  await page.waitForTimeout(400);
+  const started = (await mockState(page)).startArgs;
+  check("start sends the chosen exclusions", JSON.stringify(started?.inputs?.exclude_databases) === '["blog"]');
+  check("start sends the chosen WordPress sites", JSON.stringify(started?.inputs?.wordpress_sites) === '["blog"]');
+  check("start sends the password", started?.dbPassword === "pw");
+
+  check("finished run opens the results page", (await apTitle(page)) === "Ready to upgrade");
+  check("results show the smoke test", (await page.textContent("#ap-summary")).includes("answered at"));
+  check("results show the downtime estimate", (await page.textContent("#ap-summary")).includes("About 5 minute(s)"));
+  check("results list settings that won't carry over", (await page.textContent("#ap-differences")).includes("memory_limit changes from 512M to 128M"));
+  check("no Back or Next after starting", await page.isHidden("#ap-footer"));
+
+  await page.click("#ap-open-wizard");
+  await page.waitForTimeout(300);
+  check("hand-off opens Advanced mode", await page.isVisible("#advanced-app"));
+  check("hand-off lands on the cutover wizard", (await page.textContent("#step-title")) === "Cutover wizard");
+
+  await page.close();
+}
+
+async function testAutopilotCancelAndResume(browser) {
+  console.log("Automatic upgrade: cancel, resume, pause for testing");
+  const page = await openAutopilotPage(browser, { blockUntilCancel: true, cancelled: false });
+
+  await clickThroughToPreflight(page);
+  await page.check("#ap-ack");
+  await page.click("#ap-next");
+  await page.waitForTimeout(400);
+
+  check("preparing page shown", (await apTitle(page)) === "Preparing");
+  check("progress row shown while preparing", await page.isVisible("#ap-job-row"));
+  check("progress text follows the job", (await page.textContent("#ap-job-progress")).includes("Back up databases and files"));
+  check("the running task is marked", (await page.textContent("#ap-tasks li[aria-current=step]"))?.includes("Back up databases"));
+  check("task change announced", (await page.textContent("#ap-live")).includes("Task 2 of 4"));
+  check("cancel enabled while busy", await page.isEnabled("#ap-cancel"));
+  check("other controls disabled while busy", await page.isDisabled("#ap-change-mode"));
+
+  await page.click("#ap-cancel");
+  await page.waitForTimeout(500);
+  check("progress row hidden after cancel", await page.isHidden("#ap-job-row"));
+  check("cancel explained", (await page.textContent("#ap-run-outcome-text")).includes("cancelled during “Back up databases and files”"));
+  check("focus moves to the outcome", (await focusedId(page)) === "ap-run-outcome-text");
+  check("controls re-enabled after the job", await page.isEnabled("#ap-retry"));
+
+  await page.click("#ap-retry");
+  await page.waitForTimeout(400);
+  check("retry resumes the run", (await mockState(page)).resumeArgs?.dbPassword === "pw");
+  check("paused run opens the test page", (await apTitle(page)) === "Try the test copy");
+  check("test addresses include the chosen site", (await page.textContent("#ap-test-urls")).includes("http://127.0.0.1:8080/blog/"));
+
+  await page.click("#ap-continue-tests");
+  await page.waitForTimeout(400);
+  check("continue carries on after testing", (await mockState(page)).continued === true);
+  check("then shows the results", (await apTitle(page)) === "Ready to upgrade");
+
+  await page.close();
+}
+
+async function testAutopilotResumeOnLaunch(browser) {
+  console.log("Automatic upgrade: an existing run opens on launch");
+  const page = await openAutopilotPage(browser, {
+    launchRun: ["failed", ["done", "failed", "pending", "pending"], { backup: "2 database export(s) failed" }],
+  });
+
+  check("mode chooser skipped", await page.isHidden("#mode-app"));
+  check("resume page shown", (await apTitle(page)) === "Resume the upgrade");
+  check("resume explains where it stopped", (await page.textContent("#ap-resume-text")).includes("stopped at “Back up databases and files”: 2 database export(s) failed"));
+
+  await page.fill("#ap-resume-password", "secret");
+  await page.click("#ap-resume");
+  await page.waitForTimeout(400);
+  check("resume sends the re-entered password", (await mockState(page)).resumeArgs?.dbPassword === "secret");
+  check("resumed run reaches the test page", (await apTitle(page)) === "Try the test copy");
+
+  await page.close();
+}
+
 async function main() {
   console.log(`Starting vite dev server on port ${PORT}...`);
   // `npm run dev` (not `npx vite`) so this resolves the project's own
@@ -471,6 +778,9 @@ async function main() {
       await testBackupPartialFailureSurfacing(browser);
       await testAuthorizeFlow(browser);
       await testJobProgressAndCancel(browser);
+      await testAutopilotClickThrough(browser);
+      await testAutopilotCancelAndResume(browser);
+      await testAutopilotResumeOnLaunch(browser);
     } finally {
       await browser.close();
     }
