@@ -488,6 +488,23 @@ label.checkbox.danger {
   color: var(--text);
 }
 
+/* Visually hidden, but still present in normal layout flow at a
+   non-zero size, so sibling instances of this class lay out beside each
+   other instead of overlapping (unlike the classic absolutely-positioned
+   sr-only pattern, which collapses multiple instances onto the same
+   point). Unlike the `hidden` attribute, it stays clickable — used for
+   test-only hooks that must stay invisible and out of the accessibility
+   tree (paired with aria-hidden + tabindex="-1" on the element) without
+   breaking UI automation that targets them. */
+.visually-hidden {
+  display: inline-block;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+}
+
 #output {
   min-height: 160px;
   max-height: 360px;

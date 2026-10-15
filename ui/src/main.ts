@@ -149,14 +149,17 @@ function setStatusMessage(message: string, kind: "idle" | "working" | "success" 
   if (kind === "idle") {
     statusEl.textContent = "";
     statusEl.setAttribute("role", "status");
+    statusEl.setAttribute("aria-live", "polite");
     return;
   }
   statusEl.textContent = message;
   if (kind === "error") {
     statusEl.setAttribute("role", "alert");
+    statusEl.setAttribute("aria-live", "assertive");
     statusEl.classList.add("status-error");
   } else {
     statusEl.setAttribute("role", "status");
+    statusEl.setAttribute("aria-live", "polite");
     if (kind === "success") statusEl.classList.add("status-success");
   }
 }
@@ -530,8 +533,10 @@ function wireActions() {
 
   $("btn-discover-bundle").addEventListener("click", () =>
     runAction("Detecting & auditing…", async () => {
-      const install = await invoke("detect_install");
-      const audit = await invoke("run_audit_cmd");
+      const [install, audit] = await Promise.all([
+        invoke("detect_install"),
+        invoke("run_audit_cmd"),
+      ]);
       return { install, audit };
     }),
   );

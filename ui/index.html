@@ -135,7 +135,7 @@
               </label>
               <label>
                 Service names for backup (comma-separated)
-                <input id="service-backup-names" type="text" placeholder="Empty = auto-detect Apache/MySQL" />
+                <input id="service-backup-names" type="text" placeholder="Empty = Apache2.4, mysql" />
               </label>
             </details>
             <div class="action-row">
@@ -327,8 +327,8 @@
       </div>
 
       <!-- Legacy tab hook for UI smoke test -->
-      <button type="button" id="tab-compat-wizard" data-tab="wizard" hidden aria-hidden="true" tabindex="-1"></button>
-      <button type="button" id="tab-compat-backup" data-tab="backup" hidden aria-hidden="true" tabindex="-1"></button>
+      <button type="button" id="tab-compat-wizard" data-tab="wizard" class="visually-hidden" aria-hidden="true" tabindex="-1"></button>
+      <button type="button" id="tab-compat-backup" data-tab="backup" class="visually-hidden" aria-hidden="true" tabindex="-1"></button>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
