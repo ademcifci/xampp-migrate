@@ -212,7 +212,7 @@ pub fn continue_after_tests_with(
     drive(&mut run, secrets, exec)
 }
 
-fn lock(work_root: &Path) -> Result<crate::cutover_wizard::lock::SessionLock> {
+pub(super) fn lock(work_root: &Path) -> Result<crate::cutover_wizard::lock::SessionLock> {
     acquire_lock_file(
         work_root,
         LOCK_FILE,
@@ -222,7 +222,7 @@ fn lock(work_root: &Path) -> Result<crate::cutover_wizard::lock::SessionLock> {
     )
 }
 
-fn existing_run(work_root: &Path) -> Result<AutopilotRun> {
+pub(super) fn existing_run(work_root: &Path) -> Result<AutopilotRun> {
     load_run(work_root)?.ok_or_else(|| {
         MigrateError::GateBlocked(format!("no automatic upgrade run in {}", work_root.display()))
     })

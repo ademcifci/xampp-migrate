@@ -79,6 +79,9 @@ pub fn run() {
             autopilot_commands::autopilot_resume,
             autopilot_commands::autopilot_continue_after_tests,
             autopilot_commands::autopilot_config_differences,
+            autopilot_commands::autopilot_list_cutover_tasks,
+            autopilot_commands::autopilot_rehearse_cutover,
+            autopilot_commands::autopilot_upgrade,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

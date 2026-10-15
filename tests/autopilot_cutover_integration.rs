@@ -1,0 +1,130 @@
+//! The automatic upgrade's cutover phase through the real executor and the
+//! real wizard steps, as a rehearsal: no authorization, so every production
+//! step must take its dry-run path. The production folder doesn't exist,
+//! which also proves none of them touched it. (The orchestrator's live-mode
+//! logic is covered by unit tests in src/autopilot/cutover.rs, which can
+//! create an authorization; tests here can't, by design.)
+//!
+//! The health baseline step does read-only HTTP and MariaDB probes against
+//! localhost; it changes nothing.
+
+use std::path::PathBuf;
+
+use chrono::Utc;
+use xampp_migrate::autopilot::{
+    load_run, start_cutover, AutopilotInputs, AutopilotRun, CutoverOutcome, CutoverState, CutoverTask,
+    RunState, TaskStatus,
+};
+use xampp_migrate::cutover_wizard::{
+    load_session, save_session, start_session, StepOutcome, StepRecord, WizardStepId,
+};
+
+struct Fixture {
+    root: PathBuf,
+    work: PathBuf,
+    production: PathBuf,
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+/// A finished preparation: run file, wizard session with a completed
+/// Assembly preview, and a config differences report.
+fn prepared(tag: &str) -> Fixture {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!("xampp-migrate-it-cutover-{tag}-{nanos}"));
+    let work = root.join("work");
+    let production = root.join("xampp-does-not-exist");
+    let rollback = root.join("xampp-original");
+    std::fs::create_dir_all(&work).unwrap();
+
+    let mut session =
+        start_session(work.clone(), production.clone(), "9.9.9".into(), rollback.clone(), false, false).unwrap();
+    session.history.push(StepRecord {
+        step: WizardStepId::AssemblyPreview,
+        outcome: StepOutcome::Completed,
+        at: Utc::now(),
+        summary: "fixture".into(),
+        report_path: None,
+    });
+    save_session(&session).unwrap();
+    let diff = xampp_migrate::config_diff::ConfigDifferences::default();
+    xampp_migrate::config_diff::save(&diff, &work.join("cutover-wizard").join("config-differences.json")).unwrap();
+
+    let mut run = AutopilotRun::new(AutopilotInputs {
+        work_root: work.clone(),
+        production_root: production.clone(),
+        rollback_root: rollback,
+        staged_version: "9.9.9".into(),
+        archive_path: None,
+        databases: vec![],
+        exclude_databases: vec![],
+        allow_partial_backup: false,
+        wordpress_sites: vec![],
+        preserve_acls: false,
+        keep_test_stack_running: false,
+    });
+    run.state = RunState::ReadyForReview;
+    std::fs::write(
+        xampp_migrate::autopilot::run_path(&work),
+        serde_json::to_string_pretty(&run).unwrap(),
+    )
+    .unwrap();
+    Fixture { root, work, production }
+}
+
+#[test]
+fn rehearsal_runs_the_real_steps_as_dry_runs_and_changes_nothing() {
+    let f = prepared("rehearsal");
+    let outcome = start_cutover(&f.work, None).unwrap();
+    assert_eq!(outcome, CutoverOutcome::Rehearsed);
+
+    let c = load_run(&f.work).unwrap().unwrap().cutover.unwrap();
+    assert!(c.rehearsal);
+    assert_eq!(c.state, CutoverState::Completed);
+    assert!(!c.point_of_no_return_passed);
+    // Production was never started live, so there's nothing to check after.
+    assert_eq!(c.record(CutoverTask::HealthCheck).status, TaskStatus::Skipped);
+
+    let session = load_session(&f.work).unwrap();
+    for step in [
+        WizardStepId::StopProductionServices,
+        WizardStepId::ColdDbSnapshot,
+        WizardStepId::PromoteTree,
+        WizardStepId::ValidateProduction,
+        WizardStepId::StartProductionServices,
+    ] {
+        let rec = session.history.iter().rev().find(|r| r.step == step).unwrap();
+        assert!(matches!(rec.outcome, StepOutcome::DryRun), "{step:?}: {:?}", rec.outcome);
+    }
+    assert!(!session.promote_live_completed);
+    assert!(!f.production.exists());
+    assert!(!f.root.join("xampp-original").exists());
+    assert!(!f.work.join("cutover-wizard-session.lock").exists());
+}
+
+#[test]
+fn a_reset_session_is_refused_before_anything_runs() {
+    let f = prepared("reset-session");
+    // Advanced mode's "Start / reset session" throws the preview away.
+    let session = load_session(&f.work).unwrap();
+    start_session(
+        f.work.clone(),
+        session.production_root,
+        "9.9.9".into(),
+        session.rollback_root,
+        false,
+        false,
+    )
+    .unwrap();
+    let err = start_cutover(&f.work, None).unwrap_err();
+    assert!(err.to_string().contains("hasn't been assembled"), "{err}");
+    let run = load_run(&f.work).unwrap().unwrap();
+    assert!(run.cutover.is_none());
+}

@@ -14,6 +14,6 @@ pub use safety::{
 };
 pub use session::{
     CutoverWizardSession, StepOutcome, StepRecord, WizardStepId, ensure_session, load_session,
-    parse_step_id, save_session, session_path, start_session,
+    parse_step_id, save_session, session_path, start_session, step_completed,
 };
 pub use steps::{StepDescription, StepRunReport, WizardContext, list_step_descriptions, run_step};

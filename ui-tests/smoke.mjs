@@ -458,6 +458,30 @@ async function autopilotMock(cmd, args, state) {
     { id: "apache_smoke_test", title: "Check the test web server responds" },
     { id: "pause_for_manual_testing", title: "Wait while you try the sites on the test stack" },
   ];
+  const cutoverTasks = [
+    { id: "review_config_differences", title: "Confirm the settings that won't carry over" },
+    { id: "capture_health_baseline", title: "Check your sites before the upgrade" },
+    { id: "stop_production_services", title: "Stop Apache and MariaDB" },
+    { id: "cold_db_snapshot", title: "Copy the database files" },
+    { id: "promote_tree", title: "Swap in the new version" },
+    { id: "validate_production", title: "Check the new configuration" },
+    { id: "start_production_services", title: "Start Apache and MariaDB" },
+    { id: "health_check", title: "Check your sites after the upgrade" },
+    { id: "complete", title: "Finish" },
+  ];
+  // statuses: one letter per cutover task (d=done p=pending f=failed s=skipped).
+  const letters = { d: "done", p: "pending", f: "failed", s: "skipped", c: "cancelled" };
+  const makeCutover = (cutoverState, codes, { rehearsal = false, messages = {}, ponr = false, note = "" } = {}) => ({
+    rehearsal,
+    started_at: new Date().toISOString(),
+    state: cutoverState,
+    tasks: cutoverTasks.map((t, i) => ({ task: t.id, status: letters[codes[i]], message: messages[t.id] || "" })),
+    point_of_no_return_passed: ponr,
+    services_note: note,
+  });
+  if (!state.cutover && state.launchCutover) {
+    state.cutover = makeCutover(...state.launchCutover);
+  }
   const makeRun = (runState, statuses, messages = {}) => ({
     id: "20261016-090000",
     created_at: "2026-10-16T09:00:00Z",
@@ -465,7 +489,9 @@ async function autopilotMock(cmd, args, state) {
     state: runState,
     tasks: tasks.map((t, i) => ({ task: t.id, status: statuses[i], message: messages[t.id] || "" })),
     downtime_estimate: runState === "ready_for_review" ? { estimated_seconds: 250, note: "Rough." } : null,
+    cutover: state.cutover ?? null,
   });
+  const prepared = () => makeRun("ready_for_review", ["done", "done", "done", "skipped"]);
   const smokeOk = { apache_smoke_test: "Test web server answered at http://127.0.0.1:8080/" };
   const emit = (payload) =>
     window.__callbacks?.[state.progressHandler]?.({ event: "job-progress", id: 1, payload });
@@ -543,6 +569,47 @@ async function autopilotMock(cmd, args, state) {
       state.continued = true;
       state.currentRun = makeRun("ready_for_review", ["done", "done", "done", "done"], smokeOk);
       return state.currentRun;
+    case "autopilot_list_cutover_tasks":
+      return cutoverTasks;
+    case "get_elevation_status":
+      return state.elevated ?? false;
+    case "relaunch_elevated":
+      state.relaunched = true;
+      return null;
+    case "autopilot_rehearse_cutover":
+      state.rehearsed = true;
+      state.cutover = makeCutover("completed", "dddddddsd", { rehearsal: true });
+      state.currentRun = prepared();
+      return state.currentRun;
+    case "autopilot_upgrade": {
+      state.upgradeArgs = args;
+      // Through "Swap in the new version", then wait for the test.
+      for (const t of cutoverTasks.slice(0, 5)) emit(t.title);
+      while (!state.release) await new Promise((r) => setTimeout(r, 50));
+      const outcome = state.upgradeOutcome || "completed";
+      if (outcome === "failed") {
+        state.cutover = makeCutover("failed", "dddfppppp", {
+          messages: { cold_db_snapshot: "port 3306 is in use" },
+          note: "mysql and Apache2.4 were started again; production wasn't changed",
+        });
+        state.currentRun = prepared();
+        throw new Error("port 3306 is in use");
+      }
+      if (outcome === "needs_rollback") {
+        state.cutover = makeCutover("needs_rollback", "dddddfppp", {
+          messages: { validate_production: "httpd -t failed: syntax error" },
+          ponr: true,
+        });
+        state.currentRun = prepared();
+        throw new Error("httpd -t failed: syntax error");
+      }
+      state.cutover = makeCutover("completed", "ddddddddd", {
+        messages: { health_check: "No regressions: 3 of 3 URL(s) answering, MariaDB responding" },
+        ponr: true,
+      });
+      state.currentRun = prepared();
+      return state.currentRun;
+    }
     case "autopilot_config_differences":
       return {
         summary: "x", not_carried_over: 1,
@@ -672,7 +739,7 @@ async function testAutopilotClickThrough(browser) {
   check("start sends the chosen WordPress sites", JSON.stringify(started?.inputs?.wordpress_sites) === '["blog"]');
   check("start sends the password", started?.dbPassword === "pw");
 
-  check("finished run opens the results page", (await apTitle(page)) === "Ready to upgrade");
+  check("finished run opens the results page", (await apTitle(page)) === "Test results");
   check("results show the smoke test", (await page.textContent("#ap-summary")).includes("answered at"));
   check("results show the downtime estimate", (await page.textContent("#ap-summary")).includes("About 5 minute(s)"));
   check("results list settings that won't carry over", (await page.textContent("#ap-differences")).includes("memory_limit changes from 512M to 128M"));
@@ -719,7 +786,7 @@ async function testAutopilotCancelAndResume(browser) {
   await page.click("#ap-continue-tests");
   await page.waitForTimeout(400);
   check("continue carries on after testing", (await mockState(page)).continued === true);
-  check("then shows the results", (await apTitle(page)) === "Ready to upgrade");
+  check("then shows the results", (await apTitle(page)) === "Test results");
 
   await page.close();
 }
@@ -740,6 +807,136 @@ async function testAutopilotResumeOnLaunch(browser) {
   check("resume sends the re-entered password", (await mockState(page)).resumeArgs?.dbPassword === "secret");
   check("resumed run reaches the test page", (await apTitle(page)) === "Try the test copy");
 
+  await page.close();
+}
+
+// Opens straight on page 9: a run that finished preparation.
+const readyRun = { launchRun: ["ready_for_review", ["done", "done", "done", "skipped"]] };
+
+async function testUpgradeConfirmation(browser) {
+  console.log("Automatic upgrade: confirm page, administrator rights, typed confirmation");
+  let page = await openAutopilotPage(browser, { ...readyRun, elevated: false });
+  check("a prepared run opens on Ready to upgrade", (await apTitle(page)) === "Ready to upgrade");
+  check("it's step 9 of 10", (await page.textContent("#ap-step-badge")) === "Step 9 of 10");
+  check("summary names the rollback folder", (await page.textContent("#ap-confirm-summary")).includes("D:\\xampp-before-upgrade"));
+  check("summary shows the downtime estimate", (await page.textContent("#ap-confirm-summary")).includes("About 5 minute(s)"));
+  check("steps are listed", (await page.$$eval("#ap-confirm-steps li", (l) => l.length)) === 9);
+  check("not elevated: asks for administrator rights", await page.isVisible("#ap-admin-needed"));
+  check("not elevated: no Upgrade now", await page.isHidden("#ap-upgrade"));
+  await page.click("#ap-relaunch");
+  await page.waitForTimeout(200);
+  check("Restart as administrator relaunches", (await mockState(page)).relaunched === true);
+  await page.close();
+
+  page = await openAutopilotPage(browser, { ...readyRun, elevated: true, release: true });
+  check("elevated: confirmation shown", await page.isVisible("#ap-upgrade"));
+  check("expected folder is spelled out", (await page.textContent("#ap-confirm-path-expected")) === "D:\\xampp");
+
+  await page.click("#ap-upgrade");
+  await page.waitForTimeout(200);
+  check("unreviewed settings block the upgrade", await page.isVisible("#ap-reviewed-error"));
+  check("empty folder blocks the upgrade", await page.isVisible("#ap-confirm-path-error"));
+  check("focus moves to the first problem", (await focusedId(page)) === "ap-reviewed");
+  check("nothing was started", (await mockState(page)).upgradeArgs === undefined);
+
+  await page.check("#ap-reviewed");
+  await page.fill("#ap-confirm-path", "D:\\xampp2");
+  await page.click("#ap-upgrade");
+  await page.waitForTimeout(200);
+  check("a different folder is refused", (await page.textContent("#ap-confirm-path-error")).includes("doesn't match"));
+  check("still nothing started", (await mockState(page)).upgradeArgs === undefined);
+
+  // Harmless spelling differences are accepted, as in the backend.
+  await page.fill("#ap-confirm-path", "d:/xampp/");
+  await page.click("#ap-upgrade");
+  await page.waitForTimeout(400);
+  check("upgrade sent the typed folder", (await mockState(page)).upgradeArgs?.typedPath === "d:/xampp/");
+  await page.close();
+}
+
+async function testUpgradeRun(browser) {
+  console.log("Automatic upgrade: point of no return, success");
+  const page = await openAutopilotPage(browser, { ...readyRun, elevated: true, release: false });
+  await page.check("#ap-reviewed");
+  await page.fill("#ap-confirm-path", "D:\\xampp");
+  await page.click("#ap-upgrade");
+  await page.waitForTimeout(400);
+
+  check("upgrading page shown", (await apTitle(page)) === "Upgrading");
+  check("it's step 10 of 10", (await page.textContent("#ap-step-badge")) === "Step 10 of 10");
+  check("the typed folder is cleared", (await page.inputValue("#ap-confirm-path")) === "");
+  check("the swap is marked in progress", (await page.textContent("#ap-cutover-tasks li[aria-current=step]"))?.includes("Swap in the new version"));
+  check("point of no return shown", await page.isVisible("#ap-ponr"));
+  check("cancel disabled past the point of no return", await page.isDisabled("#ap-cancel"));
+  check("point of no return announced", (await page.textContent("#ap-live")).includes("can't be cancelled"));
+
+  await page.evaluate(() => (window.__mockState.release = true));
+  await page.waitForTimeout(400);
+  check("success reported", (await page.textContent("#ap-cutover-outcome-text")).includes("8.2.12 is installed and running"));
+  check("success includes the health check", (await page.textContent("#ap-cutover-outcome-text")).includes("No regressions"));
+  check("success says where the old install is", (await page.textContent("#ap-cutover-outcome-text")).includes("D:\\xampp-before-upgrade"));
+  check("focus moves to the outcome", (await focusedId(page)) === "ap-cutover-outcome-text");
+  check("no rollback offered after success", await page.isHidden("#ap-cutover-wizard"));
+  await page.close();
+}
+
+async function testUpgradeRehearsal(browser) {
+  console.log("Automatic upgrade: rehearsal");
+  const page = await openAutopilotPage(browser, { ...readyRun, elevated: false });
+  // No administrator rights or confirmation needed to rehearse.
+  await page.click("#ap-rehearse");
+  await page.waitForTimeout(400);
+  check("rehearsal ran", (await mockState(page)).rehearsed === true);
+  check("rehearsal has its own title", (await apTitle(page)) === "Rehearsing the upgrade");
+  check("rehearsal says nothing changed", (await page.textContent("#ap-cutover-outcome-text")).includes("Nothing was changed"));
+  await page.click("#ap-cutover-back");
+  await page.waitForTimeout(200);
+  check("back to Ready to upgrade", (await apTitle(page)) === "Ready to upgrade");
+  await page.close();
+}
+
+async function testUpgradeFailures(browser) {
+  console.log("Automatic upgrade: failure before and after the swap");
+  let page = await openAutopilotPage(browser, { ...readyRun, elevated: true, release: true, upgradeOutcome: "failed" });
+  await page.check("#ap-reviewed");
+  await page.fill("#ap-confirm-path", "D:\\xampp");
+  await page.click("#ap-upgrade");
+  await page.waitForTimeout(400);
+  const early = await page.textContent("#ap-cutover-outcome-text");
+  check("early failure names the step", early.includes("stopped at “Copy the database files”: port 3306 is in use"));
+  check("early failure says nothing changed", early.includes("wasn't changed"));
+  check("services restart reported", (await page.textContent("#ap-cutover-services")).includes("started again"));
+  check("early failure offers to try again", await page.isVisible("#ap-cutover-back"));
+  check("early failure doesn't offer rollback", await page.isHidden("#ap-cutover-wizard"));
+  await page.close();
+
+  page = await openAutopilotPage(browser, { ...readyRun, elevated: true, release: true, upgradeOutcome: "needs_rollback" });
+  await page.check("#ap-reviewed");
+  await page.fill("#ap-confirm-path", "D:\\xampp");
+  await page.click("#ap-upgrade");
+  await page.waitForTimeout(400);
+  const late = await page.textContent("#ap-cutover-outcome-text");
+  check("late failure names the step", late.includes("“Check the new configuration”: httpd -t failed: syntax error. Your old XAMPP"));
+  check("late failure says where the old install is", late.includes("moved to D:\\xampp-before-upgrade"));
+  check("late failure warns not to start services", late.includes("Don't start Apache or MariaDB by hand"));
+  check("late failure offers rollback", await page.isVisible("#ap-cutover-wizard"));
+  check("late failure doesn't offer to try again", await page.isHidden("#ap-cutover-back"));
+  await page.click("#ap-cutover-wizard");
+  await page.waitForTimeout(300);
+  check("rollback opens the cutover wizard", (await page.textContent("#step-title")) === "Cutover wizard");
+  await page.close();
+}
+
+async function testUpgradeNeedsRollbackOnLaunch(browser) {
+  console.log("Automatic upgrade: a failed swap reopens on launch");
+  const page = await openAutopilotPage(browser, {
+    ...readyRun,
+    launchCutover: ["needs_rollback", "dddddfppp", { messages: { validate_production: "httpd -t failed" }, ponr: true }],
+  });
+  check("opens on the upgrade page", (await apTitle(page)) === "Upgrading");
+  check("explains it needs a rollback", (await page.textContent("#ap-cutover-outcome-text")).includes("Roll back"));
+  check("offers the cutover wizard", await page.isVisible("#ap-cutover-wizard"));
+  check("no confirmation offered", await page.isHidden("#ap-upgrade"));
   await page.close();
 }
 
@@ -781,6 +978,11 @@ async function main() {
       await testAutopilotClickThrough(browser);
       await testAutopilotCancelAndResume(browser);
       await testAutopilotResumeOnLaunch(browser);
+      await testUpgradeConfirmation(browser);
+      await testUpgradeRun(browser);
+      await testUpgradeRehearsal(browser);
+      await testUpgradeFailures(browser);
+      await testUpgradeNeedsRollbackOnLaunch(browser);
     } finally {
       await browser.close();
     }

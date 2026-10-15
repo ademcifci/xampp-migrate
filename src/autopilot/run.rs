@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use crate::error::{MigrateError, Result};
 
+use super::cutover::CutoverTask;
 use super::prepare::PrepareTask;
 
 const RUN_FILE: &str = "autopilot-run.json";
@@ -96,6 +97,89 @@ pub struct DowntimeEstimate {
     pub note: String,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CutoverState {
+    Running,
+    Completed,
+    /// Stopped before the point of no return; production was left as it
+    /// was (services restarted if they had been stopped).
+    Failed,
+    Cancelled,
+    /// Stopped after production was renamed away: it needs a rollback.
+    NeedsRollback,
+    /// The app closed or crashed while the cutover was running.
+    Interrupted,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CutoverRecord {
+    pub task: CutoverTask,
+    pub status: TaskStatus,
+    #[serde(default)]
+    pub started_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub finished_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub message: String,
+}
+
+/// The cutover phase of a run. The authorization that allowed it is never
+/// stored here (or anywhere): it lives only for the call that runs it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CutoverRun {
+    /// Every production step ran as a dry run; nothing was changed.
+    pub rehearsal: bool,
+    pub started_at: DateTime<Utc>,
+    #[serde(default)]
+    pub finished_at: Option<DateTime<Utc>>,
+    pub state: CutoverState,
+    pub tasks: Vec<CutoverRecord>,
+    #[serde(default)]
+    pub point_of_no_return_passed: bool,
+    /// What happened to the original services after a failure that
+    /// stopped them; empty if they were never stopped.
+    #[serde(default)]
+    pub services_note: String,
+}
+
+impl CutoverRun {
+    pub fn new(rehearsal: bool) -> Self {
+        Self {
+            rehearsal,
+            started_at: Utc::now(),
+            finished_at: None,
+            state: CutoverState::Running,
+            tasks: CutoverTask::all_in_order()
+                .iter()
+                .map(|t| CutoverRecord {
+                    task: *t,
+                    status: TaskStatus::Pending,
+                    started_at: None,
+                    finished_at: None,
+                    message: String::new(),
+                })
+                .collect(),
+            point_of_no_return_passed: false,
+            services_note: String::new(),
+        }
+    }
+
+    pub fn record(&self, task: CutoverTask) -> &CutoverRecord {
+        self.tasks
+            .iter()
+            .find(|r| r.task == task)
+            .expect("every cutover task has a record")
+    }
+
+    pub(crate) fn record_mut(&mut self, task: CutoverTask) -> &mut CutoverRecord {
+        self.tasks
+            .iter_mut()
+            .find(|r| r.task == task)
+            .expect("every cutover task has a record")
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AutopilotRun {
     pub id: String,
@@ -108,6 +192,9 @@ pub struct AutopilotRun {
     pub tests_reviewed: bool,
     #[serde(default)]
     pub downtime_estimate: Option<DowntimeEstimate>,
+    /// The latest cutover attempt or rehearsal, once preparation is done.
+    #[serde(default)]
+    pub cutover: Option<CutoverRun>,
 }
 
 impl AutopilotRun {
@@ -132,6 +219,7 @@ impl AutopilotRun {
                 .collect(),
             tests_reviewed: false,
             downtime_estimate: None,
+            cutover: None,
         }
     }
 
@@ -174,6 +262,13 @@ pub fn load_run(work_root: &Path) -> Result<Option<AutopilotRun>> {
     }
     if run.state == RunState::Preparing && run.tasks.iter().any(|r| r.status == TaskStatus::Failed) {
         run.state = RunState::Failed;
+    }
+    if let Some(c) = run.cutover.as_mut().filter(|c| c.state == CutoverState::Running) {
+        c.state = CutoverState::Interrupted;
+        for r in c.tasks.iter_mut().filter(|r| r.status == TaskStatus::Running) {
+            r.status = TaskStatus::Failed;
+            r.message = "interrupted (the app closed or crashed while this was running)".into();
+        }
     }
     Ok(Some(run))
 }

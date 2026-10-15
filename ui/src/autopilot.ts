@@ -1,4 +1,4 @@
-// Automatic (installer-style) upgrade: pages 1-8 of
+// Automatic (installer-style) upgrade: pages 1-10 of
 // docs/AUTOMATED_MODE_PLAN.md §2.2, plus a Resume page. The work happens in
 // the library's autopilot module; this only collects inputs and shows
 // progress and results.
@@ -30,6 +30,17 @@ type TaskRecord = {
 
 type RunState = "preparing" | "paused_for_tests" | "ready_for_review" | "failed" | "cancelled";
 
+type CutoverState = "running" | "completed" | "failed" | "cancelled" | "needs_rollback" | "interrupted";
+
+type CutoverRun = {
+  rehearsal: boolean;
+  started_at: string;
+  state: CutoverState;
+  tasks: TaskRecord[];
+  point_of_no_return_passed: boolean;
+  services_note: string;
+};
+
 export type AutopilotRun = {
   id: string;
   created_at: string;
@@ -37,6 +48,7 @@ export type AutopilotRun = {
   state: RunState;
   tasks: TaskRecord[];
   downtime_estimate: { estimated_seconds: number; note: string } | null;
+  cutover?: CutoverRun | null;
 };
 
 type TaskTitle = { id: string; title: string };
@@ -73,6 +85,8 @@ type PageId =
   | "preflight"
   | "preparing"
   | "results"
+  | "confirm"
+  | "upgrading"
   | "resume";
 
 /** The numbered installer pages; Resume sits outside the sequence. */
@@ -85,6 +99,8 @@ const PAGES: { id: PageId; title: string }[] = [
   { id: "preflight", title: "Pre-flight checks" },
   { id: "preparing", title: "Preparing" },
   { id: "results", title: "Test results" },
+  { id: "confirm", title: "Ready to upgrade" },
+  { id: "upgrading", title: "Upgrading" },
 ];
 /** Back works up to here; from Preparing on the flow is forward-only. */
 const LAST_INPUT_PAGE: PageId = "preflight";
@@ -112,6 +128,10 @@ const SUMMARY_TASKS: { task: string; label: string }[] = [
   { task: "wizard_preflight_gates", label: "Pre-flight gates" },
   { task: "rehearse", label: "Cutover checklist" },
 ];
+
+/** Cutover task whose start is treated as the point of no return: the
+ *  UI stops offering Cancel there (the backend ignores it after the swap). */
+const PROMOTE_TASK = "promote_tree";
 
 const APP_TITLE = "XAMPP Migrate";
 const TEST_SITE_BASE = "http://127.0.0.1:8080/";
@@ -142,6 +162,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
   // Held in memory for this session only, like the rest of the app.
   let dbPassword = "";
   let taskTitles: TaskTitle[] = [];
+  let cutoverTitles: TaskTitle[] = [];
   let run: AutopilotRun | null = null;
   let preflight: PreflightResult | null = null;
   let databasesFound: string[] | null = null;
@@ -166,7 +187,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
   function pageTitle(id: PageId): string {
     if (id === "resume") return "Resume the upgrade";
     if (id === "results" && run?.state === "paused_for_tests") return "Try the test copy";
-    if (id === "results" && run?.state === "ready_for_review") return "Ready to upgrade";
+    if (id === "upgrading" && run?.cutover?.rehearsal) return "Rehearsing the upgrade";
     return PAGES.find((p) => p.id === id)!.title;
   }
 
@@ -201,6 +222,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     if (id === "options") renderOptions();
     if (id === "preflight") await runChecks();
     if (id === "results") await renderResults();
+    if (id === "confirm") await renderConfirm();
   }
 
   function clearErrors() {
@@ -276,23 +298,34 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     if (!busy) return;
     jobMessage = message;
     renderJobProgress();
-    if (page !== "preparing") return;
-    // The orchestrator reports each task's title as it starts it.
-    const index = taskTitles.findIndex((t) => t.title === message);
+    const cutoverPage = page === "upgrading";
+    if (page !== "preparing" && !cutoverPage) return;
+    const titles = cutoverPage ? cutoverTitles : taskTitles;
+    const records = cutoverPage ? run?.cutover?.tasks : run?.tasks;
+    // The orchestrators report each task's title as they start it.
+    const index = titles.findIndex((t) => t.title === message);
     if (index < 0 || index === currentTaskIndex) return;
     currentTaskIndex = index;
-    if (run) {
-      for (const rec of run.tasks) {
-        if (rec.status === "running") rec.status = "done";
-      }
-      const rec = run.tasks.find((r) => r.task === taskTitles[index].id);
-      if (rec) {
-        rec.status = "running";
-        rec.message = "";
-      }
+    for (const rec of records ?? []) {
+      if (rec.status === "running") rec.status = "done";
     }
-    renderTasks();
-    $("ap-live").textContent = `Task ${index + 1} of ${taskTitles.length}: ${message}`;
+    const rec = records?.find((r) => r.task === titles[index].id);
+    if (rec) {
+      rec.status = "running";
+      rec.message = "";
+    }
+    let announcement = `Task ${index + 1} of ${titles.length}: ${message}`;
+    if (cutoverPage) {
+      renderCutoverTasks();
+      if (titles[index].id === PROMOTE_TASK && !run?.cutover?.rehearsal) {
+        $("ap-ponr").hidden = false;
+        button("ap-cancel").disabled = true;
+        announcement += ". The upgrade can't be cancelled from here.";
+      }
+    } else {
+      renderTasks();
+    }
+    $("ap-live").textContent = announcement;
   }
 
   // ---- inputs ------------------------------------------------------------
@@ -592,11 +625,15 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
   }
 
   function renderTasks() {
-    const list = $("ap-tasks");
+    renderTaskList("ap-tasks", "ap-task-count", taskTitles, run?.tasks);
+  }
+
+  function renderTaskList(listId: string, countId: string, titles: TaskTitle[], records?: TaskRecord[]) {
+    const list = $(listId);
     list.replaceChildren();
     let finished = 0;
-    taskTitles.forEach((t, index) => {
-      const rec = run?.tasks.find((r) => r.task === t.id);
+    titles.forEach((t, index) => {
+      const rec = records?.find((r) => r.task === t.id);
       const status: TaskStatus = rec?.status ?? "pending";
       if (status === "done" || status === "skipped") finished++;
       const li = document.createElement("li");
@@ -618,7 +655,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
       if (status === "running") currentTaskIndex = index;
       list.appendChild(li);
     });
-    $("ap-task-count").textContent = `${finished} of ${taskTitles.length} tasks finished`;
+    $(countId).textContent = `${finished} of ${titles.length} tasks finished`;
   }
 
   /** Runs a preparation call, then shows where the run ended up. */
@@ -726,21 +763,13 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
 
     const dl = $("ap-summary");
     dl.replaceChildren();
-    const row = (label: string, value: string) => {
-      const dt = document.createElement("dt");
-      dt.textContent = label;
-      const dd = document.createElement("dd");
-      dd.textContent = value;
-      dl.append(dt, dd);
-    };
     for (const { task, label } of SUMMARY_TASKS) {
       const rec = run?.tasks.find((r) => r.task === task);
-      if (rec?.message) row(label, rec.message);
+      if (rec?.message) summaryRow(dl, label, rec.message);
     }
     const estimate = run?.downtime_estimate;
     if (estimate) {
-      const minutes = Math.max(1, Math.ceil(estimate.estimated_seconds / 60));
-      row("Estimated downtime", `About ${minutes} minute(s). ${estimate.note}`);
+      summaryRow(dl, "Estimated downtime", `About ${downtimeMinutes()} minute(s). ${estimate.note}`);
     }
 
     const box = $("ap-differences");
@@ -774,6 +803,229 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
       box.appendChild(ul);
     }
     p(`Full report: ${diff.report_path}`);
+  }
+
+
+  function summaryRow(dl: HTMLElement, label: string, value: string) {
+    const dt = document.createElement("dt");
+    dt.textContent = label;
+    const dd = document.createElement("dd");
+    dd.textContent = value;
+    dl.append(dt, dd);
+  }
+
+  function downtimeMinutes(): number | null {
+    const estimate = run?.downtime_estimate;
+    return estimate ? Math.max(1, Math.ceil(estimate.estimated_seconds / 60)) : null;
+  }
+
+  // ---- page 9: ready to upgrade -------------------------------------------
+
+  async function loadCutoverTitles() {
+    if (!cutoverTitles.length) cutoverTitles = await invoke<TaskTitle[]>("autopilot_list_cutover_tasks");
+  }
+
+  async function renderConfirm() {
+    await loadCutoverTitles();
+    const i = current();
+    const dl = $("ap-confirm-summary");
+    dl.replaceChildren();
+    summaryRow(dl, "XAMPP folder", i.production_root);
+    summaryRow(dl, "New version", i.staged_version);
+    summaryRow(dl, "Your current install moves to", i.rollback_root);
+    const minutes = downtimeMinutes();
+    summaryRow(dl, "Estimated downtime", minutes ? `About ${minutes} minute(s)` : "Not measured");
+    const steps = $("ap-confirm-steps");
+    steps.replaceChildren();
+    for (const t of cutoverTitles) {
+      const li = document.createElement("li");
+      li.textContent = t.title;
+      steps.appendChild(li);
+    }
+    $("ap-confirm-path-expected").textContent = i.production_root;
+    const elevated = await invoke<boolean>("get_elevation_status").catch(() => false);
+    $("ap-admin-needed").hidden = !!elevated;
+    $("ap-authorize").hidden = !elevated;
+  }
+
+  /** Same comparison as the backend's ProductionAuthorization, so a typo
+   *  is caught here instead of after the page has moved on. */
+  function normalizePath(raw: string): string {
+    return raw.trim().replace(/^"+|"+$/g, "").replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
+  }
+
+  async function upgrade() {
+    clearErrors();
+    const typed = field("ap-confirm-path").value;
+    const invalid: string[] = [];
+    if (!field("ap-reviewed").checked) {
+      setFieldError("ap-reviewed", "Confirm you've reviewed the settings that won't carry over.");
+      invalid.push("ap-reviewed");
+    }
+    if (!typed.trim()) {
+      setFieldError("ap-confirm-path", "Type the XAMPP folder to confirm the upgrade.");
+      invalid.push("ap-confirm-path");
+    } else if (normalizePath(typed) !== normalizePath(current().production_root)) {
+      setFieldError("ap-confirm-path", `That doesn't match. Type ${current().production_root}.`);
+      invalid.push("ap-confirm-path");
+    }
+    if (invalid.length) {
+      field(invalid[0]).focus();
+      return;
+    }
+    const minutes = downtimeMinutes();
+    const ok = await ask(
+      `Upgrade now? Apache and MariaDB will be stopped${minutes ? ` for about ${minutes} minute(s)` : ""} ` +
+        "while the new version is swapped in.",
+      { title: "Upgrade now?", kind: "warning", okLabel: "Upgrade now", cancelLabel: "Cancel" },
+    );
+    if (!ok) return;
+    field("ap-confirm-path").value = "";
+    await runCutover(() => invoke<AutopilotRun>("autopilot_upgrade", { typedPath: typed }), false);
+  }
+
+  async function relaunchElevated() {
+    const ok = await ask(
+      "Restart XAMPP Migrate as administrator? Windows will ask for permission, and the app opens " +
+        "this page again. You'll type the XAMPP folder again after it restarts.",
+      { title: "Restart as administrator?", kind: "warning", okLabel: "Restart", cancelLabel: "Cancel" },
+    );
+    if (!ok) return;
+    try {
+      await invoke("relaunch_elevated");
+    } catch (e) {
+      showError(`Couldn't restart as administrator: ${String(e)}`);
+    }
+  }
+
+  // ---- page 10: upgrading -------------------------------------------------
+
+  function renderCutoverTasks() {
+    renderTaskList("ap-cutover-tasks", "ap-cutover-count", cutoverTitles, run?.cutover?.tasks);
+  }
+
+  function freshCutover(rehearsal: boolean): CutoverRun {
+    return {
+      rehearsal,
+      started_at: new Date().toISOString(),
+      state: "running",
+      tasks: cutoverTitles.map((t) => ({ task: t.id, status: "pending", message: "" })),
+      point_of_no_return_passed: false,
+      services_note: "",
+    };
+  }
+
+  /** Runs a rehearsal or the upgrade, then shows how it ended. */
+  async function runCutover(call: () => Promise<AutopilotRun>, rehearsal: boolean) {
+    await loadCutoverTitles();
+    const startedAt = Date.now();
+    if (run) run.cutover = freshCutover(rehearsal);
+    showPage("upgrading");
+    $("ap-upgrading-lead").textContent = rehearsal
+      ? "Rehearsal: every step that would touch your XAMPP only checks what it would do. Nothing is changed."
+      : "Don't close the app or restart the computer until this finishes.";
+    $("ap-ponr").hidden = true;
+    $("ap-cutover-outcome").hidden = true;
+    currentTaskIndex = -1;
+    renderCutoverTasks();
+    setBusy(true, rehearsal ? "Starting the rehearsal…" : "Starting the upgrade…");
+    let error: string | null = null;
+    try {
+      run = await call();
+    } catch (e) {
+      error = String(e);
+      run = await invoke<AutopilotRun | null>("autopilot_get_run").catch(() => run);
+    } finally {
+      setBusy(false);
+    }
+    $("ap-ponr").hidden = true;
+    // A cutover record older than this attempt means it never started.
+    const c = run?.cutover;
+    const started = !!c && Date.parse(c.started_at) >= startedAt - 1000;
+    renderCutoverTasks();
+    showCutoverOutcome(started ? null : (error ?? "unknown error"), true);
+  }
+
+  function stoppedCutoverTask(c: CutoverRun): { title: string; rec: TaskRecord } | null {
+    const rec =
+      c.tasks.find((r) => r.status === "failed" || r.status === "cancelled") ??
+      c.tasks.find((r) => r.status === "running");
+    if (!rec) return null;
+    return { title: cutoverTitles.find((t) => t.id === rec.task)?.title ?? rec.task, rec };
+  }
+
+  /** Backend messages don't always end in punctuation. */
+  function sentence(text: string | undefined): string {
+    const t = (text ?? "").trim();
+    return !t || /[.!?]$/.test(t) ? t : `${t}.`;
+  }
+
+  /** `notStarted` is the error when the attempt never got going. */
+  function showCutoverOutcome(notStarted: string | null, moveFocus: boolean) {
+    const c = run?.cutover;
+    const i = current();
+    let text = "";
+    let offerBack = false;
+    let offerWizard = false;
+    if (notStarted || !c) {
+      text = `The upgrade didn't start: ${sentence(notStarted ?? "")} Nothing was changed.`;
+      offerBack = true;
+    } else {
+      const stop = stoppedCutoverTask(c);
+      const where = stop ? `“${stop.title}”` : "an unknown step";
+      const what = c.rehearsal ? "The rehearsal" : "The upgrade";
+      switch (c.state) {
+        case "completed":
+          if (c.rehearsal) {
+            text = "Rehearsal finished. Nothing was changed: every step that would touch your XAMPP only checked what it would do.";
+            offerBack = true;
+          } else {
+            const health = c.tasks.find((r) => r.task === "health_check")?.message;
+            text =
+              `XAMPP ${i.staged_version} is installed and running.${health ? ` ${sentence(health)}` : ""} ` +
+              `Your previous install is in ${i.rollback_root}. Keep it until you're sure everything works: ` +
+              "the cutover wizard's Rollback production can switch back to it.";
+          }
+          break;
+        case "cancelled":
+          text = `${what} was cancelled during ${where}. Your XAMPP wasn't changed.`;
+          offerBack = true;
+          break;
+        case "failed":
+          text = `${what} stopped at ${where}: ${sentence(stop?.rec.message)} Your XAMPP wasn't changed.`;
+          offerBack = true;
+          break;
+        case "needs_rollback":
+          text =
+            `The upgrade stopped at ${where}: ${sentence(stop?.rec.message)} Your old XAMPP had already been ` +
+            `moved to ${i.rollback_root}. Don't start Apache or MariaDB by hand. Roll back with the cutover ` +
+            "wizard's Rollback production, which puts your old install back.";
+          offerWizard = true;
+          break;
+        case "interrupted":
+          text =
+            `The upgrade was interrupted during ${where}, so your XAMPP may be partly changed. Don't start ` +
+            "Apache or MariaDB by hand. Open the cutover wizard and use Rollback production to put your old " +
+            "install back.";
+          offerWizard = true;
+          break;
+        case "running":
+          text = "The upgrade is still running in another window of this app.";
+          break;
+      }
+    }
+    const outcome = $("ap-cutover-outcome-text");
+    outcome.textContent = text;
+    const services = $("ap-cutover-services");
+    services.textContent = c?.services_note ?? "";
+    services.hidden = !c?.services_note;
+    button("ap-cutover-back").hidden = !offerBack;
+    button("ap-cutover-wizard").hidden = !offerWizard;
+    $("ap-cutover-outcome").hidden = false;
+    if (moveFocus) {
+      outcome.setAttribute("tabindex", "-1");
+      outcome.focus();
+    }
   }
 
   // ---- wiring ------------------------------------------------------------
@@ -887,6 +1139,21 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     ).catch((e) => showError(String(e)));
   });
   button("ap-open-wizard").addEventListener("click", () => host.openCutoverWizard());
+  button("ap-to-confirm").addEventListener("click", () => showPage("confirm"));
+  button("ap-confirm-back").addEventListener("click", () => showPage("results"));
+  button("ap-relaunch").addEventListener("click", () => {
+    relaunchElevated().catch((e) => showError(String(e)));
+  });
+  button("ap-upgrade").addEventListener("click", () => {
+    upgrade().catch((e) => showError(String(e)));
+  });
+  button("ap-rehearse").addEventListener("click", () => {
+    runCutover(() => invoke<AutopilotRun>("autopilot_rehearse_cutover"), true).catch((e) =>
+      showError(String(e)),
+    );
+  });
+  button("ap-cutover-back").addEventListener("click", () => showPage("confirm"));
+  button("ap-cutover-wizard").addEventListener("click", () => host.openCutoverWizard());
 
   return {
     async enter() {
@@ -902,8 +1169,24 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
       run = existing;
       inputs = { ...existing.inputs };
       writeInputs(inputs);
-      if (existing.state === "paused_for_tests" || existing.state === "ready_for_review") {
+      if (existing.state === "paused_for_tests") {
         showPage("results", false);
+        return;
+      }
+      if (existing.state === "ready_for_review") {
+        await loadCutoverTitles();
+        const c = existing.cutover;
+        // A live upgrade that finished or needs attention shows how it
+        // ended; otherwise (including after Restart as administrator) the
+        // next thing to do is confirm the upgrade.
+        if (c && !c.rehearsal && c.state !== "failed" && c.state !== "cancelled") {
+          showPage("upgrading", false);
+          $("ap-upgrading-lead").textContent = "";
+          renderCutoverTasks();
+          showCutoverOutcome(null, false);
+          return;
+        }
+        showPage("confirm", false);
         return;
       }
       const started = new Date(existing.created_at).toLocaleString();

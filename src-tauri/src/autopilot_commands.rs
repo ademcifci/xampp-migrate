@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use tauri::{AppHandle, State};
 use xampp_migrate::autopilot::{self, AutopilotInputs, AutopilotRun, Secrets};
 use xampp_migrate::config_diff::ConfigDifferences;
+use xampp_migrate::cutover_wizard::{ensure_session, ProductionAuthorization};
 
 use crate::commands::{map_err, run_job};
 use crate::settings_store;
@@ -171,6 +172,54 @@ pub fn autopilot_list_tasks() -> Vec<TaskTitle> {
         .iter()
         .map(|t| TaskTitle { id: *t, title: t.title() })
         .collect()
+}
+
+#[derive(Serialize)]
+pub struct CutoverTaskTitle {
+    pub id: autopilot::CutoverTask,
+    pub title: &'static str,
+}
+
+/// The cutover tasks in order. Progress events carry these titles.
+#[tauri::command]
+pub fn autopilot_list_cutover_tasks() -> Vec<CutoverTaskTitle> {
+    autopilot::CutoverTask::all_in_order()
+        .iter()
+        .map(|t| CutoverTaskTitle { id: *t, title: t.title() })
+        .collect()
+}
+
+/// Runs the cutover with every production step as a dry run.
+#[tauri::command]
+pub async fn autopilot_rehearse_cutover(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<AutopilotRun, String> {
+    let work_root = state.work_root();
+    run_job(app, &state, move || {
+        autopilot::start_cutover(&work_root, None).map_err(map_err)?;
+        reload(&work_root)
+    })
+    .await
+}
+
+/// The real upgrade. The typed path (plus administrator rights) creates the
+/// authorization here, and it's dropped when this call returns: never
+/// stored in the app state or on disk, so every attempt confirms again.
+#[tauri::command]
+pub async fn autopilot_upgrade(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    typed_path: String,
+) -> Result<AutopilotRun, String> {
+    let work_root = state.work_root();
+    let session = ensure_session(&work_root).map_err(map_err)?;
+    let authorization = ProductionAuthorization::by_confirmation(&typed_path, &session).map_err(map_err)?;
+    run_job(app, &state, move || {
+        autopilot::start_cutover(&work_root, Some(authorization)).map_err(map_err)?;
+        reload(&work_root)
+    })
+    .await
 }
 
 /// The run in the current work folder, if any: drives the Resume page.

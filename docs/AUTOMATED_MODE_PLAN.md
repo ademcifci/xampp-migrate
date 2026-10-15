@@ -1,6 +1,6 @@
 # Automated mode ("installer-style") — feasibility and plan
 
-**Status:** In progress. M0, M0b, M1, M3 done; M2 largely done; next is M4 (see "Where we're up to")
+**Status:** In progress. M0, M0b, M1, M3, M4 done; M2 largely done; next is M5 (see "Where we're up to")
 **Date:** 2026-10-15 (plan written), last updated 2026-10-16
 **Applies to:** xampp-migrate v0.7.2
 
@@ -19,6 +19,7 @@ Start here when picking this up in a new session.
 | **M0b** (Q4) | vhosts carried over; `config-differences.json` report; required **Review config differences** wizard step | `8e2b756` |
 | **M1** | `src/autopilot/`: preparation-phase orchestrator with a persisted run file, resume, pause for manual testing, cancel, crash recovery, run lock, input validation, downtime estimate | `50c9d4d` |
 | **M2** | Mostly covered by the §3.5 work. Per-file progress counts were dropped on purpose (robocopy runs with `/NFL` and the safety checks parse its logs), so progress is per phase plus elapsed time | `0128b7b` |
+| **M4** | `src/autopilot/cutover.rs`: cutover orchestrator over the remaining wizard steps, with rehearsal (no authorization, everything dry-runs) and live modes; pages 9 (Ready to upgrade: summary, administrator check + Restart as administrator, reviewed checkbox, typed confirmation, Rehearse first) and 10 (Upgrading: progress, point-of-no-return marker, outcome); IPC `autopilot_upgrade`, `autopilot_rehearse_cutover`, `autopilot_list_cutover_tasks`; 13 orchestrator unit tests, 2 real-executor rehearsal tests, Playwright for pages 9–10 | the `M4:` commit |
 | **M3** | Mode chooser on launch; installer pages 1–8 plus a Resume page (`ui/src/autopilot.ts`); IPC in `src-tauri/src/autopilot_commands.rs`; pre-flight checks (`autopilot::run_preflight`: folders, ports, services, admin rights, audit, disk space per §6.4); Playwright click-through, cancel/resume, and resume-on-launch tests | the `M3:` commit |
 
 Also fixed during M3:
@@ -28,28 +29,34 @@ Also fixed during M3:
 
 Decisions taken: **Q1** yes (GUI only; the CLI keeps the env var), **Q3** relaunch elevated on request, **Q4** vhosts carry-over + differences report + required review, **Q8** no code signing for now (2026-10-16). Still open: **Q2** (auto-rollback default), **Q5** and **Q6**, **Q7** (CLI `auto` command). M3 uses the recommendations as **UI defaults** until you decide: pause for manual testing is off (Q5), and every WordPress site with a catalog entry is ticked (Q6; sites without one are listed but can't be chosen, since rehearsal needs the catalog's database and account names). Both are one-line changes in `ui/src/autopilot.ts`.
 
-### How M3 ends today
+### How the automatic upgrade works now (after M4)
 
-When preparation finishes, page 8 shows the test results, the downtime estimate, and the config differences, then offers **Continue in the cutover wizard**. That opens Advanced mode on the wizard, which continues the same session from **Review config differences**: the automatic run already completed the wizard's steps up to Assembly preview. The run's folders and version are saved as the app settings when it starts, so the wizard works on the same install.
+- **Pages 1–8** prepare, as in M3. Page 8 now leads on to page 9; **Use the cutover wizard instead** still hands off to Advanced mode, which continues the same session.
+- **Page 9, Ready to upgrade** summarises what changes, the estimated downtime, and where the old install goes. It needs the **reviewed** checkbox (the Review config differences acknowledgement) and the XAMPP folder typed exactly. If the app isn't elevated, it offers **Restart as administrator** instead. The elevated instance finds the run through the saved work folder and opens page 9 again. No run ID is passed, and the typed path is asked for again. **Rehearse first** runs the whole cutover with every production step as a dry run, and needs neither.
+- **Page 10, Upgrading** shows each task. When "Swap in the new version" starts, Cancel is disabled and a notice says the upgrade can't be cancelled from here. The backend ignores cancel past the rename anyway.
+- **The authorization** is created inside `autopilot_upgrade` from the typed path and dropped when that call returns. It isn't stored in the app state (unlike the Advanced wizard's) or on disk, so every attempt confirms again.
+- **Live runs never report a dry run as success.** If a production step comes back as a dry run (the authorization didn't cover the session), the cutover stops and treats it as a failure.
+- **Failure before the swap** (including Promote's own pre-rename checks, which act as the final gate): if stopping the services had started, they're started again before the error is shown (§6.1). The run is `Failed` or `Cancelled`, production is as it was, and page 9 can try again.
+- **Failure after the swap** marks the run `NeedsRollback`. The page says not to start the services by hand and offers the cutover wizard, whose **Rollback production** needs the Advanced authorization (administrator + typed path). A new attempt is refused until the rollback is done. A crash mid-cutover loads as `Interrupted` and is treated the same way.
+- **The health check** finding regressions after the services are started also ends as `NeedsRollback`, with the new version running. M5 should decide whether that case offers to keep the new version.
+- **The pause-for-testing page** lists the test URLs as text to copy rather than links: the app has no opener plugin, so links wouldn't open the system browser.
 
-The pause-for-testing page lists the test URLs as text to copy rather than links: the app has no opener plugin, so links wouldn't open the system browser.
-
-### Next: M4, the cutover phase (pages 9–10)
+### Next: M5, failure handling and finishing
 
 What's needed, concretely:
 
-1. **Library** (`src/autopilot/cutover.rs`): a cutover orchestrator that drives `cutover_wizard::run_step` for the remaining steps in `WizardStepId::all_in_order()` order: ReviewConfigDifferences (the page-9 acknowledgement), CaptureHealthBaseline, StopProductionServices, ColdDbSnapshot, PromoteTree (its pre-rename checks are the final gate), ValidateProduction, StartProductionServices, HealthCheck, Complete. It needs a `WizardContext` holding a `ProductionAuthorization`. Record progress in the run file (new `RunState`s for the cutover, plus `point_of_no_return_passed` from the session's promote flags/marker).
-2. **Authorization + elevation handoff**: page 9 takes the typed production path. If the process isn't elevated, call `relaunch_elevated`; the elevated instance finds the run (state "ready to upgrade") on launch, opens page 9 again, and asks for the typed path again, because authorization is never persisted. Only then is `ProductionAuthorization::by_confirmation` created and the cutover started.
-3. **Cancel before the point of no return** restarts the original services (§6.1); after it, Cancel is disabled (Promote already runs `uncancellable`).
-4. **UI**: page 9 (summary of what changes, downtime estimate, rollback folder, typed confirmation, Upgrade now) and page 10 (progress with a visible "point of no return passed" marker). Replace page 8's hand-off button with Next.
-5. **Tests**: dry-run integration test of the whole cutover phase against fake trees (see `tests/wizard_dry_run_integration.rs`); unit tests that authorization can't be created without confirmation, isn't persisted, and is bound to its run and paths; Playwright for pages 9–10 with the mocked bridge.
+1. **Decide Q2** (roll back automatically after a failure past the point of no return?), then implement it in `cutover::fail`. It needs the live authorization, which `start_cutover_with` already holds for the duration of the call.
+2. **Roll back from page 10**: a **Roll back** button for `NeedsRollback`/`Interrupted` that confirms the typed path again and runs `WizardStepId::RollbackProduction` through the same orchestrator style (uncancellable, recorded in the run), then re-runs the health check against the baseline (§6.2 step 3).
+3. **Page 11, Finish**: on success, the health results and **Finalize**, which states plainly what it removes and offers to delete the rollback folder. Until then, rollback stays available.
+4. **Resume after a crash**: `Interrupted` before the point of no return (stop or snapshot) should restart the services and allow Try again; after it, go straight to Roll back. Today both send you to the wizard.
+5. **Tests**: injected failures at each cutover task, with and without auto-rollback, using the fake executor in `cutover.rs`; Playwright for Roll back and Finish.
 
-Then **M5** (failure handling: restart services on early failure, the auto-rollback policy per Q2, Resume/Finish/Finalize) and **M6** (real rehearsal on a Windows VM).
+Then **M6**: a real rehearsal on a Windows VM, with the VM's antivirus on (builds are unsigned, Q8).
 
 ### Not yet exercised for real
 
-- The UAC relaunch (`relaunch_elevated`): it needs a person to approve the prompt.
-- Any live production step, and `RealExecutor` end to end: the tests deliberately never touch the dev machine's real XAMPP.
+- The UAC relaunch (`relaunch_elevated`) and the elevated instance reopening page 9: it needs a person to approve the prompt.
+- Any live production step, and `RealExecutor`/`RealCutoverExecutor` end to end: the tests deliberately never touch the dev machine's real XAMPP. The live cutover is tested only with a fake executor; the real executor only as a rehearsal against fake trees.
 - The health baseline/check against real sites.
 
 M6 on a disposable VM is the only real proof of these.
@@ -387,8 +394,8 @@ Effort figures are rough working-day estimates for one developer familiar with t
 | **M1. Orchestrator core** — **done** | `autopilot` module, run file, task list, resume/skip logic, ProgressSink, CancelToken; preparation phase end to end | Integration test: preparation phase against a fake XAMPP tree + fake ZIP (reuse `tests/` fixtures), resumes correctly after an injected failure | 4–5 |
 | **M2. Progress + cancellation** — mostly done (no per-file counts) | robocopy log tailing, file pre-count, child kill on cancel, downtime estimate | Cancel mid-backup leaves no half-state that blocks a retry; progress events observed in a test sink | 2–3 |
 | **M3. Installer UI, pages 1–8** — **done** | mode selector, pages, Back/Next rules, pre-flight list, progress page, test results page | Playwright: full click-through against a mocked IPC bridge, including cancel and resume | 4–5 |
-| **M4. Authorization + elevation + cutover phase** — **next** | `Authorization` type, page 9, elevated relaunch and handoff, cutover tasks, final gate, health baseline + post-check | Dry-run integration test of the full cutover phase. Unit tests: authorization can't be created without confirmation, isn't persisted, and is bound to its run/paths | 4–6 |
-| **M5. Failure handling** | restart-on-early-failure, auto-rollback policy, Resume page paths, finish/finalize | Injected-failure tests at each cutover task (dry-run plus fake trees) | 3–4 |
+| **M4. Authorization + elevation + cutover phase** — **done** | `Authorization` type, page 9, elevated relaunch and handoff, cutover tasks, final gate, health baseline + post-check | Dry-run integration test of the full cutover phase. Unit tests: authorization can't be created without confirmation, isn't persisted, and is bound to its run/paths | 4–6 |
+| **M5. Failure handling** — **next** (restart-on-early-failure already done in M4) | restart-on-early-failure, auto-rollback policy, Resume page paths, finish/finalize | Injected-failure tests at each cutover task (dry-run plus fake trees) | 3–4 |
 | **M6. Real-world rehearsal** | end-to-end on a **Windows VM** with a real older XAMPP, sample WordPress sites, and a renamed-services variant. Run it with the VM's antivirus **on**, so a quarantine shows up here rather than on a user's machine. Builds are unsigned (Q8), so expect a detection: record which product flags what, then exclude only the app's folder for the run | Two clean runs, one forced-failure run that rolls back cleanly, measured downtime recorded in docs | 2–3 |
 
 **Total:** roughly 24–33 days.

@@ -1027,3 +1027,41 @@ select[aria-invalid="true"] {
     forced-color-adjust: auto;
   }
 }
+
+/* ---- Automatic upgrade: confirm and upgrade (pages 9-10) -------------- */
+
+button.danger {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: #fff;
+}
+
+button.danger:hover:not(:disabled) {
+  background: #7f1d1d;
+  border-color: #7f1d1d;
+}
+
+.callout.ponr-notice {
+  border: 2px solid var(--warning);
+  border-radius: 8px;
+  background: var(--warning-soft);
+  color: var(--warning);
+  font-weight: 600;
+  padding: 0.65rem 0.85rem;
+}
+
+.callout.safe-banner p {
+  margin: 0 0 0.6rem;
+}
+
+/* Must come after the variant rules above, which otherwise win on
+   source order at equal specificity and made disabled secondary and
+   danger buttons look clickable. */
+button.secondary:disabled,
+button.danger:disabled,
+button.danger-outline:disabled {
+  cursor: not-allowed;
+  background: #e2e8f0;
+  border-color: #94a3b8;
+  color: #64748b;
+}

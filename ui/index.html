@@ -273,12 +273,78 @@
               <div id="ap-differences"></div>
               <h3 class="block-title">Next: the upgrade</h3>
               <p>
-                The upgrade itself (stopping XAMPP and swapping in the new version) isn't automatic
-                yet. The cutover wizard in Advanced mode carries on from here, starting with a review
-                of the settings above.
+                Next you'll confirm the upgrade itself: XAMPP is stopped, the new version is swapped
+                in, and it's started again. If you'd rather do that one step at a time, the cutover
+                wizard in Advanced mode carries on from here instead.
               </p>
               <div class="action-row">
-                <button type="button" id="ap-open-wizard" class="primary-action">Continue in the cutover wizard</button>
+                <button type="button" id="ap-to-confirm" class="primary-action">Next</button>
+                <button type="button" id="ap-open-wizard" class="secondary">Use the cutover wizard instead</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Page 9 -->
+          <div class="auto-page" data-auto-page="confirm" hidden>
+            <p class="lead">This is the only step that changes your current XAMPP.</p>
+            <dl id="ap-confirm-summary" class="summary-list"></dl>
+            <h3 class="block-title">What happens</h3>
+            <ol id="ap-confirm-steps" class="plain-steps"></ol>
+            <p>
+              If something fails before your current XAMPP is moved aside, Apache and MariaDB are
+              started again and nothing is changed. From that point on the upgrade can't be
+              cancelled, and if it fails you'll need to roll back to your old install.
+            </p>
+            <div class="checkbox-row">
+              <input id="ap-reviewed" type="checkbox" aria-describedby="ap-reviewed-error" />
+              <label for="ap-reviewed">I've reviewed the settings that won't carry over</label>
+            </div>
+            <p id="ap-reviewed-error" class="field-error" hidden></p>
+
+            <div id="ap-admin-needed" class="callout safe-banner" hidden>
+              <p>
+                The upgrade stops and starts Windows services, so it needs administrator rights.
+                The app restarts as administrator and opens this page again.
+              </p>
+              <button type="button" id="ap-relaunch" class="secondary">Restart as administrator</button>
+            </div>
+
+            <div id="ap-authorize" hidden>
+              <div class="field">
+                <label for="ap-confirm-path">Type the XAMPP folder to confirm <span class="req">(required)</span></label>
+                <p id="ap-confirm-path-hint" class="field-hint">
+                  Type <code id="ap-confirm-path-expected"></code> exactly. It's asked for every time
+                  and never saved.
+                </p>
+                <input id="ap-confirm-path" type="text" spellcheck="false" autocomplete="off" required
+                  aria-required="true" aria-describedby="ap-confirm-path-hint ap-confirm-path-error" />
+                <p id="ap-confirm-path-error" class="field-error" hidden></p>
+              </div>
+              <div class="action-row">
+                <button type="button" id="ap-upgrade" class="danger">Upgrade now</button>
+              </div>
+            </div>
+
+            <div class="action-row">
+              <button type="button" id="ap-rehearse" class="secondary">Rehearse first (changes nothing)</button>
+              <button type="button" id="ap-confirm-back" class="secondary">Back to test results</button>
+            </div>
+          </div>
+
+          <!-- Page 10 -->
+          <div class="auto-page" data-auto-page="upgrading" hidden>
+            <p id="ap-upgrading-lead" class="lead"></p>
+            <p id="ap-ponr" class="callout ponr-notice" hidden>
+              Your old XAMPP has been moved aside, so the upgrade can't be cancelled from here.
+            </p>
+            <p id="ap-cutover-count" class="result-line"></p>
+            <ol id="ap-cutover-tasks" class="task-list" aria-label="Upgrade tasks"></ol>
+            <div id="ap-cutover-outcome" class="outcome" hidden>
+              <p id="ap-cutover-outcome-text"></p>
+              <p id="ap-cutover-services" hidden></p>
+              <div class="action-row">
+                <button type="button" id="ap-cutover-back" class="secondary" hidden>Back to Ready to upgrade</button>
+                <button type="button" id="ap-cutover-wizard" class="primary-action" hidden>Open the cutover wizard</button>
               </div>
             </div>
           </div>

@@ -1,8 +1,9 @@
 //! Automatic (installer-style) upgrade: runs the whole preparation phase
 //! unattended, persisting progress so it can resume after a failure,
-//! cancel, or crash. See docs/AUTOMATED_MODE_PLAN.md. The cutover phase
-//! (production changes) is not here yet.
+//! cancel, or crash, then the cutover phase (production changes) once the
+//! operator authorizes it. See docs/AUTOMATED_MODE_PLAN.md.
 
+mod cutover;
 mod executor;
 mod preflight;
 mod prepare;
@@ -10,6 +11,11 @@ mod run;
 
 use std::path::Path;
 
+use crate::cutover_wizard::ProductionAuthorization;
+
+pub use cutover::{
+    start_cutover_with, CutoverExecutor, CutoverOutcome, CutoverTask, RealCutoverExecutor,
+};
 pub use executor::RealExecutor;
 pub use preflight::{run_preflight, CheckStatus, PreflightCheck, PreflightReport};
 pub use prepare::{
@@ -17,8 +23,8 @@ pub use prepare::{
     PrepareExecutor, PrepareOutcome, PrepareTask, TaskResult,
 };
 pub use run::{
-    load_run, run_path, AutopilotInputs, AutopilotRun, DowntimeEstimate, RunState, Secrets,
-    TaskRecord, TaskStatus,
+    load_run, run_path, AutopilotInputs, AutopilotRun, CutoverRecord, CutoverRun, CutoverState,
+    DowntimeEstimate, RunState, Secrets, TaskRecord, TaskStatus,
 };
 
 use crate::error::Result;
@@ -33,4 +39,9 @@ pub fn resume_prepare(work_root: &Path, secrets: &Secrets) -> Result<PrepareOutc
 
 pub fn continue_after_tests(work_root: &Path, secrets: &Secrets) -> Result<PrepareOutcome> {
     continue_after_tests_with(work_root, secrets, &RealExecutor)
+}
+
+/// `None` rehearses (every production step dry-runs); `Some` upgrades.
+pub fn start_cutover(work_root: &Path, authorization: Option<ProductionAuthorization>) -> Result<CutoverOutcome> {
+    start_cutover_with(work_root, authorization, &RealCutoverExecutor)
 }
