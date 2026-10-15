@@ -28,7 +28,9 @@ Also fixed during M3:
 - **The automatic run's Audit and Migration-plan tasks ignored the password typed into the GUI.** They called `discover()`, which only reads `XAMPP_MIGRATE_DB_PASSWORD`, so on any root with a password the audit blocked with "Database discovery failed". `discover_with_password` / `run_audit_with_password` now take it explicitly; the env-var versions are unchanged.
 - **`validate_inputs` now rejects a rollback folder on a different drive from XAMPP.** Promote renames production to the rollback path, and a rename can't cross drives. Before, that only failed inside the maintenance window (safely: the rename is all-or-nothing).
 
-Decisions taken: **Q1** yes (GUI only; the CLI keeps the env var), **Q2** yes, auto-rollback by default (2026-10-16), **Q3** relaunch elevated on request, **Q4** vhosts carry-over + differences report + required review, **Q8** no code signing for now (2026-10-16). Still open: **Q5** and **Q6**, **Q7** (CLI `auto` command). M3 uses the recommendations as **UI defaults** until you decide: pause for manual testing is off (Q5), and every WordPress site with a catalog entry is ticked (Q6; sites without one are listed but can't be chosen, since rehearsal needs the catalog's database and account names). Both are one-line changes in `ui/src/autopilot.ts`.
+Decisions taken: **Q1** yes (GUI only; the CLI keeps the env var), **Q2** yes, auto-rollback by default (2026-10-16), **Q3** relaunch elevated on request, **Q4** vhosts carry-over + differences report + required review, **Q5** pause for manual testing on by default, **Q6** every WordPress site with a catalog entry ticked (sites without one are listed but can't be chosen, since rehearsal needs the catalog's database and account names), **Q7** no CLI `auto` for now, **Q8** no code signing for now (all 2026-10-16). Nothing is open.
+
+**Fixed with Q5: the pause page's test site wasn't running.** The Apache smoke test stops the test web server as soon as its check passes, and the pause comes after it, so the addresses the page listed didn't load. Now `apache_smoke::start_test_apache` starts it for the pause (tracked in `isolated-apache/httpd.pid`, like the test database), Continue stops it, a new run's first task stops a leftover one, and pre-flight lets our own leftover hold 8080. The pause page also starts it again if it isn't running (after a reboot, say), and offers Try again if it can't start. A site that won't start fails the pause task (resumable), since pausing without one would be pointless.
 
 ### How the automatic upgrade works now (after M5)
 
@@ -54,7 +56,6 @@ Nothing in M4 or M5 has run against a real XAMPP yet. M6 is the only real proof:
 4. A crash: kill the app during "Copy the database files", relaunch, **Recover**; and again during "Swap in the new version" if it can be timed.
 5. Record the measured downtime against the estimate, and anything surprising, in this file.
 
-Also still open: Q5, Q6, Q7.
 
 ### Not yet exercised for real
 
@@ -379,9 +380,9 @@ Pre-flight must check free space up front. Rough need on the work drive: backup 
 | Q2 | Roll back automatically on failure after the point of no return? | **Decided 2026-10-16: yes**, as a pre-ticked option on page 9. Health-check regressions count as a failure (§3.6). Built in M5. |
 | Q3 | Elevation: relaunch elevated only for cutover, or run the whole app as admin? | **Relaunch for cutover only.** |
 | Q4 | Production config customizations (vhosts, `php.ini`, `my.ini` tuning): carry over, and how? | **Start narrow:** carry over `httpd-vhosts.conf` as-is (paths rewritten) and show a **diff report** for `php.ini`/`my.ini`/`httpd.conf` on page 8 that the user must acknowledge. Automatic merge of directive-level changes is a separate, later project. |
-| Q5 | Pause on page 8 so the user can click through sites on the test stack? | **Yes, opt-in** (off by default to keep the flow Next-Next). |
-| Q6 | WordPress rollout steps in automated mode: all detected sites, selected sites, or skip? | **Selected sites**, defaulting to all with a catalog entry. |
-| Q7 | Add `xampp-migrate auto` to the CLI too? | **Later.** The library design (§4.1) allows it, but the GUI comes first. |
+| Q5 | Pause on page 8 so the user can click through sites on the test stack? | **Decided 2026-10-16: yes, on by default** (changed from the original "opt-in, off"). The automated checks prove the test server answers and WordPress reaches its database, not that the sites work on the new PHP version, and the post-cutover check compares status codes only. A few minutes of clicking through is the cheapest place to catch that, before anything changes. |
+| Q6 | WordPress rollout steps in automated mode: all detected sites, selected sites, or skip? | **Decided 2026-10-16: selected sites**, defaulting to all with a catalog entry (as built in M3). |
+| Q7 | Add `xampp-migrate auto` to the CLI too? | **Decided 2026-10-16: not now.** The GUI's protection for the cutover is a person typing the XAMPP folder in an elevated window; a scriptable cutover would bypass it (the CLI's gate is an env var a script sets once), and it would add a second way in before M6 proves the first. If a headless machine ever needs it: `auto prepare` and `auto status` only, which never touch production; the cutover stays GUI-only. |
 | Q8 | Code-sign the release binaries before anyone else runs them? Unsigned builds already trigger ESET's "ML/Augur" detection on the dev machine. **Decided 2026-10-16: not for now.** Recommended was yes, before M6. Costs checked then: Microsoft's Azure Artifact Signing is US$9.99/month but only for individuals in the US/Canada (organisations: US, Canada, EU, UK); an OV certificate is about US$200–400/year and needs a hardware token or cloud HSM. Neither removes SmartScreen warnings straight away. Revisit before builds go to anyone else. |
 
 ---

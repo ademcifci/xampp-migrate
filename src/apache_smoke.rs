@@ -1,5 +1,5 @@
-use std::path::Path;
-use std::process::{Command, Stdio};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
 use serde::Serialize;
@@ -14,18 +14,34 @@ pub struct SmokeResult {
     pub body_matches: bool,
 }
 
-pub fn apache_smoke_test(work_root: &Path, staged_version: &str) -> Result<SmokeResult> {
+/// The staged Apache's paths, after checking it's isolated on 8080.
+fn staged_apache(work_root: &Path, staged_version: &str) -> Result<(PathBuf, PathBuf, PathBuf)> {
     let stage = staged_xampp_root(work_root, staged_version);
     let conf = stage.join("apache\\conf\\httpd.conf");
     let httpd = stage.join("apache\\bin\\httpd.exe");
     let apache_dir = stage.join("apache");
-
     let text = std::fs::read_to_string(&conf).map_err(MigrateError::from)?;
     if !text.contains("Listen 127.0.0.1:8080") {
         return Err(MigrateError::GateBlocked(
             "staged Apache must listen on 127.0.0.1:8080; run test isolate first".into(),
         ));
     }
+    Ok((httpd, apache_dir, conf))
+}
+
+fn spawn_staged_apache(httpd: &Path, apache_dir: &Path, conf: &Path) -> Result<Child> {
+    Command::new(httpd)
+        .args(["-X", "-d", &apache_dir.to_string_lossy(), "-f", &conf.to_string_lossy()])
+        .current_dir(httpd.parent().unwrap())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| MigrateError::ToolMissing(e.to_string()))
+}
+
+pub fn apache_smoke_test(work_root: &Path, staged_version: &str) -> Result<SmokeResult> {
+    let stage = staged_xampp_root(work_root, staged_version);
+    let (httpd, apache_dir, conf) = staged_apache(work_root, staged_version)?;
     if !is_port_free(8080) {
         return Err(MigrateError::Other("port 8080 is already in use".into()));
     }
@@ -34,19 +50,7 @@ pub fn apache_smoke_test(work_root: &Path, staged_version: &str) -> Result<Smoke
     let test_file = stage.join("htdocs").join(format!("{token}.txt"));
     std::fs::write(&test_file, &token)?;
 
-    let mut child = Command::new(&httpd)
-        .args([
-            "-X",
-            "-d",
-            &apache_dir.to_string_lossy(),
-            "-f",
-            &conf.to_string_lossy(),
-        ])
-        .current_dir(httpd.parent().unwrap())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| MigrateError::ToolMissing(e.to_string()))?;
+    let mut child = spawn_staged_apache(&httpd, &apache_dir, &conf)?;
 
     let wait_result = wait_until_port_busy(8080, Duration::from_secs(30));
     let result = wait_result.and_then(|_| {
@@ -70,6 +74,65 @@ pub fn apache_smoke_test(work_root: &Path, staged_version: &str) -> Result<Smoke
     result
 }
 
+fn test_apache_pid_file(work_root: &Path) -> PathBuf {
+    work_root.join("isolated-apache").join("httpd.pid")
+}
+
+fn recorded_test_apache(work_root: &Path) -> Option<u32> {
+    let pid = std::fs::read_to_string(test_apache_pid_file(work_root)).ok()?.trim().parse().ok()?;
+    crate::test_db::pid_is_process(pid, "httpd.exe").then_some(pid)
+}
+
+/// True if the test site this tool started (port 8080) is still running.
+pub fn test_apache_is_running(work_root: &Path) -> bool {
+    recorded_test_apache(work_root).is_some()
+}
+
+/// Starts the staged Apache on 8080 and leaves it running, so the operator
+/// can try their sites on the test copy. Already running: returns its PID.
+pub fn start_test_apache(work_root: &Path, staged_version: &str) -> Result<u32> {
+    if let Some(pid) = recorded_test_apache(work_root) {
+        return Ok(pid);
+    }
+    let (httpd, apache_dir, conf) = staged_apache(work_root, staged_version)?;
+    if !is_port_free(8080) {
+        return Err(MigrateError::GateBlocked(
+            "port 8080 is in use by something else; stop it so the test site can start".into(),
+        ));
+    }
+    let mut child = spawn_staged_apache(&httpd, &apache_dir, &conf)?;
+    if let Err(e) = wait_until_port_busy(8080, Duration::from_secs(30)) {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(e);
+    }
+    let pid = child.id();
+    let pid_file = test_apache_pid_file(work_root);
+    if let Some(parent) = pid_file.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(&pid_file, pid.to_string())?;
+    // Dropping `child` doesn't end the process: it keeps serving after this
+    // call (and after the app closes) until stop_test_apache.
+    Ok(pid)
+}
+
+/// Stops the test site started by `start_test_apache`, if it's running.
+pub fn stop_test_apache(work_root: &Path) -> Result<()> {
+    if let Some(pid) = recorded_test_apache(work_root) {
+        let _ = Command::new("taskkill.exe").args(["/PID", &pid.to_string(), "/T", "/F"]).status();
+        let start = std::time::Instant::now();
+        while crate::test_db::pid_is_process(pid, "httpd.exe") {
+            if start.elapsed() > Duration::from_secs(15) {
+                return Err(MigrateError::Other(format!("the test site (PID {pid}) didn't stop")));
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    }
+    std::fs::remove_file(test_apache_pid_file(work_root)).ok();
+    Ok(())
+}
+
 fn wait_until_port_busy(port: u16, timeout: Duration) -> Result<()> {
     let start = std::time::Instant::now();
     while start.elapsed() < timeout {
@@ -88,4 +151,38 @@ fn uuid_simple() -> String {
         .unwrap()
         .as_nanos();
     format!("{:x}", n)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_work(tag: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        std::env::temp_dir().join(format!("xampp-migrate-test-apache-{tag}-{nanos}"))
+    }
+
+    #[test]
+    fn stopping_with_no_test_site_is_a_no_op() {
+        let work = temp_work("none");
+        assert!(!test_apache_is_running(&work));
+        stop_test_apache(&work).unwrap();
+    }
+
+    #[test]
+    fn a_stale_pid_file_never_kills_whatever_reused_the_pid() {
+        // Point the PID file at this test process: not httpd.exe, so it
+        // must be treated as not running and left alone.
+        let work = temp_work("stale");
+        let pid_file = test_apache_pid_file(&work);
+        std::fs::create_dir_all(pid_file.parent().unwrap()).unwrap();
+        std::fs::write(&pid_file, std::process::id().to_string()).unwrap();
+        assert!(!test_apache_is_running(&work));
+        stop_test_apache(&work).unwrap();
+        assert!(!pid_file.exists(), "the stale PID file is cleared");
+        let _ = std::fs::remove_dir_all(&work);
+    }
 }

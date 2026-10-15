@@ -450,7 +450,8 @@ async function autopilotMock(cmd, args, state) {
     work_root: "D:\\xampp-migrate-work", production_root: "D:\\xampp",
     rollback_root: "D:\\xampp-before-upgrade", staged_version: "8.2.12", archive_path: null,
     databases: [], exclude_databases: [], allow_partial_backup: false, wordpress_sites: [],
-    preserve_acls: false, keep_test_stack_running: false,
+    // Mirrors autopilot_suggest_inputs: pausing for testing is on (Q5).
+    preserve_acls: false, keep_test_stack_running: true,
   });
   const tasks = [
     { id: "audit", title: "Audit the current install" },
@@ -628,6 +629,10 @@ async function autopilotMock(cmd, args, state) {
       state.currentRun = prepared();
       return state.currentRun;
     }
+    case "autopilot_start_test_site":
+      state.siteStarts = (state.siteStarts || 0) + 1;
+      if (state.siteFails) throw new Error("port 8080 is in use by something else");
+      return "test site running at http://127.0.0.1:8080/";
     case "autopilot_recover":
       state.recoverArgs = args;
       state.cutover = {
@@ -738,7 +743,7 @@ async function testAutopilotClickThrough(browser) {
   check("found databases are offered, all ticked", (await page.$$eval('input[name="ap-db"]', (b) => b.filter((x) => x.checked).length)) === 2);
   check("catalog WordPress site ticked by default", await page.isChecked("#ap-wp-blog"));
   check("site outside the catalog can't be chosen", await page.isDisabled("#ap-wp-legacy"));
-  check("pause for testing is off by default", !(await page.isChecked("#ap-keep-test-stack")));
+  check("pause for testing is on by default", await page.isChecked("#ap-keep-test-stack"));
   await page.uncheck("#ap-db-blog");
 
   await page.click("#ap-next");
@@ -814,6 +819,9 @@ async function testAutopilotCancelAndResume(browser) {
   check("retry resumes the run", (await mockState(page)).resumeArgs?.dbPassword === "pw");
   check("paused run opens the test page", (await apTitle(page)) === "Try the test copy");
   check("test addresses include the chosen site", (await page.textContent("#ap-test-urls")).includes("http://127.0.0.1:8080/blog/"));
+  check("the pause page makes sure the test site is running", (await mockState(page)).siteStarts === 1);
+  check("and says so", (await page.textContent("#ap-test-site-status")) === "The test site is running.");
+  check("no retry while it's running", await page.isHidden("#ap-retry-test-site"));
 
   await page.click("#ap-continue-tests");
   await page.waitForTimeout(400);
@@ -839,6 +847,24 @@ async function testAutopilotResumeOnLaunch(browser) {
   check("resume sends the re-entered password", (await mockState(page)).resumeArgs?.dbPassword === "secret");
   check("resumed run reaches the test page", (await apTitle(page)) === "Try the test copy");
 
+  await page.close();
+}
+
+async function testTestSiteThatWontStart(browser) {
+  console.log("Automatic upgrade: the test site won't start");
+  const page = await openAutopilotPage(browser, {
+    launchRun: ["paused_for_tests", ["done", "done", "done", "pending"]],
+    siteFails: true,
+  });
+  check("a paused run reopens on the test page", (await apTitle(page)) === "Try the test copy");
+  check("the failure is explained", (await page.textContent("#ap-test-site-status")).includes("couldn't start: Error: port 8080 is in use"));
+  check("retry offered", await page.isVisible("#ap-retry-test-site"));
+  check("continuing is still possible", await page.isEnabled("#ap-continue-tests"));
+  await page.evaluate(() => (window.__mockState.siteFails = false));
+  await page.click("#ap-retry-test-site");
+  await page.waitForTimeout(200);
+  check("retry starts it", (await page.textContent("#ap-test-site-status")) === "The test site is running.");
+  check("retry hidden once running", await page.isHidden("#ap-retry-test-site"));
   await page.close();
 }
 
@@ -1089,6 +1115,7 @@ async function main() {
       await testAutopilotClickThrough(browser);
       await testAutopilotCancelAndResume(browser);
       await testAutopilotResumeOnLaunch(browser);
+      await testTestSiteThatWontStart(browser);
       await testUpgradeConfirmation(browser);
       await testUpgradeRun(browser);
       await testUpgradeRehearsal(browser);

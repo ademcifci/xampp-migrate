@@ -8,7 +8,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 
 use xampp_migrate::autopilot::{
-    continue_after_tests_with, load_run, resume_prepare_with, run_path, start_prepare_with,
+    continue_after_tests_with, load_run, resume_prepare_with, run_path, start_prepare_with, start_test_site_with,
     validate_inputs, AutopilotInputs, AutopilotRun, PrepareExecutor, PrepareOutcome, PrepareTask,
     RunState, Secrets, TaskResult, TaskStatus,
 };
@@ -21,6 +21,10 @@ struct FakeExecutor {
     fail_once: RefCell<Option<PrepareTask>>,
     cancel_at: RefCell<Option<PrepareTask>>,
     invalid: RefCell<HashSet<PrepareTask>>,
+    /// The test site: started/stopped counts, and whether starting fails.
+    site_starts: RefCell<u32>,
+    site_stops: RefCell<u32>,
+    site_fails: RefCell<bool>,
 }
 
 impl PrepareExecutor for FakeExecutor {
@@ -51,6 +55,19 @@ impl PrepareExecutor for FakeExecutor {
 
     fn still_valid(&self, task: PrepareTask, _run: &AutopilotRun) -> bool {
         !self.invalid.borrow().contains(&task)
+    }
+
+    fn start_manual_testing(&self, _run: &AutopilotRun) -> Result<String, MigrateError> {
+        *self.site_starts.borrow_mut() += 1;
+        if *self.site_fails.borrow() {
+            return Err(MigrateError::Other("port 8080 is in use by something else".into()));
+        }
+        Ok("test site running".into())
+    }
+
+    fn stop_manual_testing(&self, _run: &AutopilotRun) -> Result<(), MigrateError> {
+        *self.site_stops.borrow_mut() += 1;
+        Ok(())
     }
 }
 
@@ -168,16 +185,50 @@ fn pause_waits_for_the_operator_then_continues_without_redoing_work() {
     assert_eq!(outcome, PrepareOutcome::PausedForTests);
     assert_eq!(exec.take_calls().last(), Some(&PrepareTask::WordPressRehearsal));
     assert_eq!(run(&f).state, RunState::PausedForTests);
+    // The site to try is started for the pause, and still running.
+    assert_eq!(*exec.site_starts.borrow(), 1);
+    assert_eq!(*exec.site_stops.borrow(), 0);
+    assert!(run(&f).record(PrepareTask::PauseForManualTesting).message.contains("test site running"));
 
     // A plain resume (e.g. app restarted) stays paused and redoes nothing.
     let outcome = resume_prepare_with(&f.inputs.work_root, &secrets(), &exec).unwrap();
     assert_eq!(outcome, PrepareOutcome::PausedForTests);
     assert!(exec.take_calls().is_empty());
 
+    // Opening the pause page again (after a reboot, say) starts it again.
+    start_test_site_with(&f.inputs.work_root, &exec).unwrap();
+    assert_eq!(*exec.site_starts.borrow(), 3);
+
     let outcome = continue_after_tests_with(&f.inputs.work_root, &secrets(), &exec).unwrap();
     assert_eq!(outcome, PrepareOutcome::ReadyForReview);
     assert_eq!(exec.take_calls(), tasks_from(PrepareTask::Rehearse));
     assert_eq!(run(&f).record(PrepareTask::PauseForManualTesting).status, TaskStatus::Done);
+    assert_eq!(*exec.site_stops.borrow(), 1);
+    // Not paused any more: nothing to start.
+    assert!(start_test_site_with(&f.inputs.work_root, &exec).is_err());
+}
+
+#[test]
+fn a_test_site_that_wont_start_fails_the_pause_and_can_be_retried() {
+    let f = fixture("site-fails");
+    let mut inputs = f.inputs.clone();
+    inputs.keep_test_stack_running = true;
+    let exec = FakeExecutor::default();
+    *exec.site_fails.borrow_mut() = true;
+
+    let err = start_prepare_with(inputs, &secrets(), &exec).unwrap_err();
+    assert!(err.to_string().contains("8080"), "{err}");
+    let r = run(&f);
+    assert_eq!(r.state, RunState::Failed);
+    let rec = r.record(PrepareTask::PauseForManualTesting);
+    assert_eq!(rec.status, TaskStatus::Failed);
+    assert!(rec.message.contains("couldn't start the test site"), "{}", rec.message);
+
+    *exec.site_fails.borrow_mut() = false;
+    exec.take_calls();
+    let outcome = resume_prepare_with(&f.inputs.work_root, &secrets(), &exec).unwrap();
+    assert_eq!(outcome, PrepareOutcome::PausedForTests);
+    assert!(exec.take_calls().is_empty(), "nothing before the pause runs again");
 }
 
 #[test]

@@ -72,8 +72,11 @@ pub fn run_preflight(inputs: &AutopilotInputs, secrets: &Secrets) -> Result<Pref
     checks.push(folders_check(inputs));
 
     crate::jobs::report_progress("Checking ports");
-    let our_test_db = crate::test_db::isolated_test_db_is_running(&inputs.work_root);
-    checks.extend(port_checks(&crate::ports::is_port_free, our_test_db));
+    let ours = OurTestStack {
+        database: crate::test_db::isolated_test_db_is_running(&inputs.work_root),
+        web: crate::apache_smoke::test_apache_is_running(&inputs.work_root),
+    };
+    checks.extend(port_checks(&crate::ports::is_port_free, ours));
 
     crate::jobs::check_cancelled()?;
     crate::jobs::report_progress("Looking for the XAMPP Windows services");
@@ -115,10 +118,18 @@ fn folders_check(inputs: &AutopilotInputs) -> PreflightCheck {
     }
 }
 
+/// Which parts of this tool's own test stack are still running from an
+/// earlier run. The first preparation task stops them.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct OurTestStack {
+    pub database: bool,
+    pub web: bool,
+}
+
 /// Production should be running (the backup exports from it); the test
-/// stack's ports must be free, except for this tool's own leftover test
-/// database, which the first preparation task stops.
-pub fn port_checks(is_free: &dyn Fn(u16) -> bool, our_test_db_running: bool) -> Vec<PreflightCheck> {
+/// stack's ports must be free, except where this tool's own leftover test
+/// stack holds them.
+pub fn port_checks(is_free: &dyn Fn(u16) -> bool, ours: OurTestStack) -> Vec<PreflightCheck> {
     let production_db = if is_free(3306) {
         PreflightCheck::new(
             "production_db",
@@ -153,12 +164,14 @@ pub fn port_checks(is_free: &dyn Fn(u16) -> bool, our_test_db_running: bool) -> 
         )
     };
 
+    // Our test site listens on 8080 only, so it can't explain a busy 8443.
     let busy: Vec<String> = [8080u16, 8443]
         .iter()
-        .filter(|p| !is_free(**p))
+        .filter(|p| !is_free(**p) && !(**p == 8080 && ours.web))
         .map(|p| p.to_string())
         .collect();
     let db_busy = !is_free(3307);
+    let our_test_db_running = ours.database;
     let test_ports = if !busy.is_empty() {
         PreflightCheck::new(
             "test_ports",
@@ -178,13 +191,13 @@ pub fn port_checks(is_free: &dyn Fn(u16) -> bool, our_test_db_running: bool) -> 
             "Port 3307 is in use by something other than this tool's test database. Stop it \
              and run the checks again.",
         )
-    } else if db_busy {
+    } else if db_busy || !is_free(8080) {
         PreflightCheck::new(
             "test_ports",
             "Ports for the test copy",
             CheckStatus::Pass,
-            "8080 and 8443 are free. A test database from an earlier run is using 3307; \
-             it will be stopped first.",
+            "The test copy from an earlier run is still using some of its ports; it will be \
+             stopped first.",
         )
     } else {
         PreflightCheck::new(
@@ -336,25 +349,25 @@ mod tests {
 
     #[test]
     fn ports_pass_when_production_runs_and_test_ports_are_free() {
-        let checks = port_checks(&|p| ![80, 3306].contains(&p), false);
+        let checks = port_checks(&|p| ![80, 3306].contains(&p), OurTestStack::default());
         assert!(checks.iter().all(|c| c.status == CheckStatus::Pass), "{checks:?}");
     }
 
     #[test]
     fn stopped_production_database_blocks() {
-        let checks = port_checks(&|p| p != 80, false);
+        let checks = port_checks(&|p| p != 80, OurTestStack::default());
         assert_eq!(status_of(&checks, "production_db"), CheckStatus::Fail);
     }
 
     #[test]
     fn stopped_production_web_server_only_warns() {
-        let checks = port_checks(&|p| p != 3306, false);
+        let checks = port_checks(&|p| p != 3306, OurTestStack::default());
         assert_eq!(status_of(&checks, "production_web"), CheckStatus::Warn);
     }
 
     #[test]
     fn busy_test_web_port_blocks_and_names_the_port() {
-        let checks = port_checks(&|p| ![80, 3306, 8443].contains(&p), false);
+        let checks = port_checks(&|p| ![80, 3306, 8443].contains(&p), OurTestStack::default());
         let c = checks.iter().find(|c| c.id == "test_ports").unwrap();
         assert_eq!(c.status, CheckStatus::Fail);
         assert!(c.detail.contains("8443"), "{}", c.detail);
@@ -363,8 +376,20 @@ mod tests {
     #[test]
     fn port_3307_is_fine_only_when_it_is_our_own_test_database() {
         let busy = |p: u16| ![80, 3306, 3307].contains(&p);
-        assert_eq!(status_of(&port_checks(&busy, true), "test_ports"), CheckStatus::Pass);
-        assert_eq!(status_of(&port_checks(&busy, false), "test_ports"), CheckStatus::Fail);
+        let db = OurTestStack { database: true, web: false };
+        assert_eq!(status_of(&port_checks(&busy, db), "test_ports"), CheckStatus::Pass);
+        assert_eq!(status_of(&port_checks(&busy, OurTestStack::default()), "test_ports"), CheckStatus::Fail);
+    }
+
+    #[test]
+    fn port_8080_is_fine_only_when_it_is_our_own_test_site() {
+        let busy = |p: u16| ![80, 3306, 8080].contains(&p);
+        let web = OurTestStack { database: false, web: true };
+        assert_eq!(status_of(&port_checks(&busy, web), "test_ports"), CheckStatus::Pass);
+        assert_eq!(status_of(&port_checks(&busy, OurTestStack::default()), "test_ports"), CheckStatus::Fail);
+        // Our site doesn't use 8443, so a busy 8443 still blocks.
+        let both = |p: u16| ![80, 3306, 8080, 8443].contains(&p);
+        assert_eq!(status_of(&port_checks(&both, web), "test_ports"), CheckStatus::Fail);
     }
 
     #[test]

@@ -128,6 +128,17 @@ pub trait PrepareExecutor {
     fn still_valid(&self, _task: PrepareTask, _run: &AutopilotRun) -> bool {
         true
     }
+
+    /// The pause for manual testing: start the test site the operator will
+    /// browse. Ok carries a note for the task's message.
+    fn start_manual_testing(&self, _run: &AutopilotRun) -> Result<String> {
+        Ok(String::new())
+    }
+
+    /// The operator is done testing: stop what `start_manual_testing` started.
+    fn stop_manual_testing(&self, _run: &AutopilotRun) -> Result<()> {
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -199,6 +210,17 @@ pub fn resume_prepare_with(
     drive(&mut run, secrets, exec)
 }
 
+/// Starts the test site again for a run that's paused for testing (after
+/// a reboot, say). Already running: nothing to do.
+pub fn start_test_site_with(work_root: &Path, exec: &dyn PrepareExecutor) -> Result<String> {
+    let _lock = lock(work_root)?;
+    let run = existing_run(work_root)?;
+    if run.state != RunState::PausedForTests {
+        return Err(MigrateError::GateBlocked("the run isn't paused for testing".into()));
+    }
+    exec.start_manual_testing(&run)
+}
+
 /// The operator is done trying the test stack; carry on.
 pub fn continue_after_tests_with(
     work_root: &Path,
@@ -207,6 +229,7 @@ pub fn continue_after_tests_with(
 ) -> Result<PrepareOutcome> {
     let _lock = lock(work_root)?;
     let mut run = existing_run(work_root)?;
+    exec.stop_manual_testing(&run)?;
     run.tests_reviewed = true;
     save_run(&mut run)?;
     drive(&mut run, secrets, exec)
@@ -251,12 +274,28 @@ fn drive(run: &mut AutopilotRun, secrets: &Secrets, exec: &dyn PrepareExecutor) 
                 set_finished(run, task, TaskStatus::Done, "you confirmed the test stack checks".into());
                 continue;
             }
-            let rec = run.record_mut(task);
-            rec.status = TaskStatus::Pending;
-            rec.message = "waiting for you to finish trying the sites".into();
-            run.state = RunState::PausedForTests;
-            save_run(run)?;
-            return Ok(PrepareOutcome::PausedForTests);
+            crate::jobs::report_progress("Starting the test site");
+            match exec.start_manual_testing(run) {
+                Ok(note) => {
+                    let rec = run.record_mut(task);
+                    rec.status = TaskStatus::Pending;
+                    rec.message = if note.is_empty() {
+                        "waiting for you to finish trying the sites".into()
+                    } else {
+                        format!("waiting for you to finish trying the sites; {note}")
+                    };
+                    run.state = RunState::PausedForTests;
+                    save_run(run)?;
+                    return Ok(PrepareOutcome::PausedForTests);
+                }
+                Err(e) => {
+                    // Pausing without a site to try would be pointless.
+                    set_finished(run, task, TaskStatus::Failed, format!("couldn't start the test site: {e}"));
+                    run.state = RunState::Failed;
+                    save_run(run)?;
+                    return Err(e);
+                }
+            }
         }
 
         rerun_rest = true;

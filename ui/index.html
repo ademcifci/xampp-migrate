@@ -194,7 +194,9 @@
                 <label for="ap-keep-test-stack">Pause so I can try my sites on the test copy</label>
               </div>
               <p id="ap-keep-test-stack-hint" class="field-hint checkbox-hint">
-                Preparation stops once the test copy is running, and carries on when you say so.
+                Recommended: the automatic checks can't tell whether your sites work on the new
+                PHP version, but you can. Preparation stops once the test copy is running, and
+                carries on when you say so.
               </p>
               <div class="checkbox-row">
                 <input id="ap-preserve-acls" type="checkbox" aria-describedby="ap-preserve-acls-hint" />
@@ -259,10 +261,12 @@
                 The test copy of the new version is running with your data. Try your sites on it,
                 then continue.
               </p>
+              <p id="ap-test-site-status" class="result-line" role="status"></p>
               <p>Open these addresses in your browser:</p>
               <ul id="ap-test-urls" class="url-list"></ul>
               <div class="action-row">
                 <button type="button" id="ap-continue-tests" class="primary-action">I've finished testing, continue</button>
+                <button type="button" id="ap-retry-test-site" class="secondary" hidden>Try starting the test site again</button>
               </div>
             </div>
             <div id="ap-ready" hidden>

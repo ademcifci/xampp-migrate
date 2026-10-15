@@ -74,6 +74,7 @@ impl PrepareExecutor for RealExecutor {
                 // own scratch area. init refuses to reuse an existing data
                 // folder, and it would hold an older backup's data anyway.
                 let _ = crate::test_db::stop_test_database(work, version);
+                crate::apache_smoke::stop_test_apache(work)?;
                 if crate::test_db::isolated_test_db_is_running(work) {
                     return Err(MigrateError::GateBlocked(
                         "the isolated test MariaDB from an earlier run is still running and didn't stop".into(),
@@ -313,6 +314,15 @@ impl PrepareExecutor for RealExecutor {
                 )
             }
         }
+    }
+
+    fn start_manual_testing(&self, run: &AutopilotRun) -> Result<String> {
+        let pid = crate::apache_smoke::start_test_apache(&run.inputs.work_root, &run.inputs.staged_version)?;
+        Ok(format!("test site running at http://127.0.0.1:8080/ (PID {pid})"))
+    }
+
+    fn stop_manual_testing(&self, run: &AutopilotRun) -> Result<()> {
+        crate::apache_smoke::stop_test_apache(&run.inputs.work_root)
     }
 
     fn still_valid(&self, task: PrepareTask, run: &AutopilotRun) -> bool {

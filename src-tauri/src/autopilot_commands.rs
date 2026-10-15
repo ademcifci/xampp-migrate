@@ -60,7 +60,9 @@ pub fn autopilot_suggest_inputs(state: State<AppState>) -> AutopilotInputs {
         allow_partial_backup: s.allow_partial_backup,
         wordpress_sites: Vec::new(),
         preserve_acls: s.preserve_promote_acls,
-        keep_test_stack_running: false,
+        // Q5: on by default. Only a person can tell whether the sites work
+        // on the new PHP version; the automated checks can't.
+        keep_test_stack_running: true,
     }
 }
 
@@ -325,6 +327,16 @@ pub async fn autopilot_resume(
         reload(&work_root)
     })
     .await
+}
+
+/// Makes sure the test site is running while the run is paused for
+/// testing (it may not be after a reboot). Ok carries a status note.
+#[tauri::command]
+pub async fn autopilot_start_test_site(state: State<'_, AppState>) -> Result<String, String> {
+    let work_root = state.work_root();
+    tauri::async_runtime::spawn_blocking(move || autopilot::start_test_site(&work_root).map_err(map_err))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

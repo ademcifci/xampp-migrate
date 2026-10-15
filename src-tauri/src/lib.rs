@@ -78,6 +78,7 @@ pub fn run() {
             autopilot_commands::autopilot_start_prepare,
             autopilot_commands::autopilot_resume,
             autopilot_commands::autopilot_continue_after_tests,
+            autopilot_commands::autopilot_start_test_site,
             autopilot_commands::autopilot_config_differences,
             autopilot_commands::autopilot_list_cutover_tasks,
             autopilot_commands::autopilot_rehearse_cutover,

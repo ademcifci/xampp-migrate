@@ -771,6 +771,21 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
 
   // ---- page 8: results ---------------------------------------------------
 
+  /** The test site may have stopped (a reboot while paused); start it. */
+  async function ensureTestSite() {
+    const status = $("ap-test-site-status");
+    status.textContent = "Starting the test site…";
+    button("ap-retry-test-site").hidden = true;
+    try {
+      await invoke<string>("autopilot_start_test_site");
+      status.textContent = "The test site is running.";
+    } catch (e) {
+      status.textContent =
+        `The test site couldn't start: ${String(e)}. Try again, or continue without testing.`;
+      button("ap-retry-test-site").hidden = false;
+    }
+  }
+
   async function renderResults() {
     const paused = run?.state === "paused_for_tests";
     $("ap-paused").hidden = !paused;
@@ -786,6 +801,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
         li.appendChild(code);
         list.appendChild(li);
       }
+      await ensureTestSite();
       return;
     }
 
@@ -1291,6 +1307,9 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     ).catch((e) => showError(String(e)));
   });
   button("ap-open-wizard").addEventListener("click", () => host.openCutoverWizard());
+  button("ap-retry-test-site").addEventListener("click", () => {
+    ensureTestSite().catch((e) => showError(String(e)));
+  });
   button("ap-to-confirm").addEventListener("click", () => showPage("confirm"));
   button("ap-confirm-back").addEventListener("click", () => showPage("results"));
   button("ap-relaunch").addEventListener("click", () => {
