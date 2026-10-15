@@ -1,4 +1,5 @@
 mod commands;
+mod elevated_launch;
 mod settings_store;
 mod state;
 
@@ -58,6 +59,8 @@ pub fn run() {
             commands::cutover_wizard_run_current,
             commands::cutover_wizard_rollback_production,
             commands::cutover_wizard_write_profile,
+            commands::get_elevation_status,
+            commands::relaunch_elevated,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

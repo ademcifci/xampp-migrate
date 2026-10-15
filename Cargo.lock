@@ -4925,6 +4925,7 @@ dependencies = [
  "sha2",
  "thiserror 2.0.21",
  "walkdir",
+ "windows-sys 0.60.2",
  "zip",
 ]
 
@@ -4937,6 +4938,7 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
+ "windows-sys 0.60.2",
  "xampp-migrate",
 ]
 

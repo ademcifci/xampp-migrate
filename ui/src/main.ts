@@ -318,7 +318,16 @@ async function renderWizardSteps(session: WizardSession | null) {
 async function refreshWizardSession() {
   const session = await invoke<WizardSession | null>("cutover_wizard_get_session");
   await renderWizardSteps(session);
+  await refreshElevationStatus();
   return session;
+}
+
+async function refreshElevationStatus() {
+  const elevated = await invoke<boolean>("get_elevation_status");
+  $("elevation-status").textContent = elevated
+    ? "Running as administrator. Stopping and starting services is possible."
+    : "Not running as administrator. Live service stop/start (and preserving ACLs) need it.";
+  $("btn-relaunch-elevated").hidden = elevated;
 }
 
 function backupPath(): string | null {
@@ -752,6 +761,15 @@ function wireActions() {
       await refreshWizardSession();
       return result;
     });
+  });
+
+  $("btn-relaunch-elevated").addEventListener("click", async () => {
+    const ok = await confirmApply(
+      "Restart XAMPP Migrate as administrator? Windows will ask for permission. " +
+        "Production authorization does not carry over; you confirm it again after restarting.",
+    );
+    if (!ok) return;
+    await runAction("Restarting as administrator…", () => invoke("relaunch_elevated"));
   });
 
   $("btn-cutover-why-blocked").addEventListener("click", () =>

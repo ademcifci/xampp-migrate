@@ -5,6 +5,7 @@ pub mod config_pack;
 pub mod cutover;
 pub mod cutover_wizard;
 pub mod discover;
+pub mod elevation;
 pub mod isolate;
 pub mod error;
 pub mod hash;

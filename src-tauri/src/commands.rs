@@ -725,6 +725,19 @@ pub fn cutover_wizard_rollback_production(state: State<AppState>) -> Result<serd
 }
 
 #[tauri::command]
+pub fn get_elevation_status() -> bool {
+    xampp_migrate::elevation::process_is_elevated()
+}
+
+#[tauri::command]
+pub fn relaunch_elevated(app: AppHandle) -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    crate::elevated_launch::launch_elevated(&exe)?;
+    app.exit(0);
+    Ok(())
+}
+
+#[tauri::command]
 pub fn cutover_wizard_write_profile(state: State<AppState>) -> Result<String, String> {
     let work = state.work_root();
     let path = write_default_profile(&work).map_err(map_err)?;

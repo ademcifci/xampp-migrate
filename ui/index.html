@@ -283,6 +283,15 @@
               Production is <strong>not</strong> modified unless you enable cutover below and set
               <code>XAMPP_MIGRATE_ALLOW_PRODUCTION_WRITES=1</code> before launching the app.
             </div>
+            <div class="authorize-block" role="group" aria-labelledby="admin-rights-title">
+              <h3 id="admin-rights-title" class="block-title">Administrator rights</h3>
+              <p id="elevation-status" class="hint">Checking…</p>
+              <div class="action-row">
+                <button type="button" id="btn-relaunch-elevated" class="secondary" hidden>
+                  Restart as administrator
+                </button>
+              </div>
+            </div>
             <label class="checkbox">
               <input id="allow-production-readonly" type="checkbox" />
               Allow reading production (cold snapshot, <code>httpd -t</code>) — optional

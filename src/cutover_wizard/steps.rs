@@ -18,6 +18,7 @@ use crate::cutover_wizard::session::{
     last_completed_at, CutoverWizardSession, StepOutcome, WizardStepId, record_step, save_session,
     step_completed,
 };
+use crate::elevation::require_elevated;
 use crate::error::{MigrateError, Result};
 use crate::jobs::{robocopy_mirror, robocopy_mirror_preserving_acls, robocopy_xampp_files, RobocopyResult};
 use crate::ports::is_port_free;
@@ -293,6 +294,7 @@ fn run_stop_production(
         });
     }
     require_production_writes(allow_writes, "Stopping production services")?;
+    require_elevated("Stopping production services")?;
     for name in services {
         let _ = Command::new("sc.exe").args(["stop", name]).status();
         wait_for_service_state(name, false, STOP_SERVICE_TIMEOUT).map_err(|e| {
@@ -348,6 +350,11 @@ fn run_promote_tree(
         });
     }
     require_production_writes(allow_writes, "Promoting tree to production")?;
+    if session.preserve_promote_acls {
+        // Checked before the rename: without it every ACL write fails and
+        // the promote would stop half-done after the point of no return.
+        require_elevated("Preserving NTFS ACLs on promote")?;
+    }
     if !step_completed(session, WizardStepId::StopProductionServices) {
         return Err(MigrateError::GateBlocked(
             "StopProductionServices has not completed in this session; run it (live, not dry-run) before PromoteTree".into(),
@@ -853,6 +860,7 @@ fn run_start_production(
         });
     }
     require_production_writes(allow_writes, "Starting production services")?;
+    require_elevated("Starting production services")?;
     ensure_not_promote_incomplete(session)?;
     for name in services {
         let _ = Command::new("sc.exe").args(["start", name]).status();

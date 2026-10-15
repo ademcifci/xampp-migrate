@@ -488,6 +488,17 @@ label.checkbox.danger {
   color: var(--text);
 }
 
+.authorize-block {
+  margin: 16px 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.block-title {
+  margin: 0 0 6px;
+  font-size: 1rem;
+}
+
 /* Visually hidden, but still present in normal layout flow at a
    non-zero size, so sibling instances of this class lay out beside each
    other instead of overlapping (unlike the classic absolutely-positioned
