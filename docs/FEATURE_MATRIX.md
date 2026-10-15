@@ -14,7 +14,13 @@
 | Guided cutover wizard (session, dry-run, assembly profile, rollback step) | Done |
 | Wizard session locking (`cutover-wizard-session.lock`, stale-PID recovery) | Done |
 | Apache/MySQL service name resolution by image path (not hardcoded `Apache2.4`/`mysql`); service-backup gate matches resolved names | Done |
-| Production writes | Opt-in: setting + `XAMPP_MIGRATE_ALLOW_PRODUCTION_WRITES=1` |
+| Promotion preview gets production-correct configs (isolate edits reversed), checked again before Promote and in Validate production | Done |
+| Production vhosts carried over; `config-differences.json` report + required Review config differences step | Done |
+| Wizard pre-flight gates (blocking `NO_GO`), health baseline + post-cutover health check steps | Done |
+| Admin-rights checks for live service steps; GUI Restart as administrator | Done |
+| Progress + Cancel for backup, stage, pin, wizard steps (safe cancel points; partial outputs cleaned up) | Done |
+| Automatic upgrade: preparation-phase orchestrator (`src/autopilot/`) | Library done; no UI yet (see AUTOMATED_MODE_PLAN.md) |
+| Production writes | Opt-in: setting + `XAMPP_MIGRATE_ALLOW_PRODUCTION_WRITES=1`, or in the GUI, authorize in-app (administrator + typed production path, current session only) |
 | Production reads (cold snapshot, httpd -t) | Opt-in: setting + `XAMPP_MIGRATE_ALLOW_PRODUCTION_READS=1` |
 | One-shot automated cutover execute | Intentionally blocked |
 | Rich per-site assembly / vhost merge rules | Partial (`overlay_htdocs_from_latest_backup` only) |

@@ -1,8 +1,54 @@
 # Automated mode ("installer-style") — feasibility and plan
 
-**Status:** Proposal, not yet started
-**Date:** 2026-10-15
+**Status:** In progress. M0, M0b, M1 done; M2 largely done; next is M3 (see "Where we're up to")
+**Date:** 2026-10-15 (plan written), last updated 2026-10-15
 **Applies to:** xampp-migrate v0.7.2
+
+---
+
+## Where we're up to
+
+Start here when picking this up in a new session.
+
+### Done
+
+| Milestone | What exists now | Key commits |
+|---|---|---|
+| **§3 blockers** | Production-correct configs in the preview (`src/production_config.rs`); blocking pre-flight gates; admin-rights checks + Restart as administrator; in-app `ProductionAuthorization` (GUI only); progress events + Cancel for long jobs (`jobs::JobControl`); health baseline + post-cutover check (`src/health.rs`) | `05fcbe8`, `0d1c964`, `30b504e`, `912830e`, `ef4162e`, `0128b7b`, `085106a` |
+| **M0** | Promote marker written before the rename; resolved service names for the service backup; PHP check follows the selected version | `9d54cd1` |
+| **M0b** (Q4) | vhosts carried over; `config-differences.json` report; required **Review config differences** wizard step | `8e2b756` |
+| **M1** | `src/autopilot/`: preparation-phase orchestrator with a persisted run file, resume, pause for manual testing, cancel, crash recovery, run lock, input validation, downtime estimate | `50c9d4d` |
+| **M2** | Mostly covered by the §3.5 work. Per-file progress counts were dropped on purpose (robocopy runs with `/NFL` and the safety checks parse its logs), so progress is per phase plus elapsed time | `0128b7b` |
+
+Decisions taken: **Q1** yes (GUI only; the CLI keeps the env var), **Q3** relaunch elevated on request, **Q4** vhosts carry-over + differences report + required review. Still open: **Q2** (auto-rollback default), **Q5** (pause for manual testing: built as an opt-in in M1, but the UI default is undecided), **Q6** (which WordPress sites by default), **Q7** (CLI `auto` command).
+
+### Next: M3, the installer UI (pages 1–8 in §2.2)
+
+What's needed, concretely:
+
+1. **Tauri commands** in `src-tauri/src/commands.rs` wrapping `xampp_migrate::autopilot`:
+   - `autopilot_validate_inputs(inputs)`: calls `validate_inputs` (page 2).
+   - `autopilot_get_run()`: calls `load_run(work_root)` to drive the Resume page on launch.
+   - `autopilot_start_prepare(inputs, db_password)`, `autopilot_resume(db_password)`, `autopilot_continue_after_tests(db_password)`: each through the existing `run_job` helper, so progress events and `cancel_job` already work.
+   - Pre-flight checks for page 6 can reuse the audit, the port check, `get_elevation_status`, and service detection. Disk space is still unwritten (§6.4).
+2. **UI**: a mode selector on launch ("Automatic upgrade (recommended)" vs "Advanced (step by step)"; the existing guide stays as Advanced), then pages 1–8. Page 7 renders `AutopilotRun.tasks` (status per task, with `message`) plus the existing `job-progress` row and Cancel. Page 8 shows the smoke test/WordPress results and, if paused, a "Continue" button that calls `autopilot_continue_after_tests`. It also shows the config differences report (the cutover phase's first step acknowledges it).
+3. **Tests**: Playwright in `ui-tests/smoke.mjs` with the mocked IPC bridge (the mock already supports `transformCallback`/events). Click through the pages, then cover cancel and resume.
+
+After M3: **M4** (cutover phase in the orchestrator: Review config differences → health baseline → stop → snapshot → promote → validate → start → health check, gated by `ProductionAuthorization`; page 9 confirmation; elevated relaunch handoff via the run file), then **M5** (failure handling: restart services on early failure, the auto-rollback policy per Q2, Resume/Finish/Finalize), then **M6** (real rehearsal on a Windows VM).
+
+### Not yet exercised for real
+
+- The UAC relaunch (`relaunch_elevated`): it needs a person to approve the prompt.
+- Any live production step, and `RealExecutor` end to end: the tests deliberately never touch the dev machine's real XAMPP.
+- The health baseline/check against real sites.
+
+M6 on a disposable VM is the only real proof of these.
+
+### Working conventions
+
+- Before committing, run `.\scripts\check.ps1 -IncludeUiSmoke`: cargo test + clippy `-D warnings` + UI build + Playwright. Don't pipe it through `2>&1` in Windows PowerShell 5.1, which turns cargo's stderr into errors.
+- Tests must never perform live production actions on the dev machine. Use dry-run mode, fake trees, a fake executor, or closed local ports.
+- Wizard step order lives in `WizardStepId::all_in_order()` (`src/cutover_wizard/session.rs`). The preparation task order lives in `PrepareTask::all_in_order()` (`src/autopilot/prepare.rs`).
 
 ---
 
@@ -324,11 +370,11 @@ Effort figures are rough working-day estimates for one developer familiar with t
 
 | Milestone | Scope | Done when | Est. |
 |---|---|---|---|
-| **M0. Correctness fixes** (worth doing regardless) | §3.1 production-correct configs in the preview + hard guard + semantic validate; §3.2 gate split; §6.3 marker-before-rename; §7 resolved service names in backup | New tests: isolate → preview yields production configs; guard rejects 8080/3307/staged paths; gates split; marker present after a simulated crash post-rename | 3–4 |
-| **M0b. Config carry-over (Q4)** | vhosts carry-over + diff report | Diff report generated in prepare; vhosts present in preview with production paths | 2–3 |
-| **M1. Orchestrator core** | `autopilot` module, run file, task list, resume/skip logic, ProgressSink, CancelToken; preparation phase end to end | Integration test: preparation phase against a fake XAMPP tree + fake ZIP (reuse `tests/` fixtures), resumes correctly after an injected failure | 4–5 |
-| **M2. Progress + cancellation** | robocopy log tailing, file pre-count, child kill on cancel, downtime estimate | Cancel mid-backup leaves no half-state that blocks a retry; progress events observed in a test sink | 2–3 |
-| **M3. Installer UI, pages 1–8** | mode selector, pages, Back/Next rules, pre-flight list, progress page, test results page | Playwright: full click-through against a mocked IPC bridge, including cancel and resume | 4–5 |
+| **M0. Correctness fixes** (worth doing regardless) — **done** | §3.1 production-correct configs in the preview + hard guard + semantic validate; §3.2 gate split; §6.3 marker-before-rename; §7 resolved service names in backup | New tests: isolate → preview yields production configs; guard rejects 8080/3307/staged paths; gates split; marker present after a simulated crash post-rename | 3–4 |
+| **M0b. Config carry-over (Q4)** — **done** | vhosts carry-over + diff report | Diff report generated in prepare; vhosts present in preview with production paths | 2–3 |
+| **M1. Orchestrator core** — **done** | `autopilot` module, run file, task list, resume/skip logic, ProgressSink, CancelToken; preparation phase end to end | Integration test: preparation phase against a fake XAMPP tree + fake ZIP (reuse `tests/` fixtures), resumes correctly after an injected failure | 4–5 |
+| **M2. Progress + cancellation** — mostly done (no per-file counts) | robocopy log tailing, file pre-count, child kill on cancel, downtime estimate | Cancel mid-backup leaves no half-state that blocks a retry; progress events observed in a test sink | 2–3 |
+| **M3. Installer UI, pages 1–8** — **next** | mode selector, pages, Back/Next rules, pre-flight list, progress page, test results page | Playwright: full click-through against a mocked IPC bridge, including cancel and resume | 4–5 |
 | **M4. Authorization + elevation + cutover phase** | `Authorization` type, page 9, elevated relaunch and handoff, cutover tasks, final gate, health baseline + post-check | Dry-run integration test of the full cutover phase. Unit tests: authorization can't be created without confirmation, isn't persisted, and is bound to its run/paths | 4–6 |
 | **M5. Failure handling** | restart-on-early-failure, auto-rollback policy, Resume page paths, finish/finalize | Injected-failure tests at each cutover task (dry-run plus fake trees) | 3–4 |
 | **M6. Real-world rehearsal** | end-to-end on a **Windows VM** with a real older XAMPP, sample WordPress sites, and a renamed-services variant | Two clean runs, one forced-failure run that rolls back cleanly, measured downtime recorded in docs | 2–3 |

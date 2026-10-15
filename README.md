@@ -162,6 +162,8 @@ The wizard's integration tests deliberately never go live (production writes/rea
 
 See [docs/FEATURE_MATRIX.md](docs/FEATURE_MATRIX.md).
 
+In progress: an installer-style **automatic upgrade** mode. [docs/AUTOMATED_MODE_PLAN.md](docs/AUTOMATED_MODE_PLAN.md) has the plan, and its "Where we're up to" section says what's done and what's next.
+
 ## Safety
 
 - **Stage** only downloads/extracts beside your install; it does not register services or replace production paths.
