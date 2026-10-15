@@ -10,9 +10,13 @@ Assembly options: `{work-root}/cutover-wizard/assembly-profile.json` (use **Writ
 
 | Layer | Default |
 |-------|---------|
-| **Writes** (stop services, tree swap, rollback) | **Dry run** unless settings **Allow production cutover** + env `XAMPP_MIGRATE_ALLOW_PRODUCTION_WRITES=1` |
-| **Reads** (cold `mysql/data` copy, `httpd -t`) | **Dry run** unless **Allow reading production paths** + optional env `XAMPP_MIGRATE_ALLOW_PRODUCTION_READS=1` |
+| **Writes** (stop services, tree swap, rollback) | **Dry run** unless settings **Allow production cutover** + env `XAMPP_MIGRATE_ALLOW_PRODUCTION_WRITES=1`, or (GUI only) **Authorize production changes** |
+| **Reads** (cold `mysql/data` copy, `httpd -t`) | **Dry run** unless **Allow reading production paths** + optional env `XAMPP_MIGRATE_ALLOW_PRODUCTION_READS=1`, or (GUI only) **Authorize production changes** |
 | **Work root only** | Gates, plans, service backup, staged promotion preview, assembly htdocs overlay |
+
+**Authorize production changes (GUI):** the in-app alternative to the env var. It requires the app to be running as administrator (the wizard tab offers **Restart as administrator**) and the production XAMPP path typed exactly (case, slash style, and a trailing slash don't matter). It grants writes and reads for the **current session only**: it's bound to that session's production root, rollback root, and creation time, it's never saved, and it's cleared when the app closes or the session is reset. The CLI doesn't have this path; it keeps the env var.
+
+**Administrator rights:** live Stop/Start production services, and Promote with preserved ACLs, refuse up front when the process isn't elevated. Promote checks this before renaming production.
 
 Cold snapshot copies **to** `work-root/mysql-data-recovery/` (satisfies gate marker `ibdata1`). It **reads** the live datadir; stop MariaDB first (port 3306 free).
 

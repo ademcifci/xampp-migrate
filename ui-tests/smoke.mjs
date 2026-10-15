@@ -295,6 +295,78 @@ async function testBackupPartialFailureSurfacing(browser) {
   }
 }
 
+async function testAuthorizeFlow(browser) {
+  console.log("Wizard: authorize production changes");
+  const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
+  page.on("pageerror", (err) => console.log("  [pageerror]", err.message));
+
+  await withMockedTauri(
+    page,
+    (cmd, args, state) => {
+      const status = () => ({
+        authorized: state.authorized,
+        has_session: true,
+        session_production_root: "D:\\xampp",
+      });
+      switch (cmd) {
+        case "get_settings":
+          return {
+            work_root: "D:\\xampp-migrate-work", xampp_root: null, staged_version: "8.2.12",
+            rollback_root: "D:\\xampp-original", allow_partial_backup: false,
+            backup_databases: [], backup_exclude_databases: [], skip_file_copy: false,
+            stage_archive_path: "", skip_stage_backup_check: false, service_backup_names: [],
+            allow_production_cutover: false, allow_production_readonly_access: false,
+          };
+        case "list_known_releases":
+        case "cutover_wizard_list_steps":
+          return [];
+        case "cutover_wizard_get_session":
+          return { current_step: "initialize", history: [] };
+        case "get_elevation_status":
+          return true;
+        case "cutover_wizard_authorization_status":
+          return status();
+        case "cutover_wizard_authorize":
+          window.__authorizeArgs = args;
+          state.authorized = args.typedPath === "D:\\xampp";
+          if (!state.authorized) throw new Error("typed path does not match");
+          return status();
+        case "cutover_wizard_revoke_authorization":
+          state.authorized = false;
+          return status();
+        case "plugin:dialog|message":
+          return args?.buttons?.OkCancelCustom?.[0] ?? "Yes";
+        default:
+          return null;
+      }
+    },
+    { authorized: false },
+  );
+
+  await page.goto(BASE_URL, { waitUntil: "networkidle" });
+  await page.waitForTimeout(300);
+  await page.click('[data-tab="wizard"]');
+  await page.waitForTimeout(200);
+
+  check("starts not authorized", (await page.textContent("#authorization-status")).includes("Not authorized"));
+  check("revoke hidden until authorized", await page.isHidden("#btn-revoke-authorization"));
+
+  await page.fill("#authorize-path", "D:\\xampp");
+  await page.click("#btn-authorize");
+  await page.waitForTimeout(400);
+
+  const sent = await page.evaluate(() => window.__authorizeArgs);
+  check("typed path sent as typedPath", sent?.typedPath === "D:\\xampp");
+  check("status shows authorized", (await page.textContent("#authorization-status")).includes("Authorized for"));
+  check("revoke shown once authorized", await page.isVisible("#btn-revoke-authorization"));
+
+  await page.click("#btn-revoke-authorization");
+  await page.waitForTimeout(300);
+  check("revoke returns to not authorized", (await page.textContent("#authorization-status")).includes("Not authorized"));
+
+  await page.close();
+}
+
 async function main() {
   console.log(`Starting vite dev server on port ${PORT}...`);
   // `npm run dev` (not `npx vite`) so this resolves the project's own
@@ -328,6 +400,7 @@ async function main() {
       await testVersionPicker(browser);
       await testWizardConfirmDialog(browser);
       await testBackupPartialFailureSurfacing(browser);
+      await testAuthorizeFlow(browser);
     } finally {
       await browser.close();
     }

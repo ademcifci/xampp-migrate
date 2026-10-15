@@ -319,7 +319,32 @@ async function refreshWizardSession() {
   const session = await invoke<WizardSession | null>("cutover_wizard_get_session");
   await renderWizardSteps(session);
   await refreshElevationStatus();
+  await refreshAuthorizationStatus();
   return session;
+}
+
+type AuthorizationStatus = {
+  authorized: boolean;
+  has_session: boolean;
+  session_production_root: string | null;
+};
+
+function renderAuthorizationStatus(status: AuthorizationStatus | null) {
+  const text = $("authorization-status");
+  if (!status?.has_session) {
+    text.textContent = "Start a wizard session first; authorization is tied to it.";
+  } else if (status.authorized) {
+    text.textContent = `Authorized for ${status.session_production_root}. Live steps will change production.`;
+  } else {
+    text.textContent = "Not authorized. Production steps run as dry runs.";
+  }
+  $("btn-revoke-authorization").hidden = !status?.authorized;
+}
+
+async function refreshAuthorizationStatus() {
+  renderAuthorizationStatus(
+    await invoke<AuthorizationStatus | null>("cutover_wizard_authorization_status"),
+  );
 }
 
 async function refreshElevationStatus() {
@@ -762,6 +787,32 @@ function wireActions() {
       return result;
     });
   });
+
+  $("btn-authorize").addEventListener("click", async () => {
+    const typed = input("authorize-path").value;
+    const ok = await confirmApply(
+      "Authorize this wizard session to change production? Live steps will then stop services, " +
+        "replace the production tree, and restore its database files.",
+    );
+    if (!ok) return;
+    await runAction("Authorizing…", async () => {
+      const status = await invoke<AuthorizationStatus>("cutover_wizard_authorize", {
+        typedPath: typed,
+      });
+      input("authorize-path").value = "";
+      renderAuthorizationStatus(status);
+      await refreshWizardSession();
+      return status;
+    });
+  });
+  $("btn-revoke-authorization").addEventListener("click", () =>
+    runAction("Revoking authorization…", async () => {
+      const status = await invoke<AuthorizationStatus>("cutover_wizard_revoke_authorization");
+      renderAuthorizationStatus(status);
+      await refreshWizardSession();
+      return status;
+    }),
+  );
 
   $("btn-relaunch-elevated").addEventListener("click", async () => {
     const ok = await confirmApply(

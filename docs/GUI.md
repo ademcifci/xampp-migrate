@@ -51,7 +51,8 @@ IPC commands (Rust → UI):
 | Test stack | `run_isolate_cmd`, `run_validate_cmd`, `run_db_init_cmd`, `run_db_start_cmd`, `run_db_stop_cmd`, `run_db_import_cmd`, `run_apache_smoke_cmd` |
 | WordPress | `run_wordpress_scan`, `run_wordpress_init_catalog`, `run_wordpress_readiness`, `run_wordpress_configure_db`, `run_wordpress_prepare_http` |
 | Cutover | `run_rehearsal_cmd`, `run_cutover_gates`, `run_cutover_plan`, `run_cutover_execute` (always blocked; surfaces policy message) |
-| Cutover wizard | `cutover_wizard_start`, `cutover_wizard_get_session`, `cutover_wizard_list_steps`, `cutover_wizard_run_current`, `cutover_wizard_rollback_production`, `cutover_wizard_write_profile` — see [CUTOVER_WIZARD.md](CUTOVER_WIZARD.md). CLI: `cutover wizard …` |
+| Cutover wizard | `cutover_wizard_start`, `cutover_wizard_get_session`, `cutover_wizard_list_steps`, `cutover_wizard_run_current`, `cutover_wizard_rollback_production`, `cutover_wizard_write_profile`, `cutover_wizard_authorize`, `cutover_wizard_revoke_authorization`, `cutover_wizard_authorization_status` — see [CUTOVER_WIZARD.md](CUTOVER_WIZARD.md). CLI: `cutover wizard …` |
+| Elevation | `get_elevation_status`, `relaunch_elevated` (UAC prompt; the current window closes once the elevated one launches) |
 
 Backup, stage, DB import, and Apache smoke run on background threads so the window stays responsive. WordPress configure/prepare default to **preview** unless you check **Apply changes**. Automated production cutover execute remains CLI-blocked.
 

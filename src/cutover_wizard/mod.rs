@@ -10,6 +10,7 @@ pub use assembly::{
 pub use safety::{
     assert_target_not_production, path_is_under_production, production_reads_allowed,
     production_writes_allowed, require_production_reads, require_production_writes,
+    ProductionAuthorization,
 };
 pub use session::{
     CutoverWizardSession, StepOutcome, StepRecord, WizardStepId, ensure_session, load_session,

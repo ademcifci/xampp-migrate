@@ -280,8 +280,8 @@
           <!-- Step 9: Cutover wizard -->
           <section class="step-panel card" data-guide-step="cutover-wizard" hidden>
             <div class="callout safe-banner">
-              Production is <strong>not</strong> modified unless you enable cutover below and set
-              <code>XAMPP_MIGRATE_ALLOW_PRODUCTION_WRITES=1</code> before launching the app.
+              Production is <strong>not</strong> modified unless you authorize it below, or enable
+              cutover and set <code>XAMPP_MIGRATE_ALLOW_PRODUCTION_WRITES=1</code> before launching the app.
             </div>
             <div class="authorize-block" role="group" aria-labelledby="admin-rights-title">
               <h3 id="admin-rights-title" class="block-title">Administrator rights</h3>
@@ -291,6 +291,29 @@
                   Restart as administrator
                 </button>
               </div>
+            </div>
+            <div class="authorize-block" role="group" aria-labelledby="authorize-title">
+              <h3 id="authorize-title" class="block-title">Authorize production changes</h3>
+              <p id="authorize-help" class="hint">
+                Lets this wizard session stop services, swap the production tree, and read production
+                files, without the environment variable. Needs administrator rights. Applies only to the
+                current session and is forgotten when the app closes or the session is reset.
+              </p>
+              <label>
+                Type the production XAMPP folder to confirm
+                <input
+                  id="authorize-path"
+                  type="text"
+                  autocomplete="off"
+                  spellcheck="false"
+                  aria-describedby="authorize-help authorization-status"
+                />
+              </label>
+              <div class="action-row">
+                <button type="button" id="btn-authorize" class="danger-outline">Authorize</button>
+                <button type="button" id="btn-revoke-authorization" class="secondary" hidden>Revoke</button>
+              </div>
+              <p id="authorization-status" class="hint"></p>
             </div>
             <label class="checkbox">
               <input id="allow-production-readonly" type="checkbox" />

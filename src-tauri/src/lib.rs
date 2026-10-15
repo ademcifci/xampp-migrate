@@ -15,6 +15,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState {
             settings: std::sync::Mutex::new(initial),
+            authorization: std::sync::Mutex::new(None),
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_settings,
@@ -60,6 +61,9 @@ pub fn run() {
             commands::cutover_wizard_rollback_production,
             commands::cutover_wizard_write_profile,
             commands::get_elevation_status,
+            commands::cutover_wizard_authorize,
+            commands::cutover_wizard_revoke_authorization,
+            commands::cutover_wizard_authorization_status,
             commands::relaunch_elevated,
         ])
         .run(tauri::generate_context!())

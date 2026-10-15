@@ -19,8 +19,8 @@ use xampp_migrate::cutover::{
     build_plan, execute_cutover, run_backup_services, run_gates, CutoverOptions,
 };
 use xampp_migrate::cutover_wizard::{
-    ensure_session, list_step_descriptions, load_session, parse_step_id, run_step,
-    start_session, write_default_profile, WizardContext,
+    ensure_session, list_step_descriptions, load_session, parse_step_id, production_reads_allowed,
+    production_writes_allowed, run_step, start_session, write_default_profile, WizardContext,
 };
 use xampp_migrate::rehearse::{run_rehearsal, RehearseOptions};
 use xampp_migrate::release::load_known_releases;
@@ -667,8 +667,8 @@ fn main() -> anyhow::Result<()> {
                             allow_production_cutover,
                         } => {
                             let steps = list_step_descriptions(
-                                allow_production_cutover,
-                                allow_production_reads,
+                                production_writes_allowed(allow_production_cutover),
+                                production_reads_allowed(allow_production_reads),
                             );
                             println!("{}", serde_json::to_string_pretty(&steps)?);
                         }
@@ -715,9 +715,12 @@ fn main() -> anyhow::Result<()> {
                                 Some(name) => parse_step_id(&name)?,
                                 None => session.current_step,
                             };
+                            // The CLI keeps the settings flag + env var
+                            // opt-in; in-app authorization is GUI-only.
                             let ctx = WizardContext {
                                 allow_production_writes: allow_production_cutover,
                                 allow_production_reads,
+                                authorization: None,
                             };
                             let report = run_step(&mut session, step_id, &ctx)?;
                             println!("{}", serde_json::to_string_pretty(&report)?);

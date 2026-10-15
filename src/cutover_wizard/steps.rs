@@ -11,8 +11,8 @@ use crate::rehearse::CheckStatus;
 use crate::cutover_wizard::assembly::{apply_htdocs_overlay, load_profile};
 use crate::cutover_wizard::lock::acquire_session_lock;
 use crate::cutover_wizard::safety::{
-    production_reads_allowed, production_writes_allowed, require_production_reads,
-    require_production_writes,
+    production_reads_allowed, production_writes_allowed, reads_blocked_error,
+    writes_blocked_error, ProductionAuthorization,
 };
 use crate::cutover_wizard::session::{
     last_completed_at, CutoverWizardSession, StepOutcome, WizardStepId, record_step, save_session,
@@ -46,8 +46,43 @@ pub struct StepRunReport {
 }
 
 pub struct WizardContext {
+    /// Settings/CLI flag; only takes effect together with the env var.
     pub allow_production_writes: bool,
     pub allow_production_reads: bool,
+    /// In-app opt-in (GUI). Grants writes and reads, but only for the
+    /// session it was created for.
+    pub authorization: Option<ProductionAuthorization>,
+}
+
+impl WizardContext {
+    /// (writes allowed, reads allowed) for this session, after applying
+    /// both opt-in paths.
+    pub fn resolve_access(&self, session: &CutoverWizardSession) -> (bool, bool) {
+        let authorized = self
+            .authorization
+            .as_ref()
+            .is_some_and(|a| a.covers(session));
+        (
+            authorized || production_writes_allowed(self.allow_production_writes),
+            authorized || production_reads_allowed(self.allow_production_reads),
+        )
+    }
+}
+
+fn require_writes(writes_ok: bool, action: &str) -> Result<()> {
+    if writes_ok {
+        Ok(())
+    } else {
+        Err(writes_blocked_error(action))
+    }
+}
+
+fn require_reads(reads_ok: bool, action: &str) -> Result<()> {
+    if reads_ok {
+        Ok(())
+    } else {
+        Err(reads_blocked_error(action))
+    }
 }
 
 fn cutover_opts(session: &CutoverWizardSession) -> CutoverOptions {
@@ -69,46 +104,28 @@ pub fn run_step(
     // same session is exactly the interleaving this guards against, not
     // just two writes landing at the same instant.
     let _lock = acquire_session_lock(&session.work_root)?;
-    let dry_run_writes = !production_writes_allowed(ctx.allow_production_writes);
-    let dry_run_reads = !production_reads_allowed(ctx.allow_production_reads);
+    let (writes_ok, reads_ok) = ctx.resolve_access(session);
     let result: Result<StepRunReport> = match step {
-        WizardStepId::Initialize => run_initialize(session, ctx),
+        WizardStepId::Initialize => run_initialize(session, writes_ok),
         WizardStepId::RunGates => run_gates_step(session),
         WizardStepId::WriteCutoverPlan => run_plan_step(session),
         WizardStepId::BackupServices => run_backup_services_step(session),
-        WizardStepId::ColdDbSnapshot => {
-            run_cold_db_snapshot(session, dry_run_reads, ctx.allow_production_reads)
-        }
+        WizardStepId::ColdDbSnapshot => run_cold_db_snapshot(session, !reads_ok, reads_ok),
         WizardStepId::StopTestStack => run_stop_test_stack(session),
         WizardStepId::AssemblyPreview => run_assembly_preview(session),
         WizardStepId::StopProductionServices => {
             let (apache, mysql) =
                 crate::services::resolve_production_services(&session.production_root);
-            run_stop_production(
-                dry_run_writes,
-                ctx.allow_production_writes,
-                &[apache.as_str(), mysql.as_str()],
-            )
+            run_stop_production(!writes_ok, writes_ok, &[apache.as_str(), mysql.as_str()])
         }
-        WizardStepId::PromoteTree => {
-            run_promote_tree(session, dry_run_writes, ctx.allow_production_writes)
-        }
-        WizardStepId::ValidateProduction => {
-            run_validate_production(session, dry_run_reads, ctx.allow_production_reads)
-        }
+        WizardStepId::PromoteTree => run_promote_tree(session, !writes_ok, writes_ok),
+        WizardStepId::ValidateProduction => run_validate_production(session, !reads_ok, reads_ok),
         WizardStepId::StartProductionServices => {
             let (apache, mysql) =
                 crate::services::resolve_production_services(&session.production_root);
-            run_start_production(
-                session,
-                dry_run_writes,
-                ctx.allow_production_writes,
-                &[mysql.as_str(), apache.as_str()],
-            )
+            run_start_production(session, !writes_ok, writes_ok, &[mysql.as_str(), apache.as_str()])
         }
-        WizardStepId::RollbackProduction => {
-            run_rollback_production(session, dry_run_writes, ctx.allow_production_writes)
-        }
+        WizardStepId::RollbackProduction => run_rollback_production(session, !writes_ok, writes_ok),
         WizardStepId::Complete => run_complete(session),
     };
     let report = match result {
@@ -139,12 +156,12 @@ pub fn run_step(
     Ok(report)
 }
 
-fn run_initialize(session: &mut CutoverWizardSession, ctx: &WizardContext) -> Result<StepRunReport> {
-    session.production_writes_enabled = production_writes_allowed(ctx.allow_production_writes);
+fn run_initialize(session: &mut CutoverWizardSession, writes_ok: bool) -> Result<StepRunReport> {
+    session.production_writes_enabled = writes_ok;
     session.updated_at = Utc::now();
     save_session(session)?;
     let mode = if session.production_writes_enabled {
-        "production writes ENABLED (env + setting)"
+        "production writes ENABLED"
     } else {
         "safe mode: production XAMPP will not be modified"
     };
@@ -276,7 +293,7 @@ fn run_assembly_preview(session: &CutoverWizardSession) -> Result<StepRunReport>
 
 fn run_stop_production(
     dry_run: bool,
-    allow_writes: bool,
+    writes_ok: bool,
     services: &[&str],
 ) -> Result<StepRunReport> {
     let mut planned = Vec::new();
@@ -293,7 +310,7 @@ fn run_stop_production(
             planned_commands: planned,
         });
     }
-    require_production_writes(allow_writes, "Stopping production services")?;
+    require_writes(writes_ok, "Stopping production services")?;
     require_elevated("Stopping production services")?;
     for name in services {
         let _ = Command::new("sc.exe").args(["stop", name]).status();
@@ -314,7 +331,7 @@ fn run_stop_production(
 fn run_promote_tree(
     session: &mut CutoverWizardSession,
     dry_run: bool,
-    allow_writes: bool,
+    writes_ok: bool,
 ) -> Result<StepRunReport> {
     let prod = &session.production_root;
     let rollback = &session.rollback_root;
@@ -349,7 +366,7 @@ fn run_promote_tree(
             planned_commands: planned,
         });
     }
-    require_production_writes(allow_writes, "Promoting tree to production")?;
+    require_writes(writes_ok, "Promoting tree to production")?;
     if session.preserve_promote_acls {
         // Checked before the rename: without it every ACL write fails and
         // the promote would stop half-done after the point of no return.
@@ -629,7 +646,7 @@ fn snapshot_newest_mtime(dir: &std::path::Path) -> Option<std::time::SystemTime>
 fn run_cold_db_snapshot(
     session: &CutoverWizardSession,
     dry_run_reads: bool,
-    allow_reads: bool,
+    reads_ok: bool,
 ) -> Result<StepRunReport> {
     let source = session.production_root.join("mysql").join("data");
     let dest = session.work_root.join("mysql-data-recovery");
@@ -650,7 +667,7 @@ fn run_cold_db_snapshot(
             planned_commands: planned,
         });
     }
-    require_production_reads(allow_reads, "Cold DB snapshot")?;
+    require_reads(reads_ok, "Cold DB snapshot")?;
     if !step_completed(session, WizardStepId::StopProductionServices) {
         return Err(MigrateError::GateBlocked(
             "StopProductionServices has not completed in this session; run it (live, not dry-run) before Cold DB snapshot".into(),
@@ -695,7 +712,7 @@ fn run_cold_db_snapshot(
 fn run_validate_production(
     session: &CutoverWizardSession,
     dry_run_reads: bool,
-    allow_reads: bool,
+    reads_ok: bool,
 ) -> Result<StepRunReport> {
     let httpd = session.production_root.join("apache\\bin\\httpd.exe");
     let conf = session
@@ -712,7 +729,7 @@ fn run_validate_production(
             planned_commands: vec![cmd],
         });
     }
-    require_production_reads(allow_reads, "Production httpd -t validation")?;
+    require_reads(reads_ok, "Production httpd -t validation")?;
     if !httpd.is_file() {
         return Err(MigrateError::Other("httpd.exe not found under production root".into()));
     }
@@ -752,7 +769,7 @@ fn run_validate_production(
 fn run_rollback_production(
     session: &mut CutoverWizardSession,
     dry_run: bool,
-    allow_writes: bool,
+    writes_ok: bool,
 ) -> Result<StepRunReport> {
     let prod = &session.production_root;
     let rollback = &session.rollback_root;
@@ -785,7 +802,7 @@ fn run_rollback_production(
             planned_commands: planned,
         });
     }
-    require_production_writes(allow_writes, "Production rollback")?;
+    require_writes(writes_ok, "Production rollback")?;
     if !rollback.is_dir() {
         return Err(MigrateError::GateBlocked(format!(
             "rollback path missing: {}",
@@ -842,7 +859,7 @@ fn run_rollback_production(
 fn run_start_production(
     session: &CutoverWizardSession,
     dry_run: bool,
-    allow_writes: bool,
+    writes_ok: bool,
     services: &[&str],
 ) -> Result<StepRunReport> {
     let planned: Vec<String> = services
@@ -859,7 +876,7 @@ fn run_start_production(
             planned_commands: planned,
         });
     }
-    require_production_writes(allow_writes, "Starting production services")?;
+    require_writes(writes_ok, "Starting production services")?;
     require_elevated("Starting production services")?;
     ensure_not_promote_incomplete(session)?;
     for name in services {
@@ -889,7 +906,9 @@ fn run_complete(session: &CutoverWizardSession) -> Result<StepRunReport> {
     })
 }
 
-pub fn list_step_descriptions(allow_writes: bool, allow_reads: bool) -> Vec<StepDescription> {
+/// `writes_ok`/`reads_ok` are already-resolved access (see
+/// `WizardContext::resolve_access`), not raw settings flags.
+pub fn list_step_descriptions(writes_ok: bool, reads_ok: bool) -> Vec<StepDescription> {
     WizardStepId::all_in_order()
         .iter()
         .map(|id| StepDescription {
@@ -897,16 +916,16 @@ pub fn list_step_descriptions(allow_writes: bool, allow_reads: bool) -> Vec<Step
             title: id.title().to_string(),
             touches_production: id.touches_production(),
             reads_production: id.reads_production_files(),
-            default_mode: default_mode_for_step(*id, allow_writes, allow_reads),
+            default_mode: default_mode_for_step(*id, writes_ok, reads_ok),
         })
         .collect()
 }
 
-fn default_mode_for_step(id: WizardStepId, allow_writes: bool, allow_reads: bool) -> String {
-    if id.reads_production_files() && !production_reads_allowed(allow_reads) {
+fn default_mode_for_step(id: WizardStepId, writes_ok: bool, reads_ok: bool) -> String {
+    if id.reads_production_files() && !reads_ok {
         return "dry_run".to_string();
     }
-    if id.touches_production() && !production_writes_allowed(allow_writes) {
+    if id.touches_production() && !writes_ok {
         return "dry_run".to_string();
     }
     if id.touches_production() || id.reads_production_files() {
@@ -1049,6 +1068,53 @@ mod tests {
         assert!(msg.contains("RollbackProduction"), "{msg}");
         assert!(msg.contains("promote-incomplete.json"), "{msg}");
         let _ = std::fs::remove_dir_all(&session.work_root);
+    }
+
+    // ColdDbSnapshot is used because its live path fails on the
+    // StopProductionServices ordering check before reading anything, so
+    // "went live" is observable here without touching real services/files.
+    fn ctx_with(authorization: Option<ProductionAuthorization>) -> WizardContext {
+        WizardContext {
+            allow_production_writes: false,
+            allow_production_reads: false,
+            authorization,
+        }
+    }
+
+    #[test]
+    fn authorization_for_this_session_enables_live_steps() {
+        let mut session = temp_session("auth-live");
+        let ctx = ctx_with(Some(ProductionAuthorization::granted_for_test(&session)));
+        assert_eq!(ctx.resolve_access(&session), (true, true));
+        let err = run_step(&mut session, WizardStepId::ColdDbSnapshot, &ctx)
+            .expect_err("live path should hit the ordering gate");
+        assert!(err.to_string().contains("StopProductionServices has not completed"), "{err}");
+        let _ = std::fs::remove_dir_all(&session.work_root);
+    }
+
+    #[test]
+    fn authorization_for_another_session_still_dry_runs() {
+        let mut session = temp_session("auth-foreign");
+        let mut other = session.clone();
+        other.created_at = session.created_at - chrono::Duration::seconds(5);
+        let ctx = ctx_with(Some(ProductionAuthorization::granted_for_test(&other)));
+        assert_eq!(ctx.resolve_access(&session), (false, false));
+        let report = run_step(&mut session, WizardStepId::ColdDbSnapshot, &ctx).unwrap();
+        assert!(report.dry_run);
+        let _ = std::fs::remove_dir_all(&session.work_root);
+    }
+
+    #[test]
+    fn step_list_reports_live_modes_only_with_resolved_access() {
+        let modes = |w, r| -> Vec<String> {
+            list_step_descriptions(w, r)
+                .into_iter()
+                .filter(|d| d.touches_production || d.reads_production)
+                .map(|d| d.default_mode)
+                .collect()
+        };
+        assert!(modes(false, false).iter().all(|m| m == "dry_run"));
+        assert!(modes(true, true).iter().all(|m| m == "live"));
     }
 
     #[test]

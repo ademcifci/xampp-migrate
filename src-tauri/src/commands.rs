@@ -12,8 +12,9 @@ use xampp_migrate::cutover::{
     build_plan, execute_cutover, run_backup_services, run_gates, CutoverOptions,
 };
 use xampp_migrate::cutover_wizard::{
-    ensure_session, list_step_descriptions, load_session, production_writes_allowed,
-    run_step, start_session, write_default_profile, WizardContext,
+    ensure_session, list_step_descriptions, load_session, production_reads_allowed,
+    production_writes_allowed, run_step, start_session, write_default_profile,
+    ProductionAuthorization, WizardContext,
 };
 use xampp_migrate::prepare::{run_prepare, PrepareOptions};
 use xampp_migrate::ports::is_port_free;
@@ -646,10 +647,46 @@ pub fn run_cutover_execute(state: State<AppState>, approve: bool) -> Result<(), 
     execute_cutover(&cutover_opts(&state)?, approve).map_err(map_err)
 }
 
+fn wizard_ctx(state: &AppState) -> WizardContext {
+    let s = state.settings.lock().unwrap();
+    WizardContext {
+        allow_production_writes: s.allow_production_cutover,
+        allow_production_reads: s.allow_production_readonly_access,
+        authorization: state.authorization.lock().unwrap().clone(),
+    }
+}
+
+/// Access for the current session if there is one; otherwise just the
+/// settings + env path (an authorization is always tied to a session).
+fn resolved_access(state: &AppState, ctx: &WizardContext) -> (bool, bool) {
+    match load_session(&state.work_root()) {
+        Some(session) => ctx.resolve_access(&session),
+        None => (
+            production_writes_allowed(ctx.allow_production_writes),
+            production_reads_allowed(ctx.allow_production_reads),
+        ),
+    }
+}
+
+fn step_response(
+    report: xampp_migrate::cutover_wizard::StepRunReport,
+    session: &xampp_migrate::cutover_wizard::CutoverWizardSession,
+    ctx: &WizardContext,
+) -> serde_json::Value {
+    let (writes, reads) = ctx.resolve_access(session);
+    serde_json::json!({
+        "step_report": report,
+        "session": session,
+        "production_writes_allowed": writes,
+        "production_reads_allowed": reads,
+    })
+}
+
 #[tauri::command]
 pub fn cutover_wizard_list_steps(state: State<AppState>) -> Vec<xampp_migrate::cutover_wizard::StepDescription> {
-    let s = state.settings.lock().unwrap();
-    list_step_descriptions(s.allow_production_cutover, s.allow_production_readonly_access)
+    let ctx = wizard_ctx(&state);
+    let (writes, reads) = resolved_access(&state, &ctx);
+    list_step_descriptions(writes, reads)
 }
 
 #[tauri::command]
@@ -675,53 +712,70 @@ pub fn cutover_wizard_start(state: State<AppState>) -> Result<serde_json::Value,
         s.preserve_promote_acls,
     )
     .map_err(map_err)?;
+    // A new session invalidates any authorization (it's bound to the old
+    // session's creation time anyway); clear it so the UI says so.
+    *state.authorization.lock().unwrap() = None;
     serde_json::to_value(&session).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 pub fn cutover_wizard_run_current(state: State<AppState>) -> Result<serde_json::Value, String> {
-    let s = state.settings.lock().unwrap().clone();
-    let work = PathBuf::from(&s.work_root);
-    let mut session = ensure_session(&work).map_err(map_err)?;
+    let ctx = wizard_ctx(&state);
+    let mut session = ensure_session(&state.work_root()).map_err(map_err)?;
     let step = session.current_step;
-    let ctx = WizardContext {
-        allow_production_writes: s.allow_production_cutover,
-        allow_production_reads: s.allow_production_readonly_access,
-    };
     let report = run_step(&mut session, step, &ctx).map_err(map_err)?;
-    Ok(serde_json::json!({
-        "step_report": report,
-        "session": session,
-        "production_writes_allowed": production_writes_allowed(s.allow_production_cutover),
-        "production_reads_allowed": xampp_migrate::cutover_wizard::production_reads_allowed(
-            s.allow_production_readonly_access,
-        ),
-    }))
+    Ok(step_response(report, &session, &ctx))
 }
 
 #[tauri::command]
 pub fn cutover_wizard_rollback_production(state: State<AppState>) -> Result<serde_json::Value, String> {
-    let s = state.settings.lock().unwrap().clone();
-    let work = PathBuf::from(&s.work_root);
-    let mut session = ensure_session(&work).map_err(map_err)?;
-    let ctx = WizardContext {
-        allow_production_writes: s.allow_production_cutover,
-        allow_production_reads: s.allow_production_readonly_access,
-    };
+    let ctx = wizard_ctx(&state);
+    let mut session = ensure_session(&state.work_root()).map_err(map_err)?;
     let report = run_step(
         &mut session,
         xampp_migrate::cutover_wizard::WizardStepId::RollbackProduction,
         &ctx,
     )
     .map_err(map_err)?;
-    Ok(serde_json::json!({
-        "step_report": report,
-        "session": session,
-        "production_writes_allowed": production_writes_allowed(s.allow_production_cutover),
-        "production_reads_allowed": xampp_migrate::cutover_wizard::production_reads_allowed(
-            s.allow_production_readonly_access,
-        ),
-    }))
+    Ok(step_response(report, &session, &ctx))
+}
+
+fn authorization_status(state: &AppState) -> serde_json::Value {
+    let auth = state.authorization.lock().unwrap().clone();
+    let session = load_session(&state.work_root());
+    let covers = match (&auth, &session) {
+        (Some(a), Some(s)) => a.covers(s),
+        _ => false,
+    };
+    serde_json::json!({
+        "authorized": covers,
+        "production_root": auth.as_ref().map(|a| a.production_root().display().to_string()),
+        "granted_at": auth.as_ref().map(|a| a.granted_at()),
+        "has_session": session.is_some(),
+        "session_production_root": session.as_ref().map(|s| s.production_root.display().to_string()),
+    })
+}
+
+#[tauri::command]
+pub fn cutover_wizard_authorization_status(state: State<AppState>) -> serde_json::Value {
+    authorization_status(&state)
+}
+
+#[tauri::command]
+pub fn cutover_wizard_authorize(
+    state: State<AppState>,
+    typed_path: String,
+) -> Result<serde_json::Value, String> {
+    let session = ensure_session(&state.work_root()).map_err(map_err)?;
+    let auth = ProductionAuthorization::by_confirmation(&typed_path, &session).map_err(map_err)?;
+    *state.authorization.lock().unwrap() = Some(auth);
+    Ok(authorization_status(&state))
+}
+
+#[tauri::command]
+pub fn cutover_wizard_revoke_authorization(state: State<AppState>) -> serde_json::Value {
+    *state.authorization.lock().unwrap() = None;
+    authorization_status(&state)
 }
 
 #[tauri::command]
