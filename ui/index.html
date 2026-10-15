@@ -353,6 +353,11 @@
           <section class="output-card card" id="results-region" aria-labelledby="output-title">
             <h3 id="output-title" class="output-title">Results</h3>
             <p id="status" class="status" role="status" aria-live="polite"></p>
+            <div id="job-row" class="job-row" hidden>
+              <!-- Not a live region: it updates twice a second. -->
+              <p id="job-progress" class="hint"></p>
+              <button type="button" id="btn-cancel-job" class="secondary">Cancel</button>
+            </div>
             <pre id="output" tabindex="0" aria-label="Detailed command output"></pre>
           </section>
         </main>

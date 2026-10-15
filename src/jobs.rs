@@ -1,8 +1,180 @@
 use regex::Regex;
+use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command, ExitStatus};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
 
 use crate::error::{MigrateError, Result};
+
+pub type ProgressFn = Arc<dyn Fn(&str) + Send + Sync>;
+
+/// Cancel flag + progress sink for one long-running operation.
+#[derive(Clone, Default)]
+pub struct JobControl {
+    cancel: Arc<AtomicBool>,
+    progress: Option<ProgressFn>,
+}
+
+impl JobControl {
+    pub fn new(progress: Option<ProgressFn>) -> Self {
+        Self {
+            cancel: Arc::new(AtomicBool::new(false)),
+            progress,
+        }
+    }
+
+    pub fn cancel_flag(&self) -> Arc<AtomicBool> {
+        self.cancel.clone()
+    }
+}
+
+// Thread-local rather than a parameter on every phase function: GUI jobs
+// each run on their own blocking worker thread, and the CLI never installs
+// one (Ctrl+C already ends the process), so the default is "no job".
+thread_local! {
+    static CURRENT_JOB: RefCell<Option<JobControl>> = const { RefCell::new(None) };
+    static UNCANCELLABLE_DEPTH: Cell<u32> = const { Cell::new(0) };
+}
+
+/// Runs `f` with `ctrl` as this thread's job, so `report_progress` and
+/// cancellation checks inside it (including inside robocopy/mysqldump and
+/// downloads) use it.
+pub fn with_job<R>(ctrl: JobControl, f: impl FnOnce() -> R) -> R {
+    struct Restore(Option<JobControl>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let prev = self.0.take();
+            CURRENT_JOB.with(|j| *j.borrow_mut() = prev);
+        }
+    }
+    let prev = CURRENT_JOB.with(|j| j.borrow_mut().replace(ctrl));
+    let _restore = Restore(prev);
+    f()
+}
+
+/// Runs `f` with cancellation ignored. For work past a point of no return
+/// (e.g. repopulating production after it was renamed away), where
+/// stopping halfway is worse than finishing.
+pub fn uncancellable<R>(f: impl FnOnce() -> R) -> R {
+    struct Exit;
+    impl Drop for Exit {
+        fn drop(&mut self) {
+            UNCANCELLABLE_DEPTH.with(|d| d.set(d.get() - 1));
+        }
+    }
+    UNCANCELLABLE_DEPTH.with(|d| d.set(d.get() + 1));
+    let _exit = Exit;
+    f()
+}
+
+pub fn report_progress(message: &str) {
+    CURRENT_JOB.with(|j| {
+        if let Some(p) = j.borrow().as_ref().and_then(|c| c.progress.clone()) {
+            p(message);
+        }
+    });
+}
+
+pub fn cancel_requested() -> bool {
+    if UNCANCELLABLE_DEPTH.with(|d| d.get()) > 0 {
+        return false;
+    }
+    CURRENT_JOB.with(|j| {
+        j.borrow()
+            .as_ref()
+            .is_some_and(|c| c.cancel.load(Ordering::SeqCst))
+    })
+}
+
+pub fn check_cancelled() -> Result<()> {
+    if cancel_requested() {
+        Err(MigrateError::Cancelled)
+    } else {
+        Ok(())
+    }
+}
+
+/// Waits for `child`, killing it if the current job is cancelled.
+fn wait_cancellable(child: &mut Child) -> Result<ExitStatus> {
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(status);
+        }
+        if cancel_requested() {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(MigrateError::Cancelled);
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+/// Downloads `url` to `dest` via `dest.part`, renamed into place only once
+/// complete, so an interrupted or cancelled download never leaves a
+/// truncated file at `dest` (which callers treat as already downloaded).
+pub fn download_file(url: &str, dest: &Path) -> Result<()> {
+    use std::io::{Read, Write};
+
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let client = reqwest::blocking::Client::builder()
+        .redirect(reqwest::redirect::Policy::limited(10))
+        .timeout(Duration::from_secs(3600))
+        .build()
+        .map_err(|e| MigrateError::Other(e.to_string()))?;
+    let mut response = client
+        .get(url)
+        .send()
+        .map_err(|e| MigrateError::Other(format!("download failed: {e}")))?;
+    if !response.status().is_success() {
+        return Err(MigrateError::Other(format!("download HTTP {}", response.status())));
+    }
+
+    let total = response.content_length();
+    let mut part_name = dest.as_os_str().to_owned();
+    part_name.push(".part");
+    let part = PathBuf::from(part_name);
+    let result = (|| -> Result<()> {
+        let mut file = std::fs::File::create(&part)?;
+        let mut buf = vec![0u8; 256 * 1024];
+        let mut done: u64 = 0;
+        let mut last_report = std::time::Instant::now();
+        loop {
+            check_cancelled()?;
+            let n = response
+                .read(&mut buf)
+                .map_err(|e| MigrateError::Other(format!("download failed: {e}")))?;
+            if n == 0 {
+                break;
+            }
+            file.write_all(&buf[..n])?;
+            done += n as u64;
+            if last_report.elapsed() >= Duration::from_millis(500) {
+                last_report = std::time::Instant::now();
+                let mb = |b: u64| b as f64 / (1024.0 * 1024.0);
+                report_progress(&match total {
+                    Some(t) => format!("Downloading: {:.0} of {:.0} MB", mb(done), mb(t)),
+                    None => format!("Downloading: {:.0} MB", mb(done)),
+                });
+            }
+        }
+        file.flush()?;
+        Ok(())
+    })();
+    match result {
+        Ok(()) => {
+            std::fs::rename(&part, dest)?;
+            Ok(())
+        }
+        Err(e) => {
+            let _ = std::fs::remove_file(&part);
+            Err(e)
+        }
+    }
+}
 
 #[derive(Debug)]
 pub struct RobocopyResult {
@@ -42,7 +214,13 @@ fn run_robocopy(
     // append rather than overwrite, matching this function's doc comment.
     cmd.arg(format!("/LOG+:{}", log_path.display()));
 
-    let status = cmd.status().map_err(|e| MigrateError::ToolMissing(e.to_string()))?;
+    report_progress(&format!(
+        "Copying {} to {}",
+        source.display(),
+        destination.display()
+    ));
+    let mut child = cmd.spawn().map_err(|e| MigrateError::ToolMissing(e.to_string()))?;
+    let status = wait_cancellable(&mut child)?;
     let code = status.code().unwrap_or(8);
     let summary = parse_robocopy_log(log_path);
 
@@ -130,7 +308,9 @@ fn capture_summary_row(text: &str, label: &str) -> Option<SummaryRow> {
         r"{label}\s*:\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)"
     ))
     .ok()?;
-    let caps = re.captures(text)?;
+    // Last match, not first: logs are opened with /LOG+ (append), so a
+    // reused log holds every earlier run's summary before this one's.
+    let caps = re.captures_iter(text).last()?;
     let num = |i: usize| caps.get(i)?.as_str().parse::<u64>().ok();
     Some(SummaryRow {
         copied: num(2)?,
@@ -195,23 +375,38 @@ pub fn mysqldump_database(
     }
     cmd.arg(database);
 
-    let output = cmd
-        .stdout(std::process::Stdio::piped())
+    // Stream straight to the file (no whole-dump buffer in memory); stderr
+    // is drained on a thread so a chatty dump can't fill the pipe and stall.
+    let out_file = std::fs::File::create(output_sql)?;
+    let mut child = cmd
+        .stdout(std::process::Stdio::from(out_file))
         .stderr(std::process::Stdio::piped())
         .spawn()
         .map_err(|e| MigrateError::ToolMissing(e.to_string()))?;
+    let mut stderr = child.stderr.take();
+    let stderr_reader = std::thread::spawn(move || {
+        let mut s = String::new();
+        if let Some(e) = stderr.as_mut() {
+            let _ = std::io::Read::read_to_string(e, &mut s);
+        }
+        s
+    });
 
-    let out = output.wait_with_output()?;
-    if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr);
+    let status = match wait_cancellable(&mut child) {
+        Ok(status) => status,
+        Err(e) => {
+            let _ = std::fs::remove_file(output_sql);
+            return Err(e);
+        }
+    };
+    let err = stderr_reader.join().unwrap_or_default();
+    if !status.success() {
         return Err(MigrateError::Other(format!(
             "mysqldump {} failed: {}",
             database,
             err.trim()
         )));
     }
-
-    std::fs::write(output_sql, &out.stdout)?;
     Ok(())
 }
 
@@ -289,6 +484,118 @@ mod tests {
         assert_eq!(summary.failed, Some(0));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn appended_log_uses_the_latest_runs_summary() {
+        let second_run_failed = REAL_SUCCESS_LOG.replace(
+            "   Files :         1         1         0         0         0         0",
+            "   Files :         3         1         0         0         2         0",
+        );
+        let appended = format!("{REAL_SUCCESS_LOG}{second_run_failed}");
+        assert_eq!(capture_summary_row(&appended, "Files").unwrap().failed, 2);
+        let appended_other_way = format!("{second_run_failed}{REAL_SUCCESS_LOG}");
+        assert_eq!(capture_summary_row(&appended_other_way, "Files").unwrap().failed, 0);
+    }
+
+    fn cancelled_job() -> JobControl {
+        let ctrl = JobControl::new(None);
+        ctrl.cancel_flag().store(true, Ordering::SeqCst);
+        ctrl
+    }
+
+    #[test]
+    fn no_job_means_never_cancelled() {
+        assert!(!cancel_requested());
+        assert!(check_cancelled().is_ok());
+    }
+
+    #[test]
+    fn uncancellable_section_ignores_a_cancel_request() {
+        with_job(cancelled_job(), || {
+            assert!(cancel_requested());
+            assert!(!uncancellable(cancel_requested));
+            assert!(cancel_requested(), "cancellation applies again after the section");
+        });
+        assert!(!cancel_requested(), "job is removed when with_job returns");
+    }
+
+    #[test]
+    fn progress_reaches_the_job_sink() {
+        let seen = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let sink = seen.clone();
+        let ctrl = JobControl::new(Some(Arc::new(move |m: &str| sink.lock().unwrap().push(m.into()))));
+        with_job(ctrl, || report_progress("step one"));
+        report_progress("outside any job");
+        assert_eq!(*seen.lock().unwrap(), vec!["step one".to_string()]);
+    }
+
+    #[test]
+    fn cancel_kills_a_running_child_promptly() {
+        let ctrl = JobControl::new(None);
+        let flag = ctrl.cancel_flag();
+        let canceller = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            flag.store(true, Ordering::SeqCst);
+        });
+        let started = std::time::Instant::now();
+        let result = with_job(ctrl, || {
+            let mut child = Command::new("ping.exe")
+                .args(["-n", "30", "127.0.0.1"])
+                .stdout(std::process::Stdio::null())
+                .spawn()
+                .unwrap();
+            wait_cancellable(&mut child)
+        });
+        canceller.join().unwrap();
+        assert!(matches!(result, Err(MigrateError::Cancelled)), "{result:?}");
+        assert!(started.elapsed() < Duration::from_secs(10), "child should be killed, not waited out");
+    }
+
+    /// Serves `body` once on a local port and returns its URL.
+    fn serve_once(body: &'static [u8]) -> String {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buf = [0u8; 1024];
+                let _ = stream.read(&mut buf);
+                let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let _ = stream.write_all(body);
+            }
+        });
+        format!("http://127.0.0.1:{port}/file.zip")
+    }
+
+    fn temp_file_path(tag: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("xampp-migrate-dl-{tag}-{nanos}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join("file.zip")
+    }
+
+    #[test]
+    fn download_lands_at_dest_with_no_part_file_left() {
+        let dest = temp_file_path("ok");
+        download_file(&serve_once(b"PK\x03\x04payload"), &dest).unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), b"PK\x03\x04payload");
+        assert!(!dest.with_extension("zip.part").exists());
+        let _ = std::fs::remove_dir_all(dest.parent().unwrap());
+    }
+
+    #[test]
+    fn cancelled_download_leaves_neither_dest_nor_part_file() {
+        let dest = temp_file_path("cancel");
+        let url = serve_once(b"PK\x03\x04payload");
+        let result = with_job(cancelled_job(), || download_file(&url, &dest));
+        assert!(matches!(result, Err(MigrateError::Cancelled)), "{result:?}");
+        assert!(!dest.exists());
+        assert!(!dest.with_extension("zip.part").exists());
+        let _ = std::fs::remove_dir_all(dest.parent().unwrap());
     }
 
     #[test]

@@ -71,6 +71,8 @@ pub struct AppState {
     pub settings: Mutex<AppSettings>,
     /// In-memory only: never written to disk, gone when the app closes.
     pub authorization: Mutex<Option<xampp_migrate::cutover_wizard::ProductionAuthorization>>,
+    /// Cancel flag of the job currently running, if any.
+    pub current_job: Mutex<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>>,
 }
 
 impl AppState {

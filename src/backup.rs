@@ -26,6 +26,25 @@ pub fn run_backup(opts: BackupOptions) -> std::io::Result<BackupManifest> {
     let stamp = Utc::now().format("%Y%m%d-%H%M%S");
     let backup_dir = layout.backups.join(stamp.to_string());
     std::fs::create_dir_all(&backup_dir)?;
+    let result = backup_into(&backup_dir, install, opts);
+    if result.is_err() && crate::jobs::cancel_requested() {
+        // A cancelled backup would otherwise become "latest" (it has the
+        // newest timestamp) and get picked up by verify/stage/overlay.
+        let _ = std::fs::remove_dir_all(&backup_dir);
+    }
+    result
+}
+
+fn cancelled_io() -> std::io::Error {
+    std::io::Error::other(crate::error::MigrateError::Cancelled.to_string())
+}
+
+fn backup_into(
+    backup_dir: &Path,
+    install: crate::discover::XamppInstall,
+    opts: BackupOptions,
+) -> std::io::Result<BackupManifest> {
+    let backup_dir = backup_dir.to_path_buf();
     let sql_dir = backup_dir.join("sql");
     std::fs::create_dir_all(&sql_dir)?;
 
@@ -40,7 +59,12 @@ pub fn run_backup(opts: BackupOptions) -> std::io::Result<BackupManifest> {
         opts.databases.clone()
     };
 
-    for name in db_list {
+    let total = db_list.len();
+    for (i, name) in db_list.into_iter().enumerate() {
+        if crate::jobs::cancel_requested() {
+            return Err(cancelled_io());
+        }
+        crate::jobs::report_progress(&format!("Exporting database {} of {total}: {name}", i + 1));
         if opts
             .exclude_databases
             .iter()
@@ -74,6 +98,7 @@ pub fn run_backup(opts: BackupOptions) -> std::io::Result<BackupManifest> {
                     error: None,
                 });
             }
+            Err(crate::error::MigrateError::Cancelled) => return Err(cancelled_io()),
             Err(e) => {
                 records.push(DatabaseExportRecord {
                     name: name.clone(),

@@ -1,7 +1,7 @@
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::fs::File;
-use std::io::{copy, Read};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -140,7 +140,7 @@ pub fn pin_version(work_root: &Path, version: &str, approve: bool) -> Result<Pin
     std::fs::create_dir_all(work_root)?;
     let archive_path = work_root.join(&found.zip_name);
     if !archive_path.is_file() {
-        download_to(&found.download_url, &archive_path)?;
+        crate::jobs::download_file(&found.download_url, &archive_path)?;
     }
 
     let header = read_header(&archive_path, 8)?;
@@ -191,34 +191,6 @@ pub fn pin_version(work_root: &Path, version: &str, approve: bool) -> Result<Pin
         sourceforge_md5_matched,
         pinned,
     })
-}
-
-fn download_to(url: &str, dest: &Path) -> Result<()> {
-    if let Some(parent) = dest.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let client = reqwest::blocking::Client::builder()
-        .redirect(reqwest::redirect::Policy::limited(10))
-        .timeout(Duration::from_secs(3600))
-        .build()
-        .map_err(|e| MigrateError::Other(e.to_string()))?;
-
-    let response = client
-        .get(url)
-        .send()
-        .map_err(|e| MigrateError::Other(format!("download failed: {e}")))?;
-
-    if !response.status().is_success() {
-        return Err(MigrateError::Other(format!(
-            "download HTTP {}",
-            response.status()
-        )));
-    }
-
-    let mut reader = response;
-    let mut file = File::create(dest)?;
-    copy(&mut reader, &mut file).map_err(MigrateError::from)?;
-    Ok(())
 }
 
 fn read_header(path: &Path, len: usize) -> std::io::Result<Vec<u8>> {

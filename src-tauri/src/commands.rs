@@ -1,6 +1,9 @@
 use serde::Serialize;
 use std::path::{Path, PathBuf};
-use tauri::{AppHandle, State};
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use tauri::{AppHandle, Emitter, State};
+use xampp_migrate::jobs::{with_job, JobControl};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::settings_store;
@@ -37,6 +40,45 @@ use xampp_migrate::stage::staged_xampp_root;
 
 fn map_err(e: xampp_migrate::MigrateError) -> String {
     e.to_string()
+}
+
+pub const JOB_PROGRESS_EVENT: &str = "job-progress";
+
+/// Runs `f` on a blocking worker as the app's current job: progress is
+/// emitted as `job-progress` events and `cancel_job` can stop it at the
+/// library's cancellation points.
+async fn run_job<T: Send + 'static>(
+    app: AppHandle,
+    state: &AppState,
+    f: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    let emitter = app.clone();
+    let ctrl = JobControl::new(Some(Arc::new(move |message: &str| {
+        let _ = emitter.emit(JOB_PROGRESS_EVENT, message.to_string());
+    })));
+    let flag = ctrl.cancel_flag();
+    *state.current_job.lock().unwrap() = Some(flag.clone());
+    let result = tauri::async_runtime::spawn_blocking(move || with_job(ctrl, f))
+        .await
+        .map_err(|e| e.to_string());
+    let mut current = state.current_job.lock().unwrap();
+    if current.as_ref().is_some_and(|c| Arc::ptr_eq(c, &flag)) {
+        *current = None;
+    }
+    result?
+}
+
+/// True if a running job was asked to stop. It stops at its next
+/// cancellation point; work past a point of no return ignores this.
+#[tauri::command]
+pub fn cancel_job(state: State<AppState>) -> bool {
+    match state.current_job.lock().unwrap().as_ref() {
+        Some(flag) => {
+            flag.store(true, Ordering::SeqCst);
+            true
+        }
+        None => false,
+    }
 }
 
 fn production_root(state: &AppState) -> Result<PathBuf, String> {
@@ -262,12 +304,13 @@ pub fn run_rehearsal_cmd(state: State<AppState>) -> Result<GatesResult, String> 
 
 #[tauri::command]
 pub async fn run_backup_cmd(
+    app: AppHandle,
     state: State<'_, AppState>,
     db_password: Option<String>,
 ) -> Result<serde_json::Value, String> {
     let s = state.settings.lock().unwrap().clone();
     let xampp = state.xampp_root();
-    tauri::async_runtime::spawn_blocking(move || {
+    run_job(app, &state, move || {
         let manifest = run_backup(BackupOptions {
             xampp_root: xampp,
             work_root: PathBuf::from(&s.work_root),
@@ -298,7 +341,6 @@ pub async fn run_backup_cmd(
         }))
     })
     .await
-    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -319,6 +361,7 @@ pub fn run_verify_cmd(
 
 #[tauri::command]
 pub async fn run_stage_cmd(
+    app: AppHandle,
     state: State<'_, AppState>,
     backup_path: Option<String>,
     force: bool,
@@ -326,7 +369,7 @@ pub async fn run_stage_cmd(
     let s = state.settings.lock().unwrap().clone();
     let backup = optional_path(backup_path);
     let archive = optional_path(Some(s.stage_archive_path.clone()));
-    tauri::async_runtime::spawn_blocking(move || {
+    run_job(app, &state, move || {
         let report = run_stage(StageOptions {
             work_root: PathBuf::from(&s.work_root),
             version: s.staged_version.clone(),
@@ -340,7 +383,6 @@ pub async fn run_stage_cmd(
         serde_json::to_value(&report).map_err(|e| e.to_string())
     })
     .await
-    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -362,18 +404,18 @@ pub async fn list_available_releases_online() -> Result<serde_json::Value, Strin
 
 #[tauri::command]
 pub async fn pin_release_cmd(
+    app: AppHandle,
     state: State<'_, AppState>,
     version: String,
     approve: bool,
 ) -> Result<serde_json::Value, String> {
     let work_root = state.work_root();
-    tauri::async_runtime::spawn_blocking(move || {
+    run_job(app, &state, move || {
         let report = xampp_migrate::release_discovery::pin_version(&work_root, &version, approve)
             .map_err(map_err)?;
         serde_json::to_value(&report).map_err(|e| e.to_string())
     })
     .await
-    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -718,26 +760,42 @@ pub fn cutover_wizard_start(state: State<AppState>) -> Result<serde_json::Value,
     serde_json::to_value(&session).map_err(|e| e.to_string())
 }
 
+// Async + run_job: wizard steps can run for minutes (copies, service
+// waits); as sync commands they blocked the window for the whole time.
 #[tauri::command]
-pub fn cutover_wizard_run_current(state: State<AppState>) -> Result<serde_json::Value, String> {
+pub async fn cutover_wizard_run_current(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<serde_json::Value, String> {
     let ctx = wizard_ctx(&state);
-    let mut session = ensure_session(&state.work_root()).map_err(map_err)?;
-    let step = session.current_step;
-    let report = run_step(&mut session, step, &ctx).map_err(map_err)?;
-    Ok(step_response(report, &session, &ctx))
+    let work_root = state.work_root();
+    run_job(app, &state, move || {
+        let mut session = ensure_session(&work_root).map_err(map_err)?;
+        let step = session.current_step;
+        let report = run_step(&mut session, step, &ctx).map_err(map_err)?;
+        Ok(step_response(report, &session, &ctx))
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn cutover_wizard_rollback_production(state: State<AppState>) -> Result<serde_json::Value, String> {
+pub async fn cutover_wizard_rollback_production(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<serde_json::Value, String> {
     let ctx = wizard_ctx(&state);
-    let mut session = ensure_session(&state.work_root()).map_err(map_err)?;
-    let report = run_step(
-        &mut session,
-        xampp_migrate::cutover_wizard::WizardStepId::RollbackProduction,
-        &ctx,
-    )
-    .map_err(map_err)?;
-    Ok(step_response(report, &session, &ctx))
+    let work_root = state.work_root();
+    run_job(app, &state, move || {
+        let mut session = ensure_session(&work_root).map_err(map_err)?;
+        let report = run_step(
+            &mut session,
+            xampp_migrate::cutover_wizard::WizardStepId::RollbackProduction,
+            &ctx,
+        )
+        .map_err(map_err)?;
+        Ok(step_response(report, &session, &ctx))
+    })
+    .await
 }
 
 fn authorization_status(state: &AppState) -> serde_json::Value {

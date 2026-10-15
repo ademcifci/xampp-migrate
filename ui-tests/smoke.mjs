@@ -65,6 +65,14 @@ async function withMockedTauri(page, invokeHandler, initialState = {}) {
       // eslint-disable-next-line no-eval
       const handler = (0, eval)(`(${handlerSrc})`);
       window.__TAURI_INTERNALS__ = {
+        // Used by @tauri-apps/api's listen(): the handler id is what the
+        // mock's "plugin:event|listen" case receives as args.handler.
+        transformCallback: (cb) => {
+          window.__callbacks = window.__callbacks || {};
+          const id = Object.keys(window.__callbacks).length + 1;
+          window.__callbacks[id] = cb;
+          return id;
+        },
         invoke: async (cmd, args) => {
           window.__invokeLog = window.__invokeLog || [];
           window.__invokeLog.push({ cmd, args });
@@ -367,6 +375,67 @@ async function testAuthorizeFlow(browser) {
   await page.close();
 }
 
+async function testJobProgressAndCancel(browser) {
+  console.log("Long job: progress row + cancel");
+  const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
+  page.on("pageerror", (err) => console.log("  [pageerror]", err.message));
+
+  await withMockedTauri(
+    page,
+    async (cmd, args, state) => {
+      switch (cmd) {
+        case "get_settings":
+          return {
+            work_root: "D:\\xampp-migrate-work", xampp_root: null, staged_version: "8.2.12",
+            rollback_root: "D:\\xampp-original", allow_partial_backup: false,
+            backup_databases: [], backup_exclude_databases: [], skip_file_copy: false,
+            stage_archive_path: "", skip_stage_backup_check: false, service_backup_names: [],
+            allow_production_cutover: false, allow_production_readonly_access: false,
+          };
+        case "list_known_releases":
+        case "cutover_wizard_list_steps":
+          return [];
+        case "plugin:event|listen":
+          if (args.event === "job-progress") state.progressHandler = args.handler;
+          return 1;
+        case "run_backup_cmd": {
+          window.__callbacks[state.progressHandler]({
+            event: "job-progress", id: 1, payload: "Exporting database 1 of 2: shop",
+          });
+          // Like the real command: runs until cancel_job flips the flag.
+          while (!state.cancelled) await new Promise((r) => setTimeout(r, 50));
+          throw new Error("cancelled by user");
+        }
+        case "cancel_job":
+          state.cancelled = true;
+          return true;
+        default:
+          return null;
+      }
+    },
+    { cancelled: false, progressHandler: null },
+  );
+
+  await page.goto(BASE_URL, { waitUntil: "networkidle" });
+  await page.waitForTimeout(300);
+  check("progress row hidden when idle", await page.isHidden("#job-row"));
+  await page.click('[data-tab="backup"]');
+  await page.waitForTimeout(100);
+  await page.click("#btn-backup");
+  await page.waitForTimeout(300);
+
+  check("progress row shown while the job reports progress", await page.isVisible("#job-row"));
+  check("progress text shows the job's message", (await page.textContent("#job-progress")).includes("Exporting database 1 of 2"));
+  check("cancel stays enabled while busy", await page.isEnabled("#btn-cancel-job"));
+
+  await page.click("#btn-cancel-job");
+  await page.waitForTimeout(400);
+  check("cancel surfaces in output", (await page.textContent("#output")).includes("cancelled by user"));
+  check("progress row hidden after the job ends", await page.isHidden("#job-row"));
+
+  await page.close();
+}
+
 async function main() {
   console.log(`Starting vite dev server on port ${PORT}...`);
   // `npm run dev` (not `npx vite`) so this resolves the project's own
@@ -401,6 +470,7 @@ async function main() {
       await testWizardConfirmDialog(browser);
       await testBackupPartialFailureSurfacing(browser);
       await testAuthorizeFlow(browser);
+      await testJobProgressAndCancel(browser);
     } finally {
       await browser.close();
     }

@@ -125,7 +125,11 @@ pub fn run_step(
                 crate::services::resolve_production_services(&session.production_root);
             run_start_production(session, !writes_ok, writes_ok, &[mysql.as_str(), apache.as_str()])
         }
-        WizardStepId::RollbackProduction => run_rollback_production(session, !writes_ok, writes_ok),
+        // Never interrupt a rollback: a half-restored production is the
+        // worst state this tool can leave behind.
+        WizardStepId::RollbackProduction => crate::jobs::uncancellable(|| {
+            run_rollback_production(session, !writes_ok, writes_ok)
+        }),
         WizardStepId::Complete => run_complete(session),
     };
     let report = match result {
@@ -383,9 +387,26 @@ fn run_promote_tree(
             rollback.display()
         )));
     }
-    if !preview.is_dir() {
+    if !preview.is_dir() || !step_completed(session, WizardStepId::AssemblyPreview) {
+        // The directory alone isn't enough: a failed or cancelled preview
+        // copy leaves a partial tree behind.
         return Err(MigrateError::GateBlocked(
-            "run Assembly preview before promote".into(),
+            "Assembly preview has not completed in this session; run it before promote".into(),
+        ));
+    }
+    let snapshot_attempt_failed = session
+        .history
+        .iter()
+        .rev()
+        .find(|r| r.step == WizardStepId::ColdDbSnapshot)
+        .is_some_and(|r| matches!(r.outcome, StepOutcome::Failed));
+    if snapshot_attempt_failed {
+        // A failed or cancelled copy can still leave ibdata1 behind, which
+        // would satisfy the snapshot_has_data check below.
+        return Err(MigrateError::GateBlocked(
+            "the last Cold DB snapshot attempt failed, so mysql-data-recovery may be partial; \
+             re-run Cold DB snapshot before promoting"
+                .into(),
         ));
     }
     // Re-checked here, not just at Assembly preview: the preview may predate
@@ -447,7 +468,19 @@ fn run_promote_tree(
              window".into(),
         ));
     }
-    std::fs::rename(prod, rollback)?;
+    // Past the rename, stopping halfway is worse than finishing: the copies
+    // below ignore cancel requests.
+    crate::jobs::uncancellable(|| promote_after_rename(session, &preview, &db_snapshot, planned))
+}
+
+fn promote_after_rename(
+    session: &mut CutoverWizardSession,
+    preview: &std::path::Path,
+    db_snapshot: &std::path::Path,
+    planned: Vec<String>,
+) -> Result<StepRunReport> {
+    let prod = session.production_root.clone();
+    std::fs::rename(&prod, &session.rollback_root)?;
     session.promote_live_completed = true;
     save_session(session)?;
     let log = session
@@ -455,9 +488,9 @@ fn run_promote_tree(
         .join("cutover-wizard")
         .join("promote-to-production-robocopy.log");
     let promote_result = if session.preserve_promote_acls {
-        robocopy_mirror_preserving_acls(&preview, prod, &log)
+        robocopy_mirror_preserving_acls(preview, &prod, &log)
     } else {
-        robocopy_mirror(&preview, prod, &log)
+        robocopy_mirror(preview, &prod, &log)
     };
     mirror_or_incomplete(session, promote_result, "promote preview to production")?;
     let db_log = session
@@ -466,10 +499,10 @@ fn run_promote_tree(
         .join("promote-to-production-db-robocopy.log");
     mirror_or_incomplete(
         session,
-        robocopy_mirror(&db_snapshot, &prod.join("mysql").join("data"), &db_log),
+        robocopy_mirror(db_snapshot, &prod.join("mysql").join("data"), &db_log),
         "restore mysql/data from cold snapshot",
     )?;
-    let snapshot_age = snapshot_newest_mtime(&db_snapshot)
+    let snapshot_age = snapshot_newest_mtime(db_snapshot)
         .map(|t| format!("{}", chrono::DateTime::<Utc>::from(t).format("%Y-%m-%d %H:%M:%S UTC")))
         .unwrap_or_else(|| "unknown".into());
     Ok(StepRunReport {
@@ -1101,6 +1134,58 @@ mod tests {
         assert_eq!(ctx.resolve_access(&session), (false, false));
         let report = run_step(&mut session, WizardStepId::ColdDbSnapshot, &ctx).unwrap();
         assert!(report.dry_run);
+        let _ = std::fs::remove_dir_all(&session.work_root);
+    }
+
+    fn completed(step: WizardStepId, outcome: StepOutcome) -> crate::cutover_wizard::session::StepRecord {
+        crate::cutover_wizard::session::StepRecord {
+            step,
+            outcome,
+            at: Utc::now(),
+            summary: String::new(),
+            report_path: None,
+        }
+    }
+
+    // These call the live promote path directly; every case is blocked by
+    // a pre-rename check, so nothing is copied or renamed.
+    #[test]
+    fn promote_refuses_a_preview_that_did_not_complete() {
+        let mut session = temp_session("promote-preview-incomplete");
+        session
+            .history
+            .push(completed(WizardStepId::StopProductionServices, StepOutcome::Completed));
+        let preview = session
+            .work_root
+            .join("cutover-wizard")
+            .join("promotion-preview")
+            .join(&session.staged_version);
+        std::fs::create_dir_all(&preview).unwrap();
+        session
+            .history
+            .push(completed(WizardStepId::AssemblyPreview, StepOutcome::Failed));
+        let err = run_promote_tree(&mut session, false, true).unwrap_err();
+        assert!(err.to_string().contains("Assembly preview has not completed"), "{err}");
+        let _ = std::fs::remove_dir_all(&session.work_root);
+    }
+
+    #[test]
+    fn promote_refuses_after_a_failed_snapshot_attempt() {
+        let mut session = temp_session("promote-snapshot-failed");
+        let preview = session
+            .work_root
+            .join("cutover-wizard")
+            .join("promotion-preview")
+            .join(&session.staged_version);
+        std::fs::create_dir_all(&preview).unwrap();
+        session.history.extend([
+            completed(WizardStepId::StopProductionServices, StepOutcome::Completed),
+            completed(WizardStepId::AssemblyPreview, StepOutcome::Completed),
+            completed(WizardStepId::ColdDbSnapshot, StepOutcome::Completed),
+            completed(WizardStepId::ColdDbSnapshot, StepOutcome::Failed),
+        ]);
+        let err = run_promote_tree(&mut session, false, true).unwrap_err();
+        assert!(err.to_string().contains("last Cold DB snapshot attempt failed"), "{err}");
         let _ = std::fs::remove_dir_all(&session.work_root);
     }
 

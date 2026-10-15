@@ -488,6 +488,23 @@ label.checkbox.danger {
   color: var(--text);
 }
 
+.job-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin: 4px 0 8px;
+}
+
+.job-row[hidden] {
+  display: none;
+}
+
+.job-row .hint {
+  margin: 0;
+  flex: 1 1 240px;
+}
+
 .authorize-block {
   margin: 16px 0;
   padding-top: 12px;

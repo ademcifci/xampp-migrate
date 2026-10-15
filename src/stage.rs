@@ -124,7 +124,7 @@ pub fn run_stage(opts: StageOptions) -> Result<StageReport> {
                 archive.display()
             )));
         }
-        download_release(&release, &archive)?;
+        crate::jobs::download_file(&release.download_url, &archive)?;
     }
 
     let archive_bytes = std::fs::metadata(&archive)?.len();
@@ -136,6 +136,7 @@ pub fn run_stage(opts: StageOptions) -> Result<StageReport> {
         )));
     }
 
+    crate::jobs::report_progress("Verifying archive SHA256");
     let archive_sha256 = sha256_file(&archive)?;
     if !archive_sha256.eq_ignore_ascii_case(&release.expected_sha256) {
         return Err(MigrateError::Other(format!(
@@ -146,7 +147,13 @@ pub fn run_stage(opts: StageOptions) -> Result<StageReport> {
     }
 
     std::fs::create_dir_all(&stage_parent)?;
-    extract_zip(&archive, &stage_parent)?;
+    if let Err(e) = extract_zip(&archive, &stage_parent) {
+        // This run created stage_parent (it was absent or removed above),
+        // so a partial extraction is ours to clean up rather than leaving
+        // it to block the next attempt.
+        let _ = std::fs::remove_dir_all(&stage_parent);
+        return Err(e);
+    }
 
     let xampp_root = stage_parent.join("xampp");
     if !xampp_root.join("php").join("php.exe").is_file() {
@@ -171,34 +178,6 @@ pub fn run_stage(opts: StageOptions) -> Result<StageReport> {
 
     write_stage_report(&layout, &report)?;
     Ok(report)
-}
-
-fn download_release(release: &crate::release::XamppRelease, dest: &Path) -> Result<()> {
-    if let Some(parent) = dest.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let client = reqwest::blocking::Client::builder()
-        .redirect(reqwest::redirect::Policy::limited(10))
-        .timeout(std::time::Duration::from_secs(3600))
-        .build()
-        .map_err(|e| MigrateError::Other(e.to_string()))?;
-
-    let response = client
-        .get(&release.download_url)
-        .send()
-        .map_err(|e| MigrateError::Other(format!("download failed: {e}")))?;
-
-    if !response.status().is_success() {
-        return Err(MigrateError::Other(format!(
-            "download HTTP {}",
-            response.status()
-        )));
-    }
-
-    let mut reader = response;
-    let mut file = File::create(dest)?;
-    copy(&mut reader, &mut file).map_err(MigrateError::from)?;
-    Ok(())
 }
 
 fn read_header(path: &Path, len: usize) -> std::io::Result<Vec<u8>> {
@@ -245,7 +224,12 @@ fn extract_zip(archive: &Path, dest: &Path) -> Result<()> {
     }
     check_zip_safety_limits(zip.len(), total_uncompressed)?;
 
-    for i in 0..zip.len() {
+    let count = zip.len();
+    for i in 0..count {
+        if i % 500 == 0 {
+            crate::jobs::check_cancelled()?;
+            crate::jobs::report_progress(&format!("Extracting {i} of {count} files"));
+        }
         let mut entry = zip.by_index(i).map_err(|e| MigrateError::Other(e.to_string()))?;
         let raw_name = entry.name().to_string();
         let name = raw_name.replace('/', std::path::MAIN_SEPARATOR_STR);

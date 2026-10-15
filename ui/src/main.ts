@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { ask } from "@tauri-apps/plugin-dialog";
 
 type AppSettings = {
@@ -170,19 +171,53 @@ function setFormControlsDisabled(disabled: boolean) {
   });
 }
 
+let jobStartedAt = 0;
+let jobMessage = "";
+let jobTimer: number | undefined;
+
+function formatElapsed(ms: number): string {
+  const total = Math.floor(ms / 1000);
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return m > 0 ? `${m}m ${String(s).padStart(2, "0")}s` : `${s}s`;
+}
+
+function renderJobProgress() {
+  $("job-progress").textContent = `${jobMessage} · ${formatElapsed(Date.now() - jobStartedAt)}`;
+}
+
+// Called for each job-progress event; shows the progress row (and Cancel)
+// the first time a running action reports progress.
+function onJobProgress(message: string) {
+  if (!busy) return;
+  jobMessage = message;
+  $("job-row").hidden = false;
+  renderJobProgress();
+}
+
 function setBusy(next: boolean, label = "") {
   busy = next;
   guideMain.setAttribute("aria-busy", String(next));
   resultsRegion.setAttribute("aria-busy", String(next));
   if (next) {
     setStatusMessage(label || "Working…", "working");
+    jobStartedAt = Date.now();
+    jobMessage = label || "Working…";
+    jobTimer = window.setInterval(() => {
+      if (!$("job-row").hidden) renderJobProgress();
+    }, 500);
+  } else {
+    window.clearInterval(jobTimer);
+    $("job-row").hidden = true;
   }
   setFormControlsDisabled(next);
   document.querySelectorAll("button").forEach((b) => {
     if ((b as HTMLButtonElement).id === "tab-compat-wizard") return;
     if ((b as HTMLButtonElement).id === "tab-compat-backup") return;
+    if ((b as HTMLButtonElement).id === "btn-cancel-job") return;
     (b as HTMLButtonElement).disabled = next;
   });
+  ($("btn-cancel-job") as HTMLButtonElement).disabled = false;
   if (!next) {
     renderGuideProgress();
     updateGuideFooter();
@@ -788,6 +823,15 @@ function wireActions() {
     });
   });
 
+  $("btn-cancel-job").addEventListener("click", async () => {
+    ($("btn-cancel-job") as HTMLButtonElement).disabled = true;
+    const asked = await invoke<boolean>("cancel_job");
+    jobMessage = asked
+      ? "Cancelling… (finishes the current safe point first)"
+      : "Nothing to cancel";
+    renderJobProgress();
+  });
+
   $("btn-authorize").addEventListener("click", async () => {
     const typed = input("authorize-path").value;
     const ok = await confirmApply(
@@ -838,6 +882,9 @@ function wireActions() {
 initBrowse();
 initGuideNav();
 wireActions();
+listen<string>("job-progress", (e) => onJobProgress(e.payload)).catch(() => {
+  // Progress is a convenience; actions still work without it.
+});
 guideIndex = loadGuideIndex();
 showGuideStep(guideIndex);
 

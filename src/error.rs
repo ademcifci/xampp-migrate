@@ -27,6 +27,8 @@ pub enum MigrateError {
     InvalidManifest(String),
     #[error("phase gate blocked: {0}")]
     GateBlocked(String),
+    #[error("cancelled by user")]
+    Cancelled,
     #[error("{0}")]
     Other(String),
 }
