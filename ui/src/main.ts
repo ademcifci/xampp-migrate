@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { initAutopilot, type AutopilotRun } from "./autopilot";
+import { summarize, type Summary, type SummaryItem } from "./advanced-results";
 
 type AppSettings = {
   work_root: string;
@@ -66,38 +67,38 @@ const GUIDE_STEPS: GuideStepDef[] = [
     id: "discover",
     title: "Discover & audit",
     description:
-      "Read-only check of your current install. Fix any blockers before backup or staging.",
+      "Check your current install before changing anything. Nothing here changes it.",
   },
   {
     id: "plan",
     title: "Migration plan",
-    description: "Record a migration plan JSON under your work root for the rest of the workflow.",
+    description: "Record what's being migrated, so later steps work from the same list.",
   },
   {
     id: "backup",
     title: "Backup & verify",
-    description: "Logical SQL exports plus a file copy (live mysql/data is excluded). Verify before staging.",
+    description: "Back up your databases and files, then check the backup is complete.",
   },
   {
     id: "stage",
     title: "Stage & prepare",
-    description: "Trust and extract the new XAMPP build, compare with production, and build config packages.",
+    description: "Get the new version ready beside your install. Your current XAMPP isn't touched.",
   },
   {
     id: "test",
     title: "Isolated test stack",
-    description: "Exercise the staged tree on test ports before you touch production.",
+    description: "Try the new version with your data on test ports 8080 (Apache) and 3307 (MariaDB), so it can't clash with your live XAMPP. Run the tasks in order.",
   },
   {
     id: "wordpress",
     title: "WordPress rollout",
-    description: "Optional rehearsal for sites under htdocs on the staged tree.",
+    description: "Optional: only if you host WordPress sites under htdocs. This works on the test copy.",
     optional: true,
   },
   {
     id: "readiness",
     title: "Cutover readiness",
-    description: "Rehearse and run gates — still read-only on production.",
+    description: "A last read-only check before the maintenance window.",
   },
   {
     id: "cutover-wizard",
@@ -137,16 +138,37 @@ let busy = false;
 
 // Each step keeps its own last result, so moving between steps never
 // shows one step's output under another.
-type StepResult = { output: string | null; status: string; kind: "success" | "error" };
+type ResultKind = "success" | "warning" | "error";
+type StepResult = { output: string | null; status: string; kind: ResultKind; items: SummaryItem[] };
 const stepResults = new Map<string, StepResult>();
 
 function currentStepId(): string {
   return GUIDE_STEPS[guideIndex].id;
 }
 
+const ITEM_LABEL: Record<string, string> = { pass: "Passed", warn: "Warning", fail: "Failed" };
+
+function renderItems(items: SummaryItem[]) {
+  const list = $("result-items");
+  list.replaceChildren();
+  for (const item of items) {
+    const li = document.createElement("li");
+    if (item.status) {
+      li.className = `result-item result-${item.status}`;
+      const tag = document.createElement("span");
+      tag.className = "result-tag";
+      tag.textContent = `${ITEM_LABEL[item.status]}:`;
+      li.append(tag, " ");
+    }
+    li.append(item.text);
+    list.appendChild(li);
+  }
+  list.hidden = items.length === 0;
+}
+
 function showOutput(text: string | null) {
   output.textContent = text ?? "";
-  output.hidden = text === null;
+  $("output-details").hidden = text === null;
   $("output-empty").hidden = text !== null;
 }
 
@@ -154,14 +176,92 @@ function log(data: unknown) {
   const text = typeof data === "string" ? data : JSON.stringify(data, null, 2);
   showOutput(text);
   const prev = stepResults.get(currentStepId());
-  stepResults.set(currentStepId(), { output: text, status: prev?.status ?? "", kind: prev?.kind ?? "success" });
+  stepResults.set(currentStepId(), {
+    output: text,
+    status: prev?.status ?? "",
+    kind: prev?.kind ?? "success",
+    items: prev?.items ?? [],
+  });
+}
+
+function showSummary(summary: Summary) {
+  renderItems(summary.items);
+  const prev = stepResults.get(currentStepId());
+  stepResults.set(currentStepId(), {
+    output: prev?.output ?? null,
+    status: summary.headline,
+    kind: summary.kind,
+    items: summary.items,
+  });
+  setStatusMessage(summary.headline, summary.kind, false);
 }
 
 function restoreStepResult() {
   const r = stepResults.get(currentStepId());
   showOutput(r?.output ?? null);
+  renderItems(r?.items ?? []);
   if (r?.status) setStatusMessage(r.status, r.kind, false);
   else setStatusMessage("", "idle", false);
+}
+
+// What actually happened on each step and each sequence button, so the
+// step list marks progress from results rather than from visits. Kept
+// per work root, and only as a convenience: it can be lost.
+type Outcome = "done" | "failed";
+type Outcomes = { steps: Record<string, Outcome>; actions: Record<string, Outcome> };
+const OUTCOMES_KEY = "xampp-migrate-outcomes";
+let lastActionId = "";
+
+function outcomesKey(): string {
+  return `${OUTCOMES_KEY}:${input("work-root").value.trim().toLowerCase()}`;
+}
+
+function loadOutcomes(): Outcomes {
+  try {
+    const raw = localStorage.getItem(outcomesKey());
+    if (raw) return JSON.parse(raw) as Outcomes;
+  } catch {
+    // unavailable or unreadable: start fresh
+  }
+  return { steps: {}, actions: {} };
+}
+
+function recordOutcome(actionId: string, outcome: Outcome) {
+  const o = loadOutcomes();
+  o.steps[currentStepId()] = outcome;
+  if (actionId) o.actions[actionId] = outcome;
+  try {
+    localStorage.setItem(outcomesKey(), JSON.stringify(o));
+  } catch {
+    // progress marks are a convenience
+  }
+  renderGuideProgress();
+  renderActionMarks();
+}
+
+/** Marks each task in a step's numbered list Done / Failed, and the first
+ *  task not yet done as Next, with its button made the primary one. */
+function renderActionMarks() {
+  const actions = loadOutcomes().actions;
+  document.querySelectorAll<HTMLOListElement>(".task-steps").forEach((list) => {
+    let nextFound = false;
+    list.querySelectorAll<HTMLLIElement>(":scope > li").forEach((li) => {
+      const btn = li.querySelector("button");
+      if (!btn) return;
+      li.querySelector(".seq-status")?.remove();
+      const outcome = actions[btn.id];
+      const isNext = !nextFound && outcome !== "done";
+      if (isNext) nextFound = true;
+      li.classList.toggle("task-next", isNext);
+      btn.classList.toggle("secondary", !isNext);
+      const state = outcome ?? (isNext ? "next" : null);
+      if (!state) return;
+      const mark = document.createElement("span");
+      mark.className = `seq-status seq-${state}`;
+      mark.textContent = state === "done" ? "Done" : state === "failed" ? "Failed" : "Next";
+      li.appendChild(mark);
+    });
+  });
 }
 
 function statusSummary(message: string, maxLen = 220): string {
@@ -172,14 +272,14 @@ function statusSummary(message: string, maxLen = 220): string {
 
 function setStatusMessage(
   message: string,
-  kind: "idle" | "working" | "success" | "error",
+  kind: "idle" | "working" | ResultKind,
   remember = true,
 ) {
-  if (remember && (kind === "success" || kind === "error")) {
+  if (remember && kind !== "idle" && kind !== "working") {
     const prev = stepResults.get(currentStepId());
-    stepResults.set(currentStepId(), { output: prev?.output ?? null, status: message, kind });
+    stepResults.set(currentStepId(), { output: prev?.output ?? null, status: message, kind, items: prev?.items ?? [] });
   }
-  statusEl.classList.remove("status-error", "status-success");
+  statusEl.classList.remove("status-error", "status-success", "status-warning");
   if (kind === "idle") {
     statusEl.textContent = "";
     statusEl.setAttribute("role", "status");
@@ -195,6 +295,7 @@ function setStatusMessage(
     statusEl.setAttribute("role", "status");
     statusEl.setAttribute("aria-live", "polite");
     if (kind === "success") statusEl.classList.add("status-success");
+    if (kind === "warning") statusEl.classList.add("status-warning");
   }
 }
 
@@ -355,6 +456,8 @@ async function renderWizardSteps(session: WizardSession | null) {
       .map((h) => h.step),
   );
   const current = session?.current_step ?? "";
+  const currentStep = steps.find((s) => s.id === current);
+  $("btn-wizard-run").textContent = currentStep ? `Run: ${currentStep.title}` : "Run current step";
   list.replaceChildren();
   for (const s of steps) {
     const li = document.createElement("li");
@@ -468,17 +571,21 @@ async function confirmApply(message: string): Promise<boolean> {
 }
 
 async function runAction(label: string, fn: () => Promise<unknown>) {
+  const actionId = lastActionId;
   setBusy(true, label);
   try {
     await saveSettings();
     const result = await fn();
     log(result);
-    setStatusMessage("Done. See detailed output below.", "success");
+    const summary = summarize(result);
+    showSummary(summary);
+    recordOutcome(actionId, summary.kind === "error" ? "failed" : "done");
     return result;
   } catch (e) {
     const msg = String(e);
     log(msg);
-    setStatusMessage(`Action failed: ${statusSummary(msg)}`, "error");
+    showSummary({ headline: `Action failed: ${statusSummary(msg)}`, kind: "error", items: [] });
+    recordOutcome(actionId, "failed");
   } finally {
     setBusy(false);
   }
@@ -509,6 +616,7 @@ function showGuideStep(index: number) {
   persistGuideIndex();
 
   const step = GUIDE_STEPS[guideIndex];
+  $("guide-rail-summary").textContent = `Step ${guideIndex + 1} of ${GUIDE_STEPS.length}: ${step.title}`;
   $("step-title").textContent = step.title;
   $("step-desc").textContent = step.description;
   $("step-badge").textContent = `Step ${guideIndex + 1} of ${GUIDE_STEPS.length}`;
@@ -524,7 +632,10 @@ function showGuideStep(index: number) {
   skipBtn.hidden = !step.optional;
 
   renderGuideProgress();
+  renderActionMarks();
   updateGuideFooter();
+  // On a narrow window the step list is collapsed; close it after a pick.
+  if (narrowWindow.matches) ($("guide-rail-details") as HTMLDetailsElement).open = false;
 
   const titleEl = $("step-title") as HTMLHeadingElement;
   titleEl.focus();
@@ -553,10 +664,13 @@ function goToGuideStepId(id: string) {
 function renderGuideProgress() {
   const list = $("guide-progress");
   list.innerHTML = "";
+  const outcomes = loadOutcomes().steps;
   GUIDE_STEPS.forEach((step, i) => {
     const li = document.createElement("li");
+    const outcome = outcomes[step.id];
     if (i === guideIndex) li.classList.add("active");
-    else if (i < guideIndex) li.classList.add("done");
+    if (outcome === "done") li.classList.add("done");
+    if (outcome === "failed") li.classList.add("failed");
     if (step.optional) li.classList.add("optional");
 
     const btn = document.createElement("button");
@@ -570,8 +684,9 @@ function renderGuideProgress() {
       step.title,
     ];
     if (step.optional) parts.push("optional");
+    if (outcome === "done") parts.push("completed");
+    if (outcome === "failed") parts.push("last action failed");
     if (i === guideIndex) parts.push("current step");
-    else if (i < guideIndex) parts.push("visited earlier");
     btn.setAttribute("aria-label", parts.join(", "));
 
     if (i === guideIndex) btn.setAttribute("aria-current", "step");
@@ -583,7 +698,26 @@ function renderGuideProgress() {
   });
 }
 
+// Below this width the step list collapses into a disclosure above the
+// step, so the step itself isn't pushed a screen down.
+const narrowWindow = window.matchMedia("(max-width: 840px)");
+
+function syncRailToWidth() {
+  ($("guide-rail-details") as HTMLDetailsElement).open = !narrowWindow.matches;
+}
+
 function initGuideNav() {
+  syncRailToWidth();
+  narrowWindow.addEventListener("change", syncRailToWidth);
+  // Which button started the action, for the per-button marks.
+  document.addEventListener(
+    "click",
+    (e) => {
+      const btn = (e.target as HTMLElement).closest("button");
+      if (btn?.id.startsWith("btn-")) lastActionId = btn.id;
+    },
+    true,
+  );
   $("btn-guide-next").addEventListener("click", () => {
     if (guideIndex < GUIDE_STEPS.length - 1) {
       showGuideStep(guideIndex + 1);
@@ -675,6 +809,9 @@ async function loadSettings() {
   await loadVersionOptions(false).catch(() => undefined);
   const s = await invoke<AppSettings>("get_settings");
   writeForm(s);
+  // Progress marks are kept per work root, now known.
+  renderGuideProgress();
+  renderActionMarks();
   await refreshLatestBackupPath().catch(() => undefined);
 }
 

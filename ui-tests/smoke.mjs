@@ -217,6 +217,9 @@ async function testWizardConfirmDialog(browser) {
     await page.waitForTimeout(300);
     await page.click('[data-tab="wizard"]');
     await page.waitForTimeout(100);
+    if (mode === "live") {
+      check("the run button names the current step", (await page.textContent("#btn-wizard-run")) === "Run: Stop production Apache/MySQL");
+    }
     await page.click("#btn-wizard-run");
     await page.waitForTimeout(400);
 
@@ -1095,7 +1098,9 @@ async function testAdvancedLayoutAndResults(browser) {
       case "cutover_wizard_list_steps":
         return [];
       case "run_audit_cmd":
-        return { report_path: "audit.json", findings: [], blockers: [] };
+        return { report_path: "audit.json", findings: [{ severity: "Warn", area: "php", message: "short_open_tag is on" }], blockers: [] };
+      case "run_validate_cmd":
+        return { passed: false, problems: ["httpd.conf still listens on 80"], apache_syntax_output: [], report_path: "validate.json" };
       case "detect_install":
         return { root: "D:\\xampp" };
       default:
@@ -1124,18 +1129,59 @@ async function testAdvancedLayoutAndResults(browser) {
   await page.click("#guide-progress li:nth-child(2) button");
   await page.waitForTimeout(100);
   check("an unrun step says so", await page.isVisible("#output-empty"));
-  check("and shows no output box", await page.isHidden("#output"));
+  check("the first task is marked Next", (await page.textContent("li:has(#btn-discover-bundle) .seq-status")) === "Next");
+  check("and is the primary button", !(await page.getAttribute("#btn-discover-bundle", "class")).includes("secondary"));
+  check("each task says what it does", (await page.getAttribute("#btn-discover-bundle", "aria-describedby")) === "btn-discover-bundle-desc");
+  check("diagnostic tools are tucked away", await page.isHidden("#btn-detect"));
+  await page.click(".step-panel:not([hidden]) .more-tools summary");
+  check("and available under More tools", await page.isVisible("#btn-detect"));
+  check("and shows no output box", await page.isHidden("#output-details"));
+  check("nothing is marked done just by visiting", (await page.$$eval("#guide-progress li.done", (l) => l.length)) === 0);
   await page.click("#btn-discover-bundle");
   await page.waitForTimeout(300);
-  check("running shows the output", (await page.textContent("#output")).includes("audit.json"));
+  check("the result is summarised in words", (await page.textContent("#status")).startsWith("No blockers. 1 finding(s)"));
+  check("findings are listed", (await page.textContent("#result-items")).includes("Warning: php: short_open_tag is on"));
+  check("the full output sits behind a disclosure", await page.isVisible("#output-details summary"));
+  check("full output still has the JSON", (await page.textContent("#output")).includes("audit.json"));
+  const step2 = page.locator("#guide-progress li:nth-child(2)");
+  check("a successful action marks its step done", (await step2.getAttribute("class")).includes("done"));
+  check("the task is marked Done", (await page.textContent("li:has(#btn-discover-bundle) .seq-status")) === "Done");
+  check("and stops being the primary button", (await page.getAttribute("#btn-discover-bundle", "class")).includes("secondary"));
+  check("and says so to screen readers", (await step2.locator("button").getAttribute("aria-label")).includes("completed"));
   await page.click("#btn-guide-next");
   await page.waitForTimeout(100);
-  check("the next step doesn't show it", await page.isHidden("#output"));
+  check("the next step doesn't show it", await page.isHidden("#output-details"));
   check("nor its status", (await page.textContent("#status")) === "");
+  check("nor its findings", await page.isHidden("#result-items"));
   await page.click("#btn-guide-back");
   await page.waitForTimeout(100);
   check("going back shows it again", (await page.textContent("#output")).includes("audit.json"));
-  check("with its status", (await page.textContent("#status")).includes("Done"));
+  check("with its summary", (await page.textContent("#status")).startsWith("No blockers"));
+
+  await page.click("#guide-progress li:nth-child(6) button");
+  await page.waitForTimeout(100);
+  check("on step 6 the first task is Next", (await page.textContent("li:has(#btn-isolate) .seq-status")) === "Next");
+  check("later tasks aren't marked", (await page.locator("li:has(#btn-db-init) .seq-status").count()) === 0);
+  await page.click("#btn-validate");
+  await page.waitForTimeout(300);
+  check("a failed check is an error, not 'Done'", (await page.textContent("#status")) === "1 problem(s) found.");
+  check("its problem is listed", (await page.textContent("#result-items")).includes("Failed: httpd.conf still listens on 80"));
+  check("the button is marked failed", (await page.textContent("li:has(#btn-validate) .seq-status")) === "Failed");
+  check("an earlier task not yet run is still Next", (await page.textContent("li:has(#btn-isolate) .seq-status")) === "Next");
+  check("the step is marked failed", (await page.getAttribute("#guide-progress li:nth-child(6)", "class")).includes("failed"));
+
+  await page.setViewportSize({ width: 600, height: 900 });
+  await page.waitForTimeout(150);
+  check("narrow: the step list collapses", !(await page.$eval("#guide-rail-details", (d) => d.open)));
+  check("narrow: its summary names the step", (await page.textContent("#guide-rail-summary")) === "Step 6 of 9: Isolated test stack");
+  await page.click("#guide-rail-summary");
+  await page.click("#guide-progress li:nth-child(3) button");
+  await page.waitForTimeout(150);
+  check("narrow: picking a step closes the list", !(await page.$eval("#guide-rail-details", (d) => d.open)));
+  check("narrow: and goes to it", (await page.textContent("#step-title")) === "Migration plan");
+  await page.setViewportSize({ width: 1100, height: 900 });
+  await page.waitForTimeout(150);
+  check("wide again: the list is open", await page.$eval("#guide-rail-details", (d) => d.open));
   await page.close();
 }
 
