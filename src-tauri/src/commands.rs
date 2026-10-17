@@ -57,7 +57,11 @@ pub(crate) async fn run_job<T: Send + 'static>(
         let _ = emitter.emit(JOB_PROGRESS_EVENT, message.to_string());
     })));
     let flag = ctrl.cancel_flag();
-    *state.current_job.lock().unwrap() = Some(flag.clone());
+    {
+        let mut current = state.current_job.lock().unwrap();
+        if current.is_some() { return Err("another operation is already running".into()); }
+        *current = Some(flag.clone());
+    }
     let result = tauri::async_runtime::spawn_blocking(move || with_job(ctrl, f))
         .await
         .map_err(|e| e.to_string());

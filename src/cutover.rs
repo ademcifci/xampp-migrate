@@ -8,7 +8,6 @@ use crate::discover::{discover, list_services_via_sc};
 use crate::error::{MigrateError, Result};
 use crate::isolate::run_validate;
 use crate::manifest::WorkspaceLayout;
-use crate::ports::is_port_free;
 use crate::rehearse::{CheckStatus, RehearsalCheck};
 use crate::services::{backup_services, service_backup_exists};
 use crate::stage::staged_xampp_root;
@@ -275,19 +274,31 @@ pub fn run_gates_scoped(opts: &CutoverOptions, scope: GateScope) -> Result<Cutov
         );
     }
 
-    for port in [80, 443, 3306] {
+    for ep in crate::production_endpoints::parse_apache_listen_endpoints(&opts.production_root) {
         push(
             &mut checks,
-            format!("Port {}", port),
+            format!("Apache Listen {}", ep.port),
             CheckStatus::Info,
-            if is_port_free(port) {
-                "free on 127.0.0.1"
-            } else {
+            if crate::production_endpoints::is_endpoint_in_use(&ep) {
                 "in use (expected if production running)"
+            } else {
+                "free on configured bind address"
             }
             .to_string(),
         );
     }
+    let db_ep = crate::production_endpoints::parse_mariadb_endpoint(&opts.production_root);
+    push(
+        &mut checks,
+        format!("MariaDB port {}", db_ep.port),
+        CheckStatus::Info,
+        if crate::production_endpoints::is_endpoint_in_use(&db_ep) {
+            "in use (expected if production running)"
+        } else {
+            "free on configured bind address"
+        }
+        .to_string(),
+    );
 
     if let Ok(_install) = discover(Some(&opts.production_root)) {
         let needle = opts.production_root.to_string_lossy().to_lowercase();
@@ -362,9 +373,10 @@ pub fn run_backup_services(
     production_root: Option<&Path>,
     names: Vec<String>,
 ) -> Result<crate::services::ServiceBackupReport> {
+    let _operation = crate::work_root_guard::assert_independent_work_root_access(work_root, "back up Windows service configs")?;
     let names = match (names.is_empty(), production_root) {
         (true, Some(root)) => {
-            let (apache, mysql) = crate::services::resolve_production_services(root);
+            let (apache, mysql) = crate::services::resolve_production_services(root)?;
             vec![apache, mysql]
         }
         _ => names,

@@ -17,9 +17,9 @@ pub fn run_audit_with_password(
     db_password: Option<&str>,
 ) -> std::io::Result<AuditReport> {
     let layout = WorkspaceLayout::new(work_root.to_path_buf());
-    layout.ensure_dirs()?;
 
     let install = discover_with_password(xampp_root, db_password).map_err(|e| std::io::Error::new(std::io::ErrorKind::NotFound, e.to_string()))?;
+    crate::safety_io::separate(&install.root, work_root)?;
     let mut findings = Vec::new();
     let mut workflow = WorkflowStatus::new();
 
@@ -136,6 +136,8 @@ pub fn run_audit_with_password(
 }
 
 pub fn write_audit_report(report: &AuditReport, work_root: &Path) -> std::io::Result<PathBuf> {
+    crate::safety_io::separate(&report.install.root, work_root)?;
+    let _operation = crate::safety_io::operation_lock(work_root)?;
     let layout = WorkspaceLayout::new(work_root.to_path_buf());
     layout.ensure_dirs()?;
     let stamp = report.created_at.format("%Y%m%d-%H%M%S");

@@ -463,6 +463,7 @@ async function autopilotMock(cmd, args, state) {
     { id: "pause_for_manual_testing", title: "Wait while you try the sites on the test stack" },
   ];
   const cutoverTasks = [
+    { id: "stop_test_stack", title: "Stop the test copy of Apache and MariaDB" },
     { id: "review_config_differences", title: "Confirm the settings that won't carry over" },
     { id: "capture_health_baseline", title: "Check your sites before the upgrade" },
     { id: "stop_production_services", title: "Stop Apache and MariaDB" },
@@ -591,17 +592,17 @@ async function autopilotMock(cmd, args, state) {
       return null;
     case "autopilot_rehearse_cutover":
       state.rehearsed = true;
-      state.cutover = makeCutover("completed", "dddddddsd", { rehearsal: true });
+      state.cutover = makeCutover("completed", "ddddddddsd", { rehearsal: true });
       state.currentRun = prepared();
       return state.currentRun;
     case "autopilot_upgrade": {
       state.upgradeArgs = args;
       // Through "Swap in the new version", then wait for the test.
-      for (const t of cutoverTasks.slice(0, 5)) emit(t.title);
+      for (const t of cutoverTasks.slice(0, 6)) emit(t.title);
       while (!state.release) await new Promise((r) => setTimeout(r, 50));
       const outcome = state.upgradeOutcome || "completed";
       if (outcome === "failed") {
-        state.cutover = makeCutover("failed", "dddfppppp", {
+        state.cutover = makeCutover("failed", "ddddfppppp", {
           messages: { cold_db_snapshot: "port 3306 is in use" },
           note: "mysql and Apache2.4 were started again; production wasn't changed",
         });
@@ -609,7 +610,7 @@ async function autopilotMock(cmd, args, state) {
         throw new Error("port 3306 is in use");
       }
       if (outcome === "rolled_back") {
-        state.cutover = makeCutover("rolled_back", "dddddddfp", {
+        state.cutover = makeCutover("rolled_back", "ddddddddfp", {
           messages: { health_check: "post-cutover health check found 1 regression(s): http://localhost/shop/ 200 -> 500" },
           ponr: true,
           rollback: { automatic: true, status: "done", message: "Restored production from rollback", health: backToNormal },
@@ -618,14 +619,14 @@ async function autopilotMock(cmd, args, state) {
         throw new Error("post-cutover health check found 1 regression(s)");
       }
       if (outcome === "needs_rollback") {
-        state.cutover = makeCutover("needs_rollback", "dddddfppp", {
+        state.cutover = makeCutover("needs_rollback", "ddddddfppp", {
           messages: { validate_production: "httpd -t failed: syntax error" },
           ponr: true,
         });
         state.currentRun = prepared();
         throw new Error("httpd -t failed: syntax error");
       }
-      state.cutover = makeCutover("completed", "ddddddddd", {
+      state.cutover = makeCutover("completed", "dddddddddd", {
         messages: { health_check: "No regressions: 3 of 3 URL(s) answering, MariaDB responding" },
         ponr: true,
       });
@@ -881,7 +882,12 @@ async function testUpgradeConfirmation(browser) {
   check("it's step 9 of 11", (await page.textContent("#ap-step-badge")) === "Step 9 of 11");
   check("summary names the rollback folder", (await page.textContent("#ap-confirm-summary")).includes("D:\\xampp-before-upgrade"));
   check("summary shows the downtime estimate", (await page.textContent("#ap-confirm-summary")).includes("About 5 minute(s)"));
-  check("steps are listed", (await page.$$eval("#ap-confirm-steps li", (l) => l.length)) === 9);
+  check("steps are listed in the intended order", JSON.stringify(await page.locator("#ap-confirm-steps li").allTextContents()) === JSON.stringify([
+    "Stop the test copy of Apache and MariaDB", "Confirm the settings that won't carry over",
+    "Check your sites before the upgrade", "Stop Apache and MariaDB", "Copy the database files",
+    "Swap in the new version", "Check the new configuration", "Start Apache and MariaDB",
+    "Check your sites after the upgrade", "Finish",
+  ]));
   check("not elevated: asks for administrator rights", await page.isVisible("#ap-admin-needed"));
   check("not elevated: no Upgrade now", await page.isHidden("#ap-upgrade"));
   await page.click("#ap-relaunch");
@@ -955,7 +961,7 @@ async function testFinalizeDeletingOldInstall(browser) {
   console.log("Automatic upgrade: finalize and delete the old install");
   const page = await openAutopilotPage(browser, {
     ...readyRun,
-    launchCutover: ["completed", "ddddddddd", { messages: { health_check: "No regressions" }, ponr: true }],
+    launchCutover: ["completed", "dddddddddd", { messages: { health_check: "No regressions" }, ponr: true }],
   });
   check("a finished upgrade reopens on Finished", (await apTitle(page)) === "Finished");
   await page.check("#ap-delete-old");

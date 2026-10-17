@@ -139,6 +139,9 @@ pub struct CutoverWizardSession {
     /// pre-existing behavior for anyone not opting in.
     #[serde(default)]
     pub preserve_promote_acls: bool,
+    /// Set when the health baseline had no working HTTP URLs.
+    #[serde(default)]
+    pub health_baseline_weak: bool,
 }
 
 const SESSION_FILE: &str = "cutover-wizard-session.json";
@@ -149,19 +152,40 @@ pub fn session_path(work_root: &Path) -> PathBuf {
 
 pub fn load_session(work_root: &Path) -> Option<CutoverWizardSession> {
     let path = session_path(work_root);
-    if !path.is_file() {
-        return None;
+    let read = |p: &Path| -> Option<serde_json::Value> { serde_json::from_slice(&std::fs::read(p).ok()?).ok() };
+    let parse = |raw: serde_json::Value| -> Option<CutoverWizardSession> {
+        if !(1..=2).contains(&raw.get("schema_version").and_then(|v| v.as_u64()).unwrap_or(1)) { return None; }
+        let session: CutoverWizardSession = serde_json::from_value(raw).ok()?;
+        (crate::safety_io::normalized(&session.work_root).ok()? == crate::safety_io::normalized(work_root).ok()?).then_some(session)
+    };
+    if let Some(raw) = read(&path) {
+        if raw.get("schema_version").and_then(|v| v.as_u64()).is_some_and(|v| v > 2) { return None; }
+        if let Some(session) = parse(raw) { return Some(session); }
     }
-    let raw = std::fs::read_to_string(&path).ok()?;
-    serde_json::from_str(&raw).ok()
+    let mut candidates = Vec::new();
+    if let Some(session) = read(&path.with_extension("json.previous")).and_then(parse) { candidates.push(session); }
+    for journal in ["promote-incomplete.json", "rollback-recovery.json"] {
+        if let Some(raw) = read(&work_root.join("cutover-wizard").join(journal)) {
+            if let Some(session) = raw.get("session").cloned().and_then(parse) { candidates.push(session); }
+        }
+    }
+    candidates.into_iter().max_by_key(|session| (session.created_at, session.updated_at))
 }
 
 pub fn save_session(session: &CutoverWizardSession) -> Result<()> {
     let layout = WorkspaceLayout::new(session.work_root.clone());
     layout.ensure_dirs()?;
     let path = session_path(&session.work_root);
-    let json = serde_json::to_string_pretty(session)?;
-    std::fs::write(&path, json)?;
+    let mut value = serde_json::to_value(session)?;
+    value["schema_version"] = serde_json::json!(2);
+    let json = serde_json::to_string_pretty(&value)?;
+    // Retain only a parseable prior session, never a corrupt file.
+    if let Ok(raw) = std::fs::read(&path) {
+        if serde_json::from_slice::<CutoverWizardSession>(&raw).is_ok() {
+            crate::safety_io::atomic_write(&path.with_extension("json.previous"), &raw)?;
+        }
+    }
+    crate::safety_io::atomic_write(&path, json.as_bytes())?;
     Ok(())
 }
 
@@ -173,6 +197,18 @@ pub fn start_session(
     production_writes_enabled: bool,
     preserve_promote_acls: bool,
 ) -> Result<CutoverWizardSession> {
+    crate::safety_io::separate(&production_root, &work_root)?;
+    crate::safety_io::separate(&production_root, &rollback_root)?;
+    crate::safety_io::separate(&work_root, &rollback_root)?;
+    let _production = crate::safety_io::operation_lock(&production_root)?;
+    let _work = crate::safety_io::operation_lock(&work_root)?;
+    if work_root.join("cutover-wizard").join("promote-incomplete.json").exists() {
+        return Err(MigrateError::GateBlocked("recover the unfinished promotion before resetting its session".into()));
+    }
+    let _operation = crate::work_root_guard::assert_independent_work_root_access(
+        &work_root,
+        "start a cutover wizard session",
+    )?;
     let session = CutoverWizardSession {
         created_at: Utc::now(),
         updated_at: Utc::now(),
@@ -185,6 +221,7 @@ pub fn start_session(
         production_writes_enabled,
         promote_live_completed: false,
         preserve_promote_acls,
+        health_baseline_weak: false,
     };
     save_session(&session)?;
     Ok(session)
@@ -280,6 +317,7 @@ mod tests {
             production_writes_enabled: false,
             promote_live_completed: false,
             preserve_promote_acls: false,
+            health_baseline_weak: false,
         }
     }
 
@@ -383,6 +421,7 @@ mod tests {
             production_writes_enabled: false,
             promote_live_completed: false,
             preserve_promote_acls: false,
+            health_baseline_weak: false,
         }
     }
 

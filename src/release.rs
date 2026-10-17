@@ -9,6 +9,9 @@ pub struct XamppRelease {
     pub zip_name: String,
     pub download_url: String,
     pub expected_sha256: String,
+    /// Compressed ZIP size from SourceForge when pinned; used for disk estimates.
+    #[serde(default)]
+    pub zip_size_bytes: Option<u64>,
 }
 
 const KNOWN_RELEASES_FILENAME: &str = "known-releases.json";
@@ -32,6 +35,7 @@ fn builtin_releases() -> Vec<XamppRelease> {
             "https://downloads.sourceforge.net/project/xampp/XAMPP%20Windows/8.2.12/xampp-windows-x64-8.2.12-0-VS16.zip"
                 .to_string(),
         expected_sha256: "5F925BDB474D1DAEC61461CE76649B2464E446F95342254248369A3043066108".to_string(),
+        zip_size_bytes: None,
     }]
 }
 
@@ -77,6 +81,7 @@ pub fn by_version(work_root: &Path, version: &str) -> Option<XamppRelease> {
 /// downloaded the file and verified its hash — this function itself does no
 /// verification, it only persists what the caller already checked.
 pub fn pin_release(work_root: &Path, release: XamppRelease) -> Result<()> {
+    let _operation = crate::work_root_guard::assert_independent_work_root_access(work_root, "record a pinned release")?;
     let mut releases = load_pinned_only(work_root);
     releases.retain(|r| r.version != release.version);
     releases.push(release);
@@ -146,6 +151,7 @@ mod tests {
                 download_url: "https://example.invalid/xampp-windows-x64-8.3.1-0-VS16.zip"
                     .to_string(),
                 expected_sha256: "a".repeat(64),
+                zip_size_bytes: None,
             },
         )
         .unwrap();
@@ -170,6 +176,7 @@ mod tests {
             download_url: "https://example.invalid/xampp-windows-x64-8.3.2-0-VS16.zip"
                 .to_string(),
             expected_sha256: sha.to_string(),
+            zip_size_bytes: None,
         };
 
         pin_release(&dir, make(&"1".repeat(64))).unwrap();

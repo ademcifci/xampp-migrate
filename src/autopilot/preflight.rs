@@ -12,9 +12,6 @@ use super::prepare::validate_inputs;
 use super::run::{AutopilotInputs, Secrets};
 
 const GIB: u64 = 1024 * 1024 * 1024;
-/// Rough size of an extracted XAMPP tree (the staged copy, and again in
-/// the promotion preview).
-const XAMPP_TREE_BYTES: u64 = GIB;
 /// Margin on top of the estimate, per docs/AUTOMATED_MODE_PLAN.md §6.4.
 const DISK_MARGIN_PERCENT: u64 = 20;
 
@@ -76,7 +73,7 @@ pub fn run_preflight(inputs: &AutopilotInputs, secrets: &Secrets) -> Result<Pref
         database: crate::test_db::isolated_test_db_is_running(&inputs.work_root),
         web: crate::apache_smoke::test_apache_is_running(&inputs.work_root),
     };
-    checks.extend(port_checks(&crate::ports::is_port_free, ours));
+    checks.extend(port_checks_for_production(&inputs.production_root, ours));
 
     crate::jobs::check_cancelled()?;
     crate::jobs::report_progress("Looking for the XAMPP Windows services");
@@ -93,12 +90,18 @@ pub fn run_preflight(inputs: &AutopilotInputs, secrets: &Secrets) -> Result<Pref
     let datadir = crate::disk::dir_size(&inputs.production_root.join("mysql").join("data"));
     let files = crate::disk::dir_size(&inputs.production_root).saturating_sub(datadir);
     let same = crate::disk::same_drive(&inputs.work_root, &inputs.production_root);
+    let staged_tree = crate::stage::estimated_staged_tree_bytes(
+        &inputs.work_root,
+        &inputs.staged_version,
+        inputs.archive_path.as_deref(),
+    );
     checks.extend(disk_checks(
         crate::disk::free_space(&inputs.work_root),
         crate::disk::free_space(&inputs.production_root),
         same,
         files,
         datadir,
+        staged_tree,
     ));
 
     Ok(PreflightReport { checks })
@@ -129,40 +132,60 @@ pub struct OurTestStack {
 /// Production should be running (the backup exports from it); the test
 /// stack's ports must be free, except where this tool's own leftover test
 /// stack holds them.
-pub fn port_checks(is_free: &dyn Fn(u16) -> bool, ours: OurTestStack) -> Vec<PreflightCheck> {
-    let production_db = if is_free(3306) {
+pub fn port_checks_for_production(production_root: &Path, ours: OurTestStack) -> Vec<PreflightCheck> {
+    let db_ep = crate::production_endpoints::parse_mariadb_endpoint(production_root);
+    let db_listening = crate::ports::is_production_mariadb_listening(production_root);
+    let production_db = if !db_listening {
         PreflightCheck::new(
             "production_db",
             "Current database server",
             CheckStatus::Fail,
-            "Nothing is answering on port 3306. Start MariaDB (for example from the XAMPP \
-             Control Panel): the backup exports your databases from it.",
+            format!(
+                "Nothing is answering on MariaDB port {} (from my.ini). Start MariaDB (for example \
+                 from the XAMPP Control Panel): the backup exports your databases from it.",
+                db_ep.port
+            ),
         )
     } else {
         PreflightCheck::new(
             "production_db",
             "Current database server",
             CheckStatus::Pass,
-            "Port 3306 is in use, as expected while the current MariaDB is running",
+            format!(
+                "Port {} is in use, as expected while the current MariaDB is running",
+                db_ep.port
+            ),
         )
     };
 
-    let production_web = if is_free(80) {
+    let web_port = crate::ports::production_apache_primary_port(production_root);
+    let web_listening = crate::ports::is_production_apache_listening(production_root);
+    let production_web = if !web_listening {
         PreflightCheck::new(
             "production_web",
             "Current web server",
             CheckStatus::Warn,
-            "Nothing is answering on port 80. Preparation doesn't need Apache, but the sites \
-             can't be checked before and after the upgrade unless it's running.",
+            format!(
+                "Nothing is answering on Apache's configured listen port(s) (primary {}). \
+                 Preparation doesn't need Apache, but the sites can't be checked before and after \
+                 the upgrade unless it's running.",
+                web_port
+            ),
         )
     } else {
         PreflightCheck::new(
             "production_web",
             "Current web server",
             CheckStatus::Pass,
-            "Port 80 is in use, as expected while the current Apache is running",
+            format!(
+                "Apache listen port {} (or another configured Listen) is in use, as expected \
+                 while production is running",
+                web_port
+            ),
         )
     };
+
+    let is_free = |p: u16| crate::ports::is_port_free(p);
 
     // Our test site listens on 8080 only, so it can't explain a busy 8443.
     let busy: Vec<String> = [8080u16, 8443]
@@ -211,21 +234,95 @@ pub fn port_checks(is_free: &dyn Fn(u16) -> bool, ours: OurTestStack) -> Vec<Pre
     vec![production_db, production_web, test_ports]
 }
 
-pub fn services_check(services: &[ServiceInfo], production_root: &Path) -> PreflightCheck {
-    let needle = production_root.to_string_lossy().to_lowercase();
-    let names: Vec<&str> = services
+#[cfg(test)]
+fn port_checks(is_free: &dyn Fn(u16) -> bool, ours: OurTestStack) -> Vec<PreflightCheck> {
+    let production_db = if is_free(3306) {
+        PreflightCheck::new(
+            "production_db",
+            "Current database server",
+            CheckStatus::Fail,
+            "Nothing is answering on port 3306. Start MariaDB (for example from the XAMPP \
+             Control Panel): the backup exports your databases from it.",
+        )
+    } else {
+        PreflightCheck::new(
+            "production_db",
+            "Current database server",
+            CheckStatus::Pass,
+            "Port 3306 is in use, as expected while the current MariaDB is running",
+        )
+    };
+    let production_web = if is_free(80) {
+        PreflightCheck::new(
+            "production_web",
+            "Current web server",
+            CheckStatus::Warn,
+            "Nothing is answering on port 80. Preparation doesn't need Apache, but the sites \
+             can't be checked before and after the upgrade unless it's running.",
+        )
+    } else {
+        PreflightCheck::new(
+            "production_web",
+            "Current web server",
+            CheckStatus::Pass,
+            "Port 80 is in use, as expected while the current Apache is running",
+        )
+    };
+    let busy: Vec<String> = [8080u16, 8443]
         .iter()
-        .filter(|s| s.image_path.to_lowercase().contains(&needle))
-        .map(|s| s.name.as_str())
+        .filter(|p| !is_free(**p) && !(**p == 8080 && ours.web))
+        .map(|p| p.to_string())
         .collect();
+    let db_busy = !is_free(3307);
+    let our_test_db_running = ours.database;
+    let test_ports = if !busy.is_empty() {
+        PreflightCheck::new(
+            "test_ports",
+            "Ports for the test copy",
+            CheckStatus::Fail,
+            format!(
+                "Port(s) {} are in use. The test copy of the new version runs on 8080, 8443 and \
+                 3307; stop whatever is using them and run the checks again.",
+                busy.join(", ")
+            ),
+        )
+    } else if db_busy && !our_test_db_running {
+        PreflightCheck::new(
+            "test_ports",
+            "Ports for the test copy",
+            CheckStatus::Fail,
+            "Port 3307 is in use by something other than this tool's test database. Stop it \
+             and run the checks again.",
+        )
+    } else if db_busy || !is_free(8080) {
+        PreflightCheck::new(
+            "test_ports",
+            "Ports for the test copy",
+            CheckStatus::Pass,
+            "The test copy from an earlier run is still using some of its ports; it will be \
+             stopped first.",
+        )
+    } else {
+        PreflightCheck::new(
+            "test_ports",
+            "Ports for the test copy",
+            CheckStatus::Pass,
+            "8080, 8443 and 3307 are free",
+        )
+    };
+    vec![production_db, production_web, test_ports]
+}
+
+pub fn services_check(services: &[ServiceInfo], production_root: &Path) -> PreflightCheck {
+    let names = crate::services::resolve_services_from_list(services, production_root)
+        .map(|(apache, mysql)| vec![apache, mysql]).unwrap_or_default();
     if names.is_empty() {
         PreflightCheck::new(
             "services",
             "Windows services",
             CheckStatus::Warn,
             format!(
-                "No Windows services run from {}. The upgrade stops and starts Apache and MariaDB \
-                 as services and will look for the standard names (Apache2.4, mysql).",
+                "No Windows services run from {}. Preparation can be inspected, but a live service cutover requires verified registrations or explicit manual service management; unrelated stock names will not be used.",
                 production_root.display()
             ),
         )
@@ -296,10 +393,11 @@ pub fn disk_checks(
     same_drive: bool,
     files: u64,
     datadir: u64,
+    staged_tree_bytes: u64,
 ) -> Vec<PreflightCheck> {
     let with_margin = |b: u64| b + b * DISK_MARGIN_PERCENT / 100;
-    let work_need = 2 * files + 3 * datadir + 2 * XAMPP_TREE_BYTES;
-    let production_need = files + datadir + XAMPP_TREE_BYTES;
+    let work_need = 2 * files + 3 * datadir + 2 * staged_tree_bytes;
+    let production_need = files + datadir + staged_tree_bytes;
 
     let one = |id: &str, title: &str, free: Option<u64>, need: u64| {
         let need = with_margin(need);
@@ -419,24 +517,24 @@ mod tests {
     fn disk_space_on_one_drive_adds_both_needs_plus_margin() {
         // files 10 GiB, datadir 2 GiB: work 20+6+2 = 28, production 10+2+1 = 13,
         // total 41 GiB, plus 20% = 49.2 GiB.
-        let checks = disk_checks(Some(49 * GIB), None, true, 10 * GIB, 2 * GIB);
+        let checks = disk_checks(Some(49 * GIB), None, true, 10 * GIB, 2 * GIB, GIB);
         assert_eq!(checks.len(), 1);
         assert_eq!(checks[0].status, CheckStatus::Fail);
         assert!(checks[0].detail.contains("49.2 GB needed"), "{}", checks[0].detail);
-        let checks = disk_checks(Some(50 * GIB), None, true, 10 * GIB, 2 * GIB);
+        let checks = disk_checks(Some(50 * GIB), None, true, 10 * GIB, 2 * GIB, GIB);
         assert_eq!(checks[0].status, CheckStatus::Pass);
     }
 
     #[test]
     fn disk_space_on_two_drives_is_checked_per_drive() {
-        let checks = disk_checks(Some(100 * GIB), Some(GIB), false, 10 * GIB, 2 * GIB);
+        let checks = disk_checks(Some(100 * GIB), Some(GIB), false, 10 * GIB, 2 * GIB, GIB);
         assert_eq!(status_of(&checks, "disk"), CheckStatus::Pass);
         assert_eq!(status_of(&checks, "disk_production"), CheckStatus::Fail);
     }
 
     #[test]
     fn unknown_free_space_warns_instead_of_passing() {
-        let checks = disk_checks(None, None, true, GIB, GIB);
+        let checks = disk_checks(None, None, true, GIB, GIB, GIB);
         assert_eq!(checks[0].status, CheckStatus::Warn);
     }
 
@@ -455,6 +553,8 @@ mod tests {
             wordpress_sites: vec![],
             preserve_acls: false,
             keep_test_stack_running: false,
+            rollback_on_http_regression: true,
+            extra_health_urls: vec![],
         };
         let report = run_preflight(&inputs, &Secrets::default()).unwrap();
         assert_eq!(report.checks.len(), 1);

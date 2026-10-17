@@ -40,6 +40,7 @@ fn spawn_staged_apache(httpd: &Path, apache_dir: &Path, conf: &Path) -> Result<C
 }
 
 pub fn apache_smoke_test(work_root: &Path, staged_version: &str) -> Result<SmokeResult> {
+    let _operation = crate::safety_io::operation_lock(work_root)?;
     let stage = staged_xampp_root(work_root, staged_version);
     let (httpd, apache_dir, conf) = staged_apache(work_root, staged_version)?;
     if !is_port_free(8080) {
@@ -79,8 +80,8 @@ fn test_apache_pid_file(work_root: &Path) -> PathBuf {
 }
 
 fn recorded_test_apache(work_root: &Path) -> Option<u32> {
-    let pid = std::fs::read_to_string(test_apache_pid_file(work_root)).ok()?.trim().parse().ok()?;
-    crate::test_db::pid_is_process(pid, "httpd.exe").then_some(pid)
+    let owned = crate::owned_process::OwnedProcess::load(&test_apache_pid_file(work_root).with_extension("json"))?;
+    (owned.belongs_to(work_root, &owned.config, "httpd.exe") && owned.matches()).then_some(owned.pid)
 }
 
 /// True if the test site this tool started (port 8080) is still running.
@@ -91,8 +92,11 @@ pub fn test_apache_is_running(work_root: &Path) -> bool {
 /// Starts the staged Apache on 8080 and leaves it running, so the operator
 /// can try their sites on the test copy. Already running: returns its PID.
 pub fn start_test_apache(work_root: &Path, staged_version: &str) -> Result<u32> {
+    let _operation = crate::safety_io::operation_lock(work_root)?;
     if let Some(pid) = recorded_test_apache(work_root) {
-        return Ok(pid);
+        let owned = crate::owned_process::OwnedProcess::load(&test_apache_pid_file(work_root).with_extension("json")).unwrap();
+        if owned.owns_port(8080) { return Ok(pid); }
+        return Err(MigrateError::GateBlocked("owned Apache is alive but its listener is not ready".into()));
     }
     let (httpd, apache_dir, conf) = staged_apache(work_root, staged_version)?;
     if !is_port_free(8080) {
@@ -111,7 +115,14 @@ pub fn start_test_apache(work_root: &Path, staged_version: &str) -> Result<u32> 
     if let Some(parent) = pid_file.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    std::fs::write(&pid_file, pid.to_string())?;
+    let setup = (|| -> Result<()> {
+        let owned = crate::owned_process::OwnedProcess::capture(pid, &httpd, &conf)?;
+        if !owned.owns_port(8080) { return Err(MigrateError::GateBlocked("test HTTP listener is not owned by the child".into())); }
+        owned.save(&pid_file.with_extension("json"))?;
+        crate::safety_io::atomic_write(&pid_file, pid.to_string().as_bytes())?;
+        Ok(())
+    })();
+    if let Err(e) = setup { let _ = child.kill(); let _ = child.wait(); return Err(e); }
     // Dropping `child` doesn't end the process: it keeps serving after this
     // call (and after the app closes) until stop_test_apache.
     Ok(pid)
@@ -119,16 +130,25 @@ pub fn start_test_apache(work_root: &Path, staged_version: &str) -> Result<u32> 
 
 /// Stops the test site started by `start_test_apache`, if it's running.
 pub fn stop_test_apache(work_root: &Path) -> Result<()> {
-    if let Some(pid) = recorded_test_apache(work_root) {
-        let _ = Command::new("taskkill.exe").args(["/PID", &pid.to_string(), "/T", "/F"]).status();
+    let _operation = crate::safety_io::operation_lock(work_root)?;
+    if let Some(owned) = crate::owned_process::OwnedProcess::load(&test_apache_pid_file(work_root).with_extension("json")) {
+        if !owned.belongs_to(work_root, &owned.config, "httpd.exe") {
+            return Err(MigrateError::GateBlocked("tracked Apache belongs to a different work folder; no stop sent".into()));
+        }
+        owned.stop()?;
         let start = std::time::Instant::now();
-        while crate::test_db::pid_is_process(pid, "httpd.exe") {
+        while owned.matches() {
             if start.elapsed() > Duration::from_secs(15) {
-                return Err(MigrateError::Other(format!("the test site (PID {pid}) didn't stop")));
+                return Err(MigrateError::Other(format!("the test site (PID {}) didn't stop", owned.pid)));
             }
             std::thread::sleep(Duration::from_millis(200));
         }
+    } else if let Ok(raw) = std::fs::read_to_string(test_apache_pid_file(work_root)) {
+        if raw.trim().parse().is_ok_and(|pid| crate::test_db::pid_is_process(pid, "httpd.exe")) {
+            return Err(MigrateError::GateBlocked("legacy Apache PID has no verified identity; stop that test instance manually".into()));
+        }
     }
+    std::fs::remove_file(test_apache_pid_file(work_root).with_extension("json")).ok();
     std::fs::remove_file(test_apache_pid_file(work_root)).ok();
     Ok(())
 }

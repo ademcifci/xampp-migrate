@@ -17,6 +17,7 @@ const DEFAULT_POLL_INTERVAL: Duration = Duration::from_millis(200);
 #[derive(Debug)]
 pub struct SessionLock {
     path: PathBuf,
+    _operation: crate::safety_io::OperationGuard,
 }
 
 impl Drop for SessionLock {
@@ -50,14 +51,15 @@ pub(crate) fn acquire_lock_file(
     timeout: Duration,
     poll_interval: Duration,
 ) -> Result<SessionLock> {
+    let operation = crate::safety_io::operation_lock(work_root)?;
     std::fs::create_dir_all(work_root)?;
     let path = work_root.join(file_name);
     let start = Instant::now();
     loop {
         match OpenOptions::new().write(true).create_new(true).open(&path) {
             Ok(mut f) => {
-                let _ = write!(f, "{}", std::process::id());
-                return Ok(SessionLock { path });
+                write!(f, "{}", std::process::id())?;
+                return Ok(SessionLock { path, _operation: operation });
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                 // A lock left behind by a crashed process (its Drop never
@@ -82,6 +84,32 @@ pub(crate) fn acquire_lock_file(
             }
             Err(e) => return Err(MigrateError::from(e)),
         }
+    }
+}
+
+/// True when the lock file exists and its PID still looks alive.
+pub(crate) fn lock_file_held_by_live_process(path: &Path) -> bool {
+    path.is_file() && !lock_is_stale(path)
+}
+
+pub(crate) fn lock_file_pid(path: &Path) -> Option<u32> {
+    if !path.is_file() {
+        return None;
+    }
+    let Ok(contents) = std::fs::read_to_string(path) else {
+        return None;
+    };
+    contents.trim().parse().ok()
+}
+
+/// True when another live process (not this one) holds the lock.
+pub(crate) fn lock_held_by_foreign_process(path: &Path) -> bool {
+    if !lock_file_held_by_live_process(path) {
+        return false;
+    }
+    match lock_file_pid(path) {
+        Some(pid) => pid != std::process::id(),
+        None => true,
     }
 }
 

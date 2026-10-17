@@ -37,42 +37,30 @@ pub struct StageOptions {
 }
 
 pub fn run_stage(opts: StageOptions) -> Result<StageReport> {
+    let _operation = crate::work_root_guard::assert_independent_work_root_access(&opts.work_root, "stage a XAMPP build")?;
     let release = by_version(&opts.work_root, &opts.version).ok_or_else(|| {
         MigrateError::Other(format!(
             "unsupported XAMPP version {}; run `release list` to see pinned versions, or `release pin {}` to pin a new one",
             opts.version, opts.version
         ))
     })?;
+    if release.version.split('.').count() != 3 || !release.version.split('.').all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())) {
+        return Err(MigrateError::GateBlocked("invalid pinned release version".into()));
+    }
 
     let layout = WorkspaceLayout::new(opts.work_root.clone());
     layout.ensure_dirs().map_err(MigrateError::from)?;
 
     let stage_parent = layout.staged.join(format!("xampp-{}", release.version));
-    if stage_parent.exists() {
-        if !opts.force {
+    if stage_parent.exists() && !opts.force {
             return Err(MigrateError::Other(format!(
                 "staging directory already exists: {} (pass --force to remove and re-extract)",
                 stage_parent.display()
             )));
-        }
-        std::fs::remove_dir_all(&stage_parent).map_err(|e| {
-            MigrateError::Other(format!(
-                "--force: failed to remove existing staging directory {}: {e}",
-                stage_parent.display()
-            ))
-        })?;
     }
     // Any isolate backup for this version belongs to a tree that no longer
     // exists; isolate would otherwise restore it over the fresh extraction.
     let iso_backup = crate::isolate::isolation_backup_dir(&opts.work_root, &release.version);
-    if iso_backup.exists() {
-        std::fs::remove_dir_all(&iso_backup).map_err(|e| {
-            MigrateError::Other(format!(
-                "failed to clear stale isolate config backup {}: {e}",
-                iso_backup.display()
-            ))
-        })?;
-    }
 
     let mut warnings = Vec::new();
     let mut verify_summary = None;
@@ -90,7 +78,7 @@ pub fn run_stage(opts: StageOptions) -> Result<StageReport> {
             })?;
         let report = verify_backup(&dir);
         verify_summary = Some(report.summary.clone());
-        if !report.errors.is_empty() && !opts.allow_partial_backup {
+        if !report.integrity_ok || (!report.errors.is_empty() && !opts.allow_partial_backup) {
             return Err(MigrateError::GateBlocked(format!(
                 "backup verification failed: {}",
                 report.errors.join("; ")
@@ -146,6 +134,14 @@ pub fn run_stage(opts: StageOptions) -> Result<StageReport> {
         )));
     }
 
+    // Do not discard usable staged output until its replacement archive
+    // and prerequisite backup have both been verified.
+    for path in [&stage_parent, &iso_backup] {
+        if !crate::safety_io::normalized(path)?.starts_with(crate::safety_io::normalized(&opts.work_root)?) {
+            return Err(MigrateError::GateBlocked("staging destination leaves work folder".into()));
+        }
+        if path.exists() { std::fs::remove_dir_all(path)?; }
+    }
     std::fs::create_dir_all(&stage_parent)?;
     if let Err(e) = extract_zip(&archive, &stage_parent) {
         // This run created stage_parent (it was absent or removed above),
@@ -272,6 +268,28 @@ pub fn staged_xampp_root(work_root: &Path, version: &str) -> PathBuf {
         .staged
         .join(format!("xampp-{version}"))
         .join("xampp")
+}
+
+/// Bytes to reserve for one staged XAMPP tree in disk estimates.
+pub fn estimated_staged_tree_bytes(work_root: &Path, version: &str, archive_path: Option<&Path>) -> u64 {
+    const FALLBACK: u64 = 1024 * 1024 * 1024;
+    let stage_parent = WorkspaceLayout::new(work_root.to_path_buf())
+        .staged
+        .join(format!("xampp-{version}"));
+    if stage_parent.is_dir() {
+        return crate::disk::dir_size(&stage_parent);
+    }
+    if let Some(archive) = archive_path.filter(|p| p.is_file()) {
+        if let Ok(meta) = std::fs::metadata(archive) {
+            return meta.len();
+        }
+    }
+    if let Some(release) = by_version(work_root, version) {
+        if let Some(bytes) = release.zip_size_bytes {
+            return bytes;
+        }
+    }
+    FALLBACK
 }
 
 #[cfg(test)]

@@ -5,6 +5,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { ask } from "@tauri-apps/plugin-dialog";
+import { openUrl } from "@tauri-apps/plugin-opener";
 
 export type AutopilotInputs = {
   work_root: string;
@@ -18,6 +19,7 @@ export type AutopilotInputs = {
   wordpress_sites: string[];
   preserve_acls: boolean;
   keep_test_stack_running: boolean;
+  rollback_on_http_regression: boolean;
 };
 
 type TaskStatus = "pending" | "running" | "done" | "skipped" | "failed" | "cancelled";
@@ -535,7 +537,12 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
       return;
     }
     const usable = wpSites.filter((s) => s.in_catalog).length;
-    $("ap-wp-status").textContent = `Found ${wpSites.length} WordPress site(s); ${usable} can be tried.`;
+    const skipped = wpSites.length - usable;
+    let status = `Found ${wpSites.length} WordPress site(s); ${usable} can be rehearsed on the test copy.`;
+    if (skipped > 0) {
+      status += ` ${skipped} skipped (not in the rollout catalog — run wordpress init-catalog in Advanced mode).`;
+    }
+    $("ap-wp-status").textContent = status;
     for (const site of wpSites) {
       const label = site.in_catalog ? site.folder : `${site.folder} (not in the rollout catalog)`;
       // Default: every site the catalog covers.
@@ -799,6 +806,14 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
         const code = document.createElement("code");
         code.textContent = url;
         li.appendChild(code);
+        const open = document.createElement("button");
+        open.type = "button";
+        open.className = "secondary";
+        open.textContent = "Open in browser";
+        open.addEventListener("click", () => {
+          void openUrl(url);
+        });
+        li.appendChild(open);
         list.appendChild(li);
       }
       await ensureTestSite();
@@ -918,7 +933,16 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     if (!ok) return;
     field("ap-confirm-path").value = "";
     const autoRollback = field("ap-auto-rollback").checked;
-    await runCutover(() => invoke<AutopilotRun>("autopilot_upgrade", { typedPath: typed, autoRollback }), false);
+    const rollbackOnHttp = field("ap-rollback-on-http").checked;
+    await runCutover(
+      () =>
+        invoke<AutopilotRun>("autopilot_upgrade", {
+          typedPath: typed,
+          autoRollback,
+          rollbackOnHttpRegression: rollbackOnHttp,
+        }),
+      false,
+    );
   }
 
   async function relaunchElevated() {

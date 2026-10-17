@@ -35,6 +35,17 @@ pub struct AutopilotInputs {
     /// Pause after the test-stack checks so the operator can try the sites.
     #[serde(default)]
     pub keep_test_stack_running: bool,
+    /// With auto-rollback enabled, also roll back when the after-upgrade site
+    /// check fails (not only promote/validate/start failures).
+    #[serde(default = "default_true")]
+    pub rollback_on_http_regression: bool,
+    /// Extra URLs written to `cutover-wizard/health-probes.json` before baseline capture.
+    #[serde(default)]
+    pub extra_health_urls: Vec<String>,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 /// Never persisted: re-entered on every launch.
@@ -162,6 +173,11 @@ pub struct CutoverRun {
     /// Roll back on its own after a failure past the point of no return.
     #[serde(default)]
     pub auto_rollback: bool,
+    /// When `auto_rollback` is on, roll back if the post-cutover site check
+    /// finds regressions. If false, a failed site check leaves the new
+    /// install in place (operator must roll back manually).
+    #[serde(default = "default_true")]
+    pub rollback_on_http_regression: bool,
     #[serde(default)]
     pub rollback: Option<RollbackRecord>,
     /// The operator accepted the upgrade (Finish page).
@@ -172,7 +188,7 @@ pub struct CutoverRun {
 }
 
 impl CutoverRun {
-    pub fn new(rehearsal: bool, auto_rollback: bool) -> Self {
+    pub fn new(rehearsal: bool, auto_rollback: bool, rollback_on_http_regression: bool) -> Self {
         Self {
             rehearsal,
             started_at: Utc::now(),
@@ -191,6 +207,7 @@ impl CutoverRun {
             point_of_no_return_passed: false,
             services_note: String::new(),
             auto_rollback,
+            rollback_on_http_regression,
             rollback: None,
             finalized_at: None,
             old_install_deleted: false,
@@ -286,8 +303,22 @@ pub fn load_run(work_root: &Path) -> Result<Option<AutopilotRun>> {
         return Ok(None);
     }
     let raw = std::fs::read_to_string(&path)?;
-    let mut run: AutopilotRun = serde_json::from_str(&raw)
+    let value: serde_json::Value = serde_json::from_str(&raw)?;
+    if !(1..=2).contains(&value.get("schema_version").and_then(|v| v.as_u64()).unwrap_or(1)) {
+        return Err(MigrateError::GateBlocked("unsupported automatic-run format; use the matching application version".into()));
+    }
+    let mut run: AutopilotRun = serde_json::from_value(value)
         .map_err(|e| MigrateError::Other(format!("unreadable {}: {e}", path.display())))?;
+    let fresh = AutopilotRun::new(run.inputs.clone());
+    let mut added_task = false;
+    for task in fresh.tasks {
+        if !run.tasks.iter().any(|r| r.task == task.task) { run.tasks.push(task); added_task = true; }
+    }
+    run.tasks.sort_by_key(|r| PrepareTask::all_in_order().iter().position(|t| *t == r.task));
+    if added_task && !run.cutover.as_ref().is_some_and(|c| !c.rehearsal) {
+        run.state = RunState::Failed;
+        run.tests_reviewed = false;
+    }
     for r in run.tasks.iter_mut().filter(|r| r.status == TaskStatus::Running) {
         r.status = TaskStatus::Failed;
         r.message = "interrupted (the app closed or crashed while this was running)".into();
@@ -319,8 +350,8 @@ pub fn save_run(run: &mut AutopilotRun) -> Result<()> {
     std::fs::create_dir_all(&run.inputs.work_root)?;
     let path = run_path(&run.inputs.work_root);
     // Write-then-rename so a crash mid-write can't leave a truncated file.
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_string_pretty(run)?)?;
-    std::fs::rename(&tmp, &path)?;
+    let mut value = serde_json::to_value(run)?;
+    value["schema_version"] = serde_json::json!(2);
+    crate::safety_io::atomic_write(&path, &serde_json::to_vec_pretty(&value)?)?;
     Ok(())
 }

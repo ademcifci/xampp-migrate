@@ -19,6 +19,7 @@ pub mod phase;
 pub mod path_rewrite;
 pub mod plan;
 pub mod ports;
+pub mod production_endpoints;
 pub mod prepare;
 pub mod production_config;
 pub mod rehearse;
@@ -31,5 +32,10 @@ pub mod stage;
 pub mod test_db;
 pub mod verify;
 pub mod wordpress;
+pub mod work_root_guard;
+pub mod safety_io;
+pub mod file_inventory;
+pub mod owned_process;
+mod test_secret;
 
 pub use error::{MigrateError, Result};

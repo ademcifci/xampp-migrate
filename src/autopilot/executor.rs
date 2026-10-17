@@ -2,7 +2,7 @@ use serde_json::json;
 use std::path::PathBuf;
 
 use crate::cutover_wizard::{
-    ensure_session, load_session, run_step, start_session, write_default_profile, WizardContext,
+    ensure_session, load_session, run_step_locked, start_session, write_default_profile, WizardContext,
     WizardStepId,
 };
 use crate::error::{MigrateError, Result};
@@ -53,7 +53,7 @@ fn wizard_step(run: &AutopilotRun, step: WizardStepId) -> Result<TaskResult> {
         allow_production_reads: false,
         authorization: None,
     };
-    let report = run_step(&mut session, step, &ctx)?;
+    let report = run_step_locked(&mut session, step, &ctx)?;
     done(report.summary.clone(), serde_json::to_value(&report)?)
 }
 
@@ -73,7 +73,7 @@ impl PrepareExecutor for RealExecutor {
                 // The isolated test DB and its data folder are this tool's
                 // own scratch area. init refuses to reuse an existing data
                 // folder, and it would hold an older backup's data anyway.
-                let _ = crate::test_db::stop_test_database(work, version);
+                crate::test_db::stop_test_database(work, version)?;
                 crate::apache_smoke::stop_test_apache(work)?;
                 if crate::test_db::isolated_test_db_is_running(work) {
                     return Err(MigrateError::GateBlocked(
@@ -83,6 +83,9 @@ impl PrepareExecutor for RealExecutor {
                 let data = work.join("isolated-mariadb").join("data");
                 let cleared = data.exists();
                 if cleared {
+                    if !crate::safety_io::normalized(&data)?.starts_with(crate::safety_io::normalized(work)?) {
+                        return Err(MigrateError::GateBlocked("scratch database leaves work folder".into()));
+                    }
                     std::fs::remove_dir_all(&data)?;
                 }
                 done(
@@ -145,7 +148,7 @@ impl PrepareExecutor for RealExecutor {
             PrepareTask::VerifyBackup => {
                 let dir = backup_dir(run)?;
                 let report = crate::verify::verify_backup(&dir);
-                if !report.errors.is_empty() && !i.allow_partial_backup {
+                if !report.integrity_ok || (!report.errors.is_empty() && !i.allow_partial_backup) {
                     return Err(MigrateError::GateBlocked(format!(
                         "backup verification failed: {}",
                         report.errors.join("; ")
@@ -204,6 +207,7 @@ impl PrepareExecutor for RealExecutor {
                 done("Test stack configuration valid", serde_json::to_value(&report)?)
             }
             PrepareTask::InitTestDb => {
+                crate::test_db::stop_test_database(work, version)?;
                 let report = crate::test_db::init_test_database(work, version, prod)?;
                 done("Test database created", serde_json::to_value(&report)?)
             }
@@ -214,6 +218,21 @@ impl PrepareExecutor for RealExecutor {
             PrepareTask::ImportTestDb => {
                 let names = crate::test_db::import_backup_sql(work, version, &backup_dir(run)?, password.as_deref())?;
                 done(format!("Imported {} database(s)", names.len()), json!({ "imported": names }))
+            }
+            PrepareTask::AssembleTestSites => {
+                crate::apache_smoke::stop_test_apache(work)?;
+                let pending = work.join("test-sites-pending");
+                for site in &i.wordpress_sites {
+                    if site.is_empty() || !site.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+                        return Err(MigrateError::GateBlocked("selected site needs a supported catalog folder name".into()));
+                    }
+                    let source = backup_dir(run)?.join("files/htdocs").join(site);
+                    if !source.join("wp-config.php").is_file() { return Err(MigrateError::GateBlocked(format!("selected site {site} is missing from this run's backup"))); }
+                    let destination = pending.join(site);
+                    let log = work.join("reports").join(format!("test-site-{site}.log"));
+                    crate::jobs::robocopy_mirror(&source, &destination, &log)?;
+                }
+                done(format!("Copied {} selected test site(s)", i.wordpress_sites.len()), json!({"sites": i.wordpress_sites}))
             }
             PrepareTask::ApacheSmokeTest => {
                 let result = crate::apache_smoke::apache_smoke_test(work, version)?;
@@ -239,6 +258,9 @@ impl PrepareExecutor for RealExecutor {
                     crate::jobs::report_progress(&format!("Rehearsing WordPress site {site}"));
                     let db = crate::wordpress_rollout::configure_site_db(work, version, site, true, password.as_deref())?;
                     let http = crate::wordpress_rollout::prepare_rollout_http(work, version, site, true)?;
+                    let site_root = staged_xampp_root(work, version).join("htdocs").join(site);
+                    let pending = work.join("test-sites-pending").join(site);
+                    crate::jobs::robocopy_mirror(&pending, &site_root, &work.join("reports").join(format!("publish-test-{site}.log")))?;
                     sites.push(json!({ "site": site, "configure_db": db, "prepare_http": http }));
                 }
                 done(format!("Rehearsed {} site(s)", sites.len()), json!({ "sites": sites }))
@@ -317,6 +339,10 @@ impl PrepareExecutor for RealExecutor {
     }
 
     fn start_manual_testing(&self, run: &AutopilotRun) -> Result<String> {
+        if !backup_dir(run).is_ok_and(|d| crate::test_db::import_valid(&run.inputs.work_root, &d)) {
+            return Err(MigrateError::GateBlocked("test database contents are missing or changed; resume preparation to rebuild them".into()));
+        }
+        crate::test_db::start_test_database(&run.inputs.work_root, &run.inputs.staged_version)?;
         let pid = crate::apache_smoke::start_test_apache(&run.inputs.work_root, &run.inputs.staged_version)?;
         Ok(format!("test site running at http://127.0.0.1:8080/ (PID {pid})"))
     }
@@ -329,7 +355,16 @@ impl PrepareExecutor for RealExecutor {
         let staged = staged_xampp_root(&run.inputs.work_root, &run.inputs.staged_version);
         use PrepareTask::*;
         match task {
-            Backup | VerifyBackup => backup_dir(run).is_ok_and(|d| d.is_dir()),
+            Backup | VerifyBackup => backup_dir(run).is_ok_and(|d| {
+                let report = crate::verify::verify_backup(&d);
+                report.integrity_ok && (report.errors.is_empty() || run.inputs.allow_partial_backup)
+            }),
+            InitTestDb => crate::test_db::initialization_valid(&run.inputs.work_root),
+            StartTestDb => (crate::test_db::isolated_test_db_is_running(&run.inputs.work_root)
+                && !run.inputs.work_root.join("isolated-mariadb/admin-pending").exists())
+                || run.record(WizardStopTestStack).status == super::run::TaskStatus::Done,
+            ImportTestDb => backup_dir(run).is_ok_and(|d| crate::test_db::import_valid(&run.inputs.work_root, &d)),
+            AssembleTestSites => run.inputs.wordpress_sites.iter().all(|site| run.inputs.work_root.join("test-sites-pending").join(site).join("wp-config.php").is_file()),
             Stage | CompareInstalls | ConfigPackage | IsolateTestStack | ValidateTestStack => staged.is_dir(),
             StartWizardSession | WizardInitialize | WizardPreflightGates | WizardCutoverPlan
             | WizardServiceBackup | WizardStopTestStack => load_session(&run.inputs.work_root).is_some(),

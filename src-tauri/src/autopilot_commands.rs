@@ -63,6 +63,8 @@ pub fn autopilot_suggest_inputs(state: State<AppState>) -> AutopilotInputs {
         // Q5: on by default. Only a person can tell whether the sites work
         // on the new PHP version; the automated checks can't.
         keep_test_stack_running: true,
+        rollback_on_http_regression: true,
+        extra_health_urls: Vec::new(),
     }
 }
 
@@ -199,7 +201,7 @@ pub async fn autopilot_rehearse_cutover(
 ) -> Result<AutopilotRun, String> {
     let work_root = state.work_root();
     run_job(app, &state, move || {
-        autopilot::start_cutover(&work_root, None, false).map_err(map_err)?;
+        autopilot::start_cutover(&work_root, None, false, true).map_err(map_err)?;
         reload(&work_root)
     })
     .await
@@ -214,11 +216,18 @@ pub async fn autopilot_upgrade(
     state: State<'_, AppState>,
     typed_path: String,
     auto_rollback: bool,
+    rollback_on_http_regression: bool,
 ) -> Result<AutopilotRun, String> {
     let work_root = state.work_root();
     let authorization = confirm(&work_root, &typed_path)?;
     run_job(app, &state, move || {
-        autopilot::start_cutover(&work_root, Some(authorization), auto_rollback).map_err(map_err)?;
+        autopilot::start_cutover(
+            &work_root,
+            Some(authorization),
+            auto_rollback,
+            rollback_on_http_regression,
+        )
+        .map_err(map_err)?;
         reload(&work_root)
     })
     .await
@@ -304,6 +313,7 @@ pub async fn autopilot_start_prepare(
     inputs: AutopilotInputs,
     db_password: Option<String>,
 ) -> Result<AutopilotRun, String> {
+    autopilot::validate_inputs(&inputs).map_err(map_err)?;
     remember_inputs(&state, &inputs)?;
     let work_root = inputs.work_root.clone();
     let secrets = secrets(db_password);

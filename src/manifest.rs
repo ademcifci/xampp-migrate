@@ -64,7 +64,7 @@ pub struct BackupManifest {
 }
 
 impl BackupManifest {
-    pub const SCHEMA_VERSION: u32 = 1;
+    pub const SCHEMA_VERSION: u32 = 2;
 
     pub fn path_in(backup_dir: &Path) -> PathBuf {
         backup_dir.join("backup-manifest.json")
@@ -92,7 +92,11 @@ impl BackupManifest {
         let path = Self::path_in(backup_dir);
         let raw = std::fs::read_to_string(&path)
             .map_err(|e| format!("read {}: {}", path.display(), e))?;
-        serde_json::from_str(&raw).map_err(|e| format!("parse manifest: {e}"))
+        let manifest: Self = serde_json::from_str(&raw).map_err(|e| format!("parse manifest: {e}"))?;
+        if !(1..=Self::SCHEMA_VERSION).contains(&manifest.schema_version) {
+            return Err("unsupported backup manifest version".into());
+        }
+        Ok(manifest)
     }
 
     pub fn is_complete(&self) -> bool {

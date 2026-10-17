@@ -97,7 +97,7 @@ pub fn check_cancelled() -> Result<()> {
 }
 
 /// Waits for `child`, killing it if the current job is cancelled.
-fn wait_cancellable(child: &mut Child) -> Result<ExitStatus> {
+pub(crate) fn wait_cancellable(child: &mut Child) -> Result<ExitStatus> {
     loop {
         if let Some(status) = child.try_wait()? {
             return Ok(status);
@@ -109,6 +109,37 @@ fn wait_cancellable(child: &mut Child) -> Result<ExitStatus> {
         }
         std::thread::sleep(Duration::from_millis(200));
     }
+}
+
+/// Stream stdin and drain both output pipes concurrently, including when
+/// an erroring client stops consuming a large dump. Captures are bounded.
+pub(crate) fn run_streaming(command: &mut Command, mut input: Box<dyn std::io::Read + Send>) -> Result<String> {
+    use std::io::Read;
+    use std::process::Stdio;
+    command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = command.spawn()?;
+    let mut stdin = child.stdin.take().ok_or_else(|| MigrateError::Other("client stdin unavailable".into()))?;
+    let writer = std::thread::spawn(move || std::io::copy(&mut input, &mut stdin));
+    fn drain(mut pipe: impl Read, limit: usize) -> std::io::Result<Vec<u8>> {
+        let mut captured = Vec::new();
+        pipe.by_ref().take(limit as u64).read_to_end(&mut captured)?;
+        std::io::copy(&mut pipe, &mut std::io::sink())?;
+        Ok(captured)
+    }
+    let stdout = child.stdout.take().unwrap();
+    let stderr = child.stderr.take().unwrap();
+    let out_reader = std::thread::spawn(move || drain(stdout, 1024 * 1024));
+    let err_reader = std::thread::spawn(move || drain(stderr, 64 * 1024));
+    let status = wait_cancellable(&mut child);
+    if status.is_err() { let _ = child.kill(); let _ = child.wait(); }
+    let written = writer.join().map_err(|_| MigrateError::Other("SQL input worker failed".into()))?;
+    let stdout = out_reader.join().map_err(|_| MigrateError::Other("client output worker failed".into()))??;
+    let stderr = err_reader.join().map_err(|_| MigrateError::Other("client error worker failed".into()))??;
+    if !status?.success() {
+        return Err(MigrateError::Other(format!("database client failed: {}", String::from_utf8_lossy(&stderr).trim())));
+    }
+    written?;
+    Ok(String::from_utf8_lossy(&stdout).trim().to_string())
 }
 
 /// Downloads `url` to `dest` via `dest.part`, renamed into place only once
@@ -199,12 +230,21 @@ fn run_robocopy(
     exclude_dir: Option<&Path>,
     copy_flags: &str,
 ) -> Result<RobocopyResult> {
+    crate::safety_io::separate(source, destination)?;
+    // Never follow a source junction into another tree (or back into our
+    // destination). Excluded live datadirs are not traversed at all.
+    let walker = walkdir::WalkDir::new(source).into_iter().filter_entry(|e| exclude_dir != Some(e.path()));
+    for entry in walker {
+        check_cancelled()?;
+        let entry = entry.map_err(|e| MigrateError::Other(e.to_string()))?;
+        if entry.path_is_symlink() { return Err(MigrateError::GateBlocked(format!("copy source contains a junction/symlink requiring manual review: {}", entry.path().display()))); }
+    }
     std::fs::create_dir_all(destination)?;
 
     let mut cmd = Command::new("robocopy.exe");
     cmd.arg(source)
         .arg(destination)
-        .args(["/MIR", &format!("/COPY:{copy_flags}"), "/R:2", "/W:2", "/NFL", "/NDL", "/NP"]);
+        .args(["/MIR", &format!("/COPY:{copy_flags}"), "/R:2", "/W:2", "/NFL", "/NDL", "/NP", "/XJ"]);
     if let Some(xd) = exclude_dir {
         cmd.args(["/XD"]).arg(xd);
     }
@@ -360,6 +400,7 @@ pub fn mysqldump_database(
     }
 
     let mut cmd = Command::new(&mysqldump);
+    crate::production_endpoints::configure_client(&mut cmd, xampp_root, password)?;
     cmd.args([
         "--single-transaction",
         "--routines",
@@ -367,12 +408,8 @@ pub fn mysqldump_database(
         "--events",
         "--hex-blob",
         "--default-character-set=utf8mb4",
-        "-h127.0.0.1",
-        "-uroot",
+        "--databases",
     ]);
-    if let Some(pw) = password {
-        cmd.env("MYSQL_PWD", pw);
-    }
     cmd.arg(database);
 
     // Stream straight to the file (no whole-dump buffer in memory); stderr
@@ -413,6 +450,31 @@ pub fn mysqldump_database(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn streaming_client_fixture() {
+        if std::env::var_os("XAMPP_STREAM_FIXTURE").is_none() { return; }
+        use std::io::{Read, Write};
+        // Emit more than a pipe can buffer before consuming input.
+        std::io::stderr().write_all(&vec![b'e'; 256 * 1024]).unwrap();
+        let mut bytes = 0usize;
+        let mut buffer = [0u8; 8192];
+        loop {
+            let count = std::io::stdin().read(&mut buffer).unwrap();
+            if count == 0 { break; }
+            bytes += count;
+        }
+        println!("streamed-bytes={bytes}");
+    }
+
+    #[test]
+    fn streaming_input_and_chatty_stderr_cannot_deadlock() {
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command.args(["--exact", "jobs::tests::streaming_client_fixture", "--nocapture"])
+            .env("XAMPP_STREAM_FIXTURE", "1");
+        let result = run_streaming(&mut command, Box::new(std::io::Cursor::new(vec![b'x'; 4 * 1024 * 1024]))).unwrap();
+        assert!(result.contains("streamed-bytes=4194304"), "{result}");
+    }
 
     // Captured verbatim from a real `robocopy.exe` run against a fixture
     // tree (Dirs: 6 total, 4 copied, 2 skipped because they already

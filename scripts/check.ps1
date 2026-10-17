@@ -6,7 +6,8 @@
 #   .\scripts\check.ps1 -IncludeUiSmoke   # also runs the Playwright UI smoke test
 #                                          # (needs `npx playwright install chromium` once)
 param(
-    [switch]$IncludeUiSmoke
+    [switch]$IncludeUiSmoke,
+    [string]$RealStackVendorRoot = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -26,10 +27,21 @@ function Step([string]$Name, [scriptblock]$Action) {
 
 Step "cargo test (workspace)" { cargo test --workspace }
 Step "cargo clippy (workspace, deny warnings)" { cargo clippy --workspace --all-targets -- -D warnings }
-Step "UI typecheck + build" { npm run build }
+Step "UI typecheck + build" { npm.cmd run build }
+Step "Packaging failure regression" { powershell.exe -NoProfile -File tests/packaging_regression.ps1 }
 
 if ($IncludeUiSmoke) {
-    Step "UI smoke test (Playwright)" { npm run test:ui }
+    Step "UI smoke test (Playwright)" { npm.cmd run test:ui }
+}
+
+if ($RealStackVendorRoot) {
+    $previousVendorRoot = $env:XAMPP_MIGRATE_TEST_VENDOR_ROOT
+    try {
+        $env:XAMPP_MIGRATE_TEST_VENDOR_ROOT = (Resolve-Path -LiteralPath $RealStackVendorRoot).Path
+        Step "Real disposable database/rehearsal qualification" { cargo test --test real_stack -- --ignored }
+    } finally {
+        $env:XAMPP_MIGRATE_TEST_VENDOR_ROOT = $previousVendorRoot
+    }
 }
 
 Write-Host ""

@@ -24,13 +24,36 @@ pub fn init_test_database(
     staged_version: &str,
     production_root: &Path,
 ) -> Result<TestDbInitReport> {
+    crate::safety_io::separate(production_root, work_root)?;
+    let _operation = crate::safety_io::operation_lock(work_root)?;
     let stage = staged_xampp_root(work_root, staged_version);
     let live_data = production_root.join("mysql").join("data");
     let seed = stage.join("mysql").join("backup");
-    let root = WorkspaceLayout::new(work_root.to_path_buf()).work_root.join("isolated-mariadb");
+    let root = WorkspaceLayout::new(work_root.to_path_buf())
+        .work_root
+        .join("isolated-mariadb");
     let target = root.join("data");
     let config = root.join("my-test.ini");
 
+    let seed_marker = root.join("seed-owned");
+    if !crate::safety_io::normalized(&root)?.starts_with(crate::safety_io::normalized(work_root)?) {
+        return Err(MigrateError::GateBlocked(
+            "isolated database root leaves work folder".into(),
+        ));
+    }
+    if target.exists()
+        && seed_marker.exists()
+        && !isolated_test_db_is_running(work_root)
+        && is_port_free(TEST_DB_PORT)
+    {
+        if !crate::safety_io::normalized(&target)?.starts_with(crate::safety_io::normalized(&root)?)
+        {
+            return Err(MigrateError::GateBlocked(
+                "isolated datadir leaves owned scratch folder".into(),
+            ));
+        }
+        std::fs::remove_dir_all(&target)?;
+    }
     if target.exists() {
         return Err(MigrateError::GateBlocked(format!(
             "isolated data dir already exists: {}",
@@ -61,6 +84,7 @@ pub fn init_test_database(
     assert_ports_free(&[TEST_DB_PORT]).map_err(MigrateError::Other)?;
 
     let log = root.join("init-robocopy.log");
+    crate::safety_io::atomic_write(&seed_marker, b"owned disposable database")?;
     robocopy_mirror(&seed, &target, &log)?;
 
     if !target.join("mysql").is_dir() {
@@ -74,7 +98,9 @@ pub fn init_test_database(
     let ini = format!(
         "[client]\r\nhost=127.0.0.1\r\nprotocol=tcp\r\nport={TEST_DB_PORT}\r\n\r\n[mysqld]\r\nbasedir=\"{base_fwd}\"\r\ndatadir=\"{data_fwd}\"\r\nport={TEST_DB_PORT}\r\nbind-address=127.0.0.1\r\nskip-name-resolve\r\nlog-error=isolated-mariadb.err\r\ncharacter-set-server=utf8mb4\r\n"
     );
-    std::fs::write(&config, ini)?;
+    crate::safety_io::atomic_write(&config, ini.as_bytes())?;
+    crate::test_secret::create(work_root)?;
+    crate::safety_io::atomic_write(&root.join("admin-pending"), b"bootstrap")?;
 
     let report = TestDbInitReport {
         data_dir: target,
@@ -93,13 +119,32 @@ pub fn init_test_database(
     Ok(report)
 }
 
-pub fn start_test_database(work_root: &Path, staged_version: &str) -> Result<u32> {
-    let paths = isolated_paths(work_root, staged_version)?;
-    if !is_port_free(TEST_DB_PORT) {
-        return Err(MigrateError::Other("port 3307 is in use".into()));
-    }
+fn identity_path(work: &Path) -> PathBuf {
+    work.join("isolated-mariadb").join("process.json")
+}
 
-    let child = Command::new(&paths.mysqld)
+pub fn start_test_database(work_root: &Path, staged_version: &str) -> Result<u32> {
+    let _operation = crate::safety_io::operation_lock(work_root)?;
+    let paths = isolated_paths(work_root, staged_version)?;
+    if let Some(owned) = crate::owned_process::OwnedProcess::load(&identity_path(work_root)) {
+        if !owned.belongs_to(work_root, &paths.ini, "mysqld.exe") {
+            return Err(MigrateError::GateBlocked(
+                "tracked database belongs to a different work folder; no control command sent"
+                    .into(),
+            ));
+        }
+        if owned.matches() && owned.owns_port(TEST_DB_PORT) {
+            ensure_admin(work_root, staged_version, &paths)?;
+            return Ok(owned.pid);
+        }
+        if owned.matches() {
+            return Err(MigrateError::GateBlocked(
+                "owned test database is running but not ready; stop it before retrying".into(),
+            ));
+        }
+    }
+    assert_ports_free(&[TEST_DB_PORT]).map_err(MigrateError::GateBlocked)?;
+    let mut child = Command::new(&paths.mysqld)
         .args([
             &format!("--defaults-file={}", paths.ini.display()),
             "--console",
@@ -107,67 +152,95 @@ pub fn start_test_database(work_root: &Path, staged_version: &str) -> Result<u32
         .current_dir(paths.mysqld.parent().unwrap())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| MigrateError::ToolMissing(e.to_string()))?;
-
+        .spawn()?;
     let pid = child.id();
-    std::fs::write(&paths.pid_file, pid.to_string())?;
-    wait_for_port(TEST_DB_PORT, Duration::from_secs(60))?;
-    Ok(pid)
+    let result = (|| {
+        let owned = crate::owned_process::OwnedProcess::capture(pid, &paths.mysqld, &paths.ini)?;
+        owned.save(&identity_path(work_root))?;
+        crate::safety_io::atomic_write(&paths.pid_file, pid.to_string().as_bytes())?;
+        wait_for_port(TEST_DB_PORT, Duration::from_secs(60))?;
+        if !owned.owns_port(TEST_DB_PORT) {
+            return Err(MigrateError::GateBlocked(
+                "the listener does not belong to our test database".into(),
+            ));
+        }
+        ensure_admin(work_root, staged_version, &paths)?;
+        Ok(pid)
+    })();
+    if result.is_err() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    result
 }
 
-pub fn stop_test_database(work_root: &Path, staged_version: &str) -> Result<()> {
-    let pid_file = WorkspaceLayout::new(work_root.to_path_buf())
-        .work_root
-        .join("isolated-mariadb")
-        .join("mysqld.pid");
-    if !pid_file.is_file() {
-        return Ok(());
+fn ensure_admin(work_root: &Path, staged_version: &str, paths: &IsolatedDbPaths) -> Result<()> {
+    let pending = work_root.join("isolated-mariadb").join("admin-pending");
+    if pending.exists() {
+        let password = crate::test_secret::load(work_root)?;
+        let sql = format!("CREATE USER IF NOT EXISTS 'xampp_migrate_admin'@'127.0.0.1' IDENTIFIED BY {pw}; ALTER USER 'xampp_migrate_admin'@'127.0.0.1' IDENTIFIED BY {pw}; GRANT ALL PRIVILEGES ON *.* TO 'xampp_migrate_admin'@'127.0.0.1' WITH GRANT OPTION;", pw = crate::wp_config::sql_literal(&password));
+        let mut command = client_command(&paths.mysql_client);
+        command.arg("--user=root"); // vendor bootstrap account, never production credentials
+        crate::jobs::run_streaming(
+            &mut command,
+            Box::new(std::io::Cursor::new(sql.into_bytes())),
+        )
+        .map_err(|e| MigrateError::Other(e.to_string().replace(&password, "<redacted>")))?;
+        mysql_query(work_root, staged_version, "SELECT 1;", None)?;
+        std::fs::remove_file(pending)?;
+    } else {
+        mysql_query(work_root, staged_version, "SELECT 1;", None)?;
     }
-    let pid = std::fs::read_to_string(&pid_file)?.trim().parse::<u32>().ok();
-
-    // Try a clean shutdown first so the isolated datadir isn't left in a
-    // crash-recovery state by a force-kill.
-    if let Ok(paths) = isolated_paths(work_root, staged_version) {
-        if let Some(bin_dir) = paths.mysqld.parent() {
-            let mysqladmin = bin_dir.join("mysqladmin.exe");
-            if mysqladmin.is_file() {
-                let _ = Command::new(&mysqladmin)
-                    .args([
-                        "--no-defaults",
-                        "--protocol=tcp",
-                        "--host=127.0.0.1",
-                        &format!("--port={}", TEST_DB_PORT),
-                        "-uroot",
-                        "shutdown",
-                    ])
-                    .status();
-                for _ in 0..20 {
-                    if is_port_free(TEST_DB_PORT) {
-                        break;
-                    }
-                    std::thread::sleep(Duration::from_millis(500));
-                }
-            }
-        }
-    }
-
-    // Fall back to a force-kill only if the port is still bound, and only
-    // if the recorded PID still actually belongs to mysqld — guards
-    // against killing an unrelated process that reused a stale PID.
-    if !is_port_free(TEST_DB_PORT) {
-        if let Some(id) = pid {
-            if pid_belongs_to_mysqld(id) {
-                let _ = Command::new("taskkill.exe").args(["/PID", &id.to_string(), "/F"]).status();
-            }
-        }
-    }
-    std::fs::remove_file(pid_file).ok();
     Ok(())
 }
 
-fn pid_belongs_to_mysqld(pid: u32) -> bool {
-    pid_is_process(pid, "mysqld.exe")
+pub fn stop_test_database(work_root: &Path, _staged_version: &str) -> Result<()> {
+    let _operation = crate::safety_io::operation_lock(work_root)?;
+    let identity_file = identity_path(work_root);
+    let pid_file = work_root.join("isolated-mariadb").join("mysqld.pid");
+    let Some(owned) = crate::owned_process::OwnedProcess::load(&identity_file) else {
+        if !is_port_free(TEST_DB_PORT) && pid_file.exists() {
+            return Err(MigrateError::GateBlocked("legacy/stale PID has no verified process identity; no shutdown sent; stop the old test database manually".into()));
+        }
+        return Ok(());
+    };
+    if !owned.belongs_to(
+        work_root,
+        &work_root.join("isolated-mariadb/my-test.ini"),
+        "mysqld.exe",
+    ) {
+        return Err(MigrateError::GateBlocked("tracked database does not belong to this work folder; tracking retained and no shutdown sent".into()));
+    }
+    if owned.matches() {
+        if owned.owns_port(TEST_DB_PORT) {
+            if let Some(bin) = owned.executable.parent() {
+                let mut admin = client_command(&bin.join("mysqladmin.exe"));
+                if configure_admin(&mut admin, work_root).is_ok() {
+                    admin.arg("shutdown");
+                    let _ = crate::jobs::run_streaming(&mut admin, Box::new(std::io::empty()));
+                }
+            }
+        }
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while owned.matches() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        if owned.matches() {
+            owned.stop()?;
+        }
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while owned.matches() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        if owned.matches() {
+            return Err(MigrateError::GateBlocked(
+                "test database did not stop; tracking retained".into(),
+            ));
+        }
+    }
+    let _ = std::fs::remove_file(identity_file);
+    let _ = std::fs::remove_file(pid_file);
+    Ok(())
 }
 
 /// True if `pid` is alive and is `exe` (a stale PID file can point at an
@@ -176,7 +249,11 @@ pub(crate) fn pid_is_process(pid: u32, exe: &str) -> bool {
     Command::new("tasklist.exe")
         .args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"])
         .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).to_lowercase().contains(exe))
+        .map(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .to_lowercase()
+                .contains(exe)
+        })
         .unwrap_or(false)
 }
 
@@ -188,70 +265,126 @@ pub(crate) fn pid_is_process(pid: u32, exe: &str) -> bool {
 /// of that block than a second real XAMPP install, and the generic
 /// message alone gave no hint which one it was.
 pub fn isolated_test_db_is_running(work_root: &Path) -> bool {
-    let pid_file = work_root.join("isolated-mariadb").join("mysqld.pid");
-    let Ok(contents) = std::fs::read_to_string(&pid_file) else {
-        return false;
-    };
-    let Ok(pid) = contents.trim().parse::<u32>() else {
-        return false;
-    };
-    pid_belongs_to_mysqld(pid)
+    crate::owned_process::OwnedProcess::load(&identity_path(work_root)).is_some_and(|owned| {
+        owned.belongs_to(
+            work_root,
+            &work_root.join("isolated-mariadb/my-test.ini"),
+            "mysqld.exe",
+        ) && owned.matches()
+    })
 }
 
 pub fn import_backup_sql(
     work_root: &Path,
     staged_version: &str,
     backup_dir: &Path,
-    db_password: Option<&str>,
+    _db_password: Option<&str>,
 ) -> Result<Vec<String>> {
+    let _operation = crate::safety_io::operation_lock(work_root)?;
     let paths = isolated_paths(work_root, staged_version)?;
-    let manifest = crate::manifest::BackupManifest::load(backup_dir)
-        .map_err(MigrateError::InvalidManifest)?;
-
+    let manifest =
+        crate::manifest::BackupManifest::load(backup_dir).map_err(MigrateError::InvalidManifest)?;
+    if manifest.schema_version < 2 {
+        return Err(MigrateError::GateBlocked("legacy exports do not record schema creation metadata; create a fresh backup before automatic import".into()));
+    }
+    let verified = crate::verify::verify_backup(backup_dir);
+    if !verified.integrity_ok {
+        return Err(MigrateError::GateBlocked(verified.errors.join("; ")));
+    }
     let mut imported = Vec::new();
-    let mysql = paths.mysql_client;
-
+    let completion_marker = work_root.join("isolated-mariadb/import-complete.json");
+    if completion_marker.exists() {
+        std::fs::remove_file(&completion_marker)?;
+    }
     for rec in &manifest.databases {
+        crate::jobs::check_cancelled()?;
         if !rec.success {
             continue;
         }
-        let sql_path = backup_dir.join(&rec.sql_file);
-        if !sql_path.is_file() {
-            continue;
+        if rec.name.is_empty() || rec.name.contains(['/', '\\', '\0']) {
+            return Err(MigrateError::InvalidManifest(
+                "unsafe database identifier".into(),
+            ));
         }
-
-        let mut cmd = Command::new(&mysql);
-        cmd.args([
-            "--no-defaults",
-            "--protocol=tcp",
-            "--host=127.0.0.1",
-            &format!("--port={}", TEST_DB_PORT),
-            "-uroot",
-        ]);
-        if let Some(pw) = db_password {
-            cmd.env("MYSQL_PWD", pw);
+        // Own disposable schemas only. Remove a partial prior import before
+        // replaying the self-contained --databases dump (charset included).
+        mysql_query(
+            work_root,
+            staged_version,
+            format!("DROP DATABASE IF EXISTS `{}`;", rec.name.replace('`', "``")),
+            None,
+        )?;
+        let path = backup_dir.join(&rec.sql_file);
+        if !crate::safety_io::normalized(&path)?
+            .starts_with(crate::safety_io::normalized(backup_dir)?)
+        {
+            return Err(MigrateError::InvalidManifest(
+                "SQL path leaves backup".into(),
+            ));
         }
-        cmd.arg(&rec.name);
-
-        let sql = std::fs::read_to_string(&sql_path)?;
-        cmd.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped());
-        let mut child = cmd.spawn().map_err(|e| MigrateError::Other(e.to_string()))?;
-        if let Some(mut stdin) = child.stdin.take() {
-            use std::io::Write;
-            stdin.write_all(sql.as_bytes())?;
-        }
-        let out = child.wait_with_output()?;
-        if !out.status.success() {
-            let err = String::from_utf8_lossy(&out.stderr);
-            return Err(MigrateError::Other(format!(
-                "import {} failed: {}",
-                rec.name,
-                err.trim()
-            )));
-        }
+        let mut command = client_command(&paths.mysql_client);
+        configure_admin(&mut command, work_root)?;
+        crate::jobs::run_streaming(&mut command, Box::new(std::fs::File::open(path)?))?;
         imported.push(rec.name.clone());
     }
+    let backup_hash =
+        crate::hash::sha256_file(&crate::manifest::BackupManifest::path_in(backup_dir))?;
+    let generation =
+        crate::hash::sha256_file(&work_root.join("isolated-mariadb").join("admin.dpapi"))?;
+    crate::safety_io::atomic_write(
+        &work_root
+            .join("isolated-mariadb")
+            .join("import-complete.json"),
+        &serde_json::to_vec(
+            &serde_json::json!({"backup": backup_hash, "generation": generation, "databases": imported}),
+        )?,
+    )?;
     Ok(imported)
+}
+
+fn client_command(executable: &Path) -> Command {
+    let mut command = Command::new(executable);
+    command.args([
+        "--no-defaults",
+        "--protocol=tcp",
+        "--host=127.0.0.1",
+        &format!("--port={TEST_DB_PORT}"),
+    ]);
+    command.env_remove("MYSQL_PWD");
+    command
+}
+
+fn configure_admin(command: &mut Command, work: &Path) -> Result<()> {
+    command
+        .arg("--user=xampp_migrate_admin")
+        .env("MYSQL_PWD", crate::test_secret::load(work)?);
+    Ok(())
+}
+
+pub fn initialization_valid(work: &Path) -> bool {
+    let db = work.join("isolated-mariadb");
+    db.join("data/mysql").is_dir()
+        && db.join("my-test.ini").is_file()
+        && crate::test_secret::load(work).is_ok()
+}
+
+pub fn import_valid(work: &Path, backup: &Path) -> bool {
+    let check = || -> Result<bool> {
+        let marker: serde_json::Value = serde_json::from_slice(&std::fs::read(
+            work.join("isolated-mariadb/import-complete.json"),
+        )?)?;
+        Ok(initialization_valid(work)
+            && marker["backup"].as_str()
+                == Some(
+                    crate::hash::sha256_file(&crate::manifest::BackupManifest::path_in(backup))?
+                        .as_str(),
+                )
+            && marker["generation"].as_str()
+                == Some(
+                    crate::hash::sha256_file(&work.join("isolated-mariadb/admin.dpapi"))?.as_str(),
+                ))
+    };
+    check().unwrap_or(false)
 }
 
 struct IsolatedDbPaths {
@@ -263,7 +396,9 @@ struct IsolatedDbPaths {
 
 fn isolated_paths(work_root: &Path, staged_version: &str) -> Result<IsolatedDbPaths> {
     let stage = staged_xampp_root(work_root, staged_version);
-    let root = WorkspaceLayout::new(work_root.to_path_buf()).work_root.join("isolated-mariadb");
+    let root = WorkspaceLayout::new(work_root.to_path_buf())
+        .work_root
+        .join("isolated-mariadb");
     let data = root.join("data");
     let ini = root.join("my-test.ini");
     if !data.join("mysql").is_dir() {
@@ -286,40 +421,17 @@ pub fn mysql_query(
     work_root: &Path,
     staged_version: &str,
     sql: impl AsRef<str>,
-    password: Option<&str>,
+    _password: Option<&str>,
 ) -> Result<String> {
+    let _operation = crate::safety_io::operation_lock(work_root)?;
     let paths = isolated_paths(work_root, staged_version)?;
-    let mut cmd = Command::new(&paths.mysql_client);
-    cmd.args([
-        "--no-defaults",
-        "--protocol=tcp",
-        "--host=127.0.0.1",
-        &format!("--port={}", TEST_DB_PORT),
-        "-uroot",
-        "-N",
-        "-B",
-    ]);
-    if let Some(pw) = password {
-        cmd.env("MYSQL_PWD", pw);
-    }
-    // SQL is piped via stdin (not `-e`) so generated secrets (e.g. a fresh
-    // CREATE USER ... IDENTIFIED BY password) never appear in the process
-    // command line.
-    cmd.stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let mut child = cmd.spawn().map_err(|e| MigrateError::Other(e.to_string()))?;
-    if let Some(mut stdin) = child.stdin.take() {
-        use std::io::Write;
-        stdin.write_all(sql.as_ref().as_bytes())?;
-    }
-    let out = child.wait_with_output()?;
-    if !out.status.success() {
-        return Err(MigrateError::Other(
-            String::from_utf8_lossy(&out.stderr).trim().to_string(),
-        ));
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    let mut command = client_command(&paths.mysql_client);
+    configure_admin(&mut command, work_root)?;
+    command.args(["-N", "-B"]);
+    crate::jobs::run_streaming(
+        &mut command,
+        Box::new(std::io::Cursor::new(sql.as_ref().as_bytes().to_vec())),
+    )
 }
 
 fn wait_for_port(port: u16, timeout: Duration) -> Result<()> {

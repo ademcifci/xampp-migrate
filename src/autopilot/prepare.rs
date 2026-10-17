@@ -10,7 +10,7 @@ use super::run::{
     load_run, save_run, AutopilotInputs, AutopilotRun, DowntimeEstimate, RunState, Secrets, TaskStatus,
 };
 
-const LOCK_FILE: &str = "autopilot-run.lock";
+const LOCK_FILE: &str = crate::work_root_guard::AUTOPILOT_LOCK_FILE;
 
 /// The preparation phase, in order. Nothing here writes to production:
 /// it reads production (audit, backup, baseline-style checks) and builds
@@ -31,6 +31,7 @@ pub enum PrepareTask {
     InitTestDb,
     StartTestDb,
     ImportTestDb,
+    AssembleTestSites,
     ApacheSmokeTest,
     WordPressRehearsal,
     PauseForManualTesting,
@@ -62,6 +63,7 @@ impl PrepareTask {
             InitTestDb,
             StartTestDb,
             ImportTestDb,
+            AssembleTestSites,
             ApacheSmokeTest,
             WordPressRehearsal,
             PauseForManualTesting,
@@ -93,6 +95,7 @@ impl PrepareTask {
             InitTestDb => "Create the test database",
             StartTestDb => "Start the test database",
             ImportTestDb => "Import the backup into the test database",
+            AssembleTestSites => "Copy selected sites into the isolated test stack",
             ApacheSmokeTest => "Check the test web server responds",
             WordPressRehearsal => "Rehearse WordPress sites on the test stack",
             PauseForManualTesting => "Wait while you try the sites on the test stack",
@@ -150,6 +153,9 @@ pub enum PrepareOutcome {
 /// Fails if the inputs are unsafe to run with at all.
 pub fn validate_inputs(inputs: &AutopilotInputs) -> Result<()> {
     let block = |m: String| Err(MigrateError::GateBlocked(m));
+    if !crate::disk::same_drive(&inputs.rollback_root, &inputs.production_root) {
+        return block("the rollback folder must be on the same drive as the XAMPP folder".into());
+    }
     if !inputs.production_root.is_dir() {
         return block(format!("XAMPP folder not found: {}", inputs.production_root.display()));
     }
@@ -171,6 +177,9 @@ pub fn validate_inputs(inputs: &AutopilotInputs) -> Result<()> {
     if under(&inputs.rollback_root, &inputs.production_root) {
         return block("the rollback folder can't be inside the XAMPP folder".into());
     }
+    crate::safety_io::separate(&inputs.production_root, &inputs.work_root)?;
+    crate::safety_io::separate(&inputs.production_root, &inputs.rollback_root)?;
+    crate::safety_io::separate(&inputs.work_root, &inputs.rollback_root)?;
     // Promote renames production to the rollback path, and a rename can't
     // cross drives. Caught here rather than inside the maintenance window.
     if !crate::disk::same_drive(&inputs.rollback_root, &inputs.production_root) {
@@ -192,6 +201,8 @@ pub fn start_prepare_with(
     exec: &dyn PrepareExecutor,
 ) -> Result<PrepareOutcome> {
     validate_inputs(&inputs)?;
+    let _production = crate::safety_io::operation_lock(&inputs.production_root)?;
+    crate::work_root_guard::assert_autopilot_may_start(&inputs.work_root)?;
     let work_root = inputs.work_root.clone();
     let _lock = lock(&work_root)?;
     let mut run = AutopilotRun::new(inputs);
@@ -205,8 +216,10 @@ pub fn resume_prepare_with(
     secrets: &Secrets,
     exec: &dyn PrepareExecutor,
 ) -> Result<PrepareOutcome> {
+    crate::work_root_guard::assert_autopilot_may_start(work_root)?;
     let _lock = lock(work_root)?;
     let mut run = existing_run(work_root)?;
+    let _production = crate::safety_io::operation_lock(&run.inputs.production_root)?;
     drive(&mut run, secrets, exec)
 }
 
@@ -229,6 +242,7 @@ pub fn continue_after_tests_with(
 ) -> Result<PrepareOutcome> {
     let _lock = lock(work_root)?;
     let mut run = existing_run(work_root)?;
+    let _production = crate::safety_io::operation_lock(&run.inputs.production_root)?;
     exec.stop_manual_testing(&run)?;
     run.tests_reviewed = true;
     save_run(&mut run)?;
@@ -299,6 +313,10 @@ fn drive(run: &mut AutopilotRun, secrets: &Secrets, exec: &dyn PrepareExecutor) 
         }
 
         rerun_rest = true;
+        if PrepareTask::all_in_order().iter().position(|t| *t == task)
+            < PrepareTask::all_in_order().iter().position(|t| *t == PrepareTask::PauseForManualTesting) {
+            run.tests_reviewed = false;
+        }
         {
             let rec = run.record_mut(task);
             rec.status = TaskStatus::Running;

@@ -43,6 +43,7 @@ fn prepared(tag: &str) -> Fixture {
     let production = root.join("xampp-does-not-exist");
     let rollback = root.join("xampp-original");
     std::fs::create_dir_all(&work).unwrap();
+    std::fs::create_dir_all(work.join("cutover-wizard/promotion-preview/9.9.9")).unwrap();
 
     let mut session =
         start_session(work.clone(), production.clone(), "9.9.9".into(), rollback.clone(), false, false).unwrap();
@@ -69,6 +70,8 @@ fn prepared(tag: &str) -> Fixture {
         wordpress_sites: vec![],
         preserve_acls: false,
         keep_test_stack_running: false,
+        rollback_on_http_regression: true,
+        extra_health_urls: vec![],
     });
     run.state = RunState::ReadyForReview;
     std::fs::write(
@@ -82,7 +85,7 @@ fn prepared(tag: &str) -> Fixture {
 #[test]
 fn rehearsal_runs_the_real_steps_as_dry_runs_and_changes_nothing() {
     let f = prepared("rehearsal");
-    let outcome = start_cutover(&f.work, None, false).unwrap();
+    let outcome = start_cutover(&f.work, None, false, true).unwrap();
     assert_eq!(outcome, CutoverOutcome::Rehearsed);
 
     let c = load_run(&f.work).unwrap().unwrap().cutover.unwrap();
@@ -123,7 +126,7 @@ fn a_reset_session_is_refused_before_anything_runs() {
         false,
     )
     .unwrap();
-    let err = start_cutover(&f.work, None, false).unwrap_err();
+    let err = start_cutover(&f.work, None, false, true).unwrap_err();
     assert!(err.to_string().contains("hasn't been assembled"), "{err}");
     let run = load_run(&f.work).unwrap().unwrap();
     assert!(run.cutover.is_none());

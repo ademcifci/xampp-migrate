@@ -143,28 +143,13 @@ pub fn require_production_writes(settings_flag: bool, action: &str) -> Result<()
 /// Lowercased path string with trailing separators trimmed, for the
 /// best-effort fallback comparison below (used only when canonicalize
 /// fails, e.g. the target doesn't exist yet).
-fn normalize_for_compare(p: &Path) -> String {
-    p.to_string_lossy()
-        .to_lowercase()
-        .trim_end_matches(['\\', '/'])
-        .to_string()
-}
-
 /// Returns true if `path` is under `production_root` (best-effort canonical compare).
 pub fn path_is_under_production(production_root: &Path, path: &Path) -> bool {
-    let prod = std::fs::canonicalize(production_root).ok();
-    let target = std::fs::canonicalize(path).ok();
+    let prod = crate::safety_io::normalized(production_root).ok();
+    let target = crate::safety_io::normalized(path).ok();
     match (prod, target) {
         (Some(p), Some(t)) => t.starts_with(p),
-        _ => {
-            let p = normalize_for_compare(production_root);
-            let t = normalize_for_compare(path);
-            // Require a full path-segment match so a trailing separator on
-            // either side doesn't cause a false negative, and a sibling
-            // directory that merely shares the prefix (e.g. "D:\xampp2"
-            // against "D:\xampp") doesn't cause a false positive.
-            t == p || t.starts_with(&format!("{p}\\")) || t.starts_with(&format!("{p}/"))
-        }
+        _ => true, // an unclassifiable target must not pass a write guard
     }
 }
 
@@ -214,6 +199,7 @@ mod tests {
             production_writes_enabled: false,
             promote_live_completed: false,
             preserve_promote_acls: false,
+            health_baseline_weak: false,
         }
     }
 

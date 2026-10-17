@@ -127,6 +127,7 @@ pub struct PinReport {
 /// `known-releases.json`. Mirrors the manual process already used to
 /// pin 8.2.12, made repeatable and auditable for any other version.
 pub fn pin_version(work_root: &Path, version: &str, approve: bool) -> Result<PinReport> {
+    let _operation = crate::work_root_guard::assert_independent_work_root_access(work_root, "pin a XAMPP release")?;
     let candidates = fetch_available_versions()?;
     let found = candidates
         .into_iter()
@@ -176,6 +177,7 @@ pub fn pin_version(work_root: &Path, version: &str, approve: bool) -> Result<Pin
                 zip_name: found.zip_name.clone(),
                 download_url: found.download_url.clone(),
                 expected_sha256: sha256.clone(),
+                zip_size_bytes: found.size_bytes,
             },
         )?;
         true

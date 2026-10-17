@@ -51,8 +51,15 @@ pub fn start_cutover(
     work_root: &Path,
     authorization: Option<ProductionAuthorization>,
     auto_rollback: bool,
+    rollback_on_http_regression: bool,
 ) -> Result<CutoverOutcome> {
-    start_cutover_with(work_root, authorization, auto_rollback, &RealCutoverExecutor)
+    start_cutover_with(
+        work_root,
+        authorization,
+        auto_rollback,
+        rollback_on_http_regression,
+        &RealCutoverExecutor,
+    )
 }
 
 pub fn recover(work_root: &Path, authorization: ProductionAuthorization) -> Result<RecoverOutcome> {

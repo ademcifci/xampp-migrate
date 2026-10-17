@@ -92,42 +92,50 @@ fn is_safe_service_name(name: &str) -> bool {
 /// install, a renamed service, or a non-default install can use different
 /// names — silently stopping/starting the wrong (or no) service here is
 /// exactly the "cold snapshot or promote while still active" risk this
-/// guards against. Falls back to the stock names only when discovery finds
-/// nothing under `production_root`, so a standard XAMPP install behaves
-/// exactly as before. Reuses `discover::list_services_via_sc`, which is
+/// guards against. Missing/ambiguous ownership fails closed; a stock name
+/// is never sufficient authority to control a service. Reuses discovery,
+/// which is
 /// O(n) over every Windows service — noticeably slow on a busy machine, but
 /// this runs once per wizard step, not in a hot loop.
-pub fn resolve_production_services(production_root: &Path) -> (String, String) {
-    let services = crate::discover::list_services_via_sc().unwrap_or_default();
+pub fn resolve_production_services(production_root: &Path) -> Result<(String, String)> {
+    let services = crate::discover::list_services_via_sc()?;
     resolve_services_from_list(&services, production_root)
 }
 
 /// Pure matching logic split out from `resolve_production_services` so it's
 /// testable without a real `sc.exe` call.
-fn resolve_services_from_list(
+pub(crate) fn resolve_services_from_list(
     services: &[crate::discover::ServiceInfo],
     production_root: &Path,
-) -> (String, String) {
-    let needle = production_root.to_string_lossy().to_lowercase();
-    let under_root: Vec<_> = services
-        .iter()
-        .filter(|s| s.image_path.to_lowercase().contains(&needle))
-        .collect();
-
-    let find = |markers: &[&str], default: &str| {
-        under_root
+) -> Result<(String, String)> {
+    let find = |relative: &str| -> Result<String> {
+        let expected = crate::safety_io::normalized(&production_root.join(relative))?;
+        let matches: Vec<_> = services
             .iter()
-            .find(|s| {
-                let p = s.image_path.to_lowercase();
-                markers.iter().any(|m| p.contains(m))
+            .filter(|s| {
+                service_executable(&s.image_path)
+                    .and_then(|p| crate::safety_io::normalized(&p).ok())
+                    .is_some_and(|p| p == expected)
             })
-            .map(|s| s.name.clone())
-            .unwrap_or_else(|| default.to_string())
+            .collect();
+        if matches.len() != 1 {
+            return Err(MigrateError::GateBlocked(format!("expected one verified service for {}, found {}; use explicit manual service control for a portable installation", expected.display(), matches.len())));
+        }
+        Ok(matches[0].name.clone())
     };
+    Ok((find("apache\\bin\\httpd.exe")?, find("mysql\\bin\\mysqld.exe")?))
+}
 
-    let apache = find(APACHE_MARKERS, DEFAULT_SERVICES[0]);
-    let mysql = find(MYSQL_MARKERS, DEFAULT_SERVICES[1]);
-    (apache, mysql)
+fn service_executable(command: &str) -> Option<PathBuf> {
+    let command = command.trim();
+    let executable = if let Some(quoted) = command.strip_prefix('"') {
+        quoted.split_once('"')?.0
+    } else {
+        let end = command.to_ascii_lowercase().find(".exe")? + 4;
+        if command[..end].chars().any(char::is_whitespace) { return None; }
+        &command[..end]
+    };
+    Some(PathBuf::from(executable))
 }
 
 fn image_path_matches(image_path: &str, markers: &[&str]) -> bool {
@@ -234,6 +242,136 @@ pub fn mysqld_process_running() -> bool {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MysqldProcess {
+    pub pid: u32,
+    pub executable_path: String,
+}
+
+/// Running `mysqld.exe` instances with executable paths when Windows
+/// exposes them.
+pub fn list_mysqld_processes() -> Result<Vec<MysqldProcess>> {
+    let out = Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "Get-CimInstance Win32_Process -Filter \"Name='mysqld.exe'\" | ForEach-Object { Write-Output (\"{0}`t{1}\" -f $_.ProcessId, $_.ExecutablePath) }",
+        ])
+        .output()
+        .map_err(|e| MigrateError::Other(format!("failed to list mysqld processes: {e}")))?;
+    if !out.status.success() {
+        return Err(MigrateError::Other(
+            "failed to list mysqld processes (powershell returned an error)".into(),
+        ));
+    }
+    let mut processes = Vec::new();
+    for line in String::from_utf8_lossy(&out.stdout).lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let (pid_s, path) = line
+            .split_once('\t')
+            .map(|(a, b)| (a.trim(), b.trim()))
+            .unwrap_or((line, ""));
+        if let Ok(pid) = pid_s.parse::<u32>() {
+            processes.push(MysqldProcess {
+                pid,
+                executable_path: path.to_string(),
+            });
+        }
+    }
+    Ok(processes)
+}
+
+fn executable_under_root(executable: &str, root: &Path) -> bool {
+    let needle = root.to_string_lossy().to_lowercase();
+    if needle.is_empty() {
+        return false;
+    }
+    let path = executable.trim_matches('"').to_lowercase();
+    path.contains(&needle)
+}
+
+/// When set, a cold snapshot or promote must not proceed. Fails closed when
+/// processes can't be listed or a path can't be classified.
+pub fn cutover_mysqld_block_reason(work_root: &Path, production_root: &Path) -> Option<String> {
+    let processes = match list_mysqld_processes() {
+        Ok(p) => p,
+        Err(e) => return Some(e.to_string()),
+    };
+    if processes.is_empty() {
+        return None;
+    }
+    for p in &processes {
+        if executable_under_root(&p.executable_path, production_root) {
+            return Some(format!(
+                "production MariaDB is still running (PID {}, {})",
+                p.pid,
+                p.executable_path
+            ));
+        }
+    }
+    for p in &processes {
+        if executable_under_root(&p.executable_path, work_root) {
+            return Some(format!(
+                "the isolated test MariaDB under the work folder is still running (PID {})",
+                p.pid
+            ));
+        }
+    }
+    for p in &processes {
+        if p.executable_path.is_empty() {
+            return Some(format!(
+                "mysqld.exe is still running (PID {}) but its path could not be read; stop every \
+                 mysqld.exe before continuing",
+                p.pid
+            ));
+        }
+    }
+    let p = &processes[0];
+    Some(format!(
+        "another mysqld.exe is still running (PID {}, {}); stop it before continuing",
+        p.pid,
+        p.executable_path
+    ))
+}
+
+/// After production services were stopped, wait until production mysqld and
+/// port 3306 stay clear for `stable`.
+pub fn wait_for_production_mariadb_quiescence(
+    work_root: &Path,
+    production_root: &Path,
+    stable: Duration,
+    timeout: Duration,
+) -> Result<()> {
+    let start = Instant::now();
+    let mut clear_since: Option<Instant> = None;
+    while start.elapsed() < timeout {
+        let blocked = cutover_mysqld_block_reason(work_root, production_root);
+        let port_free = crate::ports::is_production_mariadb_port_free(production_root);
+        if blocked.is_none() && port_free {
+            let now = Instant::now();
+            match clear_since {
+                None => clear_since = Some(now),
+                Some(since) if now.duration_since(since) >= stable => return Ok(()),
+                Some(_) => {}
+            }
+        } else {
+            clear_since = None;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    Err(MigrateError::GateBlocked(
+        format!(
+            "MariaDB did not stay fully stopped and port {} free long enough after stopping the \
+             service; wait and try the step again",
+            crate::production_endpoints::parse_mariadb_endpoint(production_root).port
+        ),
+    ))
+}
+
 /// Polls `sc query <name>` until it reports the desired run state or
 /// `timeout` elapses. Used by the cutover wizard to confirm a stop/start
 /// request actually completed before relying on it (e.g. before renaming
@@ -277,23 +415,23 @@ mod tests {
             svc("XamppMariaDB", r#""D:\xampp\mysql\bin\mysqld.exe" --defaults-file=..."#),
             svc("UnrelatedService", r#"C:\Windows\System32\svchost.exe -k netsvcs"#),
         ];
-        let (apache, mysql) = resolve_services_from_list(&services, Path::new(r"D:\xampp"));
+        let (apache, mysql) = resolve_services_from_list(&services, Path::new(r"D:\xampp")).unwrap();
         assert_eq!(apache, "XamppApache");
         assert_eq!(mysql, "XamppMariaDB");
     }
 
     #[test]
-    fn falls_back_to_defaults_when_nothing_found_under_production_root() {
+    fn refuses_unrelated_stock_service_and_shared_prefix() {
         let services = vec![svc("Apache2.4", r#""C:\other-xampp\apache\bin\httpd.exe""#)];
-        let (apache, mysql) = resolve_services_from_list(&services, Path::new(r"D:\xampp"));
-        assert_eq!(apache, "Apache2.4");
-        assert_eq!(mysql, "mysql");
+        assert!(resolve_services_from_list(&services, Path::new(r"D:\xampp")).is_err());
+        let services = vec![svc("Apache2.4", r#""D:\xampp-old\apache\bin\httpd.exe""#)];
+        assert!(resolve_services_from_list(&services, Path::new(r"D:\xampp")).is_err());
     }
 
     #[test]
     fn matches_case_insensitively() {
-        let services = vec![svc("MyApache", r#""D:\XAMPP\APACHE\BIN\HTTPD.EXE""#)];
-        let (apache, _) = resolve_services_from_list(&services, Path::new(r"d:\xampp"));
+        let services = vec![svc("MyApache", r#""D:\XAMPP\APACHE\BIN\HTTPD.EXE""#), svc("MyDB", r#""D:\XAMPP\MYSQL\BIN\MYSQLD.EXE""#)];
+        let (apache, _) = resolve_services_from_list(&services, Path::new(r"d:\xampp")).unwrap();
         assert_eq!(apache, "MyApache");
     }
 

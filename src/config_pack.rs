@@ -34,6 +34,8 @@ pub struct ConfigPackageOptions {
 }
 
 pub fn build_config_package(opts: ConfigPackageOptions) -> Result<ConfigPackageReport> {
+    crate::safety_io::separate(std::path::Path::new(&opts.target_xampp_root), &opts.work_root)?;
+    let _operation = crate::work_root_guard::assert_independent_work_root_access(&opts.work_root, "build a config package")?;
     let staged = crate::stage::staged_xampp_root(&opts.work_root, &opts.staged_version);
     if !staged.is_dir() {
         return Err(MigrateError::Other(format!(

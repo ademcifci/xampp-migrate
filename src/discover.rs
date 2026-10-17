@@ -131,7 +131,8 @@ fn component_version(exe: &Path) -> Option<ComponentInfo> {
 }
 
 fn run_version_cmd(exe: &Path) -> String {
-    let output = Command::new(exe).arg("-v").output();
+    let flag = if exe.file_stem().is_some_and(|s| s.to_string_lossy().to_ascii_lowercase().starts_with("mysql")) { "--version" } else { "-v" };
+    let output = Command::new(exe).arg(flag).output();
     match output {
         Ok(out) => {
             let stdout = String::from_utf8_lossy(&out.stdout);
@@ -298,17 +299,13 @@ pub fn list_databases_with_password(root: &Path, password: Option<&str>) -> Resu
     }
 
     let mut cmd = Command::new(&mysql);
+    crate::production_endpoints::configure_client(&mut cmd, root, password)?;
     cmd.args([
         "-N",
         "-B",
         "-e",
         "SHOW DATABASES;",
-        "-uroot",
-        "-h127.0.0.1",
     ]);
-    if let Some(pw) = password {
-        cmd.env("MYSQL_PWD", pw);
-    }
 
     let output = cmd.output().map_err(|e| MigrateError::ToolMissing(e.to_string()))?;
     if !output.status.success() {

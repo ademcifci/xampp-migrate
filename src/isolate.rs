@@ -47,6 +47,8 @@ pub fn run_isolate(
     staged_version: &str,
     production_root: &Path,
 ) -> Result<IsolateReport> {
+    crate::safety_io::separate(production_root, work_root)?;
+    let _operation = crate::work_root_guard::assert_independent_work_root_access(work_root, "isolate the staged XAMPP tree")?;
     let stage = staged_xampp_root(work_root, staged_version);
     let stage_canon = std::fs::canonicalize(&stage).map_err(|e| MigrateError::Other(e.to_string()))?;
     let prod_canon = std::fs::canonicalize(production_root)
@@ -136,6 +138,7 @@ pub fn run_validate(
     staged_version: &str,
     production_root: &Path,
 ) -> Result<ValidateReport> {
+    let _operation = crate::work_root_guard::assert_independent_work_root_access(work_root, "validate the staged XAMPP tree")?;
     let stage = staged_xampp_root(work_root, staged_version);
     let httpd_conf = stage.join("apache\\conf\\httpd.conf");
     let my_conf = stage.join("mysql\\bin\\my.ini");

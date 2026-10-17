@@ -35,8 +35,8 @@ fn dry_run_sequence_through_production_steps_succeeds_and_records_history() {
     let work_root = temp_dir("wizard-dry-run");
     // Deliberately fake/nonexistent — every step called here must stay on
     // its dry-run short-circuit without ever touching this path for real.
-    let production_root = work_root.join("fake-production-root-does-not-exist");
-    let rollback_root = work_root.join("fake-rollback-root-does-not-exist");
+    let production_root = work_root.with_extension("production-does-not-exist");
+    let rollback_root = work_root.with_extension("rollback-does-not-exist");
 
     let mut session = start_session(
         work_root.clone(),
@@ -101,8 +101,8 @@ fn production_write_steps_refuse_to_go_live_without_both_opt_ins() {
     // environment) must still dry-run — this is the actual safety
     // property the whole dual opt-in design rests on.
     let work_root = temp_dir("wizard-no-env-opt-in");
-    let production_root = work_root.join("fake-production-root-does-not-exist");
-    let rollback_root = work_root.join("fake-rollback-root-does-not-exist");
+    let production_root = work_root.with_extension("production-does-not-exist");
+    let rollback_root = work_root.with_extension("rollback-does-not-exist");
 
     assert!(
         std::env::var("XAMPP_MIGRATE_ALLOW_PRODUCTION_WRITES").is_err(),
@@ -141,9 +141,9 @@ fn run_gates_step_fails_and_stays_current_on_preflight_no_go() {
     let work_root = temp_dir("wizard-gates-no-go");
     let mut session = start_session(
         work_root.clone(),
-        work_root.join("fake-production-root-does-not-exist"),
+        work_root.with_extension("production-does-not-exist"),
         "9.9.9".to_string(),
-        work_root.join("fake-rollback-root-does-not-exist"),
+        work_root.with_extension("rollback-does-not-exist"),
         false,
         false,
     )

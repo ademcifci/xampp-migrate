@@ -50,6 +50,7 @@ fn pin_fake_release(work_root: &Path, version: &str, zip_path: &Path, zip_name: 
             zip_name: zip_name.to_string(),
             download_url: "https://example.invalid/not-a-real-download".to_string(),
             expected_sha256: sha256,
+            zip_size_bytes: None,
         },
     )
     .unwrap();
@@ -94,6 +95,7 @@ fn rejects_an_archive_that_does_not_match_the_pinned_hash() {
             zip_name: "fixture.zip".to_string(),
             download_url: "https://example.invalid/not-a-real-download".to_string(),
             expected_sha256: "0".repeat(64),
+            zip_size_bytes: None,
         },
     )
     .unwrap();

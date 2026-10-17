@@ -108,6 +108,8 @@ fn fixture(tag: &str) -> Fixture {
         wordpress_sites: vec![],
         preserve_acls: false,
         keep_test_stack_running: false,
+        rollback_on_http_regression: true,
+        extra_health_urls: vec![],
     };
     Fixture { root, inputs }
 }

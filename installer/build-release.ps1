@@ -10,10 +10,14 @@ param(
 $ErrorActionPreference = "Stop"
 $root = Resolve-Path "$PSScriptRoot\.."
 Push-Location $root
+try {
 cargo build --release
+if ($LASTEXITCODE -ne 0) { throw "cargo build failed with exit code $LASTEXITCODE" }
 $exe = Join-Path $root "target\release\xampp-migrate.exe"
 if (-not (Test-Path $exe)) { throw "Build failed: $exe missing" }
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 Copy-Item -LiteralPath $exe -Destination (Join-Path $OutDir "xampp-migrate.exe") -Force
 Write-Host "Built: $(Join-Path $OutDir 'xampp-migrate.exe')"
-Pop-Location
+} finally {
+    Pop-Location
+}

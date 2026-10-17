@@ -1,0 +1,233 @@
+//! Deterministic acceptance tests for the independent review fixes.
+use std::path::{Path, PathBuf};
+use xampp_migrate::{file_inventory::FileInventory, safety_io};
+
+struct Fixture(PathBuf);
+impl Fixture {
+    fn new() -> Self {
+        let path = std::env::temp_dir().join(format!(
+            "xampp-safety-regression-{}-{:016x}",
+            std::process::id(),
+            rand::random::<u64>()
+        ));
+        std::fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+}
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn nonexistent_dot_path_and_aliases_cannot_hide_overlap() {
+    let f = Fixture::new();
+    let prod = f.0.join("production");
+    std::fs::create_dir(&prod).unwrap();
+    let work = f.0.join("missing/../production/work");
+    assert!(safety_io::separate(&prod, &work).is_err());
+    assert!(!work.exists(), "validation must not create output");
+    assert!(safety_io::separate(&prod, &f.0.join("production-old/work")).is_ok());
+}
+
+#[test]
+fn hashes_detect_same_length_corruption_and_truncation() {
+    let f = Fixture::new();
+    let file = f.0.join("site.php");
+    std::fs::write(&file, b"good").unwrap();
+    let inventory = FileInventory::capture(&f.0).unwrap();
+    inventory.verify(&f.0).unwrap();
+    std::fs::write(&file, b"evil").unwrap();
+    assert!(inventory.verify(&f.0).is_err());
+    std::fs::write(&file, b"").unwrap();
+    assert!(inventory.verify(&f.0).is_err());
+}
+
+#[test]
+fn inventory_rejects_paths_outside_the_recorded_root() {
+    let f = Fixture::new();
+    let inventory: FileInventory = serde_json::from_value(serde_json::json!({"schema_version":1, "files":[{"path":"../elsewhere", "bytes":0, "sha256":""}]})).unwrap();
+    assert!(inventory.verify(&f.0).is_err());
+}
+
+#[test]
+fn locks_exclude_an_independent_thread_but_allow_nested_helpers() {
+    let f = Fixture::new();
+    let owned = safety_io::operation_lock(&f.0).unwrap();
+    let nested = safety_io::operation_lock(&f.0).unwrap();
+    drop(owned); // ownership must survive out-of-order guard destruction
+    let path = f.0.clone();
+    assert!(
+        std::thread::spawn(move || safety_io::operation_lock(&path).is_err())
+            .join()
+            .unwrap()
+    );
+    drop(nested);
+    let path = f.0.clone();
+    assert!(
+        std::thread::spawn(move || safety_io::operation_lock(&path).is_ok())
+            .join()
+            .unwrap()
+    );
+}
+
+#[test]
+fn lock_child_process() {
+    let Some(path) = std::env::var_os("XAMPP_REVIEW_LOCK_CHILD") else {
+        return;
+    };
+    assert!(safety_io::operation_lock(Path::new(&path)).is_err());
+}
+
+#[test]
+fn locks_exclude_an_independent_process() {
+    let f = Fixture::new();
+    let _owned = safety_io::operation_lock(&f.0).unwrap();
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "lock_child_process", "--quiet"])
+        .env("XAMPP_REVIEW_LOCK_CHILD", &f.0)
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[test]
+fn durable_replacement_keeps_valid_complete_json() {
+    let f = Fixture::new();
+    let path = f.0.join("state.json");
+    for n in 0..10 {
+        safety_io::atomic_write(
+            &path,
+            serde_json::to_vec(&serde_json::json!({"generation":n}))
+                .unwrap()
+                .as_slice(),
+        )
+        .unwrap();
+        let json: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(json["generation"], n);
+    }
+}
+
+#[test]
+fn server_endpoint_uses_server_section_not_client_port() {
+    let f = Fixture::new();
+    let file = f.0.join("mysql/bin/my.ini");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(
+        file,
+        "[client]\nport=3306\n[mysqld]\nport=3399\nbind-address=127.0.0.1\n",
+    )
+    .unwrap();
+    assert_eq!(
+        xampp_migrate::production_endpoints::parse_mariadb_endpoint(&f.0).port,
+        3399
+    );
+    let mut command = std::process::Command::new("mysql.exe");
+    xampp_migrate::production_endpoints::configure_client(
+        &mut command,
+        &f.0,
+        Some("synthetic-only"),
+    )
+    .unwrap();
+    let args: Vec<_> = command
+        .get_args()
+        .map(|s| s.to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(args[0], "--no-defaults");
+    assert!(args.contains(&"--port=3399".into()));
+    assert!(args.iter().all(|s| !s.contains("synthetic-only")));
+}
+
+#[test]
+fn ambiguous_endpoint_config_fails_closed_and_ipv6_stays_ipv6() {
+    let f = Fixture::new();
+    let path = f.0.join("mysql/bin/my.ini");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    for config in ["!include other.ini\n", "[mysqld]\nport=not-a-port\n", "[mysqld]\nbind-address=database.example\n", "[mysqld]\nport=3306\n[mariadb-10.4]\nport=3399\n"] {
+        std::fs::write(&path, config).unwrap();
+        assert!(xampp_migrate::production_endpoints::configure_client(&mut std::process::Command::new("mysql.exe"), &f.0, None).is_err());
+    }
+    std::fs::write(path, "[mysqld]\nport=3399\nbind-address=::\n").unwrap();
+    let mut command = std::process::Command::new("mysql.exe");
+    xampp_migrate::production_endpoints::configure_client(&mut command, &f.0, None).unwrap();
+    assert!(command.get_args().any(|arg| arg == "--host=::1"));
+}
+
+#[test]
+fn missing_test_database_is_not_valid_resume_output() {
+    let f = Fixture::new();
+    assert!(!xampp_migrate::test_db::initialization_valid(&f.0));
+    assert!(!xampp_migrate::test_db::import_valid(
+        &f.0,
+        &f.0.join("backup")
+    ));
+}
+
+#[test]
+fn legacy_ready_run_requires_the_new_rehearsal_task() {
+    use xampp_migrate::autopilot::{AutopilotInputs, AutopilotRun, PrepareTask, RunState};
+    let f = Fixture::new();
+    let inputs: AutopilotInputs = serde_json::from_value(serde_json::json!({"work_root":f.0, "production_root":f.0.join("prod"), "rollback_root":f.0.join("old"), "staged_version":"8.2.12"})).unwrap();
+    let mut run = AutopilotRun::new(inputs);
+    run.state = RunState::ReadyForReview;
+    run.tests_reviewed = true;
+    run.tasks
+        .retain(|r| r.task != PrepareTask::AssembleTestSites);
+    std::fs::write(
+        xampp_migrate::autopilot::run_path(&f.0),
+        serde_json::to_vec(&run).unwrap(),
+    )
+    .unwrap();
+    let migrated = xampp_migrate::autopilot::load_run(&f.0).unwrap().unwrap();
+    assert_eq!(migrated.state, RunState::Failed);
+    assert!(!migrated.tests_reviewed);
+    assert_eq!(
+        migrated.record(PrepareTask::AssembleTestSites).status,
+        xampp_migrate::autopilot::TaskStatus::Pending
+    );
+}
+
+#[test]
+fn damaged_session_can_load_its_durable_previous_copy() {
+    use xampp_migrate::cutover_wizard::{load_session, save_session, start_session};
+    let f = Fixture::new();
+    let work = f.0.join("work");
+    let session = start_session(
+        work.clone(),
+        f.0.join("prod"),
+        "8.2.12".into(),
+        f.0.join("old"),
+        false,
+        false,
+    )
+    .unwrap();
+    save_session(&session).unwrap();
+    std::fs::write(work.join("cutover-wizard-session.json"), b"{damaged").unwrap();
+    assert_eq!(load_session(&work).unwrap().created_at, session.created_at);
+}
+
+#[test]
+fn damaged_and_missing_session_can_load_recovery_journal() {
+    use xampp_migrate::cutover_wizard::{load_session, start_session};
+    let f = Fixture::new();
+    let work = f.0.join("work");
+    let session = start_session(
+        work.clone(),
+        f.0.join("prod"),
+        "8.2.12".into(),
+        f.0.join("old"),
+        false,
+        false,
+    )
+    .unwrap();
+    std::fs::create_dir_all(work.join("cutover-wizard")).unwrap();
+    safety_io::atomic_write(
+        &work.join("cutover-wizard/promote-incomplete.json"),
+        &serde_json::to_vec(&serde_json::json!({"session":session})).unwrap(),
+    )
+    .unwrap();
+    std::fs::remove_file(work.join("cutover-wizard-session.json")).unwrap();
+    assert_eq!(load_session(&work).unwrap().created_at, session.created_at);
+}

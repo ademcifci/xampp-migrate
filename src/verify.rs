@@ -9,6 +9,7 @@ pub struct VerifyReport {
     pub summary: String,
     pub database_checks: Vec<DatabaseCheck>,
     pub file_copy_ok: Option<bool>,
+    pub integrity_ok: bool,
     pub errors: Vec<String>,
 }
 
@@ -29,6 +30,7 @@ pub fn verify_backup(backup_dir: &Path) -> VerifyReport {
                 summary: "MANIFEST MISSING".into(),
                 database_checks: Vec::new(),
                 file_copy_ok: None,
+                integrity_ok: false,
                 errors: vec![e],
             };
         }
@@ -48,6 +50,13 @@ pub fn verify_backup(backup_dir: &Path) -> VerifyReport {
             continue;
         }
         let sql_path = backup_dir.join(&rec.sql_file);
+        let safe = !rec.sql_file.as_os_str().is_empty()
+            && rec.sql_file.components().all(|c| matches!(c, std::path::Component::Normal(_)))
+            && crate::safety_io::normalized(&sql_path).ok().zip(crate::safety_io::normalized(backup_dir).ok()).is_some_and(|(p, root)| p.starts_with(root));
+        if !safe {
+            database_checks.push(DatabaseCheck { name: rec.name.clone(), ok: false, detail: "unsafe SQL path in backup manifest".into() });
+            continue;
+        }
         if !sql_path.is_file() {
             database_checks.push(DatabaseCheck {
                 name: rec.name.clone(),
@@ -95,7 +104,12 @@ pub fn verify_backup(backup_dir: &Path) -> VerifyReport {
         if !log.is_file() || fc.exit_code >= 8 {
             return false;
         }
-        recheck_copied_files(backup_dir, fc)
+        let inventory = std::fs::read(backup_dir.join("file-inventory.json"))
+            .ok().and_then(|raw| serde_json::from_slice::<crate::file_inventory::FileInventory>(&raw).ok());
+        // Legacy backups remain inspectable, but counts cannot establish
+        // integrity. Take a new inventory-backed backup before staging.
+        inventory.is_some_and(|inventory| inventory.verify(&backup_dir.join("files")).is_ok())
+            && recheck_copied_files(backup_dir, fc)
     });
 
     if manifest.databases.is_empty() {
@@ -112,8 +126,7 @@ pub fn verify_backup(backup_dir: &Path) -> VerifyReport {
     }
     if file_copy_ok == Some(false) {
         errors.push(
-            "file copy log missing, robocopy exit code >= 8, or copied files/ tree no longer \
-             matches the counts recorded at backup time (possible deletion/corruption since)"
+            "file-copy integrity could not be established: missing inventory (legacy backup), unreadable/changed files, missing log, or failed copy; create a fresh backup"
                 .into(),
         );
     }
@@ -128,11 +141,14 @@ pub fn verify_backup(backup_dir: &Path) -> VerifyReport {
         "VERIFICATION FAILED"
     };
 
+    let integrity_ok = file_copy_ok != Some(false) && manifest.install_snapshot.database_discovery_error.is_none() && manifest.databases.iter().filter(|r| r.success)
+        .all(|r| database_checks.iter().any(|check| check.name == r.name && check.ok));
     VerifyReport {
         backup_dir: backup_dir.display().to_string(),
         summary: summary.to_string(),
         database_checks,
         file_copy_ok,
+        integrity_ok,
         errors,
     }
 }

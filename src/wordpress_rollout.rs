@@ -218,12 +218,12 @@ fn readiness_one(
         ReadinessState::MissingDatabase
     } else if base_tables == 0 {
         ReadinessState::NoBaseTables
-    } else if user.value != "root" {
-        ReadinessState::ExistingNamedAccountManualReview
     } else if host.value == TEST_DB_HOST {
         ReadinessState::AlreadyIsolatedManualReview
     } else if target_user_exists {
         ReadinessState::TargetUserAlreadyExists
+    } else if user.value != "root" {
+        ReadinessState::ExistingNamedAccountManualReview
     } else {
         ReadinessState::Ready
     };
@@ -277,7 +277,18 @@ pub fn configure_site_db(
     let content = String::from_utf8_lossy(&bytes).to_string();
 
     let readiness = readiness_one(work_root, staged_version, &catalog, site, root_password)?;
-    if readiness.state != ReadinessState::Ready {
+    if readiness.state == ReadinessState::AlreadyIsolatedManualReview {
+        let password = wp_define(&content, "DB_PASSWORD").ok_or_else(|| MigrateError::GateBlocked("isolated site password missing".into()))?;
+        if wp_define(&content, "DB_USER").is_some_and(|u| u.value == spec.mysql_user)
+            && mysql_query_as_user(work_root, staged_version, &spec.mysql_user, &password.value, &spec.database, "SELECT 1;").is_ok() {
+            return Ok(ConfigureDbReport { site: site.into(), approved: approve, preview: !approve, created_user: false, config_updated: false, authentication_passed: true, report_dir: work_root.join("reports") });
+        }
+    }
+    let ownership_path = work_root.join("isolated-mariadb").join(format!("account-{site}.json"));
+    let expected_owner = serde_json::json!({"site": site, "database": spec.database, "user": spec.mysql_user});
+    let owned = std::fs::read(&ownership_path).ok().and_then(|raw| serde_json::from_slice::<serde_json::Value>(&raw).ok()).is_some_and(|v| v == expected_owner);
+    if !matches!(readiness.state, ReadinessState::Ready | ReadinessState::ExistingNamedAccountManualReview)
+        && !(owned && readiness.state == ReadinessState::TargetUserAlreadyExists) {
         return Err(MigrateError::GateBlocked(format!(
             "rollout blocked: {:?}",
             readiness.state
@@ -309,8 +320,9 @@ pub fn configure_site_db(
     let db = &spec.database;
 
     let account = mysql_account(new_user);
+    crate::safety_io::atomic_write(&ownership_path, &serde_json::to_vec(&expected_owner)?)?;
     let create_sql = format!(
-        "CREATE USER {account} IDENTIFIED BY {pw};",
+        "CREATE USER IF NOT EXISTS {account} IDENTIFIED BY {pw}; ALTER USER {account} IDENTIFIED BY {pw};",
         account = account,
         pw = sql_literal(&new_pw)
     );
@@ -411,11 +423,12 @@ pub fn prepare_rollout_http(
             )
         })?;
 
-    let site_dir = staged_xampp_root(work_root, staged_version)
-        .join("htdocs")
-        .join(site);
+    let site_dir = test_site_root(work_root, staged_version, site);
     let config = site_dir.join("wp-config.php");
     let content = std::fs::read_to_string(&config)?;
+    if content.contains("XAMPP_ROLLOUT_GUARD_BEGIN") && site_dir.join("wp-content/mu-plugins/xampp-isolated-http-guard.php").is_file() {
+        return Ok(PrepareHttpReport { site: site.into(), url: format!("http://127.0.0.1:8080/{site}"), approved: approve, config_updated: false, guard_created: true, report_dir: work_root.join("reports") });
+    }
 
     let db = wp_define(&content, "DB_NAME").map(|d| d.value);
     let user = wp_define(&content, "DB_USER").map(|d| d.value);
@@ -517,14 +530,17 @@ add_filter('pre_http_request', function ($pre) {
 }
 
 fn staged_wp_config(work_root: &Path, staged_version: &str, site: &str) -> Result<PathBuf> {
-    let path = staged_xampp_root(work_root, staged_version)
-        .join("htdocs")
-        .join(site)
-        .join("wp-config.php");
+    let path = test_site_root(work_root, staged_version, site).join("wp-config.php");
     if !path.is_file() {
         return Err(MigrateError::Other(format!("missing {}", path.display())));
     }
     Ok(path)
+}
+
+fn test_site_root(work: &Path, version: &str, site: &str) -> PathBuf {
+    let pending = work.join("test-sites-pending").join(site);
+    if pending.join("wp-config.php").is_file() { pending }
+    else { staged_xampp_root(work, version).join("htdocs").join(site) }
 }
 
 fn generate_password() -> String {

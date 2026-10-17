@@ -308,6 +308,15 @@
               you untick this, a failure stops and waits for you to put it back.
             </p>
             <div class="checkbox-row">
+              <input id="ap-rollback-on-http" type="checkbox" checked aria-describedby="ap-rollback-on-http-hint" />
+              <label for="ap-rollback-on-http">Include site check failures when putting it back automatically</label>
+            </div>
+            <p id="ap-rollback-on-http-hint" class="field-hint checkbox-hint">
+              When ticked, a site that worked before the upgrade but not after triggers automatic
+              rollback (if enabled above). Untick if you'll verify sites yourself and only want
+              rollback on swap or service failures.
+            </p>
+            <div class="checkbox-row">
               <input id="ap-reviewed" type="checkbox" aria-describedby="ap-reviewed-error" />
               <label for="ap-reviewed">I've reviewed the settings that won't carry over</label>
             </div>
@@ -506,7 +515,7 @@
               </div>
               <div class="field">
                 <label for="db-password">MariaDB root password</label>
-                <p id="db-password-hint" class="field-hint">Used for the backup and the test database import. Kept for this session only, never saved. Leave it empty if root has no password.</p>
+                <p id="db-password-hint" class="field-hint">Used to discover and back up production databases. Kept for this session only, never saved. The isolated test server uses its own protected credential.</p>
                 <input id="db-password" type="password" autocomplete="off" aria-describedby="db-password-hint" />
               </div>
             <details class="details-block">
@@ -717,7 +726,7 @@
                 <span class="seq-num" aria-hidden="true">5</span>
                 <div class="task-body">
                   <button type="button" id="btn-db-import" class="secondary" aria-describedby="btn-db-import-desc">Import backup SQL</button>
-                  <p id="btn-db-import-desc" class="task-desc">Loads your backup into the test database. Uses the password from step 1.</p>
+                  <p id="btn-db-import-desc" class="task-desc">Loads a verified backup into the test database using its separate protected credential.</p>
                 </div>
               </li>
               <li>

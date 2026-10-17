@@ -81,6 +81,8 @@ pub struct PrepareOptions {
 }
 
 pub fn run_prepare(opts: PrepareOptions) -> Result<PrepareReport> {
+    crate::safety_io::separate(&opts.source_root, &opts.work_root)?;
+    let _operation = crate::work_root_guard::assert_independent_work_root_access(&opts.work_root, "run prepare")?;
     let staged_root = crate::stage::staged_xampp_root(&opts.work_root, &opts.staged_version);
     if !is_probable_xampp(&staged_root) {
         return Err(MigrateError::Other(format!(

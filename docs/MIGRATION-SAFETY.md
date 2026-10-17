@@ -1,0 +1,51 @@
+# Migration safety and compatibility
+
+## Backups
+
+New backups use manifest version 2. SQL exports include database creation SQL and the source database's character set/collation. File backups include a SHA-256 inventory. Verification checks the inventory as well as successful SQL exports; file counts alone no longer establish integrity.
+
+Older backups remain on disk and their manifests remain readable. A backup without a file inventory cannot satisfy file-integrity verification. Legacy SQL exports without schema creation metadata cannot be imported automatically into a fresh isolated server. Create a fresh backup for automatic migration rather than modifying an old manifest or manufacturing an inventory to make it pass.
+
+The partial-export option permits continuing with successfully exported databases. It does not permit corrupted files, a missing manifest, or failed integrity checks. Production database discovery and exports use the same explicit server endpoint and in-memory credential. Configuration includes that prevent unambiguous endpoint selection require manual review.
+
+## Isolated databases and sites
+
+The disposable database uses a generated administration credential distinct from the production password. Windows DPAPI protects that credential for the Windows account that initialized the test database. It is stored separately from run/session JSON; production passwords remain session-only. Restarting elevated under the same account is supported. If another account cannot decrypt the disposable credential, rebuild the isolated database using the owning account; do not change production accounts.
+
+Test processes are tracked by executable/config location and process creation time, not just PID. Old PID-only tracking cannot authorize shutting down a live process. Stop a legacy instance manually before rebuilding test state. An unrelated listener on the test port is never sufficient proof of ownership.
+
+The automatic flow copies selected catalog sites from the backup recorded for that run. It isolates their database configuration and applies the existing WordPress rehearsal guards before publishing the copies under test Apache. Unsupported site layouts/configuration require explicit manual setup. A successful fixture test is not a claim that every WordPress plugin or arbitrary application has been qualified.
+
+Resume distinguishes an intact database from a running database process. Missing or rebuilt data invalidates dependent imports/site rehearsal and the prior manual-test acknowledgement. Schema imports stream SQL, can be cancelled, and do not leave a successful completion marker for partial work.
+
+## Cutover and recovery
+
+Production, rollback, and work paths must be separate. Destinations are normalized before output is created, including paths that do not exist yet. Junctions/symlinks in copy sources require manual review rather than automatic traversal. A second GUI mutation is rejected, and OS-held folder locks exclude conflicting CLI/GUI operations across work folders targeting the same installation. Do not mix old and new application versions during an active migration.
+
+Service control requires exactly one verified Apache registration and one verified MariaDB registration for the chosen installation. The application does not fall back to unrelated services with stock names. Portable installations need explicit manual service management.
+
+A cold database snapshot is eligible for promotion only after a completed live stop and snapshot in the current session. Its completion record binds source, session, maintenance window, and file inventory. A leftover nonempty directory, legacy snapshot, or dry-run record does not qualify. Take a fresh snapshot after the latest verified stop.
+
+Rollback displaces the promoted tree to a unique sibling on the production volume, even when the work folder is on another drive. It retains that displaced tree, including any writes made after the upgrade. Restoring the old database does not merge those writes; retain both copies if reconciliation is needed.
+
+Session writes are atomic and keep a prior valid copy. Promotion and rollback journals contain the paths/session needed for recovery. Rollback records the old directory's filesystem identity so retry can recognize restoration completed before a crash. Do not reset an unfinished promotion's session or delete its journal to bypass a guard. Service/process quiescence must be confirmed before restoring files.
+
+Unknown future manifest/run/session formats are not silently interpreted as the current format. Legacy runs gain missing preparation tasks and require completing those dependencies before a new automatic upgrade; interrupted live cutovers retain their recovery route.
+
+## Local qualification
+
+Run the ordinary checks and browser smoke suite:
+
+```powershell
+.\scripts\check.ps1 -IncludeUiSmoke
+```
+
+To additionally qualify copied vendor binaries with disposable datadirs and local test ports:
+
+```powershell
+.\scripts\check.ps1 -IncludeUiSmoke -RealStackVendorRoot D:\xampp
+```
+
+The real-stack test reads binaries/templates from that directory, copies them into a new temporary fixture, and creates synthetic databases. It requires free ports 3307 and 8080 and does not control Windows services. It covers password-protected export on a nondefault source port, fresh import with different credentials, collation preservation, repeat site isolation, Apache/PHP reading the isolated database, test-server restart, and real-orchestrator resume after losing only the disposable datadir.
+
+Windows service-control cutover, full production-version upgrades, alternate-account/elevation combinations, and crash/power-loss qualification beyond the recorded fixture tests require separate disposable-environment qualification. Passing mocked orchestration tests does not establish those results.
