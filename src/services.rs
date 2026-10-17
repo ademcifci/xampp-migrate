@@ -88,12 +88,13 @@ fn is_safe_service_name(name: &str) -> bool {
 }
 
 /// Finds the production Apache/MySQL service names by image path instead of
-/// assuming the stock `Apache2.4`/`mysql` SCM names. A portable XAMPP
-/// install, a renamed service, or a non-default install can use different
-/// names — silently stopping/starting the wrong (or no) service here is
-/// exactly the "cold snapshot or promote while still active" risk this
-/// guards against. Missing/ambiguous ownership fails closed; a stock name
-/// is never sufficient authority to control a service. Reuses discovery,
+/// assuming the stock `Apache2.4`/`mysql` SCM names. Renamed services are
+/// fine when they still run `httpd.exe` / `mysqld.exe` from this install.
+/// Portable XAMPP (no Windows services) is not supported. Silently
+/// stopping/starting the wrong (or no) service is exactly the "cold snapshot
+/// or promote while still active" risk this guards against.
+/// Missing/ambiguous ownership fails closed; a stock name is never sufficient
+/// authority to control a service. Reuses discovery,
 /// which is
 /// O(n) over every Windows service — noticeably slow on a busy machine, but
 /// this runs once per wizard step, not in a hot loop.
@@ -118,12 +119,25 @@ pub(crate) fn resolve_services_from_list(
                     .is_some_and(|p| p == expected)
             })
             .collect();
-        if matches.len() != 1 {
-            return Err(MigrateError::GateBlocked(format!("expected one verified service for {}, found {}; use explicit manual service control for a portable installation", expected.display(), matches.len())));
+        match matches.len() {
+            1 => Ok(matches[0].name.clone()),
+            0 => Err(MigrateError::GateBlocked(format!(
+                "expected one Windows service running {} from {}; found none. Portable XAMPP is not \
+                 supported — use the standard Windows XAMPP installer so Apache and MariaDB are \
+                 registered as services for this folder",
+                expected.display(),
+                production_root.display()
+            ))),
+            n => Err(MigrateError::GateBlocked(format!(
+                "expected one verified service for {}, found {n} ambiguous registrations; fix duplicate \
+                 Windows services pointing at this install",
+                expected.display()
+            ))),
         }
-        Ok(matches[0].name.clone())
     };
-    Ok((find("apache\\bin\\httpd.exe")?, find("mysql\\bin\\mysqld.exe")?))
+    let apache = find("apache\\bin\\httpd.exe")?;
+    let mysql = find("mysql\\bin\\mysqld.exe")?;
+    Ok((apache, mysql))
 }
 
 fn service_executable(command: &str) -> Option<PathBuf> {
@@ -147,7 +161,7 @@ fn image_path_matches(image_path: &str, markers: &[&str]) -> bool {
 /// for services that *look like* Apache/MySQL — matched by their recorded
 /// `image_path` (same markers `resolve_production_services` uses), not by
 /// files literally named `Apache2.4-service.txt`/`mysql-service.txt`. A
-/// renamed service (`XamppApache`, a portable install, etc.) writes its
+/// renamed service (`XamppApache`, etc.) writes its
 /// backup files under its own real name; the old filename check could
 /// never recognize that as covering Apache/MySQL even when it did,
 /// leaving the cutover gate stuck on REVIEW ("run backup-services") after
@@ -259,11 +273,16 @@ pub fn list_mysqld_processes() -> Result<Vec<MysqldProcess>> {
             "Get-CimInstance Win32_Process -Filter \"Name='mysqld.exe'\" | ForEach-Object { Write-Output (\"{0}`t{1}\" -f $_.ProcessId, $_.ExecutablePath) }",
         ])
         .output()
-        .map_err(|e| MigrateError::Other(format!("failed to list mysqld processes: {e}")))?;
+        .map_err(|e| MigrateError::Other(format!(
+            "could not verify whether mysqld.exe is still running (failed to run PowerShell: {e}); \
+             stop MariaDB manually and retry"
+        )))?;
     if !out.status.success() {
-        return Err(MigrateError::Other(
-            "failed to list mysqld processes (powershell returned an error)".into(),
-        ));
+        let detail = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        return Err(MigrateError::Other(format!(
+            "could not verify whether mysqld.exe is still running (PowerShell failed: {detail}); \
+             stop MariaDB manually and retry, or fix PowerShell execution"
+        )));
     }
     let mut processes = Vec::new();
     for line in String::from_utf8_lossy(&out.stdout).lines() {
@@ -286,12 +305,24 @@ pub fn list_mysqld_processes() -> Result<Vec<MysqldProcess>> {
 }
 
 fn executable_under_root(executable: &str, root: &Path) -> bool {
-    let needle = root.to_string_lossy().to_lowercase();
-    if needle.is_empty() {
-        return false;
+    let trimmed = executable.trim_matches('"');
+    let exe = Path::new(trimmed);
+    path_is_strictly_under_root(exe, root).unwrap_or(false)
+}
+
+/// True when `child` is `root` or a path under it (normalized; not substring).
+pub(crate) fn path_is_strictly_under_root(child: &Path, root: &Path) -> Result<bool> {
+    let child = crate::safety_io::normalized(child)?;
+    let root = crate::safety_io::normalized(root)?;
+    if child == root {
+        return Ok(true);
     }
-    let path = executable.trim_matches('"').to_lowercase();
-    path.contains(&needle)
+    let prefix = format!(
+        "{}{}",
+        root.to_string_lossy(),
+        std::path::MAIN_SEPARATOR
+    );
+    Ok(child.to_string_lossy().starts_with(prefix.as_str()))
 }
 
 /// When set, a cold snapshot or promote must not proceed. Fails closed when
@@ -336,6 +367,42 @@ pub fn cutover_mysqld_block_reason(work_root: &Path, production_root: &Path) -> 
         p.pid,
         p.executable_path
     ))
+}
+
+/// Production MariaDB Windows service must report STOPPED before a datadir copy or tree swap.
+pub fn assert_production_mariadb_service_stopped(production_root: &Path) -> Result<()> {
+    let (_, mysql) = resolve_production_services(production_root)?;
+    let out = run_sc(&["query", &mysql])?;
+    if !state_matches(&out, false) {
+        return Err(MigrateError::GateBlocked(format!(
+            "production MariaDB service ({mysql}) must be STOPPED according to sc.exe before continuing"
+        )));
+    }
+    Ok(())
+}
+
+/// Service STOPPED, production port free, and no blocking mysqld.exe (see `cutover_mysqld_block_reason`).
+pub fn assert_production_mariadb_stopped_for_cutover(
+    work_root: &Path,
+    production_root: &Path,
+) -> Result<()> {
+    assert_production_mariadb_service_stopped(production_root)?;
+    if !crate::ports::is_production_mariadb_port_free(production_root) {
+        let ep = crate::production_endpoints::parse_mariadb_endpoint(production_root);
+        return Err(MigrateError::GateBlocked(format!(
+            "production MariaDB port {} is still in use",
+            ep.port
+        )));
+    }
+    if let Some(reason) = cutover_mysqld_block_reason(work_root, production_root) {
+        let hint = if crate::test_db::isolated_test_db_is_running(work_root) {
+            " Run `test db-stop` if the isolated test MariaDB (port 3307) is still up."
+        } else {
+            ""
+        };
+        return Err(MigrateError::GateBlocked(format!("{reason}{hint}")));
+    }
+    Ok(())
 }
 
 /// After production services were stopped, wait until production mysqld and
@@ -426,6 +493,24 @@ mod tests {
         assert!(resolve_services_from_list(&services, Path::new(r"D:\xampp")).is_err());
         let services = vec![svc("Apache2.4", r#""D:\xampp-old\apache\bin\httpd.exe""#)];
         assert!(resolve_services_from_list(&services, Path::new(r"D:\xampp")).is_err());
+    }
+
+    #[test]
+    fn missing_services_message_states_portable_is_not_supported() {
+        let err = resolve_services_from_list(&[], Path::new(r"D:\xampp")).unwrap_err();
+        assert!(
+            err.to_string().contains("Portable XAMPP is not supported"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn mysqld_under_xampp_original_is_not_production() {
+        let prod = Path::new(r"D:\xampp");
+        let sibling = r"D:\xampp-original\mysql\bin\mysqld.exe";
+        assert!(!executable_under_root(sibling, prod));
+        let real = r"D:\xampp\mysql\bin\mysqld.exe";
+        assert!(executable_under_root(real, prod));
     }
 
     #[test]

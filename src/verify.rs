@@ -99,9 +99,20 @@ pub fn verify_backup(backup_dir: &Path) -> VerifyReport {
         }
     }
 
+    if let Some(fc) = &manifest.file_copy {
+        let failed = fc.files_failed.unwrap_or(0);
+        if failed > 0 {
+            let log = backup_dir.join(&fc.log_path);
+            errors.push(format!(
+                "robocopy reported {failed} failed file(s) during backup; see {}",
+                log.display()
+            ));
+        }
+    }
+
     let file_copy_ok = manifest.file_copy.as_ref().map(|fc| {
         let log = backup_dir.join(&fc.log_path);
-        if !log.is_file() || fc.exit_code >= 8 {
+        if !log.is_file() || fc.exit_code >= 8 || fc.files_failed.unwrap_or(0) > 0 {
             return false;
         }
         let inventory = std::fs::read(backup_dir.join("file-inventory.json"))
@@ -189,4 +200,67 @@ fn recheck_copied_files(backup_dir: &Path, fc: &FileCopySummary) -> bool {
         }
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::Utc;
+    use std::path::PathBuf;
+
+    use crate::discover::XamppInstall;
+    use crate::manifest::{BackupManifest, FileCopySummary};
+
+    #[test]
+    fn verify_fails_when_robocopy_reported_failed_files() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("xampp-migrate-verify-failed-{nanos}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let root = PathBuf::from(r"C:\fake-xampp");
+        let manifest = BackupManifest {
+            schema_version: BackupManifest::SCHEMA_VERSION,
+            created_at: Utc::now(),
+            xampp_root: root.clone(),
+            install_snapshot: XamppInstall {
+                root: root.clone(),
+                apache: None,
+                mysql: None,
+                php: None,
+                htdocs: root.join("htdocs"),
+                services: Vec::new(),
+                detected_databases: Vec::new(),
+                database_discovery_error: None,
+            },
+            databases: Vec::new(),
+            excluded_databases: Vec::new(),
+            file_copy: Some(FileCopySummary {
+                tool: "robocopy".into(),
+                exit_code: 1,
+                log_path: PathBuf::from("robocopy.log"),
+                dirs_copied: Some(1),
+                files_copied: Some(1),
+                files_skipped: Some(0),
+                files_failed: Some(2),
+            }),
+            notes: Vec::new(),
+        };
+        manifest.save(&dir).unwrap();
+        std::fs::write(dir.join("robocopy.log"), "fixture").unwrap();
+
+        let report = verify_backup(&dir);
+        assert_eq!(report.file_copy_ok, Some(false));
+        assert!(
+            report
+                .errors
+                .iter()
+                .any(|e| e.contains("2 failed file")),
+            "{:?}",
+            report.errors
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

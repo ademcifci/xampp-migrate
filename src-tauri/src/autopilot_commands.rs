@@ -19,22 +19,6 @@ fn secrets(db_password: Option<String>) -> Secrets {
     }
 }
 
-/// A rollback path that doesn't exist yet. The configured one is used
-/// unless it's already taken (typically by an earlier upgrade).
-fn suggest_rollback_root(configured: &Path, production_root: &Path) -> PathBuf {
-    if !configured.as_os_str().is_empty() && !configured.exists() {
-        return configured.to_path_buf();
-    }
-    let stamp = chrono::Local::now().format("%Y%m%d");
-    let base = format!("{}-before-upgrade-{stamp}", production_root.display());
-    let mut candidate = PathBuf::from(&base);
-    let mut n = 2;
-    while candidate.exists() {
-        candidate = PathBuf::from(format!("{base}-{n}"));
-        n += 1;
-    }
-    candidate
-}
 
 /// Starting values for the input pages, from the saved settings and
 /// auto-detection.
@@ -47,7 +31,8 @@ pub fn autopilot_suggest_inputs(state: State<AppState>) -> AutopilotInputs {
         .map(PathBuf::from)
         .or_else(|| xampp_migrate::discover::auto_detect_root().ok())
         .unwrap_or_default();
-    let rollback_root = suggest_rollback_root(Path::new(&s.rollback_root), &production_root);
+    let rollback_root =
+        xampp_migrate::resolve_rollback_root(Path::new(&s.rollback_root), &production_root);
     let archive = s.stage_archive_path.trim();
     AutopilotInputs {
         work_root: PathBuf::from(&s.work_root),
@@ -410,14 +395,17 @@ mod tests {
     #[test]
     fn rollback_suggestion_keeps_a_free_configured_path() {
         let free = std::env::temp_dir().join("xampp-migrate-no-such-rollback-dir");
-        assert_eq!(suggest_rollback_root(&free, Path::new(r"D:\xampp")), free);
+        assert_eq!(
+            xampp_migrate::resolve_rollback_root(&free, Path::new(r"D:\xampp")),
+            free
+        );
     }
 
     #[test]
     fn rollback_suggestion_avoids_an_existing_path() {
         let taken = std::env::temp_dir();
         let prod = std::env::temp_dir().join("xampp-migrate-fake-prod");
-        let suggested = suggest_rollback_root(&taken, &prod);
+        let suggested = xampp_migrate::resolve_rollback_root(&taken, &prod);
         assert!(!suggested.exists());
         assert!(suggested.display().to_string().contains("-before-upgrade-"));
     }

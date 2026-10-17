@@ -165,28 +165,41 @@ pub fn validate_inputs(inputs: &AutopilotInputs) -> Result<()> {
             inputs.rollback_root.display()
         ));
     }
-    let under = |child: &Path, parent: &Path| {
-        crate::cutover_wizard::path_is_under_production(parent, child)
-    };
-    if under(&inputs.work_root, &inputs.production_root) {
+    if crate::safety_io::path_is_strictly_nested(&inputs.work_root, &inputs.production_root)
+        .map_err(|e| MigrateError::GateBlocked(e.to_string()))?
+    {
         return block("the work folder can't be inside the XAMPP folder (the backup would copy itself)".into());
     }
-    if under(&inputs.production_root, &inputs.work_root) {
+    if crate::safety_io::path_is_strictly_nested(&inputs.production_root, &inputs.work_root)
+        .map_err(|e| MigrateError::GateBlocked(e.to_string()))?
+    {
         return block("the XAMPP folder can't be inside the work folder".into());
     }
-    if under(&inputs.rollback_root, &inputs.production_root) {
+    if crate::safety_io::path_is_strictly_nested(&inputs.rollback_root, &inputs.production_root)
+        .map_err(|e| MigrateError::GateBlocked(e.to_string()))?
+    {
         return block("the rollback folder can't be inside the XAMPP folder".into());
     }
-    crate::safety_io::separate(&inputs.production_root, &inputs.work_root)?;
-    crate::safety_io::separate(&inputs.production_root, &inputs.rollback_root)?;
-    crate::safety_io::separate(&inputs.work_root, &inputs.rollback_root)?;
-    // Promote renames production to the rollback path, and a rename can't
-    // cross drives. Caught here rather than inside the maintenance window.
-    if !crate::disk::same_drive(&inputs.rollback_root, &inputs.production_root) {
-        return block(format!(
-            "the rollback folder must be on the same drive as the XAMPP folder ({})",
-            inputs.production_root.display()
-        ));
+    for (a, b, msg) in [
+        (
+            &inputs.production_root,
+            &inputs.work_root,
+            "the work folder and XAMPP folder must not overlap",
+        ),
+        (
+            &inputs.production_root,
+            &inputs.rollback_root,
+            "the rollback folder and XAMPP folder must not overlap",
+        ),
+        (
+            &inputs.work_root,
+            &inputs.rollback_root,
+            "the work folder and rollback folder must not overlap",
+        ),
+    ] {
+        crate::safety_io::paths_must_not_overlap(a, b).map_err(|e| {
+            MigrateError::GateBlocked(format!("{msg}: {}", e))
+        })?;
     }
     if inputs.staged_version.trim().is_empty() {
         return block("no target version selected".into());

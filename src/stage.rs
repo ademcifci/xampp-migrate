@@ -95,7 +95,9 @@ pub fn run_stage(opts: StageOptions) -> Result<StageReport> {
     let cold = layout.work_root.join("mysql-data-recovery").join("ibdata1");
     if !cold.is_file() {
         warnings.push(
-            "Cold MariaDB snapshot (mysql-data-recovery/ibdata1) not detected; do not cut over."
+            "Cold MariaDB snapshot (mysql-data-recovery/ibdata1) not detected. Staging is allowed, but \
+             live cutover will block promote until you run the wizard Cold DB snapshot (SQL backups are \
+             not a substitute for the datadir copy)."
                 .into(),
         );
     }
@@ -236,6 +238,13 @@ fn extract_zip(archive: &Path, dest: &Path) -> Result<()> {
             )));
         }
         let out = dest.join(rel);
+        if !crate::safety_io::normalized(&out)?
+            .starts_with(crate::safety_io::normalized(dest)?)
+        {
+            return Err(MigrateError::Other(format!(
+                "unsafe ZIP entry path: {raw_name}"
+            )));
+        }
         if entry.is_dir() {
             std::fs::create_dir_all(&out)?;
         } else {
@@ -258,8 +267,7 @@ fn write_stage_report(layout: &WorkspaceLayout, report: &StageReport) -> std::io
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let json = serde_json::to_string_pretty(report)?;
-    std::fs::write(path, json)?;
+    crate::safety_io::atomic_write(&path, serde_json::to_string_pretty(report)?.as_bytes())?;
     Ok(())
 }
 

@@ -507,7 +507,7 @@
               </div>
               <div class="field">
                 <label for="rollback-root">Rollback path</label>
-                <p id="rollback-root-hint" class="field-hint">Production is moved here during the cutover, so you can switch back. It must not exist yet, and must be on the same drive as XAMPP.</p>
+                <p id="rollback-root-hint" class="field-hint">Production is moved here during the cutover, so you can switch back. It must not exist yet, and must be on the same drive as XAMPP. Leave blank to suggest a folder next to your XAMPP install (saved when you click Save settings).</p>
                 <div class="path-row">
                   <input id="rollback-root" type="text" spellcheck="false" autocomplete="off" aria-describedby="rollback-root-hint" />
                   <button type="button" class="browse secondary" data-target="rollback-root" aria-label="Browse for the rollback path folder">Browse…</button>
@@ -820,7 +820,7 @@
               <ul class="more-tools-list">
                 <li>
                   <button type="button" id="btn-gates" class="secondary" aria-describedby="btn-gates-desc">Cutover gates</button>
-                  <span id="btn-gates-desc" class="task-desc">Just the cutover gates.</span>
+                  <span id="btn-gates-desc" class="task-desc">Read-only cutover readiness checks (use the cutover wizard to perform production steps).</span>
                 </li>
                 <li>
                   <button type="button" id="btn-plan" class="secondary" aria-describedby="btn-plan-desc">Cutover plan</button>
@@ -888,13 +888,37 @@
                 <input id="allow-production-readonly" type="checkbox" aria-describedby="allow-production-readonly-hint" />
                 <label for="allow-production-readonly">Allow reading production (cold snapshot, httpd -t)</label>
               </div>
-              <p id="allow-production-readonly-hint" class="field-hint checkbox-hint">Also needs <code>XAMPP_MIGRATE_ALLOW_PRODUCTION_READS=1</code>.</p>
+              <p id="allow-production-readonly-hint" class="field-hint checkbox-hint">Enable this <em>or</em> set <code>XAMPP_MIGRATE_ALLOW_PRODUCTION_READS=1</code> before starting the app (authorizing above is simpler).</p>
               <div class="checkbox-row danger">
                 <input id="allow-production-cutover" type="checkbox" aria-describedby="allow-production-cutover-hint" />
                 <label for="allow-production-cutover">Allow production cutover writes</label>
               </div>
               <p id="allow-production-cutover-hint" class="field-hint checkbox-hint">Also needs <code>XAMPP_MIGRATE_ALLOW_PRODUCTION_WRITES=1</code>.</p>
             </details>
+
+            <div id="weak-baseline-banner" class="callout" hidden role="status">
+              <p class="hint">
+                The health baseline had no working site URLs from automatic probes. List the URLs you care about
+                (one per line), save them, then use <strong>Accept weak baseline</strong>. After cutover, every
+                listed URL must answer HTTP 2xx/3xx.
+              </p>
+              <div class="field">
+                <label for="wizard-health-probes">Site URLs to verify after cutover</label>
+                <textarea
+                  id="wizard-health-probes"
+                  rows="3"
+                  spellcheck="false"
+                  aria-describedby="wizard-health-probes-hint"
+                ></textarea>
+                <p id="wizard-health-probes-hint" class="field-hint">
+                  Saved to <code>cutover-wizard/health-probes.json</code> under your work root.
+                </p>
+              </div>
+              <div class="action-row">
+                <button type="button" id="btn-wizard-save-health-probes" class="secondary">Save probe URLs</button>
+                <button type="button" id="btn-wizard-weak-baseline" class="secondary">Accept weak baseline</button>
+              </div>
+            </div>
 
             <h3 class="block-title stage-title"><span class="seq-num" aria-hidden="true">3</span> Run the steps, one at a time</h3>
             <p class="hint stage-hint">Run the step marked Current, read its result, then run the next one. A step that fails stays current so you can fix the problem and run it again.</p>

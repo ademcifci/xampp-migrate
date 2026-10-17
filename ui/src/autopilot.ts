@@ -94,7 +94,11 @@ type ConfigDifferencesResult = {
 };
 
 type KnownRelease = { version: string };
-type DiscoveredRelease = { version: string };
+
+type DiscoveredRelease = {
+  version: string;
+  sourceforge_md5: string | null;
+};
 
 type PageId =
   | "welcome"
@@ -195,6 +199,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
   let wpScannedFor = "";
   let wpScanning = false;
   let pinnedVersions = new Set<string>();
+  let cachedOnlineReleases: DiscoveredRelease[] = [];
   let versionsLoaded = false;
 
   let busy = false;
@@ -415,9 +420,15 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     if (versionsLoaded && !online) return;
     const pinned = await invoke<KnownRelease[]>("list_known_releases");
     pinnedVersions = new Set(pinned.map((p) => p.version));
-    const versions = online
-      ? (await invoke<DiscoveredRelease[]>("list_available_releases_online")).map((d) => d.version)
-      : pinned.map((p) => p.version);
+    let versions: string[];
+    if (online) {
+      cachedOnlineReleases = await invoke<DiscoveredRelease[]>(
+        "list_available_releases_online",
+      );
+      versions = cachedOnlineReleases.map((d) => d.version);
+    } else {
+      versions = pinned.map((p) => p.version);
+    }
     const select = $("ap-version") as HTMLSelectElement;
     const wanted = select.value || current().staged_version;
     select.replaceChildren();
@@ -1280,9 +1291,19 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
       cancelLabel: "Cancel",
     });
     if (!ok) return;
+    const entry = cachedOnlineReleases.find((d) => d.version === version);
+    let withoutFeedMd5 = false;
+    if (entry && !entry.sourceforge_md5) {
+      const okMd5 = await ask(
+        `SourceForge did not publish an MD5 for XAMPP ${version}. Pin on the locally computed SHA256 only if you have verified this is the official build. Continue?`,
+        { title: "No feed MD5", kind: "warning", okLabel: "Pin anyway", cancelLabel: "Cancel" },
+      );
+      if (!okMd5) return;
+      withoutFeedMd5 = true;
+    }
     setBusy(true, `Downloading XAMPP ${version}…`);
     try {
-      await invoke("pin_release_cmd", { version, approve: true });
+      await invoke("pin_release_cmd", { version, approve: true, withoutFeedMd5 });
       await loadVersions(true);
     } catch (e) {
       setFieldError("ap-version", `Couldn't pin ${version}: ${String(e)}`);

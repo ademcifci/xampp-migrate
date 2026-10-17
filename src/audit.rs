@@ -123,6 +123,18 @@ pub fn run_audit_with_password(
         message: format!("Work root: {}", layout.work_root.display()),
     });
 
+    let cold_marker = work_root.join("mysql-data-recovery").join("ibdata1");
+    if !cold_marker.is_file() {
+        findings.push(Finding {
+            severity: FindingSeverity::Warn,
+            area: "cutover".into(),
+            message: "No cold MariaDB snapshot yet (mysql-data-recovery/ibdata1). Live cutover restores \
+                      mysql/data from a cold copy taken while MariaDB is stopped — run the wizard Cold DB \
+                      snapshot step (or copy the datadir manually) before promoting; SQL dumps alone are not enough."
+                .into(),
+        });
+    }
+
     if workflow.blockers.is_empty() {
         workflow.advance_to(crate::phase::Phase::Plan);
     }

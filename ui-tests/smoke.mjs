@@ -1103,6 +1103,15 @@ async function testAdvancedLayoutAndResults(browser) {
       case "list_known_releases":
       case "cutover_wizard_list_steps":
         return [];
+      case "run_discover_and_audit_cmd":
+        return {
+          install: { root: "D:\\xampp" },
+          audit: {
+            report_path: "audit.json",
+            findings: [{ severity: "Warn", area: "php", message: "short_open_tag is on" }],
+            blockers: [],
+          },
+        };
       case "run_audit_cmd":
         return { report_path: "audit.json", findings: [{ severity: "Warn", area: "php", message: "short_open_tag is on" }], blockers: [] };
       case "run_validate_cmd":

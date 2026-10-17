@@ -46,7 +46,14 @@ fn prepared(tag: &str) -> Fixture {
     std::fs::create_dir_all(work.join("cutover-wizard/promotion-preview/9.9.9")).unwrap();
 
     let mut session =
-        start_session(work.clone(), production.clone(), "9.9.9".into(), rollback.clone(), false, false).unwrap();
+        start_session(work.clone(), production.clone(), "9.9.9".into(), rollback.clone(), false).unwrap();
+    session.history.push(StepRecord {
+        step: WizardStepId::RunGates,
+        outcome: StepOutcome::Completed,
+        at: Utc::now(),
+        summary: "fixture".into(),
+        report_path: None,
+    });
     session.history.push(StepRecord {
         step: WizardStepId::AssemblyPreview,
         outcome: StepOutcome::Completed,
@@ -54,7 +61,7 @@ fn prepared(tag: &str) -> Fixture {
         summary: "fixture".into(),
         report_path: None,
     });
-    save_session(&session).unwrap();
+    save_session(&mut session).unwrap();
     let diff = xampp_migrate::config_diff::ConfigDifferences::default();
     xampp_migrate::config_diff::save(&diff, &work.join("cutover-wizard").join("config-differences.json")).unwrap();
 
@@ -122,7 +129,6 @@ fn a_reset_session_is_refused_before_anything_runs() {
         session.production_root,
         "9.9.9".into(),
         session.rollback_root,
-        false,
         false,
     )
     .unwrap();

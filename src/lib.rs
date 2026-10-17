@@ -16,6 +16,7 @@ pub mod health;
 pub mod jobs;
 pub mod manifest;
 pub mod phase;
+pub mod path_defaults;
 pub mod path_rewrite;
 pub mod plan;
 pub mod ports;
@@ -36,6 +37,21 @@ pub mod work_root_guard;
 pub mod safety_io;
 pub mod file_inventory;
 pub mod owned_process;
+pub mod platform;
 mod test_secret;
 
 pub use error::{MigrateError, Result};
+
+use std::path::PathBuf;
+
+/// Default workspace on Windows (`%LOCALAPPDATA%\xampp-migrate-work`).
+pub fn default_work_root() -> PathBuf {
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        return PathBuf::from(local).join("xampp-migrate-work");
+    }
+    PathBuf::from(r"C:\xampp-migrate-work")
+}
+
+pub use path_defaults::{
+    default_config_target_root, default_rollback_root, resolve_rollback_root,
+};

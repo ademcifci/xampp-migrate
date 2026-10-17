@@ -1,3 +1,6 @@
+#[cfg(not(target_os = "windows"))]
+compile_error!("xampp-migrate supports Windows only");
+
 use clap::{Parser, Subcommand};
 use std::path::{Path, PathBuf};
 
@@ -20,7 +23,8 @@ use xampp_migrate::cutover::{
 };
 use xampp_migrate::cutover_wizard::{
     ensure_session, list_step_descriptions, load_session, parse_step_id, production_reads_allowed,
-    production_writes_allowed, run_step, start_session, write_default_profile, WizardContext,
+    production_writes_allowed, run_step_with_options, start_session, write_default_profile,
+    RunStepOptions, WizardContext,
 };
 use xampp_migrate::rehearse::{run_rehearsal, RehearseOptions};
 use xampp_migrate::release::load_known_releases;
@@ -41,12 +45,20 @@ struct Cli {
     #[arg(long, global = true)]
     xampp_root: Option<PathBuf>,
 
-    /// Workspace for backups, reports, and staged installs
-    #[arg(long, global = true, default_value = r"D:\xampp-migrate-work")]
-    work_root: PathBuf,
+    /// Workspace for backups, reports, and staged installs (default: %LOCALAPPDATA%\xampp-migrate-work)
+    #[arg(long, global = true)]
+    work_root: Option<PathBuf>,
 
     #[command(subcommand)]
     command: Commands,
+}
+
+impl Cli {
+    fn resolved_work_root(&self) -> PathBuf {
+        self.work_root
+            .clone()
+            .unwrap_or_else(xampp_migrate::default_work_root)
+    }
 }
 
 #[derive(Subcommand)]
@@ -107,8 +119,9 @@ enum Commands {
     ConfigPackage {
         #[arg(long, default_value = "8.2.12")]
         staged_version: String,
-        #[arg(long, default_value = "D:/xampp")]
-        target_root: String,
+        /// Final XAMPP path after cutover (default: detected or --xampp-root production root)
+        #[arg(long)]
+        target_root: Option<String>,
     },
     /// Isolated test stack on staged XAMPP (ports 8080 / 3307)
     Test {
@@ -124,8 +137,9 @@ enum Commands {
     Rehearse {
         #[arg(long, default_value = "8.2.12")]
         staged_version: String,
-        #[arg(long, default_value = r"D:\xampp-original")]
-        rollback_root: PathBuf,
+        /// Where production is moved during cutover (default: sibling `{xampp}-original` on same drive)
+        #[arg(long)]
+        rollback_root: Option<PathBuf>,
     },
     /// Cutover planning, gates, and safe pre-cutover actions
     Cutover {
@@ -155,6 +169,10 @@ enum ReleaseCommands {
         /// what would be pinned)
         #[arg(long)]
         approve: bool,
+        /// Allow `--approve` when the SourceForge feed did not publish an MD5
+        /// (pin trusts the locally computed SHA256 only).
+        #[arg(long)]
+        without_feed_md5: bool,
     },
 }
 
@@ -164,15 +182,15 @@ enum CutoverCommands {
     Plan {
         #[arg(long, default_value = "8.2.12")]
         staged_version: String,
-        #[arg(long, default_value = r"D:\xampp-original")]
-        rollback_root: PathBuf,
+        #[arg(long)]
+        rollback_root: Option<PathBuf>,
     },
     /// Blocking/review gate checklist for cutover
     Gates {
         #[arg(long, default_value = "8.2.12")]
         staged_version: String,
-        #[arg(long, default_value = r"D:\xampp-original")]
-        rollback_root: PathBuf,
+        #[arg(long)]
+        rollback_root: Option<PathBuf>,
     },
     /// Export sc.exe service config to work_root/service-backup
     BackupServices {
@@ -185,8 +203,8 @@ enum CutoverCommands {
     Execute {
         #[arg(long, default_value = "8.2.12")]
         staged_version: String,
-        #[arg(long, default_value = r"D:\xampp-original")]
-        rollback_root: PathBuf,
+        #[arg(long)]
+        rollback_root: Option<PathBuf>,
         #[arg(long)]
         approve: bool,
     },
@@ -210,8 +228,8 @@ enum WizardCommands {
     Start {
         #[arg(long, default_value = "8.2.12")]
         staged_version: String,
-        #[arg(long, default_value = r"D:\xampp-original")]
-        rollback_root: PathBuf,
+        #[arg(long)]
+        rollback_root: Option<PathBuf>,
         #[arg(long)]
         allow_production_reads: bool,
         #[arg(long)]
@@ -230,10 +248,26 @@ enum WizardCommands {
     Run {
         #[arg(long)]
         step: Option<String>,
+        /// With `--step`, allow running a step other than the session's current step
+        /// (pre-flight RunGates must still be completed in this session).
+        #[arg(long)]
+        force_step: bool,
         #[arg(long)]
         allow_production_reads: bool,
         #[arg(long)]
         allow_production_cutover: bool,
+    },
+    /// Acknowledge a weak HTTP health baseline so Promote can proceed (DB-only regressions).
+    AcknowledgeWeakBaseline,
+    /// Show autopilot/wizard lock files under work_root
+    LockStatus,
+    /// Remove stale work-root lock files (or --force when sure no other instance is running)
+    BreakLock {
+        #[arg(long)]
+        force: bool,
+        /// `autopilot-run.lock` or `cutover-wizard-session.lock` (default: both when safe)
+        #[arg(long)]
+        lock_file: Option<String>,
     },
 }
 
@@ -319,8 +353,10 @@ enum WordpressCommands {
 }
 
 fn main() -> anyhow::Result<()> {
+    xampp_migrate::platform::ensure_windows();
     let cli = Cli::parse();
-    warn_on_drive_mismatch(&cli);
+    let work_root = cli.resolved_work_root();
+    warn_on_drive_mismatch(&cli, &work_root);
 
     match cli.command {
         Commands::Phases => {
@@ -337,8 +373,8 @@ fn main() -> anyhow::Result<()> {
             println!("{}", serde_json::to_string_pretty(&install)?);
         }
         Commands::Audit => {
-            let report = run_audit(cli.xampp_root.as_deref(), &cli.work_root)?;
-            let path = write_audit_report(&report, &cli.work_root)?;
+            let report = run_audit(cli.xampp_root.as_deref(), &work_root)?;
+            let path = write_audit_report(&report, &work_root)?;
             println!("Audit report: {}", path.display());
             for f in &report.findings {
                 println!("[{}] {} — {}", severity_label(&f.severity), f.area, f.message);
@@ -350,8 +386,8 @@ fn main() -> anyhow::Result<()> {
         }
         Commands::Plan => {
             let install = discover(cli.xampp_root.as_deref())?;
-            let plan = MigrationPlan::from_install(&install, &cli.work_root);
-            let path = plan.save(&cli.work_root)?;
+            let plan = MigrationPlan::from_install(&install, &work_root);
+            let path = plan.save(&work_root)?;
             println!("Migration plan: {}", path.display());
             println!("Next recommended phase: {}", plan.next_recommended_phase().label());
         }
@@ -367,13 +403,13 @@ fn main() -> anyhow::Result<()> {
             // run_backup falls back to it internally.
             let manifest = run_backup(BackupOptions {
                 xampp_root: cli.xampp_root,
-                work_root: cli.work_root.clone(),
+                work_root: work_root.clone(),
                 databases: database,
                 exclude_databases: exclude_database,
                 skip_file_copy,
                 db_password: None,
             })?;
-            let backup_dir = latest_backup_dir(&cli.work_root)
+            let backup_dir = latest_backup_dir(&work_root)
                 .ok_or_else(|| anyhow::anyhow!("backup dir not found after backup completed"))?;
             println!("Backup folder: {}", backup_dir.display());
             println!("Summary: {}", manifest.summary_label());
@@ -387,7 +423,7 @@ fn main() -> anyhow::Result<()> {
         }
         Commands::Verify { backup_path } => {
             let dir = backup_path
-                .or_else(|| latest_backup_dir(&cli.work_root))
+                .or_else(|| latest_backup_dir(&work_root))
                 .ok_or_else(|| anyhow::anyhow!("no backup folder; pass --backup-path"))?;
             let report = verify_backup(&dir);
             println!("{}", serde_json::to_string_pretty(&report)?);
@@ -404,7 +440,7 @@ fn main() -> anyhow::Result<()> {
             force,
         } => {
             let report = run_stage(StageOptions {
-                work_root: cli.work_root.clone(),
+                work_root: work_root.clone(),
                 version,
                 archive_path,
                 backup_path,
@@ -431,7 +467,7 @@ fn main() -> anyhow::Result<()> {
                 .ok_or_else(|| anyhow::anyhow!("could not detect XAMPP root; pass --xampp-root"))?;
             let report = run_prepare(PrepareOptions {
                 source_root: source,
-                work_root: cli.work_root.clone(),
+                work_root: work_root.clone(),
                 staged_version,
                 backup_path,
             })?;
@@ -452,10 +488,18 @@ fn main() -> anyhow::Result<()> {
             staged_version,
             target_root,
         } => {
+            let production = cli
+                .xampp_root
+                .or_else(|| discover(None).ok().map(|i| i.root))
+                .ok_or_else(|| anyhow::anyhow!("could not detect XAMPP root; pass --xampp-root"))?;
+            let target = target_root
+                .map(|t| t.trim().to_string())
+                .filter(|t| !t.is_empty())
+                .unwrap_or_else(|| xampp_migrate::default_config_target_root(&production));
             let manifest = build_config_package(ConfigPackageOptions {
-                work_root: cli.work_root.clone(),
+                work_root: work_root.clone(),
                 staged_version,
-                target_xampp_root: target_root,
+                target_xampp_root: target,
             })?;
             println!("Config package: {}", manifest.package_dir.display());
             println!("Files: {}", manifest.files_written.join(", "));
@@ -470,25 +514,25 @@ fn main() -> anyhow::Result<()> {
                 .ok_or_else(|| anyhow::anyhow!("pass --xampp-root for test commands"))?;
             match command {
                 TestCommands::Isolate { staged_version } => {
-                    let r = run_isolate(&cli.work_root, &staged_version, &production)?;
+                    let r = run_isolate(&work_root, &staged_version, &production)?;
                     println!("Isolated staged tree: {}", r.staged_root.display());
                     println!("Report: {}", r.report_path.display());
                 }
                 TestCommands::Validate { staged_version } => {
-                    let r = run_validate(&cli.work_root, &staged_version, &production)?;
+                    let r = run_validate(&work_root, &staged_version, &production)?;
                     println!("Validation passed: {}", r.report_path.display());
                 }
                 TestCommands::DbInit { staged_version } => {
-                    let r = init_test_database(&cli.work_root, &staged_version, &production)?;
+                    let r = init_test_database(&work_root, &staged_version, &production)?;
                     println!("Test DB data: {}", r.data_dir.display());
                     println!("Config: {}", r.config_file.display());
                 }
                 TestCommands::DbStart { staged_version } => {
-                    let pid = start_test_database(&cli.work_root, &staged_version)?;
+                    let pid = start_test_database(&work_root, &staged_version)?;
                     println!("MariaDB test server started (pid {}) on port 3307", pid);
                 }
                 TestCommands::DbStop { staged_version } => {
-                    stop_test_database(&cli.work_root, &staged_version)?;
+                    stop_test_database(&work_root, &staged_version)?;
                     println!("Stop signal sent to test MariaDB");
                 }
                 TestCommands::DbImport {
@@ -496,11 +540,11 @@ fn main() -> anyhow::Result<()> {
                     backup_path,
                 } => {
                     let dir = backup_path
-                        .or_else(|| latest_backup_dir(&cli.work_root))
+                        .or_else(|| latest_backup_dir(&work_root))
                         .ok_or_else(|| anyhow::anyhow!("no backup folder"))?;
                     let pw = std::env::var("XAMPP_MIGRATE_DB_PASSWORD").ok();
                     let names = import_backup_sql(
-                        &cli.work_root,
+                        &work_root,
                         &staged_version,
                         &dir,
                         pw.as_deref(),
@@ -508,7 +552,7 @@ fn main() -> anyhow::Result<()> {
                     println!("Imported {} database(s): {}", names.len(), names.join(", "));
                 }
                 TestCommands::ApacheSmoke { staged_version } => {
-                    let r = apache_smoke_test(&cli.work_root, &staged_version)?;
+                    let r = apache_smoke_test(&work_root, &staged_version)?;
                     println!("URL: {}", r.url);
                     if !r.body_matches {
                         anyhow::bail!("Apache smoke test failed");
@@ -527,14 +571,14 @@ fn main() -> anyhow::Result<()> {
                     let htdocs = if live {
                         discover(cli.xampp_root.as_deref())?.htdocs
                     } else {
-                        staged_xampp_root(&cli.work_root, &staged_version).join("htdocs")
+                        staged_xampp_root(&work_root, &staged_version).join("htdocs")
                     };
                     let blocked = if blocked_database.is_empty() {
-                        blocked_from_plan(&cli.work_root)
+                        blocked_from_plan(&work_root)
                     } else {
                         blocked_database
                     };
-                    let report = scan_wordpress_sites(&htdocs, &cli.work_root, &blocked)?;
+                    let report = scan_wordpress_sites(&htdocs, &work_root, &blocked)?;
                     println!("WordPress scan: {}", report.report_path.display());
                     println!("{} site(s) found", report.sites.len());
                     for site in &report.sites {
@@ -552,7 +596,7 @@ fn main() -> anyhow::Result<()> {
                 } => {
                     let pw = std::env::var("XAMPP_MIGRATE_DB_PASSWORD").ok();
                     let rows = rollout_readiness(
-                        &cli.work_root,
+                        &work_root,
                         &staged_version,
                         site.as_deref(),
                         pw.as_deref(),
@@ -574,7 +618,7 @@ fn main() -> anyhow::Result<()> {
                 } => {
                     let pw = std::env::var("XAMPP_MIGRATE_DB_PASSWORD").ok();
                     let report = configure_site_db(
-                        &cli.work_root,
+                        &work_root,
                         &staged_version,
                         &site,
                         approve,
@@ -591,7 +635,7 @@ fn main() -> anyhow::Result<()> {
                     approve,
                 } => {
                     let report =
-                        prepare_rollout_http(&cli.work_root, &staged_version, &site, approve)?;
+                        prepare_rollout_http(&work_root, &staged_version, &site, approve)?;
                     println!("URL: {}", report.url);
                     println!("Report: {}", report.report_dir.display());
                     if !approve {
@@ -599,8 +643,8 @@ fn main() -> anyhow::Result<()> {
                     }
                 }
                 WordpressCommands::InitCatalog => {
-                    let catalog = load_catalog(&cli.work_root);
-                    let path = cli.work_root.join("wordpress-rollout-catalog.json");
+                    let catalog = load_catalog(&work_root);
+                    let path = work_root.join("wordpress-rollout-catalog.json");
                     std::fs::write(&path, serde_json::to_string_pretty(&catalog)?)?;
                     println!("Wrote {}", path.display());
                 }
@@ -611,11 +655,11 @@ fn main() -> anyhow::Result<()> {
                 .xampp_root
                 .or_else(|| discover(None).ok().map(|i| i.root))
                 .ok_or_else(|| anyhow::anyhow!("pass --xampp-root"))?;
-            let opts = |staged_version: String, rollback_root: PathBuf| CutoverOptions {
-                work_root: cli.work_root.clone(),
+            let opts = |staged_version: String, rollback_root: Option<PathBuf>| CutoverOptions {
+                work_root: work_root.clone(),
                 production_root: production.clone(),
                 staged_version,
-                rollback_root,
+                rollback_root: resolve_rollback_cli(&production, rollback_root),
             };
             match command {
                 CutoverCommands::Plan {
@@ -648,7 +692,7 @@ fn main() -> anyhow::Result<()> {
                     }
                 }
                 CutoverCommands::BackupServices { service } => {
-                    let report = run_backup_services(&cli.work_root, Some(&production), service)?;
+                    let report = run_backup_services(&work_root, Some(&production), service)?;
                     println!("Service backup: {}", report.backup_dir.display());
                     for s in &report.services {
                         println!("{} — {}", s.name, s.image_path);
@@ -660,7 +704,7 @@ fn main() -> anyhow::Result<()> {
                     approve,
                 } => {
                     execute_cutover(&opts(staged_version, rollback_root), approve)?;
-                    println!("Cutover execute is not automated; follow the plan.");
+                    println!("Use the cutover wizard or automatic upgrade mode to perform production steps.");
                 }
                 CutoverCommands::Wizard { command } => {
                     match command {
@@ -681,12 +725,12 @@ fn main() -> anyhow::Result<()> {
                             allow_production_cutover,
                             preserve_acls,
                         } => {
+                            let rollback = resolve_rollback_cli(&production, rollback_root);
                             let session = start_session(
-                                cli.work_root.clone(),
+                                work_root.clone(),
                                 production.clone(),
                                 staged_version,
-                                rollback_root,
-                                allow_production_cutover,
+                                rollback,
                                 preserve_acls,
                             )?;
                             println!("Wizard session started.");
@@ -699,20 +743,22 @@ fn main() -> anyhow::Result<()> {
                             }
                         }
                         WizardCommands::Status => {
-                            let session = load_session(&cli.work_root)
+                            let session = load_session(&work_root)
                                 .ok_or_else(|| anyhow::anyhow!("no session; run cutover wizard start"))?;
                             println!("{}", serde_json::to_string_pretty(&session)?);
                         }
                         WizardCommands::WriteProfile => {
-                            let path = write_default_profile(&cli.work_root)?;
+                            let path = write_default_profile(&work_root)?;
                             println!("Wrote {}", path.display());
                         }
                         WizardCommands::Run {
                             step,
+                            force_step,
                             allow_production_reads,
                             allow_production_cutover,
                         } => {
-                            let mut session = ensure_session(&cli.work_root)?;
+                            let mut session = ensure_session(&work_root)?;
+                            let explicit = step.is_some();
                             let step_id = match step {
                                 Some(name) => parse_step_id(&name)?,
                                 None => session.current_step,
@@ -724,9 +770,43 @@ fn main() -> anyhow::Result<()> {
                                 allow_production_reads,
                                 authorization: None,
                             };
-                            let report = run_step(&mut session, step_id, &ctx)?;
+                            let report = run_step_with_options(
+                                &mut session,
+                                step_id,
+                                &ctx,
+                                RunStepOptions {
+                                    explicit_step: explicit,
+                                    force_step,
+                                },
+                            )?;
                             println!("{}", serde_json::to_string_pretty(&report)?);
                             println!("Next step: {:?}", session.current_step);
+                        }
+                        WizardCommands::AcknowledgeWeakBaseline => {
+                            let mut session = ensure_session(&work_root)?;
+                            xampp_migrate::cutover_wizard::acknowledge_weak_health_baseline(
+                                &mut session,
+                            )?;
+                            println!("Weak health baseline acknowledged for this session.");
+                            println!("{}", serde_json::to_string_pretty(&session)?);
+                        }
+                        WizardCommands::LockStatus => {
+                            let rows = xampp_migrate::work_root_guard::work_root_lock_status(&work_root);
+                            println!("{}", serde_json::to_string_pretty(&rows)?);
+                        }
+                        WizardCommands::BreakLock { force, lock_file } => {
+                            let removed = xampp_migrate::work_root_guard::break_work_root_lock(
+                                &work_root,
+                                lock_file.as_deref(),
+                                force,
+                            )?;
+                            if removed.is_empty() {
+                                println!("No lock files removed.");
+                            } else {
+                                for path in &removed {
+                                    println!("Removed {}", path.display());
+                                }
+                            }
                         }
                     }
                 }
@@ -736,7 +816,7 @@ fn main() -> anyhow::Result<()> {
             ReleaseCommands::List { online } => {
                 if online {
                     let discovered = fetch_available_versions()?;
-                    let pinned = load_known_releases(&cli.work_root);
+                    let pinned = load_known_releases(&work_root);
                     println!("{:<10} {:>10} {:<10} ZIP", "VERSION", "SIZE(MB)", "PINNED");
                     for r in &discovered {
                         let is_pinned = pinned.iter().any(|p| p.version == r.version);
@@ -754,7 +834,7 @@ fn main() -> anyhow::Result<()> {
                     }
                     println!("\nUnpinned versions are not trusted by `stage` yet — run `release pin <version> --approve` first.");
                 } else {
-                    let pinned = load_known_releases(&cli.work_root);
+                    let pinned = load_known_releases(&work_root);
                     println!("{:<10} ZIP", "VERSION");
                     for r in &pinned {
                         println!("{:<10} {}", r.version, r.zip_name);
@@ -762,8 +842,13 @@ fn main() -> anyhow::Result<()> {
                     println!("\n(`release list --online` shows the live SourceForge list, including versions not yet pinned.)");
                 }
             }
-            ReleaseCommands::Pin { version, approve } => {
-                let report = pin_version(&cli.work_root, &version, approve)?;
+            ReleaseCommands::Pin {
+                version,
+                approve,
+                without_feed_md5,
+            } => {
+                let report =
+                    pin_version(&work_root, &version, approve, without_feed_md5)?;
                 println!("Archive: {}", report.archive_path.display());
                 println!("SHA256:  {}", report.sha256);
                 println!(
@@ -799,10 +884,10 @@ fn main() -> anyhow::Result<()> {
                 .or_else(|| discover(None).ok().map(|i| i.root))
                 .ok_or_else(|| anyhow::anyhow!("pass --xampp-root"))?;
             let report = run_rehearsal(RehearseOptions {
-                work_root: cli.work_root.clone(),
-                production_root: production,
+                work_root: work_root.clone(),
+                production_root: production.clone(),
                 staged_version,
-                rollback_root,
+                rollback_root: resolve_rollback_cli(&production, rollback_root),
             })?;
             println!("Decision: {}", report.decision);
             println!("Report: {}", report.report_path.display());
@@ -838,14 +923,19 @@ fn severity_label(s: &xampp_migrate::manifest::FindingSeverity) -> &'static str 
 }
 
 /// Catches the most common footgun around this tool's hardcoded Windows
-/// drive-letter defaults (`D:\xampp-migrate-work`, `D:\xampp-original`):
+/// work-root on a different drive than XAMPP when paths were left implicit:
 /// silently writing backups/rollback state to a different drive than the
 /// one XAMPP is actually installed on. Cheap (only `Path::is_dir()` checks
 /// against the same `COMMON_ROOTS` list `discover` already uses for its
 /// fast path — no subprocess spawns) and advisory only: it never changes
 /// `--work-root`/`--rollback-root`, just makes the mismatch visible instead
 /// of a surprise days later when the backup folder isn't where expected.
-fn warn_on_drive_mismatch(cli: &Cli) {
+fn resolve_rollback_cli(production: &Path, rollback: Option<PathBuf>) -> PathBuf {
+    let configured = rollback.unwrap_or_default();
+    xampp_migrate::resolve_rollback_root(&configured, production)
+}
+
+fn warn_on_drive_mismatch(cli: &Cli, work_root: &Path) {
     let xampp_root = cli
         .xampp_root
         .clone()
@@ -855,7 +945,7 @@ fn warn_on_drive_mismatch(cli: &Cli) {
     let (Some(xampp_root), Some(xampp_drive), Some(work_drive)) = (
         xampp_root.clone(),
         xampp_root.as_deref().and_then(drive_letter),
-        drive_letter(&cli.work_root),
+        drive_letter(work_root),
     ) else {
         return;
     };
@@ -865,7 +955,7 @@ fn warn_on_drive_mismatch(cli: &Cli) {
             "note: XAMPP found at {} (drive {xampp_drive}:) but --work-root ({}) is on {work_drive}: \
              — pass --work-root (and --rollback-root, for cutover commands) explicitly if that split isn't intended",
             xampp_root.display(),
-            cli.work_root.display()
+            work_root.display()
         );
     }
 }

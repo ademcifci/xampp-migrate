@@ -93,6 +93,15 @@ impl WizardStepId {
         matches!(self, WizardStepId::ColdDbSnapshot | WizardStepId::ValidateProduction)
     }
 
+    /// HTTP/TCP probes against production (no filesystem writes).
+    pub fn reads_production_network(self) -> bool {
+        matches!(self, WizardStepId::CaptureHealthBaseline | WizardStepId::HealthCheck)
+    }
+
+    pub fn reads_production(self) -> bool {
+        self.reads_production_files() || self.reads_production_network()
+    }
+
     pub fn next(self) -> Option<WizardStepId> {
         let all = Self::all_in_order();
         let i = all.iter().position(|s| *s == self)?;
@@ -142,6 +151,15 @@ pub struct CutoverWizardSession {
     /// Set when the health baseline had no working HTTP URLs.
     #[serde(default)]
     pub health_baseline_weak: bool,
+    /// Whether MariaDB responded during the health baseline capture.
+    #[serde(default)]
+    pub health_baseline_db_ok: bool,
+    /// Operator accepted promoting with a weak HTTP baseline (HTTP regressions may not fail the run).
+    #[serde(default)]
+    pub weak_baseline_acknowledged: bool,
+    /// Incremented on every `save_session`; used to detect stale in-memory copies.
+    #[serde(default)]
+    pub revision: u64,
 }
 
 const SESSION_FILE: &str = "cutover-wizard-session.json";
@@ -172,7 +190,9 @@ pub fn load_session(work_root: &Path) -> Option<CutoverWizardSession> {
     candidates.into_iter().max_by_key(|session| (session.created_at, session.updated_at))
 }
 
-pub fn save_session(session: &CutoverWizardSession) -> Result<()> {
+pub fn save_session(session: &mut CutoverWizardSession) -> Result<()> {
+    session.revision += 1;
+    session.updated_at = Utc::now();
     let layout = WorkspaceLayout::new(session.work_root.clone());
     layout.ensure_dirs()?;
     let path = session_path(&session.work_root);
@@ -194,7 +214,6 @@ pub fn start_session(
     production_root: PathBuf,
     staged_version: String,
     rollback_root: PathBuf,
-    production_writes_enabled: bool,
     preserve_promote_acls: bool,
 ) -> Result<CutoverWizardSession> {
     crate::safety_io::separate(&production_root, &work_root)?;
@@ -209,21 +228,24 @@ pub fn start_session(
         &work_root,
         "start a cutover wizard session",
     )?;
-    let session = CutoverWizardSession {
+    let mut session = CutoverWizardSession {
         created_at: Utc::now(),
         updated_at: Utc::now(),
+        revision: 0,
         work_root,
         production_root,
         staged_version,
         rollback_root,
         current_step: WizardStepId::Initialize,
         history: Vec::new(),
-        production_writes_enabled,
+        production_writes_enabled: false,
         promote_live_completed: false,
         preserve_promote_acls,
         health_baseline_weak: false,
+        health_baseline_db_ok: false,
+        weak_baseline_acknowledged: false,
     };
-    save_session(&session)?;
+    save_session(&mut session)?;
     Ok(session)
 }
 
@@ -246,7 +268,6 @@ pub fn record_step(
         summary,
         report_path,
     });
-    session.updated_at = Utc::now();
     if advance {
         if let Some(next) = step.next() {
             session.current_step = next;
@@ -263,6 +284,31 @@ pub fn parse_step_id(name: &str) -> Result<WizardStepId> {
             "unknown wizard step '{name}'; use snake_case id (e.g. run_gates)"
         ))
     })
+}
+
+pub fn acknowledge_weak_health_baseline(session: &mut CutoverWizardSession) -> Result<()> {
+    if !session.health_baseline_weak {
+        return Err(MigrateError::GateBlocked(
+            "the health baseline is not weak; nothing to acknowledge".into(),
+        ));
+    }
+    if !session.health_baseline_db_ok {
+        return Err(MigrateError::GateBlocked(
+            "MariaDB was not responding in the baseline; fix production or capture a new baseline instead"
+                .into(),
+        ));
+    }
+    let probes = crate::health::configured_health_probe_urls(&session.work_root);
+    if probes.is_empty() {
+        return Err(MigrateError::GateBlocked(
+            "add at least one site URL to cutover-wizard/health-probes.json (or the GUI health probe list) \
+             before acknowledging a weak baseline — post-cutover health will require every listed URL to answer 2xx/3xx"
+                .into(),
+        ));
+    }
+    session.weak_baseline_acknowledged = true;
+    session.updated_at = Utc::now();
+    save_session(session)
 }
 
 pub fn ensure_session(work_root: &Path) -> Result<CutoverWizardSession> {
@@ -308,6 +354,7 @@ mod tests {
         CutoverWizardSession {
             created_at: Utc::now(),
             updated_at: Utc::now(),
+            revision: 0,
             work_root: PathBuf::from("W"),
             production_root: PathBuf::from("P"),
             staged_version: "8.2.12".into(),
@@ -318,6 +365,8 @@ mod tests {
             promote_live_completed: false,
             preserve_promote_acls: false,
             health_baseline_weak: false,
+            health_baseline_db_ok: false,
+            weak_baseline_acknowledged: false,
         }
     }
 
@@ -412,6 +461,7 @@ mod tests {
         CutoverWizardSession {
             created_at: Utc::now(),
             updated_at: Utc::now(),
+            revision: 0,
             work_root,
             production_root: PathBuf::from("P"),
             staged_version: "8.2.12".into(),
@@ -422,7 +472,36 @@ mod tests {
             promote_live_completed: false,
             preserve_promote_acls: false,
             health_baseline_weak: false,
+            health_baseline_db_ok: false,
+            weak_baseline_acknowledged: false,
         }
+    }
+
+    #[test]
+    fn weak_baseline_acknowledge_requires_configured_probe_urls() {
+        let mut session = temp_session("weak-ack", WizardStepId::CaptureHealthBaseline);
+        session.health_baseline_weak = true;
+        session.health_baseline_db_ok = true;
+        std::fs::create_dir_all(session.work_root.join("cutover-wizard")).unwrap();
+        let err = acknowledge_weak_health_baseline(&mut session).unwrap_err();
+        assert!(err.to_string().contains("health-probes.json"), "{err}");
+        crate::health::save_extra_health_urls(
+            &session.work_root,
+            &["http://127.0.0.1/".into()],
+        )
+        .unwrap();
+        acknowledge_weak_health_baseline(&mut session).unwrap();
+        assert!(session.weak_baseline_acknowledged);
+        let _ = std::fs::remove_dir_all(&session.work_root);
+    }
+
+    #[test]
+    fn save_session_bumps_revision() {
+        let mut session = temp_session("revision", WizardStepId::Initialize);
+        assert_eq!(session.revision, 0);
+        save_session(&mut session).unwrap();
+        assert_eq!(session.revision, 1);
+        let _ = std::fs::remove_dir_all(&session.work_root);
     }
 
     #[test]

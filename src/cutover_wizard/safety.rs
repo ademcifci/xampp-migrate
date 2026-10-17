@@ -140,17 +140,33 @@ pub fn require_production_writes(settings_flag: bool, action: &str) -> Result<()
     }
 }
 
-/// Lowercased path string with trailing separators trimmed, for the
-/// best-effort fallback comparison below (used only when canonicalize
-/// fails, e.g. the target doesn't exist yet).
-/// Returns true if `path` is under `production_root` (best-effort canonical compare).
-pub fn path_is_under_production(production_root: &Path, path: &Path) -> bool {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProductionPathRelation {
+    Under,
+    Outside,
+    Unknown,
+}
+
+pub fn production_path_relation(production_root: &Path, path: &Path) -> ProductionPathRelation {
     let prod = crate::safety_io::normalized(production_root).ok();
     let target = crate::safety_io::normalized(path).ok();
     match (prod, target) {
-        (Some(p), Some(t)) => t.starts_with(p),
-        _ => true, // an unclassifiable target must not pass a write guard
+        (Some(p), Some(t)) if t.starts_with(&p) => ProductionPathRelation::Under,
+        (Some(_), Some(_)) => ProductionPathRelation::Outside,
+        _ => ProductionPathRelation::Unknown,
     }
+}
+
+/// Lowercased path string with trailing separators trimmed, for the
+/// best-effort fallback comparison below (used only when canonicalize
+/// fails, e.g. the target doesn't exist yet).
+/// Returns true when `path` is definitely under `production_root`. Unresolvable
+/// paths return false — use `production_path_relation` when fail-closed is needed.
+pub fn path_is_under_production(production_root: &Path, path: &Path) -> bool {
+    matches!(
+        production_path_relation(production_root, path),
+        ProductionPathRelation::Under
+    )
 }
 
 pub fn assert_target_not_production(
@@ -158,8 +174,18 @@ pub fn assert_target_not_production(
     target: &Path,
     settings_flag: bool,
 ) -> Result<()> {
-    if path_is_under_production(production_root, target) {
-        require_production_writes(settings_flag, "Writing under the production XAMPP root")?;
+    match production_path_relation(production_root, target) {
+        ProductionPathRelation::Under => {
+            require_production_writes(settings_flag, "Writing under the production XAMPP root")?;
+        }
+        ProductionPathRelation::Outside => {}
+        ProductionPathRelation::Unknown => {
+            return Err(MigrateError::GateBlocked(
+                "could not resolve the target path against the production root; fix the path \
+                 or enable production writes if this location is definitely under production"
+                    .into(),
+            ));
+        }
     }
     Ok(())
 }
@@ -190,6 +216,7 @@ mod tests {
         CutoverWizardSession {
             created_at: Utc::now(),
             updated_at: Utc::now(),
+            revision: 0,
             work_root: PathBuf::from(r"W:\work"),
             production_root: PathBuf::from(production),
             staged_version: "9.9.9".into(),
@@ -200,6 +227,8 @@ mod tests {
             promote_live_completed: false,
             preserve_promote_acls: false,
             health_baseline_weak: false,
+            health_baseline_db_ok: false,
+            weak_baseline_acknowledged: false,
         }
     }
 
@@ -256,5 +285,13 @@ mod tests {
         let prod = Path::new(r"D:\xampp-does-not-exist");
         let target = Path::new(r"D:\xampp-does-not-exist\htdocs\site");
         assert!(path_is_under_production(prod, target));
+    }
+
+    #[test]
+    fn unresolvable_path_is_unknown_not_outside() {
+        assert_eq!(
+            production_path_relation(Path::new(""), Path::new("")),
+            ProductionPathRelation::Unknown
+        );
     }
 }

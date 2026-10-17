@@ -598,8 +598,12 @@ fn mysql_query_as_user(
         "-e",
         sql,
     ]);
-    cmd.env("MYSQL_PWD", password);
+    cmd.env_remove("MYSQL_PWD");
+    let defaults = crate::production_endpoints::MysqlClientDefaults::write(password)
+        .map_err(|e| MigrateError::Other(e.to_string()))?;
+    cmd.arg(format!("--defaults-extra-file={}", defaults.path().display()));
     let out = cmd.output().map_err(|e| MigrateError::Other(e.to_string()))?;
+    drop(defaults);
     if !out.status.success() {
         return Err(MigrateError::Other(
             String::from_utf8_lossy(&out.stderr).to_string(),

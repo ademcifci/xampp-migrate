@@ -100,7 +100,7 @@ impl CutoverTask {
     /// Whether a live run must actually do this step, not dry-run it.
     fn must_go_live(self) -> bool {
         let step = self.wizard_step();
-        step.touches_production() || step.reads_production_files()
+        step.touches_production() || step.reads_production()
     }
 }
 
@@ -431,14 +431,32 @@ pub fn finalize_with(work_root: &Path, delete_old_install: bool) -> Result<()> {
     if delete_old_install {
         let old = run.inputs.rollback_root.clone();
         let prod = &run.inputs.production_root;
-        let looks_wrong = old == *prod
-            || crate::cutover_wizard::path_is_under_production(prod, &old)
-            || crate::cutover_wizard::path_is_under_production(&old, prod)
-            || crate::cutover_wizard::path_is_under_production(&old, &run.inputs.work_root);
-        if looks_wrong {
+        let work = &run.inputs.work_root;
+        use crate::cutover_wizard::ProductionPathRelation;
+        let mut reasons: Vec<String> = Vec::new();
+        if old == *prod {
+            reasons.push("same path as production".into());
+        }
+        for (label, relation) in [
+            ("rollback vs production", crate::cutover_wizard::production_path_relation(prod, &old)),
+            ("production vs rollback", crate::cutover_wizard::production_path_relation(&old, prod)),
+        ] {
+            match relation {
+                ProductionPathRelation::Under => reasons.push(format!("{label}: nested inside the other")),
+                ProductionPathRelation::Unknown => reasons.push(format!(
+                    "{label}: could not verify paths are separate — fix paths or delete manually"
+                )),
+                ProductionPathRelation::Outside => {}
+            }
+        }
+        if crate::safety_io::paths_overlap_by_prefix(&old, work).unwrap_or(true) {
+            reasons.push("overlaps the work folder".into());
+        }
+        if !reasons.is_empty() {
             return Err(MigrateError::GateBlocked(format!(
-                "not deleting {}: it overlaps the XAMPP or work folder",
-                old.display()
+                "not deleting {}: {}",
+                old.display(),
+                reasons.join("; ")
             )));
         }
         if old.exists() {
@@ -613,7 +631,7 @@ mod tests {
             Ok(StepRunReport {
                 step,
                 summary: "ok".into(),
-                dry_run: !live && (step.touches_production() || step.reads_production_files()),
+                dry_run: !live && (step.touches_production() || step.reads_production()),
                 skipped: false,
                 report_path: None,
                 planned_commands: vec![],
@@ -688,7 +706,6 @@ mod tests {
             "9.9.9".into(),
             inputs.rollback_root.clone(),
             false,
-            false,
         )
         .unwrap();
         let mut run = AutopilotRun::new(inputs);
@@ -741,9 +758,10 @@ mod tests {
         assert!(err.to_string().contains("ran as a dry run"), "{err}");
         let c = f.cutover();
         assert_eq!(c.state, CutoverState::Failed);
-        assert_eq!(c.record(CutoverTask::StopProductionServices).status, TaskStatus::Failed);
-        // Stopping was attempted, so the services are brought back.
-        assert_eq!(exec.restarts.get(), 1);
+        assert_eq!(c.record(CutoverTask::CaptureHealthBaseline).status, TaskStatus::Failed);
+        assert_eq!(c.record(CutoverTask::StopProductionServices).status, TaskStatus::Pending);
+        // Failure is before production services are stopped.
+        assert_eq!(exec.restarts.get(), 0);
     }
 
     #[test]

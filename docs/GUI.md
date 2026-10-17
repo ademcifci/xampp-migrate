@@ -3,6 +3,7 @@
 ## Prerequisites
 
 - Windows 10/11
+- Standard Windows XAMPP with Apache/MariaDB registered as Windows services (**not** portable XAMPP)
 - [Rust](https://rustup.rs/)
 - [Node.js](https://nodejs.org/) 20+ (you have npm)
 - [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/) (usually preinstalled on Windows 11)

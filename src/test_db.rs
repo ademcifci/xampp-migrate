@@ -5,7 +5,7 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use crate::error::{MigrateError, Result};
-use crate::jobs::robocopy_mirror;
+use crate::jobs::robocopy_mirror_scoped;
 use crate::manifest::WorkspaceLayout;
 use crate::ports::{assert_ports_free, is_port_free};
 use crate::stage::staged_xampp_root;
@@ -85,7 +85,7 @@ pub fn init_test_database(
 
     let log = root.join("init-robocopy.log");
     crate::safety_io::atomic_write(&seed_marker, b"owned disposable database")?;
-    robocopy_mirror(&seed, &target, &log)?;
+    robocopy_mirror_scoped(&seed, &target, &log, Some(work_root))?;
 
     if !target.join("mysql").is_dir() {
         return Err(MigrateError::Other(

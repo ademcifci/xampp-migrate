@@ -67,6 +67,13 @@ pub fn run_preflight(inputs: &AutopilotInputs, secrets: &Secrets) -> Result<Pref
         return Ok(PreflightReport { checks });
     }
     checks.push(folders_check(inputs));
+    checks.push(PreflightCheck::new(
+        "production_reads",
+        "Production folder access",
+        CheckStatus::Pass,
+        "Preparation reads your XAMPP folder for audit, backup, and downtime estimates; \
+         it does not modify production until you authorize cutover.",
+    ));
 
     crate::jobs::report_progress("Checking ports");
     let ours = OurTestStack {
@@ -320,9 +327,11 @@ pub fn services_check(services: &[ServiceInfo], production_root: &Path) -> Prefl
         PreflightCheck::new(
             "services",
             "Windows services",
-            CheckStatus::Warn,
+            CheckStatus::Fail,
             format!(
-                "No Windows services run from {}. Preparation can be inspected, but a live service cutover requires verified registrations or explicit manual service management; unrelated stock names will not be used.",
+                "No Windows services run from {}. Portable XAMPP is not supported — use the standard \
+                 Windows XAMPP installer so Apache and MariaDB are registered as services for this \
+                 folder. Unrelated stock service names are never used.",
                 production_root.display()
             ),
         )
@@ -505,7 +514,7 @@ mod tests {
         let c = services_check(&services, Path::new(r"D:\xampp"));
         assert_eq!(c.status, CheckStatus::Pass);
         assert_eq!(c.detail, "Found Apache2.4, mysql");
-        assert_eq!(services_check(&services, Path::new(r"E:\xampp")).status, CheckStatus::Warn);
+        assert_eq!(services_check(&services, Path::new(r"E:\xampp")).status, CheckStatus::Fail);
     }
 
     #[test]

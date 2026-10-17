@@ -1,11 +1,13 @@
 # Feature matrix
 
-## v0.7.2 (current)
+## v0.7.3 (current)
 
 | Capability | Status |
 |------------|--------|
+| Standard Windows XAMPP (Apache + MariaDB as Windows services for the install folder) | Supported |
+| Portable XAMPP | **Not supported** |
 | CLI: discover, audit, plan, backup, verify, stage, prepare, config-package | Done |
-| CLI: `release list` / `release pin` (live SourceForge discovery, SHA256 trust pinning beyond 8.2.12) | Done |
+| CLI: `release list` / `release pin` (live SourceForge discovery, SHA256 trust pinning beyond 8.2.12; `--without-feed-md5` when feed omits MD5) | Done |
 | CLI: test stack (isolate, validate, db-*, apache-smoke) | Done |
 | CLI: WordPress scan, readiness, configure-db, prepare-http (preview/approve) | Done |
 | CLI: rehearse, cutover plan/gates/backup-services/execute (blocked) | Done |
@@ -17,8 +19,11 @@
 | Promotion preview gets production-correct configs (isolate edits reversed), checked again before Promote and in Validate production | Done |
 | Production vhosts carried over; `config-differences.json` report + required Review config differences step | Done |
 | Wizard pre-flight gates (blocking `NO_GO`), health baseline + post-cutover health check steps | Done |
+| `health-probes.json` optional `body_contains` per URL | Done |
 | Admin-rights checks for live service steps; GUI Restart as administrator | Done |
 | Progress + Cancel for backup, stage, pin, wizard steps (safe cancel points; partial outputs cleaned up) | Done |
+| Robocopy `files_failed` enforced on backup, assembly preview, promote (`require_robocopy_integrity`) | Done (v0.7.3) |
+| GitHub Actions CI (`windows-latest`, `scripts/check.ps1`) | Done (v0.7.3) |
 | Automatic upgrade: preparation-phase orchestrator (`src/autopilot/`) | Done |
 | Code signing of release binaries (CLI, desktop app, installers) | Not planned for now (decided 2026-10-16; AUTOMATED_MODE_PLAN.md Q8). Unsigned builds trigger antivirus false positives (ESET "ML/Augur"); see README, "Antivirus false positives" |
 | Automatic upgrade: installer-style GUI, pages 1–8 (mode chooser, folders, version, database, options, pre-flight checks, preparing, test results) + Resume page | Done |
@@ -33,7 +38,8 @@
 | One-shot automated cutover execute | Intentionally blocked |
 | Rich per-site assembly / vhost merge rules | Partial (`overlay_htdocs_from_latest_backup` only) |
 | PowerShell `scripts/wizard.ps1` | Minimal audit/plan/gates wrapper |
-| Automated tests: unit (library + GUI commands) + integration (`tests/*.rs`: fake ZIP staging, real-robocopy backup/verify, wizard dry-run) + Playwright UI smoke | Done — no GitHub Actions by design; run locally via `scripts/check.ps1` |
+| Automated tests: unit (library + GUI commands) + integration (`tests/*.rs`: fake ZIP staging, real-robocopy backup/verify, wizard dry-run) + Playwright UI smoke | Done locally via `scripts/check.ps1` |
+| Remote CI (GitHub Actions on Windows) | **Deferred** — see [FIX-PLAN.md](FIX-PLAN.md) F16 |
 
 ## Safety model (summary)
 

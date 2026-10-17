@@ -62,7 +62,7 @@ pub fn fetch_available_versions() -> Result<Vec<DiscoveredRelease>> {
 /// years and is simple enough that a full XML parser would be overkill.
 fn parse_feed(xml: &str) -> Result<Vec<DiscoveredRelease>> {
     let item_re = Regex::new(r"(?s)<item>(.*?)</item>").unwrap();
-    // Only the plain installable ZIP (not portable/.7z/installer.exe) — the
+    // Only the plain installable ZIP (not SourceForge portable .7z / installer.exe) — the
     // only layout `stage` knows how to extract. Rust's regex engine has no
     // backreferences, so the version is captured separately from the path
     // segment and the filename and cross-checked in code below.
@@ -126,7 +126,29 @@ pub struct PinReport {
 /// `approve` is set — records the computed SHA256 into
 /// `known-releases.json`. Mirrors the manual process already used to
 /// pin 8.2.12, made repeatable and auditable for any other version.
-pub fn pin_version(work_root: &Path, version: &str, approve: bool) -> Result<PinReport> {
+/// Whether `approve` may record a pin when the feed did not publish an MD5.
+pub fn pin_approve_allowed(
+    sourceforge_md5_matched: bool,
+    approve: bool,
+    allow_without_feed_md5: bool,
+) -> Result<()> {
+    if approve && !sourceforge_md5_matched && !allow_without_feed_md5 {
+        return Err(MigrateError::GateBlocked(
+            "SourceForge did not publish an MD5 for this file; refusing to pin on SHA256 alone. \
+             Pass --without-feed-md5 (CLI) or withoutFeedMd5 (GUI) only if you have independently \
+             verified this is the official XAMPP build."
+                .into(),
+        ));
+    }
+    Ok(())
+}
+
+pub fn pin_version(
+    work_root: &Path,
+    version: &str,
+    approve: bool,
+    allow_without_feed_md5: bool,
+) -> Result<PinReport> {
     let _operation = crate::work_root_guard::assert_independent_work_root_access(work_root, "pin a XAMPP release")?;
     let candidates = fetch_available_versions()?;
     let found = candidates
@@ -168,6 +190,8 @@ pub fn pin_version(work_root: &Path, version: &str, approve: bool) -> Result<Pin
         }
         None => false,
     };
+
+    pin_approve_allowed(sourceforge_md5_matched, approve, allow_without_feed_md5)?;
 
     let pinned = if approve {
         release::pin_release(
@@ -255,5 +279,13 @@ mod tests {
     #[test]
     fn empty_feed_yields_empty_list() {
         assert!(parse_feed("<rss><channel></channel></rss>").unwrap().is_empty());
+    }
+
+    #[test]
+    fn approve_requires_explicit_opt_in_when_feed_has_no_md5() {
+        assert!(pin_approve_allowed(false, true, false).is_err());
+        assert!(pin_approve_allowed(true, true, false).is_ok());
+        assert!(pin_approve_allowed(false, true, true).is_ok());
+        assert!(pin_approve_allowed(false, false, false).is_ok());
     }
 }

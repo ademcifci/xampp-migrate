@@ -299,7 +299,8 @@ pub fn list_databases_with_password(root: &Path, password: Option<&str>) -> Resu
     }
 
     let mut cmd = Command::new(&mysql);
-    crate::production_endpoints::configure_client(&mut cmd, root, password)?;
+    let _client_defaults =
+        crate::production_endpoints::configure_client(&mut cmd, root, password)?;
     cmd.args([
         "-N",
         "-B",

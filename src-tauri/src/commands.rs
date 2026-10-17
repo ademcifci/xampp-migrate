@@ -8,20 +8,21 @@ use tauri_plugin_dialog::DialogExt;
 
 use crate::settings_store;
 use crate::state::{AppSettings, AppState};
-use xampp_migrate::audit::{run_audit, write_audit_report};
+use xampp_migrate::audit::{run_audit_with_password, write_audit_report};
 use xampp_migrate::backup::{run_backup, BackupOptions, latest_backup_dir};
 use xampp_migrate::config_pack::{build_config_package, ConfigPackageOptions};
 use xampp_migrate::cutover::{
-    build_plan, execute_cutover, run_backup_services, run_gates, CutoverOptions,
+    build_plan, cutover_automation_policy, execute_cutover, run_backup_services, run_gates,
+    CutoverOptions,
 };
 use xampp_migrate::cutover_wizard::{
-    ensure_session, list_step_descriptions, load_session, production_reads_allowed,
-    production_writes_allowed, run_step, start_session, write_default_profile,
-    ProductionAuthorization, WizardContext,
+    acknowledge_weak_health_baseline, ensure_session, list_step_descriptions, load_session,
+    production_reads_allowed, production_writes_allowed, run_step, start_session,
+    write_default_profile, ProductionAuthorization, WizardContext,
 };
 use xampp_migrate::prepare::{run_prepare, PrepareOptions};
 use xampp_migrate::ports::is_port_free;
-use xampp_migrate::discover::discover;
+use xampp_migrate::discover::discover_with_password;
 use xampp_migrate::isolate::{run_isolate, run_validate};
 use xampp_migrate::phase::Phase;
 use xampp_migrate::plan::MigrationPlan;
@@ -85,11 +86,27 @@ pub fn cancel_job(state: State<AppState>) -> bool {
     }
 }
 
+fn resolve_db_password(explicit: Option<String>) -> Option<String> {
+    explicit
+        .filter(|p| !p.trim().is_empty())
+        .or_else(|| std::env::var("XAMPP_MIGRATE_DB_PASSWORD").ok())
+}
+
 fn production_root(state: &AppState) -> Result<PathBuf, String> {
-    state
-        .xampp_root()
-        .or_else(|| discover(None).ok().map(|i| i.root))
-        .ok_or_else(|| "Set XAMPP root or ensure auto-detect works".to_string())
+    production_root_with_db_password(state, None)
+}
+
+fn production_root_with_db_password(
+    state: &AppState,
+    db_password: Option<String>,
+) -> Result<PathBuf, String> {
+    if let Some(root) = state.xampp_root() {
+        return Ok(root);
+    }
+    let password = resolve_db_password(db_password);
+    discover_with_password(None, password.as_deref())
+        .map(|i| i.root)
+        .map_err(map_err)
 }
 
 fn optional_path(value: Option<String>) -> Option<PathBuf> {
@@ -120,11 +137,13 @@ fn resolve_backup_dir(work_root: &Path, backup_path: Option<String>) -> Result<P
 
 fn cutover_opts(state: &AppState) -> Result<CutoverOptions, String> {
     let s = state.settings.lock().unwrap().clone();
+    let production = production_root(state)?;
+    let rollback = xampp_migrate::resolve_rollback_root(Path::new(&s.rollback_root), &production);
     Ok(CutoverOptions {
         work_root: PathBuf::from(&s.work_root),
-        production_root: production_root(state)?,
+        production_root: production,
         staged_version: s.staged_version.clone(),
-        rollback_root: PathBuf::from(&s.rollback_root),
+        rollback_root: rollback,
     })
 }
 
@@ -132,8 +151,11 @@ fn cutover_opts(state: &AppState) -> Result<CutoverOptions, String> {
 pub fn get_settings(state: State<AppState>) -> AppSettings {
     let current = state.settings.lock().unwrap().clone();
     if let Some(from_disk) = settings_store::load(&current.work_root) {
-        *state.settings.lock().unwrap() = from_disk.clone();
-        return from_disk;
+        let mut merged = from_disk;
+        merged.allow_production_cutover = current.allow_production_cutover;
+        merged.allow_production_readonly_access = current.allow_production_readonly_access;
+        *state.settings.lock().unwrap() = merged.clone();
+        return merged;
     }
     current
 }
@@ -163,9 +185,21 @@ pub async fn pick_zip_file(app: AppHandle) -> Result<Option<String>, String> {
 }
 
 #[tauri::command]
-pub fn list_xampp_services(state: State<AppState>) -> Result<serde_json::Value, String> {
-    let install = discover(state.xampp_root().as_deref()).map_err(map_err)?;
-    serde_json::to_value(&install.services).map_err(|e| e.to_string())
+pub async fn list_xampp_services(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    db_password: Option<String>,
+) -> Result<serde_json::Value, String> {
+    let xampp = state.xampp_root();
+    let password = resolve_db_password(db_password);
+    run_job(app, &state, move || {
+        let install = match xampp.as_deref() {
+            Some(p) => discover_with_password(Some(p), password.as_deref()).map_err(map_err)?,
+            None => discover_with_password(None, password.as_deref()).map_err(map_err)?,
+        };
+        serde_json::to_value(&install.services).map_err(|e| e.to_string())
+    })
+    .await
 }
 
 #[derive(Serialize)]
@@ -186,13 +220,21 @@ pub fn list_phases() -> Vec<PhaseRow> {
 }
 
 #[tauri::command]
-pub fn detect_install(state: State<AppState>) -> Result<serde_json::Value, String> {
+pub async fn detect_install(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    db_password: Option<String>,
+) -> Result<serde_json::Value, String> {
     let xampp = state.xampp_root();
-    let install = match xampp.as_deref() {
-        Some(p) => discover(Some(p)).map_err(map_err)?,
-        None => discover(None).map_err(map_err)?,
-    };
-    serde_json::to_value(&install).map_err(|e| e.to_string())
+    let password = resolve_db_password(db_password);
+    run_job(app, &state, move || {
+        let install = match xampp.as_deref() {
+            Some(p) => discover_with_password(Some(p), password.as_deref()).map_err(map_err)?,
+            None => discover_with_password(None, password.as_deref()).map_err(map_err)?,
+        };
+        serde_json::to_value(&install).map_err(|e| e.to_string())
+    })
+    .await
 }
 
 #[derive(Serialize)]
@@ -209,12 +251,15 @@ pub struct FindingRow {
     pub message: String,
 }
 
-#[tauri::command]
-pub fn run_audit_cmd(state: State<AppState>) -> Result<AuditResult, String> {
-    let work = state.work_root();
-    let xampp = state.xampp_root();
-    let report = run_audit(xampp.as_deref(), &work).map_err(|e| e.to_string())?;
-    let path = write_audit_report(&report, &work).map_err(|e| e.to_string())?;
+fn build_audit_result(
+    work: &Path,
+    xampp: Option<PathBuf>,
+    db_password: Option<String>,
+) -> Result<AuditResult, String> {
+    let password = resolve_db_password(db_password);
+    let report =
+        run_audit_with_password(xampp.as_deref(), work, password.as_deref()).map_err(|e| e.to_string())?;
+    let path = write_audit_report(&report, work).map_err(|e| e.to_string())?;
     Ok(AuditResult {
         report_path: path.display().to_string(),
         findings: report
@@ -231,12 +276,66 @@ pub fn run_audit_cmd(state: State<AppState>) -> Result<AuditResult, String> {
 }
 
 #[tauri::command]
-pub fn run_plan_cmd(state: State<AppState>) -> Result<String, String> {
+pub async fn run_audit_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    db_password: Option<String>,
+) -> Result<AuditResult, String> {
     let work = state.work_root();
-    let install = discover(state.xampp_root().as_deref()).map_err(map_err)?;
-    let plan = MigrationPlan::from_install(&install, &work);
-    let path = plan.save(&work).map_err(|e| e.to_string())?;
-    Ok(path.display().to_string())
+    let xampp = state.xampp_root();
+    run_job(app, &state, move || build_audit_result(&work, xampp, db_password)).await
+}
+
+#[derive(Serialize)]
+pub struct DiscoverAuditResult {
+    pub install: serde_json::Value,
+    pub audit: AuditResult,
+}
+
+#[tauri::command]
+pub async fn run_discover_and_audit_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    db_password: Option<String>,
+) -> Result<DiscoverAuditResult, String> {
+    let work = state.work_root();
+    let xampp = state.xampp_root();
+    run_job(app, &state, move || {
+        let audit_password = db_password.clone();
+        let password = resolve_db_password(db_password);
+        let install = match xampp.as_deref() {
+            Some(p) => discover_with_password(Some(p), password.as_deref()).map_err(map_err)?,
+            None => discover_with_password(None, password.as_deref()).map_err(map_err)?,
+        };
+        let install_json = serde_json::to_value(&install).map_err(|e| e.to_string())?;
+        let audit = build_audit_result(&work, xampp.clone(), audit_password)?;
+        Ok(DiscoverAuditResult {
+            install: install_json,
+            audit,
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn run_plan_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    db_password: Option<String>,
+) -> Result<String, String> {
+    let work = state.work_root();
+    let xampp = state.xampp_root();
+    let password = resolve_db_password(db_password);
+    run_job(app, &state, move || {
+        let install = match xampp.as_deref() {
+            Some(p) => discover_with_password(Some(p), password.as_deref()).map_err(map_err)?,
+            None => discover_with_password(None, password.as_deref()).map_err(map_err)?,
+        };
+        let plan = MigrationPlan::from_install(&install, &work);
+        let path = plan.save(&work).map_err(|e| e.to_string())?;
+        Ok(path.display().to_string())
+    })
+    .await
 }
 
 #[derive(Serialize)]
@@ -270,40 +369,61 @@ fn gates_from_rehearsal(report: xampp_migrate::rehearse::RehearsalReport) -> Gat
 }
 
 #[tauri::command]
-pub fn run_cutover_gates(state: State<AppState>) -> Result<GatesResult, String> {
-    let report = run_gates(&cutover_opts(&state)?).map_err(map_err)?;
-    Ok(GatesResult {
-        decision: report.decision.clone(),
-        report_path: report.report_path.display().to_string(),
-        checks: report
-            .checks
-            .iter()
-            .map(|c| CheckRow {
-                name: c.name.clone(),
-                status: format!("{:?}", c.status),
-                detail: c.detail.clone(),
-            })
-            .collect(),
+pub async fn run_cutover_gates(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<GatesResult, String> {
+    let opts = cutover_opts(&state)?;
+    run_job(app, &state, move || {
+        let report = run_gates(&opts).map_err(map_err)?;
+        Ok(GatesResult {
+            decision: report.decision.clone(),
+            report_path: report.report_path.display().to_string(),
+            checks: report
+                .checks
+                .iter()
+                .map(|c| CheckRow {
+                    name: c.name.clone(),
+                    status: format!("{:?}", c.status),
+                    detail: c.detail.clone(),
+                })
+                .collect(),
+        })
     })
+    .await
 }
 
 #[tauri::command]
-pub fn run_cutover_plan(state: State<AppState>) -> Result<String, String> {
-    let plan = build_plan(&cutover_opts(&state)?).map_err(map_err)?;
-    Ok(plan.report_path.display().to_string())
+pub async fn run_cutover_plan(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let opts = cutover_opts(&state)?;
+    run_job(app, &state, move || {
+        let plan = build_plan(&opts).map_err(map_err)?;
+        Ok(plan.report_path.display().to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn run_rehearsal_cmd(state: State<AppState>) -> Result<GatesResult, String> {
+pub async fn run_rehearsal_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<GatesResult, String> {
     let s = state.settings.lock().unwrap().clone();
-    let report = run_rehearsal(RehearseOptions {
-        work_root: PathBuf::from(&s.work_root),
-        production_root: production_root(&state)?,
-        staged_version: s.staged_version.clone(),
-        rollback_root: PathBuf::from(&s.rollback_root),
+    let production = production_root(&state)?;
+    run_job(app, &state, move || {
+        let report = run_rehearsal(RehearseOptions {
+            work_root: PathBuf::from(&s.work_root),
+            production_root: production,
+            staged_version: s.staged_version.clone(),
+            rollback_root: PathBuf::from(&s.rollback_root),
+        })
+        .map_err(map_err)?;
+        Ok(gates_from_rehearsal(report))
     })
-    .map_err(map_err)?;
-    Ok(gates_from_rehearsal(report))
+    .await
 }
 
 #[tauri::command]
@@ -321,7 +441,7 @@ pub async fn run_backup_cmd(
             databases: s.backup_databases.clone(),
             exclude_databases: s.backup_exclude_databases.clone(),
             skip_file_copy: s.skip_file_copy,
-            db_password,
+            db_password: resolve_db_password(db_password),
         })
         .map_err(|e| e.to_string())?;
         let dir = latest_backup_dir(&PathBuf::from(&s.work_root))
@@ -353,14 +473,18 @@ pub fn run_latest_backup_path(state: State<AppState>) -> Result<Option<String>, 
 }
 
 #[tauri::command]
-pub fn run_verify_cmd(
-    state: State<AppState>,
+pub async fn run_verify_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
     backup_path: Option<String>,
 ) -> Result<serde_json::Value, String> {
     let work = state.work_root();
-    let dir = resolve_backup_dir(&work, backup_path)?;
-    let report = verify_backup(&dir);
-    serde_json::to_value(&report).map_err(|e| e.to_string())
+    run_job(app, &state, move || {
+        let dir = resolve_backup_dir(&work, backup_path)?;
+        let report = verify_backup(&dir);
+        serde_json::to_value(&report).map_err(|e| e.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -412,10 +536,16 @@ pub async fn pin_release_cmd(
     state: State<'_, AppState>,
     version: String,
     approve: bool,
+    without_feed_md5: bool,
 ) -> Result<serde_json::Value, String> {
     let work_root = state.work_root();
     run_job(app, &state, move || {
-        let report = xampp_migrate::release_discovery::pin_version(&work_root, &version, approve)
+        let report = xampp_migrate::release_discovery::pin_version(
+            &work_root,
+            &version,
+            approve,
+            without_feed_md5,
+        )
             .map_err(map_err)?;
         serde_json::to_value(&report).map_err(|e| e.to_string())
     })
@@ -423,70 +553,101 @@ pub async fn pin_release_cmd(
 }
 
 #[tauri::command]
-pub fn run_isolate_cmd(state: State<AppState>) -> Result<serde_json::Value, String> {
+pub async fn run_isolate_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<serde_json::Value, String> {
     let s = state.settings.lock().unwrap().clone();
     let prod = production_root(&state)?;
-    let report = run_isolate(
-        &PathBuf::from(&s.work_root),
-        &s.staged_version,
-        &prod,
-    )
-    .map_err(map_err)?;
-    serde_json::to_value(&report).map_err(|e| e.to_string())
+    run_job(app, &state, move || {
+        let report = run_isolate(
+            &PathBuf::from(&s.work_root),
+            &s.staged_version,
+            &prod,
+        )
+        .map_err(map_err)?;
+        serde_json::to_value(&report).map_err(|e| e.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn run_validate_cmd(state: State<AppState>) -> Result<serde_json::Value, String> {
+pub async fn run_validate_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<serde_json::Value, String> {
     let s = state.settings.lock().unwrap().clone();
     let prod = production_root(&state)?;
-    let report = run_validate(
-        &PathBuf::from(&s.work_root),
-        &s.staged_version,
-        &prod,
-    )
-    .map_err(map_err)?;
-    serde_json::to_value(&report).map_err(|e| e.to_string())
+    run_job(app, &state, move || {
+        let report = run_validate(
+            &PathBuf::from(&s.work_root),
+            &s.staged_version,
+            &prod,
+        )
+        .map_err(map_err)?;
+        serde_json::to_value(&report).map_err(|e| e.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn run_db_init_cmd(state: State<AppState>) -> Result<serde_json::Value, String> {
+pub async fn run_db_init_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<serde_json::Value, String> {
     let s = state.settings.lock().unwrap().clone();
     let prod = production_root(&state)?;
-    let report = init_test_database(
-        &PathBuf::from(&s.work_root),
-        &s.staged_version,
-        &prod,
-    )
-    .map_err(map_err)?;
-    serde_json::to_value(&report).map_err(|e| e.to_string())
+    run_job(app, &state, move || {
+        let report = init_test_database(
+            &PathBuf::from(&s.work_root),
+            &s.staged_version,
+            &prod,
+        )
+        .map_err(map_err)?;
+        serde_json::to_value(&report).map_err(|e| e.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn run_db_start_cmd(state: State<AppState>) -> Result<serde_json::Value, String> {
+pub async fn run_db_start_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<serde_json::Value, String> {
     let s = state.settings.lock().unwrap().clone();
-    let pid = start_test_database(&PathBuf::from(&s.work_root), &s.staged_version).map_err(map_err)?;
-    Ok(serde_json::json!({
-        "pid": pid,
-        "port": xampp_migrate::test_db::TEST_DB_PORT,
-    }))
+    run_job(app, &state, move || {
+        let pid = start_test_database(&PathBuf::from(&s.work_root), &s.staged_version).map_err(map_err)?;
+        Ok(serde_json::json!({
+            "pid": pid,
+            "port": xampp_migrate::test_db::TEST_DB_PORT,
+        }))
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn run_db_stop_cmd(state: State<AppState>) -> Result<(), String> {
+pub async fn run_db_stop_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
     let s = state.settings.lock().unwrap().clone();
-    stop_test_database(&PathBuf::from(&s.work_root), &s.staged_version).map_err(map_err)?;
-    Ok(())
+    run_job(app, &state, move || {
+        stop_test_database(&PathBuf::from(&s.work_root), &s.staged_version).map_err(map_err)?;
+        Ok(())
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn run_db_import_cmd(
+    app: AppHandle,
     state: State<'_, AppState>,
     backup_path: Option<String>,
     db_password: Option<String>,
 ) -> Result<serde_json::Value, String> {
     let s = state.settings.lock().unwrap().clone();
-    let db_password = db_password.or_else(|| std::env::var("XAMPP_MIGRATE_DB_PASSWORD").ok());
-    tauri::async_runtime::spawn_blocking(move || {
+    let db_password = resolve_db_password(db_password);
+    run_job(app, &state, move || {
         let work = PathBuf::from(&s.work_root);
         let dir = resolve_backup_dir(&work, backup_path)?;
         let names = import_backup_sql(&work, &s.staged_version, &dir, db_password.as_deref())
@@ -498,13 +659,15 @@ pub async fn run_db_import_cmd(
         }))
     })
     .await
-    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub async fn run_apache_smoke_cmd(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
+pub async fn run_apache_smoke_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<serde_json::Value, String> {
     let s = state.settings.lock().unwrap().clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    run_job(app, &state, move || {
         let work = PathBuf::from(&s.work_root);
         let result = apache_smoke_test(&work, &s.staged_version).map_err(map_err)?;
         if !result.body_matches {
@@ -513,41 +676,55 @@ pub async fn run_apache_smoke_cmd(state: State<'_, AppState>) -> Result<serde_js
         serde_json::to_value(&result).map_err(|e| e.to_string())
     })
     .await
-    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub fn run_wordpress_scan(state: State<AppState>, live: bool) -> Result<serde_json::Value, String> {
+pub async fn run_wordpress_scan(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    live: bool,
+    db_password: Option<String>,
+) -> Result<serde_json::Value, String> {
     let s = state.settings.lock().unwrap().clone();
-    let work = PathBuf::from(&s.work_root);
-    let htdocs = if live {
-        discover(state.xampp_root().as_deref())
-            .map_err(map_err)?
-            .htdocs
-    } else {
-        staged_xampp_root(&work, &s.staged_version).join("htdocs")
-    };
-    let blocked = blocked_from_plan(&work);
-    let report = scan_wordpress_sites(&htdocs, &work, &blocked).map_err(map_err)?;
-    serde_json::to_value(&report).map_err(|e| e.to_string())
+    let xampp = state.xampp_root();
+    let password = resolve_db_password(db_password);
+    run_job(app, &state, move || {
+        let work = PathBuf::from(&s.work_root);
+        let htdocs = if live {
+            match xampp.as_deref() {
+                Some(p) => discover_with_password(Some(p), password.as_deref()).map_err(map_err)?.htdocs,
+                None => discover_with_password(None, password.as_deref()).map_err(map_err)?.htdocs,
+            }
+        } else {
+            staged_xampp_root(&work, &s.staged_version).join("htdocs")
+        };
+        let blocked = blocked_from_plan(&work);
+        let report = scan_wordpress_sites(&htdocs, &work, &blocked).map_err(map_err)?;
+        serde_json::to_value(&report).map_err(|e| e.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn run_wordpress_readiness(
-    state: State<AppState>,
+pub async fn run_wordpress_readiness(
+    app: AppHandle,
+    state: State<'_, AppState>,
     site: Option<String>,
     db_password: Option<String>,
 ) -> Result<serde_json::Value, String> {
     let s = state.settings.lock().unwrap().clone();
-    let db_password = db_password.or_else(|| std::env::var("XAMPP_MIGRATE_DB_PASSWORD").ok());
-    let rows = rollout_readiness(
-        &PathBuf::from(&s.work_root),
-        &s.staged_version,
-        site.as_deref(),
-        db_password.as_deref(),
-    )
-    .map_err(map_err)?;
-    serde_json::to_value(&rows).map_err(|e| e.to_string())
+    let db_password = resolve_db_password(db_password);
+    run_job(app, &state, move || {
+        let rows = rollout_readiness(
+            &PathBuf::from(&s.work_root),
+            &s.staged_version,
+            site.as_deref(),
+            db_password.as_deref(),
+        )
+        .map_err(map_err)?;
+        serde_json::to_value(&rows).map_err(|e| e.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -561,81 +738,102 @@ pub fn run_wordpress_init_catalog(state: State<AppState>) -> Result<String, Stri
 }
 
 #[tauri::command]
-pub fn run_wordpress_configure_db(
-    state: State<AppState>,
+pub async fn run_wordpress_configure_db(
+    app: AppHandle,
+    state: State<'_, AppState>,
     site: String,
     approve: bool,
     db_password: Option<String>,
 ) -> Result<serde_json::Value, String> {
-    let site = site.trim();
+    let site = site.trim().to_string();
     if site.is_empty() {
         return Err("site folder name is required".to_string());
     }
     let s = state.settings.lock().unwrap().clone();
-    let db_password = db_password.or_else(|| std::env::var("XAMPP_MIGRATE_DB_PASSWORD").ok());
-    let report = configure_site_db(
-        &PathBuf::from(&s.work_root),
-        &s.staged_version,
-        site,
-        approve,
-        db_password.as_deref(),
-    )
-    .map_err(map_err)?;
-    serde_json::to_value(&report).map_err(|e| e.to_string())
+    let db_password = resolve_db_password(db_password);
+    run_job(app, &state, move || {
+        let report = configure_site_db(
+            &PathBuf::from(&s.work_root),
+            &s.staged_version,
+            &site,
+            approve,
+            db_password.as_deref(),
+        )
+        .map_err(map_err)?;
+        serde_json::to_value(&report).map_err(|e| e.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn run_wordpress_prepare_http(
-    state: State<AppState>,
+pub async fn run_wordpress_prepare_http(
+    app: AppHandle,
+    state: State<'_, AppState>,
     site: String,
     approve: bool,
 ) -> Result<serde_json::Value, String> {
-    let site = site.trim();
+    let site = site.trim().to_string();
     if site.is_empty() {
         return Err("site folder name is required".to_string());
     }
     let s = state.settings.lock().unwrap().clone();
-    let report = prepare_rollout_http(
-        &PathBuf::from(&s.work_root),
-        &s.staged_version,
-        site,
-        approve,
-    )
-    .map_err(map_err)?;
-    serde_json::to_value(&report).map_err(|e| e.to_string())
+    run_job(app, &state, move || {
+        let report = prepare_rollout_http(
+            &PathBuf::from(&s.work_root),
+            &s.staged_version,
+            &site,
+            approve,
+        )
+        .map_err(map_err)?;
+        serde_json::to_value(&report).map_err(|e| e.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn run_config_package(state: State<AppState>) -> Result<String, String> {
+pub async fn run_config_package(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
     let s = state.settings.lock().unwrap().clone();
     let prod = production_root(&state)?;
-    let target = prod.to_string_lossy().replace('\\', "/");
-    let report = build_config_package(ConfigPackageOptions {
-        work_root: PathBuf::from(&s.work_root),
-        staged_version: s.staged_version.clone(),
-        target_xampp_root: target,
+    run_job(app, &state, move || {
+        let target = xampp_migrate::default_config_target_root(&prod);
+        let report = build_config_package(ConfigPackageOptions {
+            work_root: PathBuf::from(&s.work_root),
+            staged_version: s.staged_version.clone(),
+            target_xampp_root: target,
+        })
+        .map_err(map_err)?;
+        let mut out = report.package_dir.display().to_string();
+        for w in &report.warnings {
+            out.push_str("\nWarning: ");
+            out.push_str(w);
+        }
+        Ok(out)
     })
-    .map_err(map_err)?;
-    let mut out = report.package_dir.display().to_string();
-    for w in &report.warnings {
-        out.push_str("\nWarning: ");
-        out.push_str(w);
-    }
-    Ok(out)
+    .await
 }
 
 #[tauri::command]
-pub fn run_service_backup(state: State<AppState>) -> Result<serde_json::Value, String> {
+pub async fn run_service_backup(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<serde_json::Value, String> {
     let s = state.settings.lock().unwrap().clone();
     let work = state.work_root();
     let prod = production_root(&state).ok();
-    let report = run_backup_services(&work, prod.as_deref(), s.service_backup_names.clone())
-        .map_err(map_err)?;
-    serde_json::to_value(&report).map_err(|e| e.to_string())
+    run_job(app, &state, move || {
+        let report = run_backup_services(&work, prod.as_deref(), s.service_backup_names.clone())
+            .map_err(map_err)?;
+        serde_json::to_value(&report).map_err(|e| e.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn run_prepare_cmd(
+    app: AppHandle,
     state: State<'_, AppState>,
     backup_path: Option<String>,
 ) -> Result<serde_json::Value, String> {
@@ -649,7 +847,7 @@ pub async fn run_prepare_cmd(
             Some(PathBuf::from(t))
         }
     });
-    tauri::async_runtime::spawn_blocking(move || {
+    run_job(app, &state, move || {
         let report = run_prepare(PrepareOptions {
             source_root: prod,
             work_root: PathBuf::from(&s.work_root),
@@ -660,7 +858,6 @@ pub async fn run_prepare_cmd(
         serde_json::to_value(&report).map_err(|e| e.to_string())
     })
     .await
-    .map_err(|e| e.to_string())?
 }
 
 #[derive(Serialize)]
@@ -695,13 +892,47 @@ pub fn run_cutover_execute(state: State<AppState>, approve: bool) -> Result<(), 
     execute_cutover(&cutover_opts(&state)?, approve).map_err(map_err)
 }
 
-fn wizard_ctx(state: &AppState) -> WizardContext {
-    let s = state.settings.lock().unwrap();
+#[derive(Serialize)]
+pub struct CutoverPolicyResult {
+    pub decision: String,
+    pub blockers: u32,
+    pub report_path: String,
+    pub automation_message: String,
+}
+
+/// Read-only: cutover gates plus why full automated cutover is not offered.
+#[tauri::command]
+pub fn cutover_automation_policy_cmd(state: State<AppState>) -> Result<CutoverPolicyResult, String> {
+    let report = cutover_automation_policy(&cutover_opts(&state)?).map_err(map_err)?;
+    Ok(CutoverPolicyResult {
+        decision: report.decision,
+        blockers: report.blockers,
+        report_path: report.report_path.display().to_string(),
+        automation_message: "Production cutover is not automated in one click. Use the cutover wizard or automatic upgrade mode to run guarded steps, or follow cutover-plan.json manually.".into(),
+    })
+}
+
+#[tauri::command]
+pub fn suggest_rollback_path(state: State<AppState>) -> Result<String, String> {
+    let prod = production_root(&state)?;
+    Ok(xampp_migrate::default_rollback_root(&prod).display().to_string())
+}
+
+fn wizard_ctx_from_parts(
+    s: &AppSettings,
+    authorization: Option<ProductionAuthorization>,
+) -> WizardContext {
     WizardContext {
         allow_production_writes: s.allow_production_cutover,
         allow_production_reads: s.allow_production_readonly_access,
-        authorization: state.authorization.lock().unwrap().clone(),
+        authorization,
     }
+}
+
+fn wizard_ctx(state: &AppState) -> WizardContext {
+    let s = state.settings.lock().unwrap().clone();
+    let authorization = state.authorization.lock().unwrap().clone();
+    wizard_ctx_from_parts(&s, authorization)
 }
 
 /// Access for the current session if there is one; otherwise just the
@@ -751,12 +982,12 @@ pub fn cutover_wizard_get_session(
 pub fn cutover_wizard_start(state: State<AppState>) -> Result<serde_json::Value, String> {
     let s = state.settings.lock().unwrap().clone();
     let prod = production_root(&state)?;
+    let rollback = xampp_migrate::resolve_rollback_root(Path::new(&s.rollback_root), &prod);
     let session = start_session(
         PathBuf::from(&s.work_root),
         prod,
         s.staged_version.clone(),
-        PathBuf::from(&s.rollback_root),
-        s.allow_production_cutover,
+        rollback,
         s.preserve_promote_acls,
     )
     .map_err(map_err)?;
@@ -773,9 +1004,11 @@ pub async fn cutover_wizard_run_current(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<serde_json::Value, String> {
-    let ctx = wizard_ctx(&state);
+    let s = state.settings.lock().unwrap().clone();
+    let authorization = state.authorization.lock().unwrap().clone();
     let work_root = state.work_root();
     run_job(app, &state, move || {
+        let ctx = wizard_ctx_from_parts(&s, authorization);
         let mut session = ensure_session(&work_root).map_err(map_err)?;
         let step = session.current_step;
         let report = run_step(&mut session, step, &ctx).map_err(map_err)?;
@@ -789,9 +1022,11 @@ pub async fn cutover_wizard_rollback_production(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<serde_json::Value, String> {
-    let ctx = wizard_ctx(&state);
+    let s = state.settings.lock().unwrap().clone();
+    let authorization = state.authorization.lock().unwrap().clone();
     let work_root = state.work_root();
     run_job(app, &state, move || {
+        let ctx = wizard_ctx_from_parts(&s, authorization);
         let mut session = ensure_session(&work_root).map_err(map_err)?;
         let report = run_step(
             &mut session,
@@ -843,6 +1078,29 @@ pub fn cutover_wizard_revoke_authorization(state: State<AppState>) -> serde_json
 }
 
 #[tauri::command]
+pub fn cutover_wizard_get_health_probe_urls(state: State<AppState>) -> Vec<String> {
+    xampp_migrate::health::configured_health_probe_urls(&state.work_root())
+}
+
+#[tauri::command]
+pub fn cutover_wizard_set_health_probe_urls(
+    state: State<AppState>,
+    urls: Vec<String>,
+) -> Result<(), String> {
+    xampp_migrate::health::save_extra_health_urls(&state.work_root(), &urls).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn cutover_wizard_acknowledge_weak_baseline(
+    state: State<AppState>,
+) -> Result<serde_json::Value, String> {
+    let work = state.work_root();
+    let mut session = ensure_session(&work).map_err(map_err)?;
+    acknowledge_weak_health_baseline(&mut session).map_err(map_err)?;
+    serde_json::to_value(&session).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub fn get_elevation_status() -> bool {
     xampp_migrate::elevation::process_is_elevated()
 }
@@ -860,6 +1118,29 @@ pub fn cutover_wizard_write_profile(state: State<AppState>) -> Result<String, St
     let work = state.work_root();
     let path = write_default_profile(&work).map_err(map_err)?;
     Ok(path.display().to_string())
+}
+
+#[tauri::command]
+pub fn work_root_lock_status(state: State<AppState>) -> Result<serde_json::Value, String> {
+    let rows = xampp_migrate::work_root_guard::work_root_lock_status(&state.work_root());
+    serde_json::to_value(&rows).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn break_work_root_lock_cmd(
+    state: State<AppState>,
+    force: bool,
+    lock_file: Option<String>,
+) -> Result<serde_json::Value, String> {
+    let removed = xampp_migrate::work_root_guard::break_work_root_lock(
+        &state.work_root(),
+        lock_file.as_deref(),
+        force,
+    )
+    .map_err(map_err)?;
+    Ok(serde_json::json!({
+        "removed": removed.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
+    }))
 }
 
 #[cfg(test)]

@@ -1,8 +1,9 @@
 //! Where production Apache and MariaDB actually listen, parsed from config.
 
 use regex::Regex;
+use std::collections::HashSet;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Endpoint {
@@ -45,18 +46,63 @@ pub fn is_endpoint_in_use(ep: &Endpoint) -> bool {
     !is_endpoint_free(ep)
 }
 
+const MAX_INCLUDE_FILES: usize = 32;
+
 pub fn parse_apache_listen_endpoints(production_root: &Path) -> Vec<Endpoint> {
-    let conf = production_root.join("apache\\conf\\httpd.conf");
-    let text = std::fs::read_to_string(&conf).unwrap_or_default();
-    let re = Regex::new(r"(?m)^[ \t]*Listen[ \t]+(?:(\S+):)?(\d+)").unwrap();
+    let apache_root = production_root.join("apache");
+    let conf_dir = apache_root.join("conf");
+    let main = conf_dir.join("httpd.conf");
+    let text = std::fs::read_to_string(&main).unwrap_or_default();
+    let re = listen_regex();
     let mut out = Vec::new();
-    for cap in re.captures_iter(&text) {
-        let port = cap[2].parse().unwrap_or(80);
-        let host = parse_listen_host(cap.get(1).map(|m| m.as_str()));
-        push_endpoint(&mut out, Endpoint { host, port });
+    collect_listens_from_text(&text, &re, &mut out);
+    let includes = direct_include_paths(&text, &apache_root);
+    for inc in includes.into_iter().take(MAX_INCLUDE_FILES) {
+        if let Ok(body) = std::fs::read_to_string(&inc) {
+            collect_listens_from_text(&body, &re, &mut out);
+        }
     }
     if out.is_empty() {
         out.push(Endpoint::loopback(80));
+    }
+    out
+}
+
+fn listen_regex() -> Regex {
+    Regex::new(r"(?m)^[ \t]*Listen[ \t]+(?:(\S+):)?(\d+)").unwrap()
+}
+
+fn collect_listens_from_text(text: &str, re: &Regex, out: &mut Vec<Endpoint>) {
+    for cap in re.captures_iter(text) {
+        let port = cap[2].parse().unwrap_or(80);
+        let host = parse_listen_host(cap.get(1).map(|m| m.as_str()));
+        push_endpoint(out, Endpoint { host, port });
+    }
+}
+
+/// One level of `Include` / `IncludeOptional` paths relative to the Apache root (`xampp/apache`).
+fn direct_include_paths(httpd_conf_text: &str, apache_root: &Path) -> Vec<PathBuf> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for line in httpd_conf_text.lines() {
+        let t = line.trim();
+        let path_str = t
+            .strip_prefix("IncludeOptional")
+            .or_else(|| t.strip_prefix("Include"))
+            .map(str::trim);
+        if let Some(path_str) = path_str {
+            if path_str.contains('*') || path_str.contains('?') {
+                continue;
+            }
+            let resolved = if Path::new(path_str).is_absolute() {
+                PathBuf::from(path_str)
+            } else {
+                apache_root.join(path_str)
+            };
+            if seen.insert(resolved.clone()) {
+                out.push(resolved);
+            }
+        }
     }
     out
 }
@@ -80,11 +126,22 @@ fn server_setting(text: &str, key: &str) -> Option<String> {
     let mut found = None;
     for line in text.lines().map(str::trim) {
         if line.starts_with('[') {
-            server = matches!(line.trim_matches(['[', ']']).to_ascii_lowercase().as_str(), "mysqld" | "server" | "mariadb" | "mariadbd");
+            server = matches!(
+                line.trim_matches(['[', ']']).to_ascii_lowercase().as_str(),
+                "mysqld" | "server" | "mariadb" | "mariadbd"
+            );
         } else if server {
             if let Some((k, value)) = line.split_once('=') {
                 if k.trim().eq_ignore_ascii_case(key) {
-                    found = Some(value.split(['#', ';']).next().unwrap_or("").trim().trim_matches(['\'', '"']).to_owned());
+                    found = Some(
+                        value
+                            .split(['#', ';'])
+                            .next()
+                            .unwrap_or("")
+                            .trim()
+                            .trim_matches(['\'', '"'])
+                            .to_owned(),
+                    );
                 }
             }
         }
@@ -92,43 +149,164 @@ fn server_setting(text: &str, key: &str) -> Option<String> {
     found
 }
 
-pub fn configure_client(command: &mut std::process::Command, root: &Path, password: Option<&str>) -> crate::Result<()> {
+/// Short-lived `[client]` defaults file so the password is not passed via `MYSQL_PWD`.
+pub struct MysqlClientDefaults {
+    path: PathBuf,
+}
+
+impl MysqlClientDefaults {
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Short-lived defaults file for any mysql client invocation (not only production export).
+    pub fn write(password: &str) -> std::io::Result<Self> {
+        let path = std::env::temp_dir().join(format!(
+            "xampp-migrate-mysql-{}-{:016x}.cnf",
+            std::process::id(),
+            rand::random::<u64>()
+        ));
+        let body = format!("[client]\npassword={}\n", escape_ini_value(password));
+        crate::safety_io::atomic_write(&path, body.as_bytes())?;
+        Ok(Self { path })
+    }
+}
+
+impl Drop for MysqlClientDefaults {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+fn escape_ini_value(value: &str) -> String {
+    value.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EndpointConfidence {
+    pub apache_config_found: bool,
+    pub apache_listen_parsed: bool,
+    pub apache_has_includes: bool,
+    /// `Include` present but no `Listen` found in main or one-level includes.
+    pub apache_includes_unresolved: bool,
+    pub mariadb_config_found: bool,
+    pub mariadb_needs_manual_review: bool,
+}
+
+pub fn endpoint_confidence(production_root: &Path) -> EndpointConfidence {
+    let httpd = production_root.join("apache\\conf\\httpd.conf");
+    let apache_config_found = httpd.is_file();
+    let text = std::fs::read_to_string(&httpd).unwrap_or_default();
+    let listen_re = Regex::new(r"(?m)^[ \t]*Listen[ \t]+").unwrap();
+    let apache_root = production_root.join("apache");
+    let apache_has_includes = text.lines().any(|l| {
+        let t = l.trim_start();
+        t.starts_with("Include") || t.starts_with("IncludeOptional")
+    });
+    let mut any_listen = listen_re.is_match(&text);
+    if !any_listen {
+        for inc in direct_include_paths(&text, &apache_root) {
+            if let Ok(body) = std::fs::read_to_string(&inc) {
+                if listen_re.is_match(&body) {
+                    any_listen = true;
+                    break;
+                }
+            }
+        }
+    }
+    let apache_includes_unresolved = apache_has_includes && !any_listen;
+    let ini = production_root.join("mysql\\bin\\my.ini");
+    let mariadb_config_found = ini.is_file();
+    let ini_text = std::fs::read_to_string(&ini).unwrap_or_default();
+    let mariadb_needs_manual_review = ini_text
+        .lines()
+        .any(|l| l.trim_start().starts_with("!include"))
+        || ini_text.lines().any(|line| {
+            let group = line.trim().to_ascii_lowercase();
+            ["[mysqld-", "[server-", "[mariadb-", "[mariadbd-"]
+                .iter()
+                .any(|prefix| group.starts_with(prefix))
+        });
+    EndpointConfidence {
+        apache_config_found,
+        apache_listen_parsed: any_listen,
+        apache_has_includes,
+        apache_includes_unresolved,
+        mariadb_config_found,
+        mariadb_needs_manual_review,
+    }
+}
+
+/// Returns a guard that must live until the child process exits.
+pub fn configure_client(
+    command: &mut std::process::Command,
+    root: &Path,
+    password: Option<&str>,
+) -> crate::Result<Option<MysqlClientDefaults>> {
     let text = std::fs::read_to_string(root.join("mysql\\bin\\my.ini")).unwrap_or_default();
     if text.lines().any(|l| l.trim_start().starts_with("!include")) {
-        return Err(crate::MigrateError::GateBlocked("MariaDB config includes require explicit endpoint review before automatic export".into()));
+        return Err(crate::MigrateError::GateBlocked(
+            "MariaDB config includes require explicit endpoint review before automatic export".into(),
+        ));
     }
     if text.lines().any(|line| {
         let group = line.trim().to_ascii_lowercase();
-        ["[mysqld-", "[server-", "[mariadb-", "[mariadbd-"].iter().any(|prefix| group.starts_with(prefix))
+        ["[mysqld-", "[server-", "[mariadb-", "[mariadbd-"]
+            .iter()
+            .any(|prefix| group.starts_with(prefix))
     }) {
-        return Err(crate::MigrateError::GateBlocked("version-specific database server groups require explicit endpoint review before export".into()));
+        return Err(crate::MigrateError::GateBlocked(
+            "version-specific database server groups require explicit endpoint review before export"
+                .into(),
+        ));
     }
     if let Some(port) = server_setting(&text, "port") {
         if port.parse::<u16>().ok().filter(|port| *port > 0).is_none() {
-            return Err(crate::MigrateError::GateBlocked("invalid production database port".into()));
+            return Err(crate::MigrateError::GateBlocked(
+                "invalid production database port".into(),
+            ));
         }
     }
     if let Some(bind) = server_setting(&text, "bind-address") {
         if bind != "*" && bind.parse::<IpAddr>().is_err() {
-            return Err(crate::MigrateError::GateBlocked("hostname/multiple database bind addresses require explicit endpoint review".into()));
+            return Err(crate::MigrateError::GateBlocked(
+                "hostname/multiple database bind addresses require explicit endpoint review".into(),
+            ));
         }
     }
     let endpoint = parse_mariadb_endpoint(root);
     let host = if endpoint.host.is_unspecified() {
-        if endpoint.host.is_ipv6() { "::1".into() } else { "127.0.0.1".into() }
-    } else { endpoint.host.to_string() };
-    command.args(["--no-defaults", "--protocol=tcp", &format!("--host={host}"), &format!("--port={}", endpoint.port), "--user=root"]);
+        if endpoint.host.is_ipv6() {
+            "::1".into()
+        } else {
+            "127.0.0.1".into()
+        }
+    } else {
+        endpoint.host.to_string()
+    };
+    command.args([
+        "--no-defaults",
+        "--protocol=tcp",
+        &format!("--host={host}"),
+        &format!("--port={}", endpoint.port),
+        "--user=root",
+    ]);
     command.env_remove("MYSQL_PWD");
-    if let Some(password) = password { command.env("MYSQL_PWD", password); }
-    Ok(())
+    let defaults = if let Some(password) = password {
+        let path = MysqlClientDefaults::write(password)
+            .map_err(|e| crate::MigrateError::Other(e.to_string()))?;
+        command.arg(format!("--defaults-extra-file={}", path.path.display()));
+        Some(path)
+    } else {
+        None
+    };
+    Ok(defaults)
 }
 
 fn parse_listen_host(raw: Option<&str>) -> IpAddr {
     match raw {
         None | Some("*") => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
-        Some(s) => s
-            .parse()
-            .unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST)),
+        Some(s) => s.parse().unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST)),
     }
 }
 
@@ -173,6 +351,32 @@ mod tests {
         let db = parse_mariadb_endpoint(&root);
         assert_eq!(db.port, 3307);
         assert_eq!(db.host, IpAddr::V4(Ipv4Addr::LOCALHOST));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn parses_listen_from_one_level_include() {
+        let root = std::env::temp_dir().join(format!(
+            "xampp-migrate-endpoints-inc-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        write(
+            &root,
+            "apache\\conf\\extra\\ssl.conf",
+            "Listen 443\r\n",
+        );
+        write(
+            &root,
+            "apache\\conf\\httpd.conf",
+            "Include conf/extra/ssl.conf\r\n",
+        );
+        let apache = parse_apache_listen_endpoints(&root);
+        assert!(apache.iter().any(|e| e.port == 443));
+        let conf = endpoint_confidence(&root);
+        assert!(!conf.apache_includes_unresolved);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

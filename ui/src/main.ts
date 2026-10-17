@@ -36,6 +36,8 @@ type DiscoveredRelease = {
   sourceforge_md5: string | null;
 };
 
+let cachedOnlineReleases: DiscoveredRelease[] = [];
+
 type WizardStepDesc = {
   id: string;
   title: string;
@@ -47,6 +49,8 @@ type WizardStepDesc = {
 type WizardSession = {
   current_step: string;
   history: { step: string; outcome: string }[];
+  health_baseline_weak?: boolean;
+  weak_baseline_acknowledged?: boolean;
 };
 
 type GuideStepDef = {
@@ -172,8 +176,25 @@ function showOutput(text: string | null) {
   $("output-empty").hidden = text !== null;
 }
 
+const SENSITIVE_LOG_KEY = /password|secret|token/i;
+
+function redactForLog(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(redactForLog);
+  }
+  if (value !== null && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [key, v] of Object.entries(value as Record<string, unknown>)) {
+      out[key] = SENSITIVE_LOG_KEY.test(key) ? "[redacted]" : redactForLog(v);
+    }
+    return out;
+  }
+  return value;
+}
+
 function log(data: unknown) {
-  const text = typeof data === "string" ? data : JSON.stringify(data, null, 2);
+  const safe = typeof data === "string" ? data : redactForLog(data);
+  const text = typeof safe === "string" ? safe : JSON.stringify(safe, null, 2);
   showOutput(text);
   const prev = stepResults.get(currentStepId());
   stepResults.set(currentStepId(), {
@@ -387,21 +408,52 @@ function stagedVersionSelect(): HTMLSelectElement {
   return document.getElementById("staged-version") as HTMLSelectElement;
 }
 
+async function pinApproveFlags(
+  version: string,
+): Promise<{ proceed: boolean; withoutFeedMd5: boolean }> {
+  if (
+    !(await confirmApply(
+      `Download XAMPP ${version} and pin its hash so Stage will trust it?`,
+    ))
+  ) {
+    return { proceed: false, withoutFeedMd5: false };
+  }
+  const entry = cachedOnlineReleases.find((d) => d.version === version);
+  if (entry?.sourceforge_md5) {
+    return { proceed: true, withoutFeedMd5: false };
+  }
+  if (entry && !entry.sourceforge_md5) {
+    const ok = await confirmApply(
+      `SourceForge did not publish an MD5 for XAMPP ${version}. Pin on the locally computed SHA256 only if you have verified this is the official build. Continue?`,
+    );
+    return { proceed: ok, withoutFeedMd5: ok };
+  }
+  return { proceed: true, withoutFeedMd5: false };
+}
+
 async function loadVersionOptions(online: boolean) {
   const pinned = await invoke<KnownRelease[]>("list_known_releases");
   const pinnedVersions = new Set(pinned.map((p) => p.version));
-  const rows = online
-    ? (await invoke<DiscoveredRelease[]>("list_available_releases_online")).map((d) => ({
-        version: d.version,
-        label: pinnedVersions.has(d.version) ? d.version : `${d.version} (not pinned)`,
-      }))
-    : pinned.map((p) => ({ version: p.version, label: p.version }));
+  let rows: { version: string; label: string }[];
+  if (online) {
+    cachedOnlineReleases = await invoke<DiscoveredRelease[]>("list_available_releases_online");
+    rows = cachedOnlineReleases.map((d) => ({
+      version: d.version,
+      label: pinnedVersions.has(d.version) ? d.version : `${d.version} (not pinned)`,
+    }));
+  } else {
+    rows = pinned.map((p) => ({ version: p.version, label: p.version }));
+  }
 
   const select = stagedVersionSelect();
   const current = select.value;
-  select.innerHTML = rows
-    .map((r) => `<option value="${r.version}">${r.label}</option>`)
-    .join("");
+  select.replaceChildren();
+  for (const r of rows) {
+    const opt = document.createElement("option");
+    opt.value = r.version;
+    opt.textContent = r.label;
+    select.appendChild(opt);
+  }
   if (rows.some((r) => r.version === current)) {
     select.value = current;
   }
@@ -486,9 +538,22 @@ async function renderWizardSteps(session: WizardSession | null) {
   }
 }
 
+async function loadWizardHealthProbes() {
+  const urls = await invoke<string[]>("cutover_wizard_get_health_probe_urls");
+  const field = document.getElementById("wizard-health-probes") as HTMLTextAreaElement;
+  field.value = urls.join("\n");
+}
+
 async function refreshWizardSession() {
   const session = await invoke<WizardSession | null>("cutover_wizard_get_session");
   await renderWizardSteps(session);
+  const banner = $("weak-baseline-banner");
+  const showWeak =
+    session?.health_baseline_weak && !session?.weak_baseline_acknowledged;
+  banner.hidden = !showWeak;
+  if (showWeak) {
+    await loadWizardHealthProbes().catch(() => undefined);
+  }
   await refreshElevationStatus();
   await refreshAuthorizationStatus();
   return session;
@@ -809,6 +874,14 @@ async function loadSettings() {
   await loadVersionOptions(false).catch(() => undefined);
   const s = await invoke<AppSettings>("get_settings");
   writeForm(s);
+  if (!input("rollback-root").value.trim()) {
+    try {
+      const suggested = await invoke<string>("suggest_rollback_path");
+      if (suggested) input("rollback-root").value = suggested;
+    } catch {
+      // XAMPP root may not be set yet.
+    }
+  }
   // Progress marks are kept per work root, now known.
   renderGuideProgress();
   renderActionMarks();
@@ -824,22 +897,20 @@ function wireActions() {
   });
 
   $("btn-discover-bundle").addEventListener("click", () =>
-    runAction("Detecting & auditing…", async () => {
-      const [install, audit] = await Promise.all([
-        invoke("detect_install"),
-        invoke("run_audit_cmd"),
-      ]);
-      return { install, audit };
-    }),
+    runAction("Detecting & auditing…", () =>
+      invoke("run_discover_and_audit_cmd", { dbPassword: dbPassword() }),
+    ),
   );
   $("btn-detect").addEventListener("click", () =>
-    runAction("Detecting…", () => invoke("detect_install")),
+    runAction("Detecting…", () => invoke("detect_install", { dbPassword: dbPassword() })),
   );
   $("btn-audit").addEventListener("click", () =>
-    runAction("Running audit…", () => invoke("run_audit_cmd")),
+    runAction("Running audit…", () => invoke("run_audit_cmd", { dbPassword: dbPassword() })),
   );
   $("btn-migration-plan").addEventListener("click", () =>
-    runAction("Writing plan…", async () => ({ plan_path: await invoke<string>("run_plan_cmd") })),
+    runAction("Writing plan…", async () => ({
+      plan_path: await invoke<string>("run_plan_cmd", { dbPassword: dbPassword() }),
+    })),
   );
   $("btn-phases").addEventListener("click", () =>
     runAction("Loading phases…", () => invoke("list_phases")),
@@ -884,22 +955,15 @@ function wireActions() {
   $("btn-pin-version").addEventListener("click", async () => {
     const version = stagedVersionSelect().value;
     if (!version) return;
-    const ok = await confirmApply(
-      `Download XAMPP ${version} and pin its hash so Stage will trust it?`,
-    );
-    if (!ok) return;
+    const { proceed, withoutFeedMd5 } = await pinApproveFlags(version);
+    if (!proceed) return;
     await runAction(`Pinning ${version}…`, async () => {
       const result = await invoke<{ sourceforge_md5_matched?: boolean }>("pin_release_cmd", {
         version,
         approve: true,
+        withoutFeedMd5,
       });
       await loadVersionOptions(true);
-      if (result?.sourceforge_md5_matched === false) {
-        return {
-          warning: `No MD5 in SourceForge feed for ${version} — pinned on SHA256 alone.`,
-          ...result,
-        };
-      }
       return result;
     });
   });
@@ -917,7 +981,9 @@ function wireActions() {
     runAction("Backing up services…", () => invoke("run_service_backup")),
   );
   $("btn-list-services").addEventListener("click", () =>
-    runAction("Listing services…", () => invoke("list_xampp_services")),
+    runAction("Listing services…", () =>
+      invoke("list_xampp_services", { dbPassword: dbPassword() }),
+    ),
   );
 
   $("btn-isolate").addEventListener("click", () =>
@@ -948,7 +1014,9 @@ function wireActions() {
   );
 
   $("btn-wp-scan").addEventListener("click", () =>
-    runAction("Scanning WordPress…", () => invoke("run_wordpress_scan", { live: wpLiveScan() })),
+    runAction("Scanning WordPress…", () =>
+      invoke("run_wordpress_scan", { live: wpLiveScan(), dbPassword: dbPassword() }),
+    ),
   );
   $("btn-wp-catalog").addEventListener("click", () =>
     runAction("Writing catalog…", async () => ({
@@ -1098,13 +1166,34 @@ function wireActions() {
   });
 
   $("btn-cutover-why-blocked").addEventListener("click", () =>
-    runAction("Checking cutover policy…", async () => {
-      try {
-        await invoke("run_cutover_execute", { approve: false });
-        return "Unexpected: cutover execute returned OK";
-      } catch (e) {
-        return { policy: String(e) };
+    runAction("Checking cutover policy…", () => invoke("cutover_automation_policy_cmd")),
+  );
+
+  $("btn-wizard-save-health-probes").addEventListener("click", () =>
+    runAction("Saving health probe URLs…", async () => {
+      const raw = (document.getElementById("wizard-health-probes") as HTMLTextAreaElement).value;
+      const urls = raw
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .filter((s) => s.length > 0);
+      await invoke("cutover_wizard_set_health_probe_urls", { urls });
+      return { saved: urls.length };
+    }),
+  );
+
+  $("btn-wizard-weak-baseline").addEventListener("click", () =>
+    runAction("Recording acknowledgement…", async () => {
+      const raw = (document.getElementById("wizard-health-probes") as HTMLTextAreaElement).value;
+      const urls = raw
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .filter((s) => s.length > 0);
+      if (urls.length > 0) {
+        await invoke("cutover_wizard_set_health_probe_urls", { urls });
       }
+      const session = await invoke("cutover_wizard_acknowledge_weak_baseline");
+      await refreshWizardSession();
+      return session;
     }),
   );
 }

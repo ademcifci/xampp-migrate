@@ -114,7 +114,7 @@ fn normalize_target_root(raw: &str) -> Result<String> {
     let bytes = trimmed.as_bytes();
     if bytes.len() < 3 || bytes[1] != b':' {
         return Err(MigrateError::Other(
-            "target root must be a Windows drive path like D:/xampp".into(),
+            "target root must be an absolute Windows drive path (e.g. C:/xampp)".into(),
         ));
     }
     Ok(trimmed.replace('\\', "/"))

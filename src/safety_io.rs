@@ -48,15 +48,97 @@ pub fn normalized(path: &Path) -> io::Result<PathBuf> {
     }
 }
 
-pub fn separate(production: &Path, work: &Path) -> io::Result<()> {
-    let production = normalized(production)?;
-    let work = normalized(work)?;
-    if production.starts_with(&work) || work.starts_with(&production) {
+/// True when `child` is a strict subdirectory of `parent` (normalized paths).
+pub fn path_is_strictly_nested(child: &Path, parent: &Path) -> io::Result<bool> {
+    let child = normalized(child)?;
+    let parent = normalized(parent)?;
+    Ok(child.starts_with(&parent) && child != parent)
+}
+
+/// True when either path is a prefix of the other (including equal paths).
+pub fn paths_overlap_by_prefix(a: &Path, b: &Path) -> io::Result<bool> {
+    let a = normalized(a)?;
+    let b = normalized(b)?;
+    Ok(a.starts_with(&b) || b.starts_with(&a))
+}
+
+/// Same directory on disk (junction/reparse), when both exist as directories.
+pub fn paths_same_physical_location(a: &Path, b: &Path) -> io::Result<bool> {
+    if !a.is_dir() || !b.is_dir() {
+        return Ok(false);
+    }
+    if let (Ok(id_a), Ok(id_b)) = (directory_id(a), directory_id(b)) {
+        if id_a == id_b {
+            return Ok(true);
+        }
+    }
+    #[cfg(windows)]
+    if let (Ok(fa), Ok(fb)) = (final_path(a), final_path(b)) {
+        if fa == fb {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Layout validation: prefix overlap or same physical folder (Windows junctions).
+pub fn paths_must_not_overlap(a: &Path, b: &Path) -> io::Result<()> {
+    if paths_overlap_by_prefix(a, b)? {
         return Err(io::Error::other(
-            "the work folder and production folder must not overlap",
+            "folders must not overlap (one cannot be inside the other)",
+        ));
+    }
+    if paths_same_physical_location(a, b)? {
+        return Err(io::Error::other(
+            "folders must not overlap (junction or reparse point)",
         ));
     }
     Ok(())
+}
+
+pub fn separate(production: &Path, work: &Path) -> io::Result<()> {
+    paths_must_not_overlap(production, work).map_err(|e| {
+        io::Error::other(format!(
+            "the work folder and production folder must not overlap: {}",
+            e
+        ))
+    })
+}
+
+/// Resolved target path for an existing directory (Windows: `GetFinalPathNameByHandle`).
+#[cfg(windows)]
+pub fn final_path(path: &Path) -> io::Result<PathBuf> {
+    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFinalPathNameByHandleW, FILE_FLAG_BACKUP_SEMANTICS, VOLUME_NAME_DOS,
+    };
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)?;
+    let handle = file.as_raw_handle();
+    let mut size = 256u32;
+    loop {
+        let mut buf = vec![0u16; size as usize];
+        let len = unsafe { GetFinalPathNameByHandleW(handle, buf.as_mut_ptr(), size, VOLUME_NAME_DOS) };
+        if len == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if len < size {
+            let s = String::from_utf16_lossy(&buf[..len as usize]);
+            let stripped = s
+                .strip_prefix(r"\\?\")
+                .or_else(|| s.strip_prefix(r"\\?\UNC\"))
+                .unwrap_or(&s);
+            return Ok(PathBuf::from(stripped.to_lowercase()));
+        }
+        size = len + 1;
+    }
+}
+
+#[cfg(not(windows))]
+pub fn final_path(path: &Path) -> io::Result<PathBuf> {
+    normalized(path)
 }
 
 /// Stable filesystem identity survives a directory rename on its volume.
@@ -161,7 +243,16 @@ pub fn operation_lock(root: &Path) -> io::Result<OperationGuard> {
             return Err(io::Error::last_os_error());
         }
         let status = unsafe { WaitForSingleObject(handle, 0) };
-        if status != WAIT_OBJECT_0 && status != WAIT_ABANDONED {
+        if status == WAIT_ABANDONED {
+            unsafe {
+                CloseHandle(handle);
+            }
+            return Err(io::Error::other(
+                "a previous migration operation ended unexpectedly while holding this folder; \
+                 confirm no other xampp-migrate window is running, then retry",
+            ));
+        }
+        if status != WAIT_OBJECT_0 {
             unsafe {
                 CloseHandle(handle);
             }
@@ -222,5 +313,65 @@ impl Drop for NativeLock {
         if let Some(file) = &self.file {
             let _ = file.unlock();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prefix_overlap_detects_nested_and_equal() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let base = std::env::temp_dir().join(format!("xampp-migrate-overlap-{nanos}"));
+        let child = base.join("backups");
+        std::fs::create_dir_all(&child).unwrap();
+        assert!(paths_overlap_by_prefix(&base, &child).unwrap());
+        assert!(paths_overlap_by_prefix(&child, &base).unwrap());
+        assert!(paths_overlap_by_prefix(&base, &base).unwrap());
+        let other = std::env::temp_dir().join(format!("xampp-migrate-other-{nanos}"));
+        std::fs::create_dir_all(&other).unwrap();
+        assert!(!paths_overlap_by_prefix(&base, &other).unwrap());
+        let _ = std::fs::remove_dir_all(&base);
+        let _ = std::fs::remove_dir_all(&other);
+    }
+
+    #[test]
+    fn strictly_nested_excludes_equal_paths() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let parent = std::env::temp_dir().join(format!("xampp-migrate-nest-{nanos}"));
+        let child = parent.join("htdocs");
+        std::fs::create_dir_all(&child).unwrap();
+        assert!(path_is_strictly_nested(&child, &parent).unwrap());
+        assert!(!path_is_strictly_nested(&parent, &parent).unwrap());
+        let _ = std::fs::remove_dir_all(&parent);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn junction_to_parent_is_same_physical_location() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let base = std::env::temp_dir().join(format!("xampp-migrate-junction-{nanos}"));
+        let inner = base.join("production");
+        std::fs::create_dir_all(&inner).unwrap();
+        let link = base.join("work-link");
+        std::process::Command::new("cmd.exe")
+            .args(["/C", "mklink", "/J"])
+            .arg(&link)
+            .arg(&inner)
+            .status()
+            .expect("mklink /J");
+        assert!(paths_same_physical_location(&link, &inner).unwrap());
+        assert!(paths_must_not_overlap(&link, &inner).is_err());
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

@@ -75,8 +75,9 @@ pub(crate) fn acquire_lock_file(
                 if start.elapsed() >= timeout {
                     return Err(MigrateError::GateBlocked(format!(
                         "another xampp-migrate process is running {holder} on this \
-                         work-root ({}); wait for it to finish, or delete the lock file if \
-                         you're sure nothing else is running",
+                         work-root ({}); wait for it to finish. Do not delete the lock file \
+                         while another window may still be running — that can corrupt the \
+                         session. Delete it only if you're certain no other instance is active.",
                         path.display()
                     )));
                 }
@@ -90,6 +91,11 @@ pub(crate) fn acquire_lock_file(
 /// True when the lock file exists and its PID still looks alive.
 pub(crate) fn lock_file_held_by_live_process(path: &Path) -> bool {
     path.is_file() && !lock_is_stale(path)
+}
+
+/// True when the lock file is missing, unreadable, has a non-PID body, or its PID is gone.
+pub fn lock_file_stale(path: &Path) -> bool {
+    !path.is_file() || lock_is_stale(path)
 }
 
 pub(crate) fn lock_file_pid(path: &Path) -> Option<u32> {

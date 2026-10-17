@@ -125,7 +125,7 @@ fn server_endpoint_uses_server_section_not_client_port() {
         3399
     );
     let mut command = std::process::Command::new("mysql.exe");
-    xampp_migrate::production_endpoints::configure_client(
+    let _defaults = xampp_migrate::production_endpoints::configure_client(
         &mut command,
         &f.0,
         Some("synthetic-only"),
@@ -194,16 +194,15 @@ fn damaged_session_can_load_its_durable_previous_copy() {
     use xampp_migrate::cutover_wizard::{load_session, save_session, start_session};
     let f = Fixture::new();
     let work = f.0.join("work");
-    let session = start_session(
+    let mut session = start_session(
         work.clone(),
         f.0.join("prod"),
         "8.2.12".into(),
         f.0.join("old"),
         false,
-        false,
     )
     .unwrap();
-    save_session(&session).unwrap();
+    save_session(&mut session).unwrap();
     std::fs::write(work.join("cutover-wizard-session.json"), b"{damaged").unwrap();
     assert_eq!(load_session(&work).unwrap().created_at, session.created_at);
 }
@@ -218,7 +217,6 @@ fn damaged_and_missing_session_can_load_recovery_journal() {
         f.0.join("prod"),
         "8.2.12".into(),
         f.0.join("old"),
-        false,
         false,
     )
     .unwrap();

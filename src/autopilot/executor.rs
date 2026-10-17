@@ -230,7 +230,7 @@ impl PrepareExecutor for RealExecutor {
                     if !source.join("wp-config.php").is_file() { return Err(MigrateError::GateBlocked(format!("selected site {site} is missing from this run's backup"))); }
                     let destination = pending.join(site);
                     let log = work.join("reports").join(format!("test-site-{site}.log"));
-                    crate::jobs::robocopy_mirror(&source, &destination, &log)?;
+                    crate::jobs::robocopy_mirror_scoped(&source, &destination, &log, Some(work))?;
                 }
                 done(format!("Copied {} selected test site(s)", i.wordpress_sites.len()), json!({"sites": i.wordpress_sites}))
             }
@@ -260,7 +260,12 @@ impl PrepareExecutor for RealExecutor {
                     let http = crate::wordpress_rollout::prepare_rollout_http(work, version, site, true)?;
                     let site_root = staged_xampp_root(work, version).join("htdocs").join(site);
                     let pending = work.join("test-sites-pending").join(site);
-                    crate::jobs::robocopy_mirror(&pending, &site_root, &work.join("reports").join(format!("publish-test-{site}.log")))?;
+                    crate::jobs::robocopy_mirror_scoped(
+                        &pending,
+                        &site_root,
+                        &work.join("reports").join(format!("publish-test-{site}.log")),
+                        Some(work),
+                    )?;
                     sites.push(json!({ "site": site, "configure_db": db, "prepare_http": http }));
                 }
                 done(format!("Rehearsed {} site(s)", sites.len()), json!({ "sites": sites }))
@@ -285,7 +290,6 @@ impl PrepareExecutor for RealExecutor {
                     prod.clone(),
                     version.clone(),
                     i.rollback_root.clone(),
-                    false,
                     i.preserve_acls,
                 )?;
                 let profile = write_default_profile(work)?;

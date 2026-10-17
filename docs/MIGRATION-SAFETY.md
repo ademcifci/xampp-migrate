@@ -22,7 +22,7 @@ Resume distinguishes an intact database from a running database process. Missing
 
 Production, rollback, and work paths must be separate. Destinations are normalized before output is created, including paths that do not exist yet. Junctions/symlinks in copy sources require manual review rather than automatic traversal. A second GUI mutation is rejected, and OS-held folder locks exclude conflicting CLI/GUI operations across work folders targeting the same installation. Do not mix old and new application versions during an active migration.
 
-Service control requires exactly one verified Apache registration and one verified MariaDB registration for the chosen installation. The application does not fall back to unrelated services with stock names. Portable installations need explicit manual service management.
+Service control requires exactly one verified Apache registration and one verified MariaDB registration for the chosen installation (standard Windows XAMPP with services). **Portable XAMPP is not supported.** The application does not fall back to unrelated services with stock names.
 
 A cold database snapshot is eligible for promotion only after a completed live stop and snapshot in the current session. Its completion record binds source, session, maintenance window, and file inventory. A leftover nonempty directory, legacy snapshot, or dry-run record does not qualify. Take a fresh snapshot after the latest verified stop.
 

@@ -8,6 +8,7 @@ use state::{AppSettings, AppState};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    xampp_migrate::platform::ensure_windows();
     let boot_work_root = settings_store::load_last_work_root()
         .unwrap_or_else(|| AppSettings::default().work_root);
     let initial = settings_store::load(&boot_work_root).unwrap_or_default();
@@ -29,6 +30,7 @@ pub fn run() {
             commands::list_phases,
             commands::detect_install,
             commands::run_audit_cmd,
+            commands::run_discover_and_audit_cmd,
             commands::run_plan_cmd,
             commands::run_rehearsal_cmd,
             commands::run_cutover_gates,
@@ -57,6 +59,11 @@ pub fn run() {
             commands::run_service_backup,
             commands::run_port_check,
             commands::run_cutover_execute,
+            commands::cutover_automation_policy_cmd,
+            commands::suggest_rollback_path,
+            commands::cutover_wizard_get_health_probe_urls,
+            commands::cutover_wizard_set_health_probe_urls,
+            commands::cutover_wizard_acknowledge_weak_baseline,
             commands::cutover_wizard_list_steps,
             commands::cutover_wizard_get_session,
             commands::cutover_wizard_start,
@@ -69,6 +76,8 @@ pub fn run() {
             commands::cutover_wizard_revoke_authorization,
             commands::cutover_wizard_authorization_status,
             commands::relaunch_elevated,
+            commands::work_root_lock_status,
+            commands::break_work_root_lock_cmd,
             autopilot_commands::autopilot_suggest_inputs,
             autopilot_commands::autopilot_validate_inputs,
             autopilot_commands::autopilot_list_databases,

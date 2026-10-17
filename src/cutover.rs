@@ -146,7 +146,10 @@ pub fn build_plan(opts: &CutoverOptions) -> Result<CutoverPlan> {
         phases,
         report_path: report_path.clone(),
     };
-    std::fs::write(&report_path, serde_json::to_string_pretty(&plan)?)?;
+    crate::safety_io::atomic_write(
+        &report_path,
+        serde_json::to_string_pretty(&plan)?.as_bytes(),
+    )?;
     Ok(plan)
 }
 
@@ -274,6 +277,59 @@ pub fn run_gates_scoped(opts: &CutoverOptions, scope: GateScope) -> Result<Cutov
         );
     }
 
+    let confidence = crate::production_endpoints::endpoint_confidence(&opts.production_root);
+    if !confidence.apache_config_found {
+        push(
+            &mut checks,
+            "Apache httpd.conf",
+            CheckStatus::Review,
+            "not found; Listen/port gates may be wrong",
+        );
+    } else if !confidence.apache_listen_parsed {
+        push(
+            &mut checks,
+            "Apache Listen directives",
+            CheckStatus::Review,
+            "no Listen lines parsed; using default port 80 for checks only",
+        );
+    }
+    if confidence.apache_includes_unresolved {
+        let (status, detail) = match scope {
+            GateScope::PreFlight => (
+                CheckStatus::Blocker,
+                "httpd.conf uses Include but no Listen directive was found in the main file or direct includes; confirm Apache ports manually before cutover",
+            ),
+            GateScope::Full => (
+                CheckStatus::Blocker,
+                "httpd.conf uses Include but no Listen directive was found; port checks may be wrong",
+            ),
+        };
+        push(&mut checks, "Apache includes", status, detail);
+    } else if confidence.apache_has_includes {
+        push(
+            &mut checks,
+            "Apache includes",
+            CheckStatus::Review,
+            "httpd.conf uses Include; Listens were read from direct includes — confirm nested includes if you use them",
+        );
+    }
+    if !confidence.mariadb_config_found {
+        push(
+            &mut checks,
+            "MariaDB my.ini",
+            CheckStatus::Review,
+            "not found; using default port 3306 for checks only",
+        );
+    }
+    if confidence.mariadb_needs_manual_review {
+        push(
+            &mut checks,
+            "MariaDB config complexity",
+            CheckStatus::Blocker,
+            "!include or version-specific groups; confirm bind/port manually before cutover",
+        );
+    }
+
     for ep in crate::production_endpoints::parse_apache_listen_endpoints(&opts.production_root) {
         push(
             &mut checks,
@@ -342,8 +398,17 @@ pub fn run_gates_scoped(opts: &CutoverOptions, scope: GateScope) -> Result<Cutov
         report_path: report_path.clone(),
         checks,
     };
-    std::fs::write(&report_path, serde_json::to_string_pretty(&report)?)?;
+    crate::safety_io::atomic_write(
+        &report_path,
+        serde_json::to_string_pretty(&report)?.as_bytes(),
+    )?;
     Ok(report)
+}
+
+/// Gates plus the policy message shown when operators ask why automated cutover
+/// is not available.
+pub fn cutover_automation_policy(opts: &CutoverOptions) -> Result<CutoverGatesReport> {
+    run_gates(opts)
 }
 
 pub fn execute_cutover(opts: &CutoverOptions, approve: bool) -> Result<()> {
@@ -361,7 +426,9 @@ pub fn execute_cutover(opts: &CutoverOptions, approve: bool) -> Result<()> {
         ));
     }
     Err(MigrateError::GateBlocked(
-        "Automated production cutover is intentionally not implemented. Follow cutover-plan.json and the runbook; use approved manual steps only.".into(),
+        "Automated one-shot production cutover is not implemented. Gates passed — run the cutover wizard step-by-step \
+         (`xampp-migrate cutover wizard …`) or use automatic upgrade mode in the GUI; follow cutover-plan.json for the manual runbook."
+            .into(),
     ))
 }
 

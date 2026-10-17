@@ -1,5 +1,7 @@
 # Guided cutover wizard
 
+Requires a **standard Windows XAMPP** install with Apache and MariaDB registered as Windows services. **Portable XAMPP is not supported.**
+
 The cutover wizard runs **one step at a time** from the desktop app. It persists progress in:
 
 `{work-root}/cutover-wizard-session.json`
@@ -32,7 +34,7 @@ Cold snapshot copies **to** `work-root/mysql-data-recovery/` (satisfies gate mar
 8. **Capture health baseline** — while production is still live: HTTP status of `http://localhost/` and each site folder in htdocs (redirects recorded, not followed), plus a MariaDB handshake on 3306 (no credentials). Saved to `cutover-wizard/health-baseline.json`. Read-only.  
 9. Stop production services (dry run by default)  
 10. **Cold DB snapshot** → `mysql-data-recovery` (runs after production services stop, since MariaDB must be stopped first)  
-11. Promote tree (dry run by default). Refuses unless Assembly preview completed in this session, and refuses if the latest Cold DB snapshot attempt failed (a failed or cancelled copy can leave a partial snapshot that still contains `ibdata1`). Resyncs htdocs from the now-quiesced production tree, swaps production for the preview, then restores `mysql/data` from the cold snapshot. Copies use robocopy `/COPY:DAT` (data/attributes/timestamps only, not ACLs) by default — any custom NTFS permissions on folders under the old production tree (e.g. write access a PHP app needs on an uploads/cache directory) are **not** preserved unless `cutover wizard start --preserve-acls` was used to start the session, which switches the htdocs-resync and preview-to-production copies to `/COPY:DATSO` (also preserves ACLs/ownership). That requires running elevated; without it, robocopy reports per-file failures for the ACL/owner writes, which the wizard's existing partial-copy check (`require_complete_copy`) then correctly blocks on rather than silently promoting with an incomplete copy. CLI: `cutover wizard start --preserve-acls`. GUI: the "Preserve NTFS ACLs/ownership on promote" checkbox on the Cutover wizard tab, set before clicking Start / reset session.  
+11. Promote tree (dry run by default). Refuses unless Assembly preview completed in this session, and refuses if the latest Cold DB snapshot attempt failed (a failed or cancelled copy can leave a partial snapshot that still contains `ibdata1`). Resyncs htdocs from the now-quiesced production tree, swaps production for the preview, then restores `mysql/data` from the cold snapshot. Copies use robocopy `/COPY:DAT` (data/attributes/timestamps only, not ACLs) by default — any custom NTFS permissions on folders under the old production tree (e.g. write access a PHP app needs on an uploads/cache directory) are **not** preserved unless `cutover wizard start --preserve-acls` was used to start the session, which switches the htdocs-resync and preview-to-production copies to `/COPY:DATSO` (also preserves ACLs/ownership). That requires running elevated; without it, robocopy reports per-file failures for the ACL/owner writes, which the wizard's existing partial-copy check (`require_robocopy_integrity`) then correctly blocks on rather than silently promoting with an incomplete copy. CLI: `cutover wizard start --preserve-acls`. GUI: the "Preserve NTFS ACLs/ownership on promote" checkbox on the Cutover wizard tab, set before clicking Start / reset session.  
 12. Validate production: `httpd -t`, plus a check that the live configs point at the production root and ports, not the test stack or work folder (dry run until reads enabled)  
 13. Start production services (dry run by default)  
 14. **Post-cutover health check** — rechecks the baseline's URLs and MariaDB, retrying while services warm up. Anything that answered 2xx/3xx before and doesn't now (or MariaDB going from responding to not) fails the step; consider **Rollback production**. Skipped when Start production services didn't run live in this session.  
@@ -52,7 +54,7 @@ When true, assembly preview overlays `backups/<latest>/files/htdocs` onto the pr
 
 ## Rollback
 
-Rollback runs only if `promote_live_completed` is true in the session (set after a **live** promote step). It moves the current production tree aside under `cutover-wizard/displaced-promoted-*` and renames `rollback_root` back to production.
+Rollback runs only if `promote_live_completed` is true in the session (set after a **live** promote step). It moves the current production tree aside under `cutover-wizard/displaced-promoted-*` and renames `rollback_root` back to production. If the file swap succeeds but Apache/MySQL cannot be confirmed running afterward, the step **fails** (files are already restored — start services manually, then verify the site).
 
 ## CLI
 

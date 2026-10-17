@@ -24,6 +24,19 @@ impl MigrationPlan {
             .map(|p| p.display().to_string())
             .collect();
 
+        let mut notes = vec![
+            "Review include/exclude databases before backup.".into(),
+            "After verify, run: stage → prepare → config-package.".into(),
+        ];
+        let cold_marker = work_root.join("mysql-data-recovery").join("ibdata1");
+        if !cold_marker.is_file() {
+            notes.push(
+                "Before live cutover: take a cold MariaDB datadir snapshot (wizard Cold DB snapshot) \
+                 into mysql-data-recovery/; promote does not replay SQL dumps alone."
+                    .into(),
+            );
+        }
+
         Self {
             xampp_root: install.root.display().to_string(),
             work_root: work_root.display().to_string(),
@@ -37,10 +50,7 @@ impl MigrationPlan {
                 "performance_schema".into(),
             ],
             wordpress_site_paths: wp,
-            notes: vec![
-                "Review include/exclude databases before backup.".into(),
-                "After verify, run: stage → prepare → config-package.".into(),
-            ],
+            notes,
         }
     }
 

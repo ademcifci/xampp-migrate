@@ -1,4 +1,4 @@
-# Fresh audit: xampp-migrate (v0.7.2)
+# Fresh audit: xampp-migrate (v0.7.2 baseline; see v0.7.3 for robocopy/pin/CI follow-ups)
 
 > **Superseded for planning:** See the 2026-10-17 audit in project chat and [OPERATOR.md](OPERATOR.md) / [HEALTH_CHECKS.md](HEALTH_CHECKS.md) for current behavior (work-root locks, scoped mysqld, health rollback options, `latest-backup.json`, ~210 tests). This file is kept for historical finding IDs and the 2026-10-14 fix pass.
 
@@ -51,13 +51,13 @@ The codebase has grown beyond a single-version script tool: **`release list` / `
 
 ### Copy integrity
 
-- Robocopy summary parsing fixed to read real **Copied/Failed** columns; integration tests use realistic log fixtures — so **`require_complete_copy`** during promote is meaningful again.
+- Robocopy summary parsing fixed to read real **Copied/Failed** columns; **`require_robocopy_integrity`** (v0.7.3+) applies to backup, preview, and promote.
 - Optional **`preserve_promote_acls`** (`/COPY:DATSO`) on wizard start (CLI only; documented).
 
 ### Quality
 
-- **92 automated tests**: unit + `tests/{stage,backup_verify,wizard_dry_run}_integration.rs` + GUI command helpers.
-- **`scripts/check.ps1`**: workspace test, clippy, UI build; optional Playwright smoke.
+- **200+ automated tests**: unit + integration suites + GUI command helpers.
+- **`scripts/check.ps1`**: workspace test, clippy, UI build; optional Playwright smoke; mirrored on GitHub Actions (Windows).
 - README testing section is accurate and honest about wizard tests staying dry-run.
 
 ---
@@ -133,7 +133,7 @@ Appropriate for scope: env-based DB password on CLI; path traversal guards on DB
 | Unit tests | Strong on wizard session, safety paths, robocopy parsing, release versioning, service resolution, locks |
 | Integration | Stage with fake ZIP + SHA pin; backup/verify with fake XAMPP tree + real robocopy; wizard dry-run multi-step |
 | GUI | Command helper tests; Playwright smoke optional via `check.ps1 -IncludeUiSmoke` |
-| CI | None by design; discipline = run `check.ps1` before push |
+| CI | GitHub Actions (`windows-latest`, `check.ps1`) |
 | Live cutover | Not automated (correct); manual rehearsal required |
 
 **Gap:** No integration test that exercises **live** `release pin` or **network** feed (understandable). No test for **renamed service** backup gate filenames.
@@ -145,7 +145,7 @@ Appropriate for scope: env-based DB password on CLI; path traversal guards on DB
 | Scenario | Likelihood | Impact | Mitigation in tool |
 |----------|------------|--------|---------------------|
 | Promote with DB still running | Low if wizard followed | Severe DB corruption | Port + tasklist + stop step ordering |
-| Partial robocopy promote | Low after parser fix | Severe half-tree | `require_complete_copy`, incomplete marker, block start services |
+| Partial robocopy promote | Low after parser fix | Severe half-tree | `require_robocopy_integrity`, incomplete marker, block start services |
 | Wrong backup used for overlay | Medium (human) | Wrong htdocs | Timestamp dirs; explicit `--backup-path` |
 | Trust unvetted XAMPP ZIP | Low | Malware/supply chain | SHA256 pin; zip limits |
 | Skipped SQL backup but “verified” files | Medium | No logical restore path | Docs; cold copy is separate path |

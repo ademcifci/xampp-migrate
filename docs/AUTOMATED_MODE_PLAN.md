@@ -2,7 +2,7 @@
 
 **Status:** In progress. M0, M0b, M1, M3, M4, M5 done; M2 largely done; next is M6, the real rehearsal on a VM (see "Where we're up to")
 **Date:** 2026-10-15 (plan written), last updated 2026-10-16
-**Applies to:** xampp-migrate v0.7.2
+**Applies to:** xampp-migrate v0.7.3
 
 ---
 
@@ -238,7 +238,7 @@ src-tauri/src/autopilot_commands.rs   thin IPC layer
 ui/src/autopilot/         installer pages (separate from the existing guide)
 ```
 
-**Key principle:** the orchestrator **calls existing functions and wizard steps; it doesn't reimplement them.** For the cutover phase it drives `cutover_wizard::run_step` for each step, so every existing guard keeps applying unchanged: session lock, `step_completed` ordering, snapshot staleness, the port/process checks, `require_complete_copy`, the `promote-incomplete.json` marker, and `ensure_not_promote_incomplete`.
+**Key principle:** the orchestrator **calls existing functions and wizard steps; it doesn't reimplement them.** For the cutover phase it drives `cutover_wizard::run_step` for each step, so every existing guard keeps applying unchanged: session lock, `step_completed` ordering, snapshot staleness, the port/process checks, `require_robocopy_integrity`, the `promote-incomplete.json` marker, and `ensure_not_promote_incomplete`.
 
 ### 4.2 Preparation phase (page 7): production untouched, always safe to cancel
 
@@ -326,7 +326,7 @@ Progress event payload:
 | Step ordering (`step_completed`) | Unchanged. |
 | Port 3306 + `mysqld.exe` checks | Unchanged, plus the final gate. |
 | Snapshot staleness check | Unchanged. |
-| `require_complete_copy` | Unchanged. |
+| `require_robocopy_integrity` | Unchanged. |
 | `promote-incomplete.json` marker | Unchanged. The Resume page also reads it and goes straight to the rollback screen. |
 | Rollback only on explicit request | **Decision needed (§8, Q2):** auto-rollback on *failure* after the point of no return. It never runs after *success*. |
 | `cutover execute` blocked | Stays blocked. The automated mode is a separate, gated path, and the legacy command isn't revived. |
@@ -365,10 +365,15 @@ Pre-flight must check free space up front. Rough need on the work drive: backup 
 
 ## 7. Smaller issues found along the way
 
-- `run_backup_services` is called with `vec![]` in the wizard ([steps.rs:179](../src/cutover_wizard/steps.rs#L179)), so it backs up the hardcoded `Apache2.4`/`mysql` even on installs with renamed services. Stop/start already use `resolve_production_services`. The automated mode should pass the resolved names (and the wizard should too).
-- `missing_htdocs_entries` compares only **top-level** entries. That's fine as a sanity check, but don't present it as content verification.
-- **Downtime optimization (optional):** promote currently *copies* the whole preview into the production path. If the work folder is on the **same volume** as production, the preview can be **renamed** into place instead. That turns a multi-minute copy of a large `htdocs` into near-zero time. Keep copy as the fallback for different drives. This is the biggest available reduction in downtime.
-- `run_gates` hardcodes a check for PHP "8.2" in the staged PHP version. Automated mode with other pinned versions should compare against the selected version instead.
+**Resolved in code (kept here for history):**
+
+- Wizard **Backup services** passes an empty name list with `production_root` set; `run_backup_services` resolves Apache/MariaDB by image path (renamed services are fine).
+- **Staged PHP** gate uses `expected_php_prefix(staged_version)` (not a hardcoded 8.2).
+
+**Still open (optional / later):**
+
+- `missing_htdocs_entries` compares only **top-level** entries. That's fine as a sanity check, but don't present it as full content verification.
+- **Downtime optimization (optional):** promote currently *copies* the whole preview into the production path. If the work folder is on the **same volume** as production, the preview could be **renamed** into place instead. Keep copy as the fallback for different drives.
 
 ---
 

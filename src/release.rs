@@ -87,7 +87,7 @@ pub fn pin_release(work_root: &Path, release: XamppRelease) -> Result<()> {
     releases.push(release);
     releases.sort_by_key(|r| version_key(&r.version));
     let json = serde_json::to_string_pretty(&releases)?;
-    std::fs::write(known_releases_path(work_root), json)?;
+    crate::safety_io::atomic_write(&known_releases_path(work_root), json.as_bytes())?;
     Ok(())
 }
 

@@ -50,10 +50,10 @@ pub struct AppSettings {
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
-            work_root: r"D:\xampp-migrate-work".to_string(),
+            work_root: xampp_migrate::default_work_root().to_string_lossy().into_owned(),
             xampp_root: None,
             staged_version: "8.2.12".to_string(),
-            rollback_root: r"D:\xampp-original".to_string(),
+            rollback_root: String::new(),
             allow_partial_backup: false,
             backup_databases: Vec::new(),
             backup_exclude_databases: Vec::new(),

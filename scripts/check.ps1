@@ -1,6 +1,5 @@
-# Local pre-commit gate — runs everything a CI pipeline would, without a
-# CI pipeline. No GitHub Actions in this repo by design; run this by hand
-# (or wire it into a local git hook) before pushing.
+# Local pre-commit gate — run by hand (or wire into a local git hook) before pushing.
+# Also run on GitHub Actions (`.github/workflows/ci.yml`, Windows). Run locally before push.
 #
 #   .\scripts\check.ps1              # Rust tests/lint + UI typecheck/build
 #   .\scripts\check.ps1 -IncludeUiSmoke   # also runs the Playwright UI smoke test

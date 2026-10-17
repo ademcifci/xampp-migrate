@@ -126,8 +126,14 @@ pub(crate) fn run_streaming(command: &mut Command, mut input: Box<dyn std::io::R
         std::io::copy(&mut pipe, &mut std::io::sink())?;
         Ok(captured)
     }
-    let stdout = child.stdout.take().unwrap();
-    let stderr = child.stderr.take().unwrap();
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| MigrateError::Other("client stdout unavailable".into()))?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| MigrateError::Other("client stderr unavailable".into()))?;
     let out_reader = std::thread::spawn(move || drain(stdout, 1024 * 1024));
     let err_reader = std::thread::spawn(move || drain(stderr, 64 * 1024));
     let status = wait_cancellable(&mut child);
@@ -217,28 +223,88 @@ pub struct RobocopyResult {
     pub files_failed: Option<u64>,
 }
 
+/// Robocopy exit codes 0–7 mean the run finished, but individual files can
+/// still fail to copy (locked handles, ACL writes without elevation, I/O).
+/// Skipped files are allowed (`/MIR` often skips unchanged files).
+pub fn require_robocopy_integrity(result: &RobocopyResult, what: &str) -> Result<()> {
+    let failed = result.files_failed.unwrap_or(0);
+    if failed > 0 {
+        return Err(MigrateError::GateBlocked(format!(
+            "{what}: robocopy reported {failed} failed file(s); see {}",
+            result.log_path.display()
+        )));
+    }
+    Ok(())
+}
+
 /// Shared robocopy invocation: `/MIR` mirror with a configurable `/COPY:`
 /// flag set, optionally excluding one directory (`/XD`) from the source
 /// tree. `robocopy_xampp_files`, `robocopy_mirror`, and
 /// `robocopy_mirror_preserving_acls` all go through this so they differ
 /// only in copy flags / exclusion — never in the rest of the invocation or
 /// exit-code/log handling.
+#[derive(Debug, Clone, Copy)]
+pub enum RobocopySymlinkScan {
+    /// Trust robocopy `/XJ` only (sources under the work folder).
+    Skip,
+    /// Check the first few directory levels before copying from production.
+    Shallow,
+}
+
+fn symlink_scan_mode(source: &Path, work_root: Option<&Path>) -> RobocopySymlinkScan {
+    if let Some(work) = work_root {
+        if let (Ok(src), Ok(root)) = (
+            crate::safety_io::normalized(source),
+            crate::safety_io::normalized(work),
+        ) {
+            if src.starts_with(&root) {
+                return RobocopySymlinkScan::Skip;
+            }
+        }
+    }
+    RobocopySymlinkScan::Shallow
+}
+
+fn scan_copy_source_symlinks(
+    source: &Path,
+    exclude_dir: Option<&Path>,
+    mode: RobocopySymlinkScan,
+) -> Result<()> {
+    if matches!(mode, RobocopySymlinkScan::Skip) {
+        return Ok(());
+    }
+    const SHALLOW_DEPTH: usize = 3;
+    let walker = walkdir::WalkDir::new(source)
+        .max_depth(SHALLOW_DEPTH)
+        .into_iter()
+        .filter_entry(|e| exclude_dir != Some(e.path()));
+    for entry in walker {
+        check_cancelled()?;
+        let entry = entry.map_err(|e| MigrateError::Other(e.to_string()))?;
+        if entry.path_is_symlink() {
+            return Err(MigrateError::GateBlocked(format!(
+                "copy source contains a junction/symlink requiring manual review: {}",
+                entry.path().display()
+            )));
+        }
+    }
+    Ok(())
+}
+
 fn run_robocopy(
     source: &Path,
     destination: &Path,
     log_path: &Path,
     exclude_dir: Option<&Path>,
     copy_flags: &str,
+    work_root: Option<&Path>,
 ) -> Result<RobocopyResult> {
     crate::safety_io::separate(source, destination)?;
-    // Never follow a source junction into another tree (or back into our
-    // destination). Excluded live datadirs are not traversed at all.
-    let walker = walkdir::WalkDir::new(source).into_iter().filter_entry(|e| exclude_dir != Some(e.path()));
-    for entry in walker {
-        check_cancelled()?;
-        let entry = entry.map_err(|e| MigrateError::Other(e.to_string()))?;
-        if entry.path_is_symlink() { return Err(MigrateError::GateBlocked(format!("copy source contains a junction/symlink requiring manual review: {}", entry.path().display()))); }
-    }
+    scan_copy_source_symlinks(
+        source,
+        exclude_dir,
+        symlink_scan_mode(source, work_root),
+    )?;
     std::fs::create_dir_all(destination)?;
 
     let mut cmd = Command::new("robocopy.exe");
@@ -295,12 +361,22 @@ pub fn robocopy_xampp_files(
     destination: &Path,
     log_path: &Path,
 ) -> Result<RobocopyResult> {
+    robocopy_xampp_files_scoped(xampp_root, destination, log_path, None)
+}
+
+pub fn robocopy_xampp_files_scoped(
+    xampp_root: &Path,
+    destination: &Path,
+    log_path: &Path,
+    work_root: Option<&Path>,
+) -> Result<RobocopyResult> {
     run_robocopy(
         xampp_root,
         destination,
         log_path,
         Some(&xampp_root.join("mysql").join("data")),
         "DAT",
+        work_root,
     )
 }
 
@@ -319,7 +395,7 @@ struct RobocopySummary {
 /// the label (Total, not Copied) for dirs/files, and looked for
 /// "Skipped:"/"Failed:" lines that robocopy's actual output never
 /// produces — meaning `files_failed` was *always* `None`, which made
-/// `require_complete_copy`'s partial-copy safety check (used to block a
+/// `require_robocopy_integrity`'s partial-copy safety check (used to block a
 /// production promote) permanently inert. Fixed and verified against real
 /// robocopy.exe output — see tests below and the fixture in
 /// `backup_verify_integration.rs`.
@@ -364,7 +440,16 @@ fn capture_summary_row(text: &str, label: &str) -> Option<SummaryRow> {
 /// freshly-extracted vendor ZIP) — use `robocopy_xampp_files` there instead,
 /// so that data is never silently copied alongside everything else.
 pub fn robocopy_mirror(source: &Path, destination: &Path, log_path: &Path) -> Result<RobocopyResult> {
-    run_robocopy(source, destination, log_path, None, "DAT")
+    robocopy_mirror_scoped(source, destination, log_path, None)
+}
+
+pub fn robocopy_mirror_scoped(
+    source: &Path,
+    destination: &Path,
+    log_path: &Path,
+    work_root: Option<&Path>,
+) -> Result<RobocopyResult> {
+    run_robocopy(source, destination, log_path, None, "DAT", work_root)
 }
 
 /// Same as `robocopy_mirror` but with `/COPY:DATSO` — also preserves NTFS
@@ -372,7 +457,7 @@ pub fn robocopy_mirror(source: &Path, destination: &Path, log_path: &Path) -> Re
 /// the invoking process to hold the privileges needed to set ACLs/ownership
 /// on the destination (effectively: running elevated); without that,
 /// robocopy reports per-file failures for the ACL/owner writes, which
-/// `require_complete_copy` (the caller's responsibility, not this
+/// `require_robocopy_integrity` (the caller's responsibility, not this
 /// function's) will then correctly block on rather than silently
 /// proceeding with a partially-secured copy.
 ///
@@ -385,7 +470,16 @@ pub fn robocopy_mirror_preserving_acls(
     destination: &Path,
     log_path: &Path,
 ) -> Result<RobocopyResult> {
-    run_robocopy(source, destination, log_path, None, "DATSO")
+    robocopy_mirror_preserving_acls_scoped(source, destination, log_path, None)
+}
+
+pub fn robocopy_mirror_preserving_acls_scoped(
+    source: &Path,
+    destination: &Path,
+    log_path: &Path,
+    work_root: Option<&Path>,
+) -> Result<RobocopyResult> {
+    run_robocopy(source, destination, log_path, None, "DATSO", work_root)
 }
 
 pub fn mysqldump_database(
@@ -400,7 +494,8 @@ pub fn mysqldump_database(
     }
 
     let mut cmd = Command::new(&mysqldump);
-    crate::production_endpoints::configure_client(&mut cmd, xampp_root, password)?;
+    let _client_defaults =
+        crate::production_endpoints::configure_client(&mut cmd, xampp_root, password)?;
     cmd.args([
         "--single-transaction",
         "--routines",
@@ -669,6 +764,32 @@ mod tests {
             "   Files :         3         1         0         0         2         0",
         );
         let files = capture_summary_row(&log_with_failures, "Files").unwrap();
-        assert_eq!(files.failed, 2, "require_complete_copy depends on this being nonzero");
+        assert_eq!(files.failed, 2, "require_robocopy_integrity depends on this being nonzero");
+    }
+
+    fn robocopy_result(files_failed: Option<u64>) -> RobocopyResult {
+        RobocopyResult {
+            exit_code: 1,
+            log_path: PathBuf::from("robocopy.log"),
+            dirs_copied: Some(1),
+            files_copied: Some(10),
+            files_skipped: Some(0),
+            files_failed,
+        }
+    }
+
+    #[test]
+    fn require_robocopy_integrity_passes_with_no_failures() {
+        assert!(require_robocopy_integrity(&robocopy_result(Some(0)), "test").is_ok());
+        assert!(require_robocopy_integrity(&robocopy_result(None), "test").is_ok());
+    }
+
+    #[test]
+    fn require_robocopy_integrity_blocks_on_any_failed_file() {
+        let err = require_robocopy_integrity(&robocopy_result(Some(3)), "cold DB snapshot")
+            .expect_err("should block on failed files");
+        let msg = err.to_string();
+        assert!(msg.contains("cold DB snapshot"));
+        assert!(msg.contains('3'));
     }
 }

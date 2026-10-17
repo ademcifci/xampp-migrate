@@ -6,9 +6,10 @@ It generalizes the PowerShell archive in the parent folder: manifests, SHA256 ch
 
 ## Requirements
 
+- **Windows only** — the CLI and desktop app do not build on Linux/macOS.
 - Windows 10/11
 - [Rust](https://rustup.rs/) 1.75+ (to build)
-- An existing XAMPP layout (`apache`, `mysql`, `php`, `htdocs`)
+- A **standard Windows XAMPP** install (`apache`, `mysql`, `php`, `htdocs`) with **Apache and MariaDB registered as Windows services** for that folder (stock or renamed service names are fine). **Portable XAMPP is not supported.**
 - For database listing/backup: MariaDB/MySQL running and credentials via the `XAMPP_MIGRATE_DB_PASSWORD` env var (no `--db-password` CLI flag, so the password never sits in plaintext in this process's own command line)
 - Network access for `stage` download (or supply `--archive-path`)
 
@@ -77,7 +78,7 @@ xampp-migrate verify --work-root $work
 xampp-migrate stage --work-root $work --allow-partial-backup
 
 xampp-migrate prepare --work-root $work
-xampp-migrate config-package --work-root $work --target-root D:/xampp
+xampp-migrate config-package --work-root $work   # target root defaults to --xampp-root / auto-detect
 
 # Isolated test stack (staged tree only)
 xampp-migrate test isolate --work-root $work
@@ -93,13 +94,13 @@ xampp-migrate wordpress readiness --work-root $work
 xampp-migrate wordpress configure-db --work-root $work --site wp-clone-test
 xampp-migrate wordpress configure-db --work-root $work --site wp-clone-test --approve
 xampp-migrate wordpress prepare-http --work-root $work --site wp-clone-test --approve
-xampp-migrate rehearse --work-root $work --xampp-root D:\xampp
+xampp-migrate rehearse --work-root $work --xampp-root C:\xampp
 
-xampp-migrate cutover plan --work-root $work --xampp-root D:\xampp
-xampp-migrate cutover gates --work-root $work --xampp-root D:\xampp
+xampp-migrate cutover plan --work-root $work --xampp-root C:\xampp
+xampp-migrate cutover gates --work-root $work --xampp-root C:\xampp
 xampp-migrate cutover backup-services --work-root $work
 # execute always stops: manual cutover only
-xampp-migrate cutover execute --work-root $work --xampp-root D:\xampp --approve
+xampp-migrate cutover execute --work-root $work --xampp-root C:\xampp --approve
 ```
 
 Helper script: `.\scripts\wizard.ps1` — runs `audit`, `plan`, and `cutover gates` (and, with `-CutoverWizard`, starts a wizard session) and prints the next commands to run; it does not drive backup/stage/the wizard loop itself, so you still run those steps by hand.
@@ -121,7 +122,7 @@ xampp-migrate stage --work-root $work --archive-path 'D:\Downloads\xampp-windows
 | `backup` | SQL dumps + Robocopy files |
 | `verify` | Check manifest hashes |
 | `release list` / `release list --online` | Pinned (trusted) versions / live SourceForge list |
-| `release pin <version>` | Download, verify, and (with `--approve`) trust a new version for `stage` |
+| `release pin <version>` | Download, verify, and (with `--approve`) trust a new version for `stage`; use `--without-feed-md5` only when the feed omits MD5 |
 | `stage` | Verify ZIP SHA256, extract to `staged/xampp-<version>/` |
 | `prepare` | Compare live vs staged (read-only) |
 | `config-package` | Path-rewritten `php.ini`, `my.ini`, phpMyAdmin config |
@@ -138,6 +139,7 @@ xampp-migrate stage --work-root $work --archive-path 'D:\Downloads\xampp-windows
 | `cutover wizard start` | New `cutover-wizard-session.json` |
 | `cutover wizard run` | Run current (or `--step`) wizard step |
 | `cutover wizard status` / `write-profile` | Session JSON / assembly profile template |
+| `cutover wizard acknowledge-weak-baseline` | Accept a weak HTTP health baseline before promote |
 
 Desktop app: [docs/GUI.md](docs/GUI.md). Guided cutover: [docs/CUTOVER_WIZARD.md](docs/CUTOVER_WIZARD.md).
 
@@ -189,10 +191,26 @@ In progress: an installer-style **automatic upgrade** mode. [docs/AUTOMATED_MODE
 
 - **Stage** only downloads/extracts beside your install; it does not register services or replace production paths.
 - **Config package** writes under `reports/`; it does not install files into production.
-- **Cutover wizard** defaults to dry-run on production; enable reads/writes only with explicit flags (see CUTOVER_WIZARD.md).
-- **Legacy `cutover execute`** remains blocked.
+- **Cutover wizard** defaults to dry-run on production; enable reads/writes only with explicit opt-in (see CUTOVER_WIZARD.md).
+- **One-shot `cutover execute`** remains blocked; use the wizard or automatic upgrade mode.
+- **Rollback path** defaults to a sibling folder next to your XAMPP install (e.g. `C:\xampp-original`), not a fixed drive letter. Override with `--rollback-root` or the GUI field (saved when you save settings).
+
+### Production access (CLI vs GUI)
+
+| Action | CLI | Desktop app |
+|--------|-----|-------------|
+| Read production files (cold snapshot, `httpd -t`) | `--allow-production-reads` **or** `XAMPP_MIGRATE_ALLOW_PRODUCTION_READS=1` | Authorize session **or** readonly checkbox **or** env var |
+| Write production (stop services, promote) | `--allow-production-cutover` **and** `XAMPP_MIGRATE_ALLOW_PRODUCTION_WRITES=1` | Authorize session (admin + typed path) **or** checkbox **and** env var |
+
+Reads and writes use different rules on purpose: writes always need an extra explicit env var on the CLI unless you authorize in the app.
+
+### Security notes (local admin tool)
+
+- Database password: use `XAMPP_MIGRATE_DB_PASSWORD` or the GUI session field (not persisted in settings JSON). The CLI has no `--db-password` flag so the value does not appear in this process's command line.
+- MySQL clients may use a short-lived `defaults-extra-file` under `%TEMP%` while a dump runs.
+- Isolated test DB credentials are stored under the work root with Windows DPAPI (`isolated-mariadb/admin.dpapi`).
 - Do not treat SQL verification as a restore test. Use `mysql-data-recovery` (wizard cold snapshot) for DR planning.
-- **Release trust model**: `stage` only ever trusts a version listed in `known-releases.json` under your work-root. The 8.2.12 entry is built in — its SHA256 was originally recorded by hand (apachefriends.org only publishes MD5/SHA1) and independently verified against a fresh download (2026-10-13, exact match). Any other version must go through `release pin <version> --approve`, which downloads it, computes the SHA256 itself, cross-checks it against the MD5 SourceForge's file feed publishes for that exact file, and only then writes the pin. `stage` fails safe (refuses to extract) on any future hash mismatch regardless of how a version was pinned.
+- **Release trust model**: `stage` only ever trusts a version listed in `known-releases.json` under your work-root. The 8.2.12 entry is built in — its SHA256 was originally recorded by hand (apachefriends.org only publishes MD5/SHA1) and independently verified against a fresh download (2026-10-13, exact match). Any other version must go through `release pin <version> --approve`, which downloads it, computes the SHA256 itself, cross-checks it against the MD5 SourceForge's file feed publishes when available, and only then writes the pin (if the feed omits MD5, `--approve` requires `--without-feed-md5` after you have verified the build yourself). `stage` fails safe (refuses to extract) on any future hash mismatch regardless of how a version was pinned.
 
 ### Example: safe wizard dry run (CLI)
 

@@ -3,8 +3,6 @@ use std::path::{Path, PathBuf};
 
 use crate::backup::latest_backup_dir;
 use crate::error::{MigrateError, Result};
-use crate::jobs::robocopy_mirror;
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AssemblyProfile {
     /// After mirroring staged XAMPP into promotion-preview, overlay `htdocs` from the latest backup `files/` tree.
@@ -24,13 +22,18 @@ pub fn profile_path(work_root: &Path) -> PathBuf {
     work_root.join("cutover-wizard").join("assembly-profile.json")
 }
 
-pub fn load_profile(work_root: &Path) -> AssemblyProfile {
+pub fn load_profile(work_root: &Path) -> Result<AssemblyProfile> {
     let path = profile_path(work_root);
     if !path.is_file() {
-        return AssemblyProfile::default();
+        return Ok(AssemblyProfile::default());
     }
-    let raw = std::fs::read_to_string(&path).unwrap_or_default();
-    serde_json::from_str(&raw).unwrap_or_default()
+    let raw = std::fs::read_to_string(&path).map_err(MigrateError::from)?;
+    serde_json::from_str(&raw).map_err(|e| {
+        MigrateError::GateBlocked(format!(
+            "invalid assembly profile at {}: {e}",
+            path.display()
+        ))
+    })
 }
 
 pub fn write_default_profile(work_root: &Path) -> Result<PathBuf> {
@@ -47,7 +50,7 @@ pub fn write_default_profile(work_root: &Path) -> Result<PathBuf> {
 }
 
 pub fn apply_htdocs_overlay(work_root: &Path, preview_root: &Path) -> Result<Option<PathBuf>> {
-    let profile = load_profile(work_root);
+    let profile = load_profile(work_root)?;
     if !profile.overlay_htdocs_from_latest_backup {
         return Ok(None);
     }
@@ -66,6 +69,7 @@ pub fn apply_htdocs_overlay(work_root: &Path, preview_root: &Path) -> Result<Opt
     let log = work_root
         .join("cutover-wizard")
         .join("htdocs-overlay-robocopy.log");
-    robocopy_mirror(&from, &to, &log)?;
+    let copy = crate::jobs::robocopy_mirror_scoped(&from, &to, &log, Some(work_root))?;
+    crate::jobs::require_robocopy_integrity(&copy, "htdocs overlay from backup")?;
     Ok(Some(log))
 }

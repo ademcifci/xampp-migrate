@@ -12,7 +12,10 @@
 
 use std::path::PathBuf;
 
-use xampp_migrate::cutover_wizard::{run_step, start_session, StepOutcome, WizardContext, WizardStepId};
+use xampp_migrate::cutover_wizard::{
+    run_step, start_session, StepOutcome, StepRecord, WizardContext, WizardStepId,
+};
+use chrono::Utc;
 
 fn temp_dir(tag: &str) -> PathBuf {
     let nanos = std::time::SystemTime::now()
@@ -44,9 +47,16 @@ fn dry_run_sequence_through_production_steps_succeeds_and_records_history() {
         "9.9.9".to_string(),
         rollback_root,
         false,
-        false,
     )
     .unwrap();
+
+    session.history.push(StepRecord {
+        step: WizardStepId::RunGates,
+        outcome: StepOutcome::Completed,
+        at: Utc::now(),
+        summary: "pre-flight gates passed (integration test fixture)".into(),
+        report_path: None,
+    });
 
     let steps = [
         WizardStepId::Initialize,
@@ -70,7 +80,7 @@ fn dry_run_sequence_through_production_steps_succeeds_and_records_history() {
     // — only StepOutcome::Failed holds it in place) and are recorded in
     // history, but the recorded outcome must say DryRun, not Completed:
     // nothing here was for real.
-    assert_eq!(session.history.len(), steps.len());
+    assert_eq!(session.history.len(), steps.len() + 1, "includes prefilled RunGates");
     for step in steps {
         if step.touches_production() || step.reads_production_files() {
             let record = session.history.iter().find(|r| r.step == step).unwrap();
@@ -87,11 +97,36 @@ fn dry_run_sequence_through_production_steps_succeeds_and_records_history() {
     let session_json = std::fs::read_to_string(work_root.join("cutover-wizard-session.json")).unwrap();
     let reloaded: xampp_migrate::cutover_wizard::CutoverWizardSession =
         serde_json::from_str(&session_json).unwrap();
-    assert_eq!(reloaded.history.len(), steps.len());
+    assert_eq!(reloaded.history.len(), steps.len() + 1);
 
     // The session lock must never leak past a single run_step call.
     assert!(!work_root.join("cutover-wizard-session.lock").exists());
 
+    let _ = std::fs::remove_dir_all(&work_root);
+}
+
+#[test]
+fn production_steps_refuse_without_completed_run_gates() {
+    let work_root = temp_dir("wizard-no-gates");
+    let production_root = work_root.with_extension("production-does-not-exist");
+    let rollback_root = work_root.with_extension("rollback-does-not-exist");
+    let mut session = start_session(
+        work_root.clone(),
+        production_root,
+        "9.9.9".to_string(),
+        rollback_root,
+        false,
+    )
+    .unwrap();
+    session.history.push(StepRecord {
+        step: WizardStepId::Initialize,
+        outcome: StepOutcome::Completed,
+        at: Utc::now(),
+        summary: String::new(),
+        report_path: None,
+    });
+    let err = run_step(&mut session, WizardStepId::PromoteTree, &DRY_RUN_CTX).unwrap_err();
+    assert!(err.to_string().contains("pre-flight gates"), "{err}");
     let _ = std::fs::remove_dir_all(&work_root);
 }
 
@@ -114,10 +149,16 @@ fn production_write_steps_refuse_to_go_live_without_both_opt_ins() {
         production_root,
         "9.9.9".to_string(),
         rollback_root,
-        true,
         false,
     )
     .unwrap();
+    session.history.push(StepRecord {
+        step: WizardStepId::RunGates,
+        outcome: StepOutcome::Completed,
+        at: Utc::now(),
+        summary: String::new(),
+        report_path: None,
+    });
 
     let ctx = WizardContext {
         allow_production_writes: true, // settings flag on...
@@ -144,7 +185,6 @@ fn run_gates_step_fails_and_stays_current_on_preflight_no_go() {
         work_root.with_extension("production-does-not-exist"),
         "9.9.9".to_string(),
         work_root.with_extension("rollback-does-not-exist"),
-        false,
         false,
     )
     .unwrap();

@@ -11,15 +11,36 @@ pub struct InventoryEntry {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct FileInventory {
     pub schema_version: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<InventoryEntry>,
+    /// Schema 2: hashed critical MariaDB datadir files only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub critical_files: Vec<InventoryEntry>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub total_file_count: u64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub total_bytes: u64,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 impl FileInventory {
-    pub fn capture(root: &Path) -> std::io::Result<Self> {
+    /// Bounded walk for large trees (e.g. `htdocs` reconcile before promote).
+    pub fn capture_limited(root: &Path, max_depth: usize, max_files: usize) -> std::io::Result<Self> {
         let mut files = Vec::new();
         for entry in walkdir::WalkDir::new(root).min_depth(1) {
             crate::jobs::check_cancelled().map_err(std::io::Error::other)?;
             let entry = entry?;
+            if entry.depth() > max_depth {
+                return Err(std::io::Error::other(format!(
+                    "path exceeds htdocs reconcile depth limit ({max_depth}): {} — narrow the tree, \
+                     adjust the assembly profile, or set XAMPP_MIGRATE_HTDOCS_RECONCILE_DEPTH (raising \
+                     limits skips files outside the walk and weakens promote checks)",
+                    entry.path().display()
+                )));
+            }
             if entry.path_is_symlink() {
                 return Err(std::io::Error::other(format!(
                     "reparse/symlink entry needs explicit review: {}",
@@ -28,6 +49,13 @@ impl FileInventory {
             }
             if !entry.file_type().is_file() {
                 continue;
+            }
+            if files.len() >= max_files {
+                return Err(std::io::Error::other(format!(
+                    "more than {max_files} files under {} — narrow the tree or set \
+                     XAMPP_MIGRATE_HTDOCS_RECONCILE_MAX_FILES (raising the limit weakens promote checks)",
+                    root.display()
+                )));
             }
             files.push(InventoryEntry {
                 path: entry
@@ -43,37 +71,100 @@ impl FileInventory {
         Ok(Self {
             schema_version: 1,
             files,
+            critical_files: Vec::new(),
+            total_file_count: 0,
+            total_bytes: 0,
+        })
+    }
+
+    /// Paths present under `production` that are missing or out of date under `preview`.
+    pub fn htdocs_missing_from_preview(
+        production_htdocs: &Path,
+        preview_htdocs: &Path,
+        max_depth: usize,
+        max_files: usize,
+    ) -> std::io::Result<Vec<PathBuf>> {
+        let prod = Self::capture_limited(production_htdocs, max_depth, max_files)?;
+        let preview = Self::capture_limited(preview_htdocs, max_depth, max_files)?;
+        let mut missing = Vec::new();
+        for e in &prod.files {
+            match preview.files.iter().find(|p| p.path == e.path) {
+                None => missing.push(e.path.clone()),
+                Some(p) if p.bytes != e.bytes || p.sha256 != e.sha256 => missing.push(e.path.clone()),
+                _ => {}
+            }
+        }
+        Ok(missing)
+    }
+
+    pub fn capture(root: &Path) -> std::io::Result<Self> {
+        Self::capture_limited(root, usize::MAX, usize::MAX)
+    }
+
+    /// Inventory recorded after a cold DB snapshot. Full per-file hashing is
+    /// opt-in via `XAMPP_MIGRATE_FULL_SNAPSHOT_INVENTORY=1`.
+    pub fn capture_for_cold_snapshot(root: &Path) -> std::io::Result<Self> {
+        if full_snapshot_inventory_requested() {
+            return Self::capture(root);
+        }
+        Self::capture_tiered_snapshot(root)
+    }
+
+    fn capture_tiered_snapshot(root: &Path) -> std::io::Result<Self> {
+        let mut critical_files = Vec::new();
+        let mut total_file_count = 0u64;
+        let mut total_bytes = 0u64;
+        for entry in walkdir::WalkDir::new(root).min_depth(1) {
+            crate::jobs::check_cancelled().map_err(std::io::Error::other)?;
+            let entry = entry?;
+            if entry.path_is_symlink() {
+                return Err(std::io::Error::other(format!(
+                    "reparse/symlink in cold snapshot tree: {}",
+                    entry.path().display()
+                )));
+            }
+            if !entry.file_type().is_file() {
+                continue;
+            }
+            total_file_count += 1;
+            let len = entry.metadata()?.len();
+            total_bytes += len;
+            let rel = entry
+                .path()
+                .strip_prefix(root)
+                .map_err(std::io::Error::other)?;
+            if is_critical_mariadb_snapshot_path(rel) {
+                critical_files.push(InventoryEntry {
+                    path: rel.to_owned(),
+                    bytes: len,
+                    sha256: crate::hash::sha256_file(entry.path())?,
+                });
+            }
+        }
+        critical_files.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(Self {
+            schema_version: 2,
+            files: Vec::new(),
+            critical_files,
+            total_file_count,
+            total_bytes,
         })
     }
 
     pub fn verify(&self, root: &Path) -> std::io::Result<()> {
-        if self.schema_version != 1 {
-            return Err(std::io::Error::other("unsupported file inventory version"));
+        match self.schema_version {
+            1 => self.verify_full(root),
+            2 => self.verify_tiered(root),
+            other => Err(std::io::Error::other(format!(
+                "unsupported file inventory version {other}"
+            ))),
         }
+    }
+
+    fn verify_full(&self, root: &Path) -> std::io::Result<()> {
         for entry in &self.files {
             crate::jobs::check_cancelled().map_err(std::io::Error::other)?;
-            if entry.path.as_os_str().is_empty()
-                || entry
-                    .path
-                    .components()
-                    .any(|c| !matches!(c, Component::Normal(_)))
-            {
-                return Err(std::io::Error::other("unsafe relative inventory path"));
-            }
-            let path = root.join(&entry.path);
-            if !crate::safety_io::normalized(&path)?
-                .starts_with(crate::safety_io::normalized(root)?)
-            {
-                return Err(std::io::Error::other("inventory path leaves backup root"));
-            }
-            if std::fs::metadata(&path)?.len() != entry.bytes
-                || crate::hash::sha256_file(&path)? != entry.sha256
-            {
-                return Err(std::io::Error::other(format!(
-                    "backup content changed: {}",
-                    entry.path.display()
-                )));
-            }
+            verify_entry(root, entry)?;
         }
         let expected: std::collections::BTreeSet<_> =
             self.files.iter().map(|e| e.path.clone()).collect();
@@ -99,7 +190,163 @@ impl FileInventory {
         Ok(())
     }
 
+    fn verify_tiered(&self, root: &Path) -> std::io::Result<()> {
+        for entry in &self.critical_files {
+            crate::jobs::check_cancelled().map_err(std::io::Error::other)?;
+            verify_entry(root, entry)?;
+        }
+        let (count, bytes) = count_files_and_bytes(root)?;
+        if count != self.total_file_count || bytes != self.total_bytes {
+            return Err(std::io::Error::other(format!(
+                "cold snapshot file count or size changed (expected {} files / {} bytes, got {} / {})",
+                self.total_file_count,
+                self.total_bytes,
+                count,
+                bytes
+            )));
+        }
+        Ok(())
+    }
+
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
         crate::safety_io::atomic_write(path, &serde_json::to_vec_pretty(self)?)
+    }
+}
+
+fn verify_entry(root: &Path, entry: &InventoryEntry) -> std::io::Result<()> {
+    if entry.path.as_os_str().is_empty()
+        || entry
+            .path
+            .components()
+            .any(|c| !matches!(c, Component::Normal(_)))
+    {
+        return Err(std::io::Error::other("unsafe relative inventory path"));
+    }
+    let path = root.join(&entry.path);
+    if !crate::safety_io::normalized(&path)?
+        .starts_with(crate::safety_io::normalized(root)?)
+    {
+        return Err(std::io::Error::other("inventory path leaves backup root"));
+    }
+    if std::fs::metadata(&path)?.len() != entry.bytes
+        || crate::hash::sha256_file(&path)? != entry.sha256
+    {
+        return Err(std::io::Error::other(format!(
+            "backup content changed: {}",
+            entry.path.display()
+        )));
+    }
+    Ok(())
+}
+
+fn count_files_and_bytes(root: &Path) -> std::io::Result<(u64, u64)> {
+    let mut count = 0u64;
+    let mut bytes = 0u64;
+    for entry in walkdir::WalkDir::new(root).min_depth(1) {
+        let entry = entry?;
+        if entry.path_is_symlink() {
+            return Err(std::io::Error::other("unrecorded reparse point in backup"));
+        }
+        if entry.file_type().is_file() {
+            count += 1;
+            bytes += entry.metadata()?.len();
+        }
+    }
+    Ok((count, bytes))
+}
+
+fn is_critical_mariadb_snapshot_path(rel: &Path) -> bool {
+    let name = rel.file_name().and_then(|s| s.to_str()).unwrap_or("");
+    if rel.components().count() == 1 {
+        return name == "ibdata1"
+            || name.starts_with("ib_logfile")
+            || name == "aria_log_control";
+    }
+    if name == "db.opt" {
+        return true;
+    }
+    name.ends_with(".ibd")
+}
+
+pub fn full_snapshot_inventory_requested() -> bool {
+    match std::env::var("XAMPP_MIGRATE_FULL_SNAPSHOT_INVENTORY") {
+        Ok(v) => v == "1" || v.eq_ignore_ascii_case("true"),
+        Err(_) => false,
+    }
+}
+
+/// Defaults: depth 12, max 100_000 files. Override with
+/// `XAMPP_MIGRATE_HTDOCS_RECONCILE_DEPTH` / `XAMPP_MIGRATE_HTDOCS_RECONCILE_MAX_FILES`.
+pub fn htdocs_reconcile_limits() -> (usize, usize) {
+    const DEFAULT_DEPTH: usize = 12;
+    const DEFAULT_MAX_FILES: usize = 100_000;
+    let depth = std::env::var("XAMPP_MIGRATE_HTDOCS_RECONCILE_DEPTH")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(DEFAULT_DEPTH);
+    let max_files = std::env::var("XAMPP_MIGRATE_HTDOCS_RECONCILE_MAX_FILES")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(DEFAULT_MAX_FILES);
+    (depth, max_files)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tiered_snapshot_hashes_critical_root_files() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("xampp-inv-tiered-{nanos}"));
+        std::fs::create_dir_all(root.join("mydb")).unwrap();
+        std::fs::write(root.join("ibdata1"), b"data").unwrap();
+        std::fs::write(root.join("mydb").join("db.opt"), b"opt").unwrap();
+        std::fs::write(root.join("mydb").join("table.ibd"), b"big").unwrap();
+        let inv = FileInventory::capture_for_cold_snapshot(&root).unwrap();
+        assert_eq!(inv.schema_version, 2);
+        assert_eq!(inv.total_file_count, 3);
+        assert_eq!(inv.critical_files.len(), 3);
+        inv.verify(&root).unwrap();
+        std::fs::write(root.join("mydb").join("table.ibd"), b"changed").unwrap();
+        assert!(inv.verify(&root).is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn htdocs_reconcile_detects_same_size_content_drift() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let base = std::env::temp_dir().join(format!("xampp-inv-htdocs-{nanos}"));
+        let prod = base.join("prod");
+        let preview = base.join("preview");
+        std::fs::create_dir_all(&prod).unwrap();
+        std::fs::create_dir_all(&preview).unwrap();
+        std::fs::write(prod.join("same.txt"), b"aaaa").unwrap();
+        std::fs::write(preview.join("same.txt"), b"bbbb").unwrap();
+        let missing =
+            FileInventory::htdocs_missing_from_preview(&prod, &preview, 12, 100_000).unwrap();
+        assert_eq!(missing, vec![PathBuf::from("same.txt")]);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn depth_limit_fails_instead_of_skipping() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("xampp-inv-depth-{nanos}"));
+        let deep = root.join("a").join("b").join("c").join("d");
+        std::fs::create_dir_all(&deep).unwrap();
+        std::fs::write(deep.join("x.txt"), b"x").unwrap();
+        let err = FileInventory::capture_limited(&root, 2, 100).unwrap_err();
+        assert!(err.to_string().contains("depth limit"), "{err}");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

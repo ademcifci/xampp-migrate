@@ -17,12 +17,26 @@ use crate::production_endpoints::{parse_apache_listen_endpoints, parse_mariadb_e
 const MAX_SITE_URLS: usize = 40;
 const MAX_VHOST_NAMES: usize = 30;
 const HTTP_TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_HTTP_BODY_BYTES: usize = 256 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
 pub struct HttpProbeTarget {
     pub url: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host_header: Option<String>,
+    /// When set, a 2xx/3xx response must contain this substring in the body.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body_contains: Option<String>,
+}
+
+impl HttpProbeTarget {
+    fn with_url(url: impl Into<String>) -> Self {
+        Self {
+            url: url.into(),
+            host_header: None,
+            body_contains: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -34,6 +48,22 @@ pub struct HttpProbe {
     pub status: Option<u16>,
     #[serde(default)]
     pub error: Option<String>,
+    /// Copied from the probe target at capture time for post-cutover comparison.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub required_body_contains: Option<String>,
+    /// Present when `required_body_contains` was set: whether the substring matched.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body_contains_match: Option<bool>,
+}
+
+/// Optional entries in `cutover-wizard/health-probes.json` (in addition to legacy `urls`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct HealthProbeSpec {
+    pub url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_header: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body_contains: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -51,16 +81,32 @@ pub struct HealthSnapshot {
     /// When true, HTTP regressions are informational only (baseline had no working URLs).
     #[serde(default)]
     pub weak_http_baseline: bool,
+    /// Parsed from production `httpd.conf` (and direct includes) for debugging probes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub apache_listen_endpoints: Vec<String>,
+    /// MariaDB `bind-address` / `port` from `my.ini` used for the DB probe.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mariadb_endpoint_note: Option<String>,
 }
 
 impl HealthSnapshot {
     pub fn responding_urls(&self) -> usize {
-        self.http.iter().filter(|p| is_ok_status(p.status)).count()
+        self.http.iter().filter(|p| probe_passes(p)).count()
     }
 }
 
 fn is_ok_status(status: Option<u16>) -> bool {
     matches!(status, Some(s) if (200..400).contains(&s))
+}
+
+fn probe_passes(probe: &HttpProbe) -> bool {
+    if !is_ok_status(probe.status) {
+        return false;
+    }
+    match &probe.required_body_contains {
+        None => true,
+        Some(_) => probe.body_contains_match == Some(true),
+    }
 }
 
 pub fn health_probes_path(work_root: &Path) -> PathBuf {
@@ -71,17 +117,80 @@ pub fn health_probes_path(work_root: &Path) -> PathBuf {
 struct HealthProbesFile {
     #[serde(default)]
     urls: Vec<String>,
+    #[serde(default)]
+    probes: Vec<HealthProbeSpec>,
 }
 
-pub fn load_extra_health_urls(work_root: &Path) -> Vec<String> {
+pub fn load_health_probe_specs(work_root: &Path) -> Vec<HealthProbeSpec> {
     let path = health_probes_path(work_root);
     if !path.is_file() {
         return Vec::new();
     }
     let raw = std::fs::read_to_string(&path).unwrap_or_default();
-    serde_json::from_str::<HealthProbesFile>(&raw)
-        .map(|f| f.urls)
-        .unwrap_or_default()
+    let file: HealthProbesFile = serde_json::from_str(&raw).unwrap_or_default();
+    let mut out = file.probes;
+    for url in file.urls {
+        let u = url.trim();
+        if u.is_empty() {
+            continue;
+        }
+        if !out.iter().any(|p| p.url == u) {
+            out.push(HealthProbeSpec {
+                url: u.to_string(),
+                host_header: None,
+                body_contains: None,
+            });
+        }
+    }
+    out
+}
+
+pub fn configured_health_probe_urls(work_root: &Path) -> Vec<String> {
+    load_health_probe_specs(work_root)
+        .into_iter()
+        .map(|p| p.url)
+        .collect()
+}
+
+pub fn load_extra_health_urls(work_root: &Path) -> Vec<String> {
+    configured_health_probe_urls(work_root)
+}
+
+fn remote_health_urls_allowed() -> bool {
+    match std::env::var("XAMPP_MIGRATE_ALLOW_REMOTE_HEALTH_URLS") {
+        Ok(v) => v == "1" || v.eq_ignore_ascii_case("true"),
+        Err(_) => false,
+    }
+}
+
+fn is_loopback_health_host(host: &str) -> bool {
+    host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1" || host == "::1"
+}
+
+/// Guards persisted probe URLs: loopback-only unless the operator opts in.
+pub fn validate_health_probe_url(url: &str) -> Result<()> {
+    let trimmed = url.trim();
+    if trimmed.is_empty() {
+        return Err(MigrateError::GateBlocked("health probe URL is empty".into()));
+    }
+    let parsed = reqwest::Url::parse(trimmed).map_err(|e| {
+        MigrateError::GateBlocked(format!("invalid health probe URL: {e}"))
+    })?;
+    if parsed.scheme() != "http" && parsed.scheme() != "https" {
+        return Err(MigrateError::GateBlocked(
+            "health probe URLs must use http or https".into(),
+        ));
+    }
+    let host = parsed
+        .host_str()
+        .ok_or_else(|| MigrateError::GateBlocked("health probe URL must include a host".into()))?;
+    if remote_health_urls_allowed() || is_loopback_health_host(host) {
+        return Ok(());
+    }
+    Err(MigrateError::GateBlocked(format!(
+        "health probe URL host `{host}` is not loopback; use 127.0.0.1 or localhost, or set \
+         XAMPP_MIGRATE_ALLOW_REMOTE_HEALTH_URLS=1 to allow other hosts"
+    )))
 }
 
 pub fn save_extra_health_urls(work_root: &Path, urls: &[String]) -> Result<()> {
@@ -89,15 +198,37 @@ pub fn save_extra_health_urls(work_root: &Path, urls: &[String]) -> Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
+    let existing = load_health_probe_specs(work_root);
+    let mut probes = Vec::new();
+    for u in urls.iter().map(|u| u.trim()).filter(|u| !u.is_empty()) {
+        validate_health_probe_url(u)?;
+        let spec = existing
+            .iter()
+            .find(|p| p.url == *u)
+            .cloned()
+            .unwrap_or(HealthProbeSpec {
+                url: u.to_string(),
+                host_header: None,
+                body_contains: None,
+            });
+        probes.push(spec);
+    }
+    for spec in existing {
+        if !probes.iter().any(|p| p.url == spec.url) {
+            validate_health_probe_url(&spec.url)?;
+            probes.push(spec);
+        }
+    }
     let file = HealthProbesFile {
-        urls: urls.to_vec(),
+        urls: Vec::new(),
+        probes,
     };
-    std::fs::write(path, serde_json::to_string_pretty(&file)?)?;
+    crate::safety_io::atomic_write(&path, serde_json::to_string_pretty(&file)?.as_bytes())?;
     Ok(())
 }
 
-/// Default vhost URLs plus name-based vhosts (`Host` header) and optional extras.
-pub fn health_targets(production_root: &Path, extra_urls: &[String]) -> Vec<HttpProbeTarget> {
+/// Default vhost URLs plus name-based vhosts (`Host` header) and optional extras from `health-probes.json`.
+pub fn health_targets(production_root: &Path, work_root: &Path) -> Vec<HttpProbeTarget> {
     let listens = parse_apache_listen_endpoints(production_root);
     let primary_port = listens
         .iter()
@@ -105,11 +236,6 @@ pub fn health_targets(production_root: &Path, extra_urls: &[String]) -> Vec<Http
         .map(|e| e.port)
         .or_else(|| listens.first().map(|e| e.port))
         .unwrap_or(80);
-    let base = match primary_port {
-        80 => "http://127.0.0.1".to_string(),
-        port => format!("http://127.0.0.1:{port}"),
-    };
-
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     let mut push = |t: HttpProbeTarget| {
@@ -118,10 +244,14 @@ pub fn health_targets(production_root: &Path, extra_urls: &[String]) -> Vec<Http
         }
     };
 
-    push(HttpProbeTarget {
-        url: format!("{base}/"),
-        host_header: None,
-    });
+    for host in ["127.0.0.1", "localhost"] {
+        let base = match primary_port {
+            80 => format!("http://{host}"),
+            port => format!("http://{host}:{port}"),
+        };
+        push(HttpProbeTarget::with_url(format!("{base}/")));
+        push(HttpProbeTarget::with_url(format!("{base}/dashboard/")));
+    }
 
     let htdocs = production_root.join("htdocs");
     let mut sites: Vec<String> = std::fs::read_dir(&htdocs)
@@ -138,10 +268,21 @@ pub fn health_targets(production_root: &Path, extra_urls: &[String]) -> Vec<Http
         })
         .unwrap_or_default();
     sites.sort();
+    let loopback_base = match primary_port {
+        80 => "http://127.0.0.1".to_string(),
+        port => format!("http://127.0.0.1:{port}"),
+    };
     for name in sites.into_iter().take(MAX_SITE_URLS) {
+        let path = format!("{}/", percent_encode_segment(&name));
         push(HttpProbeTarget {
-            url: format!("{base}/{}/", percent_encode_segment(&name)),
+            url: format!("{loopback_base}/{path}"),
             host_header: None,
+            body_contains: None,
+        });
+        push(HttpProbeTarget {
+            url: format!("{loopback_base}/{path}"),
+            host_header: Some("localhost".into()),
+            body_contains: None,
         });
     }
 
@@ -154,17 +295,15 @@ pub fn health_targets(production_root: &Path, extra_urls: &[String]) -> Vec<Http
         push(HttpProbeTarget {
             url,
             host_header: Some(host_name_only(&name)),
+            body_contains: None,
         });
     }
 
-    for url in extra_urls {
-        let u = url.trim();
-        if u.is_empty() {
-            continue;
-        }
+    for spec in load_health_probe_specs(work_root) {
         push(HttpProbeTarget {
-            url: u.to_string(),
-            host_header: None,
+            url: spec.url,
+            host_header: spec.host_header,
+            body_contains: spec.body_contains,
         });
     }
 
@@ -243,6 +382,8 @@ pub fn probe_http(targets: &[HttpProbeTarget]) -> Vec<HttpProbe> {
                     host_header: t.host_header.clone(),
                     status: None,
                     error: Some(e.to_string()),
+                    required_body_contains: t.body_contains.clone(),
+                    body_contains_match: None,
                 })
                 .collect()
         }
@@ -255,17 +396,33 @@ pub fn probe_http(targets: &[HttpProbeTarget]) -> Vec<HttpProbe> {
                 req = req.header("Host", host);
             }
             match req.send() {
-                Ok(resp) => HttpProbe {
-                    url: t.url.clone(),
-                    host_header: t.host_header.clone(),
-                    status: Some(resp.status().as_u16()),
-                    error: None,
-                },
+                Ok(resp) => {
+                    let status = Some(resp.status().as_u16());
+                    let body_match = t.body_contains.as_ref().map(|needle| {
+                        match resp.bytes() {
+                            Ok(bytes) => {
+                                let n = bytes.len().min(MAX_HTTP_BODY_BYTES);
+                                String::from_utf8_lossy(&bytes[..n]).contains(needle.as_str())
+                            }
+                            Err(_) => false,
+                        }
+                    });
+                    HttpProbe {
+                        url: t.url.clone(),
+                        host_header: t.host_header.clone(),
+                        status,
+                        error: None,
+                        required_body_contains: t.body_contains.clone(),
+                        body_contains_match: body_match,
+                    }
+                }
                 Err(e) => HttpProbe {
                     url: t.url.clone(),
                     host_header: t.host_header.clone(),
                     status: None,
                     error: Some(e.to_string()),
+                    required_body_contains: t.body_contains.clone(),
+                    body_contains_match: None,
                 },
             }
         })
@@ -321,20 +478,31 @@ fn probe_db_at(addr: SocketAddr) -> DbProbe {
     }
 }
 
-pub fn capture(production_root: &Path, extra_urls: &[String]) -> HealthSnapshot {
-    let targets = health_targets(production_root, extra_urls);
+pub fn capture(production_root: &Path, work_root: &Path) -> HealthSnapshot {
+    let targets = health_targets(production_root, work_root);
+    let listens = parse_apache_listen_endpoints(production_root);
+    let apache_listen_endpoints = listens
+        .iter()
+        .map(|e| format!("{}:{}", e.host, e.port))
+        .collect();
     let db = parse_mariadb_endpoint(production_root);
-    capture_with(&targets, &db)
+    capture_with(&targets, &db, apache_listen_endpoints)
 }
 
-fn capture_with(targets: &[HttpProbeTarget], db_ep: &Endpoint) -> HealthSnapshot {
+fn capture_with(
+    targets: &[HttpProbeTarget],
+    db_ep: &Endpoint,
+    apache_listen_endpoints: Vec<String>,
+) -> HealthSnapshot {
     let http = probe_http(targets);
-    let weak_http_baseline = http.iter().filter(|p| is_ok_status(p.status)).count() == 0;
+    let weak_http_baseline = http.iter().filter(|p| probe_passes(p)).count() == 0;
     HealthSnapshot {
         taken_at: Utc::now(),
         http,
         db: probe_db_endpoint(db_ep),
         weak_http_baseline,
+        apache_listen_endpoints,
+        mariadb_endpoint_note: Some(format!("{}:{}", db_ep.host, db_ep.port)),
     }
 }
 
@@ -346,12 +514,18 @@ pub fn recheck(baseline: &HealthSnapshot) -> HealthSnapshot {
         .map(|p| HttpProbeTarget {
             url: p.url.clone(),
             host_header: p.host_header.clone(),
+            body_contains: p.required_body_contains.clone(),
         })
         .collect();
     let db_ep = Endpoint::loopback(baseline.db.port);
-    let snap = capture_with(&targets, &db_ep);
+    let snap = capture_with(
+        &targets,
+        &db_ep,
+        baseline.apache_listen_endpoints.clone(),
+    );
     HealthSnapshot {
         weak_http_baseline: baseline.weak_http_baseline,
+        mariadb_endpoint_note: baseline.mariadb_endpoint_note.clone(),
         ..snap
     }
 }
@@ -366,21 +540,32 @@ pub fn regressions_http(baseline: &HealthSnapshot, current: &HealthSnapshot) -> 
         return Vec::new();
     }
     let mut out = Vec::new();
-    for before in baseline.http.iter().filter(|p| is_ok_status(p.status)) {
+    for before in baseline.http.iter().filter(|p| probe_passes(p)) {
         let key = probe_key(before);
         let now = current.http.iter().find(|p| probe_key(p) == key);
-        let still_ok = now.is_some_and(|p| is_ok_status(p.status));
+        let still_ok = now.is_some_and(probe_passes);
         if !still_ok {
             let label = match &before.host_header {
                 Some(h) => format!("{} (Host: {})", before.url, h),
                 None => before.url.clone(),
             };
             let now_desc = match now {
-                Some(HttpProbe { status: Some(s), .. }) => format!("HTTP {s}"),
-                Some(HttpProbe { error: Some(e), .. }) => e.clone(),
-                _ => "not checked".into(),
+                Some(p) if !is_ok_status(p.status) => match p.status {
+                    Some(s) => format!("HTTP {s}"),
+                    None => p.error.clone().unwrap_or_else(|| "not checked".into()),
+                },
+                Some(p) if p.required_body_contains.is_some() => {
+                    "body no longer contains the required substring".into()
+                }
+                Some(p) => format!("HTTP {}", p.status.unwrap_or_default()),
+                None => "not checked".into(),
             };
-            out.push(format!("{label}: was HTTP {}, now {now_desc}", before.status.unwrap_or_default()));
+            let was = if before.required_body_contains.is_some() {
+                format!("HTTP {} with body match", before.status.unwrap_or_default())
+            } else {
+                format!("HTTP {}", before.status.unwrap_or_default())
+            };
+            out.push(format!("{label}: was {was}, now {now_desc}"));
         }
     }
     out
@@ -403,11 +588,65 @@ pub fn regressions(baseline: &HealthSnapshot, current: &HealthSnapshot) -> Vec<S
     out
 }
 
+/// When the baseline had no working HTTP URLs, post-cutover health must still
+/// prove the operator's declared URLs work (or at least one probe answers).
+pub fn weak_baseline_post_cutover_failures(
+    baseline: &HealthSnapshot,
+    current: &HealthSnapshot,
+    work_root: &Path,
+) -> Option<String> {
+    if !baseline.weak_http_baseline {
+        return None;
+    }
+    let configured = configured_health_probe_urls(work_root);
+    if !configured.is_empty() {
+        let failures = probe_urls_not_ok(work_root);
+        if failures.is_empty() {
+            return None;
+        }
+        return Some(format!(
+            "weak baseline: every URL in health-probes.json must answer 2xx/3xx after cutover: {}",
+            failures.join("; ")
+        ));
+    }
+    if current.responding_urls() == 0 {
+        return Some(
+            "weak baseline: no configured health-probes.json URLs and no probe returned 2xx/3xx after cutover; \
+             add site URLs to health-probes.json, re-capture baseline, acknowledge, or roll back"
+                .into(),
+        );
+    }
+    None
+}
+
+fn probe_urls_not_ok(work_root: &Path) -> Vec<String> {
+    let targets: Vec<HttpProbeTarget> = load_health_probe_specs(work_root)
+        .into_iter()
+        .map(|spec| HttpProbeTarget {
+            url: spec.url,
+            host_header: spec.host_header,
+            body_contains: spec.body_contains,
+        })
+        .collect();
+    probe_http(&targets)
+        .into_iter()
+        .filter(|p| !probe_passes(p))
+        .map(|p| {
+            let detail = p
+                .error
+                .clone()
+                .or_else(|| p.status.map(|s| format!("HTTP {s}")))
+                .unwrap_or_else(|| "no response".into());
+            format!("{}: {detail}", p.url)
+        })
+        .collect()
+}
+
 pub fn save(snapshot: &HealthSnapshot, path: &Path) -> Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    std::fs::write(path, serde_json::to_string_pretty(snapshot)?)?;
+    crate::safety_io::atomic_write(path, serde_json::to_string_pretty(snapshot)?.as_bytes())?;
     Ok(())
 }
 
@@ -434,6 +673,8 @@ mod tests {
                     host_header: None,
                     status: s,
                     error: if s.is_none() { Some("connection refused".into()) } else { None },
+                    required_body_contains: None,
+                    body_contains_match: None,
                 })
                 .collect(),
             db: DbProbe {
@@ -442,6 +683,8 @@ mod tests {
                 detail: String::new(),
             },
             weak_http_baseline: false,
+            apache_listen_endpoints: Vec::new(),
+            mariadb_endpoint_note: None,
         }
     }
 
@@ -451,7 +694,7 @@ mod tests {
         let after = snapshot(vec![("/", Some(500)), ("/shop/", None), ("/old/", Some(500))], false);
         let r = regressions(&before, &after);
         assert_eq!(r.len(), 3, "{r:?}");
-        assert!(r[0].contains("was HTTP 200, now HTTP 500"));
+        assert!(r[0].contains("was HTTP 200") && r[0].contains("HTTP 500"));
         assert!(r[1].contains("connection refused"));
         assert!(r[2].contains("MariaDB"));
     }
@@ -461,6 +704,38 @@ mod tests {
         let before = snapshot(vec![("/", Some(200)), ("/old/", Some(404)), ("/down/", None)], false);
         let after = snapshot(vec![("/", Some(301)), ("/old/", Some(500)), ("/down/", None)], false);
         assert!(regressions(&before, &after).is_empty());
+    }
+
+    #[test]
+    fn health_probe_url_rejects_non_loopback_by_default() {
+        let err = validate_health_probe_url("http://192.168.1.1/").unwrap_err();
+        assert!(err.to_string().contains("not loopback"), "{err}");
+    }
+
+    #[test]
+    fn health_probe_url_accepts_loopback() {
+        validate_health_probe_url("http://127.0.0.1/dashboard/").unwrap();
+        validate_health_probe_url("http://localhost/").unwrap();
+    }
+
+    #[test]
+    fn weak_baseline_post_cutover_requires_configured_urls() {
+        let mut before = snapshot(vec![("/", None)], true);
+        before.weak_http_baseline = true;
+        let after = snapshot(vec![("/", None)], true);
+        let work = std::env::temp_dir().join(format!(
+            "xampp-migrate-health-weak-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(work.join("cutover-wizard")).unwrap();
+        crate::health::save_extra_health_urls(&work, &["http://127.0.0.1/missing/".into()]).unwrap();
+        let msg = weak_baseline_post_cutover_failures(&before, &after, &work)
+            .expect("configured URL should be checked");
+        assert!(msg.contains("health-probes.json"), "{msg}");
+        let _ = std::fs::remove_dir_all(&work);
     }
 
     #[test]
@@ -488,17 +763,18 @@ mod tests {
             std::fs::create_dir_all(htdocs.join(dir)).unwrap();
             std::fs::write(htdocs.join(dir).join(file), "x").unwrap();
         }
-        let urls = health_targets(&root, &[])
-            .into_iter()
-            .map(|t| t.url)
-            .collect::<Vec<_>>();
-        assert_eq!(
-            urls,
-            vec![
-                "http://127.0.0.1/".to_string(),
-                "http://127.0.0.1/blog/".to_string(),
-                "http://127.0.0.1/my%20shop/".to_string(),
-            ]
+        let targets = health_targets(&root, &root);
+        let urls = targets.iter().map(|t| t.url.clone()).collect::<Vec<_>>();
+        assert!(urls.contains(&"http://127.0.0.1/".to_string()));
+        assert!(urls.contains(&"http://localhost/dashboard/".to_string()));
+        assert!(urls.contains(&"http://127.0.0.1/blog/".to_string()));
+        assert!(urls.contains(&"http://127.0.0.1/my%20shop/".to_string()));
+        assert!(!urls.iter().any(|u| u.contains("assets")));
+        assert!(
+            targets
+                .iter()
+                .any(|t| t.url.contains("/blog/") && t.host_header.as_deref() == Some("localhost")),
+            "{targets:?}"
         );
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -509,7 +785,7 @@ mod tests {
         let conf = root.join("apache\\conf");
         std::fs::create_dir_all(&conf).unwrap();
         std::fs::write(conf.join("httpd.conf"), "# Listen 12.34.56.78:80\r\nListen 8081\r\n").unwrap();
-        assert_eq!(health_targets(&root, &[])[0].url, "http://127.0.0.1:8081/");
+        assert_eq!(health_targets(&root, &root)[0].url, "http://127.0.0.1:8081/");
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -524,7 +800,7 @@ mod tests {
         )
         .unwrap();
         std::fs::write(root.join("apache\\conf\\httpd.conf"), "Listen 80\r\n").unwrap();
-        let targets = health_targets(&root, &[]);
+        let targets = health_targets(&root, &root);
         assert!(
             targets.iter().any(|t| t.host_header.as_deref() == Some("shop.example.test")),
             "{targets:?}"
@@ -562,10 +838,7 @@ mod tests {
                 );
             }
         });
-        let probes = probe_http(&[HttpProbeTarget {
-            url: format!("http://127.0.0.1:{port}/"),
-            host_header: None,
-        }]);
+        let probes = probe_http(&[HttpProbeTarget::with_url(format!("http://127.0.0.1:{port}/"))]);
         assert_eq!(probes[0].status, Some(302));
     }
 }

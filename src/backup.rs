@@ -181,6 +181,8 @@ fn backup_into(
         let log_path = backup_dir.join("robocopy.log");
         let copy = robocopy_xampp_files(&install.root, &files_dest, &log_path)
             .map_err(|e| std::io::Error::other(e.to_string()))?;
+        crate::jobs::require_robocopy_integrity(&copy, "backup file copy")
+            .map_err(|e| std::io::Error::other(e.to_string()))?;
         Some(FileCopySummary {
             tool: "robocopy".into(),
             exit_code: copy.exit_code,

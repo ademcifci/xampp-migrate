@@ -11,6 +11,22 @@ Maximum **40** site URLs. Name-based virtual hosts are **not** probed unless the
 
 MariaDB is checked with a TCP handshake on port **3306** (from production config).
 
+### Extra probes (`cutover-wizard/health-probes.json`)
+
+The automatic upgrade and wizard can add URLs beyond the auto-discovered set. Format:
+
+```json
+{
+  "probes": [
+    { "url": "http://127.0.0.1/my-site/" },
+    { "url": "http://127.0.0.1/", "host_header": "shop.example.test" },
+    { "url": "http://127.0.0.1/my-site/", "body_contains": "wp-content" }
+  ]
+}
+```
+
+Legacy `{ "urls": ["http://..."] }` is still read. Optional `body_contains` requires a 2xx/3xx response whose body includes that substring (first 256 KiB).
+
 ## Baseline and regression
 
 - **Capture health baseline** (while production is still live) saves `cutover-wizard/health-baseline.json`.
