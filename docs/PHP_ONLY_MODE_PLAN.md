@@ -1,10 +1,44 @@
 # PHP-only update mode — plan
 
-**Status:** Decisions taken (§9). P0 done (§0). P1 done: `xampp-migrate php check`, the GUI mode **Update PHP only** with its check page, the mode-chooser warning, and the audit and pre-flight warnings (Q6). P2 done: `php release list [--online]`, `php release pin <line|version> [--approve]` (both published SHA-256 hashes must agree with the download; PHP 7 and end-of-life lines refused) and `php download <version>` (verify and extract to `php-staged\php-<version>` in the work folder), checked against windows.php.net with 8.2.35-1. Next: P3, prepare (carry-over, `php.ini`, compatibility checks, test on 8080).
+**Status:** Decisions taken (§9). P0 done (§0). P1 done: `xampp-migrate php check`, the GUI mode **Update PHP only** with its check page, the mode-chooser warning, and the audit and pre-flight warnings (Q6). P2 done: `php release list [--online]`, `php release pin <line|version> [--approve]` (both published SHA-256 hashes must agree with the download; PHP 7 and end-of-life lines refused) and `php download <version>` (verify and extract to `php-staged\php-<version>` in the work folder), checked against windows.php.net with 8.2.35-1. P3 done: `php prepare <version>` (§0.1 has what it found). Next: P4, the switch, which now also has to add `LoadFile` lines to `httpd-xampp.conf` (§0.1, §5.7).
 **Date:** 2026-10-30
 **Applies to:** xampp-migrate v0.7.8
 
 ---
+
+## 0.1 P3 findings (2026-10-30)
+
+`php prepare 8.2` against `D:\xampp` (PHP 8.2.12 → 8.2.35-1). Verified afterwards: no file under `D:\xampp\php`, `apache\conf`, `apache\bin` or `apache\modules` changed, and no file was added to `apache\logs` (2,216 entries compared).
+
+**What prepare does.** Only reads the XAMPP folder; writes `php-staged\php-<version>` (the build that will be installed) and `php-test\` (everything for testing) in the work folder.
+
+1. Extract the pinned build, then copy XAMPP's extras in from the old `php` folder: top-level entries only the old folder has, except the old build's top-level `.dll`, `.exe` and `.lib` files; plus, inside folders both have (except `ext`, `lib`, `dev`), files only the old one has. Never overwrites.
+2. Copy production's `php.ini` unchanged into the prepared folder (its `\xampp\php\...` paths become right once the folder is renamed to `php`).
+3. Write a **test `php.ini`**: every reference to the old `php` folder (absolute, or drive-relative `\xampp\php`) points at the prepared folder, and logs, sessions, uploads and temp files go to `php-test\`.
+4. Check every enabled extension has a DLL in the new `ext`.
+5. Run the new `php.exe` with the test `php.ini` from `php-test\`: no startup messages, the expected version, and every module the current PHP loads.
+6. Compare the Visual C++ runtime with what the build needs.
+7. `httpd -t`, then start a test Apache on 127.0.0.1:8080 and load a test page: PHP must run as `apache2handler`, at the expected version, with every extension the current PHP loads.
+
+**The test Apache.** Production's own `httpd.exe`, read-only, with a **minimal generated config**, not a copy of production's (§5.6 originally). A copy would write logs, a PID file and an SSL session cache into `apache\logs` and try to listen on 80 and 443. The minimal config sets `ServerRoot`, `ErrorLog`, `PidFile`, `DocumentRoot` and `PHPINIDir` in `php-test\`, listens on 127.0.0.1:8080 only, and loads three modules (`authz_core`, `mime`, `dir`) from production's `apache\modules`, read-only.
+
+**`PATH` decides which DLLs PHP's extensions get.** The machine `PATH` here contains `D:\xampp\php`; that's how Apache finds PHP's supporting DLLs. The test runs with that entry swapped for the prepared folder, which is how production will look after the switch. If `PATH` didn't contain the `php` folder, the test leaves it as is and fails the same way production would.
+
+Three problems found and fixed along the way, each of which a real switch would have hit:
+
+- **`browscap.ini` lost.** The first carry-over skipped XAMPP's `extras` folder because the official zip has one too, so `extras\browscap.ini` (which `php.ini` names) was missing. PHP can't start without it ("Unable to start standard module"). Hence the "inside folders both have" rule in step 1; it adds 167 files to `extras`, including the MIB files Apache's config points at.
+- **The command-line test read production.** Drive-relative paths (`\xampp\php\extras\browscap.ini`) resolved against the drive the app ran from, which happened to be D:. Hence step 3's rewrite of every folder reference and running from `php-test\`.
+- **curl doesn't load under XAMPP's Apache.** Windows looks in the program's folder (`apache\bin`) before `PATH`, and Apache ships its own copies of DLLs PHP also uses. XAMPP 8.2.12's match its PHP 8.2.12; PHP 8.2.35 needs newer ones:
+
+  | DLL | `apache\bin` | old PHP | new PHP |
+  |---|---|---|---|
+  | `libssh2.dll` | 1.10.0 | 1.10.0 | 1.11.1 |
+  | `nghttp2.dll` | 1.57.0 | 1.57.0 | 1.70.0 |
+  | `libcrypto-3-x64.dll`, `libssl-3-x64.dll` | 3.1.3 | 3.0.11 | 3.0.22 |
+
+  `php_curl.dll` failed with "The specified procedure could not be found". **Fix: load PHP's copy first with `LoadFile`, but only where PHP's copy is newer than Apache's** (`libssh2`, `nghttp2`). OpenSSL is the other way round: Apache's 3.1.3 is newer and 3.x stays compatible, which is why it works today; loading PHP's older copy first would downgrade what mod_ssl uses. With the two `LoadFile` lines, all 43 extensions load under Apache, curl included. The extension check under Apache (step 7) now catches this kind of failure; before it was added, the test page reported success while curl was missing.
+
+**Consequence for P4:** swapping the folder is no longer enough. The switch must also add those `LoadFile` lines to `apache\conf\extra\httpd-xampp.conf` (before the existing `LoadFile "…/php/php8ts.dll"`), pointing into the `php` folder, keep a backup of that file, and restore it on rollback (§5.7).
 
 ## 0. P0 findings (2026-10-30)
 
@@ -96,7 +130,7 @@ LoadModule php_module "C:/xampp/php/php8apache2_4.dll"
 PHPINIDir "C:/xampp/php"
 ```
 
-All of these paths point at the `php` folder by name, and the file names are the same in every PHP 8 build. So **swapping the folder is enough**: no Apache config edit is needed for 8.x → 8.y. P0 confirms this against 8.0–8.2 XAMPP installs and the 8.3–8.5 zips, including that `libpq.dll` and `libsqlite3.dll` are still shipped. If a `LoadFile` target is missing from the new zip, the check stops.
+All of these paths point at the `php` folder by name, and the file names are the same in every PHP 8 build. ~~So swapping the folder is enough: no Apache config edit is needed for 8.x → 8.y.~~ **Not quite: P3 found PHP 8.2.35 needs `LoadFile` lines for DLLs Apache ships older copies of (§0.1).** P0 confirms this against 8.0–8.2 XAMPP installs and the 8.3–8.5 zips, including that `libpq.dll` and `libsqlite3.dll` are still shipped. If a `LoadFile` target is missing from the new zip, the check stops.
 
 What's in XAMPP's `php` folder besides the official PHP files, and has to come across:
 
@@ -173,9 +207,7 @@ The command-line `php -v` doesn't prove what Apache serves (the Lightsail script
 
 ### 5.6 Test on 8080 before switching
 
-A lightweight test web server: a copy of production's `apache\conf` in the work folder, rewritten with `isolate::rewrite_xampp_paths` to listen on 8080 and load PHP from the prepared folder. It uses production's own `httpd.exe`, read-only, so no copy of `apache\bin` is needed. Its DocumentRoot is a temporary folder in the work folder with a token page that returns `PHP_VERSION` and the loaded extension list.
-
-`apache_smoke.rs` already does most of this (spawn on 8080, `OwnedProcess` port check, retries, DocumentRoot-inside-the-tree rule). It needs factoring so the conf and DocumentRoot can come from somewhere other than a staged XAMPP.
+**As built (P3):** production's own `httpd.exe`, read-only, with a minimal generated config in the work folder rather than a copy of production's (§0.1 explains why). Its DocumentRoot is `php-test\htdocs` with a test page that returns `PHP_VERSION`, `PHP_SAPI` and the loaded extensions.
 
 Trying the real sites on the new PHP before the switch needs the test database pipeline, so it's Q4.
 
@@ -187,6 +219,7 @@ Under the production and work-folder locks, with the elevated in-app authorizati
 2. Stop the **Apache service only** (`sc stop`, `wait_for_service_state`). MariaDB keeps running. This needs an Apache-only variant of `resolve_production_services`, which currently requires both services.
 3. Write the journal (`php-update-journal.json`: old and new versions, folder names, step reached) **before** any rename, as promote writes its marker first.
 4. Rename `php` → the rollback folder name (Q1), then the prepared folder → `php`. Both stay on the XAMPP drive, so each rename is all-or-nothing. Prepared folders are extracted onto the XAMPP drive for this reason; if the work folder is on another drive, the prepared copy goes to a temporary folder next to `php`.
+4a. If prepare preloaded any DLLs (§0.1), back up `apache\conf\extra\httpd-xampp.conf` to the work folder and insert `LoadFile "<xampp>/php/<dll>"` lines before its `LoadFile ".../php/php8ts.dll"`, then run `httpd -t` on production's config. Rollback restores the backed-up file.
 5. Start Apache, then confirm it's running.
 6. Confirm the website's PHP version (§5.5) equals the target.
 7. Health recheck. Any regression counts as a failure (as in autopilot §3.6).

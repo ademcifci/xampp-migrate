@@ -252,7 +252,7 @@ pub fn stop_test_apache(work_root: &Path) -> Result<()> {
     Ok(())
 }
 
-fn wait_until_port_busy(port: u16, timeout: Duration) -> Result<()> {
+pub(crate) fn wait_until_port_busy(port: u16, timeout: Duration) -> Result<()> {
     let start = std::time::Instant::now();
     while start.elapsed() < timeout {
         if !is_port_free(port) {

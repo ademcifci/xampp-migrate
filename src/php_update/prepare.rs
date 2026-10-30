@@ -1,0 +1,1313 @@
+//! Prepare a pinned PHP build to replace XAMPP's (P3, plan §5.3, §5.4,
+//! §5.6). Production is only read: everything is written under the work
+//! folder.
+//!
+//! - `php-staged\php-<version>`: the new PHP with XAMPP's extras and the
+//!   production `php.ini` copied in. This is what the switch (P4) installs.
+//! - `php-test\`: a test `php.ini`, Apache config, page, logs and temp
+//!   folders. The test `php.ini` points every path that production's points
+//!   into the XAMPP folder (extensions, logs, sessions, uploads) here
+//!   instead, so testing reads nothing from the old PHP and writes nothing
+//!   into XAMPP.
+//!
+//! The test web server runs production's own `httpd.exe` read-only, with a
+//! minimal generated config (plan §5.6 said a copy of production's; that
+//! would write logs, a PID file and an SSL cache into XAMPP's Apache folder
+//! and try to listen on 80 and 443). It listens on 127.0.0.1:8080 only.
+
+use chrono::{DateTime, Utc};
+use serde::Serialize;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::Duration;
+
+use super::inventory::{self, FindingLevel, PhpFinding};
+use super::release::{self, PhpRelease};
+use super::PhpVersion;
+use crate::error::{MigrateError, Result};
+
+const TEST_DIR: &str = "php-test";
+const TEST_PORT: u16 = 8080;
+const TEST_PAGE: &str = "xampp-migrate-php-test.php";
+const TEST_PAGE_SOURCE: &str = "<?php\nheader('Content-Type: application/json');\n\
+echo json_encode(['version' => PHP_VERSION, 'sapi' => PHP_SAPI, 'extensions' => get_loaded_extensions()]);\n";
+
+/// Directives whose production values point into the XAMPP folder and would
+/// be read or written while testing.
+const TEST_PATH_DIRECTIVES: &[&str] = &[
+    "extension_dir",
+    "error_log",
+    "session.save_path",
+    "upload_tmp_dir",
+    "sys_temp_dir",
+];
+
+/// Apache modules the test config loads from production's `apache\modules`
+/// (read-only): enough for `Require`, MIME types and `DirectoryIndex`.
+const TEST_APACHE_MODULES: &[(&str, &str)] = &[
+    ("authz_core_module", "mod_authz_core.so"),
+    ("mime_module", "mod_mime.so"),
+    ("dir_module", "mod_dir.so"),
+];
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PhpPrepareReport {
+    pub created_at: DateTime<Utc>,
+    pub xampp_root: PathBuf,
+    pub current_version: Option<String>,
+    pub target_version: String,
+    pub line_change: bool,
+    pub prepared_dir: PathBuf,
+    pub test_dir: PathBuf,
+    /// XAMPP extras copied from the old `php` folder.
+    pub carried_over: Vec<String>,
+    /// The old PHP build's own files (top-level DLLs and programs), left
+    /// behind on purpose.
+    pub left_behind: Vec<String>,
+    pub enabled_extensions: Vec<String>,
+    pub missing_extension_files: Vec<String>,
+    pub cli: Option<inventory::PhpCli>,
+    pub cli_error: Option<String>,
+    /// Modules the current PHP loads that the new one doesn't.
+    pub modules_lost: Vec<String>,
+    /// The `PATH` entry for the old `php` folder was swapped for the
+    /// prepared one while testing (false: `PATH` doesn't name it).
+    pub path_names_php_folder: bool,
+    /// DLLs both `apache\bin` and the new PHP ship, and which of them the
+    /// test loaded before PHP.
+    pub shared_dlls: Vec<SharedDll>,
+    /// Extensions the current PHP loads that the new one didn't load under
+    /// the test web server.
+    pub apache_extensions_lost: Vec<String>,
+    /// PHP's startup messages from the test web server's log.
+    pub apache_php_startup_messages: Vec<String>,
+    pub vc_runtime: Option<String>,
+    pub vc_runtime_needed: Option<String>,
+    pub apache_config_test: Option<CommandOutcome>,
+    pub test_server: Option<TestServerOutcome>,
+    pub findings: Vec<PhpFinding>,
+    /// No blockers: this prepared PHP can be switched in (P4).
+    pub ready: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CommandOutcome {
+    pub ok: bool,
+    pub output: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TestServerOutcome {
+    pub url: String,
+    pub ok: bool,
+    pub php_version: Option<String>,
+    pub sapi: Option<String>,
+    pub extensions: Vec<String>,
+    pub detail: Option<String>,
+}
+
+pub struct PrepareOptions<'a> {
+    pub xampp_root: Option<&'a Path>,
+    pub work_root: &'a Path,
+    /// A pinned build: exact (`8.2.35-1`), release (`8.2.35`) or line (`8.2`).
+    pub version: &'a str,
+    /// Start the test web server on 8080 (off for a quick re-check).
+    pub run_test_server: bool,
+}
+
+pub fn run_php_prepare(opts: PrepareOptions) -> Result<PhpPrepareReport> {
+    let root = inventory::resolve_xampp_root(opts.xampp_root)?;
+    let work_root = opts.work_root;
+    crate::safety_io::separate(&root, work_root)?;
+    let release = release::find_pinned(work_root, opts.version).ok_or_else(|| {
+        MigrateError::GateBlocked(format!(
+            "no pinned PHP build matches {}; pin one first (`php release pin {} --approve`)",
+            opts.version, opts.version
+        ))
+    })?;
+
+    crate::jobs::report_progress("Checking the current PHP");
+    let current = inventory::run_php_check(Some(&root), work_root)?;
+    if !current.update_supported {
+        let blockers: Vec<_> = current
+            .findings
+            .iter()
+            .filter(|f| f.level == FindingLevel::Blocker)
+            .map(|f| f.message.clone())
+            .collect();
+        return Err(MigrateError::GateBlocked(format!(
+            "this install can't have its PHP updated: {}",
+            blockers.join(" ")
+        )));
+    }
+    let _work = crate::safety_io::operation_lock(work_root)?;
+
+    crate::jobs::report_progress("Extracting the new PHP");
+    let prepared = release::download_and_extract(work_root, &release)?;
+    let old_php = root.join("php");
+
+    crate::jobs::check_cancelled()?;
+    crate::jobs::report_progress("Copying XAMPP's extra files into the new PHP");
+    let (carried_over, left_behind) = carry_over(&old_php, &prepared)?;
+    let production_ini = std::fs::read_to_string(old_php.join("php.ini"))
+        .map_err(|e| MigrateError::Other(format!("couldn't read {}: {e}", old_php.join("php.ini").display())))?;
+    std::fs::write(prepared.join("php.ini"), &production_ini)?;
+
+    let test_dir = work_root.join(TEST_DIR);
+    reset_dir(&test_dir)?;
+    for sub in ["htdocs", "logs", "tmp"] {
+        std::fs::create_dir_all(test_dir.join(sub))?;
+    }
+    let test_ini_path = test_dir.join("php.ini");
+    std::fs::write(&test_ini_path, test_ini(&production_ini, &old_php, &prepared, &test_dir))?;
+
+    let enabled = enabled_extensions(&production_ini);
+    let ext_dir = prepared.join("ext");
+    let missing_extension_files: Vec<String> = enabled
+        .iter()
+        .map(|e| extension_file_name(e))
+        .filter(|f| !ext_dir.join(f).is_file())
+        .collect();
+
+    crate::jobs::check_cancelled()?;
+    crate::jobs::report_progress("Starting the new PHP with your php.ini");
+    let ini_arg = test_ini_path.to_string_lossy().into_owned();
+    let (test_path, path_names_php_folder) = test_path_env(
+        &std::env::var_os("PATH").unwrap_or_default(),
+        &old_php,
+        &prepared,
+    );
+    let env = inventory::ProbeEnv {
+        path: test_path,
+        cwd: &test_dir,
+    };
+    let (cli, cli_error) = match inventory::probe_php(&prepared.join("php.exe"), &["-c", &ini_arg], Some(&env)) {
+        Ok(c) => (Some(c), None),
+        Err(e) => (None, Some(e.to_string())),
+    };
+    let modules_lost = match (&current.cli, &cli) {
+        (Some(old), Some(new)) => modules_lost(&old.extensions, &new.extensions),
+        _ => Vec::new(),
+    };
+
+    let vc_runtime = installed_vc_runtime();
+    let vc_runtime_needed = vc_runtime_needed(&release.build);
+
+    crate::jobs::check_cancelled()?;
+    crate::jobs::report_progress("Checking Apache can load the new PHP");
+    let httpd = root.join("apache").join("bin").join("httpd.exe");
+    let conf_path = test_dir.join("httpd-test.conf");
+    let shared_dlls = shared_dlls(&root.join("apache").join("bin"), &prepared);
+    let preload: Vec<String> = shared_dlls.iter().filter(|d| d.preload).map(|d| d.name.clone()).collect();
+    std::fs::write(
+        &conf_path,
+        test_httpd_conf(&root.join("apache"), &prepared, &test_dir, TEST_PORT, &preload),
+    )?;
+    std::fs::write(test_dir.join("htdocs").join(TEST_PAGE), TEST_PAGE_SOURCE)?;
+    let apache_config_test = Some(apache_config_test(&httpd, &env, &conf_path));
+
+    let test_server = if opts.run_test_server && apache_config_test.as_ref().is_some_and(|t| t.ok) {
+        crate::jobs::check_cancelled()?;
+        crate::jobs::report_progress("Trying the new PHP on a test web server (127.0.0.1:8080)");
+        Some(run_test_server(&httpd, &env, &conf_path))
+    } else {
+        None
+    };
+
+    let current_version = current.cli.as_ref().map(|c| c.version.clone());
+    let line_change = match (
+        current_version.as_deref().and_then(PhpVersion::parse),
+        release.php_version(),
+    ) {
+        (Some(a), Some(b)) => a.line() != b.line(),
+        _ => false,
+    };
+    let apache_extensions_lost = match (&current.cli, &test_server) {
+        (Some(old), Some(t)) if t.ok => self::modules_lost(&old.extensions, &t.extensions),
+        _ => Vec::new(),
+    };
+    let apache_php_startup_messages =
+        php_startup_messages(&test_dir.join("logs").join("php_error_log"));
+
+    let mut report = PhpPrepareReport {
+        created_at: Utc::now(),
+        xampp_root: root.clone(),
+        current_version,
+        target_version: release.version.clone(),
+        line_change,
+        prepared_dir: prepared,
+        test_dir,
+        carried_over,
+        left_behind,
+        enabled_extensions: enabled,
+        missing_extension_files,
+        cli,
+        cli_error,
+        modules_lost,
+        path_names_php_folder,
+        apache_extensions_lost,
+        apache_php_startup_messages,
+        shared_dlls,
+        vc_runtime: vc_runtime.map(|(a, b)| format!("{a}.{b}")),
+        vc_runtime_needed: vc_runtime_needed.map(|(a, b)| format!("{a}.{b}")),
+        apache_config_test,
+        test_server,
+        findings: Vec::new(),
+        ready: false,
+    };
+    report.findings = findings(&report, &release, &current, &root, opts.run_test_server);
+    report.ready = !report.findings.iter().any(|f| f.level == FindingLevel::Blocker);
+    Ok(report)
+}
+
+pub fn write_php_prepare_report(report: &PhpPrepareReport, work_root: &Path) -> Result<PathBuf> {
+    let dir = work_root.join("reports");
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join("php-prepare.json");
+    crate::safety_io::atomic_write(&path, &serde_json::to_vec_pretty(report)?)?;
+    Ok(path)
+}
+
+fn reset_dir(dir: &Path) -> Result<()> {
+    if dir.exists() {
+        std::fs::remove_dir_all(dir)?;
+    }
+    std::fs::create_dir_all(dir)?;
+    Ok(())
+}
+
+/// Which top-level entries of the old `php` folder to copy into the new
+/// one: everything the new build doesn't have, except the old build's own
+/// top-level DLLs, programs and libraries (P0 findings) and `php.ini`,
+/// which is copied separately. Names compare case-insensitively.
+pub(crate) fn carry_over_plan(
+    old_entries: &[(String, bool)],
+    new_names: &BTreeSet<String>,
+) -> (Vec<String>, Vec<String>) {
+    let mut carry = Vec::new();
+    let mut leave = Vec::new();
+    for (name, is_dir) in old_entries {
+        let lower = name.to_ascii_lowercase();
+        if new_names.contains(&lower) || lower == "php.ini" {
+            continue;
+        }
+        let build_file = !is_dir
+            && [".dll", ".exe", ".lib"].iter().any(|ext| lower.ends_with(ext));
+        if build_file {
+            leave.push(name.clone());
+        } else {
+            carry.push(name.clone());
+        }
+    }
+    carry.sort();
+    leave.sort();
+    (carry, leave)
+}
+
+fn carry_over(old_php: &Path, new_php: &Path) -> Result<(Vec<String>, Vec<String>)> {
+    let new_names: BTreeSet<String> = std::fs::read_dir(new_php)?
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().to_ascii_lowercase())
+        .collect();
+    let old_entries: Vec<(String, bool)> = std::fs::read_dir(old_php)?
+        .filter_map(|e| e.ok())
+        .map(|e| {
+            let is_dir = e.file_type().map(|t| t.is_dir()).unwrap_or(false);
+            (e.file_name().to_string_lossy().into_owned(), is_dir)
+        })
+        .collect();
+    let (mut carry, leave) = carry_over_plan(&old_entries, &new_names);
+    for name in &carry {
+        copy_tree(&old_php.join(name), &new_php.join(name))?;
+    }
+    // Folders both have (XAMPP's `extras` holds browscap.ini, which php.ini
+    // points at and PHP can't start without, and the MIB files Apache's
+    // config points at): add what only the old one has, never overwrite.
+    for (name, is_dir) in &old_entries {
+        let lower = name.to_ascii_lowercase();
+        if *is_dir && new_names.contains(&lower) && !BUILD_DIRS.contains(&lower.as_str()) {
+            let added = fill_missing(&old_php.join(name), &new_php.join(name))?;
+            if added > 0 {
+                carry.push(format!("{name} ({added} file(s) the new build doesn't have)"));
+            }
+        }
+    }
+    Ok((carry, leave))
+}
+
+/// Folders that belong to the PHP build itself: old files in them are for
+/// the old PHP and must not be mixed into the new one.
+const BUILD_DIRS: &[&str] = &["ext", "lib", "dev"];
+
+/// Copies files under `from` that don't exist under `to`. Returns how many.
+fn fill_missing(from: &Path, to: &Path) -> Result<usize> {
+    let mut added = 0;
+    for entry in walkdir::WalkDir::new(from).min_depth(1) {
+        crate::jobs::check_cancelled()?;
+        let entry = entry.map_err(|e| MigrateError::Other(e.to_string()))?;
+        if entry.path_is_symlink() {
+            return Err(MigrateError::GateBlocked(format!(
+                "{} is a link; copy it by hand if it's needed",
+                entry.path().display()
+            )));
+        }
+        let rel = entry.path().strip_prefix(from).map_err(|e| MigrateError::Other(e.to_string()))?;
+        let dest = to.join(rel);
+        if entry.file_type().is_dir() {
+            std::fs::create_dir_all(&dest)?;
+        } else if !dest.exists() {
+            std::fs::copy(entry.path(), &dest)?;
+            added += 1;
+        }
+    }
+    Ok(added)
+}
+
+/// Copies a file or folder. Symlinks and junctions are refused: the old
+/// `php` folder is read-only input here and a link could point anywhere.
+fn copy_tree(from: &Path, to: &Path) -> Result<()> {
+    let meta = std::fs::symlink_metadata(from)?;
+    if meta.file_type().is_symlink() {
+        return Err(MigrateError::GateBlocked(format!(
+            "{} is a link; copy it by hand if it's needed",
+            from.display()
+        )));
+    }
+    if meta.is_file() {
+        std::fs::copy(from, to)?;
+        return Ok(());
+    }
+    for entry in walkdir::WalkDir::new(from) {
+        crate::jobs::check_cancelled()?;
+        let entry = entry.map_err(|e| MigrateError::Other(e.to_string()))?;
+        if entry.path_is_symlink() {
+            return Err(MigrateError::GateBlocked(format!(
+                "{} is a link; copy it by hand if it's needed",
+                entry.path().display()
+            )));
+        }
+        let rel = entry.path().strip_prefix(from).map_err(|e| MigrateError::Other(e.to_string()))?;
+        let dest = to.join(rel);
+        if entry.file_type().is_dir() {
+            std::fs::create_dir_all(&dest)?;
+        } else {
+            if let Some(parent) = dest.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::copy(entry.path(), &dest)?;
+        }
+    }
+    Ok(())
+}
+
+/// Active `extension=` and `zend_extension=` values, in order.
+pub(crate) fn enabled_extensions(ini: &str) -> Vec<String> {
+    ini.lines()
+        .filter_map(|line| {
+            let line = line.split(';').next()?.trim();
+            let (key, value) = line.split_once('=')?;
+            let key = key.trim().to_ascii_lowercase();
+            (key == "extension" || key == "zend_extension")
+                .then(|| value.trim().trim_matches('"').trim().to_string())
+                .filter(|v| !v.is_empty())
+        })
+        .collect()
+}
+
+/// The DLL an `extension=` value names: `curl` → `php_curl.dll`,
+/// `php_openssl.dll` → itself, a path → its file name.
+pub(crate) fn extension_file_name(value: &str) -> String {
+    let name = value
+        .rsplit(['\\', '/'])
+        .next()
+        .unwrap_or(value)
+        .to_string();
+    if name.to_ascii_lowercase().ends_with(".dll") {
+        name
+    } else if name.to_ascii_lowercase().starts_with("php_") {
+        format!("{name}.dll")
+    } else {
+        format!("php_{name}.dll")
+    }
+}
+
+/// Production's `php.ini` for testing, as it would behave once the prepared
+/// folder is the `php` folder:
+/// - every reference to the old `php` folder in an active line (absolute
+///   `D:/xampp/php/...`, or drive-relative `\xampp\php\...`, which would
+///   otherwise resolve against whatever drive the test runs from) points at
+///   the prepared folder;
+/// - the directives in `TEST_PATH_DIRECTIVES` are commented out and set
+///   again at the top of `[PHP]`, so logs, sessions and uploads go to the
+///   test folder.
+pub(crate) fn test_ini(production: &str, old_php: &Path, prepared: &Path, test_dir: &Path) -> String {
+    let fwd = |p: &Path| p.display().to_string().replace('\\', "/");
+    let old_forms = dir_reference_forms(old_php);
+    let prepared_fwd = fwd(prepared);
+    let overrides = [
+        ("extension_dir", fwd(&prepared.join("ext"))),
+        ("error_log", fwd(&test_dir.join("logs").join("php_error_log"))),
+        ("session.save_path", fwd(&test_dir.join("tmp"))),
+        ("upload_tmp_dir", fwd(&test_dir.join("tmp"))),
+        ("sys_temp_dir", fwd(&test_dir.join("tmp"))),
+    ];
+    let block: String = std::iter::once(
+        "; xampp-migrate test settings: paths redirected away from the XAMPP folder".to_string(),
+    )
+    .chain(overrides.iter().map(|(k, v)| format!("{k} = \"{v}\"")))
+    .map(|l| l + "\n")
+    .collect();
+
+    let mut out = String::new();
+    let mut inserted = false;
+    for line in production.lines() {
+        let trimmed = line.trim();
+        let key = trimmed
+            .split_once('=')
+            .filter(|_| !trimmed.starts_with(';'))
+            .map(|(k, _)| k.trim().to_ascii_lowercase());
+        match key.as_deref() {
+            Some(k) if TEST_PATH_DIRECTIVES.contains(&k) => {
+                out.push(';');
+                out.push_str(line);
+                out.push('\n');
+            }
+            Some(_) => {
+                out.push_str(&rewrite_dir_references(line, &old_forms, &prepared_fwd));
+                out.push('\n');
+            }
+            None => {
+                out.push_str(line);
+                out.push('\n');
+            }
+        }
+        if !inserted && trimmed.eq_ignore_ascii_case("[php]") {
+            out.push_str(&block);
+            inserted = true;
+        }
+    }
+    if !inserted {
+        out = format!("{block}{out}");
+    }
+    out
+}
+
+/// Lower-case ways an ini file can name `dir`: with its drive and either
+/// slash, and drive-relative (`\xampp\php`) with either slash. Longest first.
+fn dir_reference_forms(dir: &Path) -> Vec<String> {
+    let back = dir.display().to_string().replace('/', "\\").to_ascii_lowercase();
+    let back = back.trim_end_matches('\\').to_string();
+    let mut forms = vec![back.clone(), back.replace('\\', "/")];
+    if let Some((drive, rest)) = back.split_once(':') {
+        if drive.len() == 1 && rest.starts_with('\\') {
+            forms.push(rest.to_string());
+            forms.push(rest.replace('\\', "/"));
+        }
+    }
+    forms
+}
+
+/// Replaces each reference to a folder (one of `forms`) with `replacement`,
+/// case-insensitively, only where the match ends at a path boundary
+/// (`\xampp\php\PEAR` matches, `\xampp\phpMyAdmin` doesn't). A
+/// drive-relative form right after a drive letter belongs to another drive
+/// (`C:\xampp\php` when the install is on D:) and is left alone.
+fn rewrite_dir_references(line: &str, forms: &[String], replacement: &str) -> String {
+    // ASCII lowercasing keeps byte offsets identical to `line`.
+    let lower = line.to_ascii_lowercase();
+    let bytes = line.as_bytes();
+    let mut out = String::with_capacity(line.len());
+    let mut i = 0;
+    'scan: while i < line.len() {
+        for form in forms {
+            if lower[i..].starts_with(form.as_str()) {
+                let end = i + form.len();
+                let at_boundary = end == line.len()
+                    || matches!(bytes[end], b'\\' | b'/' | b'"' | b'\'' | b';' | b' ' | b'\t');
+                let other_drive = form.starts_with(['\\', '/']) && i > 0 && bytes[i - 1] == b':';
+                if at_boundary && !other_drive {
+                    out.push_str(replacement);
+                    i = end;
+                    continue 'scan;
+                }
+            }
+        }
+        let ch = line[i..].chars().next().expect("in bounds");
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+/// `PATH` for running the prepared PHP as it will run once installed: each
+/// entry naming the old `php` folder now names the prepared one. Windows
+/// finds PHP's supporting DLLs (the ones `ext\` DLLs need) through `PATH`,
+/// so testing with the old entry would load the old build's DLLs. If
+/// `PATH` doesn't name the `php` folder, it's left as is: production won't
+/// find them there either, and the test should fail the same way.
+pub(crate) fn test_path_env(path: &std::ffi::OsStr, old_php: &Path, prepared: &Path) -> (std::ffi::OsString, bool) {
+    let old = normalize_path_entry(&old_php.display().to_string());
+    let mut replaced = false;
+    let entries: Vec<PathBuf> = std::env::split_paths(path)
+        .map(|entry| {
+            if normalize_path_entry(&entry.display().to_string()) == old {
+                replaced = true;
+                prepared.to_path_buf()
+            } else {
+                entry
+            }
+        })
+        .collect();
+    let joined = std::env::join_paths(entries).unwrap_or_else(|_| path.to_os_string());
+    (joined, replaced)
+}
+
+fn normalize_path_entry(s: &str) -> String {
+    s.trim()
+        .trim_matches('"')
+        .replace('/', "\\")
+        .trim_end_matches('\\')
+        .to_ascii_lowercase()
+}
+
+/// A DLL both Apache's `bin` folder and the new PHP ship. Windows looks in
+/// the program's own folder (`apache\bin`) first, so PHP extensions get
+/// Apache's copy unless PHP's is loaded first. P3 found XAMPP 8.2.12's
+/// `libssh2` and `nghttp2` too old for PHP 8.2.35's curl.
+#[derive(Debug, Clone, Serialize)]
+pub struct SharedDll {
+    pub name: String,
+    pub apache_version: Option<String>,
+    pub php_version: Option<String>,
+    /// PHP's copy is newer, so it's loaded before PHP (`LoadFile`). Never
+    /// done when Apache's is newer: that would downgrade what Apache's own
+    /// modules (mod_ssl) use.
+    pub preload: bool,
+}
+
+pub(crate) type FileVersion = (u16, u16, u16, u16);
+
+pub(crate) fn shared_dlls(apache_bin: &Path, prepared: &Path) -> Vec<SharedDll> {
+    let mut out = Vec::new();
+    let Ok(entries) = std::fs::read_dir(prepared) else {
+        return out;
+    };
+    let mut names: Vec<String> = entries
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.to_ascii_lowercase().ends_with(".dll"))
+        .filter(|n| apache_bin.join(n).is_file())
+        .collect();
+    names.sort();
+    for name in names {
+        let apache = file_version(&apache_bin.join(&name));
+        let php = file_version(&prepared.join(&name));
+        out.push(SharedDll {
+            preload: should_preload(apache, php),
+            apache_version: apache.map(format_version),
+            php_version: php.map(format_version),
+            name,
+        });
+    }
+    out
+}
+
+pub(crate) fn should_preload(apache: Option<FileVersion>, php: Option<FileVersion>) -> bool {
+    matches!((apache, php), (Some(a), Some(p)) if p > a)
+}
+
+fn format_version(v: FileVersion) -> String {
+    format!("{}.{}.{}.{}", v.0, v.1, v.2, v.3)
+}
+
+/// The fixed file version from a DLL's version resource, or `None` if it
+/// has none.
+#[cfg(windows)]
+pub(crate) fn file_version(path: &Path) -> Option<FileVersion> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW, VS_FIXEDFILEINFO,
+    };
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    // SAFETY: `wide` is NUL-terminated and outlives the calls; `buf` is
+    // sized from GetFileVersionInfoSizeW; VerQueryValueW returns a pointer
+    // into `buf`, read only while `buf` is alive and only after checking
+    // the length covers a VS_FIXEDFILEINFO.
+    unsafe {
+        let size = GetFileVersionInfoSizeW(wide.as_ptr(), std::ptr::null_mut());
+        if size == 0 {
+            return None;
+        }
+        let mut buf = vec![0u8; size as usize];
+        if GetFileVersionInfoW(wide.as_ptr(), 0, size, buf.as_mut_ptr().cast()) == 0 {
+            return None;
+        }
+        let mut info: *mut core::ffi::c_void = std::ptr::null_mut();
+        let mut len: u32 = 0;
+        let root: [u16; 2] = [b'\\' as u16, 0];
+        if VerQueryValueW(buf.as_ptr().cast(), root.as_ptr(), &mut info, &mut len) == 0
+            || info.is_null()
+            || (len as usize) < std::mem::size_of::<VS_FIXEDFILEINFO>()
+        {
+            return None;
+        }
+        let fixed = &*(info as *const VS_FIXEDFILEINFO);
+        if fixed.dwSignature != 0xFEEF04BD {
+            return None;
+        }
+        Some((
+            (fixed.dwFileVersionMS >> 16) as u16,
+            (fixed.dwFileVersionMS & 0xFFFF) as u16,
+            (fixed.dwFileVersionLS >> 16) as u16,
+            (fixed.dwFileVersionLS & 0xFFFF) as u16,
+        ))
+    }
+}
+
+#[cfg(not(windows))]
+pub(crate) fn file_version(_path: &Path) -> Option<FileVersion> {
+    None
+}
+
+/// The test web server's PHP log (a fresh file in the test folder), without
+/// the timestamps. At most 20 lines.
+fn php_startup_messages(log: &Path) -> Vec<String> {
+    std::fs::read_to_string(log)
+        .unwrap_or_default()
+        .lines()
+        .map(|l| match l.split_once("] ") {
+            Some((stamp, rest)) if stamp.starts_with('[') => rest.trim(),
+            _ => l.trim(),
+        })
+        .filter(|l| !l.is_empty())
+        .take(20)
+        .map(str::to_string)
+        .collect()
+}
+
+/// Modules the old PHP had that the new one doesn't (case-insensitive).
+pub(crate) fn modules_lost(old: &[String], new: &[String]) -> Vec<String> {
+    let new: BTreeSet<String> = new.iter().map(|m| m.to_ascii_lowercase()).collect();
+    let mut lost: Vec<String> = old
+        .iter()
+        .filter(|m| !new.contains(&m.to_ascii_lowercase()))
+        .cloned()
+        .collect();
+    lost.sort();
+    lost
+}
+
+/// Minimum VC++ runtime (major, minor) for a windows.php.net build type.
+pub(crate) fn vc_runtime_needed(build: &str) -> Option<(u32, u32)> {
+    if build.contains("vs17") {
+        Some((14, 30))
+    } else if build.contains("vs16") {
+        Some((14, 20))
+    } else if build.contains("vc15") {
+        Some((14, 10))
+    } else {
+        None
+    }
+}
+
+pub(crate) fn parse_file_version(text: &str) -> Option<(u32, u32)> {
+    let mut parts = text.trim().split('.');
+    Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
+}
+
+/// File version of the system `vcruntime140.dll` (read-only).
+fn installed_vc_runtime() -> Option<(u32, u32)> {
+    let out = Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "(Get-Item \"$env:SystemRoot\\System32\\vcruntime140.dll\").VersionInfo.FileVersion",
+        ])
+        .output()
+        .ok()?;
+    parse_file_version(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// A config that only reads from production (`httpd.exe`, a few modules,
+/// `mime.types`) and writes only into `test_dir`.
+pub(crate) fn test_httpd_conf(
+    apache_dir: &Path,
+    prepared: &Path,
+    test_dir: &Path,
+    port: u16,
+    preload: &[String],
+) -> String {
+    let fwd = |p: &Path| p.display().to_string().replace('\\', "/");
+    let mut conf = String::new();
+    conf.push_str("# Generated by xampp-migrate to test a new PHP. Reads production's Apache\n");
+    conf.push_str("# files; writes only into this folder.\n");
+    conf.push_str(&format!("ServerRoot \"{}\"\n", fwd(test_dir)));
+    conf.push_str(&format!("Listen 127.0.0.1:{port}\n"));
+    conf.push_str("ServerName localhost\n");
+    for (name, file) in TEST_APACHE_MODULES {
+        conf.push_str(&format!(
+            "LoadModule {name} \"{}\"\n",
+            fwd(&apache_dir.join("modules").join(file))
+        ));
+    }
+    // PHP's newer copies of DLLs Apache also ships, loaded first so PHP's
+    // extensions bind to them (see `SharedDll`).
+    for dll in preload.iter().map(String::as_str).chain(["php8ts.dll", "libpq.dll", "libsqlite3.dll"]) {
+        conf.push_str(&format!("LoadFile \"{}\"\n", fwd(&prepared.join(dll))));
+    }
+    conf.push_str(&format!(
+        "LoadModule php_module \"{}\"\n",
+        fwd(&prepared.join("php8apache2_4.dll"))
+    ));
+    conf.push_str(&format!("PHPINIDir \"{}\"\n", fwd(test_dir)));
+    conf.push_str(&format!("TypesConfig \"{}\"\n", fwd(&apache_dir.join("conf").join("mime.types"))));
+    conf.push_str(&format!("ErrorLog \"{}\"\n", fwd(&test_dir.join("logs").join("error.log"))));
+    conf.push_str(&format!("PidFile \"{}\"\n", fwd(&test_dir.join("logs").join("httpd.pid"))));
+    let htdocs = fwd(&test_dir.join("htdocs"));
+    conf.push_str(&format!("DocumentRoot \"{htdocs}\"\n"));
+    conf.push_str(&format!("<Directory \"{htdocs}\">\n    Require all granted\n</Directory>\n"));
+    conf.push_str("DirectoryIndex index.php index.html\n");
+    conf.push_str("<FilesMatch \"\\.php$\">\n    SetHandler application/x-httpd-php\n</FilesMatch>\n");
+    conf
+}
+
+fn apache_config_test(httpd: &Path, env: &inventory::ProbeEnv, conf: &Path) -> CommandOutcome {
+    let test_dir = env.cwd;
+    match Command::new(httpd)
+        .args(["-t", "-d", &test_dir.to_string_lossy(), "-f", &conf.to_string_lossy()])
+        .current_dir(test_dir)
+        .env("PATH", &env.path)
+        .output()
+    {
+        Ok(out) => {
+            let text = format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            )
+            .trim()
+            .to_string();
+            CommandOutcome {
+                ok: out.status.success() && text.contains("Syntax OK"),
+                output: text,
+            }
+        }
+        Err(e) => CommandOutcome {
+            ok: false,
+            output: format!("couldn't run {}: {e}", httpd.display()),
+        },
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct TestPage {
+    version: String,
+    sapi: String,
+    extensions: Vec<String>,
+}
+
+fn run_test_server(httpd: &Path, env: &inventory::ProbeEnv, conf: &Path) -> TestServerOutcome {
+    let test_dir = env.cwd;
+    let url = format!("http://127.0.0.1:{TEST_PORT}/{TEST_PAGE}");
+    let failed = |detail: String| TestServerOutcome {
+        url: url.clone(),
+        ok: false,
+        php_version: None,
+        sapi: None,
+        extensions: Vec::new(),
+        detail: Some(detail),
+    };
+    if !crate::ports::is_port_free(TEST_PORT) {
+        return failed(format!(
+            "port {TEST_PORT} is already in use (the automatic upgrade's test site, or another program); stop it and prepare again"
+        ));
+    }
+    let mut child = match Command::new(httpd)
+        .args(["-X", "-d", &test_dir.to_string_lossy(), "-f", &conf.to_string_lossy()])
+        .current_dir(test_dir)
+        .env("PATH", &env.path)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        Ok(c) => c,
+        Err(e) => return failed(format!("couldn't start {}: {e}", httpd.display())),
+    };
+    let result = (|| -> std::result::Result<TestPage, String> {
+        crate::apache_smoke::wait_until_port_busy(TEST_PORT, Duration::from_secs(30))
+            .map_err(|_| format!("the test web server didn't start; see {}", test_dir.join("logs").join("error.log").display()))?;
+        let owned = crate::owned_process::OwnedProcess::capture(child.id(), httpd, conf)
+            .map_err(|e| e.to_string())?;
+        if !owned.owns_port(TEST_PORT) {
+            return Err(format!("something else is listening on {TEST_PORT}, not the test web server"));
+        }
+        let client = reqwest::blocking::Client::builder()
+            .timeout(Duration::from_secs(15))
+            .build()
+            .map_err(|e| e.to_string())?;
+        let mut last = String::new();
+        for _ in 0..10 {
+            match client.get(&url).send() {
+                Ok(resp) => {
+                    let status = resp.status();
+                    let body = resp.text().unwrap_or_default();
+                    match serde_json::from_str::<TestPage>(&body) {
+                        Ok(page) if status.is_success() => return Ok(page),
+                        _ => last = format!("HTTP {status}: {}", body.chars().take(300).collect::<String>()),
+                    }
+                }
+                Err(e) => last = e.to_string(),
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        Err(format!("the test page didn't answer as expected ({last})"))
+    })();
+    let _ = child.kill();
+    let _ = child.wait();
+    match result {
+        Ok(page) => TestServerOutcome {
+            url,
+            ok: page.sapi == "apache2handler",
+            php_version: Some(page.version),
+            detail: (page.sapi != "apache2handler").then(|| format!("PHP ran as {} instead of an Apache module", page.sapi)),
+            sapi: Some(page.sapi),
+            extensions: page.extensions,
+        },
+        Err(detail) => failed(detail),
+    }
+}
+
+/// phpMyAdmin releases at or before 5.2.1 predate PHP 8.3 (P0 findings).
+fn phpmyadmin_predates(version: &str, target: &PhpVersion) -> bool {
+    let Some(pma) = PhpVersion::parse(version) else {
+        return false;
+    };
+    let pma_5_2_1 = PhpVersion { major: 5, minor: 2, patch: 1, build: 0 };
+    (target.major, target.minor) >= (8, 3) && pma <= pma_5_2_1
+}
+
+fn findings(
+    r: &PhpPrepareReport,
+    release: &PhpRelease,
+    current: &inventory::PhpCheckReport,
+    root: &Path,
+    ran_test_server: bool,
+) -> Vec<PhpFinding> {
+    let mut out = Vec::new();
+    let mut add = |level, message: String| out.push(PhpFinding { level, message });
+    let target = release.php_version();
+
+    if !r.missing_extension_files.is_empty() {
+        add(
+            FindingLevel::Blocker,
+            format!(
+                "php.ini turns on extensions this PHP build doesn't include: {}. Get builds of them for PHP {} \
+                 (thread safe, x64), or turn them off in php.ini, then prepare again.",
+                r.missing_extension_files.join(", "),
+                release.version
+            ),
+        );
+    }
+    match (&r.cli, &r.cli_error) {
+        (Some(cli), _) => {
+            if !cli.startup_messages.is_empty() {
+                add(
+                    FindingLevel::Blocker,
+                    format!(
+                        "The new PHP prints messages when it starts with your php.ini: {}",
+                        cli.startup_messages.join(" | ")
+                    ),
+                );
+            }
+            let matches = PhpVersion::parse(&cli.version)
+                .zip(target)
+                .is_some_and(|(a, b)| a.same_release(&b));
+            if !matches {
+                add(
+                    FindingLevel::Blocker,
+                    format!("The prepared php.exe reports PHP {}, not {}.", cli.version, release.version),
+                );
+            }
+        }
+        (None, Some(e)) => add(FindingLevel::Blocker, format!("The new php.exe didn't run: {e}")),
+        (None, None) => {}
+    }
+    if !r.modules_lost.is_empty() {
+        add(
+            FindingLevel::Blocker,
+            format!(
+                "The new PHP doesn't load modules your current PHP has: {}.",
+                r.modules_lost.join(", ")
+            ),
+        );
+    }
+    if let (Some(have), Some(need)) = (
+        r.vc_runtime.as_deref().and_then(parse_file_version),
+        r.vc_runtime_needed.as_deref().and_then(parse_file_version),
+    ) {
+        if have < need {
+            add(
+                FindingLevel::Warning,
+                format!(
+                    "This PHP build needs the Microsoft Visual C++ runtime {}.{} or later; this computer has {}.{}. \
+                     Install the latest Visual C++ Redistributable (x64) if Apache can't load it.",
+                    need.0, need.1, have.0, have.1
+                ),
+            );
+        }
+    }
+    match &r.apache_config_test {
+        Some(t) if !t.ok => add(
+            FindingLevel::Blocker,
+            format!("Apache can't load the new PHP: {}", t.output),
+        ),
+        _ => {}
+    }
+    match &r.test_server {
+        Some(t) if t.ok => {
+            let web = t.php_version.as_deref().and_then(PhpVersion::parse);
+            if !web.zip(target).is_some_and(|(a, b)| a.same_release(&b)) {
+                add(
+                    FindingLevel::Blocker,
+                    format!(
+                        "The test web server ran PHP {}, not {}.",
+                        t.php_version.as_deref().unwrap_or("?"),
+                        release.version
+                    ),
+                );
+            }
+        }
+        Some(t) => add(
+            FindingLevel::Blocker,
+            format!(
+                "The test web server couldn't run the new PHP: {}",
+                t.detail.as_deref().unwrap_or("unknown error")
+            ),
+        ),
+        None if ran_test_server => {}
+        None => add(
+            FindingLevel::Warning,
+            "The test web server wasn't run, so PHP hasn't been tried under Apache.".into(),
+        ),
+    }
+
+    if !r.apache_extensions_lost.is_empty() {
+        add(
+            FindingLevel::Blocker,
+            format!(
+                "Under Apache, the new PHP didn't load {} (your current PHP does). PHP said: {}",
+                r.apache_extensions_lost.join(", "),
+                if r.apache_php_startup_messages.is_empty() {
+                    "nothing".to_string()
+                } else {
+                    r.apache_php_startup_messages.join(" | ")
+                }
+            ),
+        );
+    } else if !r.apache_php_startup_messages.is_empty() {
+        add(
+            FindingLevel::Warning,
+            format!(
+                "Under Apache, the new PHP printed messages when it started: {}",
+                r.apache_php_startup_messages.join(" | ")
+            ),
+        );
+    }
+    let preloaded: Vec<String> = r
+        .shared_dlls
+        .iter()
+        .filter(|d| d.preload)
+        .map(|d| {
+            format!(
+                "{} (Apache {}, PHP {})",
+                d.name,
+                d.apache_version.as_deref().unwrap_or("?"),
+                d.php_version.as_deref().unwrap_or("?")
+            )
+        })
+        .collect();
+    if !preloaded.is_empty() {
+        add(
+            FindingLevel::Warning,
+            format!(
+                "Apache's own copies of {} are older than the new PHP needs. The test loaded PHP's copies first; \
+                 the switch must add the same LoadFile lines to httpd-xampp.conf, or PHP extensions that use \
+                 them (curl) won't load.",
+                preloaded.join(", ")
+            ),
+        );
+    }
+
+    if r.line_change {
+        add(
+            FindingLevel::Warning,
+            format!(
+                "This changes PHP from {} to {}. Themes, plugins and custom code can break on a new release line; \
+                 after the switch only page loads are checked, so test forms and plugins yourself.",
+                r.current_version.as_deref().unwrap_or("?"),
+                release.version
+            ),
+        );
+        let sites = crate::discover::scan_wordpress_sites(&root.join("htdocs"));
+        if !sites.is_empty() {
+            let names: Vec<String> = sites
+                .iter()
+                .filter_map(|p| p.strip_prefix(root.join("htdocs")).ok())
+                .map(|p| p.display().to_string())
+                .collect();
+            add(
+                FindingLevel::Warning,
+                format!(
+                    "Check these WordPress sites support PHP {}: {}.",
+                    target.map(|t| t.line()).unwrap_or_default(),
+                    names.join(", ")
+                ),
+            );
+        }
+        if let (Some(pma), Some(t)) = (&current.phpmyadmin_version, target) {
+            if phpmyadmin_predates(pma, &t) {
+                add(
+                    FindingLevel::Warning,
+                    format!(
+                        "phpMyAdmin {pma} was released before PHP 8.3 and may show deprecation notices on PHP {}. \
+                         Consider a newer phpMyAdmin.",
+                        t.line()
+                    ),
+                );
+            }
+        }
+    }
+    if !r.path_names_php_folder {
+        add(
+            FindingLevel::Warning,
+            format!(
+                "PATH doesn't include {}, so Windows may not find the DLLs PHP extensions need. \
+                 XAMPP normally adds it; the test above ran the same way production will.",
+                root.join("php").display()
+            ),
+        );
+    }
+    if !r.left_behind.is_empty() {
+        add(
+            FindingLevel::Info,
+            format!(
+                "Left behind (files of the old PHP build): {}.",
+                r.left_behind.join(", ")
+            ),
+        );
+    }
+    if !r.carried_over.is_empty() {
+        add(
+            FindingLevel::Info,
+            format!("Copied from XAMPP's php folder: {}.", r.carried_over.join(", ")),
+        );
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn carries_xampp_extras_and_leaves_old_build_files() {
+        let old: Vec<(String, bool)> = [
+            ("pear", true),
+            ("PEAR.bat", false),
+            ("php.ini", false),
+            ("icudt71.dll", false),
+            ("php8ts.dll", false),
+            ("phpunit", true),
+            ("ext", true),
+            ("tmp", true),
+            ("CompatInfo.php", false),
+            ("php8embed.lib", false),
+        ]
+        .iter()
+        .map(|(n, d)| (n.to_string(), *d))
+        .collect();
+        let new: BTreeSet<String> = ["php8ts.dll", "ext", "icudt77.dll"].iter().map(|s| s.to_string()).collect();
+        let (carry, leave) = carry_over_plan(&old, &new);
+        assert_eq!(carry, ["CompatInfo.php", "PEAR.bat", "pear", "phpunit", "tmp"]);
+        assert_eq!(leave, ["icudt71.dll", "php8embed.lib"]);
+    }
+
+    #[test]
+    fn reads_enabled_extensions_like_php_does() {
+        let ini = "[PHP]\n;extension=ldap\nextension=curl\nextension = php_openssl.dll ; comment\n\
+                   zend_extension=\"D:\\xampp\\php\\ext\\php_xdebug.dll\"\nextension_dir=\"ext\"\n";
+        let enabled = enabled_extensions(ini);
+        assert_eq!(enabled, ["curl", "php_openssl.dll", "D:\\xampp\\php\\ext\\php_xdebug.dll"]);
+        let files: Vec<_> = enabled.iter().map(|e| extension_file_name(e)).collect();
+        assert_eq!(files, ["php_curl.dll", "php_openssl.dll", "php_xdebug.dll"]);
+        assert_eq!(extension_file_name("opcache"), "php_opcache.dll");
+        assert_eq!(extension_file_name("php_ftp"), "php_ftp.dll");
+    }
+
+    #[test]
+    fn test_ini_points_every_xampp_path_into_the_test_folders() {
+        let production = r#"[PHP]
+engine=On
+extension_dir = "D:/xampp/php/ext"
+upload_tmp_dir = "\xampp\tmp"
+error_log="\xampp\php\logs\php_error_log"
+zend_extension="D:\xampp\php\ext\php_xdebug.dll"
+include_path = ".;\xampp\php\PEAR"
+[browscap]
+browscap = "\xampp\php\extras\browscap.ini"
+[Session]
+session.save_path = "\xampp\tmp"
+;session.save_path = "/old"
+"#;
+        let ini = test_ini(
+            production,
+            Path::new(r"D:\xampp\php"),
+            Path::new(r"C:\work\php-staged\php-8.2.35-1"),
+            Path::new(r"C:\work\php-test"),
+        );
+        assert!(ini.contains("extension_dir = \"C:/work/php-staged/php-8.2.35-1/ext\""), "{ini}");
+        assert!(ini.contains("session.save_path = \"C:/work/php-test/tmp\""), "{ini}");
+        assert!(ini.contains(r#"zend_extension="C:/work/php-staged/php-8.2.35-1\ext\php_xdebug.dll""#), "{ini}");
+        assert!(ini.contains(r#"browscap = "C:/work/php-staged/php-8.2.35-1\extras\browscap.ini""#), "{ini}");
+        assert!(ini.contains(r#"include_path = ".;C:/work/php-staged/php-8.2.35-1\PEAR""#), "{ini}");
+        // Nothing active still points at the XAMPP folder.
+        for line in ini.lines().filter(|l| !l.trim_start().starts_with(';')) {
+            assert!(!line.to_ascii_lowercase().contains("xampp"), "still points at XAMPP: {line}");
+        }
+        // The overrides sit in [PHP], before [Session].
+        assert!(ini.find("sys_temp_dir").unwrap() < ini.find("[Session]").unwrap());
+        assert!(ini.contains("engine=On"));
+    }
+
+    #[test]
+    fn folder_references_only_match_whole_folders_on_the_same_drive() {
+        let forms = dir_reference_forms(Path::new(r"D:\xampp\php"));
+        let r = |line: &str| rewrite_dir_references(line, &forms, "NEW");
+        assert_eq!(r(r#"a = "\xampp\php\PEAR""#), r#"a = "NEW\PEAR""#);
+        assert_eq!(r(r#"a = "d:/XAMPP/php""#), r#"a = "NEW""#);
+        assert_eq!(r(r"a = \xampp\phpMyAdmin"), r"a = \xampp\phpMyAdmin");
+        assert_eq!(r(r"a = C:\xampp\php\x"), r"a = C:\xampp\php\x");
+        assert_eq!(r(r"a = .;\xampp\php;\xampp\php\x"), r"a = .;NEW;NEW\x");
+    }
+
+    #[test]
+    fn test_path_swaps_the_php_folder_entry() {
+        let path = std::env::join_paths([r"C:\Windows\system32", r"D:\xampp\php\", r"C:\tools"]).unwrap();
+        let (swapped, replaced) = test_path_env(&path, Path::new(r"D:\xampp\php"), Path::new(r"C:\work\new"));
+        assert!(replaced);
+        let entries: Vec<_> = std::env::split_paths(&swapped).collect();
+        assert_eq!(entries[1], PathBuf::from(r"C:\work\new"));
+        assert_eq!(entries[0], PathBuf::from(r"C:\Windows\system32"));
+        let (_, replaced) = test_path_env(
+            &std::env::join_paths([r"C:\Windows"]).unwrap(),
+            Path::new(r"D:\xampp\php"),
+            Path::new(r"C:\work\new"),
+        );
+        assert!(!replaced);
+    }
+
+    #[test]
+    fn shared_folders_gain_only_missing_files() {
+        let root = std::env::temp_dir().join(format!(
+            "xampp-migrate-test-php-fill-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let old = root.join("old");
+        let new = root.join("new");
+        for dir in [old.join("extras").join("mibs"), new.join("extras"), old.join("ext"), new.join("ext")] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::write(old.join("extras").join("browscap.ini"), "old").unwrap();
+        std::fs::write(old.join("extras").join("mibs").join("A.txt"), "old").unwrap();
+        std::fs::write(old.join("extras").join("shared.txt"), "old").unwrap();
+        std::fs::write(new.join("extras").join("shared.txt"), "new").unwrap();
+        std::fs::write(old.join("ext").join("php_old_only.dll"), "old").unwrap();
+        std::fs::write(old.join("php.ini"), "ini").unwrap();
+        std::fs::create_dir_all(old.join("pear")).unwrap();
+
+        let (carried, _) = carry_over(&old, &new).unwrap();
+        assert!(new.join("extras").join("browscap.ini").is_file());
+        assert!(new.join("extras").join("mibs").join("A.txt").is_file());
+        assert_eq!(std::fs::read_to_string(new.join("extras").join("shared.txt")).unwrap(), "new");
+        assert!(!new.join("ext").join("php_old_only.dll").exists(), "old extension builds are never mixed in");
+        assert!(!new.join("php.ini").exists(), "php.ini is copied separately");
+        assert!(new.join("pear").is_dir());
+        assert!(carried.iter().any(|c| c.starts_with("extras (2 file(s)")), "{carried:?}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_ini_without_a_php_section_puts_overrides_first() {
+        let ini = test_ini("extension=curl\n", Path::new(r"D:\xampp\php"), Path::new(r"C:\p"), Path::new(r"C:\t"));
+        assert!(ini.starts_with("; xampp-migrate test settings"), "{ini}");
+    }
+
+    #[test]
+    fn test_apache_config_writes_only_into_the_test_folder() {
+        let conf = test_httpd_conf(
+            Path::new(r"D:\xampp\apache"),
+            Path::new(r"C:\work\php-staged\php-8.2.35-1"),
+            Path::new(r"C:\work\php-test"),
+            8080,
+            &["libssh2.dll".to_string()],
+        );
+        assert!(conf.contains("Listen 127.0.0.1:8080"));
+        let preload = conf.find("LoadFile \"C:/work/php-staged/php-8.2.35-1/libssh2.dll\"").unwrap();
+        assert!(preload < conf.find("php8ts.dll").unwrap(), "preloads come before PHP");
+        assert!(!conf.contains("Listen 80\n") && !conf.contains("443"));
+        for directive in ["ServerRoot", "ErrorLog", "PidFile", "DocumentRoot", "PHPINIDir"] {
+            let line = conf.lines().find(|l| l.starts_with(directive)).unwrap();
+            assert!(line.contains("C:/work/php-test"), "{line}");
+        }
+        assert!(conf.contains("LoadModule php_module \"C:/work/php-staged/php-8.2.35-1/php8apache2_4.dll\""));
+        assert!(conf.contains("LoadModule mime_module \"D:/xampp/apache/modules/mod_mime.so\""));
+        assert!(!conf.contains("CustomLog"), "no access log is configured");
+    }
+
+    #[test]
+    fn preloads_only_when_php_has_the_newer_copy() {
+        let v = |a, b, c| Some((a, b, c, 0u16));
+        assert!(should_preload(v(1, 10, 0), v(1, 11, 1)), "libssh2 1.10.0 vs 1.11.1");
+        assert!(!should_preload(v(3, 1, 3), v(3, 0, 22)), "never downgrade Apache's OpenSSL");
+        assert!(!should_preload(v(71, 1, 0), v(71, 1, 0)));
+        assert!(!should_preload(None, v(1, 0, 0)), "unversioned DLLs are left alone");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn reads_a_system_dll_version() {
+        let kernel32 = std::path::PathBuf::from(std::env::var("SystemRoot").unwrap())
+            .join("System32")
+            .join("kernel32.dll");
+        let v = file_version(&kernel32).expect("kernel32 has a version");
+        assert!(v.0 >= 6, "{v:?}");
+    }
+
+    #[test]
+    fn modules_lost_ignores_case() {
+        let old = vec!["Core".to_string(), "curl".into(), "imap".into()];
+        let new = vec!["core".to_string(), "CURL".into()];
+        assert_eq!(modules_lost(&old, &new), ["imap"]);
+    }
+
+    #[test]
+    fn vc_runtime_rules() {
+        assert_eq!(vc_runtime_needed("ts-vs17-x64"), Some((14, 30)));
+        assert_eq!(vc_runtime_needed("ts-vs16-x64"), Some((14, 20)));
+        assert_eq!(parse_file_version("14.51.36247.0\r\n"), Some((14, 51)));
+        assert!(parse_file_version("").is_none());
+    }
+
+    #[test]
+    fn phpmyadmin_5_2_1_predates_8_3() {
+        let v = |s| PhpVersion::parse(s).unwrap();
+        assert!(phpmyadmin_predates("5.2.1", &v("8.4.27")));
+        assert!(!phpmyadmin_predates("5.2.1", &v("8.2.35")));
+        assert!(!phpmyadmin_predates("5.2.2", &v("8.4.27")));
+    }
+}

@@ -120,12 +120,17 @@ pub struct PhpFinding {
     pub message: String,
 }
 
+/// The given folder if it looks like XAMPP, or the auto-detected one.
+pub(crate) fn resolve_xampp_root(xampp_root: Option<&Path>) -> Result<PathBuf> {
+    match xampp_root {
+        Some(p) if crate::discover::is_probable_xampp(p) => Ok(p.to_path_buf()),
+        Some(p) => Err(MigrateError::InstallNotFound(p.display().to_string())),
+        None => crate::discover::auto_detect_root(),
+    }
+}
+
 pub fn run_php_check(xampp_root: Option<&Path>, work_root: &Path) -> Result<PhpCheckReport> {
-    let root = match xampp_root {
-        Some(p) if crate::discover::is_probable_xampp(p) => p.to_path_buf(),
-        Some(p) => return Err(MigrateError::InstallNotFound(p.display().to_string())),
-        None => crate::discover::auto_detect_root()?,
-    };
+    let root = resolve_xampp_root(xampp_root)?;
     let php_dir = root.join("php");
     let (cli, cli_error) = match probe_cli(&php_dir.join("php.exe")) {
         Ok(cli) => (Some(cli), None),
@@ -189,16 +194,42 @@ pub fn installed_php_version(xampp_root: &Path) -> Option<PhpVersion> {
     if !exe.is_file() {
         return None;
     }
-    let out = Command::new(&exe).arg("-v").output().ok()?;
+    let out = Command::new(&exe)
+        .args(["-d", "log_errors=0", "-v"])
+        .output()
+        .ok()?;
     PhpVersion::from_php_v(&String::from_utf8_lossy(&out.stdout))
 }
 
+/// Production's `php.exe`, read-only: `log_errors=0` so a startup problem
+/// can't append to XAMPP's `php_error_log`.
 fn probe_cli(php_exe: &Path) -> Result<PhpCli> {
+    probe_php(php_exe, &[], None)
+}
+
+/// `PATH` and working folder for running a PHP that isn't installed yet as
+/// if it were (see `prepare::test_path_env`).
+pub(crate) struct ProbeEnv<'a> {
+    pub path: std::ffi::OsString,
+    pub cwd: &'a Path,
+}
+
+/// Runs the probe script with `php.exe`, `extra_args` going before it (for
+/// example `-c <ini>`). Startup messages are shown on the console rather
+/// than logged, so they're captured and nothing is written.
+pub(crate) fn probe_php(php_exe: &Path, extra_args: &[&str], env: Option<&ProbeEnv>) -> Result<PhpCli> {
     if !php_exe.is_file() {
         return Err(MigrateError::Other(format!("{} not found", php_exe.display())));
     }
-    let out = Command::new(php_exe)
-        .args(["-r", PROBE_SCRIPT])
+    let command = |args: &[&str]| {
+        let mut cmd = Command::new(php_exe);
+        if let Some(env) = env {
+            cmd.env("PATH", &env.path).current_dir(env.cwd);
+        }
+        cmd.args(extra_args).args(args);
+        cmd
+    };
+    let out = command(&["-d", "log_errors=0", "-d", "display_startup_errors=1", "-r", PROBE_SCRIPT])
         .output()
         .map_err(|e| MigrateError::ToolMissing(format!("{}: {e}", php_exe.display())))?;
     let stdout = String::from_utf8_lossy(&out.stdout);
@@ -218,8 +249,7 @@ fn probe_cli(php_exe: &Path) -> Result<PhpCli> {
         .filter(|l| !l.is_empty())
         .map(str::to_string)
         .collect();
-    let version_output = Command::new(php_exe)
-        .arg("-v")
+    let version_output = command(&["-d", "log_errors=0", "-v"])
         .output()
         .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
         .unwrap_or_default();

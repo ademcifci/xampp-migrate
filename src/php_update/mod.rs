@@ -2,10 +2,13 @@
 //! windows.php.net build, leaving Apache, MariaDB and the sites in place.
 //! See docs/PHP_ONLY_MODE_PLAN.md.
 //!
-//! So far: the read-only check (`inventory`, P1) and PHP builds from
-//! windows.php.net, pinned, downloaded, verified and extracted (`release`, P2).
+//! So far: the read-only check (`inventory`, P1); PHP builds from
+//! windows.php.net, pinned, downloaded, verified and extracted (`release`,
+//! P2); and preparing one to replace XAMPP's, tested without touching the
+//! XAMPP folder (`prepare`, P3).
 
 pub mod inventory;
+pub mod prepare;
 pub mod release;
 pub mod support;
 

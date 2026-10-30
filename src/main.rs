@@ -176,6 +176,16 @@ enum PhpCommands {
         /// Version (8.2.35-1, 8.2.35) or line (8.2) of a pinned build
         version: String,
     },
+    /// Prepare a pinned PHP build to replace this install's: copy XAMPP's
+    /// extras and php.ini into it, check extensions, and try it under
+    /// Apache on 127.0.0.1:8080. Only reads the XAMPP folder.
+    Prepare {
+        /// Version (8.2.35-1, 8.2.35) or line (8.2) of a pinned build
+        version: String,
+        /// Skip the test web server on 8080
+        #[arg(long)]
+        no_test_server: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -920,6 +930,46 @@ fn main() -> anyhow::Result<()> {
                     })?;
                 let dir = xampp_migrate::php_update::release::download_and_extract(&work_root, &release)?;
                 println!("PHP {} extracted to {}", release.version, dir.display());
+            }
+            PhpCommands::Prepare { version, no_test_server } => {
+                use xampp_migrate::php_update::inventory::FindingLevel;
+                use xampp_migrate::php_update::prepare;
+                let report = prepare::run_php_prepare(prepare::PrepareOptions {
+                    xampp_root: cli.xampp_root.as_deref(),
+                    work_root: &work_root,
+                    version: &version,
+                    run_test_server: !no_test_server,
+                })?;
+                let path = prepare::write_php_prepare_report(&report, &work_root)?;
+                println!(
+                    "PHP {} -> {} prepared in {}",
+                    report.current_version.as_deref().unwrap_or("?"),
+                    report.target_version,
+                    report.prepared_dir.display()
+                );
+                if let Some(t) = &report.test_server {
+                    println!(
+                        "Test web server: {}",
+                        if t.ok {
+                            format!("PHP {} as an Apache module", t.php_version.as_deref().unwrap_or("?"))
+                        } else {
+                            t.detail.clone().unwrap_or_default()
+                        }
+                    );
+                }
+                for f in &report.findings {
+                    let label = match f.level {
+                        FindingLevel::Blocker => "BLOCKER",
+                        FindingLevel::Warning => "WARNING",
+                        FindingLevel::Info => "INFO",
+                    };
+                    println!("[{label}] {}", f.message);
+                }
+                println!("Ready to switch: {}", if report.ready { "yes" } else { "no" });
+                println!("Report: {}", path.display());
+                if !report.ready {
+                    std::process::exit(2);
+                }
             }
         },
         Commands::Release { command } => match command {
