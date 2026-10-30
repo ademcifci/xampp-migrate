@@ -18,7 +18,7 @@
         </div>
       </header>
       <main id="mode-main" class="mode-main">
-        <h2 id="mode-title" class="page-title" tabindex="-1">How do you want to upgrade?</h2>
+        <h2 id="mode-title" class="page-title" tabindex="-1">What do you want to do?</h2>
         <ul class="mode-choices">
           <li class="card mode-choice">
             <h3>Automatic upgrade</h3>
@@ -42,11 +42,191 @@
             </p>
             <button type="button" id="mode-php" class="secondary">Update PHP only</button>
           </li>
+          <li class="card mode-choice">
+            <h3>Local HTTPS</h3>
+            <p>
+              Give <code>https://localhost</code> and your local site names a certificate your
+              browsers trust, without warnings. PHP, MariaDB and your sites stay as they are.
+            </p>
+            <button type="button" id="mode-https" class="secondary">Local HTTPS</button>
+          </li>
         </ul>
         <div id="mode-php-note" class="mode-note" hidden>
           <p id="mode-php-note-text"></p>
           <button type="button" id="mode-php-note-check" class="secondary">Check PHP</button>
         </div>
+      </main>
+    </div>
+
+    <!-- Local HTTPS: docs/LOCAL_HTTPS_PLAN.md -->
+    <div class="app narrow-app" id="https-app" hidden>
+      <header class="app-header">
+        <div class="brand">
+          <h1>XAMPP Migrate</h1>
+          <p class="subtitle">Local HTTPS</p>
+        </div>
+        <div class="header-meta">
+          <button type="button" id="https-change-mode" class="secondary">Change mode</button>
+        </div>
+      </header>
+
+      <main id="https-main" class="auto-main">
+        <section class="card auto-card" aria-labelledby="https-title">
+          <h2 id="https-title" class="page-title" tabindex="-1">Local HTTPS</h2>
+
+          <div id="https-error" class="error-summary" tabindex="-1" hidden>
+            <h3 class="error-summary-title">There's a problem</h3>
+            <p id="https-error-text"></p>
+          </div>
+
+          <!-- Overview and choices -->
+          <div class="https-page" data-https-page="overview">
+            <p class="lead">
+              The app makes a certificate for the names you choose, points Apache's HTTPS sites that
+              answer to those names at it, and asks Windows to trust it.
+            </p>
+            <p>
+              It's signed by a one-off local authority that can only vouch for these names. Its
+              private key is thrown away straight after, so nothing else can ever be signed with it.
+            </p>
+            <p id="https-status" class="result-line" role="status"></p>
+
+            <div id="https-blockers" class="callout warning-notice" hidden>
+              <p><strong>HTTPS can't be set up yet:</strong></p>
+              <ul id="https-blocker-list" class="plain-steps"></ul>
+            </div>
+
+            <div id="https-current" class="callout safe-banner" hidden>
+              <p id="https-current-text"></p>
+              <div class="action-row">
+                <button type="button" id="https-trust-current" class="secondary" hidden>Ask Windows to trust it</button>
+                <button type="button" id="https-remove" class="secondary">Remove it</button>
+              </div>
+            </div>
+
+            <div id="https-details" hidden>
+              <h3 class="block-title">HTTPS sites in Apache's settings</h3>
+              <ul id="https-vhosts" class="check-list" aria-label="HTTPS sites"></ul>
+
+              <fieldset class="option-group" id="https-names-group" aria-describedby="https-names-hint https-names-group-error">
+                <legend>Names the certificate covers</legend>
+                <p id="https-names-hint" class="field-hint">
+                  Found in Apache's settings, plus <code>localhost</code> and its addresses. Names that
+                  could belong to a real website aren't ticked: a certificate your computer trusts
+                  for them would hide the real site's.
+                </p>
+                <div id="https-names"></div>
+                <div class="field">
+                  <label for="https-add-name">Add a name</label>
+                  <p id="https-add-name-hint" class="field-hint">
+                    For example <code>mysite.localhost</code> or <code>shop.test</code>. Wildcards
+                    like <code>*.site.test</code> work, but browsers refuse <code>*.localhost</code>.
+                  </p>
+                  <div class="path-row">
+                    <input id="https-add-name" type="text" spellcheck="false" autocomplete="off"
+                      aria-describedby="https-add-name-hint https-add-name-error" />
+                    <button type="button" id="https-add-name-go" class="secondary">Add</button>
+                  </div>
+                  <p id="https-add-name-error" class="field-error" hidden></p>
+                </div>
+                <p id="https-names-group-error" class="field-error" hidden></p>
+              </fieldset>
+
+              <fieldset class="option-group">
+                <legend>Who should trust it</legend>
+                <div class="checkbox-row">
+                  <input type="radio" name="https-scope" id="https-scope-user" value="current_user" checked
+                    aria-describedby="https-scope-user-hint" />
+                  <label for="https-scope-user">Just my Windows account</label>
+                </div>
+                <p id="https-scope-user-hint" class="field-hint checkbox-hint">
+                  Recommended. Windows asks you to confirm. Other accounts on this computer still see a
+                  warning.
+                </p>
+                <div class="checkbox-row">
+                  <input type="radio" name="https-scope" id="https-scope-all" value="all_users"
+                    aria-describedby="https-scope-all-hint" />
+                  <label for="https-scope-all">Every account on this computer</label>
+                </div>
+                <p id="https-scope-all-hint" class="field-hint checkbox-hint">Needs administrator rights.</p>
+              </fieldset>
+
+              <h3 class="block-title">What changes</h3>
+              <p id="https-preview-status" class="result-line" role="status"></p>
+              <ul id="https-preview" class="plain-steps"></ul>
+            </div>
+
+            <div class="action-row">
+              <button type="button" id="https-to-confirm" class="primary-action" hidden>Next: ready to set up</button>
+              <button type="button" id="https-recheck" class="secondary">Check again</button>
+            </div>
+          </div>
+
+          <!-- Ready (set up or remove) -->
+          <div class="https-page" data-https-page="confirm" hidden>
+            <p id="https-confirm-lead" class="lead"></p>
+            <dl id="https-confirm-summary" class="summary-list"></dl>
+            <h3 class="block-title">What happens</h3>
+            <ol id="https-confirm-steps" class="plain-steps"></ol>
+
+            <div id="https-admin-needed" class="callout safe-banner" hidden>
+              <p id="https-admin-text"></p>
+              <button type="button" id="https-relaunch" class="secondary">Restart as administrator</button>
+            </div>
+
+            <div id="https-authorize" hidden>
+              <div class="field">
+                <label for="https-confirm-path">Type the XAMPP folder to confirm <span class="req">(required)</span></label>
+                <p id="https-confirm-path-hint" class="field-hint">
+                  Type <code id="https-confirm-path-expected"></code> exactly. It's asked for every time
+                  and never saved.
+                </p>
+                <input id="https-confirm-path" type="text" spellcheck="false" autocomplete="off" required
+                  aria-required="true" aria-describedby="https-confirm-path-hint https-confirm-path-error" />
+                <p id="https-confirm-path-error" class="field-error" hidden></p>
+              </div>
+              <div class="action-row">
+                <button type="button" id="https-go" class="danger"></button>
+              </div>
+            </div>
+
+            <div class="action-row">
+              <button type="button" id="https-confirm-back" class="secondary">Back</button>
+            </div>
+          </div>
+
+          <!-- Result -->
+          <div class="https-page" data-https-page="done" hidden>
+            <p id="https-done-lead" class="lead" tabindex="-1"></p>
+            <dl id="https-done-summary" class="summary-list"></dl>
+            <div id="https-done-trust" class="callout warning-notice" hidden>
+              <p id="https-done-trust-text"></p>
+              <button type="button" id="https-trust-again" class="secondary">Ask Windows again</button>
+            </div>
+            <div id="https-done-next" hidden>
+              <h3 class="block-title">Next</h3>
+              <ul class="plain-steps">
+                <li>Close and reopen your browser so it picks up the new trust.</li>
+                <li>Firefox uses Windows' trust after a restart. If it still warns, set
+                  <code>security.enterprise_roots.enabled</code> to true in <code>about:config</code>.</li>
+                <li>On another device (a phone, or another computer), import
+                  <code id="https-authority-file"></code> as a trusted certificate.</li>
+                <li id="https-done-renew"></li>
+              </ul>
+              <div class="action-row">
+                <button type="button" id="https-open-site" class="primary-action"></button>
+              </div>
+            </div>
+            <div class="action-row">
+              <button type="button" id="https-done-back" class="secondary">Back to Local HTTPS</button>
+            </div>
+          </div>
+
+          <div id="https-job-row" class="job-row" hidden>
+            <p id="https-job-progress" class="hint"></p>
+          </div>
+          <p id="https-live" class="sr-only" role="status"></p>
+        </section>
       </main>
     </div>
 

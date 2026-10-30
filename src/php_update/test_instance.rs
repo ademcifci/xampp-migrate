@@ -5,7 +5,8 @@
 //! Creating one only reads the source. In the copy, every reference to the
 //! source folder in Apache's configs and `php.ini` (absolute or
 //! drive-relative) points at the copy, Apache listens on
-//! `127.0.0.1:<port>` only, and SSL is switched off (no port 443). Its
+//! `127.0.0.1:<port>` only, and SSL is switched off (no port 443), or with
+//! `ssl_port` moved to `127.0.0.1:<ssl_port>` for trying local HTTPS. Its
 //! Apache runs as a process this app starts and stops, not as a Windows
 //! service, with `PATH` naming the copy's `php` folder instead of the
 //! source's. The marker file `xampp-migrate-test-instance.json` is what
@@ -27,6 +28,9 @@ const PROCESS_FILE: &str = "xampp-migrate-test-instance-httpd.json";
 pub struct TestInstance {
     pub source: PathBuf,
     pub port: u16,
+    /// HTTPS kept, on `127.0.0.1:<ssl_port>` (local HTTPS testing).
+    #[serde(default)]
+    pub ssl_port: Option<u16>,
     pub created_at: DateTime<Utc>,
 }
 
@@ -41,7 +45,7 @@ pub fn is_test_instance(root: &Path) -> bool {
 /// Copies `source`'s `apache` and `php` folders (Apache's logs left out) to
 /// `dest`, which must not exist yet, plus XAMPP's start page and dashboard,
 /// and adjusts the copy as described above. Reads `source` only.
-pub fn create(source: &Path, dest: &Path, port: u16) -> Result<TestInstance> {
+pub fn create(source: &Path, dest: &Path, port: u16, ssl_port: Option<u16>) -> Result<TestInstance> {
     if !crate::discover::is_probable_xampp(source) {
         return Err(MigrateError::InstallNotFound(source.display().to_string()));
     }
@@ -52,8 +56,13 @@ pub fn create(source: &Path, dest: &Path, port: u16) -> Result<TestInstance> {
         )));
     }
     crate::safety_io::separate(source, dest)?;
-    if port < 1024 || port == 3306 {
-        return Err(MigrateError::GateBlocked(format!("choose a port from 1024 up, not {port}")));
+    for p in std::iter::once(port).chain(ssl_port) {
+        if p < 1024 || p == 3306 {
+            return Err(MigrateError::GateBlocked(format!("choose a port from 1024 up, not {p}")));
+        }
+    }
+    if ssl_port == Some(port) {
+        return Err(MigrateError::GateBlocked("the HTTP and HTTPS ports must differ".into()));
     }
 
     let apache = dest.join("apache");
@@ -103,11 +112,20 @@ pub fn create(source: &Path, dest: &Path, port: u16) -> Result<TestInstance> {
     }
     let httpd_conf = apache.join("conf").join("httpd.conf");
     let text = std::fs::read_to_string(&httpd_conf)?;
-    std::fs::write(&httpd_conf, isolate_httpd_conf(&text, port))?;
+    std::fs::write(&httpd_conf, isolate_httpd_conf(&text, port, ssl_port.is_some()))?;
+    if let Some(ssl_port) = ssl_port {
+        for rel in ["extra/httpd-ssl.conf", "extra/httpd-vhosts.conf"] {
+            let path = apache.join("conf").join(rel);
+            if let Ok(text) = std::fs::read_to_string(&path) {
+                std::fs::write(&path, isolate_ssl_conf(&text, ssl_port))?;
+            }
+        }
+    }
 
     let instance = TestInstance {
         source: source.to_path_buf(),
         port,
+        ssl_port,
         created_at: Utc::now(),
     };
     crate::safety_io::atomic_write(&dest.join(MARKER_FILE), &serde_json::to_vec_pretty(&instance)?)?;
@@ -115,8 +133,9 @@ pub fn create(source: &Path, dest: &Path, port: u16) -> Result<TestInstance> {
 }
 
 /// Every active `Listen` becomes `Listen 127.0.0.1:<port>` (once) and the
-/// SSL include is commented out, so the copy can't take 80 or 443.
-pub(crate) fn isolate_httpd_conf(text: &str, port: u16) -> String {
+/// SSL include is commented out (unless `keep_ssl`; see
+/// `isolate_ssl_conf`), so the copy can't take 80 or 443.
+pub(crate) fn isolate_httpd_conf(text: &str, port: u16, keep_ssl: bool) -> String {
     let mut out = String::new();
     let mut listened = false;
     for line in text.lines() {
@@ -128,7 +147,7 @@ pub(crate) fn isolate_httpd_conf(text: &str, port: u16) -> String {
                 listened = true;
             }
             out.push_str(&format!("# test instance: {line}\n"));
-        } else if lower.starts_with("include") && lower.contains("httpd-ssl.conf") {
+        } else if !keep_ssl && lower.starts_with("include") && lower.contains("httpd-ssl.conf") {
             out.push_str(&format!("# test instance: {line}\n"));
         } else {
             out.push_str(line);
@@ -137,6 +156,31 @@ pub(crate) fn isolate_httpd_conf(text: &str, port: u16) -> String {
     }
     if !listened {
         out.push_str(&format!("Listen 127.0.0.1:{port}\n"));
+    }
+    out
+}
+
+/// For an instance that keeps HTTPS: the first active `Listen` becomes
+/// `Listen 127.0.0.1:<ssl_port>` (others are commented out), and `:443` in
+/// `<VirtualHost ...>` lines becomes `:<ssl_port>`.
+pub(crate) fn isolate_ssl_conf(text: &str, ssl_port: u16) -> String {
+    let mut out = String::new();
+    let mut listened = false;
+    for line in text.lines() {
+        let lower = line.trim_start().to_ascii_lowercase();
+        if lower.starts_with("listen ") || lower.starts_with("listen\t") {
+            if !listened {
+                out.push_str(&format!("Listen 127.0.0.1:{ssl_port}\n"));
+                listened = true;
+            }
+            out.push_str(&format!("# test instance: {line}\n"));
+        } else if lower.starts_with("<virtualhost") {
+            out.push_str(&line.replace(":443", &format!(":{ssl_port}")));
+            out.push('\n');
+        } else {
+            out.push_str(line);
+            out.push('\n');
+        }
     }
     out
 }
@@ -373,7 +417,14 @@ mod tests {
     fn copy_listens_on_loopback_only_without_ssl() {
         let conf = "ServerRoot \"C:/t/apache\"\nListen 80\n#Listen 12.34.56.78:80\nListen 443\n\
                     Include conf/extra/httpd-xampp.conf\nInclude conf/extra/httpd-ssl.conf\n";
-        let out = isolate_httpd_conf(conf, 8181);
+        let kept = isolate_httpd_conf(conf, 8181, true);
+        assert!(kept.lines().any(|l| l == "Include conf/extra/httpd-ssl.conf"), "{kept}");
+        let ssl = isolate_ssl_conf("Listen 443\n#Listen 8443\n<VirtualHost _default_:443>\n</VirtualHost>\n", 8443);
+        assert_eq!(
+            ssl,
+            "Listen 127.0.0.1:8443\n# test instance: Listen 443\n#Listen 8443\n<VirtualHost _default_:8443>\n</VirtualHost>\n"
+        );
+        let out = isolate_httpd_conf(conf, 8181, false);
         let active: Vec<&str> = out.lines().filter(|l| !l.trim_start().starts_with('#')).collect();
         assert_eq!(
             active,
@@ -400,9 +451,9 @@ mod tests {
         }
         let taken = root.join("taken");
         std::fs::create_dir_all(&taken).unwrap();
-        assert!(create(&source, &taken, 8181).is_err());
-        assert!(create(&source, &root.join("fresh"), 80).is_err());
-        assert!(create(&source, &source.join("inside"), 8181).is_err(), "can't be inside the source");
+        assert!(create(&source, &taken, 8181, None).is_err());
+        assert!(create(&source, &root.join("fresh"), 80, None).is_err());
+        assert!(create(&source, &source.join("inside"), 8181, None).is_err(), "can't be inside the source");
         let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { initAutopilot, type AutopilotRun } from "./autopilot";
 import { initPhpUpdate, type PhpUpdateStatus } from "./php-update";
+import { initHttps } from "./https";
 import { summarize, type Summary, type SummaryItem } from "./advanced-results";
 
 type AppSettings = {
@@ -815,13 +816,14 @@ function initGuideNav() {
   });
 }
 
-type Mode = "choose" | "auto" | "advanced" | "php";
+type Mode = "choose" | "auto" | "advanced" | "php" | "https";
 
 const MODE_ROOTS: Record<Mode, { app: string; main: string }> = {
   choose: { app: "mode-app", main: "mode-main" },
   auto: { app: "auto-app", main: "auto-main" },
   advanced: { app: "advanced-app", main: "guide-main" },
   php: { app: "php-app", main: "php-main" },
+  https: { app: "https-app", main: "https-main" },
 };
 
 // Each mode is its own screen; only one is in the page at a time. Focus
@@ -832,7 +834,7 @@ function showMode(mode: Mode, moveFocus = true) {
   }
   $("skip-link").setAttribute("href", `#${MODE_ROOTS[mode].main}`);
   if (mode === "choose") {
-    document.title = `How do you want to upgrade? — ${APP_TITLE}`;
+    document.title = `What do you want to do? — ${APP_TITLE}`;
     if (moveFocus) ($("mode-title") as HTMLHeadingElement).focus();
   } else if (mode === "advanced") {
     showGuideStep(guideIndex);
@@ -854,6 +856,12 @@ const autopilot = initAutopilot({
 });
 
 const phpUpdate = initPhpUpdate({
+  changeMode() {
+    showMode("choose");
+  },
+});
+
+const https = initHttps({
   changeMode() {
     showMode("choose");
   },
@@ -884,6 +892,10 @@ function initModes() {
   });
   $("mode-advanced").addEventListener("click", () => showMode("advanced"));
   $("mode-php").addEventListener("click", openPhpUpdate);
+  $("mode-https").addEventListener("click", () => {
+    showMode("https");
+    https.enter().catch((e) => setStatusMessage(String(e), "error"));
+  });
   $("mode-php-note-check").addEventListener("click", openPhpUpdate);
   void showPhpSecurityNote();
   $("advanced-change-mode").addEventListener("click", () => showMode("choose"));
@@ -1243,6 +1255,7 @@ listen<string>("job-progress", (e) => {
   onJobProgress(e.payload);
   autopilot.onProgress(e.payload);
   phpUpdate.onProgress(e.payload);
+  https.onProgress(e.payload);
 }).catch(() => {
   // Progress is a convenience; actions still work without it.
 });

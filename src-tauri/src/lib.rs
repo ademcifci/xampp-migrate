@@ -1,6 +1,7 @@
 mod autopilot_commands;
 mod commands;
 mod elevated_launch;
+mod https_commands;
 mod php_update_commands;
 mod settings_store;
 mod state;
@@ -88,6 +89,11 @@ pub fn run() {
             php_update_commands::php_switch,
             php_update_commands::php_rollback,
             php_update_commands::php_finalize,
+            https_commands::https_status,
+            https_commands::https_plan,
+            https_commands::https_apply,
+            https_commands::https_trust,
+            https_commands::https_remove,
             autopilot_commands::autopilot_validate_inputs,
             autopilot_commands::autopilot_list_databases,
             autopilot_commands::autopilot_list_wordpress_sites,

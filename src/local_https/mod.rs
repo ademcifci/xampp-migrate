@@ -1,0 +1,706 @@
+//! Local HTTPS: a certificate browsers trust for `https://localhost` and
+//! the install's local site names. See docs/LOCAL_HTTPS_PLAN.md.
+//!
+//! Apply: make a one-off local authority limited to the chosen names, sign
+//! Apache's certificate with it and discard its key (`cert`); point the
+//! HTTPS virtual hosts those names cover at the new files (`apache_conf`);
+//! `httpd -t`, restart Apache and check it serves the new certificate; then
+//! ask Windows to trust the authority (`store`). A failure before Windows
+//! is asked puts the config back and restarts Apache. Remove undoes it all.
+
+pub mod apache_conf;
+pub mod cert;
+pub mod store;
+
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+use crate::error::{MigrateError, Result};
+use crate::php_update::test_instance::InstanceApache;
+pub use store::TrustScope;
+
+/// Inside `apache\conf`, so it moves with the install's config.
+pub const CERT_DIR: &str = "xampp-migrate-https";
+pub const STATE_FILE: &str = "local-https.json";
+const SERVER_CRT: &str = "server.crt";
+const SERVER_KEY: &str = "server.key";
+const CA_CRT: &str = "local-authority.crt";
+
+/// Always offered, and checked by default. Not `*.localhost`: browsers
+/// refuse a wildcard directly under a one-word name.
+pub const DEFAULT_NAMES: &[&str] = &["localhost", "127.0.0.1", "::1"];
+
+/// What this tool set up, in the work folder.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HttpsState {
+    pub xampp_root: PathBuf,
+    pub names: Vec<String>,
+    pub scope: TrustScope,
+    pub trusted: bool,
+    pub https_port: u16,
+    /// The local authority (public certificate), hex DER: what's trusted,
+    /// and what to remove from the store.
+    pub authority_der: String,
+    pub authority_sha256: String,
+    pub server_sha256: String,
+    pub not_after: DateTime<Utc>,
+    pub applied_at: DateTime<Utc>,
+}
+
+impl HttpsState {
+    fn authority(&self) -> Vec<u8> {
+        hex::decode(&self.authority_der).unwrap_or_default()
+    }
+}
+
+pub fn state_path(work_root: &Path) -> PathBuf {
+    work_root.join(STATE_FILE)
+}
+
+pub fn load_state(work_root: &Path) -> Option<HttpsState> {
+    serde_json::from_slice(&std::fs::read(state_path(work_root)).ok()?).ok()
+}
+
+fn save_state(work_root: &Path, state: &HttpsState) -> Result<()> {
+    std::fs::create_dir_all(work_root)?;
+    crate::safety_io::atomic_write(&state_path(work_root), &serde_json::to_vec_pretty(state)?)?;
+    Ok(())
+}
+
+fn cert_dir(root: &Path) -> PathBuf {
+    root.join("apache").join("conf").join(CERT_DIR)
+}
+
+/// How the config refers to the new files: absolute, forward slashes.
+fn config_path(root: &Path, file: &str) -> String {
+    format!("{}/{file}", cert_dir(root).display()).replace('\\', "/")
+}
+
+/// A certificate as `openssl x509` (XAMPP's own copy) describes it.
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct CertInfo {
+    pub subject: String,
+    pub issuer: String,
+    pub not_after: String,
+    pub expired: bool,
+    pub names: Vec<String>,
+    /// Made by this tool.
+    pub ours: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct VhostStatus {
+    #[serde(flatten)]
+    pub vhost: apache_conf::Vhost,
+    pub certificate_info: Option<CertInfo>,
+    pub certificate_error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct NameChoice {
+    pub name: String,
+    /// Can only mean this computer or a private network.
+    pub local: bool,
+    /// Where it was found: "always offered" or the virtual host's file.
+    pub source: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct HttpsStatus {
+    pub xampp_root: Option<PathBuf>,
+    pub error: Option<String>,
+    pub test_instance: bool,
+    pub https_port: Option<u16>,
+    /// Why HTTPS can't be set up; empty when it can.
+    pub blockers: Vec<String>,
+    pub vhosts: Vec<VhostStatus>,
+    pub names: Vec<NameChoice>,
+    pub state: Option<HttpsState>,
+    /// The authority in `state` is in its store now.
+    pub trusted_now: bool,
+}
+
+fn resolve_root(xampp_root: Option<&Path>) -> Result<PathBuf> {
+    match xampp_root {
+        Some(p) if crate::discover::is_probable_xampp(p) => Ok(p.to_path_buf()),
+        Some(p) => Err(MigrateError::InstallNotFound(p.display().to_string())),
+        None => crate::discover::auto_detect_root(),
+    }
+}
+
+fn read_conf(root: &Path, rel: &str) -> Option<String> {
+    std::fs::read_to_string(root.join("apache").join("conf").join(rel)).ok()
+}
+
+fn all_vhosts(root: &Path) -> Vec<apache_conf::Vhost> {
+    apache_conf::SSL_CONFIGS
+        .iter()
+        .filter_map(|rel| read_conf(root, rel).map(|text| apache_conf::vhosts(rel, &text)))
+        .flatten()
+        .collect()
+}
+
+/// Reads only.
+pub fn status(xampp_root: Option<&Path>, work_root: &Path) -> HttpsStatus {
+    let state = load_state(work_root);
+    let mut status = HttpsStatus {
+        xampp_root: None,
+        error: None,
+        test_instance: false,
+        https_port: None,
+        blockers: Vec::new(),
+        vhosts: Vec::new(),
+        names: Vec::new(),
+        trusted_now: state.as_ref().is_some_and(|s| store::contains(s.scope, store::ROOT_STORE, &s.authority())),
+        state,
+    };
+    let root = match resolve_root(xampp_root) {
+        Ok(r) => r,
+        Err(e) => {
+            status.error = Some(e.to_string());
+            return status;
+        }
+    };
+    status.test_instance = InstanceApache::for_root(&root).is_some();
+    status.blockers = blockers(&root);
+    status.https_port = read_conf(&root, "extra/httpd-ssl.conf").and_then(|t| apache_conf::https_port(&t));
+    let vhosts = all_vhosts(&root);
+    let openssl = root.join("apache").join("bin").join("openssl.exe");
+    status.vhosts = vhosts
+        .iter()
+        .filter(|v| v.ssl)
+        .map(|v| {
+            let (info, error) = match &v.certificate {
+                Some(path) => match describe_certificate(&openssl, &resolve_config_path(&root, path)) {
+                    Ok(mut info) => {
+                        info.ours = path.replace('\\', "/").to_ascii_lowercase().contains(&format!("/{CERT_DIR}/"));
+                        (Some(info), None)
+                    }
+                    Err(e) => (None, Some(e.to_string())),
+                },
+                None => (None, None),
+            };
+            VhostStatus { vhost: v.clone(), certificate_info: info, certificate_error: error }
+        })
+        .collect();
+    status.names = name_choices(&vhosts);
+    status.xampp_root = Some(root);
+    status
+}
+
+fn blockers(root: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    let (module, include) = read_conf(root, "httpd.conf").map(|t| apache_conf::ssl_enabled(&t)).unwrap_or_default();
+    if !module {
+        out.push("Apache doesn't load mod_ssl (LoadModule ssl_module in httpd.conf is missing or commented out).".into());
+    }
+    if !include {
+        out.push("httpd.conf doesn't include conf/extra/httpd-ssl.conf, so Apache has no HTTPS port.".into());
+    }
+    if read_conf(root, "extra/httpd-ssl.conf").and_then(|t| apache_conf::https_port(&t)).is_none() {
+        out.push("httpd-ssl.conf has no active Listen line, so Apache has no HTTPS port.".into());
+    }
+    out
+}
+
+fn name_choices(vhosts: &[apache_conf::Vhost]) -> Vec<NameChoice> {
+    let mut out: Vec<NameChoice> = DEFAULT_NAMES
+        .iter()
+        .map(|n| NameChoice { name: n.to_string(), local: true, source: "always offered".into() })
+        .collect();
+    for v in vhosts {
+        for name in v.names().into_iter().filter(|n| apache_conf::is_certifiable(n)) {
+            if !out.iter().any(|c| c.name == name) {
+                out.push(NameChoice { local: apache_conf::is_local_name(&name), name, source: v.file.clone() });
+            }
+        }
+    }
+    out
+}
+
+/// Config paths are relative to Apache's ServerRoot (`apache`).
+fn resolve_config_path(root: &Path, path: &str) -> PathBuf {
+    let p = PathBuf::from(path.replace('/', "\\"));
+    if p.is_absolute() {
+        p
+    } else {
+        root.join("apache").join(p)
+    }
+}
+
+pub fn describe_certificate(openssl: &Path, cert: &Path) -> Result<CertInfo> {
+    if !cert.is_file() {
+        return Err(MigrateError::Other(format!("{} doesn't exist", cert.display())));
+    }
+    let out = crate::platform::command(openssl)
+        .args(["x509", "-noout", "-subject", "-issuer", "-enddate", "-checkend", "0", "-ext", "subjectAltName", "-in"])
+        .arg(cert)
+        .output()
+        .map_err(|e| MigrateError::Other(format!("couldn't run {}: {e}", openssl.display())))?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    if !text.contains("notAfter=") {
+        return Err(MigrateError::Other(format!(
+            "couldn't read {}: {}",
+            cert.display(),
+            String::from_utf8_lossy(&out.stderr).trim()
+        )));
+    }
+    Ok(parse_x509_text(&text))
+}
+
+pub(crate) fn parse_x509_text(text: &str) -> CertInfo {
+    let mut info = CertInfo::default();
+    let mut lines = text.lines().map(str::trim).peekable();
+    while let Some(line) = lines.next() {
+        if let Some(v) = line.strip_prefix("subject=") {
+            info.subject = v.trim().to_string();
+        } else if let Some(v) = line.strip_prefix("issuer=") {
+            info.issuer = v.trim().to_string();
+        } else if let Some(v) = line.strip_prefix("notAfter=") {
+            info.not_after = v.trim().to_string();
+        } else if line == "Certificate will expire" {
+            info.expired = true;
+        } else if line.starts_with("X509v3 Subject Alternative Name") {
+            if let Some(names) = lines.next() {
+                info.names = names
+                    .split(',')
+                    .filter_map(|n| {
+                        let n = n.trim();
+                        n.strip_prefix("DNS:").or_else(|| n.strip_prefix("IP Address:")).map(str::to_string)
+                    })
+                    .collect();
+            }
+        }
+    }
+    info
+}
+
+/// Lower case, deduplicated; refuses anything that isn't a host name, a
+/// `*.` wildcard or an IP address.
+pub fn clean_names(names: &[String]) -> Result<Vec<String>> {
+    let mut out: Vec<String> = Vec::new();
+    for raw in names {
+        let name = raw.trim().to_ascii_lowercase();
+        if name.is_empty() || out.contains(&name) {
+            continue;
+        }
+        let host = name.strip_prefix("*.").unwrap_or(&name);
+        let valid = name.parse::<std::net::IpAddr>().is_ok()
+            || (!host.is_empty()
+                && host.len() <= 253
+                && host.split('.').all(|label| {
+                    !label.is_empty()
+                        && label.len() <= 63
+                        && !label.starts_with('-')
+                        && !label.ends_with('-')
+                        && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+                }));
+        if !valid {
+            return Err(MigrateError::GateBlocked(format!("'{raw}' isn't a host name or IP address")));
+        }
+        if !apache_conf::is_certifiable(&name) {
+            return Err(MigrateError::GateBlocked(format!(
+                "browsers don't accept '{raw}': a wildcard can't sit directly on a one-word name. List the \
+                 names instead (e.g. site{})",
+                &name[1..]
+            )));
+        }
+        out.push(name);
+    }
+    if out.is_empty() {
+        return Err(MigrateError::GateBlocked("choose at least one name for the certificate".into()));
+    }
+    Ok(out)
+}
+
+pub struct ApplyOptions<'a> {
+    pub xampp_root: Option<&'a Path>,
+    pub work_root: &'a Path,
+    pub names: Vec<String>,
+    pub scope: TrustScope,
+    /// The CLI's `XAMPP_MIGRATE_ALLOW_PRODUCTION_WRITES`, or the app's typed
+    /// confirmation. Not needed for a test instance.
+    pub allow_production_writes: bool,
+    /// Skip asking Windows to trust it (tests, or trusting later).
+    pub skip_trust: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ApplyReport {
+    pub url: String,
+    pub names: Vec<String>,
+    pub not_after: DateTime<Utc>,
+    /// `file:line` of each virtual host now using the certificate.
+    pub changed: Vec<String>,
+    /// HTTPS virtual hosts left alone, and why.
+    pub left_alone: Vec<String>,
+    pub scope: TrustScope,
+    pub trusted: bool,
+    /// Why Windows doesn't trust it yet, if it doesn't.
+    pub trust_error: Option<String>,
+    /// The authority from an earlier run was removed from the store.
+    pub previous_removed: bool,
+    pub authority_file: PathBuf,
+}
+
+/// Copies of what apply changes, to put back if it fails.
+struct Backup {
+    files: Vec<(PathBuf, Option<Vec<u8>>)>,
+}
+
+impl Backup {
+    fn take(paths: &[PathBuf]) -> Self {
+        Backup { files: paths.iter().map(|p| (p.clone(), std::fs::read(p).ok())).collect() }
+    }
+
+    fn restore(&self) {
+        for (path, content) in &self.files {
+            match content {
+                Some(bytes) => {
+                    let _ = std::fs::write(path, bytes);
+                }
+                None => {
+                    let _ = std::fs::remove_file(path);
+                }
+            }
+        }
+    }
+}
+
+fn describe_vhost(v: &apache_conf::Vhost) -> String {
+    let names = v.names();
+    format!(
+        "{}:{} ({})",
+        v.file,
+        v.line,
+        if names.is_empty() { "the default HTTPS host".to_string() } else { names.join(", ") }
+    )
+}
+
+/// The HTTPS virtual hosts that get the certificate, and descriptions of
+/// those left alone. Err if none would use it.
+fn select_vhosts<'a>(
+    vhosts: &'a [apache_conf::Vhost],
+    names: &[String],
+) -> Result<(Vec<&'a apache_conf::Vhost>, Vec<String>)> {
+    let (chosen, others): (Vec<_>, Vec<_>) =
+        vhosts.iter().filter(|v| v.ssl).partition(|v| apache_conf::should_change(v, names));
+    if chosen.is_empty() {
+        return Err(MigrateError::GateBlocked(
+            "none of the HTTPS virtual hosts answers only to the chosen names; nothing would use the certificate".into(),
+        ));
+    }
+    let left_alone = others
+        .iter()
+        .map(|v| format!("{}: answers to names not chosen", describe_vhost(v)))
+        .collect();
+    Ok((chosen, left_alone))
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct HttpsPlan {
+    pub names: Vec<String>,
+    /// Virtual hosts that would use the certificate.
+    pub changed: Vec<String>,
+    pub left_alone: Vec<String>,
+}
+
+/// What `apply` would change for these names. Reads only.
+pub fn plan(xampp_root: Option<&Path>, names: &[String]) -> Result<HttpsPlan> {
+    let root = resolve_root(xampp_root)?;
+    let names = clean_names(names)?;
+    let vhosts = all_vhosts(&root);
+    let (chosen, left_alone) = select_vhosts(&vhosts, &names)?;
+    Ok(HttpsPlan { changed: chosen.iter().map(|v| describe_vhost(v)).collect(), left_alone, names })
+}
+
+pub fn apply(opts: ApplyOptions) -> Result<ApplyReport> {
+    let root = resolve_root(opts.xampp_root)?;
+    let work_root = opts.work_root;
+    crate::safety_io::separate(&root, work_root)?;
+    let names = clean_names(&opts.names)?;
+    if opts.scope == TrustScope::AllUsers && !opts.skip_trust {
+        crate::elevation::require_elevated("Trusting the certificate for every account")?;
+    }
+    if let Some(problem) = blockers(&root).first() {
+        return Err(MigrateError::GateBlocked(problem.clone()));
+    }
+    let control = crate::php_update::switch::apache_control(&root, opts.allow_production_writes)?;
+    let port = read_conf(&root, "extra/httpd-ssl.conf")
+        .and_then(|t| apache_conf::https_port(&t))
+        .expect("checked by blockers");
+    let _production = crate::safety_io::operation_lock(&root)?;
+    let _work = crate::safety_io::operation_lock(work_root)?;
+    let previous = load_state(work_root);
+
+    let vhosts = all_vhosts(&root);
+    let (chosen, left_alone) = select_vhosts(&vhosts, &names)?;
+
+    crate::jobs::report_progress("Making the certificate");
+    let label = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "this computer".into());
+    let issued = cert::issue(&names, &label)?;
+
+    let dir = cert_dir(&root);
+    let conf_files: Vec<PathBuf> = apache_conf::SSL_CONFIGS
+        .iter()
+        .map(|rel| root.join("apache").join("conf").join(rel))
+        .filter(|p| p.is_file())
+        .collect();
+    let mut touched = conf_files.clone();
+    touched.extend([SERVER_CRT, SERVER_KEY, CA_CRT].map(|f| dir.join(f)));
+    let backup = Backup::take(&touched);
+    crate::jobs::check_cancelled()?;
+
+    let result = (|| -> Result<Vec<String>> {
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(dir.join(SERVER_CRT), &issued.server_pem)?;
+        std::fs::write(dir.join(SERVER_KEY), &issued.server_key_pem)?;
+        std::fs::write(dir.join(CA_CRT), &issued.ca_pem)?;
+        let crt = config_path(&root, SERVER_CRT);
+        let key = config_path(&root, SERVER_KEY);
+        let mut changed = Vec::new();
+        for path in &conf_files {
+            let rel = path
+                .strip_prefix(root.join("apache").join("conf"))
+                .map(|p| p.display().to_string().replace('\\', "/"))
+                .unwrap_or_default();
+            let starts: Vec<usize> = chosen.iter().filter(|v| v.file == rel).map(|v| v.line).collect();
+            if starts.is_empty() {
+                continue;
+            }
+            let text = std::fs::read_to_string(path)?;
+            std::fs::write(path, apache_conf::point_at(&text, &starts, &crt, &key))?;
+            changed.extend(starts.iter().map(|l| format!("{rel}:{l}")));
+        }
+        crate::jobs::report_progress("Checking Apache's configuration");
+        control.config_test()?;
+        crate::jobs::report_progress(&format!("Restarting {}", control.describe()));
+        control.stop()?;
+        control.start()?;
+        crate::jobs::report_progress("Checking Apache serves the new certificate");
+        check_served(port, &issued.ca_der)?;
+        Ok(changed)
+    })();
+    let changed = match result {
+        Ok(c) => c,
+        Err(e) => {
+            crate::jobs::report_progress("Putting the previous HTTPS settings back");
+            backup.restore();
+            let _ = control.stop();
+            let restarted = control.start();
+            return Err(MigrateError::GateBlocked(match restarted {
+                Ok(()) => format!("{e}; the previous HTTPS settings are back and Apache is running"),
+                Err(r) => format!("{e}; the previous HTTPS settings are back but Apache didn't start: {r}"),
+            }));
+        }
+    };
+
+    let mut state = HttpsState {
+        xampp_root: root.clone(),
+        names: names.clone(),
+        scope: opts.scope,
+        trusted: false,
+        https_port: port,
+        authority_der: hex::encode(&issued.ca_der),
+        authority_sha256: issued.ca_sha256.clone(),
+        server_sha256: issued.server_sha256.clone(),
+        not_after: issued.not_after,
+        applied_at: Utc::now(),
+    };
+    save_state(work_root, &state)?;
+
+    let mut trust_error = None;
+    if !opts.skip_trust {
+        crate::jobs::report_progress(&format!("Asking Windows to trust it for {}", opts.scope.describe()));
+        match store::add(opts.scope, store::ROOT_STORE, &issued.ca_der) {
+            Ok(()) => state.trusted = true,
+            Err(e) => trust_error = Some(e.to_string()),
+        }
+        save_state(work_root, &state)?;
+    }
+    let mut previous_removed = false;
+    if let Some(prev) = previous.filter(|p| p.authority_sha256 != state.authority_sha256 && p.trusted) {
+        crate::jobs::report_progress("Removing the previous certificate's authority from Windows");
+        previous_removed = store::remove(prev.scope, store::ROOT_STORE, &prev.authority()).unwrap_or(false);
+    }
+    Ok(ApplyReport {
+        url: if port == 443 { "https://localhost/".into() } else { format!("https://localhost:{port}/") },
+        names,
+        not_after: issued.not_after,
+        changed,
+        left_alone,
+        scope: opts.scope,
+        trusted: state.trusted,
+        trust_error,
+        previous_removed,
+        authority_file: dir.join(CA_CRT),
+    })
+}
+
+/// Connects to Apache on 127.0.0.1 as `localhost`, trusting only the new
+/// authority: succeeds only if Apache serves the new certificate.
+fn check_served(port: u16, authority_der: &[u8]) -> Result<()> {
+    let authority = reqwest::Certificate::from_der(authority_der).map_err(|e| MigrateError::Other(e.to_string()))?;
+    let client = reqwest::blocking::Client::builder()
+        .tls_built_in_root_certs(false)
+        .add_root_certificate(authority)
+        .resolve("localhost", std::net::SocketAddr::from(([127, 0, 0, 1], port)))
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(15))
+        .build()
+        .map_err(|e| MigrateError::Other(e.to_string()))?;
+    client
+        .get(format!("https://localhost:{port}/"))
+        .send()
+        .map(|_| ())
+        .map_err(|e| {
+            let mut detail = e.to_string();
+            let mut source = std::error::Error::source(&e);
+            while let Some(s) = source {
+                detail = format!("{detail}: {s}");
+                source = s.source();
+            }
+            MigrateError::GateBlocked(format!("Apache doesn't serve the new certificate on port {port}: {detail}"))
+        })
+}
+
+/// Asks Windows again to trust the current certificate (after the answer
+/// was No, or for another scope).
+pub fn trust(work_root: &Path, scope: TrustScope) -> Result<HttpsState> {
+    let mut state = load_state(work_root)
+        .ok_or_else(|| MigrateError::GateBlocked("this tool hasn't set up a certificate yet".into()))?;
+    if scope == TrustScope::AllUsers {
+        crate::elevation::require_elevated("Trusting the certificate for every account")?;
+    }
+    if state.trusted && state.scope != scope {
+        store::remove(state.scope, store::ROOT_STORE, &state.authority())?;
+        state.trusted = false;
+        save_state(work_root, &state)?;
+    }
+    store::add(scope, store::ROOT_STORE, &state.authority())?;
+    state.scope = scope;
+    state.trusted = true;
+    save_state(work_root, &state)?;
+    Ok(state)
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RemoveReport {
+    pub restored_lines: usize,
+    /// Windows had been told to trust it.
+    pub was_trusted: bool,
+    /// It isn't trusted any more (or never was).
+    pub untrusted: bool,
+    pub trust_error: Option<String>,
+    pub state_archived_to: PathBuf,
+}
+
+/// Puts the config lines back, restarts Apache, removes the authority from
+/// Windows and deletes the certificate files.
+pub fn remove(xampp_root: Option<&Path>, work_root: &Path, allow_production_writes: bool) -> Result<RemoveReport> {
+    let state = load_state(work_root)
+        .ok_or_else(|| MigrateError::GateBlocked("this tool hasn't set up a certificate to remove".into()))?;
+    let root = resolve_root(xampp_root.or(Some(&state.xampp_root)))?;
+    if crate::safety_io::normalized(&root)? != crate::safety_io::normalized(&state.xampp_root)? {
+        return Err(MigrateError::GateBlocked(format!(
+            "the certificate was set up for {}, not {}",
+            state.xampp_root.display(),
+            root.display()
+        )));
+    }
+    if state.trusted && state.scope == TrustScope::AllUsers {
+        crate::elevation::require_elevated("Removing a certificate trusted for every account")?;
+    }
+    let control = crate::php_update::switch::apache_control(&root, allow_production_writes)?;
+    let _production = crate::safety_io::operation_lock(&root)?;
+    let _work = crate::safety_io::operation_lock(work_root)?;
+
+    let crt = config_path(&root, SERVER_CRT);
+    let key = config_path(&root, SERVER_KEY);
+    let conf_files: Vec<PathBuf> = apache_conf::SSL_CONFIGS
+        .iter()
+        .map(|rel| root.join("apache").join("conf").join(rel))
+        .filter(|p| p.is_file())
+        .collect();
+    let backup = Backup::take(&conf_files);
+    let mut restored_lines = 0;
+    let result = (|| -> Result<()> {
+        for path in &conf_files {
+            let (text, n) = apache_conf::restore(&std::fs::read_to_string(path)?, &crt, &key);
+            if n > 0 {
+                std::fs::write(path, text)?;
+                restored_lines += n;
+            }
+        }
+        crate::jobs::report_progress("Checking Apache's configuration");
+        control.config_test()?;
+        crate::jobs::report_progress(&format!("Restarting {}", control.describe()));
+        control.stop()?;
+        control.start()
+    })();
+    if let Err(e) = result {
+        backup.restore();
+        let _ = control.stop();
+        let _ = control.start();
+        return Err(MigrateError::GateBlocked(format!("{e}; the HTTPS settings were left as they were")));
+    }
+    let _ = std::fs::remove_dir_all(cert_dir(&root));
+
+    let (untrusted, trust_error) = if state.trusted {
+        crate::jobs::report_progress("Removing the certificate's authority from Windows");
+        match store::remove(state.scope, store::ROOT_STORE, &state.authority()) {
+            Ok(_) => (true, None),
+            Err(e) => (false, Some(e.to_string())),
+        }
+    } else {
+        (true, None)
+    };
+    let reports = work_root.join("reports");
+    std::fs::create_dir_all(&reports)?;
+    let archived = reports.join(format!("local-https-{}.json", Utc::now().format("%Y%m%d-%H%M%S")));
+    std::fs::rename(state_path(work_root), &archived)?;
+    Ok(RemoveReport { restored_lines, was_trusted: state.trusted, untrusted, trust_error, state_archived_to: archived })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_are_checked_and_tidied() {
+        let n = |v: &[&str]| clean_names(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(n(&["LocalHost", " localhost ", "*.Site.test", "::1"]).unwrap(), ["localhost", "*.site.test", "::1"]);
+        assert!(n(&[]).is_err());
+        assert!(n(&["bad name"]).is_err());
+        assert!(n(&["-bad.test"]).is_err());
+        assert!(n(&["a.*.test"]).is_err());
+        assert!(n(&["*"]).is_err());
+        assert!(n(&["*.localhost"]).unwrap_err().to_string().contains("e.g. site.localhost"));
+    }
+
+    #[test]
+    fn reads_openssl_output() {
+        let text = "subject=CN = localhost\nissuer=CN = localhost\nnotAfter=Nov  8 23:48:47 2019 GMT\n\
+                    Certificate will expire\nX509v3 Subject Alternative Name: \n    DNS:localhost, IP Address:127.0.0.1\n";
+        let info = parse_x509_text(text);
+        assert_eq!(info.subject, "CN = localhost");
+        assert!(info.expired);
+        assert_eq!(info.names, ["localhost", "127.0.0.1"]);
+        assert!(!parse_x509_text("notAfter=x\nCertificate will not expire\n").expired);
+    }
+
+    #[test]
+    fn suggests_defaults_then_site_names() {
+        let v = apache_conf::vhosts(
+            "extra/httpd-vhosts.conf",
+            "<VirtualHost *:80>\nServerName shop.test\nServerAlias www.shop.com.au localhost *.localhost\n</VirtualHost>\n",
+        );
+        let names = name_choices(&v);
+        let find = |n: &str| names.iter().find(|c| c.name == n).unwrap();
+        assert_eq!(names.len(), 5, "defaults, then shop.test and www.shop.com.au; not *.localhost");
+        assert!(find("shop.test").local);
+        assert!(!find("www.shop.com.au").local);
+        assert_eq!(find("localhost").source, "always offered");
+    }
+}

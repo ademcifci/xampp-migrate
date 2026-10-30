@@ -1,0 +1,86 @@
+//! IPC for Local HTTPS. Thin on purpose: the work is in
+//! `xampp_migrate::local_https`. See docs/LOCAL_HTTPS_PLAN.md.
+
+use tauri::{AppHandle, State};
+use xampp_migrate::local_https::{self, ApplyReport, HttpsPlan, HttpsState, HttpsStatus, RemoveReport, TrustScope};
+
+use crate::commands::{map_err, run_job};
+use crate::state::AppState;
+
+/// HTTPS virtual hosts, their certificates, names on offer, and what this
+/// tool set up. Runs XAMPP's openssl.exe, so off the UI thread. Reads only.
+#[tauri::command]
+pub async fn https_status(state: State<'_, AppState>) -> Result<HttpsStatus, String> {
+    let root = state.xampp_root();
+    let work_root = state.work_root();
+    tauri::async_runtime::spawn_blocking(move || local_https::status(root.as_deref(), &work_root))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Which virtual hosts these names would change. Reads only.
+#[tauri::command]
+pub fn https_plan(state: State<AppState>, names: Vec<String>) -> Result<HttpsPlan, String> {
+    local_https::plan(state.xampp_root().as_deref(), &names).map_err(map_err)
+}
+
+/// The XAMPP folder the typed confirmation has to match.
+fn install_root(state: &AppState) -> Result<std::path::PathBuf, String> {
+    let work_root = state.work_root();
+    let status = local_https::status(state.xampp_root().as_deref(), &work_root);
+    if let Some(s) = status.state {
+        return Ok(s.xampp_root);
+    }
+    status.xampp_root.ok_or_else(|| status.error.unwrap_or_else(|| "no XAMPP folder found".into()))
+}
+
+/// Makes the certificate, points Apache at it, restarts Apache and asks
+/// Windows to trust it. The typed folder stands in for the CLI's production
+/// opt-in, as for the PHP switch; administrator rights are checked by the
+/// library.
+#[tauri::command]
+pub async fn https_apply(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    names: Vec<String>,
+    scope: TrustScope,
+    typed_path: String,
+) -> Result<ApplyReport, String> {
+    let work_root = state.work_root();
+    let root = install_root(&state)?;
+    xampp_migrate::php_update::switch::confirm_typed_root(&typed_path, &root).map_err(map_err)?;
+    run_job(app, &state, move || {
+        local_https::apply(local_https::ApplyOptions {
+            xampp_root: Some(&root),
+            work_root: &work_root,
+            names,
+            scope,
+            allow_production_writes: true,
+            skip_trust: false,
+        })
+        .map_err(map_err)
+    })
+    .await
+}
+
+/// Asks Windows (again) to trust the current certificate. Windows shows
+/// its own confirmation for the current user's store.
+#[tauri::command]
+pub async fn https_trust(app: AppHandle, state: State<'_, AppState>, scope: TrustScope) -> Result<HttpsState, String> {
+    let work_root = state.work_root();
+    run_job(app, &state, move || local_https::trust(&work_root, scope).map_err(map_err)).await
+}
+
+/// Puts the previous HTTPS settings back and removes the certificate and
+/// its trust. Same confirmation as applying.
+#[tauri::command]
+pub async fn https_remove(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    typed_path: String,
+) -> Result<RemoveReport, String> {
+    let work_root = state.work_root();
+    let root = install_root(&state)?;
+    xampp_migrate::php_update::switch::confirm_typed_root(&typed_path, &root).map_err(map_err)?;
+    run_job(app, &state, move || local_https::remove(Some(&root), &work_root, true).map_err(map_err)).await
+}

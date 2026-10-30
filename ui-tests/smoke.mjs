@@ -1630,6 +1630,178 @@ async function testPhpUpdateStopsAndRecovery(browser) {
   await page.close();
 }
 
+async function httpsMock(cmd, args, state) {
+  state.calls = state.calls ?? [];
+  state.calls.push({ cmd, args });
+  const vhost = (file, line, name, cert) => ({
+    file, line, address: "*:443", server_name: name, aliases: [], ssl: true, certificate: "conf/x.crt", key: "conf/x.key",
+    certificate_info: cert, certificate_error: null,
+  });
+  switch (cmd) {
+    case "get_settings":
+      return {
+        work_root: "D:\\xampp-migrate-work", xampp_root: "D:\\xampp", staged_version: "8.2.12",
+        rollback_root: "", allow_partial_backup: false, backup_databases: [],
+        backup_exclude_databases: [], skip_file_copy: false, stage_archive_path: "",
+        skip_stage_backup_check: false, service_backup_names: [],
+        allow_production_cutover: false, allow_production_readonly_access: false,
+      };
+    case "plugin:dialog|message":
+      state.dialogs = [...(state.dialogs ?? []), args.message];
+      return args?.buttons?.OkCancelCustom?.[0] ?? "Yes";
+    case "cutover_wizard_list_steps":
+      return [];
+    case "https_status":
+      return {
+        xampp_root: "D:\\xampp", error: null, test_instance: false, https_port: 443, blockers: [],
+        vhosts: [
+          vhost("extra/httpd-ssl.conf", 122, "www.example.com:443", state.state
+            ? { subject: "CN = localhost", issuer: "CN = XAMPP Migrate local HTTPS", not_after: "Dec  1 2027", expired: false, names: ["localhost"], ours: true }
+            : { subject: "CN = localhost", issuer: "CN = localhost", not_after: "Nov  8 2019", expired: true, names: [], ours: false }),
+          vhost("extra/httpd-vhosts.conf", 54, "shop.com.au", { subject: "CN = shop.com.au", issuer: "CN = R3", not_after: "Jan 1 2027", expired: false, names: ["shop.com.au"], ours: false }),
+        ],
+        names: [
+          { name: "localhost", local: true, source: "always offered" },
+          { name: "127.0.0.1", local: true, source: "always offered" },
+          { name: "::1", local: true, source: "always offered" },
+          { name: "mysite.test", local: true, source: "extra/httpd-vhosts.conf" },
+          { name: "shop.com.au", local: false, source: "extra/httpd-vhosts.conf" },
+        ],
+        state: state.state ?? null,
+        trusted_now: !!state.state?.trusted,
+      };
+    case "https_plan":
+      return {
+        names: args.names,
+        changed: ["extra/httpd-ssl.conf:122 (the default HTTPS host)"],
+        left_alone: args.names.includes("shop.com.au") ? [] : ["extra/httpd-vhosts.conf:54 (shop.com.au): answers to names not chosen"],
+      };
+    case "get_elevation_status":
+      return !!state.elevated;
+    case "https_apply":
+      state.state = {
+        xampp_root: "D:\\xampp", names: args.names, scope: args.scope, trusted: false, https_port: 443,
+        not_after: "2027-12-01T00:00:00Z", applied_at: "2026-10-31T00:00:00Z",
+      };
+      return {
+        url: "https://localhost/", names: args.names, not_after: "2027-12-01T00:00:00Z",
+        changed: ["extra/httpd-ssl.conf:122 (the default HTTPS host)"],
+        left_alone: ["extra/httpd-vhosts.conf:54 (shop.com.au): answers to names not chosen"],
+        scope: args.scope, trusted: false,
+        trust_error: "Windows asked whether to trust the certificate and the answer was No",
+        previous_removed: false, authority_file: "D:\\xampp\\apache\\conf\\xampp-migrate-https\\local-authority.crt",
+      };
+    case "https_trust":
+      state.state.trusted = true;
+      return state.state;
+    case "https_remove":
+      state.state = null;
+      return { restored_lines: 4, was_trusted: true, untrusted: true, trust_error: null, state_archived_to: "x" };
+    default:
+      return null;
+  }
+}
+
+async function testHttps(browser) {
+  console.log("Local HTTPS: names, preview, confirm, apply, trust again, remove");
+  const page = await browser.newPage({ viewport: { width: 1000, height: 900 } });
+  page.on("pageerror", (err) => console.log("  [pageerror]", err.message));
+  await withMockedTauri(page, httpsMock, {});
+  await page.goto(BASE_URL, { waitUntil: "networkidle" });
+  await page.waitForTimeout(300);
+  const title = () => page.textContent("#https-title");
+  const last = (cmd) => page.evaluate((c) => [...window.__mockState.calls].reverse().find((x) => x.cmd === c) ?? null, cmd);
+
+  check("mode chooser asks what to do", (await page.textContent("#mode-title")) === "What do you want to do?");
+  await page.click("#mode-https");
+  await page.waitForTimeout(300);
+  check("HTTPS screen shown", await page.isVisible("#https-app"));
+  check("focus on the heading", (await focusedId(page)) === "https-title");
+  check("status names the port", (await page.textContent("#https-status")).includes("HTTPS on port 443"));
+  const sites = await page.textContent("#https-vhosts");
+  check("default site's expired certificate described", sites.includes("Default HTTPS site") && sites.includes("expired Nov  8 2019"));
+  check("local names ticked by default",
+    await page.isChecked("#https-names input[value='localhost']") && await page.isChecked("#https-names input[value='mysite.test']"));
+  check("a possibly real name isn't ticked", !(await page.isChecked("#https-names input[value='shop.com.au']")));
+  check("and says why", (await page.textContent("#https-names")).includes("Could be a real website's name"));
+  check("preview lists what changes and what's left", (await page.textContent("#https-preview")).includes("Left as it is: extra/httpd-vhosts.conf:54"));
+  check("Next offered", await page.isVisible("#https-to-confirm"));
+
+  await page.fill("#https-add-name", "*.localhost");
+  await page.click("#https-add-name-go");
+  check("*.localhost refused with a suggestion", (await page.textContent("#https-add-name-error")).includes("e.g. site.localhost"));
+  check("refused name marked invalid", (await page.getAttribute("#https-add-name", "aria-invalid")) === "true");
+  await page.fill("#https-add-name", "App.Localhost");
+  await page.press("#https-add-name", "Enter");
+  await page.waitForTimeout(200);
+  check("added name listed and ticked", await page.isChecked("#https-names input[value='app.localhost']"));
+  check("preview asked again with it", (await last("https_plan")).args.names.includes("app.localhost"));
+
+  for (const n of ["localhost", "127.0.0.1", "::1", "mysite.test", "app.localhost"]) await page.uncheck(`#https-names input[value='${n}']`);
+  await page.waitForTimeout(200);
+  check("no names: asks for one", (await page.textContent("#https-preview-status")) === "Tick at least one name.");
+  check("no names: no Next", await page.isHidden("#https-to-confirm"));
+  for (const n of ["localhost", "127.0.0.1", "mysite.test"]) await page.check(`#https-names input[value='${n}']`);
+  await page.waitForTimeout(200);
+
+  await page.click("#https-to-confirm");
+  await page.waitForTimeout(300);
+  check("confirm page", (await title()) === "Ready to set up HTTPS");
+  check("summary lists the names", (await page.textContent("#https-confirm-summary")).includes("localhost, 127.0.0.1, mysite.test"));
+  check("steps mention Windows' own confirmation", (await page.textContent("#https-confirm-steps")).includes("choose Yes"));
+  check("real install, not administrator: restart offered", await page.isVisible("#https-admin-needed"));
+  check("and no confirmation form", await page.isHidden("#https-authorize"));
+  await page.evaluate(() => (window.__mockState.elevated = true));
+  await page.click("#https-confirm-back");
+  await page.click("#https-to-confirm");
+  await page.waitForTimeout(300);
+  check("administrator: form shown", await page.isVisible("#https-authorize"));
+  check("button says what it does", (await page.textContent("#https-go")) === "Set up HTTPS");
+  await page.fill("#https-confirm-path", "C:\\xampp");
+  await page.click("#https-go");
+  check("wrong folder refused", (await page.textContent("#https-confirm-path-error")).includes("That doesn't match"));
+  check("nothing applied yet", !(await last("https_apply")));
+  await page.fill("#https-confirm-path", "d:/XAMPP");
+  await page.click("#https-go");
+  await page.waitForTimeout(400);
+  const applied = await last("https_apply");
+  check("apply gets names, scope and typed folder",
+    applied?.args.names.join() === "localhost,127.0.0.1,mysite.test" && applied?.args.scope === "current_user" && applied?.args.typedPath === "d:/XAMPP");
+  check("done page", (await title()) === "HTTPS set up");
+  check("says Windows doesn't trust it yet", (await page.textContent("#https-done-lead")).includes("doesn't trust it yet"));
+  check("focus on the result", (await focusedId(page)) === "https-done-lead");
+  check("says why", (await page.textContent("#https-done-trust-text")).includes("the answer was No"));
+  check("open button names the URL", (await page.textContent("#https-open-site")) === "Open https://localhost/");
+  check("authority file shown for other devices", (await page.textContent("#https-authority-file")).includes("local-authority.crt"));
+
+  await page.click("#https-trust-again");
+  await page.waitForTimeout(300);
+  check("trust asked again for the same scope", (await last("https_trust"))?.args.scope === "current_user");
+  check("now trusted", (await page.textContent("#https-done-lead")).includes("Windows trusts the certificate for your Windows account"));
+  check("trust notice gone", await page.isHidden("#https-done-trust"));
+
+  await page.click("#https-done-back");
+  await page.waitForTimeout(300);
+  check("overview shows what's set up", (await page.textContent("#https-current-text")).includes("Trusted for your Windows account"));
+  check("previous names stay ticked", await page.isChecked("#https-names input[value='mysite.test']") && !(await page.isChecked("#https-names input[value='::1']")));
+  await page.click("#https-remove");
+  await page.waitForTimeout(300);
+  check("remove confirm page", (await title()) === "Ready to remove the certificate");
+  check("remove button labelled", (await page.textContent("#https-go")) === "Remove the certificate");
+  await page.fill("#https-confirm-path", "D:\\xampp\\");
+  await page.click("#https-go");
+  await page.waitForTimeout(300);
+  check("remove called", !!(await last("https_remove")));
+  check("removed page", (await title()) === "Certificate removed");
+  check("says settings back and trust gone", (await page.textContent("#https-done-lead")).includes("no longer trusts"));
+  await page.click("#https-done-back");
+  await page.waitForTimeout(300);
+  check("overview no longer shows a setup", await page.isHidden("#https-current"));
+  await page.click("#https-change-mode");
+  check("Change mode returns to the chooser", await page.isVisible("#mode-app"));
+  await page.close();
+}
+
 async function main() {
   console.log(`Starting vite dev server on port ${PORT}...`);
   // `npm run dev` (not `npx vite`) so this resolves the project's own
@@ -1680,6 +1852,7 @@ async function main() {
       await testPhpCheck(browser);
       await testPhpUpdateFlow(browser);
       await testPhpUpdateStopsAndRecovery(browser);
+      await testHttps(browser);
     } finally {
       await browser.close();
     }

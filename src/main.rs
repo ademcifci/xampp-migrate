@@ -158,6 +158,49 @@ enum Commands {
         #[command(subcommand)]
         command: PhpCommands,
     },
+    /// Local HTTPS: a certificate browsers trust for https://localhost and
+    /// the install's local site names
+    Https {
+        #[command(subcommand)]
+        command: HttpsCommands,
+    },
+}
+
+#[derive(Subcommand)]
+enum HttpsCommands {
+    /// Read-only: HTTPS virtual hosts, their certificates, and the names
+    /// a certificate could cover
+    Status,
+    /// Make a certificate for the names, point the HTTPS virtual hosts they
+    /// cover at it, restart Apache, and ask Windows to trust it
+    Apply {
+        /// Names to cover (repeat); default: localhost, *.localhost,
+        /// 127.0.0.1, ::1 and the local-looking names of the virtual hosts
+        #[arg(long = "name")]
+        names: Vec<String>,
+        /// Trust it for every account on this computer (administrator)
+        /// instead of only yours
+        #[arg(long)]
+        all_users: bool,
+        /// Don't ask Windows to trust it (do it later with `https trust`)
+        #[arg(long)]
+        no_trust: bool,
+        /// Required. On a real install (not a test instance) also needs
+        /// XAMPP_MIGRATE_ALLOW_PRODUCTION_WRITES=1 and administrator rights.
+        #[arg(long)]
+        approve: bool,
+    },
+    /// Ask Windows (again) to trust the current certificate
+    Trust {
+        #[arg(long)]
+        all_users: bool,
+    },
+    /// Put the previous HTTPS settings back, restart Apache, and remove the
+    /// certificate and its trust
+    Remove {
+        #[arg(long)]
+        approve: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -221,12 +264,15 @@ enum PhpCommands {
 #[derive(Subcommand)]
 enum TestInstanceCommands {
     /// Copy --xampp-root's apache and php folders to a new folder (reads the
-    /// source only), on 127.0.0.1:<port> with SSL off
+    /// source only), on 127.0.0.1:<port> with SSL off (or on
+    /// 127.0.0.1:<ssl-port> with --ssl-port)
     Create {
         #[arg(long)]
         to: PathBuf,
         #[arg(long, default_value_t = 8181)]
         port: u16,
+        #[arg(long)]
+        ssl_port: Option<u16>,
     },
     /// Start the test instance's Apache (--xampp-root is the instance)
     Start,
@@ -1091,17 +1137,18 @@ fn main() -> anyhow::Result<()> {
             PhpCommands::TestInstance { command } => {
                 use xampp_migrate::php_update::test_instance::{self, ApacheControl, InstanceApache};
                 match command {
-                    TestInstanceCommands::Create { to, port } => {
+                    TestInstanceCommands::Create { to, port, ssl_port } => {
                         let source = match cli.xampp_root.clone() {
                             Some(p) => p,
                             None => xampp_migrate::discover::auto_detect_root()?,
                         };
-                        let instance = test_instance::create(&source, &to, port)?;
+                        let instance = test_instance::create(&source, &to, port, ssl_port)?;
                         println!(
-                            "Test instance of {} created in {} (port {}).",
+                            "Test instance of {} created in {} (port {}{}).",
                             instance.source.display(),
                             to.display(),
-                            instance.port
+                            instance.port,
+                            instance.ssl_port.map(|p| format!(", HTTPS {p}")).unwrap_or_default()
                         );
                         println!("Use it with --xampp-root {}", to.display());
                     }
@@ -1123,6 +1170,7 @@ fn main() -> anyhow::Result<()> {
                 }
             }
         },
+        Commands::Https { command } => run_https(command, cli.xampp_root.as_deref(), &work_root)?,
         Commands::Release { command } => match command {
             ReleaseCommands::List { online } => {
                 if online {
@@ -1315,6 +1363,116 @@ fn drive_letter(p: &Path) -> Option<String> {
         }
         _ => None,
     })
+}
+
+fn run_https(command: HttpsCommands, xampp_root: Option<&std::path::Path>, work_root: &std::path::Path) -> anyhow::Result<()> {
+    use xampp_migrate::local_https::{self, TrustScope};
+    let scope = |all_users: bool| if all_users { TrustScope::AllUsers } else { TrustScope::CurrentUser };
+    match command {
+        HttpsCommands::Status => {
+            let s = local_https::status(xampp_root, work_root);
+            if let Some(e) = &s.error {
+                anyhow::bail!("{e}");
+            }
+            println!(
+                "XAMPP: {}{}",
+                s.xampp_root.as_ref().map(|p| p.display().to_string()).unwrap_or_default(),
+                if s.test_instance { " (test instance)" } else { "" }
+            );
+            println!("HTTPS port: {}", s.https_port.map(|p| p.to_string()).unwrap_or_else(|| "none".into()));
+            for b in &s.blockers {
+                println!("[BLOCKER] {b}");
+            }
+            for v in &s.vhosts {
+                let names = v.vhost.names();
+                println!(
+                    "{}:{} <VirtualHost {}> {}",
+                    v.vhost.file,
+                    v.vhost.line,
+                    v.vhost.address,
+                    if names.is_empty() { "(default)".to_string() } else { names.join(", ") }
+                );
+                match (&v.certificate_info, &v.certificate_error) {
+                    (Some(c), _) => println!(
+                        "    certificate: {} [{}], issuer {}, until {}{}{}",
+                        v.vhost.certificate.as_deref().unwrap_or("?"),
+                        c.names.join(", "),
+                        c.issuer,
+                        c.not_after,
+                        if c.expired { ", EXPIRED" } else { "" },
+                        if c.ours { ", made by this tool" } else { "" }
+                    ),
+                    (None, Some(e)) => println!("    certificate: {e}"),
+                    _ => println!("    certificate: none of its own"),
+                }
+            }
+            println!("Names a certificate could cover:");
+            for n in &s.names {
+                println!("    {} {} ({})", if n.local { "[local]" } else { "[NOT local]" }, n.name, n.source);
+            }
+            match &s.state {
+                Some(st) => println!(
+                    "Set up by this tool on {}: {} until {}; trusted for {}: {}",
+                    st.applied_at.format("%Y-%m-%d"),
+                    st.names.join(", "),
+                    st.not_after.format("%Y-%m-%d"),
+                    st.scope.describe(),
+                    if s.trusted_now { "yes" } else { "no" }
+                ),
+                None => println!("Not set up by this tool."),
+            }
+        }
+        HttpsCommands::Apply { names, all_users, no_trust, approve } => {
+            if !approve {
+                anyhow::bail!("this changes Apache's HTTPS settings; re-run with --approve");
+            }
+            let names = if names.is_empty() {
+                let s = local_https::status(xampp_root, work_root);
+                s.names.into_iter().filter(|n| n.local).map(|n| n.name).collect()
+            } else {
+                names
+            };
+            let r = local_https::apply(local_https::ApplyOptions {
+                xampp_root,
+                work_root,
+                names,
+                scope: scope(all_users),
+                allow_production_writes: production_writes_allowed(approve),
+                skip_trust: no_trust,
+            })?;
+            println!("Certificate for {} (until {}).", r.names.join(", "), r.not_after.format("%Y-%m-%d"));
+            for c in &r.changed {
+                println!("Now uses it: {c}");
+            }
+            for l in &r.left_alone {
+                println!("Left alone: {l}");
+            }
+            match (&r.trusted, &r.trust_error) {
+                (true, _) => println!("Trusted for {}. Open {} (restart your browser first).", r.scope.describe(), r.url),
+                (false, Some(e)) => println!("Apache uses it, but Windows doesn't trust it yet: {e}. Run `https trust`."),
+                (false, None) => println!("Apache uses it; Windows wasn't asked to trust it (`https trust` does)."),
+            }
+            println!("The local authority's certificate (to trust on other devices): {}", r.authority_file.display());
+        }
+        HttpsCommands::Trust { all_users } => {
+            let st = local_https::trust(work_root, scope(all_users))?;
+            println!("Trusted for {}.", st.scope.describe());
+        }
+        HttpsCommands::Remove { approve } => {
+            if !approve {
+                anyhow::bail!("this changes Apache's HTTPS settings; re-run with --approve");
+            }
+            let r = local_https::remove(xampp_root, work_root, production_writes_allowed(approve))?;
+            println!("Put back {} line(s) of Apache's HTTPS settings; Apache restarted.", r.restored_lines);
+            match &r.trust_error {
+                None if r.was_trusted => println!("Windows no longer trusts the certificate."),
+                None => println!("Windows hadn't been asked to trust it, so there was nothing to remove there."),
+                Some(e) => println!("Windows still trusts it: {e}"),
+            }
+            println!("Record archived to {}", r.state_archived_to.display());
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
