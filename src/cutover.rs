@@ -1,7 +1,6 @@
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use crate::backup::{resolve_latest_backup, LatestBackupPolicy};
 use crate::discover::{discover, list_services_via_sc};
@@ -278,7 +277,7 @@ pub fn run_gates_scoped(opts: &CutoverOptions, scope: GateScope) -> Result<Cutov
     let php = staged.join("php").join("php.exe");
     if php.is_file() {
         let expected = expected_php_prefix(&opts.staged_version);
-        let ver = Command::new(&php).args(["-v"]).output();
+        let ver = crate::platform::command(&php).args(["-v"]).output();
         let ok = ver
             .map(|o| String::from_utf8_lossy(&o.stdout).contains(&expected))
             .unwrap_or(false);

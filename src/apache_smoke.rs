@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::time::Duration;
 
 use regex::Regex;
@@ -38,7 +38,7 @@ fn staged_apache(work_root: &Path, staged_version: &str) -> Result<(PathBuf, Pat
 }
 
 fn spawn_staged_apache(httpd: &Path, apache_dir: &Path, conf: &Path) -> Result<Child> {
-    Command::new(httpd)
+    crate::platform::command(httpd)
         .args(["-X", "-d", &apache_dir.to_string_lossy(), "-f", &conf.to_string_lossy()])
         .current_dir(httpd.parent().unwrap())
         .stdout(Stdio::null())

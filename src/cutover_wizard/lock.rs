@@ -1,7 +1,6 @@
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::{Duration, Instant};
 
 use crate::error::{MigrateError, Result};
@@ -130,7 +129,7 @@ fn lock_is_stale(path: &Path) -> bool {
 }
 
 fn pid_is_running(pid: u32) -> bool {
-    match Command::new("tasklist.exe")
+    match crate::platform::command("tasklist.exe")
         .args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"])
         .output()
     {

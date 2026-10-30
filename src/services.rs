@@ -1,7 +1,6 @@
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::{Duration, Instant};
 
 use crate::error::{MigrateError, Result};
@@ -204,7 +203,7 @@ pub fn service_backup_exists(work_root: &Path) -> bool {
 }
 
 fn run_sc(args: &[&str]) -> Result<String> {
-    let output = Command::new("sc.exe")
+    let output = crate::platform::command("sc.exe")
         .args(args)
         .output()
         .map_err(|e| MigrateError::ToolMissing(e.to_string()))?;
@@ -262,7 +261,7 @@ fn tasklist_reports_running(tasklist_csv_output: &str, image_name: &str) -> bool
 /// check — the whole point is to block an unsafe cold copy, not to
 /// optimistically allow one past a step that errored out.
 pub fn mysqld_process_running() -> bool {
-    match Command::new("tasklist.exe")
+    match crate::platform::command("tasklist.exe")
         .args(["/FI", "IMAGENAME eq mysqld.exe", "/FO", "CSV", "/NH"])
         .output()
     {
@@ -282,7 +281,7 @@ pub struct MysqldProcess {
 /// Running `mysqld.exe` instances with executable paths when Windows
 /// exposes them.
 pub fn list_mysqld_processes() -> Result<Vec<MysqldProcess>> {
-    let out = Command::new("powershell.exe")
+    let out = crate::platform::command("powershell.exe")
         .args([
             "-NoProfile",
             "-NonInteractive",

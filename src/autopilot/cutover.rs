@@ -16,7 +16,6 @@
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
-use std::process::Command;
 use std::time::Duration;
 
 use crate::cutover_wizard::{
@@ -542,7 +541,7 @@ impl CutoverExecutor for RealCutoverExecutor {
         let (apache, mysql) = crate::services::resolve_production_services(&run.inputs.production_root)?;
         let mut problems = Vec::new();
         for name in [mysql.as_str(), apache.as_str()] {
-            let _ = Command::new("sc.exe").args(["start", name]).status();
+            let _ = crate::platform::command("sc.exe").args(["start", name]).status();
             if let Err(e) = crate::services::wait_for_service_state(name, true, SERVICE_START_TIMEOUT) {
                 problems.push(format!("{name}: {e}"));
             }

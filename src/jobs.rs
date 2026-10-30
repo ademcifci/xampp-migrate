@@ -307,7 +307,7 @@ fn run_robocopy(
     )?;
     std::fs::create_dir_all(destination)?;
 
-    let mut cmd = Command::new("robocopy.exe");
+    let mut cmd = crate::platform::command("robocopy.exe");
     cmd.arg(source)
         .arg(destination)
         .args(["/MIR", &format!("/COPY:{copy_flags}"), "/R:2", "/W:2", "/NFL", "/NDL", "/NP", "/XJ"]);
@@ -493,7 +493,7 @@ pub fn mysqldump_database(
         return Err(MigrateError::ToolMissing("mysqldump.exe".into()));
     }
 
-    let mut cmd = Command::new(&mysqldump);
+    let mut cmd = crate::platform::command(&mysqldump);
     let _client_defaults =
         crate::production_endpoints::configure_client(&mut cmd, xampp_root, password)?;
     cmd.args([
@@ -564,7 +564,7 @@ mod tests {
 
     #[test]
     fn streaming_input_and_chatty_stderr_cannot_deadlock() {
-        let mut command = Command::new(std::env::current_exe().unwrap());
+        let mut command = crate::platform::command(std::env::current_exe().unwrap());
         command.args(["--exact", "jobs::tests::streaming_client_fixture", "--nocapture"])
             .env("XAMPP_STREAM_FIXTURE", "1");
         let result = run_streaming(&mut command, Box::new(std::io::Cursor::new(vec![b'x'; 4 * 1024 * 1024]))).unwrap();
@@ -697,7 +697,7 @@ mod tests {
         });
         let started = std::time::Instant::now();
         let result = with_job(ctrl, || {
-            let mut child = Command::new("ping.exe")
+            let mut child = crate::platform::command("ping.exe")
                 .args(["-n", "30", "127.0.0.1"])
                 .stdout(std::process::Stdio::null())
                 .spawn()

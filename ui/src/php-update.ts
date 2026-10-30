@@ -80,7 +80,13 @@ type PrepareReport = {
   carried_over: string[];
   left_behind: string[];
   commented_out_settings: string[];
-  shared_dlls: { name: string; apache_version: string | null; php_version: string | null; preload: boolean }[];
+  shared_dlls: {
+    name: string;
+    in_apache: boolean;
+    apache_version: string | null;
+    php_version: string | null;
+    preload: boolean;
+  }[];
   vc_runtime: string | null;
   vc_runtime_needed: string | null;
   apache_config_test: { ok: boolean; output: string } | null;
@@ -662,9 +668,13 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
       details.appendChild(
         detailBlock(
           "DLLs Apache will load from PHP's folder",
-          preload.map((d) => `${d.name}: Apache has ${d.apache_version ?? "?"}, the new PHP has ${d.php_version ?? "?"}`),
-          "Apache's copies are older than the new PHP needs. The switch adds LoadFile lines for these to " +
-            "httpd-xampp.conf, and putting the old PHP back removes them.",
+          preload.map((d) =>
+            d.in_apache
+              ? `${d.name}: Apache has ${d.apache_version ?? "?"}, the new PHP has ${d.php_version ?? "?"}`
+              : `${d.name}: Apache doesn't have it; the new PHP needs it`,
+          ),
+          "Apache doesn't look in PHP's folder for these, and its own copies are older or missing. The switch " +
+            "adds LoadFile lines for them to httpd-xampp.conf, and putting the old PHP back removes them.",
         ),
       );
     }

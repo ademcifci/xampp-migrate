@@ -1,7 +1,6 @@
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use crate::error::{MigrateError, Result};
 
@@ -132,7 +131,7 @@ fn component_version(exe: &Path) -> Option<ComponentInfo> {
 
 fn run_version_cmd(exe: &Path) -> String {
     let flag = if exe.file_stem().is_some_and(|s| s.to_string_lossy().to_ascii_lowercase().starts_with("mysql")) { "--version" } else { "-v" };
-    let output = Command::new(exe).arg(flag).output();
+    let output = crate::platform::command(exe).arg(flag).output();
     match output {
         Ok(out) => {
             let stdout = String::from_utf8_lossy(&out.stdout);
@@ -177,7 +176,7 @@ pub fn list_services_via_sc() -> std::io::Result<Vec<ServiceInfo>> {
 }
 
 fn list_services_via_cim() -> std::io::Result<Vec<ServiceInfo>> {
-    let output = Command::new("powershell.exe")
+    let output = crate::platform::command("powershell.exe")
         .args([
             "-NoProfile",
             "-NonInteractive",
@@ -231,7 +230,7 @@ fn parse_cim_services_json(text: &str) -> std::io::Result<Vec<ServiceInfo>> {
 /// Deliberately kept as a fallback for `list_services_via_sc` rather than
 /// removed — see its doc comment.
 fn list_services_via_sc_slow() -> std::io::Result<Vec<ServiceInfo>> {
-    let output = Command::new("sc.exe").args(["query", "state=", "all"]).output()?;
+    let output = crate::platform::command("sc.exe").args(["query", "state=", "all"]).output()?;
     let text = String::from_utf8_lossy(&output.stdout);
     parse_sc_query_output(&text)
 }
@@ -248,7 +247,7 @@ fn parse_sc_query_output(text: &str) -> std::io::Result<Vec<ServiceInfo>> {
         } else if let Some(rest) = trimmed.strip_prefix("STATE") {
             current_state = rest.trim().to_string();
         } else if trimmed.starts_with("WIN32_EXIT_CODE") && !current_name.is_empty() {
-            let config = Command::new("sc.exe")
+            let config = crate::platform::command("sc.exe")
                 .args(["qc", &current_name])
                 .output()?;
             let cfg_text = String::from_utf8_lossy(&config.stdout);
@@ -298,7 +297,7 @@ pub fn list_databases_with_password(root: &Path, password: Option<&str>) -> Resu
         return Ok(Vec::new());
     }
 
-    let mut cmd = Command::new(&mysql);
+    let mut cmd = crate::platform::command(&mysql);
     let _client_defaults =
         crate::production_endpoints::configure_client(&mut cmd, root, password)?;
     cmd.args([

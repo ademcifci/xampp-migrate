@@ -5,7 +5,6 @@ use chrono::{DateTime, Local, NaiveDate, Utc};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::Duration;
 
 use super::support::{assess, load_support, SecurityStatus};
@@ -200,7 +199,7 @@ pub fn installed_php_version(xampp_root: &Path) -> Option<PhpVersion> {
     if !exe.is_file() {
         return None;
     }
-    let out = Command::new(&exe)
+    let out = crate::platform::command(&exe)
         .args(["-d", "log_errors=0", "-v"])
         .output()
         .ok()?;
@@ -228,7 +227,7 @@ pub(crate) fn probe_php(php_exe: &Path, extra_args: &[&str], env: Option<&ProbeE
         return Err(MigrateError::Other(format!("{} not found", php_exe.display())));
     }
     let command = |args: &[&str]| {
-        let mut cmd = Command::new(php_exe);
+        let mut cmd = crate::platform::command(php_exe);
         if let Some(env) = env {
             cmd.env("PATH", &env.path).current_dir(env.cwd);
         }

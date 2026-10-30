@@ -144,7 +144,7 @@ pub fn start_test_database(work_root: &Path, staged_version: &str) -> Result<u32
         }
     }
     assert_ports_free(&[TEST_DB_PORT]).map_err(MigrateError::GateBlocked)?;
-    let mut child = Command::new(&paths.mysqld)
+    let mut child = crate::platform::command(&paths.mysqld)
         .args([
             &format!("--defaults-file={}", paths.ini.display()),
             "--console",
@@ -246,7 +246,7 @@ pub fn stop_test_database(work_root: &Path, _staged_version: &str) -> Result<()>
 /// True if `pid` is alive and is `exe` (a stale PID file can point at an
 /// unrelated process that reused the number).
 pub(crate) fn pid_is_process(pid: u32, exe: &str) -> bool {
-    Command::new("tasklist.exe")
+    crate::platform::command("tasklist.exe")
         .args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"])
         .output()
         .map(|o| {
@@ -343,7 +343,7 @@ pub fn import_backup_sql(
 }
 
 fn client_command(executable: &Path) -> Command {
-    let mut command = Command::new(executable);
+    let mut command = crate::platform::command(executable);
     command.args([
         "--no-defaults",
         "--protocol=tcp",

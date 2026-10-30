@@ -1380,8 +1380,9 @@ async function phpUpdateMock(cmd, args, state) {
         enabled_extensions: [], missing_extension_files: [], cli: null, cli_error: null, modules_lost: [],
         commented_out_settings: ["session.sid_length"], path_names_php_folder: true,
         shared_dlls: [
-          { name: "libssh2.dll", apache_version: "1.10.0.0", php_version: "1.11.1.0", preload: true },
-          { name: "libssl-3-x64.dll", apache_version: "3.1.3.0", php_version: "3.0.15.0", preload: false },
+          { name: "brotlidec.dll", in_apache: false, apache_version: null, php_version: null, needed: true, preload: true },
+          { name: "libssh2.dll", in_apache: true, apache_version: "1.10.0.0", php_version: "1.11.1.0", needed: true, preload: true },
+          { name: "libssl-3-x64.dll", in_apache: true, apache_version: "3.1.3.0", php_version: "3.0.15.0", needed: true, preload: false },
         ],
         apache_extensions_lost: [], apache_php_startup_messages: [], vc_runtime: "14.40", vc_runtime_needed: "14.29",
         apache_config_test: { ok: true, output: "Syntax OK" },
@@ -1474,6 +1475,7 @@ async function testPhpUpdateFlow(browser) {
   const details = await page.textContent("#php-prepare-details");
   check("commented-out settings listed", details.includes("session.sid_length"));
   check("only preloaded DLLs listed", details.includes("libssh2.dll") && !details.includes("libssl-3-x64.dll"));
+  check("a DLL Apache lacks is described as such", details.includes("brotlidec.dll: Apache doesn't have it"));
   check("test server result summarised", (await page.textContent("#php-prepare-summary")).includes("Ran PHP 8.2.35 at http://127.0.0.1:8080/"));
   check("Next shown when ready", await page.isVisible("#php-to-confirm"));
 

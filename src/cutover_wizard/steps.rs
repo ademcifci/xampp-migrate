@@ -1,7 +1,6 @@
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
-use std::process::Command;
 use std::time::Duration;
 
 use crate::cutover::{
@@ -623,7 +622,7 @@ fn run_stop_production(
     require_writes(writes_ok, "Stopping production services")?;
     require_elevated("Stopping production services")?;
     for name in services {
-        let _ = Command::new("sc.exe").args(["stop", name]).status();
+        let _ = crate::platform::command("sc.exe").args(["stop", name]).status();
         wait_for_service_state(name, false, STOP_SERVICE_TIMEOUT).map_err(|e| {
             MigrateError::GateBlocked(format!("failed to confirm {name} stopped: {e}"))
         })?;
@@ -1194,7 +1193,7 @@ fn run_validate_production(
     if !httpd.is_file() {
         return Err(MigrateError::Other("httpd.exe not found under production root".into()));
     }
-    let output = Command::new(&httpd)
+    let output = crate::platform::command(&httpd)
         .args(["-t", "-f", &conf.to_string_lossy()])
         .output()
         .map_err(|e| MigrateError::ToolMissing(e.to_string()))?;
@@ -1272,7 +1271,7 @@ fn run_rollback_production(
     // starting them again after the file swap is best-effort (warnings only).
     let mut service_warnings = Vec::new();
     for name in [apache.as_str(), mysql.as_str()] {
-        let _ = Command::new("sc.exe").args(["stop", name]).status();
+        let _ = crate::platform::command("sc.exe").args(["stop", name]).status();
         if let Err(e) = wait_for_service_state(name, false, STOP_SERVICE_TIMEOUT) {
             service_warnings.push(e.to_string());
         }
@@ -1288,7 +1287,7 @@ fn run_rollback_production(
     save_session(session)?;
     if promote_incomplete_marker_path(session).exists() { std::fs::remove_file(promote_incomplete_marker_path(session))?; }
     for name in [mysql.as_str(), apache.as_str()] {
-        let _ = Command::new("sc.exe").args(["start", name]).status();
+        let _ = crate::platform::command("sc.exe").args(["start", name]).status();
         if let Err(e) = wait_for_service_state(name, true, START_SERVICE_TIMEOUT) {
             service_warnings.push(e.to_string());
         }
@@ -1390,7 +1389,7 @@ fn run_start_production(
     require_elevated("Starting production services")?;
     ensure_not_promote_incomplete(session)?;
     for name in services {
-        let _ = Command::new("sc.exe").args(["start", name]).status();
+        let _ = crate::platform::command("sc.exe").args(["start", name]).status();
         wait_for_service_state(name, true, START_SERVICE_TIMEOUT).map_err(|e| {
             MigrateError::GateBlocked(format!("failed to confirm {name} started: {e}"))
         })?;

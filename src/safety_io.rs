@@ -364,7 +364,7 @@ mod tests {
         let inner = base.join("production");
         std::fs::create_dir_all(&inner).unwrap();
         let link = base.join("work-link");
-        std::process::Command::new("cmd.exe")
+        crate::platform::command("cmd.exe")
             .args(["/C", "mklink", "/J"])
             .arg(&link)
             .arg(&inner)

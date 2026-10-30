@@ -3,7 +3,6 @@ use rand::Rng;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use crate::error::{MigrateError, Result};
 use crate::manifest::WorkspaceLayout;
@@ -683,7 +682,7 @@ fn php_lint(stage: &Path, source: &str) -> Result<()> {
         Utc::now().timestamp_nanos_opt().unwrap_or(0)
     ));
     std::fs::write(&tmp, source)?;
-    let output = Command::new(&php).args(["-l"]).arg(&tmp).output();
+    let output = crate::platform::command(&php).args(["-l"]).arg(&tmp).output();
     std::fs::remove_file(&tmp).ok();
     let out = output.map_err(|e| MigrateError::ToolMissing(e.to_string()))?;
     if !out.status.success() {
@@ -709,7 +708,7 @@ fn mysql_query_as_user(
 ) -> Result<String> {
     let stage = staged_xampp_root(work_root, staged_version);
     let mysql = stage.join("mysql").join("bin").join("mysql.exe");
-    let mut cmd = Command::new(&mysql);
+    let mut cmd = crate::platform::command(&mysql);
     cmd.env_remove("MYSQL_PWD");
     let defaults = crate::production_endpoints::MysqlClientDefaults::write(password)
         .map_err(|e| MigrateError::Other(e.to_string()))?;

@@ -19,7 +19,7 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::Duration;
 
 use super::inventory::{self, FindingLevel, PhpFinding};
@@ -222,7 +222,8 @@ pub fn run_php_prepare(opts: PrepareOptions) -> Result<PhpPrepareReport> {
     crate::jobs::report_progress("Checking Apache can load the new PHP");
     let httpd = root.join("apache").join("bin").join("httpd.exe");
     let conf_path = test_dir.join("httpd-test.conf");
-    let shared_dlls = shared_dlls(&root.join("apache").join("bin"), &prepared);
+    let extension_files: Vec<String> = enabled.iter().map(|e| extension_file_name(e)).collect();
+    let shared_dlls = shared_dlls(&root.join("apache").join("bin"), &prepared, &extension_files);
     let preload: Vec<String> = shared_dlls.iter().filter(|d| d.preload).map(|d| d.name.clone()).collect();
     std::fs::write(
         &conf_path,
@@ -638,50 +639,195 @@ fn normalize_path_entry(s: &str) -> String {
         .to_ascii_lowercase()
 }
 
-/// A DLL both Apache's `bin` folder and the new PHP ship. Windows looks in
-/// the program's own folder (`apache\bin`) first, so PHP extensions get
-/// Apache's copy unless PHP's is loaded first. P3 found XAMPP 8.2.12's
-/// `libssh2` and `nghttp2` too old for PHP 8.2.35's curl.
+/// A DLL in the new PHP's folder that Apache ships too, or that PHP needs
+/// and Apache doesn't have. Apache doesn't search PHP's folder (XAMPP doesn't
+/// put it on `PATH`); Windows looks in the program's own folder
+/// (`apache\bin`) first. So PHP gets Apache's copy, or none, unless PHP's
+/// is loaded first. P3 found XAMPP 8.2.12's `libssh2` and `nghttp2` too old
+/// for PHP 8.2.35's curl; P6 found that curl also needs `brotlidec.dll`,
+/// which XAMPP's Apache doesn't ship.
 #[derive(Debug, Clone, Serialize)]
 pub struct SharedDll {
     pub name: String,
+    /// Whether `apache\bin` has a copy.
+    #[serde(default)]
+    pub in_apache: bool,
     pub apache_version: Option<String>,
     pub php_version: Option<String>,
-    /// PHP's copy is newer, so it's loaded before PHP (`LoadFile`). Never
-    /// done when Apache's is newer: that would downgrade what Apache's own
-    /// modules (mod_ssl) use.
+    /// PHP or one of its enabled extensions imports it (directly or not).
+    #[serde(default)]
+    pub needed: bool,
+    /// Loaded before PHP (`LoadFile`): PHP's copy is newer, or Apache has
+    /// none and PHP needs it. Never done when Apache's is newer: that would
+    /// downgrade what Apache's own modules (mod_ssl) use.
     pub preload: bool,
 }
 
 pub(crate) type FileVersion = (u16, u16, u16, u16);
 
-pub(crate) fn shared_dlls(apache_bin: &Path, prepared: &Path) -> Vec<SharedDll> {
-    let mut out = Vec::new();
-    let Ok(entries) = std::fs::read_dir(prepared) else {
-        return out;
-    };
-    let mut names: Vec<String> = entries
-        .filter_map(|e| e.ok())
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|n| n.to_ascii_lowercase().ends_with(".dll"))
-        .filter(|n| apache_bin.join(n).is_file())
+/// PHP's own modules, and the DLLs XAMPP's `httpd-xampp.conf` already loads
+/// with `LoadFile`: never preloaded again.
+const PHP_CORE_DLLS: &[&str] = &["php8ts.dll", "php8apache2_4.dll", "php8phpdbg.dll", "libpq.dll", "libsqlite3.dll"];
+
+/// The DLLs in `prepared` (and Apache's copies) that matter for loading
+/// this PHP under Apache, with what to preload. `extension_files` are the
+/// enabled extensions' DLLs in `prepared\ext`. Preloads are in dependency
+/// order: a DLL comes after the ones it imports.
+pub(crate) fn shared_dlls(apache_bin: &Path, prepared: &Path, extension_files: &[String]) -> Vec<SharedDll> {
+    // Lower-case name → name as the file is spelt, for PHP's root folder.
+    let in_prepared: std::collections::BTreeMap<String, String> = std::fs::read_dir(prepared)
+        .map(|entries| {
+            entries
+                .filter_map(|e| e.ok())
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .filter(|n| n.to_ascii_lowercase().ends_with(".dll"))
+                .map(|n| (n.to_ascii_lowercase(), n))
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut imports_of: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+    let mut needed = std::collections::BTreeSet::new();
+    let mut queue: Vec<PathBuf> = ["php8ts.dll", "php8apache2_4.dll"]
+        .iter()
+        .map(|n| prepared.join(n))
+        .chain(extension_files.iter().map(|f| prepared.join("ext").join(f)))
         .collect();
-    names.sort();
-    for name in names {
-        let apache = file_version(&apache_bin.join(&name));
-        let php = file_version(&prepared.join(&name));
-        out.push(SharedDll {
-            preload: should_preload(apache, php),
-            apache_version: apache.map(format_version),
-            php_version: php.map(format_version),
-            name,
-        });
+    while let Some(file) = queue.pop() {
+        let imports: Vec<String> = pe_imports(&file)
+            .into_iter()
+            .filter(|i| in_prepared.contains_key(i))
+            .collect();
+        for i in &imports {
+            if needed.insert(i.clone()) {
+                queue.push(prepared.join(&in_prepared[i]));
+            }
+        }
+        if let Some(name) = file.file_name() {
+            imports_of.insert(name.to_string_lossy().to_ascii_lowercase(), imports);
+        }
     }
+
+    let mut out: Vec<SharedDll> = in_prepared
+        .iter()
+        .filter(|(lower, _)| !PHP_CORE_DLLS.contains(&lower.as_str()))
+        .filter(|(lower, name)| needed.contains(*lower) || apache_bin.join(name).is_file())
+        .map(|(lower, name)| {
+            let in_apache = apache_bin.join(name).is_file();
+            let apache = in_apache.then(|| file_version(&apache_bin.join(name))).flatten();
+            let php = file_version(&prepared.join(name));
+            let needed = needed.contains(lower);
+            SharedDll {
+                preload: should_preload(in_apache, apache, php, needed),
+                in_apache,
+                apache_version: apache.map(format_version),
+                php_version: php.map(format_version),
+                needed,
+                name: name.clone(),
+            }
+        })
+        .collect();
+    order_by_dependencies(&mut out, &imports_of);
     out
 }
 
-pub(crate) fn should_preload(apache: Option<FileVersion>, php: Option<FileVersion>) -> bool {
+pub(crate) fn should_preload(
+    in_apache: bool,
+    apache: Option<FileVersion>,
+    php: Option<FileVersion>,
+    needed: bool,
+) -> bool {
+    if !in_apache {
+        return needed;
+    }
     matches!((apache, php), (Some(a), Some(p)) if p > a)
+}
+
+/// Puts each DLL after the ones it imports (from `imports_of`, keyed by
+/// lower-case name), keeping name order otherwise. `LoadFile` needs that:
+/// a DLL loaded before its own dependency would pick up Apache's copy, or
+/// fail to load.
+pub(crate) fn order_by_dependencies(
+    dlls: &mut Vec<SharedDll>,
+    imports_of: &std::collections::BTreeMap<String, Vec<String>>,
+) {
+    let mut remaining: Vec<SharedDll> = std::mem::take(dlls);
+    while !remaining.is_empty() {
+        let placed: std::collections::BTreeSet<String> =
+            dlls.iter().map(|d| d.name.to_ascii_lowercase()).collect();
+        let pending: std::collections::BTreeSet<String> =
+            remaining.iter().map(|d| d.name.to_ascii_lowercase()).collect();
+        // The first DLL none of whose imports are still waiting; a cycle
+        // (shouldn't happen) falls back to name order.
+        let next = remaining
+            .iter()
+            .position(|d| {
+                imports_of
+                    .get(&d.name.to_ascii_lowercase())
+                    .is_none_or(|imports| imports.iter().all(|i| placed.contains(i) || !pending.contains(i)))
+            })
+            .unwrap_or(0);
+        dlls.push(remaining.remove(next));
+    }
+}
+
+/// The DLL names (lower case) a PE file imports through its import table.
+/// Empty if the file is missing or isn't a PE file this can read.
+pub(crate) fn pe_imports(path: &Path) -> Vec<String> {
+    std::fs::read(path).map(|data| pe_imports_from(&data)).unwrap_or_default()
+}
+
+pub(crate) fn pe_imports_from(data: &[u8]) -> Vec<String> {
+    let u16_at = |o: usize| data.get(o..o + 2).map(|b| u16::from_le_bytes([b[0], b[1]]));
+    let u32_at = |o: usize| data.get(o..o + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+    let parse = || -> Option<Vec<String>> {
+        if data.get(0..2)? != b"MZ" {
+            return None;
+        }
+        let pe = u32_at(0x3C)? as usize;
+        if data.get(pe..pe + 4)? != b"PE\0\0" {
+            return None;
+        }
+        let sections = u16_at(pe + 6)? as usize;
+        let optional_size = u16_at(pe + 20)? as usize;
+        let optional = pe + 24;
+        let directories = optional
+            + match u16_at(optional)? {
+                0x20B => 112,
+                0x10B => 96,
+                _ => return None,
+            };
+        let import_rva = u32_at(directories + 8)? as usize;
+        if import_rva == 0 {
+            return Some(Vec::new());
+        }
+        let section_table = optional + optional_size;
+        let to_offset = |rva: usize| -> Option<usize> {
+            (0..sections).find_map(|i| {
+                let s = section_table + i * 40;
+                let virtual_size = u32_at(s + 8)? as usize;
+                let virtual_address = u32_at(s + 12)? as usize;
+                let raw_size = u32_at(s + 16)? as usize;
+                let raw_pointer = u32_at(s + 20)? as usize;
+                (rva >= virtual_address && rva < virtual_address + virtual_size.max(raw_size))
+                    .then(|| rva - virtual_address + raw_pointer)
+            })
+        };
+        let mut out = Vec::new();
+        let mut descriptor = to_offset(import_rva)?;
+        // A descriptor is 20 bytes; the table ends with an all-zero one.
+        for _ in 0..1024 {
+            let name_rva = u32_at(descriptor + 12)? as usize;
+            if name_rva == 0 {
+                break;
+            }
+            let start = to_offset(name_rva)?;
+            let len = data.get(start..)?.iter().take(260).position(|&b| b == 0)?;
+            out.push(String::from_utf8_lossy(&data[start..start + len]).to_ascii_lowercase());
+            descriptor += 20;
+        }
+        Some(out)
+    };
+    parse().unwrap_or_default()
 }
 
 fn format_version(v: FileVersion) -> String {
@@ -827,7 +973,7 @@ pub(crate) fn parse_file_version(text: &str) -> Option<(u32, u32)> {
 
 /// File version of the system `vcruntime140.dll` (read-only).
 fn installed_vc_runtime() -> Option<(u32, u32)> {
-    let out = Command::new("powershell.exe")
+    let out = crate::platform::command("powershell.exe")
         .args([
             "-NoProfile",
             "-NonInteractive",
@@ -861,7 +1007,7 @@ pub(crate) fn test_httpd_conf(
             fwd(&apache_dir.join("modules").join(file))
         ));
     }
-    // PHP's newer copies of DLLs Apache also ships, loaded first so PHP's
+    // PHP's copies of DLLs Apache has older or lacks, loaded first so PHP's
     // extensions bind to them (see `SharedDll`).
     for dll in preload.iter().map(String::as_str).chain(["php8ts.dll", "libpq.dll", "libsqlite3.dll"]) {
         conf.push_str(&format!("LoadFile \"{}\"\n", fwd(&prepared.join(dll))));
@@ -884,7 +1030,7 @@ pub(crate) fn test_httpd_conf(
 
 fn apache_config_test(httpd: &Path, env: &inventory::ProbeEnv, conf: &Path) -> CommandOutcome {
     let test_dir = env.cwd;
-    match Command::new(httpd)
+    match crate::platform::command(httpd)
         .args(["-t", "-d", &test_dir.to_string_lossy(), "-f", &conf.to_string_lossy()])
         .current_dir(test_dir)
         .env("PATH", &env.path)
@@ -933,7 +1079,7 @@ fn run_test_server(httpd: &Path, env: &inventory::ProbeEnv, conf: &Path) -> Test
             "port {TEST_PORT} is already in use (the automatic upgrade's test site, or another program); stop it and prepare again"
         ));
     }
-    let mut child = match Command::new(httpd)
+    let mut child = match crate::platform::command(httpd)
         .args(["-X", "-d", &test_dir.to_string_lossy(), "-f", &conf.to_string_lossy()])
         .current_dir(test_dir)
         .env("PATH", &env.path)
@@ -1117,7 +1263,7 @@ fn findings(
         add(
             FindingLevel::Blocker,
             format!(
-                "Under Apache, the new PHP didn't load {} (your current PHP does). PHP said: {}",
+                "Under Apache, the new PHP didn't load {} (your current php.exe does). PHP said: {}",
                 r.apache_extensions_lost.join(", "),
                 if r.apache_php_startup_messages.is_empty() {
                     "nothing".to_string()
@@ -1139,22 +1285,23 @@ fn findings(
         .shared_dlls
         .iter()
         .filter(|d| d.preload)
-        .map(|d| {
-            format!(
+        .map(|d| match (d.in_apache, &d.php_version) {
+            (false, _) => format!("{} (not in Apache's folder)", d.name),
+            (true, php) => format!(
                 "{} (Apache {}, PHP {})",
                 d.name,
                 d.apache_version.as_deref().unwrap_or("?"),
-                d.php_version.as_deref().unwrap_or("?")
-            )
+                php.as_deref().unwrap_or("?")
+            ),
         })
         .collect();
     if !preloaded.is_empty() {
         add(
-            FindingLevel::Warning,
+            FindingLevel::Info,
             format!(
-                "Apache's own copies of {} are older than the new PHP needs. The test loaded PHP's copies first; \
-                 the switch must add the same LoadFile lines to httpd-xampp.conf, or PHP extensions that use \
-                 them (curl) won't load.",
+                "Apache would otherwise use its own older copy of, or not find, {}. The test loaded PHP's \
+                 copies first; the switch adds the same LoadFile lines to httpd-xampp.conf, and putting the \
+                 old PHP back removes them.",
                 preloaded.join(", ")
             ),
         );
@@ -1201,10 +1348,10 @@ fn findings(
     }
     if !r.path_names_php_folder {
         add(
-            FindingLevel::Warning,
+            FindingLevel::Info,
             format!(
-                "PATH doesn't include {}, so Windows may not find the DLLs PHP extensions need. \
-                 XAMPP normally adds it; the test above ran the same way production will.",
+                "PATH doesn't include {}, as is normal for XAMPP. Apache finds the DLLs PHP needs in its own \
+                 folder or through the LoadFile lines; the test above ran the same way production will.",
                 root.join("php").display()
             ),
         );
@@ -1396,12 +1543,79 @@ session.save_path = "\xampp\tmp"
     }
 
     #[test]
-    fn preloads_only_when_php_has_the_newer_copy() {
+    fn preloads_when_php_has_the_newer_copy_or_apache_has_none() {
         let v = |a, b, c| Some((a, b, c, 0u16));
-        assert!(should_preload(v(1, 10, 0), v(1, 11, 1)), "libssh2 1.10.0 vs 1.11.1");
-        assert!(!should_preload(v(3, 1, 3), v(3, 0, 22)), "never downgrade Apache's OpenSSL");
-        assert!(!should_preload(v(71, 1, 0), v(71, 1, 0)));
-        assert!(!should_preload(None, v(1, 0, 0)), "unversioned DLLs are left alone");
+        assert!(should_preload(true, v(1, 10, 0), v(1, 11, 1), true), "libssh2 1.10.0 vs 1.11.1");
+        assert!(!should_preload(true, v(3, 1, 3), v(3, 0, 22), true), "never downgrade Apache's OpenSSL");
+        assert!(!should_preload(true, v(71, 1, 0), v(71, 1, 0), true));
+        assert!(!should_preload(true, None, v(1, 0, 0), true), "unversioned DLLs Apache has are left alone");
+        assert!(should_preload(false, None, None, true), "brotlidec.dll: curl needs it, Apache has none");
+        assert!(!should_preload(false, None, v(1, 0, 0), false), "not needed, not loaded");
+    }
+
+    fn dll(name: &str) -> SharedDll {
+        SharedDll {
+            name: name.into(),
+            in_apache: false,
+            apache_version: None,
+            php_version: None,
+            needed: true,
+            preload: true,
+        }
+    }
+
+    #[test]
+    fn dependencies_come_first() {
+        let imports: std::collections::BTreeMap<String, Vec<String>> = [
+            ("brotlidec.dll", vec!["brotlicommon.dll"]),
+            ("icuin71.dll", vec!["icuuc71.dll"]),
+            ("icuio71.dll", vec!["icuuc71.dll", "icuin71.dll"]),
+            ("icuuc71.dll", vec!["icudt71.dll"]),
+            ("libssh2.dll", vec!["libcrypto-3-x64.dll"]),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v.into_iter().map(String::from).collect()))
+        .collect();
+        let mut dlls: Vec<SharedDll> = [
+            "brotlicommon.dll", "brotlidec.dll", "icudt71.dll", "icuin71.dll", "icuio71.dll", "icuuc71.dll",
+            "libssh2.dll", "nghttp2.dll",
+        ]
+        .into_iter()
+        .map(dll)
+        .collect();
+        order_by_dependencies(&mut dlls, &imports);
+        let order: Vec<&str> = dlls.iter().map(|d| d.name.as_str()).collect();
+        let at = |n: &str| order.iter().position(|o| *o == n).unwrap();
+        assert!(at("brotlicommon.dll") < at("brotlidec.dll"), "{order:?}");
+        assert!(at("icudt71.dll") < at("icuuc71.dll"), "{order:?}");
+        assert!(at("icuuc71.dll") < at("icuin71.dll"), "{order:?}");
+        assert!(at("icuin71.dll") < at("icuio71.dll"), "{order:?}");
+        assert_eq!(order.len(), 8);
+        // libcrypto isn't in the list (Apache's is newer): no constraint.
+        assert!(at("libssh2.dll") < at("nghttp2.dll"), "otherwise name order: {order:?}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn reads_the_import_table() {
+        let me = pe_imports(&std::env::current_exe().unwrap());
+        assert!(me.iter().any(|i| i == "kernel32.dll"), "{me:?}");
+        let kernel32 = std::path::PathBuf::from(std::env::var("SystemRoot").unwrap())
+            .join("System32")
+            .join("kernel32.dll");
+        assert!(pe_imports(&kernel32).iter().any(|i| i.starts_with("api-ms-win-")), "kernel32 forwards to API sets");
+    }
+
+    #[test]
+    fn unreadable_files_have_no_imports() {
+        assert!(pe_imports_from(b"").is_empty());
+        assert!(pe_imports_from(b"MZ").is_empty());
+        assert!(pe_imports_from(&[b'M', b'Z', 0, 0, 0xFF, 0xFF, 0xFF, 0xFF]).is_empty());
+        let mut fake = vec![0u8; 0x200];
+        fake[0..2].copy_from_slice(b"MZ");
+        fake[0x3C..0x40].copy_from_slice(&0x1F0u32.to_le_bytes());
+        assert!(pe_imports_from(&fake).is_empty(), "PE header past the end");
+        assert!(pe_imports(Path::new(r"C:\does\not\exist.dll")).is_empty());
     }
 
     #[cfg(windows)]

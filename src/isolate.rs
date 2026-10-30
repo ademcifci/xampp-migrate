@@ -2,7 +2,6 @@ use chrono::Utc;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use crate::error::{MigrateError, Result};
 use crate::manifest::WorkspaceLayout;
@@ -300,7 +299,7 @@ fn patch_my_ini_text(text: &str) -> Result<String> {
 fn apache_config_test(stage: &Path, httpd_conf: &Path) -> Result<(i32, Vec<String>)> {
     let httpd = stage.join("apache\\bin\\httpd.exe");
     let apache_dir = stage.join("apache");
-    let output = Command::new(&httpd)
+    let output = crate::platform::command(&httpd)
         .args([
             "-d",
             &apache_dir.to_string_lossy(),
@@ -327,7 +326,7 @@ fn processes_under_tree(root: &Path) -> Result<bool> {
         root_str = stripped.to_string();
     }
     let root_str = format!("{}\\", root_str.trim_end_matches('\\'));
-    let output = Command::new("powershell.exe")
+    let output = crate::platform::command("powershell.exe")
         .args([
             "-NoProfile",
             "-NonInteractive",

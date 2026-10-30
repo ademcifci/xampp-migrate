@@ -14,7 +14,7 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use super::prepare::{copy_tree, dir_reference_forms, rewrite_dir_references, test_path_env};
@@ -199,7 +199,7 @@ impl InstanceApache {
 /// instances).
 pub fn config_test(httpd: &Path, root: &Path, path: Option<std::ffi::OsString>) -> Result<()> {
     let apache = root.join("apache");
-    let mut cmd = Command::new(httpd);
+    let mut cmd = crate::platform::command(httpd);
     cmd.args([
         "-t",
         "-d",
@@ -253,7 +253,7 @@ impl ApacheControl for InstanceApache {
         // whatever reads our output (a script, a pipe) would wait for it to
         // exit, i.e. forever.
         stop_std_handles_being_inherited();
-        let child = Command::new(self.httpd())
+        let child = crate::platform::command(self.httpd())
             .args([
                 "-X",
                 "-d",
@@ -346,13 +346,13 @@ const SERVICE_TIMEOUT: Duration = Duration::from_secs(60);
 impl ApacheControl for ServiceApache {
     fn stop(&self) -> Result<()> {
         crate::elevation::require_elevated("Stopping Apache")?;
-        let _ = Command::new("sc.exe").args(["stop", &self.name]).status();
+        let _ = crate::platform::command("sc.exe").args(["stop", &self.name]).status();
         crate::services::wait_for_service_state(&self.name, false, SERVICE_TIMEOUT)
     }
 
     fn start(&self) -> Result<()> {
         crate::elevation::require_elevated("Starting Apache")?;
-        let _ = Command::new("sc.exe").args(["start", &self.name]).status();
+        let _ = crate::platform::command("sc.exe").args(["start", &self.name]).status();
         crate::services::wait_for_service_state(&self.name, true, SERVICE_TIMEOUT)
     }
 

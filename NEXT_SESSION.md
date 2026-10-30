@@ -32,7 +32,7 @@ Code: `src/php_update/` (`inventory.rs`, `support.rs`, `release.rs`, `prepare.rs
 Things a new session would otherwise rediscover (details in the plan's §0.1 and §0.2):
 
 - **XAMPP's Apache ships older `libssh2.dll` and `nghttp2.dll` than PHP 8.2.35+ needs**, and Windows loads Apache's first, so curl fails. Prepare detects this by comparing DLL versions and preloads PHP's copies with `LoadFile`; the switch adds the same lines to `httpd-xampp.conf` and restores it on rollback. PHP's copy is preloaded only when it's newer: never OpenSSL, where Apache's is newer.
-- **The machine `PATH` contains `D:\xampp\php`;** that's how Apache finds PHP's supporting DLLs. Tests swap that entry for the folder being tested.
+- **The development machine's `PATH` contains `D:\xampp\php`, but XAMPP doesn't add it** (P6, plan §0.4). Stock XAMPP relies on copies in `apache\bin`. Prepare now reads PE import tables and preloads every DLL PHP needs that Apache lacks or has older (e.g. 8.2.35's curl needs `brotlidec.dll`). **Test with the XAMPP folder removed from `PATH`**, or against a test instance made from the official zip, or this machine hides the problem.
 - **XAMPP's `extras\browscap.ini` has to be carried over,** or PHP won't start.
 - **PHP 8.4 deprecates `session.sid_length` and `session.sid_bits_per_character`,** which XAMPP's `php.ini` sets. Prepare comments out deprecated settings in the new `php.ini` only.
 - **Only the current build of each line can be pinned:** archived builds only publish SHA-1.
@@ -58,7 +58,9 @@ Prepare's test Apache needs port 8080 free; the test instance uses 8181. On the 
 
 ## What's left
 
-### P6: real rehearsal on a Windows VM (next)
+### P6: real rehearsal on a Windows VM (in progress)
+
+First VM prepare: curl and intl didn't load under Apache (no PHP on `PATH`); fixed in 0.7.10 (§0.4). With 0.7.10 the VM's patch update (8.2.12 → 8.2.35-1) prepared and switched through the GUI. Still to do on the VM: a line change, a forced failure, a crash during the switch, rollback and finalize. Also find out why the VM's `apache\bin` has OpenSSL 3.0.11 when stock 8.2.12 ships 3.1.3.
 
 The switch has only run against a test instance, whose Apache is a process, not a Windows service. P6 is the first run against a real service: a VM with XAMPP installed by the official installer, a patch update, a line change, a forced failure, a crash during the switch (then `php rollback`), and a check that Windows services and `PATH` behave as on the user's machine.
 

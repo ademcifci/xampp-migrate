@@ -55,7 +55,7 @@ impl OwnedProcess {
         }
         // All interpolation is numeric; no executable/config text enters
         // the PowerShell program. Check the listener before protocol shutdown.
-        std::process::Command::new("powershell.exe")
+        crate::platform::command("powershell.exe")
             .args(["-NoProfile", "-NonInteractive", "-Command", &format!("@(Get-NetTCPConnection -State Listen -LocalPort {port} -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique) -join ','")])
             .output().is_ok_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).trim() == self.pid.to_string())
     }
