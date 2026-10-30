@@ -50,6 +50,7 @@ impl PrepareExecutor for FakeExecutor {
             message: "ok".into(),
             output,
             skipped: false,
+            blocked: false,
         })
     }
 
@@ -249,17 +250,17 @@ fn a_task_whose_outputs_vanished_reruns_with_everything_after_it() {
 fn cancel_is_recorded_and_resume_reruns_the_cancelled_task() {
     let f = fixture("cancel");
     let exec = FakeExecutor::default();
-    *exec.cancel_at.borrow_mut() = Some(PrepareTask::Backup);
+    *exec.cancel_at.borrow_mut() = Some(PrepareTask::BackupDatabases);
 
     let err = start_prepare_with(f.inputs.clone(), &secrets(), &exec).unwrap_err();
     assert!(matches!(err, MigrateError::Cancelled), "{err}");
     let r = run(&f);
     assert_eq!(r.state, RunState::Cancelled);
-    assert_eq!(r.record(PrepareTask::Backup).status, TaskStatus::Cancelled);
+    assert_eq!(r.record(PrepareTask::BackupDatabases).status, TaskStatus::Cancelled);
     exec.take_calls();
 
     resume_prepare_with(&f.inputs.work_root, &secrets(), &exec).unwrap();
-    assert_eq!(exec.take_calls(), tasks_from(PrepareTask::Backup));
+    assert_eq!(exec.take_calls(), tasks_from(PrepareTask::BackupDatabases));
 }
 
 #[test]

@@ -310,8 +310,14 @@ pub fn list_databases_with_password(root: &Path, password: Option<&str>) -> Resu
 
     let output = cmd.output().map_err(|e| MigrateError::ToolMissing(e.to_string()))?;
     if !output.status.success() {
+        let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        return Err(MigrateError::Other(format!("SHOW DATABASES failed: {stderr}")));
+        crate::production_endpoints::maybe_log_mysql_client_failure(&cmd, &stdout, &stderr);
+        let invocation =
+            crate::production_endpoints::mysql_client_invocation_redacted(&cmd);
+        return Err(MigrateError::Other(format!(
+            "SHOW DATABASES failed: {stderr} (command: {invocation}; set XAMPP_MIGRATE_MYSQL_DEBUG=1 and retry to append details to %TEMP%\\xampp-migrate-mysql-client.log)"
+        )));
     }
 
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -406,6 +412,32 @@ pub fn scan_wordpress_sites(htdocs: &Path) -> Vec<PathBuf> {
     sites
 }
 
+/// Path from `htdocs` to the WordPress root (directory containing `wp-config.php`)
+/// for the install whose top-level folder name is `top_folder` (e.g. `a11ymelb/public`
+/// when `wp-config.php` lives under `htdocs/a11ymelb/public/`). When several installs
+/// share the same top folder, picks the shallowest `wp-config.php`, matching catalog sync.
+pub fn wp_site_root_relative(htdocs: &Path, top_folder: &str) -> Option<PathBuf> {
+    if !htdocs.is_dir() {
+        return None;
+    }
+    let (configs, _) = find_wp_config_paths(htdocs);
+    let mut best: Option<(usize, PathBuf)> = None;
+    for config in configs {
+        let relative = config.strip_prefix(htdocs).ok()?;
+        let rel_str = relative.to_string_lossy().replace('\\', "/");
+        let top = rel_str.split('/').next().unwrap_or("");
+        if top != top_folder {
+            continue;
+        }
+        let depth = rel_str.split('/').count();
+        let root = relative.parent()?;
+        if best.as_ref().map(|(d, _)| depth < *d).unwrap_or(true) {
+            best = Some((depth, root.to_path_buf()));
+        }
+    }
+    best.map(|(_, path)| path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -447,6 +479,21 @@ mod tests {
     fn scan_wordpress_sites_empty_for_missing_htdocs() {
         let htdocs = temp_dir("missing").join("htdocs");
         assert!(scan_wordpress_sites(&htdocs).is_empty());
+    }
+
+    #[test]
+    fn wp_site_root_relative_finds_nested_wp_config() {
+        let htdocs = temp_dir("wp-root-rel").join("htdocs");
+        std::fs::create_dir_all(htdocs.join("a11ymelb/public")).unwrap();
+        std::fs::write(htdocs.join("a11ymelb/public/wp-config.php"), "").unwrap();
+
+        assert_eq!(
+            wp_site_root_relative(&htdocs, "a11ymelb").unwrap(),
+            PathBuf::from("a11ymelb/public")
+        );
+        assert!(wp_site_root_relative(&htdocs, "missing").is_none());
+
+        let _ = std::fs::remove_dir_all(htdocs.parent().unwrap());
     }
 
     #[test]

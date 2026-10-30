@@ -993,15 +993,61 @@ select[aria-invalid="true"] {
   }
 }
 
-.url-list,
 .difference-list {
   margin: 0 0 1rem;
   padding-left: 1.25rem;
   overflow-wrap: anywhere;
 }
 
-.url-list code {
+.url-list {
+  list-style: none;
+  margin: 0 0 1rem;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.url-list__item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.75rem;
+  padding: 0.65rem 0.85rem;
+  background: var(--card);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+.url-list__url {
+  flex: 1 1 14rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0.35rem 0.5rem;
+  font-size: 0.875rem;
+  line-height: 1.4;
+  background: var(--surface-muted);
+  border-radius: 6px;
+  overflow-wrap: anywhere;
   user-select: all;
+}
+
+.url-list__open {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+@media (max-width: 520px) {
+  .url-list__item {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .url-list__open {
+    width: 100%;
+  }
 }
 
 .sr-only {

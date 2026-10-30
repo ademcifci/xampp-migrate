@@ -49,7 +49,9 @@ fn backup_then_verify_round_trips_with_no_databases_and_no_file_copy() {
     assert!(manifest.databases.is_empty());
     assert!(manifest.file_copy.is_none());
 
-    let backup_dir = latest_backup_dir(&work_root).expect("backup dir should exist");
+    let backup_dir = latest_backup_dir(&work_root)
+        .expect("backup dir should exist")
+        .expect("backup dir should exist");
     let report = verify_backup(&backup_dir);
     assert_eq!(report.summary, "COMPLETE BACKUP VERIFIED", "{:?}", report.errors);
     assert!(report.errors.is_empty());
@@ -76,7 +78,9 @@ fn backup_then_verify_round_trips_with_real_robocopy_file_copy() {
     let file_copy = manifest.file_copy.as_ref().expect("file copy should have run");
     assert_eq!(file_copy.tool, "robocopy");
 
-    let backup_dir = latest_backup_dir(&work_root).expect("backup dir should exist");
+    let backup_dir = latest_backup_dir(&work_root)
+        .expect("backup dir should exist")
+        .expect("backup dir should exist");
     assert!(backup_dir.join("files").join("htdocs").join("index.php").is_file());
 
     let report = verify_backup(&backup_dir);

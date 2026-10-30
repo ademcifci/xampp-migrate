@@ -4,9 +4,10 @@ use std::path::{Path, PathBuf};
 
 use crate::discover::discover_with_password;
 use crate::hash::sha256_file;
-use crate::jobs::{mysqldump_database, robocopy_xampp_files};
+use crate::jobs::{mysqldump_database, robocopy_xampp_files_scoped};
 use crate::manifest::{BackupManifest, DatabaseExportRecord, FileCopySummary, WorkspaceLayout};
 
+#[derive(Clone)]
 pub struct BackupOptions {
     pub xampp_root: Option<PathBuf>,
     pub work_root: PathBuf,
@@ -16,38 +17,106 @@ pub struct BackupOptions {
     pub db_password: Option<String>,
 }
 
-pub fn run_backup(opts: BackupOptions) -> std::io::Result<BackupManifest> {
-    let source = opts.xampp_root.clone().map(Ok).unwrap_or_else(crate::discover::auto_detect_root)
+struct BackupSession {
+    install: crate::discover::XamppInstall,
+}
+
+fn begin_backup_session(opts: &BackupOptions) -> std::io::Result<BackupSession> {
+    let source = opts
+        .xampp_root
+        .clone()
+        .map(Ok)
+        .unwrap_or_else(crate::discover::auto_detect_root)
         .map_err(std::io::Error::other)?;
     crate::safety_io::separate(&source, &opts.work_root)?;
     let _production = crate::safety_io::operation_lock(&source)?;
     let _work = crate::safety_io::operation_lock(&opts.work_root)?;
-    let _operation = crate::work_root_guard::assert_independent_work_root_access(&opts.work_root, "run a backup")
-        .map_err(|e| std::io::Error::other(e.to_string()))?;
-    let layout = WorkspaceLayout::new(opts.work_root.clone());
-    layout.ensure_dirs()?;
-
-    let password = opts.db_password.clone().or_else(|| std::env::var("XAMPP_MIGRATE_DB_PASSWORD").ok());
+    let _operation = crate::work_root_guard::assert_independent_work_root_access(
+        &opts.work_root,
+        "run a backup",
+    )
+    .map_err(|e| std::io::Error::other(e.to_string()))?;
+    let password = opts
+        .db_password
+        .clone()
+        .or_else(|| std::env::var("XAMPP_MIGRATE_DB_PASSWORD").ok());
     let install = discover_with_password(Some(&source), password.as_deref()).map_err(|e| {
         std::io::Error::new(std::io::ErrorKind::NotFound, e.to_string())
     })?;
     if opts.databases.is_empty() {
         if let Some(error) = &install.database_discovery_error {
-            return Err(std::io::Error::other(format!("database discovery failed before backup: {error}")));
+            return Err(std::io::Error::other(format!(
+                "database discovery failed before backup: {error}"
+            )));
         }
     }
+    Ok(BackupSession { install })
+}
 
-    let work_root = opts.work_root.clone();
+/// New timestamped folder under `work_root/backups/`.
+pub fn new_backup_dir(work_root: &Path) -> std::io::Result<PathBuf> {
+    let layout = WorkspaceLayout::new(work_root.to_path_buf());
+    layout.ensure_dirs()?;
     let stamp = Utc::now().format("%Y%m%d-%H%M%S-%f");
     let backup_dir = layout.backups.join(stamp.to_string());
     std::fs::create_dir_all(&backup_dir)?;
-    let result = backup_into(&backup_dir, install, opts);
-    if result.is_err() && crate::jobs::cancel_requested() {
-        // A cancelled backup would otherwise become "latest" (it has the
-        // newest timestamp) and get picked up by verify/stage/overlay.
-        let _ = std::fs::remove_dir_all(&backup_dir);
-        clear_latest_backup_pointer_if(&work_root, &backup_dir);
+    Ok(backup_dir)
+}
+
+pub fn run_backup_databases(
+    opts: &BackupOptions,
+    backup_dir: &Path,
+) -> std::io::Result<BackupManifest> {
+    let session = begin_backup_session(opts)?;
+    let records = export_databases(backup_dir, &session.install, opts)?;
+    let existing_file_copy = BackupManifest::load(backup_dir)
+        .ok()
+        .and_then(|m| m.file_copy);
+    let manifest = build_manifest(backup_dir, session.install, opts, records, existing_file_copy);
+    manifest.save(backup_dir)?;
+    write_latest_backup_pointer(&opts.work_root, backup_dir)?;
+    Ok(manifest)
+}
+
+pub fn run_backup_files(opts: &BackupOptions, backup_dir: &Path) -> std::io::Result<BackupManifest> {
+    let session = begin_backup_session(opts)?;
+    if !backup_dir.is_dir() {
+        return Err(std::io::Error::other(format!(
+            "backup folder not found: {}",
+            backup_dir.display()
+        )));
     }
+    let mut manifest = match BackupManifest::load(backup_dir) {
+        Ok(m) => m,
+        Err(_) => build_manifest(backup_dir, session.install.clone(), opts, vec![], None),
+    };
+    if manifest.file_copy.is_some() && backup_dir.join("files").is_dir() {
+        return Ok(manifest);
+    }
+    let file_copy = copy_xampp_files(backup_dir, &session.install.root, &opts.work_root)?;
+    manifest.file_copy = Some(file_copy);
+    crate::jobs::report_progress("Building backup file inventory (hashing copied files)…");
+    crate::file_inventory::FileInventory::capture(&backup_dir.join("files"))?
+        .save(&backup_dir.join("file-inventory.json"))?;
+    manifest.save(backup_dir)?;
+    write_latest_backup_pointer(&opts.work_root, backup_dir)?;
+    Ok(manifest)
+}
+
+pub fn run_backup(opts: BackupOptions) -> std::io::Result<BackupManifest> {
+    let work_root = opts.work_root.clone();
+    let backup_dir = new_backup_dir(&work_root)?;
+    let result = if opts.skip_file_copy {
+        run_backup_databases(&opts, &backup_dir)
+    } else {
+        let files = run_backup_files(&opts, &backup_dir);
+        if files.is_err() && crate::jobs::cancel_requested() {
+            let _ = std::fs::remove_dir_all(&backup_dir);
+            clear_latest_backup_pointer_if(&work_root, &backup_dir);
+            return files;
+        }
+        files.and_then(|_| run_backup_databases(&opts, &backup_dir))
+    };
     result
 }
 
@@ -59,7 +128,18 @@ struct LatestBackupPointer {
     created_at: DateTime<Utc>,
 }
 
+fn backup_dir_within_work_root(work_root: &Path, backup_dir: &Path) -> std::io::Result<bool> {
+    let root = crate::safety_io::normalized(work_root)?;
+    let dir = crate::safety_io::normalized(backup_dir)?;
+    Ok(dir.starts_with(&root))
+}
+
 fn write_latest_backup_pointer(work_root: &Path, backup_dir: &Path) -> std::io::Result<()> {
+    if !backup_dir_within_work_root(work_root, backup_dir)? {
+        return Err(std::io::Error::other(
+            "backup folder must be inside the work folder",
+        ));
+    }
     let pointer = LatestBackupPointer {
         path: backup_dir.to_path_buf(),
         created_at: Utc::now(),
@@ -88,6 +168,9 @@ fn backup_from_pointer(work_root: &Path) -> Option<PathBuf> {
     let raw = std::fs::read_to_string(&path).ok()?;
     let pointer: LatestBackupPointer = serde_json::from_str(&raw).ok()?;
     let dir = pointer.path;
+    if !backup_dir_within_work_root(work_root, &dir).unwrap_or(false) {
+        return None;
+    }
     if dir.is_dir() && BackupManifest::path_in(&dir).is_file() {
         Some(dir)
     } else {
@@ -99,11 +182,11 @@ fn cancelled_io() -> std::io::Error {
     std::io::Error::other(crate::error::MigrateError::Cancelled.to_string())
 }
 
-fn backup_into(
+fn export_databases(
     backup_dir: &Path,
-    install: crate::discover::XamppInstall,
-    opts: BackupOptions,
-) -> std::io::Result<BackupManifest> {
+    install: &crate::discover::XamppInstall,
+    opts: &BackupOptions,
+) -> std::io::Result<Vec<DatabaseExportRecord>> {
     let backup_dir = backup_dir.to_path_buf();
     let sql_dir = backup_dir.join("sql");
     std::fs::create_dir_all(&sql_dir)?;
@@ -111,6 +194,7 @@ fn backup_into(
     let mut records = Vec::new();
     let password = opts
         .db_password
+        .clone()
         .or_else(|| std::env::var("XAMPP_MIGRATE_DB_PASSWORD").ok());
 
     let db_list = if opts.databases.is_empty() {
@@ -143,8 +227,6 @@ fn backup_into(
             });
             continue;
         }
-        // Database identifiers are not Windows filenames (colon/device
-        // names are possible). The manifest preserves the original name.
         let sql_file = sql_dir.join(format!("database-{i:04}.sql"));
         let dump_result = mysqldump_database(&install.root, &name, &sql_file, password.as_deref());
         match dump_result {
@@ -153,7 +235,10 @@ fn backup_into(
                 let sha256 = sha256_file(&sql_file)?;
                 records.push(DatabaseExportRecord {
                     name: name.clone(),
-                    sql_file: sql_file.strip_prefix(&backup_dir).unwrap_or(&sql_file).to_path_buf(),
+                    sql_file: sql_file
+                        .strip_prefix(&backup_dir)
+                        .unwrap_or(&sql_file)
+                        .to_path_buf(),
                     bytes,
                     sha256,
                     success: true,
@@ -173,51 +258,55 @@ fn backup_into(
             }
         }
     }
+    Ok(records)
+}
 
-    let file_copy = if opts.skip_file_copy {
-        None
-    } else {
-        let files_dest = backup_dir.join("files");
-        let log_path = backup_dir.join("robocopy.log");
-        let copy = robocopy_xampp_files(&install.root, &files_dest, &log_path)
-            .map_err(|e| std::io::Error::other(e.to_string()))?;
-        crate::jobs::require_robocopy_integrity(&copy, "backup file copy")
-            .map_err(|e| std::io::Error::other(e.to_string()))?;
-        Some(FileCopySummary {
-            tool: "robocopy".into(),
-            exit_code: copy.exit_code,
-            log_path: log_path
-                .strip_prefix(&backup_dir)
-                .unwrap_or(&log_path)
-                .to_path_buf(),
-            dirs_copied: copy.dirs_copied,
-            files_copied: copy.files_copied,
-            files_skipped: copy.files_skipped,
-            files_failed: copy.files_failed,
-        })
-    };
+fn copy_xampp_files(
+    backup_dir: &Path,
+    xampp_root: &Path,
+    work_root: &Path,
+) -> std::io::Result<FileCopySummary> {
+    let files_dest = backup_dir.join("files");
+    let log_path = backup_dir.join("robocopy.log");
+    let copy = robocopy_xampp_files_scoped(xampp_root, &files_dest, &log_path, Some(work_root))
+        .map_err(|e| std::io::Error::other(e.to_string()))?;
+    crate::jobs::require_robocopy_integrity(&copy, "backup file copy")
+        .map_err(|e| std::io::Error::other(e.to_string()))?;
+    Ok(FileCopySummary {
+        tool: "robocopy".into(),
+        exit_code: copy.exit_code,
+        log_path: log_path
+            .strip_prefix(backup_dir)
+            .unwrap_or(&log_path)
+            .to_path_buf(),
+        dirs_copied: copy.dirs_copied,
+        files_copied: copy.files_copied,
+        files_skipped: copy.files_skipped,
+        files_failed: copy.files_failed,
+    })
+}
 
-    let manifest = BackupManifest {
+fn build_manifest(
+    backup_dir: &Path,
+    install: crate::discover::XamppInstall,
+    opts: &BackupOptions,
+    records: Vec<DatabaseExportRecord>,
+    file_copy: Option<FileCopySummary>,
+) -> BackupManifest {
+    let _ = backup_dir;
+    BackupManifest {
         schema_version: BackupManifest::SCHEMA_VERSION,
         created_at: Utc::now(),
         xampp_root: install.root.clone(),
         install_snapshot: install,
         databases: records,
-        excluded_databases: opts.exclude_databases,
+        excluded_databases: opts.exclude_databases.clone(),
         file_copy,
         notes: vec![
             "mysql/data was excluded from file copy; use SQL exports for databases.".into(),
             "Production credentials are supplied in memory or through XAMPP_MIGRATE_DB_PASSWORD; never recorded in this manifest.".into(),
         ],
-    };
-
-    if manifest.file_copy.is_some() {
-        crate::file_inventory::FileInventory::capture(&backup_dir.join("files"))?
-            .save(&backup_dir.join("file-inventory.json"))?;
     }
-    manifest.save(&backup_dir)?;
-    write_latest_backup_pointer(&opts.work_root, &backup_dir)?;
-    Ok(manifest)
 }
 
 /// Rejects names that could escape `sql_dir` when joined into a file path
@@ -226,29 +315,63 @@ fn is_safe_db_name(name: &str) -> bool {
     !name.contains(['\\', '/']) && !name.contains("..") && !name.starts_with('-')
 }
 
-/// Picks the lexicographically-last entry under `work_root/backups/` as
-/// "latest" — correct only because `run_backup` always names that
-/// directory `%Y%m%d-%H%M%S` (zero-padded, fixed width), which sorts
-/// identically whether compared as strings or as timestamps. If that
-/// naming ever changes to something not sortable this way (or a backup
-/// folder is ever renamed/copied in by hand), this silently picks the
-/// wrong one instead of erroring.
-pub fn latest_backup_dir(work_root: &Path) -> Option<PathBuf> {
+/// How to pick a backup folder when `latest-backup.json` is missing or stale.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LatestBackupPolicy {
+    /// Only `work_root/latest-backup.json` when it points at a valid manifest.
+    PointerOnly,
+    /// Pointer first; otherwise exactly one manifest under `backups/`, or an error if ambiguous.
+    PreferPointer,
+}
+
+/// Resolves the latest backup directory. After every successful `run_backup`,
+/// `latest-backup.json` is authoritative; without it, only a single manifest
+/// folder under `backups/` is accepted — never lexicographic guessing.
+pub fn resolve_latest_backup(
+    work_root: &Path,
+    policy: LatestBackupPolicy,
+) -> std::io::Result<Option<PathBuf>> {
     if let Some(dir) = backup_from_pointer(work_root) {
-        return Some(dir);
+        return Ok(Some(dir));
     }
+    match policy {
+        LatestBackupPolicy::PointerOnly => Ok(None),
+        LatestBackupPolicy::PreferPointer => resolve_unique_backup_under_backups(work_root),
+    }
+}
+
+fn resolve_unique_backup_under_backups(work_root: &Path) -> std::io::Result<Option<PathBuf>> {
     let backups = work_root.join("backups");
     if !backups.is_dir() {
-        return None;
+        return Ok(None);
     }
-    let mut dirs: Vec<PathBuf> = std::fs::read_dir(backups)
-        .ok()?
+    let dirs: Vec<PathBuf> = std::fs::read_dir(&backups)?
         .filter_map(|e| e.ok())
         .map(|e| e.path())
-        .filter(|p| p.is_dir())
+        .filter(|p| p.is_dir() && BackupManifest::path_in(p).is_file())
         .collect();
-    dirs.sort();
-    dirs.pop()
+    match dirs.len() {
+        0 => Ok(None),
+        1 => Ok(Some(dirs[0].clone())),
+        n => Err(std::io::Error::other(format!(
+            "ambiguous backups: {n} folders under {} contain a manifest but {} is missing or stale; \
+             run backup again, pass an explicit backup path, or remove stray folders",
+            backups.display(),
+            LATEST_BACKUP_FILE
+        ))),
+    }
+}
+
+pub fn resolve_latest_backup_migrate(
+    work_root: &Path,
+    policy: LatestBackupPolicy,
+) -> crate::Result<Option<PathBuf>> {
+    resolve_latest_backup(work_root, policy).map_err(|e| crate::error::MigrateError::GateBlocked(e.to_string()))
+}
+
+/// Prefer-pointer resolution; errors when multiple manifest folders exist without a pointer.
+pub fn latest_backup_dir(work_root: &Path) -> std::io::Result<Option<PathBuf>> {
+    resolve_latest_backup(work_root, LatestBackupPolicy::PreferPointer)
 }
 
 #[cfg(test)]
@@ -279,7 +402,54 @@ mod tests {
             .unwrap();
         }
         write_latest_backup_pointer(&work, &pointed).unwrap();
-        assert_eq!(latest_backup_dir(&work).as_deref(), Some(pointed.as_path()));
+        assert_eq!(
+            latest_backup_dir(&work).ok().flatten().as_deref(),
+            Some(pointed.as_path())
+        );
+        let _ = std::fs::remove_dir_all(&work);
+    }
+
+    #[test]
+    fn ambiguous_backups_without_pointer_errors() {
+        let work = std::env::temp_dir().join(format!(
+            "xampp-migrate-test-ambiguous-backup-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let backups = work.join("backups");
+        for name in ["20260101-000000", "20260102-000000"] {
+            let dir = backups.join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(
+                BackupManifest::path_in(&dir),
+                r#"{"schema_version":1,"created_at":"2026-01-01T00:00:00Z","xampp_root":"C:\\xampp","install_snapshot":{"root":"C:\\xampp"},"databases":[],"excluded_databases":[],"notes":[]}"#,
+            )
+            .unwrap();
+        }
+        let err = latest_backup_dir(&work).expect_err("two manifests without pointer");
+        assert!(err.to_string().contains("ambiguous"), "{err}");
+        let _ = std::fs::remove_dir_all(&work);
+    }
+
+    #[test]
+    fn single_backup_without_pointer_is_accepted() {
+        let work = std::env::temp_dir().join(format!(
+            "xampp-migrate-test-single-backup-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let dir = work.join("backups").join("20260101-000000");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            BackupManifest::path_in(&dir),
+            r#"{"schema_version":1,"created_at":"2026-01-01T00:00:00Z","xampp_root":"C:\\xampp","install_snapshot":{"root":"C:\\xampp"},"databases":[],"excluded_databases":[],"notes":[]}"#,
+        )
+        .unwrap();
+        assert_eq!(latest_backup_dir(&work).ok().flatten().as_deref(), Some(dir.as_path()));
         let _ = std::fs::remove_dir_all(&work);
     }
 
@@ -303,5 +473,61 @@ mod tests {
     fn accepts_ordinary_database_names() {
         assert!(is_safe_db_name("wp_clone_test"));
         assert!(is_safe_db_name("a11ybytes"));
+    }
+
+    #[test]
+    fn latest_backup_pointer_outside_work_root_is_ignored() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let work = std::env::temp_dir().join(format!("xampp-migrate-test-pointer-outside-{nanos}"));
+        let inside = work.join("backups").join("20260101-000000");
+        let outside = std::env::temp_dir().join(format!("xampp-migrate-test-pointer-foreign-{nanos}"));
+        std::fs::create_dir_all(&inside).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        for dir in [&inside, &outside] {
+            std::fs::write(
+                BackupManifest::path_in(dir),
+                r#"{"schema_version":1,"created_at":"2026-01-01T00:00:00Z","xampp_root":"C:\\xampp","install_snapshot":{"root":"C:\\xampp"},"databases":[],"excluded_databases":[],"notes":[]}"#,
+            )
+            .unwrap();
+        }
+        let pointer = LatestBackupPointer {
+            path: outside.clone(),
+            created_at: Utc::now(),
+        };
+        std::fs::create_dir_all(&work).unwrap();
+        crate::safety_io::atomic_write(
+            &work.join(LATEST_BACKUP_FILE),
+            &serde_json::to_vec_pretty(&pointer).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            latest_backup_dir(&work).ok().flatten().as_deref(),
+            Some(inside.as_path()),
+            "foreign pointer should be ignored; unique in-work backup should win"
+        );
+        let _ = std::fs::remove_dir_all(&work);
+        let _ = std::fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn write_latest_backup_pointer_rejects_outside_work_root() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let work = std::env::temp_dir().join(format!("xampp-migrate-test-write-pointer-{nanos}"));
+        let outside = std::env::temp_dir().join(format!("xampp-migrate-test-write-foreign-{nanos}"));
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        let err = write_latest_backup_pointer(&work, &outside).unwrap_err();
+        assert!(
+            err.to_string().contains("inside the work folder"),
+            "{err}"
+        );
+        let _ = std::fs::remove_dir_all(&work);
+        let _ = std::fs::remove_dir_all(&outside);
     }
 }

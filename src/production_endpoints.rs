@@ -182,6 +182,71 @@ fn escape_ini_value(value: &str) -> String {
     value.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
+/// Password-only cnf; must be the first client option.
+///
+/// XAMPP `mysql.exe` / `mysqldump.exe` accept `--defaults-extra-file` for the
+/// client. `--defaults-file` is for `mysqld.exe` only and yields "unknown option"
+/// on the interactive client.
+pub(crate) fn push_mysql_password_extra_file_first(
+    command: &mut std::process::Command,
+    path: &Path,
+) {
+    let path = path.display().to_string().replace('\\', "/");
+    command.arg(format!("--defaults-extra-file={path}"));
+}
+
+/// Redacted command line for operator-facing errors (password file paths hidden).
+pub fn mysql_client_invocation_redacted(command: &std::process::Command) -> String {
+    let program = command.get_program().to_string_lossy();
+    let args: Vec<String> = command
+        .get_args()
+        .map(|arg| {
+            let s = arg.to_string_lossy();
+            if s.contains("xampp-migrate-mysql-") && s.ends_with(".cnf") {
+                return "<password.cnf>".into();
+            }
+            if s.starts_with("--defaults-extra-file=") || s.starts_with("--defaults-file=") {
+                return if s.starts_with("--defaults-extra-file=") {
+                    "--defaults-extra-file=<password.cnf>".into()
+                } else {
+                    "--defaults-file=<password.cnf>".into()
+                };
+            }
+            s.into_owned()
+        })
+        .collect();
+    format!("{} {}", program, args.join(" "))
+}
+
+pub(crate) fn maybe_log_mysql_client_failure(
+    command: &std::process::Command,
+    stdout: &str,
+    stderr: &str,
+) {
+    if std::env::var("XAMPP_MIGRATE_MYSQL_DEBUG")
+        .ok()
+        .filter(|v| v == "1")
+        .is_none()
+    {
+        return;
+    }
+    let log_path = std::env::temp_dir().join("xampp-migrate-mysql-client.log");
+    let body = format!(
+        "invocation: {}\nstdout:\n{}\nstderr:\n{}\n---\n",
+        mysql_client_invocation_redacted(command),
+        stdout,
+        stderr
+    );
+    use std::io::Write;
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&log_path)
+    {
+        let _ = file.write_all(body.as_bytes());
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EndpointConfidence {
     pub apache_config_found: bool,
@@ -284,22 +349,24 @@ pub fn configure_client(
     } else {
         endpoint.host.to_string()
     };
+    command.env_remove("MYSQL_PWD");
+    let defaults = if let Some(password) = password {
+        let path = MysqlClientDefaults::write(password)
+            .map_err(|e| crate::MigrateError::Other(e.to_string()))?;
+        push_mysql_password_extra_file_first(command, path.path());
+        // Do not pass `--no-defaults` here: it disables `--defaults-extra-file` on
+        // MariaDB/MySQL clients and breaks password-only cnf files.
+        Some(path)
+    } else {
+        command.arg("--no-defaults");
+        None
+    };
     command.args([
-        "--no-defaults",
         "--protocol=tcp",
         &format!("--host={host}"),
         &format!("--port={}", endpoint.port),
         "--user=root",
     ]);
-    command.env_remove("MYSQL_PWD");
-    let defaults = if let Some(password) = password {
-        let path = MysqlClientDefaults::write(password)
-            .map_err(|e| crate::MigrateError::Other(e.to_string()))?;
-        command.arg(format!("--defaults-extra-file={}", path.path.display()));
-        Some(path)
-    } else {
-        None
-    };
     Ok(defaults)
 }
 

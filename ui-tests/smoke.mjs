@@ -458,7 +458,8 @@ async function autopilotMock(cmd, args, state) {
   });
   const tasks = [
     { id: "audit", title: "Audit the current install" },
-    { id: "backup", title: "Back up databases and files" },
+    { id: "backup_files", title: "Copy XAMPP files (excluding mysql/data)" },
+    { id: "backup_databases", title: "Export databases to SQL" },
     { id: "apache_smoke_test", title: "Check the test web server responds" },
     { id: "pause_for_manual_testing", title: "Wait while you try the sites on the test stack" },
   ];
@@ -505,7 +506,7 @@ async function autopilotMock(cmd, args, state) {
     downtime_estimate: runState === "ready_for_review" ? { estimated_seconds: 250, note: "Rough." } : null,
     cutover: state.cutover ?? null,
   });
-  const prepared = () => makeRun("ready_for_review", ["done", "done", "done", "skipped"]);
+  const prepared = () => makeRun("ready_for_review", ["done", "done", "done", "done", "skipped"]);
   const smokeOk = { apache_smoke_test: "Test web server answered at http://127.0.0.1:8080/" };
   const emit = (payload) =>
     window.__callbacks?.[state.progressHandler]?.({ event: "job-progress", id: 1, payload });
@@ -567,21 +568,21 @@ async function autopilotMock(cmd, args, state) {
       if (state.blockUntilCancel) {
         // Like the real command: runs until cancel_job flips the flag.
         while (!state.cancelled) await new Promise((r) => setTimeout(r, 50));
-        state.currentRun = makeRun("cancelled", ["done", "cancelled", "pending", "pending"]);
+        state.currentRun = makeRun("cancelled", ["done", "cancelled", "pending", "pending", "pending"]);
         throw new Error("cancelled");
       }
-      state.currentRun = makeRun("ready_for_review", ["done", "done", "done", "skipped"], smokeOk);
+      state.currentRun = makeRun("ready_for_review", ["done", "done", "done", "done", "skipped"], smokeOk);
       return state.currentRun;
     case "cancel_job":
       state.cancelled = true;
       return true;
     case "autopilot_resume":
       state.resumeArgs = args;
-      state.currentRun = makeRun("paused_for_tests", ["done", "done", "done", "pending"], smokeOk);
+      state.currentRun = makeRun("paused_for_tests", ["done", "done", "done", "done", "pending"], smokeOk);
       return state.currentRun;
     case "autopilot_continue_after_tests":
       state.continued = true;
-      state.currentRun = makeRun("ready_for_review", ["done", "done", "done", "done"], smokeOk);
+      state.currentRun = makeRun("ready_for_review", ["done", "done", "done", "done", "done"], smokeOk);
       return state.currentRun;
     case "autopilot_list_cutover_tasks":
       return cutoverTasks;
@@ -745,6 +746,8 @@ async function testAutopilotClickThrough(browser) {
   await page.waitForTimeout(300);
   check("Next goes to Options", (await apTitle(page)) === "Options");
   check("found databases are offered, all ticked", (await page.$$eval('input[name="ap-db"]', (b) => b.filter((x) => x.checked).length)) === 2);
+  await page.click("#ap-scan-wp");
+  await page.waitForTimeout(300);
   check("catalog WordPress site ticked by default", await page.isChecked("#ap-wp-blog"));
   check("site outside the catalog can't be chosen", await page.isDisabled("#ap-wp-legacy"));
   check("pause for testing is on by default", await page.isChecked("#ap-keep-test-stack"));
@@ -805,16 +808,16 @@ async function testAutopilotCancelAndResume(browser) {
 
   check("preparing page shown", (await apTitle(page)) === "Preparing");
   check("progress row shown while preparing", await page.isVisible("#ap-job-row"));
-  check("progress text follows the job", (await page.textContent("#ap-job-progress")).includes("Back up databases and files"));
-  check("the running task is marked", (await page.textContent("#ap-tasks li[aria-current=step]"))?.includes("Back up databases"));
-  check("task change announced", (await page.textContent("#ap-live")).includes("Task 2 of 4"));
+  check("progress text follows the job", (await page.textContent("#ap-job-progress")).includes("Export databases to SQL"));
+  check("the running task is marked", (await page.textContent("#ap-tasks li[aria-current=step]"))?.includes("Export databases"));
+  check("task change announced", (await page.textContent("#ap-live")).includes("Task 2 of 5"));
   check("cancel enabled while busy", await page.isEnabled("#ap-cancel"));
   check("other controls disabled while busy", await page.isDisabled("#ap-change-mode"));
 
   await page.click("#ap-cancel");
   await page.waitForTimeout(500);
   check("progress row hidden after cancel", await page.isHidden("#ap-job-row"));
-  check("cancel explained", (await page.textContent("#ap-run-outcome-text")).includes("cancelled during “Back up databases and files”"));
+  check("cancel explained", (await page.textContent("#ap-run-outcome-text")).includes("cancelled during “Export databases to SQL”"));
   check("focus moves to the outcome", (await focusedId(page)) === "ap-run-outcome-text");
   check("controls re-enabled after the job", await page.isEnabled("#ap-retry"));
 
@@ -838,12 +841,12 @@ async function testAutopilotCancelAndResume(browser) {
 async function testAutopilotResumeOnLaunch(browser) {
   console.log("Automatic upgrade: an existing run opens on launch");
   const page = await openAutopilotPage(browser, {
-    launchRun: ["failed", ["done", "failed", "pending", "pending"], { backup: "2 database export(s) failed" }],
+    launchRun: ["failed", ["done", "failed", "pending", "pending", "pending"], { backup_databases: "2 database export(s) failed" }],
   });
 
   check("mode chooser skipped", await page.isHidden("#mode-app"));
   check("resume page shown", (await apTitle(page)) === "Resume the upgrade");
-  check("resume explains where it stopped", (await page.textContent("#ap-resume-text")).includes("stopped at “Back up databases and files”: 2 database export(s) failed"));
+  check("resume explains where it stopped", (await page.textContent("#ap-resume-text")).includes("stopped at “Export databases to SQL”: 2 database export(s) failed"));
 
   await page.fill("#ap-resume-password", "secret");
   await page.click("#ap-resume");
@@ -857,7 +860,7 @@ async function testAutopilotResumeOnLaunch(browser) {
 async function testTestSiteThatWontStart(browser) {
   console.log("Automatic upgrade: the test site won't start");
   const page = await openAutopilotPage(browser, {
-    launchRun: ["paused_for_tests", ["done", "done", "done", "pending"]],
+    launchRun: ["paused_for_tests", ["done", "done", "done", "done", "pending"]],
     siteFails: true,
   });
   check("a paused run reopens on the test page", (await apTitle(page)) === "Try the test copy");
@@ -873,7 +876,7 @@ async function testTestSiteThatWontStart(browser) {
 }
 
 // Opens straight on page 9: a run that finished preparation.
-const readyRun = { launchRun: ["ready_for_review", ["done", "done", "done", "skipped"]] };
+const readyRun = { launchRun: ["ready_for_review", ["done", "done", "done", "done", "skipped"]] };
 
 async function testUpgradeConfirmation(browser) {
   console.log("Automatic upgrade: confirm page, administrator rights, typed confirmation");

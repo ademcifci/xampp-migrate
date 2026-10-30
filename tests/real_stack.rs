@@ -180,7 +180,9 @@ fn real_export_fresh_import_credentials_rehearsal_and_restart() {
     .unwrap();
     assert_eq!(manifest.databases.len(), 1);
     assert!(manifest.databases[0].success);
-    let backup = xampp_migrate::backup::latest_backup_dir(&work).unwrap();
+    let backup = xampp_migrate::backup::latest_backup_dir(&work)
+        .unwrap()
+        .expect("backup dir should exist");
     assert!(xampp_migrate::verify::verify_backup(&backup)
         .errors
         .is_empty());
@@ -219,7 +221,7 @@ fn real_export_fresh_import_credentials_rehearsal_and_restart() {
         extra_health_urls: vec![],
     });
     for record in &mut run.tasks {
-        if record.task == PrepareTask::Backup {
+        if record.task == PrepareTask::BackupDatabases {
             record.status = TaskStatus::Done;
             record.output = serde_json::json!({"backup_dir":backup});
         }

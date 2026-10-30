@@ -58,7 +58,6 @@ pub fn run() {
             commands::run_config_package,
             commands::run_service_backup,
             commands::run_port_check,
-            commands::run_cutover_execute,
             commands::cutover_automation_policy_cmd,
             commands::suggest_rollback_path,
             commands::cutover_wizard_get_health_probe_urls,

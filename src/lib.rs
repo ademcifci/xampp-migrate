@@ -52,6 +52,8 @@ pub fn default_work_root() -> PathBuf {
     PathBuf::from(r"C:\xampp-migrate-work")
 }
 
+pub use backup::{LatestBackupPolicy, resolve_latest_backup, resolve_latest_backup_migrate};
 pub use path_defaults::{
     default_config_target_root, default_rollback_root, resolve_rollback_root,
+    suggest_rollback_root,
 };

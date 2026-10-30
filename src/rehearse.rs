@@ -102,7 +102,7 @@ pub fn run_rehearsal(opts: RehearseOptions) -> Result<RehearsalReport> {
         ));
     }
 
-    if let Some(dir) = latest_backup_dir(&opts.work_root) {
+    if let Ok(Some(dir)) = latest_backup_dir(&opts.work_root) {
         let v = verify_backup(&dir);
         checks.push(check(
             "Latest backup verify",

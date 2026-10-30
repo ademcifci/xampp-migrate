@@ -12,8 +12,7 @@ use xampp_migrate::audit::{run_audit_with_password, write_audit_report};
 use xampp_migrate::backup::{run_backup, BackupOptions, latest_backup_dir};
 use xampp_migrate::config_pack::{build_config_package, ConfigPackageOptions};
 use xampp_migrate::cutover::{
-    build_plan, cutover_automation_policy, execute_cutover, run_backup_services, run_gates,
-    CutoverOptions,
+    build_plan, cutover_automation_policy, run_backup_services, run_gates, CutoverOptions,
 };
 use xampp_migrate::cutover_wizard::{
     acknowledge_weak_health_baseline, ensure_session, list_step_descriptions, load_session,
@@ -71,6 +70,13 @@ pub(crate) async fn run_job<T: Send + 'static>(
         *current = None;
     }
     result?
+}
+
+pub(crate) fn require_no_background_job(state: &AppState) -> Result<(), String> {
+    if state.current_job.lock().unwrap().is_some() {
+        return Err("another operation is already running; wait for it to finish or cancel it".into());
+    }
+    Ok(())
 }
 
 /// True if a running job was asked to stop. It stops at its next
@@ -131,14 +137,18 @@ fn resolve_backup_dir(work_root: &Path, backup_path: Option<String>) -> Result<P
             return Ok(pb);
         }
     }
-    latest_backup_dir(work_root)
-        .ok_or_else(|| "no backup folder; pick a backup path or run backup first".to_string())
+    match latest_backup_dir(work_root) {
+        Ok(Some(dir)) => Ok(dir),
+        Ok(None) => Err("no backup folder; pick a backup path or run backup first".to_string()),
+        Err(e) => Err(e.to_string()),
+    }
 }
 
 fn cutover_opts(state: &AppState) -> Result<CutoverOptions, String> {
     let s = state.settings.lock().unwrap().clone();
     let production = production_root(state)?;
-    let rollback = xampp_migrate::resolve_rollback_root(Path::new(&s.rollback_root), &production);
+    let rollback =
+        xampp_migrate::resolve_rollback_root(Path::new(&s.rollback_root), &production).map_err(map_err)?;
     Ok(CutoverOptions {
         work_root: PathBuf::from(&s.work_root),
         production_root: production,
@@ -162,6 +172,7 @@ pub fn get_settings(state: State<AppState>) -> AppSettings {
 
 #[tauri::command]
 pub fn set_settings(state: State<AppState>, settings: AppSettings) -> Result<(), String> {
+    require_no_background_job(&state)?;
     *state.settings.lock().unwrap() = settings.clone();
     settings_store::save(&settings.work_root, &settings)?;
     settings_store::save_last_work_root(&settings.work_root);
@@ -445,6 +456,7 @@ pub async fn run_backup_cmd(
         })
         .map_err(|e| e.to_string())?;
         let dir = latest_backup_dir(&PathBuf::from(&s.work_root))
+            .map_err(|e| e.to_string())?
             .map(|d| d.display().to_string())
             .unwrap_or_default();
         let failed_exports = manifest.databases.iter().filter(|d| !d.success).count();
@@ -469,7 +481,9 @@ pub async fn run_backup_cmd(
 
 #[tauri::command]
 pub fn run_latest_backup_path(state: State<AppState>) -> Result<Option<String>, String> {
-    Ok(latest_backup_dir(&state.work_root()).map(|p| p.display().to_string()))
+    Ok(latest_backup_dir(&state.work_root())
+        .map_err(|e| e.to_string())?
+        .map(|p| p.display().to_string()))
 }
 
 #[tauri::command]
@@ -728,13 +742,18 @@ pub async fn run_wordpress_readiness(
 }
 
 #[tauri::command]
-pub fn run_wordpress_init_catalog(state: State<AppState>) -> Result<String, String> {
+pub async fn run_wordpress_init_catalog(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
     let work = state.work_root();
-    let catalog = load_catalog(&work);
-    let path = work.join("wordpress-rollout-catalog.json");
-    let json = serde_json::to_string_pretty(&catalog).map_err(|e| e.to_string())?;
-    std::fs::write(&path, json).map_err(|e| e.to_string())?;
-    Ok(path.display().to_string())
+    run_job(app, &state, move || {
+        let catalog = load_catalog(&work);
+        let path = work.join("wordpress-rollout-catalog.json");
+        xampp_migrate::wordpress_rollout::save_catalog(&work, &catalog).map_err(|e| e.to_string())?;
+        Ok(path.display().to_string())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -887,11 +906,6 @@ pub fn run_port_check() -> Vec<PortStatus> {
         .collect()
 }
 
-#[tauri::command]
-pub fn run_cutover_execute(state: State<AppState>, approve: bool) -> Result<(), String> {
-    execute_cutover(&cutover_opts(&state)?, approve).map_err(map_err)
-}
-
 #[derive(Serialize)]
 pub struct CutoverPolicyResult {
     pub decision: String,
@@ -979,22 +993,28 @@ pub fn cutover_wizard_get_session(
 }
 
 #[tauri::command]
-pub fn cutover_wizard_start(state: State<AppState>) -> Result<serde_json::Value, String> {
+pub async fn cutover_wizard_start(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<serde_json::Value, String> {
     let s = state.settings.lock().unwrap().clone();
     let prod = production_root(&state)?;
-    let rollback = xampp_migrate::resolve_rollback_root(Path::new(&s.rollback_root), &prod);
-    let session = start_session(
-        PathBuf::from(&s.work_root),
-        prod,
-        s.staged_version.clone(),
-        rollback,
-        s.preserve_promote_acls,
-    )
-    .map_err(map_err)?;
-    // A new session invalidates any authorization (it's bound to the old
-    // session's creation time anyway); clear it so the UI says so.
+    let session = run_job(app, &state, move || {
+        let rollback =
+            xampp_migrate::resolve_rollback_root(Path::new(&s.rollback_root), &prod).map_err(map_err)?;
+        let session = start_session(
+            PathBuf::from(&s.work_root),
+            prod,
+            s.staged_version.clone(),
+            rollback,
+            s.preserve_promote_acls,
+        )
+        .map_err(map_err)?;
+        serde_json::to_value(&session).map_err(|e| e.to_string())
+    })
+    .await?;
     *state.authorization.lock().unwrap() = None;
-    serde_json::to_value(&session).map_err(|e| e.to_string())
+    Ok(session)
 }
 
 // Async + run_job: wizard steps can run for minutes (copies, service
@@ -1065,6 +1085,7 @@ pub fn cutover_wizard_authorize(
     state: State<AppState>,
     typed_path: String,
 ) -> Result<serde_json::Value, String> {
+    require_no_background_job(&state)?;
     let session = ensure_session(&state.work_root()).map_err(map_err)?;
     let auth = ProductionAuthorization::by_confirmation(&typed_path, &session).map_err(map_err)?;
     *state.authorization.lock().unwrap() = Some(auth);
@@ -1087,17 +1108,22 @@ pub fn cutover_wizard_set_health_probe_urls(
     state: State<AppState>,
     urls: Vec<String>,
 ) -> Result<(), String> {
+    require_no_background_job(&state)?;
     xampp_migrate::health::save_extra_health_urls(&state.work_root(), &urls).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub fn cutover_wizard_acknowledge_weak_baseline(
-    state: State<AppState>,
+pub async fn cutover_wizard_acknowledge_weak_baseline(
+    app: AppHandle,
+    state: State<'_, AppState>,
 ) -> Result<serde_json::Value, String> {
     let work = state.work_root();
-    let mut session = ensure_session(&work).map_err(map_err)?;
-    acknowledge_weak_health_baseline(&mut session).map_err(map_err)?;
-    serde_json::to_value(&session).map_err(|e| e.to_string())
+    run_job(app, &state, move || {
+        let mut session = ensure_session(&work).map_err(map_err)?;
+        acknowledge_weak_health_baseline(&mut session).map_err(map_err)?;
+        serde_json::to_value(&session).map_err(|e| e.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -1114,10 +1140,16 @@ pub fn relaunch_elevated(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn cutover_wizard_write_profile(state: State<AppState>) -> Result<String, String> {
+pub async fn cutover_wizard_write_profile(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
     let work = state.work_root();
-    let path = write_default_profile(&work).map_err(map_err)?;
-    Ok(path.display().to_string())
+    run_job(app, &state, move || {
+        let path = write_default_profile(&work).map_err(map_err)?;
+        Ok(path.display().to_string())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -1132,6 +1164,7 @@ pub fn break_work_root_lock_cmd(
     force: bool,
     lock_file: Option<String>,
 ) -> Result<serde_json::Value, String> {
+    require_no_background_job(&state)?;
     let removed = xampp_migrate::work_root_guard::break_work_root_lock(
         &state.work_root(),
         lock_file.as_deref(),
@@ -1194,7 +1227,13 @@ mod tests {
     #[test]
     fn resolve_backup_dir_falls_back_to_latest_when_path_is_blank_or_absent() {
         let work_root = temp_dir("resolve-backup-latest");
-        std::fs::create_dir_all(work_root.join("backups").join("20260101-000000")).unwrap();
+        let backup = work_root.join("backups").join("20260101-000000");
+        std::fs::create_dir_all(&backup).unwrap();
+        std::fs::write(
+            backup.join("backup-manifest.json"),
+            r#"{"schema_version":1,"created_at":"2026-01-01T00:00:00Z","xampp_root":"C:\\xampp","install_snapshot":{"root":"C:\\xampp"},"databases":[],"excluded_databases":[],"notes":[]}"#,
+        )
+        .unwrap();
         let resolved = resolve_backup_dir(&work_root, None).unwrap();
         assert_eq!(resolved, work_root.join("backups").join("20260101-000000"));
 

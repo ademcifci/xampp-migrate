@@ -9,7 +9,7 @@ use crate::error::{MigrateError, Result};
 use crate::stage::staged_xampp_root;
 
 use super::prepare::{PrepareExecutor, PrepareTask, TaskResult};
-use super::run::{AutopilotRun, DowntimeEstimate, Secrets};
+use super::run::{assembled_wordpress_sites, AutopilotRun, DowntimeEstimate, Secrets};
 
 /// Fixed allowance for stopping and starting both services.
 const SERVICE_STOP_START_SECS: u64 = 90;
@@ -22,6 +22,16 @@ fn done(message: impl Into<String>, output: serde_json::Value) -> Result<TaskRes
         message: message.into(),
         output,
         skipped: false,
+        blocked: false,
+    })
+}
+
+fn blocked(message: impl Into<String>, output: serde_json::Value) -> Result<TaskResult> {
+    Ok(TaskResult {
+        message: message.into(),
+        output,
+        skipped: false,
+        blocked: true,
     })
 }
 
@@ -30,10 +40,34 @@ fn io(e: std::io::Error) -> MigrateError {
 }
 
 fn backup_dir(run: &AutopilotRun) -> Result<PathBuf> {
-    run.output_of(PrepareTask::Backup)["backup_dir"]
-        .as_str()
-        .map(PathBuf::from)
-        .ok_or_else(|| MigrateError::Other("backup task has no recorded backup folder".into()))
+    backup_dir_from_run(run)
+}
+
+fn backup_dir_from_run(run: &AutopilotRun) -> Result<PathBuf> {
+    for task in [PrepareTask::BackupFiles, PrepareTask::BackupDatabases] {
+        if let Some(path) = run.output_of(task).get("backup_dir").and_then(|v| v.as_str()) {
+            return Ok(PathBuf::from(path));
+        }
+    }
+    Err(MigrateError::Other(
+        "backup tasks have no recorded backup folder".into(),
+    ))
+}
+
+fn backup_options(run: &AutopilotRun, secrets: &Secrets) -> crate::backup::BackupOptions {
+    let i = &run.inputs;
+    let password = secrets
+        .db_password
+        .clone()
+        .or_else(|| std::env::var("XAMPP_MIGRATE_DB_PASSWORD").ok());
+    crate::backup::BackupOptions {
+        xampp_root: Some(i.production_root.clone()),
+        work_root: i.work_root.clone(),
+        databases: i.databases.clone(),
+        exclude_databases: i.exclude_databases.clone(),
+        skip_file_copy: false,
+        db_password: password,
+    }
 }
 
 fn preview_dir(run: &AutopilotRun) -> PathBuf {
@@ -114,35 +148,54 @@ impl PrepareExecutor for RealExecutor {
                 let path = plan.save(work).map_err(io)?;
                 done("Plan written", json!({ "plan_path": path }))
             }
-            PrepareTask::Backup => {
-                let manifest = crate::backup::run_backup(crate::backup::BackupOptions {
-                    xampp_root: Some(prod.clone()),
-                    work_root: work.clone(),
-                    databases: i.databases.clone(),
-                    exclude_databases: i.exclude_databases.clone(),
-                    skip_file_copy: false,
-                    db_password: password,
-                })
-                .map_err(io)?;
-                let dir = crate::backup::latest_backup_dir(work)
-                    .ok_or_else(|| MigrateError::Other("backup folder missing after backup".into()))?;
-                let failed: Vec<&str> = manifest
+            PrepareTask::BackupDatabases => {
+                let opts = backup_options(run, secrets);
+                let dir = backup_dir_from_run(run)?;
+                let manifest = crate::backup::run_backup_databases(&opts, &dir).map_err(io)?;
+                let failed: Vec<String> = manifest
                     .databases
                     .iter()
                     .filter(|d| !d.success)
-                    .map(|d| d.name.as_str())
+                    .map(|d| d.name.clone())
                     .collect();
+                let output = json!({
+                    "backup_dir": dir,
+                    "failed_exports": failed,
+                });
+                let ok = failed.len();
+                let message = format!(
+                    "{} database(s) exported, {} failed",
+                    manifest.databases.len() - ok,
+                    ok
+                );
                 if !failed.is_empty() && !i.allow_partial_backup {
-                    return Err(MigrateError::GateBlocked(format!(
-                        "{} database export(s) failed ({}); see {}",
-                        failed.len(),
-                        failed.join(", "),
-                        dir.display()
-                    )));
+                    return blocked(
+                        format!(
+                            "{} database export(s) failed ({}); see {}",
+                            failed.len(),
+                            failed.join(", "),
+                            dir.display()
+                        ),
+                        output,
+                    );
                 }
+                done(message, output)
+            }
+            PrepareTask::BackupFiles => {
+                let opts = backup_options(run, secrets);
+                let dir = match backup_dir_from_run(run) {
+                    Ok(d) => d,
+                    Err(_) => crate::backup::new_backup_dir(work).map_err(io)?,
+                };
+                let manifest = crate::backup::run_backup_files(&opts, &dir).map_err(io)?;
+                let fc = manifest.file_copy.as_ref();
                 done(
-                    format!("{} database(s) exported, {} failed", manifest.databases.len() - failed.len(), failed.len()),
-                    json!({ "backup_dir": dir, "failed_exports": failed }),
+                    format!(
+                        "Copied {} file(s) under {}",
+                        fc.and_then(|c| c.files_copied).unwrap_or(0),
+                        dir.display()
+                    ),
+                    json!({ "backup_dir": dir }),
                 )
             }
             PrepareTask::VerifyBackup => {
@@ -221,54 +274,183 @@ impl PrepareExecutor for RealExecutor {
             }
             PrepareTask::AssembleTestSites => {
                 crate::apache_smoke::stop_test_apache(work)?;
-                let pending = work.join("test-sites-pending");
-                for site in &i.wordpress_sites {
-                    if site.is_empty() || !site.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
-                        return Err(MigrateError::GateBlocked("selected site needs a supported catalog folder name".into()));
-                    }
-                    let source = backup_dir(run)?.join("files/htdocs").join(site);
-                    if !source.join("wp-config.php").is_file() { return Err(MigrateError::GateBlocked(format!("selected site {site} is missing from this run's backup"))); }
-                    let destination = pending.join(site);
-                    let log = work.join("reports").join(format!("test-site-{site}.log"));
-                    crate::jobs::robocopy_mirror_scoped(&source, &destination, &log, Some(work))?;
-                }
-                done(format!("Copied {} selected test site(s)", i.wordpress_sites.len()), json!({"sites": i.wordpress_sites}))
-            }
-            PrepareTask::ApacheSmokeTest => {
-                let result = crate::apache_smoke::apache_smoke_test(work, version)?;
-                if !result.body_matches {
-                    return Err(MigrateError::GateBlocked(format!(
-                        "the test web server at {} didn't return the expected page",
-                        result.url
-                    )));
-                }
-                done(format!("Test web server answered at {}", result.url), serde_json::to_value(&result)?)
-            }
-            PrepareTask::WordPressRehearsal => {
                 if i.wordpress_sites.is_empty() {
                     return Ok(TaskResult {
                         message: "No WordPress sites selected".into(),
-                        output: serde_json::Value::Null,
+                        output: json!({ "assembled": [], "skipped": [] }),
                         skipped: true,
+                        blocked: false,
                     });
                 }
-                let mut sites = Vec::new();
+                let pending = work.join("test-sites-pending");
+                let htdocs_backup = backup_dir(run)?.join("files/htdocs");
+                let mut assembled = Vec::new();
+                let mut skipped = Vec::new();
                 for site in &i.wordpress_sites {
                     crate::jobs::check_cancelled()?;
-                    crate::jobs::report_progress(&format!("Rehearsing WordPress site {site}"));
-                    let db = crate::wordpress_rollout::configure_site_db(work, version, site, true, password.as_deref())?;
-                    let http = crate::wordpress_rollout::prepare_rollout_http(work, version, site, true)?;
-                    let site_root = staged_xampp_root(work, version).join("htdocs").join(site);
-                    let pending = work.join("test-sites-pending").join(site);
-                    crate::jobs::robocopy_mirror_scoped(
-                        &pending,
-                        &site_root,
-                        &work.join("reports").join(format!("publish-test-{site}.log")),
-                        Some(work),
-                    )?;
-                    sites.push(json!({ "site": site, "configure_db": db, "prepare_http": http }));
+                    let destination = pending.join(site);
+                    if destination.join("wp-config.php").is_file() {
+                        assembled.push(site.clone());
+                        continue;
+                    }
+                    if let Err(e) = crate::wordpress_rollout::validate_site_folder_name(site) {
+                        skipped.push(json!({ "site": site, "reason": e.to_string() }));
+                        continue;
+                    }
+                    let source = match crate::discover::wp_site_root_relative(&htdocs_backup, site) {
+                        Some(rel) => htdocs_backup.join(rel),
+                        None => {
+                            let expected = htdocs_backup.join(site).join("wp-config.php");
+                            let hint = if !htdocs_backup.is_dir() {
+                                "the backup has no files/htdocs tree (file copy may be incomplete)"
+                            } else if htdocs_backup.join(site).is_dir() {
+                                "the folder is present but no wp-config.php was found under it in the backup"
+                            } else {
+                                "that top-level folder is not in the backup"
+                            };
+                            skipped.push(json!({
+                                "site": site,
+                                "reason": format!(
+                                    "missing from backup (looked under {}; {})",
+                                    expected.display(),
+                                    hint
+                                ),
+                            }));
+                            continue;
+                        }
+                    };
+                    if !source.join("wp-config.php").is_file() {
+                        skipped.push(json!({
+                            "site": site,
+                            "reason": format!(
+                                "missing wp-config.php in backup at {}",
+                                source.join("wp-config.php").display()
+                            ),
+                        }));
+                        continue;
+                    }
+                    let log = work.join("reports").join(format!("test-site-{site}.log"));
+                    match crate::jobs::robocopy_mirror_scoped(&source, &destination, &log, Some(work)) {
+                        Ok(_) => assembled.push(site.clone()),
+                        Err(e) => skipped.push(json!({ "site": site, "reason": e.to_string() })),
+                    }
                 }
-                done(format!("Rehearsed {} site(s)", sites.len()), json!({ "sites": sites }))
+                let output = json!({ "assembled": assembled, "skipped": skipped });
+                if assembled.is_empty() {
+                    return blocked(
+                        format!(
+                            "could not copy any of the {} selected WordPress site(s) from the backup",
+                            i.wordpress_sites.len()
+                        ),
+                        output,
+                    );
+                }
+                let message = if skipped.is_empty() {
+                    format!("Copied {} selected test site(s)", assembled.len())
+                } else {
+                    let names: Vec<String> = skipped
+                        .iter()
+                        .filter_map(|s| s.get("site").and_then(|v| v.as_str()).map(str::to_string))
+                        .collect();
+                    format!(
+                        "Copied {} of {} selected test site(s); skipped: {}",
+                        assembled.len(),
+                        i.wordpress_sites.len(),
+                        names.join(", ")
+                    )
+                };
+                done(message, output)
+            }
+            PrepareTask::ApacheSmokeTest => {
+                let result = crate::apache_smoke::apache_smoke_test(work, version)?;
+                if result.body_matches {
+                    return done(
+                        format!("Test web server answered at {}", result.url),
+                        serde_json::to_value(&result)?,
+                    );
+                }
+                let detail = result
+                    .detail
+                    .clone()
+                    .unwrap_or_else(|| format!("the test web server at {} didn't return the expected page", result.url));
+                if !assembled_wordpress_sites(run).is_empty() {
+                    return done(
+                        format!(
+                            "Smoke file check failed ({detail}); continuing — WordPress rehearsal will exercise the real site URLs"
+                        ),
+                        serde_json::to_value(&result)?,
+                    );
+                }
+                return Err(MigrateError::GateBlocked(detail));
+            }
+            PrepareTask::WordPressRehearsal => {
+                let targets = assembled_wordpress_sites(run);
+                if targets.is_empty() {
+                    return Ok(TaskResult {
+                        message: "No WordPress sites to rehearse".into(),
+                        output: json!({ "rehearsed": [], "skipped": [] }),
+                        skipped: true,
+                        blocked: false,
+                    });
+                }
+                let total = targets.len();
+                let mut rehearsed = Vec::new();
+                let mut skipped = Vec::new();
+                let mut sites = Vec::new();
+                for site in targets {
+                    crate::jobs::check_cancelled()?;
+                    crate::jobs::report_progress(&format!("Rehearsing WordPress site {site}"));
+                    let site_root = staged_xampp_root(work, version).join("htdocs").join(&site);
+                    if site_root.join("wp-config.php").is_file() {
+                        rehearsed.push(site.clone());
+                        continue;
+                    }
+                    let pending = work.join("test-sites-pending").join(&site);
+                    let outcome: std::result::Result<(serde_json::Value, serde_json::Value), MigrateError> = (|| {
+                        let db = crate::wordpress_rollout::configure_site_db(
+                            work,
+                            version,
+                            &site,
+                            true,
+                            password.as_deref(),
+                        )?;
+                        let http =
+                            crate::wordpress_rollout::prepare_rollout_http(work, version, &site, true)?;
+                        crate::jobs::robocopy_mirror_scoped(
+                            &pending,
+                            &site_root,
+                            &work.join("reports").join(format!("publish-test-{site}.log")),
+                            Some(work),
+                        )?;
+                        Ok((serde_json::to_value(db)?, serde_json::to_value(http)?))
+                    })();
+                    match outcome {
+                        Ok((db, http)) => {
+                            rehearsed.push(site.clone());
+                            sites.push(json!({ "site": site, "configure_db": db, "prepare_http": http }));
+                        }
+                        Err(e) => skipped.push(json!({ "site": site, "reason": e.to_string() })),
+                    }
+                }
+                let output = json!({ "rehearsed": rehearsed, "skipped": skipped, "sites": sites });
+                if rehearsed.is_empty() {
+                    return blocked("could not rehearse any WordPress site on the test stack", output);
+                }
+                let message = if skipped.is_empty() {
+                    format!("Rehearsed {} site(s)", rehearsed.len())
+                } else {
+                    let names: Vec<String> = skipped
+                        .iter()
+                        .filter_map(|s| s.get("site").and_then(|v| v.as_str()).map(str::to_string))
+                        .collect();
+                    format!(
+                        "Rehearsed {} of {} site(s); skipped: {}",
+                        rehearsed.len(),
+                        total,
+                        names.join(", ")
+                    )
+                };
+                done(message, output)
             }
             PrepareTask::PauseForManualTesting => {
                 // The orchestrator handles this task itself.
@@ -359,7 +541,24 @@ impl PrepareExecutor for RealExecutor {
         let staged = staged_xampp_root(&run.inputs.work_root, &run.inputs.staged_version);
         use PrepareTask::*;
         match task {
-            Backup | VerifyBackup => backup_dir(run).is_ok_and(|d| {
+            BackupDatabases => backup_dir_from_run(run).is_ok_and(|d| {
+                if !d.join("sql").is_dir() {
+                    return false;
+                }
+                crate::manifest::BackupManifest::load(&d).is_ok_and(|m| {
+                    let failed = m.databases.iter().filter(|r| !r.success).count();
+                    failed == 0 || run.inputs.allow_partial_backup
+                })
+            }),
+            BackupFiles => backup_dir_from_run(run).is_ok_and(|d| {
+                let manifest = crate::manifest::BackupManifest::load(&d).ok();
+                manifest.as_ref().and_then(|m| m.file_copy.as_ref()).is_some_and(|fc| {
+                    fc.files_failed.unwrap_or(0) == 0
+                        && d.join("file-inventory.json").is_file()
+                        && d.join(&fc.log_path).is_file()
+                })
+            }),
+            VerifyBackup => backup_dir(run).is_ok_and(|d| {
                 let report = crate::verify::verify_backup(&d);
                 report.integrity_ok && (report.errors.is_empty() || run.inputs.allow_partial_backup)
             }),
@@ -368,7 +567,22 @@ impl PrepareExecutor for RealExecutor {
                 && !run.inputs.work_root.join("isolated-mariadb/admin-pending").exists())
                 || run.record(WizardStopTestStack).status == super::run::TaskStatus::Done,
             ImportTestDb => backup_dir(run).is_ok_and(|d| crate::test_db::import_valid(&run.inputs.work_root, &d)),
-            AssembleTestSites => run.inputs.wordpress_sites.iter().all(|site| run.inputs.work_root.join("test-sites-pending").join(site).join("wp-config.php").is_file()),
+            AssembleTestSites => {
+                let selected = &run.inputs.wordpress_sites;
+                if selected.is_empty() {
+                    return true;
+                }
+                let assembled = assembled_wordpress_sites(run);
+                !assembled.is_empty()
+                    && assembled.iter().all(|site| {
+                        run.inputs
+                            .work_root
+                            .join("test-sites-pending")
+                            .join(site)
+                            .join("wp-config.php")
+                            .is_file()
+                    })
+            }
             Stage | CompareInstalls | ConfigPackage | IsolateTestStack | ValidateTestStack => staged.is_dir(),
             StartWizardSession | WizardInitialize | WizardPreflightGates | WizardCutoverPlan
             | WizardServiceBackup | WizardStopTestStack => load_session(&run.inputs.work_root).is_some(),

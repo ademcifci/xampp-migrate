@@ -291,8 +291,93 @@ impl AutopilotRun {
     }
 }
 
+/// WordPress folders successfully copied into `test-sites-pending` for this run.
+/// Falls back to checking the filesystem when the assemble task has no output yet.
+pub fn assembled_wordpress_sites(run: &AutopilotRun) -> Vec<String> {
+    if let Some(list) = run
+        .output_of(PrepareTask::AssembleTestSites)
+        .get("assembled")
+        .and_then(|v| v.as_array())
+    {
+        return list
+            .iter()
+            .filter_map(|v| v.as_str().map(str::to_string))
+            .collect();
+    }
+    run.inputs
+        .wordpress_sites
+        .iter()
+        .filter(|site| {
+            run.inputs
+                .work_root
+                .join("test-sites-pending")
+                .join(site)
+                .join("wp-config.php")
+                .is_file()
+        })
+        .cloned()
+        .collect()
+}
+
 pub fn run_path(work_root: &Path) -> PathBuf {
     work_root.join(RUN_FILE)
+}
+
+/// Splits the pre-0.7.6 combined `backup` task into `backup_databases` + `backup_files`.
+fn migrate_legacy_backup_task(value: &mut serde_json::Value) {
+    let tasks = match value.get_mut("tasks").and_then(|t| t.as_array_mut()) {
+        Some(t) => t,
+        None => return,
+    };
+    let mut migrated = Vec::new();
+    for task in tasks.drain(..) {
+        if task.get("task").and_then(|t| t.as_str()) != Some("backup") {
+            migrated.push(task);
+            continue;
+        }
+        let status = task
+            .get("status")
+            .and_then(|s| s.as_str())
+            .unwrap_or("pending");
+        let mut databases = task.clone();
+        databases["task"] = serde_json::json!("backup_databases");
+
+        let mut files = serde_json::json!({
+            "task": "backup_files",
+            "status": "pending",
+            "message": "",
+            "output": serde_json::Value::Null,
+            "started_at": serde_json::Value::Null,
+            "finished_at": serde_json::Value::Null
+        });
+        if status == "done" {
+            files["status"] = serde_json::json!("done");
+            files["output"] = task.get("output").cloned().unwrap_or(serde_json::Value::Null);
+            files["message"] = serde_json::json!("Completed with the former combined backup step");
+        } else if status == "cancelled" {
+            files["status"] = serde_json::json!("cancelled");
+            files["message"] = task.get("message").cloned().unwrap_or(serde_json::Value::Null);
+        } else if let Some(dir) = task
+            .get("output")
+            .and_then(|o| o.get("backup_dir"))
+            .and_then(|d| d.as_str())
+        {
+            let path = PathBuf::from(dir);
+            if crate::manifest::BackupManifest::load(&path)
+                .ok()
+                .and_then(|m| m.file_copy)
+                .is_some()
+            {
+                files["status"] = serde_json::json!("done");
+                files["output"] = task.get("output").cloned().unwrap_or(serde_json::Value::Null);
+                files["message"] =
+                    serde_json::json!("File copy already present from the combined backup step");
+            }
+        }
+        migrated.push(files);
+        migrated.push(databases);
+    }
+    *tasks = migrated;
 }
 
 /// Loads the run, turning any task left `Running` (the process died
@@ -303,7 +388,8 @@ pub fn load_run(work_root: &Path) -> Result<Option<AutopilotRun>> {
         return Ok(None);
     }
     let raw = std::fs::read_to_string(&path)?;
-    let value: serde_json::Value = serde_json::from_str(&raw)?;
+    let mut value: serde_json::Value = serde_json::from_str(&raw)?;
+    migrate_legacy_backup_task(&mut value);
     if !(1..=2).contains(&value.get("schema_version").and_then(|v| v.as_u64()).unwrap_or(1)) {
         return Err(MigrateError::GateBlocked("unsupported automatic-run format; use the matching application version".into()));
     }

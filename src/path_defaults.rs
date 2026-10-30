@@ -3,24 +3,35 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::error::{MigrateError, Result};
+
 /// Sibling rollback folder on the same volume as `production` (`{name}-original`).
 pub fn default_rollback_root(production: &Path) -> PathBuf {
-    resolve_rollback_root(Path::new(""), production)
+    suggest_rollback_root(production)
 }
 
-/// Rollback path that must not exist yet.
+/// A non-existing rollback path for UI/CLI suggestions (empty configured rollback).
+pub fn suggest_rollback_root(production_root: &Path) -> PathBuf {
+    unique_sibling_original(production_root)
+}
+
+/// Rollback path for cutover/autopilot — must not exist yet.
 ///
-/// * `configured` non-empty and missing on disk → use as-is.
-/// * `configured` empty → `{parent}/{stem}-original` (with numeric suffix if taken).
-/// * `configured` set but already exists → `{production}-before-upgrade-{date}` (same as autopilot).
-pub fn resolve_rollback_root(configured: &Path, production_root: &Path) -> PathBuf {
-    if !configured.as_os_str().is_empty() && !configured.exists() {
-        return configured.to_path_buf();
-    }
+/// * `configured` empty → `{parent}/{stem}-original` (numeric suffix if taken).
+/// * `configured` non-empty and missing → use as-is.
+/// * `configured` non-empty and exists → error (no silent alternate path).
+pub fn resolve_rollback_root(configured: &Path, production_root: &Path) -> Result<PathBuf> {
     if configured.as_os_str().is_empty() {
-        return unique_sibling_original(production_root);
+        return Ok(unique_sibling_original(production_root));
     }
-    unique_before_upgrade(production_root)
+    if configured.exists() {
+        return Err(MigrateError::GateBlocked(format!(
+            "rollback folder already exists: {}; remove or rename it, or clear the rollback path \
+             in settings to get a new suggestion",
+            configured.display()
+        )));
+    }
+    Ok(configured.to_path_buf())
 }
 
 fn unique_sibling_original(production: &Path) -> PathBuf {
@@ -36,18 +47,6 @@ fn unique_sibling_original(production: &Path) -> PathBuf {
     let mut n = 2;
     while candidate.exists() {
         candidate = parent.join(format!("{stem}-original-{n}"));
-        n += 1;
-    }
-    candidate
-}
-
-fn unique_before_upgrade(production_root: &Path) -> PathBuf {
-    let stamp = chrono::Local::now().format("%Y%m%d");
-    let base = format!("{}-before-upgrade-{stamp}", production_root.display());
-    let mut candidate = PathBuf::from(&base);
-    let mut n = 2;
-    while candidate.exists() {
-        candidate = PathBuf::from(format!("{base}-{n}"));
         n += 1;
     }
     candidate
@@ -93,7 +92,15 @@ mod tests {
         let prod = std::env::temp_dir().join(format!("xampp-migrate-pathdef-cfg-{nanos}"));
         std::fs::create_dir_all(&prod).unwrap();
         let free = prod.parent().unwrap().join(format!("rollback-free-{nanos}"));
-        assert_eq!(resolve_rollback_root(&free, &prod), free);
+        assert_eq!(resolve_rollback_root(&free, &prod).unwrap(), free);
         let _ = std::fs::remove_dir_all(&prod);
+    }
+
+    #[test]
+    fn configured_existing_path_errors_instead_of_fallback() {
+        let taken = std::env::temp_dir();
+        let prod = std::env::temp_dir().join("xampp-migrate-fake-prod-never-create");
+        let err = resolve_rollback_root(&taken, &prod).unwrap_err();
+        assert!(err.to_string().contains("already exists"), "{err}");
     }
 }

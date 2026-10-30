@@ -409,7 +409,7 @@ fn main() -> anyhow::Result<()> {
                 skip_file_copy,
                 db_password: None,
             })?;
-            let backup_dir = latest_backup_dir(&work_root)
+            let backup_dir = latest_backup_dir(&work_root)?
                 .ok_or_else(|| anyhow::anyhow!("backup dir not found after backup completed"))?;
             println!("Backup folder: {}", backup_dir.display());
             println!("Summary: {}", manifest.summary_label());
@@ -422,8 +422,7 @@ fn main() -> anyhow::Result<()> {
             }
         }
         Commands::Verify { backup_path } => {
-            let dir = backup_path
-                .or_else(|| latest_backup_dir(&work_root))
+            let dir = backup_path.or_else(|| latest_backup_dir(&work_root).ok().flatten())
                 .ok_or_else(|| anyhow::anyhow!("no backup folder; pass --backup-path"))?;
             let report = verify_backup(&dir);
             println!("{}", serde_json::to_string_pretty(&report)?);
@@ -539,8 +538,7 @@ fn main() -> anyhow::Result<()> {
                     staged_version,
                     backup_path,
                 } => {
-                    let dir = backup_path
-                        .or_else(|| latest_backup_dir(&work_root))
+                    let dir = backup_path.or_else(|| latest_backup_dir(&work_root).ok().flatten())
                         .ok_or_else(|| anyhow::anyhow!("no backup folder"))?;
                     let pw = std::env::var("XAMPP_MIGRATE_DB_PASSWORD").ok();
                     let names = import_backup_sql(
@@ -644,9 +642,11 @@ fn main() -> anyhow::Result<()> {
                 }
                 WordpressCommands::InitCatalog => {
                     let catalog = load_catalog(&work_root);
-                    let path = work_root.join("wordpress-rollout-catalog.json");
-                    std::fs::write(&path, serde_json::to_string_pretty(&catalog)?)?;
-                    println!("Wrote {}", path.display());
+                    xampp_migrate::wordpress_rollout::save_catalog(&work_root, &catalog)?;
+                    println!(
+                        "Wrote {}",
+                        work_root.join("wordpress-rollout-catalog.json").display()
+                    );
                 }
             }
         }
@@ -655,18 +655,20 @@ fn main() -> anyhow::Result<()> {
                 .xampp_root
                 .or_else(|| discover(None).ok().map(|i| i.root))
                 .ok_or_else(|| anyhow::anyhow!("pass --xampp-root"))?;
-            let opts = |staged_version: String, rollback_root: Option<PathBuf>| CutoverOptions {
-                work_root: work_root.clone(),
-                production_root: production.clone(),
-                staged_version,
-                rollback_root: resolve_rollback_cli(&production, rollback_root),
+            let opts = |staged_version: String, rollback_root: Option<PathBuf>| -> anyhow::Result<CutoverOptions> {
+                Ok(CutoverOptions {
+                    work_root: work_root.clone(),
+                    production_root: production.clone(),
+                    staged_version,
+                    rollback_root: resolve_rollback_cli(&production, rollback_root)?,
+                })
             };
             match command {
                 CutoverCommands::Plan {
                     staged_version,
                     rollback_root,
                 } => {
-                    let plan = build_plan(&opts(staged_version, rollback_root))?;
+                    let plan = build_plan(&opts(staged_version, rollback_root)?)?;
                     println!("Cutover plan: {}", plan.report_path.display());
                     for phase in &plan.phases {
                         println!("{} — {}", phase.id, phase.title);
@@ -676,7 +678,7 @@ fn main() -> anyhow::Result<()> {
                     staged_version,
                     rollback_root,
                 } => {
-                    let report = run_gates(&opts(staged_version, rollback_root))?;
+                    let report = run_gates(&opts(staged_version, rollback_root)?)?;
                     println!("Decision: {}", report.decision);
                     println!("Report: {}", report.report_path.display());
                     for c in &report.checks {
@@ -703,7 +705,7 @@ fn main() -> anyhow::Result<()> {
                     rollback_root,
                     approve,
                 } => {
-                    execute_cutover(&opts(staged_version, rollback_root), approve)?;
+                    execute_cutover(&opts(staged_version, rollback_root)?, approve)?;
                     println!("Use the cutover wizard or automatic upgrade mode to perform production steps.");
                 }
                 CutoverCommands::Wizard { command } => {
@@ -725,7 +727,7 @@ fn main() -> anyhow::Result<()> {
                             allow_production_cutover,
                             preserve_acls,
                         } => {
-                            let rollback = resolve_rollback_cli(&production, rollback_root);
+                            let rollback = resolve_rollback_cli(&production, rollback_root)?;
                             let session = start_session(
                                 work_root.clone(),
                                 production.clone(),
@@ -887,7 +889,7 @@ fn main() -> anyhow::Result<()> {
                 work_root: work_root.clone(),
                 production_root: production.clone(),
                 staged_version,
-                rollback_root: resolve_rollback_cli(&production, rollback_root),
+                rollback_root: resolve_rollback_cli(&production, rollback_root)?,
             })?;
             println!("Decision: {}", report.decision);
             println!("Report: {}", report.report_path.display());
@@ -930,9 +932,9 @@ fn severity_label(s: &xampp_migrate::manifest::FindingSeverity) -> &'static str 
 /// fast path — no subprocess spawns) and advisory only: it never changes
 /// `--work-root`/`--rollback-root`, just makes the mismatch visible instead
 /// of a surprise days later when the backup folder isn't where expected.
-fn resolve_rollback_cli(production: &Path, rollback: Option<PathBuf>) -> PathBuf {
+fn resolve_rollback_cli(production: &Path, rollback: Option<PathBuf>) -> anyhow::Result<PathBuf> {
     let configured = rollback.unwrap_or_default();
-    xampp_migrate::resolve_rollback_root(&configured, production)
+    xampp_migrate::resolve_rollback_root(&configured, production).map_err(|e| anyhow::anyhow!(e.to_string()))
 }
 
 fn warn_on_drive_mismatch(cli: &Cli, work_root: &Path) {

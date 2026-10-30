@@ -21,7 +21,8 @@ pub enum PrepareTask {
     ResetTestStack,
     Audit,
     MigrationPlan,
-    Backup,
+    BackupDatabases,
+    BackupFiles,
     VerifyBackup,
     Stage,
     CompareInstalls,
@@ -53,7 +54,8 @@ impl PrepareTask {
             ResetTestStack,
             Audit,
             MigrationPlan,
-            Backup,
+            BackupFiles,
+            BackupDatabases,
             VerifyBackup,
             Stage,
             CompareInstalls,
@@ -85,7 +87,8 @@ impl PrepareTask {
             ResetTestStack => "Clear leftovers from an earlier test stack",
             Audit => "Audit the current install",
             MigrationPlan => "Write the migration plan",
-            Backup => "Back up databases and files",
+            BackupDatabases => "Export databases to SQL",
+            BackupFiles => "Copy XAMPP files (excluding mysql/data)",
             VerifyBackup => "Verify the backup",
             Stage => "Download, verify, and extract the new XAMPP",
             CompareInstalls => "Compare the current and new installs",
@@ -119,6 +122,8 @@ pub struct TaskResult {
     pub output: serde_json::Value,
     /// Nothing to do (e.g. no WordPress sites selected).
     pub skipped: bool,
+    /// Task output is saved, but preparation stops (e.g. failed DB exports).
+    pub blocked: bool,
 }
 
 /// Runs individual tasks. The orchestrator owns ordering, persistence,
@@ -342,13 +347,25 @@ fn drive(run: &mut AutopilotRun, secrets: &Secrets, exec: &dyn PrepareExecutor) 
 
         match exec.execute(task, run, secrets) {
             Ok(result) => {
-                let status = if result.skipped { TaskStatus::Skipped } else { TaskStatus::Done };
+                let status = if result.blocked {
+                    TaskStatus::Failed
+                } else if result.skipped {
+                    TaskStatus::Skipped
+                } else {
+                    TaskStatus::Done
+                };
                 if task == PrepareTask::EstimateDowntime {
                     run.downtime_estimate = serde_json::from_value::<DowntimeEstimate>(result.output.clone()).ok();
                 }
                 run.record_mut(task).output = result.output;
+                let blocked_message = result.message.clone();
                 set_finished(run, task, status, result.message);
                 save_run(run)?;
+                if result.blocked {
+                    run.state = RunState::Failed;
+                    save_run(run)?;
+                    return Err(MigrateError::GateBlocked(blocked_message));
+                }
             }
             Err(e) => {
                 // Some tasks surface cancellation as their own error type

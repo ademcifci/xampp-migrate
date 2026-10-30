@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-use crate::backup::latest_backup_dir;
+use crate::backup::{LatestBackupPolicy, resolve_latest_backup_migrate};
 use crate::error::{MigrateError, Result};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AssemblyProfile {
@@ -54,9 +54,13 @@ pub fn apply_htdocs_overlay(work_root: &Path, preview_root: &Path) -> Result<Opt
     if !profile.overlay_htdocs_from_latest_backup {
         return Ok(None);
     }
-    let backup = latest_backup_dir(work_root).ok_or_else(|| {
-        MigrateError::GateBlocked("no backup folder for htdocs overlay".into())
-    })?;
+    let backup = resolve_latest_backup_migrate(work_root, LatestBackupPolicy::PointerOnly)?
+        .ok_or_else(|| {
+            MigrateError::GateBlocked(
+                "no backup folder for htdocs overlay (run backup so latest-backup.json is written)"
+                    .into(),
+            )
+        })?;
     let from = backup.join("files").join("htdocs");
     if !from.is_dir() {
         return Err(MigrateError::GateBlocked(format!(

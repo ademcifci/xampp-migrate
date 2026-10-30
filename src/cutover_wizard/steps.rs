@@ -357,6 +357,13 @@ fn run_assembly_preview(session: &CutoverWizardSession) -> Result<StepRunReport>
     let differences_path = config_differences_path(session);
     crate::config_diff::save(&differences, &differences_path)?;
     let manifest_path = session.work_root.join("cutover-wizard").join("promotion-preview-manifest.json");
+    let (htdocs_max_depth, htdocs_max_files) = crate::file_inventory::htdocs_reconcile_limits();
+    let prod_htdocs = session.production_root.join("htdocs");
+    let htdocs_scan = crate::file_inventory::scan_htdocs_for_promote(
+        &prod_htdocs,
+        htdocs_max_depth,
+        htdocs_max_files,
+    )?;
     let manifest = serde_json::json!({
         "created_at": Utc::now(),
         "source_staged": staged,
@@ -366,17 +373,39 @@ fn run_assembly_preview(session: &CutoverWizardSession) -> Result<StepRunReport>
         "config_differences": differences_path,
         "assembly_profile": profile,
         "htdocs_overlay_log": overlay_log,
+        "htdocs_reconcile_limits": {
+            "max_depth": htdocs_max_depth,
+            "max_files": htdocs_max_files,
+        },
+        "htdocs_scan": htdocs_scan,
+        "htdocs_scan_risk": htdocs_scan.risk_label(),
         "note": "Preview only — production tree is untouched",
     });
     std::fs::write(&manifest_path, serde_json::to_string_pretty(&manifest)?)?;
+    let htdocs_note = match htdocs_scan.risk_label() {
+        "over_limit" => format!(
+            " WARNING: production htdocs exceeds promote reconcile limits ({} files, depth {}); \
+             fix htdocs or promote will fail — see {}",
+            htdocs_scan.file_count,
+            htdocs_scan.max_depth_seen,
+            manifest_path.display()
+        ),
+        "near_limit" => format!(
+            " Note: htdocs is near promote reconcile limits ({} files, depth {}).",
+            htdocs_scan.file_count,
+            htdocs_scan.max_depth_seen
+        ),
+        _ => String::new(),
+    };
     Ok(StepRunReport {
         step: WizardStepId::AssemblyPreview,
         skipped: false,
         summary: format!(
-            "Copied staged tree to preview at {} (not production). Config differences: {}. Review {} before continuing",
+            "Copied staged tree to preview at {} (not production). Config differences: {}. Review {} before continuing.{}",
             preview.display(),
             differences.summary(),
-            differences_path.display()
+            differences_path.display(),
+            htdocs_note
         ),
         dry_run: false,
         report_path: Some(manifest_path),
@@ -766,7 +795,21 @@ fn run_promote_tree(
             htdocs_max_depth,
             htdocs_max_files,
         )
-        .map_err(|e| MigrateError::GateBlocked(e.to_string()))?;
+        .map_err(|e| {
+            let msg = e.to_string();
+            let manifest = session
+                .work_root
+                .join("cutover-wizard")
+                .join("promotion-preview-manifest.json");
+            if msg.contains(crate::file_inventory::HTDOCS_RECONCILE_LIMIT_PREFIX) {
+                MigrateError::GateBlocked(format!(
+                    "{msg} See assembly report {} and re-run Assembly preview after fixing htdocs.",
+                    manifest.display()
+                ))
+            } else {
+                MigrateError::GateBlocked(msg)
+            }
+        })?;
         if !nested_missing.is_empty() {
             let sample: Vec<String> = nested_missing
                 .iter()
@@ -805,19 +848,24 @@ fn run_promote_tree(
              window".into(),
         ));
     }
-    if let Some(dir) = crate::backup::latest_backup_dir(&session.work_root) {
-        let v = crate::verify::verify_backup(&dir);
-        if !v.integrity_ok || !v.errors.is_empty() {
-            return Err(MigrateError::GateBlocked(format!(
-                "latest backup is not fully verified ({}); fix backup/verify before promoting. \
-                 Promote restores mysql/data from a cold file snapshot, not from SQL dumps alone",
-                if v.errors.is_empty() { v.summary.clone() } else { v.errors.join("; ") }
-            )));
-        }
-    } else {
-        return Err(MigrateError::GateBlocked(
-            "no backup found under work root; run backup and verify before promoting".into(),
-        ));
+    let dir = crate::backup::resolve_latest_backup_migrate(
+        &session.work_root,
+        crate::backup::LatestBackupPolicy::PointerOnly,
+    )?
+    .ok_or_else(|| {
+        MigrateError::GateBlocked(
+            "no backup found under work root (latest-backup.json missing or stale); run backup \
+             and verify before promoting"
+                .into(),
+        )
+    })?;
+    let v = crate::verify::verify_backup(&dir);
+    if !v.integrity_ok || !v.errors.is_empty() {
+        return Err(MigrateError::GateBlocked(format!(
+            "latest backup is not fully verified ({}); fix backup/verify before promoting. \
+             Promote restores mysql/data from a cold file snapshot, not from SQL dumps alone",
+            if v.errors.is_empty() { v.summary.clone() } else { v.errors.join("; ") }
+        )));
     }
     // Past the rename, stopping halfway is worse than finishing: the copies
     // below ignore cancel requests.

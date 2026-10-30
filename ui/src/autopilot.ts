@@ -28,6 +28,7 @@ type TaskRecord = {
   task: string;
   status: TaskStatus;
   message: string;
+  output?: { assembled?: string[] } | null;
 };
 
 type RunState = "preparing" | "paused_for_tests" | "ready_for_review" | "failed" | "cancelled";
@@ -196,7 +197,8 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
   let preflight: PreflightResult | null = null;
   let databasesFound: string[] | null = null;
   let wpSites: WordPressChoice[] | null = null;
-  let wpScannedFor = "";
+  /** Production + work roots when `wpSites` was last populated. */
+  let wpScanKey = "";
   let wpScanning = false;
   let pinnedVersions = new Set<string>();
   let cachedOnlineReleases: DiscoveredRelease[] = [];
@@ -521,17 +523,35 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
         dbList.appendChild(checkbox("ap-db", db, db, !i.exclude_databases.includes(db)));
       }
     }
-    if (wpScannedFor !== i.production_root) {
-      scanWordPress().catch((e) => {
-        $("ap-wp-status").textContent = `Couldn't look for WordPress sites: ${String(e)}`;
-      });
+    const scanKey = `${i.production_root}\0${i.work_root}`;
+    if (wpScanKey && wpScanKey !== scanKey) {
+      wpSites = null;
+      wpScanKey = "";
+      $("ap-wp-list").replaceChildren();
     }
+    if (wpScanKey !== scanKey || !wpSites) {
+      $("ap-wp-status").textContent =
+        "Click Scan to find WordPress sites and update the rollout catalog in your work folder.";
+    }
+    updateWpScanButton();
+  }
+
+  function optionsScanKey(): string {
+    const i = current();
+    return `${i.production_root}\0${i.work_root}`;
+  }
+
+  function updateWpScanButton() {
+    const btn = button("ap-scan-wp");
+    const scanned = wpScanKey === optionsScanKey() && wpSites !== null;
+    btn.textContent = scanned ? "Regenerate list" : "Scan for WordPress sites";
+    btn.disabled = wpScanning;
   }
 
   async function scanWordPress() {
     const i = current();
     wpScanning = true;
-    wpScannedFor = i.production_root;
+    updateWpScanButton();
     $("ap-wp-list").replaceChildren();
     $("ap-wp-status").textContent = "Looking for WordPress sites…";
     try {
@@ -539,8 +559,15 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
         productionRoot: i.production_root,
         workRoot: i.work_root,
       });
+      wpScanKey = optionsScanKey();
+    } catch (e) {
+      wpSites = null;
+      wpScanKey = "";
+      $("ap-wp-status").textContent = `Couldn't look for WordPress sites: ${String(e)}`;
+      throw e;
     } finally {
       wpScanning = false;
+      updateWpScanButton();
     }
     const list = $("ap-wp-list");
     if (!wpSites.length) {
@@ -551,11 +578,13 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     const skipped = wpSites.length - usable;
     let status = `Found ${wpSites.length} WordPress site(s); ${usable} can be rehearsed on the test copy.`;
     if (skipped > 0) {
-      status += ` ${skipped} skipped (not in the rollout catalog — run wordpress init-catalog in Advanced mode).`;
+      status += ` ${skipped} need a manual catalog entry (could not read DB_NAME from wp-config.php).`;
     }
     $("ap-wp-status").textContent = status;
     for (const site of wpSites) {
-      const label = site.in_catalog ? site.folder : `${site.folder} (not in the rollout catalog)`;
+      const label = site.in_catalog
+        ? site.folder
+        : `${site.folder} (needs manual catalog entry in the work folder)`;
       // Default: every site the catalog covers.
       list.appendChild(checkbox("ap-wp", site.folder, label, site.in_catalog, !site.in_catalog));
     }
@@ -809,18 +838,24 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     $("ap-paused").hidden = !paused;
     $("ap-ready").hidden = paused;
     if (paused) {
-      const urls = [TEST_SITE_BASE, ...current().wordpress_sites.map((s) => `${TEST_SITE_BASE}${s}/`)];
+      const assembled =
+        (run?.tasks.find((r) => r.task === "assemble_test_sites")?.output as { assembled?: string[] })
+          ?.assembled ?? current().wordpress_sites;
+      const urls = [TEST_SITE_BASE, ...assembled.map((s) => `${TEST_SITE_BASE}${s}/`)];
       const list = $("ap-test-urls");
       list.replaceChildren();
       for (const url of urls) {
         const li = document.createElement("li");
+        li.className = "url-list__item";
         const code = document.createElement("code");
+        code.className = "url-list__url";
         code.textContent = url;
         li.appendChild(code);
         const open = document.createElement("button");
         open.type = "button";
-        open.className = "secondary";
+        open.className = "secondary url-list__open";
         open.textContent = "Open in browser";
+        open.setAttribute("aria-label", `Open ${url} in browser`);
         open.addEventListener("click", () => {
           void openUrl(url);
         });
@@ -1314,6 +1349,11 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
 
   button("ap-test-db").addEventListener("click", () => {
     testConnection().catch((e) => showError(String(e)));
+  });
+  button("ap-scan-wp").addEventListener("click", () => {
+    scanWordPress().catch(() => {
+      /* status line already set */
+    });
   });
   button("ap-rerun-checks").addEventListener("click", () => {
     runChecks().catch((e) => showError(String(e)));

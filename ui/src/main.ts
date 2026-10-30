@@ -286,6 +286,13 @@ function renderActionMarks() {
 }
 
 function statusSummary(message: string, maxLen = 220): string {
+  const htdocsTag = "HTDOCS_RECONCILE_LIMIT:";
+  if (message.includes(htdocsTag)) {
+    const detail = message.split(htdocsTag)[1]?.trim() ?? message;
+    const short =
+      detail.length > maxLen ? `${detail.slice(0, maxLen - 1)}…` : detail;
+    return `Htdocs too large for promote checks: ${short}`;
+  }
   const line = message.split(/\r?\n/)[0]?.trim() || message.trim();
   if (line.length <= maxLen) return line;
   return `${line.slice(0, maxLen - 1)}…`;

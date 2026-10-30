@@ -5297,7 +5297,7 @@ dependencies = [
 
 [[package]]
 name = "xampp-migrate"
-version = "0.7.3"
+version = "0.7.8"
 dependencies = [
  "anyhow",
  "chrono",
@@ -5318,7 +5318,7 @@ dependencies = [
 
 [[package]]
 name = "xampp-migrate-gui"
-version = "0.7.3"
+version = "0.7.8"
 dependencies = [
  "chrono",
  "serde",

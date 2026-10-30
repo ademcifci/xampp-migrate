@@ -31,8 +31,11 @@ pub fn autopilot_suggest_inputs(state: State<AppState>) -> AutopilotInputs {
         .map(PathBuf::from)
         .or_else(|| xampp_migrate::discover::auto_detect_root().ok())
         .unwrap_or_default();
-    let rollback_root =
-        xampp_migrate::resolve_rollback_root(Path::new(&s.rollback_root), &production_root);
+    let rollback_root = if s.rollback_root.trim().is_empty() {
+        xampp_migrate::suggest_rollback_root(&production_root)
+    } else {
+        PathBuf::from(s.rollback_root.trim())
+    };
     let archive = s.stage_archive_path.trim();
     AutopilotInputs {
         work_root: PathBuf::from(&s.work_root),
@@ -115,8 +118,11 @@ pub async fn autopilot_list_wordpress_sites(
 ) -> Result<Vec<WordPressSiteChoice>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let htdocs = Path::new(&production_root).join("htdocs");
+        let work = Path::new(&work_root);
+        xampp_migrate::wordpress_rollout::sync_catalog_from_htdocs(work, &htdocs)
+            .map_err(map_err)?;
         let sites = xampp_migrate::discover::scan_wordpress_sites(&htdocs);
-        let catalog = xampp_migrate::wordpress_rollout::load_catalog(Path::new(&work_root));
+        let catalog = xampp_migrate::wordpress_rollout::load_catalog(work);
         Ok(wordpress_folders(&htdocs, &sites)
             .into_iter()
             .map(|folder| WordPressSiteChoice {
@@ -327,11 +333,12 @@ pub async fn autopilot_resume(
 /// Makes sure the test site is running while the run is paused for
 /// testing (it may not be after a reboot). Ok carries a status note.
 #[tauri::command]
-pub async fn autopilot_start_test_site(state: State<'_, AppState>) -> Result<String, String> {
+pub async fn autopilot_start_test_site(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
     let work_root = state.work_root();
-    tauri::async_runtime::spawn_blocking(move || autopilot::start_test_site(&work_root).map_err(map_err))
-        .await
-        .map_err(|e| e.to_string())?
+    run_job(app, &state, move || autopilot::start_test_site(&work_root).map_err(map_err)).await
 }
 
 #[tauri::command]
@@ -396,17 +403,16 @@ mod tests {
     fn rollback_suggestion_keeps_a_free_configured_path() {
         let free = std::env::temp_dir().join("xampp-migrate-no-such-rollback-dir");
         assert_eq!(
-            xampp_migrate::resolve_rollback_root(&free, Path::new(r"D:\xampp")),
+            xampp_migrate::resolve_rollback_root(&free, Path::new(r"D:\xampp")).unwrap(),
             free
         );
     }
 
     #[test]
-    fn rollback_suggestion_avoids_an_existing_path() {
+    fn configured_existing_rollback_path_errors() {
         let taken = std::env::temp_dir();
         let prod = std::env::temp_dir().join("xampp-migrate-fake-prod");
-        let suggested = xampp_migrate::resolve_rollback_root(&taken, &prod);
-        assert!(!suggested.exists());
-        assert!(suggested.display().to_string().contains("-before-upgrade-"));
+        let err = xampp_migrate::resolve_rollback_root(&taken, &prod).unwrap_err();
+        assert!(err.to_string().contains("already exists"), "{err}");
     }
 }

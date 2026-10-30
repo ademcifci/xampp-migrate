@@ -169,7 +169,7 @@ pub fn run_prepare(opts: PrepareOptions) -> Result<PrepareReport> {
 
     let backup_dir = opts
         .backup_path
-        .or_else(|| crate::backup::latest_backup_dir(&opts.work_root));
+        .or_else(|| crate::backup::latest_backup_dir(&opts.work_root).ok().flatten());
 
     if let Some(dir) = &backup_dir {
         if let Ok(manifest) = BackupManifest::load(dir) {

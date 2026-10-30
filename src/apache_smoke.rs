@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
+use regex::Regex;
 use serde::Serialize;
 
 use crate::error::{MigrateError, Result};
@@ -12,6 +13,13 @@ use crate::stage::staged_xampp_root;
 pub struct SmokeResult {
     pub url: String,
     pub body_matches: bool,
+    pub document_root: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub http_status: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub body_preview: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
 }
 
 /// The staged Apache's paths, after checking it's isolated on 8080.
@@ -39,6 +47,16 @@ fn spawn_staged_apache(httpd: &Path, apache_dir: &Path, conf: &Path) -> Result<C
         .map_err(|e| MigrateError::ToolMissing(e.to_string()))
 }
 
+/// `DocumentRoot` from the staged `httpd.conf`, or `stage/htdocs` when unset.
+pub fn document_root_from_httpd(httpd_conf: &Path, stage: &Path) -> PathBuf {
+    let text = std::fs::read_to_string(httpd_conf).unwrap_or_default();
+    let re = Regex::new(r#"(?m)^\s*DocumentRoot\s+"([^"]+)""#).unwrap();
+    if let Some(m) = re.captures(&text) {
+        return PathBuf::from(m.get(1).unwrap().as_str());
+    }
+    stage.join("htdocs")
+}
+
 pub fn apache_smoke_test(work_root: &Path, staged_version: &str) -> Result<SmokeResult> {
     let _operation = crate::safety_io::operation_lock(work_root)?;
     let stage = staged_xampp_root(work_root, staged_version);
@@ -47,24 +65,69 @@ pub fn apache_smoke_test(work_root: &Path, staged_version: &str) -> Result<Smoke
         return Err(MigrateError::Other("port 8080 is already in use".into()));
     }
 
+    let doc_root = document_root_from_httpd(&conf, &stage);
     let token = format!("xampp-migrate-smoke-{}", uuid_simple());
-    let test_file = stage.join("htdocs").join(format!("{token}.txt"));
+    let test_file = doc_root.join(format!("{token}.txt"));
+    if let Some(parent) = test_file.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
     std::fs::write(&test_file, &token)?;
 
     let mut child = spawn_staged_apache(&httpd, &apache_dir, &conf)?;
 
-    let wait_result = wait_until_port_busy(8080, Duration::from_secs(30));
+    let wait_result = wait_until_port_busy(8080, Duration::from_secs(45));
     let result = wait_result.and_then(|_| {
+        let owned = crate::owned_process::OwnedProcess::capture(child.id(), &httpd, &conf)?;
+        if !owned.owns_port(8080) {
+            return Err(MigrateError::Other(
+                "something else is listening on 8080, not the staged Apache child".into(),
+            ));
+        }
         let url = format!("http://127.0.0.1:8080/{token}.txt");
         let client = reqwest::blocking::Client::builder()
-            .timeout(Duration::from_secs(10))
+            .timeout(Duration::from_secs(15))
             .build()
             .map_err(|e| MigrateError::Other(e.to_string()))?;
-        let body = client.get(&url).send().and_then(|r| r.text());
-        let matches = body.map(|b| b.trim() == token).unwrap_or(false);
+        let mut http_status = None;
+        let mut body_preview = None;
+        let mut matches = false;
+        for _ in 0..12 {
+            std::thread::sleep(Duration::from_millis(500));
+            match client.get(&url).send() {
+                Ok(response) => {
+                    http_status = Some(response.status().as_u16());
+                    let body = response.text().unwrap_or_default();
+                    body_preview = Some(body.chars().take(200).collect());
+                    if body.trim() == token {
+                        matches = true;
+                        break;
+                    }
+                }
+                Err(e) => {
+                    body_preview = Some(format!("request failed: {e}"));
+                }
+            }
+        }
+        let detail = if matches {
+            None
+        } else {
+            Some(format!(
+                "wrote {} (DocumentRoot {}); HTTP {} — body starts with: {}",
+                test_file.display(),
+                doc_root.display(),
+                http_status
+                    .map(|s| s.to_string())
+                    .unwrap_or_else(|| "no response".into()),
+                body_preview.as_deref().unwrap_or("(empty)")
+            ))
+        };
         Ok(SmokeResult {
             url,
             body_matches: matches,
+            document_root: doc_root.display().to_string(),
+            http_status,
+            body_preview,
+            detail,
         })
     });
 

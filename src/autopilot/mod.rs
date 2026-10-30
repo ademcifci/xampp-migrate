@@ -24,8 +24,9 @@ pub use prepare::{
     PrepareExecutor, PrepareOutcome, PrepareTask, TaskResult,
 };
 pub use run::{
-    load_run, run_path, AutopilotInputs, AutopilotRun, CutoverRecord, CutoverRun, CutoverState,
-    DowntimeEstimate, RollbackRecord, RunState, Secrets, TaskRecord, TaskStatus,
+    assembled_wordpress_sites, load_run, run_path, AutopilotInputs, AutopilotRun, CutoverRecord,
+    CutoverRun, CutoverState, DowntimeEstimate, RollbackRecord, RunState, Secrets, TaskRecord,
+    TaskStatus,
 };
 
 use crate::error::Result;

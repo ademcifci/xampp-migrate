@@ -135,7 +135,12 @@ fn server_endpoint_uses_server_section_not_client_port() {
         .get_args()
         .map(|s| s.to_string_lossy().into_owned())
         .collect();
-    assert_eq!(args[0], "--no-defaults");
+    assert!(
+        args[0].starts_with("--defaults-extra-file=") && args[0].ends_with(".cnf"),
+        "expected password cnf first: {args:?}"
+    );
+    assert!(!args.iter().any(|s| s == "--no-defaults"));
+    assert!(!args.iter().any(|s| s.contains("defaults-file=")));
     assert!(args.contains(&"--port=3399".into()));
     assert!(args.iter().all(|s| !s.contains("synthetic-only")));
 }

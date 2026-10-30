@@ -43,11 +43,25 @@ Before promote, the wizard reconciles production `htdocs` against the promotion 
 
 ## Robocopy and backups
 
+Automatic preparation runs **two** backup steps in the same timestamped folder under `backups/`: **Copy XAMPP files** (excluding `mysql/data`), then **Export databases to SQL** (file copy runs first because it usually takes longer). Each step can **resume** independently and reuses the `backup_dir` recorded when file copy started. If database exports fail without partial backup enabled, the run blocks but keeps that folder so you can enable partial backup and resume into the export step only.
+
 Backup, assembly preview, and promote treat robocopy **failed file** counts as hard failures (exit codes 0–7 alone are not enough). If backup or preview fails with “robocopy reported N failed file(s)”, check `robocopy.log` under the backup or `cutover-wizard/` folder: common causes are files locked by Apache/MySQL, antivirus, or missing elevation for ACL-preserving promote (`--preserve-acls`).
 
 ## Cold DB snapshot inventory
 
 By default the cold datadir copy records **critical** MariaDB files plus total file count/size (not a full per-file hash of every table file). Set `XAMPP_MIGRATE_FULL_SNAPSHOT_INVENTORY=1` before snapshot if you want a full hash walk (slower on large datadirs).
+
+## WordPress rollout catalog
+
+On the automatic upgrade **Options** step, each discovered WordPress folder is added to `wordpress-rollout-catalog.json` in the **work folder** (database name from `wp-config.php`, plus a generated `wp_*` MySQL user for the test copy). Existing catalog entries are never overwritten. Sites whose `DB_NAME` cannot be read as a simple `define()` literal stay disabled until you edit that JSON by hand.
+
+**Check the test web server** writes a small file under Apache’s configured `DocumentRoot` (not always `htdocs` if configs were customized). If that probe fails but you selected WordPress sites to rehearse, preparation continues anyway — rehearsal hits the real site URLs under `http://127.0.0.1:8080/<folder>/`.
+
+**Copy selected sites** and **WordPress rehearsal** run per site: a site missing from the file backup or failing robocopy is recorded as skipped and preparation continues with the rest. The run stops only if every selected site fails. Skipped sites are listed in the task message; manual testing URLs include only sites that copied successfully.
+
+## MariaDB “Test connection” / `SHOW DATABASES` failures
+
+On failure, the GUI message includes a **redacted command line** (password file path hidden). For a fuller trace, set **`XAMPP_MIGRATE_MYSQL_DEBUG=1`** before launching the app, retry **Test connection**, then open **`%TEMP%\xampp-migrate-mysql-client.log`**. You can also run `C:\xampp\mysql\bin\mysql.exe --help` in the VM and check which `defaults*` options the client lists.
 
 ## Pinning a new XAMPP version
 
@@ -55,7 +69,7 @@ By default the cold datadir copy records **critical** MariaDB files plus total f
 
 ## Latest backup
 
-After each successful backup, `work-root/latest-backup.json` points at the folder. Stage/verify prefer this over lexicographic sort under `backups/`.
+After each successful backup, `work-root/latest-backup.json` points at the folder. Stage, verify, and promote treat that pointer as authoritative. If the pointer is missing, only a **single** manifest folder under `backups/` is accepted; multiple folders without a pointer is an error (not lexicographic guessing).
 
 ## After code changes
 

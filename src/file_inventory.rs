@@ -1,6 +1,106 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Component, Path, PathBuf};
 
+/// Prefix for promote/assembly errors so the GUI can show a dedicated panel.
+pub const HTDOCS_RECONCILE_LIMIT_PREFIX: &str = "HTDOCS_RECONCILE_LIMIT:";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HtdocsReconcileLimitKind {
+    Depth,
+    FileCount,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct HtdocsScanSummary {
+    pub file_count: usize,
+    pub max_depth_seen: usize,
+    pub limits_depth: usize,
+    pub limits_max_files: usize,
+    pub over_depth_limit: bool,
+    pub over_file_limit: bool,
+}
+
+impl HtdocsScanSummary {
+    pub fn risk_label(&self) -> &'static str {
+        if self.over_depth_limit || self.over_file_limit {
+            "over_limit"
+        } else if self.file_count > self.limits_max_files * 9 / 10
+            || self.max_depth_seen > self.limits_depth.saturating_sub(2)
+        {
+            "near_limit"
+        } else {
+            "ok"
+        }
+    }
+}
+
+fn htdocs_limit_message(kind: HtdocsReconcileLimitKind, limit: usize, path: &Path) -> String {
+    let what = match kind {
+        HtdocsReconcileLimitKind::Depth => "depth",
+        HtdocsReconcileLimitKind::FileCount => "file count",
+    };
+    format!(
+        "{HTDOCS_RECONCILE_LIMIT_PREFIX} htdocs reconcile {what} limit ({limit}) exceeded at {}; \
+         narrow the tree under production htdocs, re-run Assembly preview, and review the assembly \
+         manifest. Raising XAMPP_MIGRATE_HTDOCS_RECONCILE_DEPTH or XAMPP_MIGRATE_HTDOCS_RECONCILE_MAX_FILES \
+         weakens promote safety and is a last resort.",
+        path.display()
+    )
+}
+
+/// Count files and depth under `htdocs` up to `max_files + 1` (to detect over-limit).
+pub fn scan_htdocs_for_promote(
+    htdocs: &Path,
+    max_depth: usize,
+    max_files: usize,
+) -> std::io::Result<HtdocsScanSummary> {
+    if !htdocs.is_dir() {
+        return Ok(HtdocsScanSummary {
+            file_count: 0,
+            max_depth_seen: 0,
+            limits_depth: max_depth,
+            limits_max_files: max_files,
+            over_depth_limit: false,
+            over_file_limit: false,
+        });
+    }
+    let mut file_count = 0usize;
+    let mut max_depth_seen = 0usize;
+    let mut over_depth = false;
+    let mut over_files = false;
+    for entry in walkdir::WalkDir::new(htdocs).min_depth(1) {
+        let entry = entry?;
+        let depth = entry.depth();
+        if depth > max_depth {
+            over_depth = true;
+            break;
+        }
+        max_depth_seen = max_depth_seen.max(depth);
+        if entry.path_is_symlink() {
+            return Err(std::io::Error::other(format!(
+                "{HTDOCS_RECONCILE_LIMIT_PREFIX} reparse/symlink under htdocs needs explicit review: {}",
+                entry.path().display()
+            )));
+        }
+        if entry.file_type().is_file() {
+            file_count += 1;
+            if file_count > max_files {
+                over_files = true;
+                break;
+            }
+        }
+    }
+    Ok(HtdocsScanSummary {
+        file_count,
+        max_depth_seen,
+        limits_depth: max_depth,
+        limits_max_files: max_files,
+        over_depth_limit: over_depth,
+        over_file_limit: over_files,
+    })
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct InventoryEntry {
     pub path: PathBuf,
@@ -34,11 +134,10 @@ impl FileInventory {
             crate::jobs::check_cancelled().map_err(std::io::Error::other)?;
             let entry = entry?;
             if entry.depth() > max_depth {
-                return Err(std::io::Error::other(format!(
-                    "path exceeds htdocs reconcile depth limit ({max_depth}): {} — narrow the tree, \
-                     adjust the assembly profile, or set XAMPP_MIGRATE_HTDOCS_RECONCILE_DEPTH (raising \
-                     limits skips files outside the walk and weakens promote checks)",
-                    entry.path().display()
+                return Err(std::io::Error::other(htdocs_limit_message(
+                    HtdocsReconcileLimitKind::Depth,
+                    max_depth,
+                    entry.path(),
                 )));
             }
             if entry.path_is_symlink() {
@@ -51,10 +150,10 @@ impl FileInventory {
                 continue;
             }
             if files.len() >= max_files {
-                return Err(std::io::Error::other(format!(
-                    "more than {max_files} files under {} — narrow the tree or set \
-                     XAMPP_MIGRATE_HTDOCS_RECONCILE_MAX_FILES (raising the limit weakens promote checks)",
-                    root.display()
+                return Err(std::io::Error::other(htdocs_limit_message(
+                    HtdocsReconcileLimitKind::FileCount,
+                    max_files,
+                    root,
                 )));
             }
             files.push(InventoryEntry {
@@ -346,7 +445,10 @@ mod tests {
         std::fs::create_dir_all(&deep).unwrap();
         std::fs::write(deep.join("x.txt"), b"x").unwrap();
         let err = FileInventory::capture_limited(&root, 2, 100).unwrap_err();
-        assert!(err.to_string().contains("depth limit"), "{err}");
+        assert!(
+            err.to_string().contains(HTDOCS_RECONCILE_LIMIT_PREFIX),
+            "{err}"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 }

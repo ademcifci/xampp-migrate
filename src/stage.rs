@@ -67,9 +67,11 @@ pub fn run_stage(opts: StageOptions) -> Result<StageReport> {
     let backup_dir = if opts.skip_backup_check {
         None
     } else {
+        let implicit = crate::backup::latest_backup_dir(&opts.work_root)
+            .map_err(|e| MigrateError::GateBlocked(e.to_string()))?;
         let dir = opts
             .backup_path
-            .or_else(|| crate::backup::latest_backup_dir(&opts.work_root))
+            .or(implicit)
             .ok_or_else(|| {
                 MigrateError::GateBlocked(
                     "no backup folder found; run backup first or pass --skip-backup-check"

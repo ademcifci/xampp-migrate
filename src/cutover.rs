@@ -189,20 +189,31 @@ pub fn run_gates_scoped(opts: &CutoverOptions, scope: GateScope) -> Result<Cutov
         );
     }
 
-    if let Some(dir) = latest_backup_dir(&opts.work_root) {
-        let v = verify_backup(&dir);
-        push(
-            &mut checks,
-            "Backup verify",
-            if v.errors.is_empty() {
-                CheckStatus::Pass
-            } else {
-                CheckStatus::Blocker
-            },
-            v.summary,
-        );
-    } else {
-        push(&mut checks, "Backup verify", CheckStatus::Blocker, "no backup");
+    match latest_backup_dir(&opts.work_root) {
+        Ok(Some(dir)) => {
+            let v = verify_backup(&dir);
+            push(
+                &mut checks,
+                "Backup verify",
+                if v.errors.is_empty() {
+                    CheckStatus::Pass
+                } else {
+                    CheckStatus::Blocker
+                },
+                v.summary,
+            );
+        }
+        Ok(None) => {
+            push(&mut checks, "Backup verify", CheckStatus::Blocker, "no backup");
+        }
+        Err(e) => {
+            push(
+                &mut checks,
+                "Backup verify",
+                CheckStatus::Blocker,
+                e.to_string(),
+            );
+        }
     }
 
     if service_backup_exists(&opts.work_root) {

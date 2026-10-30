@@ -207,7 +207,7 @@ Reads and writes use different rules on purpose: writes always need an extra exp
 ### Security notes (local admin tool)
 
 - Database password: use `XAMPP_MIGRATE_DB_PASSWORD` or the GUI session field (not persisted in settings JSON). The CLI has no `--db-password` flag so the value does not appear in this process's command line.
-- MySQL clients may use a short-lived `defaults-extra-file` under `%TEMP%` while a dump runs.
+- MySQL clients may use a short-lived `--defaults-file` under `%TEMP%` (with `--no-defaults`) while a dump runs.
 - Isolated test DB credentials are stored under the work root with Windows DPAPI (`isolated-mariadb/admin.dpapi`).
 - Do not treat SQL verification as a restore test. Use `mysql-data-recovery` (wizard cold snapshot) for DR planning.
 - **Release trust model**: `stage` only ever trusts a version listed in `known-releases.json` under your work-root. The 8.2.12 entry is built in — its SHA256 was originally recorded by hand (apachefriends.org only publishes MD5/SHA1) and independently verified against a fresh download (2026-10-13, exact match). Any other version must go through `release pin <version> --approve`, which downloads it, computes the SHA256 itself, cross-checks it against the MD5 SourceForge's file feed publishes when available, and only then writes the pin (if the feed omits MD5, `--approve` requires `--without-feed-md5` after you have verified the build yourself). `stage` fails safe (refuses to extract) on any future hash mismatch regardless of how a version was pinned.

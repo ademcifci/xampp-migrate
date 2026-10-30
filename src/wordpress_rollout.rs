@@ -51,6 +51,17 @@ fn is_safe_identifier(s: &str) -> bool {
     !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
+/// Top-level `htdocs` folder names (catalog keys, CLI/GUI site arguments).
+pub fn validate_site_folder_name(site: &str) -> Result<()> {
+    if is_safe_identifier(site) {
+        Ok(())
+    } else {
+        Err(MigrateError::Other(
+            "invalid site folder name (use letters, digits, underscore, or hyphen only)".into(),
+        ))
+    }
+}
+
 pub fn load_catalog(work_root: &Path) -> RolloutCatalog {
     let path = work_root.join("wordpress-rollout-catalog.json");
     if path.is_file() {
@@ -69,7 +80,120 @@ pub fn load_catalog(work_root: &Path) -> RolloutCatalog {
             }
         }
     }
-    RolloutCatalog::default()
+    RolloutCatalog {
+        sites: BTreeMap::new(),
+    }
+}
+
+pub fn save_catalog(work_root: &Path, catalog: &RolloutCatalog) -> Result<()> {
+    std::fs::create_dir_all(work_root).map_err(|e| MigrateError::Other(e.to_string()))?;
+    let path = work_root.join("wordpress-rollout-catalog.json");
+    let json = serde_json::to_string_pretty(catalog)?;
+    crate::safety_io::atomic_write(&path, json.as_bytes())
+        .map_err(|e| MigrateError::Other(e.to_string()))?;
+    Ok(())
+}
+
+fn sanitize_mysql_user_token(raw: &str) -> String {
+    raw.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+fn suggested_rollout_mysql_user(catalog: &RolloutCatalog, database: &str, folder: &str) -> String {
+    let candidates = [
+        format!("wp_{}", sanitize_mysql_user_token(database)),
+        format!("wp_{}", sanitize_mysql_user_token(folder)),
+    ];
+    for candidate in candidates {
+        if is_safe_identifier(&candidate)
+            && !catalog
+                .sites
+                .values()
+                .any(|spec| spec.mysql_user == candidate)
+        {
+            return candidate;
+        }
+    }
+    let mut n = 2u32;
+    let base = format!("wp_{}", sanitize_mysql_user_token(folder));
+    loop {
+        let candidate = format!("{base}_{n}");
+        if is_safe_identifier(&candidate)
+            && !catalog
+                .sites
+                .values()
+                .any(|spec| spec.mysql_user == candidate)
+        {
+            return candidate;
+        }
+        n += 1;
+    }
+}
+
+/// Adds catalog entries for WordPress folders found under `htdocs` that are not
+/// already listed. Existing entries are never overwritten. Writes
+/// `wordpress-rollout-catalog.json` when anything new is added.
+pub fn sync_catalog_from_htdocs(work_root: &Path, htdocs: &Path) -> Result<()> {
+    if !htdocs.is_dir() {
+        return Ok(());
+    }
+    let (configs, _) = crate::discover::find_wp_config_paths(htdocs);
+    let mut best_config: BTreeMap<String, (usize, PathBuf)> = BTreeMap::new();
+    for config in configs {
+        let relative = config
+            .strip_prefix(htdocs)
+            .unwrap_or(&config)
+            .to_string_lossy()
+            .replace('\\', "/");
+        let top = relative.split('/').next().unwrap_or("").to_string();
+        if !is_safe_identifier(&top) {
+            continue;
+        }
+        let depth = relative.split('/').count();
+        let replace = best_config
+            .get(&top)
+            .map(|(existing_depth, _)| depth < *existing_depth)
+            .unwrap_or(true);
+        if replace {
+            best_config.insert(top, (depth, config));
+        }
+    }
+
+    let mut catalog = load_catalog(work_root);
+    let mut added = false;
+    for (folder, (_, config_path)) in best_config {
+        if catalog.sites.contains_key(&folder) {
+            continue;
+        }
+        let text = std::fs::read_to_string(&config_path).unwrap_or_default();
+        let database = wp_define(&text, "DB_NAME")
+            .map(|d| d.value)
+            .filter(|db| is_safe_identifier(db));
+        if database.is_none() {
+            continue;
+        }
+        let database = database.unwrap();
+        let mysql_user = suggested_rollout_mysql_user(&catalog, &database, &folder);
+        catalog.sites.insert(
+            folder,
+            RolloutSiteSpec {
+                database,
+                mysql_user,
+            },
+        );
+        added = true;
+    }
+    if added {
+        save_catalog(work_root, &catalog)?;
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -117,6 +241,7 @@ pub fn rollout_readiness(
         ));
     }
     let names: Vec<String> = if let Some(s) = site_filter {
+        validate_site_folder_name(s)?;
         vec![s.to_string()]
     } else {
         catalog.sites.keys().cloned().collect()
@@ -257,9 +382,7 @@ pub fn configure_site_db(
     approve: bool,
     root_password: Option<&str>,
 ) -> Result<ConfigureDbReport> {
-    if site.contains(['\\', '/']) {
-        return Err(MigrateError::Other("invalid site name".into()));
-    }
+    validate_site_folder_name(site)?;
     let catalog = load_catalog(work_root);
     let spec = catalog
         .sites
@@ -411,6 +534,7 @@ pub fn prepare_rollout_http(
     site: &str,
     approve: bool,
 ) -> Result<PrepareHttpReport> {
+    validate_site_folder_name(site)?;
     let catalog = load_catalog(work_root);
     let spec = catalog
         .sites
@@ -586,8 +710,11 @@ fn mysql_query_as_user(
     let stage = staged_xampp_root(work_root, staged_version);
     let mysql = stage.join("mysql").join("bin").join("mysql.exe");
     let mut cmd = Command::new(&mysql);
+    cmd.env_remove("MYSQL_PWD");
+    let defaults = crate::production_endpoints::MysqlClientDefaults::write(password)
+        .map_err(|e| MigrateError::Other(e.to_string()))?;
+    crate::production_endpoints::push_mysql_password_extra_file_first(&mut cmd, defaults.path());
     cmd.args([
-        "--no-defaults",
         "--protocol=tcp",
         "--host=127.0.0.1",
         &format!("--port={}", crate::test_db::TEST_DB_PORT),
@@ -598,10 +725,6 @@ fn mysql_query_as_user(
         "-e",
         sql,
     ]);
-    cmd.env_remove("MYSQL_PWD");
-    let defaults = crate::production_endpoints::MysqlClientDefaults::write(password)
-        .map_err(|e| MigrateError::Other(e.to_string()))?;
-    cmd.arg(format!("--defaults-extra-file={}", defaults.path().display()));
     let out = cmd.output().map_err(|e| MigrateError::Other(e.to_string()))?;
     drop(defaults);
     if !out.status.success() {
@@ -656,5 +779,50 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].state, ReadinessState::ErrorRequiresReview);
         let _ = std::fs::remove_dir_all(&work_root);
+    }
+
+    #[test]
+    fn sync_catalog_from_htdocs_drafts_missing_sites_without_overwriting() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("xampp-migrate-catalog-sync-{nanos}"));
+        let htdocs = root.join("htdocs");
+        let work = root.join("work");
+        std::fs::create_dir_all(htdocs.join("shop")).unwrap();
+        std::fs::write(
+            htdocs.join("shop/wp-config.php"),
+            "<?php\ndefine('DB_NAME', 'shop_db');\ndefine('DB_USER', 'root');\ndefine('DB_HOST', '127.0.0.1');\n",
+        )
+        .unwrap();
+        save_catalog(
+            &work,
+            &RolloutCatalog {
+                sites: BTreeMap::from([(
+                    "kept".into(),
+                    RolloutSiteSpec {
+                        database: "legacy".into(),
+                        mysql_user: "wp_legacy".into(),
+                    },
+                )]),
+            },
+        )
+        .unwrap();
+        sync_catalog_from_htdocs(&work, &htdocs).unwrap();
+        let catalog = load_catalog(&work);
+        assert_eq!(catalog.sites["kept"].database, "legacy");
+        assert_eq!(catalog.sites["shop"].database, "shop_db");
+        assert_eq!(catalog.sites["shop"].mysql_user, "wp_shop_db");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn validate_site_folder_name_rejects_path_segments() {
+        assert!(validate_site_folder_name("mysite").is_ok());
+        assert!(validate_site_folder_name("not-cataloged").is_ok());
+        assert!(validate_site_folder_name("..").is_err());
+        assert!(validate_site_folder_name("../x").is_err());
+        assert!(validate_site_folder_name("").is_err());
     }
 }
