@@ -67,6 +67,23 @@ pub fn run_audit_with_password(
         workflow.blockers.push("MariaDB/MySQL binary missing".into());
     }
 
+    // A warning only: someone moving to a new server may not care, and the
+    // full upgrade can't fix it anyway (its newest XAMPP brings PHP 8.2.12).
+    if let Some(note) = install
+        .php
+        .as_ref()
+        .and_then(|p| crate::php_update::PhpVersion::from_php_v(&p.version_hint))
+        .and_then(|v| {
+            crate::php_update::support::security_note(&v, work_root, chrono::Local::now().date_naive())
+        })
+    {
+        findings.push(Finding {
+            severity: FindingSeverity::Warn,
+            area: "php".into(),
+            message: format!("{note} Use Update PHP only to install a fixed PHP without a full upgrade."),
+        });
+    }
+
     for svc in &install.services {
         findings.push(Finding {
             severity: FindingSeverity::Info,

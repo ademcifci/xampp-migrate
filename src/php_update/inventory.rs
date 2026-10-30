@@ -182,6 +182,17 @@ pub fn write_php_check_report(report: &PhpCheckReport, work_root: &Path) -> Resu
     Ok(path)
 }
 
+/// `php -v` of `xampp_root\php\php.exe`, for quick warnings that don't
+/// need the full check.
+pub fn installed_php_version(xampp_root: &Path) -> Option<PhpVersion> {
+    let exe = xampp_root.join("php").join("php.exe");
+    if !exe.is_file() {
+        return None;
+    }
+    let out = Command::new(&exe).arg("-v").output().ok()?;
+    PhpVersion::from_php_v(&String::from_utf8_lossy(&out.stdout))
+}
+
 fn probe_cli(php_exe: &Path) -> Result<PhpCli> {
     if !php_exe.is_file() {
         return Err(MigrateError::Other(format!("{} not found", php_exe.display())));

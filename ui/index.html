@@ -34,7 +34,63 @@
             <p>Run each stage yourself, in order, and see its full output.</p>
             <button type="button" id="mode-advanced" class="secondary">Advanced (step by step)</button>
           </li>
+          <li class="card mode-choice">
+            <h3>Update PHP only</h3>
+            <p>
+              Check which PHP your XAMPP runs and whether it's missing security fixes. Apache,
+              MariaDB and your sites stay as they are.
+            </p>
+            <button type="button" id="mode-php" class="secondary">Update PHP only</button>
+          </li>
         </ul>
+        <div id="mode-php-note" class="mode-note" hidden>
+          <p id="mode-php-note-text"></p>
+          <button type="button" id="mode-php-note-check" class="secondary">Check PHP</button>
+        </div>
+      </main>
+    </div>
+
+    <!-- Update PHP only: docs/PHP_ONLY_MODE_PLAN.md §4.1. Page 1 (the check) so far. -->
+    <div class="app narrow-app" id="php-app" hidden>
+      <header class="app-header">
+        <div class="brand">
+          <h1>XAMPP Migrate</h1>
+          <p class="subtitle">Update PHP only</p>
+        </div>
+        <div class="header-meta">
+          <button type="button" id="php-change-mode" class="secondary">Change mode</button>
+        </div>
+      </header>
+
+      <main id="php-main" class="auto-main">
+        <section class="card auto-card" aria-labelledby="php-title">
+          <h2 id="php-title" class="page-title" tabindex="-1">Check PHP</h2>
+
+          <div id="php-error" class="error-summary" tabindex="-1" hidden>
+            <h3 class="error-summary-title">There's a problem</h3>
+            <p id="php-error-text"></p>
+          </div>
+
+          <p class="lead">
+            This reads your XAMPP's PHP and asks your local website which PHP it runs. It doesn't
+            change anything.
+          </p>
+          <p id="php-status" class="result-line" role="status"></p>
+
+          <div id="php-results" hidden>
+            <dl id="php-summary" class="summary-list"></dl>
+            <h3 class="block-title">Findings</h3>
+            <ul id="php-findings" class="check-list" aria-label="Findings"></ul>
+            <p id="php-outcome" class="result-line"></p>
+            <p class="field-hint">
+              Choosing and installing a new PHP version isn't available yet. This page only checks.
+            </p>
+          </div>
+
+          <div class="action-row">
+            <button type="button" id="php-recheck" class="secondary">Check again</button>
+          </div>
+        </section>
       </main>
     </div>
 

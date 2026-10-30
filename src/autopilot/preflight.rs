@@ -91,6 +91,9 @@ pub fn run_preflight(inputs: &AutopilotInputs, secrets: &Secrets) -> Result<Pref
     crate::jobs::check_cancelled()?;
     crate::jobs::report_progress("Auditing the current install");
     checks.push(audit_check(inputs, secrets));
+    if let Some(check) = php_security_check(inputs) {
+        checks.push(check);
+    }
 
     crate::jobs::check_cancelled()?;
     crate::jobs::report_progress("Measuring the current install to estimate disk space");
@@ -356,6 +359,26 @@ pub fn admin_check(elevated: bool) -> PreflightCheck {
             "Not needed to prepare. Windows will ask for administrator rights before the upgrade itself."
         },
     )
+}
+
+/// A warning, never a blocker: the upgrade replaces PHP anyway, but the new
+/// XAMPP's PHP may still be behind (8.2.12 is the newest XAMPP release).
+fn php_security_check(inputs: &AutopilotInputs) -> Option<PreflightCheck> {
+    let version = crate::php_update::inventory::installed_php_version(&inputs.production_root)?;
+    let note = crate::php_update::support::security_note(
+        &version,
+        &inputs.work_root,
+        chrono::Local::now().date_naive(),
+    )?;
+    Some(PreflightCheck::new(
+        "php_security",
+        "PHP security fixes",
+        CheckStatus::Warn,
+        format!(
+            "{note} Upgrading XAMPP doesn't fix this if the new XAMPP's PHP is also behind; \
+             Update PHP only installs a fixed PHP."
+        ),
+    ))
 }
 
 fn audit_check(inputs: &AutopilotInputs, secrets: &Secrets) -> PreflightCheck {

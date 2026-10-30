@@ -46,6 +46,13 @@ impl PhpVersion {
         })
     }
 
+    /// The version in `php -v` output (`PHP 8.2.12 (cli) ...`), or in
+    /// discovery's `version_hint`, which is the first lines of it.
+    pub fn from_php_v(output: &str) -> Option<Self> {
+        let rest = output.trim_start().strip_prefix("PHP ")?;
+        Self::parse(rest.split_whitespace().next()?)
+    }
+
     /// The release line, e.g. `8.2`.
     pub fn line(&self) -> String {
         format!("{}.{}", self.major, self.minor)
@@ -104,6 +111,9 @@ mod tests {
         let v = PhpVersion::parse("8.3.0RC1").unwrap();
         assert_eq!((v.major, v.minor, v.patch), (8, 3, 0));
         assert!(PhpVersion::parse("8.2").is_none());
+        let v = PhpVersion::from_php_v("PHP 8.2.12 (cli) (built: Oct 24 2023) (ZTS Visual C++ 2019 x64)").unwrap();
+        assert_eq!(v.to_string(), "8.2.12");
+        assert!(PhpVersion::from_php_v("not php").is_none());
         assert!(PhpVersion::parse("PHP").is_none());
     }
 

@@ -692,6 +692,10 @@ async function clickThroughToPreflight(page) {
   await page.waitForTimeout(200);
   await page.click("#ap-next");
   await page.waitForTimeout(300);
+  // Options: WordPress sites are only listed (and catalog ones ticked)
+  // after a scan.
+  await page.click("#ap-scan-wp");
+  await page.waitForTimeout(300);
   await page.click("#ap-next");
   await page.waitForTimeout(300);
 }
@@ -808,8 +812,8 @@ async function testAutopilotCancelAndResume(browser) {
 
   check("preparing page shown", (await apTitle(page)) === "Preparing");
   check("progress row shown while preparing", await page.isVisible("#ap-job-row"));
-  check("progress text follows the job", (await page.textContent("#ap-job-progress")).includes("Export databases to SQL"));
-  check("the running task is marked", (await page.textContent("#ap-tasks li[aria-current=step]"))?.includes("Export databases"));
+  check("progress text follows the job", (await page.textContent("#ap-job-progress")).includes("Copy XAMPP files"));
+  check("the running task is marked", (await page.textContent("#ap-tasks li[aria-current=step]"))?.includes("Copy XAMPP files"));
   check("task change announced", (await page.textContent("#ap-live")).includes("Task 2 of 5"));
   check("cancel enabled while busy", await page.isEnabled("#ap-cancel"));
   check("other controls disabled while busy", await page.isDisabled("#ap-change-mode"));
@@ -817,7 +821,7 @@ async function testAutopilotCancelAndResume(browser) {
   await page.click("#ap-cancel");
   await page.waitForTimeout(500);
   check("progress row hidden after cancel", await page.isHidden("#ap-job-row"));
-  check("cancel explained", (await page.textContent("#ap-run-outcome-text")).includes("cancelled during “Export databases to SQL”"));
+  check("cancel explained", (await page.textContent("#ap-run-outcome-text")).includes("cancelled during “Copy XAMPP files (excluding mysql/data)”"));
   check("focus moves to the outcome", (await focusedId(page)) === "ap-run-outcome-text");
   check("controls re-enabled after the job", await page.isEnabled("#ap-retry"));
 
@@ -841,7 +845,7 @@ async function testAutopilotCancelAndResume(browser) {
 async function testAutopilotResumeOnLaunch(browser) {
   console.log("Automatic upgrade: an existing run opens on launch");
   const page = await openAutopilotPage(browser, {
-    launchRun: ["failed", ["done", "failed", "pending", "pending", "pending"], { backup_databases: "2 database export(s) failed" }],
+    launchRun: ["failed", ["done", "done", "failed", "pending", "pending"], { backup_databases: "2 database export(s) failed" }],
   });
 
   check("mode chooser skipped", await page.isHidden("#mode-app"));
@@ -1203,6 +1207,93 @@ async function testAdvancedLayoutAndResults(browser) {
   await page.close();
 }
 
+async function testPhpCheck(browser) {
+  console.log("Update PHP only: security note, read-only check, check again, errors");
+  const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
+  page.on("pageerror", (err) => console.log("  [pageerror]", err.message));
+  await withMockedTauri(
+    page,
+    (cmd, args, state) => {
+      const report = (supported) => ({
+        xampp_root: "D:\\xampp",
+        cli: { version: "8.2.12", thread_safe: true, x64: true, compiler: "Visual C++ 2019" },
+        cli_error: null,
+        apache_service: "Apache2.4",
+        website_php: "8.2.12",
+        security: { status: "below_minimum", minimum: "8.2.35", recorded: "2026-10-30", end_of_life: "2026-12-31" },
+        phpmyadmin_version: "5.2.1",
+        findings: [
+          ...(supported ? [] : [{ level: "blocker", message: "Apache doesn't load PHP the standard XAMPP way." }]),
+          { level: "warning", message: "PHP 8.2.12 is below 8.2.35." },
+          { level: "info", message: "phpMyAdmin 5.2.1 is installed." },
+        ],
+        update_supported: supported,
+      });
+      switch (cmd) {
+        case "get_settings":
+          return {
+            work_root: "D:\\xampp-migrate-work", xampp_root: "D:\\xampp", staged_version: "8.2.12",
+            rollback_root: "", allow_partial_backup: false, backup_databases: [],
+            backup_exclude_databases: [], skip_file_copy: false, stage_archive_path: "",
+            skip_stage_backup_check: false, service_backup_names: [],
+            allow_production_cutover: false, allow_production_readonly_access: false,
+          };
+        case "php_security_note":
+          return "PHP 8.2.12 is below 8.2.35, the first release with the October 2026 security fixes.";
+        case "php_check":
+          state.checks = (state.checks ?? 0) + 1;
+          if (state.failNext) {
+            state.failNext = false;
+            throw "php.exe not found";
+          }
+          return report(state.checks > 1);
+        case "cutover_wizard_list_steps":
+          return [];
+        default:
+          return null;
+      }
+    },
+    {},
+  );
+  await page.goto(BASE_URL, { waitUntil: "networkidle" });
+  await page.waitForTimeout(300);
+
+  check("mode chooser offers Update PHP only", await page.isVisible("#mode-php"));
+  check("security note shown under the choices", await page.isVisible("#mode-php-note"));
+  check("note says what's wrong", (await page.textContent("#mode-php-note-text")).includes("below 8.2.35"));
+
+  await page.click("#mode-php-note-check");
+  await page.waitForTimeout(300);
+  check("PHP screen shown", await page.isVisible("#php-app"));
+  check("mode chooser hidden", await page.isHidden("#mode-app"));
+  check("focus moves to the page heading", (await focusedId(page)) === "php-title");
+  check("results shown", await page.isVisible("#php-results"));
+  check("summary lists the website's PHP", (await page.textContent("#php-summary")).includes("PHP the website runs8.2.12"));
+  check("security row explains the minimum", (await page.textContent("#php-summary")).includes("8.2.35 or later is needed"));
+  check("blocker labelled in words", (await page.textContent("#php-findings")).includes("Blocks the update:"));
+  check("three findings listed", (await page.$$("#php-findings li")).length === 3);
+  check("outcome says not possible yet", (await page.textContent("#php-outcome")).includes("isn't possible until 1 problem(s)"));
+  check("status announces completion", (await page.textContent("#php-status")) === "Check finished.");
+
+  await page.click("#php-recheck");
+  await page.waitForTimeout(300);
+  check("check again re-runs and updates", (await page.textContent("#php-outcome")).includes("is possible for this install"));
+  check("two findings after the blocker is fixed", (await page.$$("#php-findings li")).length === 2);
+
+  await page.evaluate(() => (window.__mockState.failNext = true));
+  await page.click("#php-recheck");
+  await page.waitForTimeout(300);
+  check("error summary shown when the check can't run", await page.isVisible("#php-error"));
+  check("focus moves to the error summary", (await focusedId(page)) === "php-error");
+  check("stale results hidden after an error", await page.isHidden("#php-results"));
+  check("check again usable after an error", await page.isEnabled("#php-recheck"));
+
+  await page.click("#php-change-mode");
+  await page.waitForTimeout(200);
+  check("Change mode returns to the chooser", await page.isVisible("#mode-app"));
+  await page.close();
+}
+
 async function main() {
   console.log(`Starting vite dev server on port ${PORT}...`);
   // `npm run dev` (not `npx vite`) so this resolves the project's own
@@ -1250,6 +1341,7 @@ async function main() {
       await testUpgradeNeedsRollbackOnLaunch(browser);
       await testFinalizeDeletingOldInstall(browser);
       await testAutoRollbackAndRecovery(browser);
+      await testPhpCheck(browser);
     } finally {
       await browser.close();
     }

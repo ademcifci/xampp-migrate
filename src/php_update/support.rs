@@ -123,6 +123,26 @@ impl SecurityStatus {
     }
 }
 
+/// One sentence for places that only flag the problem (the audit, the mode
+/// chooser): `None` when the version is up to date and not near end of life.
+pub fn security_note(version: &PhpVersion, work_root: &Path, today: NaiveDate) -> Option<String> {
+    let status = assess(version, &load_support(work_root), today);
+    match &status {
+        SecurityStatus::EndOfLife { line, ended } => Some(format!(
+            "PHP {version} is end of life: PHP {line} stopped getting security fixes on {ended}."
+        )),
+        SecurityStatus::BelowMinimum { minimum, .. } => Some(format!(
+            "PHP {version} is below {minimum}, the first release with the October 2026 security fixes."
+        )),
+        _ => status.end_of_life_soon(today).map(|eol| {
+            format!(
+                "PHP {} stops getting security fixes on {eol}.",
+                version.line()
+            )
+        }),
+    }
+}
+
 pub fn assess(version: &PhpVersion, table: &[LineSupport], today: NaiveDate) -> SecurityStatus {
     let line = version.line();
     let Some(entry) = table.iter().find(|e| e.line == line) else {
@@ -198,6 +218,19 @@ mod tests {
         assert_eq!(status.end_of_life_soon(date(2026, 10, 30)), Some(date(2026, 12, 31)));
         let status = assess(&v("8.3.36"), &table, date(2026, 10, 30));
         assert_eq!(status.end_of_life_soon(date(2026, 10, 30)), None);
+    }
+
+    #[test]
+    fn security_note_flags_old_end_of_life_and_soon_to_end() {
+        let work = std::env::temp_dir().join("xampp-migrate-test-php-note-no-override");
+        let today = date(2026, 10, 30);
+        let note = security_note(&v("8.2.12"), &work, today).unwrap();
+        assert!(note.contains("below 8.2.35"), "{note}");
+        let note = security_note(&v("8.1.34"), &work, today).unwrap();
+        assert!(note.contains("end of life"), "{note}");
+        let note = security_note(&v("8.2.35"), &work, today).unwrap();
+        assert!(note.contains("2026-12-31"), "{note}");
+        assert_eq!(security_note(&v("8.4.27"), &work, today), None);
     }
 
     #[test]

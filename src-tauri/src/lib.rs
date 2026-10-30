@@ -1,6 +1,7 @@
 mod autopilot_commands;
 mod commands;
 mod elevated_launch;
+mod php_update_commands;
 mod settings_store;
 mod state;
 
@@ -78,6 +79,8 @@ pub fn run() {
             commands::work_root_lock_status,
             commands::break_work_root_lock_cmd,
             autopilot_commands::autopilot_suggest_inputs,
+            php_update_commands::php_check,
+            php_update_commands::php_security_note,
             autopilot_commands::autopilot_validate_inputs,
             autopilot_commands::autopilot_list_databases,
             autopilot_commands::autopilot_list_wordpress_sites,

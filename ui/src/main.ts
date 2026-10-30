@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { initAutopilot, type AutopilotRun } from "./autopilot";
+import { initPhpUpdate } from "./php-update";
 import { summarize, type Summary, type SummaryItem } from "./advanced-results";
 
 type AppSettings = {
@@ -814,12 +815,13 @@ function initGuideNav() {
   });
 }
 
-type Mode = "choose" | "auto" | "advanced";
+type Mode = "choose" | "auto" | "advanced" | "php";
 
 const MODE_ROOTS: Record<Mode, { app: string; main: string }> = {
   choose: { app: "mode-app", main: "mode-main" },
   auto: { app: "auto-app", main: "auto-main" },
   advanced: { app: "advanced-app", main: "guide-main" },
+  php: { app: "php-app", main: "php-main" },
 };
 
 // Each mode is its own screen; only one is in the page at a time. Focus
@@ -851,12 +853,39 @@ const autopilot = initAutopilot({
   },
 });
 
+const phpUpdate = initPhpUpdate({
+  changeMode() {
+    showMode("choose");
+  },
+});
+
+function openPhpUpdate() {
+  showMode("php");
+  phpUpdate.enter().catch((e) => setStatusMessage(String(e), "error"));
+}
+
+/** Plan Q6: one line under the mode choices when the installed PHP is
+ *  behind on security fixes. Quiet on any failure: it's only a hint. */
+async function showPhpSecurityNote() {
+  try {
+    const note = await invoke<string | null>("php_security_note");
+    if (!note) return;
+    $("mode-php-note-text").textContent = `${note} You can update PHP without upgrading the rest of XAMPP.`;
+    $("mode-php-note").hidden = false;
+  } catch {
+    // No XAMPP found yet, or php.exe couldn't run.
+  }
+}
+
 function initModes() {
   $("mode-auto").addEventListener("click", () => {
     showMode("auto");
     autopilot.enter().catch((e) => setStatusMessage(String(e), "error"));
   });
   $("mode-advanced").addEventListener("click", () => showMode("advanced"));
+  $("mode-php").addEventListener("click", openPhpUpdate);
+  $("mode-php-note-check").addEventListener("click", openPhpUpdate);
+  void showPhpSecurityNote();
   $("advanced-change-mode").addEventListener("click", () => showMode("choose"));
 }
 

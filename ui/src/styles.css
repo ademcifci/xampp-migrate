@@ -716,6 +716,25 @@ code {
   align-self: flex-start;
 }
 
+/* Shown under the mode choices when the installed PHP is behind on security
+   fixes. The text keeps the body colour; only the border signals a warning. */
+.mode-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  margin-top: 1rem;
+  padding: 0.65rem 0.85rem;
+  border: 2px solid var(--warning);
+  border-radius: 8px;
+  background: var(--warning-soft);
+}
+
+.mode-note p {
+  margin: 0;
+  flex: 1 1 18rem;
+}
+
 .auto-main {
   display: flex;
   flex-direction: column;
@@ -912,6 +931,10 @@ select[aria-invalid="true"] {
 .check-warn .check-badge {
   color: var(--warning);
   background: var(--warning-soft);
+}
+
+.check-info .check-badge {
+  color: var(--text-secondary);
 }
 
 .check-fail .check-badge,

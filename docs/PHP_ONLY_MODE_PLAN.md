@@ -1,6 +1,6 @@
 # PHP-only update mode — plan
 
-**Status:** Decisions taken (§9). P0 done (§0). Next: P1, the read-only check.
+**Status:** Decisions taken (§9). P0 done (§0). P1 done: `xampp-migrate php check`, the GUI mode **Update PHP only** with its check page, the mode-chooser warning, and the audit and pre-flight warnings (Q6). Next: P2, PHP release pinning and download.
 **Date:** 2026-10-30
 **Applies to:** xampp-migrate v0.7.8
 
