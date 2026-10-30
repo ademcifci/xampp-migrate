@@ -2,11 +2,11 @@
 //! windows.php.net build, leaving Apache, MariaDB and the sites in place.
 //! See docs/PHP_ONLY_MODE_PLAN.md.
 //!
-//! P1 (this module so far) is the read-only check: what PHP the install and
-//! the website run, how Apache loads it, and how far behind the security
-//! minimums it is.
+//! So far: the read-only check (`inventory`, P1) and PHP builds from
+//! windows.php.net, pinned, downloaded, verified and extracted (`release`, P2).
 
 pub mod inventory;
+pub mod release;
 pub mod support;
 
 use serde::{Deserialize, Serialize};

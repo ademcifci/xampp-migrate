@@ -165,6 +165,36 @@ enum PhpCommands {
     /// Read-only: the PHP this install and its website run, how Apache loads
     /// it, and how far behind the security minimums it is
     Check,
+    /// List or pin PHP builds from windows.php.net
+    Release {
+        #[command(subcommand)]
+        command: PhpReleaseCommands,
+    },
+    /// Download (if needed), verify and extract a pinned PHP build into the
+    /// work folder. Production is not touched.
+    Download {
+        /// Version (8.2.35-1, 8.2.35) or line (8.2) of a pinned build
+        version: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum PhpReleaseCommands {
+    /// Show pinned PHP builds, or the current builds on windows.php.net
+    List {
+        #[arg(long)]
+        online: bool,
+    },
+    /// Download the current build of a line (8.3) or version (8.3.36),
+    /// check it against both SHA-256 hashes windows.php.net publishes, and
+    /// pin it
+    Pin {
+        version: String,
+        /// Write the pin to known-php-releases.json (without this, only
+        /// downloads and verifies)
+        #[arg(long)]
+        approve: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -841,6 +871,55 @@ fn main() -> anyhow::Result<()> {
                 if !report.update_supported {
                     std::process::exit(2);
                 }
+            }
+            PhpCommands::Release { command } => match command {
+                PhpReleaseCommands::List { online } => {
+                    use xampp_migrate::php_update::release;
+                    if online {
+                        let today = chrono::Local::now().date_naive();
+                        for b in release::fetch_available_builds()? {
+                            let eol = release::end_of_life_label(&b, &work_root, today)
+                                .map(|l| format!(" — {l}, can't be pinned"))
+                                .unwrap_or_default();
+                            println!(
+                                "PHP {} ({}) {} {}{eol}",
+                                b.version,
+                                b.build,
+                                b.zip_name,
+                                b.size_label.as_deref().unwrap_or_default()
+                            );
+                        }
+                    } else {
+                        let pins = release::load_pinned(&work_root);
+                        if pins.is_empty() {
+                            println!("No PHP builds pinned. Pin one with `php release pin <line>`, e.g. `php release pin 8.3 --approve`.");
+                        }
+                        for p in pins {
+                            println!("PHP {} ({}) sha256 {}", p.version, p.build, p.expected_sha256);
+                        }
+                    }
+                }
+                PhpReleaseCommands::Pin { version, approve } => {
+                    let report = xampp_migrate::php_update::release::pin_php_release(&work_root, &version, approve)?;
+                    println!("PHP {}: {}", report.version, report.zip_name);
+                    println!("Download: {} ({} bytes)", report.archive_path.display(), report.archive_bytes);
+                    println!("SHA-256 {} matches both published hashes", report.sha256);
+                    if report.pinned {
+                        println!("Pinned in known-php-releases.json");
+                    } else {
+                        println!("Not pinned: re-run with --approve to trust this build");
+                    }
+                }
+            },
+            PhpCommands::Download { version } => {
+                let release = xampp_migrate::php_update::release::find_pinned(&work_root, &version)
+                    .ok_or_else(|| {
+                        anyhow::anyhow!(
+                            "no pinned PHP build matches {version}; pin one first with `php release pin {version} --approve`"
+                        )
+                    })?;
+                let dir = xampp_migrate::php_update::release::download_and_extract(&work_root, &release)?;
+                println!("PHP {} extracted to {}", release.version, dir.display());
             }
         },
         Commands::Release { command } => match command {

@@ -215,7 +215,7 @@ fn check_zip_safety_limits(entry_count: usize, total_uncompressed: u64) -> Resul
     Ok(())
 }
 
-fn extract_zip(archive: &Path, dest: &Path) -> Result<()> {
+pub(crate) fn extract_zip(archive: &Path, dest: &Path) -> Result<()> {
     let file = File::open(archive).map_err(MigrateError::from)?;
     let mut zip = zip::ZipArchive::new(file).map_err(|e| MigrateError::Other(e.to_string()))?;
 

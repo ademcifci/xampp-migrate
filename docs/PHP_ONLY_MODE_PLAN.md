@@ -1,6 +1,6 @@
 # PHP-only update mode — plan
 
-**Status:** Decisions taken (§9). P0 done (§0). P1 done: `xampp-migrate php check`, the GUI mode **Update PHP only** with its check page, the mode-chooser warning, and the audit and pre-flight warnings (Q6). Next: P2, PHP release pinning and download.
+**Status:** Decisions taken (§9). P0 done (§0). P1 done: `xampp-migrate php check`, the GUI mode **Update PHP only** with its check page, the mode-chooser warning, and the audit and pre-flight warnings (Q6). P2 done: `php release list [--online]`, `php release pin <line|version> [--approve]` (both published SHA-256 hashes must agree with the download; PHP 7 and end-of-life lines refused) and `php download <version>` (verify and extract to `php-staged\php-<version>` in the work folder), checked against windows.php.net with 8.2.35-1. Next: P3, prepare (carry-over, `php.ini`, compatibility checks, test on 8080).
 **Date:** 2026-10-30
 **Applies to:** xampp-migrate v0.7.8
 
@@ -12,7 +12,7 @@ Checked against the XAMPP 8.2.12 install on this machine (`D:\xampp`, Apache and
 
 **windows.php.net**
 
-- `https://windows.php.net/downloads/releases/releases.json` lists **only the newest build of each line**, keyed by line (`"8.2"`), with `version` and one entry per build type: `ts-vs16-x64`, `nts-vs17-x64`, etc. Each has `zip.path`, `zip.size` (a string such as `"33.9MB"`) and `zip.sha256`. `sha256sum.txt` in the same folder agrees.
+- `https://windows.php.net/downloads/releases/releases.json` lists **only the newest build of each line**, keyed by line (`"8.2"`), with `version` and one entry per build type: `ts-vs16-x64`, `nts-vs17-x64`, etc. Each has `zip.path`, `zip.size` (a string such as `"32.33MB"`) and `zip.sha256`. `sha256sum.txt` in the same folder agrees.
 - **Versions can carry a rebuild suffix:** today's builds are `8.2.35-1`, `8.3.36-1`, `8.4.27-1` and `8.5.12-1`. That's the same PHP version as `8.2.35`, rebuilt, and both zips stay downloadable. Parse it as PHP version plus build number; prefer the highest build.
 - **Older builds move to `releases/archives/`**, which redirects to `https://downloads.php.net/~windows/releases/archives/`. The archive only publishes **SHA-1** (`sha1sum.txt`), not SHA-256.
 - **Decision from this:** pin only builds that have a published SHA-256, which means the current build of each line, and that's what users want anyway. Record the SHA-256 at pin time and store two URLs, `releases/<zip>` and `releases/archives/<zip>`, tried in that order, so a pinned build still downloads after it's archived. The hash never changes.
