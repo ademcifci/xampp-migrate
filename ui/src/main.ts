@@ -4,6 +4,7 @@ import { ask } from "@tauri-apps/plugin-dialog";
 import { initAutopilot, type AutopilotRun } from "./autopilot";
 import { initPhpUpdate, type PhpUpdateStatus } from "./php-update";
 import { initHttps } from "./https";
+import { initSites } from "./sites";
 import { summarize, type Summary, type SummaryItem } from "./advanced-results";
 
 type AppSettings = {
@@ -816,7 +817,7 @@ function initGuideNav() {
   });
 }
 
-type Mode = "choose" | "auto" | "advanced" | "php" | "https";
+type Mode = "choose" | "auto" | "advanced" | "php" | "https" | "sites";
 
 const MODE_ROOTS: Record<Mode, { app: string; main: string }> = {
   choose: { app: "mode-app", main: "mode-main" },
@@ -824,6 +825,7 @@ const MODE_ROOTS: Record<Mode, { app: string; main: string }> = {
   advanced: { app: "advanced-app", main: "guide-main" },
   php: { app: "php-app", main: "php-main" },
   https: { app: "https-app", main: "https-main" },
+  sites: { app: "sites-app", main: "sites-main" },
 };
 
 // Each mode is its own screen; only one is in the page at a time. Focus
@@ -867,6 +869,12 @@ const https = initHttps({
   },
 });
 
+const sites = initSites({
+  changeMode() {
+    showMode("choose");
+  },
+});
+
 function openPhpUpdate() {
   showMode("php");
   phpUpdate.enter().catch((e) => setStatusMessage(String(e), "error"));
@@ -895,6 +903,10 @@ function initModes() {
   $("mode-https").addEventListener("click", () => {
     showMode("https");
     https.enter().catch((e) => setStatusMessage(String(e), "error"));
+  });
+  $("mode-sites").addEventListener("click", () => {
+    showMode("sites");
+    sites.enter().catch((e) => setStatusMessage(String(e), "error"));
   });
   $("mode-php-note-check").addEventListener("click", openPhpUpdate);
   void showPhpSecurityNote();
@@ -1256,6 +1268,7 @@ listen<string>("job-progress", (e) => {
   autopilot.onProgress(e.payload);
   phpUpdate.onProgress(e.payload);
   https.onProgress(e.payload);
+  sites.onProgress(e.payload);
 }).catch(() => {
   // Progress is a convenience; actions still work without it.
 });

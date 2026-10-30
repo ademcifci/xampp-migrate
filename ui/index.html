@@ -50,11 +50,158 @@
             </p>
             <button type="button" id="mode-https" class="secondary">Local HTTPS</button>
           </li>
+          <li class="card mode-choice">
+            <h3>Local domains</h3>
+            <p>
+              Open a site at a name of its own, such as <code>http://mysite.test/</code> instead of
+              <code>http://localhost/mysite/</code>. The site's files stay where they are.
+            </p>
+            <button type="button" id="mode-sites" class="secondary">Local domains</button>
+          </li>
         </ul>
         <div id="mode-php-note" class="mode-note" hidden>
           <p id="mode-php-note-text"></p>
           <button type="button" id="mode-php-note-check" class="secondary">Check PHP</button>
         </div>
+      </main>
+    </div>
+
+    <!-- Local domains: docs/LOCAL_DOMAINS_PLAN.md -->
+    <div class="app narrow-app" id="sites-app" hidden>
+      <header class="app-header">
+        <div class="brand">
+          <h1>XAMPP Migrate</h1>
+          <p class="subtitle">Local domains</p>
+        </div>
+        <div class="header-meta">
+          <button type="button" id="sites-change-mode" class="secondary">Change mode</button>
+        </div>
+      </header>
+
+      <main id="sites-main" class="auto-main">
+        <section class="card auto-card" aria-labelledby="sites-title">
+          <h2 id="sites-title" class="page-title" tabindex="-1">Local domains</h2>
+
+          <div id="sites-error" class="error-summary" tabindex="-1" hidden>
+            <h3 class="error-summary-title">There's a problem</h3>
+            <p id="sites-error-text"></p>
+          </div>
+
+          <!-- Overview and the add form -->
+          <div class="sites-page" data-sites-page="overview">
+            <p class="lead">Give a folder its own name, so it opens at <code>http://mysite.test/</code>.</p>
+            <p>
+              The app adds the site to Apache's settings and points the name at this computer in the
+              Windows hosts file. The folder isn't moved or changed, and its current address keeps
+              working.
+            </p>
+            <p id="sites-status" class="result-line" role="status"></p>
+
+            <div id="sites-current" hidden>
+              <h3 class="block-title">Your local domains</h3>
+              <ul id="sites-list" class="check-list" aria-label="Local domains"></ul>
+            </div>
+
+            <div id="sites-form" hidden>
+              <h3 class="block-title">Add a site</h3>
+              <div class="field">
+                <label for="sites-folder">Folder <span class="req">(required)</span></label>
+                <p id="sites-folder-hint" class="field-hint">Choose one of your <code>htdocs</code> folders, or browse for any folder.</p>
+                <select id="sites-folder-pick" aria-label="Folders in htdocs"></select>
+                <div class="path-row">
+                  <input id="sites-folder" type="text" spellcheck="false" autocomplete="off" required aria-required="true"
+                    aria-describedby="sites-folder-hint sites-folder-error" />
+                  <button type="button" id="sites-browse" class="secondary" aria-label="Browse for the site's folder">Browse…</button>
+                </div>
+                <p id="sites-folder-error" class="field-error" hidden></p>
+              </div>
+              <div class="field">
+                <label for="sites-domain">Domain <span class="req">(required)</span></label>
+                <p id="sites-domain-hint" class="field-hint">
+                  Names ending in <code>.test</code> are reserved for this and can never be a real website.
+                </p>
+                <input id="sites-domain" type="text" spellcheck="false" autocomplete="off" required aria-required="true"
+                  aria-describedby="sites-domain-hint sites-domain-error" />
+                <p id="sites-domain-error" class="field-error" hidden></p>
+              </div>
+              <div class="checkbox-row">
+                <input id="sites-https" type="checkbox" aria-describedby="sites-https-hint" />
+                <label for="sites-https">Also over HTTPS</label>
+              </div>
+              <p id="sites-https-hint" class="field-hint checkbox-hint"></p>
+              <fieldset class="option-group" id="sites-scope-group" hidden>
+                <legend>Who should trust the certificate</legend>
+                <div class="checkbox-row">
+                  <input type="radio" name="sites-scope" id="sites-scope-user" value="current_user" checked />
+                  <label for="sites-scope-user">Just my Windows account</label>
+                </div>
+                <div class="checkbox-row">
+                  <input type="radio" name="sites-scope" id="sites-scope-all" value="all_users" aria-describedby="sites-scope-all-hint" />
+                  <label for="sites-scope-all">Every account on this computer</label>
+                </div>
+                <p id="sites-scope-all-hint" class="field-hint checkbox-hint">Needs administrator rights.</p>
+              </fieldset>
+
+              <h3 class="block-title">Before adding it</h3>
+              <p id="sites-check-status" class="result-line" role="status"></p>
+              <ul id="sites-findings" class="check-list" aria-label="Findings"></ul>
+              <div class="action-row">
+                <button type="button" id="sites-to-confirm" class="primary-action" hidden>Next: ready to add</button>
+              </div>
+            </div>
+
+            <div class="action-row">
+              <button type="button" id="sites-recheck" class="secondary">Check again</button>
+            </div>
+          </div>
+
+          <!-- Ready (add or remove) -->
+          <div class="sites-page" data-sites-page="confirm" hidden>
+            <p id="sites-confirm-lead" class="lead"></p>
+            <dl id="sites-confirm-summary" class="summary-list"></dl>
+            <h3 class="block-title">What happens</h3>
+            <ol id="sites-confirm-steps" class="plain-steps"></ol>
+            <div id="sites-admin-needed" class="callout safe-banner" hidden>
+              <p>
+                Changing the hosts file and restarting Apache need administrator rights. The app restarts
+                as administrator; open Local domains again.
+              </p>
+              <button type="button" id="sites-relaunch" class="secondary">Restart as administrator</button>
+            </div>
+            <div id="sites-authorize" hidden>
+              <div class="field">
+                <label for="sites-confirm-path">Type the XAMPP folder to confirm <span class="req">(required)</span></label>
+                <p id="sites-confirm-path-hint" class="field-hint">
+                  Type <code id="sites-confirm-path-expected"></code> exactly. It's asked for every time and never saved.
+                </p>
+                <input id="sites-confirm-path" type="text" spellcheck="false" autocomplete="off" required aria-required="true"
+                  aria-describedby="sites-confirm-path-hint sites-confirm-path-error" />
+                <p id="sites-confirm-path-error" class="field-error" hidden></p>
+              </div>
+              <div class="action-row">
+                <button type="button" id="sites-go" class="danger"></button>
+              </div>
+            </div>
+            <div class="action-row">
+              <button type="button" id="sites-confirm-back" class="secondary">Back</button>
+            </div>
+          </div>
+
+          <!-- Result -->
+          <div class="sites-page" data-sites-page="done" hidden>
+            <p id="sites-done-lead" class="lead" tabindex="-1"></p>
+            <ul id="sites-done-notes" class="plain-steps"></ul>
+            <div class="action-row">
+              <button type="button" id="sites-open" class="primary-action" hidden></button>
+              <button type="button" id="sites-done-back" class="secondary">Back to Local domains</button>
+            </div>
+          </div>
+
+          <div id="sites-job-row" class="job-row" hidden>
+            <p id="sites-job-progress" class="hint"></p>
+          </div>
+          <p id="sites-live" class="sr-only" role="status"></p>
+        </section>
       </main>
     </div>
 

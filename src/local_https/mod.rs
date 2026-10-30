@@ -49,7 +49,8 @@ pub struct HttpsState {
 }
 
 impl HttpsState {
-    fn authority(&self) -> Vec<u8> {
+    /// The local authority's certificate, DER.
+    pub fn authority(&self) -> Vec<u8> {
         hex::decode(&self.authority_der).unwrap_or_default()
     }
 }
@@ -75,6 +76,12 @@ fn cert_dir(root: &Path) -> PathBuf {
 /// How the config refers to the new files: absolute, forward slashes.
 fn config_path(root: &Path, file: &str) -> String {
     format!("{}/{file}", cert_dir(root).display()).replace('\\', "/")
+}
+
+/// The certificate and key `apply` writes, as Apache's config names them
+/// (Local domains points its HTTPS hosts at the same files).
+pub fn certificate_files(root: &Path) -> (String, String) {
+    (config_path(root, SERVER_CRT), config_path(root, SERVER_KEY))
 }
 
 /// A certificate as `openssl x509` (XAMPP's own copy) describes it.
@@ -121,7 +128,7 @@ pub struct HttpsStatus {
     pub trusted_now: bool,
 }
 
-fn resolve_root(xampp_root: Option<&Path>) -> Result<PathBuf> {
+pub(crate) fn resolve_root(xampp_root: Option<&Path>) -> Result<PathBuf> {
     match xampp_root {
         Some(p) if crate::discover::is_probable_xampp(p) => Ok(p.to_path_buf()),
         Some(p) => Err(MigrateError::InstallNotFound(p.display().to_string())),
@@ -129,7 +136,7 @@ fn resolve_root(xampp_root: Option<&Path>) -> Result<PathBuf> {
     }
 }
 
-fn read_conf(root: &Path, rel: &str) -> Option<String> {
+pub(crate) fn read_conf(root: &Path, rel: &str) -> Option<String> {
     std::fs::read_to_string(root.join("apache").join("conf").join(rel)).ok()
 }
 
@@ -189,7 +196,8 @@ pub fn status(xampp_root: Option<&Path>, work_root: &Path) -> HttpsStatus {
     status
 }
 
-fn blockers(root: &Path) -> Vec<String> {
+/// Why HTTPS can't be set up on this install; empty when it can.
+pub fn blockers(root: &Path) -> Vec<String> {
     let mut out = Vec::new();
     let (module, include) = read_conf(root, "httpd.conf").map(|t| apache_conf::ssl_enabled(&t)).unwrap_or_default();
     if !module {
@@ -324,6 +332,9 @@ pub struct ApplyOptions<'a> {
     pub allow_production_writes: bool,
     /// Skip asking Windows to trust it (tests, or trusting later).
     pub skip_trust: bool,
+    /// Check Apache serves it (see `verify_routes`). Local domains turns
+    /// this off: its new site isn't in Apache yet, and it checks it itself.
+    pub verify_served: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -342,6 +353,8 @@ pub struct ApplyReport {
     /// The authority from an earlier run was removed from the store.
     pub previous_removed: bool,
     pub authority_file: PathBuf,
+    /// Names Apache was checked to serve it for.
+    pub verified: Vec<String>,
 }
 
 /// Copies of what apply changes, to put back if it fails.
@@ -452,7 +465,7 @@ pub fn apply(opts: ApplyOptions) -> Result<ApplyReport> {
     let backup = Backup::take(&touched);
     crate::jobs::check_cancelled()?;
 
-    let result = (|| -> Result<Vec<String>> {
+    let result = (|| -> Result<(Vec<String>, Vec<String>)> {
         std::fs::create_dir_all(&dir)?;
         std::fs::write(dir.join(SERVER_CRT), &issued.server_pem)?;
         std::fs::write(dir.join(SERVER_KEY), &issued.server_key_pem)?;
@@ -478,11 +491,15 @@ pub fn apply(opts: ApplyOptions) -> Result<ApplyReport> {
         crate::jobs::report_progress(&format!("Restarting {}", control.describe()));
         control.stop()?;
         control.start()?;
-        crate::jobs::report_progress("Checking Apache serves the new certificate");
-        check_served(port, &issued.ca_der)?;
-        Ok(changed)
+        let verified = if opts.verify_served {
+            crate::jobs::report_progress("Checking Apache serves the new certificate");
+            verify_routes(&root, port, &names, &crt, &issued.ca_der)?
+        } else {
+            Vec::new()
+        };
+        Ok((changed, verified))
     })();
-    let changed = match result {
+    let (changed, verified) = match result {
         Ok(c) => c,
         Err(e) => {
             crate::jobs::report_progress("Putting the previous HTTPS settings back");
@@ -524,8 +541,10 @@ pub fn apply(opts: ApplyOptions) -> Result<ApplyReport> {
         crate::jobs::report_progress("Removing the previous certificate's authority from Windows");
         previous_removed = store::remove(prev.scope, store::ROOT_STORE, &prev.authority()).unwrap_or(false);
     }
+    let host = verified.first().map(String::as_str).unwrap_or("localhost");
     Ok(ApplyReport {
-        url: if port == 443 { "https://localhost/".into() } else { format!("https://localhost:{port}/") },
+        url: if port == 443 { format!("https://{host}/") } else { format!("https://{host}:{port}/") },
+        verified,
         names,
         not_after: issued.not_after,
         changed,
@@ -538,20 +557,66 @@ pub fn apply(opts: ApplyOptions) -> Result<ApplyReport> {
     })
 }
 
-/// Connects to Apache on 127.0.0.1 as `localhost`, trusting only the new
-/// authority: succeeds only if Apache serves the new certificate.
-fn check_served(port: u16, authority_der: &[u8]) -> Result<()> {
+/// Asks Apache (`httpd -S`) which virtual host each chosen name goes to on
+/// the HTTPS port, then connects as each name (up to five) that lands on a
+/// host using the new certificate. Apache sends a name no host claims to
+/// the port's first host, which isn't always the one that was changed (a
+/// `_default_` host loses to any `*:443` host), so `localhost` alone proves
+/// nothing. Err if no name lands on a changed host. Returns the names
+/// checked.
+fn verify_routes(root: &Path, port: u16, names: &[String], crt: &str, authority_der: &[u8]) -> Result<Vec<String>> {
+    let crt = crt.replace('\\', "/");
+    let ours: Vec<apache_conf::VhostLoc> = apache_conf::SSL_CONFIGS
+        .iter()
+        .flat_map(|rel| {
+            let path = root.join("apache").join("conf").join(rel);
+            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            apache_conf::vhosts(rel, &text)
+                .into_iter()
+                .filter(|v| v.certificate.as_deref().is_some_and(|c| c.replace('\\', "/").eq_ignore_ascii_case(&crt)))
+                .map(move |v| apache_conf::VhostLoc::new(&path.display().to_string(), v.line))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let httpd = root.join("apache").join("bin").join("httpd.exe");
+    let path = InstanceApache::for_root(root).map(|i| i.path_env());
+    let routes = apache_conf::parse_vhost_map(&crate::php_update::test_instance::vhost_map(&httpd, root, path)?);
+    let mut verified = Vec::new();
+    let mut elsewhere = Vec::new();
+    for name in names.iter().filter(|n| n.parse::<std::net::IpAddr>().is_err() && !n.starts_with("*.")) {
+        match apache_conf::route(&routes, port, name) {
+            Some(loc) if ours.contains(&loc) => verified.push(name.clone()),
+            Some(loc) => elsewhere.push(format!("{name} goes to {loc}")),
+            None => elsewhere.push(format!("nothing answers for {name}")),
+        }
+    }
+    if verified.is_empty() {
+        return Err(MigrateError::GateBlocked(format!(
+            "Apache doesn't send any of the chosen names to a site that uses the new certificate on port {port} ({}). \
+             Choose the name of one of those sites too",
+            elsewhere.join("; ")
+        )));
+    }
+    for name in verified.iter().take(5) {
+        check_served(port, authority_der, name)?;
+    }
+    Ok(verified)
+}
+
+/// Connects to Apache on 127.0.0.1 as `name`, trusting only the new
+/// authority: succeeds only if Apache serves the new certificate for it.
+fn check_served(port: u16, authority_der: &[u8], name: &str) -> Result<()> {
     let authority = reqwest::Certificate::from_der(authority_der).map_err(|e| MigrateError::Other(e.to_string()))?;
     let client = reqwest::blocking::Client::builder()
         .tls_built_in_root_certs(false)
         .add_root_certificate(authority)
-        .resolve("localhost", std::net::SocketAddr::from(([127, 0, 0, 1], port)))
+        .resolve(name, std::net::SocketAddr::from(([127, 0, 0, 1], port)))
         .redirect(reqwest::redirect::Policy::none())
         .timeout(std::time::Duration::from_secs(15))
         .build()
         .map_err(|e| MigrateError::Other(e.to_string()))?;
     client
-        .get(format!("https://localhost:{port}/"))
+        .get(format!("https://{name}:{port}/"))
         .send()
         .map(|_| ())
         .map_err(|e| {
@@ -561,7 +626,7 @@ fn check_served(port: u16, authority_der: &[u8]) -> Result<()> {
                 detail = format!("{detail}: {s}");
                 source = s.source();
             }
-            MigrateError::GateBlocked(format!("Apache doesn't serve the new certificate on port {port}: {detail}"))
+            MigrateError::GateBlocked(format!("Apache doesn't serve the new certificate for {name} on port {port}: {detail}"))
         })
 }
 

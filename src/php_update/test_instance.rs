@@ -241,11 +241,12 @@ impl InstanceApache {
 
 /// `httpd -t` for an install's own config. `path` overrides `PATH` (test
 /// instances).
-pub fn config_test(httpd: &Path, root: &Path, path: Option<std::ffi::OsString>) -> Result<()> {
+/// Runs `httpd <flag>` on the install's own config; success and the output.
+fn run_httpd(httpd: &Path, root: &Path, path: Option<std::ffi::OsString>, flag: &str) -> Result<(bool, String)> {
     let apache = root.join("apache");
     let mut cmd = crate::platform::command(httpd);
     cmd.args([
-        "-t",
+        flag,
         "-d",
         &apache.to_string_lossy(),
         "-f",
@@ -258,12 +259,26 @@ pub fn config_test(httpd: &Path, root: &Path, path: Option<std::ffi::OsString>) 
     let out = cmd
         .output()
         .map_err(|e| MigrateError::ToolMissing(format!("{}: {e}", httpd.display())))?;
-    let text = format!(
-        "{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    if out.status.success() && text.contains("Syntax OK") {
+    Ok((
+        out.status.success(),
+        format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)),
+    ))
+}
+
+/// `httpd -S`: how Apache maps ports and names to virtual hosts (with the
+/// file and line of each). Reads only.
+pub fn vhost_map(httpd: &Path, root: &Path, path: Option<std::ffi::OsString>) -> Result<String> {
+    let (ok, text) = run_httpd(httpd, root, path, "-S")?;
+    if ok {
+        Ok(text)
+    } else {
+        Err(MigrateError::GateBlocked(format!("httpd -S failed: {}", text.trim())))
+    }
+}
+
+pub fn config_test(httpd: &Path, root: &Path, path: Option<std::ffi::OsString>) -> Result<()> {
+    let (ok, text) = run_httpd(httpd, root, path, "-t")?;
+    if ok && text.contains("Syntax OK") {
         Ok(())
     } else {
         Err(MigrateError::GateBlocked(format!(

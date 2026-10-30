@@ -934,6 +934,19 @@ select[aria-invalid="true"] {
   min-width: 0;
 }
 
+/* Local domains: an address with Open and Remove buttons. */
+.site-row {
+  align-items: center;
+}
+
+.site-row .check-body {
+  overflow-wrap: anywhere;
+}
+
+#sites-folder-pick {
+  margin-bottom: 0.4rem;
+}
+
 .check-body span {
   color: var(--text-secondary);
   font-size: 0.9rem;

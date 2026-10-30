@@ -1,0 +1,168 @@
+//! Apache config for local domains: a file this app owns
+//! (`conf/extra/xampp-migrate-sites.conf`), included once from `httpd.conf`.
+
+use serde::{Deserialize, Serialize};
+
+/// Relative to `apache\conf`.
+pub const SITES_CONF: &str = "extra/xampp-migrate-sites.conf";
+pub const INCLUDE_MARKER: &str = "# xampp-migrate local domains: their virtual hosts";
+pub const INCLUDE_LINE: &str = "Include conf/extra/xampp-migrate-sites.conf";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Site {
+    pub domain: String,
+    pub folder: std::path::PathBuf,
+    pub https: bool,
+    pub added_at: chrono::DateTime<chrono::Utc>,
+}
+
+pub struct Ports {
+    pub http: u16,
+    pub https: Option<u16>,
+}
+
+/// Where the certificate Local HTTPS made lives (forward slashes).
+pub struct CertFiles {
+    pub crt: String,
+    pub key: String,
+}
+
+fn fwd(p: &std::path::Path) -> String {
+    p.display().to_string().replace('\\', "/")
+}
+
+fn directory_block(folder: &str) -> String {
+    format!(
+        "    <Directory \"{folder}\">\n        Options Indexes FollowSymLinks Includes ExecCGI\n        \
+         AllowOverride All\n        Require all granted\n    </Directory>\n"
+    )
+}
+
+/// The whole sites file. `default_htdocs`: when Apache has no other
+/// virtual host on the HTTP port, the first one listed becomes the default
+/// for every name, so `localhost` (serving `htdocs`) goes first to keep
+/// `http://localhost/` as it was.
+pub fn sites_conf(sites: &[Site], ports: &Ports, cert: Option<&CertFiles>, default_htdocs: Option<&std::path::Path>) -> String {
+    let mut out = String::from(
+        "# Managed by XAMPP Migrate (Local domains). Changes made here are replaced\n\
+         # the next time a site is added or removed in the app.\n\n",
+    );
+    if let Some(htdocs) = default_htdocs {
+        out.push_str(&format!(
+            "# Default site, so http://localhost/ still serves htdocs.\n<VirtualHost *:{}>\n    \
+             ServerName localhost\n    DocumentRoot \"{}\"\n</VirtualHost>\n\n",
+            ports.http,
+            fwd(htdocs)
+        ));
+    }
+    for site in sites {
+        let folder = fwd(&site.folder);
+        out.push_str(&format!(
+            "<VirtualHost *:{}>\n    ServerName {}\n    DocumentRoot \"{folder}\"\n{}</VirtualHost>\n",
+            ports.http,
+            site.domain,
+            directory_block(&folder)
+        ));
+        if let (true, Some(port), Some(cert)) = (site.https, ports.https, cert) {
+            out.push_str(&format!(
+                "<VirtualHost *:{port}>\n    ServerName {}\n    DocumentRoot \"{folder}\"\n    SSLEngine on\n    \
+                 SSLCertificateFile \"{}\"\n    SSLCertificateKeyFile \"{}\"\n{}</VirtualHost>\n",
+                site.domain,
+                cert.crt,
+                cert.key,
+                directory_block(&folder)
+            ));
+        }
+        out.push('\n');
+    }
+    out
+}
+
+/// `httpd.conf` with the include added at the end (once), or removed.
+pub fn with_include(httpd_conf: &str, present: bool) -> String {
+    let eol = if httpd_conf.contains("\r\n") { "\r\n" } else { "\n" };
+    let mut out: String = httpd_conf
+        .split_inclusive('\n')
+        .filter(|l| {
+            let t = l.trim();
+            t != INCLUDE_MARKER && !t.eq_ignore_ascii_case(INCLUDE_LINE)
+        })
+        .collect();
+    if present {
+        if !out.is_empty() && !out.ends_with('\n') {
+            out.push_str(eol);
+        }
+        out.push_str(&format!("{INCLUDE_MARKER}{eol}{INCLUDE_LINE}{eol}"));
+    }
+    out
+}
+
+/// The first active `Listen` port.
+pub fn http_port(httpd_conf: &str) -> Option<u16> {
+    crate::local_https::apache_conf::https_port(httpd_conf)
+}
+
+/// Whether some active `<VirtualHost>` in `text` answers on `port` (so it,
+/// not ours, is the default there).
+pub fn has_vhost_on(text: &str, port: u16) -> bool {
+    text.lines().map(str::trim).filter(|l| !l.starts_with('#')).any(|l| {
+        let lower = l.to_ascii_lowercase();
+        lower.starts_with("<virtualhost")
+            && lower[12..].trim_end_matches('>').split_whitespace().any(|addr| {
+                addr.rsplit(':').next().and_then(|p| p.parse::<u16>().ok()) == Some(port)
+            })
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::{Path, PathBuf};
+
+    fn site(domain: &str, https: bool) -> Site {
+        Site {
+            domain: domain.into(),
+            folder: PathBuf::from(format!(r"D:\xampp\htdocs\{}", domain.split('.').next().unwrap())),
+            https,
+            added_at: chrono::Utc::now(),
+        }
+    }
+
+    #[test]
+    fn writes_localhost_first_then_each_site() {
+        let cert = CertFiles { crt: "C:/x/server.crt".into(), key: "C:/x/server.key".into() };
+        let text = sites_conf(
+            &[site("mysite.test", true), site("other.test", false)],
+            &Ports { http: 80, https: Some(443) },
+            Some(&cert),
+            Some(Path::new(r"D:\xampp\htdocs")),
+        );
+        let localhost = text.find("ServerName localhost").unwrap();
+        assert!(localhost < text.find("ServerName mysite.test").unwrap(), "default first");
+        assert!(text.contains("DocumentRoot \"D:/xampp/htdocs/mysite\""));
+        assert!(text.contains("<VirtualHost *:443>\n    ServerName mysite.test"));
+        assert!(!text.contains("<VirtualHost *:443>\n    ServerName other.test"), "HTTP only");
+        assert_eq!(text.matches("SSLCertificateFile \"C:/x/server.crt\"").count(), 1);
+        assert_eq!(text.matches("Require all granted").count(), 3);
+        let no_default = sites_conf(&[site("a.test", false)], &Ports { http: 8183, https: None }, None, None);
+        assert!(!no_default.contains("localhost"));
+        assert!(no_default.contains("<VirtualHost *:8183>"));
+    }
+
+    #[test]
+    fn include_is_added_once_and_removed() {
+        let conf = "Listen 80\r\nInclude conf/extra/httpd-ssl.conf\r\n";
+        let with = with_include(conf, true);
+        assert!(with.ends_with(&format!("{INCLUDE_MARKER}\r\n{INCLUDE_LINE}\r\n")));
+        assert_eq!(with_include(&with, true), with);
+        assert_eq!(with_include(&with, false), conf);
+    }
+
+    #[test]
+    fn finds_ports_and_existing_hosts() {
+        assert_eq!(http_port("#Listen 1\nListen 127.0.0.1:8183\n"), Some(8183));
+        assert!(has_vhost_on("<VirtualHost *:80>\n</VirtualHost>\n", 80));
+        assert!(has_vhost_on("<VirtualHost 127.0.0.1:80 [::1]:80>\n", 80));
+        assert!(!has_vhost_on("##<VirtualHost *:80>\n<VirtualHost *:443>\n", 80));
+    }
+}

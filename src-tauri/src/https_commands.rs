@@ -57,6 +57,7 @@ pub async fn https_apply(
             scope,
             allow_production_writes: true,
             skip_trust: false,
+            verify_served: true,
         })
         .map_err(map_err)
     })

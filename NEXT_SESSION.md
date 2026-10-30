@@ -1,6 +1,6 @@
-# Pick-up notes: PHP-only update mode, and Local HTTPS
+# Pick-up notes: PHP-only update, Local HTTPS, Local domains
 
-Last updated 2026-10-31, after Local HTTPS was added. The full design and findings are in [docs/PHP_ONLY_MODE_PLAN.md](docs/PHP_ONLY_MODE_PLAN.md) and [docs/LOCAL_HTTPS_PLAN.md](docs/LOCAL_HTTPS_PLAN.md). This file is the short version: where things stand, the rules to work by, and what to do next.
+Last updated 2026-10-31, after Local domains was added. The full design and findings are in [docs/PHP_ONLY_MODE_PLAN.md](docs/PHP_ONLY_MODE_PLAN.md), [docs/LOCAL_HTTPS_PLAN.md](docs/LOCAL_HTTPS_PLAN.md) and [docs/LOCAL_DOMAINS_PLAN.md](docs/LOCAL_DOMAINS_PLAN.md). This file is the short version: where things stand, the rules to work by, and what to do next.
 
 ## Local HTTPS (fourth mode, added 2026-10-31)
 
@@ -8,6 +8,11 @@ Built and tried on a stock-XAMPP test instance (`test-instance create --ssl-port
 
 - **Don't add test certificates to this machine's Trusted Root.** Tests use a private store; end-to-end runs here use `--no-trust`.
 - Browsers refuse `*.localhost`-style wildcards (one-word parent); the tool refuses them too.
+- The served-certificate check asks `httpd -S` where each name goes (a `_default_:443` host loses to any `*:443` host).
+
+## Local domains (fifth mode, added 2026-10-31)
+
+Built and tried on the same stock-XAMPP test instance with a scratch hosts file (`sites add --hosts-file <file>`). **Never write this machine's real hosts file in tests.** Next on the VM: add and remove for real, with and without HTTPS, and a WordPress folder. Details: [LOCAL_DOMAINS_PLAN.md](docs/LOCAL_DOMAINS_PLAN.md).
 
 ## What this is
 

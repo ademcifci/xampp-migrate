@@ -1,0 +1,575 @@
+//! Local domains: serve a folder at a name of its own, such as
+//! `https://mysite.test/` for `htdocs\mysite`. See docs/LOCAL_DOMAINS_PLAN.md.
+//!
+//! Adding a site writes its virtual hosts to a config file this app owns
+//! (`conf`), includes that file from `httpd.conf`, and maps the name to
+//! this computer in the hosts file (`hosts`). With HTTPS, Local HTTPS first
+//! issues a certificate that also covers the name. Then `httpd -t`, an
+//! Apache restart, and checks that Apache maps the name to the folder and
+//! answers for it. Any failure puts all three files back.
+
+pub mod conf;
+pub mod hosts;
+
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+use crate::error::{MigrateError, Result};
+use crate::local_https::{self, apache_conf, TrustScope};
+use crate::php_update::test_instance::InstanceApache;
+pub use conf::Site;
+
+pub const STATE_FILE: &str = "local-sites.json";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SitesState {
+    pub xampp_root: PathBuf,
+    pub sites: Vec<Site>,
+}
+
+pub fn load_state(work_root: &Path) -> Option<SitesState> {
+    serde_json::from_slice(&std::fs::read(work_root.join(STATE_FILE)).ok()?).ok()
+}
+
+fn save_state(work_root: &Path, state: &SitesState) -> Result<()> {
+    std::fs::create_dir_all(work_root)?;
+    crate::safety_io::atomic_write(&work_root.join(STATE_FILE), &serde_json::to_vec_pretty(state)?)?;
+    Ok(())
+}
+
+fn sites_for(work_root: &Path, root: &Path) -> Vec<Site> {
+    load_state(work_root)
+        .filter(|s| crate::safety_io::normalized(&s.xampp_root).ok() == crate::safety_io::normalized(root).ok())
+        .map(|s| s.sites)
+        .unwrap_or_default()
+}
+
+fn conf_file(root: &Path, rel: &str) -> PathBuf {
+    root.join("apache").join("conf").join(rel)
+}
+
+fn ports(root: &Path) -> Result<conf::Ports> {
+    let http = local_https::read_conf(root, "httpd.conf")
+        .and_then(|t| conf::http_port(&t))
+        .ok_or_else(|| MigrateError::GateBlocked("httpd.conf has no active Listen line".into()))?;
+    let https = local_https::read_conf(root, "extra/httpd-ssl.conf").and_then(|t| apache_conf::https_port(&t));
+    Ok(conf::Ports { http, https: if local_https::blockers(root).is_empty() { https } else { None } })
+}
+
+fn url(scheme: &str, domain: &str, port: u16) -> String {
+    match (scheme, port) {
+        ("http", 80) | ("https", 443) => format!("{scheme}://{domain}/"),
+        _ => format!("{scheme}://{domain}:{port}/"),
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SiteStatus {
+    #[serde(flatten)]
+    pub site: Site,
+    pub folder_exists: bool,
+    pub http_url: String,
+    pub https_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SitesStatus {
+    pub xampp_root: Option<PathBuf>,
+    pub error: Option<String>,
+    pub test_instance: bool,
+    pub http_port: Option<u16>,
+    pub https_port: Option<u16>,
+    /// Why a site can't have HTTPS here (from Local HTTPS); empty if it can.
+    pub https_blockers: Vec<String>,
+    /// Local HTTPS has made a certificate (adding an HTTPS site renews it).
+    pub certificate_set_up: bool,
+    pub sites: Vec<SiteStatus>,
+    /// `htdocs`'s subfolders, to choose from.
+    pub htdocs_folders: Vec<PathBuf>,
+    pub hosts_file: PathBuf,
+}
+
+/// Reads only.
+pub fn status(xampp_root: Option<&Path>, work_root: &Path) -> SitesStatus {
+    let mut s = SitesStatus {
+        xampp_root: None,
+        error: None,
+        test_instance: false,
+        http_port: None,
+        https_port: None,
+        https_blockers: Vec::new(),
+        certificate_set_up: local_https::load_state(work_root).is_some(),
+        sites: Vec::new(),
+        htdocs_folders: Vec::new(),
+        hosts_file: hosts::system_path(),
+    };
+    let root = match local_https::resolve_root(xampp_root) {
+        Ok(r) => r,
+        Err(e) => {
+            s.error = Some(e.to_string());
+            return s;
+        }
+    };
+    s.test_instance = InstanceApache::for_root(&root).is_some();
+    s.https_blockers = local_https::blockers(&root);
+    if let Ok(p) = ports(&root) {
+        s.http_port = Some(p.http);
+        s.https_port = p.https;
+    }
+    s.sites = sites_for(work_root, &root)
+        .into_iter()
+        .map(|site| SiteStatus {
+            folder_exists: site.folder.is_dir(),
+            http_url: url("http", &site.domain, s.http_port.unwrap_or(80)),
+            https_url: site.https.then(|| url("https", &site.domain, s.https_port.unwrap_or(443))),
+            site,
+        })
+        .collect();
+    if let Ok(entries) = std::fs::read_dir(root.join("htdocs")) {
+        let mut folders: Vec<PathBuf> = entries
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .filter(|p| p.is_dir())
+            .filter(|p| {
+                let n = p.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+                !matches!(n.as_str(), "dashboard" | "img" | "webalizer" | "xampp" | "forbidden" | "restricted")
+            })
+            .collect();
+        folders.sort();
+        s.htdocs_folders = folders;
+    }
+    s.xampp_root = Some(root);
+    s
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Level {
+    Blocker,
+    Warning,
+    Info,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Finding {
+    pub level: Level,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SiteCheck {
+    pub domain: String,
+    pub folder: PathBuf,
+    pub http_url: String,
+    pub https_url: Option<String>,
+    pub findings: Vec<Finding>,
+    /// No blockers.
+    pub ok: bool,
+}
+
+/// What adding the site would mean, and what stands in its way. Reads only.
+pub fn check(
+    xampp_root: Option<&Path>,
+    work_root: &Path,
+    domain: &str,
+    folder: &Path,
+    https: bool,
+    hosts_file: Option<&Path>,
+) -> Result<SiteCheck> {
+    let root = local_https::resolve_root(xampp_root)?;
+    let ports = ports(&root)?;
+    let mut findings = Vec::new();
+    let mut add = |level, message: String| findings.push(Finding { level, message });
+
+    let domain = domain.trim().trim_end_matches('.').to_ascii_lowercase();
+    let cleaned = local_https::clean_names(std::slice::from_ref(&domain));
+    match &cleaned {
+        Err(e) => add(Level::Blocker, e.to_string()),
+        Ok(_) if domain.parse::<std::net::IpAddr>().is_ok() || domain.starts_with("*.") => {
+            add(Level::Blocker, "Use a name like mysite.test, not an address or a wildcard.".into())
+        }
+        Ok(_) if domain == "localhost" || !domain.contains('.') => {
+            add(Level::Blocker, "Use a name with a dot in it, such as mysite.test.".into())
+        }
+        Ok(_) => {}
+    }
+    for site in sites_for(work_root, &root) {
+        if site.domain == domain {
+            add(Level::Blocker, format!("{domain} is already set up, for {}.", site.folder.display()));
+        }
+    }
+    for rel in apache_conf::SSL_CONFIGS {
+        if let Some(text) = local_https::read_conf(&root, rel) {
+            for v in apache_conf::vhosts(rel, &text) {
+                if v.names().iter().any(|n| apache_conf::covers(std::slice::from_ref(n), &domain)) {
+                    add(Level::Blocker, format!("Apache already has a site for {domain} ({rel}, line {}).", v.line));
+                }
+            }
+        }
+    }
+    if !apache_conf::is_local_name(&domain) {
+        add(
+            Level::Warning,
+            format!(
+                "{domain} could be a real website's name. While it's set up, this computer opens your local \
+                 folder instead of the real site. Names ending in .test or .localhost can't clash."
+            ),
+        );
+    } else if domain.ends_with(".local") {
+        add(
+            Level::Warning,
+            "Windows uses .local to find devices on the network, which can make these names slow to open. \
+             .test avoids that."
+                .into(),
+        );
+    }
+    let hosts_path = hosts_file.map(Path::to_path_buf).unwrap_or_else(hosts::system_path);
+    if let Some(line) = std::fs::read_to_string(&hosts_path).ok().and_then(|t| hosts::existing_entry(&t, &domain)) {
+        add(
+            Level::Warning,
+            format!("The hosts file already has \"{line}\". The app adds its own entry; remove that line if it points elsewhere."),
+        );
+    }
+
+    if !folder.is_dir() {
+        add(Level::Blocker, format!("{} isn't a folder.", folder.display()));
+    }
+    let scheme = if https { "https" } else { "http" };
+    let site_url = url(scheme, &domain, if https { ports.https.unwrap_or(443) } else { ports.http });
+    if https && ports.https.is_none() {
+        let why = local_https::blockers(&root).join(" ");
+        add(Level::Blocker, format!("This XAMPP can't serve HTTPS yet. {why}"));
+    }
+    if folder.join("wp-config.php").is_file() {
+        let old = folder
+            .strip_prefix(root.join("htdocs"))
+            .ok()
+            .map(|rel| format!("http://localhost/{}", rel.display().to_string().replace('\\', "/")))
+            .unwrap_or_else(|| "<its current address>".into());
+        let new = site_url.trim_end_matches('/');
+        add(
+            Level::Warning,
+            format!(
+                "This is a WordPress site. WordPress keeps its address in the database, so it will keep sending \
+                 visitors to {old} until that's changed. With WP-CLI, in the site's folder: \
+                 wp option update home '{new}' && wp option update siteurl '{new}', then \
+                 wp search-replace '{old}' '{new}' --skip-columns=guid (back up the database first)."
+            ),
+        );
+    }
+    if let Ok(htaccess) = std::fs::read_to_string(folder.join(".htaccess")) {
+        if let Some(base) = htaccess
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.starts_with('#'))
+            .find_map(|l| l.strip_prefix("RewriteBase").map(str::trim))
+            .filter(|b| *b != "/")
+        {
+            add(
+                Level::Warning,
+                format!("Its .htaccess has RewriteBase {base}. On its own domain the site is at /, so that should become RewriteBase /."),
+            );
+        }
+    }
+    add(
+        Level::Info,
+        format!("{} stays available at its current address too.", folder.display()),
+    );
+    let ok = !findings.iter().any(|f| matches!(f.level, Level::Blocker));
+    Ok(SiteCheck {
+        http_url: url("http", &domain, ports.http),
+        https_url: https.then(|| site_url.clone()),
+        domain,
+        folder: folder.to_path_buf(),
+        findings,
+        ok,
+    })
+}
+
+pub struct AddOptions<'a> {
+    pub xampp_root: Option<&'a Path>,
+    pub work_root: &'a Path,
+    pub domain: String,
+    pub folder: PathBuf,
+    pub https: bool,
+    /// For the certificate, when Local HTTPS hasn't made one yet.
+    pub scope: TrustScope,
+    pub allow_production_writes: bool,
+    /// Another hosts file (tests); the system one needs administrator rights.
+    pub hosts_file: Option<PathBuf>,
+    pub skip_trust: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AddReport {
+    pub site: Site,
+    pub url: String,
+    pub http_url: String,
+    pub warnings: Vec<String>,
+    /// Set when the certificate was (re)issued to cover the name.
+    pub certificate: Option<local_https::ApplyReport>,
+    pub hosts_file: PathBuf,
+}
+
+struct Backup(Vec<(PathBuf, Option<Vec<u8>>)>);
+
+impl Backup {
+    fn take(paths: &[&Path]) -> Self {
+        Backup(paths.iter().map(|p| (p.to_path_buf(), std::fs::read(p).ok())).collect())
+    }
+
+    fn restore(&self) {
+        for (path, content) in &self.0 {
+            match content {
+                Some(bytes) => {
+                    let _ = std::fs::write(path, bytes);
+                }
+                None => {
+                    let _ = std::fs::remove_file(path);
+                }
+            }
+        }
+    }
+}
+
+fn hosts_path(given: Option<&Path>) -> Result<PathBuf> {
+    match given {
+        Some(p) => Ok(p.to_path_buf()),
+        None => {
+            crate::elevation::require_elevated("Changing the hosts file")?;
+            Ok(hosts::system_path())
+        }
+    }
+}
+
+pub fn add(opts: AddOptions) -> Result<AddReport> {
+    let root = local_https::resolve_root(opts.xampp_root)?;
+    let work_root = opts.work_root;
+    crate::safety_io::separate(&root, work_root)?;
+    let checked = check(Some(&root), work_root, &opts.domain, &opts.folder, opts.https, opts.hosts_file.as_deref())?;
+    let blockers: Vec<&str> = checked
+        .findings
+        .iter()
+        .filter(|f| matches!(f.level, Level::Blocker))
+        .map(|f| f.message.as_str())
+        .collect();
+    if !blockers.is_empty() {
+        return Err(MigrateError::GateBlocked(blockers.join(" ")));
+    }
+    let hosts_file = hosts_path(opts.hosts_file.as_deref())?;
+    let control = crate::php_update::switch::apache_control(&root, opts.allow_production_writes)?;
+    let site = Site {
+        domain: checked.domain.clone(),
+        folder: opts.folder.clone(),
+        https: opts.https,
+        added_at: chrono::Utc::now(),
+    };
+    let mut sites = sites_for(work_root, &root);
+    sites.push(site.clone());
+
+    let certificate = if opts.https {
+        crate::jobs::report_progress("Adding the name to the HTTPS certificate");
+        let previous = local_https::load_state(work_root);
+        let mut names: Vec<String> = previous
+            .as_ref()
+            .map(|s| s.names.clone())
+            .unwrap_or_else(|| local_https::DEFAULT_NAMES.iter().map(|n| n.to_string()).collect());
+        for s in sites.iter().filter(|s| s.https) {
+            if !names.contains(&s.domain) {
+                names.push(s.domain.clone());
+            }
+        }
+        Some(local_https::apply(local_https::ApplyOptions {
+            xampp_root: Some(&root),
+            work_root,
+            names,
+            scope: previous.map(|p| p.scope).unwrap_or(opts.scope),
+            allow_production_writes: opts.allow_production_writes,
+            skip_trust: opts.skip_trust,
+            verify_served: false,
+        })?)
+    } else {
+        None
+    };
+
+    let _production = crate::safety_io::operation_lock(&root)?;
+    let _work = crate::safety_io::operation_lock(work_root)?;
+    let authority = local_https::load_state(work_root).map(|s| s.authority());
+    write_and_restart(&root, &sites, &hosts_file, control.as_ref(), Some(&site), authority)?;
+    save_state(work_root, &SitesState { xampp_root: root.clone(), sites })?;
+    let ports = ports(&root)?;
+    Ok(AddReport {
+        url: checked.https_url.clone().unwrap_or_else(|| checked.http_url.clone()),
+        http_url: url("http", &site.domain, ports.http),
+        warnings: checked
+            .findings
+            .iter()
+            .filter(|f| matches!(f.level, Level::Warning))
+            .map(|f| f.message.clone())
+            .collect(),
+        site,
+        certificate,
+        hosts_file,
+    })
+}
+
+/// Writes the sites file, the include and the hosts block for `sites`,
+/// tests and restarts Apache, and (for `added`) checks Apache answers for
+/// it. Any failure puts the three files back and restarts Apache.
+fn write_and_restart(
+    root: &Path,
+    sites: &[Site],
+    hosts_file: &Path,
+    control: &dyn crate::php_update::test_instance::ApacheControl,
+    added: Option<&Site>,
+    authority: Option<Vec<u8>>,
+) -> Result<()> {
+    let ports = ports(root)?;
+    let httpd_conf = conf_file(root, "httpd.conf");
+    let sites_conf = conf_file(root, conf::SITES_CONF);
+    let backup = Backup::take(&[&httpd_conf, &sites_conf, hosts_file]);
+    let result = (|| -> Result<()> {
+        let httpd_text = std::fs::read_to_string(&httpd_conf)?;
+        if sites.is_empty() {
+            let _ = std::fs::remove_file(&sites_conf);
+        } else {
+            let vhosts_text = local_https::read_conf(root, "extra/httpd-vhosts.conf").unwrap_or_default();
+            let default = (!conf::has_vhost_on(&vhosts_text, ports.http)).then(|| root.join("htdocs"));
+            let (crt, key) = local_https::certificate_files(root);
+            let cert = conf::CertFiles { crt, key };
+            std::fs::write(&sites_conf, conf::sites_conf(sites, &ports, Some(&cert), default.as_deref()))?;
+        }
+        std::fs::write(&httpd_conf, conf::with_include(&httpd_text, !sites.is_empty()))?;
+        let hosts_text = std::fs::read_to_string(hosts_file).unwrap_or_default();
+        let domains: Vec<String> = sites.iter().map(|s| s.domain.clone()).collect();
+        std::fs::write(hosts_file, hosts::with_domains(&hosts_text, &domains))
+            .map_err(|e| MigrateError::Other(format!("couldn't write {}: {e}", hosts_file.display())))?;
+
+        crate::jobs::report_progress("Checking Apache's configuration");
+        control.config_test()?;
+        crate::jobs::report_progress(&format!("Restarting {}", control.describe()));
+        control.stop()?;
+        control.start()?;
+        if let Some(site) = added {
+            crate::jobs::report_progress(&format!("Checking Apache answers for {}", site.domain));
+            check_served(root, site, &ports, authority.clone())?;
+        }
+        Ok(())
+    })();
+    if let Err(e) = result {
+        crate::jobs::report_progress("Putting the previous settings back");
+        backup.restore();
+        let _ = control.stop();
+        let restarted = control.start();
+        return Err(MigrateError::GateBlocked(match restarted {
+            Ok(()) => format!("{e}; the previous settings are back and Apache is running"),
+            Err(r) => format!("{e}; the previous settings are back but Apache didn't start: {r}"),
+        }));
+    }
+    Ok(())
+}
+
+/// Apache's own listing maps the name to this app's sites file, and it
+/// answers for the name (resolved to 127.0.0.1 here, so this doesn't depend
+/// on the hosts file). Over HTTPS the certificate must validate against
+/// Local HTTPS's authority.
+fn check_served(root: &Path, site: &Site, ports: &conf::Ports, authority: Option<Vec<u8>>) -> Result<()> {
+    let httpd = root.join("apache").join("bin").join("httpd.exe");
+    let path = InstanceApache::for_root(root).map(|i| i.path_env());
+    let map = crate::php_update::test_instance::vhost_map(&httpd, root, path)?;
+    let listed = map
+        .lines()
+        .any(|l| l.contains(&format!(" {} (", site.domain)) && l.contains("xampp-migrate-sites.conf"));
+    if !listed {
+        return Err(MigrateError::GateBlocked(format!(
+            "Apache doesn't list {} among its sites (httpd -S)",
+            site.domain
+        )));
+    }
+    let mut targets = vec![("http", ports.http, None)];
+    if site.https {
+        targets.push(("https", ports.https.unwrap_or(443), authority));
+    }
+    for (scheme, port, authority) in targets {
+        let mut builder = reqwest::blocking::Client::builder()
+            .resolve(&site.domain, std::net::SocketAddr::from(([127, 0, 0, 1], port)))
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(std::time::Duration::from_secs(15));
+        if let Some(der) = authority {
+            let cert = reqwest::Certificate::from_der(&der).map_err(|e| MigrateError::Other(e.to_string()))?;
+            builder = builder.tls_built_in_root_certs(false).add_root_certificate(cert);
+        }
+        let client = builder.build().map_err(|e| MigrateError::Other(e.to_string()))?;
+        let address = url(scheme, &site.domain, port);
+        client.get(&address).send().map_err(|e| {
+            let mut detail = e.to_string();
+            let mut source = std::error::Error::source(&e);
+            while let Some(s) = source {
+                detail = format!("{detail}: {s}");
+                source = s.source();
+            }
+            MigrateError::GateBlocked(format!("Apache didn't answer at {address}: {detail}"))
+        })?;
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RemoveReport {
+    pub site: Site,
+    /// No sites left: the sites file and the include are gone too.
+    pub all_removed: bool,
+}
+
+/// Takes the site's virtual hosts and hosts entry out and restarts Apache.
+/// The folder isn't touched; the HTTPS certificate keeps the name until it
+/// is next issued.
+pub fn remove(
+    xampp_root: Option<&Path>,
+    work_root: &Path,
+    domain: &str,
+    allow_production_writes: bool,
+    hosts_file: Option<&Path>,
+) -> Result<RemoveReport> {
+    let mut state = load_state(work_root)
+        .ok_or_else(|| MigrateError::GateBlocked("this app hasn't set up any local domains".into()))?;
+    let root = local_https::resolve_root(xampp_root.or(Some(&state.xampp_root)))?;
+    if crate::safety_io::normalized(&root)? != crate::safety_io::normalized(&state.xampp_root)? {
+        return Err(MigrateError::GateBlocked(format!(
+            "the local domains were set up for {}, not {}",
+            state.xampp_root.display(),
+            root.display()
+        )));
+    }
+    let domain = domain.trim().to_ascii_lowercase();
+    let index = state
+        .sites
+        .iter()
+        .position(|s| s.domain == domain)
+        .ok_or_else(|| MigrateError::GateBlocked(format!("{domain} isn't one of this app's local domains")))?;
+    let hosts_file = hosts_path(hosts_file)?;
+    let control = crate::php_update::switch::apache_control(&root, allow_production_writes)?;
+    let _production = crate::safety_io::operation_lock(&root)?;
+    let _work = crate::safety_io::operation_lock(work_root)?;
+    let site = state.sites.remove(index);
+    write_and_restart(&root, &state.sites, &hosts_file, control.as_ref(), None, None)?;
+    let all_removed = state.sites.is_empty();
+    if all_removed {
+        let _ = std::fs::remove_file(work_root.join(STATE_FILE));
+    } else {
+        save_state(work_root, &state)?;
+    }
+    Ok(RemoveReport { site, all_removed })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn urls_leave_out_default_ports() {
+        assert_eq!(url("http", "a.test", 80), "http://a.test/");
+        assert_eq!(url("https", "a.test", 443), "https://a.test/");
+        assert_eq!(url("https", "a.test", 8443), "https://a.test:8443/");
+    }
+}

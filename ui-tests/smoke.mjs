@@ -1802,6 +1802,150 @@ async function testHttps(browser) {
   await page.close();
 }
 
+async function sitesMock(cmd, args, state) {
+  state.calls = state.calls ?? [];
+  state.calls.push({ cmd, args });
+  switch (cmd) {
+    case "get_settings":
+      return {
+        work_root: "D:\\xampp-migrate-work", xampp_root: "D:\\xampp", staged_version: "8.2.12",
+        rollback_root: "", allow_partial_backup: false, backup_databases: [],
+        backup_exclude_databases: [], skip_file_copy: false, stage_archive_path: "",
+        skip_stage_backup_check: false, service_backup_names: [],
+        allow_production_cutover: false, allow_production_readonly_access: false,
+      };
+    case "plugin:dialog|message":
+      return args?.buttons?.OkCancelCustom?.[0] ?? "Yes";
+    case "plugin:opener|open_url":
+      state.opened = args.url;
+      return null;
+    case "cutover_wizard_list_steps":
+      return [];
+    case "sites_status":
+      return {
+        xampp_root: "D:\\xampp", error: null, test_instance: false, http_port: 80, https_port: 443,
+        https_blockers: [], certificate_set_up: false,
+        sites: state.sites ?? [],
+        htdocs_folders: ["D:\\xampp\\htdocs\\blog", "D:\\xampp\\htdocs\\My Site", "D:\\xampp\\htdocs\\wp"],
+      };
+    case "sites_check": {
+      const findings = [];
+      if (args.domain === "mysite.test") findings.push({ level: "blocker", message: "Apache already has a site for mysite.test." });
+      if (args.folder.endsWith("wp")) findings.push({ level: "warning", message: "This is a WordPress site." });
+      findings.push({ level: "info", message: `${args.folder} stays available at its current address too.` });
+      return {
+        domain: args.domain, folder: args.folder, http_url: `http://${args.domain}/`,
+        https_url: args.https ? `https://${args.domain}/` : null, findings,
+        ok: !findings.some((f) => f.level === "blocker"),
+      };
+    }
+    case "get_elevation_status":
+      return !!state.elevated;
+    case "sites_add":
+      state.sites = [{ domain: args.domain, folder: args.folder, https: args.https, added_at: "2026-10-31T00:00:00Z",
+        folder_exists: true, http_url: `http://${args.domain}/`, https_url: args.https ? `https://${args.domain}/` : null }];
+      return {
+        url: args.https ? `https://${args.domain}/` : `http://${args.domain}/`, http_url: `http://${args.domain}/`,
+        warnings: [], certificate: args.https ? { names: ["localhost", args.domain], trusted: false, trust_error: "the answer was No" } : null,
+      };
+    case "sites_remove":
+      state.sites = [];
+      return { site: {}, all_removed: true };
+    default:
+      return null;
+  }
+}
+
+async function testSites(browser) {
+  console.log("Local domains: folder and name, checks, confirm, add, remove");
+  const page = await browser.newPage({ viewport: { width: 1000, height: 900 } });
+  page.on("pageerror", (err) => console.log("  [pageerror]", err.message));
+  await withMockedTauri(page, sitesMock, {});
+  await page.goto(BASE_URL, { waitUntil: "networkidle" });
+  await page.waitForTimeout(300);
+  const title = () => page.textContent("#sites-title");
+  const last = (cmd) => page.evaluate((c) => [...window.__mockState.calls].reverse().find((x) => x.cmd === c) ?? null, cmd);
+
+  await page.click("#mode-sites");
+  await page.waitForTimeout(300);
+  check("Local domains screen shown", await page.isVisible("#sites-app"));
+  check("focus on the heading", (await focusedId(page)) === "sites-title");
+  check("no sites yet: list hidden", await page.isHidden("#sites-current"));
+  check("htdocs folders offered", (await page.$$("#sites-folder-pick option")).length === 4);
+  check("asks for a folder and domain", (await page.textContent("#sites-check-status")) === "Choose a folder and a domain.");
+
+  await page.selectOption("#sites-folder-pick", "D:\\xampp\\htdocs\\My Site");
+  check("domain suggested from the folder", (await page.inputValue("#sites-domain")) === "my-site.test");
+  await page.selectOption("#sites-folder-pick", "D:\\xampp\\htdocs\\blog");
+  await page.waitForTimeout(600);
+  check("suggestion follows the folder", (await page.inputValue("#sites-domain")) === "blog.test");
+  check("checked and can be added", (await page.textContent("#sites-check-status")).includes("http://blog.test/ would open D:\\xampp\\htdocs\\blog"));
+  check("Next offered", await page.isVisible("#sites-to-confirm"));
+
+  await page.fill("#sites-domain", "mysite.test");
+  await page.waitForTimeout(600);
+  check("a clash stops it, in words", (await page.textContent("#sites-findings")).includes("Stops it:"));
+  check("no Next while blocked", await page.isHidden("#sites-to-confirm"));
+  await page.selectOption("#sites-folder-pick", "D:\\xampp\\htdocs\\wp");
+  await page.waitForTimeout(600);
+  check("a typed domain isn't replaced by the folder's", (await page.inputValue("#sites-domain")) === "mysite.test");
+  await page.fill("#sites-domain", "blog.test");
+  await page.waitForTimeout(600);
+  check("WordPress warning shown", (await page.textContent("#sites-findings")).includes("Warning:This is a WordPress site."));
+  await page.selectOption("#sites-folder-pick", "D:\\xampp\\htdocs\\blog");
+  await page.check("#sites-https");
+  await page.waitForTimeout(300);
+  check("HTTPS: who-trusts choice shown (no certificate yet)", await page.isVisible("#sites-scope-group"));
+  check("HTTPS: checked with https", (await last("sites_check"))?.args.https === true);
+  check("HTTPS address shown", (await page.textContent("#sites-check-status")).includes("https://blog.test/"));
+
+  await page.click("#sites-to-confirm");
+  await page.waitForTimeout(300);
+  check("confirm page", (await title()) === "Ready to add the site");
+  check("steps include the certificate", (await page.textContent("#sites-confirm-steps")).includes("Make a certificate for localhost and this name"));
+  check("steps include the hosts file", (await page.textContent("#sites-confirm-steps")).includes("hosts file"));
+  check("not administrator: restart offered", await page.isVisible("#sites-admin-needed"));
+  await page.evaluate(() => (window.__mockState.elevated = true));
+  await page.click("#sites-confirm-back");
+  await page.click("#sites-to-confirm");
+  await page.waitForTimeout(300);
+  check("administrator: form shown", await page.isVisible("#sites-authorize"));
+  await page.fill("#sites-confirm-path", "C:\\xampp");
+  await page.click("#sites-go");
+  check("wrong folder refused", (await page.textContent("#sites-confirm-path-error")).includes("That doesn't match"));
+  await page.fill("#sites-confirm-path", "d:/xampp");
+  await page.click("#sites-go");
+  await page.waitForTimeout(400);
+  const added = await last("sites_add");
+  check("add gets domain, folder, https, scope, typed folder",
+    added?.args.domain === "blog.test" && added?.args.folder === "D:\\xampp\\htdocs\\blog" && added?.args.https === true &&
+      added?.args.scope === "current_user" && added?.args.typedPath === "d:/xampp");
+  check("done page", (await title()) === "Site added");
+  check("says what opens what", (await page.textContent("#sites-done-lead")) === "https://blog.test/ now opens D:\\xampp\\htdocs\\blog.");
+  check("focus on the result", (await focusedId(page)) === "sites-done-lead");
+  check("untrusted certificate explained", (await page.textContent("#sites-done-notes")).includes("Windows doesn't trust the new certificate yet"));
+  await page.click("#sites-open");
+  check("Open opens the address", (await page.evaluate(() => window.__mockState.opened)) === "https://blog.test/");
+
+  await page.click("#sites-done-back");
+  await page.waitForTimeout(300);
+  check("site listed", (await page.textContent("#sites-list")).includes("https://blog.test/ → D:\\xampp\\htdocs\\blog"));
+  check("form cleared", (await page.inputValue("#sites-domain")) === "");
+  await page.click("#sites-list button[aria-label='Remove blog.test']");
+  await page.waitForTimeout(300);
+  check("remove confirm page", (await title()) === "Ready to remove the site");
+  check("says the folder isn't touched", (await page.textContent("#sites-confirm-summary")).includes("(not touched)"));
+  await page.fill("#sites-confirm-path", "D:\\xampp");
+  await page.click("#sites-go");
+  await page.waitForTimeout(300);
+  check("remove called for the site", (await last("sites_remove"))?.args.domain === "blog.test");
+  check("removed page", (await title()) === "Site removed");
+  await page.click("#sites-done-back");
+  await page.waitForTimeout(300);
+  check("list empty again", await page.isHidden("#sites-current"));
+  await page.close();
+}
+
 async function main() {
   console.log(`Starting vite dev server on port ${PORT}...`);
   // `npm run dev` (not `npx vite`) so this resolves the project's own
@@ -1853,6 +1997,7 @@ async function main() {
       await testPhpUpdateFlow(browser);
       await testPhpUpdateStopsAndRecovery(browser);
       await testHttps(browser);
+      await testSites(browser);
     } finally {
       await browser.close();
     }

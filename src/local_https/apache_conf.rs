@@ -288,6 +288,94 @@ pub fn restore(text: &str, crt: &str, key: &str) -> (String, usize) {
     (out, changes)
 }
 
+/// A virtual host as `httpd -S` names it: its file (forward slashes, lower
+/// case) and the line of its `<VirtualHost>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VhostLoc {
+    pub file: String,
+    pub line: usize,
+}
+
+impl VhostLoc {
+    pub fn new(file: &str, line: usize) -> Self {
+        VhostLoc { file: file.replace('\\', "/").to_ascii_lowercase(), line }
+    }
+}
+
+impl std::fmt::Display for VhostLoc {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let name = self.file.rsplit('/').next().unwrap_or(&self.file);
+        write!(f, "{name}:{}", self.line)
+    }
+}
+
+/// Which virtual host answers on one address and port (`httpd -S`).
+#[derive(Debug, Clone)]
+pub struct PortRoutes {
+    pub port: u16,
+    pub default: Option<VhostLoc>,
+    /// `ServerName`s and aliases (lower case) and where they go.
+    pub names: Vec<(String, VhostLoc)>,
+}
+
+/// `name (file:line)` → the location.
+fn loc_of(text: &str) -> Option<VhostLoc> {
+    let inner = text.rsplit_once('(')?.1.strip_suffix(')')?;
+    let (file, line) = inner.rsplit_once(':')?;
+    Some(VhostLoc::new(file, line.parse().ok()?))
+}
+
+/// Reads `httpd -S`'s "VirtualHost configuration" section.
+pub fn parse_vhost_map(text: &str) -> Vec<PortRoutes> {
+    let mut out: Vec<PortRoutes> = Vec::new();
+    for line in text.lines() {
+        if line.is_empty() {
+            continue;
+        }
+        let indented = line.starts_with(' ') || line.starts_with('\t');
+        let t = line.trim();
+        if !indented {
+            let Some((addr, rest)) = t.split_once(char::is_whitespace) else { continue };
+            let Some(port) = addr.rsplit(':').next().and_then(|p| p.parse::<u16>().ok()) else { continue };
+            let rest = rest.trim();
+            if rest.starts_with("is a NameVirtualHost") {
+                out.push(PortRoutes { port, default: None, names: Vec::new() });
+            } else if let Some(loc) = loc_of(rest) {
+                // One host on this address: it answers every name.
+                let name = rest.split_whitespace().next().unwrap_or_default().to_ascii_lowercase();
+                out.push(PortRoutes { port, default: Some(loc.clone()), names: vec![(name, loc)] });
+            }
+            continue;
+        }
+        let Some(routes) = out.last_mut() else { continue };
+        if let Some(rest) = t.strip_prefix("default server ") {
+            routes.default = loc_of(rest);
+        } else if let Some(rest) = t.strip_prefix(&format!("port {} namevhost ", routes.port)) {
+            if let Some(loc) = loc_of(rest) {
+                let name = rest.split_whitespace().next().unwrap_or_default().to_ascii_lowercase();
+                routes.names.push((name, loc));
+            }
+        } else if let Some(alias) = t.strip_prefix("alias ") {
+            if let Some(loc) = routes.names.last().map(|(_, l)| l.clone()) {
+                routes.names.push((alias.trim().to_ascii_lowercase(), loc));
+            }
+        }
+    }
+    out
+}
+
+/// The virtual host Apache picks for `name` on `port`: the one named (or
+/// aliased) so, else that port's default.
+pub fn route(routes: &[PortRoutes], port: u16, name: &str) -> Option<VhostLoc> {
+    let on_port: Vec<&PortRoutes> = routes.iter().filter(|r| r.port == port).collect();
+    for r in &on_port {
+        if let Some((_, loc)) = r.names.iter().find(|(n, _)| covers(std::slice::from_ref(n), name)) {
+            return Some(loc.clone());
+        }
+    }
+    on_port.iter().find_map(|r| r.default.clone())
+}
+
 /// The HTTPS port from `httpd-ssl.conf`'s first active `Listen`.
 pub fn https_port(ssl_conf: &str) -> Option<u16> {
     ssl_conf.lines().map(str::trim).filter(|l| !l.starts_with('#')).find_map(|l| {
@@ -449,6 +537,29 @@ mod tests {
             (true, true)
         );
         assert_eq!(ssl_enabled("#LoadModule ssl_module x\n# Include conf/extra/httpd-ssl.conf\n"), (false, false));
+    }
+
+    #[test]
+    fn reads_httpd_s_and_routes_names() {
+        let map = "VirtualHost configuration:\n\
+            *:8443                 is a NameVirtualHost\n\
+            \x20        default server mysite.test (C:/x/conf/extra/httpd-vhosts.conf:47)\n\
+            \x20        port 8443 namevhost mysite.test (C:/x/conf/extra/httpd-vhosts.conf:47)\n\
+            \x20        port 8443 namevhost localhost (C:/x/conf/extra/httpd-ssl.conf:130)\n\
+            \x20                alias *.localhost\n\
+            \x20        port 8443 namevhost www.example.com (C:/X/conf/extra/httpd-ssl.conf:122)\n\
+            *:8183                 localhost (C:/x/conf/extra/xampp-migrate-sites.conf:5)\n\
+            ServerRoot: \"C:/x\"\n";
+        let routes = parse_vhost_map(map);
+        assert_eq!(routes.len(), 2);
+        let ssl = |line| VhostLoc::new("c:/x/conf/extra/httpd-ssl.conf", line);
+        assert_eq!(route(&routes, 8443, "localhost"), Some(ssl(130)));
+        assert_eq!(route(&routes, 8443, "blog.localhost"), Some(ssl(130)), "through the alias");
+        assert_eq!(route(&routes, 8443, "unknown.test"), Some(VhostLoc::new("C:/x/conf/extra/httpd-vhosts.conf", 47)));
+        assert_eq!(route(&routes, 8443, "www.example.com"), Some(ssl(122)), "case-insensitive file");
+        assert_eq!(route(&routes, 8183, "anything").unwrap().line, 5);
+        assert_eq!(route(&routes, 9999, "localhost"), None);
+        assert_eq!(ssl(130).to_string(), "httpd-ssl.conf:130");
     }
 
     #[test]

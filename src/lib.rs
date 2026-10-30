@@ -14,6 +14,7 @@ pub mod error;
 pub mod hash;
 pub mod health;
 pub mod local_https;
+pub mod local_sites;
 pub mod jobs;
 pub mod manifest;
 pub mod phase;

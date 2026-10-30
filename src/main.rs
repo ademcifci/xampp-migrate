@@ -164,6 +164,60 @@ enum Commands {
         #[command(subcommand)]
         command: HttpsCommands,
     },
+    /// Local domains: serve a folder at a name of its own (mysite.test)
+    Sites {
+        #[command(subcommand)]
+        command: SitesCommands,
+    },
+}
+
+#[derive(Subcommand)]
+enum SitesCommands {
+    /// Read-only: the local domains this app set up
+    List,
+    /// Read-only: what adding a site would mean
+    Check {
+        #[arg(long)]
+        domain: String,
+        #[arg(long)]
+        folder: PathBuf,
+        #[arg(long)]
+        https: bool,
+        #[arg(long)]
+        hosts_file: Option<PathBuf>,
+    },
+    /// Serve --folder at --domain: virtual hosts, a hosts-file entry, and
+    /// with --https a certificate that covers it (Local HTTPS)
+    Add {
+        #[arg(long)]
+        domain: String,
+        #[arg(long)]
+        folder: PathBuf,
+        #[arg(long)]
+        https: bool,
+        /// With --https, when Local HTTPS hasn't made a certificate yet:
+        /// trust it for every account (administrator)
+        #[arg(long)]
+        all_users: bool,
+        /// With --https: don't ask Windows to trust the certificate
+        #[arg(long)]
+        no_trust: bool,
+        /// Write this hosts file instead of Windows' own (testing)
+        #[arg(long)]
+        hosts_file: Option<PathBuf>,
+        /// Required. On a real install also needs
+        /// XAMPP_MIGRATE_ALLOW_PRODUCTION_WRITES=1 and administrator rights.
+        #[arg(long)]
+        approve: bool,
+    },
+    /// Take a local domain out again (the folder isn't touched)
+    Remove {
+        domain: String,
+        #[arg(long)]
+        hosts_file: Option<PathBuf>,
+        #[arg(long)]
+        approve: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1171,6 +1225,7 @@ fn main() -> anyhow::Result<()> {
             }
         },
         Commands::Https { command } => run_https(command, cli.xampp_root.as_deref(), &work_root)?,
+        Commands::Sites { command } => run_sites(command, cli.xampp_root.as_deref(), &work_root)?,
         Commands::Release { command } => match command {
             ReleaseCommands::List { online } => {
                 if online {
@@ -1439,8 +1494,12 @@ fn run_https(command: HttpsCommands, xampp_root: Option<&std::path::Path>, work_
                 scope: scope(all_users),
                 allow_production_writes: production_writes_allowed(approve),
                 skip_trust: no_trust,
+                verify_served: true,
             })?;
             println!("Certificate for {} (until {}).", r.names.join(", "), r.not_after.format("%Y-%m-%d"));
+            if !r.verified.is_empty() {
+                println!("Checked: Apache serves it for {}.", r.verified.join(", "));
+            }
             for c in &r.changed {
                 println!("Now uses it: {c}");
             }
@@ -1470,6 +1529,87 @@ fn run_https(command: HttpsCommands, xampp_root: Option<&std::path::Path>, work_
                 Some(e) => println!("Windows still trusts it: {e}"),
             }
             println!("Record archived to {}", r.state_archived_to.display());
+        }
+    }
+    Ok(())
+}
+
+fn run_sites(command: SitesCommands, xampp_root: Option<&std::path::Path>, work_root: &std::path::Path) -> anyhow::Result<()> {
+    use xampp_migrate::local_https::TrustScope;
+    use xampp_migrate::local_sites::{self, Level};
+    match command {
+        SitesCommands::List => {
+            let s = local_sites::status(xampp_root, work_root);
+            if let Some(e) = &s.error {
+                anyhow::bail!("{e}");
+            }
+            println!(
+                "XAMPP: {}{}",
+                s.xampp_root.as_ref().map(|p| p.display().to_string()).unwrap_or_default(),
+                if s.test_instance { " (test instance)" } else { "" }
+            );
+            if s.sites.is_empty() {
+                println!("No local domains set up by this app.");
+            }
+            for site in &s.sites {
+                println!(
+                    "{} -> {}{}",
+                    site.https_url.as_deref().unwrap_or(&site.http_url),
+                    site.site.folder.display(),
+                    if site.folder_exists { "" } else { " (folder missing)" }
+                );
+            }
+        }
+        SitesCommands::Check { domain, folder, https, hosts_file } => {
+            let c = local_sites::check(xampp_root, work_root, &domain, &folder, https, hosts_file.as_deref())?;
+            println!("{} -> {}", c.https_url.as_deref().unwrap_or(&c.http_url), c.folder.display());
+            for f in &c.findings {
+                let label = match f.level {
+                    Level::Blocker => "BLOCKER",
+                    Level::Warning => "WARNING",
+                    Level::Info => "INFO",
+                };
+                println!("[{label}] {}", f.message);
+            }
+            println!("Can be added: {}", if c.ok { "yes" } else { "no" });
+        }
+        SitesCommands::Add { domain, folder, https, all_users, no_trust, hosts_file, approve } => {
+            if !approve {
+                anyhow::bail!("this changes Apache's settings and the hosts file; re-run with --approve");
+            }
+            let r = local_sites::add(local_sites::AddOptions {
+                xampp_root,
+                work_root,
+                domain,
+                folder,
+                https,
+                scope: if all_users { TrustScope::AllUsers } else { TrustScope::CurrentUser },
+                allow_production_writes: production_writes_allowed(approve),
+                hosts_file,
+                skip_trust: no_trust,
+            })?;
+            println!("{} now serves {}.", r.url, r.site.folder.display());
+            if let Some(c) = &r.certificate {
+                println!(
+                    "Certificate renewed for {}; Windows trusts it: {}",
+                    c.names.join(", "),
+                    if c.trusted { "yes" } else { "no (run `https trust`)" }
+                );
+            }
+            for w in &r.warnings {
+                println!("[WARNING] {w}");
+            }
+            println!("Hosts file: {}", r.hosts_file.display());
+        }
+        SitesCommands::Remove { domain, hosts_file, approve } => {
+            if !approve {
+                anyhow::bail!("this changes Apache's settings and the hosts file; re-run with --approve");
+            }
+            let r = local_sites::remove(xampp_root, work_root, &domain, production_writes_allowed(approve), hosts_file.as_deref())?;
+            println!("{} removed; {} wasn't touched.", r.site.domain, r.site.folder.display());
+            if r.all_removed {
+                println!("No local domains left: the sites file and its Include are gone too.");
+            }
         }
     }
     Ok(())
