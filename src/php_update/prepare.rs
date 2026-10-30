@@ -71,6 +71,9 @@ pub struct PhpPrepareReport {
     pub cli_error: Option<String>,
     /// Modules the current PHP loads that the new one doesn't.
     pub modules_lost: Vec<String>,
+    /// Settings the new PHP reports as deprecated, commented out in the
+    /// prepared php.ini (production's is untouched).
+    pub commented_out_settings: Vec<String>,
     /// The `PATH` entry for the old `php` folder was swapped for the
     /// prepared one while testing (false: `PATH` doesn't name it).
     pub path_names_php_folder: bool,
@@ -173,19 +176,40 @@ pub fn run_php_prepare(opts: PrepareOptions) -> Result<PhpPrepareReport> {
     crate::jobs::check_cancelled()?;
     crate::jobs::report_progress("Starting the new PHP with your php.ini");
     let ini_arg = test_ini_path.to_string_lossy().into_owned();
-    let (test_path, path_names_php_folder) = test_path_env(
-        &std::env::var_os("PATH").unwrap_or_default(),
-        &old_php,
-        &prepared,
-    );
+    // A test instance's Apache runs with its own php folder on PATH in
+    // place of the source install's; start from that.
+    let base_path = match super::test_instance::InstanceApache::for_root(&root) {
+        Some(instance) => instance.path_env(),
+        None => std::env::var_os("PATH").unwrap_or_default(),
+    };
+    let (test_path, path_names_php_folder) = test_path_env(&base_path, &old_php, &prepared);
     let env = inventory::ProbeEnv {
         path: test_path,
         cwd: &test_dir,
     };
-    let (cli, cli_error) = match inventory::probe_php(&prepared.join("php.exe"), &["-c", &ini_arg], Some(&env)) {
+    let probe = || match inventory::probe_php(&prepared.join("php.exe"), &["-c", &ini_arg], Some(&env)) {
         Ok(c) => (Some(c), None),
         Err(e) => (None, Some(e.to_string())),
     };
+    let (mut cli, mut cli_error) = probe();
+    // A new release line deprecates settings XAMPP's php.ini sets (PHP 8.4:
+    // session.sid_length, session.sid_bits_per_character). Comment those out
+    // in the prepared php.ini, never in production's, and test again; any
+    // other startup message still blocks.
+    let deprecated = cli
+        .as_ref()
+        .map(|c| deprecated_settings(&c.startup_messages))
+        .unwrap_or_default();
+    let mut commented_out_settings = Vec::new();
+    if !deprecated.is_empty() {
+        let (ini, changed) = comment_out_settings(&production_ini, &deprecated, &release.version);
+        if !changed.is_empty() {
+            std::fs::write(prepared.join("php.ini"), &ini)?;
+            std::fs::write(&test_ini_path, test_ini(&ini, &old_php, &prepared, &test_dir))?;
+            commented_out_settings = changed;
+            (cli, cli_error) = probe();
+        }
+    }
     let modules_lost = match (&current.cli, &cli) {
         (Some(old), Some(new)) => modules_lost(&old.extensions, &new.extensions),
         _ => Vec::new(),
@@ -245,6 +269,7 @@ pub fn run_php_prepare(opts: PrepareOptions) -> Result<PhpPrepareReport> {
         cli,
         cli_error,
         modules_lost,
+        commented_out_settings,
         path_names_php_folder,
         apache_extensions_lost,
         apache_php_startup_messages,
@@ -258,7 +283,45 @@ pub fn run_php_prepare(opts: PrepareOptions) -> Result<PhpPrepareReport> {
     };
     report.findings = findings(&report, &release, &current, &root, opts.run_test_server);
     report.ready = !report.findings.iter().any(|f| f.level == FindingLevel::Blocker);
+    let marker = PreparedMarker {
+        version: release.version.clone(),
+        xampp_root: root,
+        from_version: report.current_version.clone().unwrap_or_default(),
+        ready: report.ready,
+        preload: preload.clone(),
+        prepared_at: report.created_at,
+    };
+    crate::safety_io::atomic_write(
+        &prepared_marker_path(work_root, &release),
+        &serde_json::to_vec_pretty(&marker)?,
+    )?;
     Ok(report)
+}
+
+/// What the switch needs to know about a prepared build, written next to
+/// it (never inside it: the folder becomes the install's `php` folder).
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
+pub struct PreparedMarker {
+    pub version: String,
+    /// The install it was prepared for.
+    pub xampp_root: PathBuf,
+    /// The PHP it was prepared from; the switch refuses if that changed.
+    pub from_version: String,
+    pub ready: bool,
+    /// DLLs to `LoadFile` before PHP (see `SharedDll`).
+    pub preload: Vec<String>,
+    pub prepared_at: DateTime<Utc>,
+}
+
+pub fn prepared_marker_path(work_root: &Path, release: &PhpRelease) -> PathBuf {
+    let dir = release::extracted_dir(work_root, release);
+    let mut name = dir.as_os_str().to_owned();
+    name.push(".prepared.json");
+    PathBuf::from(name)
+}
+
+pub fn load_prepared_marker(work_root: &Path, release: &PhpRelease) -> Option<PreparedMarker> {
+    serde_json::from_slice(&std::fs::read(prepared_marker_path(work_root, release)).ok()?).ok()
 }
 
 pub fn write_php_prepare_report(report: &PhpPrepareReport, work_root: &Path) -> Result<PathBuf> {
@@ -366,7 +429,7 @@ fn fill_missing(from: &Path, to: &Path) -> Result<usize> {
 
 /// Copies a file or folder. Symlinks and junctions are refused: the old
 /// `php` folder is read-only input here and a link could point anywhere.
-fn copy_tree(from: &Path, to: &Path) -> Result<()> {
+pub(crate) fn copy_tree(from: &Path, to: &Path) -> Result<()> {
     let meta = std::fs::symlink_metadata(from)?;
     if meta.file_type().is_symlink() {
         return Err(MigrateError::GateBlocked(format!(
@@ -495,7 +558,7 @@ pub(crate) fn test_ini(production: &str, old_php: &Path, prepared: &Path, test_d
 
 /// Lower-case ways an ini file can name `dir`: with its drive and either
 /// slash, and drive-relative (`\xampp\php`) with either slash. Longest first.
-fn dir_reference_forms(dir: &Path) -> Vec<String> {
+pub(crate) fn dir_reference_forms(dir: &Path) -> Vec<String> {
     let back = dir.display().to_string().replace('/', "\\").to_ascii_lowercase();
     let back = back.trim_end_matches('\\').to_string();
     let mut forms = vec![back.clone(), back.replace('\\', "/")];
@@ -513,7 +576,7 @@ fn dir_reference_forms(dir: &Path) -> Vec<String> {
 /// (`\xampp\php\PEAR` matches, `\xampp\phpMyAdmin` doesn't). A
 /// drive-relative form right after a drive letter belongs to another drive
 /// (`C:\xampp\php` when the install is on D:) and is left alone.
-fn rewrite_dir_references(line: &str, forms: &[String], replacement: &str) -> String {
+pub(crate) fn rewrite_dir_references(line: &str, forms: &[String], replacement: &str) -> String {
     // ASCII lowercasing keeps byte offsets identical to `line`.
     let lower = line.to_ascii_lowercase();
     let bytes = line.as_bytes();
@@ -525,8 +588,12 @@ fn rewrite_dir_references(line: &str, forms: &[String], replacement: &str) -> St
                 let end = i + form.len();
                 let at_boundary = end == line.len()
                     || matches!(bytes[end], b'\\' | b'/' | b'"' | b'\'' | b';' | b' ' | b'\t');
-                let other_drive = form.starts_with(['\\', '/']) && i > 0 && bytes[i - 1] == b':';
-                if at_boundary && !other_drive {
+                // A path starts after a quote, space, `=`, `;`, `,` or `(`,
+                // not inside another path (`.../staged/xampp-8.2.12/xampp/...`)
+                // or after a drive letter (`C:\xampp` when the install is on D:).
+                let starts_path = i == 0
+                    || matches!(bytes[i - 1], b'"' | b'\'' | b' ' | b'\t' | b'=' | b';' | b',' | b'(');
+                if at_boundary && starts_path {
                     out.push_str(replacement);
                     i = end;
                     continue 'scan;
@@ -684,6 +751,48 @@ fn php_startup_messages(log: &Path) -> Vec<String> {
         .take(20)
         .map(str::to_string)
         .collect()
+}
+
+/// Setting names from `<name> INI setting is deprecated` startup messages,
+/// lower-cased, without duplicates.
+pub(crate) fn deprecated_settings(messages: &[String]) -> Vec<String> {
+    let re = regex::Regex::new(r"(?i)\b([a-z0-9_.]+) INI setting is deprecated").unwrap();
+    let mut out: Vec<String> = messages
+        .iter()
+        .flat_map(|m| re.captures_iter(m).map(|c| c[1].to_ascii_lowercase()).collect::<Vec<_>>())
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Comments out the active lines setting any of `names`, saying why.
+/// Returns the new text and the names actually found.
+pub(crate) fn comment_out_settings(ini: &str, names: &[String], version: &str) -> (String, Vec<String>) {
+    let mut out = String::new();
+    let mut changed = Vec::new();
+    for line in ini.lines() {
+        let trimmed = line.trim_start();
+        let key = trimmed
+            .split_once('=')
+            .filter(|_| !trimmed.starts_with(';'))
+            .map(|(k, _)| k.trim().to_ascii_lowercase());
+        match key {
+            Some(k) if names.contains(&k) => {
+                out.push_str(&format!(
+                    "; Deprecated in PHP {version}; commented out by xampp-migrate's PHP update:\n;{line}\n"
+                ));
+                if !changed.contains(&k) {
+                    changed.push(k);
+                }
+            }
+            _ => {
+                out.push_str(line);
+                out.push('\n');
+            }
+        }
+    }
+    (out, changed)
 }
 
 /// Modules the old PHP had that the new one doesn't (case-insensitive).
@@ -933,6 +1042,17 @@ fn findings(
         }
         (None, Some(e)) => add(FindingLevel::Blocker, format!("The new php.exe didn't run: {e}")),
         (None, None) => {}
+    }
+    if !r.commented_out_settings.is_empty() {
+        add(
+            FindingLevel::Warning,
+            format!(
+                "PHP {} deprecates these php.ini settings, so they're commented out in the new php.ini \
+                 (your current one is unchanged): {}.",
+                release.version,
+                r.commented_out_settings.join(", ")
+            ),
+        );
     }
     if !r.modules_lost.is_empty() {
         add(
@@ -1190,6 +1310,12 @@ session.save_path = "\xampp\tmp"
         assert_eq!(r(r"a = \xampp\phpMyAdmin"), r"a = \xampp\phpMyAdmin");
         assert_eq!(r(r"a = C:\xampp\php\x"), r"a = C:\xampp\php\x");
         assert_eq!(r(r"a = .;\xampp\php;\xampp\php\x"), r"a = .;NEW;NEW\x");
+        // Found on a real install: a path that merely contains `/xampp/php`.
+        let forms = dir_reference_forms(Path::new(r"D:\xampp"));
+        let r = |line: &str| rewrite_dir_references(line, &forms, "NEW");
+        let alias = r#"Alias /icons/ "D:/xampp-upgrade/staged/xampp-8.2.12/xampp/apache/icons/""#;
+        assert_eq!(r(alias), alias);
+        assert_eq!(r(r#"Alias /icons/ "D:/xampp/apache/icons/""#), r#"Alias /icons/ "NEW/apache/icons/""#);
     }
 
     #[test]
@@ -1286,6 +1412,25 @@ session.save_path = "\xampp\tmp"
             .join("kernel32.dll");
         let v = file_version(&kernel32).expect("kernel32 has a version");
         assert!(v.0 >= 6, "{v:?}");
+    }
+
+    #[test]
+    fn deprecated_settings_are_commented_out_in_the_new_ini_only() {
+        // As PHP 8.4 reported them for XAMPP 8.2.12's php.ini.
+        let messages = vec![
+            "Deprecated: PHP Startup: session.sid_length INI setting is deprecated in Unknown on line 0".to_string(),
+            "Deprecated: PHP Startup: session.sid_bits_per_character INI setting is deprecated in Unknown on line 0"
+                .to_string(),
+            "Warning: something else".to_string(),
+        ];
+        let names = deprecated_settings(&messages);
+        assert_eq!(names, ["session.sid_bits_per_character", "session.sid_length"]);
+        let ini = "[Session]\nsession.sid_length = 26\n;session.sid_length = 32\nsession.sid_bits_per_character = 5\nsession.name = PHPSESSID\n";
+        let (out, changed) = comment_out_settings(ini, &names, "8.4.27-1");
+        assert_eq!(changed, ["session.sid_length", "session.sid_bits_per_character"]);
+        let active: Vec<&str> = out.lines().filter(|l| !l.starts_with(';')).collect();
+        assert_eq!(active, ["[Session]", "session.name = PHPSESSID"]);
+        assert!(out.contains("; Deprecated in PHP 8.4.27-1"));
     }
 
     #[test]

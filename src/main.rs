@@ -186,6 +186,52 @@ enum PhpCommands {
         #[arg(long)]
         no_test_server: bool,
     },
+    /// Install a prepared PHP build: stop Apache, swap the php folder, add
+    /// any LoadFile lines prepare found necessary, start Apache, and check
+    /// the website. Rolls back on failure unless --no-auto-rollback.
+    Switch {
+        version: String,
+        /// Required. On a real install (not a test instance) also needs
+        /// XAMPP_MIGRATE_ALLOW_PRODUCTION_WRITES=1 and administrator rights.
+        #[arg(long)]
+        approve: bool,
+        #[arg(long)]
+        no_auto_rollback: bool,
+    },
+    /// Put the previous PHP back (after a switch, or an interrupted one)
+    Rollback {
+        #[arg(long)]
+        approve: bool,
+    },
+    /// End an update: archive its journal, and with --delete-old delete the
+    /// previous PHP (or a rolled-back new one)
+    Finalize {
+        #[arg(long)]
+        delete_old: bool,
+    },
+    /// Show the PHP update in progress, if any
+    Status,
+    /// Test instances: copies of an install for trying the switch safely
+    TestInstance {
+        #[command(subcommand)]
+        command: TestInstanceCommands,
+    },
+}
+
+#[derive(Subcommand)]
+enum TestInstanceCommands {
+    /// Copy --xampp-root's apache and php folders to a new folder (reads the
+    /// source only), on 127.0.0.1:<port> with SSL off
+    Create {
+        #[arg(long)]
+        to: PathBuf,
+        #[arg(long, default_value_t = 8181)]
+        port: u16,
+    },
+    /// Start the test instance's Apache (--xampp-root is the instance)
+    Start,
+    /// Stop the test instance's Apache (--xampp-root is the instance)
+    Stop,
 }
 
 #[derive(Subcommand)]
@@ -969,6 +1015,111 @@ fn main() -> anyhow::Result<()> {
                 println!("Report: {}", path.display());
                 if !report.ready {
                     std::process::exit(2);
+                }
+            }
+            PhpCommands::Switch { version, approve, no_auto_rollback } => {
+                use xampp_migrate::php_update::switch;
+                if !approve {
+                    anyhow::bail!("switching PHP changes the install; re-run with --approve");
+                }
+                let report = switch::run_php_switch(switch::SwitchOptions {
+                    xampp_root: cli.xampp_root.as_deref(),
+                    work_root: &work_root,
+                    version: &version,
+                    auto_rollback: !no_auto_rollback,
+                    allow_production_writes: production_writes_allowed(approve),
+                })?;
+                println!("PHP {} -> {} ({})", report.from_version, report.to_version, report.apache);
+                println!(
+                    "Website PHP before: {}, after: {}",
+                    report.website_php_before.as_deref().unwrap_or("not reported"),
+                    report.website_php_after.as_deref().unwrap_or("not reported")
+                );
+                match &report.outcome {
+                    switch::SwitchOutcome::Switched => {
+                        println!("Switched. The previous PHP is kept in {}.", report.previous_dir.display());
+                        println!("Run `php finalize --delete-old` once you're happy, or `php rollback --approve` to go back.");
+                    }
+                    switch::SwitchOutcome::RolledBack { reason } => {
+                        println!("Failed and rolled back: {reason}");
+                        std::process::exit(2);
+                    }
+                    switch::SwitchOutcome::NeedsRollback { reason } => {
+                        println!("Failed and NOT rolled back: {reason}");
+                        println!("Run `php rollback --approve` to put the previous PHP back.");
+                        std::process::exit(3);
+                    }
+                }
+            }
+            PhpCommands::Rollback { approve } => {
+                if !approve {
+                    anyhow::bail!("rolling back changes the install; re-run with --approve");
+                }
+                let journal = xampp_migrate::php_update::switch::rollback(
+                    cli.xampp_root.as_deref(),
+                    &work_root,
+                    production_writes_allowed(approve),
+                )?;
+                println!("PHP {} is back; {} was moved aside.", journal.from_version, journal.to_version);
+                if let Some(failed) = &journal.failed_dir {
+                    println!("The new PHP is in {} until `php finalize --delete-old`.", failed.display());
+                }
+            }
+            PhpCommands::Finalize { delete_old } => {
+                let report = xampp_migrate::php_update::switch::finalize(
+                    cli.xampp_root.as_deref(),
+                    &work_root,
+                    delete_old,
+                )?;
+                for d in &report.deleted {
+                    println!("Deleted {}", d.display());
+                }
+                for k in &report.kept {
+                    println!("Kept {}", k.display());
+                }
+                println!("Journal archived to {}", report.journal_archived_to.display());
+            }
+            PhpCommands::Status => match xampp_migrate::php_update::switch::load_journal(&work_root) {
+                Some(j) => {
+                    println!("PHP {} -> {} in {}: {:?}", j.from_version, j.to_version, j.xampp_root.display(), j.step);
+                    if let Some(m) = &j.message {
+                        println!("Last error: {m}");
+                    }
+                }
+                None => println!("No PHP update in progress."),
+            },
+            PhpCommands::TestInstance { command } => {
+                use xampp_migrate::php_update::test_instance::{self, ApacheControl, InstanceApache};
+                match command {
+                    TestInstanceCommands::Create { to, port } => {
+                        let source = match cli.xampp_root.clone() {
+                            Some(p) => p,
+                            None => xampp_migrate::discover::auto_detect_root()?,
+                        };
+                        let instance = test_instance::create(&source, &to, port)?;
+                        println!(
+                            "Test instance of {} created in {} (port {}).",
+                            instance.source.display(),
+                            to.display(),
+                            instance.port
+                        );
+                        println!("Use it with --xampp-root {}", to.display());
+                    }
+                    TestInstanceCommands::Start | TestInstanceCommands::Stop => {
+                        let root = cli
+                            .xampp_root
+                            .clone()
+                            .ok_or_else(|| anyhow::anyhow!("pass --xampp-root <test instance folder>"))?;
+                        let apache = InstanceApache::for_root(&root)
+                            .ok_or_else(|| anyhow::anyhow!("{} isn't a test instance", root.display()))?;
+                        if matches!(command, TestInstanceCommands::Start) {
+                            apache.start()?;
+                            println!("Started: {}", apache.describe());
+                        } else {
+                            apache.stop()?;
+                            println!("Stopped: {}", apache.describe());
+                        }
+                    }
                 }
             }
         },

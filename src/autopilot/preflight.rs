@@ -94,6 +94,9 @@ pub fn run_preflight(inputs: &AutopilotInputs, secrets: &Secrets) -> Result<Pref
     if let Some(check) = php_security_check(inputs) {
         checks.push(check);
     }
+    if let Some(check) = php_downgrade_check(inputs) {
+        checks.push(check);
+    }
 
     crate::jobs::check_cancelled()?;
     crate::jobs::report_progress("Measuring the current install to estimate disk space");
@@ -381,6 +384,29 @@ fn php_security_check(inputs: &AutopilotInputs) -> Option<PreflightCheck> {
     ))
 }
 
+/// After a PHP-only update, the install's PHP can be newer than the XAMPP
+/// being installed, which would quietly take PHP back (plan §5.8). XAMPP
+/// releases are numbered after their PHP (XAMPP 8.2.12 ships PHP 8.2.12).
+fn php_downgrade_check(inputs: &AutopilotInputs) -> Option<PreflightCheck> {
+    let installed = crate::php_update::inventory::installed_php_version(&inputs.production_root)?;
+    let incoming = crate::php_update::PhpVersion::parse(&inputs.staged_version)?;
+    php_downgrade_message(&installed, &incoming).map(|message| {
+        PreflightCheck::new("php_downgrade", "PHP version after the upgrade", CheckStatus::Warn, message)
+    })
+}
+
+pub(crate) fn php_downgrade_message(
+    installed: &crate::php_update::PhpVersion,
+    incoming: &crate::php_update::PhpVersion,
+) -> Option<String> {
+    (incoming < installed && !incoming.same_release(installed)).then(|| {
+        format!(
+            "This install runs PHP {installed}, but XAMPP {incoming} brings PHP {incoming}, so PHP would go back to \
+             an older version. Upgrade anyway and run Update PHP only again afterwards, or don't upgrade XAMPP."
+        )
+    })
+}
+
 fn audit_check(inputs: &AutopilotInputs, secrets: &Secrets) -> PreflightCheck {
     let password = secrets
         .db_password
@@ -475,6 +501,16 @@ mod tests {
 
     fn status_of(checks: &[PreflightCheck], id: &str) -> CheckStatus {
         checks.iter().find(|c| c.id == id).unwrap().status
+    }
+
+    #[test]
+    fn warns_when_the_new_xampp_would_take_php_back() {
+        let v = |s| crate::php_update::PhpVersion::parse(s).unwrap();
+        let message = php_downgrade_message(&v("8.2.35"), &v("8.2.12")).unwrap();
+        assert!(message.contains("PHP 8.2.35"), "{message}");
+        assert!(php_downgrade_message(&v("8.4.27"), &v("8.2.12")).is_some());
+        assert!(php_downgrade_message(&v("8.2.12"), &v("8.2.12")).is_none());
+        assert!(php_downgrade_message(&v("8.2.12"), &v("8.3.0")).is_none());
     }
 
     #[test]

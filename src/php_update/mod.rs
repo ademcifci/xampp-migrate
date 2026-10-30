@@ -10,6 +10,8 @@
 pub mod inventory;
 pub mod prepare;
 pub mod release;
+pub mod switch;
+pub mod test_instance;
 pub mod support;
 
 use serde::{Deserialize, Serialize};

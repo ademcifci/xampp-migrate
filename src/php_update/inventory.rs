@@ -137,11 +137,17 @@ pub fn run_php_check(xampp_root: Option<&Path>, work_root: &Path) -> Result<PhpC
         Err(e) => (None, Some(e.to_string())),
     };
     let apache = read_apache_wiring(&root);
-    let (apache_service, apache_service_error) =
+    let (apache_service, apache_service_error) = if let Some(instance) = super::test_instance::load(&root) {
+        (
+            Some(format!("test instance, run as a process on port {}", instance.port)),
+            None,
+        )
+    } else {
         match crate::services::resolve_production_apache_service(&root) {
             Ok(name) => (Some(name), None),
             Err(e) => (None, Some(e.to_string())),
-        };
+        }
+    };
     let targets: Vec<_> = crate::health::health_targets(&root, work_root)
         .into_iter()
         .take(MAX_WEBSITE_PROBES)
@@ -434,7 +440,7 @@ fn config_path_is(raw: &str, root: &Path, parts: &[&str]) -> bool {
     raw == expected
 }
 
-fn probe_website(targets: &[crate::health::HttpProbeTarget]) -> Vec<WebsiteProbe> {
+pub(crate) fn probe_website(targets: &[crate::health::HttpProbeTarget]) -> Vec<WebsiteProbe> {
     let client = match reqwest::blocking::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(WEBSITE_PROBE_TIMEOUT)
@@ -501,7 +507,7 @@ fn php_version_in_header(value: &str) -> Option<String> {
 
 /// The version every probe that reported one agrees on; `None` if none
 /// reported a version or they disagree (the findings say which).
-fn agreed_website_php(probes: &[WebsiteProbe]) -> Option<String> {
+pub(crate) fn agreed_website_php(probes: &[WebsiteProbe]) -> Option<String> {
     let mut versions: Vec<&str> = probes.iter().filter_map(|p| p.reported_php()).collect();
     versions.sort();
     versions.dedup();

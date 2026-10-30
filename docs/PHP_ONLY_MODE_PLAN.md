@@ -1,6 +1,38 @@
 # PHP-only update mode — plan
 
-**Status:** Decisions taken (§9). P0 done (§0). P1 done: `xampp-migrate php check`, the GUI mode **Update PHP only** with its check page, the mode-chooser warning, and the audit and pre-flight warnings (Q6). P2 done: `php release list [--online]`, `php release pin <line|version> [--approve]` (both published SHA-256 hashes must agree with the download; PHP 7 and end-of-life lines refused) and `php download <version>` (verify and extract to `php-staged\php-<version>` in the work folder), checked against windows.php.net with 8.2.35-1. P3 done: `php prepare <version>` (§0.1 has what it found). Next: P4, the switch, which now also has to add `LoadFile` lines to `httpd-xampp.conf` (§0.1, §5.7).
+**Status:** Decisions taken (§9). P0 done (§0). P1 done: `xampp-migrate php check`, the GUI mode **Update PHP only** with its check page, the mode-chooser warning, and the audit and pre-flight warnings (Q6). P2 done: `php release list [--online]`, `php release pin <line|version> [--approve]` (both published SHA-256 hashes must agree with the download; PHP 7 and end-of-life lines refused) and `php download <version>` (verify and extract to `php-staged\php-<version>` in the work folder), checked against windows.php.net with 8.2.35-1. P3 done: `php prepare <version>` (§0.1 has what it found). P4 done on a test instance (§0.2): `php switch`, `php rollback`, `php finalize`, `php status`, `php test-instance create|start|stop`. Next: P5, the GUI pages (version picker, prepare, switch, finish).
+
+## 0.2 P4 findings (2026-10-30)
+
+Everything ran against a **test instance**: `php test-instance create --to <folder> --port 8181` copies an install's `apache` and `php` folders (reading the source only), points every config and `php.ini` reference at the copy, listens on `127.0.0.1:8181` only with SSL off, and marks it with `xampp-migrate-test-instance.json`. The switch then runs exactly as on a real install, except that the instance's Apache is a process this app starts and stops instead of the Windows service. A real install additionally needs `--approve`, `XAMPP_MIGRATE_ALLOW_PRODUCTION_WRITES=1` and administrator rights. `D:\xampp` was fingerprinted before and after: unchanged.
+
+Runs on the instance (copy of XAMPP 8.2.12):
+
+| Run | Result |
+|---|---|
+| 8.2.12 → 8.2.35-1 | Switched in 5 s; the website reports 8.2.35; `LoadFile` lines for `libssh2.dll` and `nghttp2.dll` added |
+| `php rollback` | 8.2.12 back in 2 s; `httpd-xampp.conf` restored |
+| 8.2.12 → 8.2.35-1 again, `php finalize --delete-old` | Switched; previous PHP deleted; journal archived to `reports\` |
+| 8.2.35 → 8.4.27-1 (line change) | Switched in 5 s; website reports 8.4.27 |
+| `php rollback` | 8.2.35 back; its `LoadFile` lines kept (it needs them too) |
+| 8.2.35 → 8.4.27-1 with the prepared `php8apache2_4.dll` corrupted | `httpd -t` failed after the swap; rolled back automatically; website stayed on 8.2.35 |
+
+Found and fixed:
+
+- **Line changes trip on deprecated settings.** PHP 8.4 deprecates `session.sid_length` and `session.sid_bits_per_character`, which XAMPP's `php.ini` sets, so prepare blocked. Prepare now comments out settings the new PHP reports as deprecated in the **prepared** `php.ini` only (production's is untouched), says so, and tests again. Any other startup message still blocks.
+- **The tool's output never ended after starting the test Apache.** The background Apache inherited the tool's stdout, so anything reading the output (a script, a pipe) waited forever although the switch had finished. The tool now clears the inherit flag on its own std handles before starting it.
+- **The folder rewrite matched inside longer paths** (`.../staged/xampp-8.2.12/xampp/apache`). A reference now only matches where a path starts (after a quote, space, `=`, `;`, `,`, `(`).
+- **Downgrade warning (§5.8):** the automatic upgrade's pre-flight warns when the XAMPP being installed brings an older PHP than the install runs.
+
+Noticed, not changed:
+
+- **Production config leftover:** `D:\xampp\apache\conf\extra\httpd-autoindex.conf` aliases `/icons/` to `D:/xampp-upgrade/staged/xampp-8.2.12/xampp/apache/icons/`, which no longer exists (two commented-out lines in `httpd-vhosts.conf` name the same path). Likely a staging path that leaked into production during an earlier full-upgrade run; worth checking the full upgrade's config carry-over.
+
+Still open from §5.8 and P4:
+
+- **Backups copy the kept `php-previous-*` folder** (about 190 MB) until finalize. Excluding it needs the backup copy to take more than one excluded folder (`jobs::run_robocopy` takes one, `mysql\data`).
+- **The prepared folder isn't re-verified before the switch** beyond its key files existing; a folder changed after prepare is caught by `httpd -t` and the website check, then rolled back (the corrupted-DLL run above). Recording file hashes at prepare would catch it before Apache stops.
+- **Recovery after a crash** is `php rollback`, which works from whatever step the journal reached. A Windows service install hasn't been tried (no test instance runs as a service).
 **Date:** 2026-10-30
 **Applies to:** xampp-migrate v0.7.8
 
