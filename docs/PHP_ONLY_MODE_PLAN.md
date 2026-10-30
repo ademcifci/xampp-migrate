@@ -1,10 +1,49 @@
 # PHP-only update mode — plan
 
-**Status:** Decisions taken (§9). Next: P0 research, then P1.
+**Status:** Decisions taken (§9). P0 done (§0). Next: P1, the read-only check.
 **Date:** 2026-10-30
 **Applies to:** xampp-migrate v0.7.8
 
 ---
+
+## 0. P0 findings (2026-10-30)
+
+Checked against the XAMPP 8.2.12 install on this machine (`D:\xampp`, Apache and MariaDB registered as services `Apache2.4` and `mysql`) and against windows.php.net.
+
+**windows.php.net**
+
+- `https://windows.php.net/downloads/releases/releases.json` lists **only the newest build of each line**, keyed by line (`"8.2"`), with `version` and one entry per build type: `ts-vs16-x64`, `nts-vs17-x64`, etc. Each has `zip.path`, `zip.size` (a string such as `"33.9MB"`) and `zip.sha256`. `sha256sum.txt` in the same folder agrees.
+- **Versions can carry a rebuild suffix:** today's builds are `8.2.35-1`, `8.3.36-1`, `8.4.27-1` and `8.5.12-1`. That's the same PHP version as `8.2.35`, rebuilt, and both zips stay downloadable. Parse it as PHP version plus build number; prefer the highest build.
+- **Older builds move to `releases/archives/`**, which redirects to `https://downloads.php.net/~windows/releases/archives/`. The archive only publishes **SHA-1** (`sha1sum.txt`), not SHA-256.
+- **Decision from this:** pin only builds that have a published SHA-256, which means the current build of each line, and that's what users want anyway. Record the SHA-256 at pin time and store two URLs, `releases/<zip>` and `releases/archives/<zip>`, tried in that order, so a pinned build still downloads after it's archived. The hash never changes.
+- Build types today: 8.0–8.3 are `ts-vs16-x64`, 8.4–8.5 are `ts-vs17-x64`, 7.4 is `vc15`.
+- `php-8.2.35-1-Win32-vs16-x64.zip` (33.9 MB) and `php-8.4.27-1-Win32-vs17-x64.zip` (35.5 MB) downloaded and matched their published SHA-256.
+
+**XAMPP's Apache and the VC++ runtime**
+
+- XAMPP 8.2.12's Apache is **Apache Lounge 2.4.58 built with VS17**, not VS16. Its PHP 8.2.12 is a VS16 (Visual C++ 2019) build and loads fine, so both vs16 and vs17 PHP builds suit this Apache.
+- System `vcruntime140.dll` here is 14.51. Rule to apply in §5.4: vs17 builds need the VC++ 2015–2022 runtime at 14.30 or later, vs16 at 14.20 or later. Below that, show "install the latest Microsoft Visual C++ Redistributable (x64)". `httpd -t` remains the real test.
+
+**`httpd-xampp.conf`**
+
+Besides the lines in §3 it also has `SetEnv MIBDIRS ".../php/extras/mibs"`, `SetEnv PHPRC "\\xampp\\php"`, `SetEnv PHP_PEAR_SYSCONF_DIR "\\xampp\\php"` and `ScriptAlias /php-cgi/ ".../php/"`. All of them name the `php` folder, so swapping the folder still needs no edit. Both zips contain `php8ts.dll`, `php8apache2_4.dll`, `libpq.dll` and `libsqlite3.dll`.
+
+**XAMPP's `php` folder compared with the official zip**
+
+- Only in XAMPP: `CompatInfo\`, `CompatInfo.php`, `cfg\`, `data\`, `docs\`, `man\`, `pci\`, `pci.bat`, `pci.css`, `pciconf\`, `pciconf.bat`, `pear\`, `pear.bat`, `peardev.bat`, `pecl.bat`, `php.ini`, `phpunit\`, `phpunit.bat`, `scripts\`, `tests\`, `tmp\`, `webdriver-test-example.php`, `windowsXamppPhp\`, `www\`.
+- Also only in the old folder when changing line: the **old PHP's own DLLs** (8.2's `icu*71.dll`; 8.4 ships `icu*77.dll`). **Carry-over rule:** copy everything only in the old folder **except top-level `.dll`, `.exe` and `.lib` files**, which belong to the old PHP build and are listed as left behind.
+- `ext\`: 8.2.35 has every DLL XAMPP's 8.2.12 has. **8.4 drops `php_imap.dll`, `php_oci8_19.dll` and `php_pdo_oci.dll`** (moved to PECL). This only blocks if `php.ini` enables them. XAMPP's doesn't by default.
+- XAMPP's `php.ini` uses drive-relative paths (`\xampp\php\PEAR`, `\xampp\tmp`) plus one absolute path (`extension_dir = "D:/xampp/php/ext"`). It also enables two extensions by old-style file name (`extension=php_openssl.dll`, `extension=php_ftp.dll`), which the extension check must resolve as well as bare names.
+- `error_log` points at `\xampp\php\logs\`, which doesn't exist on this install. That's harmless, and nothing to fix here.
+
+**Checking the PHP the website runs (Q3)**
+
+- `http://localhost/` returns `302` with **`X-Powered-By: PHP/8.2.12`** (`expose_php = On` is XAMPP's default).
+- Better still, the **`Server` header includes `PHP/8.2.12`** (`ServerTokens Full` is XAMPP's default). The PHP module itself adds this, so it reports the PHP Apache loaded, on every response, static pages included. Use `Server` first, `X-Powered-By` second, and the token file only as the opt-in fallback.
+
+**phpMyAdmin**
+
+XAMPP 8.2.12 ships phpMyAdmin **5.2.1** (2023-02-07). Its `composer.json` allows `^7.2.5 || ^8.0`, but it was released before PHP 8.3 and 8.4. Show a warning on line changes past 8.2: it may show deprecation notices, and a newer phpMyAdmin is advised. Read the version from `phpMyAdmin\package.json`.
 
 ## 1. Short answer
 
@@ -129,7 +168,7 @@ All of these are blockers unless marked as a warning:
 
 The command-line `php -v` doesn't prove what Apache serves (the Lightsail script's main warning). The app checks directly. Order of preference, for the user to confirm (Q3):
 
-1. **`X-Powered-By: PHP/x.y.z`** on responses from the health probe URLs. XAMPP's `php.ini` has `expose_php = On` by default. This writes nothing.
+1. **The `Server` header's `PHP/x.y.z`** (added by the PHP module itself, so it reports what Apache loaded), then **`X-Powered-By: PHP/x.y.z`**, on responses from the health probe URLs. XAMPP's defaults (`ServerTokens Full`, `expose_php = On`) send both (§0). This writes nothing.
 2. **A temporary token file**, `xampp-migrate-phpcheck-<random>.php` printing `PHP_VERSION`, in the DocumentRoot. It's deleted straight after, even on failure. This writes to production `htdocs` for a few seconds, so it's only used if 1 isn't possible and the user agrees.
 
 ### 5.6 Test on 8080 before switching
@@ -224,7 +263,7 @@ Every production write needs the typed-path authorization and administrator righ
 ## 10. Risks
 
 - **Extensions not in the official zip** (xdebug, sqlsrv, imagick, ionCube) are the most likely blocker. The check names them, but the user has to find matching builds.
-- **VC++ runtime:** a vs17 PHP in a VS16-built Apache needs a recent runtime. `httpd -t` catches it before the switch, but the fix (install the redistributable) is outside the app.
+- **VC++ runtime:** vs17 PHP builds (8.4+) need runtime 14.30 or later. XAMPP 8.2.12's Apache is itself a VS17 build, so most machines already have it (§0). `httpd -t` catches a missing runtime before the switch, but the fix (installing the redistributable) is outside the app.
 - **Application compatibility on line changes** can't be checked automatically. A health check passing means pages load, not that every plugin works.
 - **Downgrade by a later full upgrade** (§5.8) if the warning is ignored.
 - **Antivirus** may lock or quarantine new DLLs, or block the rename. The switch fails before or at the rename, and rollback handles anything after it.
