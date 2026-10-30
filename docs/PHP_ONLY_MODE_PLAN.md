@@ -1,0 +1,231 @@
+# PHP-only update mode — plan
+
+**Status:** Plan only. Nothing built yet. Next step: answer the decisions in §9, then P0.
+**Date:** 2026-10-30
+**Applies to:** xampp-migrate v0.7.8
+
+---
+
+## 1. Short answer
+
+Add a third mode, **Update PHP only**, next to Automatic upgrade and Advanced. It replaces the `php` folder in an existing XAMPP install with a newer official PHP build from windows.php.net. Apache, MariaDB, phpMyAdmin and the sites stay where they are. Downtime is a restart of the Apache service.
+
+Why it's worth doing:
+
+- **The full upgrade can't patch PHP.** The newest XAMPP this app can install is 8.2.12, and its PHP is 8.2.12. The October 2026 advisory (CVE-2026-109618 / CVE-2026-109619, as listed by AWS) names 8.2.35 as the first fixed 8.2 release. Replacing the whole of XAMPP can't fix that; replacing PHP on its own can.
+- **It's much smaller than a full upgrade.** There's no data move, the database isn't touched, and rollback is a folder rename.
+- **Most of the pieces already exist:** release pinning with SHA256, safe zip extraction, `php.ini` comparison, the test web server on 8080, health checks before and after, service control, locks, journals and job progress.
+
+The design borrows from `lightsail-php-upgrade.sh` (in `../lightsail-scripts-and-instructions/`):
+
+- a read-only check first;
+- separate **patch** and **release-line** updates;
+- a table of minimum safe versions;
+- a check that every extension in use exists for the new PHP;
+- installing next to the old PHP and then switching;
+- checking the config before a restart and restoring automatically on failure;
+- a rollback checkpoint;
+- an explicit warning that the command-line `php -v` doesn't prove which PHP the website runs. This app can go further and check the PHP the website is actually serving.
+
+## 2. Scope
+
+**In:**
+
+- XAMPP for Windows installed with the standard installer, with Apache registered as a Windows service. This is the same requirement as the full upgrade (`services::resolve_production_services`); portable XAMPP stays unsupported.
+- PHP 8.x to a newer 8.x, either a **patch** update (8.2.12 → 8.2.35) or a **line change** (8.2 → 8.3/8.4/8.5).
+- Official windows.php.net builds only: **x64, thread safe (TS)**. Apache loads PHP as a module (`php8apache2_4.dll`), which only the TS zips contain.
+
+**Out (refused with a clear message):**
+
+- PHP 7.x installs. The DLL and module names change between 7 and 8 (`php7ts.dll`, `php7_module`), so `httpd-xampp.conf` would need rewriting. These installs use the full upgrade instead.
+- Non-thread-safe or x86 builds, and builds from anywhere other than windows.php.net.
+- Apache running PHP any way other than XAMPP's standard `LoadModule php_module ".../php/php8apache2_4.dll"`, such as CGI, FastCGI or several PHP installs. This follows the Lightsail script's rule: an unrecognised setup stops for manual review.
+- Upgrading Apache, MariaDB or phpMyAdmin.
+
+## 3. How XAMPP wires up PHP (what we change and what we don't)
+
+`apache\conf\extra\httpd-xampp.conf` in a stock XAMPP 8.x install:
+
+```apache
+LoadFile "C:/xampp/php/php8ts.dll"
+LoadFile "C:/xampp/php/libpq.dll"
+LoadFile "C:/xampp/php/libsqlite3.dll"
+LoadModule php_module "C:/xampp/php/php8apache2_4.dll"
+<FilesMatch "\.php$">
+    SetHandler application/x-httpd-php
+</FilesMatch>
+PHPINIDir "C:/xampp/php"
+```
+
+All of these paths point at the `php` folder by name, and the file names are the same in every PHP 8 build. So **swapping the folder is enough**: no Apache config edit is needed for 8.x → 8.y. P0 confirms this against 8.0–8.2 XAMPP installs and the 8.3–8.5 zips, including that `libpq.dll` and `libsqlite3.dll` are still shipped. If a `LoadFile` target is missing from the new zip, the check stops.
+
+What's in XAMPP's `php` folder besides the official PHP files, and has to come across:
+
+| Item | Handling |
+|---|---|
+| `php.ini` | Merged (§5.3). Never replaced with the zip's sample ini. |
+| `PEAR\` / `pear\`, `pear.bat`, `pear.ini` | Copied across (XAMPP extras). |
+| `extras\`, `browscap\`, `cfg\`, `logs\`, `tmp\` | Copied across if present. |
+| Extension DLLs in `ext\` that aren't in the new zip (xdebug, sqlsrv, imagick, …) | **Blocker** if enabled in `php.ini`; listed and named. The user supplies a build for the new PHP or turns the extension off. Never copied blindly: an old DLL won't load in a new PHP. |
+| Anything else only in the old folder | Listed in the review; must be acknowledged. |
+
+The list is worked out by comparing the old folder with the new zip's file list, so it doesn't rely on a hard-coded idea of what XAMPP ships.
+
+## 4. User flow
+
+### 4.1 GUI: third button on the mode chooser
+
+**Update PHP only.** Pages:
+
+1. **Check** (read-only, the Lightsail script's "option 0"): XAMPP folder, current PHP version and build (TS/NTS, x64, VS version), the PHP the website is actually running (§5.5), enabled extensions, `php.ini` location, the Apache service name, and how far behind the security minimums it is (§5.1). Nothing changes on disk. This page is also useful on its own.
+2. **Choose version:** pinned releases (§5.2). Defaults to the newest patch on the **current line**. Another line can be picked, with a warning that themes, plugins and custom code may break. Line changes need an extra confirmation, like the Lightsail script's option 5.
+3. **Prepare** (production untouched, cancel any time): download and verify, extract to the work folder, carry over the extras, merge `php.ini`, compatibility checks (§5.4), and a test on 8080 (§5.6). Ends on a review page listing blockers, warnings, `php.ini` settings that were changed or dropped, and copied extras.
+4. **Ready to switch:** a summary, expected downtime (one Apache restart), where the old PHP goes, administrator check with Restart as administrator, a reviewed checkbox, and the XAMPP folder typed exactly. This reuses autopilot page 9's authorization pattern.
+5. **Switching:** health baseline, stop Apache, swap the folders, start Apache, confirm the website's PHP version, health recheck. Any failure triggers an automatic rollback (on by default, as in autopilot Q2).
+6. **Finished:** the website's PHP version before and after, the health result, and **Put my old PHP back**. **Finalize** keeps or deletes the old folder, with the same delete rules as autopilot page 11.
+
+### 4.2 CLI
+
+```text
+xampp-migrate php check                       # page 1, read-only
+xampp-migrate php release list | pin <ver> [--approve]
+xampp-migrate php prepare <ver>               # page 3
+xampp-migrate php switch <ver> --approve      # page 5 (needs XAMPP_MIGRATE_ALLOW_PRODUCTION_WRITES, like the wizard)
+xampp-migrate php rollback --approve
+```
+
+## 5. Design
+
+### 5.1 Security minimums
+
+A pinned data file `php-security-minimums.json`, built in like the 8.2.12 XAMPP seed, with a local override in the work folder. Each entry has the release line, minimum fixed version, advisory reference, source URL and date recorded. The October 2026 values are 8.2.35, 8.3.36, 8.4.27 and 8.5.12; lines up to 8.1 are end of life.
+
+The check page says "behind by N patch releases", "below the advisory minimum" or "end of life". The data goes out of date, so the page shows when it was recorded and doesn't claim a version is safe beyond that.
+
+### 5.2 Releases and trust
+
+- A separate `known-php-releases.json` with the same shape as `XamppRelease`: version, zip name, URL, `expected_sha256`, size.
+- `php release pin <ver>` reads windows.php.net's published SHA256 (`releases.json`, or `sha256sum.txt` for archived versions; P0 confirms which) **and** computes the hash of the download itself. Both must match. This is stronger than the XAMPP case, where apachefriends only publishes MD5/SHA1.
+- Only the `-Win32-vsNN-x64.zip` (TS) builds are accepted. NTS and x86 are refused.
+- Extraction reuses `stage.rs`'s zip safety limits and checks the hash on every use, not only when pinning.
+
+### 5.3 `php.ini`
+
+- **Base: the old `php.ini`**, which keeps the user's settings and XAMPP's paths (`extension_dir`, `include_path`, `error_log`, `upload_tmp_dir`, `session.save_path`, `browscap`). Those paths stay valid because the folder is still called `php`.
+- Startup test: run the **new** `php.exe -c <merged ini> -m` and fail on any startup message ("Unable to load dynamic library", unknown or removed directive, deprecation). This catches dead extensions and removed settings without keeping a hand-made list of directives per version.
+- For information only, `config_diff.rs` compares the merged ini with the new zip's `php.ini-production`. It lists settings PHP's own defaults changed, so the user sees what they're not getting.
+
+### 5.4 Compatibility checks before the test server
+
+All of these are blockers unless marked as a warning:
+
+1. **Extensions:** every `extension=` / `zend_extension=` in the ini has a DLL in the new `ext\`, and `php -m` with the new PHP lists every module the old PHP's `php -m` lists.
+2. **Visual C++ runtime:** the new build's VS version (vs16 for 8.2/8.3, vs17 for 8.4+) can be loaded by this Apache. The installed `vcruntime140.dll` must be at least as new as the build needs. P0 confirms the exact rule. A mismatch shows up as Apache failing to load the module, which check 3 below also catches. This check exists to give the user a clear message.
+3. **Apache loads it:** run `httpd.exe -t` from production's `apache\bin` with a temporary config that's a copy of production's but points `LoadFile` / `LoadModule` / `PHPINIDir` at the prepared folder. `httpd -t` loads the modules, so a DLL Apache can't load fails here, before anything is switched.
+4. **phpMyAdmin (warning):** the version in `phpMyAdmin\` against the PHP versions it supports. Recorded per phpMyAdmin release in a small data table.
+5. **Line change only (warning):** lists the WordPress sites found, reminding the user to check plugin and theme compatibility. No automated compatibility claims.
+
+### 5.5 Checking the PHP the website runs
+
+The command-line `php -v` doesn't prove what Apache serves (the Lightsail script's main warning). The app checks directly. Order of preference, for the user to confirm (Q3):
+
+1. **`X-Powered-By: PHP/x.y.z`** on responses from the health probe URLs. XAMPP's `php.ini` has `expose_php = On` by default. This writes nothing.
+2. **A temporary token file**, `xampp-migrate-phpcheck-<random>.php` printing `PHP_VERSION`, in the DocumentRoot. It's deleted straight after, even on failure. This writes to production `htdocs` for a few seconds, so it's only used if 1 isn't possible and the user agrees.
+
+### 5.6 Test on 8080 before switching
+
+A lightweight test web server: a copy of production's `apache\conf` in the work folder, rewritten with `isolate::rewrite_xampp_paths` to listen on 8080 and load PHP from the prepared folder. It uses production's own `httpd.exe`, read-only, so no copy of `apache\bin` is needed. Its DocumentRoot is a temporary folder in the work folder with a token page that returns `PHP_VERSION` and the loaded extension list.
+
+`apache_smoke.rs` already does most of this (spawn on 8080, `OwnedProcess` port check, retries, DocumentRoot-inside-the-tree rule). It needs factoring so the conf and DocumentRoot can come from somewhere other than a staged XAMPP.
+
+Trying the real sites on the new PHP before the switch needs the test database pipeline, so it's Q4.
+
+### 5.7 The switch
+
+Under the production and work-folder locks, with the elevated in-app authorization:
+
+1. Health baseline (`health::capture`).
+2. Stop the **Apache service only** (`sc stop`, `wait_for_service_state`). MariaDB keeps running. This needs an Apache-only variant of `resolve_production_services`, which currently requires both services.
+3. Write the journal (`php-update-journal.json`: old and new versions, folder names, step reached) **before** any rename, as promote writes its marker first.
+4. Rename `php` → the rollback folder name (Q1), then the prepared folder → `php`. Both stay on the XAMPP drive, so each rename is all-or-nothing. Prepared folders are extracted onto the XAMPP drive for this reason; if the work folder is on another drive, the prepared copy goes to a temporary folder next to `php`.
+5. Start Apache, then confirm it's running.
+6. Confirm the website's PHP version (§5.5) equals the target.
+7. Health recheck. Any regression counts as a failure (as in autopilot §3.6).
+
+**Failure at 5–7:** stop Apache, rename the new `php` → `php-failed-<timestamp>`, rename the rollback folder back to `php`, start Apache, recheck. **Failure before step 4:** start Apache again; nothing else changed.
+
+**Crash:** on launch, the journal plus what's actually on disk decide whether the swap happened (as autopilot's `recover_with` does). The app offers Recover, which either rolls back or only restarts Apache.
+
+### 5.8 Interaction with the full upgrade
+
+After a PHP-only update, the install's PHP is newer than the XAMPP release it came from. A later full upgrade to a XAMPP whose bundled PHP is **older** would downgrade it silently. The audit and the automatic-upgrade pre-flight must check this and warn: "this XAMPP brings PHP 8.2.12; you're running 8.2.35". Options there are to cancel, or to run the PHP-only update again afterwards.
+
+The kept rollback folder (`php-previous…`) is inside the XAMPP folder. Backups copy it, and the full upgrade's promote must not carry it into the new install. One line in the backup and promote exclusions handles this.
+
+## 6. Where the code goes
+
+```text
+src/php_update/
+  mod.rs        public API, PhpUpdateRun (persisted, resumable, like autopilot::run)
+  inventory.rs  the check report (§4.1 page 1, §5.1)
+  release.rs    known-php-releases.json, pin, download, verify
+  prepare.rs    extract, carry over extras, ini merge, checks (§5.3, §5.4), test on 8080 (§5.6)
+  switch.rs     journal, swap, rollback, recover (§5.7)
+src-tauri/src/php_update_commands.rs   IPC
+ui/src/php-update.ts                   pages (§4.1)
+```
+
+Reused unchanged: `hash`, `safety_io` (locks, `atomic_write`, `separate`, `normalized`), `jobs` (progress, cancel), `health`, `services::wait_for_service_state`, `elevation`, `work_root_guard`, `owned_process`, `config_diff`, `path_rewrite`.
+
+Changed:
+
+- `apache_smoke` factored so a caller can pass its own conf and DocumentRoot.
+- An Apache-only service resolver in `services`.
+- A PHP-downgrade warning in `audit` and the autopilot pre-flight.
+- Backup and promote exclusions for the rollback folder.
+- A third button in the mode chooser.
+
+## 7. Safety model
+
+| Phase | Production changes | Can cancel |
+|---|---|---|
+| Check | None | Yes |
+| Prepare (download, extract, checks, test on 8080) | None. Everything is in the work folder (or a temporary folder next to `php`, never inside it). | Yes |
+| Switch, steps 1–3 | Apache stopped | Yes; Apache is started again |
+| Switch, step 4 onwards | `php` folder swapped | No. Cancel is disabled, as autopilot does past its rename. Failure means rollback. |
+
+Every production write needs the typed-path authorization and administrator rights, like the cutover. Nothing is ever deleted except on **Finalize**, which asks again.
+
+## 8. Milestones
+
+| | What | Proof |
+|---|---|---|
+| **P0** | Research, no code: windows.php.net `releases.json` / `sha256sum.txt` format and archive URLs; the VC runtime rule for loading vs17 PHP into XAMPP's Apache; contents of XAMPP 8.0/8.1/8.2 `php` folders and `httpd-xampp.conf`; whether XAMPP sets `expose_php = On`; phpMyAdmin PHP support table. Record the findings in this file. | Notes in this file |
+| **P1** | `php check`: inventory, security minimums, website PHP from `X-Powered-By`. CLI plus GUI page 1. Read-only. | Unit tests on parsing; run against a real XAMPP |
+| **P2** | PHP release pinning, download, verify, extract. | Unit tests; hash-mismatch test |
+| **P3** | Prepare: carry-over, ini merge, startup test, extension and VC checks, `httpd -t`, test on 8080. | Unit tests; real prepare against XAMPP 8.2.12 → 8.2.latest and → 8.4 |
+| **P4** | Switch, rollback, journal, recover, health. CLI first, with a dry run. Downgrade warning in the audit. | Orchestrator tests with a fake executor, as autopilot has |
+| **P5** | GUI pages 2–6. | Playwright click-through, cancel, failure-then-rollback |
+| **P6** | Real rehearsal on a Windows VM: patch update, line change, forced failure after the swap (corrupt one DLL in the prepared folder), crash during the swap, rollback. | Results recorded in this file |
+
+**Testing rule (unchanged):** run `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings` and `npm run build` locally (or `scripts/check.ps1`) before each commit. GitHub CI is manual-only until release prep.
+
+## 9. Decisions needed from you
+
+| | Question | Recommendation |
+|---|---|---|
+| **Q1** | Where does the old PHP go? (a) `C:\xampp\php-previous-<version>` inside the XAMPP folder: a same-drive rename, instant, but it adds about 100–300 MB that backups copy. (b) The work folder: only possible as a rename if it's on the same drive, otherwise it's a copy during downtime. | (a), plus the backup/promote exclusion in §5.8 |
+| **Q2** | Ship patch updates first and line changes later, or both at once? | Both. The work is the same; line changes only add warnings and a confirmation. |
+| **Q3** | Website PHP check: `X-Powered-By` only, or the token file as a fallback with consent? | `X-Powered-By` first, token file as an opt-in fallback |
+| **Q4** | Try the real WordPress sites on the new PHP before switching (needs the test database pipeline), or only the token page? | Token page in P3. Site rehearsal later, reusing the automatic upgrade's test stack. |
+| **Q5** | Auto-rollback on any health regression after the switch, as autopilot does? | Yes, on by default |
+| **Q6** | Should the check page (P1) also appear inside the existing modes, e.g. as an audit item? | Yes, as a warning when PHP is below the advisory minimum |
+
+## 10. Risks
+
+- **Extensions not in the official zip** (xdebug, sqlsrv, imagick, ionCube) are the most likely blocker. The check names them, but the user has to find matching builds.
+- **VC++ runtime:** a vs17 PHP in a VS16-built Apache needs a recent runtime. `httpd -t` catches it before the switch, but the fix (install the redistributable) is outside the app.
+- **Application compatibility on line changes** can't be checked automatically. A health check passing means pages load, not that every plugin works.
+- **Downgrade by a later full upgrade** (§5.8) if the warning is ignored.
+- **Antivirus** may lock or quarantine new DLLs, or block the rename. The switch fails before or at the rename, and rollback handles anything after it.
+- **Nothing here has run against a real install yet.** P6 is the only real proof, as M6 is for the automatic upgrade.
