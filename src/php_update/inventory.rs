@@ -1,0 +1,744 @@
+//! Read-only PHP check (P1). Changes nothing on disk except the report it
+//! writes under the work folder.
+
+use chrono::{DateTime, Local, NaiveDate, Utc};
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
+
+use super::support::{assess, load_support, SecurityStatus};
+use super::PhpVersion;
+use crate::error::{MigrateError, Result};
+
+/// Marks where the probe's JSON starts in `php.exe` output, so startup
+/// warnings printed before it can be told apart.
+const PROBE_MARKER: &str = "@@XAMPP_MIGRATE_PHP_PROBE@@";
+
+/// The probe script passed to `php.exe -r`. Single quotes only, so Windows
+/// argument quoting can't change it.
+const PROBE_SCRIPT: &str = "$r=['version'=>PHP_VERSION,'zts'=>(bool)PHP_ZTS,'int_size'=>PHP_INT_SIZE,\
+'ini'=>php_ini_loaded_file(),'extensions'=>get_loaded_extensions(),\
+'zend_extensions'=>get_loaded_extensions(true)];echo PHP_EOL,'@@XAMPP_MIGRATE_PHP_PROBE@@',json_encode($r);";
+
+/// Only the first few health targets (the loopback root and dashboard URLs)
+/// are asked: one PHP serves them all, and this is a quick read-only check.
+const MAX_WEBSITE_PROBES: usize = 4;
+const WEBSITE_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PhpCheckReport {
+    pub created_at: DateTime<Utc>,
+    pub xampp_root: PathBuf,
+    pub php_dir: PathBuf,
+    pub cli: Option<PhpCli>,
+    pub cli_error: Option<String>,
+    pub apache: ApacheWiring,
+    pub apache_service: Option<String>,
+    pub apache_service_error: Option<String>,
+    pub website: Vec<WebsiteProbe>,
+    /// The PHP version every responding website probe agreed on.
+    pub website_php: Option<String>,
+    pub security: Option<SecurityStatus>,
+    pub phpmyadmin_version: Option<String>,
+    pub findings: Vec<PhpFinding>,
+    /// No blockers: a PHP-only update can be offered for this install.
+    pub update_supported: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PhpCli {
+    pub version: String,
+    pub thread_safe: bool,
+    pub x64: bool,
+    /// From `php -v`, e.g. `Visual C++ 2019`.
+    pub compiler: Option<String>,
+    pub ini_file: Option<PathBuf>,
+    pub extensions: Vec<String>,
+    pub zend_extensions: Vec<String>,
+    /// Anything PHP printed while starting (failed extension loads,
+    /// deprecated settings). Empty on a clean start.
+    pub startup_messages: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ApacheWiring {
+    pub kind: WiringKind,
+    /// Config file with the `LoadModule` line for PHP.
+    pub config_file: Option<PathBuf>,
+    pub module_name: Option<String>,
+    pub module_path: Option<String>,
+    pub load_files: Vec<String>,
+    pub php_ini_dir: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum WiringKind {
+    /// XAMPP's own `LoadModule php_module ".../php/php8apache2_4.dll"`.
+    Standard,
+    /// PHP 7's `php7_module`: the PHP-only update doesn't handle 7 → 8.
+    Php7,
+    /// Anything else (CGI/FastCGI handler, several PHP modules, a module
+    /// outside the XAMPP `php` folder).
+    Nonstandard { reason: String },
+    NotFound,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct WebsiteProbe {
+    pub url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub host_header: Option<String>,
+    pub status: Option<u16>,
+    /// `PHP/x.y.z` from the `Server` header (added by the loaded PHP module).
+    pub server_php: Option<String>,
+    /// `PHP/x.y.z` from `X-Powered-By`.
+    pub powered_by_php: Option<String>,
+    pub error: Option<String>,
+}
+
+impl WebsiteProbe {
+    pub fn reported_php(&self) -> Option<&str> {
+        self.server_php.as_deref().or(self.powered_by_php.as_deref())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FindingLevel {
+    /// Stops a PHP-only update.
+    Blocker,
+    Warning,
+    Info,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PhpFinding {
+    pub level: FindingLevel,
+    pub message: String,
+}
+
+pub fn run_php_check(xampp_root: Option<&Path>, work_root: &Path) -> Result<PhpCheckReport> {
+    let root = match xampp_root {
+        Some(p) if crate::discover::is_probable_xampp(p) => p.to_path_buf(),
+        Some(p) => return Err(MigrateError::InstallNotFound(p.display().to_string())),
+        None => crate::discover::auto_detect_root()?,
+    };
+    let php_dir = root.join("php");
+    let (cli, cli_error) = match probe_cli(&php_dir.join("php.exe")) {
+        Ok(cli) => (Some(cli), None),
+        Err(e) => (None, Some(e.to_string())),
+    };
+    let apache = read_apache_wiring(&root);
+    let (apache_service, apache_service_error) =
+        match crate::services::resolve_production_apache_service(&root) {
+            Ok(name) => (Some(name), None),
+            Err(e) => (None, Some(e.to_string())),
+        };
+    let targets: Vec<_> = crate::health::health_targets(&root, work_root)
+        .into_iter()
+        .take(MAX_WEBSITE_PROBES)
+        .collect();
+    let website = probe_website(&targets);
+    let website_php = agreed_website_php(&website);
+    let today = Local::now().date_naive();
+    let security = cli
+        .as_ref()
+        .and_then(|c| PhpVersion::parse(&c.version))
+        .map(|v| assess(&v, &load_support(work_root), today));
+    let phpmyadmin_version = phpmyadmin_version(&root);
+
+    let mut report = PhpCheckReport {
+        created_at: Utc::now(),
+        xampp_root: root,
+        php_dir,
+        cli,
+        cli_error,
+        apache,
+        apache_service,
+        apache_service_error,
+        website,
+        website_php,
+        security,
+        phpmyadmin_version,
+        findings: Vec::new(),
+        update_supported: false,
+    };
+    report.findings = findings(&report, today);
+    report.update_supported = !report
+        .findings
+        .iter()
+        .any(|f| f.level == FindingLevel::Blocker);
+    Ok(report)
+}
+
+pub fn write_php_check_report(report: &PhpCheckReport, work_root: &Path) -> Result<PathBuf> {
+    let dir = work_root.join("reports");
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join("php-check.json");
+    crate::safety_io::atomic_write(&path, &serde_json::to_vec_pretty(report)?)?;
+    Ok(path)
+}
+
+fn probe_cli(php_exe: &Path) -> Result<PhpCli> {
+    if !php_exe.is_file() {
+        return Err(MigrateError::Other(format!("{} not found", php_exe.display())));
+    }
+    let out = Command::new(php_exe)
+        .args(["-r", PROBE_SCRIPT])
+        .output()
+        .map_err(|e| MigrateError::ToolMissing(format!("{}: {e}", php_exe.display())))?;
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let (before, json) = stdout.split_once(PROBE_MARKER).ok_or_else(|| {
+        MigrateError::Other(format!(
+            "php.exe didn't run the probe (exit {:?}): {}",
+            out.status.code(),
+            first_lines(&format!("{stdout}{stderr}"), 5)
+        ))
+    })?;
+    let probe: CliProbe = serde_json::from_str(json.trim())?;
+    let startup_messages = before
+        .lines()
+        .chain(stderr.lines())
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(str::to_string)
+        .collect();
+    let version_output = Command::new(php_exe)
+        .arg("-v")
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
+    let build = parse_build_line(&version_output);
+    Ok(PhpCli {
+        version: probe.version,
+        thread_safe: probe.zts,
+        x64: build.as_ref().map(|b| b.x64).unwrap_or(probe.int_size == 8),
+        compiler: build.and_then(|b| b.compiler),
+        ini_file: probe.ini.filter(|s| !s.is_empty()).map(PathBuf::from),
+        extensions: probe.extensions,
+        zend_extensions: probe.zend_extensions,
+        startup_messages,
+    })
+}
+
+#[derive(Deserialize)]
+struct CliProbe {
+    version: String,
+    zts: bool,
+    int_size: u32,
+    /// `php_ini_loaded_file()` returns `false` when no ini was loaded.
+    #[serde(deserialize_with = "string_or_false")]
+    ini: Option<String>,
+    extensions: Vec<String>,
+    zend_extensions: Vec<String>,
+}
+
+fn string_or_false<'de, D>(d: D) -> std::result::Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(match serde_json::Value::deserialize(d)? {
+        serde_json::Value::String(s) => Some(s),
+        _ => None,
+    })
+}
+
+struct BuildLine {
+    compiler: Option<String>,
+    x64: bool,
+}
+
+/// `PHP 8.2.12 (cli) (built: ...) (ZTS Visual C++ 2019 x64)`.
+fn parse_build_line(version_output: &str) -> Option<BuildLine> {
+    let re = Regex::new(r"\((?:ZTS|NTS)(?: DEBUG)? (Visual C\+\+ \d+)? ?(x64|x86)\)").unwrap();
+    let caps = re.captures(version_output)?;
+    Some(BuildLine {
+        compiler: caps.get(1).map(|m| m.as_str().to_string()),
+        x64: &caps[2] == "x64",
+    })
+}
+
+fn first_lines(text: &str, n: usize) -> String {
+    text.lines().take(n).collect::<Vec<_>>().join(" | ")
+}
+
+/// Reads every `.conf` under `apache\conf` for the directives that load PHP.
+pub fn read_apache_wiring(root: &Path) -> ApacheWiring {
+    let conf_dir = root.join("apache").join("conf");
+    let mut files: Vec<PathBuf> = walkdir::WalkDir::new(&conf_dir)
+        .into_iter()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_type().is_file())
+        .map(|e| e.into_path())
+        .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("conf")))
+        .collect();
+    files.sort();
+    let texts: Vec<(PathBuf, String)> = files
+        .into_iter()
+        .filter_map(|p| std::fs::read_to_string(&p).ok().map(|t| (p, t)))
+        .collect();
+    wiring_from_configs(root, &texts)
+}
+
+fn wiring_from_configs(root: &Path, configs: &[(PathBuf, String)]) -> ApacheWiring {
+    let load_module = Regex::new(r#"(?i)^\s*LoadModule\s+(\S+)\s+"?([^"]+?)"?\s*$"#).unwrap();
+    let load_file = Regex::new(r#"(?i)^\s*LoadFile\s+"?([^"]+?)"?\s*$"#).unwrap();
+    let ini_dir = Regex::new(r#"(?i)^\s*PHPINIDir\s+"?([^"]+?)"?\s*$"#).unwrap();
+    let cgi_handler = Regex::new(r"(?i)^\s*(?:SetHandler|AddHandler|Action)\s+application/x-httpd-php-cgi").unwrap();
+    let fcgi = Regex::new(r"(?i)^\s*(?:LoadModule\s+fcgid_module|FcgidWrapper|ProxyPassMatch\s.*\.php)").unwrap();
+
+    let mut modules: Vec<(PathBuf, String, String)> = Vec::new();
+    let mut load_files = Vec::new();
+    let mut php_ini_dir = None;
+    let mut other_handlers = Vec::new();
+    for (file, text) in configs {
+        for line in text.lines() {
+            if line.trim_start().starts_with('#') {
+                continue;
+            }
+            if let Some(c) = load_module.captures(line) {
+                let name = c[1].to_string();
+                if name.to_ascii_lowercase().contains("php") {
+                    modules.push((file.clone(), name, c[2].to_string()));
+                }
+            } else if let Some(c) = load_file.captures(line) {
+                load_files.push(c[1].to_string());
+            } else if let Some(c) = ini_dir.captures(line) {
+                php_ini_dir = Some(c[1].to_string());
+            }
+            if cgi_handler.is_match(line) || fcgi.is_match(line) {
+                other_handlers.push(format!("{}: {}", file.display(), line.trim()));
+            }
+        }
+    }
+
+    let (config_file, module_name, module_path) = match modules.first() {
+        Some((f, n, p)) => (Some(f.clone()), Some(n.clone()), Some(p.clone())),
+        None => (None, None, None),
+    };
+    let kind = if modules.is_empty() {
+        if other_handlers.is_empty() {
+            WiringKind::NotFound
+        } else {
+            WiringKind::Nonstandard {
+                reason: format!("PHP runs through CGI/FastCGI: {}", other_handlers.join("; ")),
+            }
+        }
+    } else if modules.len() > 1 {
+        WiringKind::Nonstandard {
+            reason: format!(
+                "{} PHP modules are loaded: {}",
+                modules.len(),
+                modules
+                    .iter()
+                    .map(|(_, n, p)| format!("{n} {p}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        }
+    } else if !other_handlers.is_empty() {
+        WiringKind::Nonstandard {
+            reason: format!(
+                "a CGI/FastCGI PHP handler is also configured: {}",
+                other_handlers.join("; ")
+            ),
+        }
+    } else {
+        let (_, name, path) = &modules[0];
+        if name.eq_ignore_ascii_case("php7_module") {
+            WiringKind::Php7
+        } else if !name.eq_ignore_ascii_case("php_module") {
+            WiringKind::Nonstandard {
+                reason: format!("unexpected PHP module name {name}"),
+            }
+        } else if !config_path_is(path, root, &["php", "php8apache2_4.dll"]) {
+            WiringKind::Nonstandard {
+                reason: format!(
+                    "the PHP module is loaded from {path}, not from this install's php folder"
+                ),
+            }
+        } else {
+            WiringKind::Standard
+        }
+    };
+    ApacheWiring {
+        kind,
+        config_file,
+        module_name,
+        module_path,
+        load_files,
+        php_ini_dir,
+    }
+}
+
+/// True if an Apache config path (`D:/xampp/php/x.dll`, or drive-relative
+/// `/xampp/php/x.dll`) names `root\<parts>`. Compared case-insensitively
+/// with either slash, as Windows does.
+fn config_path_is(raw: &str, root: &Path, parts: &[&str]) -> bool {
+    let mut expected = root.to_path_buf();
+    for p in parts {
+        expected.push(p);
+    }
+    let norm = |s: &str| s.trim().replace('/', "\\").to_ascii_lowercase();
+    let expected = norm(&expected.display().to_string());
+    let mut raw = norm(raw);
+    if raw.starts_with('\\') && !raw.starts_with("\\\\") {
+        let drive: String = expected.chars().take(2).collect();
+        raw = format!("{drive}{raw}");
+    }
+    raw == expected
+}
+
+fn probe_website(targets: &[crate::health::HttpProbeTarget]) -> Vec<WebsiteProbe> {
+    let client = match reqwest::blocking::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(WEBSITE_PROBE_TIMEOUT)
+        .build()
+    {
+        Ok(c) => c,
+        Err(e) => {
+            return targets
+                .iter()
+                .map(|t| WebsiteProbe {
+                    url: t.url.clone(),
+                    host_header: t.host_header.clone(),
+                    status: None,
+                    server_php: None,
+                    powered_by_php: None,
+                    error: Some(e.to_string()),
+                })
+                .collect()
+        }
+    };
+    targets
+        .iter()
+        .map(|t| {
+            let mut req = client.get(&t.url);
+            if let Some(host) = &t.host_header {
+                req = req.header("Host", host);
+            }
+            match req.send() {
+                Ok(resp) => {
+                    let header = |name: &str| {
+                        resp.headers()
+                            .get(name)
+                            .and_then(|v| v.to_str().ok())
+                            .and_then(php_version_in_header)
+                    };
+                    WebsiteProbe {
+                        url: t.url.clone(),
+                        host_header: t.host_header.clone(),
+                        status: Some(resp.status().as_u16()),
+                        server_php: header("server"),
+                        powered_by_php: header("x-powered-by"),
+                        error: None,
+                    }
+                }
+                Err(e) => WebsiteProbe {
+                    url: t.url.clone(),
+                    host_header: t.host_header.clone(),
+                    status: None,
+                    server_php: None,
+                    powered_by_php: None,
+                    error: Some(e.to_string()),
+                },
+            }
+        })
+        .collect()
+}
+
+/// `8.2.12` from `Apache/2.4.58 (Win64) OpenSSL/3.1.3 PHP/8.2.12` or
+/// `PHP/8.2.12`.
+fn php_version_in_header(value: &str) -> Option<String> {
+    let re = Regex::new(r"(?i)\bPHP/(\d+\.\d+\.\d+(?:-\d+)?)").unwrap();
+    re.captures(value).map(|c| c[1].to_string())
+}
+
+/// The version every probe that reported one agrees on; `None` if none
+/// reported a version or they disagree (the findings say which).
+fn agreed_website_php(probes: &[WebsiteProbe]) -> Option<String> {
+    let mut versions: Vec<&str> = probes.iter().filter_map(|p| p.reported_php()).collect();
+    versions.sort();
+    versions.dedup();
+    match versions.as_slice() {
+        [one] => Some(one.to_string()),
+        _ => None,
+    }
+}
+
+fn phpmyadmin_version(root: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(root.join("phpMyAdmin").join("package.json")).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
+    value.get("version")?.as_str().map(str::to_string)
+}
+
+fn findings(r: &PhpCheckReport, today: NaiveDate) -> Vec<PhpFinding> {
+    let mut out = Vec::new();
+    let mut add = |level, message: String| out.push(PhpFinding { level, message });
+
+    match (&r.cli, &r.cli_error) {
+        (Some(cli), _) => {
+            let version = PhpVersion::parse(&cli.version);
+            if version.is_some_and(|v| v.major < 8) {
+                add(
+                    FindingLevel::Blocker,
+                    format!(
+                        "PHP {} is PHP 7. Updating PHP alone only handles PHP 8; use the full upgrade instead.",
+                        cli.version
+                    ),
+                );
+            }
+            if !cli.thread_safe {
+                add(
+                    FindingLevel::Blocker,
+                    "This PHP is a non-thread-safe build. XAMPP's Apache loads PHP as a module, which needs a thread-safe build.".into(),
+                );
+            }
+            if !cli.x64 {
+                add(FindingLevel::Blocker, "This PHP is a 32-bit build. Only 64-bit builds are supported.".into());
+            }
+            if !cli.startup_messages.is_empty() {
+                add(
+                    FindingLevel::Warning,
+                    format!(
+                        "PHP prints messages when it starts: {}. Fix these before updating, or they'll carry over.",
+                        cli.startup_messages.join(" | ")
+                    ),
+                );
+            }
+        }
+        (None, Some(e)) => add(FindingLevel::Blocker, format!("Couldn't run this install's php.exe: {e}")),
+        (None, None) => {}
+    }
+
+    match &r.apache.kind {
+        WiringKind::Standard => {}
+        WiringKind::Php7 => add(
+            FindingLevel::Blocker,
+            "Apache loads PHP 7 (php7_module). Updating PHP alone only handles PHP 8; use the full upgrade instead.".into(),
+        ),
+        WiringKind::Nonstandard { reason } => add(
+            FindingLevel::Blocker,
+            format!("Apache doesn't load PHP the standard XAMPP way ({reason}). This needs a manual update."),
+        ),
+        WiringKind::NotFound => add(
+            FindingLevel::Blocker,
+            "No Apache configuration loading PHP was found under apache\\conf.".into(),
+        ),
+    }
+
+    if let Some(e) = &r.apache_service_error {
+        add(FindingLevel::Blocker, format!("Apache service: {e}"));
+    }
+
+    let mut reported: Vec<&str> = r.website.iter().filter_map(|p| p.reported_php()).collect();
+    reported.sort();
+    reported.dedup();
+    match (reported.len(), &r.website_php) {
+        (0, _) => {
+            let reachable = r.website.iter().any(|p| p.status.is_some());
+            add(
+                FindingLevel::Info,
+                if reachable {
+                    "The website didn't report its PHP version (the Server and X-Powered-By headers have no PHP/ entry). The update will ask before using a temporary check file instead.".into()
+                } else {
+                    "The website didn't answer, so its PHP version couldn't be read. Is Apache running?".into()
+                },
+            );
+        }
+        (1, Some(web)) => {
+            if let Some(cli) = &r.cli {
+                let same = match (PhpVersion::parse(web), PhpVersion::parse(&cli.version)) {
+                    (Some(a), Some(b)) => a.same_release(&b),
+                    _ => web == &cli.version,
+                };
+                if !same {
+                    add(
+                        FindingLevel::Blocker,
+                        format!(
+                            "The website runs PHP {web}, but this install's php.exe is {}. Apache may be loading a different PHP.",
+                            cli.version
+                        ),
+                    );
+                }
+            }
+        }
+        _ => add(
+            FindingLevel::Blocker,
+            format!(
+                "Different pages report different PHP versions ({}). More than one PHP may be serving this install.",
+                reported.join(", ")
+            ),
+        ),
+    }
+
+    match &r.security {
+        Some(SecurityStatus::EndOfLife { line, ended }) => add(
+            FindingLevel::Warning,
+            format!("PHP {line} stopped getting security fixes on {ended}. Change to a supported release line."),
+        ),
+        Some(SecurityStatus::BelowMinimum {
+            minimum,
+            advisory,
+            recorded,
+            ..
+        }) => add(
+            FindingLevel::Warning,
+            format!(
+                "PHP {} is below {minimum}, the first release fixing {} (recorded {recorded}).",
+                r.cli.as_ref().map(|c| c.version.as_str()).unwrap_or("?"),
+                advisory.as_deref().unwrap_or("a known security advisory")
+            ),
+        ),
+        Some(SecurityStatus::UpToDateAsOf { recorded, .. }) => add(
+            FindingLevel::Info,
+            format!("No known advisory affects this PHP version, as of {recorded}. Check for newer advisories."),
+        ),
+        Some(SecurityStatus::UnknownLine { line }) => add(
+            FindingLevel::Info,
+            format!("PHP {line} isn't in this app's support table, so its security status is unknown."),
+        ),
+        None => {}
+    }
+    if let Some(eol) = r.security.as_ref().and_then(|s| s.end_of_life_soon(today)) {
+        add(
+            FindingLevel::Warning,
+            format!(
+                "PHP {} stops getting security fixes on {eol}. Plan a change to a newer release line.",
+                r.cli
+                    .as_ref()
+                    .and_then(|c| PhpVersion::parse(&c.version))
+                    .map(|v| v.line())
+                    .unwrap_or_default()
+            ),
+        );
+    }
+    if let Some(pma) = &r.phpmyadmin_version {
+        add(FindingLevel::Info, format!("phpMyAdmin {pma} is installed."));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const XAMPP_CONF: &str = r#"
+<IfModule env_module>
+    SetEnv MIBDIRS "D:/xampp/php/extras/mibs"
+</IfModule>
+LoadFile "D:/xampp/php/php8ts.dll"
+LoadFile "D:/xampp/php/libpq.dll"
+LoadModule php_module "D:/xampp/php/php8apache2_4.dll"
+<FilesMatch "\.php$">
+    SetHandler application/x-httpd-php
+</FilesMatch>
+#<FilesMatch "\.php$">
+#    SetHandler application/x-httpd-php-cgi
+#</FilesMatch>
+<IfModule php_module>
+    PHPINIDir "D:/xampp/php"
+</IfModule>
+"#;
+
+    fn conf(text: &str) -> Vec<(PathBuf, String)> {
+        vec![(PathBuf::from(r"D:\xampp\apache\conf\extra\httpd-xampp.conf"), text.to_string())]
+    }
+
+    #[test]
+    fn stock_xampp_config_is_standard() {
+        let w = wiring_from_configs(Path::new(r"D:\xampp"), &conf(XAMPP_CONF));
+        assert_eq!(w.kind, WiringKind::Standard);
+        assert_eq!(w.load_files, vec!["D:/xampp/php/php8ts.dll", "D:/xampp/php/libpq.dll"]);
+        assert_eq!(w.php_ini_dir.as_deref(), Some("D:/xampp/php"));
+    }
+
+    #[test]
+    fn module_from_another_folder_or_install_is_nonstandard() {
+        let text = XAMPP_CONF.replace("D:/xampp/php/php8apache2_4.dll", "C:/php84/php8apache2_4.dll");
+        let w = wiring_from_configs(Path::new(r"D:\xampp"), &conf(&text));
+        assert!(matches!(w.kind, WiringKind::Nonstandard { .. }), "{:?}", w.kind);
+    }
+
+    #[test]
+    fn drive_relative_module_path_matches() {
+        let text = XAMPP_CONF.replace("D:/xampp/php/php8apache2_4.dll", "/xampp/php/php8apache2_4.dll");
+        let w = wiring_from_configs(Path::new(r"D:\xampp"), &conf(&text));
+        assert_eq!(w.kind, WiringKind::Standard);
+    }
+
+    #[test]
+    fn php7_cgi_and_double_modules_are_recognised() {
+        let root = Path::new(r"D:\xampp");
+        let php7 = XAMPP_CONF.replace("LoadModule php_module", "LoadModule php7_module");
+        assert_eq!(wiring_from_configs(root, &conf(&php7)).kind, WiringKind::Php7);
+
+        let cgi = XAMPP_CONF.replace("#    SetHandler application/x-httpd-php-cgi", "    SetHandler application/x-httpd-php-cgi");
+        assert!(matches!(wiring_from_configs(root, &conf(&cgi)).kind, WiringKind::Nonstandard { .. }));
+
+        let mut two = conf(XAMPP_CONF);
+        two.push((
+            PathBuf::from(r"D:\xampp\apache\conf\extra\other.conf"),
+            r#"LoadModule php_module "C:/php/php8apache2_4.dll""#.into(),
+        ));
+        assert!(matches!(wiring_from_configs(root, &two).kind, WiringKind::Nonstandard { .. }));
+
+        assert_eq!(wiring_from_configs(root, &conf("# nothing")).kind, WiringKind::NotFound);
+    }
+
+    #[test]
+    fn reads_php_version_from_server_and_powered_by_headers() {
+        assert_eq!(
+            php_version_in_header("Apache/2.4.58 (Win64) OpenSSL/3.1.3 PHP/8.2.12").as_deref(),
+            Some("8.2.12")
+        );
+        assert_eq!(php_version_in_header("PHP/8.4.27-1").as_deref(), Some("8.4.27-1"));
+        assert_eq!(php_version_in_header("Apache/2.4.58 (Win64)"), None);
+    }
+
+    #[test]
+    fn parses_the_php_v_build_line() {
+        let b = parse_build_line(
+            "PHP 8.2.12 (cli) (built: Oct 24 2023 21:15:15) (ZTS Visual C++ 2019 x64)\nCopyright",
+        )
+        .unwrap();
+        assert_eq!(b.compiler.as_deref(), Some("Visual C++ 2019"));
+        assert!(b.x64);
+        let b = parse_build_line("PHP 8.4.27 (cli) (NTS Visual C++ 2022 x86)").unwrap();
+        assert!(!b.x64);
+    }
+
+    fn probe(server: Option<&str>, powered: Option<&str>) -> WebsiteProbe {
+        WebsiteProbe {
+            url: "http://127.0.0.1/".into(),
+            host_header: None,
+            status: Some(200),
+            server_php: server.map(str::to_string),
+            powered_by_php: powered.map(str::to_string),
+            error: None,
+        }
+    }
+
+    #[test]
+    fn website_php_needs_every_probe_to_agree() {
+        assert_eq!(
+            agreed_website_php(&[probe(Some("8.2.12"), Some("8.2.12")), probe(None, Some("8.2.12"))]).as_deref(),
+            Some("8.2.12")
+        );
+        assert_eq!(agreed_website_php(&[probe(Some("8.2.12"), None), probe(Some("8.4.27"), None)]), None);
+        assert_eq!(agreed_website_php(&[probe(None, None)]), None);
+    }
+
+    #[test]
+    fn config_paths_compare_like_windows() {
+        let root = Path::new(r"D:\xampp");
+        assert!(config_path_is("D:/xampp/php/php8apache2_4.dll", root, &["php", "php8apache2_4.dll"]));
+        assert!(config_path_is(r"d:\XAMPP\php\PHP8APACHE2_4.DLL", root, &["php", "php8apache2_4.dll"]));
+        assert!(config_path_is("/xampp/php/php8apache2_4.dll", root, &["php", "php8apache2_4.dll"]));
+        assert!(!config_path_is("C:/xampp/php/php8apache2_4.dll", root, &["php", "php8apache2_4.dll"]));
+    }
+}

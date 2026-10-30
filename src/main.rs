@@ -153,6 +153,18 @@ enum Commands {
         #[command(subcommand)]
         command: ReleaseCommands,
     },
+    /// Update PHP only (replace the php folder; Apache and MariaDB stay)
+    Php {
+        #[command(subcommand)]
+        command: PhpCommands,
+    },
+}
+
+#[derive(Subcommand)]
+enum PhpCommands {
+    /// Read-only: the PHP this install and its website run, how Apache loads
+    /// it, and how far behind the security minimums it is
+    Check,
 }
 
 #[derive(Subcommand)]
@@ -816,6 +828,21 @@ fn main() -> anyhow::Result<()> {
                 }
             }
         }
+        Commands::Php { command } => match command {
+            PhpCommands::Check => {
+                let report = xampp_migrate::php_update::inventory::run_php_check(
+                    cli.xampp_root.as_deref(),
+                    &work_root,
+                )?;
+                let path =
+                    xampp_migrate::php_update::inventory::write_php_check_report(&report, &work_root)?;
+                print_php_check(&report);
+                println!("Report: {}", path.display());
+                if !report.update_supported {
+                    std::process::exit(2);
+                }
+            }
+        },
         Commands::Release { command } => match command {
             ReleaseCommands::List { online } => {
                 if online {
@@ -915,6 +942,43 @@ fn status_label_rehearse(s: &xampp_migrate::rehearse::CheckStatus) -> &'static s
         CheckStatus::Blocker => "BLOCK",
         CheckStatus::Info => "INFO",
     }
+}
+
+fn print_php_check(r: &xampp_migrate::php_update::inventory::PhpCheckReport) {
+    use xampp_migrate::php_update::inventory::FindingLevel;
+    println!("XAMPP folder: {}", r.xampp_root.display());
+    match &r.cli {
+        Some(c) => println!(
+            "php.exe: PHP {} ({}, {}{})",
+            c.version,
+            if c.thread_safe { "thread safe" } else { "not thread safe" },
+            if c.x64 { "64-bit" } else { "32-bit" },
+            c.compiler.as_deref().map(|v| format!(", {v}")).unwrap_or_default()
+        ),
+        None => println!("php.exe: not readable"),
+    }
+    println!(
+        "Website: {}",
+        r.website_php
+            .as_deref()
+            .map(|v| format!("PHP {v}"))
+            .unwrap_or_else(|| "PHP version not reported".into())
+    );
+    if let Some(name) = &r.apache_service {
+        println!("Apache service: {name}");
+    }
+    for f in &r.findings {
+        let label = match f.level {
+            FindingLevel::Blocker => "BLOCKER",
+            FindingLevel::Warning => "WARNING",
+            FindingLevel::Info => "INFO",
+        };
+        println!("[{label}] {}", f.message);
+    }
+    println!(
+        "PHP-only update: {}",
+        if r.update_supported { "possible" } else { "not possible until the blockers are fixed" }
+    );
 }
 
 fn severity_label(s: &xampp_migrate::manifest::FindingSeverity) -> &'static str {

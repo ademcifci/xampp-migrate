@@ -103,41 +103,58 @@ pub fn resolve_production_services(production_root: &Path) -> Result<(String, St
     resolve_services_from_list(&services, production_root)
 }
 
+/// The production Apache service alone, for operations that leave MariaDB
+/// running (the PHP-only update). Same ownership rules as
+/// `resolve_production_services`.
+pub fn resolve_production_apache_service(production_root: &Path) -> Result<String> {
+    let services = crate::discover::list_services_via_sc()?;
+    find_owned_service(&services, production_root, APACHE_EXE)
+}
+
+const APACHE_EXE: &str = "apache\\bin\\httpd.exe";
+const MYSQLD_EXE: &str = "mysql\\bin\\mysqld.exe";
+
 /// Pure matching logic split out from `resolve_production_services` so it's
 /// testable without a real `sc.exe` call.
 pub(crate) fn resolve_services_from_list(
     services: &[crate::discover::ServiceInfo],
     production_root: &Path,
 ) -> Result<(String, String)> {
-    let find = |relative: &str| -> Result<String> {
-        let expected = crate::safety_io::normalized(&production_root.join(relative))?;
-        let matches: Vec<_> = services
-            .iter()
-            .filter(|s| {
-                service_executable(&s.image_path)
-                    .and_then(|p| crate::safety_io::normalized(&p).ok())
-                    .is_some_and(|p| p == expected)
-            })
-            .collect();
-        match matches.len() {
-            1 => Ok(matches[0].name.clone()),
-            0 => Err(MigrateError::GateBlocked(format!(
-                "expected one Windows service running {} from {}; found none. Portable XAMPP is not \
-                 supported — use the standard Windows XAMPP installer so Apache and MariaDB are \
-                 registered as services for this folder",
-                expected.display(),
-                production_root.display()
-            ))),
-            n => Err(MigrateError::GateBlocked(format!(
-                "expected one verified service for {}, found {n} ambiguous registrations; fix duplicate \
-                 Windows services pointing at this install",
-                expected.display()
-            ))),
-        }
-    };
-    let apache = find("apache\\bin\\httpd.exe")?;
-    let mysql = find("mysql\\bin\\mysqld.exe")?;
+    let apache = find_owned_service(services, production_root, APACHE_EXE)?;
+    let mysql = find_owned_service(services, production_root, MYSQLD_EXE)?;
     Ok((apache, mysql))
+}
+
+/// The one service whose executable is `production_root/relative`.
+pub(crate) fn find_owned_service(
+    services: &[crate::discover::ServiceInfo],
+    production_root: &Path,
+    relative: &str,
+) -> Result<String> {
+    let expected = crate::safety_io::normalized(&production_root.join(relative))?;
+    let matches: Vec<_> = services
+        .iter()
+        .filter(|s| {
+            service_executable(&s.image_path)
+                .and_then(|p| crate::safety_io::normalized(&p).ok())
+                .is_some_and(|p| p == expected)
+        })
+        .collect();
+    match matches.len() {
+        1 => Ok(matches[0].name.clone()),
+        0 => Err(MigrateError::GateBlocked(format!(
+            "expected one Windows service running {} from {}; found none. Portable XAMPP is not \
+             supported — use the standard Windows XAMPP installer so Apache and MariaDB are \
+             registered as services for this folder",
+            expected.display(),
+            production_root.display()
+        ))),
+        n => Err(MigrateError::GateBlocked(format!(
+            "expected one verified service for {}, found {n} ambiguous registrations; fix duplicate \
+             Windows services pointing at this install",
+            expected.display()
+        ))),
+    }
 }
 
 fn service_executable(command: &str) -> Option<PathBuf> {

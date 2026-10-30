@@ -16,6 +16,7 @@ pub mod health;
 pub mod jobs;
 pub mod manifest;
 pub mod phase;
+pub mod php_update;
 pub mod path_defaults;
 pub mod path_rewrite;
 pub mod plan;
