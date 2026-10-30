@@ -48,13 +48,33 @@ fn spawn_staged_apache(httpd: &Path, apache_dir: &Path, conf: &Path) -> Result<C
 }
 
 /// `DocumentRoot` from the staged `httpd.conf`, or `stage/htdocs` when unset.
+/// Accepts quoted or unquoted values; a relative value is resolved against
+/// the Apache folder (`ServerRoot` in XAMPP's layout).
 pub fn document_root_from_httpd(httpd_conf: &Path, stage: &Path) -> PathBuf {
     let text = std::fs::read_to_string(httpd_conf).unwrap_or_default();
-    let re = Regex::new(r#"(?m)^\s*DocumentRoot\s+"([^"]+)""#).unwrap();
-    if let Some(m) = re.captures(&text) {
-        return PathBuf::from(m.get(1).unwrap().as_str());
+    let re = Regex::new(r#"(?m)^\s*DocumentRoot\s+(?:"([^"]+)"|(\S+))"#).unwrap();
+    let Some(m) = re.captures(&text) else {
+        return stage.join("htdocs");
+    };
+    let value = PathBuf::from(m.get(1).or_else(|| m.get(2)).unwrap().as_str());
+    if value.is_absolute() {
+        value
+    } else {
+        stage.join("apache").join(value)
     }
-    stage.join("htdocs")
+}
+
+/// True if `doc_root` is inside the staged XAMPP tree. A `DocumentRoot`
+/// outside it (a custom one that `isolate` didn't rewrite) may be a real
+/// production folder, so the smoke test must not write there.
+fn document_root_inside_stage(doc_root: &Path, stage: &Path) -> bool {
+    match (
+        crate::safety_io::normalized(doc_root),
+        crate::safety_io::normalized(stage),
+    ) {
+        (Ok(d), Ok(s)) => d.starts_with(s),
+        _ => false,
+    }
 }
 
 pub fn apache_smoke_test(work_root: &Path, staged_version: &str) -> Result<SmokeResult> {
@@ -66,6 +86,22 @@ pub fn apache_smoke_test(work_root: &Path, staged_version: &str) -> Result<Smoke
     }
 
     let doc_root = document_root_from_httpd(&conf, &stage);
+    if !document_root_inside_stage(&doc_root, &stage) {
+        return Ok(SmokeResult {
+            url: "http://127.0.0.1:8080/".into(),
+            body_matches: false,
+            document_root: doc_root.display().to_string(),
+            http_status: None,
+            body_preview: None,
+            detail: Some(format!(
+                "the test stack's DocumentRoot {} is outside {}; it may be a production folder, so no \
+                 test file was written. Point DocumentRoot in {} at a folder inside the test stack.",
+                doc_root.display(),
+                stage.display(),
+                conf.display()
+            )),
+        });
+    }
     let token = format!("xampp-migrate-smoke-{}", uuid_simple());
     let test_file = doc_root.join(format!("{token}.txt"));
     if let Some(parent) = test_file.parent() {
@@ -246,6 +282,35 @@ mod tests {
             .unwrap()
             .as_nanos();
         std::env::temp_dir().join(format!("xampp-migrate-test-apache-{tag}-{nanos}"))
+    }
+
+    #[test]
+    fn document_root_is_read_quoted_unquoted_or_relative() {
+        let work = temp_work("docroot");
+        let stage = work.join("stage");
+        let conf = work.join("httpd.conf");
+        std::fs::create_dir_all(&work).unwrap();
+        for (line, expected) in [
+            ("DocumentRoot \"D:/sites/live\"", PathBuf::from("D:/sites/live")),
+            ("  DocumentRoot D:/sites/live", PathBuf::from("D:/sites/live")),
+            ("DocumentRoot \"htdocs\"", stage.join("apache").join("htdocs")),
+            ("#DocumentRoot \"D:/commented\"", stage.join("htdocs")),
+        ] {
+            std::fs::write(&conf, line).unwrap();
+            assert_eq!(document_root_from_httpd(&conf, &stage), expected, "{line}");
+        }
+        let _ = std::fs::remove_dir_all(&work);
+    }
+
+    #[test]
+    fn document_root_outside_the_stage_is_refused() {
+        let work = temp_work("docroot-inside");
+        let stage = work.join("stage");
+        std::fs::create_dir_all(stage.join("htdocs")).unwrap();
+        assert!(document_root_inside_stage(&stage.join("htdocs"), &stage));
+        assert!(!document_root_inside_stage(&work.join("production-htdocs"), &stage));
+        assert!(!document_root_inside_stage(&stage.join("..").join("elsewhere"), &stage));
+        let _ = std::fs::remove_dir_all(&work);
     }
 
     #[test]

@@ -381,7 +381,7 @@ impl PrepareExecutor for RealExecutor {
                         serde_json::to_value(&result)?,
                     );
                 }
-                return Err(MigrateError::GateBlocked(detail));
+                Err(MigrateError::GateBlocked(detail))
             }
             PrepareTask::WordPressRehearsal => {
                 let targets = assembled_wordpress_sites(run);

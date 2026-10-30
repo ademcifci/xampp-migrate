@@ -5,7 +5,9 @@ use clap::{Parser, Subcommand};
 use std::path::{Path, PathBuf};
 
 use xampp_migrate::audit::{run_audit, write_audit_report};
-use xampp_migrate::backup::{latest_backup_dir, run_backup, BackupOptions};
+use xampp_migrate::backup::{
+    explicit_or_latest_backup, latest_backup_dir, run_backup, BackupOptions, LatestBackupPolicy,
+};
 use xampp_migrate::discover::{discover, is_probable_xampp, COMMON_ROOTS};
 use xampp_migrate::phase::Phase;
 use xampp_migrate::plan::MigrationPlan;
@@ -422,7 +424,7 @@ fn main() -> anyhow::Result<()> {
             }
         }
         Commands::Verify { backup_path } => {
-            let dir = backup_path.or_else(|| latest_backup_dir(&work_root).ok().flatten())
+            let dir = explicit_or_latest_backup(backup_path, &work_root, LatestBackupPolicy::PreferPointer)?
                 .ok_or_else(|| anyhow::anyhow!("no backup folder; pass --backup-path"))?;
             let report = verify_backup(&dir);
             println!("{}", serde_json::to_string_pretty(&report)?);
@@ -538,8 +540,8 @@ fn main() -> anyhow::Result<()> {
                     staged_version,
                     backup_path,
                 } => {
-                    let dir = backup_path.or_else(|| latest_backup_dir(&work_root).ok().flatten())
-                        .ok_or_else(|| anyhow::anyhow!("no backup folder"))?;
+                    let dir = explicit_or_latest_backup(backup_path, &work_root, LatestBackupPolicy::PreferPointer)?
+                        .ok_or_else(|| anyhow::anyhow!("no backup folder; pass --backup-path"))?;
                     let pw = std::env::var("XAMPP_MIGRATE_DB_PASSWORD").ok();
                     let names = import_backup_sql(
                         &work_root,

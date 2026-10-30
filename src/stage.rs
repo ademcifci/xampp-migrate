@@ -67,17 +67,19 @@ pub fn run_stage(opts: StageOptions) -> Result<StageReport> {
     let backup_dir = if opts.skip_backup_check {
         None
     } else {
-        let implicit = crate::backup::latest_backup_dir(&opts.work_root)
-            .map_err(|e| MigrateError::GateBlocked(e.to_string()))?;
-        let dir = opts
-            .backup_path
-            .or(implicit)
-            .ok_or_else(|| {
-                MigrateError::GateBlocked(
-                    "no backup folder found; run backup first or pass --skip-backup-check"
-                        .into(),
-                )
-            })?;
+        let dir = crate::backup::explicit_or_latest_backup(
+            opts.backup_path.clone(),
+            &opts.work_root,
+            crate::backup::LatestBackupPolicy::PointerOnly,
+        )
+        .map_err(|e| MigrateError::GateBlocked(e.to_string()))?
+        .ok_or_else(|| {
+            MigrateError::GateBlocked(
+                "no backup folder found (latest-backup.json missing or stale); run backup first, \
+                 pass --backup-path, or pass --skip-backup-check"
+                    .into(),
+            )
+        })?;
         let report = verify_backup(&dir);
         verify_summary = Some(report.summary.clone());
         if !report.integrity_ok || (!report.errors.is_empty() && !opts.allow_partial_backup) {

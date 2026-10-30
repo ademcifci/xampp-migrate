@@ -2,7 +2,7 @@ use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-use crate::backup::latest_backup_dir;
+use crate::backup::{resolve_latest_backup, LatestBackupPolicy};
 use crate::discover::{discover, list_services_via_sc};
 use crate::manifest::WorkspaceLayout;
 use crate::ports::is_port_free;
@@ -102,23 +102,30 @@ pub fn run_rehearsal(opts: RehearseOptions) -> Result<RehearsalReport> {
         ));
     }
 
-    if let Ok(Some(dir)) = latest_backup_dir(&opts.work_root) {
-        let v = verify_backup(&dir);
-        checks.push(check(
-            "Latest backup verify",
-            if v.errors.is_empty() {
-                CheckStatus::Pass
-            } else {
-                CheckStatus::Blocker
-            },
-            v.summary,
-        ));
-    } else {
-        checks.push(check(
+    // Same rule as promote: only the backup latest-backup.json points at.
+    match resolve_latest_backup(&opts.work_root, LatestBackupPolicy::PointerOnly) {
+        Ok(Some(dir)) => {
+            let v = verify_backup(&dir);
+            checks.push(check(
+                "Latest backup verify",
+                if v.errors.is_empty() {
+                    CheckStatus::Pass
+                } else {
+                    CheckStatus::Blocker
+                },
+                v.summary,
+            ));
+        }
+        Ok(None) => checks.push(check(
             "Latest backup verify",
             CheckStatus::Blocker,
-            "no backup folder",
-        ));
+            "no backup folder (latest-backup.json missing or stale)",
+        )),
+        Err(e) => checks.push(check(
+            "Latest backup verify",
+            CheckStatus::Blocker,
+            e.to_string(),
+        )),
     }
 
     let isolated = opts.work_root.join("isolated-mariadb").join("data").join("mysql");

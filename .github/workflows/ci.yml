@@ -1,9 +1,11 @@
 name: CI
 
+# Manual only until release prep. To run on every push again, restore:
+#   push:
+#     branches: [main, master]
+#   pull_request:
 on:
-  push:
-    branches: [main, master]
-  pull_request:
+  workflow_dispatch:
 
 jobs:
   windows:

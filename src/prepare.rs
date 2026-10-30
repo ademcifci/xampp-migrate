@@ -167,9 +167,14 @@ pub fn run_prepare(opts: PrepareOptions) -> Result<PrepareReport> {
     warnings.push("Read-only report; does not authorise cutover.".into());
     warnings.push("Review config diffs manually; do not overwrite staged defaults blindly.".into());
 
-    let backup_dir = opts
-        .backup_path
-        .or_else(|| crate::backup::latest_backup_dir(&opts.work_root).ok().flatten());
+    let (backup_dir, backup_error) = match crate::backup::explicit_or_latest_backup(
+        opts.backup_path,
+        &opts.work_root,
+        crate::backup::LatestBackupPolicy::PreferPointer,
+    ) {
+        Ok(dir) => (dir, None),
+        Err(e) => (None, Some(e.to_string())),
+    };
 
     if let Some(dir) = &backup_dir {
         if let Ok(manifest) = BackupManifest::load(dir) {
@@ -180,6 +185,8 @@ pub fn run_prepare(opts: PrepareOptions) -> Result<PrepareReport> {
                 ));
             }
         }
+    } else if let Some(e) = backup_error {
+        warnings.push(format!("Could not pick the latest backup: {e}"));
     } else {
         warnings.push("No backup folder found under work root.".into());
     }

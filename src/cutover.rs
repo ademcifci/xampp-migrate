@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::backup::latest_backup_dir;
+use crate::backup::{resolve_latest_backup, LatestBackupPolicy};
 use crate::discover::{discover, list_services_via_sc};
 use crate::error::{MigrateError, Result};
 use crate::isolate::run_validate;
@@ -189,7 +189,8 @@ pub fn run_gates_scoped(opts: &CutoverOptions, scope: GateScope) -> Result<Cutov
         );
     }
 
-    match latest_backup_dir(&opts.work_root) {
+    // Same rule as promote, so the gates can't pass a backup promote refuses.
+    match resolve_latest_backup(&opts.work_root, LatestBackupPolicy::PointerOnly) {
         Ok(Some(dir)) => {
             let v = verify_backup(&dir);
             push(
@@ -204,7 +205,12 @@ pub fn run_gates_scoped(opts: &CutoverOptions, scope: GateScope) -> Result<Cutov
             );
         }
         Ok(None) => {
-            push(&mut checks, "Backup verify", CheckStatus::Blocker, "no backup");
+            push(
+                &mut checks,
+                "Backup verify",
+                CheckStatus::Blocker,
+                "no backup (latest-backup.json missing or stale)",
+            );
         }
         Err(e) => {
             push(

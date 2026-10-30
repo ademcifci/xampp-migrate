@@ -69,7 +69,11 @@ On failure, the GUI message includes a **redacted command line** (password file 
 
 ## Latest backup
 
-After each successful backup, `work-root/latest-backup.json` points at the folder. Stage, verify, and promote treat that pointer as authoritative. If the pointer is missing, only a **single** manifest folder under `backups/` is accepted; multiple folders without a pointer is an error (not lexicographic guessing).
+After the database export step of a backup succeeds, `work-root/latest-backup.json` points at the folder. The file copy step alone never updates it, so a backup whose database export failed is never "latest".
+
+- **Stage, rehearsal, cutover gates, and promote** use only that pointer. If it is missing or stale they stop and ask you to run backup again (or, for stage, pass `--backup-path`).
+- **Verify, test-database import, prepare, and the GUI's backup path field** fall back to the backup folder under `backups/` when there is exactly one. A folder counts only if it has a manifest and an `sql/` folder. More than one without a pointer is an error, not a guess.
+- An explicit `--backup-path` always wins and is used even when `backups/` is ambiguous.
 
 ## After code changes
 

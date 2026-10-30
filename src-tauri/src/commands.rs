@@ -1228,7 +1228,7 @@ mod tests {
     fn resolve_backup_dir_falls_back_to_latest_when_path_is_blank_or_absent() {
         let work_root = temp_dir("resolve-backup-latest");
         let backup = work_root.join("backups").join("20260101-000000");
-        std::fs::create_dir_all(&backup).unwrap();
+        std::fs::create_dir_all(backup.join("sql")).unwrap();
         std::fs::write(
             backup.join("backup-manifest.json"),
             r#"{"schema_version":1,"created_at":"2026-01-01T00:00:00Z","xampp_root":"C:\\xampp","install_snapshot":{"root":"C:\\xampp"},"databases":[],"excluded_databases":[],"notes":[]}"#,
