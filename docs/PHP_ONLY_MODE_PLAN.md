@@ -1,6 +1,6 @@
 # PHP-only update mode — plan
 
-**Status:** Plan only. Nothing built yet. Next step: answer the decisions in §9, then P0.
+**Status:** Decisions taken (§9). Next: P0 research, then P1.
 **Date:** 2026-10-30
 **Applies to:** xampp-migrate v0.7.8
 
@@ -210,16 +210,16 @@ Every production write needs the typed-path authorization and administrator righ
 
 **Testing rule (unchanged):** run `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings` and `npm run build` locally (or `scripts/check.ps1`) before each commit. GitHub CI is manual-only until release prep.
 
-## 9. Decisions needed from you
+## 9. Decisions (taken 2026-10-30)
 
-| | Question | Recommendation |
+| | Question | Decision |
 |---|---|---|
-| **Q1** | Where does the old PHP go? (a) `C:\xampp\php-previous-<version>` inside the XAMPP folder: a same-drive rename, instant, but it adds about 100–300 MB that backups copy. (b) The work folder: only possible as a rename if it's on the same drive, otherwise it's a copy during downtime. | (a), plus the backup/promote exclusion in §5.8 |
-| **Q2** | Ship patch updates first and line changes later, or both at once? | Both. The work is the same; line changes only add warnings and a confirmation. |
-| **Q3** | Website PHP check: `X-Powered-By` only, or the token file as a fallback with consent? | `X-Powered-By` first, token file as an opt-in fallback |
-| **Q4** | Try the real WordPress sites on the new PHP before switching (needs the test database pipeline), or only the token page? | Token page in P3. Site rehearsal later, reusing the automatic upgrade's test stack. |
-| **Q5** | Auto-rollback on any health regression after the switch, as autopilot does? | Yes, on by default |
-| **Q6** | Should the check page (P1) also appear inside the existing modes, e.g. as an audit item? | Yes, as a warning when PHP is below the advisory minimum |
+| **Q1** | Where does the old PHP go? | **`C:\xampp\php-previous-<version>`**, a same-drive rename (instant both ways, no copy during downtime). **Only one is kept**: a new PHP update is refused, or offers to finalize first, while a `php-previous-*` folder exists. **Finalize** deletes it. Backups and the full upgrade's promote exclude it (§5.8). |
+| **Q2** | Patch updates first, line changes later? | **Both together.** PHP 8.2 reaches end of life on 31 Dec 2026, so patch-only would leave 8.2 users needing a line change soon after. The code is the same; line changes add warnings and a second confirmation. 8.2/8.3 are vs16 builds and 8.4+ are vs17, so the VC runtime check (§5.4) matters only when moving to 8.4 or later. |
+| **Q3** | How is the website's PHP version checked? | **`X-Powered-By` first.** XAMPP's `http://localhost/` is an `index.php` redirect, so it returns the header without writing anything. **Every PHP page checked must report the same version**, which also catches a "two PHPs" setup. The **token file** is only an opt-in fallback, and the user is told exactly what's written and when it's deleted. |
+| **Q4** | Try the real sites before switching? | **Not yet.** Running the real sites on the test server against the production database would let WordPress write to it (cron, options, transients). A proper site test needs the copied test database from the automatic upgrade, so it comes in a later milestone. Instead, **every WordPress site found goes into the after-switch health check** (home page and `wp-login.php`), so a site that breaks on the new PHP triggers the rollback in Q5. Line changes say plainly that only page loads are checked. |
+| **Q5** | Automatic rollback when health checks get worse? | **Yes, on by default**, with the option to turn it off. The finished page still offers "Put my old PHP back". Regressions are measured against the baseline taken just before the switch, so a page that was already broken doesn't trigger a rollback. |
+| **Q6** | Show the PHP check in the existing modes? | **Yes, as a warning, never a blocker**, in the audit and the automatic upgrade's pre-flight, next to the downgrade warning from §5.8. **The mode chooser** also shows one line under the buttons when the installed PHP is below the minimum, linking to Update PHP only. |
 
 ## 10. Risks
 
