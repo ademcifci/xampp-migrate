@@ -1,10 +1,18 @@
 //! IPC for the PHP-only update. Thin on purpose: the work is in
 //! `xampp_migrate::php_update`. See docs/PHP_ONLY_MODE_PLAN.md.
 
-use tauri::State;
+use serde::Serialize;
+use std::path::PathBuf;
+use tauri::{AppHandle, State};
 use xampp_migrate::php_update::inventory::{run_php_check, write_php_check_report, PhpCheckReport};
+use xampp_migrate::php_update::prepare::{run_php_prepare, write_php_prepare_report, PhpPrepareReport, PrepareOptions};
+use xampp_migrate::php_update::release::{self, PhpPinReport};
+use xampp_migrate::php_update::switch::{
+    self, FinalizeReport, PhpUpdateStatus, SwitchJournal, SwitchOptions, SwitchReport,
+};
+use xampp_migrate::php_update::PhpVersion;
 
-use crate::commands::map_err;
+use crate::commands::{map_err, run_job};
 use crate::state::AppState;
 
 /// The read-only check (plan §4.1 page 1). Runs php.exe and asks the local
@@ -43,4 +51,196 @@ pub async fn php_security_note(state: State<'_, AppState>) -> Result<Option<Stri
     })
     .await
     .map_err(|e| e.to_string())
+}
+
+/// Which page to open on: an update in progress or waiting to be
+/// finalized, and builds already prepared. Reads only.
+#[tauri::command]
+pub async fn php_update_status(state: State<'_, AppState>) -> Result<PhpUpdateStatus, String> {
+    let root = state.xampp_root();
+    let work_root = state.work_root();
+    tauri::async_runtime::spawn_blocking(move || switch::update_status(root.as_deref(), &work_root))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[derive(Serialize)]
+pub struct PhpVersionChoice {
+    pub line: String,
+    pub version: String,
+    pub pinned: bool,
+    /// Offered by windows.php.net right now.
+    pub current_build: bool,
+    /// Set when the line gets no more security fixes; it can't be chosen.
+    pub end_of_life: Option<String>,
+    pub size_label: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct PhpVersionChoices {
+    /// Newest first.
+    pub choices: Vec<PhpVersionChoice>,
+    /// Set when the online list couldn't be read; the pinned builds are
+    /// still listed.
+    pub online_error: Option<String>,
+}
+
+/// The builds to choose from (plan §4.1 page 2): windows.php.net's current
+/// build of each line (when `online`), plus any pinned build.
+#[tauri::command]
+pub async fn php_list_versions(state: State<'_, AppState>, online: bool) -> Result<PhpVersionChoices, String> {
+    let work_root = state.work_root();
+    tauri::async_runtime::spawn_blocking(move || {
+        let today = chrono::Local::now().date_naive();
+        let pinned = release::load_pinned(&work_root);
+        let is_pinned = |v: &str| pinned.iter().any(|p| p.version == v);
+        let mut choices = Vec::new();
+        let mut online_error = None;
+        if online {
+            match release::fetch_available_builds() {
+                Ok(builds) => choices.extend(builds.into_iter().map(|b| PhpVersionChoice {
+                    pinned: is_pinned(&b.version),
+                    current_build: true,
+                    end_of_life: release::end_of_life_label(&b, &work_root, today),
+                    line: b.line,
+                    version: b.version,
+                    size_label: b.size_label,
+                })),
+                Err(e) => online_error = Some(map_err(e)),
+            }
+        }
+        for p in &pinned {
+            if choices.iter().any(|c| c.version == p.version) {
+                continue;
+            }
+            let Some(v) = p.php_version() else { continue };
+            choices.push(PhpVersionChoice {
+                line: v.line(),
+                version: p.version.clone(),
+                pinned: true,
+                current_build: false,
+                end_of_life: release::version_end_of_life_label(&p.version, &work_root, today),
+                size_label: p.zip_size_bytes.map(|b| format!("{:.1}MB", b as f64 / 1_000_000.0)),
+            });
+        }
+        choices.sort_by_key(|c| std::cmp::Reverse(PhpVersion::parse(&c.version)));
+        PhpVersionChoices { choices, online_error }
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// Downloads the build, checks it against both published SHA-256 hashes
+/// and pins it. The person confirmed in the app, so this always approves.
+#[tauri::command]
+pub async fn php_pin_release(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    version: String,
+) -> Result<PhpPinReport, String> {
+    let work_root = state.work_root();
+    run_job(app, &state, move || {
+        release::pin_php_release(&work_root, &version, true).map_err(map_err)
+    })
+    .await
+}
+
+/// Prepare (plan §4.1 page 3): everything happens in the work folder and on
+/// test port 8080; the install isn't changed. Cancellable.
+#[tauri::command]
+pub async fn php_prepare(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    version: String,
+) -> Result<PhpPrepareReport, String> {
+    let root = state.xampp_root();
+    let work_root = state.work_root();
+    run_job(app, &state, move || {
+        let report = run_php_prepare(PrepareOptions {
+            xampp_root: root.as_deref(),
+            work_root: &work_root,
+            version: &version,
+            run_test_server: true,
+        })
+        .map_err(map_err)?;
+        let _ = write_php_prepare_report(&report, &work_root);
+        Ok(report)
+    })
+    .await
+}
+
+/// The folder a typed confirmation has to match: the open update's install,
+/// else the configured or detected one.
+fn install_root(state: &AppState, work_root: &std::path::Path) -> Result<PathBuf, String> {
+    if let Some(j) = switch::load_journal(work_root).filter(SwitchJournal::is_open) {
+        return Ok(j.xampp_root);
+    }
+    let status = switch::update_status(state.xampp_root().as_deref(), work_root);
+    status
+        .xampp_root
+        .ok_or_else(|| status.error.unwrap_or_else(|| "no XAMPP folder found".into()))
+}
+
+/// The switch (plan §4.1 page 5). The typed folder stands in for the CLI's
+/// production opt-in; it's checked here and not kept. A real install also
+/// needs administrator rights, which the library checks.
+#[tauri::command]
+pub async fn php_switch(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    version: String,
+    typed_path: String,
+    auto_rollback: bool,
+) -> Result<SwitchReport, String> {
+    let work_root = state.work_root();
+    let root = install_root(&state, &work_root)?;
+    switch::confirm_typed_root(&typed_path, &root).map_err(map_err)?;
+    run_job(app, &state, move || {
+        switch::run_php_switch(SwitchOptions {
+            xampp_root: Some(&root),
+            work_root: &work_root,
+            version: &version,
+            auto_rollback,
+            allow_production_writes: true,
+        })
+        .map_err(map_err)
+    })
+    .await
+}
+
+/// Puts the previous PHP back, after a finished switch or one that stopped
+/// part-way. Same confirmation as the switch.
+#[tauri::command]
+pub async fn php_rollback(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    typed_path: String,
+) -> Result<SwitchJournal, String> {
+    let work_root = state.work_root();
+    let root = install_root(&state, &work_root)?;
+    switch::confirm_typed_root(&typed_path, &root).map_err(map_err)?;
+    run_job(app, &state, move || {
+        switch::rollback(Some(&root), &work_root, true).map_err(map_err)
+    })
+    .await
+}
+
+/// Ends the update; with `delete_old`, deletes the previous (or failed)
+/// PHP folder. Only that folder is deleted, and only if it's one this app
+/// made inside the install.
+#[tauri::command]
+pub async fn php_finalize(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    delete_old: bool,
+) -> Result<FinalizeReport, String> {
+    let work_root = state.work_root();
+    let root = match switch::load_journal(&work_root) {
+        Some(j) => j.xampp_root,
+        None => return Err("there's no PHP update to finalize".into()),
+    };
+    run_job(app, &state, move || {
+        switch::finalize(Some(&root), &work_root, delete_old).map_err(map_err)
+    })
+    .await
 }

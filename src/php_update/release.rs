@@ -328,7 +328,12 @@ fn refuse_unsupported_line(
 
 /// End of life, for labelling lists; `None` when supported or unknown.
 pub fn end_of_life_label(build: &AvailablePhpBuild, work_root: &Path, today: chrono::NaiveDate) -> Option<String> {
-    let version = PhpVersion::parse(&build.version)?;
+    version_end_of_life_label(&build.version, work_root, today)
+}
+
+/// As `end_of_life_label`, for a version string (`8.2.35-1`).
+pub fn version_end_of_life_label(version: &str, work_root: &Path, today: chrono::NaiveDate) -> Option<String> {
+    let version = PhpVersion::parse(version)?;
     match super::support::assess(&version, &super::support::load_support(work_root), today) {
         super::support::SecurityStatus::EndOfLife { ended, .. } => Some(format!("end of life since {ended}")),
         _ => None,

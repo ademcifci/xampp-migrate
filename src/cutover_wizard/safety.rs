@@ -75,7 +75,7 @@ impl ProductionAuthorization {
     }
 }
 
-fn normalize_typed_path(raw: &str) -> String {
+pub(crate) fn normalize_typed_path(raw: &str) -> String {
     raw.trim()
         .trim_matches('"')
         .replace('/', "\\")

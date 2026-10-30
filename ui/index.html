@@ -50,7 +50,7 @@
       </main>
     </div>
 
-    <!-- Update PHP only: docs/PHP_ONLY_MODE_PLAN.md §4.1. Page 1 (the check) so far. -->
+    <!-- Update PHP only: docs/PHP_ONLY_MODE_PLAN.md §4.1 -->
     <div class="app narrow-app" id="php-app" hidden>
       <header class="app-header">
         <div class="brand">
@@ -58,6 +58,7 @@
           <p class="subtitle">Update PHP only</p>
         </div>
         <div class="header-meta">
+          <span id="php-step-badge" class="step-badge"></span>
           <button type="button" id="php-change-mode" class="secondary">Change mode</button>
         </div>
       </header>
@@ -71,25 +72,211 @@
             <p id="php-error-text"></p>
           </div>
 
-          <p class="lead">
-            This reads your XAMPP's PHP and asks your local website which PHP it runs. It doesn't
-            change anything.
-          </p>
-          <p id="php-status" class="result-line" role="status"></p>
-
-          <div id="php-results" hidden>
-            <dl id="php-summary" class="summary-list"></dl>
-            <h3 class="block-title">Findings</h3>
-            <ul id="php-findings" class="check-list" aria-label="Findings"></ul>
-            <p id="php-outcome" class="result-line"></p>
-            <p class="field-hint">
-              Choosing and installing a new PHP version isn't available yet. This page only checks.
+          <!-- Page 1 -->
+          <div class="php-page" data-php-page="check">
+            <p class="lead">
+              This reads your XAMPP's PHP and asks your local website which PHP it runs. It doesn't
+              change anything.
             </p>
+            <p id="php-status" class="result-line" role="status"></p>
+
+            <div id="php-results" hidden>
+              <dl id="php-summary" class="summary-list"></dl>
+              <h3 class="block-title">Findings</h3>
+              <ul id="php-findings" class="check-list" aria-label="Findings"></ul>
+              <p id="php-outcome" class="result-line"></p>
+            </div>
+
+            <div id="php-ready-note" class="callout safe-banner" hidden>
+              <p id="php-ready-note-text"></p>
+              <button type="button" id="php-ready-continue" class="secondary">Continue to Ready to switch</button>
+            </div>
+
+            <div class="action-row">
+              <button type="button" id="php-to-version" class="primary-action" hidden>Choose a version</button>
+              <button type="button" id="php-recheck" class="secondary">Check again</button>
+            </div>
           </div>
 
-          <div class="action-row">
-            <button type="button" id="php-recheck" class="secondary">Check again</button>
+          <!-- Page 2 -->
+          <div class="php-page" data-php-page="version" hidden>
+            <p class="lead">Choose the PHP version to switch to.</p>
+            <p>
+              Only the newest build of each release line can be downloaded: windows.php.net only
+              publishes checksums for those. Lines that no longer get security fixes can't be chosen.
+            </p>
+            <fieldset class="option-group" id="php-version-group" aria-describedby="php-version-group-error">
+              <legend>PHP version</legend>
+              <p id="php-versions-status" class="result-line" role="status"></p>
+              <div id="php-version-list"></div>
+              <p id="php-version-group-error" class="field-error" hidden></p>
+            </fieldset>
+            <div id="php-line-warning" class="callout warning-notice" hidden>
+              <p id="php-line-warning-text"></p>
+              <p>
+                Themes, plugins and your own code may not work on it. After the switch the app only
+                checks that your pages still load, not that everything on them works. You'll be asked
+                to confirm.
+              </p>
+            </div>
+            <div class="action-row">
+              <button type="button" id="php-to-prepare" class="primary-action">Prepare</button>
+              <button type="button" id="php-versions-online" class="secondary">Check online again</button>
+              <button type="button" id="php-version-back" class="secondary">Back to the check</button>
+            </div>
           </div>
+
+          <!-- Page 3 -->
+          <div class="php-page" data-php-page="prepare" hidden>
+            <p id="php-prepare-lead" class="lead"></p>
+            <div id="php-prepare-results" hidden>
+              <dl id="php-prepare-summary" class="summary-list"></dl>
+              <h3 class="block-title">Findings</h3>
+              <ul id="php-prepare-findings" class="check-list" aria-label="Findings"></ul>
+              <div id="php-prepare-details"></div>
+            </div>
+            <p id="php-prepare-outcome" class="result-line" tabindex="-1"></p>
+            <div class="action-row">
+              <button type="button" id="php-to-confirm" class="primary-action" hidden>Next: ready to switch</button>
+              <button type="button" id="php-prepare-again" class="secondary" hidden>Prepare again</button>
+              <button type="button" id="php-prepare-back" class="secondary">Choose another version</button>
+            </div>
+          </div>
+
+          <!-- Page 4 -->
+          <div class="php-page" data-php-page="confirm" hidden>
+            <p class="lead">This is the only step that changes your XAMPP.</p>
+            <dl id="php-confirm-summary" class="summary-list"></dl>
+            <h3 class="block-title">What happens</h3>
+            <ol class="plain-steps">
+              <li>The new PHP is copied next to the current one. Apache keeps running.</li>
+              <li>The app records which PHP your website runs and which pages load.</li>
+              <li>Apache is stopped. MariaDB keeps running.</li>
+              <li>The current <code>php</code> folder is renamed and the new one takes its place.</li>
+              <li>Apache's configuration is tested and Apache is started.</li>
+              <li>The app checks your website runs the new PHP and that the same pages still load.</li>
+            </ol>
+            <p>
+              You can cancel until Apache is stopped. From then on, if anything fails, your previous
+              PHP is put back.
+            </p>
+            <div class="checkbox-row">
+              <input id="php-auto-rollback" type="checkbox" checked aria-describedby="php-auto-rollback-hint" />
+              <label for="php-auto-rollback">If the switch fails, put my previous PHP back automatically</label>
+            </div>
+            <p id="php-auto-rollback-hint" class="field-hint checkbox-hint">
+              Recommended. A page that loaded before the switch but not after counts as a failure. If
+              you untick this, a failure stops and waits for you to put it back.
+            </p>
+            <div class="checkbox-row">
+              <input id="php-reviewed" type="checkbox" aria-describedby="php-reviewed-error" />
+              <label for="php-reviewed">I've reviewed the prepare results</label>
+            </div>
+            <p id="php-reviewed-error" class="field-error" hidden></p>
+
+            <div id="php-admin-needed" class="callout safe-banner" hidden>
+              <p>
+                Switching stops and starts the Apache service, so it needs administrator rights. The
+                app restarts as administrator; choose Update PHP only again and the prepared PHP is
+                still there.
+              </p>
+              <button type="button" id="php-relaunch" class="secondary">Restart as administrator</button>
+            </div>
+
+            <div id="php-authorize" hidden>
+              <div class="field">
+                <label for="php-confirm-path">Type the XAMPP folder to confirm <span class="req">(required)</span></label>
+                <p id="php-confirm-path-hint" class="field-hint">
+                  Type <code id="php-confirm-path-expected"></code> exactly. It's asked for every time
+                  and never saved.
+                </p>
+                <input id="php-confirm-path" type="text" spellcheck="false" autocomplete="off" required
+                  aria-required="true" aria-describedby="php-confirm-path-hint php-confirm-path-error" />
+                <p id="php-confirm-path-error" class="field-error" hidden></p>
+              </div>
+              <div class="action-row">
+                <button type="button" id="php-switch-now" class="danger">Switch PHP now</button>
+              </div>
+            </div>
+
+            <div class="action-row">
+              <button type="button" id="php-confirm-back" class="secondary">Back to prepare results</button>
+            </div>
+          </div>
+
+          <!-- Page 5 -->
+          <div class="php-page" data-php-page="switching" hidden>
+            <p class="lead">Don't close the app or restart the computer until this finishes.</p>
+            <p id="php-switch-ponr" class="callout ponr-notice" hidden>
+              Apache has been stopped, so the switch can't be cancelled from here.
+            </p>
+            <div id="php-switch-outcome" class="outcome" hidden>
+              <p id="php-switch-outcome-text"></p>
+              <div class="action-row">
+                <button type="button" id="php-switch-back" class="secondary">Back to Ready to switch</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Page 6 -->
+          <div class="php-page" data-php-page="finish" hidden>
+            <p id="php-finish-lead" class="lead"></p>
+            <dl id="php-finish-summary" class="summary-list"></dl>
+
+            <div id="php-rollback-section" hidden>
+              <h3 class="block-title">Put my old PHP back</h3>
+              <p id="php-rollback-text"></p>
+              <div id="php-rollback-admin" class="callout safe-banner" hidden>
+                <p>
+                  This stops and starts the Apache service, so it needs administrator rights. The
+                  app restarts as administrator and opens this page again.
+                </p>
+                <button type="button" id="php-rollback-relaunch" class="secondary">Restart as administrator</button>
+              </div>
+              <div id="php-rollback-form" hidden>
+                <div class="field">
+                  <label for="php-rollback-path">Type the XAMPP folder to confirm <span class="req">(required)</span></label>
+                  <p id="php-rollback-path-hint" class="field-hint">
+                    Type <code id="php-rollback-path-expected"></code> exactly.
+                  </p>
+                  <input id="php-rollback-path" type="text" spellcheck="false" autocomplete="off" required
+                    aria-required="true" aria-describedby="php-rollback-path-hint php-rollback-path-error" />
+                  <p id="php-rollback-path-error" class="field-error" hidden></p>
+                </div>
+                <div class="action-row">
+                  <button type="button" id="php-rollback-go" class="danger">Put my old PHP back</button>
+                </div>
+              </div>
+            </div>
+
+            <div id="php-finalize-section" hidden>
+              <h3 class="block-title">Finalize</h3>
+              <p id="php-finalize-text"></p>
+              <div class="checkbox-row">
+                <input id="php-delete-old" type="checkbox" aria-describedby="php-delete-old-hint" />
+                <label for="php-delete-old">Also delete the old PHP folder</label>
+              </div>
+              <p id="php-delete-old-hint" class="field-hint checkbox-hint">
+                Deletes <code id="php-delete-old-path"></code>. This can't be undone.
+              </p>
+              <div class="action-row">
+                <button type="button" id="php-finalize" class="primary-action">Finalize</button>
+              </div>
+            </div>
+
+            <p id="php-finalized" class="result-line" tabindex="-1" hidden></p>
+            <div class="action-row">
+              <button type="button" id="php-finish-check" class="secondary" hidden>Check PHP again</button>
+            </div>
+          </div>
+
+          <div id="php-job-row" class="job-row" hidden>
+            <!-- Not a live region: it updates twice a second. Step changes
+                 are announced through #php-live instead. -->
+            <p id="php-job-progress" class="hint"></p>
+            <button type="button" id="php-cancel" class="secondary">Cancel</button>
+          </div>
+          <p id="php-live" class="sr-only" role="status"></p>
         </section>
       </main>
     </div>

@@ -1,9 +1,12 @@
-// Update PHP only (docs/PHP_ONLY_MODE_PLAN.md §4.1). So far only page 1:
-// the read-only check. Thin on purpose: the work is in
-// src/php_update/inventory.rs, reached through the `php_check` command.
+// Update PHP only (docs/PHP_ONLY_MODE_PLAN.md §4.1): check, choose a
+// version, prepare, ready to switch, switching, finished. Thin on purpose:
+// the work is in src/php_update/, reached through the php_* commands in
+// src-tauri/src/php_update_commands.rs.
 import { invoke } from "@tauri-apps/api/core";
+import { ask } from "@tauri-apps/plugin-dialog";
 
 type FindingLevel = "blocker" | "warning" | "info";
+type Finding = { level: FindingLevel; message: string };
 
 type SecurityStatus =
   | { status: "end_of_life"; line: string; ended: string }
@@ -24,9 +27,82 @@ export type PhpCheckReport = {
   website_php: string | null;
   security: SecurityStatus | null;
   phpmyadmin_version: string | null;
-  findings: { level: FindingLevel; message: string }[];
+  findings: Finding[];
   update_supported: boolean;
 };
+
+type SwitchStep =
+  | "started"
+  | "apache_stopped"
+  | "old_moved_aside"
+  | "new_in_place"
+  | "config_edited"
+  | "apache_started"
+  | "switched"
+  | "rolled_back";
+
+type SwitchJournal = {
+  xampp_root: string;
+  test_instance: boolean;
+  from_version: string;
+  to_version: string;
+  previous_dir: string;
+  failed_dir: string | null;
+  step: SwitchStep;
+  message: string | null;
+};
+
+export type PhpUpdateStatus = {
+  xampp_root: string | null;
+  error: string | null;
+  test_instance: boolean;
+  current_version: string | null;
+  previous_dir: string | null;
+  journal: SwitchJournal | null;
+  ready_to_switch: string[];
+};
+
+type VersionChoice = {
+  line: string;
+  version: string;
+  pinned: boolean;
+  current_build: boolean;
+  end_of_life: string | null;
+  size_label: string | null;
+};
+
+type PrepareReport = {
+  xampp_root: string;
+  current_version: string | null;
+  target_version: string;
+  line_change: boolean;
+  prepared_dir: string;
+  carried_over: string[];
+  left_behind: string[];
+  commented_out_settings: string[];
+  shared_dlls: { name: string; apache_version: string | null; php_version: string | null; preload: boolean }[];
+  vc_runtime: string | null;
+  vc_runtime_needed: string | null;
+  apache_config_test: { ok: boolean; output: string } | null;
+  test_server: { url: string; ok: boolean; php_version: string | null; detail: string | null } | null;
+  findings: Finding[];
+  ready: boolean;
+};
+
+type SwitchOutcome =
+  | { outcome: "switched" }
+  | { outcome: "rolled_back"; reason: string }
+  | { outcome: "needs_rollback"; reason: string };
+
+type SwitchReport = {
+  from_version: string;
+  to_version: string;
+  outcome: SwitchOutcome;
+  website_php_before: string | null;
+  website_php_after: string | null;
+};
+
+type FinalizeReport = { deleted: string[]; kept: string[]; journal_archived_to: string };
 
 export type PhpUpdateHost = {
   /** Back to the mode chooser. */
@@ -34,9 +110,22 @@ export type PhpUpdateHost = {
 };
 
 export type PhpUpdate = {
-  /** Entered from the mode chooser. */
+  /** Entered from the mode chooser, or on launch when a switch is open. */
   enter(): Promise<void>;
+  /** For each job-progress event; ignored unless a PHP job is running. */
+  onProgress(message: string): void;
 };
+
+type PageId = "check" | "version" | "prepare" | "confirm" | "switching" | "finish";
+
+const PAGES: { id: PageId; title: string }[] = [
+  { id: "check", title: "Check PHP" },
+  { id: "version", title: "Choose a PHP version" },
+  { id: "prepare", title: "Prepare the new PHP" },
+  { id: "confirm", title: "Ready to switch" },
+  { id: "switching", title: "Switching PHP" },
+  { id: "finish", title: "Finished" },
+];
 
 const APP_TITLE = "XAMPP Migrate";
 
@@ -48,15 +137,126 @@ const FINDING_LABEL: Record<FindingLevel, { cls: string; text: string; glyph: st
   info: { cls: "info", text: "Information", glyph: "i" },
 };
 
+/** The switch reports "Stopping <Apache>" as it stops Apache: past that
+ *  it can't be cancelled (plan §7). */
+const PAST_CANCEL_PREFIX = "Stopping ";
+
+const STEP_TEXT: Record<SwitchStep, string> = {
+  started: "before Apache was stopped",
+  apache_stopped: "after Apache was stopped",
+  old_moved_aside: "after the current PHP was moved aside",
+  new_in_place: "after the new PHP was put in place",
+  config_edited: "after Apache's configuration was changed",
+  apache_started: "after Apache was started again",
+  switched: "after the switch finished",
+  rolled_back: "after the previous PHP was put back",
+};
+
 const $ = (id: string) => document.getElementById(id)!;
+const button = (id: string) => $(id) as HTMLButtonElement;
+const field = (id: string) => $(id) as HTMLInputElement;
+
+/** `8.2.35-1` → `8.2.35`; `8.2.35` stays. */
+function release(version: string): string {
+  return version.split("-")[0];
+}
+
+function line(version: string): string {
+  return version.split(".").slice(0, 2).join(".");
+}
+
+/** Compares PHP releases (`8.2.35`), ignoring the build suffix. */
+function compareReleases(a: string, b: string): number {
+  const pa = release(a).split(".").map(Number);
+  const pb = release(b).split(".").map(Number);
+  for (let i = 0; i < 3; i++) {
+    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (d) return d;
+  }
+  return 0;
+}
+
+/** A library message as a sentence: capitalised, ending in a full stop. */
+function sentence(text: string): string {
+  const t = text.trim();
+  if (!t) return "";
+  const s = t.charAt(0).toUpperCase() + t.slice(1);
+  return /[.!?]$/.test(s) ? s : `${s}.`;
+}
+
+/** Same comparison as the backend's confirm_typed_root, so a typo is
+ *  caught here instead of after the page has moved on. */
+function normalizePath(raw: string): string {
+  return raw.trim().replace(/^"+|"+$/g, "").replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
+}
 
 export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
+  const app = $("php-app");
+  let page: PageId = "check";
   let checking = false;
+  let report: PhpCheckReport | null = null;
+  let status: PhpUpdateStatus | null = null;
+  let choices: VersionChoice[] = [];
+  let selected = "";
+  let prepared: PrepareReport | null = null;
+  let lastSwitch: SwitchReport | null = null;
 
+  let busy = false;
+  let jobStartedAt = 0;
+  let jobMessage = "";
+  let jobTimer: number | undefined;
+
+  // ---- page plumbing ----------------------------------------------------
+
+  function pageTitle(id: PageId): string {
+    if (id === "finish") {
+      const step = status?.journal?.step;
+      if (step === "switched") return "PHP updated";
+      if (step === "rolled_back") return "Switch undone";
+      if (step) return "The switch stopped part-way";
+    }
+    return PAGES.find((p) => p.id === id)!.title;
+  }
+
+  function showPage(id: PageId, moveFocus = true) {
+    page = id;
+    clearErrors();
+    app.querySelectorAll<HTMLElement>(".php-page").forEach((el) => {
+      el.hidden = el.dataset.phpPage !== id;
+    });
+    const title = pageTitle(id);
+    const n = PAGES.findIndex((p) => p.id === id) + 1;
+    $("php-title").textContent = title;
+    $("php-step-badge").textContent = `Step ${n} of ${PAGES.length}`;
+    document.title = `${title} (step ${n} of ${PAGES.length}) — ${APP_TITLE}`;
+    if (moveFocus) ($("php-title") as HTMLHeadingElement).focus();
+  }
+
+  function clearErrors() {
+    $("php-error").hidden = true;
+    app.querySelectorAll<HTMLElement>(".field-error").forEach((el) => {
+      el.hidden = true;
+      el.textContent = "";
+    });
+    app.querySelectorAll("[aria-invalid]").forEach((el) => el.removeAttribute("aria-invalid"));
+  }
+
+  /** Error summary at the top of the page; focus moves to it. */
   function showError(message: string) {
     $("php-error-text").textContent = message;
     $("php-error").hidden = false;
     $("php-error").focus();
+  }
+
+  function setFieldError(id: string, message: string) {
+    $(id).setAttribute("aria-invalid", "true");
+    const el = $(`${id}-error`);
+    el.textContent = message;
+    el.hidden = false;
+  }
+
+  function announce(message: string) {
+    $("php-live").textContent = message;
   }
 
   function summaryRow(dl: HTMLElement, label: string, value: string) {
@@ -66,6 +266,93 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
     dd.textContent = value;
     dl.append(dt, dd);
   }
+
+  function renderFindings(list: HTMLElement, findings: Finding[]) {
+    list.replaceChildren();
+    for (const f of findings) {
+      const label = FINDING_LABEL[f.level];
+      const li = document.createElement("li");
+      li.className = `check check-${label.cls}`;
+      const badge = document.createElement("span");
+      badge.className = "check-badge";
+      const glyph = document.createElement("span");
+      glyph.setAttribute("aria-hidden", "true");
+      glyph.textContent = label.glyph;
+      badge.append(glyph, ` ${label.text}:`);
+      const body = document.createElement("span");
+      body.className = "check-body";
+      body.textContent = f.message;
+      li.append(badge, body);
+      list.appendChild(li);
+    }
+  }
+
+  async function refreshStatus(): Promise<PhpUpdateStatus> {
+    status = await invoke<PhpUpdateStatus>("php_update_status");
+    return status;
+  }
+
+  /** A switch that's unfinished or waiting to be finalized. */
+  function openJournal(): SwitchJournal | null {
+    const j = status?.journal;
+    return j && j.step !== "rolled_back" ? j : null;
+  }
+
+  // ---- busy state and job progress ---------------------------------------
+
+  function formatElapsed(ms: number): string {
+    const total = Math.floor(ms / 1000);
+    const m = Math.floor(total / 60);
+    const s = total % 60;
+    return m > 0 ? `${m}m ${String(s).padStart(2, "0")}s` : `${s}s`;
+  }
+
+  function renderJobProgress() {
+    $("php-job-progress").textContent = `${jobMessage} · ${formatElapsed(Date.now() - jobStartedAt)}`;
+  }
+
+  /** Disables the page's controls while a call runs. Only controls this
+   *  disabled are re-enabled after, so permanently disabled ones stay so. */
+  function setBusy(next: boolean, label = "", cancellable = true) {
+    busy = next;
+    const controls = app.querySelectorAll<HTMLInputElement | HTMLButtonElement>("button, input");
+    if (next) {
+      controls.forEach((el) => {
+        if (el.id === "php-cancel" || el.disabled) return;
+        el.disabled = true;
+        el.dataset.busyDisabled = "1";
+      });
+      jobStartedAt = Date.now();
+      jobMessage = label || "Working…";
+      $("php-job-row").hidden = false;
+      button("php-cancel").hidden = !cancellable;
+      button("php-cancel").disabled = false;
+      renderJobProgress();
+      jobTimer = window.setInterval(renderJobProgress, 500);
+    } else {
+      controls.forEach((el) => {
+        if (el.dataset.busyDisabled) {
+          el.disabled = false;
+          delete el.dataset.busyDisabled;
+        }
+      });
+      window.clearInterval(jobTimer);
+      $("php-job-row").hidden = true;
+    }
+  }
+
+  function onProgress(message: string) {
+    if (!busy) return;
+    jobMessage = message;
+    renderJobProgress();
+    if (page === "switching" && message.startsWith(PAST_CANCEL_PREFIX) && $("php-switch-ponr").hidden) {
+      $("php-switch-ponr").hidden = false;
+      button("php-cancel").disabled = true;
+      announce(`${message}. The switch can't be cancelled from here.`);
+    }
+  }
+
+  // ---- page 1: check -----------------------------------------------------
 
   function securityText(s: SecurityStatus | null): string {
     switch (s?.status) {
@@ -82,7 +369,7 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
     }
   }
 
-  function render(r: PhpCheckReport) {
+  function renderCheck(r: PhpCheckReport) {
     const dl = $("php-summary");
     dl.replaceChildren();
     summaryRow(dl, "XAMPP folder", r.xampp_root);
@@ -105,24 +392,7 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
     summaryRow(dl, "Apache service", r.apache_service ?? "Not found");
     if (r.phpmyadmin_version) summaryRow(dl, "phpMyAdmin", r.phpmyadmin_version);
 
-    const list = $("php-findings");
-    list.replaceChildren();
-    for (const f of r.findings) {
-      const label = FINDING_LABEL[f.level];
-      const li = document.createElement("li");
-      li.className = `check check-${label.cls}`;
-      const badge = document.createElement("span");
-      badge.className = "check-badge";
-      const glyph = document.createElement("span");
-      glyph.setAttribute("aria-hidden", "true");
-      glyph.textContent = label.glyph;
-      badge.append(glyph, ` ${label.text}:`);
-      const body = document.createElement("span");
-      body.className = "check-body";
-      body.textContent = f.message;
-      li.append(badge, body);
-      list.appendChild(li);
-    }
+    renderFindings($("php-findings"), r.findings);
 
     const blockers = r.findings.filter((f) => f.level === "blocker").length;
     $("php-outcome").textContent = r.update_supported
@@ -131,37 +401,597 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
     $("php-results").hidden = false;
   }
 
+  function renderNextSteps() {
+    const canUpdate = !!report?.update_supported && !openJournal();
+    button("php-to-version").hidden = !canUpdate;
+    const ready = canUpdate ? status?.ready_to_switch[0] : undefined;
+    $("php-ready-note").hidden = !ready;
+    if (ready) {
+      $("php-ready-note-text").textContent =
+        `PHP ${ready} is already prepared for this install and ready to switch to.`;
+    }
+  }
+
   async function runCheck() {
     if (checking) return;
     checking = true;
-    const button = $("php-recheck") as HTMLButtonElement;
-    button.disabled = true;
+    button("php-recheck").disabled = true;
     $("php-error").hidden = true;
     $("php-status").textContent = "Checking PHP…";
     try {
-      const report = await invoke<PhpCheckReport>("php_check");
-      render(report);
+      const [r] = await Promise.all([invoke<PhpCheckReport>("php_check"), refreshStatus()]);
+      report = r;
+      renderCheck(r);
       $("php-status").textContent = "Check finished.";
     } catch (e) {
+      report = null;
       $("php-status").textContent = "";
       $("php-results").hidden = true;
       showError(`The check couldn't run: ${String(e)}`);
     } finally {
       checking = false;
-      button.disabled = false;
+      button("php-recheck").disabled = false;
+      renderNextSteps();
     }
   }
 
-  $("php-recheck").addEventListener("click", () => {
+  // ---- page 2: choose a version -------------------------------------------
+
+  function currentVersion(): string | null {
+    return status?.current_version ?? report?.cli?.version ?? null;
+  }
+
+  /** Why a build can't be chosen, or null if it can. */
+  function unavailable(c: VersionChoice): string | null {
+    if (c.end_of_life) return `End of life (${c.end_of_life})`;
+    const current = currentVersion();
+    if (current && compareReleases(c.version, current) === 0) return "This is the PHP you run now";
+    if (current && compareReleases(c.version, current) < 0) return "Older than the PHP you run now";
+    return null;
+  }
+
+  function describeChoice(c: VersionChoice): string {
+    const current = currentVersion();
+    const parts: string[] = [];
+    if (current) parts.push(line(c.version) === line(current) ? "Your current release line" : "A different release line");
+    parts.push(
+      c.pinned
+        ? "downloaded and checked"
+        : `not downloaded yet${c.size_label ? ` (${c.size_label})` : ""}`,
+    );
+    if (!c.current_build) parts.push("no longer the newest build of its line");
+    const why = unavailable(c);
+    if (why) parts.unshift(`${why}; can't be chosen`);
+    const text = parts.join(", ");
+    return text.charAt(0).toUpperCase() + text.slice(1) + ".";
+  }
+
+  /** The newest patch on the current line (plan §4.1), else nothing. */
+  function defaultChoice(): string {
+    const current = currentVersion();
+    const onLine = choices.find((c) => !unavailable(c) && current && line(c.version) === line(current));
+    return onLine?.version ?? "";
+  }
+
+  function renderVersions() {
+    const list = $("php-version-list");
+    list.replaceChildren();
+    if (!choices.find((c) => c.version === selected && !unavailable(c))) selected = defaultChoice();
+    choices.forEach((c, i) => {
+      const id = `php-version-${i}`;
+      const row = document.createElement("div");
+      row.className = "checkbox-row";
+      const input = document.createElement("input");
+      input.type = "radio";
+      input.name = "php-version";
+      input.id = id;
+      input.value = c.version;
+      input.disabled = !!unavailable(c);
+      input.checked = c.version === selected;
+      input.setAttribute("aria-describedby", `${id}-hint`);
+      input.addEventListener("change", () => {
+        selected = c.version;
+        renderLineWarning();
+      });
+      const label = document.createElement("label");
+      label.htmlFor = id;
+      label.textContent = `PHP ${c.version}`;
+      row.append(input, label);
+      const hint = document.createElement("p");
+      hint.id = `${id}-hint`;
+      hint.className = "field-hint checkbox-hint";
+      hint.textContent = describeChoice(c);
+      list.append(row, hint);
+    });
+    renderLineWarning();
+  }
+
+  function isLineChange(version: string): boolean {
+    const current = currentVersion();
+    return !!current && !!version && line(version) !== line(current);
+  }
+
+  function renderLineWarning() {
+    const change = isLineChange(selected);
+    $("php-line-warning").hidden = !change;
+    if (change) {
+      $("php-line-warning-text").textContent =
+        `PHP ${line(selected)} is a different release line from the PHP ${currentVersion()} you run now.`;
+    }
+  }
+
+  async function loadVersions() {
+    $("php-versions-status").textContent = "Checking windows.php.net for the current builds…";
+    setBusy(true, "Checking windows.php.net…", false);
+    try {
+      const result = await invoke<{ choices: VersionChoice[]; online_error: string | null }>(
+        "php_list_versions",
+        { online: true },
+      );
+      choices = result.choices;
+      renderVersions();
+      const selectable = choices.filter((c) => !unavailable(c)).length;
+      $("php-versions-status").textContent = result.online_error
+        ? `Couldn't check windows.php.net (${result.online_error}). Only versions already downloaded are listed.`
+        : selectable
+          ? `${choices.length} version(s) found; ${selectable} can be chosen.`
+          : "There's no newer PHP to switch to.";
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function openVersionPage() {
+    showPage("version");
+    await loadVersions();
+  }
+
+  async function toPrepare() {
+    clearErrors();
+    const choice = choices.find((c) => c.version === selected);
+    if (!choice || unavailable(choice)) {
+      setFieldError("php-version-group", "Choose a version to switch to.");
+      (app.querySelector<HTMLInputElement>('input[name="php-version"]:not(:disabled)') ?? $("php-to-prepare")).focus();
+      return;
+    }
+    if (isLineChange(choice.version)) {
+      const ok = await ask(
+        `PHP ${line(choice.version)} is a different release line from the PHP ${currentVersion()} you run now. ` +
+          "Themes, plugins and your own code may not work on it, and the app only checks that your pages " +
+          "still load. Change the release line?",
+        { title: "Change the release line?", kind: "warning", okLabel: "Change line", cancelLabel: "Cancel" },
+      );
+      if (!ok) return;
+    }
+    if (!choice.pinned) {
+      const ok = await ask(
+        `Download PHP ${choice.version}${choice.size_label ? ` (${choice.size_label})` : ""} from windows.php.net ` +
+          "and check it against both SHA-256 checksums windows.php.net publishes? Nothing in your XAMPP changes.",
+        { title: "Download this version?", kind: "info", okLabel: "Download", cancelLabel: "Cancel" },
+      );
+      if (!ok) return;
+      setBusy(true, `Downloading PHP ${choice.version}…`);
+      try {
+        await invoke("php_pin_release", { version: choice.version });
+        choice.pinned = true;
+      } catch (e) {
+        setFieldError("php-version-group", `Couldn't download PHP ${choice.version}: ${String(e)}`);
+        return;
+      } finally {
+        setBusy(false);
+      }
+    }
+    await runPrepare(choice.version);
+  }
+
+  // ---- page 3: prepare ----------------------------------------------------
+
+  function detailBlock(title: string, items: string[], note?: string, collapse = false): HTMLElement {
+    const ul = document.createElement("ul");
+    ul.className = "plain-steps";
+    for (const item of items) {
+      const li = document.createElement("li");
+      li.textContent = item;
+      ul.appendChild(li);
+    }
+    const parts: HTMLElement[] = [];
+    if (note) {
+      const p = document.createElement("p");
+      p.textContent = note;
+      parts.push(p);
+    }
+    parts.push(ul);
+    if (collapse) {
+      const details = document.createElement("details");
+      details.className = "details-block";
+      const summary = document.createElement("summary");
+      summary.textContent = `${title} (${items.length})`;
+      details.append(summary, ...parts);
+      return details;
+    }
+    const div = document.createElement("div");
+    const h = document.createElement("h3");
+    h.className = "block-title";
+    h.textContent = title;
+    div.append(h, ...parts);
+    return div;
+  }
+
+  function renderPrepare(r: PrepareReport) {
+    const dl = $("php-prepare-summary");
+    dl.replaceChildren();
+    summaryRow(dl, "XAMPP folder", r.xampp_root);
+    summaryRow(dl, "PHP now", r.current_version ?? "Unknown");
+    summaryRow(dl, "New PHP", r.line_change ? `${r.target_version} (a different release line)` : r.target_version);
+    summaryRow(
+      dl,
+      "Test server",
+      !r.test_server
+        ? "Not run"
+        : r.test_server.ok
+          ? `Ran PHP ${r.test_server.php_version ?? "?"} at ${r.test_server.url}`
+          : `Failed${r.test_server.detail ? `: ${r.test_server.detail}` : ""}`,
+    );
+    if (r.apache_config_test) {
+      summaryRow(dl, "Apache configuration test", r.apache_config_test.ok ? "Passed" : "Failed");
+    }
+    if (r.vc_runtime_needed) {
+      summaryRow(
+        dl,
+        "Visual C++ runtime",
+        `${r.vc_runtime ?? "not found"} installed; ${r.vc_runtime_needed} or later needed`,
+      );
+    }
+    summaryRow(dl, "Prepared in", r.prepared_dir);
+
+    renderFindings($("php-prepare-findings"), r.findings);
+
+    const details = $("php-prepare-details");
+    details.replaceChildren();
+    if (r.commented_out_settings.length) {
+      details.appendChild(
+        detailBlock(
+          "Settings commented out in the new php.ini",
+          r.commented_out_settings,
+          "The new PHP reports these as deprecated. Only the new PHP's copy of php.ini is changed.",
+        ),
+      );
+    }
+    const preload = r.shared_dlls.filter((d) => d.preload);
+    if (preload.length) {
+      details.appendChild(
+        detailBlock(
+          "DLLs Apache will load from PHP's folder",
+          preload.map((d) => `${d.name}: Apache has ${d.apache_version ?? "?"}, the new PHP has ${d.php_version ?? "?"}`),
+          "Apache's copies are older than the new PHP needs. The switch adds LoadFile lines for these to " +
+            "httpd-xampp.conf, and putting the old PHP back removes them.",
+        ),
+      );
+    }
+    if (r.carried_over.length) {
+      details.appendChild(detailBlock("Copied from your current PHP", r.carried_over, undefined, true));
+    }
+    if (r.left_behind.length) {
+      details.appendChild(
+        detailBlock("Not copied (they come with the new PHP)", r.left_behind, undefined, true),
+      );
+    }
+    $("php-prepare-results").hidden = false;
+  }
+
+  async function runPrepare(version: string) {
+    selected = version;
+    prepared = null;
+    showPage("prepare");
+    $("php-prepare-lead").textContent =
+      `Preparing PHP ${version} in the work folder and testing it on port 8080. Your XAMPP isn't ` +
+      "changed, and you can cancel at any time.";
+    $("php-prepare-results").hidden = true;
+    $("php-prepare-outcome").textContent = "";
+    button("php-to-confirm").hidden = true;
+    button("php-prepare-again").hidden = true;
+    setBusy(true, `Preparing PHP ${version}…`);
+    let outcome: string;
+    try {
+      prepared = await invoke<PrepareReport>("php_prepare", { version });
+      renderPrepare(prepared);
+      outcome = prepared.ready
+        ? `PHP ${version} is ready to switch to.`
+        : `PHP ${version} can't be switched to until the problems marked “Blocks the update” are fixed.`;
+    } catch (e) {
+      outcome = `Preparing PHP ${version} stopped: ${String(e)}`;
+    } finally {
+      setBusy(false);
+    }
+    $("php-prepare-outcome").textContent = outcome;
+    button("php-to-confirm").hidden = !prepared?.ready;
+    button("php-prepare-again").hidden = false;
+    $("php-prepare-outcome").focus();
+  }
+
+  // ---- page 4: ready to switch ----------------------------------------------
+
+  async function showAdminOrForm(adminId: string, formId: string, testInstance: boolean) {
+    const elevated = testInstance || (await invoke<boolean>("get_elevation_status").catch(() => false));
+    $(adminId).hidden = !!elevated;
+    $(formId).hidden = !elevated;
+  }
+
+  async function openConfirm(version: string) {
+    selected = version;
+    showPage("confirm");
+    const s = await refreshStatus();
+    const dl = $("php-confirm-summary");
+    dl.replaceChildren();
+    summaryRow(dl, "XAMPP folder", s.xampp_root ?? "Not found");
+    summaryRow(dl, "PHP now", s.current_version ?? "Unknown");
+    summaryRow(dl, "New PHP", version);
+    summaryRow(
+      dl,
+      "Apache",
+      s.test_instance ? "The test instance's Apache (a process, not a service)" : (report?.apache_service ?? "The Apache service"),
+    );
+    summaryRow(dl, "Expected downtime", "One Apache restart, usually under a minute. MariaDB keeps running.");
+    if (s.previous_dir) summaryRow(dl, "Your current PHP moves to", `${s.previous_dir} (kept until you finalize)`);
+    $("php-confirm-path-expected").textContent = s.xampp_root ?? "";
+    field("php-reviewed").checked = false;
+    field("php-confirm-path").value = "";
+    await showAdminOrForm("php-admin-needed", "php-authorize", s.test_instance);
+  }
+
+  /** Field-level check of a typed confirmation; true if it matches. */
+  function checkTypedPath(id: string, expected: string): boolean {
+    const typed = field(id).value;
+    if (!typed.trim()) {
+      setFieldError(id, "Type the XAMPP folder to confirm.");
+      return false;
+    }
+    if (normalizePath(typed) !== normalizePath(expected)) {
+      setFieldError(id, `That doesn't match. Type ${expected}.`);
+      return false;
+    }
+    return true;
+  }
+
+  async function relaunchElevated() {
+    const ok = await ask(
+      "Restart XAMPP Migrate as administrator? Windows will ask for permission. You'll type the XAMPP " +
+        "folder again after it restarts.",
+      { title: "Restart as administrator?", kind: "warning", okLabel: "Restart", cancelLabel: "Cancel" },
+    );
+    if (!ok) return;
+    try {
+      await invoke("relaunch_elevated");
+    } catch (e) {
+      showError(`Couldn't restart as administrator: ${String(e)}`);
+    }
+  }
+
+  // ---- page 5: switching ---------------------------------------------------
+
+  async function switchNow() {
+    clearErrors();
+    const invalid: string[] = [];
+    if (!field("php-reviewed").checked) {
+      setFieldError("php-reviewed", "Confirm you've reviewed the prepare results.");
+      invalid.push("php-reviewed");
+    }
+    if (!checkTypedPath("php-confirm-path", status?.xampp_root ?? "")) invalid.push("php-confirm-path");
+    if (invalid.length) {
+      $(invalid[0]).focus();
+      return;
+    }
+    const ok = await ask(
+      `Switch to PHP ${selected} now? Apache will be stopped for a short while.`,
+      { title: "Switch PHP now?", kind: "warning", okLabel: "Switch now", cancelLabel: "Cancel" },
+    );
+    if (!ok) return;
+    const typedPath = field("php-confirm-path").value;
+    field("php-confirm-path").value = "";
+    const autoRollback = field("php-auto-rollback").checked;
+
+    showPage("switching");
+    $("php-switch-ponr").hidden = true;
+    $("php-switch-outcome").hidden = true;
+    setBusy(true, "Starting the switch…");
+    let error: string | null = null;
+    try {
+      lastSwitch = await invoke<SwitchReport>("php_switch", { version: selected, typedPath, autoRollback });
+    } catch (e) {
+      error = String(e);
+      lastSwitch = null;
+    } finally {
+      setBusy(false);
+    }
+    await refreshStatus().catch(() => null);
+    if (error && !openJournal()) {
+      // Stopped before anything changed (refused, or cancelled before
+      // Apache was stopped).
+      $("php-switch-outcome-text").textContent = `The switch didn't happen: ${error}. Your XAMPP wasn't changed.`;
+      $("php-switch-outcome").hidden = false;
+      announce("The switch didn't happen. Your XAMPP wasn't changed.");
+      $("php-switch-outcome-text").setAttribute("tabindex", "-1");
+      $("php-switch-outcome-text").focus();
+      return;
+    }
+    showFinish();
+  }
+
+  // ---- page 6: finished ----------------------------------------------------
+
+  function showFinish(moveFocus = true) {
+    showPage("finish", moveFocus);
+    const j = status?.journal;
+    if (!j) return;
+    const dl = $("php-finish-summary");
+    dl.replaceChildren();
+    summaryRow(dl, "XAMPP folder", j.xampp_root);
+    summaryRow(dl, "PHP before", j.from_version);
+    summaryRow(dl, "New PHP", j.to_version);
+    if (lastSwitch?.website_php_before) summaryRow(dl, "Website PHP before", lastSwitch.website_php_before);
+    if (lastSwitch?.website_php_after) summaryRow(dl, "Website PHP after", lastSwitch.website_php_after);
+
+    const outcome = lastSwitch?.outcome;
+    const reason = outcome && outcome.outcome !== "switched" ? outcome.reason : (j.message ?? "");
+    let lead: string;
+    if (j.step === "switched") {
+      lead = `Your XAMPP now runs PHP ${j.to_version}. The website reported the new version and the same pages load.`;
+      summaryRow(dl, "Previous PHP kept in", j.previous_dir);
+    } else if (j.step === "rolled_back") {
+      lead = reason
+        ? `The switch to PHP ${j.to_version} failed, so PHP ${j.from_version} was put back. ${sentence(reason)}`
+        : `PHP ${j.from_version} was put back.`;
+      if (j.failed_dir) summaryRow(dl, "The PHP that failed is in", j.failed_dir);
+    } else {
+      lead = `The switch from PHP ${j.from_version} to ${j.to_version} stopped ${STEP_TEXT[j.step]}` +
+        `${reason ? `: ${reason}` : "."} Put your previous PHP back to return Apache to how it was.`;
+    }
+    $("php-finish-lead").textContent = lead;
+
+    const canRollBack = j.step !== "rolled_back";
+    $("php-rollback-section").hidden = !canRollBack;
+    if (canRollBack) {
+      $("php-rollback-text").textContent =
+        j.step === "switched"
+          ? `Until you finalize, you can switch back to PHP ${j.from_version}. Apache is restarted.`
+          : `This puts PHP ${j.from_version} back and starts Apache again.`;
+      $("php-rollback-path-expected").textContent = j.xampp_root;
+      field("php-rollback-path").value = "";
+      void showAdminOrForm("php-rollback-admin", "php-rollback-form", j.test_instance);
+    }
+
+    // The backend only finalizes a finished switch or a rollback.
+    const canFinalize = j.step === "switched" || j.step === "rolled_back";
+    $("php-finalize-section").hidden = !canFinalize;
+    if (canFinalize) {
+      const oldDir = j.step === "switched" ? j.previous_dir : j.failed_dir;
+      $("php-finalize-text").textContent =
+        j.step === "switched"
+          ? `Finalize once you're happy with PHP ${j.to_version}. After that, the app can't switch back.`
+          : "Finalize to close this update. You can then prepare and switch again.";
+      field("php-delete-old").checked = false;
+      field("php-delete-old").disabled = !oldDir;
+      $("php-delete-old-path").textContent = oldDir ?? "";
+    }
+    $("php-finalized").hidden = true;
+    button("php-finish-check").hidden = j.step !== "rolled_back";
+  }
+
+  async function rollBack() {
+    clearErrors();
+    const j = status?.journal;
+    if (!j) return;
+    if (!checkTypedPath("php-rollback-path", j.xampp_root)) {
+      $("php-rollback-path").focus();
+      return;
+    }
+    const ok = await ask(
+      `Put PHP ${j.from_version} back? Apache will be stopped for a short while.`,
+      { title: "Put my old PHP back?", kind: "warning", okLabel: "Put it back", cancelLabel: "Cancel" },
+    );
+    if (!ok) return;
+    const typedPath = field("php-rollback-path").value;
+    field("php-rollback-path").value = "";
+    setBusy(true, `Putting PHP ${j.from_version} back…`, false);
+    try {
+      await invoke<SwitchJournal>("php_rollback", { typedPath });
+      lastSwitch = null;
+    } catch (e) {
+      setBusy(false);
+      showError(`Couldn't put the old PHP back: ${String(e)}`);
+      return;
+    }
+    setBusy(false);
+    await refreshStatus();
+    showFinish();
+    announce(`PHP ${j.from_version} is back.`);
+  }
+
+  async function finalize() {
+    clearErrors();
+    const deleteOld = field("php-delete-old").checked;
+    if (deleteOld) {
+      const ok = await ask(
+        `Delete ${$("php-delete-old-path").textContent}? This can't be undone.`,
+        { title: "Delete the old PHP folder?", kind: "warning", okLabel: "Delete and finalize", cancelLabel: "Cancel" },
+      );
+      if (!ok) return;
+    }
+    setBusy(true, "Finalizing…", false);
+    let result: FinalizeReport;
+    try {
+      result = await invoke<FinalizeReport>("php_finalize", { deleteOld });
+    } catch (e) {
+      setBusy(false);
+      showError(`Couldn't finalize: ${String(e)}`);
+      return;
+    }
+    setBusy(false);
+    $("php-rollback-section").hidden = true;
+    $("php-finalize-section").hidden = true;
+    const parts = ["Finalized."];
+    if (result.deleted.length) parts.push(`Deleted ${result.deleted.join(", ")}.`);
+    if (result.kept.length) parts.push(`Kept ${result.kept.join(", ")}; you can delete it yourself.`);
+    parts.push(`The record of this update is in ${result.journal_archived_to}.`);
+    $("php-finalized").textContent = parts.join(" ");
+    $("php-finalized").hidden = false;
+    button("php-finish-check").hidden = false;
+    $("php-finalized").focus();
+    lastSwitch = null;
+    await refreshStatus().catch(() => null);
+  }
+
+  // ---- wiring ----------------------------------------------------------------
+
+  const guard = (f: () => Promise<void>) => () => {
+    f().catch((e) => showError(String(e)));
+  };
+
+  button("php-recheck").addEventListener("click", () => void runCheck());
+  button("php-change-mode").addEventListener("click", () => {
+    if (!busy) host.changeMode();
+  });
+  button("php-to-version").addEventListener("click", guard(openVersionPage));
+  button("php-ready-continue").addEventListener("click", guard(() => openConfirm(status!.ready_to_switch[0])));
+  button("php-versions-online").addEventListener("click", guard(loadVersions));
+  button("php-version-back").addEventListener("click", () => showPage("check"));
+  button("php-to-prepare").addEventListener("click", guard(toPrepare));
+  button("php-prepare-again").addEventListener("click", guard(() => runPrepare(selected)));
+  button("php-prepare-back").addEventListener("click", guard(openVersionPage));
+  button("php-to-confirm").addEventListener("click", guard(() => openConfirm(selected)));
+  button("php-confirm-back").addEventListener("click", guard(async () => {
+    if (prepared) showPage("prepare");
+    else await openVersionPage();
+  }));
+  button("php-relaunch").addEventListener("click", guard(relaunchElevated));
+  button("php-switch-now").addEventListener("click", guard(switchNow));
+  button("php-switch-back").addEventListener("click", guard(() => openConfirm(selected)));
+  button("php-rollback-relaunch").addEventListener("click", guard(relaunchElevated));
+  button("php-rollback-go").addEventListener("click", guard(rollBack));
+  button("php-finalize").addEventListener("click", guard(finalize));
+  button("php-finish-check").addEventListener("click", () => {
+    showPage("check");
     void runCheck();
   });
-  $("php-change-mode").addEventListener("click", () => host.changeMode());
+  button("php-cancel").addEventListener("click", async () => {
+    button("php-cancel").disabled = true;
+    const asked = await invoke<boolean>("cancel_job");
+    jobMessage = asked ? "Cancelling… (stops at the next safe point)" : "Nothing to cancel";
+    renderJobProgress();
+  });
 
   return {
     async enter() {
-      document.title = `Check PHP — ${APP_TITLE}`;
-      ($("php-title") as HTMLHeadingElement).focus();
+      // An unfinished switch, or one waiting to be finalized, opens on
+      // the finished page; otherwise start with the check.
+      await refreshStatus().catch(() => null);
+      if (openJournal()) {
+        showFinish();
+        return;
+      }
+      showPage("check");
       await runCheck();
     },
+    onProgress,
   };
 }

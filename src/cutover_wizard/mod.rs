@@ -13,6 +13,7 @@ pub use safety::{
     production_writes_allowed, require_production_reads, require_production_writes,
     ProductionAuthorization,
 };
+pub(crate) use safety::normalize_typed_path;
 pub use session::{
     acknowledge_weak_health_baseline, CutoverWizardSession, StepOutcome, StepRecord, WizardStepId,
     ensure_session, load_session, parse_step_id, save_session, session_path, start_session,

@@ -1,6 +1,6 @@
 # Pick-up notes: PHP-only update mode
 
-Last updated 2026-10-30, after commit `60a1cd1` on `main`. The full design and findings are in [docs/PHP_ONLY_MODE_PLAN.md](docs/PHP_ONLY_MODE_PLAN.md). This file is the short version: where things stand, the rules to work by, and what to do next.
+Last updated 2026-10-30, after P5 (the GUI pages) on `main`. The full design and findings are in [docs/PHP_ONLY_MODE_PLAN.md](docs/PHP_ONLY_MODE_PLAN.md). This file is the short version: where things stand, the rules to work by, and what to do next.
 
 ## What this is
 
@@ -25,8 +25,9 @@ A third mode for xampp-migrate, **Update PHP only**. It replaces an XAMPP instal
 | P2 releases | `php release list [--online]`, `php release pin <line> --approve`, `php download <version>` | `927458f` |
 | P3 prepare | `php prepare <version>`: carry-over, `php.ini`, extension checks, test Apache on 8080 (§0.1) | `5ab6bad` |
 | P4 switch | `php switch`, `php rollback`, `php finalize`, `php status`, `php test-instance create/start/stop` (§0.2) | `60a1cd1` |
+| P5 GUI | Pages Choose version, Prepare, Ready to switch, Switching, Finished (incl. recover); IPC; Playwright tests (§0.3) | see `git log` |
 
-Code: `src/php_update/` (`inventory.rs`, `support.rs`, `release.rs`, `prepare.rs`, `switch.rs`, `test_instance.rs`), `src-tauri/src/php_update_commands.rs`, `ui/src/php-update.ts`, the CLI in `src/main.rs` (`PhpCommands`).
+Code: `src/php_update/` (`inventory.rs`, `support.rs`, `release.rs`, `prepare.rs`, `switch.rs`, `test_instance.rs`), `src-tauri/src/php_update_commands.rs`, `ui/src/php-update.ts`, the CLI in `src/main.rs` (`PhpCommands`). UI tests: `testPhpCheck`, `testPhpUpdateFlow`, `testPhpUpdateStopsAndRecovery` in `ui-tests/smoke.mjs` (shared mock `phpUpdateMock`).
 
 Things a new session would otherwise rediscover (details in the plan's §0.1 and §0.2):
 
@@ -57,28 +58,18 @@ Prepare's test Apache needs port 8080 free; the test instance uses 8181. On the 
 
 ## What's left
 
-### P5: GUI pages (next)
-
-The check page (page 1) exists. Still to build, from the plan's §4.1:
-
-1. **Choose version.** Like the XAMPP version picker: an online list of current builds per line (`fetch_available_builds`), end-of-life lines marked and not selectable, and pinning with confirmation (`pin_php_release`). Defaults to the newest patch on the current line; a line change needs a second confirmation and shows the line-change warnings.
-2. **Prepare.** Run `run_php_prepare` as a background job (`run_job`, with progress and cancel) and show the findings: blockers, warnings, commented-out settings, preloaded DLLs, carried-over files.
-3. **Ready to switch.** Summary, expected downtime (one Apache restart), where the old PHP goes, administrator check with Restart as administrator, a reviewed checkbox, and the XAMPP folder typed exactly. Reuse the automatic upgrade's page 9 pattern (in-app authorization in place of the CLI's environment variable).
-4. **Switching.** Progress, the outcome, auto-rollback on by default (Q5).
-5. **Finished.** Website PHP before and after, **Put my old PHP back**, and **Finalize** with an opt-in delete.
-
-Also: Tauri commands for all of these in `php_update_commands.rs`, Playwright tests in `ui-tests/smoke.mjs` (pattern: `testPhpCheck`), and the IPC list in `docs/GUI.md`.
-
-### P6: real rehearsal on a Windows VM
+### P6: real rehearsal on a Windows VM (next)
 
 The switch has only run against a test instance, whose Apache is a process, not a Windows service. P6 is the first run against a real service: a VM with XAMPP installed by the official installer, a patch update, a line change, a forced failure, a crash during the switch (then `php rollback`), and a check that Windows services and `PATH` behave as on the user's machine.
+
+**Include at least one run through the GUI.** The P5 pages are only tested with Playwright against a mocked backend. The library calls are the ones the CLI ran in P4, but the IPC layer and the pages have never driven a real switch. Before the VM, a cheap check: point the app's XAMPP folder setting at a test instance (`php test-instance create`) and click through the GUI against it. No administrator rights needed; the typed folder is still asked for.
 
 ### Open items
 
 - **Backups copy the kept `php-previous-*` folder** (about 190 MB) until finalize. Excluding it needs `jobs::run_robocopy` to take more than one excluded folder; it currently takes one, `mysql\data`.
 - **The prepared folder isn't re-verified before the switch** beyond its key files existing. Record file hashes at prepare and check them before stopping Apache.
 - **Prepare's test port 8080 is fixed.** Add a `--port` option, as the test instance has.
-- **A crash-recovery prompt in the GUI** (as the automatic upgrade's Recover). The CLI's `php rollback` already recovers from any journal step.
+- **Switch progress is a single line**, not a task list like the automatic upgrade's. Cancel is disabled by matching the "Stopping …" progress message (`PAST_CANCEL_PREFIX` in `php-update.ts`), so renaming that message in `switch.rs` breaks it silently. If it's changed, move the cut-off into the switch's report or a dedicated event.
 
 ### Unrelated items noted along the way
 

@@ -206,6 +206,12 @@ pub fn run_php_switch(opts: SwitchOptions) -> Result<SwitchReport> {
     let targets = crate::health::health_targets(&root, work_root);
     let baseline = crate::health::probe_http(&targets);
     let website_php_before = website_php(&targets);
+    // Last point to cancel (plan §7): nothing in the install has changed
+    // apart from the incoming copy.
+    if let Err(e) = crate::jobs::check_cancelled() {
+        let _ = std::fs::remove_dir_all(&incoming);
+        return Err(e);
+    }
 
     let mut journal = SwitchJournal {
         xampp_root: root.clone(),
@@ -372,6 +378,70 @@ pub fn previous_dirs(root: &Path) -> Result<Vec<PathBuf>> {
         .collect();
     out.sort();
     Ok(out)
+}
+
+/// What the GUI needs to choose its page (plan §4.1): an update that's
+/// unfinished or waiting to be finalized, and builds ready to switch to.
+#[derive(Debug, Clone, Serialize)]
+pub struct PhpUpdateStatus {
+    /// `None` when no XAMPP was found; `error` says why.
+    pub xampp_root: Option<PathBuf>,
+    pub error: Option<String>,
+    pub test_instance: bool,
+    pub current_version: Option<String>,
+    /// Where the current PHP goes on a switch.
+    pub previous_dir: Option<PathBuf>,
+    pub journal: Option<SwitchJournal>,
+    /// Pinned builds that passed prepare for this install and the PHP it
+    /// runs now, newest first: these can be switched to without preparing
+    /// again.
+    pub ready_to_switch: Vec<String>,
+}
+
+pub fn update_status(xampp_root: Option<&Path>, work_root: &Path) -> PhpUpdateStatus {
+    let journal = load_journal(work_root);
+    let mut status = PhpUpdateStatus {
+        xampp_root: None,
+        error: None,
+        test_instance: false,
+        current_version: None,
+        previous_dir: None,
+        journal,
+        ready_to_switch: Vec::new(),
+    };
+    let root = match inventory::resolve_xampp_root(xampp_root) {
+        Ok(root) => root,
+        Err(e) => {
+            status.error = Some(e.to_string());
+            return status;
+        }
+    };
+    status.test_instance = InstanceApache::for_root(&root).is_some();
+    if let Some(current) = inventory::installed_php_version(&root) {
+        status.previous_dir = Some(root.join(format!("{PREVIOUS_PREFIX}{current}")));
+        status.ready_to_switch = release::load_pinned(work_root)
+            .iter()
+            .filter(|r| check_prepared(work_root, r, &root, &current).is_ok())
+            .map(|r| r.version.clone())
+            .collect();
+        status.current_version = Some(current.to_string());
+    }
+    status.xampp_root = Some(root);
+    status
+}
+
+/// The app's stand-in for the CLI's `XAMPP_MIGRATE_ALLOW_PRODUCTION_WRITES`:
+/// the XAMPP folder typed exactly (same comparison as the automatic
+/// upgrade's confirmation), asked for every time and never stored.
+pub fn confirm_typed_root(typed: &str, root: &Path) -> Result<()> {
+    let typed = crate::cutover_wizard::normalize_typed_path(typed);
+    if typed.is_empty() || typed != crate::cutover_wizard::normalize_typed_path(&root.to_string_lossy()) {
+        return Err(MigrateError::GateBlocked(format!(
+            "the typed folder doesn't match the XAMPP folder ({})",
+            root.display()
+        )));
+    }
+    Ok(())
 }
 
 fn httpd_xampp_conf(root: &Path) -> PathBuf {
@@ -593,6 +663,32 @@ mod tests {
         let r = http_regressions(&before, &after);
         assert_eq!(r.len(), 1, "{r:?}");
         assert!(r[0].starts_with("/a was 200 and is now HTTP 500"), "{r:?}");
+    }
+
+    #[test]
+    fn typed_root_must_match_exactly_apart_from_case_quotes_and_slashes() {
+        let root = Path::new(r"D:\xampp");
+        assert!(confirm_typed_root(r"D:\xampp", root).is_ok());
+        assert!(confirm_typed_root(r#" "d:/XAMPP/" "#, root).is_ok());
+        assert!(confirm_typed_root("", root).is_err());
+        assert!(confirm_typed_root(r"D:\xampp2", root).is_err());
+        assert!(confirm_typed_root(r"D:\", root).is_err());
+    }
+
+    #[test]
+    fn status_without_xampp_says_why() {
+        let work = std::env::temp_dir().join(format!(
+            "xampp-migrate-test-php-status-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let status = update_status(Some(&work.join("missing")), &work);
+        assert!(status.xampp_root.is_none());
+        assert!(status.error.is_some());
+        assert!(status.journal.is_none());
+        assert!(status.ready_to_switch.is_empty());
     }
 
     #[test]

@@ -1294,6 +1294,340 @@ async function testPhpCheck(browser) {
   await page.close();
 }
 
+// Mock for the PHP update pages after the check. State drives it: `journal`
+// (the switch journal), `pinned`, `elevated`, and switches that make a call
+// wait (`holdPrepare`, `holdSwitch`) or fail (`refuseSwitch`).
+async function phpUpdateMock(cmd, args, state) {
+  state.calls = state.calls ?? [];
+  state.calls.push({ cmd, args });
+  const emit = (payload) =>
+    window.__callbacks?.[state.progressHandler]?.({ event: "job-progress", id: 1, payload });
+  const waitFor = async (key) => {
+    while (!state[key]) await new Promise((r) => setTimeout(r, 30));
+  };
+  const journal = (step, extra = {}) => ({
+    xampp_root: "D:\\xampp", test_instance: false, from_version: "8.2.12", to_version: "8.2.35-1",
+    previous_dir: "D:\\xampp\\php-previous-8.2.12", incoming_dir: "D:\\xampp\\php-incoming-8.2.35-1",
+    failed_dir: null, config_backup: null, preload: [], step, message: null,
+    started_at: "2026-10-30T10:00:00Z", updated_at: "2026-10-30T10:00:05Z", ...extra,
+  });
+  if (state.launchJournal && !state.journal) {
+    state.journal = journal(state.launchJournal, { message: "Apache didn't start" });
+    state.launchJournal = null;
+  }
+  switch (cmd) {
+    case "get_settings":
+      return {
+        work_root: "D:\\xampp-migrate-work", xampp_root: "D:\\xampp", staged_version: "8.2.12",
+        rollback_root: "", allow_partial_backup: false, backup_databases: [],
+        backup_exclude_databases: [], skip_file_copy: false, stage_archive_path: "",
+        skip_stage_backup_check: false, service_backup_names: [],
+        allow_production_cutover: false, allow_production_readonly_access: false,
+      };
+    case "plugin:event|listen":
+      if (args.event === "job-progress") state.progressHandler = args.handler;
+      return 1;
+    case "plugin:dialog|message":
+      state.dialogs = [...(state.dialogs ?? []), args.message];
+      return args?.buttons?.OkCancelCustom?.[0] ?? "Yes";
+    case "cutover_wizard_list_steps":
+      return [];
+    case "php_security_note":
+      return null;
+    case "php_update_status":
+      return {
+        xampp_root: "D:\\xampp", error: null, test_instance: false,
+        current_version: state.journal?.step === "switched" ? "8.2.35-1" : "8.2.12",
+        previous_dir: "D:\\xampp\\php-previous-8.2.12", journal: state.journal ?? null,
+        ready_to_switch: state.ready ?? [],
+      };
+    case "php_check":
+      return {
+        xampp_root: "D:\\xampp",
+        cli: { version: "8.2.12", thread_safe: true, x64: true, compiler: "Visual C++ 2019" },
+        cli_error: null, apache_service: "Apache2.4", website_php: "8.2.12",
+        security: { status: "below_minimum", minimum: "8.2.35", recorded: "2026-10-30", end_of_life: "2026-12-31" },
+        phpmyadmin_version: null, findings: [{ level: "warning", message: "PHP 8.2.12 is below 8.2.35." }],
+        update_supported: true,
+      };
+    case "php_list_versions": {
+      const c = (version, line, extra = {}) => ({
+        line, version, pinned: (state.pinned ?? []).includes(version), current_build: true,
+        end_of_life: null, size_label: "33.9MB", ...extra,
+      });
+      return {
+        choices: [
+          c("8.4.27-1", "8.4"), c("8.3.36-1", "8.3"), c("8.2.35-1", "8.2"),
+          c("8.1.33-1", "8.1", { end_of_life: "end of life since 2025-12-31" }),
+        ],
+        online_error: null,
+      };
+    }
+    case "php_pin_release":
+      state.pinned = [...(state.pinned ?? []), args.version];
+      return { version: args.version, zip_name: "php.zip", archive_path: "x", archive_bytes: 1, sha256: "f", pinned: true };
+    case "php_prepare":
+      emit("Extracting the new PHP");
+      if (state.holdPrepare) {
+        await waitFor("cancelled");
+        state.cancelled = false;
+        throw "cancelled by user";
+      }
+      return {
+        xampp_root: "D:\\xampp", current_version: "8.2.12", target_version: args.version,
+        line_change: !args.version.startsWith("8.2"), prepared_dir: "D:\\work\\php-staged\\php-" + args.version,
+        test_dir: "D:\\work\\php-test", carried_over: ["extras\\browscap.ini", "php.ini"], left_behind: ["ext"],
+        enabled_extensions: [], missing_extension_files: [], cli: null, cli_error: null, modules_lost: [],
+        commented_out_settings: ["session.sid_length"], path_names_php_folder: true,
+        shared_dlls: [
+          { name: "libssh2.dll", apache_version: "1.10.0.0", php_version: "1.11.1.0", preload: true },
+          { name: "libssl-3-x64.dll", apache_version: "3.1.3.0", php_version: "3.0.15.0", preload: false },
+        ],
+        apache_extensions_lost: [], apache_php_startup_messages: [], vc_runtime: "14.40", vc_runtime_needed: "14.29",
+        apache_config_test: { ok: true, output: "Syntax OK" },
+        test_server: { url: "http://127.0.0.1:8080/", ok: true, php_version: "8.2.35", sapi: "apache2handler", extensions: [], detail: null },
+        findings: [{ level: "info", message: "1 setting commented out." }], ready: true,
+      };
+    case "get_elevation_status":
+      return !!state.elevated;
+    case "cancel_job":
+      state.cancelled = true;
+      return true;
+    case "php_switch": {
+      if (state.refuseSwitch) throw state.refuseSwitch;
+      emit("Copying the new PHP next to the current one (Apache keeps running)");
+      if (state.holdSwitch) {
+        emit("Stopping Apache2.4");
+        await waitFor("releaseSwitch");
+      }
+      const reason = "pages that loaded before the switch fail now: /shop was 200 and is now HTTP 500";
+      state.journal = state.failSwitch
+        ? journal("rolled_back", { failed_dir: "D:\\xampp\\php-failed-20261030", message: reason })
+        : journal("switched");
+      return {
+        from_version: "8.2.12", to_version: args.version, apache: "Apache2.4",
+        outcome: state.failSwitch ? { outcome: "rolled_back", reason } : { outcome: "switched" },
+        website_php_before: "8.2.12", website_php_after: "8.2.35", regressions: [],
+        previous_dir: "D:\\xampp\\php-previous-8.2.12", journal: state.journal,
+      };
+    }
+    case "php_rollback":
+      state.journal = journal("rolled_back", { failed_dir: "D:\\xampp\\php-failed-20261030" });
+      return state.journal;
+    case "php_finalize": {
+      const old = state.journal.step === "switched" ? state.journal.previous_dir : state.journal.failed_dir;
+      state.journal = null;
+      return { deleted: args.deleteOld ? [old] : [], kept: args.deleteOld ? [] : [old], journal_archived_to: "D:\\work\\reports\\j.json" };
+    }
+    default:
+      return null;
+  }
+}
+
+const phpTitle = (page) => page.textContent("#php-title");
+const lastCall = (page, cmd) =>
+  page.evaluate((c) => [...window.__mockState.calls].reverse().find((x) => x.cmd === c) ?? null, cmd);
+
+async function testPhpUpdateFlow(browser) {
+  console.log("Update PHP only: choose, pin, prepare, switch, roll back, finalize");
+  const page = await browser.newPage({ viewport: { width: 1000, height: 900 } });
+  page.on("pageerror", (err) => console.log("  [pageerror]", err.message));
+  await withMockedTauri(page, phpUpdateMock, { pinned: [] });
+  await page.goto(BASE_URL, { waitUntil: "networkidle" });
+  await page.waitForTimeout(300);
+
+  await page.click("#mode-php");
+  await page.waitForTimeout(300);
+  check("check offers Choose a version", await page.isVisible("#php-to-version"));
+  check("no prepared build, no ready note", await page.isHidden("#php-ready-note"));
+  check("step badge counts six steps", (await page.textContent("#php-step-badge")) === "Step 1 of 6");
+
+  await page.click("#php-to-version");
+  await page.waitForTimeout(300);
+  check("version page shown", (await phpTitle(page)) === "Choose a PHP version");
+  check("four versions listed", (await page.$$("#php-version-list input[type=radio]")).length === 4);
+  check("defaults to the newest build on the current line",
+    (await page.$eval("#php-version-list input:checked", (i) => i.value)) === "8.2.35-1");
+  check("end-of-life line can't be chosen", await page.isDisabled("#php-version-list input[value='8.1.33-1']"));
+  check("end of life explained in words",
+    (await page.textContent("#php-version-list")).includes("End of life (end of life since 2025-12-31); can't be chosen"));
+  check("radio hint tied to its radio",
+    (await page.getAttribute("#php-version-list input[value='8.2.35-1']", "aria-describedby")) ===
+      (await page.$eval("#php-version-list input[value='8.2.35-1'] + label", (l) => l.htmlFor)) + "-hint");
+  check("no line warning on the current line", await page.isHidden("#php-line-warning"));
+  await page.check("#php-version-list input[value='8.4.27-1']");
+  check("line warning on another line", await page.isVisible("#php-line-warning"));
+  check("line warning names both versions",
+    (await page.textContent("#php-line-warning-text")).includes("PHP 8.4 is a different release line from the PHP 8.2.12"));
+  await page.check("#php-version-list input[value='8.2.35-1']");
+  check("line warning gone again", await page.isHidden("#php-line-warning"));
+
+  await page.click("#php-to-prepare");
+  await page.waitForTimeout(400);
+  const dialogs = await page.evaluate(() => window.__mockState.dialogs ?? []);
+  check("download asked first (not pinned)", dialogs.length === 1 && dialogs[0].includes("Download PHP 8.2.35-1"));
+  check("pinned before preparing", (await lastCall(page, "php_pin_release"))?.args.version === "8.2.35-1");
+  check("prepare page shown", (await phpTitle(page)) === "Prepare the new PHP");
+  check("prepare results shown", await page.isVisible("#php-prepare-results"));
+  check("prepare outcome says ready", (await page.textContent("#php-prepare-outcome")) === "PHP 8.2.35-1 is ready to switch to.");
+  check("focus moves to the outcome", (await focusedId(page)) === "php-prepare-outcome");
+  const details = await page.textContent("#php-prepare-details");
+  check("commented-out settings listed", details.includes("session.sid_length"));
+  check("only preloaded DLLs listed", details.includes("libssh2.dll") && !details.includes("libssl-3-x64.dll"));
+  check("test server result summarised", (await page.textContent("#php-prepare-summary")).includes("Ran PHP 8.2.35 at http://127.0.0.1:8080/"));
+  check("Next shown when ready", await page.isVisible("#php-to-confirm"));
+
+  await page.click("#php-to-confirm");
+  await page.waitForTimeout(300);
+  check("confirm page shown", (await phpTitle(page)) === "Ready to switch");
+  check("not administrator: restart offered", await page.isVisible("#php-admin-needed"));
+  check("not administrator: no switch form", await page.isHidden("#php-authorize"));
+  check("summary says where the old PHP goes", (await page.textContent("#php-confirm-summary")).includes("D:\\xampp\\php-previous-8.2.12"));
+
+  await page.evaluate(() => (window.__mockState.elevated = true));
+  await page.click("#php-confirm-back");
+  await page.waitForTimeout(200);
+  check("back returns to the prepare results", (await phpTitle(page)) === "Prepare the new PHP" && (await page.isVisible("#php-prepare-results")));
+  await page.click("#php-to-confirm");
+  await page.waitForTimeout(300);
+  check("administrator: switch form shown", await page.isVisible("#php-authorize"));
+  check("auto-rollback on by default", await page.isChecked("#php-auto-rollback"));
+
+  await page.click("#php-switch-now");
+  await page.waitForTimeout(200);
+  check("unreviewed: error shown", await page.isVisible("#php-reviewed-error"));
+  check("empty path: error shown", await page.isVisible("#php-confirm-path-error"));
+  check("focus moves to the first problem", (await focusedId(page)) === "php-reviewed");
+  check("nothing switched yet", !(await lastCall(page, "php_switch")));
+
+  await page.check("#php-reviewed");
+  await page.fill("#php-confirm-path", "D:\\xampp2");
+  await page.click("#php-switch-now");
+  await page.waitForTimeout(200);
+  check("wrong path refused in the page", (await page.textContent("#php-confirm-path-error")).includes("That doesn't match"));
+  check("wrong path marked invalid", (await page.getAttribute("#php-confirm-path", "aria-invalid")) === "true");
+
+  await page.evaluate(() => (window.__mockState.holdSwitch = true));
+  await page.fill("#php-confirm-path", "d:/XAMPP/");
+  await page.click("#php-switch-now");
+  await page.waitForTimeout(300);
+  check("switching page shown", (await phpTitle(page)) === "Switching PHP");
+  check("past Stopping Apache: can't cancel", await page.isDisabled("#php-cancel"));
+  check("point of no return shown", await page.isVisible("#php-switch-ponr"));
+  check("change mode disabled while switching", await page.isDisabled("#php-change-mode"));
+  const sw = await lastCall(page, "php_switch");
+  check("switch gets the typed path and auto-rollback",
+    sw?.args.typedPath === "d:/XAMPP/" && sw?.args.autoRollback === true && sw?.args.version === "8.2.35-1");
+  check("typed path cleared once used", (await page.inputValue("#php-confirm-path")) === "");
+  await page.evaluate(() => (window.__mockState.releaseSwitch = true));
+  await page.waitForTimeout(400);
+
+  check("finished page shown", (await phpTitle(page)) === "PHP updated");
+  check("website PHP before and after shown",
+    (await page.textContent("#php-finish-summary")).includes("Website PHP after8.2.35"));
+  check("rollback offered", await page.isVisible("#php-rollback-section"));
+  check("finalize offered", await page.isVisible("#php-finalize-section"));
+  check("delete path is the previous PHP", (await page.textContent("#php-delete-old-path")) === "D:\\xampp\\php-previous-8.2.12");
+
+  await page.fill("#php-rollback-path", "D:\\xampp");
+  await page.click("#php-rollback-go");
+  await page.waitForTimeout(400);
+  check("rollback called with the typed path", (await lastCall(page, "php_rollback"))?.args.typedPath === "D:\\xampp");
+  check("rolled back page", (await phpTitle(page)) === "Switch undone");
+  check("no second rollback offered", await page.isHidden("#php-rollback-section"));
+  check("finalize offered after rollback", await page.isVisible("#php-finalize-section"));
+  check("delete path is the failed PHP", (await page.textContent("#php-delete-old-path")) === "D:\\xampp\\php-failed-20261030");
+
+  await page.check("#php-delete-old");
+  await page.click("#php-finalize");
+  await page.waitForTimeout(300);
+  check("deleting asks first", (await page.evaluate(() => window.__mockState.dialogs.at(-1))).includes("can't be undone"));
+  check("finalize deletes when ticked", (await lastCall(page, "php_finalize"))?.args.deleteOld === true);
+  check("finalized message says what was deleted", (await page.textContent("#php-finalized")).includes("Deleted D:\\xampp\\php-failed-20261030"));
+  check("focus moves to the finalized message", (await focusedId(page)) === "php-finalized");
+  check("check again offered", await page.isVisible("#php-finish-check"));
+  await page.close();
+}
+
+async function testPhpUpdateStopsAndRecovery(browser) {
+  console.log("Update PHP only: cancel prepare, refused switch, line change, recover on launch");
+  let page = await browser.newPage({ viewport: { width: 1000, height: 900 } });
+  page.on("pageerror", (err) => console.log("  [pageerror]", err.message));
+  await withMockedTauri(page, phpUpdateMock, { pinned: ["8.4.27-1"], holdPrepare: true, ready: ["8.2.35-1"], elevated: true });
+  await page.goto(BASE_URL, { waitUntil: "networkidle" });
+  await page.waitForTimeout(300);
+  await page.click("#mode-php");
+  await page.waitForTimeout(300);
+  check("prepared build offered on the check page", (await page.textContent("#php-ready-note-text")).includes("PHP 8.2.35-1 is already prepared"));
+
+  await page.click("#php-to-version");
+  await page.waitForTimeout(300);
+  await page.check("#php-version-list input[value='8.4.27-1']");
+  await page.click("#php-to-prepare");
+  await page.waitForTimeout(300);
+  const dialogs = await page.evaluate(() => window.__mockState.dialogs ?? []);
+  check("line change asks for confirmation", dialogs.length === 1 && dialogs[0].includes("PHP 8.4 is a different release line"));
+  check("pinned build isn't downloaded again", !(await lastCall(page, "php_pin_release")));
+  check("cancel offered while preparing", await page.isVisible("#php-cancel"));
+  check("progress shown", (await page.textContent("#php-job-progress")).includes("Extracting the new PHP"));
+  await page.click("#php-cancel");
+  await page.waitForTimeout(300);
+  check("cancelled prepare says so", (await page.textContent("#php-prepare-outcome")).includes("stopped: cancelled by user"));
+  check("no Next after a cancelled prepare", await page.isHidden("#php-to-confirm"));
+  check("prepare again offered", await page.isVisible("#php-prepare-again"));
+  check("progress row hidden after", await page.isHidden("#php-job-row"));
+
+  await page.click("#php-prepare-back");
+  await page.waitForTimeout(300);
+  check("the choice is kept", (await page.$eval("#php-version-list input:checked", (i) => i.value)) === "8.4.27-1");
+  await page.click("#php-version-back");
+  await page.click("#php-ready-continue");
+  await page.waitForTimeout(300);
+  check("ready note goes straight to Ready to switch", (await phpTitle(page)) === "Ready to switch");
+  check("for the prepared build", (await page.textContent("#php-confirm-summary")).includes("New PHP8.2.35-1"));
+
+  await page.evaluate(() => (window.__mockState.refuseSwitch = "a PHP update is already waiting to be finalized"));
+  await page.check("#php-reviewed");
+  await page.fill("#php-confirm-path", "D:\\xampp");
+  await page.click("#php-switch-now");
+  await page.waitForTimeout(300);
+  check("refused switch says nothing changed",
+    (await page.textContent("#php-switch-outcome-text")).includes("didn't happen: a PHP update is already waiting to be finalized. Your XAMPP wasn't changed."));
+  check("refused switch: focus on the outcome", (await focusedId(page)) === "php-switch-outcome-text");
+  await page.click("#php-switch-back");
+  await page.waitForTimeout(300);
+  check("back to Ready to switch", (await phpTitle(page)) === "Ready to switch");
+
+  await page.evaluate(() => {
+    window.__mockState.refuseSwitch = null;
+    window.__mockState.failSwitch = true;
+  });
+  await page.check("#php-reviewed");
+  await page.fill("#php-confirm-path", "D:\\xampp");
+  await page.click("#php-switch-now");
+  await page.waitForTimeout(400);
+  check("failed switch rolled back: page says so", (await phpTitle(page)) === "Switch undone");
+  check("failed switch: reason shown",
+    (await page.textContent("#php-finish-lead")).includes("failed, so PHP 8.2.12 was put back. Pages that loaded before the switch fail now: /shop was 200 and is now HTTP 500."));
+  check("failed switch: where the failed PHP is", (await page.textContent("#php-finish-summary")).includes("php-failed-20261030"));
+  check("failed switch: Check PHP again offered", await page.isVisible("#php-finish-check"));
+  await page.close();
+
+  page = await browser.newPage({ viewport: { width: 1000, height: 900 } });
+  page.on("pageerror", (err) => console.log("  [pageerror]", err.message));
+  await withMockedTauri(page, phpUpdateMock, { launchJournal: "new_in_place" });
+  await page.goto(BASE_URL, { waitUntil: "networkidle" });
+  await page.waitForTimeout(400);
+  check("unfinished switch opens on launch", await page.isVisible("#php-app"));
+  check("titled as stopped part-way", (await phpTitle(page)) === "The switch stopped part-way");
+  check("says where it stopped and why",
+    (await page.textContent("#php-finish-lead")).includes("stopped after the new PHP was put in place: Apache didn't start"));
+  check("rollback offered", await page.isVisible("#php-rollback-section"));
+  check("not administrator: restart offered for rollback", await page.isVisible("#php-rollback-admin"));
+  check("no finalize until rolled back", await page.isHidden("#php-finalize-section"));
+  await page.close();
+}
+
 async function main() {
   console.log(`Starting vite dev server on port ${PORT}...`);
   // `npm run dev` (not `npx vite`) so this resolves the project's own
@@ -1342,6 +1676,8 @@ async function main() {
       await testFinalizeDeletingOldInstall(browser);
       await testAutoRollbackAndRecovery(browser);
       await testPhpCheck(browser);
+      await testPhpUpdateFlow(browser);
+      await testPhpUpdateStopsAndRecovery(browser);
     } finally {
       await browser.close();
     }

@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { initAutopilot, type AutopilotRun } from "./autopilot";
-import { initPhpUpdate } from "./php-update";
+import { initPhpUpdate, type PhpUpdateStatus } from "./php-update";
 import { summarize, type Summary, type SummaryItem } from "./advanced-results";
 
 type AppSettings = {
@@ -1238,10 +1238,11 @@ initBrowse();
 initGuideNav();
 wireActions();
 initModes();
-// One listener for both modes; each ignores events while it isn't busy.
+// One listener for all modes; each ignores events while it isn't busy.
 listen<string>("job-progress", (e) => {
   onJobProgress(e.payload);
   autopilot.onProgress(e.payload);
+  phpUpdate.onProgress(e.payload);
 }).catch(() => {
   // Progress is a convenience; actions still work without it.
 });
@@ -1254,6 +1255,17 @@ invoke<AutopilotRun | null>("autopilot_get_run")
     if (!run) return;
     showMode("auto");
     await autopilot.openRun(run);
+  })
+  .catch(() => undefined);
+
+// So does a PHP switch that's unfinished or waiting to be finalized
+// (including after Restart as administrator from its rollback).
+invoke<PhpUpdateStatus>("php_update_status")
+  .then(async (status) => {
+    const step = status.journal?.step;
+    if (!step || step === "rolled_back" || !$("auto-app").hidden) return;
+    showMode("php", false);
+    await phpUpdate.enter();
   })
   .catch(() => undefined);
 
