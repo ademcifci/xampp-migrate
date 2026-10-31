@@ -1,0 +1,252 @@
+use super::*;
+
+#[test]
+#[ignore = "downloads the current official release into a disposable work folder; no XAMPP process, service or database is used"]
+fn official_release_can_be_pinned_downloaded_and_extracted() {
+    let f = Fixture::new();
+    let metadata = release::list(true).unwrap();
+    let version = &metadata.releases[0].version;
+    let pinned = pin(&f.work, version, true).unwrap();
+    assert!(pinned.pinned);
+    let report = download(&f.work, version).unwrap();
+    let inventory: crate::file_inventory::FileInventory =
+        serde_json::from_slice(&std::fs::read(&report.inventory_path).unwrap()).unwrap();
+    inventory.verify(&report.extracted_dir).unwrap();
+    assert!(report.extracted_dir.join("vendor/autoload.php").is_file());
+    assert_eq!(load_pins(&f.work).unwrap()[0].release.version, *version);
+}
+
+struct Fixture {
+    work: PathBuf,
+}
+impl Fixture {
+    fn new() -> Self {
+        let work =
+            std::env::temp_dir().join(format!("xampp-pma-artifact-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir_all(work.join("phpmyadmin-downloads")).unwrap();
+        Self { work }
+    }
+    fn metadata() -> Release {
+        Release {
+            version: "5.2.3".into(),
+            php_versions: ">=7.2,<8.4".into(),
+            mysql_versions: ">=5.5".into(),
+            date: "2025-10-08".into(),
+        }
+    }
+    fn zip(&self, extra: Option<&str>, package_version: &str) -> (PathBuf, PinnedRelease) {
+        let version = "5.2.3";
+        let path = self
+            .work
+            .join("phpmyadmin-downloads")
+            .join(archive_name(version).unwrap());
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+        let opts: zip::write::FileOptions<'_, ()> = zip::write::FileOptions::default();
+        let root = "phpMyAdmin-5.2.3-all-languages";
+        for (file, bytes) in [
+            ("index.php", "<?php".to_string()),
+            (
+                "package.json",
+                format!(r#"{{"version":"{package_version}"}}"#),
+            ),
+            ("vendor/autoload.php", "<?php".into()),
+            (
+                "sql/create_tables.sql",
+                "CREATE TABLE pma__test (id INT);".into(),
+            ),
+            ("libraries/test.php", "<?php".into()),
+        ] {
+            zip.start_file(format!("{root}/{file}"), opts).unwrap();
+            zip.write_all(bytes.as_bytes()).unwrap();
+        }
+        if let Some(name) = extra {
+            zip.start_file(name, opts).unwrap();
+            zip.write_all(b"unsafe entry").unwrap();
+        }
+        zip.finish().unwrap();
+        let hash = crate::hash::sha256_file(&path).unwrap();
+        let checksum = format!("{hash}  {}\n", archive_name(version).unwrap());
+        let html = format!(
+            r#"<a href="{}" data-sha256="{hash}">zip</a>"#,
+            archive_url(version).unwrap()
+        );
+        let mut pin = candidate(Self::metadata(), &checksum, &html).unwrap();
+        pin.archive_bytes = std::fs::metadata(&path).unwrap().len();
+        (path, pin)
+    }
+}
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.work);
+    }
+}
+
+#[test]
+fn published_hashes_are_bound_to_the_exact_archive_and_must_agree() {
+    let name = archive_name("5.2.3").unwrap();
+    let url = archive_url("5.2.3").unwrap();
+    let hash = "a".repeat(64);
+    let checksum = format!("{hash} *{name}");
+    let html = format!("<a download\n data-sha256='{hash}'\n href='{url}'>zip</a>");
+    assert!(candidate(Fixture::metadata(), &checksum, &html).is_ok());
+    assert!(candidate(
+        Fixture::metadata(),
+        &checksum,
+        &html.replace(&hash, &"b".repeat(64))
+    )
+    .is_err());
+    assert!(checksum_from_file(&format!("{hash} wrong.zip"), &name).is_err());
+    assert!(checksum_from_file(&format!("{} {name}", "z".repeat(64)), &name).is_err());
+    assert!(checksum_from_page(&html.replace(&url, &format!("{url}.asc")), &url).is_err());
+    assert!(checksum_from_page(
+        &format!("{html}{}", html.replace(&hash, &"b".repeat(64))),
+        &url
+    )
+    .is_err());
+    assert!(checksum_from_page(&format!("{html}{html}"), &url).is_ok());
+    for version in ["../5.2.3", "5.2.3/other", "5.2.3-1", "05.2.3", "5.2.3RC1"] {
+        assert!(archive_name(version).is_err());
+    }
+}
+
+#[test]
+fn only_explicit_approval_persists_a_verified_pin_and_existing_trust_is_immutable() {
+    let f = Fixture::new();
+    let (archive, pin) = f.zip(None, "5.2.3");
+    assert!(
+        !finish_pin(&f.work, pin.clone(), &archive, false)
+            .unwrap()
+            .pinned
+    );
+    assert!(load_pins(&f.work).unwrap().is_empty());
+    assert!(
+        finish_pin(&f.work, pin.clone(), &archive, true)
+            .unwrap()
+            .pinned
+    );
+    assert_eq!(load_pins(&f.work).unwrap().len(), 1);
+    let mut changed = pin;
+    changed.expected_sha256 = "b".repeat(64);
+    assert!(save_pin(&f.work, changed).is_err());
+    assert_eq!(load_pins(&f.work).unwrap().len(), 1);
+}
+
+#[test]
+fn registry_corruption_and_unsafe_urls_do_not_become_download_instructions() {
+    let f = Fixture::new();
+    let (_, mut pin) = f.zip(None, "5.2.3");
+    pin.download_url = "https://example.invalid/archive.zip".into();
+    std::fs::write(
+        f.work.join(PINS_FILE),
+        serde_json::to_vec(&vec![pin]).unwrap(),
+    )
+    .unwrap();
+    assert!(load_pins(&f.work).is_err());
+    std::fs::write(f.work.join(PINS_FILE), b"broken registry").unwrap();
+    assert!(load_pins(&f.work).is_err());
+    assert!(download(&f.work, "5.2.3").is_err());
+    assert_eq!(
+        std::fs::read(f.work.join(PINS_FILE)).unwrap(),
+        b"broken registry"
+    );
+}
+
+#[test]
+fn pinned_fixture_extracts_offline_with_a_full_file_inventory() {
+    let f = Fixture::new();
+    let (archive, pin) = f.zip(None, "5.2.3");
+    finish_pin(&f.work, pin, &archive, true).unwrap();
+    let report = download(&f.work, "5.2.3").unwrap();
+    assert!(report.extracted_dir.join("index.php").is_file());
+    assert!(!report
+        .extracted_dir
+        .join("phpMyAdmin-5.2.3-all-languages")
+        .exists());
+    let inv: crate::file_inventory::FileInventory =
+        serde_json::from_slice(&std::fs::read(report.inventory_path).unwrap()).unwrap();
+    inv.verify(&report.extracted_dir).unwrap();
+    std::fs::write(report.extracted_dir.join("index.php"), "changed").unwrap();
+    assert!(inv.verify(&report.extracted_dir).is_err());
+    // A fresh verified extraction repairs only the raw work-folder tree.
+    download(&f.work, "5.2.3").unwrap();
+    assert_eq!(
+        std::fs::read_to_string(report.extracted_dir.join("index.php")).unwrap(),
+        "<?php"
+    );
+}
+
+#[test]
+fn cached_corruption_is_removed_without_extracting_or_silently_repinning() {
+    let f = Fixture::new();
+    let (archive, pin) = f.zip(None, "5.2.3");
+    finish_pin(&f.work, pin, &archive, true).unwrap();
+    let mut bytes = std::fs::read(&archive).unwrap();
+    let last = bytes.len() - 1;
+    bytes[last] ^= 1;
+    std::fs::write(&archive, bytes).unwrap();
+    assert!(download(&f.work, "5.2.3").is_err());
+    assert!(!archive.exists());
+    assert!(!f.work.join("phpmyadmin-staged").exists());
+    assert_eq!(load_pins(&f.work).unwrap().len(), 1);
+}
+
+#[test]
+fn unsafe_zip_entries_and_wrong_package_versions_preserve_existing_raw_tree() {
+    let f = Fixture::new();
+    let dest = f.work.join("phpmyadmin-staged/phpMyAdmin-5.2.3");
+    std::fs::create_dir_all(&dest).unwrap();
+    std::fs::write(dest.join("keep.txt"), "previous raw files").unwrap();
+    for entry in [
+        "../escape.php",
+        "phpMyAdmin-5.2.3-all-languages/../../escape.php",
+        "C:/escape.php",
+        "phpMyAdmin-5.2.3-all-languages/index.php:stream",
+        "phpMyAdmin-5.2.3-all-languages/CON.php",
+        "phpMyAdmin-5.2.3-all-languages/INDEX.PHP",
+        "phpMyAdmin-5.2.3-all-languages/folder\\evil.php",
+    ] {
+        let (archive, pin) = f.zip(Some(entry), "5.2.3");
+        assert!(
+            extract_verified(&f.work, &pin, &archive).is_err(),
+            "{entry}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dest.join("keep.txt")).unwrap(),
+            "previous raw files"
+        );
+    }
+    let (archive, pin) = f.zip(None, "9.9.9");
+    assert!(extract_verified(&f.work, &pin, &archive).is_err());
+    assert!(dest.join("keep.txt").is_file());
+}
+
+#[test]
+fn cancellation_does_not_publish_a_pin_or_an_extracted_tree() {
+    let f = Fixture::new();
+    let (archive, pin) = f.zip(None, "5.2.3");
+    let control = crate::jobs::JobControl::default();
+    control
+        .cancel_flag()
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    crate::jobs::with_job(control, || {
+        assert!(matches!(
+            finish_pin(&f.work, pin.clone(), &archive, true),
+            Err(MigrateError::Cancelled)
+        ));
+        assert!(matches!(
+            extract_verified(&f.work, &pin, &archive),
+            Err(MigrateError::Cancelled)
+        ));
+    });
+    assert!(load_pins(&f.work).unwrap().is_empty());
+    assert!(!f.work.join("phpmyadmin-staged").exists());
+}
+
+#[test]
+fn work_folders_inside_an_xampp_tree_are_refused() {
+    let f = Fixture::new();
+    for dir in ["apache", "php", "mysql", "htdocs"] {
+        std::fs::create_dir_all(f.work.join(dir)).unwrap();
+    }
+    assert!(load_pins(&f.work.join("nested-work")).is_err());
+}

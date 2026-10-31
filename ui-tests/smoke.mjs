@@ -1319,7 +1319,19 @@ async function testComponentChooserAndPhpMyAdmin(browser) {
         };
       case "phpmyadmin_list_releases":
         if (args.online) throw "network unavailable";
-        return { recorded: "2026-10-31", releases: [{ version: "5.2.3", php_versions: ">=7.2,<8.4", mysql_versions: ">=5.5", date: "2025-10-08" }] };
+        return { recorded: "2026-10-31", releases: [{ version: "5.2.3", php_versions: ">=7.2,<8.4", mysql_versions: ">=5.5", date: "2025-10-08", pinned: !!state.pmaPinned }] };
+      case "phpmyadmin_pin_release":
+        state.lastPinVersion = args.version;
+        while (state.holdPin && !state.cancelPma) await new Promise((r) => setTimeout(r, 25));
+        if (state.cancelPma) throw "operation cancelled";
+        if (state.failPin) throw "published SHA-256 values disagree";
+        state.pmaPinned = true;
+        return { pinned: true };
+      case "phpmyadmin_download":
+        state.lastDownloadVersion = args.version;
+        if (state.failDownload) throw "archive checksum mismatch";
+        return { extracted_dir: "D:\\xampp-migrate-work\\phpmyadmin-staged\\phpMyAdmin-5.2.3" };
+      case "cancel_job": state.cancelPma = true; return true;
       case "cutover_wizard_list_steps": return [];
       default: return null;
     }
@@ -1336,6 +1348,36 @@ async function testComponentChooserAndPhpMyAdmin(browser) {
   check("phpMyAdmin check heading receives focus", (await focusedId(page)) === "phpmyadmin-title");
   check("phpMyAdmin summary shows cookie auth and secret length", (await page.textContent("#phpmyadmin-summary")).includes("Set, 32 bytes"));
   check("release list includes PHP compatibility", (await page.textContent("#phpmyadmin-releases")).includes(">=7.2,<8.4"));
+  await page.evaluate(() => { window.__mockState.holdPin = true; });
+  await page.click("#phpmyadmin-releases button[data-artifact-action='pin']");
+  await page.waitForTimeout(100);
+  check("pinning disables navigation and offers cancellation", await page.isDisabled("#phpmyadmin-change-mode") && await page.isVisible("#phpmyadmin-cancel"));
+  await page.evaluate(() => { window.__mockState.holdPin = false; });
+  await page.waitForTimeout(200);
+  check("pin uses the selected exact version", await page.evaluate(() => window.__mockState.lastPinVersion === "5.2.3"));
+  check("verified pin changes the action to extraction", await page.isVisible("#phpmyadmin-releases button[data-artifact-action='download']"));
+  check("pinning reports success without claiming installation", (await page.textContent("#phpmyadmin-status")).includes("verified and pinned"));
+  await page.click("#phpmyadmin-releases button[data-artifact-action='download']");
+  await page.waitForTimeout(200);
+  check("download uses the pinned exact version", await page.evaluate(() => window.__mockState.lastDownloadVersion === "5.2.3"));
+  check("extraction shows the work-folder path", (await page.textContent("#phpmyadmin-status")).includes("phpmyadmin-staged"));
+  await page.evaluate(() => { window.__mockState.failDownload = true; });
+  await page.click("#phpmyadmin-releases button[data-artifact-action='download']");
+  await page.waitForTimeout(200);
+  check("archive verification failure is surfaced", (await page.textContent("#phpmyadmin-error")).includes("checksum mismatch"));
+  await page.evaluate(() => { window.__mockState.pmaPinned = false; window.__mockState.failPin = true; });
+  await page.click("#phpmyadmin-check");
+  await page.waitForTimeout(200);
+  await page.click("#phpmyadmin-releases button[data-artifact-action='pin']");
+  await page.waitForTimeout(200);
+  check("hash disagreement never claims a trusted pin", (await page.textContent("#phpmyadmin-error")).includes("disagree") && !(await page.textContent("#phpmyadmin-status")).includes("verified and pinned"));
+  await page.evaluate(() => { window.__mockState.failPin = false; window.__mockState.holdPin = true; });
+  await page.click("#phpmyadmin-releases button[data-artifact-action='pin']");
+  await page.waitForTimeout(100);
+  await page.click("#phpmyadmin-cancel");
+  await page.waitForTimeout(200);
+  check("cancelled pin leaves controls usable and does not pin", await page.isEnabled("#phpmyadmin-check") && await page.evaluate(() => !window.__mockState.pmaPinned));
+  check("cancellation hides the cancel control", await page.isHidden("#phpmyadmin-cancel"));
   await page.click("#phpmyadmin-refresh-releases");
   await page.waitForTimeout(200);
   check("offline release list survives a refresh failure", (await page.textContent("#phpmyadmin-releases")).includes("5.2.3"));

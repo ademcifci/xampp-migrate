@@ -272,6 +272,8 @@ enum PhpMyAdminCommands {
         #[command(subcommand)]
         command: PhpMyAdminReleaseCommands,
     },
+    /// Verify and extract a pinned release into the work folder only
+    Download { version: String },
 }
 
 #[derive(Subcommand)]
@@ -279,6 +281,11 @@ enum PhpMyAdminReleaseCommands {
     List {
         #[arg(long)]
         online: bool,
+    },
+    /// Verify the archive against both published hashes; --approve records trust
+    Pin {
+        version: String,
+        #[arg(long)] approve: bool,
     },
 }
 
@@ -1046,8 +1053,18 @@ fn main() -> anyhow::Result<()> {
                 if !report.configuration_supported { std::process::exit(2); }
             }
             PhpMyAdminCommands::Release { command: PhpMyAdminReleaseCommands::List { online } } => {
-                let releases = xampp_migrate::phpmyadmin_update::release::list(online)?;
+                let releases = xampp_migrate::phpmyadmin_update::release::choices(&work_root, online)?;
                 println!("{}", serde_json::to_string_pretty(&releases)?);
+            }
+            PhpMyAdminCommands::Release { command: PhpMyAdminReleaseCommands::Pin { version, approve } } => {
+                if let Some(root) = cli.xampp_root.as_deref() { xampp_migrate::safety_io::separate(root, &work_root)?; }
+                let report = xampp_migrate::phpmyadmin_update::artifact::pin(&work_root, &version, approve)?;
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            }
+            PhpMyAdminCommands::Download { version } => {
+                if let Some(root) = cli.xampp_root.as_deref() { xampp_migrate::safety_io::separate(root, &work_root)?; }
+                let report = xampp_migrate::phpmyadmin_update::artifact::download(&work_root, &version)?;
+                println!("{}", serde_json::to_string_pretty(&report)?);
             }
         },
         Commands::Php { command } => match command {
@@ -1649,6 +1666,31 @@ fn run_sites(command: SitesCommands, xampp_root: Option<&std::path::Path>, work_
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod component_cli_tests {
+    use super::*;
+
+    #[test]
+    fn phpmyadmin_pin_approval_is_explicit_and_download_uses_an_exact_version_argument() {
+        for (arguments, approved) in [
+            (vec!["xampp-migrate", "phpmyadmin", "release", "pin", "5.2.3"], false),
+            (vec!["xampp-migrate", "phpmyadmin", "release", "pin", "5.2.3", "--approve"], true),
+        ] {
+            let parsed = Cli::try_parse_from(arguments).unwrap();
+            assert!(matches!(parsed.command, Commands::PhpMyAdmin {
+                command: PhpMyAdminCommands::Release {
+                    command: PhpMyAdminReleaseCommands::Pin { version, approve }
+                }
+            } if version == "5.2.3" && approve == approved));
+        }
+        let parsed = Cli::try_parse_from(["xampp-migrate", "phpmyadmin", "download", "5.2.3"]).unwrap();
+        assert!(matches!(parsed.command, Commands::PhpMyAdmin {
+            command: PhpMyAdminCommands::Download { version }
+        } if version == "5.2.3"));
+        assert!(Cli::try_parse_from(["xampp-migrate", "phpmyadmin", "download"]).is_err());
+    }
 }
 
 #[cfg(test)]

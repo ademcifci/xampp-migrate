@@ -124,6 +124,8 @@ xampp-migrate stage --work-root $work --archive-path 'D:\Downloads\xampp-windows
 | `release list` / `release list --online` | Pinned (trusted) versions / live SourceForge list |
 | `phpmyadmin check` | Read-only configuration, alias and website-PHP compatibility inspection; redacted JSON |
 | `phpmyadmin release list [--online]` | Recorded or live upstream release metadata; does not pin/download/install |
+| `phpmyadmin release pin <version> [--approve]` | Verify both published hashes and the ZIP; `--approve` saves the trusted pin |
+| `phpmyadmin download <version>` | Verify and safely extract a pinned release into the work folder; leaves XAMPP alone |
 | `release pin <version>` | Download, verify, and (with `--approve`) trust a new version for `stage`; use `--without-feed-md5` only when the feed omits MD5 |
 | `stage` | Verify ZIP SHA256, extract to `staged/xampp-<version>/` |
 | `prepare` | Compare live vs staged (read-only) |
@@ -186,7 +188,7 @@ The wizard's integration tests deliberately never go live (production writes/rea
 ## Roadmap
 
 The component-update feature branch now has a two-level chooser and a
-phpMyAdmin check/release-list increment. PHP updates remain available;
+phpMyAdmin check, release listing, verified pinning and extraction. PHP updates remain available;
 phpMyAdmin preparation/switching and MariaDB updates are not yet available.
 See [component progress](docs/COMPONENT_UPDATES_PROGRESS.md) for implemented
 scope and deferred validation.

@@ -9,14 +9,18 @@ Read [docs/COMPONENT_UPDATES_PROGRESS.md](docs/COMPONENT_UPDATES_PROGRESS.md) fi
 The first increment adds the two-level chooser, a read-only phpMyAdmin check
 in the CLI and GUI, recorded/online release listing, shared versions/ranges
 and swap mechanics, a cross-component journal guard, and backup exclusions
-for component remnants. MariaDB updating and phpMyAdmin pin/prepare/switch
-are not exposed yet. N0/N1 are partial; next is verified release pinning and
-the remaining prerequisites before preparation and switching.
+for component remnants. The second increment adds verified release pinning
+and raw extraction in CLI/GUI: two published hashes must agree with the ZIP,
+saved pins are validated, and extraction records file hashes. MariaDB updating
+and phpMyAdmin prepare/switch are not exposed yet. N0/N1 are partial; next is
+verified archived-baseline retrieval and the remaining preparation prerequisites.
 
-**The user deferred testing for this feature session.** Compile/lint/build
-checks pass and regression coverage is added, but neither Rust tests nor UI
-smoke tests were executed on the new feature code. No production or disposable
-stack was started or changed. VM and N0 runtime research are still pending.
+**The user authorized automated testing along the way.** The workspace tests,
+Clippy, frontend build, UI smoke tests and packaging regression pass, including
+the first increment's previously deferred coverage. An isolated official-release
+pin/download/extraction qualification also passed and cleaned up its temp folder.
+No production or disposable Apache/database stack was started or changed.
+VM and N0 application-runtime research are still pending.
 
 ## Pickup review (2026-10-31)
 
@@ -120,7 +124,7 @@ The switch has only run against a test instance, whose Apache is a process, not 
 
 ### Open items
 
-- **Component backup exclusions are implemented on the feature branch:** several concrete top-level exclusions for previous/failed/incoming folders, plus `mysql/data`; regression coverage is added but execution is deferred.
+- **Component backup exclusions are implemented on the feature branch:** several concrete top-level exclusions for previous/failed/incoming folders, plus `mysql/data`; regression coverage passes.
 - **Prepared-folder verification is implemented on the safety branch:** complete file hashes, incoming-copy verification, and source `php.ini` / Apache config hashes. Reuse it for the next component modes.
 - **Prepare's test port 8080 is fixed.** Add a `--port` option, as the test instance has.
 - **Switch progress is a single line**, not a task list like the automatic upgrade's. Cancel is disabled by matching the "Stopping …" progress message (`PAST_CANCEL_PREFIX` in `php-update.ts`), so renaming that message in `switch.rs` breaks it silently. If it's changed, move the cut-off into the switch's report or a dedicated event.

@@ -1,5 +1,5 @@
-//! Release metadata only. Pin/download/switch are deliberately unavailable
-//! until the dual-hash trust and preparation stages have been implemented.
+//! Recorded/live release metadata and locally pinned choices. Archive trust
+//! and extraction are implemented in `artifact`; no live install is changed.
 use crate::component_version::{range_contains, ComponentVersion};
 use crate::error::{MigrateError, Result};
 use serde::{Deserialize, Serialize};
@@ -28,6 +28,7 @@ pub struct ReleaseList {
 pub fn list(online: bool) -> Result<ReleaseList> {
     let mut list: ReleaseList = if online {
         let client = reqwest::blocking::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
             .timeout(std::time::Duration::from_secs(20))
             .build()
             .map_err(|_| {
@@ -43,6 +44,11 @@ pub fn list(online: bool) -> Result<ReleaseList> {
                         .into(),
                 )
             })?;
+        if !response.status().is_success() {
+            return Err(MigrateError::Other(
+                "phpMyAdmin's version feed redirected; refusing to change metadata source".into(),
+            ));
+        }
         // Bound metadata before parsing, even when Content-Length is missing.
         let mut body = Vec::new();
         use std::io::Read;
@@ -59,21 +65,12 @@ pub fn list(online: bool) -> Result<ReleaseList> {
     } else {
         serde_json::from_str(include_str!("../php_update/phpmyadmin-version.json"))?
     };
+    let mut seen = std::collections::BTreeSet::new();
     for release in &list.releases {
-        if ComponentVersion::parse_release(&release.version).is_none()
-            || range_contains(
-                &release.php_versions,
-                &ComponentVersion {
-                    major: 8,
-                    minor: 2,
-                    patch: 0,
-                    build: 0,
-                },
-            )
-            .is_none()
-        {
+        validate_metadata(release)?;
+        if !seen.insert(&release.version) {
             return Err(MigrateError::Other(
-                "phpMyAdmin feed contains an unsupported version or PHP range".into(),
+                "phpMyAdmin feed contains duplicate releases".into(),
             ));
         }
     }
@@ -85,4 +82,68 @@ pub fn list(online: bool) -> Result<ReleaseList> {
         ));
     }
     Ok(list)
+}
+
+pub(crate) fn validate_metadata(release: &Release) -> Result<()> {
+    super::artifact::archive_name(&release.version)?;
+    let sample = ComponentVersion {
+        major: 8,
+        minor: 2,
+        patch: 0,
+        build: 0,
+    };
+    if range_contains(&release.php_versions, &sample).is_none()
+        || range_contains(&release.mysql_versions, &sample).is_none()
+        || release.date.parse::<chrono::NaiveDate>().is_err()
+    {
+        return Err(MigrateError::Other(
+            "phpMyAdmin metadata has an unsupported range or release date".into(),
+        ));
+    }
+    Ok(())
+}
+
+#[derive(Serialize)]
+pub struct ReleaseChoice {
+    #[serde(flatten)]
+    pub release: Release,
+    pub pinned: bool,
+}
+
+#[derive(Serialize)]
+pub struct ReleaseChoices {
+    pub releases: Vec<ReleaseChoice>,
+    pub recorded: String,
+    pub source: String,
+}
+
+pub fn choices(work: &std::path::Path, online: bool) -> Result<ReleaseChoices> {
+    let pins = super::artifact::load_pins(work)?;
+    let metadata = list(online)?;
+    let mut releases: Vec<_> = metadata
+        .releases
+        .into_iter()
+        .map(|release| {
+            let pinned = pins.iter().any(|p| p.release.version == release.version);
+            ReleaseChoice { release, pinned }
+        })
+        .collect();
+    for pin in pins {
+        if !releases
+            .iter()
+            .any(|r| r.release.version == pin.release.version)
+        {
+            releases.push(ReleaseChoice {
+                release: pin.release,
+                pinned: true,
+            });
+        }
+    }
+    releases
+        .sort_by_key(|r| std::cmp::Reverse(ComponentVersion::parse_release(&r.release.version)));
+    Ok(ReleaseChoices {
+        releases,
+        recorded: metadata.recorded,
+        source: metadata.source,
+    })
 }

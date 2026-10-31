@@ -28,6 +28,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             phpmyadmin_update_commands::phpmyadmin_check,
             phpmyadmin_update_commands::phpmyadmin_list_releases,
+            phpmyadmin_update_commands::phpmyadmin_pin_release,
+            phpmyadmin_update_commands::phpmyadmin_download,
             phpmyadmin_update_commands::component_versions,
             commands::get_settings,
             commands::set_settings,

@@ -1,6 +1,6 @@
 # phpMyAdmin update mode — plan
 
-**Status:** First increment implemented on `feature/component-updates` (2026-10-31): shared version/range and swap helpers, backup exclusions, read-only config/check in CLI and GUI, release metadata listing, and the two-level chooser. N0/N1/N2 remain partial; archive trust, prepare and switch are not built. Tests are deferred at the user's request; compile/lint/build checks pass. See [progress and the continuation point](COMPONENT_UPDATES_PROGRESS.md). Decisions taken (§10). §8 is groundwork shared with the [MariaDB-only mode](MARIADB_ONLY_MODE_PLAN.md).
+**Status:** Current-target release pinning and extraction are implemented on `feature/component-updates` (2026-10-31), following the shared groundwork, read-only config/check, release listing and two-level chooser. Two official hosts' hashes must agree with the ZIP; pins and extraction layouts are validated. CLI/GUI and automated tests pass, including isolated qualification with the current official archive. N0/N1 remain partial; archived-baseline retrieval, prepare and switch are still pending. See [progress and the continuation point](COMPONENT_UPDATES_PROGRESS.md). Decisions taken (§10). §8 is groundwork shared with the [MariaDB-only mode](MARIADB_ONLY_MODE_PLAN.md).
 
 ## 0. What's known already (2026-10-31)
 

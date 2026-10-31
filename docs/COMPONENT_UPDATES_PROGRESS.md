@@ -1,11 +1,14 @@
-# Component updates — first increment
+# Component updates — progress
 
 Branch: `feature/component-updates`, based on safety commit `49c4ae8`.
-Started 2026-10-31. The user asked to start implementation and leave testing
-for later. No production switch, service operation, database query, local
-HTTP probe, hosts edit or certificate-store operation was run in this session.
+Started 2026-10-31. The user subsequently authorized automated testing along
+the way. The full automated suites now pass, including the first increment's
+previously deferred tests. Manual VM qualification remains deferred. No
+production XAMPP switch, service operation, database query or local HTTP probe
+was performed. The workspace suite uses its private certificate test store,
+not Trusted Root.
 
-## Available in this increment
+## Available now
 
 - The first chooser keeps five cards. **Update part of XAMPP** opens PHP,
   MariaDB and phpMyAdmin cards, with installed versions read in the background.
@@ -27,9 +30,20 @@ HTTP probe, hosts edit or certificate-store operation was run in this session.
   non-secret fields and presence/length only.
 - Recorded and online phpMyAdmin release lists show the upstream PHP and
   MySQL/MariaDB ranges and recording date. Online metadata is bounded before
-  parsing; version identities and PHP ranges are validated. Listing does not
-  pin or download an archive. Online refresh does not overwrite the offline
+  parsing; version identities, dates and PHP/database ranges are validated.
+  Listings include local pin status and retain older trusted pins even when
+  the feed changes. Online refresh does not overwrite the offline
   snapshot or imply that the earlier configuration check used newer metadata.
+- **Verify and pin** checks the exact all-languages archive's SHA-256 from
+  its `.sha256` file on `files.phpmyadmin.net` and the `data-sha256` attribute
+  of the exact ZIP link on `www.phpmyadmin.net/downloads/`. Both must agree
+  with the downloaded bytes. CLI pinning records trust only with `--approve`;
+  without it, the verified archive is cached and the report says unpinned.
+- **Download and extract** requires a saved, validated pin, re-verifies the
+  archive, rejects unsafe ZIP layouts, unwraps the official top folder and
+  checks required files and package version. It records a complete SHA-256
+  file inventory beside the raw extracted tree. Both operations use only the
+  work folder, support cancellation in the GUI, and never install into XAMPP.
 
 CLI commands:
 
@@ -37,6 +51,9 @@ CLI commands:
 xampp-migrate phpmyadmin check
 xampp-migrate phpmyadmin release list
 xampp-migrate phpmyadmin release list --online
+xampp-migrate phpmyadmin release pin 5.2.3
+xampp-migrate phpmyadmin release pin 5.2.3 --approve
+xampp-migrate phpmyadmin download 5.2.3
 ```
 
 `check` prints a redacted JSON report and exits 2 for blockers. Its
@@ -44,6 +61,24 @@ xampp-migrate phpmyadmin release list --online
 permission to switch. `storage_checked`, `login_checked` and
 `release_files_checked` are explicitly false. No prepare or switch commands
 are exposed yet.
+
+Artifact paths under the work folder: `known-phpmyadmin-releases.json`,
+`phpmyadmin-downloads/phpMyAdmin-<v>-all-languages.zip`,
+`phpmyadmin-staged/phpMyAdmin-<v>/` and its adjacent `.files.json` inventory.
+Work folders inside XAMPP and child paths escaping through junctions are
+refused. An unreadable/invalid registry blocks rather than resetting trust;
+an existing version's trusted hash cannot be silently replaced. A corrupt
+cached ZIP is removed and the user is asked to retry for a fresh download.
+Temporary downloads are published only after verification. Raw extraction
+is staged separately before replacing an earlier raw tree; it is not a
+prepared/live installation.
+
+ZIP checks reject traversal, absolute paths, Windows streams/device names,
+links, case-insensitive duplicates, unexpected top folders and size/count
+limit violations. Pinning is restricted to exact stable versions currently
+listed in the official feed. Archived old-release downloads for baseline
+comparison are still to be implemented. OpenPGP verification remains outside
+this iteration, as chosen in plan Q4.
 
 ## Shared groundwork implemented
 
@@ -68,17 +103,21 @@ Rechecked the official [version feed](https://www.phpmyadmin.net/home_page/versi
 and [downloads page](https://www.phpmyadmin.net/downloads/) on 2026-10-31.
 The feed still lists 5.2.3 with PHP `>=7.2,<8.4`, and 4.9.11 with
 `>=5.5,<8.0`. The snapshot now also records release dates and database ranges.
-No archive/hash comparison or runtime compatibility claim was made here.
+An isolated live qualification test successfully pinned, downloaded and
+extracted the current official release and verified the extracted inventory.
+This validates the real feed/link/checksum/ZIP formats, not application runtime
+compatibility. The disposable folder was cleaned up afterward.
 
 N0 is **incomplete**: compare installed 5.2.1 with its verified official
 archive; compare storage SQL; investigate PHP 8.4/8.5 notices, opcache after a
 folder rename, and the cookie-login protocol on disposable instances. All
 runtime research is deferred, including the deliberate MariaDB M0 backup read.
 
-Next implementation is N2's dual-hash release pin/download pipeline, alongside
-completing the N1/N0 prerequisites. Then N3 preparation and database/storage
-checks, N4 journaled switching, rollback and finalize, and the remaining GUI
-pages. Check results do not yet prove vendor-file integrity or database login.
+The N2 current-target pin/download pipeline is implemented in CLI and GUI.
+Next: verified archived-baseline retrieval for N0/N3 and completion of the
+remaining N1/N0 prerequisites. Then N3 preparation and database/storage checks,
+N4 journaled switching, rollback and finalize, and the remaining GUI pages.
+Check results do not yet prove installed vendor-file integrity or database login.
 The original plans remain authoritative for scope and explicit opt-ins.
 
 Shared work still outstanding: MariaDB `DbControl`/test instances, staged
@@ -87,14 +126,28 @@ The full MariaDB update flow has not been implemented.
 
 ## Validation status
 
-Passed: `cargo check --workspace --all-targets`,
+Passed: `cargo test --workspace`,
 `cargo clippy --workspace --all-targets -- -D warnings`, `npm.cmd run build`,
-`node --check ui-tests/smoke.mjs`, and `git diff --check`.
+`npm.cmd run test:ui`, packaging regression, and `git diff --check`.
 
 Added parser, secret-redaction, release-identity, journal-gate, alias and backup
 exclusion regression coverage. Updated existing PHP smoke navigation and added
 the component chooser/phpMyAdmin smoke scenario, including offline refresh and
-failed-check handling. **Tests were compiled but not executed in this feature
-session, per the user's request to test later.** Run the full workspace and
-UI suites before treating this increment as qualified; previous safety-branch
-test results do not validate this new code. No release installer was produced.
+failed-check handling. These tests, deferred during the first increment, have
+now been executed successfully. Added artifact coverage for dual-hash
+disagreement, exact file binding, explicit trust approval, corrupt/unsafe pins,
+same-size cached corruption, offline fixture extraction, unsafe ZIP names,
+wrong package versions, cancellation, work-folder overlap and CLI parsing.
+The GUI suite also covers successful pin/extract, verification failures and
+cancellation. Its IPC is mocked; it does not drive production operations.
+
+Additionally ran the normally ignored
+`official_release_can_be_pinned_downloaded_and_extracted` test against the
+official endpoints, in a disposable temp folder. This needs network access:
+
+```text
+cargo test -p xampp-migrate --lib official_release_can_be_pinned_downloaded_and_extracted -- --ignored
+```
+
+The optional database-stack qualification and synthetic PHP-runtime test remain
+ignored by the default suite. No release installer was produced.

@@ -1,7 +1,9 @@
-//! Read-only component inspection. No credentials or mutation authorization.
+//! Component inspection and cancellable work-folder artifact jobs. No live
+//! install mutation or database credentials are needed for these commands.
+use crate::commands::run_job;
 use crate::state::AppState;
-use tauri::State;
-use xampp_migrate::phpmyadmin_update::{inventory, release};
+use tauri::{AppHandle, State};
+use xampp_migrate::phpmyadmin_update::{artifact, inventory, release};
 
 #[tauri::command]
 pub async fn phpmyadmin_check(
@@ -17,10 +19,50 @@ pub async fn phpmyadmin_check(
 }
 
 #[tauri::command]
-pub async fn phpmyadmin_list_releases(online: bool) -> Result<release::ReleaseList, String> {
-    tauri::async_runtime::spawn_blocking(move || release::list(online).map_err(|e| e.to_string()))
-        .await
-        .map_err(|e| e.to_string())?
+pub async fn phpmyadmin_list_releases(
+    state: State<'_, AppState>,
+    online: bool,
+) -> Result<release::ReleaseChoices, String> {
+    let work = state.work_root();
+    tauri::async_runtime::spawn_blocking(move || {
+        release::choices(&work, online).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn phpmyadmin_pin_release(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    version: String,
+) -> Result<artifact::PinReport, String> {
+    let work = state.work_root();
+    let root = state.xampp_root();
+    run_job(app, &state, move || {
+        if let Some(root) = root {
+            xampp_migrate::safety_io::separate(&root, &work).map_err(|e| e.to_string())?;
+        }
+        artifact::pin(&work, &version, true).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn phpmyadmin_download(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    version: String,
+) -> Result<artifact::DownloadReport, String> {
+    let work = state.work_root();
+    let root = state.xampp_root();
+    run_job(app, &state, move || {
+        if let Some(root) = root {
+            xampp_migrate::safety_io::separate(&root, &work).map_err(|e| e.to_string())?;
+        }
+        artifact::download(&work, &version).map_err(|e| e.to_string())
+    })
+    .await
 }
 
 #[tauri::command]

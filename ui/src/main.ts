@@ -1297,6 +1297,7 @@ listen<string>("job-progress", (e) => {
   onJobProgress(e.payload);
   autopilot.onProgress(e.payload);
   phpUpdate.onProgress(e.payload);
+  phpMyAdminUpdate.onProgress(e.payload);
   https.onProgress(e.payload);
   sites.onProgress(e.payload);
 }).catch(() => {

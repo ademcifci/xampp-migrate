@@ -15,13 +15,14 @@ type CheckReport = {
 };
 type ReleaseList = {
   recorded: string;
-  releases: { version: string; php_versions: string; mysql_versions: string; date: string }[];
+  releases: { version: string; php_versions: string; mysql_versions: string; date: string; pinned?: boolean }[];
 };
 
 export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
   const $ = (id: string) => document.getElementById(id)!;
   let generation = 0;
   let busy = false;
+  let working = false;
 
   function row(label: string, value: string) {
     const dt = document.createElement("dt");
@@ -36,6 +37,10 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
       ($(id) as HTMLButtonElement).disabled = value;
     }
     $("phpmyadmin-main").setAttribute("aria-busy", String(value));
+    ($("phpmyadmin-change-mode") as HTMLButtonElement).disabled = working && value;
+    for (const button of $("phpmyadmin-releases").querySelectorAll<HTMLButtonElement>("button")) button.disabled = value;
+    $("phpmyadmin-cancel").hidden = !working;
+    ($("phpmyadmin-cancel") as HTMLButtonElement).disabled = false;
   }
   function error(message: string) {
     $("phpmyadmin-error").textContent = message;
@@ -76,7 +81,42 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     for (const release of list.releases) {
       const item = document.createElement("li");
       item.textContent = `${release.version} — PHP ${release.php_versions}; MySQL/MariaDB ${release.mysql_versions}${release.date ? `; released ${release.date}` : ""}.`;
+      const state = document.createElement("p");
+      state.textContent = release.pinned ? "Pinned (trusted)" : "Not pinned";
+      const action = document.createElement("button");
+      action.type = "button";
+      action.className = "secondary";
+      action.textContent = release.pinned ? `Download and extract ${release.version}` : `Verify and pin ${release.version}`;
+      action.disabled = busy;
+      action.dataset.artifactAction = release.pinned ? "download" : "pin";
+      action.dataset.version = release.version;
+      action.addEventListener("click", () => void artifact(release.version, !!release.pinned));
+      item.append(state, action);
       $("phpmyadmin-releases").append(item);
+    }
+  }
+  async function artifact(version: string, pinned: boolean) {
+    if (busy) return;
+    const current = generation;
+    working = true;
+    setBusy(true);
+    $("phpmyadmin-error").hidden = true;
+    $("phpmyadmin-status").textContent = pinned ? "Verifying and extracting phpMyAdmin…" : "Verifying the official phpMyAdmin release…";
+    try {
+      const report = await invoke<{ pinned?: boolean; extracted_dir?: string }>(pinned ? "phpmyadmin_download" : "phpmyadmin_pin_release", { version });
+      if (current !== generation) return;
+      try { await releases(false, current); }
+      catch (e) { error(`The release operation finished, but the list could not be refreshed. ${String(e)}`); }
+      $("phpmyadmin-status").textContent = pinned
+        ? `Verified phpMyAdmin ${version} files extracted to ${report.extracted_dir}. XAMPP has not been changed.`
+        : report.pinned ? `phpMyAdmin ${version} verified and pinned. XAMPP has not been changed.` : "The archive was verified but was not pinned.";
+    } catch (e) {
+      if (current === generation) {
+        $("phpmyadmin-status").textContent = "The download or verification did not finish. XAMPP has not been changed.";
+        error(String(e));
+      }
+    } finally {
+      if (current === generation) { working = false; setBusy(false); }
     }
   }
   async function check() {
@@ -101,9 +141,17 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
   }
   $("phpmyadmin-check").addEventListener("click", () => void check());
   $("phpmyadmin-change-mode").addEventListener("click", () => {
+    if (working) return;
     generation++;
     setBusy(false);
     options.changeMode();
+  });
+  $("phpmyadmin-cancel").addEventListener("click", async () => {
+    ($("phpmyadmin-cancel") as HTMLButtonElement).disabled = true;
+    try {
+      const asked = await invoke<boolean>("cancel_job");
+      $("phpmyadmin-status").textContent = asked ? "Cancelling at the next safe point…" : "The download has already finished.";
+    } catch (e) { error(String(e)); }
   });
   $("phpmyadmin-refresh-releases").addEventListener("click", async () => {
     if (busy) return;
@@ -115,6 +163,7 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     finally { if (current === generation) setBusy(false); }
   });
   return {
+    onProgress(message: string) { if (working) $("phpmyadmin-status").textContent = message; },
     async enter() {
       document.title = "Check phpMyAdmin — XAMPP Migrate";
       $("phpmyadmin-title").focus();
