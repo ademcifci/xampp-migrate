@@ -3,7 +3,7 @@
 use crate::commands::run_job;
 use crate::state::AppState;
 use tauri::{AppHandle, State};
-use xampp_migrate::phpmyadmin_update::{artifact, inventory, prepare, release};
+use xampp_migrate::phpmyadmin_update::{artifact, inventory, prepare, release, web_check};
 
 #[tauri::command]
 pub async fn phpmyadmin_check(
@@ -100,4 +100,19 @@ pub async fn component_versions(
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn phpmyadmin_web_check(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    version: String,
+) -> Result<web_check::WebCheckReport, String> {
+    let root = state.xampp_root();
+    let work = state.work_root();
+    run_job(app, &state, move || {
+        web_check::check(web_check::WebCheckOptions {
+            xampp_root: root.as_deref(), work_root: &work, version: &version, port: 8189,
+        }).map_err(|e| e.to_string())
+    }).await
 }

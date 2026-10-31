@@ -279,6 +279,11 @@ enum PhpMyAdminCommands {
         version: String,
         #[arg(long)] offline: bool,
     },
+    /// Render a prepared release's login page/assets on isolated Apache (no database credentials)
+    WebCheck {
+        version: String,
+        #[arg(long, default_value_t = 8189)] port: u16,
+    },
     /// Prepare files for review in the work folder; runtime validation is still required
     Prepare {
         version: String,
@@ -1086,6 +1091,12 @@ fn main() -> anyhow::Result<()> {
                 let report = xampp_migrate::phpmyadmin_update::artifact::baseline(&work_root, &version, offline)?;
                 println!("{}", serde_json::to_string_pretty(&report)?);
             }
+            PhpMyAdminCommands::WebCheck { version, port } => {
+                let report = xampp_migrate::phpmyadmin_update::web_check::check(xampp_migrate::phpmyadmin_update::web_check::WebCheckOptions {
+                    xampp_root: cli.xampp_root.as_deref(), work_root: &work_root, version: &version, port,
+                })?;
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            }
             PhpMyAdminCommands::Prepare { version, offline, fix, allow_unsupported_php } => {
                 let report = xampp_migrate::phpmyadmin_update::prepare::prepare(xampp_migrate::phpmyadmin_update::prepare::PrepareOptions {
                     xampp_root: cli.xampp_root.as_deref(), work_root: &work_root, version: &version, offline,
@@ -1702,6 +1713,10 @@ mod component_cli_tests {
 
     #[test]
     fn phpmyadmin_preparation_only_accepts_implemented_explicit_fixes() {
+        assert!(matches!(Cli::try_parse_from(["xampp-migrate", "phpmyadmin", "web-check", "5.2.3"]).unwrap().command,
+            Commands::PhpMyAdmin { command: PhpMyAdminCommands::WebCheck { port: 8189, .. } }));
+        assert!(matches!(Cli::try_parse_from(["xampp-migrate", "phpmyadmin", "web-check", "5.2.3", "--port", "8190"]).unwrap().command,
+            Commands::PhpMyAdmin { command: PhpMyAdminCommands::WebCheck { port: 8190, .. } }));
         let parsed = Cli::try_parse_from(["xampp-migrate", "phpmyadmin", "prepare", "5.2.3", "--offline", "--fix", "cookie-secret"]).unwrap();
         assert!(matches!(parsed.command, Commands::PhpMyAdmin { command: PhpMyAdminCommands::Prepare {
             version, offline: true, fix, allow_unsupported_php: false,

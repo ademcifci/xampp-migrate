@@ -15,8 +15,15 @@ saved pins are validated, and extraction records file hashes. MariaDB updating
 is still planned. The third increment adds separate archived baselines and
 phpMyAdmin file preparation for review (CLI and GUI), carry-over/patch/theme
 comparison, an opt-in cookie-secret fix, and prepared/source hashes. N3 is
-partial: markers remain not ready to switch. Next is test-Apache plus
-storage/control-user/login validation; live switching is not exposed.
+partial: markers remain not ready to switch. The fourth increment adds
+`phpmyadmin web-check <version> [--port 8189]` and a GUI **Check release page**
+action after preparation. It starts temporary Apache with a credential-free,
+generated configuration, verifies the PHP/SAPI/nonce and fetches the cookie
+login page plus local CSS/JS. Only verified upstream files run; preserved
+config/custom themes are not executed. It uses the cached pinned archive,
+keeps sessions/logs under disposable work folders and stops/reaps its child.
+Next is preserved-config, storage/control-user and authenticated login
+validation. The page check never changes readiness; live switching is absent.
 
 **The user authorized automated testing along the way.** The workspace tests,
 Clippy, frontend build, UI smoke tests and packaging regression pass, including
@@ -25,7 +32,10 @@ pin/download/extraction qualification also passed and cleaned up its temp folder
 Archived 5.2.1 retrieval and file preparation from official old/current archives
 also passed against a synthetic install, with its source tree unchanged.
 Storage SQL in 5.2.1 and 5.2.3 was byte-identical; no new tables were defined.
-No production or disposable Apache/database stack was started or changed.
+The new page checker has HTTP fixture and child-cleanup tests, plus mocked
+GUI success/failure/cancellation coverage. Its real Apache/phpMyAdmin runtime
+qualification is still pending. No production or disposable Apache/database
+stack was started or changed during this increment.
 VM and N0 application-runtime research are still pending.
 
 ## Pickup review (2026-10-31)

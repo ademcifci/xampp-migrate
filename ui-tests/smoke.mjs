@@ -1343,6 +1343,12 @@ async function testComponentChooserAndPhpMyAdmin(browser) {
           local_patches: ["index.php"], locally_removed: [], left_behind: ["tmp/ (old cache)"], collisions: [], added_storage_tables: [],
           findings: [{ level: "blocker", message: "Runtime and storage validation are still required before switching." }],
         };
+      case "phpmyadmin_web_check":
+        state.lastWebCheck = args;
+        while (state.holdWebCheck && !state.cancelPma) await new Promise((r) => setTimeout(r, 25));
+        if (state.cancelPma) throw "page check cancelled";
+        if (state.failWebCheck) throw "temporary Apache did not start";
+        return { detail: "Login page and assets passed. Storage and authenticated login remain unchecked; switching is blocked." };
       case "cancel_job": state.cancelPma = true; return true;
       case "cutover_wizard_list_steps": return [];
       default: return null;
@@ -1381,6 +1387,22 @@ async function testComponentChooserAndPhpMyAdmin(browser) {
   check("prepared-file review receives focus", (await focusedId(page)) === "phpmyadmin-prepare-title");
   check("review reports applied fixes and blocks switching", (await page.textContent("#phpmyadmin-prepare-summary")).includes("cookie-secret") && (await page.textContent("#phpmyadmin-prepare-summary")).includes("Blocked pending runtime validation"));
   check("review lists patches left behind", (await page.textContent("#phpmyadmin-prepare-files")).includes("index.php"));
+  await page.click("#phpmyadmin-web-check");
+  await page.waitForTimeout(200);
+  check("page check uses the prepared version", await page.evaluate(() => window.__mockState.lastWebCheck.version === "5.2.3"));
+  check("page check does not claim storage or authenticated login", (await page.textContent("#phpmyadmin-web-result")).includes("remain unchecked") && (await page.textContent("#phpmyadmin-status")).includes("switching remains blocked"));
+  await page.evaluate(() => { window.__mockState.failWebCheck = true; });
+  await page.click("#phpmyadmin-web-check");
+  await page.waitForTimeout(200);
+  check("failed page check clears previous success", await page.isHidden("#phpmyadmin-web-result") && (await page.textContent("#phpmyadmin-error")).includes("Apache did not start"));
+  await page.evaluate(() => { window.__mockState.failWebCheck = false; window.__mockState.holdWebCheck = true; });
+  await page.click("#phpmyadmin-web-check");
+  await page.waitForTimeout(100);
+  check("page check freezes controls while cancellable", await page.isDisabled("#phpmyadmin-change-mode") && await page.isDisabled("#phpmyadmin-web-check") && await page.isVisible("#phpmyadmin-cancel"));
+  await page.click("#phpmyadmin-cancel");
+  await page.waitForTimeout(200);
+  check("cancelled page check leaves no stale success", await page.isHidden("#phpmyadmin-web-result") && await page.isEnabled("#phpmyadmin-web-check"));
+  await page.evaluate(() => { window.__mockState.cancelPma = false; window.__mockState.holdWebCheck = false; });
   await page.evaluate(() => { window.__mockState.failPrepare = true; });
   await page.click("#phpmyadmin-releases button[data-artifact-action='prepare']");
   await page.waitForTimeout(200);

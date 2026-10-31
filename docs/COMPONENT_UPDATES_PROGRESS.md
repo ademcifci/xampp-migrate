@@ -4,7 +4,7 @@ Branch: `feature/component-updates`, based on safety commit `49c4ae8`.
 Started 2026-10-31. The user subsequently authorized automated testing along
 the way. The full automated suites now pass, including the first increment's
 previously deferred tests. Manual VM qualification remains deferred. No
-production XAMPP switch, service operation, database query or local HTTP probe
+production XAMPP switch, service operation, database query or production HTTP probe
 was performed. The workspace suite uses its private certificate test store,
 not Trusted Root.
 
@@ -124,10 +124,50 @@ with a blocker because vendor integrity/local patches cannot be proved.
 
 **N3 remains partial.** Markers and reports always have `ready_to_switch=false`;
 `web_checked`, `storage_checked` and `login_checked` are false. The CLI exits 2
-after emitting the review report. There is no switch button/command. Test-Apache,
-storage/control-user and cookie-login validation, and the remaining opt-in fixes
+after emitting the review report. There is no switch button/command. Preserved-config,
+storage/control-user and authenticated cookie-login validation, and the remaining opt-in fixes
 must be implemented before anything can become switch-ready. No database SQL,
 service operation or application code from the prepared copy is run by this phase.
+
+## Isolated release page check (fourth increment)
+
+`phpmyadmin web-check <version> [--port 8189]` and **Check release page** in
+the preparation review now check release rendering separately from storage
+and login. The command requires a preparation for this exact install/version,
+verifies its source/prepared inventories and pin, and re-verifies/extracts the
+cached archive offline. It runs only verified upstream code in a disposable
+work-folder copy. Original configuration, carried-over PHP headers, custom
+themes and production PHP ini hooks are not executed.
+
+The generated Apache configuration listens on loopback; configured production
+ports, privileged ports and busy ports are refused. The generated ini enables
+selected standard extensions already enabled in the installation, with all
+sessions/logs/temp files inside the test folder. No database credentials or
+control connection are configured; this checks cookie login form rendering,
+not authentication. The HTTP client bypasses proxies and refuses redirects.
+An owned-listener check and nonce/PHP-version/Apache-SAPI probe precede page
+requests. Login form, local CSS and JavaScript must return successful bounded
+responses with the expected content types and no PHP error output. PHP logs
+are checked without copying their contents into reports.
+
+The temporary Apache is stopped/reaped on success, errors and cancellation.
+Disposable files are cleaned up; if stopping fails the folder is retained.
+The report is `reports/phpmyadmin-web-check.json`; a retry clears previous
+success. It explicitly leaves storage, authenticated login, preserved-config
+validation and switch readiness false. Preparation markers remain unchanged.
+CLI success means this page check passed, regardless of switch readiness.
+
+Automated coverage uses loopback HTTP fixtures and disposable child processes
+for rendering/assets, HTTP/MIME errors, redirects, external asset rejection,
+PHP errors and secret redaction, oversized bodies, changed PHP/SAPI/nonce,
+configuration isolation, port/marker/drift gates, cancellation and cleanup.
+The GUI smoke suite covers success, failure, cancellation and stale results.
+Real Apache/phpMyAdmin qualification remains pending; these fixtures do not
+prove browser JavaScript behavior or preserved configuration compatibility.
+
+The expected form/assets were checked against upstream's
+[login template](https://raw.githubusercontent.com/phpmyadmin/phpmyadmin/RELEASE_5_2_3/templates/login/form.twig)
+and [header template](https://raw.githubusercontent.com/phpmyadmin/phpmyadmin/RELEASE_5_2_3/templates/header.twig).
 
 ## Shared groundwork implemented
 
@@ -170,7 +210,8 @@ runtime research is deferred, including the deliberate MariaDB M0 backup read.
 
 The N2 current-target pin/download pipeline is implemented in CLI and GUI.
 Verified archived-baseline retrieval and N3 file preparation are implemented.
-Next: finish N3's test-Apache and database/storage/login validation, alongside
+Next: qualify N3's isolated page checker on disposable Apache, then validate
+the preserved configuration and database/storage/login, alongside
 the remaining N1/N0 prerequisites. Then
 N4 journaled switching, rollback and finalize, and the remaining GUI pages.
 Check results do not yet prove installed vendor-file integrity or database login.

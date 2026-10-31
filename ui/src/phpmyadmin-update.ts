@@ -31,6 +31,7 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
   let busy = false;
   let working = false;
   let canPrepare = false;
+  let preparedVersion: string | null = null;
 
   function row(label: string, value: string) {
     const dt = document.createElement("dt");
@@ -45,6 +46,7 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
       ($(id) as HTMLButtonElement).disabled = value;
     }
     $("phpmyadmin-main").setAttribute("aria-busy", String(value));
+    ($("phpmyadmin-web-check") as HTMLButtonElement).disabled = value || !preparedVersion;
     ($("phpmyadmin-change-mode") as HTMLButtonElement).disabled = working && value;
     for (const button of $("phpmyadmin-releases").querySelectorAll<HTMLButtonElement>("button")) button.disabled = value || (button.dataset.requiresCheck === "true" && !canPrepare);
     for (const option of $("phpmyadmin-prepare-options").querySelectorAll<HTMLInputElement>("input")) option.disabled = value;
@@ -144,6 +146,7 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     }
   }
   function renderPreparation(report: PrepareReport) {
+    preparedVersion = report.target_version;
     $("phpmyadmin-prepare-review").hidden = false;
     const summary = $("phpmyadmin-prepare-summary");
     summary.replaceChildren();
@@ -184,6 +187,8 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
   async function prepareFiles(version: string) {
     if (busy || !canPrepare) return;
     const current = generation;
+    preparedVersion = null;
+    $("phpmyadmin-web-result").hidden = true;
     const fixCookieSecret = ($("phpmyadmin-fix-cookie-secret") as HTMLInputElement).checked;
     const offline = ($("phpmyadmin-offline") as HTMLInputElement).checked;
     const allowUnsupportedPhp = !$("phpmyadmin-unsupported-option").hidden && ($("phpmyadmin-allow-unsupported") as HTMLInputElement).checked;
@@ -205,6 +210,8 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     if (busy) return;
     const current = ++generation;
     canPrepare = false;
+    preparedVersion = null;
+    $("phpmyadmin-web-result").hidden = true;
     ($("phpmyadmin-allow-unsupported") as HTMLInputElement).checked = false;
     $("phpmyadmin-prepare-review").hidden = true;
     setBusy(true);
@@ -225,6 +232,28 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     } finally { if (current === generation) setBusy(false); }
   }
   $("phpmyadmin-check").addEventListener("click", () => void check());
+  $("phpmyadmin-web-check").addEventListener("click", async () => {
+    if (busy || !preparedVersion) return;
+    const current = generation;
+    const version = preparedVersion;
+    working = true;
+    setBusy(true);
+    $("phpmyadmin-error").hidden = true;
+    $("phpmyadmin-web-result").hidden = true;
+    $("phpmyadmin-status").textContent = "Checking the release login page on temporary Apache…";
+    try {
+      const report = await invoke<{ detail: string }>("phpmyadmin_web_check", { version });
+      if (current !== generation) return;
+      $("phpmyadmin-web-result").textContent = report.detail;
+      $("phpmyadmin-web-result").hidden = false;
+      $("phpmyadmin-status").textContent = "Release page check passed. Storage and authenticated login validation are still required; switching remains blocked.";
+    } catch (e) {
+      if (current === generation) {
+        $("phpmyadmin-status").textContent = "Release page check did not finish. Switching remains blocked.";
+        error(String(e));
+      }
+    } finally { if (current === generation) { working = false; setBusy(false); } }
+  });
   $("phpmyadmin-change-mode").addEventListener("click", () => {
     if (working) return;
     generation++;
@@ -235,7 +264,7 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     ($("phpmyadmin-cancel") as HTMLButtonElement).disabled = true;
     try {
       const asked = await invoke<boolean>("cancel_job");
-      $("phpmyadmin-status").textContent = asked ? "Cancelling at the next safe point…" : "The download has already finished.";
+      $("phpmyadmin-status").textContent = asked ? "Cancelling at the next safe point…" : "The operation has already finished.";
     } catch (e) { error(String(e)); }
   });
   $("phpmyadmin-refresh-releases").addEventListener("click", async () => {
