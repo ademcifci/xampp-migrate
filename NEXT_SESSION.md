@@ -4,6 +4,35 @@ Last updated 2026-10-31, after completing the phpMyAdmin update flow. The full d
 
 ## Current status at a glance (2026-10-31)
 
+**0.10.9 schema-review handoff:** the user's 0.10.8 repair restored access,
+but validation then stopped at the separate changed-storage-SQL acknowledgement.
+Repairing privileges does not review existing columns/indexes against a new
+release; no review checkbox is automatically ticked.
+
+The app now loads a bounded comparison of both verified official release SQL
+files, using the same byte-comparison decision as backend validation. Changed SQL
+is displayed in the GUI. Successful repair focuses the outstanding schema review
+and explains that storage passed. Before runtime validation starts, a fresh
+review preflight checks whether acknowledgement is required. If missing, the UI
+shows the review step without calling validation or clearing an unused password.
+An explicit acknowledgement is retained unless the comparison/preparation changes.
+An SQL-comparison loading error preserves and reports the successful repair
+outcome separately. Unchanged SQL does not require acknowledgement.
+
+The comparison performs no database queries and never executes SQL. It does not
+claim to verify the existing schema. Backend schema/ALTER and readiness gates
+remain intact; diagnostics select the requirement flag, not SQL bodies.
+Unit coverage verifies changed/unchanged SQL and size bounds; GUI regressions
+cover post-repair focus, no automatic tick, preserved credentials, explicit
+review, diagnostics redaction and comparison failure after successful repair.
+Workspace tests, Clippy, frontend build, full UI smoke suite, targeted formatting
+and packaging regression passed for 0.10.9. No production database, service or
+HTTP endpoint was queried or changed by this work.
+Both unsigned 0.10.9 x64 MSI/NSIS installers were built and their embedded
+versions and SHA-256 hashes verified without installing them. See the artifact
+table in `docs/COMPONENT_UPDATES_PROGRESS.md`. A schema-review prompt alone does
+not require rerunning database repair.
+
 **0.10.8 storage recovery:** the user confirmed all 19 storage tables now pass on
 MariaDB 10.4.11 after repairing the corrupt `mysql.db` Aria table and granting
 the control account its storage permissions. Their remaining blank-password

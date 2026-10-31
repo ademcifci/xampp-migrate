@@ -152,6 +152,15 @@ pub async fn phpmyadmin_status(state: State<'_, AppState>) -> Result<switch::Sta
 }
 
 #[tauri::command]
+pub async fn phpmyadmin_schema_review(app: AppHandle, state: State<'_, AppState>, version: String) -> Result<validate::SchemaReview, String> {
+    let root = state.xampp_root(); let work = state.work_root();
+    run_job(app, &state, move || {
+        let root = root.or_else(|| xampp_migrate::discover::auto_detect_root().ok()).ok_or_else(|| "no XAMPP installation found".to_owned())?;
+        validate::schema_review(&root, &work, &version).map_err(|e| e.to_string())
+    }).await
+}
+
+#[tauri::command]
 pub async fn phpmyadmin_validate(app: AppHandle, state: State<'_, AppState>, version: String, password: Option<String>, allow_skipped_login: bool, acknowledge_schema_change: bool) -> Result<validate::Validation, String> {
     let root = state.xampp_root(); let work = state.work_root();
     run_job(app, &state, move || validate::validate(validate::ValidateOptions {

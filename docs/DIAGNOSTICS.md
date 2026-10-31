@@ -133,6 +133,13 @@ Supplying a root fallback password does not replace a configured control account
 
 ## Automated storage recovery (0.10.8)
 
+From 0.10.9, `phpmyadmin_schema_review` logs only whether schema review is
+required. The GUI displays both verified release SQL files without adding their
+bodies to session logs. Successful storage repair is distinct from the
+changed-schema acknowledgement: missing acknowledgement shows a review prompt
+before runtime validation starts, and does not clear an unused password.
+A comparison-loading error explicitly preserves the successful repair outcome.
+
 Error 1142 from the storage SELECT means denied access, including cases where
 the server hides whether the requested table exists. It does not prove table
 corruption. Use **Repair storage access** to verify the actual matched control

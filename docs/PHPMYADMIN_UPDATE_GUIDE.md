@@ -45,6 +45,12 @@ Its separate approval explains the downtime and backup before any offline repair
    supplied password requires the separate skip acknowledgement; the warning
    remains visible. Password fields clear when operations start and are not
    saved to settings, command arguments or reports.
+   From 0.10.9, changed storage SQL appears in an in-app comparison of the old
+   and new verified releases. Review it against your existing storage schema and
+   explicitly acknowledge that review. Storage permission/Aria repair does not
+   tick this box: it verifies access, not column/index compatibility.
+   Missing acknowledgement brings the review into view before validation runs,
+   without clearing an unused login password. Unchanged SQL needs no acknowledgement.
 5. Review the validation warnings, tick the review checkbox and type the XAMPP
    folder to install. Supply the password again if cookie login was validated.
    Automatic rollback is on by default. Cancellation stops at the first rename.
@@ -100,6 +106,13 @@ repair commands:
 6. Apply the scoped grant and recheck all required release tables. Missing
    tables can then use the existing approved **Create missing tables** action.
    Runtime/login validation is still required before switching.
+
+When storage passes but release SQL differs, the app brings the remaining schema
+review into view. This is a separate requirement, not a failed repair. Both
+release SQL files are displayed; the app neither queries existing table
+definitions for this comparison nor automatically changes the database schema.
+If the comparison cannot load, repair success is retained and the comparison
+error is reported separately. Retry validation after resolving that error.
 
 Cancellation is disabled once changes start. Shutdown, backup or verification
 failure prevents repair. A failed repair leaves the database stopped and keeps

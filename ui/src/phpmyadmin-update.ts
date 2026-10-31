@@ -37,6 +37,7 @@ type StorageReport = {
 type UpdateJournal = { step: string; from_version: string; to_version: string; message: string | null };
 type StorageRepairStatus = { version: string; step: string; backup_dir: string };
 type StorageRepairPlan = { control_user: string; database: string; host: string; port: number };
+type SchemaReview = { schema_review_required: boolean; from_version: string; target_version: string; source_sql: string; target_sql: string };
 type StorageRepairReport = { permissions_granted: boolean; needs_privilege_repair: boolean; backup_dir: string | null; storage: StorageReport | null; message: string };
 export type PhpMyAdminStatus = { xampp_root: string; installed_version: string | null; journal: UpdateJournal | null; ready_versions: string[]; previous_dir: string | null; failed_dir?: string | null; ready_warnings?: string[]; error: string | null };
 
@@ -55,6 +56,8 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
   let repairVersion: string | null = null;
   let repairPending = false;
   let repairPreviewReady = false;
+  let schemaReviewRequired: boolean | null = null;
+  let schemaReviewKey: string | null = null;
   let completionTarget: HTMLElement | null = null;
 
   function reveal(element: HTMLElement) {
@@ -204,6 +207,9 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     }
   }
   function renderPreparation(report: PrepareReport) {
+    schemaReviewRequired = report.storage_sql_changed;
+    schemaReviewKey = null;
+    $("phpmyadmin-schema-review").hidden = true;
     preparedVersion = report.target_version;
     preparationEligible = report.validation_eligible ?? !report.findings.some(f => f.level === "blocker");
     storagePassed = null;
@@ -271,6 +277,10 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
       const report = await invoke<PrepareReport>("phpmyadmin_prepare", { version, offline, fixCookieSecret, fixes: { cookieAuth: fixCookieAuth, retiredSettings: fixRetiredSettings }, allowUnsupportedPhp });
       if (current !== generation) return;
       renderPreparation(report);
+      if (preparationEligible && schemaReviewRequired) {
+        try { await loadSchemaReview(version); }
+        catch (e) { error(`Files were prepared, but the storage SQL comparison could not be loaded: ${String(e)}`); }
+      }
       await refreshLifecycle();
       $("phpmyadmin-status").textContent = preparationEligible
         ? "Files prepared for review. Continue with runtime validation."
@@ -288,6 +298,8 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     $("phpmyadmin-create-options").hidden = true;
     preparedVersion = null;
     preparationEligible = false; storagePassed = null;
+    schemaReviewRequired = null; schemaReviewKey = null;
+    $("phpmyadmin-schema-review").hidden = true;
     $("phpmyadmin-web-result").hidden = true;
     $("phpmyadmin-storage-result").hidden = true;
     ($("phpmyadmin-storage-password") as HTMLInputElement).value = "";
@@ -403,14 +415,33 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
       working = false; uncancellable = false; setBusy(false);
     }
   }
+  async function loadSchemaReview(version: string) {
+    const review = await invoke<SchemaReview>("phpmyadmin_schema_review", { version });
+    if (!review || review.target_version !== version) throw new Error("Could not load the verified storage SQL comparison. Storage repair results are retained.");
+    const key = JSON.stringify([review.from_version, review.target_version, review.source_sql, review.target_sql]);
+    if (schemaReviewKey && schemaReviewKey !== key) ($("phpmyadmin-schema-reviewed") as HTMLInputElement).checked = false;
+    schemaReviewKey = key;
+    schemaReviewRequired = review.schema_review_required;
+    $("phpmyadmin-schema-review").hidden = !schemaReviewRequired;
+    $("phpmyadmin-schema-summary").textContent = `Storage SQL differs between ${review.from_version} and ${review.target_version}. Review is required before runtime validation; a successful access repair does not acknowledge it.`;
+    $("phpmyadmin-schema-source").textContent = review.source_sql;
+    $("phpmyadmin-schema-target").textContent = review.target_sql;
+  }
   $("phpmyadmin-validate").addEventListener("click", () => {
     if (busy || !preparedVersion || validationBlock()) return;
     const version = preparedVersion;
-    const passwordInput = $("phpmyadmin-storage-password") as HTMLInputElement;
-    const password = passwordInput.value || null; passwordInput.value = "";
-    const allowSkippedLogin = ($("phpmyadmin-skip-login") as HTMLInputElement).checked;
-    const acknowledgeSchemaChange = ($("phpmyadmin-schema-reviewed") as HTMLInputElement).checked;
-    void lifecycleJob("Validating the prepared configuration, storage and login…", async () => {
+    void lifecycleJob("Checking storage-schema review requirements…", async () => {
+      await loadSchemaReview(version);
+      const acknowledgeSchemaChange = ($("phpmyadmin-schema-reviewed") as HTMLInputElement).checked;
+      if (schemaReviewRequired && !acknowledgeSchemaChange) {
+        $("phpmyadmin-status").textContent = "Storage-schema review is required before validation. Review the SQL comparison and existing schema, then tick the acknowledgement below.";
+        completionTarget = $("phpmyadmin-schema-title");
+        return;
+      }
+      const passwordInput = $("phpmyadmin-storage-password") as HTMLInputElement;
+      const password = passwordInput.value || null; passwordInput.value = "";
+      const allowSkippedLogin = ($("phpmyadmin-skip-login") as HTMLInputElement).checked;
+      $("phpmyadmin-status").textContent = "Validating the prepared configuration, storage and login…";
       await invoke("phpmyadmin_validate", { version, password, allowSkippedLogin, acknowledgeSchemaChange });
       $("phpmyadmin-status").textContent = "Validation passed. Review the findings before installing.";
     });
@@ -553,11 +584,23 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
         preparedVersion = version;
         preparationEligible = true;
         $("phpmyadmin-prepare-review").hidden = false;
+        if (result.storage.storage_passed) {
+          try { await loadSchemaReview(version); }
+          catch (e) {
+            schemaReviewRequired = null;
+            error(`Storage repair passed, but the storage SQL comparison could not be loaded. Retry validation to check it: ${String(e)}`);
+          }
+        }
       }
       const output = $("phpmyadmin-repair-result");
       output.textContent = result.message + (result.backup_dir ? ` Backup retained: ${result.backup_dir}.` : "")
         + (result.storage ? result.storage.storage_passed ? " Storage passed. Run validation before installing." : " Storage still needs attention; run the storage check to review remaining findings." : "");
       output.hidden = false; completionTarget = output;
+      if (storagePassed && schemaReviewRequired && !($("phpmyadmin-schema-reviewed") as HTMLInputElement).checked) {
+        output.textContent += " Storage-schema review is still required before validation.";
+        $("phpmyadmin-schema-summary").textContent = "Storage access repair passed. " + $("phpmyadmin-schema-summary").textContent;
+        completionTarget = $("phpmyadmin-schema-title");
+      }
       $("phpmyadmin-storage-result").hidden = true;
       $("phpmyadmin-create-options").hidden = true;
       $("phpmyadmin-status").textContent = result.needs_privilege_repair ? "Approve offline recovery and run repair again to continue." : "Storage repair finished. Runtime validation remains required.";

@@ -157,6 +157,13 @@
               <legend>Validate before installing</legend>
               <p id="phpmyadmin-validation-blocked" role="status" hidden></p>
               <button id="phpmyadmin-review-blockers" type="button" class="secondary" hidden>Review preparation findings</button>
+              <section id="phpmyadmin-schema-review" hidden aria-labelledby="phpmyadmin-schema-title">
+                <h4 id="phpmyadmin-schema-title" tabindex="-1">Review storage schema changes</h4>
+                <p id="phpmyadmin-schema-summary"></p>
+                <p>Repairing permissions or mysql.db proves storage access, not compatibility with changed release SQL. Review these definitions against your existing storage schema before acknowledging. The app does not ALTER existing tables.</p>
+                <details><summary>Installed release's original storage SQL</summary><pre id="phpmyadmin-schema-source"></pre></details>
+                <details><summary>New release's storage SQL</summary><pre id="phpmyadmin-schema-target"></pre></details>
+              </section>
               <p>Use the password above for a real cookie login. It is cleared when validation starts.</p>
               <label><input id="phpmyadmin-skip-login" type="checkbox" /> Continue without testing cookie login if I do not supply a password.</label>
               <label><input id="phpmyadmin-schema-reviewed" type="checkbox" /> If storage SQL changed, I have reviewed the release SQL and existing schema. The tool must not ALTER existing tables.</label>

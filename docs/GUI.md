@@ -95,6 +95,13 @@ names. A failed storage check still prevents validation.
 
 ## Repair storage access
 
+From 0.10.9, a successful repair hands off to the remaining storage-schema review
+when release SQL differs. The GUI displays both verified release definitions and
+focuses the review. Permission repair does not automatically acknowledge schema
+compatibility. A validation preflight requests any missing acknowledgement before
+starting runtime checks or clearing the login password.
+`phpmyadmin_schema_review` is a read-only job; it performs no database queries.
+
 The phpMyAdmin GUI also provides **Repair storage access** (0.10.8): root
 authentication, exact-folder confirmation and scoped-grant approval perform the
 permission fix and storage recheck inside the app. Separate offline approval

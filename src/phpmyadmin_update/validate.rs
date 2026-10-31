@@ -37,6 +37,65 @@ pub struct Validation {
 fn blocked(s: &str) -> MigrateError {
     MigrateError::GateBlocked(s.into())
 }
+
+#[derive(Serialize)]
+pub struct SchemaReview {
+    pub schema_review_required: bool,
+    pub from_version: String,
+    pub target_version: String,
+    pub source_sql: String,
+    pub target_sql: String,
+}
+
+fn schema_review_files(source: &Path, target: &Path, from: &str, to: &str) -> Result<SchemaReview> {
+    fn read(path: &Path) -> Result<String> {
+        use std::io::Read;
+        let mut bytes = Vec::new();
+        std::fs::File::open(path)?
+            .take(256 * 1024 + 1)
+            .read_to_end(&mut bytes)?;
+        if bytes.len() > 256 * 1024 {
+            return Err(blocked("release storage SQL exceeds the review size limit"));
+        }
+        String::from_utf8(bytes).map_err(|_| blocked("release storage SQL is not valid UTF-8"))
+    }
+    let source_sql = read(&source.join("sql/create_tables.sql"))?;
+    let target_sql = read(&target.join("sql/create_tables.sql"))?;
+    Ok(SchemaReview {
+        schema_review_required: source_sql.as_bytes() != target_sql.as_bytes(),
+        from_version: from.into(),
+        target_version: to.into(),
+        source_sql,
+        target_sql,
+    })
+}
+
+/// Verified public release SQL only. No database queries or schema mutations.
+pub fn schema_review(root: &Path, work: &Path, version: &str) -> Result<SchemaReview> {
+    crate::safety_io::separate(root, work)?;
+    let _root = crate::safety_io::operation_lock(root)?;
+    let _work = crate::safety_io::operation_lock(work)?;
+    crate::component_swap::ensure_no_other_update(
+        work,
+        crate::component_swap::Component::PhpMyAdmin,
+    )?;
+    let (marker, _) = prepare::verified_preparation(root, work, version)?;
+    if !marker.validation_eligible {
+        return Err(blocked(
+            "resolve preparation blockers before reviewing validation requirements",
+        ));
+    }
+    let raw = artifact::download_with_mode(work, version, true)?;
+    let baseline = artifact::baseline(work, &marker.from_version, true)?;
+    let review = schema_review_files(
+        &baseline.extracted_dir,
+        &raw.extracted_dir,
+        &marker.from_version,
+        version,
+    )?;
+    marker.verify_files_and_source()?;
+    Ok(review)
+}
 pub(crate) fn evidence_path(work: &Path, version: &str) -> Result<PathBuf> {
     artifact::archive_name(version)?;
     artifact::work_path(
@@ -127,9 +186,13 @@ pub fn validate(options: ValidateOptions<'_>) -> Result<Validation> {
     }
     let raw = artifact::download_with_mode(options.work_root, options.version, true)?;
     let baseline = artifact::baseline(options.work_root, &marker.from_version, true)?;
-    let schema_changed =
-        crate::hash::sha256_file(&raw.extracted_dir.join("sql/create_tables.sql"))?
-            != crate::hash::sha256_file(&baseline.extracted_dir.join("sql/create_tables.sql"))?;
+    let schema_changed = schema_review_files(
+        &baseline.extracted_dir,
+        &raw.extracted_dir,
+        &marker.from_version,
+        options.version,
+    )?
+    .schema_review_required;
     if schema_changed && !options.acknowledge_schema_change {
         return Err(blocked("storage SQL changed between releases. Review the supplied SQL and existing schema, then explicitly acknowledge that review; ALTER is never automatic"));
     }
@@ -398,6 +461,41 @@ pub(crate) fn runtime_fingerprint(root: &Path) -> Result<BTreeMap<PathBuf, Strin
 mod tests {
     use super::*;
     use crate::file_inventory::FileInventory;
+    #[test]
+    fn schema_review_is_bounded_and_does_not_treat_read_access_as_schema_approval() {
+        let base = std::env::temp_dir().join(format!(
+            "xampp-pma-schema-review-{:016x}",
+            rand::random::<u64>()
+        ));
+        let old = base.join("old");
+        let new = base.join("new");
+        for path in [&old, &new] {
+            std::fs::create_dir_all(path.join("sql")).unwrap();
+        }
+        let sql = "CREATE TABLE pma__bookmark (id INT);";
+        std::fs::write(old.join("sql/create_tables.sql"), sql).unwrap();
+        std::fs::write(new.join("sql/create_tables.sql"), sql).unwrap();
+        assert!(
+            !schema_review_files(&old, &new, "4.9.2", "5.2.3")
+                .unwrap()
+                .schema_review_required
+        );
+        std::fs::write(
+            new.join("sql/create_tables.sql"),
+            "CREATE TABLE pma__bookmark (id BIGINT);",
+        )
+        .unwrap();
+        let review = schema_review_files(&old, &new, "4.9.2", "5.2.3").unwrap();
+        assert!(review.schema_review_required);
+        assert!(review.source_sql.contains("INT") && review.target_sql.contains("BIGINT"));
+        std::fs::write(
+            new.join("sql/create_tables.sql"),
+            vec![b'x'; 256 * 1024 + 1],
+        )
+        .unwrap();
+        assert!(schema_review_files(&old, &new, "4.9.2", "5.2.3").is_err());
+        std::fs::remove_dir_all(base).unwrap();
+    }
     #[test]
     fn readiness_is_bound_to_marker_source_prepared_files_and_runtime_not_loose_reports() {
         let base = std::env::temp_dir().join(format!(

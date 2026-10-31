@@ -10,6 +10,35 @@ not Trusted Root.
 
 ## Current status: phpMyAdmin implemented end to end
 
+### Schema-review handoff after repair (0.10.9, 2026-10-31)
+
+The user's automated repair succeeded; the next validation attempt reached the
+separate changed-storage-SQL gate. The GUI previously presented that as a generic
+operation failure. Repair still does not assert human schema review or tick its
+acknowledgement. The new verified-release SQL comparison is shown inside the app,
+and successful repair focuses outstanding review with its successful access
+outcome intact. Fresh preflight prevents runtime validation until any required
+acknowledgement is present and retains an unused password in that case.
+An explicit review is retained unless the comparison/preparation changes.
+
+The backend uses the same bounded full-byte comparison for preview and validation.
+No SQL is executed and no existing schema compatibility is inferred from SELECT
+access. Existing readiness/ALTER/schema gates are preserved. Session diagnostics
+select only the requirement flag, excluding SQL bodies. Unit and browser tests
+cover changed/unchanged definitions, limits, repair handoff, manual review,
+credential retention/redaction and comparison errors following successful repair.
+Workspace tests, Clippy with warnings denied, frontend build, full browser smoke
+suite, targeted formatting, synchronized version checks and packaging regression
+passed. No source XAMPP service, endpoint or database was accessed.
+
+Both unsigned x64 installers were built and metadata/hash-verified without
+installation:
+
+| Artifact under `target/release/bundle/` | Bytes | SHA-256 |
+|---|---:|---|
+| `msi/XAMPP Migrate_0.10.9_x64_en-US.msi` | 5931008 | `C8697FE5DF2A898D636F86B55A4BBB51ED7F32970E1ECFD4FD43A48378DF68DD` |
+| `nsis/XAMPP Migrate_0.10.9_x64-setup.exe` | 4182121 | `D4074A8FBED9087853B956B4658AB5807F5B5F63B8B9F1CC5587BC85387B3EFB` |
+
 ### Automated storage permission/recovery flow (0.10.8, 2026-10-31)
 
 The user requested in-app execution after a real failed grant exposed corrupt

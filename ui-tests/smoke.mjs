@@ -1566,6 +1566,9 @@ async function phpMyAdminLifecycleMock(cmd, args, state) {
     case "component_versions": return { php: "8.2.12", mariadb: "10.4.32", phpmyadmin: "5.2.1" };
     case "phpmyadmin_storage_repair_status": return state.repairPending ? { version: "5.2.3", step: "repairing", backup_dir: "D:\\fixture-work\\phpmyadmin-storage-backups\\fixture" } : null;
     case "phpmyadmin_storage_repair_plan": return { control_user: "fixture-control", database: "fixture-storage", host: "127.0.0.1", port: 3319 };
+    case "phpmyadmin_schema_review":
+      if (state.failSchemaReview) throw "verified schema comparison unavailable";
+      return { schema_review_required: !!state.schemaChanged, from_version: "5.2.1", target_version: "5.2.3", source_sql: "CREATE TABLE pma__bookmark (id INT);", target_sql: state.schemaChanged ? "CREATE TABLE pma__bookmark (id BIGINT);" : "CREATE TABLE pma__bookmark (id INT);" };
     case "phpmyadmin_repair_storage":
       state.lastRepair = args;
       window.__callbacks?.[state.progressHandler]?.({ event: "job-progress", id: 1, payload: "Applying storage repair; cancellation is now disabled" });
@@ -1712,6 +1715,34 @@ async function testPhpMyAdminStorageRepair(browser) {
   await page.waitForFunction(() => document.querySelector("#phpmyadmin-main").dataset.busy === "false");
   check("approved recovery is sent and retained backup shown", await page.evaluate(() => window.__mockState.lastRepair.allowOfflineRepair) && (await page.textContent("#phpmyadmin-repair-result")).includes("Backup retained"));
   check("recovery approvals are cleared after use", !await page.isChecked("#phpmyadmin-repair-approved") && !await page.isChecked("#phpmyadmin-repair-offline"));
+  await page.evaluate(() => { window.__mockState.storageDenied = true; window.__mockState.repairCorrupt = false; window.__mockState.schemaChanged = true; });
+  await page.click("#phpmyadmin-storage-check");
+  await page.waitForFunction(() => document.querySelector("#phpmyadmin-main").dataset.busy === "false");
+  await page.check("#phpmyadmin-repair-approved");
+  await page.fill("#phpmyadmin-repair-root", "D:\\fixture");
+  await page.click("#phpmyadmin-repair-run");
+  await page.waitForFunction(() => document.querySelector("#phpmyadmin-main").dataset.busy === "false");
+  check("repair shows required schema review without pretending it was acknowledged", await page.isVisible("#phpmyadmin-schema-review") && !await page.isChecked("#phpmyadmin-schema-reviewed"));
+  check("successful repair focuses the remaining schema review", await focusedId(page) === "phpmyadmin-schema-title" && (await page.textContent("#phpmyadmin-schema-summary")).includes("repair passed"));
+  check("both verified release definitions are available in the app", (await page.textContent("#phpmyadmin-schema-source")).includes("id INT") && (await page.textContent("#phpmyadmin-schema-target")).includes("id BIGINT"));
+  await page.fill("#phpmyadmin-storage-password", "fixture-login-retained");
+  await page.click("#phpmyadmin-validate");
+  await page.waitForFunction(() => document.querySelector("#phpmyadmin-main").dataset.busy === "false");
+  check("missing review is handled before calling validation", await page.evaluate(() => !window.__mockState.lastValidation));
+  check("required review preserves the unused login password", await page.inputValue("#phpmyadmin-storage-password") === "fixture-login-retained");
+  check("required review is explained without a failed-operation banner", (await page.textContent("#phpmyadmin-status")).includes("review is required") && await page.isHidden("#phpmyadmin-error"));
+  await page.check("#phpmyadmin-schema-reviewed");
+  await page.click("#phpmyadmin-validate");
+  await page.waitForFunction(() => document.querySelector("#phpmyadmin-main").dataset.busy === "false");
+  check("explicit review is passed to validation and used credentials are cleared", await page.evaluate(() => window.__mockState.lastValidation.acknowledgeSchemaChange === true && window.__mockState.lastValidation.password === "fixture-login-retained") && await page.inputValue("#phpmyadmin-storage-password") === "");
+  check("release SQL is excluded from session diagnostics", await page.evaluate(() => window.__diagnosticEvents.filter(e => e.operation === "phpmyadmin_schema_review").every(e => !e.message.includes("CREATE TABLE"))));
+  await page.evaluate(() => { window.__mockState.storageDenied = true; window.__mockState.failSchemaReview = true; window.__mockState.ready = false; });
+  await page.click("#phpmyadmin-storage-check");
+  await page.waitForFunction(() => document.querySelector("#phpmyadmin-main").dataset.busy === "false");
+  await page.check("#phpmyadmin-repair-approved"); await page.fill("#phpmyadmin-repair-root", "D:\\fixture");
+  await page.click("#phpmyadmin-repair-run");
+  await page.waitForFunction(() => document.querySelector("#phpmyadmin-main").dataset.busy === "false");
+  check("a comparison failure preserves the successful repair outcome", (await page.textContent("#phpmyadmin-error")).includes("Storage repair passed") && (await page.textContent("#phpmyadmin-repair-result")).includes("Storage passed"));
   await page.close();
   const recovery = await browser.newPage();
   await withMockedTauri(recovery, phpMyAdminLifecycleMock, { repairPending: true, ready: true });

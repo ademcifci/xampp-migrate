@@ -40,6 +40,7 @@ pub fn run() {
             phpmyadmin_update_commands::phpmyadmin_storage_check,
             phpmyadmin_update_commands::phpmyadmin_status,
             phpmyadmin_update_commands::phpmyadmin_validate,
+            phpmyadmin_update_commands::phpmyadmin_schema_review,
             phpmyadmin_update_commands::phpmyadmin_switch,
             phpmyadmin_update_commands::phpmyadmin_rollback,
             phpmyadmin_update_commands::phpmyadmin_finalize,
