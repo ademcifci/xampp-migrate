@@ -61,20 +61,7 @@ pub fn component_versions(xampp_root: Option<&Path>) -> Result<ComponentVersions
     let root = crate::php_update::inventory::resolve_xampp_root(xampp_root)?;
     let php = crate::php_update::inventory::installed_php_version(&root).map(|v| v.to_string());
     let phpmyadmin = installed_version(&root);
-    let mariadb = crate::platform::command(root.join("mysql/bin/mysqld.exe"))
-        .arg("--no-defaults")
-        .arg("--version")
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .and_then(|o| {
-            String::from_utf8_lossy(&o.stdout)
-                .split_whitespace()
-                .find_map(|word| {
-                    let version = word.strip_suffix("-MariaDB")?;
-                    ComponentVersion::parse_release(version).map(|v| v.to_string())
-                })
-        });
+    let mariadb = crate::mariadb_update::installed_version(&root).map(|v| v.to_string());
     Ok(ComponentVersions {
         php,
         mariadb,

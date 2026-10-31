@@ -23,10 +23,20 @@ The headlines:
 - `mariabackup` stalls writes for about 4 s at production's MyISAM volume.
 
 `D:\xampp` was only read. Its MariaDB was not connected to, backed up or
-stopped. **Next:** M1 (`mariadb check`, version parsing, support table, `sys`
-filter, downgrade blocker). The planned production `mariabackup` read was
-dropped by the user: nothing in this mode touches production; real-service
-testing is on the VM.
+stopped. The planned production `mariabackup` read was dropped by the user:
+nothing in this mode touches production; real-service testing is on the VM.
+
+**M1 done** (plan §0.2). It adds `mariadb check` in the CLI, plus a GUI
+"Check MariaDB" page behind the enabled MariaDB card. The check reads files
+only and never connects. It also adds the support table and the downgrade
+blocker in the audit, pre-flight and cutover gates. Passed:
+
+- workspace tests and Clippy with warnings denied
+- the frontend build and the packaging regression
+- the full UI smoke suite
+
+No version bump or installer yet. **Next:** M2 (release list, pin, download,
+verify, extract; the support-table refresh goes with the online list).
 
 **0.10.9 schema-review handoff:** the user's 0.10.8 repair restored access,
 but validation then stopped at the separate changed-storage-SQL acknowledgement.

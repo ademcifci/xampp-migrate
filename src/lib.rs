@@ -21,6 +21,7 @@ pub mod local_https;
 pub mod local_sites;
 pub mod jobs;
 pub mod manifest;
+pub mod mariadb_update;
 pub mod phase;
 pub mod php_update;
 pub mod path_defaults;

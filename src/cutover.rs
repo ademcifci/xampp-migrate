@@ -163,6 +163,9 @@ pub fn run_gates_scoped(opts: &CutoverOptions, scope: GateScope) -> Result<Cutov
     if let Some(message) = crate::phpmyadmin_update::inventory::downgrade_warning(&opts.production_root, &staged) {
         push(&mut checks, "phpMyAdmin version after the full upgrade", CheckStatus::Review, message);
     }
+    if let Some(message) = crate::mariadb_update::downgrade_blocker(&opts.production_root, &staged) {
+        push(&mut checks, "MariaDB version after the full upgrade", CheckStatus::Blocker, message);
+    }
     if opts.production_root.is_dir() {
         push(&mut checks, "Production root", CheckStatus::Pass, opts.production_root.display().to_string());
     } else {

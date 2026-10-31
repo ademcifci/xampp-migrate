@@ -158,6 +158,12 @@ enum Commands {
         #[command(subcommand)]
         command: PhpCommands,
     },
+    /// Update MariaDB only (so far: the read-only check)
+    #[command(name = "mariadb")]
+    MariaDb {
+        #[command(subcommand)]
+        command: MariaDbCommands,
+    },
     /// Inspect phpMyAdmin independently of PHP and MariaDB
     #[command(name = "phpmyadmin")]
     PhpMyAdmin {
@@ -261,6 +267,13 @@ enum HttpsCommands {
         #[arg(long)]
         approve: bool,
     },
+}
+
+#[derive(Subcommand)]
+enum MariaDbCommands {
+    /// Read-only check: version, support dates, service, my.ini and data folder.
+    /// Doesn't connect to the database.
+    Check,
 }
 
 #[derive(Subcommand)]
@@ -1114,6 +1127,13 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                 }
             }
         }
+        Commands::MariaDb { command } => match command {
+            MariaDbCommands::Check => {
+                let report = xampp_migrate::mariadb_update::inventory::check(cli.xampp_root.as_deref(), &work_root)?;
+                println!("{}", serde_json::to_string_pretty(&report)?);
+                if !report.update_supported { diagnostic_exit(2, "MariaDB check has blockers; inspect its findings"); }
+            }
+        },
         Commands::PhpMyAdmin { command } => match command {
             PhpMyAdminCommands::Check => {
                 let report = xampp_migrate::phpmyadmin_update::inventory::check(cli.xampp_root.as_deref(), &work_root)?;

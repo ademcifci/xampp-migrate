@@ -1,0 +1,112 @@
+//! Update MariaDB independently of the rest of XAMPP
+//! (docs/MARIADB_ONLY_MODE_PLAN.md). So far: the server's version banner, the
+//! support table, the read-only check and the full upgrade's downgrade
+//! blocker. Nothing here connects to the database.
+pub mod inventory;
+pub mod support;
+
+use serde::Serialize;
+use std::path::Path;
+
+pub use crate::component_version::ComponentVersion as MariaDbVersion;
+
+/// The installed server as `mysqld --version` describes it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ServerBanner {
+    MariaDb { version: MariaDbVersion },
+    /// Oracle MySQL (XAMPP before 5.5.30). A different migration; refused.
+    MySql { version: String },
+}
+
+/// Reads `... Ver 10.4.32-MariaDB for Win64 ...` or MySQL's
+/// `... Ver 8.0.33 for Win64 on x86_64 (MySQL Community Server - GPL)`.
+/// Only the token after `Ver` counts, so a path containing "MariaDB" or
+/// "MySQL" can't change the answer.
+pub fn parse_banner(text: &str) -> Option<ServerBanner> {
+    let mut words = text.split_whitespace();
+    words.by_ref().find(|w| *w == "Ver")?;
+    let token = words.next()?;
+    if let Some((version, _)) = token.split_once("-MariaDB") {
+        return MariaDbVersion::parse_release(version).map(|version| ServerBanner::MariaDb { version });
+    }
+    let version = token.split('-').next()?;
+    MariaDbVersion::parse_release(version)?;
+    text.contains("MySQL").then(|| ServerBanner::MySql { version: version.to_owned() })
+}
+
+/// `mysqld --no-defaults --version` under `<root>\mysql\bin`. Starts no server
+/// and reads no option file.
+pub fn read_banner(root: &Path) -> Option<String> {
+    crate::platform::command(root.join("mysql").join("bin").join("mysqld.exe"))
+        .args(["--no-defaults", "--version"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+}
+
+pub fn installed_version(root: &Path) -> Option<MariaDbVersion> {
+    match parse_banner(&read_banner(root)?)? {
+        ServerBanner::MariaDb { version } => Some(version),
+        ServerBanner::MySql { .. } => None,
+    }
+}
+
+/// Blocks the full upgrade when the staged XAMPP's MariaDB is older than the
+/// installed one. The full upgrade copies `mysql\data` across, and an older
+/// server can't open data a newer one has used (M0: 10.4 refuses 10.11 and
+/// 11.8 data), so this is a blocker, not a warning.
+pub fn downgrade_blocker(current_root: &Path, staged_root: &Path) -> Option<String> {
+    let staged = installed_version(staged_root)?;
+    downgrade_message(&installed_version(current_root)?, &staged)
+}
+
+pub fn downgrade_message(installed: &MariaDbVersion, staged: &MariaDbVersion) -> Option<String> {
+    (staged < installed).then(|| {
+        format!(
+            "This install runs MariaDB {installed}, but the staged XAMPP includes MariaDB {staged}. The full \
+             upgrade copies your data folder, and the older server can't open data a newer MariaDB has \
+             upgraded. Don't run the full upgrade on this install."
+        )
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn v(s: &str) -> MariaDbVersion {
+        MariaDbVersion::parse_release(s).unwrap()
+    }
+
+    #[test]
+    fn reads_mariadb_and_mysql_banners() {
+        let xampp = r"D:\xampp\mysql\bin\mysqld.exe  Ver 10.4.32-MariaDB for Win64 on AMD64 (mariadb.org binary distribution)";
+        assert_eq!(parse_banner(xampp), Some(ServerBanner::MariaDb { version: v("10.4.32") }));
+        let logged = r"C:\x\mysqld.exe  Ver 10.1.38-MariaDB-log for Win32 on AMD64";
+        assert_eq!(parse_banner(logged), Some(ServerBanner::MariaDb { version: v("10.1.38") }));
+        let new = r"D:\MySQL Tools\mariadbd.exe  Ver 11.8.9-MariaDB for Win64 on AMD64 (MariaDB Server)";
+        assert_eq!(parse_banner(new), Some(ServerBanner::MariaDb { version: v("11.8.9") }));
+        let mysql = r"C:\xampp\mysql\bin\mysqld.exe  Ver 5.5.27 for Win32 on x86 (MySQL Community Server (GPL))";
+        assert_eq!(parse_banner(mysql), Some(ServerBanner::MySql { version: "5.5.27".into() }));
+        let mysql8 = r"C:\MariaDB\bin\mysqld.exe  Ver 8.0.33 for Win64 on x86_64 (MySQL Community Server - GPL)";
+        assert_eq!(parse_banner(mysql8), Some(ServerBanner::MySql { version: "8.0.33".into() }));
+    }
+
+    #[test]
+    fn rejects_unreadable_banners() {
+        assert_eq!(parse_banner(""), None);
+        assert_eq!(parse_banner("mysqld.exe  Ver garbage"), None);
+        assert_eq!(parse_banner(r"C:\MariaDB\mysqld.exe  Ver 8.0.33 for Win64"), None, "neither banner");
+        assert_eq!(parse_banner("mysqld.exe Ver 10.4-MariaDB"), None);
+    }
+
+    #[test]
+    fn only_an_older_staged_server_blocks() {
+        assert!(downgrade_message(&v("11.8.9"), &v("10.4.32")).unwrap().contains("Don't run the full upgrade"));
+        assert!(downgrade_message(&v("10.4.33"), &v("10.4.32")).is_some());
+        assert!(downgrade_message(&v("10.4.32"), &v("10.4.32")).is_none());
+        assert!(downgrade_message(&v("10.4.11"), &v("10.4.32")).is_none());
+    }
+}

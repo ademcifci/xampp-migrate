@@ -4,6 +4,7 @@ import { ask } from "@tauri-apps/plugin-dialog";
 import { initAutopilot, type AutopilotRun } from "./autopilot";
 import { initPhpUpdate, type PhpUpdateStatus } from "./php-update";
 import { initPhpMyAdminUpdate } from "./phpmyadmin-update";
+import { initMariaDbUpdate } from "./mariadb-update";
 import { initHttps } from "./https";
 import { initSites } from "./sites";
 import { summarize, type Summary, type SummaryItem } from "./advanced-results";
@@ -828,11 +829,12 @@ function initGuideNav() {
   });
 }
 
-type Mode = "choose" | "parts" | "phpmyadmin" | "auto" | "advanced" | "php" | "https" | "sites";
+type Mode = "choose" | "parts" | "mariadb" | "phpmyadmin" | "auto" | "advanced" | "php" | "https" | "sites";
 
 const MODE_ROOTS: Record<Mode, { app: string; main: string }> = {
   choose: { app: "mode-app", main: "mode-main" },
   parts: { app: "parts-app", main: "parts-main" },
+  mariadb: { app: "mariadb-app", main: "mariadb-main" },
   phpmyadmin: { app: "phpmyadmin-app", main: "phpmyadmin-main" },
   auto: { app: "auto-app", main: "auto-main" },
   advanced: { app: "advanced-app", main: "guide-main" },
@@ -880,6 +882,7 @@ const phpUpdate = initPhpUpdate({
 });
 
 const phpMyAdminUpdate = initPhpMyAdminUpdate({ changeMode() { openParts(); } });
+const mariaDbUpdate = initMariaDbUpdate({ changeMode() { openParts(); } });
 let partsGeneration = 0;
 function openParts() {
   showMode("parts");
@@ -935,6 +938,10 @@ function initModes() {
   $("mode-advanced").addEventListener("click", () => showMode("advanced"));
   $("mode-parts").addEventListener("click", openParts);
   $("parts-back").addEventListener("click", () => showMode("choose"));
+  $("mode-mariadb").addEventListener("click", () => {
+    showMode("mariadb");
+    void mariaDbUpdate.enter();
+  });
   $("mode-phpmyadmin").addEventListener("click", () => {
     showMode("phpmyadmin");
     void phpMyAdminUpdate.enter();

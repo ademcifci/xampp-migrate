@@ -4,6 +4,7 @@ mod diagnostic_commands;
 mod elevated_launch;
 mod https_commands;
 mod sites_commands;
+mod mariadb_update_commands;
 mod php_update_commands;
 mod phpmyadmin_update_commands;
 mod settings_store;
@@ -49,6 +50,7 @@ pub fn run() {
             phpmyadmin_update_commands::phpmyadmin_storage_repair_status,
             phpmyadmin_update_commands::phpmyadmin_storage_repair_plan,
             phpmyadmin_update_commands::component_versions,
+            mariadb_update_commands::mariadb_check,
             commands::get_settings,
             commands::set_settings,
             commands::pick_folder,

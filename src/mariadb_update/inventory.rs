@@ -1,0 +1,443 @@
+//! The read-only MariaDB check (plan §4.1 page 1). It runs `mysqld --version`,
+//! lists Windows services and reads files: `my.ini`, the data folder's file
+//! names and sizes, and backup manifests. It never connects to the database,
+//! so table counts come from files, not `information_schema`.
+use super::support::{self, SupportStatus, TargetLine};
+use super::{parse_banner, ServerBanner};
+use crate::discover::ServiceInfo;
+use crate::error::Result;
+use crate::phpmyadmin_update::inventory::{Finding, Level};
+use chrono::{DateTime, NaiveDate, Utc};
+use serde::Serialize;
+use std::path::{Path, PathBuf};
+
+const MYSQLD_EXE: &str = "mysql\\bin\\mysqld.exe";
+
+/// Margin on top of the data folder's size, since the switch copies it.
+const FREE_SPACE_MARGIN: u64 = 1 << 30;
+
+#[derive(Serialize)]
+pub struct ServiceSummary {
+    pub name: String,
+    pub state: String,
+    /// The service passes `--defaults-file` naming this install's `my.ini`.
+    pub uses_install_my_ini: bool,
+}
+
+#[derive(Serialize, Default)]
+pub struct DataSummary {
+    pub path: PathBuf,
+    pub bytes: u64,
+    pub free_bytes: Option<u64>,
+    /// Folders in the data folder, without MariaDB's own schemas.
+    pub databases: usize,
+    pub innodb_tables: usize,
+    pub myisam_tables: usize,
+    pub aria_tables: usize,
+    /// MyISAM and Aria data and index files: what `mariabackup` copies under
+    /// its brief write lock while preparing.
+    pub non_innodb_bytes: u64,
+}
+
+#[derive(Serialize)]
+pub struct ExtraItem {
+    pub name: String,
+    pub bytes: u64,
+}
+
+#[derive(Serialize)]
+pub struct BackupSummary {
+    pub path: PathBuf,
+    pub created_at: DateTime<Utc>,
+    pub complete: bool,
+    pub databases: usize,
+}
+
+#[derive(Serialize)]
+pub struct CheckReport {
+    pub xampp_root: PathBuf,
+    pub banner: Option<String>,
+    pub installed_version: Option<String>,
+    pub support: Option<SupportStatus>,
+    pub support_recorded: NaiveDate,
+    pub targets: Vec<TargetLine>,
+    pub service: Option<ServiceSummary>,
+    pub my_ini: PathBuf,
+    pub port: Option<u16>,
+    pub data: Option<DataSummary>,
+    /// Items only in this install's `mysql` folder, carried over by a switch.
+    pub extra_items: Vec<ExtraItem>,
+    /// `mysql-previous-*`, `mysql-incoming-*` and `mysql-failed-*` folders.
+    pub leftovers: Vec<String>,
+    pub latest_backup: Option<BackupSummary>,
+    pub update_supported: bool,
+    pub findings: Vec<Finding>,
+}
+
+pub fn check(xampp_root: Option<&Path>, work_root: &Path) -> Result<CheckReport> {
+    let root = crate::php_update::inventory::resolve_xampp_root(xampp_root)?;
+    crate::safety_io::separate(&root, work_root)?;
+    let banner = super::read_banner(&root);
+    let services = crate::discover::list_services_via_sc().ok();
+    Ok(inspect(&root, work_root, banner.as_deref(), services.as_deref(), chrono::Local::now().date_naive()))
+}
+
+/// The check from already gathered inputs. `services` is `None` when they
+/// couldn't be listed.
+pub fn inspect(
+    root: &Path,
+    work_root: &Path,
+    banner: Option<&str>,
+    services: Option<&[ServiceInfo]>,
+    today: NaiveDate,
+) -> CheckReport {
+    let table = support::load_support(work_root);
+    let mut report = CheckReport {
+        xampp_root: root.to_owned(),
+        banner: banner.map(str::to_owned),
+        installed_version: None,
+        support: None,
+        support_recorded: table.iter().map(|e| e.recorded).max().unwrap_or(today),
+        targets: Vec::new(),
+        service: None,
+        my_ini: root.join("mysql").join("bin").join("my.ini"),
+        port: None,
+        data: None,
+        extra_items: Vec::new(),
+        leftovers: Vec::new(),
+        latest_backup: latest_backup(work_root),
+        update_supported: false,
+        findings: Vec::new(),
+    };
+    report.check_version(banner, &table, today);
+    report.check_service(root, services);
+    report.check_my_ini(root);
+    report.check_data(root);
+    report.check_folder(root);
+    match &report.latest_backup {
+        Some(b) => report.add(
+            Level::Info,
+            format!(
+                "Latest backup: {} ({} database exports, {}). The switch takes a fresh one unless this is under an hour old.",
+                b.created_at.format("%Y-%m-%d %H:%M UTC"),
+                b.databases,
+                if b.complete { "complete" } else { "partial" }
+            ),
+        ),
+        None => report.add(Level::Info, "No backup in the work folder yet. The switch takes an SQL backup of every database before it stops MariaDB."),
+    }
+    report.add(Level::Info, "This check reads files and the server's version only. It doesn't connect to MariaDB, so logins and table health are checked when preparing.");
+    report.update_supported = !report.findings.iter().any(|f| matches!(f.level, Level::Blocker));
+    report
+}
+
+impl CheckReport {
+    fn add(&mut self, level: Level, message: impl Into<String>) {
+        self.findings.push(Finding { level, message: message.into() });
+    }
+
+    fn check_version(&mut self, banner: Option<&str>, table: &[support::LineSupport], today: NaiveDate) {
+        let Some(banner) = banner else {
+            self.add(Level::Blocker, "Could not run mysql\\bin\\mysqld.exe --version in this XAMPP folder.");
+            return;
+        };
+        let version = match parse_banner(banner) {
+            Some(ServerBanner::MariaDb { version }) => version,
+            Some(ServerBanner::MySql { version }) => {
+                self.add(Level::Blocker, format!("This XAMPP runs MySQL {version}, not MariaDB. Moving from MySQL to MariaDB is a different migration and isn't supported here."));
+                return;
+            }
+            None => {
+                self.add(Level::Blocker, "Could not read a MariaDB version from mysqld.exe --version.");
+                return;
+            }
+        };
+        self.installed_version = Some(version.to_string());
+        let status = support::assess(&version, table, today);
+        match &status {
+            SupportStatus::EndOfLife { line, ended } => self.add(Level::Warning, format!("MariaDB {line} stopped getting security fixes on {ended}.")),
+            SupportStatus::UnknownLine { line } => self.add(Level::Warning, format!("MariaDB {line} isn't a long-term line this build knows about. Only long-term lines can be updated to.")),
+            SupportStatus::Supported { .. } => {
+                if let Some(eol) = status.end_of_life_soon(today) {
+                    self.add(Level::Warning, format!("MariaDB {} stops getting security fixes on {eol}.", version.line()));
+                }
+            }
+        }
+        self.support = Some(status);
+        self.targets = support::target_lines(&version, table, today);
+        if self.targets.is_empty() {
+            self.add(Level::Info, "No newer long-term MariaDB line is known to this build. Newer patch releases of the installed line are listed with the releases.");
+        } else if self.targets.iter().any(|t| t.skips_lines) {
+            self.add(Level::Info, "Moving more than one line ahead is supported in one step, but query plans, defaults and character sets can change. The choice is confirmed separately.");
+        }
+    }
+
+    fn check_service(&mut self, root: &Path, services: Option<&[ServiceInfo]>) {
+        let Some(services) = services else {
+            self.add(Level::Blocker, "Could not list Windows services to find this install's MariaDB service.");
+            return;
+        };
+        let name = match crate::services::find_owned_service(services, root, MYSQLD_EXE) {
+            Ok(name) => name,
+            Err(e) => {
+                self.add(Level::Blocker, e.to_string());
+                return;
+            }
+        };
+        let service = services.iter().find(|s| s.name == name).expect("found above");
+        let defaults = defaults_file(&service.image_path);
+        let uses_install_my_ini = defaults.as_deref().is_some_and(|p| same_path(p, &self.my_ini));
+        match defaults {
+            None => self.add(Level::Warning, "The MariaDB service doesn't name a --defaults-file, so the server reads my.ini from Windows' default locations. Check which settings it uses before updating."),
+            Some(_) if !uses_install_my_ini => self.add(Level::Blocker, "The MariaDB service reads a my.ini outside this install's mysql\\bin folder. Custom service wiring needs manual review."),
+            Some(_) => {}
+        }
+        self.service = Some(ServiceSummary { name, state: service.state.clone(), uses_install_my_ini });
+    }
+
+    fn check_my_ini(&mut self, root: &Path) {
+        let Ok(text) = std::fs::read_to_string(&self.my_ini) else {
+            self.add(Level::Blocker, "mysql\\bin\\my.ini is missing or unreadable.");
+            return;
+        };
+        let ini = parse_server_options(&text);
+        if ini.includes {
+            self.add(Level::Blocker, "my.ini uses !include or !includedir. Included settings need manual review.");
+        }
+        if ini.version_groups {
+            self.add(Level::Blocker, "my.ini has version-specific groups such as [mysqld-10.4]. They need manual review before a version change.");
+        }
+        let option = |names: &[&str]| ini.options.iter().rev().find(|(k, _)| names.contains(&k.as_str())).map(|(_, v)| v.as_str());
+        let has = |prefix: &str| ini.options.iter().any(|(k, _)| k.starts_with(prefix));
+        if has("plugin-load") {
+            self.add(Level::Blocker, "my.ini loads server plugins (plugin-load). Plugins differ between versions and need manual review.");
+        }
+        if has("file-key-management") || has("innodb-encrypt") || has("aria-encrypt") || has("encrypt-") {
+            self.add(Level::Blocker, "my.ini enables data encryption. Encrypted data folders aren't supported by this mode.");
+        }
+        if has("wsrep") {
+            self.add(Level::Blocker, "my.ini configures Galera clustering (wsrep). Clusters aren't supported by this mode.");
+        }
+        // Exact name: XAMPP's own my.ini sets log_bin_trust_function_creators.
+        if option(&["log-bin"]).is_some() || has("relay-log") || has("master-") {
+            self.add(Level::Warning, "my.ini enables binary logging or replication. Replicas aren't updated by this mode; review them separately.");
+        }
+        if let Some(bind) = option(&["bind-address"]) {
+            if bind != "*" && bind.parse::<std::net::IpAddr>().is_err() {
+                self.add(Level::Blocker, "my.ini binds to a host name or several addresses. That endpoint needs manual review.");
+            }
+        }
+        match option(&["port"]).map(|p| p.parse::<u16>()) {
+            None => self.port = Some(3306),
+            Some(Ok(port)) if port > 0 => self.port = Some(port),
+            Some(_) => self.add(Level::Blocker, "my.ini's port must be a number between 1 and 65535."),
+        }
+        let mysql = root.join("mysql");
+        if let Some(basedir) = option(&["basedir"]) {
+            if !same_path(Path::new(basedir), &mysql) {
+                self.add(Level::Blocker, "my.ini's basedir isn't this install's mysql folder. Custom layouts need manual review.");
+            }
+        }
+        if let Some(datadir) = option(&["datadir"]) {
+            let datadir = if Path::new(datadir).is_absolute() { PathBuf::from(datadir) } else { mysql.join(datadir) };
+            if !same_path(&datadir, &mysql.join("data")) {
+                self.add(Level::Blocker, "my.ini's data folder isn't mysql\\data in this install. A data folder elsewhere needs manual review.");
+            }
+        }
+        if option(&["sql-mode"]).is_none() {
+            self.add(Level::Info, "my.ini doesn't set sql_mode. Preparing pins the current server's default so existing sites don't meet stricter rules.");
+        }
+    }
+
+    fn check_data(&mut self, root: &Path) {
+        let path = root.join("mysql").join("data");
+        if !path.is_dir() {
+            self.add(Level::Blocker, "mysql\\data is missing.");
+            return;
+        }
+        let mut data = DataSummary { path: path.clone(), free_bytes: crate::disk::free_space(root), ..Default::default() };
+        if let Ok(entries) = std::fs::read_dir(&path) {
+            data.databases = entries
+                .flatten()
+                .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+                .filter(|e| {
+                    let name = e.file_name().to_string_lossy().to_ascii_lowercase();
+                    !name.starts_with('#') && !matches!(name.as_str(), "mysql" | "performance_schema" | "sys" | "information_schema")
+                })
+                .count();
+        }
+        for entry in walkdir::WalkDir::new(&path).into_iter().flatten().filter(|e| e.file_type().is_file()) {
+            let bytes = entry.metadata().map(|m| m.len()).unwrap_or(0);
+            data.bytes += bytes;
+            let ext = entry.path().extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+            match ext.as_str() {
+                "ibd" => data.innodb_tables += 1,
+                "myd" => data.myisam_tables += 1,
+                "mad" => data.aria_tables += 1,
+                _ => {}
+            }
+            if matches!(ext.as_str(), "myd" | "myi" | "mad" | "mai") {
+                data.non_innodb_bytes += bytes;
+            }
+        }
+        if let Some(free) = data.free_bytes {
+            let needed = data.bytes + FREE_SPACE_MARGIN;
+            if free < needed {
+                self.add(Level::Warning, format!(
+                    "The switch copies the data folder, which needs about {} free on this drive; {} is free.",
+                    human_bytes(needed),
+                    human_bytes(free)
+                ));
+            }
+        }
+        if data.myisam_tables + data.aria_tables > 0 {
+            self.add(Level::Info, format!(
+                "{} MyISAM/Aria tables ({}). Preparing copies them while MariaDB keeps running, and writes to them pause briefly while that happens: about 4 seconds was measured for 2,160 tables and 122 MB.",
+                data.myisam_tables + data.aria_tables,
+                human_bytes(data.non_innodb_bytes)
+            ));
+        }
+        self.data = Some(data);
+    }
+
+    fn check_folder(&mut self, root: &Path) {
+        if let Ok(entries) = std::fs::read_dir(root) {
+            let mut leftovers: Vec<String> = entries
+                .flatten()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .filter(|n| {
+                    let n = n.to_ascii_lowercase();
+                    ["mysql-previous-", "mysql-incoming-", "mysql-failed-"].iter().any(|p| n.starts_with(p))
+                })
+                .collect();
+            leftovers.sort();
+            if !leftovers.is_empty() {
+                self.add(Level::Warning, format!(
+                    "Earlier MariaDB update folders are still here: {}. Only one previous version is kept, so a new switch waits until they are finalized or removed.",
+                    leftovers.join(", ")
+                ));
+            }
+            self.leftovers = leftovers;
+        }
+        let Ok(entries) = std::fs::read_dir(root.join("mysql")) else { return };
+        let mut extra: Vec<ExtraItem> = entries
+            .flatten()
+            .filter(|e| !is_release_item(&e.file_name().to_string_lossy()))
+            .map(|e| ExtraItem {
+                name: e.file_name().to_string_lossy().into_owned(),
+                bytes: if e.file_type().is_ok_and(|t| t.is_dir()) { crate::disk::dir_size(&e.path()) } else { e.metadata().map(|m| m.len()).unwrap_or(0) },
+            })
+            .collect();
+        extra.sort_by(|a, b| a.name.cmp(&b.name));
+        if !extra.is_empty() {
+            let names: Vec<_> = extra.iter().map(|i| format!("{} ({})", i.name, human_bytes(i.bytes))).collect();
+            self.add(Level::Info, format!("Carried over to the new MariaDB folder unchanged: {}.", names.join(", ")));
+        }
+        self.extra_items = extra;
+    }
+}
+
+/// Items an official zip provides, the data folder, or the files every
+/// XAMPP MariaDB folder has. Everything else is listed as carried over.
+fn is_release_item(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    matches!(name.as_str(), "bin" | "data" | "share" | "lib" | "include" | "docs" | "copying" | "credits" | "thirdparty" | "readme.md" | "readme" | "backup")
+        || name.ends_with(".bat")
+}
+
+struct ServerOptions {
+    includes: bool,
+    version_groups: bool,
+    /// `[mysqld]`, `[server]`, `[mariadb]` and `[mariadbd]` options in file
+    /// order, names lowercased with `_` as `-`, values unquoted.
+    options: Vec<(String, String)>,
+}
+
+fn parse_server_options(text: &str) -> ServerOptions {
+    let mut parsed = ServerOptions { includes: false, version_groups: false, options: Vec::new() };
+    let mut server = false;
+    for line in text.lines().map(str::trim) {
+        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+            continue;
+        }
+        if line.starts_with("!include") {
+            parsed.includes = true;
+            continue;
+        }
+        if line.starts_with('[') {
+            let group = line.trim_matches(['[', ']']).trim().to_ascii_lowercase();
+            parsed.version_groups |= ["mysqld-", "server-", "mariadb-", "mariadbd-"].iter().any(|p| group.starts_with(p));
+            server = matches!(group.as_str(), "mysqld" | "server" | "mariadb" | "mariadbd");
+            continue;
+        }
+        if !server {
+            continue;
+        }
+        let (key, value) = line.split_once('=').unwrap_or((line, ""));
+        let mut key = key.trim().to_ascii_lowercase().replace('_', "-");
+        for prefix in ["loose-", "enable-"] {
+            if let Some(rest) = key.strip_prefix(prefix) {
+                key = rest.to_owned();
+            }
+        }
+        let value = value.split(['#', ';']).next().unwrap_or("").trim().trim_matches(['\'', '"']).to_owned();
+        parsed.options.push((key, value));
+    }
+    parsed
+}
+
+/// The `--defaults-file` a service command line passes, if any.
+fn defaults_file(command: &str) -> Option<PathBuf> {
+    let start = command.find("--defaults-file=")?;
+    let rest = &command[start + "--defaults-file=".len()..];
+    // Quoted as `--defaults-file="C:\X Y\my.ini"` or `"--defaults-file=C:\X Y\my.ini"`.
+    let whole_argument_quoted = command[..start].ends_with('"');
+    let value = match rest.strip_prefix('"') {
+        Some(quoted) => quoted.split('"').next()?,
+        None if whole_argument_quoted => rest.split('"').next()?,
+        None => rest.split_whitespace().next()?,
+    };
+    Some(PathBuf::from(value))
+}
+
+/// Case-insensitive comparison that ignores slash direction and `.`/`..`.
+fn same_path(a: &Path, b: &Path) -> bool {
+    let key = |p: &Path| {
+        let text = p.to_string_lossy().replace('/', "\\");
+        crate::safety_io::normalized(Path::new(&text))
+            .map(|p| p.to_string_lossy().trim_end_matches('\\').to_ascii_lowercase())
+            .ok()
+    };
+    matches!((key(a), key(b)), (Some(a), Some(b)) if a == b)
+}
+
+fn latest_backup(work_root: &Path) -> Option<BackupSummary> {
+    let dir = crate::manifest::WorkspaceLayout::new(work_root.to_owned()).backups;
+    std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .filter_map(|e| {
+            let manifest = crate::manifest::BackupManifest::load(&e.path()).ok()?;
+            Some(BackupSummary {
+                path: e.path(),
+                created_at: manifest.created_at,
+                complete: !manifest.databases.is_empty() && manifest.is_complete(),
+                databases: manifest.databases.len(),
+            })
+        })
+        .max_by_key(|b| b.created_at)
+}
+
+fn human_bytes(bytes: u64) -> String {
+    const MB: f64 = 1024.0 * 1024.0;
+    let mb = bytes as f64 / MB;
+    if mb >= 1024.0 {
+        format!("{:.1} GB", mb / 1024.0)
+    } else {
+        format!("{mb:.0} MB")
+    }
+}
+
+#[cfg(test)]
+#[path = "inventory_tests.rs"]
+mod tests;

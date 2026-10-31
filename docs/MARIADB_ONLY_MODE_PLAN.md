@@ -116,6 +116,25 @@ With line 1 removed and the collation rewritten to `utf8mb4_unicode_520_ci`, the
 - `--dump-first` dumps get an optional "for 10.4" copy with line 1 removed and `uca1400` collations rewritten.
 - Leave the `.pdb` files out of the prepared build.
 
+## 0.2 M1 as built (2026-10-31)
+
+- **`src/mariadb_update/`:**
+  - `mod.rs` parses `mysqld --version` banners (MariaDB, or refused MySQL) and holds `downgrade_blocker`.
+  - `support.rs` holds the support table: built in, recorded 2026-10-31, with the `mariadb-support.json` work-folder override. It also lists the newer supported lines to move to, with 10.11 offered first (Q1) and later lines flagged as skipping lines.
+  - `inventory.rs` is the check.
+- **The check never connects to MariaDB** (user decision). It reads:
+  - the version banner;
+  - the service's `--defaults-file`;
+  - `my.ini`, refusing `!include`, version groups, `plugin-load`, encryption, `wsrep`, a host-name bind, and a basedir or datadir outside `mysql`;
+  - the data folder's file names and sizes, which give database and InnoDB/MyISAM/Aria counts and the non-InnoDB bytes behind the `mariabackup` pause estimate;
+  - the extra items in `mysql` that will be carried over;
+  - leftover `mysql-previous/incoming/failed-*` folders;
+  - the newest backup manifest.
+- **The downgrade blocker** is a Blocker in the audit, a Fail in the automatic upgrade's pre-flight and a Blocker in the cutover gates. The audit also warns when the installed line is end of life or near it, as it does for PHP. The `sys` filter already existed in `discover.rs`.
+- **Front ends:** CLI `mariadb check`, Tauri `mariadb_check`, and GUI page "Check MariaDB" behind the now-enabled MariaDB card. `component_versions` uses the shared banner parser.
+- **Not in M1:** refreshing the support table from the REST API. That goes with M2's online release list.
+- **Run against `D:\xampp` read-only:** 10.4.32, end of life, service `mysql` with this install's `my.ini`, 92 databases (415 InnoDB, 2,145 MyISAM and 24 Aria tables), `data-staging-backup` listed as carried over, no blockers.
+
 ## 1. Short answer
 
 Add a mode, **Update MariaDB only**. It replaces the MariaDB programs in an existing XAMPP install with a newer official build from mariadb.org, carries over `my.ini`, upgrades the data in place with `mariadb-upgrade`, and leaves Apache, PHP, phpMyAdmin and the sites alone. Downtime is the database being stopped while the data is copied and upgraded: about a minute for this install's 433 MB.
@@ -319,7 +338,7 @@ Changed elsewhere: `services` (a MariaDB-only resolver, `resolve_production_mari
 | | What | Proof |
 |---|---|---|
 | **M0** | **Done 2026-10-31 (§0.1)**; the production `mariabackup` read was dropped. Research, no code: per target line, whether the zip keeps `mysqld.exe` and `mysql*.exe`; run XAMPP's stock 10.4 `my.ini` through each new `mysqld --help --verbose`; a real 10.4.32 → 10.11 / 11.4 / 11.8 / 12.3 upgrade on a copy of this machine's data (direct jump, `mariadb-upgrade`), timed; `mariabackup` from 10.4.32 against this data and how long the non-InnoDB lock lasts; the app's client options against an 11.4+ server; `mariadb-migrate-config-file`. Record in this file. | Notes here |
-| **M1** | `mariadb check` (CLI and GUI page 1), parsed version, support table, `sys` filter, downgrade blocker in audit and pre-flight. | Unit tests; run against `D:\xampp` read-only |
+| **M1** | **Done 2026-10-31.** `mariadb check` (CLI and GUI page 1), parsed version, support table, `sys` filter, downgrade blocker in audit and pre-flight. | Unit tests; run against `D:\xampp` read-only |
 | **M2** | Release list, pin, download, verify, extract. | Unit tests; hash-mismatch test |
 | **M3** | Prepare: folder, `my.ini`, rehearsal on 3307, marker with hashes. | Prepare against a test instance with MariaDB (§5.7) here; the real-service prepare runs on the VM (M6). Never against `D:\xampp`. |
 | **M4** | Switch, rollback (`--dump-first`), recover, finalize; test instances with MariaDB. | Test instance: patch update, line jump, forced failure after the swap (corrupt `mariadb-upgrade.exe` in the prepared folder), a crash during the copy, manual rollback |

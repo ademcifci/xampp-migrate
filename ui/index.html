@@ -83,8 +83,8 @@
           <li class="card mode-choice">
             <h3>MariaDB</h3>
             <p id="parts-mariadb-version">Installed version not checked.</p>
-            <p>MariaDB updates will be available in a later build. Your database stays as it is.</p>
-            <button type="button" class="secondary" disabled>MariaDB update unavailable</button>
+            <p>Check support dates, the service, my.ini and your data folder. Updating comes in a later build.</p>
+            <button type="button" id="mode-mariadb" class="secondary">Check MariaDB</button>
           </li>
           <li class="card mode-choice">
             <h3>phpMyAdmin</h3>
@@ -93,6 +93,29 @@
             <button type="button" id="mode-phpmyadmin" class="secondary">Check phpMyAdmin</button>
           </li>
         </ul>
+      </main>
+    </div>
+
+    <div class="app narrow-app" id="mariadb-app" hidden>
+      <header class="app-header">
+        <div class="brand"><h1>XAMPP Migrate</h1><p class="subtitle">Update MariaDB</p></div>
+        <button type="button" id="mariadb-change-mode" class="secondary">Change mode</button>
+      </header>
+      <main id="mariadb-main" class="auto-main">
+        <section class="card auto-card" aria-labelledby="mariadb-title">
+          <h2 id="mariadb-title" class="page-title" tabindex="-1">Check MariaDB</h2>
+          <p>This check reads files and the server's version only. It doesn't connect to MariaDB or change anything.</p>
+          <progress id="mariadb-progress" aria-label="Check in progress" hidden></progress>
+          <p id="mariadb-status" role="status" aria-live="polite" tabindex="-1"></p>
+          <div id="mariadb-error" class="error-summary" tabindex="-1" hidden></div>
+          <dl id="mariadb-summary"></dl>
+          <h3 id="mariadb-findings-title">Findings</h3>
+          <ul id="mariadb-findings" aria-labelledby="mariadb-findings-title"></ul>
+          <h3 id="mariadb-targets-title">Versions you can move to</h3>
+          <ul id="mariadb-targets" aria-labelledby="mariadb-targets-title"></ul>
+          <p>Updating MariaDB isn't available in this build yet. Your database stays as it is.</p>
+          <button type="button" id="mariadb-check" class="secondary">Check again</button>
+        </section>
       </main>
     </div>
 

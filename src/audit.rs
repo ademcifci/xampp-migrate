@@ -27,6 +27,10 @@ pub fn run_audit_with_password(
             if let Some(message) = crate::phpmyadmin_update::inventory::downgrade_warning(&install.root, &entry.path().join("xampp")) {
                 findings.push(Finding { severity: FindingSeverity::Warn, area: "phpmyadmin".into(), message });
             }
+            if let Some(message) = crate::mariadb_update::downgrade_blocker(&install.root, &entry.path().join("xampp")) {
+                findings.push(Finding { severity: FindingSeverity::Blocker, area: "mysql".into(), message });
+                workflow.blockers.push("Staged MariaDB is older than the installed one".into());
+            }
         }
     }
 
@@ -88,6 +92,26 @@ pub fn run_audit_with_password(
             severity: FindingSeverity::Warn,
             area: "php".into(),
             message: format!("{note} Use Update PHP only to install a fixed PHP without a full upgrade."),
+        });
+    }
+
+    // A warning for the same reason as PHP's: the full upgrade's newest XAMPP
+    // brings the same end-of-life MariaDB 10.4.
+    if let Some(note) = install
+        .mysql
+        .as_ref()
+        .and_then(|m| match crate::mariadb_update::parse_banner(&m.version_hint)? {
+            crate::mariadb_update::ServerBanner::MariaDb { version } => Some(version),
+            crate::mariadb_update::ServerBanner::MySql { .. } => None,
+        })
+        .and_then(|v| {
+            crate::mariadb_update::support::support_note(&v, work_root, chrono::Local::now().date_naive())
+        })
+    {
+        findings.push(Finding {
+            severity: FindingSeverity::Warn,
+            area: "mysql".into(),
+            message: format!("{note} Use Update MariaDB only to install a supported MariaDB without a full upgrade."),
         });
     }
 

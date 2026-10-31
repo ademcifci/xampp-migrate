@@ -1367,6 +1367,78 @@ async function testPhpCheck(browser) {
   await page.close();
 }
 
+async function testMariaDbCheck(browser) {
+  console.log("MariaDB check: read-only report, targets, blockers, errors, back navigation");
+  const page = await browser.newPage({ viewport: { width: 1000, height: 900 } });
+  await withMockedTauri(page, async (cmd, _args, state) => {
+    switch (cmd) {
+      case "get_settings": return {
+        work_root: "D:\\xampp-migrate-work", xampp_root: "D:\\xampp", staged_version: "8.2.12",
+        rollback_root: "", allow_partial_backup: false, backup_databases: [], backup_exclude_databases: [],
+        skip_file_copy: false, stage_archive_path: "", skip_stage_backup_check: false,
+        service_backup_names: [], allow_production_cutover: false, allow_production_readonly_access: false,
+      };
+      case "component_versions": return { php: "8.2.12", mariadb: "10.4.32", phpmyadmin: "5.2.1" };
+      case "mariadb_check": {
+        // The handler runs inside the page, so its data can't come from a closure.
+        const report = (blocked) => ({
+          installed_version: "10.4.32",
+          support: { status: "end_of_life", line: "10.4", ended: "2024-06-18" },
+          support_recorded: "2026-10-31",
+          targets: [
+            { line: "10.11", end_of_life: "2028-02-16", default: true, skips_lines: false },
+            { line: "11.8", end_of_life: "2030-02-13", default: false, skips_lines: true },
+          ],
+          service: { name: "mysql", state: "Running", uses_install_my_ini: true },
+          my_ini: "D:\\xampp\\mysql\\bin\\my.ini", port: 3306,
+          data: { path: "D:\\xampp\\mysql\\data", bytes: 439234094, free_bytes: 1281657896960, databases: 92,
+            innodb_tables: 415, myisam_tables: 2145, aria_tables: 24, non_innodb_bytes: 113019407 },
+          latest_backup: null,
+          update_supported: !blocked,
+          findings: blocked
+            ? [{ level: "blocker", message: "my.ini uses !include or !includedir." }]
+            : [{ level: "warning", message: "MariaDB 10.4 stopped getting security fixes on 2024-06-18." }],
+        });
+        state.checks = (state.checks || 0) + 1;
+        if (state.failCheck) throw "the work folder and production folder must not overlap";
+        return report(!!state.blocked);
+      }
+      case "cutover_wizard_list_steps": return [];
+      default: return null;
+    }
+  }, {});
+  await page.goto(BASE_URL, { waitUntil: "networkidle" });
+  await page.click("#mode-parts");
+  await page.waitForTimeout(200);
+  check("MariaDB card is available", await page.isEnabled("#mode-mariadb"));
+  await page.click("#mode-mariadb");
+  await page.waitForTimeout(200);
+  check("MariaDB page title set", (await page.title()).startsWith("Check MariaDB"));
+  check("finished check moves focus to its status", (await focusedId(page)) === "mariadb-status");
+  const summary = await page.textContent("#mariadb-summary");
+  check("summary shows version and end of life", summary.includes("10.4.32") && summary.includes("Ended 2024-06-18"));
+  check("summary shows table counts from files", summary.includes("2145 MyISAM") && summary.includes("92:"));
+  check("summary says there's no backup yet", summary.includes("None in the work folder"));
+  const targets = await page.textContent("#mariadb-targets");
+  check("targets recommend 10.11 and flag line skips", targets.includes("MariaDB 10.11") && targets.includes("recommended") && targets.includes("skips one or more lines"));
+  check("findings are labelled by level", (await page.textContent("#mariadb-findings")).startsWith("Warning:"));
+  check("page says updating isn't available yet", (await page.textContent("#mariadb-main")).includes("isn't available in this build yet"));
+  await page.evaluate(() => { window.__mockState.blocked = true; });
+  await page.click("#mariadb-check");
+  await page.waitForTimeout(200);
+  check("blocked check asks to resolve Needs attention", (await page.textContent("#mariadb-status")).includes("Needs attention") && (await page.textContent("#mariadb-findings")).includes("Needs attention: my.ini"));
+  await page.evaluate(() => { window.__mockState.failCheck = true; });
+  await page.click("#mariadb-check");
+  await page.waitForTimeout(200);
+  check("check error is shown and focused", await page.isVisible("#mariadb-error") && (await focusedId(page)) === "mariadb-error");
+  check("failed check clears stale results", (await page.textContent("#mariadb-summary")) === "");
+  check("Check again is usable after an error", await page.isEnabled("#mariadb-check"));
+  await page.click("#mariadb-change-mode");
+  await page.waitForTimeout(200);
+  check("Change mode returns to the component chooser", (await focusedId(page)) === "parts-title" && await page.isHidden("#mariadb-app"));
+  await page.close();
+}
+
 async function testComponentChooserAndPhpMyAdmin(browser) {
   console.log("Component chooser and phpMyAdmin: read-only check, releases, errors, back navigation");
   const page = await browser.newPage({ viewport: { width: 1000, height: 900 } });
@@ -2526,6 +2598,7 @@ async function main() {
       await testFinalizeDeletingOldInstall(browser);
       await testAutoRollbackAndRecovery(browser);
       await testPhpCheck(browser);
+      await testMariaDbCheck(browser);
       await testComponentChooserAndPhpMyAdmin(browser);
       await testPhpMyAdminProgressVisibility(browser);
       await testPhpMyAdminLifecycle(browser);
