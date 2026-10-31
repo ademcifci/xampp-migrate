@@ -163,7 +163,7 @@ pub struct SwitchReport {
 }
 
 /// Runs a client from `<root>\mysql\bin` against the install's own endpoint.
-fn sql(root: &Path, exe: &str, password: Option<&str>, args: &[&str]) -> Result<String> {
+pub(crate) fn sql(root: &Path, exe: &str, password: Option<&str>, args: &[&str]) -> Result<String> {
     let mut command = crate::platform::command(root.join("mysql").join("bin").join(exe));
     let _defaults = crate::production_endpoints::configure_client(&mut command, root, password)?;
     command.args(args);

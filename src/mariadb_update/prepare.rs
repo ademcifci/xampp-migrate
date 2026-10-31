@@ -397,6 +397,32 @@ pub(crate) fn run(command: &mut Command) -> Result<String> {
     }
 }
 
+/// Runs mariabackup. Its output is a long log, so a failure reports only its
+/// error lines; the whole output goes to the diagnostic log.
+fn run_mariabackup(command: &mut Command) -> Result<()> {
+    let out = command.stdin(Stdio::null()).output().map_err(|e| MigrateError::ToolMissing(e.to_string()))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let text = String::from_utf8_lossy(&out.stderr);
+    crate::diagnostics::record("mariabackup_failed", "mariadb_prepare", &text);
+    Err(MigrateError::Other(mariabackup_errors(&text)))
+}
+
+/// `[ERROR]` and `FATAL ERROR` lines without their prefixes, else the last few lines.
+fn mariabackup_errors(text: &str) -> String {
+    let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    let errors: Vec<&str> = lines
+        .iter()
+        .filter_map(|l| l.split_once("[ERROR] ").or_else(|| l.split_once("FATAL ERROR: ")).map(|(_, rest)| rest.trim()))
+        .collect();
+    if errors.is_empty() {
+        lines[lines.len().saturating_sub(4)..].join(" | ")
+    } else {
+        errors.join(" | ")
+    }
+}
+
 fn log_tail(log: &Path, from: u64) -> String {
     let text = std::fs::read(log).ok().map(|b| String::from_utf8_lossy(&b[(from as usize).min(b.len())..]).into_owned()).unwrap_or_default();
     let errors: Vec<&str> = text.lines().filter(|l| l.contains("[ERROR]")).collect();
@@ -484,18 +510,19 @@ fn rehearse(root: &Path, work: &Path, prepared: &Path, prepared_ini: &str, optio
         // a. The copy, by the running server's own mariabackup.
         progress("Copying your databases with mariabackup (writes to MyISAM/Aria tables pause briefly)");
         let source_ini = root.join("mysql").join("bin").join("my.ini");
-        let backup_ini = dir.join("backup.ini");
-        let mut text = std::fs::read_to_string(&source_ini)?;
-        if let Some(password) = options.root_password {
-            text.push_str(&format!("\n[mariabackup]\npassword={}\n", password.replace('\n', "")));
-        }
-        std::fs::write(&backup_ini, &text)?;
+        // mariabackup reads one --defaults-file, so a password goes in a temp
+        // copy of my.ini (removed on drop, never in the work folder).
+        let with_password = options
+            .root_password
+            .map(|password| MysqlClientDefaults::write_group(&std::fs::read_to_string(&source_ini)?, "mariabackup", password))
+            .transpose()?;
+        let backup_ini = with_password.as_ref().map_or(source_ini.as_path(), |f| f.path());
         let started = Instant::now();
         let source_port = crate::production_endpoints::parse_mariadb_endpoint(root).port;
-        let backup = run(crate::platform::command(old_bin.join("mariabackup.exe"))
+        let backup = run_mariabackup(crate::platform::command(old_bin.join("mariabackup.exe"))
             .arg(format!("--defaults-file={}", backup_ini.display()))
             .args(["--backup", &format!("--target-dir={}", data.display()), "--protocol=tcp", "--host=127.0.0.1", &format!("--port={source_port}"), "--user=root"]));
-        let _ = std::fs::remove_file(&backup_ini);
+        drop(with_password);
         backup.map_err(|e| MigrateError::GateBlocked(format!("mariabackup couldn't copy the data: {e}")))?;
         progress("Preparing the copy");
         run(crate::platform::command(old_bin.join("mariabackup.exe")).args(["--prepare", &format!("--target-dir={}", data.display())]))
@@ -671,6 +698,21 @@ mod tests {
             sys.sys_config                                     OK\n";
         let errors: Vec<_> = table_errors(out).into_iter().collect();
         assert_eq!(errors, ["legacy.broken", "shop.orders"]);
+    }
+
+    #[test]
+    fn mariabackup_failures_report_only_their_error_lines() {
+        // Verbatim (shortened) from a 10.4.11 run on 2026-10-31.
+        let out = "[00] 2026-11-01 00:20:22 Connecting to MySQL server host: 127.0.0.1, user: root, password: set, port: 3306\n\
+            [00] 2026-11-01 00:20:22 Using server version 10.4.11-MariaDB\n\
+            2026-11-01  0:20:22 0 [Warning] InnoDB: Allocated tablespace ID 30 for 2020_recreateweb/wp_commentmeta, old maximum was 0\n\
+            2026-11-01  0:20:22 0 [ERROR] InnoDB: Attempted to open a previously opened tablespace. Previous tablespace a11ybytes2017/bytes_options at filepath: .\\a11ybytes2017\\bytes_options.ibd uses space ID: 475. Cannot open filepath: .\\amm\\assessments.ibd which uses the same space ID.\n\
+            [00] FATAL ERROR: 2026-11-01 00:20:22 Failed to not validate first page of the file amm/assessments, error 42\n";
+        assert_eq!(
+            mariabackup_errors(out),
+            "InnoDB: Attempted to open a previously opened tablespace. Previous tablespace a11ybytes2017/bytes_options at filepath: .\\a11ybytes2017\\bytes_options.ibd uses space ID: 475. Cannot open filepath: .\\amm\\assessments.ibd which uses the same space ID. | 2026-11-01 00:20:22 Failed to not validate first page of the file amm/assessments, error 42"
+        );
+        assert_eq!(mariabackup_errors("a\nb\n\nc\nd\ne\n"), "b | c | d | e");
     }
 
     #[test]

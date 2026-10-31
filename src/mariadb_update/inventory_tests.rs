@@ -180,3 +180,35 @@ fn defaults_file_parsing() {
     assert!(same_path(Path::new("d:/xampp/mysql/bin/my.ini"), Path::new(r"D:\XAMPP\mysql\bin\my.ini")));
     assert!(!same_path(Path::new(r"D:\xampp\mysql"), Path::new(r"D:\xampp\mysql2")));
 }
+
+/// An `.ibd` whose first page names tablespace `id` in both header fields.
+fn ibd_with_space_id(id: u32) -> Vec<u8> {
+    let mut page = vec![0u8; 16384];
+    page[34..38].copy_from_slice(&id.to_be_bytes());
+    page[38..42].copy_from_slice(&id.to_be_bytes());
+    page
+}
+
+#[test]
+fn ibd_files_sharing_a_tablespace_id_block_preparing() {
+    let f = Fixture::new();
+    assert!(blockers(&f.inspect()).is_empty(), "zero-filled files carry no ID");
+    for dir in ["a11ybytes2017", "amm"] {
+        std::fs::create_dir_all(f.root.join("mysql/data").join(dir)).unwrap();
+    }
+    std::fs::write(f.root.join("mysql/data/a11ybytes2017/bytes_options.ibd"), ibd_with_space_id(475)).unwrap();
+    std::fs::write(f.root.join("mysql/data/wp/wp_posts.ibd"), ibd_with_space_id(30)).unwrap();
+    assert!(blockers(&f.inspect()).is_empty(), "distinct IDs are fine");
+
+    std::fs::write(f.root.join("mysql/data/amm/assessments.ibd"), ibd_with_space_id(475)).unwrap();
+    let report = f.inspect();
+    let b = blockers(&report);
+    assert_eq!(b.len(), 1, "{b:?}");
+    assert!(b[0].contains(r"a11ybytes2017\bytes_options.ibd and amm\assessments.ibd (ID 475)"), "{}", b[0]);
+    assert!(b[0].contains("repair-tablespaces"), "{}", b[0]);
+    assert_eq!(report.tablespace_clashes, [super::super::tablespaces::Clash {
+        space_id: 475,
+        files: vec![r"a11ybytes2017\bytes_options.ibd".into(), r"amm\assessments.ibd".into()],
+    }]);
+    assert!(!report.update_supported);
+}

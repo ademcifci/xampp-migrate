@@ -8,7 +8,7 @@ use xampp_migrate::autopilot::{self, AutopilotInputs, AutopilotRun, Secrets};
 use xampp_migrate::config_diff::ConfigDifferences;
 use xampp_migrate::cutover_wizard::{ensure_session, ProductionAuthorization};
 
-use crate::commands::{map_err, run_job};
+use crate::commands::{map_err, off_ui_thread, run_job};
 use crate::settings_store;
 use crate::state::AppState;
 
@@ -23,7 +23,12 @@ fn secrets(db_password: Option<String>) -> Secrets {
 /// Starting values for the input pages, from the saved settings and
 /// auto-detection.
 #[tauri::command]
-pub fn autopilot_suggest_inputs(state: State<AppState>) -> AutopilotInputs {
+pub async fn autopilot_suggest_inputs(app: AppHandle) -> Result<AutopilotInputs, String> {
+    // Auto-detection can ask Windows for its services.
+    off_ui_thread(&app, suggest_inputs).await
+}
+
+fn suggest_inputs(state: &AppState) -> AutopilotInputs {
     let s = state.settings.lock().unwrap().clone();
     let production_root = s
         .xampp_root
@@ -264,8 +269,8 @@ pub async fn autopilot_finalize(
 
 /// The run in the current work folder, if any: drives the Resume page.
 #[tauri::command]
-pub fn autopilot_get_run(state: State<AppState>) -> Result<Option<AutopilotRun>, String> {
-    autopilot::load_run(&state.work_root()).map_err(map_err)
+pub async fn autopilot_get_run(app: AppHandle) -> Result<Option<AutopilotRun>, String> {
+    off_ui_thread(&app, |state| autopilot::load_run(&state.work_root()).map_err(map_err)).await?
 }
 
 /// Saves the run's folders and version as the app settings, so the next
@@ -359,11 +364,12 @@ pub async fn autopilot_continue_after_tests(
 /// The report Assembly preview writes: what the new install won't carry
 /// over from the current one.
 #[tauri::command]
-pub fn autopilot_config_differences(state: State<AppState>) -> Result<Option<serde_json::Value>, String> {
-    let path = state
-        .work_root()
-        .join("cutover-wizard")
-        .join("config-differences.json");
+pub async fn autopilot_config_differences(app: AppHandle) -> Result<Option<serde_json::Value>, String> {
+    off_ui_thread(&app, |state| config_differences(&state.work_root())).await?
+}
+
+fn config_differences(work_root: &Path) -> Result<Option<serde_json::Value>, String> {
+    let path = work_root.join("cutover-wizard").join("config-differences.json");
     if !path.is_file() {
         return Ok(None);
     }

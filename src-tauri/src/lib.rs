@@ -57,6 +57,8 @@ pub fn run() {
             mariadb_update_commands::mariadb_prepare,
             mariadb_update_commands::mariadb_prepared,
             mariadb_update_commands::mariadb_switch,
+            mariadb_update_commands::mariadb_tablespace_plan,
+            mariadb_update_commands::mariadb_tablespace_repair,
             mariadb_update_commands::mariadb_rollback,
             mariadb_update_commands::mariadb_finalize,
             commands::get_settings,

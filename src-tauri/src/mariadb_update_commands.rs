@@ -4,7 +4,7 @@
 //! stored.
 use std::path::PathBuf;
 use tauri::{AppHandle, State};
-use xampp_migrate::mariadb_update::{inventory, prepare, release, switch};
+use xampp_migrate::mariadb_update::{inventory, prepare, release, switch, tablespaces};
 
 use crate::commands::{map_err, run_job};
 use crate::state::AppState;
@@ -117,6 +117,47 @@ pub async fn mariadb_switch(
             auto_rollback,
             allow_production_writes: true,
             root_password: password.as_deref().filter(|p| !p.is_empty()),
+        })
+        .map_err(map_err)
+    })
+    .await
+}
+
+/// What the repair would do with each file that shares a tablespace ID: asks
+/// the running server which file it uses. Reads only.
+#[tauri::command]
+pub async fn mariadb_tablespace_plan(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    password: Option<String>,
+) -> Result<tablespaces::RepairPlan, String> {
+    let root = state.xampp_root();
+    run_job(app, &state, move || {
+        tablespaces::plan(root.as_deref(), password.as_deref().filter(|p| !p.is_empty())).map_err(map_err)
+    })
+    .await
+}
+
+/// Repairs the files the person looked at (`expected`, from the plan). Same
+/// confirmation as the switch; refuses if the files changed since.
+#[tauri::command]
+pub async fn mariadb_tablespace_repair(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    typed_path: String,
+    password: Option<String>,
+    expected: Vec<tablespaces::PlannedFile>,
+) -> Result<tablespaces::RepairReport, String> {
+    let work = state.work_root();
+    let root = install_root(&state, &work)?;
+    xampp_migrate::component_swap::confirm_typed_root(&typed_path, &root).map_err(map_err)?;
+    run_job(app, &state, move || {
+        tablespaces::repair(&tablespaces::RepairOptions {
+            xampp_root: Some(&root),
+            work_root: &work,
+            root_password: password.as_deref().filter(|p| !p.is_empty()),
+            allow_production_writes: true,
+            expected: &expected,
         })
         .map_err(map_err)
     })

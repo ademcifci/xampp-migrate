@@ -2,7 +2,7 @@ use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use xampp_migrate::jobs::{with_job, JobControl};
 use tauri_plugin_dialog::DialogExt;
 
@@ -77,6 +77,19 @@ pub(crate) async fn run_job<T: Send + 'static>(
         Err(error) => xampp_migrate::diagnostics::record("job_failed", operation, error),
     }
     result
+}
+
+/// Runs `f` on a blocking worker instead of the window's thread (where Tauri
+/// runs commands that aren't `async`). For reads of the disk or of other
+/// programs that aren't a job: no progress and no cancelling.
+pub(crate) async fn off_ui_thread<T: Send + 'static>(
+    app: &AppHandle,
+    f: impl FnOnce(&AppState) -> T + Send + 'static,
+) -> Result<T, String> {
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || f(&app.state::<AppState>()))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 pub(crate) fn require_no_background_job(state: &AppState) -> Result<(), String> {
@@ -488,10 +501,13 @@ pub async fn run_backup_cmd(
 }
 
 #[tauri::command]
-pub fn run_latest_backup_path(state: State<AppState>) -> Result<Option<String>, String> {
-    Ok(latest_backup_dir(&state.work_root())
-        .map_err(|e| e.to_string())?
-        .map(|p| p.display().to_string()))
+pub async fn run_latest_backup_path(app: AppHandle) -> Result<Option<String>, String> {
+    off_ui_thread(&app, |state| {
+        Ok(latest_backup_dir(&state.work_root())
+            .map_err(|e| e.to_string())?
+            .map(|p| p.display().to_string()))
+    })
+    .await?
 }
 
 #[tauri::command]
@@ -536,9 +552,12 @@ pub async fn run_stage_cmd(
 }
 
 #[tauri::command]
-pub fn list_known_releases(state: State<AppState>) -> Result<serde_json::Value, String> {
-    let releases = xampp_migrate::release::load_known_releases(&state.work_root());
-    serde_json::to_value(&releases).map_err(|e| e.to_string())
+pub async fn list_known_releases(app: AppHandle) -> Result<serde_json::Value, String> {
+    off_ui_thread(&app, |state| {
+        let releases = xampp_migrate::release::load_known_releases(&state.work_root());
+        serde_json::to_value(&releases).map_err(|e| e.to_string())
+    })
+    .await?
 }
 
 #[tauri::command]
@@ -923,21 +942,33 @@ pub struct CutoverPolicyResult {
 }
 
 /// Read-only: cutover gates plus why full automated cutover is not offered.
+/// A job like `run_cutover_gates`: the gates hash every database export.
 #[tauri::command]
-pub fn cutover_automation_policy_cmd(state: State<AppState>) -> Result<CutoverPolicyResult, String> {
-    let report = cutover_automation_policy(&cutover_opts(&state)?).map_err(map_err)?;
-    Ok(CutoverPolicyResult {
-        decision: report.decision,
-        blockers: report.blockers,
-        report_path: report.report_path.display().to_string(),
-        automation_message: "Production cutover is not automated in one click. Use the cutover wizard or automatic upgrade mode to run guarded steps, or follow cutover-plan.json manually.".into(),
+pub async fn cutover_automation_policy_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<CutoverPolicyResult, String> {
+    let opts = cutover_opts(&state)?;
+    run_job(app, &state, move || {
+        let report = cutover_automation_policy(&opts).map_err(map_err)?;
+        Ok(CutoverPolicyResult {
+            decision: report.decision,
+            blockers: report.blockers,
+            report_path: report.report_path.display().to_string(),
+            automation_message: "Production cutover is not automated in one click. Use the cutover wizard or automatic upgrade mode to run guarded steps, or follow cutover-plan.json manually.".into(),
+        })
     })
+    .await
 }
 
+/// Without a configured XAMPP folder this runs discovery (services, maybe the database).
 #[tauri::command]
-pub fn suggest_rollback_path(state: State<AppState>) -> Result<String, String> {
-    let prod = production_root(&state)?;
-    Ok(xampp_migrate::default_rollback_root(&prod).display().to_string())
+pub async fn suggest_rollback_path(app: AppHandle) -> Result<String, String> {
+    off_ui_thread(&app, |state| {
+        let prod = production_root(state)?;
+        Ok(xampp_migrate::default_rollback_root(&prod).display().to_string())
+    })
+    .await?
 }
 
 fn wizard_ctx_from_parts(
@@ -984,20 +1015,23 @@ fn step_response(
 }
 
 #[tauri::command]
-pub fn cutover_wizard_list_steps(state: State<AppState>) -> Vec<xampp_migrate::cutover_wizard::StepDescription> {
-    let ctx = wizard_ctx(&state);
-    let (writes, reads) = resolved_access(&state, &ctx);
-    list_step_descriptions(writes, reads)
+pub async fn cutover_wizard_list_steps(
+    app: AppHandle,
+) -> Result<Vec<xampp_migrate::cutover_wizard::StepDescription>, String> {
+    off_ui_thread(&app, |state| {
+        let ctx = wizard_ctx(state);
+        let (writes, reads) = resolved_access(state, &ctx);
+        list_step_descriptions(writes, reads)
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn cutover_wizard_get_session(
-    state: State<AppState>,
-) -> Result<Option<serde_json::Value>, String> {
-    let work = state.work_root();
-    Ok(load_session(&work).map(|s| {
-        serde_json::to_value(&s).unwrap_or(serde_json::Value::Null)
-    }))
+pub async fn cutover_wizard_get_session(app: AppHandle) -> Result<Option<serde_json::Value>, String> {
+    off_ui_thread(&app, |state| {
+        load_session(&state.work_root()).map(|s| serde_json::to_value(&s).unwrap_or(serde_json::Value::Null))
+    })
+    .await
 }
 
 #[tauri::command]
@@ -1107,8 +1141,8 @@ pub fn cutover_wizard_revoke_authorization(state: State<AppState>) -> serde_json
 }
 
 #[tauri::command]
-pub fn cutover_wizard_get_health_probe_urls(state: State<AppState>) -> Vec<String> {
-    xampp_migrate::health::configured_health_probe_urls(&state.work_root())
+pub async fn cutover_wizard_get_health_probe_urls(app: AppHandle) -> Result<Vec<String>, String> {
+    off_ui_thread(&app, |state| xampp_migrate::health::configured_health_probe_urls(&state.work_root())).await
 }
 
 #[tauri::command]
@@ -1161,9 +1195,12 @@ pub async fn cutover_wizard_write_profile(
 }
 
 #[tauri::command]
-pub fn work_root_lock_status(state: State<AppState>) -> Result<serde_json::Value, String> {
-    let rows = xampp_migrate::work_root_guard::work_root_lock_status(&state.work_root());
-    serde_json::to_value(&rows).map_err(|e| e.to_string())
+pub async fn work_root_lock_status(app: AppHandle) -> Result<serde_json::Value, String> {
+    off_ui_thread(&app, |state| {
+        let rows = xampp_migrate::work_root_guard::work_root_lock_status(&state.work_root());
+        serde_json::to_value(&rows).map_err(|e| e.to_string())
+    })
+    .await?
 }
 
 #[tauri::command]

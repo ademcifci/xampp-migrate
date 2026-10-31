@@ -69,6 +69,8 @@ pub struct CheckReport {
     pub extra_items: Vec<ExtraItem>,
     /// `mysql-previous-*`, `mysql-incoming-*` and `mysql-failed-*` folders.
     pub leftovers: Vec<String>,
+    /// `.ibd` files sharing a tablespace ID (`tablespaces.rs`).
+    pub tablespace_clashes: Vec<super::tablespaces::Clash>,
     pub latest_backup: Option<BackupSummary>,
     pub update_supported: bool,
     pub findings: Vec<Finding>,
@@ -105,6 +107,7 @@ pub fn inspect(
         data: None,
         extra_items: Vec::new(),
         leftovers: Vec::new(),
+        tablespace_clashes: Vec::new(),
         latest_backup: latest_backup(work_root),
         update_supported: false,
         findings: Vec::new(),
@@ -275,12 +278,18 @@ impl CheckReport {
                 })
                 .count();
         }
+        let mut space_ids: std::collections::BTreeMap<u32, Vec<String>> = Default::default();
         for entry in walkdir::WalkDir::new(&path).into_iter().flatten().filter(|e| e.file_type().is_file()) {
             let bytes = entry.metadata().map(|m| m.len()).unwrap_or(0);
             data.bytes += bytes;
             let ext = entry.path().extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
             match ext.as_str() {
-                "ibd" => data.innodb_tables += 1,
+                "ibd" => {
+                    data.innodb_tables += 1;
+                    if let (Some(id), Ok(rel)) = (super::tablespaces::ibd_space_id(entry.path()), entry.path().strip_prefix(&path)) {
+                        space_ids.entry(id).or_default().push(rel.display().to_string());
+                    }
+                }
                 "myd" => data.myisam_tables += 1,
                 "mad" => data.aria_tables += 1,
                 _ => {}
@@ -288,6 +297,10 @@ impl CheckReport {
             if matches!(ext.as_str(), "myd" | "myi" | "mad" | "mai") {
                 data.non_innodb_bytes += bytes;
             }
+        }
+        self.tablespace_clashes = super::tablespaces::clashes_from(space_ids);
+        if let Some(message) = super::tablespaces::clashes_message(&self.tablespace_clashes) {
+            self.add(Level::Blocker, message);
         }
         if let Some(free) = data.free_bytes {
             let needed = data.bytes + FREE_SPACE_MARGIN;

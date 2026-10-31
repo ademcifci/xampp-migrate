@@ -113,6 +113,33 @@
           <ul id="mariadb-findings" aria-labelledby="mariadb-findings-title"></ul>
           <button type="button" id="mariadb-check" class="secondary">Check again</button>
 
+          <section id="mariadb-tablespaces" hidden aria-labelledby="mariadb-tablespaces-title">
+            <h3 id="mariadb-tablespaces-title" tabindex="-1">Repair files that share an ID</h3>
+            <p>Some InnoDB files in your data folder share a tablespace ID, so preparing can't copy your databases. Usually one file in each group was copied in from another install, and its table can't be opened now.</p>
+            <p>Looking at the files asks MariaDB which file it uses for each table. Nothing changes until you choose Repair.</p>
+            <label for="mariadb-tablespaces-password">MariaDB root password (leave empty if root has none)</label>
+            <input id="mariadb-tablespaces-password" type="password" autocomplete="off" spellcheck="false" />
+            <p>The password is used for this step only and cleared when it starts.</p>
+            <button type="button" id="mariadb-tablespaces-look" class="secondary">Look at the files</button>
+            <div id="mariadb-tablespaces-plan" hidden>
+              <h4 id="mariadb-tablespaces-plan-title" tabindex="-1">What the repair does</h4>
+              <ul id="mariadb-tablespaces-files" aria-labelledby="mariadb-tablespaces-plan-title"></ul>
+              <p id="mariadb-tablespaces-note"></p>
+              <div id="mariadb-tablespaces-confirm">
+                <label for="mariadb-tablespaces-root">Type your XAMPP folder to confirm</label>
+                <input id="mariadb-tablespaces-root" type="text" autocomplete="off" spellcheck="false" />
+                <label for="mariadb-tablespaces-repair-password">MariaDB root password (leave empty if root has none)</label>
+                <input id="mariadb-tablespaces-repair-password" type="password" autocomplete="off" spellcheck="false" />
+                <button type="button" id="mariadb-tablespaces-run">Repair the files</button>
+              </div>
+            </div>
+            <div id="mariadb-tablespaces-result" hidden>
+              <h4 id="mariadb-tablespaces-result-title" tabindex="-1">Repair finished</h4>
+              <ul id="mariadb-tablespaces-outcomes" aria-labelledby="mariadb-tablespaces-result-title"></ul>
+              <p id="mariadb-tablespaces-backup"></p>
+            </div>
+          </section>
+
           <section id="mariadb-versions" aria-labelledby="mariadb-targets-title">
             <h3 id="mariadb-targets-title" tabindex="-1">Versions you can move to</h3>
             <p>Downloading checks the official zip against both SHA-256 values mariadb.org publishes before it's trusted. Nothing in your XAMPP folder changes.</p>

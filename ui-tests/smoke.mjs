@@ -1393,6 +1393,7 @@ async function testMariaDbCheck(browser) {
           my_ini: "D:\\xampp\\mysql\\bin\\my.ini", port: 3306,
           data: { path: "D:\\xampp\\mysql\\data", bytes: 439234094, free_bytes: 1281657896960, databases: 92,
             innodb_tables: 415, myisam_tables: 2145, aria_tables: 24, non_innodb_bytes: 113019407 },
+          tablespace_clashes: [],
           latest_backup: null,
           update_supported: !blocked,
           findings: blocked
@@ -1439,6 +1440,84 @@ async function testMariaDbCheck(browser) {
   await page.close();
 }
 
+async function testMariaDbTablespaceRepair(browser) {
+  console.log("MariaDB check: files sharing a tablespace ID, look, confirm, repair, check again");
+  const page = await browser.newPage({ viewport: { width: 1000, height: 900 } });
+  await withMockedTauri(page, async (cmd, args, state) => {
+    const files = [
+      { file: "a11ybytes2017\\bytes_options.ibd", space_id: 475, bytes: 98304, table: "a11ybytes2017.bytes_options", server_space_id: 475, action: "keep", reason: "The server uses this file for a11ybytes2017.bytes_options. It stays as it is." },
+      { file: "amm\\assessments.ibd", space_id: 475, bytes: 114688, table: "amm.assessments", server_space_id: 912, action: "reimport", reason: "The server expects ID 912 for amm.assessments, so the table can't be opened now. The file is imported again under that ID, then checked." },
+    ];
+    switch (cmd) {
+      case "get_settings": return {
+        work_root: "D:\\xampp-migrate-work", xampp_root: "D:\\xampp", staged_version: "8.2.12",
+        rollback_root: "", allow_partial_backup: false, backup_databases: [], backup_exclude_databases: [],
+        skip_file_copy: false, stage_archive_path: "", skip_stage_backup_check: false,
+        service_backup_names: [], allow_production_cutover: false, allow_production_readonly_access: false,
+      };
+      case "component_versions": return { php: "8.2.12", mariadb: "10.4.32", phpmyadmin: "5.2.1" };
+      case "mariadb_status": return { xampp_root: "D:\\xampp", installed_version: "10.4.32", journal: null, previous_dirs: [], ready_versions: [], days_since_switch: null, error: null };
+      case "mariadb_list_releases": return { online: false, support_recorded: "2026-10-31", support_refreshed: false, lines: [] };
+      case "mariadb_check": {
+        state.checks = (state.checks || 0) + 1;
+        const clashed = !state.repaired;
+        return {
+          installed_version: "10.4.32", support: { status: "end_of_life", line: "10.4", ended: "2024-06-18" }, support_recorded: "2026-10-31",
+          targets: [{ line: "10.11", end_of_life: "2028-02-16", default: true, skips_lines: false }],
+          service: { name: "mysql", state: "Running", uses_install_my_ini: true }, my_ini: "D:\\xampp\\mysql\\bin\\my.ini", port: 3306,
+          data: null, latest_backup: null, update_supported: !clashed,
+          tablespace_clashes: clashed ? [{ space_id: 475, files: files.map((f) => f.file) }] : [],
+          findings: clashed ? [{ level: "blocker", message: "InnoDB files in mysql\\data share a tablespace ID." }] : [],
+        };
+      }
+      case "mariadb_tablespace_plan":
+        state.planArgs = args;
+        return { xampp_root: "D:\\xampp", server: "Windows service mysql", files, restart_needed: true };
+      case "mariadb_tablespace_repair":
+        state.repairArgs = args;
+        if (args.typedPath !== "D:\\xampp") throw "the typed folder doesn't match the XAMPP folder";
+        state.repaired = true;
+        return {
+          backup_dir: "D:\\xampp-migrate-work\\mariadb-tablespace-repairs\\20261101-010203", restarted: true, remaining: [],
+          outcomes: [{ file: "amm\\assessments.ibd", table: "amm.assessments", action: "reimport", done: true, detail: "Imported under the server's ID; CHECK TABLE reports OK." }],
+        };
+      case "cutover_wizard_list_steps": return [];
+      default: return null;
+    }
+  }, {});
+  await page.goto(BASE_URL, { waitUntil: "networkidle" });
+  await page.click("#mode-parts");
+  await page.waitForTimeout(200);
+  await page.click("#mode-mariadb");
+  await page.waitForTimeout(300);
+  check("the repair panel shows when files share an ID", await page.isVisible("#mariadb-tablespaces") && await page.isHidden("#mariadb-tablespaces-plan"));
+  await page.fill("#mariadb-tablespaces-password", "p#w");
+  await page.click("#mariadb-tablespaces-look");
+  await page.waitForTimeout(200);
+  const state = () => page.evaluate(() => window.__mockState);
+  check("looking sends the password and clears its field", (await state()).planArgs?.password === "p#w" && (await page.inputValue("#mariadb-tablespaces-password")) === "");
+  check("looking changes nothing", !(await state()).repairArgs);
+  const planText = await page.textContent("#mariadb-tablespaces-files");
+  check("each file says what happens to it", planText.includes("In use, kept") && planText.includes("Imported again under the server's ID") && planText.includes("expects ID 912"));
+  check("the restart is stated before repairing", (await page.textContent("#mariadb-tablespaces-note")).includes("restarts MariaDB once"));
+  check("the plan's heading takes focus", (await focusedId(page)) === "mariadb-tablespaces-plan-title");
+  await page.fill("#mariadb-tablespaces-root", "D:\\other");
+  await page.click("#mariadb-tablespaces-run");
+  await page.waitForTimeout(200);
+  check("a wrong folder is refused and shown", await page.isVisible("#mariadb-error") && (await page.textContent("#mariadb-error")).includes("doesn't match") && !(await state()).repaired);
+  await page.fill("#mariadb-tablespaces-root", "D:\\xampp");
+  await page.fill("#mariadb-tablespaces-repair-password", "p#w");
+  await page.click("#mariadb-tablespaces-run");
+  await page.waitForTimeout(300);
+  const s = await state();
+  check("the repair gets the files that were shown", s.repairArgs.expected.length === 2 && s.repairArgs.expected[1].action === "reimport" && s.repairArgs.password === "p#w");
+  check("the repair password field is cleared", (await page.inputValue("#mariadb-tablespaces-repair-password")) === "");
+  check("the result lists what happened and where the copies are", (await page.textContent("#mariadb-tablespaces-outcomes")).includes("amm.assessments: repaired") && (await page.textContent("#mariadb-tablespaces-backup")).includes("mariadb-tablespace-repairs"));
+  check("the check runs again and the blocker is gone", s.checks >= 2 && !(await page.textContent("#mariadb-findings")).includes("Needs attention"));
+  check("the result stays visible and takes focus", await page.isVisible("#mariadb-tablespaces-result") && (await focusedId(page)) === "mariadb-tablespaces-result-title");
+  await page.close();
+}
+
 async function testMariaDbUpdateFlow(browser) {
   console.log("MariaDB update: releases, pin, line-skip confirmation, prepare, task list, rollback, finalize, recovery");
   const handler = async (cmd, args, state) => {
@@ -1468,7 +1547,7 @@ async function testMariaDbUpdateFlow(browser) {
           { line: "11.8", end_of_life: "2030-02-13", default: false, skips_lines: true },
         ],
         service: { name: "mysql", state: "Running", uses_install_my_ini: true }, my_ini: "D:\\xampp\\mysql\\bin\\my.ini", port: 3306,
-        data: null, latest_backup: null, update_supported: true, findings: [],
+        data: null, tablespace_clashes: [], latest_backup: null, update_supported: true, findings: [],
       };
       case "mariadb_list_releases": return {
         online: !!args.online, support_recorded: "2026-10-31", support_refreshed: !!args.online,
@@ -2795,6 +2874,7 @@ async function main() {
       await testAutoRollbackAndRecovery(browser);
       await testPhpCheck(browser);
       await testMariaDbCheck(browser);
+      await testMariaDbTablespaceRepair(browser);
       await testMariaDbUpdateFlow(browser);
       await testComponentChooserAndPhpMyAdmin(browser);
       await testPhpMyAdminProgressVisibility(browser);

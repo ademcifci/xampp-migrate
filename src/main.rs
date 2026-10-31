@@ -333,6 +333,19 @@ enum MariaDbCommands {
     },
     /// Show the update journal, retained folders and prepared releases
     Status,
+    /// InnoDB files that share a tablespace ID (they stop preparing): show
+    /// what the server uses each one for and, with --approve, repair the
+    /// others. Copies every file to the work folder first. Re-importing
+    /// restarts MariaDB once; on a real install that also needs
+    /// XAMPP_MIGRATE_ALLOW_PRODUCTION_WRITES=1 and administrator rights.
+    /// Root password, if set, from XAMPP_MIGRATE_DB_PASSWORD.
+    RepairTablespaces {
+        #[arg(long)]
+        approve: bool,
+        /// The XAMPP folder, typed again (with --approve)
+        #[arg(long)]
+        confirm_root: Option<String>,
+    },
     /// Start or stop a test instance's MariaDB (--xampp-root is the instance;
     /// add one with `php test-instance create --db-port`)
     TestInstance {
@@ -1317,6 +1330,37 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
             MariaDbCommands::Status => {
                 let status = xampp_migrate::mariadb_update::switch::status(cli.xampp_root.as_deref(), &work_root);
                 println!("{}", serde_json::to_string_pretty(&status)?);
+            }
+            MariaDbCommands::RepairTablespaces { approve, confirm_root } => {
+                use xampp_migrate::mariadb_update::tablespaces;
+                let password = std::env::var("XAMPP_MIGRATE_DB_PASSWORD").ok();
+                let plan = tablespaces::plan(cli.xampp_root.as_deref(), password.as_deref())?;
+                if plan.files.is_empty() {
+                    println!("No InnoDB files share a tablespace ID in {}.", plan.xampp_root.join("mysql").join("data").display());
+                    return Ok(());
+                }
+                for f in &plan.files {
+                    println!("{} (ID {}): {:?}. {}", f.file, f.space_id, f.action, f.reason);
+                }
+                if !approve {
+                    if plan.has_work() {
+                        println!("Nothing changed. To repair, re-run with --approve --confirm-root <XAMPP folder>{}.", if plan.restart_needed { " (MariaDB restarts once)" } else { "" });
+                    }
+                    return Ok(());
+                }
+                let typed = confirm_root.ok_or_else(|| anyhow::anyhow!("repairing changes files in mysql\\data; pass --confirm-root <XAMPP folder>"))?;
+                xampp_migrate::component_swap::confirm_typed_root(&typed, &plan.xampp_root)?;
+                let report = tablespaces::repair(&tablespaces::RepairOptions {
+                    xampp_root: Some(&plan.xampp_root),
+                    work_root: &work_root,
+                    root_password: password.as_deref(),
+                    allow_production_writes: production_writes_allowed(approve),
+                    expected: &plan.files,
+                })?;
+                println!("{}", serde_json::to_string_pretty(&report)?);
+                if !report.remaining.is_empty() || report.outcomes.iter().any(|o| !o.done) {
+                    diagnostic_exit(2, "some files weren't repaired; see the report");
+                }
             }
             MariaDbCommands::TestInstance { command } => {
                 use xampp_migrate::mariadb_update::control::{DbControl, InstanceMariaDb};

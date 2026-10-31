@@ -19,9 +19,22 @@ export type MariaDbCheckReport = {
     path: string; bytes: number; free_bytes: number | null; databases: number;
     innodb_tables: number; myisam_tables: number; aria_tables: number; non_innodb_bytes: number;
   } | null;
+  tablespace_clashes: Clash[];
   latest_backup: { created_at: string; complete: boolean; databases: number } | null;
   update_supported: boolean;
   findings: Finding[];
+};
+/** Must match `tablespaces.rs`. */
+type Clash = { space_id: number; files: string[] };
+type TablespaceAction = "keep" | "move_out" | "reimport" | "manual";
+type PlannedFile = {
+  file: string; space_id: number; bytes: number; table: string | null; server_space_id: number | null;
+  action: TablespaceAction; reason: string;
+};
+type RepairPlan = { xampp_root: string; server: string; files: PlannedFile[]; restart_needed: boolean };
+type RepairReport = {
+  backup_dir: string; restarted: boolean; remaining: Clash[];
+  outcomes: { file: string; table: string | null; action: TablespaceAction; done: boolean; detail: string }[];
 };
 type LineChoice = { line: string; end_of_life: string; latest: string | null; latest_date: string | null; pinned: string[] };
 type ReleaseChoices = { online: boolean; support_recorded: string; support_refreshed: boolean; lines: LineChoice[] };
@@ -62,6 +75,13 @@ const SWITCH_TASKS = [
   "Check the upgraded MariaDB",
 ];
 const LAST_CANCELLABLE_TASK = 3;
+
+const TABLESPACE_ACTION: Record<TablespaceAction, string> = {
+  keep: "In use, kept",
+  move_out: "Not used, moved to the work folder",
+  reimport: "Imported again under the server's ID",
+  manual: "Needs repair by hand",
+};
 
 /** What changes on the way to a line (plan §6, confirmed in M0). */
 const LINE_NOTES: [string, string][] = [
@@ -111,6 +131,8 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
   let prepareVersion: string | null = null;
   let marker: Marker | null = null;
   let currentTask = 0;
+  let tablespacePlan: RepairPlan | null = null;
+  let tablespaceReport: RepairReport | null = null;
 
   function reveal(element: HTMLElement) {
     element.setAttribute("tabindex", "-1");
@@ -197,7 +219,44 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
     $("mariadb-status").textContent = report.update_supported
       ? "Check finished. Review the warnings below."
       : "Check finished. Resolve the items marked Needs attention before an update.";
+    // A finished repair stays visible after the check that follows it.
+    $("mariadb-tablespaces").hidden = report.tablespace_clashes.length === 0 && !tablespaceReport;
     renderTargets();
+  }
+
+  function renderTablespacePlan(plan: RepairPlan) {
+    tablespacePlan = plan;
+    $("mariadb-tablespaces-files").replaceChildren(...plan.files.map((f) => {
+      const li = document.createElement("li");
+      li.textContent = `${f.file} (ID ${f.space_id}, ${size(f.bytes)}): ${TABLESPACE_ACTION[f.action]}. ${f.reason}`;
+      return li;
+    }));
+    const work = plan.files.some((f) => f.action === "move_out" || f.action === "reimport");
+    $("mariadb-tablespaces-note").textContent = !plan.files.length
+      ? "No files share an ID any more. Check again."
+      : !work
+        ? "Nothing here can be repaired automatically."
+        : `Every file is copied to your work folder before anything changes. ${plan.restart_needed
+          ? "Repairing restarts MariaDB once, so websites show database errors for a few seconds."
+          : "MariaDB keeps running."}`;
+    $("mariadb-tablespaces-confirm").hidden = !work;
+    $("mariadb-tablespaces-plan").hidden = false;
+    $("mariadb-tablespaces-result").hidden = true;
+  }
+
+  function renderTablespaceReport(report: RepairReport) {
+    tablespaceReport = report;
+    $("mariadb-tablespaces-outcomes").replaceChildren(...report.outcomes.map((o) => {
+      const li = document.createElement("li");
+      li.textContent = `${o.table ?? o.file}: ${o.done ? "repaired" : "not repaired"}. ${o.detail}`;
+      return li;
+    }));
+    const remaining = report.remaining.map((c) => `${c.files.join(" and ")} (ID ${c.space_id})`).join("; ");
+    $("mariadb-tablespaces-backup").textContent = `Copies of every file, and this report, are in ${report.backup_dir}.${remaining
+      ? ` These files still share an ID: ${remaining}.`
+      : ""}`;
+    $("mariadb-tablespaces-plan").hidden = true;
+    $("mariadb-tablespaces-result").hidden = false;
   }
 
   function selectedTarget(): Target | undefined {
@@ -540,6 +599,39 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
     }
   });
 
+  $("mariadb-tablespaces-look").addEventListener("click", async () => {
+    const password = input("mariadb-tablespaces-password").value;
+    input("mariadb-tablespaces-password").value = "";
+    try {
+      const plan = await job("Asking MariaDB which files it uses…", false, () => invoke<RepairPlan>("mariadb_tablespace_plan", { password: password || null }));
+      renderTablespacePlan(plan);
+      announce(`${plan.files.length} files share an ID.`);
+      reveal($("mariadb-tablespaces-plan-title"));
+    } catch (err) {
+      showError(`Could not look at the files: ${String(err)}`);
+    }
+  });
+
+  $("mariadb-tablespaces-run").addEventListener("click", async () => {
+    if (!tablespacePlan) return;
+    const password = input("mariadb-tablespaces-repair-password").value;
+    input("mariadb-tablespaces-repair-password").value = "";
+    try {
+      const report = await job("Repairing the files…", false, () => invoke<RepairReport>("mariadb_tablespace_repair", {
+        typedPath: input("mariadb-tablespaces-root").value,
+        password: password || null,
+        expected: tablespacePlan!.files,
+      }));
+      renderTablespaceReport(report);
+      await runCheck();
+      const failed = report.outcomes.filter((o) => !o.done).length;
+      announce(failed || report.remaining.length ? "The repair finished, but not every file was repaired." : "The repair finished.");
+      reveal($("mariadb-tablespaces-result-title"));
+    } catch (err) {
+      showError(`The repair didn't run or stopped: ${String(err)}`);
+    }
+  });
+
   $("mariadb-cancel").addEventListener("click", async () => {
     if (!cancellable) return;
     button("mariadb-cancel").disabled = true;
@@ -548,7 +640,7 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
   $("mariadb-check").addEventListener("click", () => void runCheck());
   $("mariadb-change-mode").addEventListener("click", () => {
     if (working) return;
-    for (const id of ["mariadb-prepare-password", "mariadb-switch-password", "mariadb-rollback-password"]) input(id).value = "";
+    for (const id of ["mariadb-prepare-password", "mariadb-switch-password", "mariadb-rollback-password", "mariadb-tablespaces-password", "mariadb-tablespaces-repair-password"]) input(id).value = "";
     generation++;
     setBusy(false);
     options.changeMode();
@@ -576,7 +668,9 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
       document.title = "Update MariaDB — XAMPP Migrate";
       $("mariadb-title").focus();
       for (const id of ["mariadb-versions"]) $(id).hidden = false;
-      for (const id of ["mariadb-prepare", "mariadb-review", "mariadb-ready", "mariadb-switching", "mariadb-lifecycle"]) $(id).hidden = true;
+      for (const id of ["mariadb-prepare", "mariadb-review", "mariadb-ready", "mariadb-switching", "mariadb-lifecycle", "mariadb-tablespaces-plan", "mariadb-tablespaces-result"]) $(id).hidden = true;
+      tablespacePlan = null;
+      tablespaceReport = null;
       $("mariadb-rollback-block").hidden = false;
       const s = await refreshStatus();
       await runCheck();

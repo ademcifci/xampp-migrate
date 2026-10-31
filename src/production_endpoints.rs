@@ -161,12 +161,20 @@ impl MysqlClientDefaults {
 
     /// Short-lived defaults file for any mysql client invocation (not only production export).
     pub fn write(password: &str) -> std::io::Result<Self> {
+        Self::write_group("", "client", password)
+    }
+
+    /// `base` (such as a copy of my.ini) followed by `[group]` with the
+    /// password, for tools that read a single `--defaults-file`. The file is
+    /// in the user's temp folder, never the work folder, and is removed on drop.
+    pub fn write_group(base: &str, group: &str, password: &str) -> std::io::Result<Self> {
         let path = std::env::temp_dir().join(format!(
             "xampp-migrate-mysql-{}-{:016x}.cnf",
             std::process::id(),
             rand::random::<u64>()
         ));
-        let body = format!("[client]\npassword={}\n", escape_ini_value(password));
+        let separator = if base.is_empty() || base.ends_with('\n') { "" } else { "\n" };
+        let body = format!("{base}{separator}[{group}]\npassword={}\n", quoted_option_value(password));
         crate::safety_io::atomic_write(&path, body.as_bytes())?;
         Ok(Self { path })
     }
@@ -178,8 +186,23 @@ impl Drop for MysqlClientDefaults {
     }
 }
 
-fn escape_ini_value(value: &str) -> String {
-    value.replace('\\', "\\\\").replace('"', "\\\"")
+/// A double-quoted option file value. Unquoted, MariaDB ends a value at `#`
+/// (a comment) and trims spaces around it; quoted, both are kept, and `\\`,
+/// `\"`, `\n` and `\r` are read back as the characters they stand for.
+fn quoted_option_value(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('"');
+    for c in value.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
 }
 
 /// Password-only cnf; must be the first client option.
@@ -391,6 +414,28 @@ mod tests {
         let path = p.join(rel);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();
+    }
+
+    #[test]
+    fn option_file_passwords_are_quoted_so_comments_and_spaces_survive() {
+        assert_eq!(quoted_option_value("ab#cd"), r#""ab#cd""#);
+        assert_eq!(quoted_option_value(" lead;trail "), r#"" lead;trail ""#);
+        assert_eq!(quoted_option_value(r#"q"u'o\te"#), r#""q\"u'o\\te""#);
+        assert_eq!(quoted_option_value("a\r\nb"), r#""a\r\nb""#);
+        assert_eq!(quoted_option_value(r"ends\"), r#""ends\\""#);
+        assert_eq!(quoted_option_value(""), r#""""#);
+    }
+
+    #[test]
+    fn password_file_appends_its_group_to_a_base_and_is_removed_on_drop() {
+        let file = MysqlClientDefaults::write_group("[mysqld]\nport=3306", "mariabackup", "p#w").unwrap();
+        let path = file.path().to_path_buf();
+        assert!(path.starts_with(std::env::temp_dir()));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "[mysqld]\nport=3306\n[mariabackup]\npassword=\"p#w\"\n");
+        drop(file);
+        assert!(!path.exists());
+        let client = MysqlClientDefaults::write("x").unwrap();
+        assert_eq!(std::fs::read_to_string(client.path()).unwrap(), "[client]\npassword=\"x\"\n");
     }
 
     #[test]

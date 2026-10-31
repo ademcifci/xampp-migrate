@@ -18,10 +18,14 @@ pub async fn https_status(state: State<'_, AppState>) -> Result<HttpsStatus, Str
         .map_err(|e| e.to_string())
 }
 
-/// Which virtual hosts these names would change. Reads only.
+/// Which virtual hosts these names would change. Reads Apache's config, so
+/// off the UI thread. Reads only.
 #[tauri::command]
-pub fn https_plan(state: State<AppState>, names: Vec<String>) -> Result<HttpsPlan, String> {
-    local_https::plan(state.xampp_root().as_deref(), &names).map_err(map_err)
+pub async fn https_plan(state: State<'_, AppState>, names: Vec<String>) -> Result<HttpsPlan, String> {
+    let root = state.xampp_root();
+    tauri::async_runtime::spawn_blocking(move || local_https::plan(root.as_deref(), &names).map_err(map_err))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// The XAMPP folder the typed confirmation has to match.
