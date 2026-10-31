@@ -10,7 +10,7 @@ strip = true
 
 [package]
 name = "xampp-migrate"
-version = "0.10.6"
+version = "0.10.7"
 edition = "2021"
 description = "Guided XAMPP discovery, backup, and migration assistant for Windows"
 license = "MIT"

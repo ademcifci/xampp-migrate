@@ -440,6 +440,7 @@ async function testJobProgressAndCancel(browser) {
           if (args.event === "job-progress") state.progressHandler = args.handler;
           return 1;
         case "run_backup_cmd": {
+          while (state.holdProgress) await new Promise(r => setTimeout(r, 25));
           window.__callbacks[state.progressHandler]({
             event: "job-progress", id: 1, payload: "Exporting database 1 of 2: shop",
           });
@@ -454,7 +455,7 @@ async function testJobProgressAndCancel(browser) {
           return null;
       }
     },
-    { cancelled: false, progressHandler: null },
+    { cancelled: false, progressHandler: null, holdProgress: true },
   );
 
   await page.goto(BASE_URL, { waitUntil: "networkidle" });
@@ -463,6 +464,10 @@ async function testJobProgressAndCancel(browser) {
   await page.click('[data-tab="backup"]');
   await page.waitForTimeout(100);
   await page.click("#btn-backup");
+  await page.waitForTimeout(100);
+  check("Advanced shows immediate progress before the first worker event", await page.isVisible("#job-row"));
+  check("Advanced keeps Cancel unavailable until worker progress begins", await page.isHidden("#btn-cancel-job"));
+  await page.evaluate(() => { window.__mockState.holdProgress = false; });
   await page.waitForTimeout(300);
 
   check("progress row shown while the job reports progress", await page.isVisible("#job-row"));
@@ -473,7 +478,39 @@ async function testJobProgressAndCancel(browser) {
   await page.waitForTimeout(400);
   check("cancel surfaces in output", (await page.textContent("#output")).includes("cancelled by user"));
   check("progress row hidden after the job ends", await page.isHidden("#job-row"));
+  check("Advanced results receive focus after completion", (await focusedId(page)) === "status");
 
+  await page.close();
+}
+
+async function testSharedProgressPanelLayout(browser) {
+  console.log("Shared progress presentation: every workflow stays visible while scrolling");
+  const page = await browser.newPage({ viewport: { width: 1000, height: 680 } });
+  await withMockedTauri(page, () => null);
+  await page.goto(BASE_URL, { waitUntil: "networkidle" });
+  for (const [appId, rowId, textId] of [
+    ["advanced-app", "job-row", "job-progress"], ["auto-app", "ap-job-row", "ap-job-progress"],
+    ["php-app", "php-job-row", "php-job-progress"], ["https-app", "https-job-row", "https-job-progress"],
+    ["sites-app", "sites-job-row", "sites-job-progress"],
+  ]) {
+    await page.evaluate(({ appId, rowId, textId }) => {
+      for (const app of document.querySelectorAll(".app")) app.hidden = true;
+      const app = document.getElementById(appId); app.hidden = false;
+      const spacer = document.createElement("div"); spacer.id = "progress-layout-fixture"; spacer.style.height = "2400px"; app.append(spacer);
+      document.getElementById(textId).textContent = "Processing the requested operation. Existing cancellation rules still apply.";
+      document.getElementById(rowId).hidden = false;
+      window.scrollTo(0, 1200);
+    }, { appId, rowId, textId });
+    const box = await page.locator(`#${rowId}`).boundingBox();
+    check(`${appId}: progress stays inside the viewport`, !!box && box.y >= 0 && box.y + box.height <= 680 && box.x >= 0 && box.x + box.width <= 1000);
+    check(`${appId}: indeterminate progress is visible`, await page.isVisible(`#${rowId} progress`));
+    await page.evaluate(() => window.scrollTo(0, 0));
+    const topBox = await page.locator(`#${rowId}`).boundingBox();
+    check(`${appId}: panel follows scrolling`, !!topBox && Math.abs(topBox.y - box.y) < 2);
+    if (appId === "auto-app") await page.screenshot({ path: path.join(repoRoot, ".local-work", "shared-progress-panel.png") });
+    await page.evaluate((rowId) => { document.getElementById(rowId).hidden = true; document.getElementById("progress-layout-fixture").remove(); }, rowId);
+    check(`${appId}: progress disappears when idle`, await page.isHidden(`#${rowId}`));
+  }
   await page.close();
 }
 
@@ -1546,7 +1583,7 @@ async function phpMyAdminLifecycleMock(cmd, args, state) {
         window.__callbacks?.[state.progressHandler]?.({ event: "job-progress", id: 1, payload: "Checking configuration-storage access" });
         await new Promise(r => setTimeout(r, 25));
       }
-      return { storage_configured: true, storage_checked: true, storage_passed: !state.showMissing && !state.storageDenied, control_user_checked: true, checked_tables: 19, database_version: "10.4.32", missing_tables: state.showMissing ? ["pma__bookmark"] : [], unreadable_tables: state.storageDenied ? ["pma__bookmark"] : [], inactive_settings: [], findings: state.storageDenied ? [{ level: "blocker", message: "Review SELECT permissions for the configured account." }] : [], missing_table_sql: state.showMissing ? ["CREATE TABLE IF NOT EXISTS `phpmyadmin`.`pma__bookmark` (id INT);"] : [] };
+      return { storage_configured: true, storage_checked: true, storage_passed: !state.showMissing && !state.storageDenied, control_user_checked: true, checked_tables: 19, database_version: "10.4.32", missing_tables: state.showMissing ? ["pma__bookmark"] : [], unreadable_tables: state.storageDenied ? ["pma__bookmark"] : [], table_error_codes: state.storageDenied ? { pma__bookmark: 1142 } : {}, inactive_settings: [], findings: state.storageDenied ? [{ level: "blocker", message: "Review SELECT permissions for the configured account." }] : [], missing_table_sql: state.showMissing ? ["CREATE TABLE IF NOT EXISTS `phpmyadmin`.`pma__bookmark` (id INT);"] : [] };
     case "phpmyadmin_create_missing_tables": state.lastCreate = args; state.showMissing = false; return { storage_passed: true };
     case "phpmyadmin_switch":
       state.lastSwitch = args;
@@ -1598,6 +1635,7 @@ async function testPhpMyAdminProgressVisibility(browser) {
   await page.waitForFunction(() => document.querySelector("#phpmyadmin-main").dataset.busy === "false");
   check("storage findings are brought into view and focused", (await focusedId(page)) === "phpmyadmin-storage-result" && await page.$eval("#phpmyadmin-storage-result", e => e.getBoundingClientRect().top >= 0 && e.getBoundingClientRect().top < innerHeight));
   check("failed storage explains and disables validation", await page.isDisabled("#phpmyadmin-validate") && (await page.textContent("#phpmyadmin-validation-blocked")).includes("storage needs attention"));
+  check("storage result offers per-table numeric database diagnostics", (await page.textContent("#phpmyadmin-storage-result")).includes("pma__bookmark: 1142"));
   await page.evaluate(() => document.querySelector("#phpmyadmin-validate").click());
   check("known storage failure does not call validation", await page.evaluate(() => !window.__mockState.lastValidation));
   await page.evaluate(() => { window.__mockState.storageDenied = false; });
@@ -2375,6 +2413,7 @@ async function main() {
       await testBackupPartialFailureSurfacing(browser);
       await testAuthorizeFlow(browser);
       await testJobProgressAndCancel(browser);
+      await testSharedProgressPanelLayout(browser);
       await testAdvancedLayoutAndResults(browser);
       await testAutopilotClickThrough(browser);
       await testAutopilotCancelAndResume(browser);

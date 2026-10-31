@@ -13,7 +13,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     io::{Read, Write},
     path::Path,
     process::{Command, Stdio},
@@ -65,6 +65,8 @@ pub struct StorageReport {
     /// Release table identities, never user-configured credentials or SQL.
     pub missing_tables: Vec<String>,
     pub unreadable_tables: Vec<String>,
+    /// Numeric database errors by release table identity; never raw server messages.
+    pub table_error_codes: BTreeMap<String, u32>,
     pub inactive_settings: Vec<String>,
     pub missing_table_sql: Vec<String>,
     pub findings: Vec<Finding>,
@@ -97,6 +99,8 @@ struct ProbeReply {
     version: Option<String>,
     skip_name_resolve: Option<bool>,
     tables: Vec<String>,
+    #[serde(default)]
+    table_error_codes: Vec<Option<u32>>,
 }
 
 fn blocked(message: &str) -> MigrateError {
@@ -154,7 +158,11 @@ pub fn check(options: StorageOptions<'_>) -> Result<StorageReport> {
     }
     marker.verify_files_and_source()?;
     if !report.missing_tables.is_empty() {
-        report.missing_table_sql = super::schema::create_statements(&std::fs::read_to_string(raw.extracted_dir.join("sql/create_tables.sql"))?, &config, &report.missing_tables)?;
+        report.missing_table_sql = super::schema::create_statements(
+            &std::fs::read_to_string(raw.extracted_dir.join("sql/create_tables.sql"))?,
+            &config,
+            &report.missing_tables,
+        )?;
     }
     crate::jobs::check_cancelled()?;
     crate::safety_io::atomic_write(&report_path, &serde_json::to_vec_pretty(&report)?)?;
@@ -173,6 +181,7 @@ fn blank_report(version: &str) -> StorageReport {
         checked_tables: 0,
         missing_tables: vec![],
         unreadable_tables: vec![],
+        table_error_codes: BTreeMap::new(),
         inactive_settings: vec![],
         missing_table_sql: vec![],
         findings: vec![],
@@ -202,7 +211,12 @@ fn valid_identifier(value: &str) -> bool {
     !value.is_empty() && value.chars().count() <= 64 && !value.chars().any(char::is_control)
 }
 
-pub(crate) fn table_key(table: &str) -> Option<&'static str> { TABLE_KEYS.iter().find(|(suffix, _)| table == format!("pma__{suffix}")).map(|(_, key)| *key) }
+pub(crate) fn table_key(table: &str) -> Option<&'static str> {
+    TABLE_KEYS
+        .iter()
+        .find(|(suffix, _)| table == format!("pma__{suffix}"))
+        .map(|(_, key)| *key)
+}
 
 pub(crate) fn local_connection(root: &Path, config: &Config) -> Result<(String, u16)> {
     let confidence = crate::production_endpoints::endpoint_confidence(root);
@@ -267,7 +281,12 @@ pub(crate) fn local_connection(root: &Path, config: &Config) -> Result<(String, 
     Ok((host.into(), port))
 }
 
-fn plan(root: &Path, config: &Config, required: &BTreeSet<String>, root_password: Option<&str>) -> Result<Option<Plan>> {
+fn plan(
+    root: &Path,
+    config: &Config,
+    required: &BTreeSet<String>,
+    root_password: Option<&str>,
+) -> Result<Option<Plan>> {
     let (host, port) = local_connection(root, config)?;
     let database = text_value(config, "pmadb", "")?;
     if !valid_identifier(database) || required.is_empty() {
@@ -357,7 +376,11 @@ fn evaluate(
         report.findings.push(finding(Level::Blocker, "The storage probe could not connect or read server metadata. Verify the account, TCP grant and endpoint; no server errors or credentials were recorded."));
         return Ok(report);
     }
-    if reply.tables.len() != plan.release_tables.len() || reply.skip_name_resolve.is_none() {
+    if reply.tables.len() != plan.release_tables.len()
+        || reply.skip_name_resolve.is_none()
+        || (!reply.table_error_codes.is_empty()
+            && reply.table_error_codes.len() != reply.tables.len())
+    {
         return Err(blocked(
             "the storage probe returned incomplete validation evidence",
         ));
@@ -373,7 +396,25 @@ fn evaluate(
     report.control_user_checked = plan.control;
     report.storage_checked = true;
     report.checked_tables = reply.tables.len();
-    for (table, state) in plan.release_tables.iter().zip(reply.tables) {
+    for (index, (table, state)) in plan.release_tables.iter().zip(reply.tables).enumerate() {
+        if !reply.table_error_codes.is_empty() {
+            match reply.table_error_codes[index] {
+                None if state == "ok" => (),
+                Some(code)
+                    if code > 0
+                        && code <= 65535
+                        && state != "ok"
+                        && ((code == 1146) == (state == "missing")) =>
+                {
+                    report.table_error_codes.insert(table.clone(), code);
+                }
+                _ => {
+                    return Err(blocked(
+                        "the storage probe returned inconsistent database error codes",
+                    ))
+                }
+            }
+        }
         match state.as_str() {
             "ok" => (),
             "missing" => report.missing_tables.push(table.clone()),
@@ -389,7 +430,21 @@ fn evaluate(
         report.findings.push(finding(Level::Blocker, "Some target-release storage tables are missing. No CREATE or ALTER statements were executed."));
     }
     if !report.unreadable_tables.is_empty() {
-        report.findings.push(finding(Level::Blocker, "Some storage tables could not be read with the selected account. Review SELECT permissions and schema manually."));
+        let codes: BTreeSet<_> = report
+            .table_error_codes
+            .iter()
+            .filter(|(table, _)| report.unreadable_tables.contains(table))
+            .map(|(_, code)| code.to_string())
+            .collect();
+        let detail = if codes.is_empty() {
+            String::new()
+        } else {
+            format!(
+                " Database error codes: {}. No raw server messages or credentials were recorded.",
+                codes.into_iter().collect::<Vec<_>>().join(", ")
+            )
+        };
+        report.findings.push(finding(Level::Blocker, &format!("Some storage tables could not be read with the selected account. Review SELECT permissions and schema manually.{detail}")));
     }
     let compatible = range_contains(db_range, &db) == Some(true);
     if !compatible {
@@ -464,7 +519,11 @@ fn run_probe(root: &Path, work: &Path, request: &Request) -> Result<ProbeReply> 
     })
 }
 
-pub(crate) fn run_bounded(command: &mut Command, input: Vec<u8>, timeout: Duration) -> Result<Vec<u8>> {
+pub(crate) fn run_bounded(
+    command: &mut Command,
+    input: Vec<u8>,
+    timeout: Duration,
+) -> Result<Vec<u8>> {
     crate::jobs::check_cancelled()?;
     let mut child = command
         .stdin(Stdio::piped())

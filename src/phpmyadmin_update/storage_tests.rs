@@ -62,7 +62,9 @@ impl Fixture {
                 date: "2025-10-08".into(),
             },
             zip_name: artifact::archive_name("5.2.3").unwrap(),
-            download_url: "https://files.phpmyadmin.net/phpMyAdmin/5.2.3/phpMyAdmin-5.2.3-all-languages.zip".into(),
+            download_url:
+                "https://files.phpmyadmin.net/phpMyAdmin/5.2.3/phpMyAdmin-5.2.3-all-languages.zip"
+                    .into(),
             expected_sha256: crate::hash::sha256_file(&archive).unwrap(),
             archive_bytes: std::fs::metadata(&archive).unwrap().len(),
             pinned_at: chrono::Utc::now(),
@@ -111,6 +113,7 @@ fn reply(states: &[&str]) -> ProbeReply {
         version: Some("10.4.32-MariaDB".into()),
         skip_name_resolve: Some(false),
         tables: states.iter().map(|s| (*s).into()).collect(),
+        table_error_codes: Vec::new(),
     }
 }
 fn evaluate_fixture(plan: &Plan, reply: ProbeReply) -> Result<StorageReport> {
@@ -210,6 +213,33 @@ fn missing_tables_and_permission_failures_are_distinct_and_never_ready() {
     failed.ok = false;
     let report = evaluate_fixture(&plan, failed).unwrap();
     assert!(!report.storage_checked && !report.storage_passed && !report.control_user_checked);
+}
+
+#[test]
+fn table_error_codes_are_preserved_without_raw_messages_and_cannot_make_failed_checks_pass() {
+    let f = Fixture::new();
+    let plan = f.plan("$cfg['Servers'][1]['controluser']='fixture-control';");
+    for code in [1142, 1143, 1932, 1812, 1194] {
+        let mut evidence = reply(&["ok", "denied"]);
+        evidence.table_error_codes = vec![None, Some(code)];
+        let report = evaluate_fixture(&plan, evidence).unwrap();
+        assert!(!report.storage_passed);
+        assert_eq!(report.table_error_codes.get("pma__relation"), Some(&code));
+        assert!(report
+            .findings
+            .iter()
+            .any(|f| f.message.contains(&format!("Database error codes: {code}"))));
+    }
+    for codes in [
+        vec![Some(1142), None],
+        vec![None, Some(1146)],
+        vec![None, Some(0)],
+        vec![None],
+    ] {
+        let mut evidence = reply(&["ok", "denied"]);
+        evidence.table_error_codes = codes;
+        assert!(evaluate_fixture(&plan, evidence).is_err());
+    }
 }
 
 #[test]
@@ -477,9 +507,13 @@ fn real_php_storage_probe_qualifies_select_missing_denied_and_bad_credentials_on
         b"7\r\n"
     );
     sql("DROP TABLE phpmyadmin_fixture.pma__relation;");
-    assert_eq!(run(&plan).missing_tables, ["pma__relation"]);
+    let missing = run(&plan);
+    assert_eq!(missing.missing_tables, ["pma__relation"]);
+    assert_eq!(missing.table_error_codes.get("pma__relation"), Some(&1146));
     sql("CREATE TABLE phpmyadmin_fixture.pma__relation (id INT); REVOKE SELECT ON phpmyadmin_fixture.* FROM 'pma_fixture'@'127.0.0.1'; GRANT SELECT ON phpmyadmin_fixture.custom_bookmark TO 'pma_fixture'@'127.0.0.1';");
-    assert_eq!(run(&plan).unreadable_tables, ["pma__relation"]);
+    let denied = run(&plan);
+    assert_eq!(denied.unreadable_tables, ["pma__relation"]);
+    assert_eq!(denied.table_error_codes.get("pma__relation"), Some(&1142));
     plan.request.password = "wrong-fixture-password".into();
     let failed = run(&plan);
     assert!(!failed.storage_checked && !failed.storage_passed);

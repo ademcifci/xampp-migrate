@@ -5,7 +5,7 @@ ini_set('log_errors', '0');
 error_reporting(E_ALL);
 set_error_handler(static function () { throw new RuntimeException('probe failure'); });
 $reply = ['ok' => false, 'php_version' => PHP_VERSION, 'version' => null,
-    'skip_name_resolve' => null, 'tables' => []];
+    'skip_name_resolve' => null, 'tables' => [], 'table_error_codes' => []];
 try {
     $input = stream_get_contents(STDIN, 65537);
     if (strlen($input) > 65536) { throw new RuntimeException('input limit'); }
@@ -36,8 +36,10 @@ try {
             $result = $db->query('SELECT 1 FROM ' . $quote($r['database']) . '.' . $quote($table) . ' LIMIT 0');
             $result->free();
             $reply['tables'][] = 'ok';
+            $reply['table_error_codes'][] = null;
         } catch (mysqli_sql_exception $e) {
             $reply['tables'][] = $e->getCode() === 1146 ? 'missing' : 'denied';
+            $reply['table_error_codes'][] = (int) $e->getCode();
         }
     }
     $db->close();
@@ -47,5 +49,6 @@ try {
 } catch (Throwable $e) {
     // Intentionally omit exception messages, connection details and SQL.
     $reply['tables'] = [];
+    $reply['table_error_codes'] = [];
 }
 echo json_encode($reply, JSON_THROW_ON_ERROR);

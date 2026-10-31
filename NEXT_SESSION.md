@@ -4,6 +4,33 @@ Last updated 2026-10-31, after completing the phpMyAdmin update flow. The full d
 
 ## Current status at a glance (2026-10-31)
 
+**0.10.7:** the user's latest log (`session-20261031T054312.795Z-6460.jsonl`,
+from 0.10.6) confirms preparation is now eligible for validation. Storage remains
+blocked: the control account connects but SELECT checks fail on release tables.
+The old log has no per-table server error numbers, so it cannot establish whether
+the cause is permissions or a table/schema problem. New checks record numeric
+database errors by canonical release table in the report and UI; unreadable-table
+codes also appear in persistent log findings. No raw server messages or
+credentials are recorded. Re-run **Check configuration storage** with 0.10.7 and
+inspect the numbers before deciding on any repair. No grants/authentication
+changes or validation bypasses were added.
+
+Automatic upgrade, PHP update, Local HTTPS, Local domains and Advanced now share
+the viewport-fixed progress presentation already used by phpMyAdmin. Existing
+Cancel availability and protected phases are preserved. Advanced shows activity
+before its first progress event and focuses the result on completion, provided
+the user has not changed steps. The UI suite checks all five panels at different
+scroll positions and retains the cancellation, confirmation and recovery checks.
+The copied-stack storage qualification passed, including missing-table 1146 and
+denied-SELECT 1142 diagnostics, in an isolated fixture with source fingerprints
+unchanged. No production service, endpoint or database was queried or changed.
+Workspace tests, Clippy, the frontend build, full GUI smoke suite and packaging
+regression passed. Release version fields are synchronized at 0.10.7.
+Both unsigned x64 MSI/NSIS installers were built and their embedded versions and
+SHA-256 hashes verified without installation. See the 0.10.7 artifact table in
+`docs/COMPONENT_UPDATES_PROGRESS.md`. Install either bundle, re-run the storage
+check and send its numeric findings or new session log.
+
 **0.10.6:** the supplied `phpmyadmin-prepare.json` identified the exact preparation
 blocker: no local patches, and only three omitted `vendor/bin` CLI stubs. The
 comparison now classifies absent helpers using in-memory provenance from the

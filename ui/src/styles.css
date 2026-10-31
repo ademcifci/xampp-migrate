@@ -1407,7 +1407,7 @@ button.danger-outline:disabled {
 .diagnostic-footer { margin: 1rem auto; padding: 0 1rem 1rem; max-width: 1100px; font-size: .85rem; }
 .diagnostic-footer p { overflow-wrap: anywhere; }
 
-#phpmyadmin-feedback.is-busy {
+:is(.job-row:not([hidden]), #phpmyadmin-feedback.is-busy) {
   position: fixed;
   left: 50%;
   bottom: 1rem;
@@ -1421,13 +1421,17 @@ button.danger-outline:disabled {
   align-items: center;
   gap: .6rem 1rem;
   padding: 1rem 1.25rem;
+  margin: 0;
   border: 1px solid var(--border-subtle);
   border-radius: 12px;
   background: #fff;
   box-shadow: 0 4px 24px rgb(0 0 0 / 20%);
 }
 #phpmyadmin-feedback.is-busy #phpmyadmin-status { flex: 1 1 30rem; margin: 0; font-weight: 600; overflow-wrap: anywhere; }
-#phpmyadmin-progress { flex-basis: 100%; width: 100%; height: .4rem; }
+.job-row .hint { flex: 1 1 30rem; font-weight: 600; overflow-wrap: anywhere; }
+#phpmyadmin-progress, .operation-progressbar { flex-basis: 100%; width: 100%; height: .4rem; }
+.app:has(.job-row:not([hidden])) { padding-bottom: 12rem; }
+#results-region { scroll-margin-top: 1rem; }
 #phpmyadmin-main[data-busy="true"] { padding-bottom: 12rem; }
 #phpmyadmin-app dl { display: grid; grid-template-columns: minmax(10rem, 14rem) minmax(0, 1fr); gap: .4rem 1rem; }
 #phpmyadmin-app dt { font-weight: 600; }

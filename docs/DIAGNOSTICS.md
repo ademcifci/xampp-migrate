@@ -114,3 +114,19 @@ of version or filename. The review lists them as omitted helpers. Changed
 helpers, ordinary missing vendor files and runtime library differences still
 require review. This does not resolve unreadable storage tables; those findings
 remain an independent validation requirement.
+
+From **0.10.7**, the storage report includes `table_error_codes`, a map from
+canonical release table names to numeric database error codes. The GUI offers
+**Database error codes by table**; unreadable-table blocker findings also include
+the unique codes in the session log. Raw database messages, configured account
+names and passwords are not added. This preserves the existing SELECT checks,
+missing/unreadable classifications and validation gate.
+
+The supplied `session-20261031T054312.795Z-6460.jsonl` (0.10.6) confirms
+`validation_eligible: true` for preparation and `storage_passed: false`.
+The control account connected, but release table reads failed. Its blank-password
+warning is separate from the failing table reads. That log contains no numeric
+table errors and cannot identify their cause. Re-run **Check configuration
+storage** with 0.10.7 and provide the new log or
+`reports/phpmyadmin-storage-check.json` before deciding on account/schema changes.
+Supplying a root fallback password does not replace a configured control account.

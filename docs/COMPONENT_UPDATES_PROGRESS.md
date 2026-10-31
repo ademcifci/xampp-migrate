@@ -10,6 +10,39 @@ not Trusted Root.
 
 ## Current status: phpMyAdmin implemented end to end
 
+### Shared progress and storage diagnostics (0.10.7, 2026-10-31)
+
+The latest user log confirms the 0.10.6 preparation fix worked: preparation is
+eligible, while storage SELECT checks still fail. Storage probes now retain only
+numeric per-table error codes. Reports and the GUI expose them by canonical
+release table, and unreadable-table blockers include the unique codes in session
+logs. Raw server messages and credentials are excluded. Readiness checks, query
+semantics and account selection remain unchanged; no grants or schema changes
+were introduced. The next storage check is needed to identify the user's cause.
+
+The phpMyAdmin progress presentation now also covers Automatic upgrade, PHP
+update, Local HTTPS, Local domains and Advanced. Progress stays in view while
+scrolling. Existing Cancel and confirmation/protected-phase behavior is retained.
+Advanced displays activity immediately and focuses its result when still on
+the same step. Browser coverage checks every shared panel at different scroll
+positions, the pre-worker Cancel boundary, result focus and per-table diagnostics.
+
+The isolated copied-stack storage qualification passed, asserting numeric 1146
+for missing tables and 1142 for denied SELECT without changing the source stack.
+Unit cases also cover other error numbers and reject inconsistent probe evidence.
+Repository-wide formatting has existing unrelated differences; the changed Rust
+files pass their targeted formatting check.
+Workspace tests, Clippy with warnings denied, the frontend build, full browser
+smoke suite, packaging regression and synchronized release-version checks passed.
+
+Both unsigned x64 installers were built and metadata/hash-verified without
+installing them:
+
+| Artifact under `target/release/bundle/` | Bytes | SHA-256 |
+|---|---:|---|
+| `msi/XAMPP Migrate_0.10.7_x64_en-US.msi` | 5861376 | `5856330A5CC504A6BA4F4D2FA17070C0B049CFF41960BA8AB3A2BAEC02E2FF36` |
+| `nsis/XAMPP Migrate_0.10.7_x64-setup.exe` | 4138258 | `7889DF5160DF58941D1F340A70DBE0D28D22B66351C541CCA269E5993D40FDA5` |
+
 The CLI and GUI now cover the full supported-layout flow. Read the
 [user guide](PHPMYADMIN_UPDATE_GUIDE.md) for exact commands, permissions and
 manual-review cases. The implementation adds:

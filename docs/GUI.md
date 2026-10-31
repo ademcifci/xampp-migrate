@@ -79,6 +79,20 @@ Backup, stage, DB import, Apache smoke, release pin, and cutover wizard steps ru
 
 Build the desktop app only via `npm run tauri:build` (its `beforeBuildCommand` reruns `npm run build`, which regenerates `dist/` from `ui/src` before bundling). `installer/build-release.ps1` only builds and copies the CLI binary — it does not rebuild or touch `dist/`, so it is not a substitute for `npm run tauri:build` when you need the GUI.
 
+## Visible progress and results
+
+From 0.10.7, Automatic upgrade, PHP update, Local HTTPS, Local domains and
+Advanced use a progress panel fixed inside the viewport, matching phpMyAdmin.
+Activity stays visible while scrolling to actions. Existing cancellation rules
+still apply: HTTPS/domains do not gain Cancel, and protected switch phases keep
+it unavailable. Advanced shows activity immediately, offers Cancel once worker
+progress begins, and focuses the completed result if the current step has not
+changed. Other guided modes retain their existing result focus.
+
+phpMyAdmin storage findings can expand **Database error codes by table**.
+These are numeric codes from the SELECT checks, associated with release table
+names. A failed storage check still prevents validation.
+
 ## CLI still available
 
 ```powershell

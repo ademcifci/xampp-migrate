@@ -32,6 +32,7 @@ type StorageReport = {
   control_user_checked: boolean; checked_tables: number; database_version: string | null;
   missing_tables: string[]; unreadable_tables: string[]; inactive_settings: string[]; findings: Finding[];
   missing_table_sql?: string[];
+  table_error_codes?: Record<string, number>;
 };
 type UpdateJournal = { step: string; from_version: string; to_version: string; message: string | null };
 export type PhpMyAdminStatus = { xampp_root: string; installed_version: string | null; journal: UpdateJournal | null; ready_versions: string[]; previous_dir: string | null; failed_dir?: string | null; ready_warnings?: string[]; error: string | null };
@@ -466,6 +467,15 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
       for (const [label, tables] of [["Missing release tables", report.missing_tables], ["Unreadable release tables", report.unreadable_tables], ["Inactive storage settings", report.inactive_settings]] as const) {
         if (!tables.length) continue;
         const p = document.createElement("p"); p.textContent = `${label}: ${tables.join(", ")}`; result.append(p);
+      }
+      if (Object.keys(report.table_error_codes ?? {}).length) {
+        const details = document.createElement("details"); const title = document.createElement("summary");
+        title.textContent = "Database error codes by table";
+        const list = document.createElement("ul");
+        for (const [table, code] of Object.entries(report.table_error_codes ?? {})) {
+          const item = document.createElement("li"); item.textContent = `${table}: ${code}`; list.append(item);
+        }
+        details.append(title, list); result.append(details);
       }
       result.hidden = false;
       completionTarget = result;

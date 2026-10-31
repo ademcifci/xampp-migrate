@@ -358,6 +358,7 @@ function onJobProgress(message: string) {
   if (!busy) return;
   jobMessage = message;
   $("job-row").hidden = false;
+  $("btn-cancel-job").hidden = false;
   renderJobProgress();
 }
 
@@ -369,6 +370,9 @@ function setBusy(next: boolean, label = "") {
     setStatusMessage(label || "Working…", "working");
     jobStartedAt = Date.now();
     jobMessage = label || "Working…";
+    $("job-row").hidden = false;
+    $("btn-cancel-job").hidden = true; // Preserve Cancel availability until worker progress begins.
+    renderJobProgress();
     jobTimer = window.setInterval(() => {
       if (!$("job-row").hidden) renderJobProgress();
     }, 500);
@@ -648,6 +652,7 @@ async function confirmApply(message: string): Promise<boolean> {
 
 async function runAction(label: string, fn: () => Promise<unknown>) {
   const actionId = lastActionId;
+  const actionStep = currentStepId();
   setBusy(true, label);
   try {
     await saveSettings();
@@ -664,6 +669,11 @@ async function runAction(label: string, fn: () => Promise<unknown>) {
     recordOutcome(actionId, "failed");
   } finally {
     setBusy(false);
+    if (currentStepId() === actionStep && resultsRegion.getClientRects().length) {
+      statusEl.tabIndex = -1;
+      statusEl.focus({ preventScroll: true });
+      resultsRegion.scrollIntoView({ block: "start", behavior: "instant" });
+    }
   }
 }
 
