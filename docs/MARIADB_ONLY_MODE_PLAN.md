@@ -135,6 +135,28 @@ With line 1 removed and the collation rewritten to `utf8mb4_unicode_520_ci`, the
 - **Not in M1:** refreshing the support table from the REST API. That goes with M2's online release list.
 - **Run against `D:\xampp` read-only:** 10.4.32, end of life, service `mysql` with this install's `my.ini`, 92 databases (415 InnoDB, 2,145 MyISAM and 24 Aria tables), `data-staging-backup` listed as carried over, no blockers.
 
+## 0.3 M2 as built (2026-10-31)
+
+- **`src/mariadb_update/release.rs`, CLI only:**
+  - `mariadb release list [--online]`
+  - `mariadb release pin <line|version> [--approve]`
+  - `mariadb download <version|line>`
+
+  The GUI's choose-a-version page stays in M5.
+- **Data source.** One REST call per line (`/rest-api/mariadb/<line>/`) returns every release with its files and checksums. Only general-availability releases are kept: names ending "RC", "Preview", "Alpha" or "Beta" are dropped, as are releases with no `-winx64.zip` or a malformed SHA-256. Folder entries such as `yum/` have `null` checksums, so checksums are parsed as optional.
+- **Pinning:**
+  - Pinning needs a supported long-term line in the support table; ended, rolling and unknown lines are refused. A line pins its newest release; an exact version can be any general-availability release of the line.
+  - The REST SHA-256 must equal `sha256sums.txt` (`./name` format) on archive.mariadb.org, and the download must match both.
+  - Download addresses are archive.mariadb.org, then `mirror.mariadb.org`, which redirects to third-party HTTPS mirrors. Only `https://` addresses are tried, and the pinned hash is what's trusted.
+- **Download and extract.** Every use re-hashes the cached zip, and a mismatch is deleted. Extraction goes through `stage::extract_zip` into a `.partial` folder. The zip must contain exactly one folder, `mariadb-<v>-winx64`, which becomes `mariadb-staged\mariadb-<v>`. Required files: the `mysql*` programs, `mariadb-upgrade`, `mariadb-check`, `errmsg.sys` and `lib\plugin\`.
+- **Online list.** It writes mariadb.org's current long-term lines and end-of-life dates to `mariadb-support.json`, keeping any other entries there.
+- **Live qualification** (throwaway work folder):
+  - Pinning 10.11 (→ 10.11.19) and 11.4.12 passed.
+  - 10.6 (ended) and 11.8.1 (RC) were refused.
+  - The extracted 10.11.19 `mysqld --version` ran.
+  - With the archive address broken, the mirror fallback downloaded a file with the right hash.
+  - A tampered cached zip was deleted and refused.
+
 ## 1. Short answer
 
 Add a mode, **Update MariaDB only**. It replaces the MariaDB programs in an existing XAMPP install with a newer official build from mariadb.org, carries over `my.ini`, upgrades the data in place with `mariadb-upgrade`, and leaves Apache, PHP, phpMyAdmin and the sites alone. Downtime is the database being stopped while the data is copied and upgraded: about a minute for this install's 433 MB.
@@ -339,7 +361,7 @@ Changed elsewhere: `services` (a MariaDB-only resolver, `resolve_production_mari
 |---|---|---|
 | **M0** | **Done 2026-10-31 (§0.1)**; the production `mariabackup` read was dropped. Research, no code: per target line, whether the zip keeps `mysqld.exe` and `mysql*.exe`; run XAMPP's stock 10.4 `my.ini` through each new `mysqld --help --verbose`; a real 10.4.32 → 10.11 / 11.4 / 11.8 / 12.3 upgrade on a copy of this machine's data (direct jump, `mariadb-upgrade`), timed; `mariabackup` from 10.4.32 against this data and how long the non-InnoDB lock lasts; the app's client options against an 11.4+ server; `mariadb-migrate-config-file`. Record in this file. | Notes here |
 | **M1** | **Done 2026-10-31.** `mariadb check` (CLI and GUI page 1), parsed version, support table, `sys` filter, downgrade blocker in audit and pre-flight. | Unit tests; run against `D:\xampp` read-only |
-| **M2** | Release list, pin, download, verify, extract. | Unit tests; hash-mismatch test |
+| **M2** | **Done 2026-10-31 (§0.3).** Release list, pin, download, verify, extract. | Unit tests; hash-mismatch test |
 | **M3** | Prepare: folder, `my.ini`, rehearsal on 3307, marker with hashes. | Prepare against a test instance with MariaDB (§5.7) here; the real-service prepare runs on the VM (M6). Never against `D:\xampp`. |
 | **M4** | Switch, rollback (`--dump-first`), recover, finalize; test instances with MariaDB. | Test instance: patch update, line jump, forced failure after the swap (corrupt `mariadb-upgrade.exe` in the prepared folder), a crash during the copy, manual rollback |
 | **M5** | GUI pages 2–6 with a task list. | Playwright with a mocked backend; click-through against a test instance |

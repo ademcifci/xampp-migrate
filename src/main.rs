@@ -274,6 +274,36 @@ enum MariaDbCommands {
     /// Read-only check: version, support dates, service, my.ini and data folder.
     /// Doesn't connect to the database.
     Check,
+    /// List supported long-term lines and pins, or pin a release
+    Release {
+        #[command(subcommand)]
+        command: MariaDbReleaseCommands,
+    },
+    /// Download (if needed), verify and extract a pinned MariaDB release into
+    /// the work folder. Production is not touched.
+    Download {
+        /// Version (10.11.19) or line (10.11) of a pinned release
+        version: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum MariaDbReleaseCommands {
+    /// Supported long-term lines with their pins; --online adds each line's
+    /// newest release and refreshes the support dates from mariadb.org
+    List {
+        #[arg(long)]
+        online: bool,
+    },
+    /// Download a line's newest release (10.11) or a version (10.11.19), check
+    /// it against both SHA-256 hashes mariadb.org publishes, and pin it
+    Pin {
+        version: String,
+        /// Write the pin to known-mariadb-releases.json (without this, only
+        /// downloads and verifies)
+        #[arg(long)]
+        approve: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1132,6 +1162,30 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                 let report = xampp_migrate::mariadb_update::inventory::check(cli.xampp_root.as_deref(), &work_root)?;
                 println!("{}", serde_json::to_string_pretty(&report)?);
                 if !report.update_supported { diagnostic_exit(2, "MariaDB check has blockers; inspect its findings"); }
+            }
+            MariaDbCommands::Release { command: MariaDbReleaseCommands::List { online } } => {
+                let choices = xampp_migrate::mariadb_update::release::choices(&work_root, online)?;
+                println!("{}", serde_json::to_string_pretty(&choices)?);
+            }
+            MariaDbCommands::Release { command: MariaDbReleaseCommands::Pin { version, approve } } => {
+                if let Some(root) = cli.xampp_root.as_deref() { xampp_migrate::safety_io::separate(root, &work_root)?; }
+                let report = xampp_migrate::mariadb_update::release::pin(&work_root, &version, approve)?;
+                println!("MariaDB {}: {}", report.version, report.zip_name);
+                println!("Download: {} ({} bytes)", report.archive_path.display(), report.archive_bytes);
+                println!("SHA-256 {} matches both published hashes", report.sha256);
+                if report.pinned {
+                    println!("Pinned in known-mariadb-releases.json");
+                } else {
+                    println!("Not pinned: re-run with --approve to trust this release");
+                }
+            }
+            MariaDbCommands::Download { version } => {
+                if let Some(root) = cli.xampp_root.as_deref() { xampp_migrate::safety_io::separate(root, &work_root)?; }
+                let release = xampp_migrate::mariadb_update::release::find_pinned(&work_root, &version).ok_or_else(|| {
+                    anyhow::anyhow!("no pinned MariaDB release matches {version}; pin one first with `mariadb release pin {version} --approve`")
+                })?;
+                let dir = xampp_migrate::mariadb_update::release::download_and_extract(&work_root, &release)?;
+                println!("MariaDB {} extracted to {}", release.version, dir.display());
             }
         },
         Commands::PhpMyAdmin { command } => match command {

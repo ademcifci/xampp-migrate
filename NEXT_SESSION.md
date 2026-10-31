@@ -35,8 +35,13 @@ blocker in the audit, pre-flight and cutover gates. Passed:
 - the frontend build and the packaging regression
 - the full UI smoke suite
 
-No version bump or installer yet. **Next:** M2 (release list, pin, download,
-verify, extract; the support-table refresh goes with the online list).
+**M2 done** (plan §0.3). It adds `mariadb release list [--online]`,
+`mariadb release pin`, and `mariadb download`. Both published hashes must
+agree, and only general-availability releases of supported long-term lines
+can be pinned. Live qualification against mariadb.org passed, including the
+mirror fallback. No version bump or installer yet. **Next:** M3 (prepare). It
+needs a test instance with its own MariaDB first, since prepare's
+`mariabackup` must never read production.
 
 **0.10.9 schema-review handoff:** the user's 0.10.8 repair restored access,
 but validation then stopped at the separate changed-storage-SQL acknowledgement.

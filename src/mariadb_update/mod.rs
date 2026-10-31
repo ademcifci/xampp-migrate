@@ -1,8 +1,10 @@
 //! Update MariaDB independently of the rest of XAMPP
 //! (docs/MARIADB_ONLY_MODE_PLAN.md). So far: the server's version banner, the
-//! support table, the read-only check and the full upgrade's downgrade
-//! blocker. Nothing here connects to the database.
+//! support table, the read-only check, the full upgrade's downgrade blocker,
+//! and verified release pinning and extraction. Nothing here connects to the
+//! database.
 pub mod inventory;
+pub mod release;
 pub mod support;
 
 use serde::Serialize;
