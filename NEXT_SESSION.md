@@ -4,6 +4,19 @@ Last updated 2026-10-31, after completing the phpMyAdmin update flow. The full d
 
 ## Current status at a glance (2026-10-31)
 
+**0.10.3:** the next VM screenshot showed an 8.3.36-1 switch rolled back because
+Apache still referenced `php/icudt71.dll`. Replaced append-only preload edits
+with target-specific managed-block reconciliation, validated literal PHP DLL
+references during preparation and bound the resulting Apache plan by hash.
+Custom directives are preserved; missing unmarked/custom DLLs fail early.
+**Prepare PHP again with this version** after finalizing the rolled-back run.
+The existing rollback journal remains readable. No real XAMPP files/services
+were modified here. See the PHP plan's P6 section for details.
+Both 0.10.3 x64 MSI/NSIS installers were rebuilt and their metadata/hashes
+verified without installation. Workspace tests, Clippy, frontend build, GUI smoke checks,
+packaging regression and synchronized version checks passed. Live-service VM
+acceptance remains pending.
+
 **0.10.2:** fixed the retained-PHP folder blocker reported from the VM. Existing
 `php-previous-*` folders may coexist; each switch selects an unused backup name
 and records it in the journal. Recovery/finalization use that exact copy, and

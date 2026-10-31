@@ -226,9 +226,10 @@ pub fn run_php_prepare(opts: PrepareOptions) -> Result<PhpPrepareReport> {
     let extension_files: Vec<String> = enabled.iter().map(|e| extension_file_name(e)).collect();
     let shared_dlls = shared_dlls(&root.join("apache").join("bin"), &prepared, &extension_files);
     let preload: Vec<String> = shared_dlls.iter().filter(|d| d.preload).map(|d| d.name.clone()).collect();
+    let apache_plan = super::preload::plan(&root, &prepared, &preload)?;
     std::fs::write(
         &conf_path,
-        test_httpd_conf(&root.join("apache"), &prepared, &test_dir, TEST_PORT, &preload),
+        test_httpd_conf(&root.join("apache"), &prepared, &test_dir, TEST_PORT, &apache_plan.test_preloads),
     )?;
     std::fs::write(test_dir.join("htdocs").join(TEST_PAGE), TEST_PAGE_SOURCE)?;
     let apache_config_test = Some(apache_config_test(&httpd, &env, &conf_path));
@@ -295,6 +296,7 @@ pub fn run_php_prepare(opts: PrepareOptions) -> Result<PhpPrepareReport> {
         files: Some(crate::file_inventory::FileInventory::capture(&report.prepared_dir)?),
         source_ini_sha256: Some(crate::hash::sha256_bytes(production_ini.as_bytes())),
         source_apache_sha256: Some(source_apache_sha256),
+        apache_config_sha256: Some(crate::hash::sha256_bytes(apache_plan.after.as_bytes())),
     };
     marker.verify_source(&root)?;
     crate::safety_io::atomic_write(
@@ -323,6 +325,9 @@ pub struct PreparedMarker {
     pub source_ini_sha256: Option<String>,
     #[serde(default)]
     pub source_apache_sha256: Option<String>,
+    /// Exact reconciled configuration whose PHP preloads were tested.
+    #[serde(default)]
+    pub apache_config_sha256: Option<String>,
 }
 
 impl PreparedMarker {

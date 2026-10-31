@@ -66,3 +66,17 @@ An active or unreadable recovery journal still requires finalization/recovery
 before a new switch. Finalization keeps the recorded backup unless you select
 deletion; other retained versions remain untouched. Once finalized, older
 folders are retained files rather than selectable managed rollback targets.
+
+## Apache cannot load an older ICU DLL after a PHP line change
+
+A message naming `php/icudt71.dll` after switching to a different PHP line can
+indicate a preload left from an earlier update. Version **0.10.3** replaces
+updater-managed preload blocks with the target release's list, validates literal
+PHP LoadFile references against that target, and binds the tested plan to the
+preparation. Existing custom directives are preserved; a custom reference to a
+missing target DLL is reported before switching and requires review.
+
+After a reported successful rollback, finalize that run, install 0.10.3 and
+**prepare the target again** before retrying. Finalizing can keep the failed
+copy for inspection. Do not reuse a preparation from an older app version;
+the new switch refuses preparations without its Apache-plan hash.

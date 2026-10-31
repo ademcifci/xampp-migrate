@@ -4,6 +4,30 @@
 
 ## 0.4 P6 findings so far (2026-10-31)
 
+**0.10.3 DLL preload fix:** a subsequent 8.2.35 → 8.3.36-1 VM switch reported
+rollback after Apache tried to load `php/icudt71.dll`. The updater previously
+only appended preloads, leaving references generated for an older PHP. It now
+reconciles its managed block for each target, recognizing both the old generated
+header and new explicit begin/end markers. Unrelated custom directives remain.
+Literal LoadFile references into the active PHP directory are checked against
+the prepared target; missing unmarked/custom DLL references block before a
+switch rather than being silently deleted. Malformed managed blocks require
+manual review.
+
+Preparation tests the resulting PHP preload list and records a hash of the
+reconciled Apache configuration. The switch requires that hash, rechecks the
+source/target and writes exactly that plan. **Older preparations must be
+prepared again.** Any configuration change is backed up, including removal of
+an obsolete block when the new preload list is empty; rollback restores the
+original configuration. This does not copy old ICU binaries into a new PHP.
+Tests cover legacy ICU replacement, dependency order, CRLF/custom preservation,
+idempotence, empty replacements, missing custom DLLs, malformed blocks,
+preparation compatibility and rollback with/without new preloads.
+
+For the reported rolled-back run: finalize it (deletion of its failed copy is
+optional), install 0.10.3, prepare the target again, then retry the switch.
+Separate live-service VM acceptance remains pending.
+
 **0.10.2 retained-PHP fix:** existing `php-previous-*` folders no longer block
 another update. The switch chooses an unused sibling name, for example
 `php-previous-8.2.12-2`, and records that exact path in its journal. The GUI

@@ -229,7 +229,7 @@ pub fn run_php_switch(opts: SwitchOptions) -> Result<SwitchReport> {
         updated_at: Utc::now(),
     };
     // Persist the backup reference before any live mutation.
-    if !journal.preload.is_empty() {
+    if prepared.apache_config.before != prepared.apache_config.after {
         backup_config(&mut journal, work_root)?;
     }
     journal.save(work_root)?;
@@ -248,10 +248,9 @@ pub fn run_php_switch(opts: SwitchOptions) -> Result<SwitchReport> {
         std::fs::rename(&incoming, root.join("php"))?;
         journal.set(work_root, SwitchStep::NewInPlace)?;
 
-        if !journal.preload.is_empty() {
+        if prepared.apache_config.before != prepared.apache_config.after {
             let conf = httpd_xampp_conf(&root);
-            let text = std::fs::read_to_string(&conf)?;
-            std::fs::write(&conf, add_preload_lines(&text, &root, &journal.preload)?)?;
+            crate::safety_io::atomic_write(&conf, prepared.apache_config.after.as_bytes())?;
             journal.set(work_root, SwitchStep::ConfigEdited)?;
         }
 
@@ -323,6 +322,7 @@ pub fn run_php_switch(opts: SwitchOptions) -> Result<SwitchReport> {
 struct Prepared {
     dir: PathBuf,
     marker: super::prepare::PreparedMarker,
+    apache_config: super::preload::Plan,
 }
 
 /// The prepared build must exist, have passed prepare, be for this install,
@@ -366,7 +366,11 @@ fn check_prepared(work_root: &Path, release: &PhpRelease, root: &Path, current: 
             dir.display()
         )));
     }
-    Ok(Prepared { dir, marker })
+    let apache_config = super::preload::plan(root, &dir, &marker.preload)?;
+    if marker.apache_config_sha256.as_deref() != Some(crate::hash::sha256_bytes(apache_config.after.as_bytes()).as_str()) {
+        return Err(MigrateError::GateBlocked("PHP preparation predates DLL preload reconciliation or its Apache plan changed; prepare it again".into()));
+    }
+    Ok(Prepared { dir, marker, apache_config })
 }
 
 /// `php-previous-*` folders in the install.
@@ -458,36 +462,10 @@ fn website_php(targets: &[crate::health::HttpProbeTarget]) -> Option<String> {
     inventory::agreed_website_php(&inventory::probe_website(&first))
 }
 
-/// Adds `LoadFile "<root>/php/<dll>"` lines before the active
-/// `LoadFile ".../php8ts.dll"`, skipping any already there.
+/// Replaces updater-managed preloads, preserving custom directives.
+#[cfg(test)]
 pub(crate) fn add_preload_lines(text: &str, root: &Path, preload: &[String]) -> Result<String> {
-    let root_fwd = root.display().to_string().replace('\\', "/");
-    let is_active_loadfile = |line: &str| line.trim_start().to_ascii_lowercase().starts_with("loadfile");
-    let present = |dll: &str| {
-        let needle = format!("/php/{}", dll.to_ascii_lowercase());
-        text.lines()
-            .any(|l| is_active_loadfile(l) && l.replace('\\', "/").to_ascii_lowercase().contains(&needle))
-    };
-    let missing: Vec<&String> = preload.iter().filter(|d| !present(d)).collect();
-    let mut out = String::new();
-    let mut inserted = missing.is_empty();
-    for line in text.lines() {
-        if !inserted && is_active_loadfile(line) && line.to_ascii_lowercase().contains("php8ts.dll") {
-            out.push_str("# Added by xampp-migrate's PHP update: PHP's newer copies of DLLs Apache also ships.\n");
-            for dll in &missing {
-                out.push_str(&format!("LoadFile \"{root_fwd}/php/{dll}\"\n"));
-            }
-            inserted = true;
-        }
-        out.push_str(line);
-        out.push('\n');
-    }
-    if !inserted {
-        return Err(MigrateError::GateBlocked(
-            "httpd-xampp.conf has no LoadFile line for php8ts.dll to add the new lines before".into(),
-        ));
-    }
-    Ok(out)
+    super::preload::reconcile(text, root, preload)
 }
 
 /// Compare the same status and body requirements as full-upgrade health.
@@ -792,9 +770,10 @@ mod tests {
 
     #[test]
     fn config_backup_is_durable_before_the_edit_and_recovery_restores_it() {
+        for preload in [Vec::new(), vec!["new.dll".into()]] {
         let f = RecoveryFixture::new();
         let mut j = f.journal(SwitchStep::NewInPlace);
-        j.preload = vec!["new.dll".into()];
+        j.preload = preload;
         backup_config(&mut j, &f.work).unwrap();
         f.swap_without_recording(&j);
         std::fs::write(httpd_xampp_conf(&f.root), "new LoadFile config").unwrap();
@@ -803,6 +782,7 @@ mod tests {
         rollback_journal(&mut recovered, &f.work, &FakeApache::default()).unwrap();
         assert_eq!(std::fs::read_to_string(httpd_xampp_conf(&f.root)).unwrap(), "old config");
         assert_eq!(std::fs::read_to_string(f.root.join("php/php.exe")).unwrap(), "old PHP");
+        }
     }
 
     #[test]
@@ -856,6 +836,7 @@ mod tests {
             files: Some(crate::file_inventory::FileInventory::capture(&dir).unwrap()),
             source_ini_sha256: Some(crate::hash::sha256_file(&f.root.join("php/php.ini")).unwrap()),
             source_apache_sha256: Some(crate::hash::sha256_file(&httpd_xampp_conf(&f.root)).unwrap()),
+            apache_config_sha256: Some(crate::hash::sha256_bytes(b"old config")),
         };
         let path = super::super::prepare::prepared_marker_path(&f.work, &release);
         std::fs::write(&path, serde_json::to_vec(&marker).unwrap()).unwrap();
@@ -876,6 +857,10 @@ mod tests {
             assert!(check_prepared(&f.work, &release, &f.root, &current).is_err());
             std::fs::write(source, original).unwrap();
         }
+        let mut old_plan = serde_json::to_value(&marker).unwrap();
+        old_plan.as_object_mut().unwrap().remove("apache_config_sha256");
+        std::fs::write(&path, serde_json::to_vec(&old_plan).unwrap()).unwrap();
+        assert!(check_prepared(&f.work, &release, &f.root, &current).err().unwrap().to_string().contains("prepare it again"));
         let mut legacy = serde_json::to_value(marker).unwrap();
         legacy.as_object_mut().unwrap().remove("files");
         std::fs::write(path, serde_json::to_vec(&legacy).unwrap()).unwrap();

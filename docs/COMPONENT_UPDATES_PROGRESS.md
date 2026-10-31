@@ -456,3 +456,36 @@ and finalization.
 |---|---:|---|
 | `msi/XAMPP Migrate_0.10.2_x64_en-US.msi` | 5844992 | `79F11203212628C684A0C65E375ACF70F6D3525486FAF4347B1BA2F4480C32C9` |
 | `nsis/XAMPP Migrate_0.10.2_x64-setup.exe` | 4128104 | `E93FAE1D26C8BC0AC4E76CA35AE3EE1ADC0FD5141A28F21D881F8038E213C9CD` |
+
+## PHP DLL preload reconciliation (0.10.3, 2026-10-31)
+
+The next VM screenshot reported a switch from 8.2.35 to 8.3.36-1 being rolled
+back because Apache could not load `php/icudt71.dll`. Found append-only preload
+edits that could retain an older release's ICU references. Added target-specific
+reconciliation of updater-managed blocks (legacy headers and explicit new
+begin/end markers), preserving unrelated custom configuration. Literal PHP DLL
+references are checked against the prepared target. A missing custom/unmarked
+DLL or malformed managed block blocks preparation before live mutation.
+
+Preparation tests the reconciled PHP preload list and records the planned
+Apache configuration hash. Switching requires that proof and writes the exact
+plan. **Prepare PHP again with 0.10.3; older preparations are refused.**
+Configuration changes are backed up even when the target preload list is empty;
+rollback restores the original config. Existing recovery journals remain
+supported. The rolled-back VM run should be finalized before preparing again.
+
+Workspace tests, Clippy with warnings denied, frontend/release builds, the full
+GUI smoke suite, packaging regression and version consistency checks passed. Regression cases cover old
+ICU replacement, dependency order, CRLF/custom preservation, idempotence, empty
+lists, missing custom DLLs, malformed blocks, older preparations and restoring
+configuration with/without new preloads. Absolute and drive-relative Apache
+paths are supported and regression-tested. No real XAMPP services, folders or
+database were changed here. Live-service VM acceptance remains pending.
+
+Both unsigned x64 installers were built and metadata/hash-verified without
+installing them:
+
+| Artifact under `target/release/bundle/` | Bytes | SHA-256 |
+|---|---:|---|
+| `msi/XAMPP Migrate_0.10.3_x64_en-US.msi` | 5853184 | `6E90D3BF17B2E26DC9C4F620FD4C981D8C88B2AFB07F8C85531B7FC8EE27EF78` |
+| `nsis/XAMPP Migrate_0.10.3_x64-setup.exe` | 4130311 | `66220BEF58B7CF2A520C30CAAE00A5D7BDB7D4E2AB5CF5F46CD4D06C73CA04ED` |

@@ -424,7 +424,7 @@ fn wiring_from_configs(root: &Path, configs: &[(PathBuf, String)]) -> ApacheWiri
 /// True if an Apache config path (`D:/xampp/php/x.dll`, or drive-relative
 /// `/xampp/php/x.dll`) names `root\<parts>`. Compared case-insensitively
 /// with either slash, as Windows does.
-fn config_path_is(raw: &str, root: &Path, parts: &[&str]) -> bool {
+pub(crate) fn config_path_is(raw: &str, root: &Path, parts: &[&str]) -> bool {
     let mut expected = root.to_path_buf();
     for p in parts {
         expected.push(p);

@@ -9,6 +9,7 @@
 
 pub mod inventory;
 pub mod prepare;
+mod preload;
 pub mod release;
 pub mod switch;
 pub mod test_instance;
