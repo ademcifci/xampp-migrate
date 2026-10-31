@@ -48,7 +48,7 @@ manual-review cases. The implementation adds:
 | N3 preparation/config/storage/login validation | Implemented, including explicit missing-table fixes and combined readiness |
 | N4 switching/recovery/rollback/finalize | Implemented; rename crash windows and forced failures covered |
 | N5 GUI | Implemented; real frontend with mocked IPC plus separate real backend-stack qualification |
-| N6 Windows VM/installer acceptance | Pending, as previously deferred; no installer produced in this change |
+| N6 Windows VM/installer acceptance | Pending, as previously deferred; 0.10.0 MSI/NSIS built, installation not yet qualified |
 
 Local qualification uses official releases plus copied Apache/PHP/MariaDB
 programs, fresh stock database templates, synthetic rows/credentials/grants and
@@ -381,4 +381,20 @@ The storage qualification requires `XAMPP_MIGRATE_TEST_VENDOR_ROOT` pointing to
 read-only vendor program/template inputs; its datadir and listener are disposable.
 
 The other optional database-stack qualification and synthetic PHP-runtime test remain
-ignored by the default suite. No release installer was produced.
+ignored by the default suite.
+
+## Release packaging (0.10.0, 2026-10-31)
+
+After completing phpMyAdmin, bumped the Cargo/npm/Tauri versions together and
+ran `npm run tauri:build -- --bundles msi,nsis`. The frontend and optimized
+desktop build succeeded, producing both unsigned x64 installers. The manifest
+consistency and packaging regression checks passed. MSI ProductVersion and
+NSIS/application ProductVersion were verified as `0.10.0`; neither installer
+was executed. VM/installer acceptance remains pending.
+
+Artifacts under `target/release/bundle/`:
+
+| Artifact | Bytes | SHA-256 |
+|---|---:|---|
+| `msi/XAMPP Migrate_0.10.0_x64_en-US.msi` | 5812224 | `28D8A52BA9C666597E1D32B38BEB1496CDA6776B0E4FFC67D621A7931DFEEADD` |
+| `nsis/XAMPP Migrate_0.10.0_x64-setup.exe` | 4105648 | `A07329621D8CB156A525FF0D736970D8FF10B3C990668A0CF9C5C11A9C47F113` |

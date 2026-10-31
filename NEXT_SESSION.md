@@ -4,6 +4,12 @@ Last updated 2026-10-31, after completing the phpMyAdmin update flow. The full d
 
 ## Current status at a glance (2026-10-31)
 
+Release **0.10.0** was built after the phpMyAdmin completion commit. Both
+x64 installers are in `target/release/bundle/`: MSI under `msi/` and NSIS
+under `nsis/`. Version metadata and SHA-256 hashes were checked; installation
+and Windows VM acceptance have not been run. The version bump is synchronized
+across Cargo, npm and Tauri manifests/lockfiles.
+
 The phpMyAdmin feature is implemented end to end on `feature/component-updates`.
 The earlier 25–30% estimate is superseded by the milestone status below;
 MariaDB is substantially larger and remains unimplemented. Local qualification

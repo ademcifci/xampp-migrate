@@ -40,8 +40,8 @@ npm run tauri:build
 
 Artifacts:
 
-- `src-tauri/target/release/xampp-migrate-gui.exe`
-- Bundled MSI/NSIS under `src-tauri/target/release/bundle/` (when bundling succeeds)
+- `target/release/xampp-migrate-gui.exe` (the Cargo workspace output folder)
+- Bundled MSI/NSIS under `target/release/bundle/` (when bundling succeeds)
 
 These aren't code-signed, and antivirus products may flag them: ESET's machine-learning detection already quarantines one of this project's test binaries as an "ML/Augur" trojan. See [Antivirus false positives](../README.md#antivirus-false-positives) in the README before sharing a build.
 
