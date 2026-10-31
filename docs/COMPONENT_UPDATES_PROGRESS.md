@@ -527,3 +527,27 @@ pending.
 |---|---:|---|
 | `msi/XAMPP Migrate_0.10.4_x64_en-US.msi` | 5849088 | `8D3B02E4A02B8ADCB6281922F6D4E485578CDEFCA0049AE6AE1CB65749BAFB76` |
 | `nsis/XAMPP Migrate_0.10.4_x64-setup.exe` | 4129376 | `4DC32C58B1D12C8E88DF8AD8329DBF77F5918163E1443D191F768FDF4EE17715` |
+
+### Cross-version qualification of the 0.10.4 runtime
+
+The user requested generic fixes across releases. Confirmed the baseline policy
+uses structure and validated internal targets, without a version-number,
+command-name or vendor-package allowlist. Expanded synthetic coverage across
+4.8.5, 4.9.2, 5.2.1 and 5.2.3 labels, three CLI names and a different package
+path. The same versions exercise rejection of escaped/absolute/missing/linked
+targets and symlinks outside the permitted baseline CLI directory. Upgrade
+archives reject the links in all cases.
+
+Also ran a separate real official-archive matrix: **4.8.5, 4.9.11, 5.1.4 and
+5.2.3 all passed** dual-hash baseline verification, extraction and file-inventory
+verification; all inventoried files were regular files and no upgrade pins were
+created. The fixture cleaned up its downloaded archives and extracted files.
+Combined with the earlier real 4.9.2 online/offline qualification, this covers
+multiple archive generations. It runs without XAMPP programs/services/databases:
+
+```text
+cargo test -p xampp-migrate --lib official_baseline_release_matrix_qualifies_multiple_archive_generations -- --ignored --nocapture
+```
+
+Only regression tests and documentation changed. The existing 0.10.4 installers
+already contain this generic behavior; their recorded hashes remain valid.

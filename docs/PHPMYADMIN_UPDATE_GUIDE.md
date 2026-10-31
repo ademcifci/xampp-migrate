@@ -139,6 +139,12 @@ or executed. Upgrade archives continue to reject symlinks. The official 4.9.2
 baseline is covered by an online/offline qualification test. Other configuration
 and vendor-file integrity checks still apply after extraction.
 
+The rule has no release-number, CLI-filename or vendor-package allowlist.
+Additional official baseline qualification passed for 4.8.5, 4.9.11, 5.1.4 and
+5.2.3. Synthetic cases vary versions, command names and vendor-package paths,
+and apply the rejection rules across the same versions. This coverage was added
+without changing the runtime code already included in the 0.10.4 installers.
+
 `phpmyadmin test-instance-create <destination> --port <http> --db-port <db>`
 copies only Apache/PHP programs and a verified original phpMyAdmin release.
 It generates its own minimal Apache/PHP configuration and synthetic cookie-auth

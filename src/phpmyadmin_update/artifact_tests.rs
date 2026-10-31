@@ -294,95 +294,96 @@ fn work_folders_inside_an_xampp_tree_are_refused() {
 
 #[test]
 fn historical_composer_stubs_are_regular_baseline_files_and_never_allowed_in_upgrade_archives() {
-    let f = Fixture::new();
-    let path = f.work.join("historical.zip");
-    let root = "phpMyAdmin-4.9.2-all-languages";
-    let opts: zip::write::FileOptions<'_, ()> = zip::write::FileOptions::default();
-    let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
-    for (file, body) in [
-        ("index.php", "<?php"),
-        ("package.json", r#"{"version":"4.9.2"}"#),
-        ("vendor/autoload.php", "<?php"),
-        ("sql/create_tables.sql", "CREATE TABLE pma__test (id INT);"),
-        ("libraries/test.php", "<?php"),
-        (
-            "vendor/phpmyadmin/sql-parser/bin/highlight-query",
-            "<?php echo 'fixture';",
-        ),
-    ] {
-        zip.start_file(format!("{root}/{file}"), opts).unwrap();
-        zip.write_all(body.as_bytes()).unwrap();
+    // Synthetic archives vary version, command and vendor package independently.
+    // Only the separate ignored qualification claims to exercise a real release.
+    for version in ["4.8.5", "4.9.2", "5.2.1", "5.2.3"] {
+        for command in ["highlight-query", "lint-query", "another-cli-tool"] {
+            let f = Fixture::new();
+            let path = f.work.join("historical.zip");
+            let root = format!("phpMyAdmin-{version}-all-languages");
+            let package = format!(r#"{{"version":"{version}"}}"#);
+            let vendor_file = format!("vendor/example/package/bin/{command}");
+            let target = format!("../example/package/bin/{command}");
+            let opts: zip::write::FileOptions<'_, ()> = zip::write::FileOptions::default();
+            let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+            for (file, body) in [
+                ("index.php", "<?php"),
+                ("package.json", package.as_str()),
+                ("vendor/autoload.php", "<?php"),
+                ("sql/create_tables.sql", "CREATE TABLE pma__test (id INT);"),
+                ("libraries/test.php", "<?php"),
+                (vendor_file.as_str(), "<?php echo 'fixture';"),
+            ] {
+                zip.start_file(format!("{root}/{file}"), opts).unwrap();
+                zip.write_all(body.as_bytes()).unwrap();
+            }
+            zip.add_symlink(format!("{root}/vendor/bin/{command}"), &target, opts)
+                .unwrap();
+            zip.finish().unwrap();
+            let hash = crate::hash::sha256_file(&path).unwrap();
+            let bytes = std::fs::metadata(&path).unwrap().len();
+            let report = extract_archive(
+                &f.work,
+                version,
+                &hash,
+                bytes,
+                &path,
+                "phpmyadmin-baselines",
+            )
+            .unwrap();
+            let stub = report.extracted_dir.join("vendor/bin").join(command);
+            assert!(std::fs::symlink_metadata(&stub)
+                .unwrap()
+                .file_type()
+                .is_file());
+            assert_eq!(std::fs::read_to_string(stub).unwrap(), target);
+            let error = check_zip_layout(&path, version, false)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.contains(version)
+                    && error.contains(&format!("vendor/bin/{command}"))
+                    && error.contains("symlinks are forbidden")
+            );
+            assert!(load_pins(&f.work).unwrap().is_empty());
+        }
     }
-    zip.add_symlink(
-        format!("{root}/vendor/bin/highlight-query"),
-        "../phpmyadmin/sql-parser/bin/highlight-query",
-        opts,
-    )
-    .unwrap();
-    zip.finish().unwrap();
-    let hash = crate::hash::sha256_file(&path).unwrap();
-    let bytes = std::fs::metadata(&path).unwrap().len();
-    let report = extract_archive(
-        &f.work,
-        "4.9.2",
-        &hash,
-        bytes,
-        &path,
-        "phpmyadmin-baselines",
-    )
-    .unwrap();
-    let stub = report.extracted_dir.join("vendor/bin/highlight-query");
-    assert!(std::fs::symlink_metadata(&stub)
-        .unwrap()
-        .file_type()
-        .is_file());
-    assert_eq!(
-        std::fs::read_to_string(stub).unwrap(),
-        "../phpmyadmin/sql-parser/bin/highlight-query"
-    );
-    let error = check_zip_layout(&path, "4.9.2", false)
-        .unwrap_err()
-        .to_string();
-    assert!(
-        error.contains("4.9.2")
-            && error.contains("vendor/bin/highlight-query")
-            && error.contains("symlinks are forbidden")
-    );
-    assert!(load_pins(&f.work).unwrap().is_empty());
 }
 
 #[test]
 fn historical_stub_targets_cannot_escape_point_to_links_or_missing_files_or_other_locations() {
-    let f = Fixture::new();
-    let path = f.work.join("bad-stub.zip");
-    let root = "phpMyAdmin-4.9.2-all-languages";
-    let opts: zip::write::FileOptions<'_, ()> = zip::write::FileOptions::default();
-    for (name, target) in [
-        ("vendor/bin/tool", "../../../outside.php"),
-        ("vendor/bin/tool", "/outside.php"),
-        ("vendor/bin/tool", "C:/outside.php"),
-        ("vendor/bin/tool", "..\\file.php"),
-        ("vendor/bin/tool", "../missing.php"),
-        ("vendor/bin/tool", "tool"),
-        ("vendor/bin/tool", "other-link"),
-        ("libraries/tool", "../real.php"),
-    ] {
-        let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
-        zip.start_file(format!("{root}/real.php"), opts).unwrap();
-        zip.write_all(b"fixture").unwrap();
-        zip.add_symlink(
-            format!("{root}/vendor/bin/other-link"),
-            "../../real.php",
-            opts,
-        )
-        .unwrap();
-        zip.add_symlink(format!("{root}/{name}"), target, opts)
+    for version in ["4.8.5", "4.9.2", "5.2.1", "5.2.3"] {
+        let f = Fixture::new();
+        let path = f.work.join("bad-stub.zip");
+        let root = format!("phpMyAdmin-{version}-all-languages");
+        let opts: zip::write::FileOptions<'_, ()> = zip::write::FileOptions::default();
+        for (name, target) in [
+            ("vendor/bin/tool", "../../../outside.php"),
+            ("vendor/bin/tool", "/outside.php"),
+            ("vendor/bin/tool", "C:/outside.php"),
+            ("vendor/bin/tool", "..\\file.php"),
+            ("vendor/bin/tool", "../missing.php"),
+            ("vendor/bin/tool", "tool"),
+            ("vendor/bin/tool", "other-link"),
+            ("libraries/tool", "../real.php"),
+        ] {
+            let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+            zip.start_file(format!("{root}/real.php"), opts).unwrap();
+            zip.write_all(b"fixture").unwrap();
+            zip.add_symlink(
+                format!("{root}/vendor/bin/other-link"),
+                "../../real.php",
+                opts,
+            )
             .unwrap();
-        zip.finish().unwrap();
-        assert!(
-            check_zip_layout(&path, "4.9.2", true).is_err(),
-            "{name} -> {target}"
-        );
+            zip.add_symlink(format!("{root}/{name}"), target, opts)
+                .unwrap();
+            zip.finish().unwrap();
+            assert!(
+                check_zip_layout(&path, version, true).is_err(),
+                "{name} -> {target}"
+            );
+        }
     }
 }
 
@@ -410,4 +411,33 @@ fn official_492_baseline_qualifies_composer_stubs_without_creating_filesystem_li
         report.extracted_dir
     );
     assert!(load_pins(&f.work).unwrap().is_empty());
+}
+
+#[test]
+#[ignore = "downloads four official comparison archives into disposable folders only; no XAMPP processes, services, HTTP or databases"]
+fn official_baseline_release_matrix_qualifies_multiple_archive_generations() {
+    let f = Fixture::new();
+    let mut roots = BTreeSet::new();
+    for version in ["4.8.5", "4.9.11", "5.1.4", "5.2.3"] {
+        println!("Qualifying official comparison baseline {version}");
+        let report = baseline(&f.work, version, false).unwrap();
+        assert_eq!(report.version, version);
+        assert!(roots.insert(report.extracted_dir.clone()));
+        let inventory: crate::file_inventory::FileInventory =
+            serde_json::from_slice(&std::fs::read(&report.inventory_path).unwrap()).unwrap();
+        inventory.verify(&report.extracted_dir).unwrap();
+        for file in &inventory.files {
+            assert!(
+                std::fs::symlink_metadata(report.extracted_dir.join(&file.path))
+                    .unwrap()
+                    .file_type()
+                    .is_file()
+            );
+        }
+        assert!(load_pins(&f.work).unwrap().is_empty());
+        println!(
+            "Verified {version}: {} regular comparison files; no upgrade pin",
+            inventory.files.len()
+        );
+    }
 }

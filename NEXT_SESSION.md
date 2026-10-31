@@ -19,6 +19,14 @@ the real 4.9.2 baseline qualification passed. Both x64 MSI/NSIS installers were
 built and metadata/hash-verified without installing them. No XAMPP service or
 database was accessed by this qualification.
 
+**Cross-version verification:** in response to the user's requirement for generic
+fixes, expanded fixtures across four version labels, three CLI names and another
+vendor-package path. Added and ran an official baseline matrix for 4.8.5,
+4.9.11, 5.1.4 and 5.2.3; all passed, alongside the earlier real 4.9.2 test.
+The rule is structure-based, with no version/CLI-name allowlist. These are
+test/documentation changes only; the existing 0.10.4 installers already include
+the generic runtime fix. No new installer or version bump was needed.
+
 **0.10.3:** the next VM screenshot showed an 8.3.36-1 switch rolled back because
 Apache still referenced `php/icudt71.dll`. Replaced append-only preload edits
 with target-specific managed-block reconciliation, validated literal PHP DLL
