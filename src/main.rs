@@ -1,7 +1,7 @@
 #[cfg(not(target_os = "windows"))]
 compile_error!("xampp-migrate supports Windows only");
 
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use std::path::{Path, PathBuf};
 
 use xampp_migrate::audit::{run_audit, write_audit_report};
@@ -638,8 +638,24 @@ enum WordpressCommands {
 
 fn main() -> anyhow::Result<()> {
     xampp_migrate::platform::ensure_windows();
-    let cli = Cli::parse();
+    let matches = Cli::command().get_matches();
+    let cli = Cli::from_arg_matches(&matches)?;
     let work_root = cli.resolved_work_root();
+    let log = xampp_migrate::diagnostics::init(&work_root, "cli");
+    if let Some(error) = log.error { eprintln!("Diagnostic logging unavailable: {error}"); }
+    let mut command = matches.subcommand();
+    let mut names = Vec::new();
+    while let Some((name, args)) = command { names.push(name); command = args.subcommand(); }
+    xampp_migrate::diagnostics::record("command_started", "cli", &names.join(" "));
+    let result = run_cli(cli, work_root);
+    match &result {
+        Ok(_) => xampp_migrate::diagnostics::record("completed", "cli", "Command completed"),
+        Err(error) => xampp_migrate::diagnostics::record("failed", "cli", &format!("{error:#}")),
+    }
+    result
+}
+
+fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
     warn_on_drive_mismatch(&cli, &work_root);
 
     match cli.command {
@@ -665,7 +681,7 @@ fn main() -> anyhow::Result<()> {
             }
             if !report.workflow.blockers.is_empty() {
                 eprintln!("Blockers: {}", report.workflow.blockers.join("; "));
-                std::process::exit(2);
+                diagnostic_exit(2, &report.workflow.blockers.join("; "));
             }
         }
         Commands::Plan => {
@@ -701,7 +717,7 @@ fn main() -> anyhow::Result<()> {
             if failed > 0 {
                 eprintln!("{} database export(s) failed — see database-failures.json", failed);
                 if !allow_partial {
-                    std::process::exit(2);
+                    diagnostic_exit(2, "Database exports failed; see database-failures.json");
                 }
             }
         }
@@ -711,7 +727,7 @@ fn main() -> anyhow::Result<()> {
             let report = verify_backup(&dir);
             println!("{}", serde_json::to_string_pretty(&report)?);
             if !report.errors.is_empty() {
-                std::process::exit(2);
+                diagnostic_exit(2, "Backup verification has errors; inspect its report");
             }
         }
         Commands::Stage {
@@ -764,7 +780,7 @@ fn main() -> anyhow::Result<()> {
                 eprintln!("warning: {}", w);
             }
             if !report.ready_for_planning {
-                std::process::exit(2);
+                diagnostic_exit(2, "Preparation is not ready for planning; inspect its report");
             }
         }
         Commands::ConfigPackage {
@@ -974,7 +990,7 @@ fn main() -> anyhow::Result<()> {
                         );
                     }
                     if report.decision == "NO_GO" {
-                        std::process::exit(2);
+                        diagnostic_exit(2, "Cutover decision is NO_GO; inspect its report");
                     }
                 }
                 CutoverCommands::BackupServices { service } => {
@@ -1102,7 +1118,7 @@ fn main() -> anyhow::Result<()> {
             PhpMyAdminCommands::Check => {
                 let report = xampp_migrate::phpmyadmin_update::inventory::check(cli.xampp_root.as_deref(), &work_root)?;
                 println!("{}", serde_json::to_string_pretty(&report)?);
-                if !report.configuration_supported { std::process::exit(2); }
+                if !report.configuration_supported { diagnostic_exit(2, "phpMyAdmin configuration has blockers; inspect its findings"); }
             }
             PhpMyAdminCommands::Release { command: PhpMyAdminReleaseCommands::List { online } } => {
                 let releases = xampp_migrate::phpmyadmin_update::release::choices(&work_root, online)?;
@@ -1135,7 +1151,7 @@ fn main() -> anyhow::Result<()> {
                     xampp_root: cli.xampp_root.as_deref(), work_root: &work_root, version: &version, root_password: password.as_deref(),
                 })?;
                 println!("{}", serde_json::to_string_pretty(&report)?);
-                if !report.storage_passed { std::process::exit(2); }
+                if !report.storage_passed { diagnostic_exit(2, "phpMyAdmin storage check failed; see reports/phpmyadmin-storage-check.json"); }
             }
             PhpMyAdminCommands::CreateMissingTables { version, approve, confirm_root } => {
                 anyhow::ensure!(approve, "creating storage tables requires --approve");
@@ -1143,7 +1159,7 @@ fn main() -> anyhow::Result<()> {
                 let password = std::env::var("XAMPP_MIGRATE_DB_PASSWORD").ok();
                 let report = xampp_migrate::phpmyadmin_update::schema::create_missing(&root, &work_root, &version, &confirm_root, production_writes_allowed(approve), password.as_deref())?;
                 println!("{}", serde_json::to_string_pretty(&report)?);
-                if !report.storage_passed { std::process::exit(2); }
+                if !report.storage_passed { diagnostic_exit(2, "phpMyAdmin storage repair did not pass recheck; see reports/phpmyadmin-storage-check.json"); }
             }
             PhpMyAdminCommands::Validate { version, port, allow_skipped_login, acknowledge_schema_change } => {
                 let password = std::env::var("XAMPP_MIGRATE_DB_PASSWORD").ok();
@@ -1160,7 +1176,7 @@ fn main() -> anyhow::Result<()> {
                     typed_path: &confirm_root, allow_production_writes: production_writes_allowed(approve), auto_rollback: !no_auto_rollback,
                 })?;
                 println!("{}", serde_json::to_string_pretty(&report)?);
-                if report.outcome != "switched" { std::process::exit(2); }
+                if report.outcome != "switched" { diagnostic_exit(2, &report.journal.message.clone().unwrap_or_else(|| "phpMyAdmin switch did not complete".into())); }
             }
             PhpMyAdminCommands::Rollback { approve, confirm_root } | PhpMyAdminCommands::Recover { approve, confirm_root } => {
                 anyhow::ensure!(approve, "recovering/rolling back phpMyAdmin requires --approve");
@@ -1188,7 +1204,7 @@ fn main() -> anyhow::Result<()> {
                     fix_retired_settings: fix.iter().any(|f| matches!(f, PhpMyAdminFix::RetiredSettings)),
                 })?;
                 println!("{}", serde_json::to_string_pretty(&report)?);
-                if !report.ready_to_switch { std::process::exit(2); }
+                if !report.ready_to_switch { diagnostic_exit(2, "phpMyAdmin files prepared; runtime validation is still required; see reports/phpmyadmin-prepare.json"); }
             }
         },
         Commands::Php { command } => match command {
@@ -1202,7 +1218,7 @@ fn main() -> anyhow::Result<()> {
                 print_php_check(&report);
                 println!("Report: {}", path.display());
                 if !report.update_supported {
-                    std::process::exit(2);
+                    diagnostic_exit(2, "PHP check has blockers; inspect its report");
                 }
             }
             PhpCommands::Release { command } => match command {
@@ -1291,7 +1307,7 @@ fn main() -> anyhow::Result<()> {
                 println!("Ready to switch: {}", if report.ready { "yes" } else { "no" });
                 println!("Report: {}", path.display());
                 if !report.ready {
-                    std::process::exit(2);
+                    diagnostic_exit(2, "PHP preparation is not ready; inspect its report");
                 }
             }
             PhpCommands::Switch { version, approve, no_auto_rollback } => {
@@ -1319,12 +1335,12 @@ fn main() -> anyhow::Result<()> {
                     }
                     switch::SwitchOutcome::RolledBack { reason } => {
                         println!("Failed and rolled back: {reason}");
-                        std::process::exit(2);
+                        diagnostic_exit(2, reason);
                     }
                     switch::SwitchOutcome::NeedsRollback { reason } => {
                         println!("Failed and NOT rolled back: {reason}");
                         println!("Run `php rollback --approve` to put the previous PHP back.");
-                        std::process::exit(3);
+                        diagnostic_exit(3, reason);
                     }
                 }
             }
@@ -1486,12 +1502,17 @@ fn main() -> anyhow::Result<()> {
                 println!("[{}] {} — {}", status_label_rehearse(&c.status), c.name, c.detail);
             }
             if report.decision == "NO_GO" {
-                std::process::exit(2);
+                diagnostic_exit(2, "Cutover decision is NO_GO; inspect its report");
             }
         }
     }
 
     Ok(())
+}
+
+fn diagnostic_exit(code: i32, reason: &str) -> ! {
+    xampp_migrate::diagnostics::record("exit", "cli", &format!("exit code {code}: {reason}"));
+    std::process::exit(code)
 }
 
 fn status_label_rehearse(s: &xampp_migrate::rehearse::CheckStatus) -> &'static str {

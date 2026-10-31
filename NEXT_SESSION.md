@@ -4,6 +4,17 @@ Last updated 2026-10-31, after completing the phpMyAdmin update flow. The full d
 
 ## Current status at a glance (2026-10-31)
 
+The user subsequently requested persistent logs before testing again. Version
+**0.10.1** adds per-session desktop/CLI JSONL diagnostics, progress/errors and
+selected recovery outcomes, redaction, rotation/retention and an always-visible
+log location/open-folder button. See [diagnostics](docs/DIAGNOSTICS.md). The
+reported retained previous-PHP folder gate remains in place; no real XAMPP
+folder or service was changed to clear it. Both 0.10.1 x64 MSI/NSIS installers
+were built under `target/release/bundle/`; their versions and hashes were
+verified without installing them. Do not start unrelated feature work.
+Workspace tests, Clippy, frontend build, packaging regression and the final full
+UI smoke run passed, including the diagnostics coverage.
+
 Release **0.10.0** was built after the phpMyAdmin completion commit. Both
 x64 installers are in `target/release/bundle/`: MSI under `msi/` and NSIS
 under `nsis/`. Version metadata and SHA-256 hashes were checked; installation

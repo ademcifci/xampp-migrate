@@ -1,5 +1,6 @@
 mod autopilot_commands;
 mod commands;
+mod diagnostic_commands;
 mod elevated_launch;
 mod https_commands;
 mod sites_commands;
@@ -16,6 +17,7 @@ pub fn run() {
     let boot_work_root = settings_store::load_last_work_root()
         .unwrap_or_else(|| AppSettings::default().work_root);
     let initial = settings_store::load(&boot_work_root).unwrap_or_default();
+    xampp_migrate::diagnostics::init(std::path::Path::new(&initial.work_root), "desktop");
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -26,6 +28,9 @@ pub fn run() {
             current_job: std::sync::Mutex::new(None),
         })
         .invoke_handler(tauri::generate_handler![
+            diagnostic_commands::diagnostic_status,
+            diagnostic_commands::diagnostic_event,
+            diagnostic_commands::open_diagnostic_folder,
             phpmyadmin_update_commands::phpmyadmin_check,
             phpmyadmin_update_commands::phpmyadmin_list_releases,
             phpmyadmin_update_commands::phpmyadmin_pin_release,

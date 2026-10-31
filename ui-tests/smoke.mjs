@@ -51,6 +51,34 @@ async function waitForServer(url, timeoutMs) {
   throw new Error(`dev server at ${url} did not come up within ${timeoutMs}ms`);
 }
 
+async function testPersistentDiagnostics(browser) {
+  console.log("Diagnostics: failed commands, structured failures, passwords and unavailable logging");
+  const page = await browser.newPage();
+  await withMockedTauri(page, (cmd) => {
+    if (cmd === "diagnostic_fixture_failure") throw "phase gate blocked: previous PHP remains; password=fixture-password";
+    if (cmd === "diagnostic_fixture_result") return { outcome: "failed", journal: { step: "rolled_back", message: "health check failed" }, password: "never-log-this", unrelated: "never-log-report" };
+    return null;
+  });
+  await page.goto(BASE_URL, { waitUntil: "networkidle" });
+  const result = await page.evaluate(async () => {
+    const diagnostics = await import("/src/diagnostics.ts");
+    let originalError;
+    try { await diagnostics.invoke("diagnostic_fixture_failure", { password: "fixture-password", settings: { token: "fixture-token" } }); }
+    catch (error) { originalError = String(error); }
+    await diagnostics.invoke("diagnostic_fixture_result");
+    return { events: window.__diagnosticEvents, originalError };
+  });
+  const begin = result.events.find(e => e.operation === "diagnostic_fixture_failure" && e.event === "command_started");
+  check("passwords registered for backend redaction before command runs", begin.secrets.includes("fixture-password") && begin.secrets.includes("fixture-token"));
+  const failed = result.events.find(e => e.operation === "diagnostic_fixture_failure" && e.event === "command_failed");
+  check("failure reason recorded with password redacted", failed.message.includes("previous PHP remains") && !failed.message.includes("fixture-password"));
+  check("logging preserves the original caller error", result.originalError.includes("fixture-password"));
+  const completed = result.events.find(e => e.operation === "diagnostic_fixture_result" && e.event === "command_result");
+  check("structured failure and rollback reason recorded", completed.message.includes("health check failed") && completed.message.includes("rolled_back"));
+  check("complete report and secret fields excluded", !completed.message.includes("never-log"));
+  await page.close();
+}
+
 // `invokeHandler` runs inside the page, serialized via toString() + eval —
 // it can NOT close over variables from this Node-side scope (that was a
 // real bug caught while writing this script: a handler that referenced an
@@ -76,6 +104,12 @@ async function withMockedTauri(page, invokeHandler, initialState = {}) {
         invoke: async (cmd, args) => {
           window.__invokeLog = window.__invokeLog || [];
           window.__invokeLog.push({ cmd, args });
+          if (cmd === "diagnostic_status") return { path: "D:\\xampp-migrate-work\\logs\\session-test.jsonl", error: window.__mockState.logError ?? null };
+          if (cmd === "diagnostic_event") {
+            window.__diagnosticEvents = window.__diagnosticEvents || [];
+            window.__diagnosticEvents.push(args);
+            return null;
+          }
           return handler(cmd, args, window.__mockState);
         },
       };
@@ -1879,6 +1913,16 @@ async function testPhpUpdateStopsAndRecovery(browser) {
   check("refused switch says nothing changed",
     (await page.textContent("#php-switch-outcome-text")).includes("didn't happen: a PHP update is already waiting to be finalized. Your XAMPP wasn't changed."));
   check("refused switch: focus on the outcome", (await focusedId(page)) === "php-switch-outcome-text");
+  const loggedFailure = await page.evaluate(() => window.__diagnosticEvents.findLast(e => e.operation === "php_switch" && e.event === "command_failed"));
+  check("refused switch: exact failure sent to persistent diagnostics", loggedFailure?.message.includes("a PHP update is already waiting to be finalized"));
+  check("persistent diagnostic file is visible", (await page.textContent("#diagnostic-log-status")).includes("session-test.jsonl"));
+  await page.click("#open-diagnostic-logs");
+  check("logs folder can be opened", !!(await lastCall(page, "open_diagnostic_folder")));
+  await page.evaluate(() => { window.__mockState.logError = "Access denied"; });
+  await page.click("#open-diagnostic-logs");
+  await page.waitForTimeout(100);
+  check("unwritable logs are reported visibly", (await page.textContent("#diagnostic-log-status")).includes("Diagnostic logging failed: Access denied"));
+  await page.evaluate(() => { window.__mockState.logError = null; });
   await page.click("#php-switch-back");
   await page.waitForTimeout(300);
   check("back to Ready to switch", (await phpTitle(page)) === "Ready to switch");
@@ -2259,6 +2303,7 @@ async function main() {
       process.env.XM_TEST_CHROMIUM_PATH ? { executablePath: process.env.XM_TEST_CHROMIUM_PATH } : {},
     );
     try {
+      await testPersistentDiagnostics(browser);
       await testVersionPicker(browser);
       await testWizardConfirmDialog(browser);
       await testBackupPartialFailureSurfacing(browser);

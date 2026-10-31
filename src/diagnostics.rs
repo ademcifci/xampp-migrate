@@ -1,0 +1,282 @@
+//! Best-effort, bounded session diagnostics. Never serialize command arguments,
+//! configuration files, SQL, HTTP bodies, cookies or complete operation reports.
+use chrono::Utc;
+use regex::Regex;
+use serde::Serialize;
+use std::fs::{File, OpenOptions};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+
+const LIMIT: u64 = 2 * 1024 * 1024;
+static LOGGER: OnceLock<Mutex<Logger>> = OnceLock::new();
+
+#[derive(Clone, Serialize)]
+pub struct Status {
+    pub path: PathBuf,
+    pub error: Option<String>,
+}
+
+struct Logger {
+    path: PathBuf,
+    file: Option<File>,
+    bytes: u64,
+    limit: u64,
+    secrets: Vec<String>,
+    error: Option<String>,
+}
+
+impl Logger {
+    fn open(path: PathBuf, limit: u64) -> Self {
+        let mut logger = Self {
+            path,
+            file: None,
+            bytes: 0,
+            limit,
+            secrets: Vec::new(),
+            error: None,
+        };
+        if let Err(e) = logger.reopen() {
+            logger.error = Some(e.to_string());
+        }
+        logger
+    }
+
+    fn reopen(&mut self) -> io::Result<()> {
+        std::fs::create_dir_all(self.path.parent().unwrap())?;
+        self.file = Some(
+            OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&self.path)?,
+        );
+        self.bytes = self.file.as_ref().unwrap().metadata()?.len();
+        Ok(())
+    }
+
+    fn rotate(&mut self) -> io::Result<()> {
+        self.file.take();
+        let old = self.path.with_extension("jsonl.1");
+        let older = self.path.with_extension("jsonl.2");
+        if older.exists() {
+            std::fs::remove_file(&older)?;
+        }
+        if old.exists() {
+            std::fs::rename(&old, &older)?;
+        }
+        std::fs::rename(&self.path, old)?;
+        self.reopen()
+    }
+
+    fn redact(&self, text: &str) -> String {
+        let mut text = text.to_owned();
+        // Longest first, so a short password cannot expose the tail of a longer one.
+        for secret in &self.secrets {
+            text = text.replace(secret, "[REDACTED]");
+        }
+        static ASSIGNMENT: OnceLock<Regex> = OnceLock::new();
+        static AUTH: OnceLock<Regex> = OnceLock::new();
+        static URL: OnceLock<Regex> = OnceLock::new();
+        text = ASSIGNMENT.get_or_init(|| Regex::new(r#"(?i)((?:password|passwd|pwd|secret|token|cookie|authorization)[\w-]*\s*[=:]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;&]+)"#).unwrap())
+            .replace_all(&text, "${1}[REDACTED]").into_owned();
+        text = AUTH
+            .get_or_init(|| Regex::new(r"(?i)\b(Bearer|Basic)\s+\S+").unwrap())
+            .replace_all(&text, "${1} [REDACTED]")
+            .into_owned();
+        text = URL
+            .get_or_init(|| Regex::new(r"(?i)(https?://)[^/\s@]+@").unwrap())
+            .replace_all(&text, "${1}[REDACTED]@")
+            .into_owned();
+        // JSON encoding keeps multiline/untrusted text in a single physical record.
+        text.chars().take(16_384).collect()
+    }
+
+    fn write(&mut self, event: &str, operation: &str, message: &str) {
+        let line = serde_json::json!({
+            "time": Utc::now().to_rfc3339(), "pid": std::process::id(),
+            "event": self.redact(event), "operation": self.redact(operation),
+            "message": self.redact(message),
+        })
+        .to_string()
+            + "\n";
+        let result = (|| -> io::Result<()> {
+            if self.file.is_none() {
+                self.reopen()?;
+            }
+            if self.bytes + line.len() as u64 > self.limit {
+                self.rotate()?;
+            }
+            let file = self.file.as_mut().unwrap();
+            file.write_all(line.as_bytes())?;
+            file.flush()?;
+            self.bytes += line.len() as u64;
+            Ok(())
+        })();
+        self.error = result.err().map(|e| e.to_string());
+    }
+}
+
+pub fn init(work: &Path, application: &str) -> Status {
+    let path = work.join("logs").join(format!(
+        "session-{}-{}.jsonl",
+        Utc::now().format("%Y%m%dT%H%M%S%.3fZ"),
+        std::process::id()
+    ));
+    LOGGER.get_or_init(|| Mutex::new(Logger::open(path, LIMIT)));
+    prune_logs(&work.join("logs"), std::time::SystemTime::now());
+    for key in ["XAMPP_MIGRATE_DB_PASSWORD", "MYSQL_PWD"] {
+        if let Ok(value) = std::env::var(key) {
+            register_secrets(&[value]);
+        }
+    }
+    record(
+        "startup",
+        application,
+        &format!(
+            "version={} os={} arch={} work={}",
+            env!("CARGO_PKG_VERSION"),
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+            work.display()
+        ),
+    );
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        record("panic", "application", &info.to_string());
+        previous(info);
+    }));
+    status().unwrap()
+}
+
+// Only our regular session files older than 30 days. Never follow directory
+// links or remove reports, journals, credentials or other user files.
+fn prune_logs(dir: &Path, now: std::time::SystemTime) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let name = Regex::new(r"^session-\d{8}T\d{6}\.\d{3}Z-\d+\.jsonl(?:\.[12])?$").unwrap();
+    for entry in entries.flatten() {
+        if !entry.file_type().is_ok_and(|t| t.is_file())
+            || !name.is_match(&entry.file_name().to_string_lossy())
+        {
+            continue;
+        }
+        let expired = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| now.duration_since(t).ok())
+            .is_some_and(|age| age.as_secs() > 30 * 24 * 60 * 60);
+        if expired {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// Values stay in process memory solely to scrub diagnostic text.
+pub fn register_secrets(values: &[String]) {
+    if let Some(logger) = LOGGER.get() {
+        let mut logger = logger.lock().unwrap_or_else(|e| e.into_inner());
+        for value in values.iter().filter(|s| !s.is_empty()) {
+            if !logger.secrets.contains(value) {
+                logger.secrets.push(value.clone());
+            }
+        }
+        logger.secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
+    }
+}
+
+pub fn record(event: &str, operation: &str, message: &str) {
+    if let Some(logger) = LOGGER.get() {
+        logger
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .write(event, operation, message);
+    }
+}
+
+pub fn status() -> Option<Status> {
+    LOGGER.get().map(|logger| {
+        let logger = logger.lock().unwrap_or_else(|e| e.into_inner());
+        Status {
+            path: logger.path.clone(),
+            error: logger.error.clone(),
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn records_gate_failures_redacts_secrets_and_rotates_without_losing_latest_event() {
+        let dir =
+            std::env::temp_dir().join(format!("xampp-diagnostics-{:016x}", rand::random::<u64>()));
+        let path = dir.join("session-test.jsonl");
+        let mut logger = Logger::open(path.clone(), 1100);
+        logger.secrets = vec!["raw special '$ credential".into()];
+        logger.write(
+            "failed",
+            "php_switch",
+            "phase gate blocked: C:\\xampp\\php-previous-8.2.12 is still there\nnext line",
+        );
+        logger.write("failed", "probe", "raw special '$ credential password=hidden token='other secret' https://root:pass@localhost Basic abcdef");
+        let contents = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(contents.lines().count(), 2);
+        for line in contents.lines() {
+            serde_json::from_str::<serde_json::Value>(line).unwrap();
+        }
+        assert!(contents.contains("phase gate blocked"));
+        for secret in [
+            "raw special",
+            "hidden",
+            "other secret",
+            "root:pass",
+            "abcdef",
+        ] {
+            assert!(!contents.contains(secret));
+        }
+        for _ in 0..30 {
+            logger.write("progress", "test", &"x".repeat(180));
+        }
+        logger.write("failed", "php_switch", "latest failure");
+        assert!(logger.error.is_none());
+        assert!(std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("latest failure"));
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 3);
+        drop(logger);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn unavailable_log_destination_is_reported_without_panicking() {
+        let dir =
+            std::env::temp_dir().join(format!("xampp-diagnostics-{:016x}", rand::random::<u64>()));
+        std::fs::write(&dir, "file instead of directory").unwrap();
+        let mut logger = Logger::open(dir.join("session.jsonl"), LIMIT);
+        logger.write("failed", "test", "safe error");
+        assert!(logger.error.is_some());
+        std::fs::remove_file(dir).unwrap();
+    }
+
+    #[test]
+    fn retention_removes_only_old_owned_session_files() {
+        let dir =
+            std::env::temp_dir().join(format!("xampp-diagnostics-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let owned = dir.join("session-20260101T000000.000Z-123.jsonl.1");
+        let unrelated = dir.join("notes.jsonl");
+        std::fs::write(&owned, "old session").unwrap();
+        std::fs::write(&unrelated, "keep").unwrap();
+        prune_logs(&dir, std::time::SystemTime::now());
+        assert!(owned.exists());
+        prune_logs(
+            &dir,
+            std::time::SystemTime::now() + std::time::Duration::from_secs(31 * 86400),
+        );
+        assert!(!owned.exists());
+        assert!(unrelated.exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

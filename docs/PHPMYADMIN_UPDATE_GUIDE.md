@@ -1,5 +1,8 @@
 # Updating phpMyAdmin independently
 
+For persistent operation logs (0.10.1+), use **Open logs folder** in the app
+footer. See [diagnostics](DIAGNOSTICS.md) for locations and troubleshooting.
+
 Use **Update part of XAMPP → phpMyAdmin**. This replaces the `phpMyAdmin`
 folder with a verified official release, preserves configuration and supported
 custom files, and keeps the previous copy for rollback. Apache and other sites

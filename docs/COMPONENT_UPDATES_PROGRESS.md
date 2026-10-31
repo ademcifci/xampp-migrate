@@ -398,3 +398,30 @@ Artifacts under `target/release/bundle/`:
 |---|---:|---|
 | `msi/XAMPP Migrate_0.10.0_x64_en-US.msi` | 5812224 | `28D8A52BA9C666597E1D32B38BEB1496CDA6776B0E4FFC67D621A7931DFEEADD` |
 | `nsis/XAMPP Migrate_0.10.0_x64-setup.exe` | 4105648 | `A07329621D8CB156A525FF0D736970D8FF10B3C990668A0CF9C5C11A9C47F113` |
+
+## Persistent diagnostic release (0.10.1, 2026-10-31)
+
+The user reported a refused PHP switch because an earlier previous-PHP folder
+still exists and requested logs before further testing. That safety gate and
+retained folder were left intact. Added session JSONL diagnostics shared by the
+desktop and CLI: command names, progress, cancellations, errors, selected
+structured outcomes and panic-hook messages, with secret redaction, 2 MiB file
+rotation and 30-day retention. The footer shows the current path and opens its
+folder; write failures are visible. See [diagnostics](DIAGNOSTICS.md).
+
+Both unsigned x64 installers were rebuilt. MSI and executable version metadata
+were verified as `0.10.1` without running either installer. No production XAMPP
+folder, database or service was changed. Windows VM/installer acceptance remains
+pending.
+
+Validation passed: workspace tests, Clippy with warnings denied, frontend build,
+packaging regression, and the full UI smoke suite. New coverage checks real CLI
+failure/success sessions, JSON line integrity, credential redaction, rotation,
+retention, unwritable destinations, command refusal and structured rollback
+outcomes. One UI run timed out during optimized compilation; the full rerun
+after compilation passed.
+
+| Artifact under `target/release/bundle/` | Bytes | SHA-256 |
+|---|---:|---|
+| `msi/XAMPP Migrate_0.10.1_x64_en-US.msi` | 5844992 | `BEBD8F1437EB2126C27CC1DA799094E32AB7E34AC61ED45DFD60667049F73940` |
+| `nsis/XAMPP Migrate_0.10.1_x64-setup.exe` | 4122747 | `EE241CAFDD53E412FA10349F19EC0769251BF6A829C671D4D75F35173F7641EF` |

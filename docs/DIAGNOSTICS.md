@@ -1,0 +1,62 @@
+# Persistent diagnostics (0.10.1 and later)
+
+Every desktop launch and valid CLI command starts a diagnostic session. In the
+desktop app, the footer shows the current log file and **Open logs folder** opens
+its directory. If logging cannot write, the footer reports that failure; logging
+failure does not block recovery or replace the original operation error.
+
+Logs are under the work folder's `logs` directory. The default is:
+
+```text
+%LOCALAPPDATA%\xampp-migrate-work\logs
+```
+
+Press Win+R and paste that path, or use the path shown in the app if you selected
+another work folder. The log destination is fixed for that running process;
+after changing/saving the work folder, restart the app to use it for new sessions.
+An administrator relaunch creates a separate session file.
+
+Files are named `session-<UTC timestamp>-<process id>.jsonl`. Each line is one JSON
+record with a UTC time, process id, event, operation and message. Open them in a
+text editor. Records are appended and flushed immediately. Each file rotates at
+2 MiB, retaining two older parts (`.jsonl.1`, `.jsonl.2`) for that session. At
+startup, owned session logs older than 30 days are removed. Reports and recovery
+journals are separate and are not removed by log retention.
+
+The desktop records command names, starts, progress, cancellation requests,
+errors and selected outcome/recovery messages. This includes failures before
+the worker starts and failed/rolled-back outcomes returned within a successful
+IPC response. Panic messages are recorded when Rust's panic hook runs; abrupt
+process termination, a native crash or power loss may leave only earlier events.
+Frontend unhandled failures record a category rather than arbitrary browser
+error payloads. CLI logs include command names, progress, returned errors and
+explicit exit reasons. CLI parsing/help/version exits happen before a session
+starts. Logs do not replace the on-screen findings or structured reports.
+
+Command arguments and whole operation reports, settings/configuration contents,
+SQL, HTTP bodies, cookies and tokens are not dumped. Nonempty entered password,
+secret and token fields are registered in process memory to redact diagnostic
+messages; database-password environment values and common credential patterns
+are redacted too. Operation messages can contain local paths and site names, so
+review logs before sharing. Temporary phpMyAdmin validation-server logs/sessions
+continue to be cleaned up; their raw contents are not copied into this log.
+
+When reporting a problem, include:
+
+- App version and the steps that triggered it.
+- The full visible error.
+- The current session file and rotated parts, plus the preceding session after
+  a restart or administrator relaunch.
+- Relevant files from `reports` and the component update journal, if present.
+
+Keep the original update journal intact: recovery uses it. Logs can be copied
+for diagnosis but cannot authorize or replace a recovery journal.
+
+## Existing previous-PHP blocker
+
+An error such as `C:\xampp\php-previous-8.2.12 is still there ... finalize that
+update first` means the switch was refused before changing XAMPP. Logging does
+not bypass this gate or delete the retained PHP copy. Review the earlier PHP
+update and use its finalization flow after confirming the current installation
+works. If the folder remains without a matching journal, preserve the folder
+and collect the logs/status for review rather than deleting it blindly.

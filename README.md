@@ -35,6 +35,10 @@ npm run tauri:build    # release installer
 
 See [docs/GUI.md](docs/GUI.md).
 
+For operation failures, the app footer shows the persistent diagnostic log and
+an **Open logs folder** button (0.10.1+). See [diagnostics](docs/DIAGNOSTICS.md)
+for locations, retention, redaction and what to collect for troubleshooting.
+
 ### Antivirus false positives
 
 The binaries this project builds aren't code-signed, and they do things that heuristic scanners treat as suspicious: they download files, run `robocopy`, `sc.exe`, and `mysqldump`, stop and start Windows services, and can restart themselves as administrator. On the development machine, ESET's machine-learning detection reported the CLI's test binary (`target\debug\deps\xampp_migrate-*.exe`) as an **ML/Augur trojan** and quarantined it as soon as cargo built it. The same happened with the source as it was before that day's changes, so it isn't tied to a particular change. Only ESET has been seen doing this so far, but other antivirus products may do the same.

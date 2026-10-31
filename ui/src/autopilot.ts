@@ -3,7 +3,7 @@
 // the library's autopilot module; this only collects inputs and shows
 // progress and results.
 
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./diagnostics";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 

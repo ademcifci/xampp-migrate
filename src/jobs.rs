@@ -70,6 +70,7 @@ pub fn uncancellable<R>(f: impl FnOnce() -> R) -> R {
 }
 
 pub fn report_progress(message: &str) {
+    crate::diagnostics::record("progress", "job", message);
     CURRENT_JOB.with(|j| {
         if let Some(p) = j.borrow().as_ref().and_then(|c| c.progress.clone()) {
             p(message);

@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./diagnostics";
 
 type Finding = { level: "blocker" | "warning" | "info"; message: string };
 type CheckReport = {

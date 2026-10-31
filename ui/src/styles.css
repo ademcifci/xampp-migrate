@@ -1403,3 +1403,6 @@ button.danger-outline:disabled {
 .guide-layout {
   grid-template-columns: minmax(230px, 270px) 1fr;
 }
+/* Available from every mode, including failed startup/recovery screens. */
+.diagnostic-footer { margin: 1rem auto; padding: 0 1rem 1rem; max-width: 1100px; font-size: .85rem; }
+.diagnostic-footer p { overflow-wrap: anywhere; }

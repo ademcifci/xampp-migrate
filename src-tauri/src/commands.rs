@@ -52,6 +52,8 @@ pub(crate) async fn run_job<T: Send + 'static>(
     state: &AppState,
     f: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
+    let operation = std::any::type_name_of_val(&f);
+    xampp_migrate::diagnostics::record("job_started", operation, "");
     let emitter = app.clone();
     let ctrl = JobControl::new(Some(Arc::new(move |message: &str| {
         let _ = emitter.emit(JOB_PROGRESS_EVENT, message.to_string());
@@ -69,7 +71,12 @@ pub(crate) async fn run_job<T: Send + 'static>(
     if current.as_ref().is_some_and(|c| Arc::ptr_eq(c, &flag)) {
         *current = None;
     }
-    result?
+    let result = result.and_then(|r| r);
+    match &result {
+        Ok(_) => xampp_migrate::diagnostics::record("job_finished", operation, "worker returned; see command outcome"),
+        Err(error) => xampp_migrate::diagnostics::record("job_failed", operation, error),
+    }
+    result
 }
 
 pub(crate) fn require_no_background_job(state: &AppState) -> Result<(), String> {
@@ -83,6 +90,7 @@ pub(crate) fn require_no_background_job(state: &AppState) -> Result<(), String> 
 /// cancellation point; work past a point of no return ignores this.
 #[tauri::command]
 pub fn cancel_job(state: State<AppState>) -> bool {
+    xampp_migrate::diagnostics::record("cancel_requested", "job", "Cancellation requested; protected changes may run to completion");
     match state.current_job.lock().unwrap().as_ref() {
         Some(flag) => {
             flag.store(true, Ordering::SeqCst);

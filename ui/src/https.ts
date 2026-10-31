@@ -2,7 +2,7 @@
 // certificate, confirm, then the result. Thin on purpose: the work is in
 // src/local_https/, reached through the https_* commands in
 // src-tauri/src/https_commands.rs.
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./diagnostics";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 

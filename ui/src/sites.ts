@@ -2,7 +2,7 @@
 // confirm, then the result; or remove a site. Thin on purpose: the work is
 // in src/local_sites/, reached through the sites_* commands in
 // src-tauri/src/sites_commands.rs.
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./diagnostics";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 

@@ -10,6 +10,7 @@ pub mod phpmyadmin_update;
 pub mod cutover;
 pub mod cutover_wizard;
 pub mod discover;
+pub mod diagnostics;
 pub mod disk;
 pub mod elevation;
 pub mod isolate;

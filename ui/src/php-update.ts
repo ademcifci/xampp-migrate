@@ -2,7 +2,7 @@
 // version, prepare, ready to switch, switching, finished. Thin on purpose:
 // the work is in src/php_update/, reached through the php_* commands in
 // src-tauri/src/php_update_commands.rs.
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./diagnostics";
 import { ask } from "@tauri-apps/plugin-dialog";
 
 type FindingLevel = "blocker" | "warning" | "info";

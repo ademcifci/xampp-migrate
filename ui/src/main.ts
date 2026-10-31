@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, initDiagnostics } from "./diagnostics";
 import { listen } from "@tauri-apps/api/event";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { initAutopilot, type AutopilotRun } from "./autopilot";
@@ -1288,6 +1288,7 @@ function wireActions() {
   );
 }
 
+initDiagnostics();
 initBrowse();
 initGuideNav();
 wireActions();
