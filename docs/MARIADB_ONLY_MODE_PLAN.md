@@ -1,6 +1,6 @@
 # MariaDB-only update mode — plan
 
-**Status:** Planned (2026-10-31). Nothing built. Decisions taken (§10). The groundwork shared with the phpMyAdmin mode is in [PHPMYADMIN_UPDATE_MODE_PLAN.md](PHPMYADMIN_UPDATE_MODE_PLAN.md) §8.
+**Status:** M0 research done (2026-10-31), results in §0.1; no code yet. Decisions taken (§10). The groundwork shared with the phpMyAdmin mode is in [PHPMYADMIN_UPDATE_MODE_PLAN.md](PHPMYADMIN_UPDATE_MODE_PLAN.md) §8.
 
 ## 0. What's known already (2026-10-31)
 
@@ -21,13 +21,100 @@ Checked against `D:\xampp` (read only), the code, and mariadb.org.
 - `https://archive.mariadb.org/mariadb-<v>/winx64-packages/` has the zip and `sha256sums.txt`. **Both published SHA-256 values agree** with the download for `mariadb-11.8.9-winx64.zip` (97 MB, `830c4672…63f5`). That gives the same two-source check the PHP mode uses, on HTTPS. Archived releases stay on `archive.mariadb.org`, with hashes, so unlike PHP **older builds stay pinnable**.
 - **The 11.8.9 zip still has the old names:** `mysqld.exe`, `mysql.exe`, `mysqldump.exe`, `mysqladmin.exe`, `mysql_upgrade.exe` and `mysql_install_db.exe` are all there next to the `mariadb*` names. (`mysqld.exe` and `mariadbd.exe` are identical 13 KB launchers.) So **the service's command line, XAMPP's control panel and every `mysql*.exe` call in this code keep working**, and no `sc config` is needed. Check this per line in M0 (10.11, 11.4, 12.3).
 - Zip layout: `mariadb-<v>-winx64\{bin, include, lib, share}` plus licence files. It has **no data folder or data template**. A fresh data folder needs `mariadb-install-db.exe`, but only test instances need one (§5.7).
-- `bin` includes `mariadb-upgrade.exe` and `mariadb-migrate-config-file.exe`. The second one might help with `my.ini` (§5.3); look at it in M0.
+- `bin` includes `mariadb-upgrade.exe` and `mariadb-migrate-config-file.exe`. The second one isn't needed (M0, §0.1).
 
 **The code** (more detail in the survey notes at the end, §11)
 
 - There's no database driver: everything runs `mysql.exe`, `mysqldump.exe` and `mysqladmin.exe` from the install, via `production_endpoints::configure_client` (root over TCP, password in a temporary `--defaults-extra-file`).
 - **Nothing runs `mysql_upgrade` / `mariadb-upgrade`,** and the MariaDB version is only ever kept as display text (`ComponentInfo.version_hint`). The full upgrade cold-copies `mysql\data` into the new tree. That works only because old and new are both 10.4.
 - Reusable as they are: `find_owned_service(.., MYSQLD_EXE)`, `wait_for_service_state`, `assert_production_mariadb_stopped_for_cutover`, `wait_for_production_mariadb_quiescence`, `cutover_mysqld_block_reason`, `OwnedProcess`, the cold-snapshot copy (`robocopy_mirror_scoped` + `FileInventory::capture_for_cold_snapshot`), `backup::run_backup`, `config_diff::diff_ini`, `path_rewrite`, `health::probe_db_endpoint`, and the PHP mode's journal, lock and typed-folder patterns.
+
+## 0.1 M0 results (2026-10-31)
+
+Run on this machine against official zips and copies. `D:\xampp` was only read: its `my.ini`, its 10.4.32 programs and `mysql\backup` template (copied out), and file counts and sizes in `mysql\data`. Its MariaDB was never connected to, stopped or backed up, and no test server used its ports. The test harness is in `.local-work\mariadb-m0\` (not committed): `make-base.sh`, `upgrade.sh`, `edge.sh`, `pwclient.sh`, `backup-rehearsal.sh`.
+
+**Releases tested:** 10.11.19, 11.4.13, 11.8.9 and 12.3.3, the newest of each LTS line on the REST API. For all four, the REST API's SHA-256, `sha256sums.txt` and the download agreed. Note that `sha256sums.txt` names files as `./mariadb-…zip`.
+
+**Zip contents (all four):**
+
+- `mysqld.exe`, `mysql.exe`, `mysqldump.exe`, `mysqladmin.exe`, `mysqlcheck.exe`, `mysql_upgrade.exe` and `mysql_install_db.exe` are all still shipped, along with the `mariadb*` names, `mariabackup.exe`, `share\english\errmsg.sys` and `lib\plugin\`. `mysqld.exe`/`mariadbd.exe` are 13 KB launchers for `server.dll` (XAMPP's 10.4 `mysqld.exe` is a 16 MB single file). **The service command line and every `mysql*.exe` call keep working on every line.**
+- Each extracted build is about 290–325 MB, of which 70–95 MB is `.pdb` debug symbols. These can be left out of the prepared folder.
+- `mariadb-upgrade-service.exe` (MariaDB's own in-place service upgrader) is in every zip. It isn't used, because it upgrades the live data folder in place and leaves nothing to roll back to.
+- `mariadb-migrate-config-file.exe` is only in 11.8+ and is for MySQL → MariaDB option files. It isn't needed; `--help --verbose` does the job (below).
+
+**XAMPP's 10.4.32 has `mariabackup.exe`,** so the rehearsal can use the old build's own backup tool as planned.
+
+**`my.ini` (§5.3).** Production's `my.ini`, with paths rewritten, passes `--help --verbose` on all four lines with exit 0. Its only message is a note that the `key_buffer` prefix should be `key_buffer_size`. To check the check:
+
+- **Removed options are warnings, not errors.** `innodb_log_files_in_group`, `innodb_buffer_pool_instances` and `innodb_page_cleaners` each give exit 0 with `[Warning] '…' was removed. It does nothing now…`.
+- **Only unknown options fail,** with exit 7 and `[ERROR] … unknown variable 'x=1'`.
+- So §5.3 must parse the warnings and notes as well as the exit code.
+
+Effective defaults with this `my.ini` (help output, then confirmed on the running servers):
+
+| | 10.11 | 11.4 | 11.8 | 12.3 |
+|---|---|---|---|---|
+| `character_set_server` / `collation_server` | latin1 / latin1_swedish_ci | latin1 / latin1_swedish_ci | **utf8mb4 / utf8mb4_uca1400_ai_ci** | **utf8mb4 / utf8mb4_uca1400_ai_ci** |
+| `innodb_snapshot_isolation` | OFF | OFF | **ON** | **ON** |
+| Server TLS (`have_ssl`) | DISABLED | **YES** (auto certificate) | YES | YES |
+| `sql_mode` | production's explicit value is kept | same | same | same |
+
+**Direct upgrade from 10.4.32 (§5.4, §5.6).** A 10.4.32 data folder was built from XAMPP's template plus synthetic data:
+
+- data: InnoDB, MyISAM, Aria and partitioned tables; full-text indexes, zero dates, latin1/utf8/utf8mb4 content and an emoji
+- objects: a view, a procedure, a function, a trigger and an event
+- users: password users at `localhost` and `127.0.0.1`, plus `pma@localhost`
+
+Each line then started on a copy and ran `mariadb-upgrade`, with these results:
+
+- **Every line upgraded directly.** `mariadb-upgrade` exited 0 and `mariadb-check --all-databases` was clean. Row counts, the emoji's bytes, full-text search, the view, routines, the trigger and the event all survived. Logins worked from the new client and from XAMPP's PHP 8.2 `mysqli`/PDO, by `localhost` and by `127.0.0.1`.
+- **The first start always logs `[ERROR]` lines** (`Incorrect definition of table mysql.event …`), and the event scheduler stays disabled until a restart. `mariadb-upgrade` also prints a harmless definer warning for `mariadb.sys`. **So the "no `[ERROR]`" check must read the log of a restart after `mariadb-upgrade`, not the first start.** After a restart, every line's log was clean.
+- **`mariadb-upgrade` adds a `sys` schema** (about 100 views and 1 table). Schema and table checks must be "everything in the baseline is still present", not equality.
+- **A normal fast shutdown (`innodb_fast_shutdown = 1`, what `sc stop` does) is enough.** The new server logs `Upgrading redo log` and carries on. The planned slow shutdown is kept as cheap insurance, not because it's required.
+- **A crashed 10.4 is refused safely.** The new server exits with `Upgrade after a crash is not supported … start up and shut down MariaDB 10.4`. 10.4 then crash-recovered that same folder with all rows intact. So if the new server refuses to start, starting the old one again is safe.
+- **10.4 can't open upgraded data,** which confirms §1. It refused 10.11 data (`Unsupported redo log format`) and 11.8 data (`Unable to open undo tablespace`).
+- **Timings here:** a 49 MB copy takes 0.2 s; the server starts in 0.7–1.2 s; `mariadb-upgrade` takes 3–5 s (4.8 s with 2,200 tables); a clean stop takes 3.2 s.
+
+**The app's client calls (§5.8).** `configure_client`'s arguments (`--protocol=tcp --host=127.0.0.1 --port --user=root`) were tested against 11.4 and 12.3:
+
+- **Passwordless root connects, but 11.4+ clients print `WARNING: option --ssl-verify-server-cert is disabled, because of an insecure passwordless login.` on stderr.** The exit code is 0. The app judges client results by exit code and only shows stderr on failure, so nothing breaks. New code must not treat stderr output as an error.
+- **Password root through `--defaults-extra-file`** connects over verified TLS with no warning on `mysql`, `mysqldump` (the app's exact options) and `mysqladmin`. A wrong password still fails with exit 1.
+- XAMPP's old 10.4 `mysql.exe` also connects to 11.4/12.3.
+
+**Dumps from the new server into 10.4 (rollback `--dump-first`, §5.6).** Taken from 11.8 and imported into 10.4.32:
+
+1. **The first line of a new dump is `/*M!999999\- enable the sandbox mode */`, which 10.4.32's client rejects** (`Unknown command '\-'`).
+2. **Tables created on 11.8+ use `utf8mb4_uca1400_ai_ci`, and 10.4 rejects that collation** (`ERROR 1273 Unknown collation`).
+
+With line 1 removed and the collation rewritten to `utf8mb4_unicode_520_ci`, the import succeeded. Tables that existed before the switch keep their old collation and dump without `uca1400`.
+
+**Rehearsal copy with `mariabackup` (§5.4, Q2).** Tested on a synthetic 10.4.32 server shaped like production: 2,160 MyISAM tables and 122 MB of non-InnoDB files, with a writer inserting into MyISAM and InnoDB throughout.
+
+- 10.4.32's `mariabackup --backup` uses `BACKUP STAGE` locks and finished in 5.4 s.
+- **Writes stalled once, for 4.2 s, while non-InnoDB files were copied.** At 28 MB of non-InnoDB files, the stall was 3.2 s, so table count matters about as much as size.
+- `--prepare` with 10.4 took 1 s. 11.8 and 12.3 then started on the prepared copy, and `mariadb-upgrade` passed with `mariadb-check` clean on 2,216 tables.
+
+**Production facts (file-level only):**
+
+- 94 databases: 2,595 `.frm`, 415 `.ibd`, **2,145 MyISAM tables** (82.8 MB `.MYD` plus 22.9 MB `.MYI`) and 24 Aria tables (the `mysql` schema).
+- `my.ini` has no `plugin-load`, encryption, Galera or binary log. (`server-id = 1` is set, but there's no `log-bin`.)
+- `sql_mode` is set explicitly to `NO_ZERO_IN_DATE,NO_ZERO_DATE,NO_ENGINE_SUBSTITUTION`.
+- **Expect about 4–5 s of stalled writes on this machine during prepare's backup.**
+
+**Not done in M0:**
+
+- The planned `mariabackup` of `D:\xampp`'s live server. **Dropped by the user (2026-10-31):** nothing in this mode is tested against production; real-server runs happen on the Windows VM (M6). The synthetic run above covers the mechanics.
+- The 12.x release notes (§6).
+- `sql_mode` behaviour when `my.ini` doesn't set it.
+
+**Design changes that follow (applied to the sections below):**
+
+- §5.3 parses warnings and notes as well as exit codes, and renames prefixes (`key_buffer` → `key_buffer_size`) rather than commenting them out.
+- For 11.8+ targets, pin `character-set-server`, `collation-server` and `innodb_snapshot_isolation = OFF` to the old values. Each pin is shown and can be removed.
+- After `mariadb-upgrade`, restart, then check the log from that restart.
+- Count checks are superset checks.
+- `--dump-first` dumps get an optional "for 10.4" copy with line 1 removed and `uca1400` collations rewritten.
+- Leave the `.pdb` files out of the prepared build.
 
 ## 1. Short answer
 
@@ -113,8 +200,8 @@ xampp-migrate test-instance create --to <dir> --port 8181 --db-port 3308   # §5
 
 Start from production's `my.ini` byte for byte (its paths are right once the folder is called `mysql` again), then:
 
-1. **Find options the new server rejects or deprecates.** Run the new `mysqld.exe --defaults-file=<ini> --help --verbose` (it exits with an error naming an unknown variable). Comment out each one rejected, with `# xampp-migrate: removed in MariaDB X (was: …)`, and run it again until it's clean. Deprecation warnings are dealt with the same way and listed. This is the counterpart of PHP's deprecated-setting handling, and it doesn't need a list of options per version. M0 runs it against XAMPP's stock 10.4 `my.ini` for each target line. Candidates to look at: `innodb_log_files_in_group`, `innodb_buffer_pool_instances`, `innodb_page_cleaners`, and `key_buffer` / `read_buffer` written as prefixes.
-2. **Keep the setting that matters most to existing sites:** `sql_mode` stays as the user set it. If it isn't set, **pin the old default** explicitly (`STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION` for 10.4, with `NO_AUTO_CREATE_USER` dropped if the new server rejects it), so that apps don't start failing on stricter defaults. Do the same for `character-set-server` / `collation-server` when moving to 11.x (§6), so new tables match old ones. Each pin is shown and can be removed.
+1. **Find options the new server rejects or deprecates.** Run the new `mysqld.exe --defaults-file=<ini> --help --verbose`. An unknown variable gives exit 7 and `[ERROR] … unknown variable 'x=…'`. A removed option still gives exit 0, with `[Warning] '…' was removed`, and a prefix gives `[Note] Using unique option prefix '…'` (M0). Comment out each one rejected or removed, with `# xampp-migrate: removed in MariaDB X (was: …)`, and run it again until it's clean. Rename a prefix to its full name (`key_buffer` → `key_buffer_size`) instead of commenting it out. List every change. This is the counterpart of PHP's deprecated-setting handling, and it doesn't need a list of options per version. M0 runs it against XAMPP's stock 10.4 `my.ini` for each target line. Candidates to look at: `innodb_log_files_in_group`, `innodb_buffer_pool_instances`, `innodb_page_cleaners`, and `key_buffer` / `read_buffer` written as prefixes.
+2. **Keep the setting that matters most to existing sites:** `sql_mode` stays as the user set it. If it isn't set, **pin the old default** explicitly (`STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION` for 10.4, with `NO_AUTO_CREATE_USER` dropped if the new server rejects it), so that apps don't start failing on stricter defaults. Do the same for `character-set-server` / `collation-server` when the target is 11.8 or later (M0: 11.4 still defaults to latin1), so new tables match old ones and can still be dumped back into 10.4. For the same targets, pin `innodb_snapshot_isolation = OFF`, which 11.8 turned on and which can make existing transactions fail with "record has changed since last read". Each pin is shown and can be removed.
 3. `plugin_dir` now exists, since the zip has `lib\plugin`; nothing to change.
 4. **Never add `skip-name-resolve`.** phpMyAdmin's control user `pma@localhost` stops matching connections from 127.0.0.1 (historical lesson).
 5. For information, `config_diff::diff_ini` compares the result with production's and with the new server's defaults (`--help --verbose` output).
@@ -128,12 +215,12 @@ This is the main safety measure. Prepare does the real upgrade on a copy, on a t
    - For **MyISAM/Aria tables it takes a brief backup lock** while it copies them. This install has many (the historical notes count more than 2,000 non-InnoDB tables), so sites may pause for a few seconds. The check page shows the count, and the user is told beforehand. Q2 has the alternatives.
 2. Write a test `my.ini` from §5.3's result: paths rewritten into `<work>\mariadb-test` with `path_rewrite`, `port = 3307`, `bind-address = 127.0.0.1`, its own log and pid files. `isolate::patch_my_ini_text` does the port and bind part already.
 3. Start the **new** `mysqld.exe` on it as a process (`OwnedProcess`, as `test_db` does), wait for the port, and confirm `owns_port`.
-4. Run the new `mariadb-upgrade` against port 3307. Any error blocks.
+4. Run the new `mariadb-upgrade` against port 3307. A non-zero exit blocks. Then **restart the server**: the first start always logs `[ERROR]` lines about `mysql.event` and disables the event scheduler until a restart (M0).
 5. Checks, all against 3307:
    - `SELECT VERSION()` is the target;
-   - every schema and table counted on production (`information_schema`, taken in step 1) is present;
+   - every schema and table counted on production (`information_schema`, taken in step 1) is present. This is a superset check: `mariadb-upgrade` adds `sys`;
    - `mariadb-check --all-databases --check` has no errors (corrupt tables are named; ones already corrupt on production are a warning, not a blocker, so the baseline is taken from production with `--check` on the copy before the upgrade if needed);
-   - the error log has no `[ERROR]` lines;
+   - the error log **since the restart in step 4** has no `[ERROR]` lines;
    - **logins work**: root with the known password, and each WordPress site's DB user from its `wp-config.php` (`wordpress.rs` already reads them) can connect and `SELECT 1` on its own database. This catches auth plugin changes, which page loads alone wouldn't show clearly.
 6. Clean shutdown with `mysqladmin shutdown` (never a forced kill unless it doesn't stop; that's historical lesson).
 7. **Measure** how long copying the data folder takes, from step 1's copy, and save it for the downtime estimate.
@@ -157,12 +244,12 @@ Under the production and work-folder locks, with the production-writes opt-in, t
 6. Journal `DbStopped`. Copy `mysql\data` → `mysql-incoming\data` (robocopy mirror, then the cold-snapshot file inventory compared with the source: every critical file present with the same size and hash). Copy the other carried-over items.
 7. Journal `DataCopied`. Rename `mysql` → `mysql-previous-<old>`, then `mysql-incoming-<v>` → `mysql`. Same drive, so each rename is all-or-nothing. Journal `NewInPlace`.
 8. `sc start mysql`; wait for the service and the port.
-9. Run `mariadb-upgrade` against production (root, temporary credentials file). Journal `Upgraded`.
-10. Verify: `VERSION()` is the target; schema and table counts equal the baseline; logins as in §5.4; no `[ERROR]` in the error log since start; HTTP health has no regression against the baseline (a regression is a failure, as in autopilot §3.6). Journal `Switched`.
+9. Run `mariadb-upgrade` against production (root, temporary credentials file), then restart the service (§5.4 step 4). Journal `Upgraded`.
+10. Verify: `VERSION()` is the target; every baseline schema and table is present (superset, since `sys` is new); logins as in §5.4; no `[ERROR]` in the error log since the restart; HTTP health has no regression against the baseline (a regression is a failure, as in autopilot §3.6). Journal `Switched`.
 
 **Failure after step 7:** stop MariaDB; rename `mysql` → `mysql-failed-<timestamp>` and `mysql-previous-<old>` → `mysql`; start; re-check against the baseline. The old data was never opened by the new server, so this is exact. **Failure at steps 5–6:** delete the incoming folder and start MariaDB again; nothing else changed. A crash is recovered from the journal plus what's on disk, as in the PHP mode.
 
-**Manual rollback after a successful switch** is the same renames. The app first shows the switch time and says that changes since then will be lost. With `--dump-first` (ticked by default in the GUI), it dumps every database from the new server into `reports\` before rolling back, so specific data can be recovered by hand. Those dumps may not import into the old version as-is: 11.x writes `utf8mb4_uca1400_ai_ci` collations, which 10.4 doesn't know. Say so; don't promise more.
+**Manual rollback after a successful switch** is the same renames. The app first shows the switch time and says that changes since then will be lost. With `--dump-first` (ticked by default in the GUI), it dumps every database from the new server into `reports\` before rolling back, so specific data can be recovered by hand. Those dumps don't import into 10.4 as-is (M0): their first line, the sandbox-mode comment, is rejected by 10.4's client, and tables created on 11.8+ use `utf8mb4_uca1400_ai_ci`, which 10.4 doesn't know. Write a second copy for 10.4 with line 1 removed and that collation rewritten to `utf8mb4_unicode_520_ci`. M0 imported one successfully. Say that it's a best effort; don't promise more.
 
 ### 5.7 Test instances with MariaDB
 
@@ -187,11 +274,12 @@ A `DbControl` trait (`stop`, `start`, `is_running`, `describe`), with `ServiceMa
 
 | From → to | Notes to check and show |
 |---|---|
-| 10.4 → 10.5 | New InnoDB redo log format (no crash recovery from older logs, so a slow shutdown is needed). `mysql*` programs renamed to `mariadb*` (the old names are still shipped). |
-| → 10.6 | `innodb_*` options removed; `sys` schema added; `utf8` means `utf8mb3`. |
+| 10.4 → 10.5 | New InnoDB redo log format. A crashed 10.4 is refused (M0), so the old server must shut down cleanly; a normal shutdown is enough. `mysql*` programs renamed to `mariadb*` (the old names are still shipped). |
+| → 10.6 | `innodb_*` options removed (warnings only); `sys` schema added; `utf8` means `utf8mb3`. |
 | → 10.11 | More removed options; little behaviour change for typical PHP apps. |
-| → 11.x | Optimizer cost model rewritten in 11.0 (query plans can change). Server TLS on by default, and the client verifies the certificate by default (11.4). Default collation `uca1400` for new tables (11.5+). |
-| → 12.x | Check in M0. |
+| → 11.x | Optimizer cost model rewritten in 11.0 (query plans can change). Server TLS on by default, and the client verifies the certificate by default (11.4). New dumps start with a line 10.4 can't read. |
+| → 11.8 | Default `utf8mb4` / `utf8mb4_uca1400_ai_ci` for new tables and `innodb_snapshot_isolation = ON` (M0; pinned back by §5.3). |
+| → 12.x | Nothing different from 11.8 in what M0 tested; release notes not yet reviewed. |
 
 The page lists only the rows between the installed and the target line.
 
@@ -230,15 +318,15 @@ Changed elsewhere: `services` (a MariaDB-only resolver, `resolve_production_mari
 
 | | What | Proof |
 |---|---|---|
-| **M0** | Research, no code: per target line, whether the zip keeps `mysqld.exe` and `mysql*.exe`; run XAMPP's stock 10.4 `my.ini` through each new `mysqld --help --verbose`; a real 10.4.32 → 10.11 / 11.4 / 11.8 / 12.3 upgrade on a copy of this machine's data (direct jump, `mariadb-upgrade`), timed; `mariabackup` from 10.4.32 against this data and how long the non-InnoDB lock lasts; the app's client options against an 11.4+ server; `mariadb-migrate-config-file`. Record in this file. | Notes here |
+| **M0** | **Done 2026-10-31 (§0.1)**; the production `mariabackup` read was dropped. Research, no code: per target line, whether the zip keeps `mysqld.exe` and `mysql*.exe`; run XAMPP's stock 10.4 `my.ini` through each new `mysqld --help --verbose`; a real 10.4.32 → 10.11 / 11.4 / 11.8 / 12.3 upgrade on a copy of this machine's data (direct jump, `mariadb-upgrade`), timed; `mariabackup` from 10.4.32 against this data and how long the non-InnoDB lock lasts; the app's client options against an 11.4+ server; `mariadb-migrate-config-file`. Record in this file. | Notes here |
 | **M1** | `mariadb check` (CLI and GUI page 1), parsed version, support table, `sys` filter, downgrade blocker in audit and pre-flight. | Unit tests; run against `D:\xampp` read-only |
 | **M2** | Release list, pin, download, verify, extract. | Unit tests; hash-mismatch test |
-| **M3** | Prepare: folder, `my.ini`, rehearsal on 3307, marker with hashes. | Real prepare against `D:\xampp` (fingerprint before and after: unchanged apart from the backup lock) |
+| **M3** | Prepare: folder, `my.ini`, rehearsal on 3307, marker with hashes. | Prepare against a test instance with MariaDB (§5.7) here; the real-service prepare runs on the VM (M6). Never against `D:\xampp`. |
 | **M4** | Switch, rollback (`--dump-first`), recover, finalize; test instances with MariaDB. | Test instance: patch update, line jump, forced failure after the swap (corrupt `mariadb-upgrade.exe` in the prepared folder), a crash during the copy, manual rollback |
 | **M5** | GUI pages 2–6 with a task list. | Playwright with a mocked backend; click-through against a test instance |
 | **M6** | Windows VM with the official installer and a real service: line jump, forced failure, crash, rollback after writes (checks the warning is true), finalize. | Results here |
 
-Testing rule as before: `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `npm run build`, `npm run test:ui` (or `scripts\check.ps1`) before each commit. GitHub CI stays manual-only. **Never stop or write to `D:\xampp`'s MariaDB in tests;** the rehearsal reads it through `mariabackup`, which M0 does once deliberately and records.
+Testing rule as before: `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `npm run build`, `npm run test:ui` (or `scripts\check.ps1`) before each commit. GitHub CI stays manual-only. **Never connect to, back up, stop or write to `D:\xampp`'s MariaDB in tests** (user decision, 2026-10-31). Reading its files (version banner, `my.ini`, sizes) is fine. Anything that needs a live server uses test instances here and the Windows VM for the real service.
 
 ## 10. Decisions (taken 2026-10-31)
 

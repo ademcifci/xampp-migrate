@@ -4,6 +4,30 @@ Last updated 2026-10-31, after completing the phpMyAdmin update flow. The full d
 
 ## Current status at a glance (2026-10-31)
 
+**Latest: MariaDB-only mode started; M0 research done.** The user confirmed
+0.10.9 works on their install: the schema review after repair, then
+**Validate prepared update**. The phpMyAdmin flow is therefore closed apart from
+VM acceptance. At their request, MariaDB M0 ran on official 10.11.19, 11.4.13,
+11.8.9 and 12.3.3 zips and on copies of 10.4.32 data. Results and the design
+changes they cause are in [the MariaDB plan §0.1](docs/MARIADB_ONLY_MODE_PLAN.md).
+The headlines:
+
+- Direct 10.4 → any LTS upgrade with `mariadb-upgrade` works. The first start
+  always logs `[ERROR]` lines, so restart before checking the log.
+- A crashed 10.4 is refused non-destructively, and 10.4 can't open upgraded
+  data.
+- 11.8+ changes the default charset/collation and snapshot isolation, so pin
+  them.
+- 11.4+ clients warn on stderr for passwordless root, but the exit code is 0.
+- New dumps need two edits before 10.4 can import them.
+- `mariabackup` stalls writes for about 4 s at production's MyISAM volume.
+
+`D:\xampp` was only read. Its MariaDB was not connected to, backed up or
+stopped. **Next:** M1 (`mariadb check`, version parsing, support table, `sys`
+filter, downgrade blocker). The planned production `mariabackup` read was
+dropped by the user: nothing in this mode touches production; real-service
+testing is on the VM.
+
 **0.10.9 schema-review handoff:** the user's 0.10.8 repair restored access,
 but validation then stopped at the separate changed-storage-SQL acknowledgement.
 Repairing privileges does not review existing columns/indexes against a new
@@ -301,7 +325,7 @@ Built and tried on the same stock-XAMPP test instance with a scratch hosts file 
 
 ## Next modes: MariaDB-only and phpMyAdmin updates (planned 2026-10-31)
 
-Implementation started with the read-only phpMyAdmin increment above; MariaDB remains planned. Plans with decisions taken: [docs/MARIADB_ONLY_MODE_PLAN.md](docs/MARIADB_ONLY_MODE_PLAN.md) and [docs/PHPMYADMIN_UPDATE_MODE_PLAN.md](docs/PHPMYADMIN_UPDATE_MODE_PLAN.md).
+phpMyAdmin is implemented; MariaDB M0 research is done (plan §0.1) and M1 is next. Plans with decisions taken: [docs/MARIADB_ONLY_MODE_PLAN.md](docs/MARIADB_ONLY_MODE_PLAN.md) and [docs/PHPMYADMIN_UPDATE_MODE_PLAN.md](docs/PHPMYADMIN_UPDATE_MODE_PLAN.md).
 
 **Order:** shared groundwork (phpMyAdmin plan §8) → phpMyAdmin mode (N0–N6) → MariaDB mode (M0–M6). Start with N0 research.
 
@@ -313,7 +337,7 @@ Implementation started with the read-only phpMyAdmin increment above; MariaDB re
   - MariaDB 11.8.9's zip still ships `mysqld.exe`, `mysql.exe` and `mysqldump.exe`, and its SHA-256 matches both the REST API and `sha256sums.txt`.
   - phpMyAdmin 5.2.3 declares PHP `<8.4`.
 - **Fixed on the safety branch after review:** the full upgrade now preserves phpMyAdmin `config.inc.php`; `sys` is filtered; PHP-mode warnings use the recorded published ranges; staged phpMyAdmin's normal and control connections are forced to the isolated TCP endpoint.
-- **Never stop or write to `D:\xampp`'s MariaDB in tests.** The only planned production read is one deliberate `mariabackup` in M0.
+- **Never stop or write to `D:\xampp`'s MariaDB in tests.** Don't connect to it or back it up either (user, 2026-10-31); live-server work uses test instances and the VM.
 
 ## What this is
 
