@@ -14,6 +14,26 @@ Built and tried on a stock-XAMPP test instance (`test-instance create --ssl-port
 
 Built and tried on the same stock-XAMPP test instance with a scratch hosts file (`sites add --hosts-file <file>`). **Never write this machine's real hosts file in tests.** Next on the VM: add and remove for real, with and without HTTPS, and a WordPress folder. Details: [LOCAL_DOMAINS_PLAN.md](docs/LOCAL_DOMAINS_PLAN.md).
 
+## Next modes: MariaDB-only and phpMyAdmin updates (planned 2026-10-31)
+
+Planned, nothing built. Plans with decisions taken: [docs/MARIADB_ONLY_MODE_PLAN.md](docs/MARIADB_ONLY_MODE_PLAN.md) and [docs/PHPMYADMIN_UPDATE_MODE_PLAN.md](docs/PHPMYADMIN_UPDATE_MODE_PLAN.md).
+
+**Order:** shared groundwork (phpMyAdmin plan §8) → phpMyAdmin mode (N0–N6) → MariaDB mode (M0–M6). Start with N0 research.
+
+- **Mode chooser goes two levels:** the "Update PHP only" card becomes **Update part of XAMPP**, which opens a screen with PHP, MariaDB and phpMyAdmin cards (phpMyAdmin plan §8.8).
+- **MariaDB can't be rolled back by swapping programs:** the new server must never open the old data. The old `mysql` folder keeps the original data, and the new one gets a copy made while MariaDB is stopped. Rollback loses writes made since the switch.
+- **A later full upgrade would put 10.4 programs on upgraded data,** so it becomes a blocker in the audit and pre-flight.
+- **Facts checked on 2026-10-31:**
+  - `D:\xampp` runs MariaDB 10.4.32 (end of life) and phpMyAdmin 5.2.1.
+  - MariaDB 11.8.9's zip still ships `mysqld.exe`, `mysql.exe` and `mysqldump.exe`, and its SHA-256 matches both the REST API and `sha256sums.txt`.
+  - phpMyAdmin 5.2.3 declares PHP `<8.4`.
+- **Found in review, not fixed:**
+  - The full upgrade drops the user's phpMyAdmin `config.inc.php` (cookie login lost).
+  - `sys` isn't in the system-DB filter.
+  - The PHP mode's phpMyAdmin warning uses a fixed 5.2.1 threshold.
+  - The staged stack's phpMyAdmin may point at production MariaDB.
+- **Never stop or write to `D:\xampp`'s MariaDB in tests.** The only planned production read is one deliberate `mariabackup` in M0.
+
 ## What this is
 
 A third mode for xampp-migrate, **Update PHP only**. It replaces an XAMPP install's `php` folder with a newer official build from windows.php.net (8.2, 8.3, 8.4 or 8.5; the newest build of each line only) and leaves Apache, MariaDB and the sites alone. The user is building it to upgrade PHP later, on their own schedule and on other machines. **They are not upgrading anything now.**
