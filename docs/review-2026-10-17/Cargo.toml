@@ -1,0 +1,15 @@
+[package]
+name = "xampp-migrate-review-repros"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+xampp-migrate = { path = "../xampp-migrate" }
+serde_json = "1"
+
+[[bin]]
+name = "review-repros"
+path = "main.rs"
