@@ -551,3 +551,43 @@ cargo test -p xampp-migrate --lib official_baseline_release_matrix_qualifies_mul
 
 Only regression tests and documentation changed. The existing 0.10.4 installers
 already contain this generic behavior; their recorded hashes remain valid.
+
+## phpMyAdmin progress and review UI (0.10.5, 2026-10-31)
+
+The user reported that actions were far below status/progress and supplied a
+log showing completed preparation with blockers, unreadable storage tables and
+a rejected validation attempt. Added a viewport-fixed progress/Cancel panel
+while busy, without scrolling the page on each progress event. On completion,
+the review/result/error receives focus and is brought into view. Check headings
+retain their initial focus. Added compact label/value grids, correctly aligned
+checkboxes and clearer preparation findings prioritized before warnings/info.
+
+Preparation exposes its existing eligibility flag in the report. Pending runtime
+validation is informational; real preparation blockers remain enforced. The GUI
+disables validation with an adjacent explanation/review action when preparation
+is ineligible or a storage check has failed. A successful recheck or explicitly
+approved missing-table repair restores the action only when preparation permits
+it. No database grants, authentication selection or backend validation gates
+were changed. Selected warning/blocker findings and eligibility/storage flags
+are included in redacted diagnostics.
+
+The user clarified the storage findings: its configured control account could
+connect without a password, but table reads failed. The separate preparation
+findings are still needed to diagnose the preparation blocker. Merely entering
+a fallback root password does not replace a configured control account.
+
+Workspace tests, Clippy with warnings denied, frontend/release builds, version
+checks, packaging regression and the full UI smoke suite passed. New browser
+coverage uses a long page and 1000×680 viewport to verify visible progress and
+Cancel after scrolling, local result focus, checkbox/grid layout, blocked actions,
+rechecks and diagnostic findings. Captured progress/review screenshots were
+visually inspected. Initial focus regressions were corrected before the final
+successful GUI run. No live XAMPP services, database or files were changed.
+
+Both unsigned x64 installers were built and metadata/hash-verified without
+installing them:
+
+| Artifact under `target/release/bundle/` | Bytes | SHA-256 |
+|---|---:|---|
+| `msi/XAMPP Migrate_0.10.5_x64_en-US.msi` | 5853184 | `3EE1DFD052B242050D8B09A8DD0558F2E47973CB22B997B1F4CAE9A6396B6194` |
+| `nsis/XAMPP Migrate_0.10.5_x64-setup.exe` | 4133468 | `DE0CE584180E96DD7EE28C8E3D1CBC911ABC3CCA4EC3861B2F6B106D3091126C` |

@@ -1372,10 +1372,10 @@ async function testComponentChooserAndPhpMyAdmin(browser) {
         if (state.failPrepare) throw "installed vendor files need manual review";
         return {
           from_version: "5.2.1", target_version: args.version, prepared_dir: "D:\\xampp-migrate-work\\phpmyadmin-prepared\\phpMyAdmin-5.2.3",
-          baseline_verified: true, files_prepared: true, ready_to_switch: false, storage_sql_changed: false,
+          baseline_verified: true, files_prepared: true, validation_eligible: true, ready_to_switch: false, storage_sql_changed: false,
           applied_fixes: args.fixCookieSecret ? ["cookie-secret"] : [], carried_over: ["config.inc.php", "custom.php"],
           local_patches: ["index.php"], locally_removed: [], left_behind: ["tmp/ (old cache)"], collisions: [], added_storage_tables: [],
-          findings: [{ level: "blocker", message: "Runtime and storage validation are still required before switching." }],
+          findings: [{ level: "info", message: "Runtime and storage validation are still required before switching." }],
         };
       case "phpmyadmin_web_check":
         state.lastWebCheck = args;
@@ -1526,15 +1526,25 @@ async function phpMyAdminLifecycleMock(cmd, args, state) {
     case "plugin:event|listen": if (args.event === "job-progress") state.progressHandler = args.handler; return 1;
     case "component_versions": return { php: "8.2.12", mariadb: "10.4.32", phpmyadmin: "5.2.1" };
     case "phpmyadmin_status": return { xampp_root: "D:\\fixture", installed_version: state.journal?.step === "switched" ? "5.2.3" : "5.2.1", journal: state.journal ?? null, ready_versions: state.ready ? ["5.2.3"] : [], ready_warnings: state.ready ? ["Review the configuration findings."] : [], previous_dir: state.journal ? "D:\\fixture\\phpMyAdmin-previous-fixture" : null, error: state.corrupt ? "recovery journal unreadable" : null };
-    case "phpmyadmin_check": return { installed_version: "5.2.1", website_php: "8.2.12", latest_compatible_version: "5.2.3", metadata_recorded: "2026-10-31", configuration_supported: true, configuration: null, findings: [] };
+    case "phpmyadmin_check": return { installed_version: "5.2.1", website_php: "8.2.12", latest_compatible_version: "5.2.3", metadata_recorded: "2026-10-31", configuration_supported: true, configuration: null, findings: state.longPage ? Array.from({ length: 35 }, (_, i) => ({ level: "warning", message: `Review finding ${i}: configuration details for this installation.` })) : [] };
     case "phpmyadmin_list_releases": return { recorded: "2026-10-31", releases: [{ version: "5.2.3", php_versions: ">=7.2,<8.4", mysql_versions: ">=5.5", date: "2025-10-08", pinned: true }] };
-    case "phpmyadmin_prepare": return { from_version: "5.2.1", target_version: "5.2.3", prepared_dir: "D:\\fixture-work\\prepared", baseline_verified: true, files_prepared: true, ready_to_switch: false, storage_sql_changed: false, applied_fixes: [], carried_over: [], local_patches: [], locally_removed: [], left_behind: [], collisions: [], added_storage_tables: [], findings: [] };
+    case "phpmyadmin_prepare":
+      while (state.holdPrepare) {
+        window.__callbacks?.[state.progressHandler]?.({ event: "job-progress", id: 1, payload: "Comparing installed release files" });
+        await new Promise(r => setTimeout(r, 25));
+      }
+      return { from_version: "5.2.1", target_version: "5.2.3", prepared_dir: "D:\\fixture-work\\prepared", baseline_verified: true, files_prepared: true, validation_eligible: !state.preparationBlocked, ready_to_switch: false, storage_sql_changed: false, applied_fixes: [], carried_over: [], local_patches: [], locally_removed: [], left_behind: [], collisions: [], added_storage_tables: [], findings: state.preparationBlocked ? [{ level: "blocker", message: "Installed vendor files need manual review." }] : [] };
     case "phpmyadmin_validate":
       state.lastValidation = args;
       if (state.failValidation) throw "source files changed; validate again";
       state.ready = true;
       return { ready_to_switch: true };
-    case "phpmyadmin_storage_check": return { storage_configured: true, storage_checked: true, storage_passed: !state.showMissing, control_user_checked: true, checked_tables: 19, database_version: "10.4.32", missing_tables: state.showMissing ? ["pma__bookmark"] : [], unreadable_tables: [], inactive_settings: [], findings: [], missing_table_sql: state.showMissing ? ["CREATE TABLE IF NOT EXISTS `phpmyadmin`.`pma__bookmark` (id INT);"] : [] };
+    case "phpmyadmin_storage_check":
+      while (state.holdStorage) {
+        window.__callbacks?.[state.progressHandler]?.({ event: "job-progress", id: 1, payload: "Checking configuration-storage access" });
+        await new Promise(r => setTimeout(r, 25));
+      }
+      return { storage_configured: true, storage_checked: true, storage_passed: !state.showMissing && !state.storageDenied, control_user_checked: true, checked_tables: 19, database_version: "10.4.32", missing_tables: state.showMissing ? ["pma__bookmark"] : [], unreadable_tables: state.storageDenied ? ["pma__bookmark"] : [], inactive_settings: [], findings: state.storageDenied ? [{ level: "blocker", message: "Review SELECT permissions for the configured account." }] : [], missing_table_sql: state.showMissing ? ["CREATE TABLE IF NOT EXISTS `phpmyadmin`.`pma__bookmark` (id INT);"] : [] };
     case "phpmyadmin_create_missing_tables": state.lastCreate = args; state.showMissing = false; return { storage_passed: true };
     case "phpmyadmin_switch":
       state.lastSwitch = args;
@@ -1550,6 +1560,59 @@ async function phpMyAdminLifecycleMock(cmd, args, state) {
     case "phpmyadmin_finalize": state.lastFinalize = args; state.journal = null; state.ready = false; return { deleted: args.deleteOld ? ["D:\\fixture\\old"] : [], kept: args.deleteOld ? [] : ["D:\\fixture\\old"] };
     default: return null;
   }
+}
+
+async function testPhpMyAdminProgressVisibility(browser) {
+  console.log("phpMyAdmin viewport: progress follows scrolling, results receive focus, blockers guide the next action");
+  const page = await browser.newPage({ viewport: { width: 1000, height: 680 } });
+  await withMockedTauri(page, phpMyAdminLifecycleMock, { longPage: true, holdPrepare: true });
+  await page.goto(BASE_URL, { waitUntil: "networkidle" });
+  await page.click("#mode-parts"); await page.click("#mode-phpmyadmin");
+  await page.click("#phpmyadmin-releases button[data-artifact-action='prepare']");
+  await page.waitForFunction(() => document.querySelector("#phpmyadmin-status").textContent.includes("Comparing installed"));
+  const visibleInViewport = async (selector) => {
+    const box = await page.locator(selector).boundingBox();
+    return !!box && box.y >= 0 && box.y + box.height <= 680 && box.x >= 0 && box.x + box.width <= 1000;
+  };
+  check("action can start below the original status area", await page.evaluate(() => window.scrollY > 500));
+  check("live progress and Cancel stay inside the viewport", await visibleInViewport("#phpmyadmin-feedback") && await visibleInViewport("#phpmyadmin-cancel"));
+  await page.evaluate(() => window.scrollTo(0, 0));
+  check("progress remains visible after scrolling elsewhere", await visibleInViewport("#phpmyadmin-feedback"));
+  await page.screenshot({ path: path.join(repoRoot, ".local-work", "phpmyadmin-progress-panel.png") });
+  await page.evaluate(() => { window.__mockState.holdPrepare = false; });
+  await page.waitForFunction(() => document.querySelector("#phpmyadmin-main").dataset.busy === "false");
+  check("finished preparation reveals and focuses its review", (await focusedId(page)) === "phpmyadmin-prepare-title" && await visibleInViewport("#phpmyadmin-prepare-title"));
+  check("progress panel returns to document flow after completion", await page.$eval("#phpmyadmin-feedback", e => getComputedStyle(e).position !== "fixed"));
+  check("checkbox stays beside its label at its natural size", await page.$eval("#phpmyadmin-schema-reviewed", e => {
+    const input = e.getBoundingClientRect(), label = e.parentElement.getBoundingClientRect();
+    return input.width < 25 && Math.abs(input.left - label.left) < 3;
+  }));
+  check("summary uses a compact label/value grid", await page.$eval("#phpmyadmin-prepare-summary", e => getComputedStyle(e).display === "grid"));
+  await page.evaluate(() => { window.__mockState.holdStorage = true; window.__mockState.storageDenied = true; });
+  await page.click("#phpmyadmin-storage-check");
+  await page.waitForFunction(() => document.querySelector("#phpmyadmin-status").textContent.includes("Checking configuration-storage access"));
+  check("storage progress and Cancel are visible from the lower action", await visibleInViewport("#phpmyadmin-feedback") && await visibleInViewport("#phpmyadmin-cancel"));
+  await page.evaluate(() => { window.__mockState.holdStorage = false; });
+  await page.waitForFunction(() => document.querySelector("#phpmyadmin-main").dataset.busy === "false");
+  check("storage findings are brought into view and focused", (await focusedId(page)) === "phpmyadmin-storage-result" && await page.$eval("#phpmyadmin-storage-result", e => e.getBoundingClientRect().top >= 0 && e.getBoundingClientRect().top < innerHeight));
+  check("failed storage explains and disables validation", await page.isDisabled("#phpmyadmin-validate") && (await page.textContent("#phpmyadmin-validation-blocked")).includes("storage needs attention"));
+  await page.evaluate(() => document.querySelector("#phpmyadmin-validate").click());
+  check("known storage failure does not call validation", await page.evaluate(() => !window.__mockState.lastValidation));
+  await page.evaluate(() => { window.__mockState.storageDenied = false; });
+  await page.click("#phpmyadmin-storage-check");
+  await page.waitForFunction(() => document.querySelector("#phpmyadmin-main").dataset.busy === "false");
+  check("a passing storage recheck restores validation", await page.isEnabled("#phpmyadmin-validate"));
+  await page.evaluate(() => { window.__mockState.preparationBlocked = true; });
+  await page.click("#phpmyadmin-releases button[data-artifact-action='prepare']");
+  await page.waitForFunction(() => document.querySelector("#phpmyadmin-main").dataset.busy === "false");
+  check("preparation blockers receive focus directly", (await focusedId(page)) === "phpmyadmin-prepare-findings-title" && await visibleInViewport("#phpmyadmin-prepare-findings-title"));
+  check("preparation blockers disable validation with a review action", await page.isDisabled("#phpmyadmin-validate") && await page.isVisible("#phpmyadmin-review-blockers"));
+  await page.click("#phpmyadmin-review-blockers");
+  check("review action returns directly to preparation findings", (await focusedId(page)) === "phpmyadmin-prepare-findings-title");
+  const preparationLog = await page.evaluate(() => window.__diagnosticEvents.filter(e => e.operation === "phpmyadmin_prepare" && e.event === "command_result").at(-1));
+  check("persistent diagnostics contain the preparation blocker", preparationLog.message.includes("Installed vendor files need manual review"));
+  await page.screenshot({ path: path.join(repoRoot, ".local-work", "phpmyadmin-preparation-findings.png") });
+  await page.close();
 }
 
 async function testPhpMyAdminLifecycle(browser) {
@@ -2324,6 +2387,7 @@ async function main() {
       await testAutoRollbackAndRecovery(browser);
       await testPhpCheck(browser);
       await testComponentChooserAndPhpMyAdmin(browser);
+      await testPhpMyAdminProgressVisibility(browser);
       await testPhpMyAdminLifecycle(browser);
       await testPhpUpdateFlow(browser);
       await testPhpUpdateStopsAndRecovery(browser);

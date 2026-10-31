@@ -105,10 +105,13 @@
         <section class="card auto-card" aria-labelledby="phpmyadmin-title">
           <h2 id="phpmyadmin-title" class="page-title" tabindex="-1">Check phpMyAdmin</h2>
           <p>This check reads your configuration without running it. Password values are never shown.</p>
-          <p id="phpmyadmin-status" role="status" aria-live="polite"></p>
+          <div id="phpmyadmin-feedback" aria-label="phpMyAdmin operation status">
+          <progress id="phpmyadmin-progress" aria-label="Operation in progress" hidden></progress>
+          <p id="phpmyadmin-status" role="status" aria-live="polite" tabindex="-1"></p>
           <button type="button" id="phpmyadmin-cancel" class="secondary" hidden>Cancel operation</button>
           <div id="phpmyadmin-error" class="error-summary" tabindex="-1" hidden></div>
           <button id="phpmyadmin-relaunch" type="button" class="secondary" hidden>Restart as administrator</button>
+          </div>
           <dl id="phpmyadmin-summary"></dl>
           <ul id="phpmyadmin-findings"></ul>
           <button type="button" id="phpmyadmin-check" class="secondary">Check again</button>
@@ -130,17 +133,18 @@
             <p id="phpmyadmin-install-root"></p>
             <p>Preparing files does not install them. Switching remains blocked until web, storage and login validation is complete.</p>
             <dl id="phpmyadmin-prepare-summary"></dl>
+            <h4 id="phpmyadmin-prepare-findings-title" tabindex="-1">Preparation findings</h4>
             <ul id="phpmyadmin-prepare-findings"></ul>
             <div id="phpmyadmin-prepare-files"></div>
             <p>The release page check starts temporary Apache on port 8189 with a generated configuration and no database credentials. It checks the login page and assets; storage and authenticated login still need validation.</p>
             <button id="phpmyadmin-web-check" class="secondary" type="button">Check release page</button>
-            <p id="phpmyadmin-web-result" role="status" hidden></p>
+            <p id="phpmyadmin-web-result" role="status" tabindex="-1" hidden></p>
             <p>The storage check connects to the configured local database and checks table access using SELECT only. It uses the control account when configured.</p>
             <label for="phpmyadmin-storage-password">Root password (optional fallback when no control or config-auth account is configured)</label>
             <input id="phpmyadmin-storage-password" type="password" autocomplete="off" spellcheck="false" />
             <p>The password is used for this check only and cleared when the check starts.</p>
             <button id="phpmyadmin-storage-check" class="secondary" type="button">Check configuration storage</button>
-            <div id="phpmyadmin-storage-result" role="status" hidden></div>
+            <div id="phpmyadmin-storage-result" role="status" tabindex="-1" hidden></div>
             <fieldset id="phpmyadmin-create-options" hidden>
               <legend>Create missing configuration-storage tables</legend>
               <p>Review the proposed CREATE statements above. This connects as root using the password above (leave it blank only for a passwordless root). Existing tables and grants will not be altered.</p>
@@ -151,6 +155,8 @@
             </fieldset>
             <fieldset id="phpmyadmin-validation-options">
               <legend>Validate before installing</legend>
+              <p id="phpmyadmin-validation-blocked" role="status" hidden></p>
+              <button id="phpmyadmin-review-blockers" type="button" class="secondary" hidden>Review preparation findings</button>
               <p>Use the password above for a real cookie login. It is cleared when validation starts.</p>
               <label><input id="phpmyadmin-skip-login" type="checkbox" /> Continue without testing cookie login if I do not supply a password.</label>
               <label><input id="phpmyadmin-schema-reviewed" type="checkbox" /> If storage SQL changed, I have reviewed the release SQL and existing schema. The tool must not ALTER existing tables.</label>

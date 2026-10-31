@@ -38,6 +38,7 @@ fn official_archives_prepare_against_a_disposable_install_without_changing_sourc
     let marker: PreparedMarker =
         serde_json::from_slice(&std::fs::read(report.marker_path).unwrap()).unwrap();
     marker.verify_files_and_source().unwrap();
+    assert_eq!(report.validation_eligible, marker.validation_eligible);
     println!(
         "Verified old/new storage SQL: changed={:?}; new table definitions={:?}",
         report.storage_sql_changed, report.added_storage_tables
@@ -292,13 +293,14 @@ fn vendor_modifications_or_missing_baselines_cannot_become_switch_ready() {
         "Composer modification",
     );
     let report = f.build(false);
+    assert!(!report.validation_eligible);
     assert!(report
         .findings
         .iter()
         .any(|finding| matches!(finding.level, inventory::Level::Blocker)
             && finding.message.contains("vendor")));
     let report = build(&f.root, "8.2.12", &f.pin, &f.raw, None, &f.options(false)).unwrap();
-    assert!(!report.baseline_verified && !report.ready_to_switch);
+    assert!(!report.baseline_verified && !report.ready_to_switch && !report.validation_eligible);
     assert!(report
         .findings
         .iter()

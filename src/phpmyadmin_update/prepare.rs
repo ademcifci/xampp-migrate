@@ -37,6 +37,8 @@ pub struct PrepareReport {
     pub added_storage_tables: Vec<String>,
     pub findings: Vec<inventory::Finding>,
     pub files_prepared: bool,
+    #[serde(default)]
+    pub validation_eligible: bool,
     pub web_checked: bool,
     pub storage_checked: bool,
     pub login_checked: bool,
@@ -374,6 +376,7 @@ fn build(
         added_storage_tables: Vec::new(),
         findings: check.findings,
         files_prepared: false,
+        validation_eligible: false,
         web_checked: false,
         storage_checked: false,
         login_checked: false,
@@ -533,7 +536,8 @@ fn build(
             ));
         }
         let validation_eligible = !report.findings.iter().any(|f| matches!(f.level, inventory::Level::Blocker));
-        report.findings.push(finding(inventory::Level::Blocker, "Files are prepared for review only. Run validation before switching."));
+        report.validation_eligible = validation_eligible;
+        report.findings.push(finding(inventory::Level::Info, "Files are prepared for review only. Run validation before switching."));
         let marker = PreparedMarker {
             schema_version: 1,
             xampp_root: root.to_owned(),

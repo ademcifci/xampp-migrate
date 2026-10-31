@@ -3,6 +3,14 @@
 For persistent operation logs (0.10.1+), use **Open logs folder** in the app
 footer. See [diagnostics](DIAGNOSTICS.md) for locations and troubleshooting.
 
+From 0.10.5, operation progress and Cancel stay in a panel at the bottom of the
+window while work runs, even when the action was below the original status.
+Completed checks bring their result into view. Preparation blockers are shown
+first and validation stays disabled until preparation is eligible and any known
+storage failure is resolved. **Review preparation findings** returns directly
+to those findings. Checkboxes sit beside their labels and summaries use a
+compact label/value layout.
+
 Use **Update part of XAMPP → phpMyAdmin**. This replaces the `phpMyAdmin`
 folder with a verified official release, preserves configuration and supported
 custom files, and keeps the previous copy for rollback. Apache and other sites

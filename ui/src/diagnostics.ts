@@ -14,8 +14,12 @@ function summary(result: unknown): string {
   if (!result || typeof result !== "object") return "Command completed";
   const report = result as Record<string, unknown>;
   const selected: Record<string, unknown> = {};
-  for (const key of ["outcome", "phase", "step", "message", "error", "ready_to_switch", "needs_recovery"]) {
+  for (const key of ["outcome", "phase", "step", "message", "error", "ready_to_switch", "needs_recovery", "validation_eligible", "storage_passed"]) {
     if (["string", "boolean"].includes(typeof report[key])) selected[key] = report[key];
+  }
+  if (Array.isArray(report.findings)) {
+    selected.findings = report.findings.filter(f => f && typeof f === "object" && ["blocker", "warning"].includes(f.level) && typeof f.message === "string")
+      .slice(0, 20).map(f => ({ level: f.level, message: f.message }));
   }
   if (report.journal && typeof report.journal === "object") {
     const journal = report.journal as Record<string, unknown>;

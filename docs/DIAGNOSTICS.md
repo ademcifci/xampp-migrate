@@ -90,3 +90,19 @@ Version **0.10.4** handles validated historical CLI entries as ordinary baseline
 files, without creating filesystem links. Upgrade archives remain strict.
 Install 0.10.4 and retry file preparation; verified cached archives can be reused.
 New ZIP rejection messages include the version, entry and specific reason.
+
+## Preparation blockers and unreadable storage tables
+
+From 0.10.5, command diagnostics include selected preparation/storage blocker
+and warning messages and explicit eligibility/result flags. This avoids a log
+showing only `ready_to_switch: false` when the review contains a specific reason.
+At most 20 findings are selected; full reports remain under `reports` and the
+per-version preparation review. Command arguments/configuration contents remain
+excluded and password redaction still applies.
+
+A completed preparation can have unresolved findings. The GUI now brings those
+findings into view and disables validation with a review link. A failed storage
+check also keeps validation disabled until a successful recheck or approved
+missing-table repair. These UI states preserve the backend guards. For diagnosis
+include `reports/phpmyadmin-prepare.json` and `phpmyadmin-storage-check.json`, or
+copy the specific Needs attention findings from the review.

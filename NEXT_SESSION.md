@@ -4,6 +4,27 @@ Last updated 2026-10-31, after completing the phpMyAdmin update flow. The full d
 
 ## Current status at a glance (2026-10-31)
 
+**0.10.5 phpMyAdmin UI:** added a viewport-fixed progress/Cancel panel during
+operations and local result/finding focus on completion, compact summaries and
+correct inline checkboxes. File preparation now explicitly reports eligibility
+for validation. Pending runtime validation is informational; actual preparation
+blockers are prioritized and prevent the GUI from offering validation, as does
+a known failed storage check. A passing recheck/approved repair restores that
+action only when preparation is eligible. Diagnostics record selected blocker
+and warning messages plus eligibility/storage outcome flags.
+The user's new log confirms preparation completed with blockers and storage
+tables were unreadable; their exact preparation findings are needed to diagnose
+the remaining backend issue. No database permissions or validation gates were
+waived. Long-page/short-window smoke tests and visual inspection passed.
+The user supplied the storage findings: the control account connected without
+a password, but table reads failed. This does not identify the separate file-
+preparation blockers. The configured control account is used even if a root
+fallback password is supplied. Do not change grants or bypass either gate
+without diagnosing the actual preparation review and storage configuration.
+Both 0.10.5 x64 MSI/NSIS installers were built and version/hash-verified without
+installation. Workspace tests, Clippy, frontend build, full GUI smoke tests,
+packaging regression and version checks passed. No live XAMPP changes were made.
+
 **0.10.4:** the user's log confirms PHP 8.3.36 switched successfully. The next
 phpMyAdmin preparation failed on the **4.9.2 comparison baseline**, after the
 5.2.3 target had extracted successfully. Reproduced against the official,

@@ -23,6 +23,7 @@ type PrepareReport = {
   files_prepared: boolean; ready_to_switch: boolean; storage_sql_changed: boolean | null;
   applied_fixes: string[]; carried_over: string[]; local_patches: string[]; locally_removed: string[];
   left_behind: string[]; collisions: string[]; added_storage_tables: string[]; findings: Finding[];
+  validation_eligible?: boolean;
 };
 
 type StorageReport = {
@@ -44,6 +45,21 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
   let lifecycle: PhpMyAdminStatus | null = null;
   let switchVersion: string | null = null;
   let uncancellable = false;
+  let preparationEligible = false;
+  let storagePassed: boolean | null = null;
+  let completionTarget: HTMLElement | null = null;
+
+  function reveal(element: HTMLElement) {
+    element.setAttribute("tabindex", "-1");
+    element.focus({ preventScroll: true });
+    element.scrollIntoView({ block: "start", behavior: "instant" });
+  }
+  function validationBlock(): string | null {
+    if (!preparedVersion) return null;
+    if (!preparationEligible) return "File preparation has unresolved findings. Resolve the items marked Needs attention, then prepare the files again before validation.";
+    if (storagePassed === false) return "Configuration storage needs attention. Review the table/account findings above, resolve them and check storage again before validation.";
+    return null;
+  }
 
   function row(label: string, value: string) {
     const dt = document.createElement("dt");
@@ -54,12 +70,16 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
   }
   function setBusy(value: boolean) {
     busy = value;
+    if (value) completionTarget = null;
+    $("phpmyadmin-feedback").classList.toggle("is-busy", value);
+    $("phpmyadmin-progress").hidden = !value;
     ($("phpmyadmin-relaunch") as HTMLButtonElement).disabled = value;
     if (value) $("phpmyadmin-relaunch").hidden = true;
     for (const id of ["phpmyadmin-check", "phpmyadmin-refresh-releases"]) {
       ($(id) as HTMLButtonElement).disabled = value || !!lifecycle?.journal || !!lifecycle?.error;
     }
-    $("phpmyadmin-main").setAttribute("aria-busy", String(value));
+    $("phpmyadmin-main").dataset.busy = String(value);
+    for (const id of ["phpmyadmin-summary", "phpmyadmin-prepare-review", "phpmyadmin-lifecycle"]) $(id).setAttribute("aria-busy", String(value));
     ($("phpmyadmin-web-check") as HTMLButtonElement).disabled = value || !preparedVersion;
     ($("phpmyadmin-storage-check") as HTMLButtonElement).disabled = value || !preparedVersion;
     ($("phpmyadmin-storage-password") as HTMLInputElement).disabled = value;
@@ -67,17 +87,23 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     for (const id of ["phpmyadmin-validation-options", "phpmyadmin-lifecycle", "phpmyadmin-create-options"]) {
       for (const field of $(id).querySelectorAll<HTMLInputElement | HTMLButtonElement>("input, button")) field.disabled = value;
     }
-    ($("phpmyadmin-validate") as HTMLButtonElement).disabled = value || !preparedVersion;
+    ($("phpmyadmin-validate") as HTMLButtonElement).disabled = value || !preparedVersion || !!validationBlock();
+    ($("phpmyadmin-create-tables") as HTMLButtonElement).disabled = value || !preparationEligible;
+    const blocked = validationBlock();
+    $("phpmyadmin-validation-blocked").textContent = blocked ?? "";
+    $("phpmyadmin-validation-blocked").hidden = !blocked;
+    $("phpmyadmin-review-blockers").hidden = !preparedVersion || preparationEligible;
     ($("phpmyadmin-change-mode") as HTMLButtonElement).disabled = working && value;
     for (const button of $("phpmyadmin-releases").querySelectorAll<HTMLButtonElement>("button")) button.disabled = value || !!lifecycle?.journal || !!lifecycle?.error || (button.dataset.requiresCheck === "true" && !canPrepare);
     for (const option of $("phpmyadmin-prepare-options").querySelectorAll<HTMLInputElement>("input")) option.disabled = value;
     $("phpmyadmin-cancel").hidden = !working;
     ($("phpmyadmin-cancel") as HTMLButtonElement).disabled = false;
+    if (!value) reveal(!$("phpmyadmin-error").hidden ? $("phpmyadmin-error") : completionTarget ?? $("phpmyadmin-status"));
   }
   function error(message: string) {
     $("phpmyadmin-error").textContent = message;
     $("phpmyadmin-error").hidden = false;
-    $("phpmyadmin-error").focus();
+    reveal($("phpmyadmin-error"));
     $("phpmyadmin-relaunch").hidden = !/access is denied|permission denied|os error 5|requires administrator/i.test(message);
   }
   function render(report: CheckReport) {
@@ -170,6 +196,8 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
   }
   function renderPreparation(report: PrepareReport) {
     preparedVersion = report.target_version;
+    preparationEligible = report.validation_eligible ?? !report.findings.some(f => f.level === "blocker");
+    storagePassed = null;
     $("phpmyadmin-prepare-review").hidden = false;
     const summary = $("phpmyadmin-prepare-summary");
     summary.replaceChildren();
@@ -180,12 +208,13 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
       ["Applied fixes", report.applied_fixes.join(", ") || "None; original configuration preserved"],
       ["Configuration-storage SQL", report.storage_sql_changed === null ? "Not compared" : report.storage_sql_changed ? "Changed — review required" : "Unchanged"],
       ["Switching", "Blocked pending runtime validation"],
+      ["Validation", preparationEligible ? "Available after reviewing these findings" : "Resolve preparation findings first"],
     ]) {
       const dt = document.createElement("dt"); const dd = document.createElement("dd");
       dt.textContent = label; dd.textContent = value; summary.append(dt, dd);
     }
     $("phpmyadmin-prepare-findings").replaceChildren();
-    for (const f of report.findings) {
+    for (const f of [...report.findings].sort((a, b) => ({ blocker: 0, warning: 1, info: 2 }[a.level] - { blocker: 0, warning: 1, info: 2 }[b.level]))) {
       const li = document.createElement("li");
       li.textContent = `${{ blocker: "Needs attention", warning: "Warning", info: "Information" }[f.level]}: ${f.message}`;
       $("phpmyadmin-prepare-findings").append(li);
@@ -205,12 +234,13 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
       if (files.length > 200) { const note = document.createElement("p"); note.textContent = "The full list is in reports/phpmyadmin-prepare.json under the work folder."; details.append(note); }
       $("phpmyadmin-prepare-files").append(details);
     }
-    $("phpmyadmin-prepare-title").focus();
+    completionTarget = $(preparationEligible ? "phpmyadmin-prepare-title" : "phpmyadmin-prepare-findings-title");
   }
   async function prepareFiles(version: string) {
     if (busy || !canPrepare) return;
     const current = generation;
     preparedVersion = null;
+    preparationEligible = false; storagePassed = null;
     $("phpmyadmin-create-options").hidden = true;
     ($("phpmyadmin-skip-login") as HTMLInputElement).checked = false;
     ($("phpmyadmin-schema-reviewed") as HTMLInputElement).checked = false;
@@ -232,7 +262,9 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
       if (current !== generation) return;
       renderPreparation(report);
       await refreshLifecycle();
-      $("phpmyadmin-status").textContent = "Files prepared for review. Switching remains blocked pending runtime validation.";
+      $("phpmyadmin-status").textContent = preparationEligible
+        ? "Files prepared for review. Continue with runtime validation."
+        : "Files prepared with unresolved findings. Review Needs attention before continuing.";
     } catch (e) {
       if (current === generation) { $("phpmyadmin-status").textContent = "File preparation did not finish. XAMPP has not been changed."; error(String(e)); }
     } finally { if (current === generation) { working = false; setBusy(false); } }
@@ -243,6 +275,7 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     canPrepare = false;
     $("phpmyadmin-create-options").hidden = true;
     preparedVersion = null;
+    preparationEligible = false; storagePassed = null;
     $("phpmyadmin-web-result").hidden = true;
     $("phpmyadmin-storage-result").hidden = true;
     ($("phpmyadmin-storage-password") as HTMLInputElement).value = "";
@@ -259,6 +292,7 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
       const report = await invoke<CheckReport>("phpmyadmin_check");
       if (current !== generation) return;
       render(report);
+      completionTarget = $("phpmyadmin-title");
       await releases(false, current);
     } catch (e) {
       if (current === generation) {
@@ -282,6 +316,7 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
       if (current !== generation) return;
       $("phpmyadmin-web-result").textContent = report.detail;
       $("phpmyadmin-web-result").hidden = false;
+      completionTarget = $("phpmyadmin-web-result");
       $("phpmyadmin-status").textContent = "Release page check passed. Storage and authenticated login validation are still required; switching remains blocked.";
     } catch (e) {
       if (current === generation) {
@@ -340,12 +375,12 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     catch (e) { error(String(e)); $("phpmyadmin-status").textContent = "The operation did not finish. Review the result and recovery state."; }
     finally {
       try { await refreshLifecycle(); } catch (e) { error(`Could not refresh recovery state: ${String(e)}`); }
+      if (!$("phpmyadmin-lifecycle").hidden) completionTarget = $("phpmyadmin-lifecycle-title");
       working = false; uncancellable = false; setBusy(false);
-      if (!$("phpmyadmin-lifecycle").hidden) $("phpmyadmin-lifecycle-title").focus(); else $("phpmyadmin-title").focus();
     }
   }
   $("phpmyadmin-validate").addEventListener("click", () => {
-    if (busy || !preparedVersion) return;
+    if (busy || !preparedVersion || validationBlock()) return;
     const version = preparedVersion;
     const passwordInput = $("phpmyadmin-storage-password") as HTMLInputElement;
     const password = passwordInput.value || null; passwordInput.value = "";
@@ -394,6 +429,7 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     const input = $("phpmyadmin-storage-password") as HTMLInputElement;
     const rootPassword = input.value || null;
     input.value = "";
+    storagePassed = null;
     working = true;
     setBusy(true);
     $("phpmyadmin-error").hidden = true;
@@ -407,6 +443,7 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     try {
       const report = await invoke<StorageReport>("phpmyadmin_storage_check", { version, rootPassword });
       if (current !== generation) return;
+      storagePassed = report.storage_passed;
       const summary = document.createElement("p");
       summary.textContent = !report.storage_configured ? "Storage is not configured; no database connection was made."
         : report.storage_passed ? `Storage passed: ${report.checked_tables} tables checked; database ${report.database_version ?? "unknown"}; ${report.control_user_checked ? "control account verified" : "no separate control account verified"}.`
@@ -429,9 +466,11 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
         const p = document.createElement("p"); p.textContent = `${label}: ${tables.join(", ")}`; result.append(p);
       }
       result.hidden = false;
+      completionTarget = result;
       $("phpmyadmin-status").textContent = "Storage check finished. Preserved-configuration and authenticated login validation remain required; switching is blocked.";
     } catch (e) {
       if (current === generation) {
+        storagePassed = false;
         $("phpmyadmin-status").textContent = "Storage check did not finish. Switching remains blocked.";
         error(String(e));
       }
@@ -447,6 +486,7 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     ($("phpmyadmin-create-root") as HTMLInputElement).value = "";
     void lifecycleJob("Creating the approved missing storage tables…", async () => {
       const result = await invoke<StorageReport>("phpmyadmin_create_missing_tables", { version, typedPath, password });
+      storagePassed = result.storage_passed;
       $("phpmyadmin-storage-result").hidden = true; $("phpmyadmin-create-options").hidden = true;
       $("phpmyadmin-status").textContent = result.storage_passed ? "Missing-table creation and SELECT checks passed. Run validation before installing." : "Database additions finished; storage still needs attention. Run the storage check again to review permissions.";
     });
@@ -463,11 +503,13 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     if (busy) return;
     const current = generation;
     setBusy(true);
+    $("phpmyadmin-status").textContent = "Refreshing available releases…";
     $("phpmyadmin-error").hidden = true;
     try { await releases(true, current); }
     catch (e) { if (current === generation) error(`Could not refresh releases. The recorded list is still available. ${String(e)}`); }
     finally { if (current === generation) setBusy(false); }
   });
+  $("phpmyadmin-review-blockers").addEventListener("click", () => reveal($("phpmyadmin-prepare-findings-title")));
   return {
     onProgress(message: string) {
       if (working) {

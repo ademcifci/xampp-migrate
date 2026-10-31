@@ -1406,3 +1406,40 @@ button.danger-outline:disabled {
 /* Available from every mode, including failed startup/recovery screens. */
 .diagnostic-footer { margin: 1rem auto; padding: 0 1rem 1rem; max-width: 1100px; font-size: .85rem; }
 .diagnostic-footer p { overflow-wrap: anywhere; }
+
+#phpmyadmin-feedback.is-busy {
+  position: fixed;
+  left: 50%;
+  bottom: 1rem;
+  transform: translateX(-50%);
+  width: min(1040px, calc(100vw - 2rem));
+  max-height: 45vh;
+  overflow: auto;
+  z-index: 100;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .6rem 1rem;
+  padding: 1rem 1.25rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 4px 24px rgb(0 0 0 / 20%);
+}
+#phpmyadmin-feedback.is-busy #phpmyadmin-status { flex: 1 1 30rem; margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+#phpmyadmin-progress { flex-basis: 100%; width: 100%; height: .4rem; }
+#phpmyadmin-main[data-busy="true"] { padding-bottom: 12rem; }
+#phpmyadmin-app dl { display: grid; grid-template-columns: minmax(10rem, 14rem) minmax(0, 1fr); gap: .4rem 1rem; }
+#phpmyadmin-app dt { font-weight: 600; }
+#phpmyadmin-app dd { margin: 0; overflow-wrap: anywhere; }
+#phpmyadmin-app label:has(> input[type="checkbox"]) { display: flex; align-items: flex-start; gap: .6rem; font-weight: 500; margin: .7rem 0; }
+#phpmyadmin-app input[type="checkbox"] { display: inline-block; width: 1.15rem; height: 1.15rem; flex: 0 0 1.15rem; margin: .2rem 0 0; padding: 0; accent-color: var(--primary); }
+#phpmyadmin-app fieldset { margin: 1rem 0; padding: .8rem 1rem; border: 1px solid var(--border-subtle); border-radius: 8px; }
+#phpmyadmin-releases > li { margin-bottom: 1rem; }
+#phpmyadmin-releases button { margin: .35rem .5rem .35rem 0; }
+#phpmyadmin-prepare-title, #phpmyadmin-storage-result, #phpmyadmin-web-result, #phpmyadmin-error, #phpmyadmin-lifecycle-title { scroll-margin-top: 1.25rem; }
+#phpmyadmin-validation-blocked { border-left: 4px solid var(--danger); padding-left: .8rem; }
+@media (max-width: 640px) {
+  #phpmyadmin-app dl { grid-template-columns: 1fr; gap: .2rem; }
+  #phpmyadmin-app dd { margin-bottom: .6rem; }
+}
