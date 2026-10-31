@@ -591,3 +591,46 @@ installing them:
 |---|---:|---|
 | `msi/XAMPP Migrate_0.10.5_x64_en-US.msi` | 5853184 | `3EE1DFD052B242050D8B09A8DD0558F2E47973CB22B997B1F4CAE9A6396B6194` |
 | `nsis/XAMPP Migrate_0.10.5_x64-setup.exe` | 4133468 | `DE0CE584180E96DD7EE28C8E3D1CBC911ABC3CCA4EC3861B2F6B106D3091126C` |
+
+## Optional Composer CLI omissions (0.10.6, 2026-10-31)
+
+The supplied preparation report resolved the unknown file blocker. Its baseline
+was verified, local patches were empty, and its only removed files were the
+three historical `vendor/bin` Composer CLI stubs. Those omissions had triggered
+the blanket vendor-change blocker even though runtime files matched.
+
+Archive validation now retains the identities of its validated CLI stubs in the
+in-memory download result. This provenance is excluded from serialized reports
+and is not loaded from user-editable saved metadata. During comparison, only an
+absent file identified by that verified archive provenance is classified as an
+optional CLI omission. The rule has no release-number or command-name allowlist.
+Omissions are separately listed in `omitted_cli_helpers` and the GUI review.
+Missing runtime libraries, changed helpers and missing ordinary vendor files
+still block. The target remains the fully verified new release; no old helper
+code is copied or restored into the live installation.
+
+Re-preparation is required to replace the earlier ineligible marker. The user's
+independent storage-table read failure still needs account/schema review; this
+change grants no database privileges and waives no storage/login/schema checks.
+
+Validation passed: workspace tests, Clippy with warnings denied, frontend and
+release builds, full GUI smoke tests, packaging regression and version checks.
+New tests cover archive-derived provenance, review classification, missing
+runtime files, modified stubs and absent regular CLI files. The official
+4.9.2 → 5.2.3 reproduction copied verified upstream files into a fixture-owned
+synthetic install, omitted its three CLI stubs, and successfully prepared an
+eligible update with no runtime integrity blocker. It verified source hashes
+were unchanged and did not use any XAMPP programs/services, production HTTP or
+database. Run this optional reproduction with:
+
+```text
+cargo test -p xampp-migrate --lib official_492_without_cli_helpers_prepares_for_523_without_runtime_integrity_blockers -- --ignored --nocapture
+```
+
+Both unsigned x64 installers were built and metadata/hash-verified without
+installing them:
+
+| Artifact under `target/release/bundle/` | Bytes | SHA-256 |
+|---|---:|---|
+| `msi/XAMPP Migrate_0.10.6_x64_en-US.msi` | 5857280 | `F1CC8D91429B44F58D3D596681135DEFD30AC76E20D0093E274E5EBD74EB1C4F` |
+| `nsis/XAMPP Migrate_0.10.6_x64-setup.exe` | 4126731 | `068B58E6D55807F6C6CCE7BEDE5C929855C4932ED1DC7A5C3E117B9D12DD5C7E` |

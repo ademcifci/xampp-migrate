@@ -39,6 +39,9 @@ pub struct DownloadReport {
     pub archive_path: PathBuf,
     pub extracted_dir: PathBuf,
     pub inventory_path: PathBuf,
+    /// Provenance from the verified ZIP, never accepted from saved JSON or UI input.
+    #[serde(skip_serializing)]
+    pub(crate) baseline_cli_stubs: BTreeSet<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -538,7 +541,11 @@ fn zip_entry_blocked(version: &str, name: &str, reason: &str) -> MigrateError {
     ))
 }
 
-fn check_zip_layout(archive: &Path, version: &str, comparison_baseline: bool) -> Result<()> {
+fn check_zip_layout(
+    archive: &Path,
+    version: &str,
+    comparison_baseline: bool,
+) -> Result<BTreeSet<String>> {
     let mut zip = zip::ZipArchive::new(std::fs::File::open(archive)?).map_err(|_| {
         MigrateError::GateBlocked("phpMyAdmin archive is not a readable ZIP".into())
     })?;
@@ -660,7 +667,10 @@ fn check_zip_layout(archive: &Path, version: &str, comparison_baseline: bool) ->
     if !baseline_stubs.is_empty() {
         crate::jobs::report_progress(&format!("Reading {} historical Composer CLI stubs as ordinary baseline files; no filesystem links will be created", baseline_stubs.len()));
     }
-    Ok(())
+    Ok(baseline_stubs
+        .into_iter()
+        .map(|(name, _)| name[root.len() + 1..].to_lowercase())
+        .collect())
 }
 
 fn extract_verified(work: &Path, pin: &PinnedRelease, archive: &Path) -> Result<DownloadReport> {
@@ -683,7 +693,7 @@ fn extract_archive(
     scope: &str,
 ) -> Result<DownloadReport> {
     verify_archive(archive, hash, bytes)?;
-    check_zip_layout(archive, version, scope == "phpmyadmin-baselines")?;
+    let baseline_cli_stubs = check_zip_layout(archive, version, scope == "phpmyadmin-baselines")?;
     let name = format!("phpMyAdmin-{version}");
     let destination = work_path(work, &format!("{scope}/{name}"))?;
     let inventory_path = work_path(work, &format!("{scope}/{name}.files.json"))?;
@@ -753,5 +763,6 @@ fn extract_archive(
         archive_path: archive.to_owned(),
         extracted_dir: destination,
         inventory_path,
+        baseline_cli_stubs,
     })
 }

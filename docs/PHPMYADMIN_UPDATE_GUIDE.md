@@ -153,6 +153,15 @@ Additional official baseline qualification passed for 4.8.5, 4.9.11, 5.1.4 and
 and apply the rejection rules across the same versions. This coverage was added
 without changing the runtime code already included in the 0.10.4 installers.
 
+From 0.10.6, preparation also distinguishes **absent optional CLI helpers** from
+runtime vendor changes. Only paths proven by the verified baseline ZIP to be
+validated historical Composer CLI stubs receive this treatment. Their omissions
+are listed separately in the review and do not block validation. Missing runtime
+files, modified helpers and missing ordinary vendor files still block. The rule
+does not depend on a release number or command-name list, and no old helper code
+is copied into the new release. Prepare the files again to regenerate an older
+blocked preparation record. Storage/account/schema checks remain separate.
+
 `phpmyadmin test-instance-create <destination> --port <http> --db-port <db>`
 copies only Apache/PHP programs and a verified original phpMyAdmin release.
 It generates its own minimal Apache/PHP configuration and synthetic cookie-auth

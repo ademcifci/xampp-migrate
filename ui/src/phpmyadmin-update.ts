@@ -24,6 +24,7 @@ type PrepareReport = {
   applied_fixes: string[]; carried_over: string[]; local_patches: string[]; locally_removed: string[];
   left_behind: string[]; collisions: string[]; added_storage_tables: string[]; findings: Finding[];
   validation_eligible?: boolean;
+  omitted_cli_helpers?: string[];
 };
 
 type StorageReport = {
@@ -223,6 +224,7 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     for (const [label, files] of [
       ["Carried over", report.carried_over], ["Local patches left behind", report.local_patches],
       ["Locally removed release files", report.locally_removed], ["Other items left behind", report.left_behind],
+      ["Optional command-line helpers omitted from the installed copy", report.omitted_cli_helpers ?? []],
       ["Files colliding with the new release", report.collisions], ["New storage table definitions", report.added_storage_tables],
     ] as [string, string[]][]) {
       if (!files.length) continue;

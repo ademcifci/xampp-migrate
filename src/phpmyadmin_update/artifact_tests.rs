@@ -332,6 +332,14 @@ fn historical_composer_stubs_are_regular_baseline_files_and_never_allowed_in_upg
             )
             .unwrap();
             let stub = report.extracted_dir.join("vendor/bin").join(command);
+            assert_eq!(
+                report.baseline_cli_stubs,
+                BTreeSet::from([format!("vendor/bin/{command}")])
+            );
+            assert!(serde_json::to_value(&report)
+                .unwrap()
+                .get("baseline_cli_stubs")
+                .is_none());
             assert!(std::fs::symlink_metadata(&stub)
                 .unwrap()
                 .file_type()

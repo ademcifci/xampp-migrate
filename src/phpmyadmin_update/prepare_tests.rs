@@ -110,6 +110,7 @@ impl Fixture {
                 archive_path: work.join(format!("{folder}.zip")),
                 extracted_dir: dir,
                 inventory_path,
+                baseline_cli_stubs: BTreeSet::new(),
             });
         }
         let raw = releases.pop().unwrap();
@@ -158,7 +159,11 @@ impl Fixture {
             archive_bytes: 100,
             pinned_at: chrono::Utc::now(),
         };
-        write(&root, "apache/conf/httpd.conf", "Include conf/extra/httpd-xampp.conf\n");
+        write(
+            &root,
+            "apache/conf/httpd.conf",
+            "Include conf/extra/httpd-xampp.conf\n",
+        );
         Self {
             base,
             root,
@@ -305,6 +310,131 @@ fn vendor_modifications_or_missing_baselines_cannot_become_switch_ready() {
         .findings
         .iter()
         .any(|f| f.message.contains("only-in-old fallback")));
+}
+
+fn add_baseline_cli_stub(f: &mut Fixture, name: &str, archive_identified: bool) {
+    let path = format!("vendor/bin/{name}");
+    write(&f.baseline.extracted_dir, &path, "../autoload.php");
+    FileInventory::capture(&f.baseline.extracted_dir)
+        .unwrap()
+        .save(&f.baseline.inventory_path)
+        .unwrap();
+    if archive_identified {
+        f.baseline.baseline_cli_stubs.insert(path);
+    }
+}
+
+#[test]
+fn only_absent_archive_identified_cli_stubs_are_nonblocking_and_remain_visible_in_review() {
+    let mut f = Fixture::new();
+    for name in ["some-cli-tool", "another-command"] {
+        add_baseline_cli_stub(&mut f, name, true);
+    }
+    let before = FileInventory::capture(&f.root).unwrap();
+    let report = f.build(false);
+    assert!(report.validation_eligible);
+    assert!(!report.ready_to_switch);
+    assert_eq!(
+        report.omitted_cli_helpers,
+        vec!["vendor/bin/another-command", "vendor/bin/some-cli-tool"]
+    );
+    assert!(report.locally_removed.is_empty());
+    assert!(!report
+        .findings
+        .iter()
+        .any(|f| matches!(f.level, inventory::Level::Blocker)));
+    let marker: PreparedMarker =
+        serde_json::from_slice(&std::fs::read(&report.marker_path).unwrap()).unwrap();
+    assert!(marker.validation_eligible);
+    before.verify(&f.root).unwrap();
+}
+
+#[test]
+fn cli_omission_handling_never_exempts_runtime_files_changed_stubs_or_regular_cli_files() {
+    for scenario in ["missing runtime", "changed stub", "regular CLI"] {
+        let mut f = Fixture::new();
+        write(
+            &f.baseline.extracted_dir,
+            "vendor/runtime-library.php",
+            "runtime library",
+        );
+        write(
+            &f.root,
+            "phpMyAdmin/vendor/runtime-library.php",
+            "runtime library",
+        );
+        add_baseline_cli_stub(&mut f, "any-command", scenario != "regular CLI");
+        if scenario == "missing runtime" {
+            std::fs::remove_file(f.root.join("phpMyAdmin/vendor/runtime-library.php")).unwrap();
+        }
+        if scenario == "changed stub" {
+            write(
+                &f.root,
+                "phpMyAdmin/vendor/bin/any-command",
+                "modified code",
+            );
+        }
+        let before = FileInventory::capture(&f.root).unwrap();
+        let report = f.build(false);
+        assert!(!report.validation_eligible, "{scenario}");
+        assert!(
+            report
+                .findings
+                .iter()
+                .any(|f| matches!(f.level, inventory::Level::Blocker)
+                    && f.message.contains("vendor")),
+            "{scenario}"
+        );
+        before.verify(&f.root).unwrap();
+    }
+}
+
+#[test]
+#[ignore = "downloads official 4.9.2 and 5.2.3; prepares an isolated synthetic install with omitted archive CLI stubs; no XAMPP programs/services/HTTP/database"]
+fn official_492_without_cli_helpers_prepares_for_523_without_runtime_integrity_blockers() {
+    let f = Fixture::new();
+    artifact::pin(&f.work, "5.2.3", true).unwrap();
+    let pin = artifact::load_pins(&f.work)
+        .unwrap()
+        .into_iter()
+        .find(|p| p.release.version == "5.2.3")
+        .unwrap();
+    let raw = artifact::download(&f.work, "5.2.3").unwrap();
+    let baseline = artifact::baseline(&f.work, "4.9.2", false).unwrap();
+    assert_eq!(baseline.baseline_cli_stubs.len(), 3);
+    // Only this fixture-owned directory is replaced; no real install is used.
+    std::fs::remove_dir_all(f.root.join("phpMyAdmin")).unwrap();
+    crate::php_update::prepare::copy_tree(&baseline.extracted_dir, &f.root.join("phpMyAdmin"))
+        .unwrap();
+    for path in &baseline.baseline_cli_stubs {
+        std::fs::remove_file(f.root.join("phpMyAdmin").join(path)).unwrap();
+    }
+    write(&f.root, "phpMyAdmin/config.inc.php", "<?php\n$cfg['Servers'][1]['auth_type'] = 'cookie';\n$cfg['blowfish_secret'] = '01234567890123456789012345678901';\n");
+    let before = FileInventory::capture(&f.root).unwrap();
+    let report = build(
+        &f.root,
+        "8.3.36",
+        &pin,
+        &raw,
+        Some(&baseline),
+        &f.options(false),
+    )
+    .unwrap();
+    assert!(
+        report.validation_eligible,
+        "{:?}",
+        report
+            .findings
+            .iter()
+            .filter(|f| matches!(f.level, inventory::Level::Blocker))
+            .map(|f| &f.message)
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(report.omitted_cli_helpers.len(), 3);
+    assert!(report.locally_removed.is_empty());
+    assert!(report.local_patches.is_empty());
+    assert!(!report.ready_to_switch);
+    before.verify(&f.root).unwrap();
 }
 
 #[test]

@@ -4,6 +4,23 @@ Last updated 2026-10-31, after completing the phpMyAdmin update flow. The full d
 
 ## Current status at a glance (2026-10-31)
 
+**0.10.6:** the supplied `phpmyadmin-prepare.json` identified the exact preparation
+blocker: no local patches, and only three omitted `vendor/bin` CLI stubs. The
+comparison now classifies absent helpers using in-memory provenance from the
+verified archive, not filename/version allowlists or saved report metadata.
+They are listed separately; missing/changed runtime vendor files and changed
+stubs still block. Re-preparation is required to replace the old ineligible
+marker. The actual official 4.9.2 → 5.2.3 reproduction with those helpers omitted
+passed in a synthetic installation, with source hashes unchanged. No XAMPP
+programs, services, HTTP endpoint or database were used. The user's independent
+storage-table access failure still needs account/schema diagnosis; no grants or
+authentication choices were changed.
+Workspace tests, Clippy, frontend/release builds, the full UI smoke suite,
+packaging regression and synchronized version checks passed. Both 0.10.6 x64
+MSI/NSIS installers were built and version/hash-verified without installing them.
+Install 0.10.6 and prepare phpMyAdmin again; the existing verified ZIPs can be
+reused. Storage-table access must still pass before installation.
+
 **0.10.5 phpMyAdmin UI:** added a viewport-fixed progress/Cancel panel during
 operations and local result/finding focus on completion, compact summaries and
 correct inline checkboxes. File preparation now explicitly reports eligibility

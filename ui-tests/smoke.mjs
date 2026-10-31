@@ -1375,6 +1375,7 @@ async function testComponentChooserAndPhpMyAdmin(browser) {
           baseline_verified: true, files_prepared: true, validation_eligible: true, ready_to_switch: false, storage_sql_changed: false,
           applied_fixes: args.fixCookieSecret ? ["cookie-secret"] : [], carried_over: ["config.inc.php", "custom.php"],
           local_patches: ["index.php"], locally_removed: [], left_behind: ["tmp/ (old cache)"], collisions: [], added_storage_tables: [],
+          omitted_cli_helpers: ["vendor/bin/example-cli-tool"],
           findings: [{ level: "info", message: "Runtime and storage validation are still required before switching." }],
         };
       case "phpmyadmin_web_check":
@@ -1430,6 +1431,7 @@ async function testComponentChooserAndPhpMyAdmin(browser) {
   check("prepared-file review receives focus", (await focusedId(page)) === "phpmyadmin-prepare-title");
   check("review reports applied fixes and blocks switching", (await page.textContent("#phpmyadmin-prepare-summary")).includes("cookie-secret") && (await page.textContent("#phpmyadmin-prepare-summary")).includes("Blocked pending runtime validation"));
   check("review lists patches left behind", (await page.textContent("#phpmyadmin-prepare-files")).includes("index.php"));
+  check("review distinguishes optional CLI omissions", (await page.textContent("#phpmyadmin-prepare-files")).includes("Optional command-line helpers omitted") && (await page.textContent("#phpmyadmin-prepare-files")).includes("vendor/bin/example-cli-tool"));
   await page.click("#phpmyadmin-web-check");
   await page.waitForTimeout(200);
   check("page check uses the prepared version", await page.evaluate(() => window.__mockState.lastWebCheck.version === "5.2.3"));

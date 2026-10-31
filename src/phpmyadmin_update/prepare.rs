@@ -30,6 +30,8 @@ pub struct PrepareReport {
     pub carried_over: Vec<String>,
     pub local_patches: Vec<String>,
     pub locally_removed: Vec<String>,
+    #[serde(default)]
+    pub omitted_cli_helpers: Vec<String>,
     pub left_behind: Vec<String>,
     pub collisions: Vec<String>,
     pub applied_fixes: Vec<String>,
@@ -369,6 +371,7 @@ fn build(
         carried_over: vec!["config.inc.php".into()],
         local_patches: Vec::new(),
         locally_removed: Vec::new(),
+        omitted_cli_helpers: Vec::new(),
         left_behind: vec!["tmp/ (old cache)".into()],
         collisions: Vec::new(),
         applied_fixes: Vec::new(),
@@ -390,6 +393,10 @@ fn build(
         crate::component_swap::copy_verified(&raw.extracted_dir, &scratch, &new_inventory)?;
         let mut vendor_changed = false;
         for old in old_files.keys().filter(|k| !source_files.contains_key(*k)) {
+            if baseline.is_some_and(|b| b.baseline_cli_stubs.contains(old)) {
+                report.omitted_cli_helpers.push(old.clone());
+                continue;
+            }
             report.locally_removed.push(old.clone());
             vendor_changed |= old.starts_with("vendor/");
         }
@@ -452,6 +459,9 @@ fn build(
         }
         if theme_decisions.values().any(|supported| !supported) {
             report.findings.push(finding(inventory::Level::Warning, "Some custom theme files were left behind because their theme does not declare support for the target release or collides with a bundled theme."));
+        }
+        if !report.omitted_cli_helpers.is_empty() {
+            report.findings.push(finding(inventory::Level::Info, "The installed copy omits optional Composer command-line helpers identified by the verified baseline archive. These omissions do not block validation; runtime vendor files remain integrity-checked."));
         }
         if vendor_changed {
             report.findings.push(finding(inventory::Level::Blocker, "Installed vendor files differ from the verified old release. A Composer-modified installation needs manual review."));

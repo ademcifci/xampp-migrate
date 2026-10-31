@@ -106,3 +106,11 @@ check also keeps validation disabled until a successful recheck or approved
 missing-table repair. These UI states preserve the backend guards. For diagnosis
 include `reports/phpmyadmin-prepare.json` and `phpmyadmin-storage-check.json`, or
 copy the specific Needs attention findings from the review.
+
+If a pre-0.10.6 preparation reports modified vendor files but its only differences
+are missing Composer CLI stubs, install 0.10.6 and prepare again. The verified
+baseline archive identifies which absent CLI stubs are optional, independently
+of version or filename. The review lists them as omitted helpers. Changed
+helpers, ordinary missing vendor files and runtime library differences still
+require review. This does not resolve unreadable storage tables; those findings
+remain an independent validation requirement.
