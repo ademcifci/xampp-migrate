@@ -3,7 +3,7 @@
 use crate::commands::run_job;
 use crate::state::AppState;
 use tauri::{AppHandle, State};
-use xampp_migrate::phpmyadmin_update::{artifact, inventory, release};
+use xampp_migrate::phpmyadmin_update::{artifact, inventory, prepare, release};
 
 #[tauri::command]
 pub async fn phpmyadmin_check(
@@ -61,6 +61,31 @@ pub async fn phpmyadmin_download(
             xampp_migrate::safety_io::separate(&root, &work).map_err(|e| e.to_string())?;
         }
         artifact::download(&work, &version).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn phpmyadmin_prepare(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    version: String,
+    offline: bool,
+    fix_cookie_secret: bool,
+    allow_unsupported_php: bool,
+) -> Result<prepare::PrepareReport, String> {
+    let root = state.xampp_root();
+    let work = state.work_root();
+    run_job(app, &state, move || {
+        prepare::prepare(prepare::PrepareOptions {
+            xampp_root: root.as_deref(),
+            work_root: &work,
+            version: &version,
+            offline,
+            fix_cookie_secret,
+            allow_unsupported_php,
+        })
+        .map_err(|e| e.to_string())
     })
     .await
 }

@@ -106,7 +106,7 @@
           <h2 id="phpmyadmin-title" class="page-title" tabindex="-1">Check phpMyAdmin</h2>
           <p>This check reads your configuration without running it. Password values are never shown.</p>
           <p id="phpmyadmin-status" role="status" aria-live="polite"></p>
-          <button type="button" id="phpmyadmin-cancel" class="secondary" hidden>Cancel download</button>
+          <button type="button" id="phpmyadmin-cancel" class="secondary" hidden>Cancel operation</button>
           <div id="phpmyadmin-error" class="error-summary" tabindex="-1" hidden></div>
           <dl id="phpmyadmin-summary"></dl>
           <ul id="phpmyadmin-findings"></ul>
@@ -114,9 +114,22 @@
           <h3>Available releases</h3>
           <p>Pinning downloads the official ZIP, verifies both published SHA-256 values, and records it as trusted. Download and extract checks it again and puts the files in your work folder. XAMPP stays as it is.</p>
           <p id="phpmyadmin-release-date"></p>
+          <fieldset id="phpmyadmin-prepare-options">
+            <legend>File preparation options</legend>
+            <label><input type="checkbox" id="phpmyadmin-fix-cookie-secret" /> Generate a new cookie secret in the prepared copy (logs users out after switching).</label>
+            <label><input type="checkbox" id="phpmyadmin-offline" /> Use cached archives only.</label>
+            <label id="phpmyadmin-unsupported-option" hidden><input type="checkbox" id="phpmyadmin-allow-unsupported" /> I understand that no recorded phpMyAdmin release supports this website's PHP, and want to prepare an unsupported version for review.</label>
+          </fieldset>
           <ul id="phpmyadmin-releases"></ul>
           <button type="button" id="phpmyadmin-refresh-releases" class="secondary">Refresh releases online</button>
-          <p class="mode-note">Preparing and switching phpMyAdmin will be available in a later build. Downloading a release does not install it.</p>
+          <section id="phpmyadmin-prepare-review" hidden aria-labelledby="phpmyadmin-prepare-title">
+            <h3 id="phpmyadmin-prepare-title" tabindex="-1">File preparation review</h3>
+            <p>Preparing files does not install them. Switching remains blocked until web, storage and login validation is complete.</p>
+            <dl id="phpmyadmin-prepare-summary"></dl>
+            <ul id="phpmyadmin-prepare-findings"></ul>
+            <div id="phpmyadmin-prepare-files"></div>
+          </section>
+          <p class="mode-note">Live switching is not available in this build.</p>
         </section>
       </main>
     </div>

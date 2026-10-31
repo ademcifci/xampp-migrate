@@ -230,7 +230,11 @@ impl CheckReport {
         }
         let host = config.text(true, "host").unwrap_or("localhost");
         let port = config.port().unwrap_or(3306);
-        if config.value(true, "port").is_some() && (config.port().is_none() || port == 0) {
+        let default_port = matches!(config.value(true, "port"), Some(super::config::Literal::Text(s)) if s.is_empty());
+        if config.value(true, "port").is_some()
+            && !default_port
+            && (config.port().is_none() || port == 0)
+        {
             self.add(
                 Level::Blocker,
                 "The configured database port must be between 1 and 65535.",
@@ -333,7 +337,7 @@ fn has_stock_alias(root: &Path) -> Result<bool> {
 mod tests {
     use super::*;
     #[test]
-    fn inspection_reports_lengths_without_serializing_passwords_or_secret_values() {
+    fn inspection_redacts_secrets_and_accepts_the_default_empty_port() {
         let root =
             std::env::temp_dir().join(format!("xampp-pma-check-{:016x}", rand::random::<u64>()));
         for dir in ["phpMyAdmin/vendor", "phpMyAdmin/tmp", "apache/conf/extra"] {
@@ -345,7 +349,7 @@ mod tests {
         )
         .unwrap();
         std::fs::write(root.join("phpMyAdmin/vendor/autoload.php"), "<?php").unwrap();
-        std::fs::write(root.join("phpMyAdmin/config.inc.php"), "<?php $i=0; $i++; $cfg['Servers'][$i]['auth_type']='cookie'; $cfg['Servers'][$i]['password']='TOP_SECRET_PASSWORD'; $cfg['blowfish_secret']='TOP_SECRET_COOKIE';").unwrap();
+        std::fs::write(root.join("phpMyAdmin/config.inc.php"), "<?php $i=0; $i++; $cfg['Servers'][$i]['auth_type']='cookie'; $cfg['Servers'][$i]['port']=''; $cfg['Servers'][$i]['password']='TOP_SECRET_PASSWORD'; $cfg['blowfish_secret']='TOP_SECRET_COOKIE';").unwrap();
         let conf = root.join("apache/conf/extra/httpd-xampp.conf");
         let alias = format!(
             "Alias /phpmyadmin \"{}/phpMyAdmin/\"\n",

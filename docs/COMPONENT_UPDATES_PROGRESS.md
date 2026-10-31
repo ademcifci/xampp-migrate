@@ -54,13 +54,16 @@ xampp-migrate phpmyadmin release list --online
 xampp-migrate phpmyadmin release pin 5.2.3
 xampp-migrate phpmyadmin release pin 5.2.3 --approve
 xampp-migrate phpmyadmin download 5.2.3
+xampp-migrate phpmyadmin baseline 5.2.1 [--offline]
+xampp-migrate phpmyadmin prepare 5.2.3 [--offline] [--fix cookie-secret]
 ```
 
 `check` prints a redacted JSON report and exits 2 for blockers. Its
 `configuration_supported` flag describes the implemented inspection, not
 permission to switch. `storage_checked`, `login_checked` and
-`release_files_checked` are explicitly false. No prepare or switch commands
-are exposed yet.
+`release_files_checked` are explicitly false in the initial check. File
+preparation performs baseline/vendor comparisons separately. No live switch
+command is exposed yet.
 
 Artifact paths under the work folder: `known-phpmyadmin-releases.json`,
 `phpmyadmin-downloads/phpMyAdmin-<v>-all-languages.zip`,
@@ -76,9 +79,55 @@ prepared/live installation.
 ZIP checks reject traversal, absolute paths, Windows streams/device names,
 links, case-insensitive duplicates, unexpected top folders and size/count
 limit violations. Pinning is restricted to exact stable versions currently
-listed in the official feed. Archived old-release downloads for baseline
-comparison are still to be implemented. OpenPGP verification remains outside
+listed in the official feed. Archived old releases are retrieved separately
+for comparison, as described below. OpenPGP verification remains outside
 this iteration, as chosen in plan Q4.
+
+## Archived baselines and file preparation (third increment)
+
+`baseline` verifies the old release against its `.sha256` file and the exact
+ZIP link's hash on the official [archive page](https://www.phpmyadmin.net/files/).
+It saves a separate trust record and raw tree under `phpmyadmin-baselines/`.
+This never creates an update pin or invents old-release compatibility metadata.
+Cached verified baselines can be used offline. Corrupt trust records, hash
+disagreement and unsafe layouts stop the operation; they do not trigger fallback.
+
+`prepare` is available in CLI and GUI as **file preparation for review**:
+
+- Requires a newer pinned target and the website's verified PHP version.
+  Downgrades are refused. `--allow-unsupported-php` is accepted only when no
+  compatible release is recorded; the GUI requires an explicit checkbox for
+  that case. The website version and this confirmation are recorded.
+- Reconstructs the target from its verified ZIP, compares installed files
+  with the verified old release, and keeps new vendor files. Local patches,
+  locally removed release files and new-file collisions are listed for review.
+  Changed/extra/missing installed `vendor` files block automatic updating.
+- Copies `config.inc.php` unchanged by default and carries over custom files.
+  It skips the old `tmp` cache. Custom themes are carried only when `theme.json`
+  declares the target version/line in `supports`, as the
+  [official theme metadata](https://raw.githubusercontent.com/phpmyadmin/phpmyadmin/RELEASE_5_2_3/themes/pmahomme/theme.json)
+  does. Unsupported/colliding theme files are left behind with a warning.
+- `--fix cookie-secret` generates 32 random bytes only in the prepared config,
+  replaces the parsed literal (or inserts it inside PHP), and reparses it.
+  Other assignments are preserved. The original-text backup is a sidecar
+  outside the prepared web folder. Reports never include secret values.
+- Creates and tests only the prepared copy's `tmp` folder. Custom `TempDir`
+  settings are retained with a warning that their paths were not written to.
+- Compares storage SQL and lists new table definitions without executing SQL.
+  Records complete prepared-file hashes and a source inventory excluding
+  volatile `tmp` files, and rejects source drift during preparation.
+
+Outputs are under `phpmyadmin-prepared/`, with a sidecar `.prepared.json`
+marker and `reports/phpmyadmin-prepare.json`. If the old archive is unavailable
+(offline/network failure), file preparation uses the only-in-old fallback
+with a blocker because vendor integrity/local patches cannot be proved.
+
+**N3 remains partial.** Markers and reports always have `ready_to_switch=false`;
+`web_checked`, `storage_checked` and `login_checked` are false. The CLI exits 2
+after emitting the review report. There is no switch button/command. Test-Apache,
+storage/control-user and cookie-login validation, and the remaining opt-in fixes
+must be implemented before anything can become switch-ready. No database SQL,
+service operation or application code from the prepared copy is run by this phase.
 
 ## Shared groundwork implemented
 
@@ -108,14 +157,21 @@ extracted the current official release and verified the extracted inventory.
 This validates the real feed/link/checksum/ZIP formats, not application runtime
 compatibility. The disposable folder was cleaned up afterward.
 
-N0 is **incomplete**: compare installed 5.2.1 with its verified official
-archive; compare storage SQL; investigate PHP 8.4/8.5 notices, opcache after a
+The isolated old/current-archive preparation test passed on 2026-10-31. It
+copied official 5.2.1 into a synthetic install, prepared the compatible current
+release (5.2.3), verified the source tree was unchanged and checked the prepared
+manifest. The two `sql/create_tables.sql` files were byte-identical and there
+were no added table definitions. This has not compared the user's real install.
+
+N0 is **incomplete**: compare the user's installed 5.2.1 with its verified official
+archive; investigate PHP 8.4/8.5 notices, opcache after a
 folder rename, and the cookie-login protocol on disposable instances. All
 runtime research is deferred, including the deliberate MariaDB M0 backup read.
 
 The N2 current-target pin/download pipeline is implemented in CLI and GUI.
-Next: verified archived-baseline retrieval for N0/N3 and completion of the
-remaining N1/N0 prerequisites. Then N3 preparation and database/storage checks,
+Verified archived-baseline retrieval and N3 file preparation are implemented.
+Next: finish N3's test-Apache and database/storage/login validation, alongside
+the remaining N1/N0 prerequisites. Then
 N4 journaled switching, rollback and finalize, and the remaining GUI pages.
 Check results do not yet prove installed vendor-file integrity or database login.
 The original plans remain authoritative for scope and explicit opt-ins.
@@ -139,7 +195,12 @@ disagreement, exact file binding, explicit trust approval, corrupt/unsafe pins,
 same-size cached corruption, offline fixture extraction, unsafe ZIP names,
 wrong package versions, cancellation, work-folder overlap and CLI parsing.
 The GUI suite also covers successful pin/extract, verification failures and
-cancellation. Its IPC is mocked; it does not drive production operations.
+cancellation, file preparation choices/review, failures, and cancellation.
+Backend preparation tests cover carry-over, old-patch/cache exclusion, themes,
+cookie-secret fixes, source drift, prepared corruption, missing baselines,
+vendor changes, unsupported PHP, downgrades and cancellation. Parser tests
+cover secret edits with/without an existing value, BOMs and closing tags.
+Its IPC is mocked; the GUI suite does not drive production operations.
 
 Additionally ran the normally ignored
 `official_release_can_be_pinned_downloaded_and_extracted` test against the
@@ -147,6 +208,8 @@ official endpoints, in a disposable temp folder. This needs network access:
 
 ```text
 cargo test -p xampp-migrate --lib official_release_can_be_pinned_downloaded_and_extracted -- --ignored
+cargo test -p xampp-migrate --lib official_archived_baseline_is_verified_without_creating_an_update_pin -- --ignored
+cargo test -p xampp-migrate --lib official_archives_prepare_against_a_disposable_install_without_changing_source_files -- --ignored
 ```
 
 The optional database-stack qualification and synthetic PHP-runtime test remain

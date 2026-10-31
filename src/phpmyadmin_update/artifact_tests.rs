@@ -1,6 +1,47 @@
 use super::*;
 
 #[test]
+fn cached_baselines_are_separate_from_update_pins_and_refuse_corrupt_trust_records() {
+    let f = Fixture::new();
+    let (archive, pin) = f.zip(None, "5.2.3");
+    let record = BaselineRecord {
+        version: "5.2.3".into(),
+        expected_sha256: pin.expected_sha256,
+        archive_bytes: std::fs::metadata(&archive).unwrap().len(),
+        verified_at: chrono::Utc::now(),
+    };
+    let path = work_path(
+        &f.work,
+        "phpmyadmin-baselines/phpMyAdmin-5.2.3.verified.json",
+    )
+    .unwrap();
+    crate::safety_io::atomic_write(&path, &serde_json::to_vec(&record).unwrap()).unwrap();
+    let report = baseline(&f.work, "5.2.3", true).unwrap();
+    assert!(report
+        .extracted_dir
+        .starts_with(f.work.join("phpmyadmin-baselines")));
+    assert!(load_pins(&f.work).unwrap().is_empty());
+    assert!(baseline(&f.work, "5.2.1", true).is_err());
+    std::fs::write(&path, b"broken trust record").unwrap();
+    assert!(matches!(
+        baseline(&f.work, "5.2.3", true),
+        Err(MigrateError::GateBlocked(_))
+    ));
+}
+
+#[test]
+#[ignore = "downloads archived 5.2.1 for comparison only, into a disposable folder; no XAMPP process, service or database"]
+fn official_archived_baseline_is_verified_without_creating_an_update_pin() {
+    let f = Fixture::new();
+    let report = baseline(&f.work, "5.2.1", false).unwrap();
+    assert_eq!(report.version, "5.2.1");
+    assert!(report.extracted_dir.join("index.php").is_file());
+    let cached = baseline(&f.work, "5.2.1", true).unwrap();
+    assert_eq!(report.extracted_dir, cached.extracted_dir);
+    assert!(load_pins(&f.work).unwrap().is_empty());
+}
+
+#[test]
 #[ignore = "downloads the current official release into a disposable work folder; no XAMPP process, service or database is used"]
 fn official_release_can_be_pinned_downloaded_and_extracted() {
     let f = Fixture::new();

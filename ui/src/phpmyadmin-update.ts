@@ -18,11 +18,19 @@ type ReleaseList = {
   releases: { version: string; php_versions: string; mysql_versions: string; date: string; pinned?: boolean }[];
 };
 
+type PrepareReport = {
+  from_version: string; target_version: string; prepared_dir: string; baseline_verified: boolean;
+  files_prepared: boolean; ready_to_switch: boolean; storage_sql_changed: boolean | null;
+  applied_fixes: string[]; carried_over: string[]; local_patches: string[]; locally_removed: string[];
+  left_behind: string[]; collisions: string[]; added_storage_tables: string[]; findings: Finding[];
+};
+
 export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
   const $ = (id: string) => document.getElementById(id)!;
   let generation = 0;
   let busy = false;
   let working = false;
+  let canPrepare = false;
 
   function row(label: string, value: string) {
     const dt = document.createElement("dt");
@@ -38,7 +46,8 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     }
     $("phpmyadmin-main").setAttribute("aria-busy", String(value));
     ($("phpmyadmin-change-mode") as HTMLButtonElement).disabled = working && value;
-    for (const button of $("phpmyadmin-releases").querySelectorAll<HTMLButtonElement>("button")) button.disabled = value;
+    for (const button of $("phpmyadmin-releases").querySelectorAll<HTMLButtonElement>("button")) button.disabled = value || (button.dataset.requiresCheck === "true" && !canPrepare);
+    for (const option of $("phpmyadmin-prepare-options").querySelectorAll<HTMLInputElement>("input")) option.disabled = value;
     $("phpmyadmin-cancel").hidden = !working;
     ($("phpmyadmin-cancel") as HTMLButtonElement).disabled = false;
   }
@@ -48,6 +57,8 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     $("phpmyadmin-error").focus();
   }
   function render(report: CheckReport) {
+    canPrepare = report.configuration_supported;
+    $("phpmyadmin-unsupported-option").hidden = !!report.latest_compatible_version || !report.website_php;
     $("phpmyadmin-summary").replaceChildren();
     row("Installed phpMyAdmin", report.installed_version ?? "Unknown");
     row("Website PHP", report.website_php ?? "Not verified");
@@ -92,6 +103,18 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
       action.dataset.version = release.version;
       action.addEventListener("click", () => void artifact(release.version, !!release.pinned));
       item.append(state, action);
+      if (release.pinned) {
+        const prepare = document.createElement("button");
+        prepare.type = "button";
+        prepare.className = "secondary";
+        prepare.textContent = `Prepare files ${release.version}`;
+        prepare.dataset.artifactAction = "prepare";
+        prepare.dataset.version = release.version;
+        prepare.dataset.requiresCheck = "true";
+        prepare.disabled = busy || !canPrepare;
+        prepare.addEventListener("click", () => void prepareFiles(release.version));
+        item.append(prepare);
+      }
       $("phpmyadmin-releases").append(item);
     }
   }
@@ -99,6 +122,7 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     if (busy) return;
     const current = generation;
     working = true;
+    $("phpmyadmin-prepare-review").hidden = true;
     setBusy(true);
     $("phpmyadmin-error").hidden = true;
     $("phpmyadmin-status").textContent = pinned ? "Verifying and extracting phpMyAdmin…" : "Verifying the official phpMyAdmin release…";
@@ -119,9 +143,70 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
       if (current === generation) { working = false; setBusy(false); }
     }
   }
+  function renderPreparation(report: PrepareReport) {
+    $("phpmyadmin-prepare-review").hidden = false;
+    const summary = $("phpmyadmin-prepare-summary");
+    summary.replaceChildren();
+    for (const [label, value] of [
+      ["Version", `${report.from_version} → ${report.target_version}`],
+      ["Prepared folder", report.prepared_dir],
+      ["Old release baseline", report.baseline_verified ? "Verified" : "Unavailable — fallback comparison"],
+      ["Applied fixes", report.applied_fixes.join(", ") || "None; original configuration preserved"],
+      ["Configuration-storage SQL", report.storage_sql_changed === null ? "Not compared" : report.storage_sql_changed ? "Changed — review required" : "Unchanged"],
+      ["Switching", "Blocked pending runtime validation"],
+    ]) {
+      const dt = document.createElement("dt"); const dd = document.createElement("dd");
+      dt.textContent = label; dd.textContent = value; summary.append(dt, dd);
+    }
+    $("phpmyadmin-prepare-findings").replaceChildren();
+    for (const f of report.findings) {
+      const li = document.createElement("li");
+      li.textContent = `${{ blocker: "Needs attention", warning: "Warning", info: "Information" }[f.level]}: ${f.message}`;
+      $("phpmyadmin-prepare-findings").append(li);
+    }
+    $("phpmyadmin-prepare-files").replaceChildren();
+    for (const [label, files] of [
+      ["Carried over", report.carried_over], ["Local patches left behind", report.local_patches],
+      ["Locally removed release files", report.locally_removed], ["Other items left behind", report.left_behind],
+      ["Files colliding with the new release", report.collisions], ["New storage table definitions", report.added_storage_tables],
+    ] as [string, string[]][]) {
+      if (!files.length) continue;
+      const details = document.createElement("details"); const title = document.createElement("summary");
+      title.textContent = `${label} (${files.length})`;
+      const list = document.createElement("ul");
+      for (const file of files.slice(0, 200)) { const li = document.createElement("li"); li.textContent = file; list.append(li); }
+      details.append(title, list);
+      if (files.length > 200) { const note = document.createElement("p"); note.textContent = "The full list is in reports/phpmyadmin-prepare.json under the work folder."; details.append(note); }
+      $("phpmyadmin-prepare-files").append(details);
+    }
+    $("phpmyadmin-prepare-title").focus();
+  }
+  async function prepareFiles(version: string) {
+    if (busy || !canPrepare) return;
+    const current = generation;
+    const fixCookieSecret = ($("phpmyadmin-fix-cookie-secret") as HTMLInputElement).checked;
+    const offline = ($("phpmyadmin-offline") as HTMLInputElement).checked;
+    const allowUnsupportedPhp = !$("phpmyadmin-unsupported-option").hidden && ($("phpmyadmin-allow-unsupported") as HTMLInputElement).checked;
+    working = true;
+    setBusy(true);
+    $("phpmyadmin-error").hidden = true;
+    $("phpmyadmin-prepare-review").hidden = true;
+    $("phpmyadmin-status").textContent = "Preparing phpMyAdmin files in the work folder…";
+    try {
+      const report = await invoke<PrepareReport>("phpmyadmin_prepare", { version, offline, fixCookieSecret, allowUnsupportedPhp });
+      if (current !== generation) return;
+      renderPreparation(report);
+      $("phpmyadmin-status").textContent = "Files prepared for review. Switching remains blocked pending runtime validation.";
+    } catch (e) {
+      if (current === generation) { $("phpmyadmin-status").textContent = "File preparation did not finish. XAMPP has not been changed."; error(String(e)); }
+    } finally { if (current === generation) { working = false; setBusy(false); } }
+  }
   async function check() {
     if (busy) return;
     const current = ++generation;
+    canPrepare = false;
+    ($("phpmyadmin-allow-unsupported") as HTMLInputElement).checked = false;
+    $("phpmyadmin-prepare-review").hidden = true;
     setBusy(true);
     $("phpmyadmin-error").hidden = true;
     $("phpmyadmin-summary").replaceChildren();

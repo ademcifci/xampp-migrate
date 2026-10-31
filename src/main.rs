@@ -274,7 +274,22 @@ enum PhpMyAdminCommands {
     },
     /// Verify and extract a pinned release into the work folder only
     Download { version: String },
+    /// Verify an archived release as a comparison baseline, never an update pin
+    Baseline {
+        version: String,
+        #[arg(long)] offline: bool,
+    },
+    /// Prepare files for review in the work folder; runtime validation is still required
+    Prepare {
+        version: String,
+        #[arg(long)] offline: bool,
+        #[arg(long, value_enum)] fix: Vec<PhpMyAdminFix>,
+        #[arg(long)] allow_unsupported_php: bool,
+    },
 }
+
+#[derive(Clone, clap::ValueEnum)]
+enum PhpMyAdminFix { CookieSecret }
 
 #[derive(Subcommand)]
 enum PhpMyAdminReleaseCommands {
@@ -1066,6 +1081,19 @@ fn main() -> anyhow::Result<()> {
                 let report = xampp_migrate::phpmyadmin_update::artifact::download(&work_root, &version)?;
                 println!("{}", serde_json::to_string_pretty(&report)?);
             }
+            PhpMyAdminCommands::Baseline { version, offline } => {
+                if let Some(root) = cli.xampp_root.as_deref() { xampp_migrate::safety_io::separate(root, &work_root)?; }
+                let report = xampp_migrate::phpmyadmin_update::artifact::baseline(&work_root, &version, offline)?;
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            }
+            PhpMyAdminCommands::Prepare { version, offline, fix, allow_unsupported_php } => {
+                let report = xampp_migrate::phpmyadmin_update::prepare::prepare(xampp_migrate::phpmyadmin_update::prepare::PrepareOptions {
+                    xampp_root: cli.xampp_root.as_deref(), work_root: &work_root, version: &version, offline,
+                    fix_cookie_secret: fix.iter().any(|f| matches!(f, PhpMyAdminFix::CookieSecret)), allow_unsupported_php,
+                })?;
+                println!("{}", serde_json::to_string_pretty(&report)?);
+                if !report.ready_to_switch { std::process::exit(2); }
+            }
         },
         Commands::Php { command } => match command {
             PhpCommands::Check => {
@@ -1671,6 +1699,17 @@ fn run_sites(command: SitesCommands, xampp_root: Option<&std::path::Path>, work_
 #[cfg(test)]
 mod component_cli_tests {
     use super::*;
+
+    #[test]
+    fn phpmyadmin_preparation_only_accepts_implemented_explicit_fixes() {
+        let parsed = Cli::try_parse_from(["xampp-migrate", "phpmyadmin", "prepare", "5.2.3", "--offline", "--fix", "cookie-secret"]).unwrap();
+        assert!(matches!(parsed.command, Commands::PhpMyAdmin { command: PhpMyAdminCommands::Prepare {
+            version, offline: true, fix, allow_unsupported_php: false,
+        }} if version == "5.2.3" && matches!(fix.as_slice(), [PhpMyAdminFix::CookieSecret])));
+        assert!(Cli::try_parse_from(["xampp-migrate", "phpmyadmin", "prepare", "5.2.3", "--fix", "unknown-fix"]).is_err());
+        assert!(matches!(Cli::try_parse_from(["xampp-migrate", "phpmyadmin", "baseline", "5.2.1", "--offline"]).unwrap().command,
+            Commands::PhpMyAdmin { command: PhpMyAdminCommands::Baseline { offline: true, .. } }));
+    }
 
     #[test]
     fn phpmyadmin_pin_approval_is_explicit_and_download_uses_an_exact_version_argument() {

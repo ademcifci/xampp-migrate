@@ -14,6 +14,8 @@ pub(crate) enum Literal {
 
 pub struct Config {
     values: BTreeMap<Vec<String>, Literal>,
+    spans: BTreeMap<Vec<String>, std::ops::Range<usize>>,
+    insert_at: usize,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -251,11 +253,15 @@ impl Config {
         }
         reader.expect(Token::Open)?;
         let mut values = BTreeMap::new();
+        let mut spans = BTreeMap::new();
+        let prefix = source.len() - reader.text.len();
+        let mut insert_at = source.len();
         let mut counter: Option<i64> = None;
         loop {
             match reader.next()? {
                 Token::End => break,
                 Token::Close => {
+                    insert_at = prefix + reader.offset - 2;
                     // Outside PHP, even comment-like text would be emitted.
                     if !reader.rest().trim().is_empty() { return Err(reader.error("text after the closing PHP tag needs manual review")); }
                     break;
@@ -289,8 +295,11 @@ impl Config {
                     if path[0] == "Servers" && (path.len() < 3 || path[1] != "1") {
                         return Err(reader.error("only one server, numbered one, is supported"));
                     }
+                    let start = prefix + reader.offset;
                     let value = reader.literal()?;
+                    let end = prefix + reader.offset;
                     reader.expect(Token::Semi)?;
+                    spans.insert(path.clone(), start..end);
                     if values.insert(path, value).is_some() { return Err(reader.error("duplicate configuration assignment; remove the duplicate and check again")); }
                 }
                 _ => return Err(reader.error("only literal configuration assignments are supported; no includes, functions or conditions")),
@@ -299,7 +308,11 @@ impl Config {
         if !values.keys().any(|p| p[0] == "Servers") {
             return Err(reader.error("no server configuration was found"));
         }
-        Ok(Self { values })
+        Ok(Self {
+            values,
+            spans,
+            insert_at,
+        })
     }
 
     pub(crate) fn value(&self, server: bool, key: &str) -> Option<&Literal> {
@@ -338,9 +351,63 @@ impl Config {
     }
 }
 
+/// Replace exactly the parsed cookie-secret value, or insert it inside PHP.
+/// No regex matching, duplicate assignments, evaluation or logging of values.
+pub fn regenerate_cookie_secret(source: &str) -> Result<String, ConfigError> {
+    use rand::RngCore;
+    let config = Config::parse(source)?;
+    let mut bytes = [0u8; 32];
+    rand::rngs::OsRng
+        .try_fill_bytes(&mut bytes)
+        .map_err(|_| ConfigError {
+            line: 1,
+            message: "could not obtain secure random bytes",
+        })?;
+    let literal = format!(" sodium_hex2bin('{}')", hex::encode(bytes));
+    let mut result = source.to_string();
+    if let Some(span) = config.spans.get(&vec!["blowfish_secret".into()]) {
+        result.replace_range(span.clone(), &literal);
+    } else {
+        result.insert_str(
+            config.insert_at,
+            &format!("\n$cfg['blowfish_secret'] ={literal};\n"),
+        );
+    }
+    let verified = Config::parse(&result)?;
+    if verified.secret_bytes(false, "blowfish_secret") != Some(32) {
+        return Err(ConfigError {
+            line: 1,
+            message: "generated cookie secret did not pass validation",
+        });
+    }
+    Ok(result)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cookie_secret_edits_preserve_other_assignments_comments_bom_and_php_boundaries() {
+        for prefix in ["", "\u{feff}"] {
+            for ending in ["", "?>\n"] {
+                for secret in ["", "$cfg['blowfish_secret'] = 'old-secret';\n"] {
+                    let source = format!("{prefix}<?php\n// keep comment\n$cfg['Servers'][1]['password'] = 'OTHER_SECRET';\n{secret}{ending}");
+                    let fixed = regenerate_cookie_secret(&source).unwrap();
+                    assert!(fixed.starts_with(&format!("{prefix}<?php")));
+                    assert!(fixed.contains("// keep comment"));
+                    assert!(fixed.contains("$cfg['Servers'][1]['password'] = 'OTHER_SECRET';"));
+                    assert_eq!(
+                        Config::parse(&fixed)
+                            .unwrap()
+                            .secret_bytes(false, "blowfish_secret"),
+                        Some(32)
+                    );
+                    assert!(!fixed.contains("old-secret"));
+                }
+            }
+        }
+    }
 
     #[test]
     fn reads_stock_counter_and_literals_without_exposing_secrets() {

@@ -1331,6 +1331,18 @@ async function testComponentChooserAndPhpMyAdmin(browser) {
         state.lastDownloadVersion = args.version;
         if (state.failDownload) throw "archive checksum mismatch";
         return { extracted_dir: "D:\\xampp-migrate-work\\phpmyadmin-staged\\phpMyAdmin-5.2.3" };
+      case "phpmyadmin_prepare":
+        state.lastPrepare = args;
+        while (state.holdPrepare && !state.cancelPma) await new Promise((r) => setTimeout(r, 25));
+        if (state.cancelPma) throw "preparation cancelled";
+        if (state.failPrepare) throw "installed vendor files need manual review";
+        return {
+          from_version: "5.2.1", target_version: args.version, prepared_dir: "D:\\xampp-migrate-work\\phpmyadmin-prepared\\phpMyAdmin-5.2.3",
+          baseline_verified: true, files_prepared: true, ready_to_switch: false, storage_sql_changed: false,
+          applied_fixes: args.fixCookieSecret ? ["cookie-secret"] : [], carried_over: ["config.inc.php", "custom.php"],
+          local_patches: ["index.php"], locally_removed: [], left_behind: ["tmp/ (old cache)"], collisions: [], added_storage_tables: [],
+          findings: [{ level: "blocker", message: "Runtime and storage validation are still required before switching." }],
+        };
       case "cancel_job": state.cancelPma = true; return true;
       case "cutover_wizard_list_steps": return [];
       default: return null;
@@ -1361,6 +1373,26 @@ async function testComponentChooserAndPhpMyAdmin(browser) {
   await page.waitForTimeout(200);
   check("download uses the pinned exact version", await page.evaluate(() => window.__mockState.lastDownloadVersion === "5.2.3"));
   check("extraction shows the work-folder path", (await page.textContent("#phpmyadmin-status")).includes("phpmyadmin-staged"));
+  await page.check("#phpmyadmin-fix-cookie-secret");
+  await page.check("#phpmyadmin-offline");
+  await page.click("#phpmyadmin-releases button[data-artifact-action='prepare']");
+  await page.waitForTimeout(200);
+  check("prepare sends explicit fix and offline choices", await page.evaluate(() => window.__mockState.lastPrepare.fixCookieSecret && window.__mockState.lastPrepare.offline && !window.__mockState.lastPrepare.allowUnsupportedPhp));
+  check("prepared-file review receives focus", (await focusedId(page)) === "phpmyadmin-prepare-title");
+  check("review reports applied fixes and blocks switching", (await page.textContent("#phpmyadmin-prepare-summary")).includes("cookie-secret") && (await page.textContent("#phpmyadmin-prepare-summary")).includes("Blocked pending runtime validation"));
+  check("review lists patches left behind", (await page.textContent("#phpmyadmin-prepare-files")).includes("index.php"));
+  await page.evaluate(() => { window.__mockState.failPrepare = true; });
+  await page.click("#phpmyadmin-releases button[data-artifact-action='prepare']");
+  await page.waitForTimeout(200);
+  check("failed prepare clears stale review and names the problem", await page.isHidden("#phpmyadmin-prepare-review") && (await page.textContent("#phpmyadmin-error")).includes("vendor files"));
+  await page.evaluate(() => { window.__mockState.failPrepare = false; window.__mockState.holdPrepare = true; });
+  await page.click("#phpmyadmin-releases button[data-artifact-action='prepare']");
+  await page.waitForTimeout(100);
+  check("preparation freezes its options and can be cancelled", await page.isDisabled("#phpmyadmin-fix-cookie-secret") && await page.isVisible("#phpmyadmin-cancel"));
+  await page.click("#phpmyadmin-cancel");
+  await page.waitForTimeout(200);
+  check("cancelled preparation leaves no completed review", await page.isHidden("#phpmyadmin-prepare-review") && await page.isEnabled("#phpmyadmin-check"));
+  await page.evaluate(() => { window.__mockState.cancelPma = false; window.__mockState.holdPrepare = false; });
   await page.evaluate(() => { window.__mockState.failDownload = true; });
   await page.click("#phpmyadmin-releases button[data-artifact-action='download']");
   await page.waitForTimeout(200);

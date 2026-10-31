@@ -41,6 +41,14 @@ pub struct DownloadReport {
     pub inventory_path: PathBuf,
 }
 
+#[derive(Serialize, Deserialize)]
+struct BaselineRecord {
+    version: String,
+    expected_sha256: String,
+    archive_bytes: u64,
+    verified_at: chrono::DateTime<chrono::Utc>,
+}
+
 pub fn archive_name(version: &str) -> Result<String> {
     let parsed = ComponentVersion::parse_release(version)
         .filter(|v| v.build == 0 && v.to_string() == version)
@@ -211,7 +219,7 @@ fn save_pin(work: &Path, pin: PinnedRelease) -> Result<()> {
 
 /// Every output must resolve beneath the chosen work root, including when
 /// a pre-existing child is a junction. Reject work inside an XAMPP tree.
-fn work_path(work: &Path, relative: &str) -> Result<PathBuf> {
+pub(crate) fn work_path(work: &Path, relative: &str) -> Result<PathBuf> {
     let root = crate::safety_io::normalized(work)?;
     for parent in root.ancestors() {
         if crate::discover::is_probable_xampp(parent) {
@@ -284,13 +292,19 @@ pub fn pin(work: &Path, requested: &str, approve: bool) -> Result<PinReport> {
     }) {
         return Err(MigrateError::GateBlocked("the published checksum differs from the existing phpMyAdmin pin; refusing to replace the cache".into()));
     }
-    let archive = ensure_archive(work, &pin)?;
+    let archive = ensure_archive(
+        work,
+        &pin.release.version,
+        &pin.expected_sha256,
+        pin.archive_bytes,
+        false,
+    )?;
     pin.archive_bytes = std::fs::metadata(&archive)?.len();
     finish_pin(work, pin, &archive, approve)
 }
 
 fn finish_pin(work: &Path, pin: PinnedRelease, archive: &Path, approve: bool) -> Result<PinReport> {
-    verify_archive(archive, &pin)?;
+    verify_archive(archive, &pin.expected_sha256, pin.archive_bytes)?;
     crate::jobs::check_cancelled()?;
     let report = PinReport {
         version: pin.release.version.clone(),
@@ -305,14 +319,14 @@ fn finish_pin(work: &Path, pin: PinnedRelease, archive: &Path, approve: bool) ->
     Ok(report)
 }
 
-fn verify_archive(path: &Path, pin: &PinnedRelease) -> Result<()> {
+fn verify_archive(path: &Path, expected_sha256: &str, archive_bytes: u64) -> Result<()> {
     let size = std::fs::metadata(path)?.len();
     let mut magic = [0; 4];
     let n = std::fs::File::open(path)?.read(&mut magic)?;
     if size > MAX_ARCHIVE_BYTES
-        || (pin.archive_bytes > 0 && size != pin.archive_bytes)
+        || (archive_bytes > 0 && size != archive_bytes)
         || !crate::release::is_zip_magic(&magic[..n])
-        || !crate::hash::sha256_file(path)?.eq_ignore_ascii_case(&pin.expected_sha256)
+        || !crate::hash::sha256_file(path)?.eq_ignore_ascii_case(expected_sha256)
     {
         return Err(MigrateError::GateBlocked(
             "phpMyAdmin archive checksum, size or ZIP header does not match; refusing to use it"
@@ -322,28 +336,40 @@ fn verify_archive(path: &Path, pin: &PinnedRelease) -> Result<()> {
     Ok(())
 }
 
-fn ensure_archive(work: &Path, pin: &PinnedRelease) -> Result<PathBuf> {
-    let path = work_path(work, &format!("phpmyadmin-downloads/{}", pin.zip_name))?;
+fn ensure_archive(
+    work: &Path,
+    version: &str,
+    hash: &str,
+    bytes: u64,
+    offline: bool,
+) -> Result<PathBuf> {
+    let zip_name = archive_name(version)?;
+    let path = work_path(work, &format!("phpmyadmin-downloads/{zip_name}"))?;
     if path.exists() {
-        if verify_archive(&path, pin).is_ok() {
+        if verify_archive(&path, hash, bytes).is_ok() {
             return Ok(path);
         }
         std::fs::remove_file(&path)?;
         return Err(MigrateError::GateBlocked("the cached phpMyAdmin archive failed verification and was removed; retry to download a fresh copy".into()));
     }
+    if offline {
+        return Err(MigrateError::Other(
+            "the verified phpMyAdmin archive is not cached; offline download is unavailable".into(),
+        ));
+    }
     let part = work_path(
         work,
         &format!(
             "phpmyadmin-downloads/{}-{:016x}.part",
-            pin.zip_name,
+            zip_name,
             rand::random::<u64>()
         ),
     )?;
     std::fs::create_dir_all(part.parent().unwrap())?;
-    crate::jobs::report_progress(&format!("Downloading phpMyAdmin {}", pin.release.version));
+    crate::jobs::report_progress(&format!("Downloading phpMyAdmin {version}"));
     let result = (|| -> Result<()> {
         let mut response = client()?
-            .get(archive_url(&pin.release.version)?)
+            .get(archive_url(version)?)
             .send()
             .and_then(reqwest::blocking::Response::error_for_status)
             .map_err(|_| MigrateError::Other("phpMyAdmin archive download failed".into()))?;
@@ -382,7 +408,7 @@ fn ensure_archive(work: &Path, pin: &PinnedRelease) -> Result<PathBuf> {
         }
         file.sync_all()?;
         drop(file);
-        verify_archive(&part, pin)?;
+        verify_archive(&part, hash, bytes)?;
         crate::jobs::check_cancelled()?;
         std::fs::rename(&part, &path)?;
         Ok(())
@@ -399,6 +425,14 @@ fn ensure_archive(work: &Path, pin: &PinnedRelease) -> Result<PathBuf> {
 mod tests;
 
 pub fn download(work: &Path, version: &str) -> Result<DownloadReport> {
+    download_with_mode(work, version, false)
+}
+
+pub(crate) fn download_with_mode(
+    work: &Path,
+    version: &str,
+    offline: bool,
+) -> Result<DownloadReport> {
     crate::jobs::check_cancelled()?;
     archive_name(version)?;
     work_path(work, PINS_FILE)?;
@@ -412,8 +446,89 @@ pub fn download(work: &Path, version: &str) -> Result<DownloadReport> {
                 "pin this exact phpMyAdmin version with --approve before downloading".into(),
             )
         })?;
-    let archive = ensure_archive(work, &pin)?;
+    let archive = ensure_archive(
+        work,
+        &pin.release.version,
+        &pin.expected_sha256,
+        pin.archive_bytes,
+        offline,
+    )?;
     extract_verified(work, &pin, &archive)
+}
+
+/// Archived releases are comparison inputs only. Their trust record and raw
+/// tree are separate from upgrade pins; no PHP compatibility is invented.
+pub fn baseline(work: &Path, version: &str, offline: bool) -> Result<DownloadReport> {
+    crate::jobs::check_cancelled()?;
+    let name = archive_name(version)?;
+    let record_path = work_path(
+        work,
+        &format!("phpmyadmin-baselines/phpMyAdmin-{version}.verified.json"),
+    )?;
+    let _guard = crate::work_root_guard::assert_independent_work_root_access(
+        work,
+        "verify a phpMyAdmin baseline",
+    )?;
+    let record = match std::fs::read(&record_path) {
+        Ok(bytes) => {
+            let r: BaselineRecord = serde_json::from_slice(&bytes).map_err(|_| {
+                MigrateError::GateBlocked(
+                    "the phpMyAdmin baseline trust record is unreadable".into(),
+                )
+            })?;
+            if r.version != version
+                || !valid_hash(&r.expected_sha256)
+                || r.archive_bytes == 0
+                || r.archive_bytes > MAX_ARCHIVE_BYTES
+            {
+                return Err(MigrateError::GateBlocked(
+                    "the phpMyAdmin baseline trust record is invalid".into(),
+                ));
+            }
+            r
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            if offline {
+                return Err(MigrateError::Other(
+                    "no verified old-release baseline is cached".into(),
+                ));
+            }
+            let checksum = fetch_text(&format!("{}.sha256", archive_url(version)?), 4096)?;
+            let html = fetch_text("https://www.phpmyadmin.net/files/", 4 * 1024 * 1024)?;
+            let hash = checksum_from_file(&checksum, &name)?;
+            if hash != checksum_from_page(&html, &archive_url(version)?)? {
+                return Err(MigrateError::GateBlocked(
+                    "the archived phpMyAdmin release's published hashes disagree".into(),
+                ));
+            }
+            let archive = ensure_archive(work, version, &hash, 0, false)?;
+            let r = BaselineRecord {
+                version: version.into(),
+                expected_sha256: hash,
+                archive_bytes: std::fs::metadata(archive)?.len(),
+                verified_at: chrono::Utc::now(),
+            };
+            crate::jobs::check_cancelled()?;
+            crate::safety_io::atomic_write(&record_path, &serde_json::to_vec_pretty(&r)?)?;
+            r
+        }
+        Err(e) => return Err(e.into()),
+    };
+    let archive = ensure_archive(
+        work,
+        version,
+        &record.expected_sha256,
+        record.archive_bytes,
+        offline,
+    )?;
+    extract_archive(
+        work,
+        version,
+        &record.expected_sha256,
+        record.archive_bytes,
+        &archive,
+        "phpmyadmin-baselines",
+    )
 }
 
 fn check_zip_layout(archive: &Path, version: &str) -> Result<()> {
@@ -464,14 +579,32 @@ fn check_zip_layout(archive: &Path, version: &str) -> Result<()> {
 }
 
 fn extract_verified(work: &Path, pin: &PinnedRelease, archive: &Path) -> Result<DownloadReport> {
-    verify_archive(archive, pin)?;
-    check_zip_layout(archive, &pin.release.version)?;
-    let name = format!("phpMyAdmin-{}", pin.release.version);
-    let destination = work_path(work, &format!("phpmyadmin-staged/{name}"))?;
-    let inventory_path = work_path(work, &format!("phpmyadmin-staged/{name}.files.json"))?;
+    extract_archive(
+        work,
+        &pin.release.version,
+        &pin.expected_sha256,
+        pin.archive_bytes,
+        archive,
+        "phpmyadmin-staged",
+    )
+}
+
+fn extract_archive(
+    work: &Path,
+    version: &str,
+    hash: &str,
+    bytes: u64,
+    archive: &Path,
+    scope: &str,
+) -> Result<DownloadReport> {
+    verify_archive(archive, hash, bytes)?;
+    check_zip_layout(archive, version)?;
+    let name = format!("phpMyAdmin-{version}");
+    let destination = work_path(work, &format!("{scope}/{name}"))?;
+    let inventory_path = work_path(work, &format!("{scope}/{name}.files.json"))?;
     let scratch = work_path(
         work,
-        &format!("phpmyadmin-staged/.extract-{:016x}", rand::random::<u64>()),
+        &format!("{scope}/.extract-{:016x}", rand::random::<u64>()),
     )?;
     std::fs::create_dir_all(scratch.parent().unwrap())?;
     std::fs::create_dir(&scratch)?;
@@ -497,7 +630,7 @@ fn extract_verified(work: &Path, pin: &PinnedRelease, archive: &Path) -> Result<
         }
         let package: serde_json::Value =
             serde_json::from_slice(&std::fs::read(source.join("package.json"))?)?;
-        if package.get("version").and_then(|v| v.as_str()) != Some(pin.release.version.as_str()) {
+        if package.get("version").and_then(|v| v.as_str()) != Some(version) {
             return Err(MigrateError::GateBlocked(
                 "phpMyAdmin package.json does not match the pinned version".into(),
             ));
@@ -531,7 +664,7 @@ fn extract_verified(work: &Path, pin: &PinnedRelease, archive: &Path) -> Result<
     }
     result?;
     Ok(DownloadReport {
-        version: pin.release.version.clone(),
+        version: version.into(),
         archive_path: archive.to_owned(),
         extracted_dir: destination,
         inventory_path,

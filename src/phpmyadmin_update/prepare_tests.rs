@@ -1,0 +1,377 @@
+use super::*;
+
+#[test]
+#[ignore = "downloads official baseline/current archives and prepares files against a synthetic install only; no HTTP server or database"]
+fn official_archives_prepare_against_a_disposable_install_without_changing_source_files() {
+    let f = Fixture::new();
+    let metadata = super::super::release::list(true).unwrap();
+    let php = ComponentVersion::parse("8.2.12").unwrap();
+    let version = &metadata
+        .releases
+        .iter()
+        .find(|r| range_contains(&r.php_versions, &php) == Some(true))
+        .unwrap()
+        .version;
+    artifact::pin(&f.work, version, true).unwrap();
+    let pin = artifact::load_pins(&f.work)
+        .unwrap()
+        .into_iter()
+        .find(|p| &p.release.version == version)
+        .unwrap();
+    let raw = artifact::download(&f.work, version).unwrap();
+    let baseline = artifact::baseline(&f.work, "5.2.1", false).unwrap();
+    let config = std::fs::read(f.root.join("phpMyAdmin/config.inc.php")).unwrap();
+    // This is exclusively the fixture's own synthetic install, created above.
+    std::fs::remove_dir_all(f.root.join("phpMyAdmin")).unwrap();
+    crate::php_update::prepare::copy_tree(&baseline.extracted_dir, &f.root.join("phpMyAdmin"))
+        .unwrap();
+    std::fs::write(f.root.join("phpMyAdmin/config.inc.php"), config).unwrap();
+    let source = FileInventory::capture(&f.root).unwrap();
+    let options = PrepareOptions {
+        version,
+        ..f.options(false)
+    };
+    let report = build(&f.root, "8.2.12", &pin, &raw, Some(&baseline), &options).unwrap();
+    source.verify(&f.root).unwrap();
+    assert!(report.files_prepared && report.baseline_verified && !report.ready_to_switch);
+    assert!(report.local_patches.is_empty());
+    let marker: PreparedMarker =
+        serde_json::from_slice(&std::fs::read(report.marker_path).unwrap()).unwrap();
+    marker.verify_files_and_source().unwrap();
+    println!(
+        "Verified old/new storage SQL: changed={:?}; new table definitions={:?}",
+        report.storage_sql_changed, report.added_storage_tables
+    );
+}
+
+struct Fixture {
+    base: PathBuf,
+    root: PathBuf,
+    work: PathBuf,
+    raw: artifact::DownloadReport,
+    baseline: artifact::DownloadReport,
+    pin: artifact::PinnedRelease,
+}
+
+fn write(root: &Path, relative: &str, contents: &str) {
+    let path = root.join(relative);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, contents).unwrap();
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let base =
+            std::env::temp_dir().join(format!("xampp-pma-prepare-{:016x}", rand::random::<u64>()));
+        let root = base.join("install");
+        let work = base.join("work");
+        let mut releases = Vec::new();
+        for (folder, version, flavor) in [("old", "5.2.1", "old"), ("new", "5.2.3", "new")] {
+            let dir = work.join(folder);
+            write(
+                &dir,
+                "package.json",
+                &format!(r#"{{"version":"{version}"}}"#),
+            );
+            for file in [
+                "index.php",
+                "vendor/autoload.php",
+                "libraries/test.php",
+                "themes/pmahomme/theme.json",
+            ] {
+                write(&dir, file, flavor);
+            }
+            write(
+                &dir,
+                "sql/create_tables.sql",
+                if flavor == "old" {
+                    "CREATE TABLE `pma__bookmark` (id INT);"
+                } else {
+                    "CREATE TABLE `pma__bookmark` (id INT); CREATE TABLE IF NOT EXISTS `pma__new` (id INT);"
+                },
+            );
+            write(
+                &dir,
+                if flavor == "old" {
+                    "old-code.php"
+                } else {
+                    "new-vendor-file.php"
+                },
+                flavor,
+            );
+            let inventory_path = work.join(format!("{folder}.files.json"));
+            FileInventory::capture(&dir)
+                .unwrap()
+                .save(&inventory_path)
+                .unwrap();
+            releases.push(artifact::DownloadReport {
+                version: version.into(),
+                archive_path: work.join(format!("{folder}.zip")),
+                extracted_dir: dir,
+                inventory_path,
+            });
+        }
+        let raw = releases.pop().unwrap();
+        let baseline = releases.pop().unwrap();
+        crate::php_update::prepare::copy_tree(&baseline.extracted_dir, &root.join("phpMyAdmin"))
+            .unwrap();
+        write(&root, "phpMyAdmin/config.inc.php", "<?php\n$cfg['Servers'][1]['auth_type'] = 'cookie';\n$cfg['Servers'][1]['password'] = 'SECRET_DB';\n$cfg['blowfish_secret'] = 'SECRET_COOKIE';\n?>\n");
+        write(&root, "phpMyAdmin/index.php", "local patch");
+        write(&root, "phpMyAdmin/custom.php", "custom data");
+        write(&root, "phpMyAdmin/new-vendor-file.php", "local collision");
+        write(&root, "phpMyAdmin/tmp/twig/cache.php", "old compiled cache");
+        write(
+            &root,
+            "phpMyAdmin/themes/custom/theme.json",
+            r#"{"supports":["5.2"]}"#,
+        );
+        write(&root, "phpMyAdmin/themes/custom/style.css", "custom theme");
+        write(
+            &root,
+            "phpMyAdmin/themes/unsupported/theme.json",
+            r#"{"supports":["5.1"]}"#,
+        );
+        for folder in ["php", "mysql", "htdocs"] {
+            std::fs::create_dir_all(root.join(folder)).unwrap();
+        }
+        write(
+            &root,
+            "apache/conf/extra/httpd-xampp.conf",
+            &format!(
+                "Alias /phpmyadmin \"{}/phpMyAdmin/\"\n",
+                root.to_string_lossy().replace('\\', "/")
+            ),
+        );
+        let pin = artifact::PinnedRelease {
+            release: super::super::release::Release {
+                version: "5.2.3".into(),
+                php_versions: ">=7.2,<8.4".into(),
+                mysql_versions: ">=5.5".into(),
+                date: "2025-10-08".into(),
+            },
+            zip_name: "phpMyAdmin-5.2.3-all-languages.zip".into(),
+            download_url:
+                "https://files.phpmyadmin.net/phpMyAdmin/5.2.3/phpMyAdmin-5.2.3-all-languages.zip"
+                    .into(),
+            expected_sha256: "a".repeat(64),
+            archive_bytes: 100,
+            pinned_at: chrono::Utc::now(),
+        };
+        Self {
+            base,
+            root,
+            work,
+            raw,
+            baseline,
+            pin,
+        }
+    }
+    fn options(&self, fix_cookie_secret: bool) -> PrepareOptions<'_> {
+        PrepareOptions {
+            xampp_root: Some(&self.root),
+            work_root: &self.work,
+            version: "5.2.3",
+            offline: true,
+            fix_cookie_secret,
+            allow_unsupported_php: false,
+        }
+    }
+    fn build(&self, fix: bool) -> PrepareReport {
+        build(
+            &self.root,
+            "8.2.12",
+            &self.pin,
+            &self.raw,
+            Some(&self.baseline),
+            &self.options(fix),
+        )
+        .unwrap()
+    }
+}
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.base);
+    }
+}
+
+#[test]
+fn prepares_new_vendor_files_and_custom_items_without_transplanting_patches_or_cache() {
+    let f = Fixture::new();
+    let before = FileInventory::capture(&f.root).unwrap();
+    let report = f.build(false);
+    assert!(
+        report.files_prepared
+            && !report.ready_to_switch
+            && !report.web_checked
+            && !report.storage_checked
+    );
+    let dir = &report.prepared_dir;
+    assert_eq!(
+        std::fs::read_to_string(dir.join("index.php")).unwrap(),
+        "new"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join("new-vendor-file.php")).unwrap(),
+        "new"
+    );
+    assert!(!dir.join("old-code.php").exists());
+    assert!(!dir.join("tmp/twig").exists());
+    assert!(dir.join("themes/custom/style.css").is_file());
+    assert!(!dir.join("themes/unsupported").exists());
+    assert!(report.local_patches.contains(&"index.php".into()));
+    assert!(report.collisions.contains(&"new-vendor-file.php".into()));
+    assert!(report.carried_over.contains(&"custom.php".into()));
+    assert!(report.added_storage_tables.contains(&"pma__new".into()));
+    assert_eq!(report.storage_sql_changed, Some(true));
+    assert_eq!(
+        std::fs::read(dir.join("config.inc.php")).unwrap(),
+        std::fs::read(f.root.join("phpMyAdmin/config.inc.php")).unwrap()
+    );
+    before.verify(&f.root).unwrap();
+    let marker: PreparedMarker =
+        serde_json::from_slice(&std::fs::read(&report.marker_path).unwrap()).unwrap();
+    marker.verify_files_and_source().unwrap();
+    assert!(!serde_json::to_string(&report).unwrap().contains("SECRET_"));
+    assert!(!serde_json::to_string(&marker).unwrap().contains("SECRET_"));
+}
+
+#[test]
+fn cookie_secret_fix_is_opt_in_and_backed_up_outside_the_prepared_web_folder() {
+    let f = Fixture::new();
+    let original = std::fs::read(f.root.join("phpMyAdmin/config.inc.php")).unwrap();
+    let report = f.build(true);
+    let text = std::fs::read_to_string(report.prepared_dir.join("config.inc.php")).unwrap();
+    assert_eq!(
+        config::Config::parse(&text)
+            .unwrap()
+            .secret_bytes(false, "blowfish_secret"),
+        Some(32)
+    );
+    assert!(text.contains("SECRET_DB"));
+    assert!(!text.contains("SECRET_COOKIE"));
+    assert_eq!(
+        std::fs::read(
+            f.work
+                .join("phpmyadmin-prepared/phpMyAdmin-5.2.3.config-original.php")
+        )
+        .unwrap(),
+        original
+    );
+    assert_eq!(
+        std::fs::read(f.root.join("phpMyAdmin/config.inc.php")).unwrap(),
+        original
+    );
+    assert_eq!(report.applied_fixes, ["cookie-secret"]);
+    assert!(!report.prepared_dir.join("config-original.php").exists());
+}
+
+#[test]
+fn manifest_detects_source_drift_and_prepared_corruption() {
+    let f = Fixture::new();
+    let report = f.build(false);
+    let marker: PreparedMarker =
+        serde_json::from_slice(&std::fs::read(report.marker_path).unwrap()).unwrap();
+    let config = f.root.join("phpMyAdmin/config.inc.php");
+    let original = std::fs::read(&config).unwrap();
+    std::fs::write(&config, "changed").unwrap();
+    assert!(marker.verify_files_and_source().is_err());
+    std::fs::write(config, original).unwrap();
+    std::fs::write(marker.prepared_dir.join("vendor/autoload.php"), "tampered").unwrap();
+    assert!(marker.verify_files_and_source().is_err());
+}
+
+#[test]
+fn vendor_modifications_or_missing_baselines_cannot_become_switch_ready() {
+    let f = Fixture::new();
+    write(
+        &f.root,
+        "phpMyAdmin/vendor/autoload.php",
+        "Composer modification",
+    );
+    let report = f.build(false);
+    assert!(report
+        .findings
+        .iter()
+        .any(|finding| matches!(finding.level, inventory::Level::Blocker)
+            && finding.message.contains("vendor")));
+    let report = build(&f.root, "8.2.12", &f.pin, &f.raw, None, &f.options(false)).unwrap();
+    assert!(!report.baseline_verified && !report.ready_to_switch);
+    assert!(report
+        .findings
+        .iter()
+        .any(|f| f.message.contains("only-in-old fallback")));
+}
+
+#[test]
+fn downgrade_unsupported_php_and_corrupt_raw_trees_are_gated_before_replacing_a_copy() {
+    let mut f = Fixture::new();
+    f.pin.release.version = "5.2.0".into();
+    assert!(build(
+        &f.root,
+        "8.2.12",
+        &f.pin,
+        &f.raw,
+        Some(&f.baseline),
+        &f.options(false)
+    )
+    .is_err());
+    f.pin.release.version = "5.2.3".into();
+    assert!(build(
+        &f.root,
+        "8.4.0",
+        &f.pin,
+        &f.raw,
+        Some(&f.baseline),
+        &f.options(false)
+    )
+    .is_err());
+    let mut options = f.options(false);
+    options.allow_unsupported_php = true;
+    let report = build(
+        &f.root,
+        "8.4.0",
+        &f.pin,
+        &f.raw,
+        Some(&f.baseline),
+        &options,
+    )
+    .unwrap();
+    assert!(report.unsupported_php_confirmed && !report.ready_to_switch);
+    write(&f.raw.extracted_dir, "index.php", "corrupt raw files");
+    assert!(build(
+        &f.root,
+        "8.2.12",
+        &f.pin,
+        &f.raw,
+        Some(&f.baseline),
+        &f.options(false)
+    )
+    .is_err());
+    assert_eq!(
+        std::fs::read_to_string(report.prepared_dir.join("index.php")).unwrap(),
+        "new"
+    );
+}
+
+#[test]
+fn cancelled_preparation_publishes_neither_files_nor_a_ready_marker() {
+    let f = Fixture::new();
+    let control = crate::jobs::JobControl::default();
+    control
+        .cancel_flag()
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    crate::jobs::with_job(control, || {
+        assert!(matches!(
+            build(
+                &f.root,
+                "8.2.12",
+                &f.pin,
+                &f.raw,
+                Some(&f.baseline),
+                &f.options(false)
+            ),
+            Err(MigrateError::Cancelled)
+        ));
+    });
+    assert!(!f.work.join("phpmyadmin-prepared").exists());
+}

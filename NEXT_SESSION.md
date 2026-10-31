@@ -12,13 +12,19 @@ and swap mechanics, a cross-component journal guard, and backup exclusions
 for component remnants. The second increment adds verified release pinning
 and raw extraction in CLI/GUI: two published hashes must agree with the ZIP,
 saved pins are validated, and extraction records file hashes. MariaDB updating
-and phpMyAdmin prepare/switch are not exposed yet. N0/N1 are partial; next is
-verified archived-baseline retrieval and the remaining preparation prerequisites.
+is still planned. The third increment adds separate archived baselines and
+phpMyAdmin file preparation for review (CLI and GUI), carry-over/patch/theme
+comparison, an opt-in cookie-secret fix, and prepared/source hashes. N3 is
+partial: markers remain not ready to switch. Next is test-Apache plus
+storage/control-user/login validation; live switching is not exposed.
 
 **The user authorized automated testing along the way.** The workspace tests,
 Clippy, frontend build, UI smoke tests and packaging regression pass, including
 the first increment's previously deferred coverage. An isolated official-release
 pin/download/extraction qualification also passed and cleaned up its temp folder.
+Archived 5.2.1 retrieval and file preparation from official old/current archives
+also passed against a synthetic install, with its source tree unchanged.
+Storage SQL in 5.2.1 and 5.2.3 was byte-identical; no new tables were defined.
 No production or disposable Apache/database stack was started or changed.
 VM and N0 application-runtime research are still pending.
 
