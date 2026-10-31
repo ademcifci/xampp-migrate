@@ -60,8 +60,29 @@ pub struct PreparedMarker {
 }
 
 impl PreparedMarker {
+    pub(crate) fn verify_identity(
+        &self,
+        root: &Path,
+        prepared: &Path,
+        version: &str,
+    ) -> Result<()> {
+        if self.target_version != version
+            || crate::safety_io::normalized(&self.xampp_root)?
+                != crate::safety_io::normalized(root)?
+            || crate::safety_io::normalized(&self.prepared_dir)?
+                != crate::safety_io::normalized(prepared)?
+        {
+            return Err(MigrateError::GateBlocked(
+                "the preparation marker belongs to a different install or release".into(),
+            ));
+        }
+        Ok(())
+    }
     pub fn verify_files_and_source(&self) -> Result<()> {
-        if self.schema_version != 1 || self.source_files.files.is_empty() || self.prepared_files.files.is_empty() {
+        if self.schema_version != 1
+            || self.source_files.files.is_empty()
+            || self.prepared_files.files.is_empty()
+        {
             return Err(MigrateError::GateBlocked("the phpMyAdmin preparation marker has no supported complete inventory; prepare again".into()));
         }
         self.prepared_files.verify(&self.prepared_dir)?;
@@ -74,6 +95,32 @@ impl PreparedMarker {
         }
         Ok(())
     }
+}
+
+/// Bind marker paths, hashes and identity to the selected install and pin.
+pub(crate) fn verified_preparation(
+    root: &Path,
+    work: &Path,
+    version: &str,
+) -> Result<(PreparedMarker, artifact::PinnedRelease)> {
+    artifact::archive_name(version)?;
+    let marker_path = artifact::work_path(
+        work,
+        &format!("phpmyadmin-prepared/phpMyAdmin-{version}.prepared.json"),
+    )?;
+    let prepared = artifact::work_path(work, &format!("phpmyadmin-prepared/phpMyAdmin-{version}"))?;
+    let marker: PreparedMarker = serde_json::from_slice(&std::fs::read(marker_path)?)?;
+    marker.verify_identity(root, &prepared, version)?;
+    marker.verify_files_and_source()?;
+    let pin = artifact::load_pins(work)?
+        .into_iter()
+        .find(|p| p.release.version == version && p.expected_sha256 == marker.archive_sha256)
+        .ok_or_else(|| {
+            MigrateError::GateBlocked(
+                "the preparation does not match its trusted release pin; prepare again".into(),
+            )
+        })?;
+    Ok((marker, pin))
 }
 
 pub fn prepare(options: PrepareOptions<'_>) -> Result<PrepareReport> {
@@ -236,7 +283,7 @@ fn theme_supports(root: &Path, theme: &str, version: &str) -> bool {
         .any(|s| s == line || s == version)
 }
 
-fn table_names(root: &Path) -> Result<BTreeSet<String>> {
+pub(crate) fn table_names(root: &Path) -> Result<BTreeSet<String>> {
     let sql = std::fs::read_to_string(root.join("sql/create_tables.sql"))?;
     let re =
         regex::Regex::new(r"(?i)\bCREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?`?(pma__[a-z0-9_]+)`?")

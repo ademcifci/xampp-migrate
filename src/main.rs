@@ -284,6 +284,8 @@ enum PhpMyAdminCommands {
         version: String,
         #[arg(long, default_value_t = 8189)] port: u16,
     },
+    /// Check configuration-storage SELECT access (optional root password via XAMPP_MIGRATE_DB_PASSWORD)
+    StorageCheck { version: String },
     /// Prepare files for review in the work folder; runtime validation is still required
     Prepare {
         version: String,
@@ -1097,6 +1099,14 @@ fn main() -> anyhow::Result<()> {
                 })?;
                 println!("{}", serde_json::to_string_pretty(&report)?);
             }
+            PhpMyAdminCommands::StorageCheck { version } => {
+                let password = std::env::var("XAMPP_MIGRATE_DB_PASSWORD").ok();
+                let report = xampp_migrate::phpmyadmin_update::storage::check(xampp_migrate::phpmyadmin_update::storage::StorageOptions {
+                    xampp_root: cli.xampp_root.as_deref(), work_root: &work_root, version: &version, root_password: password.as_deref(),
+                })?;
+                println!("{}", serde_json::to_string_pretty(&report)?);
+                if !report.storage_passed { std::process::exit(2); }
+            }
             PhpMyAdminCommands::Prepare { version, offline, fix, allow_unsupported_php } => {
                 let report = xampp_migrate::phpmyadmin_update::prepare::prepare(xampp_migrate::phpmyadmin_update::prepare::PrepareOptions {
                     xampp_root: cli.xampp_root.as_deref(), work_root: &work_root, version: &version, offline,
@@ -1713,6 +1723,9 @@ mod component_cli_tests {
 
     #[test]
     fn phpmyadmin_preparation_only_accepts_implemented_explicit_fixes() {
+        assert!(matches!(Cli::try_parse_from(["xampp-migrate", "phpmyadmin", "storage-check", "5.2.3"]).unwrap().command,
+            Commands::PhpMyAdmin { command: PhpMyAdminCommands::StorageCheck { .. } }));
+        assert!(Cli::try_parse_from(["xampp-migrate", "phpmyadmin", "storage-check", "5.2.3", "--password", "secret"]).is_err());
         assert!(matches!(Cli::try_parse_from(["xampp-migrate", "phpmyadmin", "web-check", "5.2.3"]).unwrap().command,
             Commands::PhpMyAdmin { command: PhpMyAdminCommands::WebCheck { port: 8189, .. } }));
         assert!(matches!(Cli::try_parse_from(["xampp-migrate", "phpmyadmin", "web-check", "5.2.3", "--port", "8190"]).unwrap().command,

@@ -1,4 +1,5 @@
 use super::*;
+use crate::phpmyadmin_update::prepare::PreparedMarker;
 use std::{
     collections::BTreeMap,
     io::Write,
@@ -288,11 +289,11 @@ fn preparation_identity_and_drift_and_production_or_busy_ports_are_blocked() {
         website_php: "8.2.12".into(),
         unsupported_php_confirmed: false,
     };
-    validate_marker(&marker, &root, &prepared, "5.2.3").unwrap();
+    marker.verify_identity(&root, &prepared, "5.2.3").unwrap();
     marker.verify_files_and_source().unwrap();
-    assert!(validate_marker(&marker, &root, &prepared, "5.2.4").is_err());
-    assert!(validate_marker(&marker, &root, &base, "5.2.3").is_err());
-    assert!(validate_marker(&marker, &base, &prepared, "5.2.3").is_err());
+    assert!(marker.verify_identity(&root, &prepared, "5.2.4").is_err());
+    assert!(marker.verify_identity(&root, &base, "5.2.3").is_err());
+    assert!(marker.verify_identity(&base, &prepared, "5.2.3").is_err());
     for port in [80, 443, 8189, 3319] {
         assert!(validate_port(&root, port).is_err());
     }

@@ -1349,6 +1349,15 @@ async function testComponentChooserAndPhpMyAdmin(browser) {
         if (state.cancelPma) throw "page check cancelled";
         if (state.failWebCheck) throw "temporary Apache did not start";
         return { detail: "Login page and assets passed. Storage and authenticated login remain unchecked; switching is blocked." };
+      case "phpmyadmin_storage_check":
+        state.lastStorageCheck = args;
+        while (state.holdStorage && !state.cancelPma) await new Promise((r) => setTimeout(r, 25));
+        if (state.cancelPma) throw "storage check cancelled";
+        if (state.failStorage) throw "database endpoint requires manual review";
+        return { storage_configured: true, storage_checked: true, storage_passed: !state.missingStorage,
+          control_user_checked: true, checked_tables: 19, database_version: "10.4.32",
+          missing_tables: state.missingStorage ? ["pma__bookmark"] : [], unreadable_tables: [], inactive_settings: [],
+          findings: [{ level: state.missingStorage ? "blocker" : "info", message: state.missingStorage ? "Missing tables; no SQL changes were made." : "SELECT access passed; no database writes were issued." }] };
       case "cancel_job": state.cancelPma = true; return true;
       case "cutover_wizard_list_steps": return [];
       default: return null;
@@ -1403,6 +1412,33 @@ async function testComponentChooserAndPhpMyAdmin(browser) {
   await page.waitForTimeout(200);
   check("cancelled page check leaves no stale success", await page.isHidden("#phpmyadmin-web-result") && await page.isEnabled("#phpmyadmin-web-check"));
   await page.evaluate(() => { window.__mockState.cancelPma = false; window.__mockState.holdWebCheck = false; });
+  await page.fill("#phpmyadmin-storage-password", "ephemeral-test-password");
+  await page.evaluate(() => { window.__mockState.holdStorage = true; });
+  await page.click("#phpmyadmin-storage-check");
+  await page.waitForTimeout(100);
+  check("storage password is cleared as soon as the check starts", await page.inputValue("#phpmyadmin-storage-password") === "");
+  check("storage check receives the version and transient fallback password", await page.evaluate(() => window.__mockState.lastStorageCheck.version === "5.2.3" && window.__mockState.lastStorageCheck.rootPassword === "ephemeral-test-password"));
+  check("storage job freezes navigation and password controls", await page.isDisabled("#phpmyadmin-change-mode") && await page.isDisabled("#phpmyadmin-storage-password"));
+  await page.evaluate(() => { window.__mockState.holdStorage = false; });
+  await page.waitForTimeout(200);
+  check("storage result reports the control account and table count", (await page.textContent("#phpmyadmin-storage-result")).includes("19 tables checked") && (await page.textContent("#phpmyadmin-storage-result")).includes("control account verified"));
+  check("storage pass still blocks switching and never displays the password", (await page.textContent("#phpmyadmin-status")).includes("switching is blocked") && !(await page.textContent("#phpmyadmin-main")).includes("ephemeral-test-password"));
+  await page.evaluate(() => { window.__mockState.missingStorage = true; });
+  await page.click("#phpmyadmin-storage-check");
+  await page.waitForTimeout(200);
+  check("missing storage tables are shown as findings rather than success", (await page.textContent("#phpmyadmin-storage-result")).includes("Storage needs attention") && (await page.textContent("#phpmyadmin-storage-result")).includes("pma__bookmark"));
+  check("blank password sends no guessed root credential", await page.evaluate(() => window.__mockState.lastStorageCheck.rootPassword === null));
+  await page.evaluate(() => { window.__mockState.missingStorage = false; window.__mockState.failStorage = true; });
+  await page.click("#phpmyadmin-storage-check");
+  await page.waitForTimeout(200);
+  check("failed storage check clears stale evidence", await page.isHidden("#phpmyadmin-storage-result") && (await page.textContent("#phpmyadmin-error")).includes("endpoint requires manual review"));
+  await page.evaluate(() => { window.__mockState.failStorage = false; window.__mockState.holdStorage = true; });
+  await page.click("#phpmyadmin-storage-check");
+  await page.waitForTimeout(100);
+  await page.click("#phpmyadmin-cancel");
+  await page.waitForTimeout(200);
+  check("cancelled storage check leaves no stale result and re-enables controls", await page.isHidden("#phpmyadmin-storage-result") && await page.isEnabled("#phpmyadmin-storage-check"));
+  await page.evaluate(() => { window.__mockState.cancelPma = false; window.__mockState.holdStorage = false; });
   await page.evaluate(() => { window.__mockState.failPrepare = true; });
   await page.click("#phpmyadmin-releases button[data-artifact-action='prepare']");
   await page.waitForTimeout(200);

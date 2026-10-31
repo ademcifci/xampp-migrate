@@ -1,7 +1,7 @@
 //! Credential-free release rendering on a disposable Apache instance.
 //! This deliberately does not qualify the preserved config, custom themes,
 //! storage or authenticated login, and never changes preparation readiness.
-use super::{artifact, prepare::PreparedMarker};
+use super::{artifact, prepare};
 use crate::{error::Result, file_inventory::FileInventory, MigrateError};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -55,29 +55,7 @@ pub fn check(options: WebCheckOptions<'_>) -> Result<WebCheckReport> {
         std::fs::remove_file(&report_path)?;
     }
     validate_port(&root, options.port)?;
-    let marker_path = artifact::work_path(
-        options.work_root,
-        &format!(
-            "phpmyadmin-prepared/phpMyAdmin-{}.prepared.json",
-            options.version
-        ),
-    )?;
-    let prepared = artifact::work_path(
-        options.work_root,
-        &format!("phpmyadmin-prepared/phpMyAdmin-{}", options.version),
-    )?;
-    let marker: PreparedMarker = serde_json::from_slice(&std::fs::read(marker_path)?)?;
-    validate_marker(&marker, &root, &prepared, options.version)?;
-    marker.verify_files_and_source()?;
-    let pins = artifact::load_pins(options.work_root)?;
-    if !pins
-        .iter()
-        .any(|p| p.release.version == options.version && p.expected_sha256 == marker.archive_sha256)
-    {
-        return Err(blocked(
-            "the preparation does not match its trusted release pin; prepare again",
-        ));
-    }
+    let (marker, _) = prepare::verified_preparation(&root, options.work_root, options.version)?;
     crate::jobs::report_progress("Verifying the cached release before the isolated page check");
     let raw = artifact::download_with_mode(options.work_root, options.version, true)?;
     let test_dir = artifact::work_path(
@@ -184,24 +162,6 @@ pub fn check(options: WebCheckOptions<'_>) -> Result<WebCheckReport> {
     crate::jobs::check_cancelled()?;
     crate::safety_io::atomic_write(&report_path, &serde_json::to_vec_pretty(&report)?)?;
     Ok(report)
-}
-
-fn validate_marker(
-    marker: &PreparedMarker,
-    root: &Path,
-    prepared: &Path,
-    version: &str,
-) -> Result<()> {
-    if marker.target_version != version
-        || crate::safety_io::normalized(&marker.xampp_root)? != crate::safety_io::normalized(root)?
-        || crate::safety_io::normalized(&marker.prepared_dir)?
-            != crate::safety_io::normalized(prepared)?
-    {
-        return Err(blocked(
-            "the preparation marker belongs to a different install or release",
-        ));
-    }
-    Ok(())
 }
 
 fn validate_port(root: &Path, port: u16) -> Result<()> {

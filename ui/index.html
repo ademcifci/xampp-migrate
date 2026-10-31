@@ -131,6 +131,12 @@
             <p>The release page check starts temporary Apache on port 8189 with a generated configuration and no database credentials. It checks the login page and assets; storage and authenticated login still need validation.</p>
             <button id="phpmyadmin-web-check" class="secondary" type="button">Check release page</button>
             <p id="phpmyadmin-web-result" role="status" hidden></p>
+            <p>The storage check connects to the configured local database and checks table access using SELECT only. It uses the control account when configured.</p>
+            <label for="phpmyadmin-storage-password">Root password (optional fallback when no control or config-auth account is configured)</label>
+            <input id="phpmyadmin-storage-password" type="password" autocomplete="off" spellcheck="false" />
+            <p>The password is used for this check only and cleared when the check starts.</p>
+            <button id="phpmyadmin-storage-check" class="secondary" type="button">Check configuration storage</button>
+            <div id="phpmyadmin-storage-result" role="status" hidden></div>
           </section>
           <p class="mode-note">Live switching is not available in this build.</p>
         </section>

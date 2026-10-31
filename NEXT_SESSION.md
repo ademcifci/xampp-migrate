@@ -1,6 +1,38 @@
 # Pick-up notes: PHP-only update, Local HTTPS, Local domains
 
-Last updated 2026-10-31, after Local domains was added. The full design and findings are in [docs/PHP_ONLY_MODE_PLAN.md](docs/PHP_ONLY_MODE_PLAN.md), [docs/LOCAL_HTTPS_PLAN.md](docs/LOCAL_HTTPS_PLAN.md) and [docs/LOCAL_DOMAINS_PLAN.md](docs/LOCAL_DOMAINS_PLAN.md). This file is the short version: where things stand, the rules to work by, and what to do next.
+Last updated 2026-10-31, after phpMyAdmin storage checks were added. The full design and findings are in [docs/PHP_ONLY_MODE_PLAN.md](docs/PHP_ONLY_MODE_PLAN.md), [docs/LOCAL_HTTPS_PLAN.md](docs/LOCAL_HTTPS_PLAN.md) and [docs/LOCAL_DOMAINS_PLAN.md](docs/LOCAL_DOMAINS_PLAN.md). This file is the short version: where things stand, the rules to work by, and what to do next.
+
+## Current status at a glance (2026-10-31)
+
+The new component-update work is roughly **25–30% complete overall**,
+including remaining safety work and qualification. This is an effort estimate,
+not a measured percentage or release-readiness claim. Update this section as
+each increment lands.
+
+| Area | Current status |
+|---|---|
+| Earlier review fixes | Implemented and tested (`49c4ae8`) |
+| Shared groundwork and component chooser | Mostly complete |
+| phpMyAdmin updater | Roughly halfway: checks, releases, trusted downloads, archived baselines, preparation, release-page checker and storage/control-user SELECT checks implemented |
+| MariaDB updater | Planned; some shared foundations implemented |
+| Existing PHP-only, HTTPS and local-domain features | Implemented; deferred VM checks remain |
+| Final component-update VM qualification | Pending |
+
+Current increment: read-only phpMyAdmin configuration-storage checks in CLI/GUI,
+following the release-page checker (`9dc5eba`), on `feature/component-updates`.
+Workspace tests, Clippy, frontend build, UI smoke tests and packaging regression
+passed. The storage probe also passed real PHP/MariaDB qualification using
+copied vendor programs, stock backup templates, synthetic data/grants and a
+random loopback port; source program/template hashes were unchanged. The page
+checker has HTTP fixtures and process-cleanup coverage; actual Apache/phpMyAdmin
+qualification remains pending. Live XAMPP was untouched.
+
+Remaining order: qualify the page checker on disposable Apache; validate
+preserved configuration and authenticated login (storage/control-user SELECT
+checks are now implemented; schema changes and full integration remain);
+implement journaled switching/recovery/rollback/finalize; finish the GUI and VM
+checks; then implement the MariaDB updater. **phpMyAdmin switching stays
+blocked until the required validation is complete.**
 
 ## Component features started (2026-10-31)
 
@@ -22,8 +54,15 @@ generated configuration, verifies the PHP/SAPI/nonce and fetches the cookie
 login page plus local CSS/JS. Only verified upstream files run; preserved
 config/custom themes are not executed. It uses the cached pinned archive,
 keeps sessions/logs under disposable work folders and stops/reaps its child.
-Next is preserved-config, storage/control-user and authenticated login
-validation. The page check never changes readiness; live switching is absent.
+The fifth increment adds `phpmyadmin storage-check <version>` and **Check
+configuration storage** after preparation. It validates local main/control
+endpoints, maps the target release's storage tables to configured names and
+checks SELECT access with the control account, config-auth account or an
+explicit ephemeral root-password fallback. Missing tables and unreadable tables
+are reported separately. Credentials go through stdin to a fixed PHP probe,
+never through arguments, disk files or settings. No tables or grants change.
+Next is preserved-config and authenticated login validation plus real Apache
+qualification. Neither check changes readiness; live switching is absent.
 
 **The user authorized automated testing along the way.** The workspace tests,
 Clippy, frontend build, UI smoke tests and packaging regression pass, including
@@ -34,8 +73,9 @@ also passed against a synthetic install, with its source tree unchanged.
 Storage SQL in 5.2.1 and 5.2.3 was byte-identical; no new tables were defined.
 The new page checker has HTTP fixture and child-cleanup tests, plus mocked
 GUI success/failure/cancellation coverage. Its real Apache/phpMyAdmin runtime
-qualification is still pending. No production or disposable Apache/database
-stack was started or changed during this increment.
+qualification is still pending. The storage qualification started only a copied
+disposable MariaDB, exercised synthetic grants and missing tables, and cleaned
+up. No production database connection, service change or Apache start occurred.
 VM and N0 application-runtime research are still pending.
 
 ## Pickup review (2026-10-31)

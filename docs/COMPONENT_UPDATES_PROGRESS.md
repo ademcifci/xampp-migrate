@@ -169,6 +169,58 @@ The expected form/assets were checked against upstream's
 [login template](https://raw.githubusercontent.com/phpmyadmin/phpmyadmin/RELEASE_5_2_3/templates/login/form.twig)
 and [header template](https://raw.githubusercontent.com/phpmyadmin/phpmyadmin/RELEASE_5_2_3/templates/header.twig).
 
+## Read-only configuration-storage check (fifth increment)
+
+`phpmyadmin storage-check <version>` and **Check configuration storage** in
+the preparation review now qualify table availability and SELECT access. They
+use the shared prepared-marker/pin/source-integrity gate and obtain required
+table identities from the reverified cached release SQL. Standard table names
+are mapped to the preserved config's overrides. Unknown release table mappings,
+unsupported connection settings, remote/custom sockets, mismatched main/control
+ports and TLS settings require manual review before any connection.
+
+Only a fixed helper runs under the installed PHP with `-n` and mysqli; neither
+the preserved config nor application code is executed. Credentials are JSON on
+stdin, never command-line arguments, environment passwords, temporary credential
+files, settings or reports. The helper contains only SELECT queries: server
+version/name-resolution metadata and `SELECT 1 FROM ... LIMIT 0` for each table.
+It quotes identifiers and returns only fixed result states; no stored table
+contents, raw SQL/server errors or credentials are returned. Startup/stderr,
+input/output size limits, PHP-version drift, cancellation and timeout all fail
+closed. The static helper file is removed after each attempt.
+
+The configured control account takes precedence. Without one, config-auth
+credentials can be used; cookie auth requires an explicit root-password fallback
+(`XAMPP_MIGRATE_DB_PASSWORD` in CLI, transient password field in GUI). Blank GUI
+input supplies no fallback; the check does not guess a passwordless root login.
+The field clears as the check starts. Unconfigured `pmadb` is explicitly not
+applicable, with no database connection. Missing credentials produce an unchecked
+report. Results identify missing versus unreadable release tables, inactive
+storage settings, selected-account qualification and the recorded database range.
+They do not prove column/schema compatibility or browser login. CREATE, ALTER and
+grant changes are not exposed; missing-table opt-in fixes remain outstanding.
+
+The report is `reports/phpmyadmin-storage-check.json`; retries remove previous
+success, source/prepared inventories are rechecked before publication, and
+`ready_to_switch` remains false. CLI exits 2 for an incomplete/failed storage
+check. Storage and web-check reports are separate; no combined switch-ready
+validation record exists yet.
+
+Automated tests cover mapping, account precedence, redaction, unsafe endpoints,
+TLS refusal, missing/denied tables, malformed evidence, compatibility, bounded
+processes, cancellation and offline public-check no-connection paths. GUI smoke
+tests cover ephemeral password handling, success, missing tables, failure and
+cancellation. An explicit real PHP/MariaDB qualification passed using copied
+vendor programs and stock backup templates in a disposable folder, never vendor
+`mysql/data` or services. It tested a password with spaces, quotes, `#` and
+backslashes; custom tables; missing tables; SELECT denial; and bad credentials.
+Stored fixture rows and PHP files were unchanged; vendor source hashes matched
+before/after; the copied database and temporary files were cleaned up.
+
+The connection/table mappings were checked against upstream's
+[defaults](https://raw.githubusercontent.com/phpmyadmin/phpmyadmin/RELEASE_5_2_3/libraries/config.default.php)
+and [storage SQL](https://raw.githubusercontent.com/phpmyadmin/phpmyadmin/RELEASE_5_2_3/sql/create_tables.sql).
+
 ## Shared groundwork implemented
 
 - `component_version::ComponentVersion`, preserving `php_update::PhpVersion`
@@ -211,7 +263,8 @@ runtime research is deferred, including the deliberate MariaDB M0 backup read.
 The N2 current-target pin/download pipeline is implemented in CLI and GUI.
 Verified archived-baseline retrieval and N3 file preparation are implemented.
 Next: qualify N3's isolated page checker on disposable Apache, then validate
-the preserved configuration and database/storage/login, alongside
+the preserved configuration and authenticated login, integrate storage evidence
+and remaining schema/fix handling, alongside
 the remaining N1/N0 prerequisites. Then
 N4 journaled switching, rollback and finalize, and the remaining GUI pages.
 Check results do not yet prove installed vendor-file integrity or database login.
@@ -251,7 +304,11 @@ official endpoints, in a disposable temp folder. This needs network access:
 cargo test -p xampp-migrate --lib official_release_can_be_pinned_downloaded_and_extracted -- --ignored
 cargo test -p xampp-migrate --lib official_archived_baseline_is_verified_without_creating_an_update_pin -- --ignored
 cargo test -p xampp-migrate --lib official_archives_prepare_against_a_disposable_install_without_changing_source_files -- --ignored
+cargo test -p xampp-migrate --lib real_php_storage_probe_qualifies_select_missing_denied_and_bad_credentials_on_a_disposable_database -- --ignored
 ```
 
-The optional database-stack qualification and synthetic PHP-runtime test remain
+The storage qualification requires `XAMPP_MIGRATE_TEST_VENDOR_ROOT` pointing to
+read-only vendor program/template inputs; its datadir and listener are disposable.
+
+The other optional database-stack qualification and synthetic PHP-runtime test remain
 ignored by the default suite. No release installer was produced.

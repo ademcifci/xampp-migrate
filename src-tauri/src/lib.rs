@@ -32,6 +32,7 @@ pub fn run() {
             phpmyadmin_update_commands::phpmyadmin_download,
             phpmyadmin_update_commands::phpmyadmin_prepare,
             phpmyadmin_update_commands::phpmyadmin_web_check,
+            phpmyadmin_update_commands::phpmyadmin_storage_check,
             phpmyadmin_update_commands::component_versions,
             commands::get_settings,
             commands::set_settings,

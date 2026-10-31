@@ -25,6 +25,12 @@ type PrepareReport = {
   left_behind: string[]; collisions: string[]; added_storage_tables: string[]; findings: Finding[];
 };
 
+type StorageReport = {
+  storage_configured: boolean; storage_checked: boolean; storage_passed: boolean;
+  control_user_checked: boolean; checked_tables: number; database_version: string | null;
+  missing_tables: string[]; unreadable_tables: string[]; inactive_settings: string[]; findings: Finding[];
+};
+
 export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
   const $ = (id: string) => document.getElementById(id)!;
   let generation = 0;
@@ -47,6 +53,8 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     }
     $("phpmyadmin-main").setAttribute("aria-busy", String(value));
     ($("phpmyadmin-web-check") as HTMLButtonElement).disabled = value || !preparedVersion;
+    ($("phpmyadmin-storage-check") as HTMLButtonElement).disabled = value || !preparedVersion;
+    ($("phpmyadmin-storage-password") as HTMLInputElement).disabled = value;
     ($("phpmyadmin-change-mode") as HTMLButtonElement).disabled = working && value;
     for (const button of $("phpmyadmin-releases").querySelectorAll<HTMLButtonElement>("button")) button.disabled = value || (button.dataset.requiresCheck === "true" && !canPrepare);
     for (const option of $("phpmyadmin-prepare-options").querySelectorAll<HTMLInputElement>("input")) option.disabled = value;
@@ -189,6 +197,8 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     const current = generation;
     preparedVersion = null;
     $("phpmyadmin-web-result").hidden = true;
+    $("phpmyadmin-storage-result").hidden = true;
+    ($("phpmyadmin-storage-password") as HTMLInputElement).value = "";
     const fixCookieSecret = ($("phpmyadmin-fix-cookie-secret") as HTMLInputElement).checked;
     const offline = ($("phpmyadmin-offline") as HTMLInputElement).checked;
     const allowUnsupportedPhp = !$("phpmyadmin-unsupported-option").hidden && ($("phpmyadmin-allow-unsupported") as HTMLInputElement).checked;
@@ -212,6 +222,8 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     canPrepare = false;
     preparedVersion = null;
     $("phpmyadmin-web-result").hidden = true;
+    $("phpmyadmin-storage-result").hidden = true;
+    ($("phpmyadmin-storage-password") as HTMLInputElement).value = "";
     ($("phpmyadmin-allow-unsupported") as HTMLInputElement).checked = false;
     $("phpmyadmin-prepare-review").hidden = true;
     setBusy(true);
@@ -256,9 +268,52 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
   });
   $("phpmyadmin-change-mode").addEventListener("click", () => {
     if (working) return;
+    ($("phpmyadmin-storage-password") as HTMLInputElement).value = "";
     generation++;
     setBusy(false);
     options.changeMode();
+  });
+  $("phpmyadmin-storage-check").addEventListener("click", async () => {
+    if (busy || !preparedVersion) return;
+    const current = generation;
+    const version = preparedVersion;
+    const input = $("phpmyadmin-storage-password") as HTMLInputElement;
+    const rootPassword = input.value || null;
+    input.value = "";
+    working = true;
+    setBusy(true);
+    $("phpmyadmin-error").hidden = true;
+    const result = $("phpmyadmin-storage-result");
+    result.hidden = true;
+    result.replaceChildren();
+    $("phpmyadmin-status").textContent = "Checking configuration-storage access with read-only queries…";
+    try {
+      const report = await invoke<StorageReport>("phpmyadmin_storage_check", { version, rootPassword });
+      if (current !== generation) return;
+      const summary = document.createElement("p");
+      summary.textContent = !report.storage_configured ? "Storage is not configured; no database connection was made."
+        : report.storage_passed ? `Storage passed: ${report.checked_tables} tables checked; database ${report.database_version ?? "unknown"}; ${report.control_user_checked ? "control account verified" : "no separate control account verified"}.`
+        : report.storage_checked ? "Storage needs attention. Review the table and permission findings." : "Storage was not checked. Review the findings.";
+      result.append(summary);
+      const findings = document.createElement("ul");
+      for (const f of report.findings) {
+        const li = document.createElement("li");
+        li.textContent = `${{ blocker: "Needs attention", warning: "Warning", info: "Information" }[f.level]}: ${f.message}`;
+        findings.append(li);
+      }
+      result.append(findings);
+      for (const [label, tables] of [["Missing release tables", report.missing_tables], ["Unreadable release tables", report.unreadable_tables], ["Inactive storage settings", report.inactive_settings]] as const) {
+        if (!tables.length) continue;
+        const p = document.createElement("p"); p.textContent = `${label}: ${tables.join(", ")}`; result.append(p);
+      }
+      result.hidden = false;
+      $("phpmyadmin-status").textContent = "Storage check finished. Preserved-configuration and authenticated login validation remain required; switching is blocked.";
+    } catch (e) {
+      if (current === generation) {
+        $("phpmyadmin-status").textContent = "Storage check did not finish. Switching remains blocked.";
+        error(String(e));
+      }
+    } finally { if (current === generation) { working = false; setBusy(false); } }
   });
   $("phpmyadmin-cancel").addEventListener("click", async () => {
     ($("phpmyadmin-cancel") as HTMLButtonElement).disabled = true;
