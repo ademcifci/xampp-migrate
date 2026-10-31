@@ -158,6 +158,12 @@ enum Commands {
         #[command(subcommand)]
         command: PhpCommands,
     },
+    /// Inspect phpMyAdmin independently of PHP and MariaDB
+    #[command(name = "phpmyadmin")]
+    PhpMyAdmin {
+        #[command(subcommand)]
+        command: PhpMyAdminCommands,
+    },
     /// Local HTTPS: a certificate browsers trust for https://localhost and
     /// the install's local site names
     Https {
@@ -254,6 +260,25 @@ enum HttpsCommands {
     Remove {
         #[arg(long)]
         approve: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum PhpMyAdminCommands {
+    /// Read-only configuration, alias and website PHP compatibility check
+    Check,
+    /// List published releases (recorded offline by default)
+    Release {
+        #[command(subcommand)]
+        command: PhpMyAdminReleaseCommands,
+    },
+}
+
+#[derive(Subcommand)]
+enum PhpMyAdminReleaseCommands {
+    List {
+        #[arg(long)]
+        online: bool,
     },
 }
 
@@ -1014,6 +1039,17 @@ fn main() -> anyhow::Result<()> {
                 }
             }
         }
+        Commands::PhpMyAdmin { command } => match command {
+            PhpMyAdminCommands::Check => {
+                let report = xampp_migrate::phpmyadmin_update::inventory::check(cli.xampp_root.as_deref(), &work_root)?;
+                println!("{}", serde_json::to_string_pretty(&report)?);
+                if !report.configuration_supported { std::process::exit(2); }
+            }
+            PhpMyAdminCommands::Release { command: PhpMyAdminReleaseCommands::List { online } } => {
+                let releases = xampp_migrate::phpmyadmin_update::release::list(online)?;
+                println!("{}", serde_json::to_string_pretty(&releases)?);
+            }
+        },
         Commands::Php { command } => match command {
             PhpCommands::Check => {
                 let report = xampp_migrate::php_update::inventory::run_php_check(

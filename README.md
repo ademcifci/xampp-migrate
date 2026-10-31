@@ -122,6 +122,8 @@ xampp-migrate stage --work-root $work --archive-path 'D:\Downloads\xampp-windows
 | `backup` | SQL dumps + Robocopy files |
 | `verify` | Check manifest hashes |
 | `release list` / `release list --online` | Pinned (trusted) versions / live SourceForge list |
+| `phpmyadmin check` | Read-only configuration, alias and website-PHP compatibility inspection; redacted JSON |
+| `phpmyadmin release list [--online]` | Recorded or live upstream release metadata; does not pin/download/install |
 | `release pin <version>` | Download, verify, and (with `--approve`) trust a new version for `stage`; use `--without-feed-md5` only when the feed omits MD5 |
 | `stage` | Verify ZIP SHA256, extract to `staged/xampp-<version>/` |
 | `prepare` | Compare live vs staged (read-only) |
@@ -182,6 +184,12 @@ If a test binary "can't be found" or a build fails with "Access is denied" on an
 The wizard's integration tests deliberately never go live (production writes/reads both disabled) — this project's own dev machine runs real XAMPP services, and a test that accidentally issued a real `sc.exe stop` could take down a developer's running Apache/MySQL. Dry-run mode is guaranteed safe while still exercising the same `run_step` dispatch, session locking, and recording a live run goes through.
 
 ## Roadmap
+
+The component-update feature branch now has a two-level chooser and a
+phpMyAdmin check/release-list increment. PHP updates remain available;
+phpMyAdmin preparation/switching and MariaDB updates are not yet available.
+See [component progress](docs/COMPONENT_UPDATES_PROGRESS.md) for implemented
+scope and deferred validation.
 
 See [docs/FEATURE_MATRIX.md](docs/FEATURE_MATRIX.md).
 

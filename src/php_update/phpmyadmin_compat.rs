@@ -4,6 +4,7 @@
 use serde::Deserialize;
 
 use super::PhpVersion;
+use crate::component_version::range_contains;
 
 #[derive(Deserialize)]
 struct Metadata {
@@ -18,36 +19,6 @@ struct Release {
     php_versions: String,
 }
 
-/// The comma-separated comparison syntax used by version.json. An unknown
-/// operator or malformed bound is inconclusive rather than a successful match.
-fn range_contains(range: &str, php: &PhpVersion) -> Option<bool> {
-    let actual = (php.major, php.minor, php.patch);
-    let mut contains = true;
-    for clause in range.split(',') {
-        let clause = clause.trim();
-        let (op, number) = [">=", "<=", ">", "<", "="]
-            .iter()
-            .find_map(|op| clause.strip_prefix(op).map(|n| (*op, n.trim())))?;
-        let parts = number
-            .split('.')
-            .map(str::parse::<u32>)
-            .collect::<std::result::Result<Vec<_>, _>>()
-            .ok()?;
-        if !(2..=3).contains(&parts.len()) {
-            return None;
-        }
-        let bound = (parts[0], parts[1], parts.get(2).copied().unwrap_or(0));
-        contains &= match op {
-            ">=" => actual >= bound,
-            "<=" => actual <= bound,
-            ">" => actual > bound,
-            "<" => actual < bound,
-            "=" => actual == bound,
-            _ => return None,
-        };
-    }
-    Some(contains)
-}
 
 pub(crate) fn warning(installed: &str, php: &PhpVersion) -> Option<String> {
     let metadata: Metadata = serde_json::from_str(include_str!("phpmyadmin-version.json")).ok()?;

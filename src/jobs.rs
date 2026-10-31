@@ -267,7 +267,7 @@ fn symlink_scan_mode(source: &Path, work_root: Option<&Path>) -> RobocopySymlink
 
 fn scan_copy_source_symlinks(
     source: &Path,
-    exclude_dir: Option<&Path>,
+    exclude_dirs: &[PathBuf],
     mode: RobocopySymlinkScan,
 ) -> Result<()> {
     if matches!(mode, RobocopySymlinkScan::Skip) {
@@ -277,7 +277,7 @@ fn scan_copy_source_symlinks(
     let walker = walkdir::WalkDir::new(source)
         .max_depth(SHALLOW_DEPTH)
         .into_iter()
-        .filter_entry(|e| exclude_dir != Some(e.path()));
+        .filter_entry(|e| !exclude_dirs.iter().any(|excluded| excluded == e.path()));
     for entry in walker {
         check_cancelled()?;
         let entry = entry.map_err(|e| MigrateError::Other(e.to_string()))?;
@@ -295,14 +295,14 @@ fn run_robocopy(
     source: &Path,
     destination: &Path,
     log_path: &Path,
-    exclude_dir: Option<&Path>,
+    exclude_dirs: &[PathBuf],
     copy_flags: &str,
     work_root: Option<&Path>,
 ) -> Result<RobocopyResult> {
     crate::safety_io::separate(source, destination)?;
     scan_copy_source_symlinks(
         source,
-        exclude_dir,
+        exclude_dirs,
         symlink_scan_mode(source, work_root),
     )?;
     std::fs::create_dir_all(destination)?;
@@ -311,8 +311,8 @@ fn run_robocopy(
     cmd.arg(source)
         .arg(destination)
         .args(["/MIR", &format!("/COPY:{copy_flags}"), "/R:2", "/W:2", "/NFL", "/NDL", "/NP", "/XJ"]);
-    if let Some(xd) = exclude_dir {
-        cmd.args(["/XD"]).arg(xd);
+    if !exclude_dirs.is_empty() {
+        cmd.arg("/XD").args(exclude_dirs);
     }
     // Must be one argument, not `/LOG+` and the path as two separate argv
     // entries — robocopy rejects that as an invalid parameter (verified
@@ -374,10 +374,26 @@ pub fn robocopy_xampp_files_scoped(
         xampp_root,
         destination,
         log_path,
-        Some(&xampp_root.join("mysql").join("data")),
+        &xampp_copy_exclusions(xampp_root)?,
         "DAT",
         work_root,
     )
+}
+
+/// Concrete top-level paths keep /XD exclusions scoped to component
+/// remnants, rather than matching similarly named folders under sites.
+fn xampp_copy_exclusions(root: &Path) -> Result<Vec<PathBuf>> {
+    let mut excluded = vec![root.join("mysql").join("data")];
+    for entry in std::fs::read_dir(root)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        if ["php-previous-", "php-failed-", "php-incoming-", "mysql-previous-", "mysql-failed-", "mysql-incoming-",
+            "phpmyadmin-previous-", "phpmyadmin-failed-", "phpmyadmin-incoming-"]
+            .iter().any(|prefix| name.starts_with(prefix)) {
+            excluded.push(entry.path());
+        }
+    }
+    Ok(excluded)
 }
 
 struct RobocopySummary {
@@ -449,7 +465,7 @@ pub fn robocopy_mirror_scoped(
     log_path: &Path,
     work_root: Option<&Path>,
 ) -> Result<RobocopyResult> {
-    run_robocopy(source, destination, log_path, None, "DAT", work_root)
+    run_robocopy(source, destination, log_path, &[], "DAT", work_root)
 }
 
 /// Same as `robocopy_mirror` but with `/COPY:DATSO` — also preserves NTFS
@@ -479,7 +495,7 @@ pub fn robocopy_mirror_preserving_acls_scoped(
     log_path: &Path,
     work_root: Option<&Path>,
 ) -> Result<RobocopyResult> {
-    run_robocopy(source, destination, log_path, None, "DATSO", work_root)
+    run_robocopy(source, destination, log_path, &[], "DATSO", work_root)
 }
 
 pub fn mysqldump_database(
@@ -545,6 +561,22 @@ pub fn mysqldump_database(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn xampp_backups_exclude_component_remnants_without_excluding_site_subfolders() {
+        let root = std::env::temp_dir().join(format!("xampp-copy-exclusions-{:016x}", rand::random::<u64>()));
+        for rel in ["php-previous-8.2.12", "mysql-failed-10.11", "phpMyAdmin-previous-5.2.1", "mysql-incoming-11.8",
+            "htdocs/mysql-previous-site", "php", "mysql", "phpMyAdmin"] {
+            std::fs::create_dir_all(root.join(rel)).unwrap();
+        }
+        let excluded = xampp_copy_exclusions(&root).unwrap();
+        for rel in ["mysql/data", "php-previous-8.2.12", "mysql-failed-10.11", "phpMyAdmin-previous-5.2.1", "mysql-incoming-11.8"] {
+            assert!(excluded.contains(&root.join(rel)));
+        }
+        assert!(!excluded.contains(&root.join("htdocs/mysql-previous-site")));
+        assert!(!excluded.contains(&root.join("php")));
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn streaming_client_fixture() {

@@ -35,12 +35,11 @@
             <button type="button" id="mode-advanced" class="secondary">Advanced (step by step)</button>
           </li>
           <li class="card mode-choice">
-            <h3>Update PHP only</h3>
+            <h3>Update part of XAMPP</h3>
             <p>
-              Check which PHP your XAMPP runs and whether it's missing security fixes. Apache,
-              MariaDB and your sites stay as they are.
+              Update PHP, MariaDB or phpMyAdmin on their own. The rest of XAMPP stays as it is.
             </p>
-            <button type="button" id="mode-php" class="secondary">Update PHP only</button>
+            <button type="button" id="mode-parts" class="secondary">Update part of XAMPP</button>
           </li>
           <li class="card mode-choice">
             <h3>Local HTTPS</h3>
@@ -61,8 +60,62 @@
         </ul>
         <div id="mode-php-note" class="mode-note" hidden>
           <p id="mode-php-note-text"></p>
-          <button type="button" id="mode-php-note-check" class="secondary">Check PHP</button>
+          <button type="button" id="mode-php-note-check" class="secondary">Check components</button>
         </div>
+      </main>
+    </div>
+
+    <div class="app narrow-app" id="parts-app" hidden>
+      <header class="app-header">
+        <div class="brand"><h1>XAMPP Migrate</h1><p class="subtitle">Update part of XAMPP</p></div>
+        <button type="button" id="parts-back" class="secondary">Back</button>
+      </header>
+      <main id="parts-main" class="mode-main">
+        <h2 id="parts-title" class="page-title" tabindex="-1">Which part do you want to update?</h2>
+        <p id="parts-status" role="status">Reading installed versions…</p>
+        <ul class="mode-choices">
+          <li class="card mode-choice">
+            <h3>PHP</h3>
+            <p id="parts-php-version">Installed version not checked.</p>
+            <p>Check security fixes and update the PHP used by your websites.</p>
+            <button type="button" id="mode-php" class="secondary">Update PHP only</button>
+          </li>
+          <li class="card mode-choice">
+            <h3>MariaDB</h3>
+            <p id="parts-mariadb-version">Installed version not checked.</p>
+            <p>MariaDB updates will be available in a later build. Your database stays as it is.</p>
+            <button type="button" class="secondary" disabled>MariaDB update unavailable</button>
+          </li>
+          <li class="card mode-choice">
+            <h3>phpMyAdmin</h3>
+            <p id="parts-phpmyadmin-version">Installed version not checked.</p>
+            <p>Check your configuration and PHP compatibility, and see available releases.</p>
+            <button type="button" id="mode-phpmyadmin" class="secondary">Check phpMyAdmin</button>
+          </li>
+        </ul>
+      </main>
+    </div>
+
+    <div class="app narrow-app" id="phpmyadmin-app" hidden>
+      <header class="app-header">
+        <div class="brand"><h1>XAMPP Migrate</h1><p class="subtitle">Update phpMyAdmin</p></div>
+        <button type="button" id="phpmyadmin-change-mode" class="secondary">Change mode</button>
+      </header>
+      <main id="phpmyadmin-main" class="auto-main">
+        <section class="card auto-card" aria-labelledby="phpmyadmin-title">
+          <h2 id="phpmyadmin-title" class="page-title" tabindex="-1">Check phpMyAdmin</h2>
+          <p>This check reads your configuration without running it. Password values are never shown.</p>
+          <p id="phpmyadmin-status" role="status" aria-live="polite"></p>
+          <div id="phpmyadmin-error" class="error-summary" tabindex="-1" hidden></div>
+          <dl id="phpmyadmin-summary"></dl>
+          <ul id="phpmyadmin-findings"></ul>
+          <button type="button" id="phpmyadmin-check" class="secondary">Check again</button>
+          <h3>Available releases</h3>
+          <p id="phpmyadmin-release-date"></p>
+          <ul id="phpmyadmin-releases"></ul>
+          <button type="button" id="phpmyadmin-refresh-releases" class="secondary">Refresh releases online</button>
+          <p class="mode-note">This build provides checks and release information. Preparing and switching phpMyAdmin will be available in a later build.</p>
+        </section>
       </main>
     </div>
 

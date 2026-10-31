@@ -2,6 +2,22 @@
 
 Last updated 2026-10-31, after Local domains was added. The full design and findings are in [docs/PHP_ONLY_MODE_PLAN.md](docs/PHP_ONLY_MODE_PLAN.md), [docs/LOCAL_HTTPS_PLAN.md](docs/LOCAL_HTTPS_PLAN.md) and [docs/LOCAL_DOMAINS_PLAN.md](docs/LOCAL_DOMAINS_PLAN.md). This file is the short version: where things stand, the rules to work by, and what to do next.
 
+## Component features started (2026-10-31)
+
+Current branch: **`feature/component-updates`**, from safety commit `49c4ae8`.
+Read [docs/COMPONENT_UPDATES_PROGRESS.md](docs/COMPONENT_UPDATES_PROGRESS.md) first.
+The first increment adds the two-level chooser, a read-only phpMyAdmin check
+in the CLI and GUI, recorded/online release listing, shared versions/ranges
+and swap mechanics, a cross-component journal guard, and backup exclusions
+for component remnants. MariaDB updating and phpMyAdmin pin/prepare/switch
+are not exposed yet. N0/N1 are partial; next is verified release pinning and
+the remaining prerequisites before preparation and switching.
+
+**The user deferred testing for this feature session.** Compile/lint/build
+checks pass and regression coverage is added, but neither Rust tests nor UI
+smoke tests were executed on the new feature code. No production or disposable
+stack was started or changed. VM and N0 runtime research are still pending.
+
 ## Pickup review (2026-10-31)
 
 The review fixes are implemented on **`fix/component-update-safety`**, before any new modes. See [docs/REVIEW-2026-10-31.md](docs/REVIEW-2026-10-31.md), especially its resolution section. PHP recovery reconciles completed folder renames and persists Apache's backup before mutation; prepared PHP and its incoming copy are hash-checked, with source-config drift rejected; HTTP checks include client errors and body failures. Full upgrades preserve the user's phpMyAdmin config, staged phpMyAdmin uses the isolated database, and process-list failures no longer imply dead lock holders. `sys` is excluded from database listing, and phpMyAdmin warnings use dated upstream PHP ranges on patch updates as well as line changes.
@@ -24,7 +40,7 @@ Built and tried on the same stock-XAMPP test instance with a scratch hosts file 
 
 ## Next modes: MariaDB-only and phpMyAdmin updates (planned 2026-10-31)
 
-Planned, nothing built. Plans with decisions taken: [docs/MARIADB_ONLY_MODE_PLAN.md](docs/MARIADB_ONLY_MODE_PLAN.md) and [docs/PHPMYADMIN_UPDATE_MODE_PLAN.md](docs/PHPMYADMIN_UPDATE_MODE_PLAN.md).
+Implementation started with the read-only phpMyAdmin increment above; MariaDB remains planned. Plans with decisions taken: [docs/MARIADB_ONLY_MODE_PLAN.md](docs/MARIADB_ONLY_MODE_PLAN.md) and [docs/PHPMYADMIN_UPDATE_MODE_PLAN.md](docs/PHPMYADMIN_UPDATE_MODE_PLAN.md).
 
 **Order:** shared groundwork (phpMyAdmin plan §8) → phpMyAdmin mode (N0–N6) → MariaDB mode (M0–M6). Start with N0 research.
 
@@ -104,7 +120,7 @@ The switch has only run against a test instance, whose Apache is a process, not 
 
 ### Open items
 
-- **Backups copy the kept `php-previous-*` folder** (about 190 MB) until finalize. Excluding it needs `jobs::run_robocopy` to take more than one excluded folder; it currently takes one, `mysql\data`.
+- **Component backup exclusions are implemented on the feature branch:** several concrete top-level exclusions for previous/failed/incoming folders, plus `mysql/data`; regression coverage is added but execution is deferred.
 - **Prepared-folder verification is implemented on the safety branch:** complete file hashes, incoming-copy verification, and source `php.ini` / Apache config hashes. Reuse it for the next component modes.
 - **Prepare's test port 8080 is fixed.** Add a `--port` option, as the test instance has.
 - **Switch progress is a single line**, not a task list like the automatic upgrade's. Cancel is disabled by matching the "Stopping …" progress message (`PAST_CANCEL_PREFIX` in `php-update.ts`), so renaming that message in `switch.rs` breaks it silently. If it's changed, move the cut-off into the switch's report or a dedicated event.

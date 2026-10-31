@@ -1258,11 +1258,13 @@ async function testPhpCheck(browser) {
   await page.goto(BASE_URL, { waitUntil: "networkidle" });
   await page.waitForTimeout(300);
 
-  check("mode chooser offers Update PHP only", await page.isVisible("#mode-php"));
+  check("mode chooser offers Update part of XAMPP", await page.isVisible("#mode-parts"));
   check("security note shown under the choices", await page.isVisible("#mode-php-note"));
   check("note says what's wrong", (await page.textContent("#mode-php-note-text")).includes("below 8.2.35"));
 
   await page.click("#mode-php-note-check");
+  check("security note opens the component chooser", await page.isVisible("#parts-app"));
+  await page.click("#mode-php");
   await page.waitForTimeout(300);
   check("PHP screen shown", await page.isVisible("#php-app"));
   check("mode chooser hidden", await page.isHidden("#mode-app"));
@@ -1290,7 +1292,63 @@ async function testPhpCheck(browser) {
 
   await page.click("#php-change-mode");
   await page.waitForTimeout(200);
-  check("Change mode returns to the chooser", await page.isVisible("#mode-app"));
+  check("PHP Change mode returns to the component chooser", await page.isVisible("#parts-app"));
+  await page.close();
+}
+
+async function testComponentChooserAndPhpMyAdmin(browser) {
+  console.log("Component chooser and phpMyAdmin: read-only check, releases, errors, back navigation");
+  const page = await browser.newPage({ viewport: { width: 1000, height: 900 } });
+  await withMockedTauri(page, async (cmd, args, state) => {
+    switch (cmd) {
+      case "get_settings": return {
+        work_root: "D:\\xampp-migrate-work", xampp_root: "D:\\xampp", staged_version: "8.2.12",
+        rollback_root: "", allow_partial_backup: false, backup_databases: [], backup_exclude_databases: [],
+        skip_file_copy: false, stage_archive_path: "", skip_stage_backup_check: false,
+        service_backup_names: [], allow_production_cutover: false, allow_production_readonly_access: false,
+      };
+      case "component_versions": return { php: "8.2.12", mariadb: "10.4.32", phpmyadmin: "5.2.1" };
+      case "phpmyadmin_check":
+        if (state.failCheck) throw "config.inc.php is unreadable";
+        return {
+          installed_version: "5.2.1", website_php: "8.2.12", latest_compatible_version: "5.2.3",
+          metadata_recorded: "2026-10-31", configuration_supported: true,
+          configuration: { auth_type: "cookie", host: "127.0.0.1", port: 3306,
+            blowfish_secret_bytes: 32, password_set: true, control_password_set: false, temp_dir: "D:\\xampp\\phpMyAdmin\\tmp" },
+          findings: [{ level: "warning", message: "Control-user login has not been checked." }],
+        };
+      case "phpmyadmin_list_releases":
+        if (args.online) throw "network unavailable";
+        return { recorded: "2026-10-31", releases: [{ version: "5.2.3", php_versions: ">=7.2,<8.4", mysql_versions: ">=5.5", date: "2025-10-08" }] };
+      case "cutover_wizard_list_steps": return [];
+      default: return null;
+    }
+  }, {});
+  await page.goto(BASE_URL, { waitUntil: "networkidle" });
+  check("first chooser keeps five cards", (await page.$$("#mode-main .mode-choice")).length === 5);
+  await page.click("#mode-parts");
+  await page.waitForTimeout(200);
+  check("component chooser has three cards", (await page.$$("#parts-main .mode-choice")).length === 3);
+  check("component chooser receives focus", (await focusedId(page)) === "parts-title");
+  check("installed component versions shown", (await page.textContent("#parts-phpmyadmin-version")).includes("5.2.1"));
+  await page.click("#mode-phpmyadmin");
+  await page.waitForTimeout(200);
+  check("phpMyAdmin check heading receives focus", (await focusedId(page)) === "phpmyadmin-title");
+  check("phpMyAdmin summary shows cookie auth and secret length", (await page.textContent("#phpmyadmin-summary")).includes("Set, 32 bytes"));
+  check("release list includes PHP compatibility", (await page.textContent("#phpmyadmin-releases")).includes(">=7.2,<8.4"));
+  await page.click("#phpmyadmin-refresh-releases");
+  await page.waitForTimeout(200);
+  check("offline release list survives a refresh failure", (await page.textContent("#phpmyadmin-releases")).includes("5.2.3"));
+  check("refresh failure is explained", (await page.textContent("#phpmyadmin-error")).includes("recorded list is still available"));
+  await page.evaluate(() => { window.__mockState.failCheck = true; });
+  await page.click("#phpmyadmin-check");
+  await page.waitForTimeout(200);
+  check("failed check clears stale summary", (await page.textContent("#phpmyadmin-summary")) === "");
+  check("failed check moves focus to its error", (await focusedId(page)) === "phpmyadmin-error");
+  await page.click("#phpmyadmin-change-mode");
+  check("phpMyAdmin returns to component chooser", await page.isVisible("#parts-app"));
+  await page.click("#parts-back");
+  check("component Back returns to first chooser", await page.isVisible("#mode-app"));
   await page.close();
 }
 
@@ -1437,6 +1495,7 @@ async function testPhpUpdateFlow(browser) {
   await page.goto(BASE_URL, { waitUntil: "networkidle" });
   await page.waitForTimeout(300);
 
+  await page.click("#mode-parts");
   await page.click("#mode-php");
   await page.waitForTimeout(300);
   check("check offers Choose a version", await page.isVisible("#php-to-version"));
@@ -1558,6 +1617,7 @@ async function testPhpUpdateStopsAndRecovery(browser) {
   await withMockedTauri(page, phpUpdateMock, { pinned: ["8.4.27-1"], holdPrepare: true, ready: ["8.2.35-1"], elevated: true });
   await page.goto(BASE_URL, { waitUntil: "networkidle" });
   await page.waitForTimeout(300);
+  await page.click("#mode-parts");
   await page.click("#mode-php");
   await page.waitForTimeout(300);
   check("prepared build offered on the check page", (await page.textContent("#php-ready-note-text")).includes("PHP 8.2.35-1 is already prepared"));
@@ -1994,6 +2054,7 @@ async function main() {
       await testFinalizeDeletingOldInstall(browser);
       await testAutoRollbackAndRecovery(browser);
       await testPhpCheck(browser);
+      await testComponentChooserAndPhpMyAdmin(browser);
       await testPhpUpdateFlow(browser);
       await testPhpUpdateStopsAndRecovery(browser);
       await testHttps(browser);

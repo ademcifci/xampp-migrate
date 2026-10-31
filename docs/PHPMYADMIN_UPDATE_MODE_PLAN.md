@@ -1,6 +1,6 @@
 # phpMyAdmin update mode — plan
 
-**Status:** Planned (2026-10-31). Nothing built. Decisions taken (§10). §8 is groundwork shared with the [MariaDB-only mode](MARIADB_ONLY_MODE_PLAN.md).
+**Status:** First increment implemented on `feature/component-updates` (2026-10-31): shared version/range and swap helpers, backup exclusions, read-only config/check in CLI and GUI, release metadata listing, and the two-level chooser. N0/N1/N2 remain partial; archive trust, prepare and switch are not built. Tests are deferred at the user's request; compile/lint/build checks pass. See [progress and the continuation point](COMPONENT_UPDATES_PROGRESS.md). Decisions taken (§10). §8 is groundwork shared with the [MariaDB-only mode](MARIADB_ONLY_MODE_PLAN.md).
 
 ## 0. What's known already (2026-10-31)
 

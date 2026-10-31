@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { initAutopilot, type AutopilotRun } from "./autopilot";
 import { initPhpUpdate, type PhpUpdateStatus } from "./php-update";
+import { initPhpMyAdminUpdate } from "./phpmyadmin-update";
 import { initHttps } from "./https";
 import { initSites } from "./sites";
 import { summarize, type Summary, type SummaryItem } from "./advanced-results";
@@ -817,10 +818,12 @@ function initGuideNav() {
   });
 }
 
-type Mode = "choose" | "auto" | "advanced" | "php" | "https" | "sites";
+type Mode = "choose" | "parts" | "phpmyadmin" | "auto" | "advanced" | "php" | "https" | "sites";
 
 const MODE_ROOTS: Record<Mode, { app: string; main: string }> = {
   choose: { app: "mode-app", main: "mode-main" },
+  parts: { app: "parts-app", main: "parts-main" },
+  phpmyadmin: { app: "phpmyadmin-app", main: "phpmyadmin-main" },
   auto: { app: "auto-app", main: "auto-main" },
   advanced: { app: "advanced-app", main: "guide-main" },
   php: { app: "php-app", main: "php-main" },
@@ -838,6 +841,9 @@ function showMode(mode: Mode, moveFocus = true) {
   if (mode === "choose") {
     document.title = `What do you want to do? — ${APP_TITLE}`;
     if (moveFocus) ($("mode-title") as HTMLHeadingElement).focus();
+  } else if (mode === "parts") {
+    document.title = `Which part do you want to update? — ${APP_TITLE}`;
+    if (moveFocus) $("parts-title").focus();
   } else if (mode === "advanced") {
     showGuideStep(guideIndex);
   }
@@ -859,9 +865,27 @@ const autopilot = initAutopilot({
 
 const phpUpdate = initPhpUpdate({
   changeMode() {
-    showMode("choose");
+    openParts();
   },
 });
+
+const phpMyAdminUpdate = initPhpMyAdminUpdate({ changeMode() { openParts(); } });
+let partsGeneration = 0;
+function openParts() {
+  showMode("parts");
+  const current = ++partsGeneration;
+  $("parts-status").textContent = "Reading installed versions…";
+  for (const part of ["php", "mariadb", "phpmyadmin"]) $(`parts-${part}-version`).textContent = "Installed version not checked.";
+  invoke<Record<string, string | null>>("component_versions").then((versions) => {
+    if (current !== partsGeneration) return;
+    for (const part of ["php", "mariadb", "phpmyadmin"]) {
+      $(`parts-${part}-version`).textContent = versions[part] ? `Installed: ${versions[part]}` : "Installed version could not be read.";
+    }
+    $("parts-status").textContent = "Choose a component to check.";
+  }).catch(() => {
+    if (current === partsGeneration) $("parts-status").textContent = "Could not read installed versions. Check your XAMPP folder in settings, then choose a component.";
+  });
+}
 
 const https = initHttps({
   changeMode() {
@@ -899,6 +923,12 @@ function initModes() {
     autopilot.enter().catch((e) => setStatusMessage(String(e), "error"));
   });
   $("mode-advanced").addEventListener("click", () => showMode("advanced"));
+  $("mode-parts").addEventListener("click", openParts);
+  $("parts-back").addEventListener("click", () => showMode("choose"));
+  $("mode-phpmyadmin").addEventListener("click", () => {
+    showMode("phpmyadmin");
+    void phpMyAdminUpdate.enter();
+  });
   $("mode-php").addEventListener("click", openPhpUpdate);
   $("mode-https").addEventListener("click", () => {
     showMode("https");
@@ -908,7 +938,7 @@ function initModes() {
     showMode("sites");
     sites.enter().catch((e) => setStatusMessage(String(e), "error"));
   });
-  $("mode-php-note-check").addEventListener("click", openPhpUpdate);
+  $("mode-php-note-check").addEventListener("click", openParts);
   void showPhpSecurityNote();
   $("advanced-change-mode").addEventListener("click", () => showMode("choose"));
 }

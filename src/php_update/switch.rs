@@ -88,7 +88,7 @@ impl SwitchJournal {
 
     fn save(&mut self, work_root: &Path) -> Result<()> {
         self.updated_at = Utc::now();
-        crate::safety_io::atomic_write(&journal_path(work_root), &serde_json::to_vec_pretty(self)?)?;
+        crate::component_swap::save_journal(&journal_path(work_root), self)?;
         Ok(())
     }
 
@@ -172,6 +172,10 @@ pub fn run_php_switch(opts: SwitchOptions) -> Result<SwitchReport> {
     let control = apache_control(&root, opts.allow_production_writes)?;
     let _production = crate::safety_io::operation_lock(&root)?;
     let _work = crate::safety_io::operation_lock(work_root)?;
+    crate::component_swap::ensure_no_other_update(work_root, crate::component_swap::Component::Php)?;
+    if journal_path(work_root).exists() && load_journal(work_root).is_none() {
+        return Err(MigrateError::GateBlocked("the PHP recovery journal is unreadable; recover it before starting another update".into()));
+    }
 
     if let Some(j) = load_journal(work_root).filter(SwitchJournal::is_open) {
         return Err(MigrateError::GateBlocked(format!(
@@ -371,19 +375,7 @@ fn check_prepared(work_root: &Path, release: &PhpRelease, root: &Path, current: 
 
 /// `php-previous-*` folders in the install.
 pub fn previous_dirs(root: &Path) -> Result<Vec<PathBuf>> {
-    let mut out: Vec<PathBuf> = std::fs::read_dir(root)?
-        .filter_map(|e| e.ok())
-        .filter(|e| e.path().is_dir())
-        .filter(|e| {
-            e.file_name()
-                .to_string_lossy()
-                .to_ascii_lowercase()
-                .starts_with(PREVIOUS_PREFIX)
-        })
-        .map(|e| e.path())
-        .collect();
-    out.sort();
-    Ok(out)
+    crate::component_swap::previous_dirs(root, PREVIOUS_PREFIX)
 }
 
 /// What the GUI needs to choose its page (plan §4.1): an update that's
@@ -440,14 +432,7 @@ pub fn update_status(xampp_root: Option<&Path>, work_root: &Path) -> PhpUpdateSt
 /// the XAMPP folder typed exactly (same comparison as the automatic
 /// upgrade's confirmation), asked for every time and never stored.
 pub fn confirm_typed_root(typed: &str, root: &Path) -> Result<()> {
-    let typed = crate::cutover_wizard::normalize_typed_path(typed);
-    if typed.is_empty() || typed != crate::cutover_wizard::normalize_typed_path(&root.to_string_lossy()) {
-        return Err(MigrateError::GateBlocked(format!(
-            "the typed folder doesn't match the XAMPP folder ({})",
-            root.display()
-        )));
-    }
-    Ok(())
+    crate::component_swap::confirm_typed_root(typed, root)
 }
 
 fn httpd_xampp_conf(root: &Path) -> PathBuf {

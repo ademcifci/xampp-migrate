@@ -4,6 +4,7 @@ mod elevated_launch;
 mod https_commands;
 mod sites_commands;
 mod php_update_commands;
+mod phpmyadmin_update_commands;
 mod settings_store;
 mod state;
 
@@ -25,6 +26,9 @@ pub fn run() {
             current_job: std::sync::Mutex::new(None),
         })
         .invoke_handler(tauri::generate_handler![
+            phpmyadmin_update_commands::phpmyadmin_check,
+            phpmyadmin_update_commands::phpmyadmin_list_releases,
+            phpmyadmin_update_commands::component_versions,
             commands::get_settings,
             commands::set_settings,
             commands::pick_folder,
