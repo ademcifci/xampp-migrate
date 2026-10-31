@@ -262,6 +262,38 @@ A real install also needs `XAMPP_MIGRATE_ALLOW_PRODUCTION_WRITES=1` and administ
 - **Not done live:** killing the process mid-copy. Recovery from each interrupted step (between the renames, after the second rename before its journal write, during the copy, missing folders, wrong version) is covered by unit tests with a fake server.
 - Production's fingerprint was unchanged.
 
+## 0.6 M5 as built (2026-11-01)
+
+**Tauri commands** (`src-tauri/src/mariadb_update_commands.rs`):
+
+- `mariadb_status`, `mariadb_list_releases`, `mariadb_pin_release`, `mariadb_prepare`, `mariadb_prepared`, `mariadb_switch`, `mariadb_rollback`, `mariadb_finalize`, plus the existing `mariadb_check`.
+- Switch, rollback and deleting finalize check the typed folder in the command, which stands in for the CLI's production opt-in. The library still requires administrator rights for a real service.
+- Root passwords arrive per call and are never stored.
+
+**The page** (`ui/src/mariadb-update.ts`; the card is now "Update MariaDB only"), one screen, with each step revealed in turn:
+
+1. **The check**, then the **versions** section: each supported target line with its newest release (after "Check mariadb.org"), its downloaded and verified pins, and buttons to download and verify, then prepare. 10.11 is marked recommended.
+2. **The line-skip confirmation.** For a target that skips lines, the §6 notes for every line passed are listed, and Prepare needs a checkbox.
+3. **Prepare**: an optional root password, cleared when the step starts; progress with Cancel.
+4. **Review**: the rehearsal summary, expected downtime and findings. A passing preparation focuses **Ready to switch**: the downtime, the backup, "rolling back later loses writes since the switch", a reviewed checkbox, automatic rollback (on), the typed folder and the password.
+5. **Switching**: an 8-task list driven by `Step <n> of 8:` progress. The order and the Cancel cut-off are shared constants: `SWITCH_TASKS` / `LAST_CANCELLABLE_TASK` in `switch.rs`, mirrored in the TS. Cancel is turned off from task 4, when the stop begins.
+6. **Result**: the running version and kept folder.
+   - **Put my old MariaDB back**: the warning includes the switch time; dump-first is ticked by default; the typed folder and password are required.
+   - **Finalize**: deleting the kept folder needs the typed folder.
+   - An interrupted update opens straight on recovery, with no new versions and no finalize. Seven days after a switch, the summary points out what rolling back would lose (Q4).
+
+**Checks:** the Playwright flow test (`testMariaDbUpdateFlow`) runs against a mocked backend and covers:
+
+- the online list, pinning the exact version and the line-skip gating;
+- the password cleared and sent once, and prepare cancellation;
+- the review and switch gating, the task list with Cancel disabled at the stop, and the arguments sent;
+- rollback with dump-first and finalize with delete;
+- a failed switch, recovery on launch and the 7-day reminder.
+
+The full UI suite (583 checks), workspace tests, Clippy and packaging regression all passed.
+
+**Not done:** clicking through the real app against a test instance (it needs someone at the window) and the VM (M6). No version bump or installer yet.
+
 ## 1. Short answer
 
 Add a mode, **Update MariaDB only**. It replaces the MariaDB programs in an existing XAMPP install with a newer official build from mariadb.org, carries over `my.ini`, upgrades the data in place with `mariadb-upgrade`, and leaves Apache, PHP, phpMyAdmin and the sites alone. Downtime is the database being stopped while the data is copied and upgraded: about a minute for this install's 433 MB.
@@ -469,7 +501,7 @@ Changed elsewhere: `services` (a MariaDB-only resolver, `resolve_production_mari
 | **M2** | **Done 2026-10-31 (§0.3).** Release list, pin, download, verify, extract. | Unit tests; hash-mismatch test |
 | **M3** | **Done 2026-10-31 (§0.4).** Prepare: folder, `my.ini`, rehearsal on 3307, marker with hashes. | Prepare against a test instance with MariaDB (§5.7) here; the real-service prepare runs on the VM (M6). Never against `D:\xampp`. |
 | **M4** | **Done 2026-10-31 (§0.5)**, except a live mid-copy kill (unit-tested). Switch, rollback (`--dump-first`), recover, finalize; test instances with MariaDB. | Test instance: patch update, line jump, forced failure after the swap (corrupt `mariadb-upgrade.exe` in the prepared folder), a crash during the copy, manual rollback |
-| **M5** | GUI pages 2–6 with a task list. | Playwright with a mocked backend; click-through against a test instance |
+| **M5** | **Done 2026-11-01 (§0.6)** with mocked-backend tests; real-app click-through pending. GUI pages 2–6 with a task list. | Playwright with a mocked backend; click-through against a test instance |
 | **M6** | Windows VM with the official installer and a real service: line jump, forced failure, crash, rollback after writes (checks the warning is true), finalize. | Results here |
 
 Testing rule as before: `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `npm run build`, `npm run test:ui` (or `scripts\check.ps1`) before each commit. GitHub CI stays manual-only. **Never connect to, back up, stop or write to `D:\xampp`'s MariaDB in tests** (user decision, 2026-10-31). Reading its files (version banner, `my.ini`, sizes) is fine. Anything that needs a live server uses test instances here and the Windows VM for the real service.

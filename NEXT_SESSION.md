@@ -64,8 +64,19 @@ recovery. Qualified on the test instance:
 - the stale, open-journal and leftover gates
 - a final 10.11 switch
 
-No version bump or installer yet. **Next:** M5 (GUI pages 2–6 with a task
-list), then M6 on the Windows VM with a real service.
+**M5 done** (plan §0.6). The GUI covers versions, line-skip confirmation,
+prepare, review, ready-to-switch, the 8-task switch list with Cancel off from
+the stop, the result, rollback (dump-first by default), finalize and
+recovery on launch. It's covered by Playwright with a mocked backend.
+
+No version bump or installer yet. **Next:**
+
+- build an installer
+- click through the real app against a test instance
+  (`php test-instance create --db-port 3308`, then point the app's XAMPP
+  folder setting at it)
+- M6 on the Windows VM with the real service: line jump, forced failure,
+  crash, rollback after writes, finalize
 
 **0.10.9 schema-review handoff:** the user's 0.10.8 repair restored access,
 but validation then stopped at the separate changed-storage-SQL acknowledgement.

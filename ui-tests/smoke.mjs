@@ -1413,7 +1413,7 @@ async function testMariaDbCheck(browser) {
   check("MariaDB card is available", await page.isEnabled("#mode-mariadb"));
   await page.click("#mode-mariadb");
   await page.waitForTimeout(200);
-  check("MariaDB page title set", (await page.title()).startsWith("Check MariaDB"));
+  check("MariaDB page title set", (await page.title()).startsWith("Update MariaDB"));
   check("finished check moves focus to its status", (await focusedId(page)) === "mariadb-status");
   const summary = await page.textContent("#mariadb-summary");
   check("summary shows version and end of life", summary.includes("10.4.32") && summary.includes("Ended 2024-06-18"));
@@ -1422,7 +1422,7 @@ async function testMariaDbCheck(browser) {
   const targets = await page.textContent("#mariadb-targets");
   check("targets recommend 10.11 and flag line skips", targets.includes("MariaDB 10.11") && targets.includes("recommended") && targets.includes("skips one or more lines"));
   check("findings are labelled by level", (await page.textContent("#mariadb-findings")).startsWith("Warning:"));
-  check("page says updating isn't available yet", (await page.textContent("#mariadb-main")).includes("isn't available in this build yet"));
+  check("nothing is prepared or switched from the check alone", await page.isHidden("#mariadb-prepare") && await page.isHidden("#mariadb-ready") && await page.isHidden("#mariadb-lifecycle"));
   await page.evaluate(() => { window.__mockState.blocked = true; });
   await page.click("#mariadb-check");
   await page.waitForTimeout(200);
@@ -1437,6 +1437,202 @@ async function testMariaDbCheck(browser) {
   await page.waitForTimeout(200);
   check("Change mode returns to the component chooser", (await focusedId(page)) === "parts-title" && await page.isHidden("#mariadb-app"));
   await page.close();
+}
+
+async function testMariaDbUpdateFlow(browser) {
+  console.log("MariaDB update: releases, pin, line-skip confirmation, prepare, task list, rollback, finalize, recovery");
+  const handler = async (cmd, args, state) => {
+    const sleep = () => new Promise((r) => setTimeout(r, 25));
+    const emit = (payload) => window.__callbacks?.[state.progressHandler]?.({ event: "job-progress", id: 1, payload });
+    const journal = (step, extra = {}) => ({
+      xampp_root: "D:\\xampp", from_version: "10.4.32", to_version: "10.11.19", previous_dir: "D:\\xampp\\mysql-previous-10.4.32",
+      failed_dir: null, backup_dir: "D:\\w\\backups\\1", step, message: null, switched_at: "2026-10-31T12:00:00Z", ...extra,
+    });
+    switch (cmd) {
+      case "plugin:event|listen": if (args.event === "job-progress") state.progressHandler = args.handler; return 1;
+      case "get_settings": return {
+        work_root: "D:\\xampp-migrate-work", xampp_root: "D:\\xampp", staged_version: "8.2.12",
+        rollback_root: "", allow_partial_backup: false, backup_databases: [], backup_exclude_databases: [],
+        skip_file_copy: false, stage_archive_path: "", skip_stage_backup_check: false,
+        service_backup_names: [], allow_production_cutover: false, allow_production_readonly_access: false,
+      };
+      case "component_versions": return { php: "8.2.12", mariadb: "10.4.32", phpmyadmin: "5.2.1" };
+      case "mariadb_status": return {
+        xampp_root: "D:\\xampp", installed_version: state.journal?.step === "switched" ? "10.11.19" : "10.4.32",
+        journal: state.journal ?? null, previous_dirs: [], ready_versions: [], days_since_switch: state.days ?? null, error: null,
+      };
+      case "mariadb_check": return {
+        installed_version: "10.4.32", support: { status: "end_of_life", line: "10.4", ended: "2024-06-18" }, support_recorded: "2026-10-31",
+        targets: [
+          { line: "10.11", end_of_life: "2028-02-16", default: true, skips_lines: false },
+          { line: "11.8", end_of_life: "2030-02-13", default: false, skips_lines: true },
+        ],
+        service: { name: "mysql", state: "Running", uses_install_my_ini: true }, my_ini: "D:\\xampp\\mysql\\bin\\my.ini", port: 3306,
+        data: null, latest_backup: null, update_supported: true, findings: [],
+      };
+      case "mariadb_list_releases": return {
+        online: !!args.online, support_recorded: "2026-10-31", support_refreshed: !!args.online,
+        lines: [
+          { line: "10.11", end_of_life: "2028-02-16", latest: args.online || state.online ? "10.11.19" : null, latest_date: "2026-08-22", pinned: state.pinned1011 ? ["10.11.19"] : [] },
+          { line: "11.8", end_of_life: "2030-02-13", latest: args.online || state.online ? "11.8.9" : null, latest_date: "2026-08-22", pinned: state.pinned118 ? ["11.8.9"] : [] },
+        ],
+      };
+      case "mariadb_pin_release":
+        state.online = true;
+        state.pins = [...(state.pins || []), args.version];
+        if (args.version.startsWith("11.8")) state.pinned118 = true; else state.pinned1011 = true;
+        return { version: args.version };
+      case "mariadb_prepare":
+        state.prepares = [...(state.prepares || []), args];
+        while (state.holdPrepare && !state.cancelled) await sleep();
+        if (state.cancelled) { state.cancelled = false; throw "operation cancelled"; }
+        return {
+          version: args.version, from_version: "10.4.32", install_root: "D:\\xampp", estimated_downtime_seconds: 12, ready: true, carried_over: [],
+          rehearsal: { passed: true, data_bytes: 440000000, server_version: `${args.version}-MariaDB`, schemas_checked: 92, tables_checked: 2584, baseline_table_errors: [], logins_checked: ["root", "shop"] },
+          findings: [{ level: "info", message: "my.ini option renamed: key-buffer (now key_buffer_size)" }],
+        };
+      case "mariadb_prepared": return null;
+      case "mariadb_switch":
+        state.switchArgs = args;
+        for (const n of [1, 2, 3]) { emit(`Step ${n} of 8: task ${n}`); await sleep(); }
+        while (state.holdAt3 && !state.cancelled) await sleep();
+        state.cancelHonoured = !!state.cancelled;
+        for (const n of [4, 5, 6, 7, 8]) {
+          emit(`Step ${n} of 8: task ${n}`);
+          while (state.holdAt4 && n === 4) await sleep();
+          await sleep();
+        }
+        if (state.switchFails) {
+          state.journal = null;
+          return { from_version: "10.4.32", to_version: "10.11.19", version_after: null, backup_dir: "D:\\w\\backups\\1",
+            outcome: { outcome: "rolled_back", reason: "shop's database login failed after the upgrade" }, journal: journal("rolled_back") };
+        }
+        state.journal = journal("switched");
+        return { from_version: "10.4.32", to_version: "10.11.19", version_after: "10.11.19-MariaDB", backup_dir: "D:\\w\\backups\\1",
+          outcome: { outcome: "switched" }, journal: state.journal };
+      case "mariadb_rollback":
+        state.rollbackArgs = args;
+        state.journal = journal("rolled_back", { failed_dir: "D:\\xampp\\mysql-failed-10.11.19-20261031" });
+        return { journal: state.journal, switched_at: "2026-10-31T12:00:00Z",
+          dump: args.dumpFirst ? "D:\\w\\reports\\r\\all-databases-mariadb-10.11.19.sql" : null,
+          dump_for_old_version: args.dumpFirst ? "D:\\w\\reports\\r\\all-databases-for-mariadb-10.4.32.sql" : null };
+      case "mariadb_finalize":
+        state.finalizeArgs = args;
+        state.journal = null;
+        return { deleted: args.deleteOld ? ["D:\\xampp\\mysql-failed-10.11.19-20261031"] : [], kept: [] };
+      case "cancel_job": state.cancelled = true; return true;
+      case "cutover_wizard_list_steps": return [];
+      default: return null;
+    }
+  };
+  const state = (page) => page.evaluate(() => window.__mockState);
+  const page = await browser.newPage({ viewport: { width: 1000, height: 900 } });
+  await withMockedTauri(page, handler, {});
+  await page.goto(BASE_URL, { waitUntil: "networkidle" });
+  await page.click("#mode-parts");
+  await page.waitForTimeout(150);
+  await page.click("#mode-mariadb");
+  await page.waitForTimeout(250);
+  check("both target lines offered with a download action", (await page.$$("#mariadb-targets button[data-mariadb-action='pin']")).length === 2);
+  await page.click("#mariadb-refresh-releases");
+  await page.waitForTimeout(200);
+  check("online list shows the newest releases and refreshed dates", (await page.textContent("#mariadb-targets")).includes("newest release 10.11.19") && (await page.textContent("#mariadb-release-note")).includes("just refreshed"));
+  await page.click("#mariadb-targets button[data-mariadb-action='pin'][data-version='10.11.19']");
+  await page.waitForTimeout(200);
+  check("pinning sends the exact newest version", (await state(page)).pins?.[0] === "10.11.19");
+  check("pinning says nothing was installed", (await page.textContent("#mariadb-status")).includes("Nothing was installed"));
+  await page.click("#mariadb-targets button[data-mariadb-action='pin'][data-version='11.8.9']");
+  await page.waitForTimeout(200);
+  await page.click("#mariadb-targets button[data-mariadb-action='choose'][data-version='11.8.9']");
+  await page.waitForTimeout(100);
+  check("prepare heading receives focus", (await focusedId(page)) === "mariadb-prepare-title");
+  const skipNotes = await page.textContent("#mariadb-skip-list");
+  check("a line jump lists every line it passes", await page.isVisible("#mariadb-skip-notes") && ["10.5:", "10.6:", "10.11:", "11.x:", "11.8:"].every((l) => skipNotes.includes(l)));
+  check("a line jump needs a second confirmation", await page.isDisabled("#mariadb-prepare-run"));
+  await page.check("#mariadb-skip-ack");
+  check("the confirmation enables Prepare", await page.isEnabled("#mariadb-prepare-run"));
+  await page.click("#mariadb-targets button[data-mariadb-action='choose'][data-version='10.11.19']");
+  await page.waitForTimeout(100);
+  check("the default line needs no second confirmation", await page.isHidden("#mariadb-skip-notes") && await page.isEnabled("#mariadb-prepare-run"));
+
+  await page.fill("#mariadb-prepare-password", "root-secret");
+  await page.evaluate(() => { window.__mockState.holdPrepare = true; });
+  await page.click("#mariadb-prepare-run");
+  await page.waitForTimeout(100);
+  check("prepare clears the password when it starts", (await page.inputValue("#mariadb-prepare-password")) === "");
+  check("prepare sends the password once", (await state(page)).prepares[0].password === "root-secret");
+  check("prepare shows progress with Cancel", await page.isVisible("#mariadb-job-row") && await page.isEnabled("#mariadb-cancel"));
+  check("navigation is locked while working", await page.isDisabled("#mariadb-change-mode"));
+  await page.click("#mariadb-cancel");
+  await page.waitForTimeout(200);
+  check("a cancelled prepare is reported", (await page.textContent("#mariadb-error")).includes("cancelled") && (await focusedId(page)) === "mariadb-error");
+  await page.evaluate(() => { window.__mockState.holdPrepare = false; });
+  await page.click("#mariadb-prepare-run");
+  await page.waitForTimeout(200);
+  check("a passed preparation focuses Ready to switch", (await focusedId(page)) === "mariadb-ready-title");
+  check("review shows the rehearsal and downtime", (await page.textContent("#mariadb-review-summary")).includes("2584 tables") && (await page.textContent("#mariadb-ready-facts")).includes("about 12 seconds"));
+  check("ready facts warn that a later rollback loses writes", (await page.textContent("#mariadb-ready-facts")).includes("anything written after the switch is lost"));
+  check("switch waits for review and the typed folder", await page.isDisabled("#mariadb-switch-run"));
+  await page.check("#mariadb-reviewed");
+  await page.fill("#mariadb-switch-root", "D:\\xampp");
+  await page.fill("#mariadb-switch-password", "root-secret");
+  check("switch is enabled after both", await page.isEnabled("#mariadb-switch-run"));
+  await page.evaluate(() => { window.__mockState.holdAt4 = true; });
+  await page.click("#mariadb-switch-run");
+  await page.waitForTimeout(200);
+  check("switch clears its password", (await page.inputValue("#mariadb-switch-password")) === "");
+  check("the task list shows the database stop as current", (await page.textContent("#mariadb-tasks .task-running")).includes("Stop MariaDB cleanly"));
+  check("earlier tasks are done", (await page.$$("#mariadb-tasks .task-done")).length === 3);
+  check("Cancel is off once the database is stopping", await page.isDisabled("#mariadb-cancel"));
+  await page.evaluate(() => { window.__mockState.holdAt4 = false; });
+  await page.waitForTimeout(300);
+  const switchArgs = (await state(page)).switchArgs;
+  check("switch sends the typed folder, auto-rollback and password", switchArgs.typedPath === "D:\\xampp" && switchArgs.autoRollback === true && switchArgs.password === "root-secret");
+  check("success focuses the result", (await focusedId(page)) === "mariadb-lifecycle-title" && (await page.textContent("#mariadb-lifecycle-title")).includes("10.11.19 is running"));
+  check("all tasks are done", (await page.$$("#mariadb-tasks .task-done")).length === 8);
+  check("rollback warns with the switch time and dumps first by default", (await page.textContent("#mariadb-rollback-warning")).includes("Anything written since then is lost") && await page.isChecked("#mariadb-dump-first"));
+  await page.fill("#mariadb-rollback-root", "D:\\xampp");
+  await page.click("#mariadb-rollback-run");
+  await page.waitForTimeout(200);
+  check("rollback sends dump-first and the typed folder", (await state(page)).rollbackArgs.dumpFirst === true && (await state(page)).rollbackArgs.typedPath === "D:\\xampp");
+  check("rollback reports the dump and the kept folder", (await page.textContent("#mariadb-lifecycle-text")).includes("all-databases-mariadb-10.11.19.sql") && (await page.textContent("#mariadb-lifecycle-text")).includes("mysql-failed-"));
+  await page.check("#mariadb-delete-old");
+  await page.fill("#mariadb-finalize-root", "D:\\xampp");
+  await page.click("#mariadb-finalize-run");
+  await page.waitForTimeout(200);
+  check("finalize deletes with the typed folder", (await state(page)).finalizeArgs.deleteOld === true && (await page.textContent("#mariadb-lifecycle-text")).includes("Deleted"));
+  await page.close();
+
+  const failing = await browser.newPage({ viewport: { width: 1000, height: 900 } });
+  await withMockedTauri(failing, handler, { switchFails: true, pinned1011: true, online: true });
+  await failing.goto(BASE_URL, { waitUntil: "networkidle" });
+  await failing.click("#mode-parts"); await failing.waitForTimeout(150);
+  await failing.click("#mode-mariadb"); await failing.waitForTimeout(250);
+  await failing.click("#mariadb-targets button[data-mariadb-action='choose'][data-version='10.11.19']");
+  await failing.click("#mariadb-prepare-run"); await failing.waitForTimeout(200);
+  await failing.check("#mariadb-reviewed");
+  await failing.fill("#mariadb-switch-root", "D:\\xampp");
+  await failing.click("#mariadb-switch-run"); await failing.waitForTimeout(400);
+  check("a failed switch says the old MariaDB is back, with the reason", (await failing.textContent("#mariadb-lifecycle-text")).includes("is back") && (await failing.textContent("#mariadb-lifecycle-text")).includes("login failed"));
+  check("the task where it failed is marked", (await failing.$$("#mariadb-tasks .task-failed")).length === 1);
+  await failing.close();
+
+  const recovering = await browser.newPage({ viewport: { width: 1000, height: 900 } });
+  await withMockedTauri(recovering, handler, { journal: { xampp_root: "D:\\xampp", from_version: "10.4.32", to_version: "11.8.9", previous_dir: "D:\\xampp\\mysql-previous-10.4.32", failed_dir: null, backup_dir: null, step: "data_copied", message: null, switched_at: null } });
+  await recovering.goto(BASE_URL, { waitUntil: "networkidle" });
+  await recovering.click("#mode-parts"); await recovering.waitForTimeout(150);
+  await recovering.click("#mode-mariadb"); await recovering.waitForTimeout(300);
+  check("an interrupted update opens on recovery", (await recovering.textContent("#mariadb-lifecycle-title")).includes("didn't finish") && (await focusedId(recovering)) === "mariadb-lifecycle-title");
+  check("recovery offers rollback, not finalize or new versions", await recovering.isVisible("#mariadb-rollback-run") && await recovering.isHidden("#mariadb-finalize-block") && await recovering.isHidden("#mariadb-versions"));
+  await recovering.close();
+
+  const reminder = await browser.newPage({ viewport: { width: 1000, height: 900 } });
+  await withMockedTauri(reminder, handler, { days: 9, journal: { xampp_root: "D:\\xampp", from_version: "10.4.32", to_version: "10.11.19", previous_dir: "D:\\xampp\\mysql-previous-10.4.32", failed_dir: null, backup_dir: null, step: "switched", message: null, switched_at: "2026-10-22T12:00:00Z" } });
+  await reminder.goto(BASE_URL, { waitUntil: "networkidle" });
+  await reminder.click("#mode-parts"); await reminder.waitForTimeout(150);
+  await reminder.click("#mode-mariadb"); await reminder.waitForTimeout(300);
+  check("after 7 days the rollback cost is pointed out", (await reminder.textContent("#mariadb-lifecycle-summary")).includes("9 days ago"));
+  await reminder.close();
 }
 
 async function testComponentChooserAndPhpMyAdmin(browser) {
@@ -2599,6 +2795,7 @@ async function main() {
       await testAutoRollbackAndRecovery(browser);
       await testPhpCheck(browser);
       await testMariaDbCheck(browser);
+      await testMariaDbUpdateFlow(browser);
       await testComponentChooserAndPhpMyAdmin(browser);
       await testPhpMyAdminProgressVisibility(browser);
       await testPhpMyAdminLifecycle(browser);

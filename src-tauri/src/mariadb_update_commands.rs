@@ -1,9 +1,15 @@
-//! MariaDB-only update. So far only the read-only check, which never connects
-//! to the database.
-use crate::state::AppState;
-use tauri::State;
-use xampp_migrate::mariadb_update::inventory;
+//! IPC for the MariaDB-only update. Thin on purpose: the work is in
+//! `xampp_migrate::mariadb_update`. See docs/MARIADB_ONLY_MODE_PLAN.md.
+//! Root passwords arrive per call, are used for that job only and are never
+//! stored.
+use std::path::PathBuf;
+use tauri::{AppHandle, State};
+use xampp_migrate::mariadb_update::{inventory, prepare, release, switch};
 
+use crate::commands::{map_err, run_job};
+use crate::state::AppState;
+
+/// The read-only check; never connects to the database.
 #[tauri::command]
 pub async fn mariadb_check(state: State<'_, AppState>) -> Result<inventory::CheckReport, String> {
     let root = state.xampp_root();
@@ -11,4 +17,147 @@ pub async fn mariadb_check(state: State<'_, AppState>) -> Result<inventory::Chec
     tauri::async_runtime::spawn_blocking(move || inventory::check(root.as_deref(), &work).map_err(|e| e.to_string()))
         .await
         .map_err(|e| e.to_string())?
+}
+
+/// Which page to open on: an update in progress or waiting to be finalized,
+/// and releases already prepared. Reads only.
+#[tauri::command]
+pub async fn mariadb_status(state: State<'_, AppState>) -> Result<switch::UpdateStatus, String> {
+    let root = state.xampp_root();
+    let work = state.work_root();
+    tauri::async_runtime::spawn_blocking(move || switch::status(root.as_deref(), &work))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Supported long-term lines with their pins; online also asks mariadb.org
+/// for each line's newest release and refreshes the support dates.
+#[tauri::command]
+pub async fn mariadb_list_releases(state: State<'_, AppState>, online: bool) -> Result<release::ReleaseChoices, String> {
+    let work = state.work_root();
+    tauri::async_runtime::spawn_blocking(move || release::choices(&work, online).map_err(map_err))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Downloads a release, checks both published SHA-256 values and pins it. The
+/// person confirmed in the app, so this always approves.
+#[tauri::command]
+pub async fn mariadb_pin_release(app: AppHandle, state: State<'_, AppState>, version: String) -> Result<release::PinReport, String> {
+    let work = state.work_root();
+    let root = state.xampp_root();
+    run_job(app, &state, move || {
+        if let Some(root) = root {
+            xampp_migrate::safety_io::separate(&root, &work).map_err(|e| e.to_string())?;
+        }
+        release::pin(&work, &version, true).map_err(map_err)
+    })
+    .await
+}
+
+/// Prepare (plan §4.1 page 3): builds the folder in the work folder and
+/// rehearses on a mariabackup copy. The install's files aren't changed.
+/// Cancellable.
+#[tauri::command]
+pub async fn mariadb_prepare(app: AppHandle, state: State<'_, AppState>, version: String, password: Option<String>) -> Result<prepare::PreparedMarker, String> {
+    let root = state.xampp_root();
+    let work = state.work_root();
+    run_job(app, &state, move || {
+        prepare::prepare(&prepare::PrepareOptions {
+            xampp_root: root.as_deref(),
+            work_root: &work,
+            version: &version,
+            rehearsal_port: prepare::DEFAULT_REHEARSAL_PORT,
+            keep_rehearsal: false,
+            root_password: password.as_deref().filter(|p| !p.is_empty()),
+        })
+        .map_err(map_err)
+    })
+    .await
+}
+
+/// A preparation's saved result, for the review after a restart.
+#[tauri::command]
+pub async fn mariadb_prepared(state: State<'_, AppState>, version: String) -> Result<Option<prepare::PreparedMarker>, String> {
+    let work = state.work_root();
+    tauri::async_runtime::spawn_blocking(move || prepare::load_marker(&work, &version))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// The folder a typed confirmation has to match: the open update's install,
+/// else the configured or detected one.
+fn install_root(state: &AppState, work: &std::path::Path) -> Result<PathBuf, String> {
+    if let Some(j) = switch::load_journal(work).filter(switch::SwitchJournal::is_open) {
+        return Ok(j.xampp_root);
+    }
+    xampp_migrate::mariadb_update::resolve_root(state.xampp_root().as_deref()).map_err(map_err)
+}
+
+/// The switch (plan §4.1 page 5). The typed folder stands in for the CLI's
+/// production opt-in; it's checked here and not kept. A real install also
+/// needs administrator rights, which the library checks.
+#[tauri::command]
+pub async fn mariadb_switch(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    version: String,
+    typed_path: String,
+    auto_rollback: bool,
+    password: Option<String>,
+) -> Result<switch::SwitchReport, String> {
+    let work = state.work_root();
+    let root = install_root(&state, &work)?;
+    xampp_migrate::component_swap::confirm_typed_root(&typed_path, &root).map_err(map_err)?;
+    run_job(app, &state, move || {
+        switch::run_switch(switch::SwitchOptions {
+            xampp_root: Some(&root),
+            work_root: &work,
+            version: &version,
+            auto_rollback,
+            allow_production_writes: true,
+            root_password: password.as_deref().filter(|p| !p.is_empty()),
+        })
+        .map_err(map_err)
+    })
+    .await
+}
+
+/// Puts the previous MariaDB and its original data back. Same confirmation as
+/// the switch.
+#[tauri::command]
+pub async fn mariadb_rollback(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    typed_path: String,
+    dump_first: bool,
+    password: Option<String>,
+) -> Result<switch::RollbackReport, String> {
+    let work = state.work_root();
+    let root = install_root(&state, &work)?;
+    xampp_migrate::component_swap::confirm_typed_root(&typed_path, &root).map_err(map_err)?;
+    run_job(app, &state, move || {
+        switch::rollback(Some(&root), &work, true, dump_first, password.as_deref().filter(|p| !p.is_empty())).map_err(map_err)
+    })
+    .await
+}
+
+/// Ends the update; deleting the previous (or failed) folder needs the typed
+/// folder too, since it ends the rollback window.
+#[tauri::command]
+pub async fn mariadb_finalize(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    delete_old: bool,
+    typed_path: Option<String>,
+) -> Result<switch::FinalizeReport, String> {
+    let work = state.work_root();
+    let root = match switch::load_journal(&work) {
+        Some(j) => j.xampp_root,
+        None => return Err("there's no MariaDB update to finalize".into()),
+    };
+    if delete_old {
+        xampp_migrate::component_swap::confirm_typed_root(typed_path.as_deref().unwrap_or(""), &root).map_err(map_err)?;
+    }
+    run_job(app, &state, move || switch::finalize(Some(&root), &work, delete_old).map_err(map_err)).await
 }

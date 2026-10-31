@@ -32,6 +32,27 @@ const RENAME_TIMEOUT: Duration = Duration::from_secs(30);
 /// Plan Q5: a backup younger than this is reused.
 const BACKUP_MAX_AGE: chrono::Duration = chrono::Duration::hours(1);
 
+/// The switch's tasks (plan §4.1 page 5). Progress messages start with
+/// `Step <n> of 8: `; the GUI's task list and its Cancel cut-off read that
+/// prefix, so renumbering here must be matched in `ui/src/mariadb-update.ts`.
+pub const SWITCH_TASKS: [&str; 8] = [
+    "Copy the new MariaDB next to the current one",
+    "Back up every database",
+    "Record the tables and pages",
+    "Stop MariaDB cleanly",
+    "Copy the data folder",
+    "Swap in the new MariaDB",
+    "Start, upgrade and restart",
+    "Check the upgraded MariaDB",
+];
+/// Cancel is honoured up to and including this task; from the next one the
+/// database is stopped and the switch runs to the end or rolls back.
+pub const LAST_CANCELLABLE_TASK: usize = 3;
+
+fn task(n: usize, message: &str) {
+    crate::jobs::report_progress(&format!("Step {n} of {}: {message}", SWITCH_TASKS.len()));
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SwitchStep {
@@ -217,7 +238,6 @@ fn ensure_backup(root: &Path, work: &Path, password: Option<&str>) -> Result<Pat
             return Ok(latest.path);
         }
     }
-    crate::jobs::report_progress("Backing up every database before the switch");
     let listed = sql(root, "mysql.exe", password, &["-N", "-e", "SHOW DATABASES"])?;
     let databases: Vec<String> = listed
         .lines()
@@ -288,14 +308,15 @@ pub fn run_switch(opts: SwitchOptions) -> Result<SwitchReport> {
     if incoming.exists() {
         std::fs::remove_dir_all(&incoming)?;
     }
-    crate::jobs::report_progress("Copying the new MariaDB next to the current one (MariaDB keeps running)");
+    task(1, "Copying the new MariaDB next to the current one (MariaDB keeps running)");
     component_swap::copy_verified(&marker.prepared_dir, &incoming, &inventory)?;
     let cleanup_incoming = |e: MigrateError| {
         let _ = std::fs::remove_dir_all(&incoming);
         e
     };
+    task(2, "Backing up every database (a complete backup under an hour old is reused)");
     let backup_dir = ensure_backup(&root, &work, opts.root_password).map_err(cleanup_incoming)?;
-    crate::jobs::report_progress("Recording the tables and pages before the switch");
+    task(3, "Recording the tables and pages before the switch");
     let baseline_tables = tables(&root, opts.root_password).map_err(cleanup_incoming)?;
     let targets = crate::health::health_targets(&root, &work);
     let baseline_http = crate::health::probe_http(&targets);
@@ -323,7 +344,7 @@ pub fn run_switch(opts: SwitchOptions) -> Result<SwitchReport> {
     let mut regressions = Vec::new();
     let result = (|| -> Result<()> {
         // Step 5: slow shutdown, clean.
-        crate::jobs::report_progress(&format!("Stopping {} (websites show database errors until it's back)", control.describe()));
+        task(4, &format!("Stopping {} (websites show database errors until it's back)", control.describe()));
         let _ = sql(&root, "mysql.exe", opts.root_password, &["-e", "SET GLOBAL innodb_fast_shutdown = 0"]);
         let log = error_log(&root);
         let log_from = log_len(&log);
@@ -335,14 +356,14 @@ pub fn run_switch(opts: SwitchOptions) -> Result<SwitchReport> {
         }
 
         // Step 6: the data, copied while stopped and checked.
-        crate::jobs::report_progress("Copying the data folder");
+        task(5, "Copying the data folder");
         let snapshot = FileInventory::capture_for_cold_snapshot(&data)?;
         crate::php_update::prepare::copy_tree(&data, &incoming.join("data"))?;
         snapshot.verify(&incoming.join("data"))?;
         journal.set(&work, SwitchStep::DataCopied)?;
 
         // Step 7: the swap.
-        crate::jobs::report_progress("Swapping in the new MariaDB");
+        task(6, "Swapping in the new MariaDB");
         component_swap::rename_with_retry(&root.join("mysql"), &journal.previous_dir, RENAME_TIMEOUT)?;
         journal.set(&work, SwitchStep::OldMovedAside)?;
         component_swap::rename_with_retry(&incoming, &root.join("mysql"), RENAME_TIMEOUT)?;
@@ -351,21 +372,21 @@ pub fn run_switch(opts: SwitchOptions) -> Result<SwitchReport> {
 
         // Steps 8-9: start, upgrade, restart (the first start's log always
         // has errors about old system tables, M0).
-        crate::jobs::report_progress(&format!("Starting MariaDB {}", journal.to_version));
+        task(7, &format!("Starting MariaDB {}", journal.to_version));
         control.start()?;
         journal.set(&work, SwitchStep::DbStarted)?;
-        crate::jobs::report_progress("Running mariadb-upgrade");
+        task(7, "Running mariadb-upgrade");
         let mut upgrade = crate::platform::command(root.join("mysql").join("bin").join("mariadb-upgrade.exe"));
         let _defaults = crate::production_endpoints::configure_client(&mut upgrade, &root, opts.root_password)?;
         prepare::run(&mut upgrade).map_err(|e| MigrateError::GateBlocked(format!("mariadb-upgrade failed: {e}")))?;
-        crate::jobs::report_progress("Restarting MariaDB after the upgrade");
+        task(7, "Restarting MariaDB after the upgrade");
         control.stop()?;
         let log_from = log_len(&error_log(&root));
         control.start()?;
         journal.set(&work, SwitchStep::Upgraded)?;
 
         // Step 10: verify.
-        crate::jobs::report_progress("Checking the upgraded MariaDB");
+        task(8, "Checking the upgraded MariaDB");
         let version = sql(&root, "mysql.exe", opts.root_password, &["-N", "-e", "SELECT VERSION()"])?;
         version_after = Some(version.trim().to_owned());
         if !version.trim().starts_with(&journal.to_version) {

@@ -83,8 +83,8 @@
           <li class="card mode-choice">
             <h3>MariaDB</h3>
             <p id="parts-mariadb-version">Installed version not checked.</p>
-            <p>Check support dates, the service, my.ini and your data folder. Updating comes in a later build.</p>
-            <button type="button" id="mode-mariadb" class="secondary">Check MariaDB</button>
+            <p>Check support dates, then move to a supported version after a rehearsal on a copy of your databases.</p>
+            <button type="button" id="mode-mariadb" class="secondary">Update MariaDB only</button>
           </li>
           <li class="card mode-choice">
             <h3>phpMyAdmin</h3>
@@ -111,10 +111,86 @@
           <dl id="mariadb-summary"></dl>
           <h3 id="mariadb-findings-title">Findings</h3>
           <ul id="mariadb-findings" aria-labelledby="mariadb-findings-title"></ul>
-          <h3 id="mariadb-targets-title">Versions you can move to</h3>
-          <ul id="mariadb-targets" aria-labelledby="mariadb-targets-title"></ul>
-          <p>Updating MariaDB isn't available in this build yet. Your database stays as it is.</p>
           <button type="button" id="mariadb-check" class="secondary">Check again</button>
+
+          <section id="mariadb-versions" aria-labelledby="mariadb-targets-title">
+            <h3 id="mariadb-targets-title" tabindex="-1">Versions you can move to</h3>
+            <p>Downloading checks the official zip against both SHA-256 values mariadb.org publishes before it's trusted. Nothing in your XAMPP folder changes.</p>
+            <p id="mariadb-release-note"></p>
+            <ul id="mariadb-targets" aria-labelledby="mariadb-targets-title"></ul>
+            <div id="mariadb-skip-notes" hidden>
+              <p>Moving more than one line ahead works in one step, but these change on the way:</p>
+              <ul id="mariadb-skip-list"></ul>
+              <label><input type="checkbox" id="mariadb-skip-ack" /> I've read what changes and want to move more than one line ahead.</label>
+            </div>
+            <button type="button" id="mariadb-refresh-releases" class="secondary">Check mariadb.org for the newest releases</button>
+          </section>
+
+          <section id="mariadb-prepare" hidden aria-labelledby="mariadb-prepare-title">
+            <h3 id="mariadb-prepare-title" tabindex="-1">Prepare</h3>
+            <p>Preparing builds the new MariaDB in your work folder and rehearses the whole upgrade on a copy of your databases, taken by MariaDB's own backup tool while it keeps running. Writes to MyISAM and Aria tables pause for a few seconds while they're copied. Nothing in your XAMPP folder changes.</p>
+            <label for="mariadb-prepare-password">MariaDB root password (leave empty if root has none)</label>
+            <input id="mariadb-prepare-password" type="password" autocomplete="off" spellcheck="false" />
+            <p>The password is used for this step only and cleared when it starts.</p>
+            <button type="button" id="mariadb-prepare-run">Prepare</button>
+          </section>
+
+          <section id="mariadb-review" hidden aria-labelledby="mariadb-review-title">
+            <h3 id="mariadb-review-title" tabindex="-1">Preparation review</h3>
+            <dl id="mariadb-review-summary"></dl>
+            <ul id="mariadb-review-findings"></ul>
+          </section>
+
+          <section id="mariadb-ready" hidden aria-labelledby="mariadb-ready-title">
+            <h3 id="mariadb-ready-title" tabindex="-1">Ready to switch</h3>
+            <ul id="mariadb-ready-facts"></ul>
+            <label><input type="checkbox" id="mariadb-reviewed" /> I've reviewed the preparation. I understand that websites show database errors while MariaDB is switched, and that putting the old MariaDB back later loses anything written after the switch.</label>
+            <label><input type="checkbox" id="mariadb-auto-rollback" checked /> Put the old MariaDB back automatically if anything fails.</label>
+            <label for="mariadb-switch-root">Type your XAMPP folder to confirm</label>
+            <input id="mariadb-switch-root" type="text" autocomplete="off" spellcheck="false" />
+            <label for="mariadb-switch-password">MariaDB root password (leave empty if root has none)</label>
+            <input id="mariadb-switch-password" type="password" autocomplete="off" spellcheck="false" />
+            <p id="mariadb-switch-blocked" class="error-summary" hidden></p>
+            <button type="button" id="mariadb-switch-run">Switch MariaDB</button>
+          </section>
+
+          <section id="mariadb-switching" hidden aria-labelledby="mariadb-switching-title">
+            <h3 id="mariadb-switching-title" tabindex="-1">Switching MariaDB</h3>
+            <p id="mariadb-task-count"></p>
+            <ol id="mariadb-tasks" class="task-list" aria-label="Switch tasks"></ol>
+          </section>
+
+          <section id="mariadb-lifecycle" hidden aria-labelledby="mariadb-lifecycle-title">
+            <h3 id="mariadb-lifecycle-title" tabindex="-1">MariaDB update</h3>
+            <p id="mariadb-lifecycle-text"></p>
+            <dl id="mariadb-lifecycle-summary"></dl>
+            <div id="mariadb-rollback-block">
+              <h4>Put the old MariaDB back</h4>
+              <p id="mariadb-rollback-warning"></p>
+              <label><input type="checkbox" id="mariadb-dump-first" checked /> First save a dump of every database from the new MariaDB in the work folder.</label>
+              <label for="mariadb-rollback-root">Type your XAMPP folder to confirm</label>
+              <input id="mariadb-rollback-root" type="text" autocomplete="off" spellcheck="false" />
+              <label for="mariadb-rollback-password">MariaDB root password (leave empty if root has none)</label>
+              <input id="mariadb-rollback-password" type="password" autocomplete="off" spellcheck="false" />
+              <button type="button" id="mariadb-rollback-run" class="secondary">Put my old MariaDB back</button>
+            </div>
+            <div id="mariadb-finalize-block">
+              <h4>Finalize</h4>
+              <p>Finalizing ends this update. Deleting the old folder as well ends the rollback window.</p>
+              <label><input type="checkbox" id="mariadb-delete-old" /> Delete the kept MariaDB folder.</label>
+              <label for="mariadb-finalize-root">Type your XAMPP folder to delete it</label>
+              <input id="mariadb-finalize-root" type="text" autocomplete="off" spellcheck="false" />
+              <button type="button" id="mariadb-finalize-run" class="secondary">Finalize</button>
+            </div>
+          </section>
+
+          <div id="mariadb-job-row" class="job-row" hidden>
+            <progress class="operation-progressbar" aria-label="Operation in progress"></progress>
+            <!-- Not a live region: it updates often. Step changes go through #mariadb-live. -->
+            <p id="mariadb-job-progress" class="hint"></p>
+            <button type="button" id="mariadb-cancel" class="secondary">Cancel</button>
+          </div>
+          <p id="mariadb-live" class="sr-only" role="status"></p>
         </section>
       </main>
     </div>
