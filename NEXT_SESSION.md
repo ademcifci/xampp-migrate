@@ -2,6 +2,14 @@
 
 Last updated 2026-10-31, after Local domains was added. The full design and findings are in [docs/PHP_ONLY_MODE_PLAN.md](docs/PHP_ONLY_MODE_PLAN.md), [docs/LOCAL_HTTPS_PLAN.md](docs/LOCAL_HTTPS_PLAN.md) and [docs/LOCAL_DOMAINS_PLAN.md](docs/LOCAL_DOMAINS_PLAN.md). This file is the short version: where things stand, the rules to work by, and what to do next.
 
+## Pickup review (2026-10-31)
+
+The review fixes are implemented on **`fix/component-update-safety`**, before any new modes. See [docs/REVIEW-2026-10-31.md](docs/REVIEW-2026-10-31.md), especially its resolution section. PHP recovery reconciles completed folder renames and persists Apache's backup before mutation; prepared PHP and its incoming copy are hash-checked, with source-config drift rejected; HTTP checks include client errors and body failures. Full upgrades preserve the user's phpMyAdmin config, staged phpMyAdmin uses the isolated database, and process-list failures no longer imply dead lock holders. `sys` is excluded from database listing, and phpMyAdmin warnings use dated upstream PHP ranges on patch updates as well as line changes.
+
+**Previously prepared PHP must be prepared again:** older markers have no file hashes and are refused. Compatibility metadata is an offline snapshot of phpmyadmin.net's `version.json`, recorded 2026-10-31; it warns for unknown versions and needs refreshing until release discovery is built. N0 research remains next in the feature plan. No production settings changed.
+
+Checks: workspace tests (outside the sandbox), Clippy, UI build, UI smoke tests and packaging regression; the optional synthetic PHP runtime test was also run successfully. VM qualification is still outstanding.
+
 ## Local HTTPS (fourth mode, added 2026-10-31)
 
 Built and tried on a stock-XAMPP test instance (`test-instance create --ssl-port 8443`, then `https apply --no-trust --approve` and `https remove --approve`). **Next on the VM:** apply for real (the Apache service; Windows' Trusted Root dialog; a browser showing the padlock), "every account" as administrator, Firefox, then remove. Details and open items: [LOCAL_HTTPS_PLAN.md](docs/LOCAL_HTTPS_PLAN.md) §6–7.
@@ -27,11 +35,7 @@ Planned, nothing built. Plans with decisions taken: [docs/MARIADB_ONLY_MODE_PLAN
   - `D:\xampp` runs MariaDB 10.4.32 (end of life) and phpMyAdmin 5.2.1.
   - MariaDB 11.8.9's zip still ships `mysqld.exe`, `mysql.exe` and `mysqldump.exe`, and its SHA-256 matches both the REST API and `sha256sums.txt`.
   - phpMyAdmin 5.2.3 declares PHP `<8.4`.
-- **Found in review, not fixed:**
-  - The full upgrade drops the user's phpMyAdmin `config.inc.php` (cookie login lost).
-  - `sys` isn't in the system-DB filter.
-  - The PHP mode's phpMyAdmin warning uses a fixed 5.2.1 threshold.
-  - The staged stack's phpMyAdmin may point at production MariaDB.
+- **Fixed on the safety branch after review:** the full upgrade now preserves phpMyAdmin `config.inc.php`; `sys` is filtered; PHP-mode warnings use the recorded published ranges; staged phpMyAdmin's normal and control connections are forced to the isolated TCP endpoint.
 - **Never stop or write to `D:\xampp`'s MariaDB in tests.** The only planned production read is one deliberate `mariabackup` in M0.
 
 ## What this is
@@ -101,7 +105,7 @@ The switch has only run against a test instance, whose Apache is a process, not 
 ### Open items
 
 - **Backups copy the kept `php-previous-*` folder** (about 190 MB) until finalize. Excluding it needs `jobs::run_robocopy` to take more than one excluded folder; it currently takes one, `mysql\data`.
-- **The prepared folder isn't re-verified before the switch** beyond its key files existing. Record file hashes at prepare and check them before stopping Apache.
+- **Prepared-folder verification is implemented on the safety branch:** complete file hashes, incoming-copy verification, and source `php.ini` / Apache config hashes. Reuse it for the next component modes.
 - **Prepare's test port 8080 is fixed.** Add a `--port` option, as the test instance has.
 - **Switch progress is a single line**, not a task list like the automatic upgrade's. Cancel is disabled by matching the "Stopping …" progress message (`PAST_CANCEL_PREFIX` in `php-update.ts`), so renaming that message in `switch.rs` breaks it silently. If it's changed, move the cut-off into the switch's report or a dedicated event.
 

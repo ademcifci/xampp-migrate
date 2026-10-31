@@ -12,6 +12,8 @@ use crate::stage::staged_xampp_root;
 /// `production_config` matches to re-enable them.
 pub(crate) const SSL_INCLUDE_DISABLED_NOTE: &str = "(disabled for isolated HTTP testing)";
 pub(crate) const VHOSTS_INCLUDE_DISABLED_NOTE: &str = "(review first)";
+pub(crate) const PHPMYADMIN_CONFIG: &str = "phpMyAdmin\\config.inc.php";
+pub(crate) const PHPMYADMIN_ISOLATED_NOTE: &str = "xampp-migrate isolated phpMyAdmin";
 
 /// Pristine (pre-isolate) copies of the staged tree's config files, scoped
 /// per staged version so re-staging a different version can never restore
@@ -30,6 +32,7 @@ pub(crate) const CONFIG_FILES: &[&str] = &[
     "apache\\conf\\extra\\httpd-vhosts.conf",
     "mysql\\bin\\my.ini",
     "php\\php.ini",
+    PHPMYADMIN_CONFIG,
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -103,6 +106,7 @@ pub fn run_isolate(
 
     patch_httpd_conf(&stage.join("apache\\conf\\httpd.conf"), &stage)?;
     patch_my_ini(&stage.join("mysql\\bin\\my.ini"))?;
+    isolate_phpmyadmin(&stage, &backup_dir)?;
 
     let stamp = Utc::now().format("%Y%m%d-%H%M%S");
     let report_path = layout
@@ -122,6 +126,31 @@ pub fn run_isolate(
     };
     std::fs::write(&report_path, serde_json::to_string_pretty(&report)?)?;
     Ok(report)
+}
+
+/// Keep the vendor PHP intact in the versioned backup and load it from a
+/// generated wrapper. This handles closing tags and early `return` without
+/// editing PHP expressions or accidentally emitting source/secret values.
+pub(crate) fn isolate_phpmyadmin(stage: &Path, backup_dir: &Path) -> Result<()> {
+    let original = backup_dir.join(PHPMYADMIN_CONFIG);
+    if !original.is_file() { return Ok(()); }
+    let path = std::path::absolute(&original)?.to_string_lossy().replace('\\', "/").replace('\'', "\\'");
+    let wrapper = format!(r#"<?php
+// {PHPMYADMIN_ISOLATED_NOTE}; never promote this wrapper.
+require '{path}';
+$cfg['AllowArbitraryServer'] = false;
+foreach (array_keys($cfg['Servers'] ?? []) as $serverId) {{
+    $cfg['Servers'][$serverId]['host'] = '127.0.0.1';
+    $cfg['Servers'][$serverId]['port'] = '3307';
+    $cfg['Servers'][$serverId]['connect_type'] = 'tcp';
+    $cfg['Servers'][$serverId]['socket'] = '';
+    $cfg['Servers'][$serverId]['controlhost'] = '127.0.0.1';
+    $cfg['Servers'][$serverId]['controlport'] = '3307';
+}}
+unset($serverId);
+"#);
+    crate::safety_io::atomic_write(&stage.join(PHPMYADMIN_CONFIG), wrapper.as_bytes())?;
+    Ok(())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -350,6 +379,88 @@ fn processes_under_tree(root: &Path) -> Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires XAMPP_MIGRATE_TEST_PHP_EXE; runs PHP -n on synthetic config only, no web server or DB"]
+    fn phpmyadmin_wrapper_evaluates_all_server_and_control_endpoints_in_php() {
+        let php = std::env::var_os("XAMPP_MIGRATE_TEST_PHP_EXE").expect("set XAMPP_MIGRATE_TEST_PHP_EXE");
+        let base = std::env::temp_dir().join(format!("xampp-pma-runtime-{:016x}", rand::random::<u64>()));
+        let stage = base.join("stage");
+        // Include a quote in the backup path to exercise PHP literal escaping.
+        let backup = base.join("original's configs");
+        std::fs::create_dir_all(stage.join("phpMyAdmin")).unwrap();
+        std::fs::create_dir_all(backup.join("phpMyAdmin")).unwrap();
+        for ending in ["\n?>", "\nreturn;\n"] {
+            let original = format!(r#"<?php
+$cfg['AllowArbitraryServer'] = true;
+$cfg['Servers'][1] = ['host' => 'production.invalid', 'port' => '3306', 'socket' => 'production.sock', 'controlhost' => 'other.invalid', 'controlport' => '3306'];
+$cfg['Servers'][2] = $cfg['Servers'][1];
+{ending}"#);
+            std::fs::write(backup.join(PHPMYADMIN_CONFIG), &original).unwrap();
+            isolate_phpmyadmin(&stage, &backup).unwrap();
+            let probe = stage.join("phpMyAdmin/probe.php");
+            std::fs::write(&probe, "<?php require __DIR__ . '/config.inc.php'; echo json_encode($cfg);").unwrap();
+            let out = crate::platform::command(&php).arg("-n").arg("-f").arg(&probe)
+                .current_dir(&base).output().unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            let cfg: serde_json::Value = serde_json::from_slice(&out.stdout).expect("PHP must emit only JSON, without source text or notices");
+            assert_eq!(cfg["AllowArbitraryServer"], false);
+            for id in ["1", "2"] {
+                for (key, expected) in [("host", "127.0.0.1"), ("port", "3307"),
+                    ("controlhost", "127.0.0.1"), ("controlport", "3307"), ("socket", ""), ("connect_type", "tcp")] {
+                    assert_eq!(cfg["Servers"][id][key], expected);
+                }
+            }
+            assert_eq!(std::fs::read_to_string(backup.join(PHPMYADMIN_CONFIG)).unwrap(), original);
+        }
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn phpmyadmin_isolation_stays_out_of_promotion_and_config_packages() {
+        let base = std::env::temp_dir().join(format!("xampp-pma-isolation-{:016x}", rand::random::<u64>()));
+        let work = base.join("work");
+        let production = base.join("production");
+        let stage = staged_xampp_root(&work, "fixture");
+        let backup = isolation_backup_dir(&work, "fixture");
+        let preview = base.join("preview");
+        let stock = "<?php\n$cfg['Servers'][1]['host'] = 'localhost';\n$cfg['Servers'][1]['auth_type'] = 'config';\n?>";
+        let custom = "<?php\n$cfg['Servers'][1]['auth_type'] = 'cookie';\n$cfg['blowfish_secret'] = 'synthetic secret';\n$cfg['Servers'][1]['controlpass'] = 'synthetic password';\n";
+        for root in [&stage, &backup, &production] {
+            std::fs::create_dir_all(root.join("phpMyAdmin")).unwrap();
+        }
+        std::fs::write(backup.join(PHPMYADMIN_CONFIG), stock).unwrap();
+        std::fs::write(production.join(PHPMYADMIN_CONFIG), custom).unwrap();
+        isolate_phpmyadmin(&stage, &backup).unwrap();
+        let isolated = std::fs::read_to_string(stage.join(PHPMYADMIN_CONFIG)).unwrap();
+        assert!(isolated.contains("['host'] = '127.0.0.1'"));
+        assert!(isolated.contains("['port'] = '3307'"));
+        assert!(isolated.contains("['controlport'] = '3307'"));
+        crate::production_config::write_production_configs(&work, "fixture", &preview, &production).unwrap();
+        assert_eq!(std::fs::read_to_string(preview.join(PHPMYADMIN_CONFIG)).unwrap(), stock);
+        let package = crate::config_pack::build_config_package(crate::config_pack::ConfigPackageOptions {
+            work_root: work.clone(), staged_version: "fixture".into(),
+            target_xampp_root: production.to_string_lossy().into_owned(),
+        }).unwrap();
+        assert_eq!(std::fs::read_to_string(package.package_dir.join(PHPMYADMIN_CONFIG)).unwrap(), stock);
+        let copied = crate::config_diff::carry_over(&production, &preview).unwrap();
+        assert!(copied.iter().any(|p| p == "phpMyAdmin/config.inc.php"));
+        assert_eq!(std::fs::read_to_string(preview.join(PHPMYADMIN_CONFIG)).unwrap(), custom);
+        let report = serde_json::to_string(&crate::config_diff::compare(&production, &preview)).unwrap();
+        assert!(!report.contains("synthetic secret"));
+        assert!(!report.contains("synthetic password"));
+        // Re-isolating is deterministic and leaves the saved vendor file intact.
+        isolate_phpmyadmin(&stage, &backup).unwrap();
+        assert_eq!(std::fs::read_to_string(stage.join(PHPMYADMIN_CONFIG)).unwrap(), isolated);
+        assert_eq!(std::fs::read_to_string(backup.join(PHPMYADMIN_CONFIG)).unwrap(), stock);
+        std::fs::remove_file(backup.join(PHPMYADMIN_CONFIG)).unwrap();
+        assert!(crate::production_config::write_production_configs(&work, "fixture", &preview, &production).is_err());
+        assert!(crate::config_pack::build_config_package(crate::config_pack::ConfigPackageOptions {
+            work_root: work, staged_version: "fixture".into(),
+            target_xampp_root: production.to_string_lossy().into_owned(),
+        }).is_err());
+        std::fs::remove_dir_all(base).unwrap();
+    }
 
     // Verbatim shape of a real stock XAMPP my.ini: bind-address is shipped
     // commented out, in two variants (IPv4 and IPv6), under [mysqld].

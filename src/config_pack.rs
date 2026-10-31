@@ -55,11 +55,17 @@ pub fn build_config_package(opts: ConfigPackageOptions) -> Result<ConfigPackageR
     let mut files_written = Vec::new();
     let mut warnings = Vec::new();
     for rel in PACKAGE_FILES {
-        let src = staged.join(rel);
+        let pristine = crate::isolate::isolation_backup_dir(&opts.work_root, &opts.staged_version).join(rel);
+        let src = if *rel == crate::isolate::PHPMYADMIN_CONFIG && pristine.is_file() {
+            pristine
+        } else { staged.join(rel) };
         if !src.is_file() {
             continue;
         }
         let text = std::fs::read_to_string(&src).map_err(MigrateError::from)?;
+        if *rel == crate::isolate::PHPMYADMIN_CONFIG && text.contains(crate::isolate::PHPMYADMIN_ISOLATED_NOTE) {
+            return Err(MigrateError::GateBlocked("phpMyAdmin's pristine config is missing; re-stage and isolate again".into()));
+        }
         let (rewritten, substitutions) = crate::path_rewrite::rewrite_known_roots(&text, None, &target);
         let rewritten = rewrite_staging_ports(&rewritten);
         let adjusted = adjust_ini_extensions(&rewritten, rel, &target);

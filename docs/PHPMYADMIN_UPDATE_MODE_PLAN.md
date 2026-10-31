@@ -4,6 +4,8 @@
 
 ## 0. What's known already (2026-10-31)
 
+**Safety fixes after this survey:** the config carry-over, staged isolation, fixed PHP-warning threshold, and missing `sys` filter described below are addressed on `fix/component-update-safety`; see [the review resolutions](REVIEW-2026-10-31.md#resolution--fixcomponent-update-safety). Compatibility currently uses a dated offline feed snapshot; live discovery and the new mode remain unbuilt. The survey text below records the original findings.
+
 Checked against `D:\xampp` (read only, secrets not printed), the code, and phpmyadmin.net.
 
 **The install**

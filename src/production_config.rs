@@ -46,6 +46,9 @@ pub fn write_production_configs(
         let text = std::fs::read_to_string(&src).map_err(|e| {
             MigrateError::Other(format!("failed to read {}: {e}", src.display()))
         })?;
+        if *rel == crate::isolate::PHPMYADMIN_CONFIG && text.contains(crate::isolate::PHPMYADMIN_ISOLATED_NOTE) {
+            return Err(MigrateError::GateBlocked("phpMyAdmin's pristine config is missing; re-stage and isolate again".into()));
+        }
         let out = to_production_config(rel, &text, &staged, production_root);
         let dest = preview_root.join(rel);
         if let Some(parent) = dest.parent() {
@@ -112,6 +115,9 @@ pub fn production_config_problems(preview_root: &Path, work_root: &Path) -> Vec<
         };
         let text = String::from_utf8_lossy(&bytes);
         let shown = rel.replace('\\', "/");
+        if *rel == crate::isolate::PHPMYADMIN_CONFIG && text.contains(crate::isolate::PHPMYADMIN_ISOLATED_NOTE) {
+            problems.push("phpMyAdmin still uses the isolation wrapper".into());
+        }
         if crate::path_rewrite::contains_root(&text, work_root) {
             problems.push(format!("{shown} references the work folder ({work_shown})"));
         }

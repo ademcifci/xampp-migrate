@@ -13,6 +13,7 @@ pub mod release;
 pub mod switch;
 pub mod test_instance;
 pub mod support;
+mod phpmyadmin_compat;
 
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;

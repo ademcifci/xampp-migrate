@@ -1,6 +1,6 @@
 //! What the promoted tree's configs will lose or change compared to the
 //! live install. The preview gets the new version's vendor configs (rooted
-//! at production) plus production's vhosts; anything else production
+//! at production) plus production's vhosts and phpMyAdmin config; anything else production
 //! customized is not carried over, so it's reported for review instead.
 
 use serde::{Deserialize, Serialize};
@@ -10,7 +10,10 @@ use std::path::Path;
 use crate::error::Result;
 
 /// Production files copied into the preview unchanged.
-pub const CARRIED_OVER: &[&str] = &["apache\\conf\\extra\\httpd-vhosts.conf"];
+pub const CARRIED_OVER: &[&str] = &[
+    "apache\\conf\\extra\\httpd-vhosts.conf",
+    "phpMyAdmin\\config.inc.php",
+];
 
 const INI_FILES: &[&str] = &["php\\php.ini", "mysql\\bin\\my.ini"];
 const APACHE_CONF_DIR: &str = "apache\\conf";

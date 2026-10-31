@@ -170,6 +170,8 @@ pub fn run_php_switch(opts: SwitchOptions) -> Result<SwitchReport> {
         MigrateError::GateBlocked(format!("no pinned PHP build matches {}", opts.version))
     })?;
     let control = apache_control(&root, opts.allow_production_writes)?;
+    let _production = crate::safety_io::operation_lock(&root)?;
+    let _work = crate::safety_io::operation_lock(work_root)?;
 
     if let Some(j) = load_journal(work_root).filter(SwitchJournal::is_open) {
         return Err(MigrateError::GateBlocked(format!(
@@ -192,15 +194,13 @@ pub fn run_php_switch(opts: SwitchOptions) -> Result<SwitchReport> {
         .php_version()
         .ok_or_else(|| MigrateError::Other(format!("unreadable version {}", release.version)))?;
 
-    let _production = crate::safety_io::operation_lock(&root)?;
-    let _work = crate::safety_io::operation_lock(work_root)?;
-
     let incoming = root.join(format!("php-incoming-{}", release.version));
     if incoming.exists() {
         std::fs::remove_dir_all(&incoming)?;
     }
     crate::jobs::report_progress("Copying the new PHP next to the current one (Apache keeps running)");
     copy_tree(&prepared.dir, &incoming)?;
+    prepared.marker.verify_files(&incoming)?;
 
     crate::jobs::report_progress("Checking the website before the switch");
     let targets = crate::health::health_targets(&root, work_root);
@@ -212,6 +212,7 @@ pub fn run_php_switch(opts: SwitchOptions) -> Result<SwitchReport> {
         let _ = std::fs::remove_dir_all(&incoming);
         return Err(e);
     }
+    prepared.marker.verify_source(&root)?;
 
     let mut journal = SwitchJournal {
         xampp_root: root.clone(),
@@ -228,6 +229,10 @@ pub fn run_php_switch(opts: SwitchOptions) -> Result<SwitchReport> {
         started_at: Utc::now(),
         updated_at: Utc::now(),
     };
+    // Persist the backup reference before any live mutation.
+    if !journal.preload.is_empty() {
+        backup_config(&mut journal, work_root)?;
+    }
     journal.save(work_root)?;
 
     let mut website_php_after = None;
@@ -245,10 +250,6 @@ pub fn run_php_switch(opts: SwitchOptions) -> Result<SwitchReport> {
 
         if !journal.preload.is_empty() {
             let conf = httpd_xampp_conf(&root);
-            let backup = work_root.join(BACKUP_DIR).join("httpd-xampp.conf");
-            std::fs::create_dir_all(backup.parent().expect("has parent"))?;
-            std::fs::copy(&conf, &backup)?;
-            journal.config_backup = Some(backup);
             let text = std::fs::read_to_string(&conf)?;
             std::fs::write(&conf, add_preload_lines(&text, &root, &journal.preload)?)?;
             journal.set(work_root, SwitchStep::ConfigEdited)?;
@@ -354,6 +355,11 @@ fn check_prepared(work_root: &Path, release: &PhpRelease, root: &Path, current: 
         )));
     }
     let dir = release::extracted_dir(work_root, release);
+    if marker.version != release.version {
+        return Err(MigrateError::GateBlocked("prepared PHP version does not match the release; prepare it again".into()));
+    }
+    marker.verify_source(root)?;
+    marker.verify_files(&dir)?;
     if !dir.join(PREPARED_FILE_CHECK).is_file() || !dir.join("php.ini").is_file() {
         return Err(MigrateError::GateBlocked(format!(
             "the prepared PHP in {} is incomplete; prepare it again",
@@ -485,37 +491,39 @@ pub(crate) fn add_preload_lines(text: &str, root: &Path, preload: &[String]) -> 
     Ok(out)
 }
 
-/// Pages that answered before (any status below 500) but now don't, or
-/// return a server error.
+/// Compare the same status and body requirements as full-upgrade health.
 pub(crate) fn http_regressions(before: &[crate::health::HttpProbe], after: &[crate::health::HttpProbe]) -> Vec<String> {
-    before
-        .iter()
-        .zip(after)
-        .filter(|(b, _)| b.status.is_some_and(|s| s < 500))
-        .filter(|(_, a)| a.status.is_none_or(|s| s >= 500))
-        .map(|(b, a)| {
-            format!(
-                "{}{} was {} and is now {}",
-                b.url,
-                b.host_header.as_deref().map(|h| format!(" (Host: {h})")).unwrap_or_default(),
-                b.status.map(|s| s.to_string()).unwrap_or_default(),
-                a.status
-                    .map(|s| format!("HTTP {s}"))
-                    .or_else(|| a.error.clone())
-                    .unwrap_or_else(|| "no response".into())
-            )
-        })
-        .collect()
+    crate::health::regressions_http_probes(before, after)
+}
+
+fn backup_config(journal: &mut SwitchJournal, work_root: &Path) -> Result<()> {
+    let backup = work_root.join(BACKUP_DIR).join("httpd-xampp.conf");
+    crate::safety_io::atomic_write(&backup, &std::fs::read(httpd_xampp_conf(&journal.xampp_root))?)?;
+    journal.config_backup = Some(backup);
+    journal.save(work_root)
 }
 
 /// Puts the previous PHP back, whatever step the journal reached.
 fn rollback_journal(journal: &mut SwitchJournal, work_root: &Path, control: &dyn ApacheControl) -> Result<()> {
     let root = journal.xampp_root.clone();
+    // Older journals saved the reference only after editing the config.
+    // Recover their existing backup too, and fail if it cannot be read.
+    let legacy_backup = work_root.join(BACKUP_DIR).join("httpd-xampp.conf");
+    let config_backup = journal.config_backup.clone().or_else(|| {
+        (!journal.preload.is_empty() && journal.step >= SwitchStep::NewInPlace)
+            .then_some(legacy_backup)
+    });
+    let config_bytes = config_backup.as_ref().map(|path| {
+        std::fs::read(path).map_err(|_| MigrateError::GateBlocked(
+            "the Apache configuration backup is missing or unreadable; restore it before retrying PHP rollback".into()
+        ))
+    }).transpose()?;
     crate::jobs::report_progress("Rolling back: stopping Apache");
     // Not running is fine: it may have failed to start.
     let _ = control.stop();
     let php = root.join("php");
-    if journal.step >= SwitchStep::NewInPlace && php.exists() && journal.previous_dir.exists() {
+    // The second rename may have completed before its journal write.
+    if php.exists() && journal.previous_dir.exists() {
         let failed = root.join(format!(
             "php-failed-{}-{}",
             journal.to_version,
@@ -528,10 +536,8 @@ fn rollback_journal(journal: &mut SwitchJournal, work_root: &Path, control: &dyn
     if !php.exists() && journal.previous_dir.exists() {
         std::fs::rename(&journal.previous_dir, &php)?;
     }
-    if let Some(backup) = &journal.config_backup {
-        if backup.is_file() {
-            std::fs::copy(backup, httpd_xampp_conf(&root))?;
-        }
+    if let Some(bytes) = config_bytes {
+        crate::safety_io::atomic_write(&httpd_xampp_conf(&root), &bytes)?;
     }
     if journal.incoming_dir.exists() {
         let _ = std::fs::remove_dir_all(&journal.incoming_dir);
@@ -623,6 +629,165 @@ pub fn finalize(xampp_root: Option<&Path>, work_root: &Path, delete_old: bool) -
 mod tests {
     use super::*;
 
+    struct RecoveryFixture {
+        base: PathBuf,
+        root: PathBuf,
+        work: PathBuf,
+    }
+
+    impl RecoveryFixture {
+        fn new() -> Self {
+            let base = std::env::temp_dir().join(format!("xampp-php-recovery-{:016x}", rand::random::<u64>()));
+            let root = base.join("instance");
+            let work = base.join("work");
+            std::fs::create_dir_all(root.join("php")).unwrap();
+            std::fs::create_dir_all(httpd_xampp_conf(&root).parent().unwrap()).unwrap();
+            std::fs::create_dir_all(&work).unwrap();
+            std::fs::write(root.join("php/php.exe"), "old PHP").unwrap();
+            std::fs::write(httpd_xampp_conf(&root), "old config").unwrap();
+            Self { base, root, work }
+        }
+
+        fn journal(&self, step: SwitchStep) -> SwitchJournal {
+            SwitchJournal {
+                xampp_root: self.root.clone(), test_instance: true,
+                from_version: "8.2.12".into(), to_version: "8.3.30".into(),
+                previous_dir: self.root.join("php-previous-8.2.12"),
+                incoming_dir: self.root.join("php-incoming-8.3.30"), failed_dir: None,
+                config_backup: None, preload: Vec::new(), step, message: None,
+                started_at: Utc::now(), updated_at: Utc::now(),
+            }
+        }
+
+        fn swap_without_recording(&self, journal: &SwitchJournal) {
+            std::fs::rename(self.root.join("php"), &journal.previous_dir).unwrap();
+            std::fs::create_dir_all(self.root.join("php")).unwrap();
+            std::fs::write(self.root.join("php/php.exe"), "new PHP").unwrap();
+        }
+    }
+
+    impl Drop for RecoveryFixture {
+        fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.base); }
+    }
+
+    #[derive(Default)]
+    struct FakeApache { starts: std::cell::Cell<usize> }
+    impl ApacheControl for FakeApache {
+        fn stop(&self) -> Result<()> { Ok(()) }
+        fn start(&self) -> Result<()> { self.starts.set(self.starts.get() + 1); Ok(()) }
+        fn config_test(&self) -> Result<()> { Ok(()) }
+        fn describe(&self) -> String { "fixture Apache".into() }
+    }
+
+    #[test]
+    fn recovery_restores_php_when_either_rename_outpaces_the_journal() {
+        for step in [SwitchStep::ApacheStopped, SwitchStep::OldMovedAside] {
+            let f = RecoveryFixture::new();
+            let mut j = f.journal(step);
+            j.save(&f.work).unwrap();
+            if step == SwitchStep::ApacheStopped {
+                std::fs::rename(f.root.join("php"), &j.previous_dir).unwrap();
+            } else { f.swap_without_recording(&j); }
+            let mut recovered = load_journal(&f.work).unwrap();
+            rollback_journal(&mut recovered, &f.work, &FakeApache::default()).unwrap();
+            assert_eq!(std::fs::read_to_string(f.root.join("php/php.exe")).unwrap(), "old PHP");
+            assert_eq!(load_journal(&f.work).unwrap().step, SwitchStep::RolledBack);
+            assert!(!j.previous_dir.exists());
+        }
+    }
+
+    #[test]
+    fn config_backup_is_durable_before_the_edit_and_recovery_restores_it() {
+        let f = RecoveryFixture::new();
+        let mut j = f.journal(SwitchStep::NewInPlace);
+        j.preload = vec!["new.dll".into()];
+        backup_config(&mut j, &f.work).unwrap();
+        f.swap_without_recording(&j);
+        std::fs::write(httpd_xampp_conf(&f.root), "new LoadFile config").unwrap();
+        let mut recovered = load_journal(&f.work).unwrap();
+        assert!(recovered.config_backup.is_some());
+        rollback_journal(&mut recovered, &f.work, &FakeApache::default()).unwrap();
+        assert_eq!(std::fs::read_to_string(httpd_xampp_conf(&f.root)).unwrap(), "old config");
+        assert_eq!(std::fs::read_to_string(f.root.join("php/php.exe")).unwrap(), "old PHP");
+    }
+
+    #[test]
+    fn recovery_reads_legacy_backup_and_refuses_a_missing_required_backup() {
+        let f = RecoveryFixture::new();
+        let mut j = f.journal(SwitchStep::NewInPlace);
+        j.preload = vec!["new.dll".into()];
+        f.swap_without_recording(&j);
+        j.save(&f.work).unwrap();
+        let control = FakeApache::default();
+        assert!(rollback_journal(&mut j, &f.work, &control).is_err());
+        assert_eq!(control.starts.get(), 0);
+        assert!(j.previous_dir.exists());
+        let backup = f.work.join(BACKUP_DIR).join("httpd-xampp.conf");
+        crate::safety_io::atomic_write(&backup, b"old config").unwrap();
+        std::fs::write(httpd_xampp_conf(&f.root), "new config").unwrap();
+        rollback_journal(&mut j, &f.work, &control).unwrap();
+        assert_eq!(std::fs::read_to_string(httpd_xampp_conf(&f.root)).unwrap(), "old config");
+    }
+
+    #[test]
+    fn health_regressions_include_client_errors_body_failures_and_missing_probes() {
+        let mut body = probe("/body", Some(200));
+        body.required_body_contains = Some("logged in".into());
+        body.body_contains_match = Some(true);
+        let mut lost_body = body.clone();
+        lost_body.body_contains_match = Some(false);
+        let before = vec![probe("/404", Some(200)), probe("/403", Some(200)), body,
+            probe("/missing", Some(200)), probe("/already-broken", Some(404))];
+        let after = vec![lost_body, probe("/403", Some(403)), probe("/404", Some(404)),
+            probe("/already-broken", Some(500))];
+        let failures = http_regressions(&before, &after);
+        assert_eq!(failures.len(), 4, "{failures:?}");
+        assert!(failures.iter().any(|f| f.contains("body no longer")));
+        assert!(failures.iter().any(|f| f.contains("not checked")));
+    }
+
+    #[test]
+    fn prepared_integrity_rejects_changed_files_source_configs_and_legacy_markers() {
+        let f = RecoveryFixture::new();
+        std::fs::write(f.root.join("php/php.ini"), "old ini").unwrap();
+        let release = PhpRelease { version: "8.3.30".into(), build: "fixture".into(), zip_name: "fixture.zip".into(),
+            download_urls: Vec::new(), expected_sha256: String::new(), zip_size_bytes: None };
+        let dir = release::extracted_dir(&f.work, &release);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(PREPARED_FILE_CHECK), "good DLL").unwrap();
+        std::fs::write(dir.join("php.ini"), "prepared ini").unwrap();
+        let marker = super::super::prepare::PreparedMarker {
+            version: release.version.clone(), xampp_root: f.root.clone(), from_version: "8.2.12".into(),
+            ready: true, preload: Vec::new(), prepared_at: Utc::now(),
+            files: Some(crate::file_inventory::FileInventory::capture(&dir).unwrap()),
+            source_ini_sha256: Some(crate::hash::sha256_file(&f.root.join("php/php.ini")).unwrap()),
+            source_apache_sha256: Some(crate::hash::sha256_file(&httpd_xampp_conf(&f.root)).unwrap()),
+        };
+        let path = super::super::prepare::prepared_marker_path(&f.work, &release);
+        std::fs::write(&path, serde_json::to_vec(&marker).unwrap()).unwrap();
+        let current = PhpVersion::parse("8.2.12").unwrap();
+        assert!(check_prepared(&f.work, &release, &f.root, &current).is_ok());
+        std::fs::write(dir.join(PREPARED_FILE_CHECK), "evil DLL").unwrap();
+        assert!(check_prepared(&f.work, &release, &f.root, &current).is_err());
+        std::fs::write(dir.join(PREPARED_FILE_CHECK), "good DLL").unwrap();
+        let incoming = f.root.join("incoming");
+        copy_tree(&dir, &incoming).unwrap();
+        marker.verify_files(&incoming).unwrap();
+        std::fs::write(incoming.join("extra.dll"), "unexpected").unwrap();
+        assert!(marker.verify_files(&incoming).is_err());
+        for rel in ["php/php.ini", "apache/conf/extra/httpd-xampp.conf"] {
+            let source = f.root.join(rel);
+            let original = std::fs::read(&source).unwrap();
+            std::fs::write(&source, "changed").unwrap();
+            assert!(check_prepared(&f.work, &release, &f.root, &current).is_err());
+            std::fs::write(source, original).unwrap();
+        }
+        let mut legacy = serde_json::to_value(marker).unwrap();
+        legacy.as_object_mut().unwrap().remove("files");
+        std::fs::write(path, serde_json::to_vec(&legacy).unwrap()).unwrap();
+        assert!(check_prepared(&f.work, &release, &f.root, &current).is_err());
+    }
+
     const XAMPP_CONF: &str = "LoadFile \"D:/xampp/php/php8ts.dll\"\nLoadFile \"D:/xampp/php/libpq.dll\"\n\
                               LoadModule php_module \"D:/xampp/php/php8apache2_4.dll\"\n";
 
@@ -662,7 +827,7 @@ mod tests {
         let after = vec![probe("/a", Some(500)), probe("/b", Some(302)), probe("/c", None), probe("/d", None)];
         let r = http_regressions(&before, &after);
         assert_eq!(r.len(), 1, "{r:?}");
-        assert!(r[0].starts_with("/a was 200 and is now HTTP 500"), "{r:?}");
+        assert!(r[0].contains("/a: was HTTP 200, now HTTP 500"), "{r:?}");
     }
 
     #[test]

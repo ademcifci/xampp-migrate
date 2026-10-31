@@ -665,6 +665,11 @@ fn findings(r: &PhpCheckReport, today: NaiveDate) -> Vec<PhpFinding> {
     }
     if let Some(pma) = &r.phpmyadmin_version {
         add(FindingLevel::Info, format!("phpMyAdmin {pma} is installed."));
+        if let Some(php) = r.website_php.as_deref().and_then(PhpVersion::parse) {
+            if let Some(message) = super::phpmyadmin_compat::warning(pma, &php) {
+                add(FindingLevel::Warning, message);
+            }
+        }
     }
     out
 }

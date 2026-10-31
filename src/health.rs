@@ -539,10 +539,14 @@ pub fn regressions_http(baseline: &HealthSnapshot, current: &HealthSnapshot) -> 
     if baseline.weak_http_baseline {
         return Vec::new();
     }
+    regressions_http_probes(&baseline.http, &current.http)
+}
+
+pub(crate) fn regressions_http_probes(baseline: &[HttpProbe], current: &[HttpProbe]) -> Vec<String> {
     let mut out = Vec::new();
-    for before in baseline.http.iter().filter(|p| probe_passes(p)) {
+    for before in baseline.iter().filter(|p| probe_passes(p)) {
         let key = probe_key(before);
-        let now = current.http.iter().find(|p| probe_key(p) == key);
+        let now = current.iter().find(|p| probe_key(p) == key);
         let still_ok = now.is_some_and(probe_passes);
         if !still_ok {
             let label = match &before.host_header {

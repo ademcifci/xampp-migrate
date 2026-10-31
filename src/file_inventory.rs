@@ -101,14 +101,14 @@ pub fn scan_htdocs_for_promote(
     })
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InventoryEntry {
     pub path: PathBuf,
     pub bytes: u64,
     pub sha256: String,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FileInventory {
     pub schema_version: u32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

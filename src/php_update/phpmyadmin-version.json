@@ -1,0 +1,8 @@
+{
+  "recorded": "2026-10-31",
+  "source": "https://www.phpmyadmin.net/home_page/version.json",
+  "releases": [
+    { "version": "5.2.3", "php_versions": ">=7.2,<8.4" },
+    { "version": "4.9.11", "php_versions": ">=5.5,<8.0" }
+  ]
+}

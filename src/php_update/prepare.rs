@@ -130,6 +130,7 @@ pub fn run_php_prepare(opts: PrepareOptions) -> Result<PhpPrepareReport> {
         ))
     })?;
 
+    let source_apache_sha256 = crate::hash::sha256_file(&root.join("apache/conf/extra/httpd-xampp.conf"))?;
     crate::jobs::report_progress("Checking the current PHP");
     let current = inventory::run_php_check(Some(&root), work_root)?;
     if !current.update_supported {
@@ -286,12 +287,16 @@ pub fn run_php_prepare(opts: PrepareOptions) -> Result<PhpPrepareReport> {
     report.ready = !report.findings.iter().any(|f| f.level == FindingLevel::Blocker);
     let marker = PreparedMarker {
         version: release.version.clone(),
-        xampp_root: root,
+        xampp_root: root.clone(),
         from_version: report.current_version.clone().unwrap_or_default(),
         ready: report.ready,
         preload: preload.clone(),
         prepared_at: report.created_at,
+        files: Some(crate::file_inventory::FileInventory::capture(&report.prepared_dir)?),
+        source_ini_sha256: Some(crate::hash::sha256_bytes(production_ini.as_bytes())),
+        source_apache_sha256: Some(source_apache_sha256),
     };
+    marker.verify_source(&root)?;
     crate::safety_io::atomic_write(
         &prepared_marker_path(work_root, &release),
         &serde_json::to_vec_pretty(&marker)?,
@@ -312,6 +317,38 @@ pub struct PreparedMarker {
     /// DLLs to `LoadFile` before PHP (see `SharedDll`).
     pub preload: Vec<String>,
     pub prepared_at: DateTime<Utc>,
+    #[serde(default)]
+    pub files: Option<crate::file_inventory::FileInventory>,
+    #[serde(default)]
+    pub source_ini_sha256: Option<String>,
+    #[serde(default)]
+    pub source_apache_sha256: Option<String>,
+}
+
+impl PreparedMarker {
+    pub(crate) fn verify_files(&self, dir: &Path) -> Result<()> {
+        let files = self.files.as_ref().filter(|f| f.schema_version == 1 && !f.files.is_empty())
+            .ok_or_else(|| MigrateError::GateBlocked("PHP was prepared without file hashes; prepare it again".into()))?;
+        files.verify(dir).map_err(|_| MigrateError::GateBlocked(
+            "prepared PHP files changed or are incomplete; prepare it again".into()
+        ))?;
+        Ok(())
+    }
+
+    pub(crate) fn verify_source(&self, root: &Path) -> Result<()> {
+        for (rel, expected) in [
+            ("php/php.ini", &self.source_ini_sha256),
+            ("apache/conf/extra/httpd-xampp.conf", &self.source_apache_sha256),
+        ] {
+            let actual = crate::hash::sha256_file(&root.join(rel))?;
+            if expected.as_deref() != Some(actual.as_str()) {
+                return Err(MigrateError::GateBlocked(format!(
+                    "{rel} changed since preparation, or its hash was not recorded; prepare PHP again"
+                )));
+            }
+        }
+        Ok(())
+    }
 }
 
 pub fn prepared_marker_path(work_root: &Path, release: &PhpRelease) -> PathBuf {
@@ -1134,15 +1171,6 @@ fn run_test_server(httpd: &Path, env: &inventory::ProbeEnv, conf: &Path) -> Test
     }
 }
 
-/// phpMyAdmin releases at or before 5.2.1 predate PHP 8.3 (P0 findings).
-fn phpmyadmin_predates(version: &str, target: &PhpVersion) -> bool {
-    let Some(pma) = PhpVersion::parse(version) else {
-        return false;
-    };
-    let pma_5_2_1 = PhpVersion { major: 5, minor: 2, patch: 1, build: 0 };
-    (target.major, target.minor) >= (8, 3) && pma <= pma_5_2_1
-}
-
 fn findings(
     r: &PhpPrepareReport,
     release: &PhpRelease,
@@ -1333,17 +1361,11 @@ fn findings(
                 ),
             );
         }
-        if let (Some(pma), Some(t)) = (&current.phpmyadmin_version, target) {
-            if phpmyadmin_predates(pma, &t) {
-                add(
-                    FindingLevel::Warning,
-                    format!(
-                        "phpMyAdmin {pma} was released before PHP 8.3 and may show deprecation notices on PHP {}. \
-                         Consider a newer phpMyAdmin.",
-                        t.line()
-                    ),
-                );
-            }
+    }
+    // A patch update can still be outside phpMyAdmin's published range.
+    if let (Some(pma), Some(t)) = (&current.phpmyadmin_version, target) {
+        if let Some(message) = super::phpmyadmin_compat::warning(pma, &t) {
+            add(FindingLevel::Warning, message);
         }
     }
     if !r.path_names_php_folder {
@@ -1660,13 +1682,5 @@ session.save_path = "\xampp\tmp"
         assert_eq!(vc_runtime_needed("ts-vs16-x64"), Some((14, 20)));
         assert_eq!(parse_file_version("14.51.36247.0\r\n"), Some((14, 51)));
         assert!(parse_file_version("").is_none());
-    }
-
-    #[test]
-    fn phpmyadmin_5_2_1_predates_8_3() {
-        let v = |s| PhpVersion::parse(s).unwrap();
-        assert!(phpmyadmin_predates("5.2.1", &v("8.4.27")));
-        assert!(!phpmyadmin_predates("5.2.1", &v("8.2.35")));
-        assert!(!phpmyadmin_predates("5.2.2", &v("8.4.27")));
     }
 }

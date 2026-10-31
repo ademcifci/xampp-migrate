@@ -320,21 +320,25 @@ pub fn list_databases_with_password(root: &Path, password: Option<&str>) -> Resu
     }
 
     let stdout = String::from_utf8_lossy(&output.stdout);
+    let dbs = stdout
+        .lines()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !is_system_database(s))
+        .map(String::from)
+        .collect();
+    Ok(dbs)
+}
+
+fn is_system_database(name: &str) -> bool {
     let system = [
         "information_schema",
         "mysql",
         "performance_schema",
         "phpmyadmin",
         "test",
+        "sys",
     ];
-    let dbs = stdout
-        .lines()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .filter(|s| !system.contains(&s.to_lowercase().as_str()))
-        .map(String::from)
-        .collect();
-    Ok(dbs)
+    system.contains(&name.to_ascii_lowercase().as_str())
 }
 
 const WP_SCAN_SKIP_DIRS: &[&str] = &[
@@ -440,6 +444,14 @@ pub fn wp_site_root_relative(htdocs: &Path, top_folder: &str) -> Option<PathBuf>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn system_database_filter_excludes_sys_case_insensitively() {
+        for name in ["sys", "SYS", "mysql", "information_schema", "performance_schema", "phpmyadmin", "test"] {
+            assert!(is_system_database(name));
+        }
+        for name in ["wordpress", "system", "my_sys"] { assert!(!is_system_database(name)); }
+    }
 
     fn temp_dir(tag: &str) -> PathBuf {
         let nanos = std::time::SystemTime::now()
