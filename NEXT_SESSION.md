@@ -52,9 +52,20 @@ mirror fallback.
   restarts, and checks tables, the log and site logins.
 
 10.11 and 11.8 were qualified on a test instance, along with failure cases.
-No version bump or installer yet. **Next:** M4 (switch, rollback with
-`--dump-first`, recover, finalize). It runs on test instances only; the real
-service is for the VM.
+
+**M4 done** (plan §0.5). It adds `mariadb switch`, `mariadb rollback
+[--dump-first]`, `mariadb finalize` and `mariadb status`, with a journal and
+recovery. Qualified on the test instance:
+
+- a 10.4 → 11.8 switch
+- a manual rollback that lost the post-switch writes as warned, with the dump
+  keeping them
+- an automatic rollback on a failure after the swap
+- the stale, open-journal and leftover gates
+- a final 10.11 switch
+
+No version bump or installer yet. **Next:** M5 (GUI pages 2–6 with a task
+list), then M6 on the Windows VM with a real service.
 
 **0.10.9 schema-review handoff:** the user's 0.10.8 repair restored access,
 but validation then stopped at the separate changed-storage-SQL acknowledgement.

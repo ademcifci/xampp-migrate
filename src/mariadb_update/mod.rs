@@ -9,6 +9,7 @@ pub mod inventory;
 pub mod prepare;
 pub mod release;
 pub mod support;
+pub mod switch;
 
 use serde::Serialize;
 use std::path::Path;
@@ -38,6 +39,12 @@ pub fn parse_banner(text: &str) -> Option<ServerBanner> {
     let version = token.split('-').next()?;
     MariaDbVersion::parse_release(version)?;
     text.contains("MySQL").then(|| ServerBanner::MySql { version: version.to_owned() })
+}
+
+/// The XAMPP folder: `--xampp-root`, or the detected install.
+/// Absolute, so a folder typed back for confirmation can match it.
+pub fn resolve_root(xampp_root: Option<&Path>) -> crate::error::Result<std::path::PathBuf> {
+    Ok(std::path::absolute(crate::php_update::inventory::resolve_xampp_root(xampp_root)?)?)
 }
 
 /// `mysqld --no-defaults --version` under `<root>\mysql\bin`. Starts no server

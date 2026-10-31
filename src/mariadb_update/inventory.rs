@@ -420,7 +420,7 @@ fn same_path(a: &Path, b: &Path) -> bool {
     matches!((key(a), key(b)), (Some(a), Some(b)) if a == b)
 }
 
-fn latest_backup(work_root: &Path) -> Option<BackupSummary> {
+pub(crate) fn latest_backup(work_root: &Path) -> Option<BackupSummary> {
     let dir = crate::manifest::WorkspaceLayout::new(work_root.to_owned()).backups;
     std::fs::read_dir(dir)
         .ok()?

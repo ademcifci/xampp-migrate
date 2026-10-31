@@ -387,7 +387,7 @@ fn client(exe: &Path, port: u16, creds: Option<&MysqlClientDefaults>) -> Command
 
 /// Runs a client; stdout on success, a short error otherwise. Exit codes are
 /// what count: 11.4+ clients warn on stderr for a passwordless root (M0).
-fn run(command: &mut Command) -> Result<String> {
+pub(crate) fn run(command: &mut Command) -> Result<String> {
     let out = command.stdin(Stdio::null()).output().map_err(|e| MigrateError::ToolMissing(e.to_string()))?;
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
@@ -456,7 +456,7 @@ fn table_errors(check_output: &str) -> BTreeSet<String> {
 
 /// A server log line about one of `tables` (`schema.table`), as the server
 /// writes file names (`.\shop\orders.MYI`) or quoted names (`` `shop`.`orders` ``).
-fn names_any_table(line: &str, tables: &BTreeSet<String>) -> bool {
+pub(crate) fn names_any_table(line: &str, tables: &BTreeSet<String>) -> bool {
     let lower = line.to_ascii_lowercase().replace('/', "\\");
     tables.iter().filter_map(|t| t.split_once('.')).any(|(schema, table)| {
         let (s, t) = (schema.to_ascii_lowercase(), table.to_ascii_lowercase());
@@ -637,7 +637,7 @@ fn rehearse(root: &Path, work: &Path, prepared: &Path, prepared_ini: &str, optio
 
 /// (site folder, user, password, database) for each WordPress site whose
 /// database is on this install's MariaDB.
-fn wordpress_logins(root: &Path) -> Vec<(String, String, String, String)> {
+pub(crate) fn wordpress_logins(root: &Path) -> Vec<(String, String, String, String)> {
     let htdocs = root.join("htdocs");
     let port = crate::production_endpoints::parse_mariadb_endpoint(root).port;
     crate::discover::scan_wordpress_sites(&htdocs)

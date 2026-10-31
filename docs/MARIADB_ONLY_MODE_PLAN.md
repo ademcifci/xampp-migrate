@@ -203,6 +203,65 @@ With line 1 removed and the collation rewritten to `utf8mb4_unicode_520_ci`, the
   - with the source stopped, prepare blocked without leaving rehearsal data.
 - Production's MariaDB programs, template, `my.ini` and data listing fingerprinted the same before and after, and its service ran throughout.
 
+## 0.5 M4 as built (2026-10-31)
+
+**Commands (CLI; `switch.rs`):**
+
+- `mariadb switch <v> --approve --confirm-root <folder> [--no-auto-rollback]`
+- `mariadb rollback --approve --confirm-root <folder> [--dump-first]`
+- `mariadb finalize [--delete-old --confirm-root <folder>]`
+- `mariadb status`
+
+A real install also needs `XAMPP_MIGRATE_ALLOW_PRODUCTION_WRITES=1` and administrator rights; test instances use their own process. The root password, if set, comes from `XAMPP_MIGRATE_DB_PASSWORD`.
+
+**Gates:**
+
+- the production and work-folder locks, and no other component's journal open;
+- no unreadable or open MariaDB journal, and no `mysql-previous-*` folder;
+- a preparation that is `ready`, for this install, from the current version, with an unchanged `my.ini` hash and every prepared file matching its hash;
+- the server running;
+- free space for the data plus the build plus 1 GB.
+
+**Steps, as §5.6:**
+
+1. A verified incoming copy (`component_swap::copy_verified`), made while MariaDB runs.
+2. An SQL backup of every database, including `phpmyadmin`, unless a complete one of this install is under an hour old (Q5). A partial backup blocks.
+3. Baselines: table list and HTTP probes. This is the last point to cancel.
+4. Journal `Started`. `innodb_fast_shutdown = 0`, then stop. The log must show `Shutdown complete`.
+5. Copy `data` to incoming and verify it with the cold-snapshot inventory (`DataCopied`).
+6. Two renames, each journaled (`OldMovedAside`, then `NewInPlace`); `switched_at` is recorded.
+7. Start (`DbStarted`), `mariadb-upgrade`, restart (`Upgraded`).
+8. Verify: the version; every baseline table present; no `[ERROR]` since the restart, except lines naming tables the rehearsal's baseline already reported as damaged; each local WordPress login; no HTTP regression. Then `Switched`.
+
+**Failures and rollback:**
+
+- A failure before the first rename always undoes the stop.
+- After the swap, the switch rolls back unless `--no-auto-rollback` is given.
+- Rollback, also used for recovery after a crash, works from the journal plus what's on disk:
+  - the new folder becomes `mysql-failed-<v>-<time>`, kept, not deleted;
+  - `mysql-previous-<old>` returns;
+  - a leftover incoming folder is removed;
+  - `mysqld --version` must equal the old version before anything starts.
+- `--dump-first` dumps every database from the running new server into `reports\mariadb-rollback-<time>\`, plus a copy for the old version with the sandbox-mode line removed and `utf8mb3/4_uca1400_*` collations changed to `*_unicode_520_ci` (M0).
+- Finalize archives the journal. With `--delete-old` it deletes only `mysql-previous-*` or `mysql-failed-*` folders directly inside the install.
+
+**Test-instance qualification** (the instance from §0.4):
+
+- **Line jump.** 10.4.32 → 11.8.9 switched in 59 s, about 18 s of it the SQL backup. Data, routines and the pins were in place.
+- **Manual rollback.** After writing a row and a new database on 11.8, `rollback --dump-first` returned 10.4.32 with the original data. The post-switch writes were gone, as warned; the dump contained them; the 10.4 copy had no sandbox line.
+- **Forced failure after the swap.** A site login broken after prepare rolled back automatically to 10.4.32 with the data intact, keeping `mysql-failed-10.11.19-…`.
+- **Refusals:**
+  - `my.ini` edited after prepare;
+  - a not-ready preparation;
+  - a wrong typed folder;
+  - a missing `--approve`;
+  - `finalize --delete-old` without the typed folder;
+  - a second switch while one was open;
+  - a new switch with `mysql-previous-*` still present.
+- **Success.** The final 10.4.32 → 10.11.19 switch passed, and the check then reported 10.11 as supported, with the leftover-folder warning.
+- **Not done live:** killing the process mid-copy. Recovery from each interrupted step (between the renames, after the second rename before its journal write, during the copy, missing folders, wrong version) is covered by unit tests with a fake server.
+- Production's fingerprint was unchanged.
+
 ## 1. Short answer
 
 Add a mode, **Update MariaDB only**. It replaces the MariaDB programs in an existing XAMPP install with a newer official build from mariadb.org, carries over `my.ini`, upgrades the data in place with `mariadb-upgrade`, and leaves Apache, PHP, phpMyAdmin and the sites alone. Downtime is the database being stopped while the data is copied and upgraded: about a minute for this install's 433 MB.
@@ -409,7 +468,7 @@ Changed elsewhere: `services` (a MariaDB-only resolver, `resolve_production_mari
 | **M1** | **Done 2026-10-31.** `mariadb check` (CLI and GUI page 1), parsed version, support table, `sys` filter, downgrade blocker in audit and pre-flight. | Unit tests; run against `D:\xampp` read-only |
 | **M2** | **Done 2026-10-31 (§0.3).** Release list, pin, download, verify, extract. | Unit tests; hash-mismatch test |
 | **M3** | **Done 2026-10-31 (§0.4).** Prepare: folder, `my.ini`, rehearsal on 3307, marker with hashes. | Prepare against a test instance with MariaDB (§5.7) here; the real-service prepare runs on the VM (M6). Never against `D:\xampp`. |
-| **M4** | Switch, rollback (`--dump-first`), recover, finalize; test instances with MariaDB. | Test instance: patch update, line jump, forced failure after the swap (corrupt `mariadb-upgrade.exe` in the prepared folder), a crash during the copy, manual rollback |
+| **M4** | **Done 2026-10-31 (§0.5)**, except a live mid-copy kill (unit-tested). Switch, rollback (`--dump-first`), recover, finalize; test instances with MariaDB. | Test instance: patch update, line jump, forced failure after the swap (corrupt `mariadb-upgrade.exe` in the prepared folder), a crash during the copy, manual rollback |
 | **M5** | GUI pages 2–6 with a task list. | Playwright with a mocked backend; click-through against a test instance |
 | **M6** | Windows VM with the official installer and a real service: line jump, forced failure, crash, rollback after writes (checks the warning is true), finalize. | Results here |
 

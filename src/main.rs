@@ -297,6 +297,42 @@ enum MariaDbCommands {
         #[arg(long)]
         keep_rehearsal: bool,
     },
+    /// Install a prepared release: SQL backup, slow shutdown, copy the data,
+    /// swap the mysql folder, start, mariadb-upgrade, restart, verify. Rolls
+    /// back on failure unless --no-auto-rollback. On a real install also needs
+    /// XAMPP_MIGRATE_ALLOW_PRODUCTION_WRITES=1 and administrator rights.
+    Switch {
+        version: String,
+        #[arg(long)]
+        approve: bool,
+        /// The XAMPP folder, typed again
+        #[arg(long)]
+        confirm_root: String,
+        #[arg(long)]
+        no_auto_rollback: bool,
+    },
+    /// Put the previous MariaDB and its original data back (after a switch,
+    /// or to recover an interrupted one). Writes since the switch are lost.
+    Rollback {
+        #[arg(long)]
+        approve: bool,
+        #[arg(long)]
+        confirm_root: String,
+        /// First dump every database from the new server into the work
+        /// folder's reports
+        #[arg(long)]
+        dump_first: bool,
+    },
+    /// End a finished update; --delete-old deletes the previous (or failed)
+    /// MariaDB folder, which ends the rollback window
+    Finalize {
+        #[arg(long)]
+        delete_old: bool,
+        #[arg(long)]
+        confirm_root: Option<String>,
+    },
+    /// Show the update journal, retained folders and prepared releases
+    Status,
     /// Start or stop a test instance's MariaDB (--xampp-root is the instance;
     /// add one with `php test-instance create --db-port`)
     TestInstance {
@@ -1229,6 +1265,58 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                 })?;
                 println!("{}", serde_json::to_string_pretty(&marker)?);
                 if !marker.ready { diagnostic_exit(2, "MariaDB preparation has blockers; inspect its findings"); }
+            }
+            MariaDbCommands::Switch { version, approve, confirm_root, no_auto_rollback } => {
+                use xampp_migrate::mariadb_update::switch;
+                if !approve {
+                    anyhow::bail!("switching MariaDB stops the database and changes the install; re-run with --approve");
+                }
+                let root = xampp_migrate::mariadb_update::resolve_root(cli.xampp_root.as_deref())?;
+                xampp_migrate::component_swap::confirm_typed_root(&confirm_root, &root)?;
+                let password = std::env::var("XAMPP_MIGRATE_DB_PASSWORD").ok();
+                let report = switch::run_switch(switch::SwitchOptions {
+                    xampp_root: Some(&root),
+                    work_root: &work_root,
+                    version: &version,
+                    auto_rollback: !no_auto_rollback,
+                    allow_production_writes: production_writes_allowed(approve),
+                    root_password: password.as_deref(),
+                })?;
+                println!("{}", serde_json::to_string_pretty(&report)?);
+                match &report.outcome {
+                    switch::SwitchOutcome::Switched => println!(
+                        "Switched. The previous MariaDB and its original data are kept in {}. Rolling back loses anything written since the switch.",
+                        report.journal.previous_dir.display()
+                    ),
+                    switch::SwitchOutcome::RolledBack { reason } => diagnostic_exit(2, reason),
+                    switch::SwitchOutcome::NeedsRollback { reason } => {
+                        println!("Failed and NOT rolled back. Run `mariadb rollback --approve --confirm-root <folder>`.");
+                        diagnostic_exit(3, reason);
+                    }
+                }
+            }
+            MariaDbCommands::Rollback { approve, confirm_root, dump_first } => {
+                if !approve {
+                    anyhow::bail!("rolling back loses everything written since the switch; re-run with --approve");
+                }
+                let root = xampp_migrate::mariadb_update::resolve_root(cli.xampp_root.as_deref())?;
+                xampp_migrate::component_swap::confirm_typed_root(&confirm_root, &root)?;
+                let password = std::env::var("XAMPP_MIGRATE_DB_PASSWORD").ok();
+                let report = xampp_migrate::mariadb_update::switch::rollback(Some(&root), &work_root, production_writes_allowed(approve), dump_first, password.as_deref())?;
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            }
+            MariaDbCommands::Finalize { delete_old, confirm_root } => {
+                let root = xampp_migrate::mariadb_update::resolve_root(cli.xampp_root.as_deref())?;
+                if delete_old {
+                    let typed = confirm_root.ok_or_else(|| anyhow::anyhow!("deleting the previous MariaDB ends the rollback window; pass --confirm-root <folder>"))?;
+                    xampp_migrate::component_swap::confirm_typed_root(&typed, &root)?;
+                }
+                let report = xampp_migrate::mariadb_update::switch::finalize(Some(&root), &work_root, delete_old)?;
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            }
+            MariaDbCommands::Status => {
+                let status = xampp_migrate::mariadb_update::switch::status(cli.xampp_root.as_deref(), &work_root);
+                println!("{}", serde_json::to_string_pretty(&status)?);
             }
             MariaDbCommands::TestInstance { command } => {
                 use xampp_migrate::mariadb_update::control::{DbControl, InstanceMariaDb};
