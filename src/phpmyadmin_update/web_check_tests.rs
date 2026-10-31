@@ -288,6 +288,7 @@ fn preparation_identity_and_drift_and_production_or_busy_ports_are_blocked() {
         ready_to_switch: false,
         website_php: "8.2.12".into(),
         unsupported_php_confirmed: false,
+        validation_eligible: true,
     };
     marker.verify_identity(&root, &prepared, "5.2.3").unwrap();
     marker.verify_files_and_source().unwrap();

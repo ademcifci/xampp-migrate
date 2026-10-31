@@ -22,6 +22,13 @@ pub fn run_audit_with_password(
     crate::safety_io::separate(&install.root, work_root)?;
     let mut findings = Vec::new();
     let mut workflow = WorkflowStatus::new();
+    if let Ok(staged) = std::fs::read_dir(&layout.staged) {
+        for entry in staged.flatten().filter(|e| e.path().is_dir()) {
+            if let Some(message) = crate::phpmyadmin_update::inventory::downgrade_warning(&install.root, &entry.path().join("xampp")) {
+                findings.push(Finding { severity: FindingSeverity::Warn, area: "phpmyadmin".into(), message });
+            }
+        }
+    }
 
     findings.push(Finding {
         severity: FindingSeverity::Info,

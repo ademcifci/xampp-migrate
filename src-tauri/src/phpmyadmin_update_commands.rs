@@ -3,7 +3,7 @@
 use crate::commands::run_job;
 use crate::state::AppState;
 use tauri::{AppHandle, State};
-use xampp_migrate::phpmyadmin_update::{artifact, inventory, prepare, release, storage, web_check};
+use xampp_migrate::phpmyadmin_update::{artifact, inventory, prepare, release, storage, web_check, validate, switch};
 
 #[tauri::command]
 pub async fn phpmyadmin_check(
@@ -72,6 +72,7 @@ pub async fn phpmyadmin_prepare(
     version: String,
     offline: bool,
     fix_cookie_secret: bool,
+    fixes: PreparationFixes,
     allow_unsupported_php: bool,
 ) -> Result<prepare::PrepareReport, String> {
     let root = state.xampp_root();
@@ -83,11 +84,20 @@ pub async fn phpmyadmin_prepare(
             version: &version,
             offline,
             fix_cookie_secret,
+            fix_cookie_auth: fixes.cookie_auth,
+            fix_retired_settings: fixes.retired_settings,
             allow_unsupported_php,
         })
         .map_err(|e| e.to_string())
     })
     .await
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreparationFixes {
+    pub cookie_auth: bool,
+    pub retired_settings: bool,
 }
 
 #[tauri::command]
@@ -131,5 +141,56 @@ pub async fn phpmyadmin_storage_check(
             xampp_root: root.as_deref(), work_root: &work, version: &version,
             root_password: root_password.as_deref(),
         }).map_err(|e| e.to_string())
+    }).await
+}
+
+#[tauri::command]
+pub async fn phpmyadmin_status(state: State<'_, AppState>) -> Result<switch::Status, String> {
+    let root = state.xampp_root(); let work = state.work_root();
+    tauri::async_runtime::spawn_blocking(move || switch::status(root.as_deref(), &work).map_err(|e| e.to_string())).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn phpmyadmin_validate(app: AppHandle, state: State<'_, AppState>, version: String, password: Option<String>, allow_skipped_login: bool, acknowledge_schema_change: bool) -> Result<validate::Validation, String> {
+    let root = state.xampp_root(); let work = state.work_root();
+    run_job(app, &state, move || validate::validate(validate::ValidateOptions {
+        xampp_root: root.as_deref(), work_root: &work, version: &version, password: password.as_deref(), port: 8189,
+        allow_skipped_login, acknowledge_schema_change,
+    }).map_err(|e| e.to_string())).await
+}
+
+#[tauri::command]
+pub async fn phpmyadmin_switch(app: AppHandle, state: State<'_, AppState>, version: String, typed_path: String, password: Option<String>, auto_rollback: bool) -> Result<switch::SwitchReport, String> {
+    let root = state.xampp_root(); let work = state.work_root();
+    run_job(app, &state, move || switch::switch(switch::SwitchOptions {
+        xampp_root: root.as_deref(), work_root: &work, version: &version, typed_path: &typed_path,
+        allow_production_writes: true, password: password.as_deref(), auto_rollback,
+    }).map_err(|e| e.to_string())).await
+}
+
+#[tauri::command]
+pub async fn phpmyadmin_rollback(app: AppHandle, state: State<'_, AppState>, typed_path: String) -> Result<switch::Journal, String> {
+    let root = state.xampp_root(); let work = state.work_root();
+    run_job(app, &state, move || {
+        let root = root.or_else(|| xampp_migrate::discover::auto_detect_root().ok()).ok_or_else(|| "no XAMPP installation found".to_owned())?;
+        switch::rollback(&root, &work, &typed_path, true).map_err(|e| e.to_string())
+    }).await
+}
+
+#[tauri::command]
+pub async fn phpmyadmin_finalize(app: AppHandle, state: State<'_, AppState>, typed_path: String, delete_old: bool) -> Result<switch::FinalizeReport, String> {
+    let root = state.xampp_root(); let work = state.work_root();
+    run_job(app, &state, move || {
+        let root = root.or_else(|| xampp_migrate::discover::auto_detect_root().ok()).ok_or_else(|| "no XAMPP installation found".to_owned())?;
+        switch::finalize(&root, &work, &typed_path, true, delete_old).map_err(|e| e.to_string())
+    }).await
+}
+
+#[tauri::command]
+pub async fn phpmyadmin_create_missing_tables(app: AppHandle, state: State<'_, AppState>, version: String, typed_path: String, password: Option<String>) -> Result<storage::StorageReport, String> {
+    let root = state.xampp_root(); let work = state.work_root();
+    run_job(app, &state, move || {
+        let root = root.or_else(|| xampp_migrate::discover::auto_detect_root().ok()).ok_or_else(|| "no XAMPP installation found".to_owned())?;
+        xampp_migrate::phpmyadmin_update::schema::create_missing(&root, &work, &version, &typed_path, true, password.as_deref()).map_err(|e| e.to_string())
     }).await
 }

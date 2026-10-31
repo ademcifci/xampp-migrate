@@ -127,7 +127,16 @@ xampp-migrate stage --work-root $work --archive-path 'D:\Downloads\xampp-windows
 | `phpmyadmin release pin <version> [--approve]` | Verify both published hashes and the ZIP; `--approve` saves the trusted pin |
 | `phpmyadmin download <version>` | Verify and safely extract a pinned release into the work folder; leaves XAMPP alone |
 | `phpmyadmin baseline <version> [--offline]` | Verify an archived comparison release separately from update pins |
-| `phpmyadmin prepare <version> [--offline] [--fix cookie-secret]` | Build files and a review report in the work folder; exits 2 until runtime validation is implemented |
+| `phpmyadmin prepare <version> [--offline] [--fix <name>]` | Prepare/review files; optional cookie-secret, cookie-auth and retired-settings fixes; run validate next |
+| `phpmyadmin web-check <version> [--port 8189]` | Isolated credential-free release page/assets check |
+| `phpmyadmin storage-check <version>` | Read-only configuration-storage table/control-user checks |
+| `phpmyadmin create-missing-tables <version> --approve --confirm-root <install>` | Create only explicitly approved missing tables from the pinned release; never ALTER or GRANT |
+| `phpmyadmin validate <version> [--port 8189]` | Validate preserved configuration, storage and login; bind readiness to exact files/runtime |
+| `phpmyadmin switch <version> --approve --confirm-root <install>` | Verified journaled folder swap with health checks and automatic rollback |
+| `phpmyadmin rollback/recover --approve --confirm-root <install>` | Restore the previous copy, reconciling interrupted renames |
+| `phpmyadmin finalize [--delete-old --approve --confirm-root <install>]` | Archive the journal; keep the retained copy unless deletion is explicitly approved |
+| `phpmyadmin status` | Show recovery state and still-valid prepared versions |
+| `phpmyadmin test-instance-create <destination> --port <http> --db-port <db>` | Credential-free copied-program test instance; never copies vendor database data |
 | `release pin <version>` | Download, verify, and (with `--approve`) trust a new version for `stage`; use `--without-feed-md5` only when the feed omits MD5 |
 | `stage` | Verify ZIP SHA256, extract to `staged/xampp-<version>/` |
 | `prepare` | Compare live vs staged (read-only) |
@@ -189,12 +198,15 @@ The wizard's integration tests deliberately never go live (production writes/rea
 
 ## Roadmap
 
-The component-update feature branch now has a two-level chooser and a
-phpMyAdmin check, release listing, verified pinning and extraction. PHP updates remain available;
-phpMyAdmin file preparation is available for review. Runtime validation, live
-phpMyAdmin switching and MariaDB updates are not yet available.
-See [component progress](docs/COMPONENT_UPDATES_PROGRESS.md) for implemented
-scope and deferred validation.
+The component-update feature branch has the complete phpMyAdmin CLI/GUI flow:
+trusted releases, file/configuration preparation, approved storage-table fixes,
+authenticated validation, installation, recovery, rollback and finalization.
+See the [phpMyAdmin guide](docs/PHPMYADMIN_UPDATE_GUIDE.md) for confirmation rules
+and recovery. Local qualification uses copied Apache/PHP/MariaDB programs and
+synthetic data; Windows VM/installer acceptance remains separate.
+PHP updating remains available; MariaDB updating is still planned. The user
+requested stopping after completing phpMyAdmin. See
+[component progress](docs/COMPONENT_UPDATES_PROGRESS.md) for the handoff.
 
 See [docs/FEATURE_MATRIX.md](docs/FEATURE_MATRIX.md).
 

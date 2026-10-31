@@ -1,5 +1,23 @@
 # Feature matrix
 
+## Component-update feature branch (2026-10-31)
+
+| Capability | Status |
+|---|---|
+| Two-level component chooser; existing PHP updater | Implemented |
+| phpMyAdmin checks, trusted releases, comparison baselines and file/config preparation | Implemented |
+| phpMyAdmin storage checks and explicitly approved missing-table CREATE operations | Implemented; no ALTER, database/user creation or grant changes |
+| Preserved-config runtime check, cookie/token login and file-bound readiness | Implemented; skipped login requires explicit acknowledgement |
+| phpMyAdmin installation, automatic rollback, crash recovery and finalization | Implemented; typed-root/write authorization and retained rollback copy |
+| phpMyAdmin GUI including startup recovery | Implemented and covered by mocked-IPC UI smoke tests |
+| Complete phpMyAdmin backend-stack qualification | Disposable copied Apache/PHP/MariaDB, official 5.2.1/5.2.3, synthetic data and warm opcache |
+| Windows VM/installer acceptance | Still deferred; local qualification is separate |
+| MariaDB updater | Planned; not started beyond shared foundations |
+
+See the [phpMyAdmin guide](PHPMYADMIN_UPDATE_GUIDE.md) and
+[completion/handoff record](COMPONENT_UPDATES_PROGRESS.md). The user requested
+stopping after completing phpMyAdmin; no subsequent feature work is implied.
+
 ## v0.7.3 (current)
 
 | Capability | Status |

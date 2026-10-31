@@ -15,6 +15,7 @@ pub(crate) enum Literal {
 pub struct Config {
     values: BTreeMap<Vec<String>, Literal>,
     spans: BTreeMap<Vec<String>, std::ops::Range<usize>>,
+    statements: BTreeMap<Vec<String>, std::ops::Range<usize>>,
     insert_at: usize,
 }
 
@@ -235,6 +236,16 @@ impl<'a> Reader<'a> {
 }
 
 impl Config {
+    pub(crate) fn flat_keys_only(&self) -> bool {
+        self.values.keys().all(|p| if p[0] == "Servers" { p.len() == 3 } else { p.len() == 1 })
+    }
+    pub(crate) fn keys(&self) -> Vec<(bool, String)> {
+        self.values.keys().filter_map(|p| match p.as_slice() {
+            [key] => Some((false, key.clone())),
+            [servers, index, key] if servers == "Servers" && index == "1" => Some((true, key.clone())),
+            _ => None,
+        }).collect()
+    }
     pub fn parse(source: &str) -> Result<Self, ConfigError> {
         if source.len() > 1_048_576 {
             return Err(ConfigError {
@@ -254,10 +265,12 @@ impl Config {
         reader.expect(Token::Open)?;
         let mut values = BTreeMap::new();
         let mut spans = BTreeMap::new();
+        let mut statements = BTreeMap::new();
         let prefix = source.len() - reader.text.len();
         let mut insert_at = source.len();
         let mut counter: Option<i64> = None;
         loop {
+            let statement_start = prefix + reader.offset;
             match reader.next()? {
                 Token::End => break,
                 Token::Close => {
@@ -300,6 +313,7 @@ impl Config {
                     let end = prefix + reader.offset;
                     reader.expect(Token::Semi)?;
                     spans.insert(path.clone(), start..end);
+                    statements.insert(path.clone(), statement_start..prefix + reader.offset);
                     if values.insert(path, value).is_some() { return Err(reader.error("duplicate configuration assignment; remove the duplicate and check again")); }
                 }
                 _ => return Err(reader.error("only literal configuration assignments are supported; no includes, functions or conditions")),
@@ -311,6 +325,7 @@ impl Config {
         Ok(Self {
             values,
             spans,
+            statements,
             insert_at,
         })
     }
@@ -383,9 +398,63 @@ pub fn regenerate_cookie_secret(source: &str) -> Result<String, ConfigError> {
     Ok(result)
 }
 
+/// Deterministic literal edits for the disposable runtime copy and explicit
+/// user-selected fixes. Each edit reparses; values are never evaluated.
+pub(crate) fn rewrite(source: &str, changes: &[(bool, &str, Literal)]) -> Result<String, ConfigError> {
+    let mut result = source.to_owned();
+    for (server, key, value) in changes {
+        if !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+            return Err(ConfigError { line: 1, message: "invalid configuration key" });
+        }
+        let parsed = Config::parse(&result)?;
+        let path = if *server { vec!["Servers".into(), "1".into(), (*key).into()] } else { vec![(*key).into()] };
+        let literal = match value {
+            Literal::Text(s) => format!("'{}'", s.replace('\\', "\\\\").replace('\'', "\\'")),
+            Literal::Number(n) => n.to_string(), Literal::Bool(b) => b.to_string(), Literal::Null => "null".into(),
+            Literal::Bytes(b) => format!("sodium_hex2bin('{}')", hex::encode(b)),
+        };
+        if let Some(span) = parsed.spans.get(&path) {
+            result.replace_range(span.clone(), &format!(" {literal}"));
+        } else {
+            let left = if *server { format!("$cfg['Servers'][1]['{key}']") } else { format!("$cfg['{key}']") };
+            result.insert_str(parsed.insert_at, &format!("\n{left} = {literal};\n"));
+        }
+        Config::parse(&result)?;
+    }
+    Ok(result)
+}
+
+pub(crate) fn comment_retired(source: &str, defaults: &str) -> Result<(String, Vec<String>), ConfigError> {
+    let config = Config::parse(source)?;
+    let mut edits = Vec::new(); let mut keys = Vec::new();
+    for (server, key) in config.keys() {
+        let needle = if server { format!("['Servers'][$i]['{key}']") } else { format!("$cfg['{key}']") };
+        if defaults.contains(&needle) { continue; }
+        let path = if server { vec!["Servers".into(), "1".into(), key.clone()] } else { vec![key.clone()] };
+        let span = config.statements[&path].clone();
+        let original = source[span.clone()].replace("*/", "* /");
+        edits.push((span, format!("\n/* xampp-migrate: unknown/retired setting {key}; review before re-enabling.\n{original}\n*/\n")));
+        keys.push(key);
+    }
+    edits.sort_by_key(|(span, _)| std::cmp::Reverse(span.start));
+    let mut result = source.to_owned(); for (span, replacement) in edits { result.replace_range(span, &replacement); }
+    Config::parse(&result)?;
+    Ok((result, keys))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn literal_edits_and_retired_comments_preserve_boundaries_and_cannot_emit_php_or_secrets() {
+        let source = "\u{feff}<?php $i=0; $i++; $cfg['Servers'][$i]['host']='localhost'; /* keep */ $cfg['OldSetting']='secret */ ?> value'; ?>\n";
+        let rewritten = rewrite(source, &[(true, "auth_type", Literal::Text("cookie".into())), (false, "ZeroConf", Literal::Bool(false))]).unwrap();
+        assert_eq!(Config::parse(&rewritten).unwrap().text(true, "auth_type"), Some("cookie"));
+        let (fixed, keys) = comment_retired(&rewritten, "$cfg['Servers'][$i]['host']; $cfg['Servers'][$i]['auth_type']; $cfg['ZeroConf'];").unwrap();
+        assert_eq!(keys, ["OldSetting"]);
+        let parsed = Config::parse(&fixed).unwrap(); assert!(parsed.value(false, "OldSetting").is_none()); assert_eq!(parsed.text(true, "host"), Some("localhost"));
+        assert!(fixed.starts_with('\u{feff}') && fixed.ends_with("?>\n"));
+    }
 
     #[test]
     fn cookie_secret_edits_preserve_other_assignments_comments_bom_and_php_boundaries() {

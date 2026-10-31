@@ -1,0 +1,258 @@
+use super::*;
+use std::sync::atomic::{AtomicUsize, Ordering};
+struct Fixture {
+    base: PathBuf,
+    root: PathBuf,
+    work: PathBuf,
+    marker: prepare::PreparedMarker,
+}
+impl Fixture {
+    fn new() -> Self {
+        let base =
+            std::env::temp_dir().join(format!("xampp-pma-switch-{:016x}", rand::random::<u64>()));
+        let root = base.join("install");
+        let work = base.join("work");
+        let prepared = work.join("prepared");
+        for p in [
+            root.join("phpMyAdmin"),
+            root.join("apache"),
+            root.join("php"),
+            root.join("mysql"),
+            root.join("htdocs"),
+            prepared.clone(),
+        ] {
+            std::fs::create_dir_all(p).unwrap();
+        }
+        for (dir, v) in [
+            (root.join("phpMyAdmin"), "5.2.1"),
+            (prepared.clone(), "5.2.3"),
+        ] {
+            std::fs::write(dir.join("package.json"), format!(r#"{{"version":"{v}"}}"#)).unwrap();
+            std::fs::write(dir.join("index.php"), v).unwrap();
+            std::fs::write(dir.join("config.inc.php"), "<?php // preserved secret").unwrap();
+        }
+        let marker = prepare::PreparedMarker {
+            schema_version: 1,
+            xampp_root: root.clone(),
+            prepared_dir: prepared.clone(),
+            from_version: "5.2.1".into(),
+            target_version: "5.2.3".into(),
+            archive_sha256: "a".repeat(64),
+            source_files: prepare::persistent_inventory(&root.join("phpMyAdmin")).unwrap(),
+            prepared_files: FileInventory::capture(&prepared).unwrap(),
+            ready_to_switch: false,
+            website_php: "8.2.12".into(),
+            unsupported_php_confirmed: false,
+            validation_eligible: true,
+        };
+        Self {
+            base,
+            root,
+            work,
+            marker,
+        }
+    }
+    fn execute(&self, fail_new: bool, auto: bool) -> SwitchReport {
+        execute(
+            &self.root,
+            &self.work,
+            &self.marker,
+            auto,
+            &Mock {
+                fail_new,
+                calls: AtomicUsize::new(0),
+            },
+        )
+        .unwrap()
+    }
+}
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.base);
+    }
+}
+struct Mock {
+    fail_new: bool,
+    calls: AtomicUsize,
+}
+impl Monitor for Mock {
+    fn capture(&self, root: &Path, _: &Path, version: &str) -> Result<Health> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        if self.fail_new && version == "5.2.3" {
+            return Err(blocked("forced fixture failure"));
+        }
+        assert_eq!(inventory::installed_version(root).as_deref(), Some(version));
+        Ok(Health { http: vec![] })
+    }
+}
+#[test]
+fn switch_keeps_config_and_previous_copy_rollback_preserves_new_copy_and_finalize_deletes_only_owned_backup(
+) {
+    let f = Fixture::new();
+    let report = f.execute(false, true);
+    assert_eq!(report.outcome, "switched");
+    assert!(report.previous_dir.exists());
+    assert_eq!(
+        inventory::installed_version(&f.root).as_deref(),
+        Some("5.2.3")
+    );
+    assert_eq!(
+        std::fs::read(f.root.join("phpMyAdmin/config.inc.php")).unwrap(),
+        std::fs::read(report.previous_dir.join("config.inc.php")).unwrap()
+    );
+    let mut journal = load_journal(&f.work).unwrap().unwrap();
+    restore(&mut journal, &f.work).unwrap();
+    assert_eq!(
+        inventory::installed_version(&f.root).as_deref(),
+        Some("5.2.1")
+    );
+    assert!(journal.failed_dir().exists());
+    let result = finalize(&f.root, &f.work, &f.root.to_string_lossy(), true, true).unwrap();
+    assert_eq!(result.deleted, [journal.failed_dir()]);
+    assert!(!journal_path(&f.work).exists());
+    assert!(f.root.join("phpMyAdmin").exists());
+}
+#[test]
+fn failed_health_automatically_restores_old_files_or_leaves_recoverable_journal_when_disabled() {
+    for auto in [true, false] {
+        let f = Fixture::new();
+        let result = f.execute(true, auto);
+        assert_eq!(
+            result.outcome,
+            if auto {
+                "rolled_back"
+            } else {
+                "needs_recovery"
+            }
+        );
+        assert_eq!(
+            inventory::installed_version(&f.root).as_deref(),
+            Some(if auto { "5.2.1" } else { "5.2.3" })
+        );
+        let mut journal = load_journal(&f.work).unwrap().unwrap();
+        restore(&mut journal, &f.work).unwrap();
+        assert_eq!(journal.step, Step::RolledBack);
+    }
+}
+#[test]
+fn recovery_reconciles_a_crash_after_each_rename_before_its_journal_write() {
+    for crash in [0, 1, 2, 3] {
+        let f = Fixture::new();
+        let result = f.execute(false, true);
+        let mut j = result.journal;
+        // Return to the pre-switch disk shape, then simulate interrupted steps.
+        std::fs::rename(f.root.join("phpMyAdmin"), j.incoming_dir()).unwrap();
+        std::fs::rename(j.previous_dir(), f.root.join("phpMyAdmin")).unwrap();
+        j.step = Step::OldMovePending;
+        j.save(&f.work).unwrap();
+        if crash >= 1 {
+            std::fs::rename(f.root.join("phpMyAdmin"), j.previous_dir()).unwrap();
+        }
+        if crash >= 2 {
+            std::fs::rename(j.incoming_dir(), f.root.join("phpMyAdmin")).unwrap();
+        }
+        if crash >= 3 {
+            std::fs::rename(f.root.join("phpMyAdmin"), j.failed_dir()).unwrap();
+            std::fs::rename(j.previous_dir(), f.root.join("phpMyAdmin")).unwrap();
+        }
+        restore(&mut j, &f.work).unwrap();
+        assert_eq!(j.step, Step::RolledBack);
+        assert_eq!(
+            inventory::installed_version(&f.root).as_deref(),
+            Some("5.2.1")
+        );
+        assert!(!j.incoming_dir().exists());
+    }
+}
+#[test]
+fn drift_corrupt_journals_wrong_root_and_unsafe_identifiers_fail_closed() {
+    let f = Fixture::new();
+    std::fs::write(f.marker.prepared_dir.join("index.php"), "tampered").unwrap();
+    assert!(execute(
+        &f.root,
+        &f.work,
+        &f.marker,
+        true,
+        &Mock {
+            fail_new: false,
+            calls: AtomicUsize::new(0)
+        }
+    )
+    .is_err());
+    assert!(!journal_path(&f.work).exists());
+    std::fs::write(journal_path(&f.work), "broken").unwrap();
+    assert!(load_journal(&f.work).is_err());
+    let f = Fixture::new();
+    let mut j = f.execute(false, true).journal;
+    assert!(j.validate(&f.base).is_err());
+    j.operation_id = "../escape".into();
+    assert!(j.validate(&f.root).is_err());
+    assert!(authorize(&f.root, "wrong", true).is_err());
+    assert!(authorize(&f.root, &f.root.to_string_lossy(), false).is_err());
+}
+
+#[test]
+fn cancelled_copy_and_incoming_corruption_never_rename_the_live_tree() {
+    let f = Fixture::new();
+    let control = crate::jobs::JobControl::default();
+    control.cancel_flag().store(true, Ordering::SeqCst);
+    let result = crate::jobs::with_job(control, || {
+        execute(
+            &f.root,
+            &f.work,
+            &f.marker,
+            true,
+            &Mock {
+                fail_new: false,
+                calls: AtomicUsize::new(0),
+            },
+        )
+    });
+    assert!(result.is_err());
+    assert_eq!(
+        inventory::installed_version(&f.root).as_deref(),
+        Some("5.2.1")
+    );
+    assert!(!journal_path(&f.work).exists());
+    struct CorruptIncoming;
+    impl Monitor for CorruptIncoming {
+        fn capture(&self, _: &Path, _: &Path, _: &str) -> Result<Health> {
+            Ok(Health { http: vec![] })
+        }
+        fn before_rename(&self, _: &Path) -> Result<()> {
+            Err(blocked("forced runtime drift"))
+        }
+    }
+    let report = execute(&f.root, &f.work, &f.marker, true, &CorruptIncoming).unwrap();
+    assert_eq!(report.outcome, "rolled_back");
+    assert_eq!(
+        inventory::installed_version(&f.root).as_deref(),
+        Some("5.2.1")
+    );
+    assert!(!report.journal.incoming_dir().exists());
+}
+
+#[cfg(windows)]
+#[test]
+fn a_real_windows_open_file_blocks_the_rename_until_retry_then_the_switch_succeeds() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let f = Fixture::new();
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .open(f.root.join("phpMyAdmin/index.php"))
+        .unwrap();
+    let outside = f.root.join("unexpected-rename");
+    assert!(std::fs::rename(f.root.join("phpMyAdmin"), &outside).is_err());
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(350));
+        drop(file);
+    });
+    let result = f.execute(false, true);
+    release.join().unwrap();
+    assert_eq!(result.outcome, "switched");
+    assert_eq!(
+        inventory::installed_version(&f.root).as_deref(),
+        Some("5.2.3")
+    );
+}

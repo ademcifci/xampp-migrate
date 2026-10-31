@@ -108,6 +108,7 @@
           <p id="phpmyadmin-status" role="status" aria-live="polite"></p>
           <button type="button" id="phpmyadmin-cancel" class="secondary" hidden>Cancel operation</button>
           <div id="phpmyadmin-error" class="error-summary" tabindex="-1" hidden></div>
+          <button id="phpmyadmin-relaunch" type="button" class="secondary" hidden>Restart as administrator</button>
           <dl id="phpmyadmin-summary"></dl>
           <ul id="phpmyadmin-findings"></ul>
           <button type="button" id="phpmyadmin-check" class="secondary">Check again</button>
@@ -117,6 +118,8 @@
           <fieldset id="phpmyadmin-prepare-options">
             <legend>File preparation options</legend>
             <label><input type="checkbox" id="phpmyadmin-fix-cookie-secret" /> Generate a new cookie secret in the prepared copy (logs users out after switching).</label>
+            <label><input type="checkbox" id="phpmyadmin-fix-cookie-auth" /> Require cookie login and clear the prepared copy's configured user/password. I understand I will need a database password to log in.</label>
+            <label><input type="checkbox" id="phpmyadmin-fix-retired-settings" /> Comment out settings absent from the target release's defaults, for review.</label>
             <label><input type="checkbox" id="phpmyadmin-offline" /> Use cached archives only.</label>
             <label id="phpmyadmin-unsupported-option" hidden><input type="checkbox" id="phpmyadmin-allow-unsupported" /> I understand that no recorded phpMyAdmin release supports this website's PHP, and want to prepare an unsupported version for review.</label>
           </fieldset>
@@ -124,6 +127,7 @@
           <button type="button" id="phpmyadmin-refresh-releases" class="secondary">Refresh releases online</button>
           <section id="phpmyadmin-prepare-review" hidden aria-labelledby="phpmyadmin-prepare-title">
             <h3 id="phpmyadmin-prepare-title" tabindex="-1">File preparation review</h3>
+            <p id="phpmyadmin-install-root"></p>
             <p>Preparing files does not install them. Switching remains blocked until web, storage and login validation is complete.</p>
             <dl id="phpmyadmin-prepare-summary"></dl>
             <ul id="phpmyadmin-prepare-findings"></ul>
@@ -137,8 +141,44 @@
             <p>The password is used for this check only and cleared when the check starts.</p>
             <button id="phpmyadmin-storage-check" class="secondary" type="button">Check configuration storage</button>
             <div id="phpmyadmin-storage-result" role="status" hidden></div>
+            <fieldset id="phpmyadmin-create-options" hidden>
+              <legend>Create missing configuration-storage tables</legend>
+              <p>Review the proposed CREATE statements above. This connects as root using the password above (leave it blank only for a passwordless root). Existing tables and grants will not be altered.</p>
+              <label for="phpmyadmin-create-root">Type the XAMPP folder to confirm these database additions</label>
+              <input id="phpmyadmin-create-root" type="text" autocomplete="off" spellcheck="false" />
+              <label><input id="phpmyadmin-create-reviewed" type="checkbox" /> I approve only the missing-table CREATE statements shown above.</label>
+              <button id="phpmyadmin-create-tables" type="button">Create approved missing tables</button>
+            </fieldset>
+            <fieldset id="phpmyadmin-validation-options">
+              <legend>Validate before installing</legend>
+              <p>Use the password above for a real cookie login. It is cleared when validation starts.</p>
+              <label><input id="phpmyadmin-skip-login" type="checkbox" /> Continue without testing cookie login if I do not supply a password.</label>
+              <label><input id="phpmyadmin-schema-reviewed" type="checkbox" /> If storage SQL changed, I have reviewed the release SQL and existing schema. The tool must not ALTER existing tables.</label>
+              <button id="phpmyadmin-validate" type="button">Validate prepared update</button>
+            </fieldset>
           </section>
-          <p class="mode-note">Live switching is not available in this build.</p>
+          <section id="phpmyadmin-lifecycle" hidden aria-labelledby="phpmyadmin-lifecycle-title">
+            <h3 id="phpmyadmin-lifecycle-title" tabindex="-1"></h3>
+            <p id="phpmyadmin-lifecycle-summary"></p>
+            <ul id="phpmyadmin-validation-warnings"></ul>
+            <div id="phpmyadmin-switch-options" hidden>
+              <p>The switch replaces only phpMyAdmin. Apache keeps running. Existing phpMyAdmin sessions may need to log in again. The previous copy is kept for rollback.</p>
+              <label for="phpmyadmin-switch-password">Root password for the login check again (used for this operation only)</label>
+              <input id="phpmyadmin-switch-password" type="password" autocomplete="off" spellcheck="false" />
+              <label><input id="phpmyadmin-switch-reviewed" type="checkbox" /> I have reviewed the preparation findings and validation warnings.</label>
+              <label><input id="phpmyadmin-auto-rollback" type="checkbox" checked /> Put the previous copy back automatically if health checks fail.</label>
+            </div>
+            <div id="phpmyadmin-confirm-folder">
+              <label for="phpmyadmin-confirm-root">Type the XAMPP folder shown above to confirm a switch, rollback or deletion</label>
+              <input id="phpmyadmin-confirm-root" type="text" autocomplete="off" spellcheck="false" />
+            </div>
+            <button id="phpmyadmin-switch" type="button" hidden>Install validated phpMyAdmin</button>
+            <button id="phpmyadmin-rollback" type="button" class="secondary" hidden>Put my previous phpMyAdmin back</button>
+            <div id="phpmyadmin-finalize-options" hidden>
+              <label><input id="phpmyadmin-delete-old" type="checkbox" /> Delete the retained previous/failed copy permanently. This removes the rollback copy and its saved configuration.</label>
+              <button id="phpmyadmin-finalize" type="button" class="secondary">Finalize update</button>
+            </div>
+          </section>
         </section>
       </main>
     </div>

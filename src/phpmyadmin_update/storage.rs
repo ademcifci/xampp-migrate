@@ -66,6 +66,7 @@ pub struct StorageReport {
     pub missing_tables: Vec<String>,
     pub unreadable_tables: Vec<String>,
     pub inactive_settings: Vec<String>,
+    pub missing_table_sql: Vec<String>,
     pub findings: Vec<Finding>,
     pub ready_to_switch: bool,
 }
@@ -152,6 +153,9 @@ pub fn check(options: StorageOptions<'_>) -> Result<StorageReport> {
         report.findings.push(finding(Level::Blocker, "Storage was not checked: no control user or config-auth account is configured. Supply the root password for this check only, or configure a control account."));
     }
     marker.verify_files_and_source()?;
+    if !report.missing_tables.is_empty() {
+        report.missing_table_sql = super::schema::create_statements(&std::fs::read_to_string(raw.extracted_dir.join("sql/create_tables.sql"))?, &config, &report.missing_tables)?;
+    }
     crate::jobs::check_cancelled()?;
     crate::safety_io::atomic_write(&report_path, &serde_json::to_vec_pretty(&report)?)?;
     Ok(report)
@@ -170,6 +174,7 @@ fn blank_report(version: &str) -> StorageReport {
         missing_tables: vec![],
         unreadable_tables: vec![],
         inactive_settings: vec![],
+        missing_table_sql: vec![],
         findings: vec![],
         ready_to_switch: false,
     }
@@ -197,12 +202,9 @@ fn valid_identifier(value: &str) -> bool {
     !value.is_empty() && value.chars().count() <= 64 && !value.chars().any(char::is_control)
 }
 
-fn plan(
-    root: &Path,
-    config: &Config,
-    required: &BTreeSet<String>,
-    root_password: Option<&str>,
-) -> Result<Option<Plan>> {
+pub(crate) fn table_key(table: &str) -> Option<&'static str> { TABLE_KEYS.iter().find(|(suffix, _)| table == format!("pma__{suffix}")).map(|(_, key)| *key) }
+
+pub(crate) fn local_connection(root: &Path, config: &Config) -> Result<(String, u16)> {
     let confidence = crate::production_endpoints::endpoint_confidence(root);
     if !confidence.mariadb_config_found || confidence.mariadb_needs_manual_review {
         return Err(blocked(
@@ -262,6 +264,11 @@ fn plan(
             ));
         }
     }
+    Ok((host.into(), port))
+}
+
+fn plan(root: &Path, config: &Config, required: &BTreeSet<String>, root_password: Option<&str>) -> Result<Option<Plan>> {
+    let (host, port) = local_connection(root, config)?;
     let database = text_value(config, "pmadb", "")?;
     if !valid_identifier(database) || required.is_empty() {
         return Err(blocked(
@@ -320,7 +327,7 @@ fn plan(
     }
     Ok(Some(Plan {
         request: Request {
-            host: host.into(),
+            host,
             port,
             user: user.into(),
             password: password.into(),
@@ -457,7 +464,7 @@ fn run_probe(root: &Path, work: &Path, request: &Request) -> Result<ProbeReply> 
     })
 }
 
-fn run_bounded(command: &mut Command, input: Vec<u8>, timeout: Duration) -> Result<Vec<u8>> {
+pub(crate) fn run_bounded(command: &mut Command, input: Vec<u8>, timeout: Duration) -> Result<Vec<u8>> {
     crate::jobs::check_cancelled()?;
     let mut child = command
         .stdin(Stdio::piped())

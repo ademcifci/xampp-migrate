@@ -1,0 +1,584 @@
+//! Journaled phpMyAdmin folder swaps. No service/config edits or database
+//! migrations. Intent is durable before renames; recovery reconciles disk state.
+use super::{inventory, login, prepare, storage, validate};
+use crate::{file_inventory::FileInventory, MigrateError, Result};
+use serde::{Deserialize, Serialize};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+const JOURNAL: &str = "phpmyadmin-update-journal.json";
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Step {
+    Copying,
+    IncomingReady,
+    OldMovePending,
+    OldMovedAside,
+    NewInPlace,
+    Switched,
+    RollingBack,
+    RolledBack,
+}
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Journal {
+    pub schema_version: u32,
+    pub xampp_root: PathBuf,
+    pub operation_id: String,
+    pub from_version: String,
+    pub to_version: String,
+    pub step: Step,
+    pub old_files: FileInventory,
+    pub new_files: FileInventory,
+    pub started_at: chrono::DateTime<chrono::Utc>,
+    pub message: Option<String>,
+}
+impl Journal {
+    pub fn previous_dir(&self) -> PathBuf {
+        self.xampp_root.join(format!(
+            "phpMyAdmin-previous-{}-{}",
+            self.from_version, self.operation_id
+        ))
+    }
+    pub fn incoming_dir(&self) -> PathBuf {
+        self.xampp_root.join(format!(
+            "phpMyAdmin-incoming-{}-{}",
+            self.to_version, self.operation_id
+        ))
+    }
+    pub fn failed_dir(&self) -> PathBuf {
+        self.xampp_root.join(format!(
+            "phpMyAdmin-failed-{}-{}",
+            self.to_version, self.operation_id
+        ))
+    }
+    fn save(&self, work: &Path) -> Result<()> {
+        crate::component_swap::save_journal(&journal_path(work), self)
+    }
+    fn set(&mut self, work: &Path, step: Step) -> Result<()> {
+        self.step = step;
+        self.save(work)
+    }
+    fn validate(&self, root: &Path) -> Result<()> {
+        super::artifact::archive_name(&self.from_version)?;
+        super::artifact::archive_name(&self.to_version)?;
+        if self.schema_version != 1
+            || self.operation_id.len() != 32
+            || !self.operation_id.bytes().all(|c| c.is_ascii_hexdigit())
+            || crate::safety_io::normalized(&self.xampp_root)?
+                != crate::safety_io::normalized(root)?
+            || self.old_files.schema_version != 1
+            || self.new_files.schema_version != 1
+            || self.old_files.files.is_empty()
+            || self.new_files.files.is_empty()
+        {
+            return Err(blocked("the phpMyAdmin journal is invalid or belongs to another install; manual recovery is required"));
+        }
+        for path in [self.previous_dir(), self.incoming_dir(), self.failed_dir()] {
+            reject_reparse(&path)?;
+            if crate::safety_io::normalized(&path)?.parent()
+                != Some(crate::safety_io::normalized(root)?.as_path())
+            {
+                return Err(blocked(
+                    "a phpMyAdmin recovery path leaves the installation; manual review is required",
+                ));
+            }
+        }
+        reject_reparse(&root.join("phpMyAdmin"))?;
+        Ok(())
+    }
+}
+pub struct SwitchOptions<'a> {
+    pub xampp_root: Option<&'a Path>,
+    pub work_root: &'a Path,
+    pub version: &'a str,
+    pub typed_path: &'a str,
+    pub allow_production_writes: bool,
+    pub auto_rollback: bool,
+    pub password: Option<&'a str>,
+}
+#[derive(Serialize)]
+pub struct SwitchReport {
+    pub outcome: String,
+    pub reason: Option<String>,
+    pub journal: Journal,
+    pub previous_dir: PathBuf,
+    pub failed_dir: Option<PathBuf>,
+}
+#[derive(Serialize)]
+pub struct Status {
+    pub xampp_root: PathBuf,
+    pub installed_version: Option<String>,
+    pub journal: Option<Journal>,
+    pub ready_versions: Vec<String>,
+    pub ready_warnings: Vec<String>,
+    pub previous_dir: Option<PathBuf>,
+    pub failed_dir: Option<PathBuf>,
+    pub error: Option<String>,
+}
+#[derive(Serialize)]
+pub struct FinalizeReport {
+    pub deleted: Vec<PathBuf>,
+    pub kept: Vec<PathBuf>,
+    pub journal_archived_to: PathBuf,
+}
+fn blocked(s: &str) -> MigrateError {
+    MigrateError::GateBlocked(s.into())
+}
+pub fn journal_path(work: &Path) -> PathBuf {
+    work.join(JOURNAL)
+}
+pub fn load_journal(work: &Path) -> Result<Option<Journal>> {
+    match std::fs::read(journal_path(work)) {
+        Ok(b) => serde_json::from_slice(&b).map(Some).map_err(|_| {
+            blocked("the phpMyAdmin recovery journal is unreadable; do not start another update")
+        }),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+pub(crate) fn authorize(root: &Path, typed: &str, allow: bool) -> Result<()> {
+    crate::component_swap::confirm_typed_root(typed, root)?;
+    if !allow && !crate::php_update::test_instance::is_test_instance(root) {
+        return Err(blocked("changing real phpMyAdmin requires explicit production-write authorization (CLI: --approve and XAMPP_MIGRATE_ALLOW_PRODUCTION_WRITES=1)"));
+    }
+    Ok(())
+}
+
+#[derive(Clone)]
+struct Health {
+    http: Vec<crate::health::HttpProbe>,
+}
+trait Monitor {
+    fn capture(&self, root: &Path, work: &Path, version: &str) -> Result<Health>;
+    fn before_rename(&self, _: &Path) -> Result<()> {
+        Ok(())
+    }
+}
+struct RealMonitor<'a> {
+    password: Option<&'a str>,
+    runtime: Option<&'a std::collections::BTreeMap<PathBuf, String>>,
+}
+impl Monitor for RealMonitor<'_> {
+    fn before_rename(&self, root: &Path) -> Result<()> {
+        if let Some(expected) = self.runtime {
+            if validate::runtime_fingerprint(root)? != *expected {
+                return Err(blocked(
+                    "Apache/PHP changed while copying; validate again before switching",
+                ));
+            }
+        }
+        Ok(())
+    }
+    fn capture(&self, root: &Path, work: &Path, version: &str) -> Result<Health> {
+        if inventory::installed_version(root).as_deref() != Some(version) {
+            return Err(blocked(
+                "the live phpMyAdmin version is not the expected release",
+            ));
+        }
+        let config = super::config::Config::parse(&std::fs::read_to_string(
+            root.join("phpMyAdmin/config.inc.php"),
+        )?)
+        .map_err(|e| blocked(&e.to_string()))?;
+        let endpoints = crate::production_endpoints::parse_apache_listen_endpoints(root);
+        let port = endpoints
+            .iter()
+            .find(|e| e.port == 80)
+            .or_else(|| endpoints.first())
+            .ok_or_else(|| blocked("could not determine Apache's local HTTP endpoint"))?
+            .port;
+        let base = reqwest::Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap();
+        login::probe(
+            &base,
+            self.password,
+            config.text(true, "auth_type").unwrap_or("cookie") == "config",
+            Some(version),
+        )?;
+        let http = crate::health::probe_http(&crate::health::health_targets(root, work));
+        Ok(Health { http })
+    }
+}
+
+pub fn switch(options: SwitchOptions<'_>) -> Result<SwitchReport> {
+    let root = crate::php_update::inventory::resolve_xampp_root(options.xampp_root)?;
+    crate::safety_io::separate(&root, options.work_root)?;
+    authorize(&root, options.typed_path, options.allow_production_writes)?;
+    let _root = crate::safety_io::operation_lock(&root)?;
+    let _work = crate::safety_io::operation_lock(options.work_root)?;
+    crate::component_swap::ensure_no_other_update(
+        options.work_root,
+        crate::component_swap::Component::PhpMyAdmin,
+    )?;
+    if load_journal(options.work_root)?.is_some() {
+        return Err(blocked(
+            "finalize or recover the existing phpMyAdmin update first",
+        ));
+    }
+    if !crate::component_swap::previous_dirs(&root, "phpMyAdmin-previous-")?.is_empty()
+        || !crate::component_swap::previous_dirs(&root, "phpMyAdmin-incoming-")?.is_empty()
+    {
+        return Err(blocked("previous/incoming phpMyAdmin folders already exist; recover or relocate the retained copy before another switch"));
+    }
+    let (marker, evidence) = validate::verify(&root, options.work_root, options.version)?;
+    if evidence.login_checked
+        && super::config::Config::parse(&std::fs::read_to_string(
+            marker.prepared_dir.join("config.inc.php"),
+        )?)
+        .map_err(|e| blocked(&e.to_string()))?
+        .text(true, "auth_type")
+        .unwrap_or("cookie")
+            == "cookie"
+        && options.password.is_none()
+    {
+        return Err(blocked(
+            "supply the password again so the switch can repeat the validated cookie-login probe",
+        ));
+    }
+    let storage = storage::check(storage::StorageOptions {
+        xampp_root: Some(&root),
+        work_root: options.work_root,
+        version: options.version,
+        root_password: options.password,
+    })?;
+    if !storage.storage_passed {
+        return Err(blocked(
+            "storage permissions/tables changed; validate again",
+        ));
+    }
+    if !inventory::inspect(&root, Some(&marker.website_php))?.configuration_supported {
+        return Err(blocked(
+            "Apache alias/configuration changed; check and validate again",
+        ));
+    }
+    let monitor = RealMonitor {
+        password: options.password,
+        runtime: Some(&evidence.runtime),
+    };
+    execute(
+        &root,
+        options.work_root,
+        &marker,
+        options.auto_rollback,
+        &monitor,
+    )
+}
+
+fn execute(
+    root: &Path,
+    work: &Path,
+    marker: &prepare::PreparedMarker,
+    auto_rollback: bool,
+    monitor: &dyn Monitor,
+) -> Result<SwitchReport> {
+    marker.verify_files_and_source()?;
+    crate::jobs::report_progress("Checking phpMyAdmin and website health before switching");
+    let baseline = monitor.capture(root, work, &marker.from_version)?;
+    let mut journal = Journal {
+        schema_version: 1,
+        xampp_root: root.to_owned(),
+        operation_id: format!("{:032x}", rand::random::<u128>()),
+        from_version: marker.from_version.clone(),
+        to_version: marker.target_version.clone(),
+        step: Step::Copying,
+        old_files: marker.source_files.clone(),
+        new_files: persistent_expected(&marker.prepared_files),
+        started_at: chrono::Utc::now(),
+        message: None,
+    };
+    journal.validate(root)?;
+    journal.save(work)?; // Intent owns the otherwise unrecognizable partial copy.
+    let result = (|| {
+        crate::jobs::report_progress("Copying and verifying incoming phpMyAdmin files");
+        crate::component_swap::copy_verified(
+            &marker.prepared_dir,
+            &journal.incoming_dir(),
+            &marker.prepared_files,
+        )?;
+        journal.set(work, Step::IncomingReady)?;
+        marker.verify_files_and_source()?;
+        monitor.before_rename(root)?;
+        crate::jobs::check_cancelled()?; // Last cancellation point.
+        crate::jobs::uncancellable(|| {
+            crate::jobs::report_progress(
+                "Switching phpMyAdmin folders; cancellation is now disabled",
+            );
+            journal.set(work, Step::OldMovePending)?;
+            rename(&root.join("phpMyAdmin"), &journal.previous_dir())?;
+            journal.set(work, Step::OldMovedAside)?;
+            rename(&journal.incoming_dir(), &root.join("phpMyAdmin"))?;
+            journal.set(work, Step::NewInPlace)?;
+            crate::jobs::report_progress("Checking the new phpMyAdmin and website health");
+            let mut last = None;
+            // Opcache's normal timestamp revalidation may take a few seconds.
+            for _ in 0..4 {
+                match monitor.capture(root, work, &marker.target_version) {
+                    Ok(after)
+                        if crate::health::regressions_http_probes(&baseline.http, &after.http)
+                            .is_empty() =>
+                    {
+                        last = None;
+                        break;
+                    }
+                    Ok(_) => {
+                        last = Some(blocked(
+                            "website HTTP health regressed after the phpMyAdmin switch",
+                        ))
+                    }
+                    Err(e) => last = Some(e),
+                }
+                std::thread::sleep(Duration::from_secs(1));
+            }
+            if let Some(e) = last {
+                return Err(e);
+            }
+            journal.set(work, Step::Switched)
+        })
+    })();
+    let (outcome, reason) = match result {
+        Ok(()) => ("switched", None),
+        Err(e) => {
+            // Messages are library-generated summaries; no HTML/SQL/secret values.
+            let reason = e.to_string();
+            journal.message = Some(reason.clone());
+            // Never let a failed message write prevent filesystem recovery.
+            let _ = journal.save(work);
+            if auto_rollback
+                || matches!(
+                    journal.step,
+                    Step::Copying | Step::IncomingReady | Step::OldMovePending
+                )
+            {
+                match crate::jobs::uncancellable(|| restore(&mut journal, work)) {
+                    Ok(()) => {
+                        let reason = if monitor.capture(root, work, &journal.from_version).is_err() {
+                            format!("{reason}; old files were restored, but their HTTP/login health could not be verified. Check Apache before using phpMyAdmin.")
+                        } else { reason };
+                        ("rolled_back", Some(reason))
+                    },
+                    Err(_) => ("needs_recovery", Some(format!("{reason}; recovery could not complete. Run Recover before changing any folders."))),
+                }
+            } else {
+                ("needs_recovery", Some(reason))
+            }
+        }
+    };
+    Ok(SwitchReport {
+        outcome: outcome.into(),
+        reason,
+        previous_dir: journal.previous_dir(),
+        failed_dir: journal.failed_dir().exists().then(|| journal.failed_dir()),
+        journal,
+    })
+}
+fn rename(from: &Path, to: &Path) -> Result<()> {
+    crate::component_swap::rename_with_retry(from, to, Duration::from_secs(10))
+}
+fn persistent_expected(files: &FileInventory) -> FileInventory {
+    let mut files = files.clone();
+    files.files.retain(|f| {
+        f.path
+            .components()
+            .next()
+            .is_none_or(|c| !c.as_os_str().eq_ignore_ascii_case("tmp"))
+    });
+    files
+}
+fn matches_inventory(expected: &FileInventory, path: &Path) -> Result<()> {
+    let actual = prepare::persistent_inventory(path)?;
+    if serde_json::to_vec(&actual.files)? != serde_json::to_vec(&expected.files)? {
+        return Err(blocked(
+            "phpMyAdmin recovery files changed or are incomplete; manual review is required",
+        ));
+    }
+    Ok(())
+}
+fn restore(journal: &mut Journal, work: &Path) -> Result<()> {
+    let root = journal.xampp_root.clone();
+    journal.validate(&root)?;
+    let live = root.join("phpMyAdmin");
+    let previous = journal.previous_dir();
+    let failed = journal.failed_dir();
+    journal.set(work, Step::RollingBack)?;
+    if previous.exists() {
+        matches_inventory(&journal.old_files, &previous)?;
+        if live.exists() {
+            if failed.exists()
+                || inventory::installed_version(&root).as_deref() != Some(&journal.to_version)
+            {
+                return Err(blocked(
+                    "ambiguous live/failed phpMyAdmin folders; manual recovery is required",
+                ));
+            }
+            rename(&live, &failed)?;
+        }
+        rename(&previous, &live)?;
+    }
+    // Handles crashes after either rename, including a completed restore whose
+    // journal write never reached disk. Never infer recovery from the step alone.
+    matches_inventory(&journal.old_files, &live)?;
+    if journal.incoming_dir().exists() {
+        remove_owned_tree(&root, &journal.incoming_dir())?;
+    }
+    journal.set(work, Step::RolledBack)
+}
+fn remove_owned_tree(root: &Path, path: &Path) -> Result<()> {
+    reject_reparse(path)?;
+    if crate::safety_io::normalized(path)?.parent()
+        != Some(crate::safety_io::normalized(root)?.as_path())
+    {
+        return Err(blocked(
+            "refusing to delete a recovery folder outside XAMPP",
+        ));
+    }
+    // The walk refuses reparse points before recursive deletion.
+    FileInventory::capture(path)?;
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}
+fn reject_reparse(path: &Path) -> Result<()> {
+    let metadata = match std::fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.into()),
+    };
+    let mut linked = metadata.file_type().is_symlink();
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        linked |= metadata.file_attributes() & 0x400 != 0;
+    }
+    if linked {
+        return Err(blocked(
+            "a live/recovery phpMyAdmin folder is a reparse point; manual review is required",
+        ));
+    }
+    Ok(())
+}
+
+pub fn rollback(root: &Path, work: &Path, typed: &str, allow: bool) -> Result<Journal> {
+    crate::safety_io::separate(root, work)?;
+    authorize(root, typed, allow)?;
+    let _root = crate::safety_io::operation_lock(root)?;
+    let _work = crate::safety_io::operation_lock(work)?;
+    crate::component_swap::ensure_no_other_update(
+        work,
+        crate::component_swap::Component::PhpMyAdmin,
+    )?;
+    let mut journal = load_journal(work)?
+        .ok_or_else(|| blocked("there is no phpMyAdmin update to recover/roll back"))?;
+    journal.validate(root)?;
+    crate::jobs::uncancellable(|| restore(&mut journal, work))?;
+    if (RealMonitor {
+        password: None,
+        runtime: None,
+    })
+    .capture(root, work, &journal.from_version)
+    .is_err()
+    {
+        journal.message = Some("Previous files were restored, but HTTP health could not be verified. Check Apache and phpMyAdmin before use.".into());
+        journal.save(work)?;
+    }
+    Ok(journal)
+}
+
+pub fn finalize(
+    root: &Path,
+    work: &Path,
+    typed: &str,
+    allow: bool,
+    delete_old: bool,
+) -> Result<FinalizeReport> {
+    crate::safety_io::separate(root, work)?;
+    if delete_old {
+        authorize(root, typed, allow)?;
+    }
+    let _root = crate::safety_io::operation_lock(root)?;
+    let _work = crate::safety_io::operation_lock(work)?;
+    crate::component_swap::ensure_no_other_update(
+        work,
+        crate::component_swap::Component::PhpMyAdmin,
+    )?;
+    let journal =
+        load_journal(work)?.ok_or_else(|| blocked("there is no phpMyAdmin update to finalize"))?;
+    journal.validate(root)?;
+    let expected = match journal.step {
+        Step::Switched => &journal.to_version,
+        Step::RolledBack => &journal.from_version,
+        _ => {
+            return Err(blocked(
+                "recover/roll back the unfinished phpMyAdmin switch before finalizing",
+            ))
+        }
+    };
+    if inventory::installed_version(root).as_deref() != Some(expected) {
+        return Err(blocked(
+            "live phpMyAdmin does not match the finished journal; recover before finalizing",
+        ));
+    }
+    let old = if journal.step == Step::Switched {
+        journal.previous_dir()
+    } else {
+        journal.failed_dir()
+    };
+    let archived = super::artifact::work_path(
+        work,
+        &format!("reports/phpmyadmin-update-{}.json", journal.operation_id),
+    )?;
+    crate::component_swap::save_journal(&archived, &journal)?;
+    let mut report = FinalizeReport {
+        deleted: vec![],
+        kept: vec![],
+        journal_archived_to: archived,
+    };
+    crate::jobs::uncancellable(|| -> Result<()> {
+        if old.exists() {
+            if delete_old {
+                remove_owned_tree(root, &old)?;
+                report.deleted.push(old);
+            } else {
+                report.kept.push(old);
+            }
+        }
+        std::fs::remove_file(journal_path(work))?;
+        Ok(())
+    })?;
+    Ok(report)
+}
+
+pub fn status(root: Option<&Path>, work: &Path) -> Result<Status> {
+    let root = crate::php_update::inventory::resolve_xampp_root(root)?;
+    let mut result = Status {
+        installed_version: inventory::installed_version(&root),
+        xampp_root: root.clone(),
+        journal: None,
+        ready_versions: vec![],
+        ready_warnings: vec![],
+        previous_dir: None,
+        failed_dir: None,
+        error: None,
+    };
+    match load_journal(work) {
+        Ok(Some(j)) => {
+            j.validate(&root)?;
+            result.previous_dir = j.previous_dir().exists().then(|| j.previous_dir());
+            result.failed_dir = j.failed_dir().exists().then(|| j.failed_dir());
+            result.journal = Some(j);
+        }
+        Ok(None) => (),
+        Err(e) => result.error = Some(e.to_string()),
+    }
+    if result.journal.is_none() && result.error.is_none() {
+        for pin in super::artifact::load_pins(work)? {
+            if let Ok((_, evidence)) = validate::verify(&root, work, &pin.release.version) {
+                result.ready_warnings.extend(evidence.warnings);
+                result.ready_versions.push(pin.release.version);
+            }
+        }
+    }
+    Ok(result)
+}
+
+#[cfg(test)]
+#[path = "switch_tests.rs"]
+mod tests;

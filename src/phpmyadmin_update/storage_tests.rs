@@ -89,6 +89,7 @@ impl Fixture {
             ready_to_switch: false,
             website_php: "8.2.12".into(),
             unsupported_php_confirmed: false,
+            validation_eligible: true,
         };
         std::fs::write(
             work.join("phpmyadmin-prepared/phpMyAdmin-5.2.3.prepared.json"),

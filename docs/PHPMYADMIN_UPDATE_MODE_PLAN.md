@@ -1,6 +1,6 @@
 # phpMyAdmin update mode — plan
 
-**Status:** Archived baselines, file preparation, isolated release-page checking and read-only storage/control-user SELECT checks are implemented on `feature/component-updates` (2026-10-31), following the shared groundwork, config/check, trusted releases and two-level chooser. CLI/GUI and automated tests pass, including official archives prepared against an unchanged synthetic source and a real PHP storage probe against copied MariaDB with synthetic data/grants. N3 remains partial: markers are not switch-ready; preserved-config/authenticated-login validation, actual Apache qualification, schema/fix handling and combined evidence remain. N0/N1 also have outstanding items. See [progress and the continuation point](COMPONENT_UPDATES_PROGRESS.md). Decisions taken (§10). §8 is groundwork shared with the [MariaDB-only mode](MARIADB_ONLY_MODE_PLAN.md).
+**Status:** Implemented end to end on `feature/component-updates` (2026-10-31): CLI/GUI checks, trusted releases, preparation/config fixes, storage checks and approved missing-table creation, combined authenticated validation, switching, recovery, rollback, finalization and startup recovery. Local qualification runs official 5.2.1/5.2.3 with copied Apache/PHP/MariaDB programs, synthetic credentials/data and warm opcache. VM/installer acceptance (N6), unsupported PHP 8.4/8.5 research and MariaDB-specific groundwork remain separate. The user requested stopping after phpMyAdmin. Read the [current user guide](PHPMYADMIN_UPDATE_GUIDE.md) and [validation/progress record](COMPONENT_UPDATES_PROGRESS.md). The design below records the original plan; the guide documents actual command syntax and conservative manual-review gates.
 
 ## 0. What's known already (2026-10-31)
 
@@ -94,9 +94,13 @@ Comparing with the old release's zip is more exact than PHP's "only in the old f
 xampp-migrate phpmyadmin check
 xampp-migrate phpmyadmin release list [--online] | pin <version> [--approve]
 xampp-migrate phpmyadmin prepare <version> [--fix <name>...]
-xampp-migrate phpmyadmin switch <version> --approve   # + XAMPP_MIGRATE_ALLOW_PRODUCTION_WRITES=1 on a real install
-xampp-migrate phpmyadmin rollback --approve
-xampp-migrate phpmyadmin finalize [--delete-old]
+xampp-migrate phpmyadmin storage-check <version>
+xampp-migrate phpmyadmin create-missing-tables <version> --approve --confirm-root <install>
+xampp-migrate phpmyadmin validate <version> [--port 8189]
+xampp-migrate phpmyadmin switch <version> --approve --confirm-root <install>
+xampp-migrate phpmyadmin rollback --approve --confirm-root <install>
+xampp-migrate phpmyadmin recover --approve --confirm-root <install>
+xampp-migrate phpmyadmin finalize [--delete-old --approve --confirm-root <install>]
 xampp-migrate phpmyadmin status
 ```
 
@@ -138,7 +142,7 @@ Each fix is applied to the prepared copy as a line edit with a backup of the ori
 
 Reuse the PHP mode's **minimal-config test Apache** on 127.0.0.1:8080 (`php_update::prepare`): production's `httpd.exe`, read only, a generated config in the work folder. Unlike the PHP test, it loads the install's **current** `php` folder (read only) with a test `php.ini` whose logs, sessions, uploads and temp go to the work folder (the same `rewrite_dir_references`). Plus `Alias /phpmyadmin` → the prepared folder.
 
-The test copy of `config.inc.php` has extra lines **appended** (`$cfg['Servers'][1]['pmadb'] = '';`, `TempDir` in the work folder), so the test can log in to production's MariaDB **without writing** to the `phpmyadmin` database. Production's other databases are only listed. This is the read-only rule the historical scripts never fully met.
+The implementation copies the prepared tree into a disposable web tree on port 8189 by default. Parsed literal edits replace/insert settings without duplicate assignments: `pmadb`/control credentials are cleared, `ZeroConf` is disabled and logs/temp/session paths are isolated. Original/prepared files are unchanged by runtime checks. Custom executable headers/footers/themes require manual qualification. The test can log in to the configured local database without writing configuration storage; other databases are only listed.
 
 Requests, all to 127.0.0.1:8080:
 

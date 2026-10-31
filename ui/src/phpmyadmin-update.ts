@@ -29,7 +29,10 @@ type StorageReport = {
   storage_configured: boolean; storage_checked: boolean; storage_passed: boolean;
   control_user_checked: boolean; checked_tables: number; database_version: string | null;
   missing_tables: string[]; unreadable_tables: string[]; inactive_settings: string[]; findings: Finding[];
+  missing_table_sql?: string[];
 };
+type UpdateJournal = { step: string; from_version: string; to_version: string; message: string | null };
+export type PhpMyAdminStatus = { xampp_root: string; installed_version: string | null; journal: UpdateJournal | null; ready_versions: string[]; previous_dir: string | null; failed_dir?: string | null; ready_warnings?: string[]; error: string | null };
 
 export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
   const $ = (id: string) => document.getElementById(id)!;
@@ -38,6 +41,9 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
   let working = false;
   let canPrepare = false;
   let preparedVersion: string | null = null;
+  let lifecycle: PhpMyAdminStatus | null = null;
+  let switchVersion: string | null = null;
+  let uncancellable = false;
 
   function row(label: string, value: string) {
     const dt = document.createElement("dt");
@@ -48,15 +54,22 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
   }
   function setBusy(value: boolean) {
     busy = value;
+    ($("phpmyadmin-relaunch") as HTMLButtonElement).disabled = value;
+    if (value) $("phpmyadmin-relaunch").hidden = true;
     for (const id of ["phpmyadmin-check", "phpmyadmin-refresh-releases"]) {
-      ($(id) as HTMLButtonElement).disabled = value;
+      ($(id) as HTMLButtonElement).disabled = value || !!lifecycle?.journal || !!lifecycle?.error;
     }
     $("phpmyadmin-main").setAttribute("aria-busy", String(value));
     ($("phpmyadmin-web-check") as HTMLButtonElement).disabled = value || !preparedVersion;
     ($("phpmyadmin-storage-check") as HTMLButtonElement).disabled = value || !preparedVersion;
     ($("phpmyadmin-storage-password") as HTMLInputElement).disabled = value;
+    ($("phpmyadmin-validate") as HTMLButtonElement).disabled = value || !preparedVersion;
+    for (const id of ["phpmyadmin-validation-options", "phpmyadmin-lifecycle", "phpmyadmin-create-options"]) {
+      for (const field of $(id).querySelectorAll<HTMLInputElement | HTMLButtonElement>("input, button")) field.disabled = value;
+    }
+    ($("phpmyadmin-validate") as HTMLButtonElement).disabled = value || !preparedVersion;
     ($("phpmyadmin-change-mode") as HTMLButtonElement).disabled = working && value;
-    for (const button of $("phpmyadmin-releases").querySelectorAll<HTMLButtonElement>("button")) button.disabled = value || (button.dataset.requiresCheck === "true" && !canPrepare);
+    for (const button of $("phpmyadmin-releases").querySelectorAll<HTMLButtonElement>("button")) button.disabled = value || !!lifecycle?.journal || !!lifecycle?.error || (button.dataset.requiresCheck === "true" && !canPrepare);
     for (const option of $("phpmyadmin-prepare-options").querySelectorAll<HTMLInputElement>("input")) option.disabled = value;
     $("phpmyadmin-cancel").hidden = !working;
     ($("phpmyadmin-cancel") as HTMLButtonElement).disabled = false;
@@ -65,6 +78,7 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     $("phpmyadmin-error").textContent = message;
     $("phpmyadmin-error").hidden = false;
     $("phpmyadmin-error").focus();
+    $("phpmyadmin-relaunch").hidden = !/access is denied|permission denied|os error 5|requires administrator/i.test(message);
   }
   function render(report: CheckReport) {
     canPrepare = report.configuration_supported;
@@ -133,6 +147,7 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     const current = generation;
     working = true;
     $("phpmyadmin-prepare-review").hidden = true;
+    ($("phpmyadmin-storage-password") as HTMLInputElement).value = "";
     setBusy(true);
     $("phpmyadmin-error").hidden = true;
     $("phpmyadmin-status").textContent = pinned ? "Verifying and extracting phpMyAdmin…" : "Verifying the official phpMyAdmin release…";
@@ -196,10 +211,15 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     if (busy || !canPrepare) return;
     const current = generation;
     preparedVersion = null;
+    $("phpmyadmin-create-options").hidden = true;
+    ($("phpmyadmin-skip-login") as HTMLInputElement).checked = false;
+    ($("phpmyadmin-schema-reviewed") as HTMLInputElement).checked = false;
     $("phpmyadmin-web-result").hidden = true;
     $("phpmyadmin-storage-result").hidden = true;
     ($("phpmyadmin-storage-password") as HTMLInputElement).value = "";
     const fixCookieSecret = ($("phpmyadmin-fix-cookie-secret") as HTMLInputElement).checked;
+    const fixCookieAuth = ($("phpmyadmin-fix-cookie-auth") as HTMLInputElement).checked;
+    const fixRetiredSettings = ($("phpmyadmin-fix-retired-settings") as HTMLInputElement).checked;
     const offline = ($("phpmyadmin-offline") as HTMLInputElement).checked;
     const allowUnsupportedPhp = !$("phpmyadmin-unsupported-option").hidden && ($("phpmyadmin-allow-unsupported") as HTMLInputElement).checked;
     working = true;
@@ -208,9 +228,10 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     $("phpmyadmin-prepare-review").hidden = true;
     $("phpmyadmin-status").textContent = "Preparing phpMyAdmin files in the work folder…";
     try {
-      const report = await invoke<PrepareReport>("phpmyadmin_prepare", { version, offline, fixCookieSecret, allowUnsupportedPhp });
+      const report = await invoke<PrepareReport>("phpmyadmin_prepare", { version, offline, fixCookieSecret, fixes: { cookieAuth: fixCookieAuth, retiredSettings: fixRetiredSettings }, allowUnsupportedPhp });
       if (current !== generation) return;
       renderPreparation(report);
+      await refreshLifecycle();
       $("phpmyadmin-status").textContent = "Files prepared for review. Switching remains blocked pending runtime validation.";
     } catch (e) {
       if (current === generation) { $("phpmyadmin-status").textContent = "File preparation did not finish. XAMPP has not been changed."; error(String(e)); }
@@ -220,11 +241,14 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     if (busy) return;
     const current = ++generation;
     canPrepare = false;
+    $("phpmyadmin-create-options").hidden = true;
     preparedVersion = null;
     $("phpmyadmin-web-result").hidden = true;
     $("phpmyadmin-storage-result").hidden = true;
     ($("phpmyadmin-storage-password") as HTMLInputElement).value = "";
     ($("phpmyadmin-allow-unsupported") as HTMLInputElement).checked = false;
+    ($("phpmyadmin-skip-login") as HTMLInputElement).checked = false;
+    ($("phpmyadmin-schema-reviewed") as HTMLInputElement).checked = false;
     $("phpmyadmin-prepare-review").hidden = true;
     setBusy(true);
     $("phpmyadmin-error").hidden = true;
@@ -269,9 +293,99 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
   $("phpmyadmin-change-mode").addEventListener("click", () => {
     if (working) return;
     ($("phpmyadmin-storage-password") as HTMLInputElement).value = "";
+    ($("phpmyadmin-switch-password") as HTMLInputElement).value = "";
     generation++;
     setBusy(false);
     options.changeMode();
+  });
+
+  async function refreshLifecycle() {
+    const report = await invoke<PhpMyAdminStatus | null>("phpmyadmin_status");
+    if (!report) return; // Older mocked backends have no lifecycle state.
+    lifecycle = report;
+    switchVersion = report.ready_versions.includes(preparedVersion ?? "") ? preparedVersion : report.ready_versions[0] ?? null;
+    const journal = report.journal;
+    $("phpmyadmin-lifecycle").hidden = !journal && !switchVersion && !report.error;
+    $("phpmyadmin-install-root").textContent = `XAMPP folder: ${report.xampp_root}`;
+    $("phpmyadmin-switch-options").hidden = !!journal || !switchVersion || !!report.error;
+    $("phpmyadmin-switch").hidden = !!journal || !switchVersion || !!report.error;
+    $("phpmyadmin-rollback").hidden = !journal || journal.step === "rolled_back" || !!report.error;
+    $("phpmyadmin-rollback").textContent = journal?.step === "switched" ? "Put my previous phpMyAdmin back" : "Recover previous phpMyAdmin";
+    $("phpmyadmin-finalize-options").hidden = !journal || !["switched", "rolled_back"].includes(journal.step) || !!report.error;
+    ($("phpmyadmin-confirm-root") as HTMLInputElement).value = "";
+    ($("phpmyadmin-switch-reviewed") as HTMLInputElement).checked = false;
+    ($("phpmyadmin-delete-old") as HTMLInputElement).checked = false;
+    $("phpmyadmin-lifecycle-title").textContent = report.error ? "Recovery needs manual attention" : journal ? journal.step === "switched" ? "phpMyAdmin updated" : journal.step === "rolled_back" ? "Previous phpMyAdmin restored" : "Recover the interrupted update" : `Ready to install phpMyAdmin ${switchVersion}`;
+    $("phpmyadmin-lifecycle-summary").textContent = report.error ?? `${report.xampp_root}. Installed: ${report.installed_version ?? "unknown"}.${journal ? ` Update ${journal.from_version} → ${journal.to_version}; state: ${journal.step}.${report.previous_dir ? ` Previous copy: ${report.previous_dir}.` : ""}${report.failed_dir ? ` Retained failed copy: ${report.failed_dir}.` : ""}${journal.message ? ` ${journal.message}` : ""}` : ""}`;
+    $("phpmyadmin-validation-warnings").replaceChildren();
+    for (const warning of report.ready_warnings ?? []) { const li = document.createElement("li"); li.textContent = warning; $("phpmyadmin-validation-warnings").append(li); }
+    if (journal || report.error) {
+      canPrepare = false;
+      $("phpmyadmin-prepare-review").hidden = true;
+    }
+  }
+  function confirmedFolder(): string | null {
+    const input = $("phpmyadmin-confirm-root") as HTMLInputElement;
+    const normalize = (s: string) => s.trim().replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+    if (!lifecycle || normalize(input.value) !== normalize(lifecycle.xampp_root)) {
+      error("Type the XAMPP folder exactly as shown to confirm this operation."); input.focus(); return null;
+    }
+    return input.value;
+  }
+  async function lifecycleJob(label: string, action: () => Promise<unknown>) {
+    if (busy) return;
+    working = true; uncancellable = false; setBusy(true);
+    $("phpmyadmin-error").hidden = true; $("phpmyadmin-status").textContent = label;
+    try { await action(); }
+    catch (e) { error(String(e)); $("phpmyadmin-status").textContent = "The operation did not finish. Review the result and recovery state."; }
+    finally {
+      try { await refreshLifecycle(); } catch (e) { error(`Could not refresh recovery state: ${String(e)}`); }
+      working = false; uncancellable = false; setBusy(false);
+      if (!$("phpmyadmin-lifecycle").hidden) $("phpmyadmin-lifecycle-title").focus(); else $("phpmyadmin-title").focus();
+    }
+  }
+  $("phpmyadmin-validate").addEventListener("click", () => {
+    if (busy || !preparedVersion) return;
+    const version = preparedVersion;
+    const passwordInput = $("phpmyadmin-storage-password") as HTMLInputElement;
+    const password = passwordInput.value || null; passwordInput.value = "";
+    const allowSkippedLogin = ($("phpmyadmin-skip-login") as HTMLInputElement).checked;
+    const acknowledgeSchemaChange = ($("phpmyadmin-schema-reviewed") as HTMLInputElement).checked;
+    void lifecycleJob("Validating the prepared configuration, storage and login…", async () => {
+      await invoke("phpmyadmin_validate", { version, password, allowSkippedLogin, acknowledgeSchemaChange });
+      $("phpmyadmin-status").textContent = "Validation passed. Review the findings before installing.";
+    });
+  });
+  $("phpmyadmin-switch").addEventListener("click", () => {
+    if (busy || !switchVersion) return;
+    if (!($("phpmyadmin-switch-reviewed") as HTMLInputElement).checked) { error("Review the preparation findings and validation warnings, then tick the confirmation."); return; }
+    const typedPath = confirmedFolder(); if (!typedPath) return;
+    const version = switchVersion;
+    const input = $("phpmyadmin-switch-password") as HTMLInputElement; const password = input.value || null; input.value = "";
+    const autoRollback = ($("phpmyadmin-auto-rollback") as HTMLInputElement).checked;
+    ($("phpmyadmin-confirm-root") as HTMLInputElement).value = "";
+    void lifecycleJob("Checking the baseline before installing phpMyAdmin…", async () => {
+      const result = await invoke<{ outcome: string; reason: string | null }>("phpmyadmin_switch", { version, typedPath, password, autoRollback });
+      if (result.reason && /access is denied|permission denied|os error 5/i.test(result.reason)) error(result.reason);
+      $("phpmyadmin-status").textContent = result.outcome === "switched" ? "phpMyAdmin was updated and health checks passed. The previous copy is retained." : result.outcome === "rolled_back" ? `The switch failed and the previous files were restored. ${result.reason ?? ""}` : `The update needs recovery. ${result.reason ?? ""}`;
+    });
+  });
+  $("phpmyadmin-rollback").addEventListener("click", () => {
+    if (busy) return; const typedPath = confirmedFolder(); if (!typedPath) return;
+    void lifecycleJob("Restoring the previous phpMyAdmin…", async () => { await invoke("phpmyadmin_rollback", { typedPath }); $("phpmyadmin-status").textContent = "The previous phpMyAdmin files were restored. The replaced copy is retained until finalization."; });
+  });
+  $("phpmyadmin-finalize").addEventListener("click", () => {
+    if (busy) return; const deleteOld = ($("phpmyadmin-delete-old") as HTMLInputElement).checked;
+    const typedPath = deleteOld ? confirmedFolder() : ""; if (typedPath === null) return;
+    void lifecycleJob("Finalizing the phpMyAdmin update…", async () => {
+      const result = await invoke<{ deleted: string[]; kept: string[] }>("phpmyadmin_finalize", { typedPath, deleteOld });
+      $("phpmyadmin-status").textContent = result.deleted.length ? `Update finalized; deleted: ${result.deleted.join(", ")}.`
+        : result.kept.length ? `Update finalized; kept: ${result.kept.join(", ")}. Relocate the retained copy before another update.` : "Update finalized. No retained copy remained.";
+    });
+  });
+  $("phpmyadmin-relaunch").addEventListener("click", async () => {
+    if (busy || working) return;
+    try { await invoke("relaunch_elevated"); } catch (e) { error(String(e)); }
   });
   $("phpmyadmin-storage-check").addEventListener("click", async () => {
     if (busy || !preparedVersion) return;
@@ -285,6 +399,9 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     $("phpmyadmin-error").hidden = true;
     const result = $("phpmyadmin-storage-result");
     result.hidden = true;
+    $("phpmyadmin-create-options").hidden = true;
+    ($("phpmyadmin-create-reviewed") as HTMLInputElement).checked = false;
+    ($("phpmyadmin-create-root") as HTMLInputElement).value = "";
     result.replaceChildren();
     $("phpmyadmin-status").textContent = "Checking configuration-storage access with read-only queries…";
     try {
@@ -302,6 +419,11 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
         findings.append(li);
       }
       result.append(findings);
+      if (report.missing_table_sql?.length) {
+        const details = document.createElement("details"); const title = document.createElement("summary"); title.textContent = "Proposed missing-table CREATE statements";
+        const pre = document.createElement("pre"); pre.textContent = report.missing_table_sql.join("\n\n"); details.append(title, pre); result.append(details);
+        $("phpmyadmin-create-options").hidden = false;
+      }
       for (const [label, tables] of [["Missing release tables", report.missing_tables], ["Unreadable release tables", report.unreadable_tables], ["Inactive storage settings", report.inactive_settings]] as const) {
         if (!tables.length) continue;
         const p = document.createElement("p"); p.textContent = `${label}: ${tables.join(", ")}`; result.append(p);
@@ -315,7 +437,22 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
       }
     } finally { if (current === generation) { working = false; setBusy(false); } }
   });
+  $("phpmyadmin-create-tables").addEventListener("click", () => {
+    if (busy || !preparedVersion) return;
+    if (!($("phpmyadmin-create-reviewed") as HTMLInputElement).checked) { error("Review and approve the displayed missing-table CREATE statements first."); return; }
+    const typedPath = ($("phpmyadmin-create-root") as HTMLInputElement).value;
+    const normalize = (s: string) => s.trim().replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+    if (!lifecycle || normalize(typedPath) !== normalize(lifecycle.xampp_root)) { error("Type the XAMPP folder shown in the status to confirm database additions."); $("phpmyadmin-create-root").focus(); return; }
+    const version = preparedVersion; const input = $("phpmyadmin-storage-password") as HTMLInputElement; const password = input.value || null; input.value = "";
+    ($("phpmyadmin-create-root") as HTMLInputElement).value = "";
+    void lifecycleJob("Creating the approved missing storage tables…", async () => {
+      const result = await invoke<StorageReport>("phpmyadmin_create_missing_tables", { version, typedPath, password });
+      $("phpmyadmin-storage-result").hidden = true; $("phpmyadmin-create-options").hidden = true;
+      $("phpmyadmin-status").textContent = result.storage_passed ? "Missing-table creation and SELECT checks passed. Run validation before installing." : "Database additions finished; storage still needs attention. Run the storage check again to review permissions.";
+    });
+  });
   $("phpmyadmin-cancel").addEventListener("click", async () => {
+    if (uncancellable) return;
     ($("phpmyadmin-cancel") as HTMLButtonElement).disabled = true;
     try {
       const asked = await invoke<boolean>("cancel_job");
@@ -332,10 +469,17 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     finally { if (current === generation) setBusy(false); }
   });
   return {
-    onProgress(message: string) { if (working) $("phpmyadmin-status").textContent = message; },
+    onProgress(message: string) {
+      if (working) {
+        $("phpmyadmin-status").textContent = message;
+        if (message.includes("cancellation is now disabled")) { uncancellable = true; ($("phpmyadmin-cancel") as HTMLButtonElement).disabled = true; }
+      }
+    },
     async enter() {
       document.title = "Check phpMyAdmin — XAMPP Migrate";
       $("phpmyadmin-title").focus();
+      try { await refreshLifecycle(); } catch (e) { error(String(e)); }
+      if (lifecycle?.journal || lifecycle?.error) { $("phpmyadmin-lifecycle-title").focus(); setBusy(false); return; }
       await check();
     },
   };

@@ -1326,6 +1326,14 @@ invoke<PhpUpdateStatus>("php_update_status")
   })
   .catch(() => undefined);
 
+invoke<{ journal: { step: string } | null; error: string | null } | null>("phpmyadmin_status")
+  .then(async (status) => {
+    if (!status || (!status.journal && !status.error) || !$("auto-app").hidden || !$("php-app").hidden) return;
+    showMode("phpmyadmin", false);
+    await phpMyAdminUpdate.enter();
+  })
+  .catch(() => undefined);
+
 loadSettings()
   .then(() => refreshWizardSession())
   .catch((e) => {

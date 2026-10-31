@@ -97,6 +97,9 @@ pub fn run_preflight(inputs: &AutopilotInputs, secrets: &Secrets) -> Result<Pref
     if let Some(check) = php_downgrade_check(inputs) {
         checks.push(check);
     }
+    if let Some(message) = crate::phpmyadmin_update::inventory::downgrade_warning(&inputs.production_root, &crate::stage::staged_xampp_root(&inputs.work_root, &inputs.staged_version)) {
+        checks.push(PreflightCheck::new("phpmyadmin_downgrade", "phpMyAdmin version after the upgrade", CheckStatus::Warn, message));
+    }
 
     crate::jobs::check_cancelled()?;
     crate::jobs::report_progress("Measuring the current install to estimate disk space");

@@ -286,6 +286,36 @@ enum PhpMyAdminCommands {
     },
     /// Check configuration-storage SELECT access (optional root password via XAMPP_MIGRATE_DB_PASSWORD)
     StorageCheck { version: String },
+    /// Create only missing storage tables from the pinned release (never ALTER or GRANT)
+    CreateMissingTables { version: String, #[arg(long)] approve: bool, #[arg(long)] confirm_root: String },
+    /// Validate preserved configuration, storage and login before switching
+    Validate {
+        version: String,
+        #[arg(long, default_value_t = 8189)] port: u16,
+        #[arg(long)] allow_skipped_login: bool,
+        #[arg(long)] acknowledge_schema_change: bool,
+    },
+    /// Install an exactly validated preparation (no service restart)
+    Switch {
+        version: String,
+        #[arg(long)] approve: bool,
+        #[arg(long)] confirm_root: String,
+        #[arg(long)] no_auto_rollback: bool,
+    },
+    /// Restore the previous copy, including recovery after an interrupted rename
+    Rollback { #[arg(long)] approve: bool, #[arg(long)] confirm_root: String },
+    /// Recover an interrupted update by restoring the previous copy
+    Recover { #[arg(long)] approve: bool, #[arg(long)] confirm_root: String },
+    /// Archive a finished update; deleting the retained copy requires write approval
+    Finalize { #[arg(long)] delete_old: bool, #[arg(long)] approve: bool, #[arg(long)] confirm_root: Option<String> },
+    /// Show recovery state and preparations whose validation is still current
+    Status,
+    /// Create a credential-free test instance from copied programs and verified original phpMyAdmin
+    TestInstanceCreate {
+        destination: PathBuf,
+        #[arg(long, default_value_t = 8088)] port: u16,
+        #[arg(long, default_value_t = 3307)] db_port: u16,
+    },
     /// Prepare files for review in the work folder; runtime validation is still required
     Prepare {
         version: String,
@@ -296,7 +326,7 @@ enum PhpMyAdminCommands {
 }
 
 #[derive(Clone, clap::ValueEnum)]
-enum PhpMyAdminFix { CookieSecret }
+enum PhpMyAdminFix { CookieSecret, CookieAuth, RetiredSettings }
 
 #[derive(Subcommand)]
 enum PhpMyAdminReleaseCommands {
@@ -1107,10 +1137,55 @@ fn main() -> anyhow::Result<()> {
                 println!("{}", serde_json::to_string_pretty(&report)?);
                 if !report.storage_passed { std::process::exit(2); }
             }
+            PhpMyAdminCommands::CreateMissingTables { version, approve, confirm_root } => {
+                anyhow::ensure!(approve, "creating storage tables requires --approve");
+                let root = cli.xampp_root.clone().map(Ok).unwrap_or_else(xampp_migrate::discover::auto_detect_root)?;
+                let password = std::env::var("XAMPP_MIGRATE_DB_PASSWORD").ok();
+                let report = xampp_migrate::phpmyadmin_update::schema::create_missing(&root, &work_root, &version, &confirm_root, production_writes_allowed(approve), password.as_deref())?;
+                println!("{}", serde_json::to_string_pretty(&report)?);
+                if !report.storage_passed { std::process::exit(2); }
+            }
+            PhpMyAdminCommands::Validate { version, port, allow_skipped_login, acknowledge_schema_change } => {
+                let password = std::env::var("XAMPP_MIGRATE_DB_PASSWORD").ok();
+                let report = xampp_migrate::phpmyadmin_update::validate::validate(xampp_migrate::phpmyadmin_update::validate::ValidateOptions {
+                    xampp_root: cli.xampp_root.as_deref(), work_root: &work_root, version: &version, password: password.as_deref(), port, allow_skipped_login, acknowledge_schema_change,
+                })?;
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            }
+            PhpMyAdminCommands::Switch { version, approve, confirm_root, no_auto_rollback } => {
+                anyhow::ensure!(approve, "switching phpMyAdmin requires --approve");
+                let password = std::env::var("XAMPP_MIGRATE_DB_PASSWORD").ok();
+                let report = xampp_migrate::phpmyadmin_update::switch::switch(xampp_migrate::phpmyadmin_update::switch::SwitchOptions {
+                    xampp_root: cli.xampp_root.as_deref(), work_root: &work_root, version: &version, password: password.as_deref(),
+                    typed_path: &confirm_root, allow_production_writes: production_writes_allowed(approve), auto_rollback: !no_auto_rollback,
+                })?;
+                println!("{}", serde_json::to_string_pretty(&report)?);
+                if report.outcome != "switched" { std::process::exit(2); }
+            }
+            PhpMyAdminCommands::Rollback { approve, confirm_root } | PhpMyAdminCommands::Recover { approve, confirm_root } => {
+                anyhow::ensure!(approve, "recovering/rolling back phpMyAdmin requires --approve");
+                let status = xampp_migrate::phpmyadmin_update::switch::status(cli.xampp_root.as_deref(), &work_root)?;
+                let report = xampp_migrate::phpmyadmin_update::switch::rollback(&status.xampp_root, &work_root, &confirm_root, production_writes_allowed(approve))?;
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            }
+            PhpMyAdminCommands::Finalize { delete_old, approve, confirm_root } => {
+                anyhow::ensure!(!delete_old || approve, "deleting retained phpMyAdmin needs --approve and --confirm-root");
+                let status = xampp_migrate::phpmyadmin_update::switch::status(cli.xampp_root.as_deref(), &work_root)?;
+                let report = xampp_migrate::phpmyadmin_update::switch::finalize(&status.xampp_root, &work_root, confirm_root.as_deref().unwrap_or(""), production_writes_allowed(approve), delete_old)?;
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            }
+            PhpMyAdminCommands::Status => println!("{}", serde_json::to_string_pretty(&xampp_migrate::phpmyadmin_update::switch::status(cli.xampp_root.as_deref(), &work_root)?)?),
+            PhpMyAdminCommands::TestInstanceCreate { destination, port, db_port } => {
+                let source = cli.xampp_root.clone().map(Ok).unwrap_or_else(xampp_migrate::discover::auto_detect_root)?;
+                let report = xampp_migrate::phpmyadmin_update::test_instance::create(&source, &destination, &work_root, port, db_port)?;
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            }
             PhpMyAdminCommands::Prepare { version, offline, fix, allow_unsupported_php } => {
                 let report = xampp_migrate::phpmyadmin_update::prepare::prepare(xampp_migrate::phpmyadmin_update::prepare::PrepareOptions {
                     xampp_root: cli.xampp_root.as_deref(), work_root: &work_root, version: &version, offline,
                     fix_cookie_secret: fix.iter().any(|f| matches!(f, PhpMyAdminFix::CookieSecret)), allow_unsupported_php,
+                    fix_cookie_auth: fix.iter().any(|f| matches!(f, PhpMyAdminFix::CookieAuth)),
+                    fix_retired_settings: fix.iter().any(|f| matches!(f, PhpMyAdminFix::RetiredSettings)),
                 })?;
                 println!("{}", serde_json::to_string_pretty(&report)?);
                 if !report.ready_to_switch { std::process::exit(2); }
@@ -1723,6 +1798,10 @@ mod component_cli_tests {
 
     #[test]
     fn phpmyadmin_preparation_only_accepts_implemented_explicit_fixes() {
+        assert!(Cli::try_parse_from(["xampp-migrate", "phpmyadmin", "switch", "5.2.3", "--approve"]).is_err());
+        assert!(Cli::try_parse_from(["xampp-migrate", "phpmyadmin", "recover", "--approve"]).is_err());
+        assert!(matches!(Cli::try_parse_from(["xampp-migrate", "phpmyadmin", "validate", "5.2.3"]).unwrap().command,
+            Commands::PhpMyAdmin { command: PhpMyAdminCommands::Validate { allow_skipped_login: false, acknowledge_schema_change: false, port: 8189, .. } }));
         assert!(matches!(Cli::try_parse_from(["xampp-migrate", "phpmyadmin", "storage-check", "5.2.3"]).unwrap().command,
             Commands::PhpMyAdmin { command: PhpMyAdminCommands::StorageCheck { .. } }));
         assert!(Cli::try_parse_from(["xampp-migrate", "phpmyadmin", "storage-check", "5.2.3", "--password", "secret"]).is_err());

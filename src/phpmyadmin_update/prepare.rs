@@ -1,5 +1,5 @@
-//! File preparation only. Runtime/storage/login validation must still be
-//! implemented before any prepared folder can be eligible for a live switch.
+//! File preparation and opt-in literal fixes. Combined validation is separate;
+//! a file-preparation marker alone never permits a live switch.
 use super::{artifact, config, inventory};
 use crate::component_version::{range_contains, ComponentVersion};
 use crate::error::{MigrateError, Result};
@@ -14,10 +14,12 @@ pub struct PrepareOptions<'a> {
     pub version: &'a str,
     pub offline: bool,
     pub fix_cookie_secret: bool,
+    pub fix_cookie_auth: bool,
+    pub fix_retired_settings: bool,
     pub allow_unsupported_php: bool,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 pub struct PrepareReport {
     pub from_version: String,
     pub target_version: String,
@@ -57,6 +59,10 @@ pub struct PreparedMarker {
     pub ready_to_switch: bool,
     pub website_php: String,
     pub unsupported_php_confirmed: bool,
+    /// Old preparations must be repeated: runtime validation cannot waive
+    /// missing baselines, modified vendor files or other preparation blockers.
+    #[serde(default)]
+    pub validation_eligible: bool,
 }
 
 impl PreparedMarker {
@@ -123,6 +129,11 @@ pub(crate) fn verified_preparation(
     Ok((marker, pin))
 }
 
+pub(crate) fn review_path(work: &Path, version: &str) -> Result<PathBuf> {
+    artifact::archive_name(version)?;
+    artifact::work_path(work, &format!("phpmyadmin-prepared/phpMyAdmin-{version}.review.json"))
+}
+
 pub fn prepare(options: PrepareOptions<'_>) -> Result<PrepareReport> {
     crate::jobs::check_cancelled()?;
     let root = crate::php_update::inventory::resolve_xampp_root(options.xampp_root)?;
@@ -136,6 +147,9 @@ pub fn prepare(options: PrepareOptions<'_>) -> Result<PrepareReport> {
         options.work_root,
         crate::component_swap::Component::PhpMyAdmin,
     )?;
+    if super::switch::journal_path(options.work_root).exists() {
+        return Err(MigrateError::GateBlocked("finalize or recover the current phpMyAdmin update before preparing another".into()));
+    }
     let php = crate::php_update::inventory::run_php_check(Some(&root), options.work_root)?;
     let website_php = php.website_php.ok_or_else(|| {
         MigrateError::GateBlocked(
@@ -202,7 +216,7 @@ fn key(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/").to_lowercase()
 }
 
-fn persistent_inventory(root: &Path) -> Result<FileInventory> {
+pub(crate) fn persistent_inventory(root: &Path) -> Result<FileInventory> {
     let mut files = Vec::new();
     let walker = walkdir::WalkDir::new(root)
         .min_depth(1)
@@ -451,12 +465,14 @@ fn build(
                 "Some local files collide with the new release's files and were not carried over.",
             ));
         }
-        let config = if options.fix_cookie_secret {
+        if options.fix_cookie_secret || options.fix_cookie_auth || options.fix_retired_settings {
             let backup = artifact::work_path(
                 options.work_root,
                 &format!("phpmyadmin-prepared/phpMyAdmin-{version}.config-original.php"),
             )?;
             crate::safety_io::atomic_write(&backup, original_config.as_bytes())?;
+        }
+        let mut config = if options.fix_cookie_secret {
             report.applied_fixes.push("cookie-secret".into());
             report
                 .findings
@@ -470,6 +486,18 @@ fn build(
         } else {
             original_config.clone()
         };
+        if options.fix_cookie_auth {
+            config = config::rewrite(&config, &[(true, "auth_type", config::Literal::Text("cookie".into())), (true, "user", config::Literal::Text(String::new())), (true, "password", config::Literal::Text(String::new()))]).map_err(|e| MigrateError::GateBlocked(e.to_string()))?;
+            report.applied_fixes.push("cookie-auth".into());
+            report.findings.retain(|f| !f.message.starts_with("phpMyAdmin logs in automatically"));
+            report.findings.push(finding(inventory::Level::Warning, "The prepared copy now requires cookie login. Its configured user/password were cleared; you will need a database password to log in."));
+        }
+        if options.fix_retired_settings {
+            let defaults = std::fs::read_to_string(raw.extracted_dir.join("libraries/config.default.php"))?;
+            let (fixed, keys) = config::comment_retired(&config, &defaults).map_err(|e| MigrateError::GateBlocked(e.to_string()))?;
+            config = fixed;
+            if !keys.is_empty() { report.applied_fixes.push("retired-settings".into()); report.findings.push(finding(inventory::Level::Warning, &format!("Settings absent from the target's defaults were commented out: {}. Review these changes before installing.", keys.join(", ")))); }
+        }
         let parsed_config =
             config::Config::parse(&config).map_err(|e| MigrateError::GateBlocked(e.to_string()))?;
         if parsed_config
@@ -504,7 +532,8 @@ fn build(
                 "installed phpMyAdmin changed while preparing; try again".into(),
             ));
         }
-        report.findings.push(finding(inventory::Level::Blocker, "Files are prepared for review only. Test-Apache, configuration-storage and login validation must finish before switching can be offered."));
+        let validation_eligible = !report.findings.iter().any(|f| matches!(f.level, inventory::Level::Blocker));
+        report.findings.push(finding(inventory::Level::Blocker, "Files are prepared for review only. Run validation before switching."));
         let marker = PreparedMarker {
             schema_version: 1,
             xampp_root: root.to_owned(),
@@ -517,6 +546,7 @@ fn build(
             ready_to_switch: false,
             website_php: website_php.into(),
             unsupported_php_confirmed: report.unsupported_php_confirmed,
+            validation_eligible,
         };
         crate::jobs::check_cancelled()?;
         // Publish files and a deliberately non-ready marker; live switching is absent.
@@ -541,6 +571,7 @@ fn build(
             std::fs::remove_dir_all(old)?;
         }
         report.files_prepared = true;
+        crate::safety_io::atomic_write(&review_path(options.work_root, version)?, &serde_json::to_vec_pretty(&report)?)?;
         crate::safety_io::atomic_write(&report_path, &serde_json::to_vec_pretty(&report)?)?;
         Ok(())
     })();

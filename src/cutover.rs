@@ -160,6 +160,9 @@ pub fn run_gates_scoped(opts: &CutoverOptions, scope: GateScope) -> Result<Cutov
     let mut checks = Vec::new();
     let staged = staged_xampp_root(&opts.work_root, &opts.staged_version);
 
+    if let Some(message) = crate::phpmyadmin_update::inventory::downgrade_warning(&opts.production_root, &staged) {
+        push(&mut checks, "phpMyAdmin version after the full upgrade", CheckStatus::Review, message);
+    }
     if opts.production_root.is_dir() {
         push(&mut checks, "Production root", CheckStatus::Pass, opts.production_root.display().to_string());
     } else {

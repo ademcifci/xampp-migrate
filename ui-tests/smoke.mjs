@@ -1484,6 +1484,97 @@ async function testComponentChooserAndPhpMyAdmin(browser) {
   await page.close();
 }
 
+async function phpMyAdminLifecycleMock(cmd, args, state) {
+  const journal = (step) => ({ step, from_version: "5.2.1", to_version: "5.2.3", message: null });
+  switch (cmd) {
+    case "get_settings": return { work_root: "D:\\fixture-work", xampp_root: "D:\\fixture", staged_version: "8.2.12", rollback_root: "", backup_databases: [], backup_exclude_databases: [], service_backup_names: [] };
+    case "cutover_wizard_list_steps": return [];
+    case "plugin:event|listen": if (args.event === "job-progress") state.progressHandler = args.handler; return 1;
+    case "component_versions": return { php: "8.2.12", mariadb: "10.4.32", phpmyadmin: "5.2.1" };
+    case "phpmyadmin_status": return { xampp_root: "D:\\fixture", installed_version: state.journal?.step === "switched" ? "5.2.3" : "5.2.1", journal: state.journal ?? null, ready_versions: state.ready ? ["5.2.3"] : [], ready_warnings: state.ready ? ["Review the configuration findings."] : [], previous_dir: state.journal ? "D:\\fixture\\phpMyAdmin-previous-fixture" : null, error: state.corrupt ? "recovery journal unreadable" : null };
+    case "phpmyadmin_check": return { installed_version: "5.2.1", website_php: "8.2.12", latest_compatible_version: "5.2.3", metadata_recorded: "2026-10-31", configuration_supported: true, configuration: null, findings: [] };
+    case "phpmyadmin_list_releases": return { recorded: "2026-10-31", releases: [{ version: "5.2.3", php_versions: ">=7.2,<8.4", mysql_versions: ">=5.5", date: "2025-10-08", pinned: true }] };
+    case "phpmyadmin_prepare": return { from_version: "5.2.1", target_version: "5.2.3", prepared_dir: "D:\\fixture-work\\prepared", baseline_verified: true, files_prepared: true, ready_to_switch: false, storage_sql_changed: false, applied_fixes: [], carried_over: [], local_patches: [], locally_removed: [], left_behind: [], collisions: [], added_storage_tables: [], findings: [] };
+    case "phpmyadmin_validate":
+      state.lastValidation = args;
+      if (state.failValidation) throw "source files changed; validate again";
+      state.ready = true;
+      return { ready_to_switch: true };
+    case "phpmyadmin_storage_check": return { storage_configured: true, storage_checked: true, storage_passed: !state.showMissing, control_user_checked: true, checked_tables: 19, database_version: "10.4.32", missing_tables: state.showMissing ? ["pma__bookmark"] : [], unreadable_tables: [], inactive_settings: [], findings: [], missing_table_sql: state.showMissing ? ["CREATE TABLE IF NOT EXISTS `phpmyadmin`.`pma__bookmark` (id INT);"] : [] };
+    case "phpmyadmin_create_missing_tables": state.lastCreate = args; state.showMissing = false; return { storage_passed: true };
+    case "phpmyadmin_switch":
+      state.lastSwitch = args;
+      if (state.refuseSwitch) throw "validation is stale";
+      if (state.holdSwitch) {
+        window.__callbacks?.[state.progressHandler]?.({ event: "job-progress", id: 1, payload: "Switching phpMyAdmin folders; cancellation is now disabled" });
+        while (!state.releaseSwitch) await new Promise((r) => setTimeout(r, 25));
+      }
+      state.ready = false;
+      state.journal = journal(state.failSwitch ? "rolled_back" : "switched");
+      return { outcome: state.failSwitch ? "rolled_back" : "switched", reason: state.failSwitch ? "HTTP health failed" : null, journal: state.journal };
+    case "phpmyadmin_rollback": state.lastRollback = args; state.journal = journal("rolled_back"); return state.journal;
+    case "phpmyadmin_finalize": state.lastFinalize = args; state.journal = null; state.ready = false; return { deleted: args.deleteOld ? ["D:\\fixture\\old"] : [], kept: args.deleteOld ? [] : ["D:\\fixture\\old"] };
+    default: return null;
+  }
+}
+
+async function testPhpMyAdminLifecycle(browser) {
+  console.log("phpMyAdmin lifecycle: validate, confirm, switch, rollback, finalize and recovery");
+  const page = await browser.newPage({ viewport: { width: 1000, height: 1000 } });
+  await withMockedTauri(page, phpMyAdminLifecycleMock, {});
+  await page.goto(BASE_URL, { waitUntil: "networkidle" });
+  await page.click("#mode-parts"); await page.click("#mode-phpmyadmin"); await page.waitForTimeout(200);
+  await page.click("#phpmyadmin-releases button[data-artifact-action='prepare']"); await page.waitForTimeout(200);
+  await page.evaluate(() => { window.__mockState.showMissing = true; });
+  await page.click("#phpmyadmin-storage-check"); await page.waitForTimeout(200);
+  check("missing-table creation shows reviewable CREATE statements", await page.isVisible("#phpmyadmin-create-options") && (await page.textContent("#phpmyadmin-storage-result")).includes("CREATE TABLE IF NOT EXISTS"));
+  await page.click("#phpmyadmin-create-tables");
+  check("schema changes require explicit review", await page.evaluate(() => !window.__mockState.lastCreate));
+  await page.check("#phpmyadmin-create-reviewed"); await page.fill("#phpmyadmin-create-root", "wrong"); await page.click("#phpmyadmin-create-tables");
+  check("schema changes require the correct folder", await page.evaluate(() => !window.__mockState.lastCreate));
+  await page.fill("#phpmyadmin-create-root", "D:\\fixture"); await page.fill("#phpmyadmin-storage-password", "schema-fixture-pass"); await page.click("#phpmyadmin-create-tables"); await page.waitForTimeout(200);
+  check("schema creation sends transient credentials only after review and confirmation", await page.evaluate(() => window.__mockState.lastCreate.typedPath === "D:\\fixture" && window.__mockState.lastCreate.password === "schema-fixture-pass") && await page.inputValue("#phpmyadmin-storage-password") === "");
+  await page.fill("#phpmyadmin-storage-password", "validation-fixture-pass");
+  await page.click("#phpmyadmin-validate"); await page.waitForTimeout(250);
+  check("validation password is transient and skipping is explicit", await page.inputValue("#phpmyadmin-storage-password") === "" && await page.evaluate(() => window.__mockState.lastValidation.password === "validation-fixture-pass" && !window.__mockState.lastValidation.allowSkippedLogin));
+  check("validated update offers installation and shows warnings", await page.isVisible("#phpmyadmin-switch") && (await page.textContent("#phpmyadmin-validation-warnings")).includes("configuration findings"));
+  await page.click("#phpmyadmin-switch");
+  check("unreviewed switch is refused without invoking backend", (await page.textContent("#phpmyadmin-error")).includes("Review the preparation") && await page.evaluate(() => !window.__mockState.lastSwitch));
+  await page.check("#phpmyadmin-switch-reviewed"); await page.fill("#phpmyadmin-confirm-root", "wrong"); await page.click("#phpmyadmin-switch");
+  check("wrong folder cannot switch", (await focusedId(page)) === "phpmyadmin-confirm-root" && await page.evaluate(() => !window.__mockState.lastSwitch));
+  await page.fill("#phpmyadmin-confirm-root", "D:\\fixture"); await page.fill("#phpmyadmin-switch-password", "switch-fixture-pass");
+  await page.evaluate(() => { window.__mockState.holdSwitch = true; });
+  await page.click("#phpmyadmin-switch"); await page.waitForTimeout(120);
+  check("switch clears password and folder, and disables cancellation past renames", await page.inputValue("#phpmyadmin-switch-password") === "" && await page.inputValue("#phpmyadmin-confirm-root") === "" && await page.isDisabled("#phpmyadmin-cancel"));
+  check("switch has automatic rollback enabled", await page.evaluate(() => window.__mockState.lastSwitch.autoRollback && window.__mockState.lastSwitch.typedPath === "D:\\fixture"));
+  await page.evaluate(() => { window.__mockState.releaseSwitch = true; }); await page.waitForTimeout(250);
+  check("finished update offers rollback and finalize", await page.isVisible("#phpmyadmin-rollback") && await page.isVisible("#phpmyadmin-finalize") && (await page.textContent("#phpmyadmin-lifecycle-title")).includes("updated"));
+  check("retained copy deletion defaults off", !(await page.isChecked("#phpmyadmin-delete-old")));
+  await page.fill("#phpmyadmin-confirm-root", "D:\\fixture"); await page.click("#phpmyadmin-rollback"); await page.waitForTimeout(250);
+  check("rollback reports restored files and keeps finalization", (await page.textContent("#phpmyadmin-lifecycle-title")).includes("restored") && await page.isHidden("#phpmyadmin-rollback") && await page.isVisible("#phpmyadmin-finalize"));
+  await page.check("#phpmyadmin-delete-old"); await page.click("#phpmyadmin-finalize");
+  check("deletion needs the typed folder again", await page.evaluate(() => !window.__mockState.lastFinalize));
+  await page.fill("#phpmyadmin-confirm-root", "D:\\fixture"); await page.click("#phpmyadmin-finalize"); await page.waitForTimeout(250);
+  check("finalization deletes only when explicitly ticked and clears lifecycle", await page.evaluate(() => window.__mockState.lastFinalize.deleteOld) && await page.isHidden("#phpmyadmin-lifecycle"));
+  await page.close();
+
+  const recovery = await browser.newPage({ viewport: { width: 1000, height: 900 } });
+  await withMockedTauri(recovery, phpMyAdminLifecycleMock, { journal: { step: "old_moved_aside", from_version: "5.2.1", to_version: "5.2.3", message: "interrupted" } });
+  await recovery.goto(BASE_URL, { waitUntil: "networkidle" }); await recovery.waitForTimeout(200);
+  check("interrupted phpMyAdmin update reopens automatically", await recovery.isVisible("#phpmyadmin-app") && (await recovery.textContent("#phpmyadmin-lifecycle-title")).includes("Recover"));
+  check("unfinished update cannot be finalized or re-prepared", await recovery.isHidden("#phpmyadmin-finalize-options") && await recovery.isDisabled("#phpmyadmin-check"));
+  await recovery.fill("#phpmyadmin-confirm-root", "D:\\fixture"); await recovery.click("#phpmyadmin-rollback"); await recovery.waitForTimeout(250);
+  await recovery.click("#phpmyadmin-finalize"); await recovery.waitForTimeout(250);
+  check("recovered update can finalize while retaining its failed copy", await recovery.evaluate(() => window.__mockState.lastFinalize.deleteOld === false));
+  await recovery.close();
+  const failed = await browser.newPage({ viewport: { width: 1000, height: 900 } });
+  await withMockedTauri(failed, phpMyAdminLifecycleMock, { ready: true, failSwitch: true });
+  await failed.goto(BASE_URL, { waitUntil: "networkidle" }); await failed.click("#mode-parts"); await failed.click("#mode-phpmyadmin"); await failed.waitForTimeout(200);
+  await failed.check("#phpmyadmin-switch-reviewed"); await failed.fill("#phpmyadmin-confirm-root", "D:\\fixture"); await failed.click("#phpmyadmin-switch"); await failed.waitForTimeout(200);
+  check("failed switch distinguishes restored files from installation success", (await failed.textContent("#phpmyadmin-status")).includes("switch failed") && (await failed.textContent("#phpmyadmin-lifecycle-title")).includes("restored"));
+  await failed.close();
+}
+
 // Mock for the PHP update pages after the check. State drives it: `journal`
 // (the switch journal), `pinned`, `elevated`, and switches that make a call
 // wait (`holdPrepare`, `holdSwitch`) or fail (`refuseSwitch`).
@@ -2187,6 +2278,7 @@ async function main() {
       await testAutoRollbackAndRecovery(browser);
       await testPhpCheck(browser);
       await testComponentChooserAndPhpMyAdmin(browser);
+      await testPhpMyAdminLifecycle(browser);
       await testPhpUpdateFlow(browser);
       await testPhpUpdateStopsAndRecovery(browser);
       await testHttps(browser);

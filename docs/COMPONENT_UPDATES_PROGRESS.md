@@ -8,7 +8,70 @@ production XAMPP switch, service operation, database query or production HTTP pr
 was performed. The workspace suite uses its private certificate test store,
 not Trusted Root.
 
-## Available now
+## Current status: phpMyAdmin implemented end to end
+
+The CLI and GUI now cover the full supported-layout flow. Read the
+[user guide](PHPMYADMIN_UPDATE_GUIDE.md) for exact commands, permissions and
+manual-review cases. The implementation adds:
+
+- Preserved-configuration runtime validation in a disposable copy, cookie-store
+  and CSRF/session-token login, same-origin redirects/actions, bounded responses,
+  CSS/JS checks and PHP error-log checks. Control storage and ZeroConf writes are
+  disabled in that copy; credentials/cookies/tokens are not persisted in reports.
+- A per-version preparation review and combined validation record bound to
+  source/prepared files, the release pin, review and Apache/PHP/config hashes.
+  Old preparation markers without eligibility must be recreated. Standalone
+  web/storage checks do not authorize installation.
+- Opt-in cookie-auth/secret fixes and commenting unknown/retired settings.
+  Missing-table checks show the pinned CREATE statements. Explicitly approved,
+  typed-root/root-authenticated creation runs only missing `CREATE TABLE IF NOT
+  EXISTS` statements. It never creates databases/users or changes grants/columns.
+- Verified incoming copies and a journal saved before copying/renaming, HTTP/login
+  health before/after, automatic rollback, recovery that reconciles crash windows,
+  explicit finalization and optional retained-copy deletion. No service restart.
+  Reparse/ambiguous recovery paths fail closed. Retained copies are private to the
+  installation rather than its web tree; active Apache include/path mappings are
+  checked without treating unused original templates as active configuration.
+- Ready/install/finished/rollback/finalize/recovery GUI states with typed-root and
+  review confirmations, transient passwords and cancellation disabled after the
+  first rename. Startup reopens an unfinished or unfinalized phpMyAdmin update.
+- A credential-free test-instance creator with copied programs and a verified
+  original release. It copies no source sites/phpMyAdmin credentials/database
+  data. Test Apache ignores inherited PHP ini-scan and password environment vars.
+- Warnings in audit/full-upgrade pre-flight/gates when an already staged XAMPP
+  would replace the current phpMyAdmin with an older version.
+
+| Milestone | Current result |
+|---|---|
+| N0 supported-runtime research | Official 5.2.1/5.2.3 SQL comparison, cookie protocol and warm-opcache swap qualified locally; PHP 8.4/8.5 research remains separate |
+| N1–N2 checks/shared helpers/trusted releases | Implemented and regression-tested; MariaDB-specific shared work remains for that mode |
+| N3 preparation/config/storage/login validation | Implemented, including explicit missing-table fixes and combined readiness |
+| N4 switching/recovery/rollback/finalize | Implemented; rename crash windows and forced failures covered |
+| N5 GUI | Implemented; real frontend with mocked IPC plus separate real backend-stack qualification |
+| N6 Windows VM/installer acceptance | Pending, as previously deferred; no installer produced in this change |
+
+Local qualification uses official releases plus copied Apache/PHP/MariaDB
+programs, fresh stock database templates, synthetic rows/credentials/grants and
+random loopback ports. It exercises cookie/config auth, file-tamper refusal,
+installation, warm opcache, an interrupted journal after completed renames,
+rollback/finalization and explicit creation of 19 missing fixture storage tables.
+Source program/template hashes are checked before/after, and all fixture servers
+and folders are cleaned up. The separate storage qualification covers custom
+table names, missing tables, SELECT denial and wrong/special-character passwords.
+No production database data/services/HTTP endpoint, hosts file or Trusted Root
+was changed by these qualifications.
+
+**Requested stop point:** phpMyAdmin is implemented; update docs and stop.
+MariaDB updating remains planned and was not started. Windows VM/release
+qualification and unsupported-runtime research are future work when requested.
+
+## Historical implementation increments
+
+The following sections record the earlier increments and their limitations at
+the time. The completion status above and the user guide supersede their old
+"not yet available"/"next" statements.
+
+### Initial available scope
 
 - The first chooser keeps five cards. **Update part of XAMPP** opens PHP,
   MariaDB and phpMyAdmin cards, with installed versions read in the background.
@@ -255,23 +318,22 @@ release (5.2.3), verified the source tree was unchanged and checked the prepared
 manifest. The two `sql/create_tables.sql` files were byte-identical and there
 were no added table definitions. This has not compared the user's real install.
 
-N0 is **incomplete**: compare the user's installed 5.2.1 with its verified official
-archive; investigate PHP 8.4/8.5 notices, opcache after a
-folder rename, and the cookie-login protocol on disposable instances. All
-runtime research is deferred, including the deliberate MariaDB M0 backup read.
+Remaining N0 research: PHP 8.4/8.5 notices and direct acceptance of the user's
+installation. The cookie exchange and warm opcache with timestamp revalidation
+have now been qualified on disposable instances. The deliberate MariaDB M0
+backup read remains deferred. Normal preparation performs the verified old-file
+comparison when the operator uses the feature; no production prepare/switch was
+performed as a development test.
 
 The N2 current-target pin/download pipeline is implemented in CLI and GUI.
 Verified archived-baseline retrieval and N3 file preparation are implemented.
-Next: qualify N3's isolated page checker on disposable Apache, then validate
-the preserved configuration and authenticated login, integrate storage evidence
-and remaining schema/fix handling, alongside
-the remaining N1/N0 prerequisites. Then
-N4 journaled switching, rollback and finalize, and the remaining GUI pages.
-Check results do not yet prove installed vendor-file integrity or database login.
-The original plans remain authoritative for scope and explicit opt-ins.
+N3–N5 are now implemented as described in the completion section. Read-only
+inspection alone still does not prove vendor integrity or login: preparation
+and combined validation provide those later gates. Explicit opt-ins remain
+required for configuration fixes, schema additions and installation.
 
-Shared work still outstanding: MariaDB `DbControl`/test instances, staged
-component downgrade guards, and adopting the shared helpers in future modes.
+Shared work still outstanding: MariaDB `DbControl`/test instances, MariaDB
+data/program downgrade blockers, and adopting shared helpers in that future mode.
 The full MariaDB update flow has not been implemented.
 
 ## Validation status
@@ -279,6 +341,13 @@ The full MariaDB update flow has not been implemented.
 Passed: `cargo test --workspace`,
 `cargo clippy --workspace --all-targets -- -D warnings`, `npm.cmd run build`,
 `npm.cmd run test:ui`, packaging regression, and `git diff --check`.
+
+The complete real-stack qualification passed for cookie/config authentication,
+warm-opcache installation, file-tamper refusal, interrupted-journal recovery,
+rollback/finalization and creation of all 19 missing fixture storage tables.
+The initial complete flow took about 10 minutes here; the extended storage-fix
+run took about 13 minutes. Vendor program/template hashes matched afterward;
+the disposable Apache/database processes and directories were cleaned up.
 
 Added parser, secret-redaction, release-identity, journal-gate, alias and backup
 exclusion regression coverage. Updated existing PHP smoke navigation and added
@@ -305,6 +374,7 @@ cargo test -p xampp-migrate --lib official_release_can_be_pinned_downloaded_and_
 cargo test -p xampp-migrate --lib official_archived_baseline_is_verified_without_creating_an_update_pin -- --ignored
 cargo test -p xampp-migrate --lib official_archives_prepare_against_a_disposable_install_without_changing_source_files -- --ignored
 cargo test -p xampp-migrate --lib real_php_storage_probe_qualifies_select_missing_denied_and_bad_credentials_on_a_disposable_database -- --ignored
+cargo test -p xampp-migrate --lib complete_phpmyadmin_update_qualifies_real_apache_login_swap_crash_recovery_and_config_auth -- --ignored --nocapture
 ```
 
 The storage qualification requires `XAMPP_MIGRATE_TEST_VENDOR_ROOT` pointing to

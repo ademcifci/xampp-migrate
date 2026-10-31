@@ -3,10 +3,10 @@
 use super::{config::Config, release};
 use crate::component_version::{range_contains, ComponentVersion};
 use crate::error::Result;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Level {
     Blocker,
@@ -14,7 +14,7 @@ pub enum Level {
     Info,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 pub struct Finding {
     pub level: Level,
     pub message: String,
@@ -158,6 +158,9 @@ pub fn inspect(root: &Path, website_php: Option<&str>) -> Result<CheckReport> {
     if !has_stock_alias(root)? {
         report.add(Level::Blocker, "Expected one Alias /phpmyadmin pointing at this install's phpMyAdmin folder. Custom or duplicate aliases need manual review.");
     }
+    if !backup_location_is_private(root)? {
+        report.add(Level::Blocker, "Apache exposes the XAMPP root or uses dynamic filesystem aliases. Previous/failed phpMyAdmin copies could be reachable; review those mappings before an automatic update.");
+    }
     let config_text = std::fs::read_to_string(folder.join("config.inc.php"));
     match config_text {
         Ok(text) => match Config::parse(&text) {
@@ -288,6 +291,55 @@ pub fn installed_version(root: &Path) -> Option<String> {
     Some(version.to_owned())
 }
 
+pub fn downgrade_warning(current: &Path, incoming: &Path) -> Option<String> {
+    let installed = installed_version(current)?; let bundled = installed_version(incoming)?;
+    if ComponentVersion::parse_release(&bundled)? >= ComponentVersion::parse_release(&installed)? { return None; }
+    Some(format!("This install runs phpMyAdmin {installed}, but the staged XAMPP includes {bundled}. A full upgrade would replace it with the older release; update phpMyAdmin again afterwards or use a different archive."))
+}
+
+fn backup_location_is_private(root: &Path) -> Result<bool> {
+    let root = crate::safety_io::normalized(root)?;
+    let apache = root.join("apache");
+    let re = regex::Regex::new(r#"(?i)^\s*(DocumentRoot|Alias|ScriptAlias)\s+(?:"([^"]*)"|(\S+))(?:\s+(?:"([^"]*)"|(\S+)))?"#).unwrap();
+    let include = regex::Regex::new(r#"(?i)^\s*(IncludeOptional|Include)\s+(?:"([^"]+)"|(\S+))"#).unwrap();
+    let server_root = regex::Regex::new(r#"(?i)^\s*(Define\s+SRVROOT|ServerRoot)\s+(?:"([^"]+)"|(\S+))"#).unwrap();
+    let mut srvroot_defined = false;
+    let mut pending = vec![(apache.join("conf/httpd.conf"), false)];
+    let mut seen = std::collections::BTreeSet::new();
+    while let Some((path, optional)) = pending.pop() {
+        if !path.exists() { if optional { continue; } return Ok(false); }
+        if !seen.insert(crate::safety_io::normalized(&path)?) { continue; }
+        if seen.len() > 64 || std::fs::symlink_metadata(&path)?.file_type().is_symlink() { return Ok(false); }
+        for line in std::fs::read_to_string(&path)?.lines().filter(|l| !l.trim_start().starts_with('#')) {
+            if let Some(cap) = server_root.captures(line) {
+                let value = cap.get(2).or_else(|| cap.get(3)).unwrap().as_str();
+                if !value.contains("${") && crate::safety_io::normalized(Path::new(value))? != crate::safety_io::normalized(&apache)? { return Ok(false); }
+                if cap[1].to_ascii_lowercase().starts_with("define") { if value.contains("${") { return Ok(false); } srvroot_defined = true; }
+            }
+            if line.contains("${SRVROOT}") && !srvroot_defined { return Ok(false); }
+            let line = line.replace("${SRVROOT}", &apache.to_string_lossy().replace('\\', "/"));
+            let lower = line.trim_start().to_ascii_lowercase();
+            if ["aliasmatch ", "scriptaliasmatch ", "virtualdocumentroot ", "virtualscriptalias "].iter().any(|p| lower.starts_with(p)) { return Ok(false); }
+            if let Some(cap) = include.captures(&line) {
+                let value = cap.get(2).or_else(|| cap.get(3)).unwrap().as_str();
+                if value.contains(['*', '?']) || value.contains("${") { return Ok(false); }
+                let path = Path::new(value); let path = if path.is_absolute() { path.to_owned() } else { apache.join(path) };
+                pending.push((path, cap[1].eq_ignore_ascii_case("IncludeOptional")));
+            }
+            if let Some(cap) = re.captures(&line) {
+                let path = if cap[1].eq_ignore_ascii_case("documentroot") { cap.get(2).or_else(|| cap.get(3)) } else { cap.get(4).or_else(|| cap.get(5)) };
+                if let Some(path) = path {
+                    let path = Path::new(path.as_str());
+                    if path.to_string_lossy().contains("${") { return Ok(false); }
+                    let path = if path.is_absolute() { path.to_owned() } else { root.join("apache").join(path) };
+                    if root.starts_with(crate::safety_io::normalized(&path)?) { return Ok(false); }
+                }
+            }
+        }
+    }
+    Ok(true)
+}
+
 fn has_stock_alias(root: &Path) -> Result<bool> {
     let re = regex::Regex::new(
         r#"(?i)^\s*Alias\s+(?:"([^"]+)"|(\S+))\s+(?:"([^"]+)"|(\S+))\s*(?:#.*)?$"#,
@@ -356,11 +408,21 @@ mod tests {
             root.to_string_lossy().replace('\\', "/")
         );
         std::fs::write(&conf, &alias).unwrap();
+        std::fs::write(root.join("apache/conf/httpd.conf"), "Include conf/extra/httpd-xampp.conf\n").unwrap();
         let report = inspect(&root, Some("8.2.12")).unwrap();
         assert!(report.configuration_supported);
         assert!(report.configuration.as_ref().unwrap().password_set);
         let json = serde_json::to_string(&report).unwrap();
         assert!(!json.contains("TOP_SECRET"));
+        std::fs::create_dir_all(root.join("apache/conf/original")).unwrap();
+        std::fs::write(root.join("apache/conf/original/httpd.conf"), format!("DocumentRoot \"{}\"\nAliasMatch .* \"{}\"", root.display(), root.display())).unwrap();
+        assert!(inspect(&root, Some("8.2.12")).unwrap().configuration_supported, "unloaded original templates must not become active path mappings");
+        std::fs::write(root.join("apache/conf/httpd.conf"), format!("Include conf/extra/httpd-xampp.conf\nDocumentRoot \"{}\"\n", root.display())).unwrap();
+        assert!(!inspect(&root, Some("8.2.12")).unwrap().configuration_supported);
+        std::fs::write(root.join("apache/conf/httpd.conf"), "Include conf/extra/httpd-xampp.conf\n").unwrap();
+        let incoming = root.join("incoming-fixture"); std::fs::create_dir_all(incoming.join("phpMyAdmin")).unwrap();
+        std::fs::write(incoming.join("phpMyAdmin/package.json"), r#"{"version":"5.2.0"}"#).unwrap(); assert!(downgrade_warning(&root, &incoming).is_some());
+        std::fs::write(incoming.join("phpMyAdmin/package.json"), r#"{"version":"5.2.3"}"#).unwrap(); assert!(downgrade_warning(&root, &incoming).is_none());
         assert!(inspect(&root, None)
             .unwrap()
             .findings

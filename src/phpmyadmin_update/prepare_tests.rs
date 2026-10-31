@@ -157,6 +157,7 @@ impl Fixture {
             archive_bytes: 100,
             pinned_at: chrono::Utc::now(),
         };
+        write(&root, "apache/conf/httpd.conf", "Include conf/extra/httpd-xampp.conf\n");
         Self {
             base,
             root,
@@ -174,6 +175,8 @@ impl Fixture {
             offline: true,
             fix_cookie_secret,
             allow_unsupported_php: false,
+            fix_cookie_auth: false,
+            fix_retired_settings: false,
         }
     }
     fn build(&self, fix: bool) -> PrepareReport {
