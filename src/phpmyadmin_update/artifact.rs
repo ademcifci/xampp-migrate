@@ -531,12 +531,21 @@ pub fn baseline(work: &Path, version: &str, offline: bool) -> Result<DownloadRep
     )
 }
 
-fn check_zip_layout(archive: &Path, version: &str) -> Result<()> {
+fn zip_entry_blocked(version: &str, name: &str, reason: &str) -> MigrateError {
+    let name: String = name.chars().take(240).collect();
+    MigrateError::GateBlocked(format!(
+        "phpMyAdmin {version} ZIP entry {name:?} rejected: {reason}"
+    ))
+}
+
+fn check_zip_layout(archive: &Path, version: &str, comparison_baseline: bool) -> Result<()> {
     let mut zip = zip::ZipArchive::new(std::fs::File::open(archive)?).map_err(|_| {
         MigrateError::GateBlocked("phpMyAdmin archive is not a readable ZIP".into())
     })?;
     let root = format!("phpMyAdmin-{version}-all-languages");
     let mut seen = BTreeSet::new();
+    let mut regular_files = BTreeSet::new();
+    let mut baseline_stubs = Vec::new();
     let mut size = 0u64;
     if zip.len() > 50_000 {
         return Err(MigrateError::GateBlocked(
@@ -545,10 +554,10 @@ fn check_zip_layout(archive: &Path, version: &str) -> Result<()> {
     }
     for i in 0..zip.len() {
         crate::jobs::check_cancelled()?;
-        let entry = zip
+        let mut entry = zip
             .by_index(i)
             .map_err(|_| MigrateError::GateBlocked("could not read phpMyAdmin ZIP entry".into()))?;
-        let name = entry.name().trim_end_matches('/');
+        let name = entry.name().trim_end_matches('/').to_owned();
         size = size.saturating_add(entry.size());
         let unsafe_name = name.split('/').any(|part| {
             let device = part.split('.').next().unwrap_or("").to_ascii_uppercase();
@@ -564,16 +573,92 @@ fn check_zip_layout(archive: &Path, version: &str) -> Result<()> {
                     && (device.starts_with("COM") || device.starts_with("LPT"))
                     && device.as_bytes()[3].is_ascii_digit())
         });
-        if size > 1024 * 1024 * 1024
-            || unsafe_name
-            || !(name == root || name.starts_with(&format!("{root}/")))
-            || entry
-                .unix_mode()
-                .is_some_and(|mode| mode & 0o170000 == 0o120000)
-            || !seen.insert(name.to_lowercase())
-        {
-            return Err(MigrateError::GateBlocked("phpMyAdmin ZIP contains an unsafe, duplicate or unexpected entry, or exceeds extraction limits".into()));
+        let reason = if size > 1024 * 1024 * 1024 {
+            Some("uncompressed-size limit exceeded")
+        } else if unsafe_name {
+            Some("unsafe Windows path")
+        } else if !(name == root || name.starts_with(&format!("{root}/"))) {
+            Some("unexpected release directory")
+        } else if !seen.insert(name.to_lowercase()) {
+            Some("duplicate or case-colliding path")
+        } else {
+            None
+        };
+        if let Some(reason) = reason {
+            return Err(zip_entry_blocked(version, &name, reason));
         }
+        let symlink = entry
+            .unix_mode()
+            .is_some_and(|mode| mode & 0o170000 == 0o120000);
+        if symlink {
+            // Old Composer vendor/bin entries are archived link-target text.
+            // Baselines are never executed. The Windows extractor writes this
+            // payload as a regular file, never as a symlink or copied target.
+            if !comparison_baseline
+                || name.rsplit_once('/').map(|(p, _)| p)
+                    != Some(format!("{root}/vendor/bin").as_str())
+                || entry.size() > 4096
+            {
+                return Err(zip_entry_blocked(version, &name, "symlinks are forbidden except bounded Composer CLI stubs in comparison baselines"));
+            }
+            let mut target = String::new();
+            entry
+                .by_ref()
+                .take(4097)
+                .read_to_string(&mut target)
+                .map_err(|_| zip_entry_blocked(version, &name, "unreadable baseline CLI stub"))?;
+            if target.is_empty()
+                || target.len() > 4096
+                || target.starts_with('/')
+                || target.contains(['\\', ':'])
+                || target.chars().any(char::is_control)
+            {
+                return Err(zip_entry_blocked(
+                    version,
+                    &name,
+                    "invalid baseline CLI stub target",
+                ));
+            }
+            let mut resolved: Vec<&str> = name.split('/').collect();
+            resolved.pop();
+            for part in target.split('/') {
+                match part {
+                    "" | "." => {
+                        return Err(zip_entry_blocked(
+                            version,
+                            &name,
+                            "invalid baseline CLI stub target",
+                        ))
+                    }
+                    ".." if resolved.len() > 1 => {
+                        resolved.pop();
+                    }
+                    ".." => {
+                        return Err(zip_entry_blocked(
+                            version,
+                            &name,
+                            "baseline CLI stub escapes the release directory",
+                        ))
+                    }
+                    _ => resolved.push(part),
+                }
+            }
+            baseline_stubs.push((name.clone(), resolved.join("/").to_lowercase()));
+        } else if !entry.is_dir() {
+            regular_files.insert(name.to_lowercase());
+        }
+    }
+    for (name, target) in &baseline_stubs {
+        if !regular_files.contains(target) {
+            return Err(zip_entry_blocked(
+                version,
+                name,
+                "baseline CLI stub must name a regular file inside the same archive",
+            ));
+        }
+    }
+    if !baseline_stubs.is_empty() {
+        crate::jobs::report_progress(&format!("Reading {} historical Composer CLI stubs as ordinary baseline files; no filesystem links will be created", baseline_stubs.len()));
     }
     Ok(())
 }
@@ -598,7 +683,7 @@ fn extract_archive(
     scope: &str,
 ) -> Result<DownloadReport> {
     verify_archive(archive, hash, bytes)?;
-    check_zip_layout(archive, version)?;
+    check_zip_layout(archive, version, scope == "phpmyadmin-baselines")?;
     let name = format!("phpMyAdmin-{version}");
     let destination = work_path(work, &format!("{scope}/{name}"))?;
     let inventory_path = work_path(work, &format!("{scope}/{name}.files.json"))?;

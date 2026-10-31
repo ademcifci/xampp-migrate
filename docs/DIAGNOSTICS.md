@@ -80,3 +80,13 @@ After a reported successful rollback, finalize that run, install 0.10.3 and
 **prepare the target again** before retrying. Finalizing can keep the failed
 copy for inspection. Do not reuse a preparation from an older app version;
 the new switch refuses preparations without its Apache-plan hash.
+
+## Historical phpMyAdmin baseline ZIP rejected
+
+The 0.10.3 generic ZIP error can occur when preparing an update from phpMyAdmin
+4.9.2: that official comparison archive contains three Composer CLI symlinks.
+The new target can download/extract successfully before this baseline fails.
+Version **0.10.4** handles validated historical CLI entries as ordinary baseline
+files, without creating filesystem links. Upgrade archives remain strict.
+Install 0.10.4 and retry file preparation; verified cached archives can be reused.
+New ZIP rejection messages include the version, entry and specific reason.

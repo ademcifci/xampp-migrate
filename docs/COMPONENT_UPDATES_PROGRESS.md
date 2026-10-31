@@ -489,3 +489,41 @@ installing them:
 |---|---:|---|
 | `msi/XAMPP Migrate_0.10.3_x64_en-US.msi` | 5853184 | `6E90D3BF17B2E26DC9C4F620FD4C981D8C88B2AFB07F8C85531B7FC8EE27EF78` |
 | `nsis/XAMPP Migrate_0.10.3_x64-setup.exe` | 4130311 | `66220BEF58B7CF2A520C30CAAE00A5D7BDB7D4E2AB5CF5F46CD4D06C73CA04ED` |
+
+## Historical phpMyAdmin baseline fix (0.10.4, 2026-10-31)
+
+The user's log confirmed the PHP 8.3.36 switch and finalization succeeded.
+phpMyAdmin 5.2.3 downloaded/extracted, but preparation then failed on the
+installed 4.9.2 comparison baseline. Reproduced using the official 4.9.2 ZIP
+(SHA-256 `82c2bb365804168f61d32d4bf7a00afeaf2509aaedd7e79433c705e67fa0a4ca`):
+its `vendor/bin/highlight-query`, `lint-query` and `tokenize-query` entries are
+Composer symlinks rejected by the blanket ZIP rule.
+
+Comparison baselines now accept bounded Composer CLI entries only when their
+relative targets resolve to regular files inside the same verified archive.
+Extraction stores the original target-path text as ordinary files. No OS link
+is created or followed, no baseline code runs, and baseline trust cannot create
+an upgrade pin. Upgrade archives still reject all symlinks. Unsafe paths,
+case-colliding entries, escaped/missing/linked targets, unexpected roots and
+extraction limits remain guarded. ZIP errors now identify the version, entry
+and rejection reason. Existing cached archives can be reused when retrying.
+
+Validation passed: workspace tests, Clippy with warnings denied, frontend and
+release builds, packaging regression and manifest/lockfile version checks.
+The normally ignored official 4.9.2 qualification passed online and with the
+offline cache, verified all three stubs are regular files, verified the file
+inventory and cleaned its disposable folder. It used no XAMPP programs,
+services, database or production HTTP endpoint. Run it with:
+
+```text
+cargo test -p xampp-migrate --lib official_492_baseline_qualifies_composer_stubs_without_creating_filesystem_links -- --ignored --nocapture
+```
+
+Both unsigned x64 installers were built and metadata/hash-verified without
+installing them. End-to-end VM acceptance for this phpMyAdmin update remains
+pending.
+
+| Artifact under `target/release/bundle/` | Bytes | SHA-256 |
+|---|---:|---|
+| `msi/XAMPP Migrate_0.10.4_x64_en-US.msi` | 5849088 | `8D3B02E4A02B8ADCB6281922F6D4E485578CDEFCA0049AE6AE1CB65749BAFB76` |
+| `nsis/XAMPP Migrate_0.10.4_x64-setup.exe` | 4129376 | `4DC32C58B1D12C8E88DF8AD8329DBF77F5918163E1443D191F768FDF4EE17715` |

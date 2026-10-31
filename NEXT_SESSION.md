@@ -4,6 +4,21 @@ Last updated 2026-10-31, after completing the phpMyAdmin update flow. The full d
 
 ## Current status at a glance (2026-10-31)
 
+**0.10.4:** the user's log confirms PHP 8.3.36 switched successfully. The next
+phpMyAdmin preparation failed on the **4.9.2 comparison baseline**, after the
+5.2.3 target had extracted successfully. Reproduced against the official,
+hash-verified 4.9.2 ZIP: its three Composer CLI entries are Unix symlinks.
+Comparison baselines now store bounded, validated `vendor/bin` link-target
+payloads as ordinary files; no filesystem links are created or followed.
+Upgrade ZIPs still reject all symlinks. ZIP failures name the version, entry and
+reason. Real online/offline 4.9.2 baseline qualification passed in disposable
+folders, without using XAMPP processes/services/databases. After installing
+0.10.4, retry phpMyAdmin file preparation; existing verified archives are reusable.
+Workspace tests, Clippy, frontend/release builds, packaging/version checks and
+the real 4.9.2 baseline qualification passed. Both x64 MSI/NSIS installers were
+built and metadata/hash-verified without installing them. No XAMPP service or
+database was accessed by this qualification.
+
 **0.10.3:** the next VM screenshot showed an 8.3.36-1 switch rolled back because
 Apache still referenced `php/icudt71.dll`. Replaced append-only preload edits
 with target-specific managed-block reconciliation, validated literal PHP DLL

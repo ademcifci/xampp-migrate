@@ -131,6 +131,14 @@ defaults, so review commented settings before accepting them.
 
 ## Disposable qualification
 
+Older comparison archives can contain Composer CLI symlinks. From 0.10.4,
+bounded `vendor/bin` entries are accepted only when their relative targets name
+regular files inside the same verified baseline ZIP. Their target-path text is
+stored as an ordinary comparison file; no filesystem link is created, followed
+or executed. Upgrade archives continue to reject symlinks. The official 4.9.2
+baseline is covered by an online/offline qualification test. Other configuration
+and vendor-file integrity checks still apply after extraction.
+
 `phpmyadmin test-instance-create <destination> --port <http> --db-port <db>`
 copies only Apache/PHP programs and a verified original phpMyAdmin release.
 It generates its own minimal Apache/PHP configuration and synthetic cookie-auth
