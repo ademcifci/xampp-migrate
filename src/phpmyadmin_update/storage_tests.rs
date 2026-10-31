@@ -514,11 +514,72 @@ fn real_php_storage_probe_qualifies_select_missing_denied_and_bad_credentials_on
     let denied = run(&plan);
     assert_eq!(denied.unreadable_tables, ["pma__relation"]);
     assert_eq!(denied.table_error_codes.get("pma__relation"), Some(&1142));
+    // Exercise the actual fixed repair protocol against the owned disposable
+    // server, including its matched account and custom storage database.
+    let repair_request = super::super::storage_repair::Request {
+        action: "grant",
+        host: "127.0.0.1",
+        port,
+        data_dir: f.root.join("mysql/data").to_string_lossy().into_owned(),
+        root_password: "",
+        control_user: "pma_fixture",
+        control_password: password,
+        database: "phpmyadmin_fixture",
+    };
+    let repaired = super::super::storage_repair::run(&f.root, &work, &repair_request).unwrap();
+    assert_eq!(repaired.state, "granted");
+    let wrong_root = super::super::storage_repair::run(
+        &f.root,
+        &work,
+        &super::super::storage_repair::Request {
+            data_dir: repair_request.data_dir.clone(),
+            root_password: "wrong-root-fixture",
+            ..repair_request
+        },
+    )
+    .unwrap();
+    assert_eq!(wrong_root.state, "connect_failed");
+    assert_eq!(wrong_root.error_code, Some(1045));
+    let different_server = super::super::storage_repair::run(
+        &f.root,
+        &work,
+        &super::super::storage_repair::Request {
+            data_dir: f.base.join("different-data").to_string_lossy().into_owned(),
+            ..repair_request
+        },
+    )
+    .unwrap();
+    assert_eq!(different_server.state, "refused");
+    assert!(run(&plan).storage_passed);
+    assert_eq!(
+        sql(&format!(
+            "SELECT COUNT(*) FROM mysql.db WHERE User='pma_fixture' AND HEX(Db)='{}';",
+            hex::encode("phpmyadmin\\_fixture").to_uppercase()
+        )),
+        b"1\r\n",
+        "database-level grant must escape underscore wildcards"
+    );
+    let rejected = super::super::storage_repair::run(
+        &f.root,
+        &work,
+        &super::super::storage_repair::Request {
+            data_dir: repair_request.data_dir.clone(),
+            database: "mysql",
+            ..repair_request
+        },
+    )
+    .unwrap();
+    assert_eq!(rejected.state, "refused");
+    assert_eq!(
+        sql("SELECT id FROM phpmyadmin_fixture.custom_bookmark;"),
+        b"7\r\n"
+    );
     plan.request.password = "wrong-fixture-password".into();
     let failed = run(&plan);
     assert!(!failed.storage_checked && !failed.storage_passed);
     let report = serde_json::to_string(&failed).unwrap();
     assert!(!report.contains("fixture space") && !report.contains("wrong-fixture-password"));
+    super::super::storage_repair::qualify_offline_fixture(&f.root, &work, &repair_request, &owned);
     inventory.verify(&f.root.join("php")).unwrap();
     for (relative, inventory) in copied.iter().zip(before) {
         inventory.verify(&vendor.join(relative)).unwrap();

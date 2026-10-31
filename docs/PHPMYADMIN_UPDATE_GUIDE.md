@@ -17,6 +17,9 @@ custom files, and keeps the previous copy for rollback. Apache and other sites
 keep running. A request during the two folder renames may need retrying;
 existing phpMyAdmin sessions may need to log in again.
 
+The optional storage recovery action added in 0.10.8 can stop MariaDB briefly.
+Its separate approval explains the downtime and backup before any offline repair.
+
 ## GUI workflow
 
 1. Check the current installation and choose/pin a release. Both published
@@ -32,6 +35,8 @@ existing phpMyAdmin sessions may need to log in again.
    credentials. Only pinned `CREATE TABLE IF NOT EXISTS` statements run;
    databases, existing tables, ALTER statements and grants are not changed.
    If creation stops partway, recheck storage before retrying; it is idempotent.
+   For permission failures, **Repair storage access** performs the repair inside
+   the app; see the recovery section below.
 4. Validate the prepared update. A disposable Apache copy uses current PHP,
    isolated logs/sessions/temp, and the preserved configuration with control
    storage and zero-configuration writes disabled. It checks PHP/SAPI/nonce,
@@ -55,6 +60,66 @@ after a rename but before its journal write. It never guesses around corrupt,
 ambiguous, linked or externally changed recovery folders: these need manual
 review. Manual rollback proves restored files and reports when HTTP health
 could not be verified; start/check Apache before using the restored application.
+
+## Repair storage access in the app (0.10.8)
+
+After a failed storage check, the repair panel offers an automated action.
+Enter the database root password, type the displayed XAMPP folder and approve
+the scoped grant. Leave the password blank only if root is passwordless.
+The panel names the configured control account, storage database and TCP endpoint
+before enabling repair. The matched host identity is verified during execution.
+The app clears it as soon as the action starts; credentials are delivered over
+stdin and are excluded from command arguments, settings, reports and session logs.
+Windows elevation may be needed to control a registered database service.
+
+The fixed repair protocol checks the server's datadir/port and authenticated root
+identity, checks `mysql.db`, and connects using the preserved control credentials
+to identify the account actually matched by TCP. A phpMyAdmin browser logged in
+as root does not identify the control account. Anonymous matches, root control
+accounts and system storage databases are refused. An existing control account
+receives SELECT, INSERT, UPDATE and DELETE on only its configured storage
+database. Database-name wildcards are escaped; no user is created, password
+changed, grant revoked or application table altered.
+
+If the database is stopped or the Aria database-grant table is unhealthy, the
+app asks for **separate offline recovery approval**. This permits database
+downtime and acknowledges that damaged privilege records may be lost. With that
+approval, the app performs the following steps; users do not run SQL or terminal
+repair commands:
+
+1. Verify the standard local `mysql/data` layout, tools and configuration.
+2. Shut down the identified database cleanly if it is running, and prove the
+   database processes have exited and the configured port is free.
+3. Copy all data files to a new retained folder under
+   `<work-root>/phpmyadmin-storage-backups/<run>/data`. Verify every file by
+   size/SHA-256 against both the stopped source and backup before repairing.
+4. Check the Aria `mysql.db` table, repair it with the installation's
+   `aria_chk --recover` only if its check fails, and check it again.
+5. Start the uniquely verified Windows service, or the installation's portable
+   server with its own defaults file, and verify database identity.
+6. Apply the scoped grant and recheck all required release tables. Missing
+   tables can then use the existing approved **Create missing tables** action.
+   Runtime/login validation is still required before switching.
+
+Cancellation is disabled once changes start. Shutdown, backup or verification
+failure prevents repair. A failed repair leaves the database stopped and keeps
+the backup. A failed startup preserves the repaired state and retries startup
+on recovery rather than repairing twice. The journal
+`phpmyadmin-storage-repair.json` reopens the recovery panel at the next launch;
+enter the root password and approve recovery again to resume. Interrupted
+backup copies are retained and a fresh destination is used on retry.
+
+The journal binds recovery to the installation, release, configuration, tool
+hashes and service identity. Unknown/changed inputs, links, alternate datadirs,
+option includes/groups and ambiguous database process/service ownership block
+automatic recovery. Only the Aria `mysql.db` case is qualified; damaged
+application tables and other engines require separate diagnosis. No automatic
+backup restore is attempted. Keep the full backup until the update is accepted;
+it contains private database data and must not be shared with diagnostic logs.
+
+The implementation follows the documented
+[phpMyAdmin control-account privileges](https://docs.phpmyadmin.net/en/latest/setup.html#phpmyadmin-configuration-storage)
+and [MariaDB offline Aria repair](https://mariadb.com/docs/server/clients-and-utilities/aria-clients-and-utilities/aria_chk).
 
 ## CLI workflow
 
@@ -133,8 +198,9 @@ by the operator before automatic updating. Unsupported PHP 8.4/8.5 combinations
 are not claimed to work merely because an override was acknowledged.
 
 The tool checks storage table presence and SELECT access, not arbitrary column
-migrations. Changed schema needs manual review; it will not ALTER or grant
-permissions. Unknown/retired-setting fixes are proposals based on the target's
+migrations. Changed schema needs manual review; the tool will not ALTER tables.
+Grants change only through the separately approved storage repair action.
+Unknown/retired-setting fixes are proposals based on the target's
 defaults, so review commented settings before accepting them.
 
 ## Disposable qualification

@@ -14,7 +14,7 @@ function summary(result: unknown): string {
   if (!result || typeof result !== "object") return "Command completed";
   const report = result as Record<string, unknown>;
   const selected: Record<string, unknown> = {};
-  for (const key of ["outcome", "phase", "step", "message", "error", "ready_to_switch", "needs_recovery", "validation_eligible", "storage_passed"]) {
+  for (const key of ["outcome", "phase", "step", "message", "error", "ready_to_switch", "needs_recovery", "validation_eligible", "storage_passed", "permissions_granted", "needs_privilege_repair"]) {
     if (["string", "boolean"].includes(typeof report[key])) selected[key] = report[key];
   }
   if (Array.isArray(report.findings)) {

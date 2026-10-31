@@ -4,6 +4,44 @@ Last updated 2026-10-31, after completing the phpMyAdmin update flow. The full d
 
 ## Current status at a glance (2026-10-31)
 
+**0.10.8 storage recovery:** the user confirmed all 19 storage tables now pass on
+MariaDB 10.4.11 after repairing the corrupt `mysql.db` Aria table and granting
+the control account its storage permissions. Their remaining blank-password
+warning is independent; browser login and combined validation still need to run.
+
+At the user's explicit request, the app now performs these steps. Failed storage
+checks offer **Repair storage access** with a transient root password, typed
+installation folder and explicit scoped-grant approval. The fixed private PHP
+protocol verifies the server datadir/port/root identity, the control account
+actually matched over TCP, an existing account and grant-table health. It grants
+only SELECT/INSERT/UPDATE/DELETE on the configured storage database, escaping
+database wildcards; users, passwords and existing storage schema are unchanged.
+
+Separate approval enables offline database recovery: verified layout/tools,
+clean shutdown, full stopped-data backup with SHA-256 verification, targeted
+Aria `mysql.db` repair/check, verified service or portable restart, scoped grant
+and storage recheck. The durable repair journal resumes after interruption;
+backups and failed-copy/tool/startup evidence are retained. Changed tools/config/
+service identity, links, unknown layouts or unsafe process state block recovery.
+Pending repair blocks competing component updates and new cutover execution.
+No application data table is repaired and no backup is automatically restored.
+
+The real disposable qualification passed for deliberate privilege-table damage,
+verified backup, offline repair, portable restart and preserved application data.
+Browser tests passed for typed confirmation, separate offline consent, password
+clearing/redaction, protected Cancel, recheck and recovery at startup. Tests use
+copied programs/templates and owned fixture processes; the vendor data directory,
+services and endpoints are untouched. See the user guide for supported layouts.
+Final workspace tests, Clippy with warnings denied, frontend build, full UI smoke
+suite, targeted formatting and packaging regression passed. Repair approval now
+shows the exact configured account, storage database and TCP endpoint before
+enabling the action; that preview is not persisted to diagnostic logs.
+Both unsigned 0.10.8 x64 installers were built and their embedded versions and
+SHA-256 hashes verified without installation. Artifact details are in
+`docs/COMPONENT_UPDATES_PROGRESS.md`. The user's already-passing installation
+can proceed to **Validate prepared update**; repair is offered on failed checks
+or pending recovery, and never runs automatically against a passing installation.
+
 **0.10.7:** the user's latest log (`session-20261031T054312.795Z-6460.jsonl`,
 from 0.10.6) confirms preparation is now eligible for validation. Storage remains
 blocked: the control account connects but SELECT checks fail on release tables.

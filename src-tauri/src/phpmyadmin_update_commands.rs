@@ -1,5 +1,6 @@
-//! Component inspection, cancellable work-folder jobs and read-only storage
-//! qualification. No live install mutation; storage credentials are transient.
+//! Component inspection, work-folder jobs and read-only storage qualification.
+//! Repair/switch mutations require explicit typed-folder authorization;
+//! storage credentials are transient.
 use crate::commands::run_job;
 use crate::state::AppState;
 use tauri::{AppHandle, State};
@@ -193,4 +194,34 @@ pub async fn phpmyadmin_create_missing_tables(app: AppHandle, state: State<'_, A
         let root = root.or_else(|| xampp_migrate::discover::auto_detect_root().ok()).ok_or_else(|| "no XAMPP installation found".to_owned())?;
         xampp_migrate::phpmyadmin_update::schema::create_missing(&root, &work, &version, &typed_path, true, password.as_deref()).map_err(|e| e.to_string())
     }).await
+}
+
+#[tauri::command]
+pub async fn phpmyadmin_repair_storage(app: AppHandle, state: State<'_, AppState>, version: String, typed_path: String, password: String, allow_offline_repair: bool) -> Result<xampp_migrate::phpmyadmin_update::storage_repair::RepairReport, String> {
+    let root = state.xampp_root(); let work = state.work_root();
+    run_job(app, &state, move || {
+        let root = root.or_else(|| xampp_migrate::discover::auto_detect_root().ok()).ok_or_else(|| "no XAMPP installation found".to_owned())?;
+        xampp_migrate::phpmyadmin_update::storage_repair::repair(xampp_migrate::phpmyadmin_update::storage_repair::Options {
+            root: &root, work: &work, version: &version, typed_path: &typed_path, approved: true,
+            allow_offline_repair, password: &password,
+        }).map_err(|e| e.to_string())
+    }).await
+}
+
+#[tauri::command]
+pub async fn phpmyadmin_storage_repair_plan(state: State<'_, AppState>, version: String) -> Result<xampp_migrate::phpmyadmin_update::storage_repair::PlanPreview, String> {
+    let root = state.xampp_root(); let work = state.work_root();
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = root.or_else(|| xampp_migrate::discover::auto_detect_root().ok()).ok_or_else(|| "no XAMPP installation found".to_owned())?;
+        xampp_migrate::phpmyadmin_update::storage_repair::preview(&root, &work, &version).map_err(|e| e.to_string())
+    }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn phpmyadmin_storage_repair_status(state: State<'_, AppState>) -> Result<Option<xampp_migrate::phpmyadmin_update::storage_repair::RecoveryStatus>, String> {
+    let root = state.xampp_root(); let work = state.work_root();
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = root.or_else(|| xampp_migrate::discover::auto_detect_root().ok()).ok_or_else(|| "no XAMPP installation found".to_owned())?;
+        xampp_migrate::phpmyadmin_update::storage_repair::recovery_status(&root, &work).map_err(|e| e.to_string())
+    }).await.map_err(|e| e.to_string())?
 }

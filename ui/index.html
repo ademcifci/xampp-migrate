@@ -163,6 +163,21 @@
               <button id="phpmyadmin-validate" type="button">Validate prepared update</button>
             </fieldset>
           </section>
+          <section id="phpmyadmin-storage-repair" hidden aria-labelledby="phpmyadmin-storage-repair-title">
+            <h3 id="phpmyadmin-storage-repair-title" tabindex="-1">Repair configuration-storage access</h3>
+            <p>The app verifies the existing control account that matches the configured TCP connection, checks the database-grant table, then grants SELECT, INSERT, UPDATE and DELETE only on the configured storage database. It does not change passwords or create users.</p>
+            <p>Other damaged storage tables or schema differences remain blocked for diagnosis; this action targets permissions and the mysql.db privilege table.</p>
+            <p id="phpmyadmin-repair-target"></p>
+            <label for="phpmyadmin-repair-password">Database root password (leave blank only for a passwordless root account)</label>
+            <input id="phpmyadmin-repair-password" type="password" autocomplete="off" spellcheck="false" />
+            <label for="phpmyadmin-repair-root">Type the XAMPP folder to confirm database changes</label>
+            <input id="phpmyadmin-repair-root" type="text" autocomplete="off" spellcheck="false" />
+            <label><input id="phpmyadmin-repair-approved" type="checkbox" /> I approve the scoped storage permissions described above.</label>
+            <label><input id="phpmyadmin-repair-offline" type="checkbox" /> If database recovery is needed, I also approve database downtime, a full verified backup and offline repair of the mysql.db Aria privilege table. Damaged permission records may be lost.</label>
+            <p>With offline repair approved, the app manages stopping, backup, repair, restart and storage rechecking. Backups are retained. Cancellation is disabled once changes start. The password is cleared when repair starts.</p>
+            <button id="phpmyadmin-repair-run" type="button">Repair storage access</button>
+            <p id="phpmyadmin-repair-result" role="status" tabindex="-1" hidden></p>
+          </section>
           <section id="phpmyadmin-lifecycle" hidden aria-labelledby="phpmyadmin-lifecycle-title">
             <h3 id="phpmyadmin-lifecycle-title" tabindex="-1"></h3>
             <p id="phpmyadmin-lifecycle-summary"></p>

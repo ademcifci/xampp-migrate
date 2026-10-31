@@ -150,6 +150,7 @@ pub fn start_cutover_with(
     let _lock = lock(work_root)?;
     let mut run = existing_run(work_root)?;
     let _production = crate::safety_io::operation_lock(&run.inputs.production_root)?;
+    crate::phpmyadmin_update::storage_repair::ensure_no_pending(work_root)?;
     if run.state != RunState::ReadyForReview {
         return Err(MigrateError::GateBlocked(
             "preparation hasn't finished; finish it before upgrading".into(),

@@ -10,6 +10,44 @@ not Trusted Root.
 
 ## Current status: phpMyAdmin implemented end to end
 
+### Automated storage permission/recovery flow (0.10.8, 2026-10-31)
+
+The user requested in-app execution after a real failed grant exposed corrupt
+Aria `mysql.db` and prevented MariaDB startup. Their manual recovery and scoped
+grant succeeded, with all 19 storage tables passing on MariaDB 10.4.11.
+The new approved GUI repair action handles that sequence without manual SQL:
+server/root identity and actual matched-control-account verification, grant-table
+health, wildcard-safe scoped permissions and storage recheck. A separate approval
+permits clean shutdown, full stopped-data backup with all-file verification,
+targeted offline Aria repair/check and owned service/portable restart. Transient
+credentials stay on stdin. A durable, bound journal supports resumed backup,
+repair or startup, retaining original backups and tool/startup evidence.
+Pending recovery blocks competing component work and new cutover execution.
+
+Read-only checks remain read-only. Permission repair is an explicitly authorized
+write action. Other engines, external datadirs, links, ambiguous ownership and
+other corrupt tables fail closed; no automatic restore, password/user changes,
+ALTER or application data repair is performed. The actual disposable backend
+qualification detects deliberate Aria damage before recovering, verifies the
+retained corrupt pre-repair backup and confirms user-table data survives.
+It also exercises custom account/database names and escaped database wildcards.
+UI tests cover approvals, password redaction/clearing, protected cancellation,
+rechecking and reopened recovery. Unit fault injection covers stop/copy/repair/
+startup failures, changed backup/runtime evidence and competing-operation guards.
+Final workspace tests, Clippy with warnings denied, frontend build, full browser
+smoke suite, targeted formatting, packaging regression and synchronized release
+version checks passed. Repair-target preview exposes account/database/endpoint
+only in the UI; session summaries do not persist those values.
+
+Both unsigned x64 installers were built and metadata/hash-verified without
+installation. Production database/service qualification remains deferred; the
+real backend test uses owned disposable processes and copied programs/templates.
+
+| Artifact under `target/release/bundle/` | Bytes | SHA-256 |
+|---|---:|---|
+| `msi/XAMPP Migrate_0.10.8_x64_en-US.msi` | 5918720 | `6BB1D264EF93394270B7396346F479FED058F1B8CC0FAAB2DC3ACB4FCBE4C389` |
+| `nsis/XAMPP Migrate_0.10.8_x64-setup.exe` | 4177393 | `B48AE937321D695436789DDAB8D1F9EEABED0F1FB0DE781BAA2B782FC6F3BC27` |
+
 ### Shared progress and storage diagnostics (0.10.7, 2026-10-31)
 
 The latest user log confirms the 0.10.6 preparation fix worked: preparation is

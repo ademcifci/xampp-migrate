@@ -189,7 +189,7 @@ fn blank_report(version: &str) -> StorageReport {
     }
 }
 
-fn text_value<'a>(config: &'a Config, key: &str, default: &'a str) -> Result<&'a str> {
+pub(crate) fn text_value<'a>(config: &'a Config, key: &str, default: &'a str) -> Result<&'a str> {
     match config.value(true, key) {
         None => Ok(default),
         Some(Literal::Text(s)) => Ok(s),
@@ -444,7 +444,7 @@ fn evaluate(
                 codes.into_iter().collect::<Vec<_>>().join(", ")
             )
         };
-        report.findings.push(finding(Level::Blocker, &format!("Some storage tables could not be read with the selected account. Review SELECT permissions and schema manually.{detail}")));
+        report.findings.push(finding(Level::Blocker, &format!("Some storage tables could not be read with the selected account. Use Repair storage access for permission failures; engine or schema failures remain blocked until resolved.{detail}")));
     }
     let compatible = range_contains(db_range, &db) == Some(true);
     if !compatible {

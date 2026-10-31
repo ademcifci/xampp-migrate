@@ -93,6 +93,19 @@ phpMyAdmin storage findings can expand **Database error codes by table**.
 These are numeric codes from the SELECT checks, associated with release table
 names. A failed storage check still prevents validation.
 
+## Repair storage access
+
+The phpMyAdmin GUI also provides **Repair storage access** (0.10.8): root
+authentication, exact-folder confirmation and scoped-grant approval perform the
+permission fix and storage recheck inside the app. Separate offline approval
+enables a verified full data backup, targeted Aria privilege-table recovery and
+database restart. Interrupted recovery reopens at launch. See the
+[storage recovery guide](PHPMYADMIN_UPDATE_GUIDE.md#repair-storage-access-in-the-app-0108).
+
+IPC commands: `phpmyadmin_storage_repair_plan` (credential-free preview),
+`phpmyadmin_repair_storage` (approved job), and
+`phpmyadmin_storage_repair_status` (compact recovery state).
+
 ## CLI still available
 
 ```powershell

@@ -9,6 +9,7 @@ pub mod artifact;
 pub mod prepare;
 pub mod web_check;
 pub mod storage;
+pub mod storage_repair;
 pub mod validate;
 pub mod switch;
 mod login;

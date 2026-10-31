@@ -1564,6 +1564,15 @@ async function phpMyAdminLifecycleMock(cmd, args, state) {
     case "cutover_wizard_list_steps": return [];
     case "plugin:event|listen": if (args.event === "job-progress") state.progressHandler = args.handler; return 1;
     case "component_versions": return { php: "8.2.12", mariadb: "10.4.32", phpmyadmin: "5.2.1" };
+    case "phpmyadmin_storage_repair_status": return state.repairPending ? { version: "5.2.3", step: "repairing", backup_dir: "D:\\fixture-work\\phpmyadmin-storage-backups\\fixture" } : null;
+    case "phpmyadmin_storage_repair_plan": return { control_user: "fixture-control", database: "fixture-storage", host: "127.0.0.1", port: 3319 };
+    case "phpmyadmin_repair_storage":
+      state.lastRepair = args;
+      window.__callbacks?.[state.progressHandler]?.({ event: "job-progress", id: 1, payload: "Applying storage repair; cancellation is now disabled" });
+      while (state.holdRepair) await new Promise(r => setTimeout(r, 25));
+      if (state.repairCorrupt && !args.allowOfflineRepair) return { permissions_granted: false, needs_privilege_repair: true, backup_dir: null, storage: null, message: "Approve backup/offline repair to continue." };
+      state.repairPending = false; state.storageDenied = false;
+      return { permissions_granted: true, needs_privilege_repair: false, backup_dir: args.allowOfflineRepair ? "D:\\fixture-work\\backup" : null, storage: { storage_passed: true }, message: "Scoped permissions applied and storage rechecked." };
     case "phpmyadmin_status": return { xampp_root: "D:\\fixture", installed_version: state.journal?.step === "switched" ? "5.2.3" : "5.2.1", journal: state.journal ?? null, ready_versions: state.ready ? ["5.2.3"] : [], ready_warnings: state.ready ? ["Review the configuration findings."] : [], previous_dir: state.journal ? "D:\\fixture\\phpMyAdmin-previous-fixture" : null, error: state.corrupt ? "recovery journal unreadable" : null };
     case "phpmyadmin_check": return { installed_version: "5.2.1", website_php: "8.2.12", latest_compatible_version: "5.2.3", metadata_recorded: "2026-10-31", configuration_supported: true, configuration: null, findings: state.longPage ? Array.from({ length: 35 }, (_, i) => ({ level: "warning", message: `Review finding ${i}: configuration details for this installation.` })) : [] };
     case "phpmyadmin_list_releases": return { recorded: "2026-10-31", releases: [{ version: "5.2.3", php_versions: ">=7.2,<8.4", mysql_versions: ">=5.5", date: "2025-10-08", pinned: true }] };
@@ -1653,6 +1662,65 @@ async function testPhpMyAdminProgressVisibility(browser) {
   check("persistent diagnostics contain the preparation blocker", preparationLog.message.includes("Installed vendor files need manual review"));
   await page.screenshot({ path: path.join(repoRoot, ".local-work", "phpmyadmin-preparation-findings.png") });
   await page.close();
+}
+
+async function testPhpMyAdminStorageRepair(browser) {
+  console.log("phpMyAdmin storage repair: consent, transient credentials, offline recovery and recheck");
+  const page = await browser.newPage({ viewport: { width: 1000, height: 680 } });
+  await withMockedTauri(page, phpMyAdminLifecycleMock, { storageDenied: true });
+  await page.goto(BASE_URL, { waitUntil: "networkidle" });
+  await page.click("#mode-parts"); await page.click("#mode-phpmyadmin");
+  await page.click("#phpmyadmin-releases button[data-artifact-action='prepare']");
+  await page.waitForFunction(() => document.querySelector("#phpmyadmin-main").dataset.busy === "false");
+  await page.click("#phpmyadmin-storage-check");
+  await page.waitForFunction(() => document.querySelector("#phpmyadmin-main").dataset.busy === "false");
+  check("failed storage offers an in-app repair", await page.isVisible("#phpmyadmin-storage-repair"));
+  check("repair approval names its configured account and database", (await page.textContent("#phpmyadmin-repair-target")).includes("fixture-control") && (await page.textContent("#phpmyadmin-repair-target")).includes("fixture-storage"));
+  await page.click("#phpmyadmin-repair-run");
+  check("repair needs explicit permission approval", await page.evaluate(() => !window.__mockState.lastRepair));
+  await page.check("#phpmyadmin-repair-approved");
+  await page.fill("#phpmyadmin-repair-root", "wrong");
+  await page.click("#phpmyadmin-repair-run");
+  check("repair needs the exact folder", await page.evaluate(() => !window.__mockState.lastRepair));
+  await page.fill("#phpmyadmin-repair-root", "D:\\fixture");
+  await page.fill("#phpmyadmin-repair-password", "fixture-private-root");
+  await page.evaluate(() => { window.__mockState.holdRepair = true; });
+  await page.click("#phpmyadmin-repair-run");
+  await page.waitForFunction(() => !!window.__mockState.lastRepair);
+  check("repair clears the password immediately", await page.inputValue("#phpmyadmin-repair-password") === "");
+  check("repair keeps Cancel unavailable after writes begin", await page.isDisabled("#phpmyadmin-cancel"));
+  check("offline repair is never implicitly approved", await page.evaluate(() => window.__mockState.lastRepair.allowOfflineRepair === false));
+  await page.evaluate(() => { window.__mockState.holdRepair = false; });
+  await page.waitForFunction(() => document.querySelector("#phpmyadmin-main").dataset.busy === "false");
+  check("repair recheck restores validation", await page.isEnabled("#phpmyadmin-validate"));
+  check("repair result receives focus", await focusedId(page) === "phpmyadmin-repair-result");
+  await page.locator("#phpmyadmin-storage-repair").screenshot({ path: path.join(repoRoot, ".local-work", "phpmyadmin-storage-repair.png") });
+  check("repair credentials are excluded from persistent diagnostic messages", await page.evaluate(() =>
+    window.__diagnosticEvents.some(e => e.operation === "phpmyadmin_repair_storage" && e.event === "command_result")
+      && !window.__diagnosticEvents.some(e => e.message.includes("fixture-private-root"))));
+  await page.evaluate(() => { window.__mockState.storageDenied = true; window.__mockState.repairCorrupt = true; });
+  await page.click("#phpmyadmin-storage-check");
+  await page.waitForFunction(() => document.querySelector("#phpmyadmin-main").dataset.busy === "false");
+  await page.check("#phpmyadmin-repair-approved");
+  await page.fill("#phpmyadmin-repair-root", "D:\\fixture");
+  await page.click("#phpmyadmin-repair-run");
+  await page.waitForFunction(() => document.querySelector("#phpmyadmin-main").dataset.busy === "false");
+  check("privilege corruption asks for separate recovery approval", (await page.textContent("#phpmyadmin-repair-result")).includes("Approve backup/offline") && await page.isDisabled("#phpmyadmin-validate"));
+  await page.check("#phpmyadmin-repair-approved"); await page.check("#phpmyadmin-repair-offline");
+  await page.fill("#phpmyadmin-repair-root", "D:\\fixture");
+  await page.click("#phpmyadmin-repair-run");
+  await page.waitForFunction(() => document.querySelector("#phpmyadmin-main").dataset.busy === "false");
+  check("approved recovery is sent and retained backup shown", await page.evaluate(() => window.__mockState.lastRepair.allowOfflineRepair) && (await page.textContent("#phpmyadmin-repair-result")).includes("Backup retained"));
+  check("recovery approvals are cleared after use", !await page.isChecked("#phpmyadmin-repair-approved") && !await page.isChecked("#phpmyadmin-repair-offline"));
+  await page.close();
+  const recovery = await browser.newPage();
+  await withMockedTauri(recovery, phpMyAdminLifecycleMock, { repairPending: true, ready: true });
+  await recovery.goto(BASE_URL, { waitUntil: "networkidle" });
+  await recovery.click("#mode-parts"); await recovery.click("#mode-phpmyadmin");
+  await recovery.waitForFunction(() => !document.querySelector("#phpmyadmin-storage-repair").hidden);
+  check("interrupted repair reopens without preparing again", (await recovery.textContent("#phpmyadmin-repair-result")).includes("Interrupted storage repair"));
+  check("pending repair prevents offering a stale switch", await recovery.isHidden("#phpmyadmin-switch"));
+  await recovery.close();
 }
 
 async function testPhpMyAdminLifecycle(browser) {
@@ -2430,6 +2498,7 @@ async function main() {
       await testComponentChooserAndPhpMyAdmin(browser);
       await testPhpMyAdminProgressVisibility(browser);
       await testPhpMyAdminLifecycle(browser);
+      await testPhpMyAdminStorageRepair(browser);
       await testPhpUpdateFlow(browser);
       await testPhpUpdateStopsAndRecovery(browser);
       await testHttps(browser);

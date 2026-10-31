@@ -220,6 +220,7 @@ pub fn start_prepare_with(
 ) -> Result<PrepareOutcome> {
     validate_inputs(&inputs)?;
     let _production = crate::safety_io::operation_lock(&inputs.production_root)?;
+    crate::phpmyadmin_update::storage_repair::ensure_no_pending(&inputs.work_root)?;
     crate::work_root_guard::assert_autopilot_may_start(&inputs.work_root)?;
     let work_root = inputs.work_root.clone();
     let _lock = lock(&work_root)?;
@@ -238,6 +239,7 @@ pub fn resume_prepare_with(
     let _lock = lock(work_root)?;
     let mut run = existing_run(work_root)?;
     let _production = crate::safety_io::operation_lock(&run.inputs.production_root)?;
+    crate::phpmyadmin_update::storage_repair::ensure_no_pending(work_root)?;
     drive(&mut run, secrets, exec)
 }
 
@@ -261,6 +263,7 @@ pub fn continue_after_tests_with(
     let _lock = lock(work_root)?;
     let mut run = existing_run(work_root)?;
     let _production = crate::safety_io::operation_lock(&run.inputs.production_root)?;
+    crate::phpmyadmin_update::storage_repair::ensure_no_pending(work_root)?;
     exec.stop_manual_testing(&run)?;
     run.tests_reviewed = true;
     save_run(&mut run)?;

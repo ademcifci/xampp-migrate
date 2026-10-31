@@ -222,6 +222,7 @@ pub fn run_step_with_options(
     crate::work_root_guard::assert_wizard_step_may_start(&session.work_root)?;
     crate::safety_io::separate(&session.production_root, &session.work_root)?;
     let _production = crate::safety_io::operation_lock(&session.production_root)?;
+    crate::phpmyadmin_update::storage_repair::ensure_no_pending(&session.work_root)?;
     // Held for the whole step, not just the final save_session() write: two
     // CLI/GUI processes running *different* steps concurrently against the
     // same session is exactly the interleaving this guards against, not

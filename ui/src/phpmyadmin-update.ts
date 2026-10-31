@@ -35,6 +35,9 @@ type StorageReport = {
   table_error_codes?: Record<string, number>;
 };
 type UpdateJournal = { step: string; from_version: string; to_version: string; message: string | null };
+type StorageRepairStatus = { version: string; step: string; backup_dir: string };
+type StorageRepairPlan = { control_user: string; database: string; host: string; port: number };
+type StorageRepairReport = { permissions_granted: boolean; needs_privilege_repair: boolean; backup_dir: string | null; storage: StorageReport | null; message: string };
 export type PhpMyAdminStatus = { xampp_root: string; installed_version: string | null; journal: UpdateJournal | null; ready_versions: string[]; previous_dir: string | null; failed_dir?: string | null; ready_warnings?: string[]; error: string | null };
 
 export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
@@ -49,6 +52,9 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
   let uncancellable = false;
   let preparationEligible = false;
   let storagePassed: boolean | null = null;
+  let repairVersion: string | null = null;
+  let repairPending = false;
+  let repairPreviewReady = false;
   let completionTarget: HTMLElement | null = null;
 
   function reveal(element: HTMLElement) {
@@ -78,7 +84,7 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     ($("phpmyadmin-relaunch") as HTMLButtonElement).disabled = value;
     if (value) $("phpmyadmin-relaunch").hidden = true;
     for (const id of ["phpmyadmin-check", "phpmyadmin-refresh-releases"]) {
-      ($(id) as HTMLButtonElement).disabled = value || !!lifecycle?.journal || !!lifecycle?.error;
+      ($(id) as HTMLButtonElement).disabled = value || !!lifecycle?.journal || !!lifecycle?.error || repairPending;
     }
     $("phpmyadmin-main").dataset.busy = String(value);
     for (const id of ["phpmyadmin-summary", "phpmyadmin-prepare-review", "phpmyadmin-lifecycle"]) $(id).setAttribute("aria-busy", String(value));
@@ -86,11 +92,12 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     ($("phpmyadmin-storage-check") as HTMLButtonElement).disabled = value || !preparedVersion;
     ($("phpmyadmin-storage-password") as HTMLInputElement).disabled = value;
     ($("phpmyadmin-validate") as HTMLButtonElement).disabled = value || !preparedVersion;
-    for (const id of ["phpmyadmin-validation-options", "phpmyadmin-lifecycle", "phpmyadmin-create-options"]) {
+    for (const id of ["phpmyadmin-validation-options", "phpmyadmin-lifecycle", "phpmyadmin-create-options", "phpmyadmin-storage-repair"]) {
       for (const field of $(id).querySelectorAll<HTMLInputElement | HTMLButtonElement>("input, button")) field.disabled = value;
     }
     ($("phpmyadmin-validate") as HTMLButtonElement).disabled = value || !preparedVersion || !!validationBlock();
     ($("phpmyadmin-create-tables") as HTMLButtonElement).disabled = value || !preparationEligible;
+    ($("phpmyadmin-repair-run") as HTMLButtonElement).disabled = value || !repairPreviewReady;
     const blocked = validationBlock();
     $("phpmyadmin-validation-blocked").textContent = blocked ?? "";
     $("phpmyadmin-validation-blocked").hidden = !blocked;
@@ -273,9 +280,11 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     } finally { if (current === generation) { working = false; setBusy(false); } }
   }
   async function check() {
-    if (busy) return;
+    if (busy || repairPending) return;
     const current = ++generation;
     canPrepare = false;
+    $("phpmyadmin-storage-repair").hidden = true;
+    ($("phpmyadmin-repair-password") as HTMLInputElement).value = "";
     $("phpmyadmin-create-options").hidden = true;
     preparedVersion = null;
     preparationEligible = false; storagePassed = null;
@@ -333,6 +342,7 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     ($("phpmyadmin-storage-password") as HTMLInputElement).value = "";
     ($("phpmyadmin-switch-password") as HTMLInputElement).value = "";
     generation++;
+    ($("phpmyadmin-repair-password") as HTMLInputElement).value = "";
     setBusy(false);
     options.changeMode();
   });
@@ -341,7 +351,18 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     const report = await invoke<PhpMyAdminStatus | null>("phpmyadmin_status");
     if (!report) return; // Older mocked backends have no lifecycle state.
     lifecycle = report;
+    const repair = await invoke<StorageRepairStatus | null>("phpmyadmin_storage_repair_status");
+    repairPending = !!repair && repair.step !== "complete";
+    if (repair && repair.step !== "complete") {
+      canPrepare = false;
+      await showStorageRepair(repair.version);
+      storagePassed = false;
+      $("phpmyadmin-repair-result").textContent = `Interrupted storage repair: ${repair.step}. Backup location: ${repair.backup_dir}. Review and approve recovery again to resume; no SQL commands need to be entered.`;
+      $("phpmyadmin-repair-result").hidden = false;
+      completionTarget = $("phpmyadmin-repair-result");
+    }
     switchVersion = report.ready_versions.includes(preparedVersion ?? "") ? preparedVersion : report.ready_versions[0] ?? null;
+    if (repair && repair.step !== "complete") switchVersion = null;
     const journal = report.journal;
     $("phpmyadmin-lifecycle").hidden = !journal && !switchVersion && !report.error;
     $("phpmyadmin-install-root").textContent = `XAMPP folder: ${report.xampp_root}`;
@@ -447,6 +468,8 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
       const report = await invoke<StorageReport>("phpmyadmin_storage_check", { version, rootPassword });
       if (current !== generation) return;
       storagePassed = report.storage_passed;
+      if (!report.storage_passed) await showStorageRepair(version);
+      else $("phpmyadmin-storage-repair").hidden = true;
       const summary = document.createElement("p");
       summary.textContent = !report.storage_configured ? "Storage is not configured; no database connection was made."
         : report.storage_passed ? `Storage passed: ${report.checked_tables} tables checked; database ${report.database_version ?? "unknown"}; ${report.control_user_checked ? "control account verified" : "no separate control account verified"}.`
@@ -487,6 +510,58 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
         error(String(e));
       }
     } finally { if (current === generation) { working = false; setBusy(false); } }
+  });
+  async function showStorageRepair(version: string) {
+    const current = generation;
+    repairVersion = version;
+    repairPreviewReady = false;
+    $("phpmyadmin-storage-repair").hidden = false;
+    $("phpmyadmin-repair-target").textContent = `XAMPP folder: ${lifecycle?.xampp_root ?? "see installation status"}. Prepared release: ${version}.`;
+    ($("phpmyadmin-repair-approved") as HTMLInputElement).checked = false;
+    ($("phpmyadmin-repair-offline") as HTMLInputElement).checked = false;
+    ($("phpmyadmin-repair-password") as HTMLInputElement).value = "";
+    ($("phpmyadmin-repair-root") as HTMLInputElement).value = "";
+    ($("phpmyadmin-repair-run") as HTMLButtonElement).disabled = true;
+    try {
+      const plan = await invoke<StorageRepairPlan | null>("phpmyadmin_storage_repair_plan", { version });
+      if (!plan || current !== generation || repairVersion !== version) return;
+      $("phpmyadmin-repair-target").textContent = `XAMPP folder: ${lifecycle?.xampp_root ?? "see installation status"}. Storage database: ${plan.database || "not configured"}. Control account: ${plan.control_user || "not configured"}. TCP endpoint: ${plan.host}:${plan.port}. Release: ${version}.`;
+      repairPreviewReady = !!plan.database && !!plan.control_user && plan.control_user.toLowerCase() !== "root"
+        && !["mysql", "sys", "information_schema", "performance_schema"].includes(plan.database.toLowerCase());
+      ($("phpmyadmin-repair-run") as HTMLButtonElement).disabled = busy || !repairPreviewReady;
+    } catch (e) { if (current === generation) error(String(e)); }
+  }
+  $("phpmyadmin-repair-run").addEventListener("click", () => {
+    if (busy || !repairVersion || !repairPreviewReady) return;
+    if (!($("phpmyadmin-repair-approved") as HTMLInputElement).checked) { error("Approve the scoped storage permissions before starting repair."); return; }
+    const typedPath = ($("phpmyadmin-repair-root") as HTMLInputElement).value;
+    const normalize = (s: string) => s.trim().replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+    if (!lifecycle || normalize(typedPath) !== normalize(lifecycle.xampp_root)) { error("Type the XAMPP folder shown in the repair panel."); $("phpmyadmin-repair-root").focus(); return; }
+    const version = repairVersion;
+    const input = $("phpmyadmin-repair-password") as HTMLInputElement;
+    const password = input.value; input.value = "";
+    const allowOfflineRepair = ($("phpmyadmin-repair-offline") as HTMLInputElement).checked;
+    ($("phpmyadmin-repair-approved") as HTMLInputElement).checked = false;
+    ($("phpmyadmin-repair-offline") as HTMLInputElement).checked = false;
+    ($("phpmyadmin-repair-root") as HTMLInputElement).value = "";
+    storagePassed = false;
+    void lifecycleJob("Checking and repairing configuration-storage access…", async () => {
+      const result = await invoke<StorageRepairReport>("phpmyadmin_repair_storage", { version, typedPath, password, allowOfflineRepair });
+      storagePassed = result.storage?.storage_passed ?? false;
+      if (result.storage) {
+        // The backend has just verified this preparation and its eligibility.
+        preparedVersion = version;
+        preparationEligible = true;
+        $("phpmyadmin-prepare-review").hidden = false;
+      }
+      const output = $("phpmyadmin-repair-result");
+      output.textContent = result.message + (result.backup_dir ? ` Backup retained: ${result.backup_dir}.` : "")
+        + (result.storage ? result.storage.storage_passed ? " Storage passed. Run validation before installing." : " Storage still needs attention; run the storage check to review remaining findings." : "");
+      output.hidden = false; completionTarget = output;
+      $("phpmyadmin-storage-result").hidden = true;
+      $("phpmyadmin-create-options").hidden = true;
+      $("phpmyadmin-status").textContent = result.needs_privilege_repair ? "Approve offline recovery and run repair again to continue." : "Storage repair finished. Runtime validation remains required.";
+    });
   });
   $("phpmyadmin-create-tables").addEventListener("click", () => {
     if (busy || !preparedVersion) return;
@@ -533,6 +608,7 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
       document.title = "Check phpMyAdmin — XAMPP Migrate";
       $("phpmyadmin-title").focus();
       try { await refreshLifecycle(); } catch (e) { error(String(e)); }
+      if (repairPending) { setBusy(false); reveal($("phpmyadmin-repair-result")); return; }
       if (lifecycle?.journal || lifecycle?.error) { $("phpmyadmin-lifecycle-title").focus(); setBusy(false); return; }
       await check();
     },

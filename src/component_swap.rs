@@ -11,6 +11,7 @@ pub enum Component {
     Php,
     PhpMyAdmin,
     MariaDb,
+    StorageRepair,
 }
 
 impl Component {
@@ -19,6 +20,7 @@ impl Component {
             Self::Php => "php-update-journal.json",
             Self::PhpMyAdmin => "phpmyadmin-update-journal.json",
             Self::MariaDb => "mariadb-update-journal.json",
+            Self::StorageRepair => crate::phpmyadmin_update::storage_repair::JOURNAL,
         }
     }
 }
@@ -26,7 +28,7 @@ impl Component {
 /// Call while holding both operation locks. Invalid journals block rather
 /// than disappear; another mode must not overwrite recovery evidence.
 pub fn ensure_no_other_update(work: &Path, component: Component) -> Result<()> {
-    for other in [Component::Php, Component::PhpMyAdmin, Component::MariaDb] {
+    for other in [Component::Php, Component::PhpMyAdmin, Component::MariaDb, Component::StorageRepair] {
         let path = work.join(other.journal_file());
         let bytes = match std::fs::read(&path) {
             Ok(bytes) => bytes,
@@ -42,7 +44,8 @@ pub fn ensure_no_other_update(work: &Path, component: Component) -> Result<()> {
         let step = value.get("step").and_then(|v| v.as_str()).ok_or_else(|| {
             MigrateError::GateBlocked(format!("{} has no recovery step", other.journal_file()))
         })?;
-        if other != component && step != "rolled_back" {
+        let closed = if other == Component::StorageRepair { step == "complete" } else { step == "rolled_back" };
+        if other != component && !closed {
             return Err(MigrateError::GateBlocked(format!(
                 "{} is still open; finalize or recover that component first",
                 other.journal_file()

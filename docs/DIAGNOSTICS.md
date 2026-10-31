@@ -130,3 +130,22 @@ table errors and cannot identify their cause. Re-run **Check configuration
 storage** with 0.10.7 and provide the new log or
 `reports/phpmyadmin-storage-check.json` before deciding on account/schema changes.
 Supplying a root fallback password does not replace a configured control account.
+
+## Automated storage recovery (0.10.8)
+
+Error 1142 from the storage SELECT means denied access, including cases where
+the server hides whether the requested table exists. It does not prove table
+corruption. Use **Repair storage access** to verify the actual matched control
+account and apply the approved, scoped grant. Root browser privileges are
+independent of that control connection. A passwordless-control warning is also
+independent and does not block a passing storage check.
+
+The user reported a successful 19-table recheck on MariaDB 10.4.11 after
+repairing a corrupt Aria `mysql.db` and granting storage access. The app now
+offers these actions with separate permission/offline-recovery approvals.
+If offline recovery fails, preserve `phpmyadmin-storage-repair.json`, the
+retained full data backup and its `repair-tool.log`; portable startup diagnostics
+are in `reports/storage-repair-startup.log`. Reopening the mode offers resume.
+Session summaries select repair outcome flags and progress stages, without SQL,
+account identities or credentials. Full database backups contain private data;
+send the session log first, not the backup.
