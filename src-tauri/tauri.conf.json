@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "XAMPP Migrate",
+  "productName": "XAMPP Toolbox",
   "version": "0.11.0",
-  "identifier": "com.xampp-migrate.desktop",
+  "identifier": "com.xampp-toolbox.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -13,7 +13,7 @@
     "withGlobalTauri": true,
     "windows": [
       {
-        "title": "XAMPP Migrate",
+        "title": "XAMPP Toolbox",
         "width": 1100,
         "height": 760,
         "minWidth": 900,

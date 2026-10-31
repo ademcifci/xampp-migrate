@@ -1,6 +1,6 @@
 # Local domains
 
-**Status (2026-10-31):** built: library (`src/local_sites/`), CLI (`xampp-migrate sites list|check|add|remove`), the app's fifth mode **Local domains**, unit and Playwright tests. Tried end to end on a test instance made from the official XAMPP 8.2.12 zip, with a scratch hosts file. **Not yet tried:** the real hosts file and a real install's Apache service (the VM).
+**Status (2026-10-31):** built: library (`src/local_sites/`), CLI (`xampp-toolbox sites list|check|add|remove`), the app's fifth mode **Local domains**, unit and Playwright tests. Tried end to end on a test instance made from the official XAMPP 8.2.12 zip, with a scratch hosts file. **Not yet tried:** the real hosts file and a real install's Apache service (the VM).
 
 ## 1. What it does
 
@@ -16,9 +16,9 @@ Serves a folder at a name of its own: `D:\xampp\htdocs\mysite` at `http://mysite
 
 ## 3. What changes
 
-- **Apache:** the sites' virtual hosts go in `apache\conf\extra\xampp-migrate-sites.conf`, a file this app owns and rewrites in full, included once from the end of `httpd.conf` (`# xampp-migrate local domains: their virtual hosts` + `Include conf/extra/xampp-migrate-sites.conf`). Each site gets a `*:<http port>` host and, with HTTPS, a `*:<https port>` host using Local HTTPS's `server.crt`/`server.key`, both with `<Directory>` granting access (`AllowOverride All`, so `.htaccess` works).
+- **Apache:** the sites' virtual hosts go in `apache\conf\extra\xampp-toolbox-sites.conf`, a file this app owns and rewrites in full, included once from the end of `httpd.conf` (`# xampp-toolbox local domains: their virtual hosts` + `Include conf/extra/xampp-toolbox-sites.conf`). Each site gets a `*:<http port>` host and, with HTTPS, a `*:<https port>` host using Local HTTPS's `server.crt`/`server.key`, both with `<Directory>` granting access (`AllowOverride All`, so `.htaccess` works).
 - **The default site:** once Apache has a name-based host on a port, unknown names (including `localhost`) go to the first one. If `httpd-vhosts.conf` has no host on the HTTP port, the file starts with a `localhost` host serving `htdocs`, so `http://localhost/` and `http://localhost/<folder>/` behave as before.
-- **Hosts file:** `127.0.0.1` and `::1` for each name, in one block between `# xampp-migrate local domains (begin)` and `(end)` markers. Nothing outside the block is touched; the file's line endings are kept. Needs administrator rights (so does restarting the Apache service).
+- **Hosts file:** `127.0.0.1` and `::1` for each name, in one block between `# xampp-toolbox local domains (begin)` and `(end)` markers. Nothing outside the block is touched; the file's line endings are kept. Needs administrator rights (so does restarting the Apache service).
 
 ## 4. Add and remove
 

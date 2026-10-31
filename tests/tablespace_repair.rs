@@ -1,11 +1,11 @@
 //! Explicit local qualification of `mariadb repair-tablespaces` on a real
 //! server. Never uses production databases/services: copies only MariaDB's
-//! programs from XAMPP_MIGRATE_TEST_VENDOR_ROOT (about 50 MB, no data) and
+//! programs from XAMPP_TOOLBOX_TEST_VENDOR_ROOT (about 50 MB, no data) and
 //! runs them on a fresh empty data folder on 127.0.0.1:3318.
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use xampp_migrate::mariadb_update::control::{DbControl, DbInstance, InstanceMariaDb, MARKER_FILE};
-use xampp_migrate::mariadb_update::tablespaces::{self, Action, RepairOptions};
+use xampp_toolbox::mariadb_update::control::{DbControl, DbInstance, InstanceMariaDb, MARKER_FILE};
+use xampp_toolbox::mariadb_update::tablespaces::{self, Action, RepairOptions};
 
 const PORT: u16 = 3318;
 
@@ -82,8 +82,8 @@ fn copy(from: &Path, to: &Path) {
 #[test]
 #[ignore = "requires explicit vendor binaries and a free 127.0.0.1:3318; run with --ignored"]
 fn clashing_tablespaces_are_kept_moved_or_reimported_and_mariabackup_works_again() {
-    let vendor = PathBuf::from(std::env::var_os("XAMPP_MIGRATE_TEST_VENDOR_ROOT").expect("set XAMPP_MIGRATE_TEST_VENDOR_ROOT to a vendor XAMPP tree"));
-    assert!(xampp_migrate::ports::is_port_free(PORT), "port {PORT} already in use; qualification did not start");
+    let vendor = PathBuf::from(std::env::var_os("XAMPP_TOOLBOX_TEST_VENDOR_ROOT").expect("set XAMPP_TOOLBOX_TEST_VENDOR_ROOT to a vendor XAMPP tree"));
+    assert!(xampp_toolbox::ports::is_port_free(PORT), "port {PORT} already in use; qualification did not start");
     let base = std::env::temp_dir().join(format!("xampp-tablespace-qualification-{:016x}", rand::random::<u64>()));
     let root = base.join("xampp");
     let f = Fixture { base: base.clone(), root: root.clone() };

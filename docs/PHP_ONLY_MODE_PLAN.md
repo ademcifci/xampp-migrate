@@ -1,6 +1,6 @@
 # PHP-only update mode — plan
 
-**Status:** Decisions taken (§9). P0 done (§0). P1 done: `xampp-migrate php check`, the GUI mode **Update PHP only** with its check page, the mode-chooser warning, and the audit and pre-flight warnings (Q6). P2 done: `php release list [--online]`, `php release pin <line|version> [--approve]` (both published SHA-256 hashes must agree with the download; PHP 7 and end-of-life lines refused) and `php download <version>` (verify and extract to `php-staged\php-<version>` in the work folder), checked against windows.php.net with 8.2.35-1. P3 done: `php prepare <version>` (§0.1 has what it found). P4 done on a test instance (§0.2): `php switch`, `php rollback`, `php finalize`, `php status`, `php test-instance create|start|stop`. P5 done (GUI pages 2–6, Playwright-tested against a mocked backend; §0.3). P6 in progress (§0.4): the first VM prepare found that XAMPP doesn't put PHP on `PATH`; fixed by preloading every DLL PHP needs that Apache lacks or has older.
+**Status:** Decisions taken (§9). P0 done (§0). P1 done: `xampp-toolbox php check`, the GUI mode **Update PHP only** with its check page, the mode-chooser warning, and the audit and pre-flight warnings (Q6). P2 done: `php release list [--online]`, `php release pin <line|version> [--approve]` (both published SHA-256 hashes must agree with the download; PHP 7 and end-of-life lines refused) and `php download <version>` (verify and extract to `php-staged\php-<version>` in the work folder), checked against windows.php.net with 8.2.35-1. P3 done: `php prepare <version>` (§0.1 has what it found). P4 done on a test instance (§0.2): `php switch`, `php rollback`, `php finalize`, `php status`, `php test-instance create|start|stop`. P5 done (GUI pages 2–6, Playwright-tested against a mocked backend; §0.3). P6 in progress (§0.4): the first VM prepare found that XAMPP doesn't put PHP on `PATH`; fixed by preloading every DLL PHP needs that Apache lacks or has older.
 
 ## 0.4 P6 findings so far (2026-10-31)
 
@@ -62,7 +62,7 @@ uses a suffixed backup. Separate live-service VM acceptance remains pending.
 
 ## 0.2 P4 findings (2026-10-30)
 
-Everything ran against a **test instance**: `php test-instance create --to <folder> --port 8181` copies an install's `apache` and `php` folders (reading the source only), points every config and `php.ini` reference at the copy, listens on `127.0.0.1:8181` only with SSL off, and marks it with `xampp-migrate-test-instance.json`. The switch then runs exactly as on a real install, except that the instance's Apache is a process this app starts and stops instead of the Windows service. A real install additionally needs `--approve`, `XAMPP_MIGRATE_ALLOW_PRODUCTION_WRITES=1` and administrator rights. `D:\xampp` was fingerprinted before and after: unchanged.
+Everything ran against a **test instance**: `php test-instance create --to <folder> --port 8181` copies an install's `apache` and `php` folders (reading the source only), points every config and `php.ini` reference at the copy, listens on `127.0.0.1:8181` only with SSL off, and marks it with `xampp-toolbox-test-instance.json`. The switch then runs exactly as on a real install, except that the instance's Apache is a process this app starts and stops instead of the Windows service. A real install additionally needs `--approve`, `XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1` and administrator rights. `D:\xampp` was fingerprinted before and after: unchanged.
 
 Runs on the instance (copy of XAMPP 8.2.12):
 
@@ -92,7 +92,7 @@ Still open from §5.8 and P4:
 - **The prepared folder isn't re-verified before the switch** beyond its key files existing; a folder changed after prepare is caught by `httpd -t` and the website check, then rolled back (the corrupted-DLL run above). Recording file hashes at prepare would catch it before Apache stops.
 - **Recovery after a crash** is `php rollback`, which works from whatever step the journal reached. A Windows service install hasn't been tried (no test instance runs as a service).
 **Date:** 2026-10-30
-**Applies to:** xampp-migrate v0.7.8
+**Applies to:** xampp-toolbox v0.7.8
 
 ---
 
@@ -250,11 +250,11 @@ The list is worked out by comparing the old folder with the new zip's file list,
 ### 4.2 CLI
 
 ```text
-xampp-migrate php check                       # page 1, read-only
-xampp-migrate php release list | pin <ver> [--approve]
-xampp-migrate php prepare <ver>               # page 3
-xampp-migrate php switch <ver> --approve      # page 5 (needs XAMPP_MIGRATE_ALLOW_PRODUCTION_WRITES, like the wizard)
-xampp-migrate php rollback --approve
+xampp-toolbox php check                       # page 1, read-only
+xampp-toolbox php release list | pin <ver> [--approve]
+xampp-toolbox php prepare <ver>               # page 3
+xampp-toolbox php switch <ver> --approve      # page 5 (needs XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES, like the wizard)
+xampp-toolbox php rollback --approve
 ```
 
 ## 5. Design
@@ -293,7 +293,7 @@ All of these are blockers unless marked as a warning:
 The command-line `php -v` doesn't prove what Apache serves (the Lightsail script's main warning). The app checks directly. Order of preference, for the user to confirm (Q3):
 
 1. **The `Server` header's `PHP/x.y.z`** (added by the PHP module itself, so it reports what Apache loaded), then **`X-Powered-By: PHP/x.y.z`**, on responses from the health probe URLs. XAMPP's defaults (`ServerTokens Full`, `expose_php = On`) send both (§0). This writes nothing.
-2. **A temporary token file**, `xampp-migrate-phpcheck-<random>.php` printing `PHP_VERSION`, in the DocumentRoot. It's deleted straight after, even on failure. This writes to production `htdocs` for a few seconds, so it's only used if 1 isn't possible and the user agrees.
+2. **A temporary token file**, `xampp-toolbox-phpcheck-<random>.php` printing `PHP_VERSION`, in the DocumentRoot. It's deleted straight after, even on failure. This writes to production `htdocs` for a few seconds, so it's only used if 1 isn't possible and the user agrees.
 
 ### 5.6 Test on 8080 before switching
 

@@ -683,7 +683,7 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let root = std::env::temp_dir().join(format!("xampp-migrate-cutover-{tag}-{nanos}"));
+        let root = std::env::temp_dir().join(format!("xampp-toolbox-cutover-{tag}-{nanos}"));
         let work = root.join("work");
         let inputs = AutopilotInputs {
             work_root: work.clone(),

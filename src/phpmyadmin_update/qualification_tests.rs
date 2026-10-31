@@ -36,10 +36,10 @@ fn free_port() -> u16 {
 }
 
 #[test]
-#[ignore = "requires explicit XAMPP_MIGRATE_TEST_VENDOR_ROOT plus official downloads; copies programs/templates only, never vendor data or services"]
+#[ignore = "requires explicit XAMPP_TOOLBOX_TEST_VENDOR_ROOT plus official downloads; copies programs/templates only, never vendor data or services"]
 fn complete_phpmyadmin_update_qualifies_real_apache_login_swap_crash_recovery_and_config_auth() {
     let vendor = PathBuf::from(
-        std::env::var_os("XAMPP_MIGRATE_TEST_VENDOR_ROOT")
+        std::env::var_os("XAMPP_TOOLBOX_TEST_VENDOR_ROOT")
             .expect("set a vendor XAMPP tree explicitly"),
     );
     let base =

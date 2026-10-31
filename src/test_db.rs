@@ -178,7 +178,7 @@ fn ensure_admin(work_root: &Path, staged_version: &str, paths: &IsolatedDbPaths)
     let pending = work_root.join("isolated-mariadb").join("admin-pending");
     if pending.exists() {
         let password = crate::test_secret::load(work_root)?;
-        let sql = format!("CREATE USER IF NOT EXISTS 'xampp_migrate_admin'@'127.0.0.1' IDENTIFIED BY {pw}; ALTER USER 'xampp_migrate_admin'@'127.0.0.1' IDENTIFIED BY {pw}; GRANT ALL PRIVILEGES ON *.* TO 'xampp_migrate_admin'@'127.0.0.1' WITH GRANT OPTION;", pw = crate::wp_config::sql_literal(&password));
+        let sql = format!("CREATE USER IF NOT EXISTS 'xampp_toolbox_admin'@'127.0.0.1' IDENTIFIED BY {pw}; ALTER USER 'xampp_toolbox_admin'@'127.0.0.1' IDENTIFIED BY {pw}; GRANT ALL PRIVILEGES ON *.* TO 'xampp_toolbox_admin'@'127.0.0.1' WITH GRANT OPTION;", pw = crate::wp_config::sql_literal(&password));
         let mut command = client_command(&paths.mysql_client);
         command.arg("--user=root"); // vendor bootstrap account, never production credentials
         crate::jobs::run_streaming(
@@ -356,7 +356,7 @@ fn client_command(executable: &Path) -> Command {
 
 fn configure_admin(command: &mut Command, work: &Path) -> Result<()> {
     command
-        .arg("--user=xampp_migrate_admin")
+        .arg("--user=xampp_toolbox_admin")
         .env("MYSQL_PWD", crate::test_secret::load(work)?);
     Ok(())
 }
@@ -457,7 +457,7 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        std::env::temp_dir().join(format!("xampp-migrate-test-testdb-{tag}-{nanos}"))
+        std::env::temp_dir().join(format!("xampp-toolbox-test-testdb-{tag}-{nanos}"))
     }
 
     #[test]

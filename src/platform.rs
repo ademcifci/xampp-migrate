@@ -6,7 +6,7 @@ pub fn ensure_windows() {
     if cfg!(windows) {
         return;
     }
-    eprintln!("xampp-migrate requires Windows.");
+    eprintln!("xampp-toolbox requires Windows.");
     exit(1);
 }
 

@@ -1542,8 +1542,8 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let work_root = std::env::temp_dir().join(format!("xampp-migrate-test-{tag}-{nanos}"));
-        let production_root = work_root.with_file_name(format!("xampp-migrate-test-production-{tag}-{nanos}"));
+        let work_root = std::env::temp_dir().join(format!("xampp-toolbox-test-{tag}-{nanos}"));
+        let production_root = work_root.with_file_name(format!("xampp-toolbox-test-production-{tag}-{nanos}"));
         CutoverWizardSession {
             created_at: Utc::now(),
             updated_at: Utc::now(),

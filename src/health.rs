@@ -157,7 +157,7 @@ pub fn load_extra_health_urls(work_root: &Path) -> Vec<String> {
 }
 
 fn remote_health_urls_allowed() -> bool {
-    match std::env::var("XAMPP_MIGRATE_ALLOW_REMOTE_HEALTH_URLS") {
+    match std::env::var("XAMPP_TOOLBOX_ALLOW_REMOTE_HEALTH_URLS") {
         Ok(v) => v == "1" || v.eq_ignore_ascii_case("true"),
         Err(_) => false,
     }
@@ -189,7 +189,7 @@ pub fn validate_health_probe_url(url: &str) -> Result<()> {
     }
     Err(MigrateError::GateBlocked(format!(
         "health probe URL host `{host}` is not loopback; use 127.0.0.1 or localhost, or set \
-         XAMPP_MIGRATE_ALLOW_REMOTE_HEALTH_URLS=1 to allow other hosts"
+         XAMPP_TOOLBOX_ALLOW_REMOTE_HEALTH_URLS=1 to allow other hosts"
     )))
 }
 
@@ -728,7 +728,7 @@ mod tests {
         before.weak_http_baseline = true;
         let after = snapshot(vec![("/", None)], true);
         let work = std::env::temp_dir().join(format!(
-            "xampp-migrate-health-weak-{}",
+            "xampp-toolbox-health-weak-{}",
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
@@ -756,7 +756,7 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        std::env::temp_dir().join(format!("xampp-migrate-health-{tag}-{nanos}"))
+        std::env::temp_dir().join(format!("xampp-toolbox-health-{tag}-{nanos}"))
     }
 
     #[test]

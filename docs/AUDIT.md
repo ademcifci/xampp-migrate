@@ -1,4 +1,4 @@
-# Fresh audit: xampp-migrate (v0.7.2 baseline; see v0.7.3 for robocopy/pin/CI follow-ups)
+# Fresh audit: xampp-toolbox (v0.7.2 baseline; see v0.7.3 for robocopy/pin/CI follow-ups)
 
 > **Superseded for planning:** See the 2026-10-17 audit in project chat and [OPERATOR.md](OPERATOR.md) / [HEALTH_CHECKS.md](HEALTH_CHECKS.md) for current behavior (work-root locks, scoped mysqld, health rollback options, `latest-backup.json`, ~210 tests). This file is kept for historical finding IDs and the 2026-10-14 fix pass.
 
@@ -35,7 +35,7 @@ The codebase has grown beyond a single-version script tool: **`release list` / `
 
 ### Safety and operability
 
-- Production writes: setting/flag **and** `XAMPP_MIGRATE_ALLOW_PRODUCTION_WRITES=1`. Reads similarly for cold snapshot and `httpd -t`.
+- Production writes: setting/flag **and** `XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1`. Reads similarly for cold snapshot and `httpd -t`.
 - Dangerous GUI toggles are **not persisted** (`skip_serializing` on cutover flags).
 - Wizard: session lock (`cutover-wizard-session.lock`, stale-PID recovery), `promote-incomplete.json`, **`ensure_not_promote_incomplete`** before starting production services, step ordering and staleness checks, rollback off the forward path.
 - **`resolve_production_services`**: Apache/MySQL SCM names from image path under `production_root`, with stock-name fallback.
@@ -167,7 +167,7 @@ Appropriate for scope: env-based DB password on CLI; path traversal guards on DB
 
 ## 8. Overall verdict
 
-**xampp-migrate is in good shape for a guided, single-machine XAMPP upgrade** where a technical operator runs phases deliberately. The design clearly prioritizes **“do not destroy production by default”** over convenience, and recent work (pins, locks, robocopy parsing, service resolution, backup exit codes, integration tests) addresses real failure modes that a lighter tool would miss.
+**xampp-toolbox is in good shape for a guided, single-machine XAMPP upgrade** where a technical operator runs phases deliberately. The design clearly prioritizes **“do not destroy production by default”** over convenience, and recent work (pins, locks, robocopy parsing, service resolution, backup exit codes, integration tests) addresses real failure modes that a lighter tool would miss.
 
 Remaining issues are mostly **semantic** (cold copy vs SQL, shallow WP in audit), **gate consistency** (service backup filenames), and **GUI/CLI parity** — not a missing safety layer for the documented wizard path.
 

@@ -66,9 +66,9 @@ fn fixes_touch_only_server_groups() {
     assert!(text.contains("key_buffer_size = 16M"), "{text}");
     assert!(text.contains("[myisamchk]\nkey_buffer = 20M"), "other tools' groups are left alone: {text}");
     let text = apply(&text, &Complaint::Removed("innodb-log-files-in-group".into()), "11.8.9", &mut changes).unwrap();
-    assert!(text.contains("# xampp-migrate: removed in MariaDB 11.8.9 (was: loose_innodb_log_files_in_group = 2)"), "{text}");
+    assert!(text.contains("# xampp-toolbox: removed in MariaDB 11.8.9 (was: loose_innodb_log_files_in_group = 2)"), "{text}");
     let text = apply(&text, &Complaint::Unknown("bogus-xyz".into()), "11.8.9", &mut changes).unwrap();
-    assert!(text.contains("# xampp-migrate: not accepted by MariaDB 11.8.9 (was: bogus_xyz=1)"), "{text}");
+    assert!(text.contains("# xampp-toolbox: not accepted by MariaDB 11.8.9 (was: bogus_xyz=1)"), "{text}");
     assert!(apply(&text, &Complaint::Unknown("not-set-anywhere".into()), "11.8.9", &mut changes).is_none());
     assert_eq!(changes.iter().map(|c| c.kind.clone()).collect::<Vec<_>>(), [ChangeKind::Renamed, ChangeKind::Removed, ChangeKind::Removed]);
     assert_eq!(server_option(&text, "key_buffer_size").as_deref(), Some("16M"));

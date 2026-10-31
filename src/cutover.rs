@@ -234,7 +234,7 @@ pub fn run_gates_scoped(opts: &CutoverOptions, scope: GateScope) -> Result<Cutov
             &mut checks,
             "Service backup",
             CheckStatus::Review,
-            "run: xampp-migrate cutover backup-services",
+            "run: xampp-toolbox cutover backup-services",
         );
     }
 
@@ -449,7 +449,7 @@ pub fn execute_cutover(opts: &CutoverOptions, approve: bool) -> Result<()> {
     }
     Err(MigrateError::GateBlocked(
         "Automated one-shot production cutover is not implemented. Gates passed — run the cutover wizard step-by-step \
-         (`xampp-migrate cutover wizard …`) or use automatic upgrade mode in the GUI; follow cutover-plan.json for the manual runbook."
+         (`xampp-toolbox cutover wizard …`) or use automatic upgrade mode in the GUI; follow cutover-plan.json for the manual runbook."
             .into(),
     ))
 }
@@ -529,7 +529,7 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let work_root = std::env::temp_dir().join(format!("xampp-migrate-gates-{tag}-{nanos}"));
+        let work_root = std::env::temp_dir().join(format!("xampp-toolbox-gates-{tag}-{nanos}"));
         std::fs::create_dir_all(&work_root).unwrap();
         CutoverOptions {
             production_root: work_root.join("fake-production-does-not-exist"),

@@ -13,7 +13,7 @@ use crate::stage::staged_xampp_root;
 pub(crate) const SSL_INCLUDE_DISABLED_NOTE: &str = "(disabled for isolated HTTP testing)";
 pub(crate) const VHOSTS_INCLUDE_DISABLED_NOTE: &str = "(review first)";
 pub(crate) const PHPMYADMIN_CONFIG: &str = "phpMyAdmin\\config.inc.php";
-pub(crate) const PHPMYADMIN_ISOLATED_NOTE: &str = "xampp-migrate isolated phpMyAdmin";
+pub(crate) const PHPMYADMIN_ISOLATED_NOTE: &str = "xampp-toolbox isolated phpMyAdmin";
 
 /// Pristine (pre-isolate) copies of the staged tree's config files, scoped
 /// per staged version so re-staging a different version can never restore
@@ -381,9 +381,9 @@ mod tests {
     use super::*;
 
     #[test]
-    #[ignore = "requires XAMPP_MIGRATE_TEST_PHP_EXE; runs PHP -n on synthetic config only, no web server or DB"]
+    #[ignore = "requires XAMPP_TOOLBOX_TEST_PHP_EXE; runs PHP -n on synthetic config only, no web server or DB"]
     fn phpmyadmin_wrapper_evaluates_all_server_and_control_endpoints_in_php() {
-        let php = std::env::var_os("XAMPP_MIGRATE_TEST_PHP_EXE").expect("set XAMPP_MIGRATE_TEST_PHP_EXE");
+        let php = std::env::var_os("XAMPP_TOOLBOX_TEST_PHP_EXE").expect("set XAMPP_TOOLBOX_TEST_PHP_EXE");
         let base = std::env::temp_dir().join(format!("xampp-pma-runtime-{:016x}", rand::random::<u64>()));
         let stage = base.join("stage");
         // Include a quote in the backup path to exercise PHP literal escaping.

@@ -40,7 +40,7 @@ pub fn require_elevated(action: &str) -> Result<()> {
         Ok(())
     } else {
         Err(MigrateError::GateBlocked(format!(
-            "{action} needs administrator rights; run xampp-migrate elevated \
+            "{action} needs administrator rights; run xampp-toolbox elevated \
              (Run as administrator) and try again"
         )))
     }

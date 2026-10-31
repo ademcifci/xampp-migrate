@@ -3,9 +3,9 @@ use crate::{MigrateError, Result};
 use std::path::Path;
 
 const LEGACY: &str =
-    "# Added by xampp-migrate's PHP update: PHP's newer copies of DLLs Apache also ships.";
-const BEGIN: &str = "# BEGIN xampp-migrate PHP DLL preloads";
-const END: &str = "# END xampp-migrate PHP DLL preloads";
+    "# Added by xampp-toolbox's PHP update: PHP's newer copies of DLLs Apache also ships.";
+const BEGIN: &str = "# BEGIN xampp-toolbox PHP DLL preloads";
+const END: &str = "# END xampp-toolbox PHP DLL preloads";
 const CORE: &[&str] = &["php8ts.dll", "libpq.dll", "libsqlite3.dll"];
 
 #[derive(Debug)]

@@ -52,12 +52,12 @@ pub use error::{MigrateError, Result};
 
 use std::path::PathBuf;
 
-/// Default workspace on Windows (`%LOCALAPPDATA%\xampp-migrate-work`).
+/// Default workspace on Windows (`%LOCALAPPDATA%\xampp-toolbox-work`).
 pub fn default_work_root() -> PathBuf {
     if let Ok(local) = std::env::var("LOCALAPPDATA") {
-        return PathBuf::from(local).join("xampp-migrate-work");
+        return PathBuf::from(local).join("xampp-toolbox-work");
     }
-    PathBuf::from(r"C:\xampp-migrate-work")
+    PathBuf::from(r"C:\xampp-toolbox-work")
 }
 
 pub use backup::{LatestBackupPolicy, resolve_latest_backup, resolve_latest_backup_migrate};

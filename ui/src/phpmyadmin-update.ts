@@ -648,7 +648,7 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
       }
     },
     async enter() {
-      document.title = "Check phpMyAdmin — XAMPP Migrate";
+      document.title = "Check phpMyAdmin — XAMPP Toolbox";
       $("phpmyadmin-title").focus();
       try { await refreshLifecycle(); } catch (e) { error(String(e)); }
       if (repairPending) { setBusy(false); reveal($("phpmyadmin-repair-result")); return; }

@@ -249,7 +249,7 @@ pub fn operation_lock(root: &Path) -> io::Result<OperationGuard> {
             }
             return Err(io::Error::other(
                 "a previous migration operation ended unexpectedly while holding this folder; \
-                 confirm no other xampp-migrate window is running, then retry",
+                 confirm no other xampp-toolbox window is running, then retry",
             ));
         }
         if status != WAIT_OBJECT_0 {
@@ -264,7 +264,7 @@ pub fn operation_lock(root: &Path) -> io::Result<OperationGuard> {
     };
     #[cfg(not(windows))]
     let file = {
-        let path = std::env::temp_dir().join(format!("xampp-migrate-{key}.lock"));
+        let path = std::env::temp_dir().join(format!("xampp-toolbox-{key}.lock"));
         let file = std::fs::OpenOptions::new()
             .read(true)
             .write(true)
@@ -326,13 +326,13 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let base = std::env::temp_dir().join(format!("xampp-migrate-overlap-{nanos}"));
+        let base = std::env::temp_dir().join(format!("xampp-toolbox-overlap-{nanos}"));
         let child = base.join("backups");
         std::fs::create_dir_all(&child).unwrap();
         assert!(paths_overlap_by_prefix(&base, &child).unwrap());
         assert!(paths_overlap_by_prefix(&child, &base).unwrap());
         assert!(paths_overlap_by_prefix(&base, &base).unwrap());
-        let other = std::env::temp_dir().join(format!("xampp-migrate-other-{nanos}"));
+        let other = std::env::temp_dir().join(format!("xampp-toolbox-other-{nanos}"));
         std::fs::create_dir_all(&other).unwrap();
         assert!(!paths_overlap_by_prefix(&base, &other).unwrap());
         let _ = std::fs::remove_dir_all(&base);
@@ -345,7 +345,7 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let parent = std::env::temp_dir().join(format!("xampp-migrate-nest-{nanos}"));
+        let parent = std::env::temp_dir().join(format!("xampp-toolbox-nest-{nanos}"));
         let child = parent.join("htdocs");
         std::fs::create_dir_all(&child).unwrap();
         assert!(path_is_strictly_nested(&child, &parent).unwrap());
@@ -360,7 +360,7 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let base = std::env::temp_dir().join(format!("xampp-migrate-junction-{nanos}"));
+        let base = std::env::temp_dir().join(format!("xampp-toolbox-junction-{nanos}"));
         let inner = base.join("production");
         std::fs::create_dir_all(&inner).unwrap();
         let link = base.join("work-link");

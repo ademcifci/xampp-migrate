@@ -192,7 +192,7 @@ mod tests {
 
     /// A private store of the current user's, not Trusted Root: adding to
     /// it changes nothing about what Windows trusts, and shows no dialog.
-    const TEST_STORE: &str = "xampp-migrate-test";
+    const TEST_STORE: &str = "xampp-toolbox-test";
 
     #[test]
     fn adds_finds_and_removes_in_a_private_store() {

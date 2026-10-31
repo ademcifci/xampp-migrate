@@ -12,7 +12,7 @@
 
 use std::path::PathBuf;
 
-use xampp_migrate::cutover_wizard::{
+use xampp_toolbox::cutover_wizard::{
     run_step, start_session, StepOutcome, StepRecord, WizardContext, WizardStepId,
 };
 use chrono::Utc;
@@ -22,7 +22,7 @@ fn temp_dir(tag: &str) -> PathBuf {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let dir = std::env::temp_dir().join(format!("xampp-migrate-it-{tag}-{nanos}"));
+    let dir = std::env::temp_dir().join(format!("xampp-toolbox-it-{tag}-{nanos}"));
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }
@@ -95,7 +95,7 @@ fn dry_run_sequence_through_production_steps_succeeds_and_records_history() {
     // The session file on disk should reflect the same history (run_step
     // saves via record_step after every call).
     let session_json = std::fs::read_to_string(work_root.join("cutover-wizard-session.json")).unwrap();
-    let reloaded: xampp_migrate::cutover_wizard::CutoverWizardSession =
+    let reloaded: xampp_toolbox::cutover_wizard::CutoverWizardSession =
         serde_json::from_str(&session_json).unwrap();
     assert_eq!(reloaded.history.len(), steps.len() + 1);
 
@@ -140,7 +140,7 @@ fn production_write_steps_refuse_to_go_live_without_both_opt_ins() {
     let rollback_root = work_root.with_extension("rollback-does-not-exist");
 
     assert!(
-        std::env::var("XAMPP_MIGRATE_ALLOW_PRODUCTION_WRITES").is_err(),
+        std::env::var("XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES").is_err(),
         "this test assumes the env var isn't set in the test process"
     );
 

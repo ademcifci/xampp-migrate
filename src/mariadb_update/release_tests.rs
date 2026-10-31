@@ -39,7 +39,7 @@ fn line_json() -> String {
 }
 
 fn temp_work(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("xampp-migrate-test-mariadb-release-{tag}-{:016x}", rand::random::<u64>()));
+    let dir = std::env::temp_dir().join(format!("xampp-toolbox-test-mariadb-release-{tag}-{:016x}", rand::random::<u64>()));
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }

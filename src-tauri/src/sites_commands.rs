@@ -1,10 +1,10 @@
 //! IPC for Local domains. Thin on purpose: the work is in
-//! `xampp_migrate::local_sites`. See docs/LOCAL_DOMAINS_PLAN.md.
+//! `xampp_toolbox::local_sites`. See docs/LOCAL_DOMAINS_PLAN.md.
 
 use std::path::PathBuf;
 use tauri::{AppHandle, State};
-use xampp_migrate::local_https::TrustScope;
-use xampp_migrate::local_sites::{self, AddReport, RemoveReport, SiteCheck, SitesStatus};
+use xampp_toolbox::local_https::TrustScope;
+use xampp_toolbox::local_sites::{self, AddReport, RemoveReport, SiteCheck, SitesStatus};
 
 use crate::commands::{map_err, run_job};
 use crate::state::AppState;
@@ -61,7 +61,7 @@ pub async fn sites_add(
 ) -> Result<AddReport, String> {
     let work_root = state.work_root();
     let root = install_root(&state)?;
-    xampp_migrate::php_update::switch::confirm_typed_root(&typed_path, &root).map_err(map_err)?;
+    xampp_toolbox::php_update::switch::confirm_typed_root(&typed_path, &root).map_err(map_err)?;
     run_job(app, &state, move || {
         local_sites::add(local_sites::AddOptions {
             xampp_root: Some(&root),
@@ -89,7 +89,7 @@ pub async fn sites_remove(
 ) -> Result<RemoveReport, String> {
     let work_root = state.work_root();
     let root = install_root(&state)?;
-    xampp_migrate::php_update::switch::confirm_typed_root(&typed_path, &root).map_err(map_err)?;
+    xampp_toolbox::php_update::switch::confirm_typed_root(&typed_path, &root).map_err(map_err)?;
     run_job(app, &state, move || {
         local_sites::remove(Some(&root), &work_root, &domain, true, None).map_err(map_err)
     })

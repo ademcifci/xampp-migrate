@@ -3,8 +3,8 @@
 
 use std::path::PathBuf;
 
-pub const BEGIN: &str = "# xampp-migrate local domains (begin): managed by XAMPP Migrate";
-pub const END: &str = "# xampp-migrate local domains (end)";
+pub const BEGIN: &str = "# xampp-toolbox local domains (begin): managed by XAMPP Toolbox";
+pub const END: &str = "# xampp-toolbox local domains (end)";
 
 /// `%SystemRoot%\System32\drivers\etc\hosts`.
 pub fn system_path() -> PathBuf {

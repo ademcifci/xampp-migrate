@@ -180,7 +180,7 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let root = std::env::temp_dir().join(format!("xampp-migrate-wp-scan-test-{tag}-{nanos}"));
+        let root = std::env::temp_dir().join(format!("xampp-toolbox-wp-scan-test-{tag}-{nanos}"));
         let htdocs = root.join("htdocs");
         let site = htdocs.join("site");
         std::fs::create_dir_all(&site).unwrap();

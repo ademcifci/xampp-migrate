@@ -59,7 +59,7 @@ fn backup_options(run: &AutopilotRun, secrets: &Secrets) -> crate::backup::Backu
     let password = secrets
         .db_password
         .clone()
-        .or_else(|| std::env::var("XAMPP_MIGRATE_DB_PASSWORD").ok());
+        .or_else(|| std::env::var("XAMPP_TOOLBOX_DB_PASSWORD").ok());
     crate::backup::BackupOptions {
         xampp_root: Some(i.production_root.clone()),
         work_root: i.work_root.clone(),
@@ -100,7 +100,7 @@ impl PrepareExecutor for RealExecutor {
         let password = secrets
             .db_password
             .clone()
-            .or_else(|| std::env::var("XAMPP_MIGRATE_DB_PASSWORD").ok());
+            .or_else(|| std::env::var("XAMPP_TOOLBOX_DB_PASSWORD").ok());
 
         match task {
             PrepareTask::ResetTestStack => {

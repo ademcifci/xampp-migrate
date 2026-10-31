@@ -131,14 +131,14 @@ mod tests {
 
     #[test]
     fn builtin_release_resolves_without_any_pinned_file() {
-        let dir = std::env::temp_dir().join(format!("xampp-migrate-test-{}", rand_suffix()));
+        let dir = std::env::temp_dir().join(format!("xampp-toolbox-test-{}", rand_suffix()));
         let release = by_version(&dir, "8.2.12").expect("builtin release");
         assert_eq!(release.zip_name, "xampp-windows-x64-8.2.12-0-VS16.zip");
     }
 
     #[test]
     fn pin_release_persists_and_round_trips() {
-        let dir = std::env::temp_dir().join(format!("xampp-migrate-test-{}", rand_suffix()));
+        let dir = std::env::temp_dir().join(format!("xampp-toolbox-test-{}", rand_suffix()));
         fs::create_dir_all(&dir).unwrap();
 
         assert!(by_version(&dir, "8.3.1").is_none());
@@ -167,7 +167,7 @@ mod tests {
 
     #[test]
     fn pin_release_overwrites_existing_pin_for_same_version() {
-        let dir = std::env::temp_dir().join(format!("xampp-migrate-test-{}", rand_suffix()));
+        let dir = std::env::temp_dir().join(format!("xampp-toolbox-test-{}", rand_suffix()));
         fs::create_dir_all(&dir).unwrap();
 
         let make = |sha: &str| XamppRelease {

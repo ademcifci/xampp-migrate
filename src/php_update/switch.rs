@@ -117,7 +117,7 @@ pub fn apache_control(root: &Path, allow_production_writes: bool) -> Result<Box<
     if !allow_production_writes {
         return Err(MigrateError::GateBlocked(format!(
             "{} is a real install, not a test instance. Changing its PHP needs \
-             XAMPP_MIGRATE_ALLOW_PRODUCTION_WRITES=1 (CLI) or the app's confirmation.",
+             XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1 (CLI) or the app's confirmation.",
             root.display()
         )));
     }
@@ -446,7 +446,7 @@ pub fn update_status(xampp_root: Option<&Path>, work_root: &Path) -> PhpUpdateSt
     status
 }
 
-/// The app's stand-in for the CLI's `XAMPP_MIGRATE_ALLOW_PRODUCTION_WRITES`:
+/// The app's stand-in for the CLI's `XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES`:
 /// the XAMPP folder typed exactly (same comparison as the automatic
 /// upgrade's confirmation), asked for every time and never stored.
 pub fn confirm_typed_root(typed: &str, root: &Path) -> Result<()> {
@@ -922,7 +922,7 @@ mod tests {
     #[test]
     fn status_without_xampp_says_why() {
         let work = std::env::temp_dir().join(format!(
-            "xampp-migrate-test-php-status-{}",
+            "xampp-toolbox-test-php-status-{}",
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()

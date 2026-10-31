@@ -21,7 +21,7 @@ use crate::php_update::test_instance::InstanceApache;
 pub use store::TrustScope;
 
 /// Inside `apache\conf`, so it moves with the install's config.
-pub const CERT_DIR: &str = "xampp-migrate-https";
+pub const CERT_DIR: &str = "xampp-toolbox-https";
 pub const STATE_FILE: &str = "local-https.json";
 const SERVER_CRT: &str = "server.crt";
 const SERVER_KEY: &str = "server.key";
@@ -327,7 +327,7 @@ pub struct ApplyOptions<'a> {
     pub work_root: &'a Path,
     pub names: Vec<String>,
     pub scope: TrustScope,
-    /// The CLI's `XAMPP_MIGRATE_ALLOW_PRODUCTION_WRITES`, or the app's typed
+    /// The CLI's `XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES`, or the app's typed
     /// confirmation. Not needed for a test instance.
     pub allow_production_writes: bool,
     /// Skip asking Windows to trust it (tests, or trusting later).

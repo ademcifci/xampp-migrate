@@ -59,7 +59,7 @@ export type Sites = {
 
 type PageId = "overview" | "confirm" | "done";
 
-const APP_TITLE = "XAMPP Migrate";
+const APP_TITLE = "XAMPP Toolbox";
 const FINDING_LABEL: Record<Level, { cls: string; text: string; glyph: string }> = {
   blocker: { cls: "fail", text: "Stops it", glyph: "✕" },
   warning: { cls: "warn", text: "Warning", glyph: "!" },
@@ -336,7 +336,7 @@ export function initSites(host: SitesHost): Sites {
       );
     }
     steps.push(
-      "Add the site to apache\\conf\\extra\\xampp-migrate-sites.conf (a file this app owns), included from httpd.conf.",
+      "Add the site to apache\\conf\\extra\\xampp-toolbox-sites.conf (a file this app owns), included from httpd.conf.",
       `Add ${c.domain} to the Windows hosts file, in a block marked as this app's.`,
       "Test Apache's configuration, restart Apache (a few seconds without your sites), and check Apache answers for the new name. If anything fails, the previous settings are put back.",
     );
@@ -365,7 +365,7 @@ export function initSites(host: SitesHost): Sites {
 
   async function relaunch() {
     const ok = await ask(
-      "Restart XAMPP Migrate as administrator? Windows will ask for permission. You'll type the XAMPP folder again after it restarts.",
+      "Restart XAMPP Toolbox as administrator? Windows will ask for permission. You'll type the XAMPP folder again after it restarts.",
       { title: "Restart as administrator?", kind: "warning", okLabel: "Restart", cancelLabel: "Cancel" },
     );
     if (!ok) return;

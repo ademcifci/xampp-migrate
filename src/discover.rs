@@ -42,7 +42,7 @@ pub const COMMON_ROOTS: &[&str] = &[
 ];
 
 pub fn discover(xampp_root: Option<&Path>) -> Result<XamppInstall> {
-    let password = std::env::var("XAMPP_MIGRATE_DB_PASSWORD").ok();
+    let password = std::env::var("XAMPP_TOOLBOX_DB_PASSWORD").ok();
     discover_with_password(xampp_root, password.as_deref())
 }
 
@@ -286,7 +286,7 @@ fn xampp_root_from_image_path(image_path: &str) -> Option<PathBuf> {
 
 /// Lists user databases via local mysql client. Requires reachable server and credentials.
 pub fn list_databases(root: &Path) -> Result<Vec<String>> {
-    let password = std::env::var("XAMPP_MIGRATE_DB_PASSWORD").ok();
+    let password = std::env::var("XAMPP_TOOLBOX_DB_PASSWORD").ok();
     list_databases_with_password(root, password.as_deref())
 }
 
@@ -315,7 +315,7 @@ pub fn list_databases_with_password(root: &Path, password: Option<&str>) -> Resu
         let invocation =
             crate::production_endpoints::mysql_client_invocation_redacted(&cmd);
         return Err(MigrateError::Other(format!(
-            "SHOW DATABASES failed: {stderr} (command: {invocation}; set XAMPP_MIGRATE_MYSQL_DEBUG=1 and retry to append details to %TEMP%\\xampp-migrate-mysql-client.log)"
+            "SHOW DATABASES failed: {stderr} (command: {invocation}; set XAMPP_TOOLBOX_MYSQL_DEBUG=1 and retry to append details to %TEMP%\\xampp-toolbox-mysql-client.log)"
         )));
     }
 
@@ -458,7 +458,7 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        std::env::temp_dir().join(format!("xampp-migrate-test-wpscan-{tag}-{nanos}"))
+        std::env::temp_dir().join(format!("xampp-toolbox-test-wpscan-{tag}-{nanos}"))
     }
 
     #[test]

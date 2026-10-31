@@ -117,8 +117,8 @@ const GUIDE_STEPS: GuideStepDef[] = [
   },
 ];
 
-const GUIDE_STORAGE_KEY = "xampp-migrate-guide-step-index";
-const APP_TITLE = "XAMPP Migrate";
+const GUIDE_STORAGE_KEY = "xampp-toolbox-guide-step-index";
+const APP_TITLE = "XAMPP Toolbox";
 
 function setDocumentTitle(step: GuideStepDef, index: number) {
   document.title = `Step ${index + 1}: ${step.title} — ${APP_TITLE}`;
@@ -235,7 +235,7 @@ function restoreStepResult() {
 // per work root, and only as a convenience: it can be lost.
 type Outcome = "done" | "failed";
 type Outcomes = { steps: Record<string, Outcome>; actions: Record<string, Outcome> };
-const OUTCOMES_KEY = "xampp-migrate-outcomes";
+const OUTCOMES_KEY = "xampp-toolbox-outcomes";
 let lastActionId = "";
 
 function outcomesKey(): string {
@@ -1265,7 +1265,7 @@ function wireActions() {
 
   $("btn-relaunch-elevated").addEventListener("click", async () => {
     const ok = await confirmApply(
-      "Restart XAMPP Migrate as administrator? Windows will ask for permission. " +
+      "Restart XAMPP Toolbox as administrator? Windows will ask for permission. " +
         "Production authorization does not carry over; you confirm it again after restarting.",
     );
     if (!ok) return;

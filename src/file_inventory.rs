@@ -43,7 +43,7 @@ fn htdocs_limit_message(kind: HtdocsReconcileLimitKind, limit: usize, path: &Pat
     format!(
         "{HTDOCS_RECONCILE_LIMIT_PREFIX} htdocs reconcile {what} limit ({limit}) exceeded at {}; \
          narrow the tree under production htdocs, re-run Assembly preview, and review the assembly \
-         manifest. Raising XAMPP_MIGRATE_HTDOCS_RECONCILE_DEPTH or XAMPP_MIGRATE_HTDOCS_RECONCILE_MAX_FILES \
+         manifest. Raising XAMPP_TOOLBOX_HTDOCS_RECONCILE_DEPTH or XAMPP_TOOLBOX_HTDOCS_RECONCILE_MAX_FILES \
          weakens promote safety and is a last resort.",
         path.display()
     )
@@ -201,7 +201,7 @@ impl FileInventory {
     }
 
     /// Inventory recorded after a cold DB snapshot. Full per-file hashing is
-    /// opt-in via `XAMPP_MIGRATE_FULL_SNAPSHOT_INVENTORY=1`.
+    /// opt-in via `XAMPP_TOOLBOX_FULL_SNAPSHOT_INVENTORY=1`.
     pub fn capture_for_cold_snapshot(root: &Path) -> std::io::Result<Self> {
         if full_snapshot_inventory_requested() {
             return Self::capture(root);
@@ -368,22 +368,22 @@ fn is_critical_mariadb_snapshot_path(rel: &Path) -> bool {
 }
 
 pub fn full_snapshot_inventory_requested() -> bool {
-    match std::env::var("XAMPP_MIGRATE_FULL_SNAPSHOT_INVENTORY") {
+    match std::env::var("XAMPP_TOOLBOX_FULL_SNAPSHOT_INVENTORY") {
         Ok(v) => v == "1" || v.eq_ignore_ascii_case("true"),
         Err(_) => false,
     }
 }
 
 /// Defaults: depth 12, max 100_000 files. Override with
-/// `XAMPP_MIGRATE_HTDOCS_RECONCILE_DEPTH` / `XAMPP_MIGRATE_HTDOCS_RECONCILE_MAX_FILES`.
+/// `XAMPP_TOOLBOX_HTDOCS_RECONCILE_DEPTH` / `XAMPP_TOOLBOX_HTDOCS_RECONCILE_MAX_FILES`.
 pub fn htdocs_reconcile_limits() -> (usize, usize) {
     const DEFAULT_DEPTH: usize = 12;
     const DEFAULT_MAX_FILES: usize = 100_000;
-    let depth = std::env::var("XAMPP_MIGRATE_HTDOCS_RECONCILE_DEPTH")
+    let depth = std::env::var("XAMPP_TOOLBOX_HTDOCS_RECONCILE_DEPTH")
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(DEFAULT_DEPTH);
-    let max_files = std::env::var("XAMPP_MIGRATE_HTDOCS_RECONCILE_MAX_FILES")
+    let max_files = std::env::var("XAMPP_TOOLBOX_HTDOCS_RECONCILE_MAX_FILES")
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(DEFAULT_MAX_FILES);

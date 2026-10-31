@@ -9,7 +9,7 @@
 //! `ssl_port` moved to `127.0.0.1:<ssl_port>` for trying local HTTPS. Its
 //! Apache runs as a process this app starts and stops, not as a Windows
 //! service, with `PATH` naming the copy's `php` folder instead of the
-//! source's. The marker file `xampp-migrate-test-instance.json` is what
+//! source's. The marker file `xampp-toolbox-test-instance.json` is what
 //! makes the switch use that process instead of the service.
 
 use chrono::{DateTime, Utc};
@@ -21,8 +21,8 @@ use std::time::{Duration, Instant};
 use super::prepare::{copy_tree, dir_reference_forms, rewrite_dir_references, test_path_env};
 use crate::error::{MigrateError, Result};
 
-pub const MARKER_FILE: &str = "xampp-migrate-test-instance.json";
-const PROCESS_FILE: &str = "xampp-migrate-test-instance-httpd.json";
+pub const MARKER_FILE: &str = "xampp-toolbox-test-instance.json";
+const PROCESS_FILE: &str = "xampp-toolbox-test-instance-httpd.json";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TestInstance {
@@ -325,7 +325,7 @@ impl ApacheControl for InstanceApache {
             .env("PHPRC", self.root.join("php"))
             .env("PHP_INI_SCAN_DIR", "")
             .env_remove("MYSQL_PWD")
-            .env_remove("XAMPP_MIGRATE_DB_PASSWORD")
+            .env_remove("XAMPP_TOOLBOX_DB_PASSWORD")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -458,7 +458,7 @@ mod tests {
     #[test]
     fn creating_refuses_an_existing_folder_and_low_ports() {
         let root = std::env::temp_dir().join(format!(
-            "xampp-migrate-test-instance-{}",
+            "xampp-toolbox-test-instance-{}",
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()

@@ -89,7 +89,7 @@ pub fn writes_blocked_error(action: &str) -> MigrateError {
     MigrateError::GateBlocked(format!(
         "{action} is disabled. Production XAMPP is never modified by default. \
          To enable (not recommended on a live machine), either set allow_production_cutover \
-         in settings AND environment variable XAMPP_MIGRATE_ALLOW_PRODUCTION_WRITES=1, \
+         in settings AND environment variable XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1, \
          or authorize production changes in the app (administrator + typed production path)."
     ))
 }
@@ -97,7 +97,7 @@ pub fn writes_blocked_error(action: &str) -> MigrateError {
 pub fn reads_blocked_error(action: &str) -> MigrateError {
     MigrateError::GateBlocked(format!(
         "{action} is disabled. Enable allow_production_readonly_access in settings, \
-         set XAMPP_MIGRATE_ALLOW_PRODUCTION_READS=1, or authorize production changes in the app."
+         set XAMPP_TOOLBOX_ALLOW_PRODUCTION_READS=1, or authorize production changes in the app."
     ))
 }
 
@@ -108,7 +108,7 @@ pub fn production_reads_allowed(settings_flag: bool) -> bool {
     if settings_flag {
         return true;
     }
-    match std::env::var("XAMPP_MIGRATE_ALLOW_PRODUCTION_READS") {
+    match std::env::var("XAMPP_TOOLBOX_ALLOW_PRODUCTION_READS") {
         Ok(v) => v == "1" || v.eq_ignore_ascii_case("true"),
         Err(_) => false,
     }
@@ -126,7 +126,7 @@ pub fn production_writes_allowed(settings_flag: bool) -> bool {
     if !settings_flag {
         return false;
     }
-    match std::env::var("XAMPP_MIGRATE_ALLOW_PRODUCTION_WRITES") {
+    match std::env::var("XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES") {
         Ok(v) => v == "1" || v.eq_ignore_ascii_case("true"),
         Err(_) => false,
     }

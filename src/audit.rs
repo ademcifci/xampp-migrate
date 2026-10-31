@@ -6,7 +6,7 @@ use crate::manifest::{AuditReport, Finding, FindingSeverity, WorkspaceLayout};
 use crate::phase::WorkflowStatus;
 
 pub fn run_audit(xampp_root: Option<&Path>, work_root: &Path) -> std::io::Result<AuditReport> {
-    let password = std::env::var("XAMPP_MIGRATE_DB_PASSWORD").ok();
+    let password = std::env::var("XAMPP_TOOLBOX_DB_PASSWORD").ok();
     run_audit_with_password(xampp_root, work_root, password.as_deref())
 }
 
@@ -134,7 +134,7 @@ pub fn run_audit_with_password(
             area: "database".into(),
             message: format!(
                 "Database discovery failed, so the database list below is unknown, not empty: {err}. \
-                 Fix connectivity/XAMPP_MIGRATE_DB_PASSWORD before trusting backup/plan."
+                 Fix connectivity/XAMPP_TOOLBOX_DB_PASSWORD before trusting backup/plan."
             ),
         });
         workflow.blockers.push("Database discovery failed".into());
@@ -142,7 +142,7 @@ pub fn run_audit_with_password(
         findings.push(Finding {
             severity: FindingSeverity::Warn,
             area: "database".into(),
-            message: "No user databases listed (server down or set XAMPP_MIGRATE_DB_PASSWORD for root)".into(),
+            message: "No user databases listed (server down or set XAMPP_TOOLBOX_DB_PASSWORD for root)".into(),
         });
     } else {
         findings.push(Finding {

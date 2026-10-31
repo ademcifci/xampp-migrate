@@ -215,7 +215,7 @@ datadir = \"C:/xampp/mysql/data\"\r\n";
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let work_root = std::env::temp_dir().join(format!("xampp-migrate-prodcfg-{tag}-{nanos}"));
+        let work_root = std::env::temp_dir().join(format!("xampp-toolbox-prodcfg-{tag}-{nanos}"));
         let staged = staged_xampp_root(&work_root, "9.9.9");
         let production = PathBuf::from(r"E:\prod-xampp-test-does-not-exist");
         let httpd = staged.join("apache\\conf\\httpd.conf");

@@ -133,7 +133,7 @@ const PAGES: { id: PageId; title: string }[] = [
   { id: "finish", title: "Finished" },
 ];
 
-const APP_TITLE = "XAMPP Migrate";
+const APP_TITLE = "XAMPP Toolbox";
 
 /** Same badge styles as the automatic upgrade's checks; the words, not the
  *  colour or glyph, carry the meaning (WCAG 1.4.1). */
@@ -765,7 +765,7 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
 
   async function relaunchElevated() {
     const ok = await ask(
-      "Restart XAMPP Migrate as administrator? Windows will ask for permission. You'll type the XAMPP " +
+      "Restart XAMPP Toolbox as administrator? Windows will ask for permission. You'll type the XAMPP " +
         "folder again after it restarts.",
       { title: "Restart as administrator?", kind: "warning", okLabel: "Restart", cancelLabel: "Cancel" },
     );

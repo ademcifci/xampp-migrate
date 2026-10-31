@@ -8,7 +8,7 @@ fn separate_cli_sessions_preserve_success_and_failure_diagnostics_without_env_pa
         rand::random::<u64>()
     ));
     let secret = "diagnostic-test-only-secret";
-    let failed = Command::new(env!("CARGO_BIN_EXE_xampp-migrate"))
+    let failed = Command::new(env!("CARGO_BIN_EXE_xampp-toolbox"))
         .args([
             "--work-root",
             dir.to_str().unwrap(),
@@ -16,11 +16,11 @@ fn separate_cli_sessions_preserve_success_and_failure_diagnostics_without_env_pa
             "download",
             "9.9.9",
         ])
-        .env("XAMPP_MIGRATE_DB_PASSWORD", secret)
+        .env("XAMPP_TOOLBOX_DB_PASSWORD", secret)
         .output()
         .unwrap();
     assert!(!failed.status.success());
-    let success = Command::new(env!("CARGO_BIN_EXE_xampp-migrate"))
+    let success = Command::new(env!("CARGO_BIN_EXE_xampp-toolbox"))
         .args(["--work-root", dir.to_str().unwrap(), "phases"])
         .output()
         .unwrap();

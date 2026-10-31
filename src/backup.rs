@@ -44,7 +44,7 @@ fn begin_backup_session(opts: &BackupOptions) -> std::io::Result<BackupSession> 
     let password = opts
         .db_password
         .clone()
-        .or_else(|| std::env::var("XAMPP_MIGRATE_DB_PASSWORD").ok());
+        .or_else(|| std::env::var("XAMPP_TOOLBOX_DB_PASSWORD").ok());
     let install = discover_with_password(Some(&source), password.as_deref()).map_err(|e| {
         std::io::Error::new(std::io::ErrorKind::NotFound, e.to_string())
     })?;
@@ -234,7 +234,7 @@ fn export_databases(
     let password = opts
         .db_password
         .clone()
-        .or_else(|| std::env::var("XAMPP_MIGRATE_DB_PASSWORD").ok());
+        .or_else(|| std::env::var("XAMPP_TOOLBOX_DB_PASSWORD").ok());
 
     let db_list = if opts.databases.is_empty() {
         install.detected_databases.clone()
@@ -341,7 +341,7 @@ fn build_manifest(
         file_copy,
         notes: vec![
             "mysql/data was excluded from file copy; use SQL exports for databases.".into(),
-            "Production credentials are supplied in memory or through XAMPP_MIGRATE_DB_PASSWORD; never recorded in this manifest.".into(),
+            "Production credentials are supplied in memory or through XAMPP_TOOLBOX_DB_PASSWORD; never recorded in this manifest.".into(),
         ],
     }
 }
@@ -440,7 +440,7 @@ mod tests {
     #[test]
     fn latest_backup_pointer_preferred_over_lexicographic_sort() {
         let work = std::env::temp_dir().join(format!(
-            "xampp-migrate-test-latest-backup-{}",
+            "xampp-toolbox-test-latest-backup-{}",
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
@@ -467,7 +467,7 @@ mod tests {
     #[test]
     fn folder_with_only_the_file_copy_is_not_a_backup() {
         let work = std::env::temp_dir().join(format!(
-            "xampp-migrate-test-files-only-backup-{}",
+            "xampp-toolbox-test-files-only-backup-{}",
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
@@ -490,7 +490,7 @@ mod tests {
     #[test]
     fn ambiguous_backups_without_pointer_errors() {
         let work = std::env::temp_dir().join(format!(
-            "xampp-migrate-test-ambiguous-backup-{}",
+            "xampp-toolbox-test-ambiguous-backup-{}",
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
@@ -510,7 +510,7 @@ mod tests {
     #[test]
     fn explicit_backup_path_wins_over_ambiguous_backups() {
         let work = std::env::temp_dir().join(format!(
-            "xampp-migrate-test-explicit-backup-{}",
+            "xampp-toolbox-test-explicit-backup-{}",
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
@@ -532,7 +532,7 @@ mod tests {
     #[test]
     fn single_backup_without_pointer_is_accepted() {
         let work = std::env::temp_dir().join(format!(
-            "xampp-migrate-test-single-backup-{}",
+            "xampp-toolbox-test-single-backup-{}",
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
@@ -573,9 +573,9 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let work = std::env::temp_dir().join(format!("xampp-migrate-test-pointer-outside-{nanos}"));
+        let work = std::env::temp_dir().join(format!("xampp-toolbox-test-pointer-outside-{nanos}"));
         let inside = work.join("backups").join("20260101-000000");
-        let outside = std::env::temp_dir().join(format!("xampp-migrate-test-pointer-foreign-{nanos}"));
+        let outside = std::env::temp_dir().join(format!("xampp-toolbox-test-pointer-foreign-{nanos}"));
         std::fs::create_dir_all(&inside).unwrap();
         std::fs::create_dir_all(&outside).unwrap();
         for dir in [&inside, &outside] {
@@ -606,8 +606,8 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let work = std::env::temp_dir().join(format!("xampp-migrate-test-write-pointer-{nanos}"));
-        let outside = std::env::temp_dir().join(format!("xampp-migrate-test-write-foreign-{nanos}"));
+        let work = std::env::temp_dir().join(format!("xampp-toolbox-test-write-pointer-{nanos}"));
+        let outside = std::env::temp_dir().join(format!("xampp-toolbox-test-write-foreign-{nanos}"));
         std::fs::create_dir_all(&work).unwrap();
         std::fs::create_dir_all(&outside).unwrap();
         let err = write_latest_backup_pointer(&work, &outside).unwrap_err();

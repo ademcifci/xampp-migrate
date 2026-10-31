@@ -507,7 +507,7 @@ fn run_probe(root: &Path, work: &Path, request: &Request) -> Result<ProbeReply> 
         .arg(&guard.0)
         .env("PHP_INI_SCAN_DIR", "")
         .env_remove("MYSQL_PWD")
-        .env_remove("XAMPP_MIGRATE_DB_PASSWORD")
+        .env_remove("XAMPP_TOOLBOX_DB_PASSWORD")
         .current_dir(guard.0.parent().unwrap());
     let input = serde_json::to_vec(request)?;
     if input.len() > 65536 {

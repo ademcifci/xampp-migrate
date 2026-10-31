@@ -1,8 +1,8 @@
 //! IPC for Local HTTPS. Thin on purpose: the work is in
-//! `xampp_migrate::local_https`. See docs/LOCAL_HTTPS_PLAN.md.
+//! `xampp_toolbox::local_https`. See docs/LOCAL_HTTPS_PLAN.md.
 
 use tauri::{AppHandle, State};
-use xampp_migrate::local_https::{self, ApplyReport, HttpsPlan, HttpsState, HttpsStatus, RemoveReport, TrustScope};
+use xampp_toolbox::local_https::{self, ApplyReport, HttpsPlan, HttpsState, HttpsStatus, RemoveReport, TrustScope};
 
 use crate::commands::{map_err, run_job};
 use crate::state::AppState;
@@ -52,7 +52,7 @@ pub async fn https_apply(
 ) -> Result<ApplyReport, String> {
     let work_root = state.work_root();
     let root = install_root(&state)?;
-    xampp_migrate::php_update::switch::confirm_typed_root(&typed_path, &root).map_err(map_err)?;
+    xampp_toolbox::php_update::switch::confirm_typed_root(&typed_path, &root).map_err(map_err)?;
     run_job(app, &state, move || {
         local_https::apply(local_https::ApplyOptions {
             xampp_root: Some(&root),
@@ -86,6 +86,6 @@ pub async fn https_remove(
 ) -> Result<RemoveReport, String> {
     let work_root = state.work_root();
     let root = install_root(&state)?;
-    xampp_migrate::php_update::switch::confirm_typed_root(&typed_path, &root).map_err(map_err)?;
+    xampp_toolbox::php_update::switch::confirm_typed_root(&typed_path, &root).map_err(map_err)?;
     run_job(app, &state, move || local_https::remove(Some(&root), &work_root, true).map_err(map_err)).await
 }

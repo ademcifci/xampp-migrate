@@ -2,7 +2,7 @@
 
 **Status:** In progress. M0, M0b, M1, M3, M4, M5 done; M2 largely done; next is M6, the real rehearsal on a VM (see "Where we're up to")
 **Date:** 2026-10-15 (plan written), last updated 2026-10-16
-**Applies to:** xampp-migrate v0.7.3
+**Applies to:** xampp-toolbox v0.7.3
 
 ---
 
@@ -25,7 +25,7 @@ Start here when picking this up in a new session.
 
 Also fixed during M3:
 
-- **The automatic run's Audit and Migration-plan tasks ignored the password typed into the GUI.** They called `discover()`, which only reads `XAMPP_MIGRATE_DB_PASSWORD`, so on any root with a password the audit blocked with "Database discovery failed". `discover_with_password` / `run_audit_with_password` now take it explicitly; the env-var versions are unchanged.
+- **The automatic run's Audit and Migration-plan tasks ignored the password typed into the GUI.** They called `discover()`, which only reads `XAMPP_TOOLBOX_DB_PASSWORD`, so on any root with a password the audit blocked with "Database discovery failed". `discover_with_password` / `run_audit_with_password` now take it explicitly; the env-var versions are unchanged.
 - **`validate_inputs` now rejects a rollback folder on a different drive from XAMPP.** Promote renames production to the rollback path, and a rename can't cross drives. Before, that only failed inside the maintenance window (safely: the rename is all-or-nothing).
 
 Decisions taken: **Q1** yes (GUI only; the CLI keeps the env var), **Q2** yes, auto-rollback by default (2026-10-16), **Q3** relaunch elevated on request, **Q4** vhosts carry-over + differences report + required review, **Q5** pause for manual testing on by default, **Q6** every WordPress site with a catalog entry ticked (sites without one are listed but can't be chosen, since rehearsal needs the catalog's database and account names), **Q7** no CLI `auto` for now, **Q8** no code signing for now (all 2026-10-16). Nothing is open.
@@ -83,7 +83,7 @@ What's missing:
 1. **An orchestrator** that runs the phases in order, records progress, can resume after a crash, and knows which points are safe to cancel.
 2. **An installer-style UI**: a Welcome → Next → … → Finish page flow with progress pages.
 3. **Fixes for a few correctness problems** that the current manual flow hides because a person sits between each step. One of them is serious (§3.1). Automating without fixing it would bring production up on the wrong ports and paths.
-4. **A replacement for the env-var opt-in.** An installer can't ask users to set `XAMPP_MIGRATE_ALLOW_PRODUCTION_WRITES=1` before launching.
+4. **A replacement for the env-var opt-in.** An installer can't ask users to set `XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1` before launching.
 
 The experience you describe (Next, Next, Next, fill in a few fields, Finish) fits the problem well. Windows installers already work this way: they collect all input first, run a long automated stretch, then pause for one final confirmation before the irreversible part. That pause is where this tool's existing "point of no return" safety model naturally sits, so the automated mode doesn't need to weaken it.
 
@@ -177,7 +177,7 @@ The automated mode **must** treat gate decisions as blocking, not advisory.
 
 ### 3.3 High: the env-var opt-in doesn't fit an installer
 
-Writes currently need a setting **and** `XAMPP_MIGRATE_ALLOW_PRODUCTION_WRITES=1` in the process environment. That's a good speed bump for a CLI, but it can't work for an app launched from the Start menu.
+Writes currently need a setting **and** `XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1` in the process environment. That's a good speed bump for a CLI, but it can't work for an app launched from the Start menu.
 
 **Proposed replacement (GUI automated mode only; the CLI keeps the env var):** an explicit, per-run, in-memory **production authorization**:
 
@@ -387,7 +387,7 @@ Pre-flight must check free space up front. Rough need on the work drive: backup 
 | Q4 | Production config customizations (vhosts, `php.ini`, `my.ini` tuning): carry over, and how? | **Start narrow:** carry over `httpd-vhosts.conf` as-is (paths rewritten) and show a **diff report** for `php.ini`/`my.ini`/`httpd.conf` on page 8 that the user must acknowledge. Automatic merge of directive-level changes is a separate, later project. |
 | Q5 | Pause on page 8 so the user can click through sites on the test stack? | **Decided 2026-10-16: yes, on by default** (changed from the original "opt-in, off"). The automated checks prove the test server answers and WordPress reaches its database, not that the sites work on the new PHP version, and the post-cutover check compares status codes only. A few minutes of clicking through is the cheapest place to catch that, before anything changes. |
 | Q6 | WordPress rollout steps in automated mode: all detected sites, selected sites, or skip? | **Decided 2026-10-16: selected sites**, defaulting to all with a catalog entry (as built in M3). |
-| Q7 | Add `xampp-migrate auto` to the CLI too? | **Decided 2026-10-16: not now.** The GUI's protection for the cutover is a person typing the XAMPP folder in an elevated window; a scriptable cutover would bypass it (the CLI's gate is an env var a script sets once), and it would add a second way in before M6 proves the first. If a headless machine ever needs it: `auto prepare` and `auto status` only, which never touch production; the cutover stays GUI-only. |
+| Q7 | Add `xampp-toolbox auto` to the CLI too? | **Decided 2026-10-16: not now.** The GUI's protection for the cutover is a person typing the XAMPP folder in an elevated window; a scriptable cutover would bypass it (the CLI's gate is an env var a script sets once), and it would add a second way in before M6 proves the first. If a headless machine ever needs it: `auto prepare` and `auto status` only, which never touch production; the cutover stays GUI-only. |
 | Q8 | Code-sign the release binaries before anyone else runs them? Unsigned builds already trigger ESET's "ML/Augur" detection on the dev machine. **Decided 2026-10-16: not for now.** Recommended was yes, before M6. Costs checked then: Microsoft's Azure Artifact Signing is US$9.99/month but only for individuals in the US/Canada (organisations: US, Canada, EU, UK); an OV certificate is about US$200–400/year and needs a hardware token or cloud HSM. Neither removes SmartScreen warnings straight away. Revisit before builds go to anyone else. |
 
 ---

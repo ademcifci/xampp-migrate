@@ -7,8 +7,8 @@
 use serde::Serialize;
 
 /// Comment written above a line this tool changed or added.
-pub const WAS_MARKER: &str = "# xampp-migrate-https was: ";
-pub const ADDED_MARKER: &str = "# xampp-migrate-https added";
+pub const WAS_MARKER: &str = "# xampp-toolbox-https was: ";
+pub const ADDED_MARKER: &str = "# xampp-toolbox-https added";
 
 /// The config files with HTTPS virtual hosts, relative to `apache\conf`.
 pub const SSL_CONFIGS: &[&str] = &["extra/httpd-ssl.conf", "extra/httpd-vhosts.conf"];
@@ -474,19 +474,19 @@ mod tests {
 
     #[test]
     fn point_at_then_restore_gives_back_the_original() {
-        let crt = "C:/xampp/apache/conf/xampp-migrate-https/server.crt";
-        let key = "C:/xampp/apache/conf/xampp-migrate-https/server.key";
+        let crt = "C:/xampp/apache/conf/xampp-toolbox-https/server.crt";
+        let key = "C:/xampp/apache/conf/xampp-toolbox-https/server.key";
         let changed = point_at(SSL_CONF, &[2, 11], crt, key);
         let v = vhosts("x", &changed);
         assert_eq!(v[0].certificate.as_deref(), Some(crt));
         assert_eq!(v[0].key.as_deref(), Some(key));
         assert_eq!(v[1].certificate.as_deref(), Some(crt));
         assert_eq!(v[2].certificate.as_deref(), Some("C:/certs/shop.crt"), "not chosen, not changed");
-        assert!(changed.contains("# xampp-migrate-https was: SSLCertificateChainFile"));
+        assert!(changed.contains("# xampp-toolbox-https was: SSLCertificateChainFile"));
         assert!(!changed.lines().any(|l| l.trim_start().starts_with("SSLCertificateChainFile")));
         let indented = point_at("<VirtualHost *:443>\n    SSLEngine on\n    SSLCertificateFile x\n</VirtualHost>\n", &[1], crt, key);
         assert!(
-            indented.contains(&format!("    # xampp-migrate-https was: SSLCertificateFile x\n    SSLCertificateFile \"{crt}\"\n")),
+            indented.contains(&format!("    # xampp-toolbox-https was: SSLCertificateFile x\n    SSLCertificateFile \"{crt}\"\n")),
             "keeps indentation: {indented}"
         );
         // The second host now starts 2 lines later (two `was:` lines above it).
@@ -521,8 +521,8 @@ mod tests {
         let changed = point_at(text, &[1], "a.crt", "a.key");
         assert_eq!(
             changed,
-            "<VirtualHost *:443>\n  ServerName localhost\n  SSLEngine on\n  # xampp-migrate-https added\n  \
-             SSLCertificateFile \"a.crt\"\n  # xampp-migrate-https added\n  SSLCertificateKeyFile \"a.key\"\n</VirtualHost>\n"
+            "<VirtualHost *:443>\n  ServerName localhost\n  SSLEngine on\n  # xampp-toolbox-https added\n  \
+             SSLCertificateFile \"a.crt\"\n  # xampp-toolbox-https added\n  SSLCertificateKeyFile \"a.key\"\n</VirtualHost>\n"
         );
         assert_eq!(restore(&changed, "a.crt", "a.key").0, text);
     }
@@ -548,7 +548,7 @@ mod tests {
             \x20        port 8443 namevhost localhost (C:/x/conf/extra/httpd-ssl.conf:130)\n\
             \x20                alias *.localhost\n\
             \x20        port 8443 namevhost www.example.com (C:/X/conf/extra/httpd-ssl.conf:122)\n\
-            *:8183                 localhost (C:/x/conf/extra/xampp-migrate-sites.conf:5)\n\
+            *:8183                 localhost (C:/x/conf/extra/xampp-toolbox-sites.conf:5)\n\
             ServerRoot: \"C:/x\"\n";
         let routes = parse_vhost_map(map);
         assert_eq!(routes.len(), 2);

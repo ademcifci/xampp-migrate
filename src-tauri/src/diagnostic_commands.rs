@@ -1,6 +1,6 @@
 use tauri::AppHandle;
 use tauri_plugin_opener::OpenerExt;
-use xampp_migrate::diagnostics;
+use xampp_toolbox::diagnostics;
 
 #[tauri::command]
 pub fn diagnostic_status() -> Option<diagnostics::Status> {

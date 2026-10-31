@@ -71,7 +71,7 @@ mod tests {
 
     #[test]
     fn free_space_uses_the_nearest_existing_ancestor() {
-        let missing = std::env::temp_dir().join("xampp-migrate-no-such-dir").join("deeper");
+        let missing = std::env::temp_dir().join("xampp-toolbox-no-such-dir").join("deeper");
         if cfg!(windows) {
             assert!(free_space(&missing).is_some_and(|b| b > 0));
         }

@@ -12,8 +12,8 @@ Assembly options: `{work-root}/cutover-wizard/assembly-profile.json` (use **Writ
 
 | Layer | Default |
 |-------|---------|
-| **Writes** (stop services, tree swap, rollback) | **Dry run** unless settings **Allow production cutover** + env `XAMPP_MIGRATE_ALLOW_PRODUCTION_WRITES=1`, or (GUI only) **Authorize production changes** |
-| **Reads** (cold `mysql/data` copy, `httpd -t`) | **Dry run** unless **Allow reading production paths** + optional env `XAMPP_MIGRATE_ALLOW_PRODUCTION_READS=1`, or (GUI only) **Authorize production changes** |
+| **Writes** (stop services, tree swap, rollback) | **Dry run** unless settings **Allow production cutover** + env `XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1`, or (GUI only) **Authorize production changes** |
+| **Reads** (cold `mysql/data` copy, `httpd -t`) | **Dry run** unless **Allow reading production paths** + optional env `XAMPP_TOOLBOX_ALLOW_PRODUCTION_READS=1`, or (GUI only) **Authorize production changes** |
 | **Work root only** | Gates, plans, service backup, staged promotion preview, assembly htdocs overlay |
 
 **Authorize production changes (GUI):** the in-app alternative to the env var. It requires the app to be running as administrator (the wizard tab offers **Restart as administrator**) and the production XAMPP path typed exactly (case, slash style, and a trailing slash don't matter). It grants writes and reads for the **current session only**: it's bound to that session's production root, rollback root, and creation time, it's never saved, and it's cleared when the app closes or the session is reset. The CLI doesn't have this path; it keeps the env var.
@@ -59,12 +59,12 @@ Rollback runs only if `promote_live_completed` is true in the session (set after
 ## CLI
 
 ```powershell
-xampp-migrate cutover wizard list-steps --work-root D:\xampp-migrate-work
-xampp-migrate cutover wizard start --work-root D:\xampp-migrate-work --xampp-root D:\xampp
-xampp-migrate cutover wizard write-profile --work-root D:\xampp-migrate-work
-xampp-migrate cutover wizard run --work-root D:\xampp-migrate-work
-xampp-migrate cutover wizard run --work-root D:\xampp-migrate-work --step run_gates
-xampp-migrate cutover wizard status --work-root D:\xampp-migrate-work
+xampp-toolbox cutover wizard list-steps --work-root D:\xampp-toolbox-work
+xampp-toolbox cutover wizard start --work-root D:\xampp-toolbox-work --xampp-root D:\xampp
+xampp-toolbox cutover wizard write-profile --work-root D:\xampp-toolbox-work
+xampp-toolbox cutover wizard run --work-root D:\xampp-toolbox-work
+xampp-toolbox cutover wizard run --work-root D:\xampp-toolbox-work --step run_gates
+xampp-toolbox cutover wizard status --work-root D:\xampp-toolbox-work
 ```
 
 Pass `--allow-production-reads` / `--allow-production-cutover` on `start` and `run` when you intend live steps (still requires env vars for actual reads/writes). Or use `scripts\wizard.ps1 -CutoverWizard`.

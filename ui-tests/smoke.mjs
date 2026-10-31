@@ -104,7 +104,7 @@ async function withMockedTauri(page, invokeHandler, initialState = {}) {
         invoke: async (cmd, args) => {
           window.__invokeLog = window.__invokeLog || [];
           window.__invokeLog.push({ cmd, args });
-          if (cmd === "diagnostic_status") return { path: "D:\\xampp-migrate-work\\logs\\session-test.jsonl", error: window.__mockState.logError ?? null };
+          if (cmd === "diagnostic_status") return { path: "D:\\xampp-toolbox-work\\logs\\session-test.jsonl", error: window.__mockState.logError ?? null };
           if (cmd === "diagnostic_event") {
             window.__diagnosticEvents = window.__diagnosticEvents || [];
             window.__diagnosticEvents.push(args);
@@ -129,7 +129,7 @@ async function testVersionPicker(browser) {
       switch (cmd) {
         case "get_settings":
           return {
-            work_root: "D:\\xampp-migrate-work", xampp_root: null, staged_version: "8.2.12",
+            work_root: "D:\\xampp-toolbox-work", xampp_root: null, staged_version: "8.2.12",
             rollback_root: "D:\\xampp-original", allow_partial_backup: false,
             backup_databases: [], backup_exclude_databases: [], skip_file_copy: false,
             stage_archive_path: "", skip_stage_backup_check: false, service_backup_names: [],
@@ -213,7 +213,7 @@ async function testWizardConfirmDialog(browser) {
         switch (cmd) {
           case "get_settings":
             return {
-              work_root: "D:\\xampp-migrate-work", xampp_root: null, staged_version: "8.2.12",
+              work_root: "D:\\xampp-toolbox-work", xampp_root: null, staged_version: "8.2.12",
               rollback_root: "D:\\xampp-original", allow_partial_backup: false,
               backup_databases: [], backup_exclude_databases: [], skip_file_copy: false,
               stage_archive_path: "", skip_stage_backup_check: false, service_backup_names: [],
@@ -285,7 +285,7 @@ async function testBackupPartialFailureSurfacing(browser) {
         switch (cmd) {
           case "get_settings":
             return {
-              work_root: "D:\\xampp-migrate-work", xampp_root: null, staged_version: "8.2.12",
+              work_root: "D:\\xampp-toolbox-work", xampp_root: null, staged_version: "8.2.12",
               rollback_root: "D:\\xampp-original", allow_partial_backup: state.allowPartial,
               backup_databases: [], backup_exclude_databases: [], skip_file_copy: false,
               stage_archive_path: "", skip_stage_backup_check: false, service_backup_names: [],
@@ -303,16 +303,16 @@ async function testBackupPartialFailureSurfacing(browser) {
             // otherwise resolves with failed_exports in the payload.
             if (!state.allowPartial) {
               throw new Error(
-                "2 database export(s) failed — see database-failures.json in D:\\xampp-migrate-work\\backups\\20260101-000000",
+                "2 database export(s) failed — see database-failures.json in D:\\xampp-toolbox-work\\backups\\20260101-000000",
               );
             }
             return {
-              backup_dir: "D:\\xampp-migrate-work\\backups\\20260101-000000",
+              backup_dir: "D:\\xampp-toolbox-work\\backups\\20260101-000000",
               summary: "PARTIAL BACKUP",
               failed_exports: 2,
             };
           case "run_latest_backup_path":
-            return "D:\\xampp-migrate-work\\backups\\20260101-000000";
+            return "D:\\xampp-toolbox-work\\backups\\20260101-000000";
           default:
             return null;
         }
@@ -360,7 +360,7 @@ async function testAuthorizeFlow(browser) {
       switch (cmd) {
         case "get_settings":
           return {
-            work_root: "D:\\xampp-migrate-work", xampp_root: null, staged_version: "8.2.12",
+            work_root: "D:\\xampp-toolbox-work", xampp_root: null, staged_version: "8.2.12",
             rollback_root: "D:\\xampp-original", allow_partial_backup: false,
             backup_databases: [], backup_exclude_databases: [], skip_file_copy: false,
             stage_archive_path: "", skip_stage_backup_check: false, service_backup_names: [],
@@ -427,7 +427,7 @@ async function testJobProgressAndCancel(browser) {
       switch (cmd) {
         case "get_settings":
           return {
-            work_root: "D:\\xampp-migrate-work", xampp_root: null, staged_version: "8.2.12",
+            work_root: "D:\\xampp-toolbox-work", xampp_root: null, staged_version: "8.2.12",
             rollback_root: "D:\\xampp-original", allow_partial_backup: false,
             backup_databases: [], backup_exclude_databases: [], skip_file_copy: false,
             stage_archive_path: "", skip_stage_backup_check: false, service_backup_names: [],
@@ -521,7 +521,7 @@ async function testSharedProgressPanelLayout(browser) {
 // from `state`. Shapes mirror src-tauri/src/autopilot_commands.rs.
 async function autopilotMock(cmd, args, state) {
   const inputs = () => ({
-    work_root: "D:\\xampp-migrate-work", production_root: "D:\\xampp",
+    work_root: "D:\\xampp-toolbox-work", production_root: "D:\\xampp",
     rollback_root: "D:\\xampp-before-upgrade", staged_version: "8.2.12", archive_path: null,
     databases: [], exclude_databases: [], allow_partial_backup: false, wordpress_sites: [],
     // Mirrors autopilot_suggest_inputs: pausing for testing is on (Q5).
@@ -588,7 +588,7 @@ async function autopilotMock(cmd, args, state) {
   switch (cmd) {
     case "get_settings":
       return {
-        work_root: "D:\\xampp-migrate-work", xampp_root: null, staged_version: "8.2.12",
+        work_root: "D:\\xampp-toolbox-work", xampp_root: null, staged_version: "8.2.12",
         rollback_root: "D:\\xampp-original", allow_partial_backup: false,
         backup_databases: [], backup_exclude_databases: [], skip_file_copy: false,
         stage_archive_path: "", skip_stage_backup_check: false, service_backup_names: [],
@@ -726,7 +726,7 @@ async function autopilotMock(cmd, args, state) {
     case "autopilot_config_differences":
       return {
         summary: "x", not_carried_over: 1,
-        report_path: "D:\\xampp-migrate-work\\cutover-wizard\\config-differences.json",
+        report_path: "D:\\xampp-toolbox-work\\cutover-wizard\\config-differences.json",
         differences: {
           files_only_in_current: [],
           files: [{ file: "php\\php.ini", only_in_current: [], changed: [{ setting: "memory_limit", current: "512M", new: "128M" }] }],
@@ -1172,7 +1172,7 @@ async function testAdvancedLayoutAndResults(browser) {
     switch (cmd) {
       case "get_settings":
         return {
-          work_root: "D:\\xampp-migrate-work", xampp_root: null, staged_version: "8.2.12",
+          work_root: "D:\\xampp-toolbox-work", xampp_root: null, staged_version: "8.2.12",
           rollback_root: "D:\\xampp-original", allow_partial_backup: false,
           backup_databases: [], backup_exclude_databases: [], skip_file_copy: false,
           stage_archive_path: "", skip_stage_backup_check: false, service_backup_names: [],
@@ -1303,7 +1303,7 @@ async function testPhpCheck(browser) {
       switch (cmd) {
         case "get_settings":
           return {
-            work_root: "D:\\xampp-migrate-work", xampp_root: "D:\\xampp", staged_version: "8.2.12",
+            work_root: "D:\\xampp-toolbox-work", xampp_root: "D:\\xampp", staged_version: "8.2.12",
             rollback_root: "", allow_partial_backup: false, backup_databases: [],
             backup_exclude_databases: [], skip_file_copy: false, stage_archive_path: "",
             skip_stage_backup_check: false, service_backup_names: [],
@@ -1373,7 +1373,7 @@ async function testMariaDbCheck(browser) {
   await withMockedTauri(page, async (cmd, _args, state) => {
     switch (cmd) {
       case "get_settings": return {
-        work_root: "D:\\xampp-migrate-work", xampp_root: "D:\\xampp", staged_version: "8.2.12",
+        work_root: "D:\\xampp-toolbox-work", xampp_root: "D:\\xampp", staged_version: "8.2.12",
         rollback_root: "", allow_partial_backup: false, backup_databases: [], backup_exclude_databases: [],
         skip_file_copy: false, stage_archive_path: "", skip_stage_backup_check: false,
         service_backup_names: [], allow_production_cutover: false, allow_production_readonly_access: false,
@@ -1450,7 +1450,7 @@ async function testMariaDbTablespaceRepair(browser) {
     ];
     switch (cmd) {
       case "get_settings": return {
-        work_root: "D:\\xampp-migrate-work", xampp_root: "D:\\xampp", staged_version: "8.2.12",
+        work_root: "D:\\xampp-toolbox-work", xampp_root: "D:\\xampp", staged_version: "8.2.12",
         rollback_root: "", allow_partial_backup: false, backup_databases: [], backup_exclude_databases: [],
         skip_file_copy: false, stage_archive_path: "", skip_stage_backup_check: false,
         service_backup_names: [], allow_production_cutover: false, allow_production_readonly_access: false,
@@ -1478,7 +1478,7 @@ async function testMariaDbTablespaceRepair(browser) {
         if (args.typedPath !== "D:\\xampp") throw "the typed folder doesn't match the XAMPP folder";
         state.repaired = true;
         return {
-          backup_dir: "D:\\xampp-migrate-work\\mariadb-tablespace-repairs\\20261101-010203", restarted: true, remaining: [],
+          backup_dir: "D:\\xampp-toolbox-work\\mariadb-tablespace-repairs\\20261101-010203", restarted: true, remaining: [],
           outcomes: [{ file: "amm\\assessments.ibd", table: "amm.assessments", action: "reimport", done: true, detail: "Imported under the server's ID; CHECK TABLE reports OK." }],
         };
       case "cutover_wizard_list_steps": return [];
@@ -1530,7 +1530,7 @@ async function testMariaDbUpdateFlow(browser) {
     switch (cmd) {
       case "plugin:event|listen": if (args.event === "job-progress") state.progressHandler = args.handler; return 1;
       case "get_settings": return {
-        work_root: "D:\\xampp-migrate-work", xampp_root: "D:\\xampp", staged_version: "8.2.12",
+        work_root: "D:\\xampp-toolbox-work", xampp_root: "D:\\xampp", staged_version: "8.2.12",
         rollback_root: "", allow_partial_backup: false, backup_databases: [], backup_exclude_databases: [],
         skip_file_copy: false, stage_archive_path: "", skip_stage_backup_check: false,
         service_backup_names: [], allow_production_cutover: false, allow_production_readonly_access: false,
@@ -1720,7 +1720,7 @@ async function testComponentChooserAndPhpMyAdmin(browser) {
   await withMockedTauri(page, async (cmd, args, state) => {
     switch (cmd) {
       case "get_settings": return {
-        work_root: "D:\\xampp-migrate-work", xampp_root: "D:\\xampp", staged_version: "8.2.12",
+        work_root: "D:\\xampp-toolbox-work", xampp_root: "D:\\xampp", staged_version: "8.2.12",
         rollback_root: "", allow_partial_backup: false, backup_databases: [], backup_exclude_databases: [],
         skip_file_copy: false, stage_archive_path: "", skip_stage_backup_check: false,
         service_backup_names: [], allow_production_cutover: false, allow_production_readonly_access: false,
@@ -1748,14 +1748,14 @@ async function testComponentChooserAndPhpMyAdmin(browser) {
       case "phpmyadmin_download":
         state.lastDownloadVersion = args.version;
         if (state.failDownload) throw "archive checksum mismatch";
-        return { extracted_dir: "D:\\xampp-migrate-work\\phpmyadmin-staged\\phpMyAdmin-5.2.3" };
+        return { extracted_dir: "D:\\xampp-toolbox-work\\phpmyadmin-staged\\phpMyAdmin-5.2.3" };
       case "phpmyadmin_prepare":
         state.lastPrepare = args;
         while (state.holdPrepare && !state.cancelPma) await new Promise((r) => setTimeout(r, 25));
         if (state.cancelPma) throw "preparation cancelled";
         if (state.failPrepare) throw "installed vendor files need manual review";
         return {
-          from_version: "5.2.1", target_version: args.version, prepared_dir: "D:\\xampp-migrate-work\\phpmyadmin-prepared\\phpMyAdmin-5.2.3",
+          from_version: "5.2.1", target_version: args.version, prepared_dir: "D:\\xampp-toolbox-work\\phpmyadmin-prepared\\phpMyAdmin-5.2.3",
           baseline_verified: true, files_prepared: true, validation_eligible: true, ready_to_switch: false, storage_sql_changed: false,
           applied_fixes: args.fixCookieSecret ? ["cookie-secret"] : [], carried_over: ["config.inc.php", "custom.php"],
           local_patches: ["index.php"], locally_removed: [], left_behind: ["tmp/ (old cache)"], collisions: [], added_storage_tables: [],
@@ -2182,7 +2182,7 @@ async function phpUpdateMock(cmd, args, state) {
   switch (cmd) {
     case "get_settings":
       return {
-        work_root: "D:\\xampp-migrate-work", xampp_root: "D:\\xampp", staged_version: "8.2.12",
+        work_root: "D:\\xampp-toolbox-work", xampp_root: "D:\\xampp", staged_version: "8.2.12",
         rollback_root: "", allow_partial_backup: false, backup_databases: [],
         backup_exclude_databases: [], skip_file_copy: false, stage_archive_path: "",
         skip_stage_backup_check: false, service_backup_names: [],
@@ -2517,7 +2517,7 @@ async function httpsMock(cmd, args, state) {
   switch (cmd) {
     case "get_settings":
       return {
-        work_root: "D:\\xampp-migrate-work", xampp_root: "D:\\xampp", staged_version: "8.2.12",
+        work_root: "D:\\xampp-toolbox-work", xampp_root: "D:\\xampp", staged_version: "8.2.12",
         rollback_root: "", allow_partial_backup: false, backup_databases: [],
         backup_exclude_databases: [], skip_file_copy: false, stage_archive_path: "",
         skip_stage_backup_check: false, service_backup_names: [],
@@ -2533,7 +2533,7 @@ async function httpsMock(cmd, args, state) {
         xampp_root: "D:\\xampp", error: null, test_instance: false, https_port: 443, blockers: [],
         vhosts: [
           vhost("extra/httpd-ssl.conf", 122, "www.example.com:443", state.state
-            ? { subject: "CN = localhost", issuer: "CN = XAMPP Migrate local HTTPS", not_after: "Dec  1 2027", expired: false, names: ["localhost"], ours: true }
+            ? { subject: "CN = localhost", issuer: "CN = XAMPP Toolbox local HTTPS", not_after: "Dec  1 2027", expired: false, names: ["localhost"], ours: true }
             : { subject: "CN = localhost", issuer: "CN = localhost", not_after: "Nov  8 2019", expired: true, names: [], ours: false }),
           vhost("extra/httpd-vhosts.conf", 54, "shop.com.au", { subject: "CN = shop.com.au", issuer: "CN = R3", not_after: "Jan 1 2027", expired: false, names: ["shop.com.au"], ours: false }),
         ],
@@ -2566,7 +2566,7 @@ async function httpsMock(cmd, args, state) {
         left_alone: ["extra/httpd-vhosts.conf:54 (shop.com.au): answers to names not chosen"],
         scope: args.scope, trusted: false,
         trust_error: "Windows asked whether to trust the certificate and the answer was No",
-        previous_removed: false, authority_file: "D:\\xampp\\apache\\conf\\xampp-migrate-https\\local-authority.crt",
+        previous_removed: false, authority_file: "D:\\xampp\\apache\\conf\\xampp-toolbox-https\\local-authority.crt",
       };
     case "https_trust":
       state.state.trusted = true;
@@ -2685,7 +2685,7 @@ async function sitesMock(cmd, args, state) {
   switch (cmd) {
     case "get_settings":
       return {
-        work_root: "D:\\xampp-migrate-work", xampp_root: "D:\\xampp", staged_version: "8.2.12",
+        work_root: "D:\\xampp-toolbox-work", xampp_root: "D:\\xampp", staged_version: "8.2.12",
         rollback_root: "", allow_partial_backup: false, backup_databases: [],
         backup_exclude_databases: [], skip_file_copy: false, stage_archive_path: "",
         skip_stage_backup_check: false, service_backup_names: [],

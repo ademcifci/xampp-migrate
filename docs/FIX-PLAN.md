@@ -52,7 +52,7 @@ Larger optional backlog: same-volume promote rename, deeper symlink scan, roboco
 - **F9:** `loadVersionOptions` uses DOM `option` elements.
 - **F10:** Removed duplicate `same_drive` check in `validate_inputs`.
 - **F11:** Verified backup required immediately before promote rename; message references cold snapshot vs SQL.
-- **F13:** `xampp_migrate::default_work_root()` (`%LOCALAPPDATA%\xampp-migrate-work`); CLI `Option` + resolver; Tauri default settings aligned.
+- **F13:** `xampp_toolbox::default_work_root()` (`%LOCALAPPDATA%\xampp-toolbox-work`); CLI `Option` + resolver; Tauri default settings aligned.
 - **F12:** `compile_error!` on non-Windows for CLI and GUI binaries; README states Windows-only.
 - **F14:** `pin_release` uses `safety_io::atomic_write`.
 - **Health probes:** `HealthProbeSpec` in `health-probes.json` (`url`, optional `host_header`, optional `body_contains`); legacy `urls` array still loaded.

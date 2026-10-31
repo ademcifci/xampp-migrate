@@ -210,7 +210,7 @@ mod tests {
 
     #[test]
     fn work_folder_override_replaces_a_line() {
-        let work = std::env::temp_dir().join(format!("xampp-migrate-test-mariadb-support-{:016x}", rand::random::<u64>()));
+        let work = std::env::temp_dir().join(format!("xampp-toolbox-test-mariadb-support-{:016x}", rand::random::<u64>()));
         std::fs::create_dir_all(&work).unwrap();
         std::fs::write(
             support_override_path(&work),

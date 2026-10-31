@@ -1,4 +1,4 @@
-# XAMPP Migrate — Tauri desktop app
+# XAMPP Toolbox — Tauri desktop app
 
 ## Prerequisites
 
@@ -16,7 +16,7 @@ npm install
 npm run tauri:dev
 ```
 
-This starts Vite on port **1420** and opens the **XAMPP Migrate** window.
+This starts Vite on port **1420** and opens the **XAMPP Toolbox** window.
 
 On launch the app asks which mode to use. If an automatic upgrade is already under way in the work folder, it skips the question and opens that run (the Resume page, or the test results if preparation finished or paused). Likewise a PHP switch that's unfinished or waiting to be finalized opens Update PHP only on its Finished page.
 
@@ -40,7 +40,7 @@ npm run tauri:build
 
 Artifacts:
 
-- `target/release/xampp-migrate-gui.exe` (the Cargo workspace output folder)
+- `target/release/xampp-toolbox-gui.exe` (the Cargo workspace output folder)
 - Bundled MSI/NSIS under `target/release/bundle/` (when bundling succeeds)
 
 These aren't code-signed, and antivirus products may flag them: ESET's machine-learning detection already quarantines one of this project's test binaries as an "ML/Augur" trojan. See [Antivirus false positives](../README.md#antivirus-false-positives) in the README before sharing a build.
@@ -51,9 +51,9 @@ These aren't code-signed, and antivirus products may flag them: ESET's machine-l
 |-------|------|
 | UI (Vite + TypeScript) | `ui/` |
 | Tauri shell + IPC | `src-tauri/` |
-| Migration engine | `src/` (`xampp-migrate` library) + CLI `xampp-migrate.exe` |
+| Migration engine | `src/` (`xampp-toolbox` library) + CLI `xampp-toolbox.exe` |
 
-Settings persist to `{work-root}/xampp-migrate-ui-settings.json` (MariaDB password is **not** saved). Backup DB filters, skip-file-copy, stage ZIP path, skip-backup-check, and service names are saved with **Save settings** (also applied before each action).
+Settings persist to `{work-root}/xampp-toolbox-ui-settings.json` (MariaDB password is **not** saved). Backup DB filters, skip-file-copy, stage ZIP path, skip-backup-check, and service names are saved with **Save settings** (also applied before each action).
 
 IPC commands (Rust → UI):
 
@@ -116,6 +116,6 @@ IPC commands: `phpmyadmin_storage_repair_plan` (credential-free preview),
 ## CLI still available
 
 ```powershell
-cargo build --release -p xampp-migrate
-.\target\release\xampp-migrate.exe --help
+cargo build --release -p xampp-toolbox
+.\target\release\xampp-toolbox.exe --help
 ```

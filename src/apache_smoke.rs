@@ -102,7 +102,7 @@ pub fn apache_smoke_test(work_root: &Path, staged_version: &str) -> Result<Smoke
             )),
         });
     }
-    let token = format!("xampp-migrate-smoke-{}", uuid_simple());
+    let token = format!("xampp-toolbox-smoke-{}", uuid_simple());
     let test_file = doc_root.join(format!("{token}.txt"));
     if let Some(parent) = test_file.parent() {
         std::fs::create_dir_all(parent)?;
@@ -281,7 +281,7 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        std::env::temp_dir().join(format!("xampp-migrate-test-apache-{tag}-{nanos}"))
+        std::env::temp_dir().join(format!("xampp-toolbox-test-apache-{tag}-{nanos}"))
     }
 
     #[test]

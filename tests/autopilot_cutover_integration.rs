@@ -11,11 +11,11 @@
 use std::path::PathBuf;
 
 use chrono::Utc;
-use xampp_migrate::autopilot::{
+use xampp_toolbox::autopilot::{
     load_run, start_cutover, AutopilotInputs, AutopilotRun, CutoverOutcome, CutoverState, CutoverTask,
     RunState, TaskStatus,
 };
-use xampp_migrate::cutover_wizard::{
+use xampp_toolbox::cutover_wizard::{
     load_session, save_session, start_session, StepOutcome, StepRecord, WizardStepId,
 };
 
@@ -38,7 +38,7 @@ fn prepared(tag: &str) -> Fixture {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let root = std::env::temp_dir().join(format!("xampp-migrate-it-cutover-{tag}-{nanos}"));
+    let root = std::env::temp_dir().join(format!("xampp-toolbox-it-cutover-{tag}-{nanos}"));
     let work = root.join("work");
     let production = root.join("xampp-does-not-exist");
     let rollback = root.join("xampp-original");
@@ -62,8 +62,8 @@ fn prepared(tag: &str) -> Fixture {
         report_path: None,
     });
     save_session(&mut session).unwrap();
-    let diff = xampp_migrate::config_diff::ConfigDifferences::default();
-    xampp_migrate::config_diff::save(&diff, &work.join("cutover-wizard").join("config-differences.json")).unwrap();
+    let diff = xampp_toolbox::config_diff::ConfigDifferences::default();
+    xampp_toolbox::config_diff::save(&diff, &work.join("cutover-wizard").join("config-differences.json")).unwrap();
 
     let mut run = AutopilotRun::new(AutopilotInputs {
         work_root: work.clone(),
@@ -82,7 +82,7 @@ fn prepared(tag: &str) -> Fixture {
     });
     run.state = RunState::ReadyForReview;
     std::fs::write(
-        xampp_migrate::autopilot::run_path(&work),
+        xampp_toolbox::autopilot::run_path(&work),
         serde_json::to_string_pretty(&run).unwrap(),
     )
     .unwrap();

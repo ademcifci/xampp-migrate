@@ -34,12 +34,12 @@ if ($IncludeUiSmoke) {
 }
 
 if ($RealStackVendorRoot) {
-    $previousVendorRoot = $env:XAMPP_MIGRATE_TEST_VENDOR_ROOT
+    $previousVendorRoot = $env:XAMPP_TOOLBOX_TEST_VENDOR_ROOT
     try {
-        $env:XAMPP_MIGRATE_TEST_VENDOR_ROOT = (Resolve-Path -LiteralPath $RealStackVendorRoot).Path
+        $env:XAMPP_TOOLBOX_TEST_VENDOR_ROOT = (Resolve-Path -LiteralPath $RealStackVendorRoot).Path
         Step "Real disposable database/rehearsal qualification" { cargo test --test real_stack -- --ignored }
     } finally {
-        $env:XAMPP_MIGRATE_TEST_VENDOR_ROOT = $previousVendorRoot
+        $env:XAMPP_TOOLBOX_TEST_VENDOR_ROOT = $previousVendorRoot
     }
 }
 

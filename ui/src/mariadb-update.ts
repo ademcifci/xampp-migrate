@@ -665,7 +665,7 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
       }
     },
     async enter() {
-      document.title = "Update MariaDB — XAMPP Migrate";
+      document.title = "Update MariaDB — XAMPP Toolbox";
       $("mariadb-title").focus();
       for (const id of ["mariadb-versions"]) $(id).hidden = false;
       for (const id of ["mariadb-prepare", "mariadb-review", "mariadb-ready", "mariadb-switching", "mariadb-lifecycle", "mariadb-tablespaces-plan", "mariadb-tablespaces-result"]) $(id).hidden = true;

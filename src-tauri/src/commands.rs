@@ -3,42 +3,42 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager, State};
-use xampp_migrate::jobs::{with_job, JobControl};
+use xampp_toolbox::jobs::{with_job, JobControl};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::settings_store;
 use crate::state::{AppSettings, AppState};
-use xampp_migrate::audit::{run_audit_with_password, write_audit_report};
-use xampp_migrate::backup::{run_backup, BackupOptions, latest_backup_dir};
-use xampp_migrate::config_pack::{build_config_package, ConfigPackageOptions};
-use xampp_migrate::cutover::{
+use xampp_toolbox::audit::{run_audit_with_password, write_audit_report};
+use xampp_toolbox::backup::{run_backup, BackupOptions, latest_backup_dir};
+use xampp_toolbox::config_pack::{build_config_package, ConfigPackageOptions};
+use xampp_toolbox::cutover::{
     build_plan, cutover_automation_policy, run_backup_services, run_gates, CutoverOptions,
 };
-use xampp_migrate::cutover_wizard::{
+use xampp_toolbox::cutover_wizard::{
     acknowledge_weak_health_baseline, ensure_session, list_step_descriptions, load_session,
     production_reads_allowed, production_writes_allowed, run_step, start_session,
     write_default_profile, ProductionAuthorization, WizardContext,
 };
-use xampp_migrate::prepare::{run_prepare, PrepareOptions};
-use xampp_migrate::ports::is_port_free;
-use xampp_migrate::discover::discover_with_password;
-use xampp_migrate::isolate::{run_isolate, run_validate};
-use xampp_migrate::phase::Phase;
-use xampp_migrate::plan::MigrationPlan;
-use xampp_migrate::rehearse::{run_rehearsal, RehearseOptions};
-use xampp_migrate::stage::{run_stage, StageOptions};
-use xampp_migrate::apache_smoke::apache_smoke_test;
-use xampp_migrate::test_db::{
+use xampp_toolbox::prepare::{run_prepare, PrepareOptions};
+use xampp_toolbox::ports::is_port_free;
+use xampp_toolbox::discover::discover_with_password;
+use xampp_toolbox::isolate::{run_isolate, run_validate};
+use xampp_toolbox::phase::Phase;
+use xampp_toolbox::plan::MigrationPlan;
+use xampp_toolbox::rehearse::{run_rehearsal, RehearseOptions};
+use xampp_toolbox::stage::{run_stage, StageOptions};
+use xampp_toolbox::apache_smoke::apache_smoke_test;
+use xampp_toolbox::test_db::{
     import_backup_sql, init_test_database, start_test_database, stop_test_database,
 };
-use xampp_migrate::verify::verify_backup;
-use xampp_migrate::wordpress::{blocked_from_plan, scan_wordpress_sites};
-use xampp_migrate::wordpress_rollout::{
+use xampp_toolbox::verify::verify_backup;
+use xampp_toolbox::wordpress::{blocked_from_plan, scan_wordpress_sites};
+use xampp_toolbox::wordpress_rollout::{
     configure_site_db, load_catalog, prepare_rollout_http, rollout_readiness,
 };
-use xampp_migrate::stage::staged_xampp_root;
+use xampp_toolbox::stage::staged_xampp_root;
 
-pub(crate) fn map_err(e: xampp_migrate::MigrateError) -> String {
+pub(crate) fn map_err(e: xampp_toolbox::MigrateError) -> String {
     e.to_string()
 }
 
@@ -53,7 +53,7 @@ pub(crate) async fn run_job<T: Send + 'static>(
     f: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
     let operation = std::any::type_name_of_val(&f);
-    xampp_migrate::diagnostics::record("job_started", operation, "");
+    xampp_toolbox::diagnostics::record("job_started", operation, "");
     let emitter = app.clone();
     let ctrl = JobControl::new(Some(Arc::new(move |message: &str| {
         let _ = emitter.emit(JOB_PROGRESS_EVENT, message.to_string());
@@ -73,8 +73,8 @@ pub(crate) async fn run_job<T: Send + 'static>(
     }
     let result = result.and_then(|r| r);
     match &result {
-        Ok(_) => xampp_migrate::diagnostics::record("job_finished", operation, "worker returned; see command outcome"),
-        Err(error) => xampp_migrate::diagnostics::record("job_failed", operation, error),
+        Ok(_) => xampp_toolbox::diagnostics::record("job_finished", operation, "worker returned; see command outcome"),
+        Err(error) => xampp_toolbox::diagnostics::record("job_failed", operation, error),
     }
     result
 }
@@ -103,7 +103,7 @@ pub(crate) fn require_no_background_job(state: &AppState) -> Result<(), String> 
 /// cancellation point; work past a point of no return ignores this.
 #[tauri::command]
 pub fn cancel_job(state: State<AppState>) -> bool {
-    xampp_migrate::diagnostics::record("cancel_requested", "job", "Cancellation requested; protected changes may run to completion");
+    xampp_toolbox::diagnostics::record("cancel_requested", "job", "Cancellation requested; protected changes may run to completion");
     match state.current_job.lock().unwrap().as_ref() {
         Some(flag) => {
             flag.store(true, Ordering::SeqCst);
@@ -116,7 +116,7 @@ pub fn cancel_job(state: State<AppState>) -> bool {
 fn resolve_db_password(explicit: Option<String>) -> Option<String> {
     explicit
         .filter(|p| !p.trim().is_empty())
-        .or_else(|| std::env::var("XAMPP_MIGRATE_DB_PASSWORD").ok())
+        .or_else(|| std::env::var("XAMPP_TOOLBOX_DB_PASSWORD").ok())
 }
 
 fn production_root(state: &AppState) -> Result<PathBuf, String> {
@@ -169,7 +169,7 @@ fn cutover_opts(state: &AppState) -> Result<CutoverOptions, String> {
     let s = state.settings.lock().unwrap().clone();
     let production = production_root(state)?;
     let rollback =
-        xampp_migrate::resolve_rollback_root(Path::new(&s.rollback_root), &production).map_err(map_err)?;
+        xampp_toolbox::resolve_rollback_root(Path::new(&s.rollback_root), &production).map_err(map_err)?;
     Ok(CutoverOptions {
         work_root: PathBuf::from(&s.work_root),
         production_root: production,
@@ -384,7 +384,7 @@ pub struct CheckRow {
     pub detail: String,
 }
 
-fn gates_from_rehearsal(report: xampp_migrate::rehearse::RehearsalReport) -> GatesResult {
+fn gates_from_rehearsal(report: xampp_toolbox::rehearse::RehearsalReport) -> GatesResult {
     GatesResult {
         decision: report.decision.clone(),
         report_path: report.report_path.display().to_string(),
@@ -554,7 +554,7 @@ pub async fn run_stage_cmd(
 #[tauri::command]
 pub async fn list_known_releases(app: AppHandle) -> Result<serde_json::Value, String> {
     off_ui_thread(&app, |state| {
-        let releases = xampp_migrate::release::load_known_releases(&state.work_root());
+        let releases = xampp_toolbox::release::load_known_releases(&state.work_root());
         serde_json::to_value(&releases).map_err(|e| e.to_string())
     })
     .await?
@@ -564,7 +564,7 @@ pub async fn list_known_releases(app: AppHandle) -> Result<serde_json::Value, St
 pub async fn list_available_releases_online() -> Result<serde_json::Value, String> {
     tauri::async_runtime::spawn_blocking(|| {
         let releases =
-            xampp_migrate::release_discovery::fetch_available_versions().map_err(map_err)?;
+            xampp_toolbox::release_discovery::fetch_available_versions().map_err(map_err)?;
         serde_json::to_value(&releases).map_err(|e| e.to_string())
     })
     .await
@@ -581,7 +581,7 @@ pub async fn pin_release_cmd(
 ) -> Result<serde_json::Value, String> {
     let work_root = state.work_root();
     run_job(app, &state, move || {
-        let report = xampp_migrate::release_discovery::pin_version(
+        let report = xampp_toolbox::release_discovery::pin_version(
             &work_root,
             &version,
             approve,
@@ -660,7 +660,7 @@ pub async fn run_db_start_cmd(
         let pid = start_test_database(&PathBuf::from(&s.work_root), &s.staged_version).map_err(map_err)?;
         Ok(serde_json::json!({
             "pid": pid,
-            "port": xampp_migrate::test_db::TEST_DB_PORT,
+            "port": xampp_toolbox::test_db::TEST_DB_PORT,
         }))
     })
     .await
@@ -777,7 +777,7 @@ pub async fn run_wordpress_init_catalog(
     run_job(app, &state, move || {
         let catalog = load_catalog(&work);
         let path = work.join("wordpress-rollout-catalog.json");
-        xampp_migrate::wordpress_rollout::save_catalog(&work, &catalog).map_err(|e| e.to_string())?;
+        xampp_toolbox::wordpress_rollout::save_catalog(&work, &catalog).map_err(|e| e.to_string())?;
         Ok(path.display().to_string())
     })
     .await
@@ -844,7 +844,7 @@ pub async fn run_config_package(
     let s = state.settings.lock().unwrap().clone();
     let prod = production_root(&state)?;
     run_job(app, &state, move || {
-        let target = xampp_migrate::default_config_target_root(&prod);
+        let target = xampp_toolbox::default_config_target_root(&prod);
         let report = build_config_package(ConfigPackageOptions {
             work_root: PathBuf::from(&s.work_root),
             staged_version: s.staged_version.clone(),
@@ -966,7 +966,7 @@ pub async fn cutover_automation_policy_cmd(
 pub async fn suggest_rollback_path(app: AppHandle) -> Result<String, String> {
     off_ui_thread(&app, |state| {
         let prod = production_root(state)?;
-        Ok(xampp_migrate::default_rollback_root(&prod).display().to_string())
+        Ok(xampp_toolbox::default_rollback_root(&prod).display().to_string())
     })
     .await?
 }
@@ -1001,8 +1001,8 @@ fn resolved_access(state: &AppState, ctx: &WizardContext) -> (bool, bool) {
 }
 
 fn step_response(
-    report: xampp_migrate::cutover_wizard::StepRunReport,
-    session: &xampp_migrate::cutover_wizard::CutoverWizardSession,
+    report: xampp_toolbox::cutover_wizard::StepRunReport,
+    session: &xampp_toolbox::cutover_wizard::CutoverWizardSession,
     ctx: &WizardContext,
 ) -> serde_json::Value {
     let (writes, reads) = ctx.resolve_access(session);
@@ -1017,7 +1017,7 @@ fn step_response(
 #[tauri::command]
 pub async fn cutover_wizard_list_steps(
     app: AppHandle,
-) -> Result<Vec<xampp_migrate::cutover_wizard::StepDescription>, String> {
+) -> Result<Vec<xampp_toolbox::cutover_wizard::StepDescription>, String> {
     off_ui_thread(&app, |state| {
         let ctx = wizard_ctx(state);
         let (writes, reads) = resolved_access(state, &ctx);
@@ -1043,7 +1043,7 @@ pub async fn cutover_wizard_start(
     let prod = production_root(&state)?;
     let session = run_job(app, &state, move || {
         let rollback =
-            xampp_migrate::resolve_rollback_root(Path::new(&s.rollback_root), &prod).map_err(map_err)?;
+            xampp_toolbox::resolve_rollback_root(Path::new(&s.rollback_root), &prod).map_err(map_err)?;
         let session = start_session(
             PathBuf::from(&s.work_root),
             prod,
@@ -1092,7 +1092,7 @@ pub async fn cutover_wizard_rollback_production(
         let mut session = ensure_session(&work_root).map_err(map_err)?;
         let report = run_step(
             &mut session,
-            xampp_migrate::cutover_wizard::WizardStepId::RollbackProduction,
+            xampp_toolbox::cutover_wizard::WizardStepId::RollbackProduction,
             &ctx,
         )
         .map_err(map_err)?;
@@ -1142,7 +1142,7 @@ pub fn cutover_wizard_revoke_authorization(state: State<AppState>) -> serde_json
 
 #[tauri::command]
 pub async fn cutover_wizard_get_health_probe_urls(app: AppHandle) -> Result<Vec<String>, String> {
-    off_ui_thread(&app, |state| xampp_migrate::health::configured_health_probe_urls(&state.work_root())).await
+    off_ui_thread(&app, |state| xampp_toolbox::health::configured_health_probe_urls(&state.work_root())).await
 }
 
 #[tauri::command]
@@ -1151,7 +1151,7 @@ pub fn cutover_wizard_set_health_probe_urls(
     urls: Vec<String>,
 ) -> Result<(), String> {
     require_no_background_job(&state)?;
-    xampp_migrate::health::save_extra_health_urls(&state.work_root(), &urls).map_err(|e| e.to_string())
+    xampp_toolbox::health::save_extra_health_urls(&state.work_root(), &urls).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1170,7 +1170,7 @@ pub async fn cutover_wizard_acknowledge_weak_baseline(
 
 #[tauri::command]
 pub fn get_elevation_status() -> bool {
-    xampp_migrate::elevation::process_is_elevated()
+    xampp_toolbox::elevation::process_is_elevated()
 }
 
 #[tauri::command]
@@ -1197,7 +1197,7 @@ pub async fn cutover_wizard_write_profile(
 #[tauri::command]
 pub async fn work_root_lock_status(app: AppHandle) -> Result<serde_json::Value, String> {
     off_ui_thread(&app, |state| {
-        let rows = xampp_migrate::work_root_guard::work_root_lock_status(&state.work_root());
+        let rows = xampp_toolbox::work_root_guard::work_root_lock_status(&state.work_root());
         serde_json::to_value(&rows).map_err(|e| e.to_string())
     })
     .await?
@@ -1210,7 +1210,7 @@ pub fn break_work_root_lock_cmd(
     lock_file: Option<String>,
 ) -> Result<serde_json::Value, String> {
     require_no_background_job(&state)?;
-    let removed = xampp_migrate::work_root_guard::break_work_root_lock(
+    let removed = xampp_toolbox::work_root_guard::break_work_root_lock(
         &state.work_root(),
         lock_file.as_deref(),
         force,
@@ -1235,8 +1235,8 @@ mod tests {
     #[test]
     fn optional_path_trims_and_wraps_a_real_value() {
         assert_eq!(
-            optional_path(Some("  D:\\xampp-migrate-work  ".to_string())),
-            Some(PathBuf::from("D:\\xampp-migrate-work"))
+            optional_path(Some("  D:\\xampp-toolbox-work  ".to_string())),
+            Some(PathBuf::from("D:\\xampp-toolbox-work"))
         );
     }
 
@@ -1245,7 +1245,7 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let dir = std::env::temp_dir().join(format!("xampp-migrate-gui-test-{tag}-{nanos}"));
+        let dir = std::env::temp_dir().join(format!("xampp-toolbox-gui-test-{tag}-{nanos}"));
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }

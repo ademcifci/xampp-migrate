@@ -433,7 +433,7 @@ pub(crate) fn comment_retired(source: &str, defaults: &str) -> Result<(String, V
         let path = if server { vec!["Servers".into(), "1".into(), key.clone()] } else { vec![key.clone()] };
         let span = config.statements[&path].clone();
         let original = source[span.clone()].replace("*/", "* /");
-        edits.push((span, format!("\n/* xampp-migrate: unknown/retired setting {key}; review before re-enabling.\n{original}\n*/\n")));
+        edits.push((span, format!("\n/* xampp-toolbox: unknown/retired setting {key}; review before re-enabling.\n{original}\n*/\n")));
         keys.push(key);
     }
     edits.sort_by_key(|(span, _)| std::cmp::Reverse(span.start));

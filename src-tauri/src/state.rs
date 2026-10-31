@@ -36,12 +36,12 @@ pub struct AppSettings {
     /// `cutover wizard start --preserve-acls`.
     #[serde(default)]
     pub preserve_promote_acls: bool,
-    /// Must also set env XAMPP_MIGRATE_ALLOW_PRODUCTION_WRITES=1 to mutate production paths.
+    /// Must also set env XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1 to mutate production paths.
     /// Never persisted to disk (see settings_store::save) so a restart always
     /// requires fresh opt-in rather than silently reloading "writes enabled".
     #[serde(default, skip_serializing)]
     pub allow_production_cutover: bool,
-    /// Cold DB snapshot + httpd -t; optional env XAMPP_MIGRATE_ALLOW_PRODUCTION_READS=1.
+    /// Cold DB snapshot + httpd -t; optional env XAMPP_TOOLBOX_ALLOW_PRODUCTION_READS=1.
     /// Never persisted to disk — see allow_production_cutover above.
     #[serde(default, skip_serializing)]
     pub allow_production_readonly_access: bool,
@@ -50,7 +50,7 @@ pub struct AppSettings {
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
-            work_root: xampp_migrate::default_work_root().to_string_lossy().into_owned(),
+            work_root: xampp_toolbox::default_work_root().to_string_lossy().into_owned(),
             xampp_root: None,
             staged_version: "8.2.12".to_string(),
             rollback_root: String::new(),
@@ -71,7 +71,7 @@ impl Default for AppSettings {
 pub struct AppState {
     pub settings: Mutex<AppSettings>,
     /// In-memory only: never written to disk, gone when the app closes.
-    pub authorization: Mutex<Option<xampp_migrate::cutover_wizard::ProductionAuthorization>>,
+    pub authorization: Mutex<Option<xampp_toolbox::cutover_wizard::ProductionAuthorization>>,
     /// Cancel flag of the job currently running, if any.
     pub current_job: Mutex<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>>,
 }

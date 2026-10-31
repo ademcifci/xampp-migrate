@@ -392,7 +392,7 @@ phpMyAdmin is implemented; MariaDB M0 research is done (plan §0.1) and M1 is ne
 
 ## What this is
 
-A third mode for xampp-migrate, **Update PHP only**. It replaces an XAMPP install's `php` folder with a newer official build from windows.php.net (8.2, 8.3, 8.4 or 8.5; the newest build of each line only) and leaves Apache, MariaDB and the sites alone. The user is building it to upgrade PHP later, on their own schedule and on other machines. **They are not upgrading anything now.**
+A third mode for xampp-toolbox, **Update PHP only**. It replaces an XAMPP install's `php` folder with a newer official build from windows.php.net (8.2, 8.3, 8.4 or 8.5; the newest build of each line only) and leaves Apache, MariaDB and the sites alone. The user is building it to upgrade PHP later, on their own schedule and on other machines. **They are not upgrading anything now.**
 
 ## Rules for working on it
 
@@ -427,12 +427,12 @@ Things a new session would otherwise rediscover (details in the plan's §0.1 and
 
 ## Reproducing the test setup
 
-The scratch folders from the last session are gone. To set them up again, from `xampp-migrate`, with any empty folders for `<work>` and `<instance>`:
+The scratch folders from the last session are gone. To set them up again, from `xampp-toolbox`, with any empty folders for `<work>` and `<instance>`:
 
 ```text
 cargo build
-target\debug\xampp-migrate --xampp-root D:\xampp --work-root <work> php test-instance create --to <instance> --port 8181
-set X=target\debug\xampp-migrate --xampp-root <instance> --work-root <work>
+target\debug\xampp-toolbox --xampp-root D:\xampp --work-root <work> php test-instance create --to <instance> --port 8181
+set X=target\debug\xampp-toolbox --xampp-root <instance> --work-root <work>
 %X% php test-instance start
 %X% php release pin 8.2 --approve
 %X% php prepare 8.2
@@ -442,7 +442,7 @@ set X=target\debug\xampp-migrate --xampp-root <instance> --work-root <work>
 %X% php test-instance stop
 ```
 
-Prepare's test Apache needs port 8080 free; the test instance uses 8181. On the instance, `php switch` needs no production opt-in. On a real install it also needs `XAMPP_MIGRATE_ALLOW_PRODUCTION_WRITES=1` and administrator rights.
+Prepare's test Apache needs port 8080 free; the test instance uses 8181. On the instance, `php switch` needs no production opt-in. On a real install it also needs `XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1` and administrator rights.
 
 ## What's left
 

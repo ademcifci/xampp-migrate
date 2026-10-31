@@ -51,8 +51,8 @@ stopping after completing phpMyAdmin; no subsequent feature work is implied.
 | Work-root exclusivity (`autopilot-run.lock` vs wizard lock cross-check) | Done (`work_root_guard`) |
 | Scoped `mysqld` gate + post-stop quiescence before cold snapshot | Done (`services::cutover_mysqld_block_reason`, `wait_for_production_mariadb_quiescence`) |
 | `latest-backup.json` pointer; automatic cutover stops test stack first; optional rollback on HTTP regression only | Done |
-| Production writes | Opt-in: setting + `XAMPP_MIGRATE_ALLOW_PRODUCTION_WRITES=1`, or in the GUI, authorize in-app (administrator + typed production path, current session only) |
-| Production reads (cold snapshot, httpd -t) | Opt-in: setting + `XAMPP_MIGRATE_ALLOW_PRODUCTION_READS=1` |
+| Production writes | Opt-in: setting + `XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1`, or in the GUI, authorize in-app (administrator + typed production path, current session only) |
+| Production reads (cold snapshot, httpd -t) | Opt-in: setting + `XAMPP_TOOLBOX_ALLOW_PRODUCTION_READS=1` |
 | One-shot automated cutover execute | Intentionally blocked |
 | Rich per-site assembly / vhost merge rules | Partial (`overlay_htdocs_from_latest_backup` only) |
 | PowerShell `scripts/wizard.ps1` | Minimal audit/plan/gates wrapper |

@@ -173,7 +173,7 @@ pub(crate) fn run(root: &Path, work: &Path, request: &Request<'_>) -> Result<Rep
         .arg(&guard.0)
         .env("PHP_INI_SCAN_DIR", "")
         .env_remove("MYSQL_PWD")
-        .env_remove("XAMPP_MIGRATE_DB_PASSWORD")
+        .env_remove("XAMPP_TOOLBOX_DB_PASSWORD")
         .current_dir(guard.0.parent().unwrap());
     let bytes = storage::run_bounded(&mut command, input, Duration::from_secs(60))?;
     serde_json::from_slice(&bytes)

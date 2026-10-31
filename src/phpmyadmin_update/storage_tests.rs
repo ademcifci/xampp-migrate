@@ -389,12 +389,12 @@ fn process_runner_keeps_passwords_off_arguments_and_handles_stderr_limits_and_ca
 }
 
 #[test]
-#[ignore = "requires XAMPP_MIGRATE_TEST_VENDOR_ROOT; copies binaries/stock backup into disposable folders, never connects to vendor databases"]
+#[ignore = "requires XAMPP_TOOLBOX_TEST_VENDOR_ROOT; copies binaries/stock backup into disposable folders, never connects to vendor databases"]
 fn real_php_storage_probe_qualifies_select_missing_denied_and_bad_credentials_on_a_disposable_database(
 ) {
     use crate::file_inventory::FileInventory;
     let vendor = PathBuf::from(
-        std::env::var_os("XAMPP_MIGRATE_TEST_VENDOR_ROOT").expect("set the vendor root explicitly"),
+        std::env::var_os("XAMPP_TOOLBOX_TEST_VENDOR_ROOT").expect("set the vendor root explicitly"),
     );
     let f = Fixture::new();
     let work = f.base.join("work");

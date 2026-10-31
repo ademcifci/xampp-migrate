@@ -1,5 +1,5 @@
 //! Explicit local qualification. Never uses production databases/services.
-//! Reads vendor binaries/templates from XAMPP_MIGRATE_TEST_VENDOR_ROOT and
+//! Reads vendor binaries/templates from XAMPP_TOOLBOX_TEST_VENDOR_ROOT and
 //! runs copied binaries with fixture-only datadirs and explicit TCP ports.
 use std::{
     io::Write,
@@ -7,7 +7,7 @@ use std::{
     process::{Child, Command, Stdio},
     time::{Duration, Instant},
 };
-use xampp_migrate::{
+use xampp_toolbox::{
     autopilot::{
         AutopilotInputs, AutopilotRun, PrepareExecutor, PrepareTask, RealExecutor, Secrets,
         TaskStatus,
@@ -25,7 +25,7 @@ impl Drop for Fixture {
     fn drop(&mut self) {
         let work = self.root.join("work");
         let _ = test_db::stop_test_database(&work, "fixture");
-        let _ = xampp_migrate::apache_smoke::stop_test_apache(&work);
+        let _ = xampp_toolbox::apache_smoke::stop_test_apache(&work);
         if let Some(child) = self.source.as_mut() {
             let _ = child.kill();
             let _ = child.wait();
@@ -74,15 +74,15 @@ fn sql(client: &Path, port: u16, password: Option<&str>, sql: &str) -> String {
 #[ignore = "requires explicit vendor binaries and free isolated test ports; run with --ignored"]
 fn real_export_fresh_import_credentials_rehearsal_and_restart() {
     let vendor = PathBuf::from(
-        std::env::var_os("XAMPP_MIGRATE_TEST_VENDOR_ROOT")
-            .expect("set XAMPP_MIGRATE_TEST_VENDOR_ROOT to a vendor XAMPP tree"),
+        std::env::var_os("XAMPP_TOOLBOX_TEST_VENDOR_ROOT")
+            .expect("set XAMPP_TOOLBOX_TEST_VENDOR_ROOT to a vendor XAMPP tree"),
     );
     assert!(
-        xampp_migrate::ports::is_port_free(3307),
+        xampp_toolbox::ports::is_port_free(3307),
         "port 3307 already in use; qualification did not start"
     );
     assert!(
-        xampp_migrate::ports::is_port_free(8080),
+        xampp_toolbox::ports::is_port_free(8080),
         "port 8080 already in use; qualification did not start"
     );
     let root = std::env::temp_dir().join(format!(
@@ -153,7 +153,7 @@ fn real_export_fresh_import_credentials_rehearsal_and_restart() {
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
-    let owned_source = xampp_migrate::owned_process::OwnedProcess::capture(
+    let owned_source = xampp_toolbox::owned_process::OwnedProcess::capture(
         child.id(),
         &stage.join("mysql/bin/mysqld.exe"),
         &config,
@@ -161,7 +161,7 @@ fn real_export_fresh_import_credentials_rehearsal_and_restart() {
     .unwrap();
     fixture.source = Some(child);
     let deadline = Instant::now() + Duration::from_secs(60);
-    while xampp_migrate::ports::is_port_free(source_port) && Instant::now() < deadline {
+    while xampp_toolbox::ports::is_port_free(source_port) && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(100));
     }
     assert!(owned_source.owns_port(source_port));
@@ -169,7 +169,7 @@ fn real_export_fresh_import_credentials_rehearsal_and_restart() {
     sql(&client, source_port, None, "CREATE DATABASE review_fixture CHARACTER SET latin1 COLLATE latin1_general_ci; CREATE TABLE review_fixture.messages (body VARCHAR(50)); INSERT INTO review_fixture.messages VALUES ('fixture hello'); SET PASSWORD = PASSWORD('source-fixture-secret');");
     std::fs::write(source.join("htdocs/site/wp-config.php"), "<?php\ndefine('DB_NAME','review_fixture');\ndefine('DB_USER','root');\ndefine('DB_PASSWORD','source-fixture-secret');\ndefine('DB_HOST','127.0.0.1');\n").unwrap();
     std::fs::write(source.join("htdocs/site/index.php"), "<?php require __DIR__.'/wp-config.php'; $db = new mysqli(DB_HOST,DB_USER,DB_PASSWORD,DB_NAME); echo $db->query('SELECT body FROM messages')->fetch_row()[0];").unwrap();
-    let manifest = xampp_migrate::backup::run_backup(xampp_migrate::backup::BackupOptions {
+    let manifest = xampp_toolbox::backup::run_backup(xampp_toolbox::backup::BackupOptions {
         xampp_root: Some(source.clone()),
         work_root: work.clone(),
         databases: vec![],
@@ -180,10 +180,10 @@ fn real_export_fresh_import_credentials_rehearsal_and_restart() {
     .unwrap();
     assert_eq!(manifest.databases.len(), 1);
     assert!(manifest.databases[0].success);
-    let backup = xampp_migrate::backup::latest_backup_dir(&work)
+    let backup = xampp_toolbox::backup::latest_backup_dir(&work)
         .unwrap()
         .expect("backup dir should exist");
-    assert!(xampp_migrate::verify::verify_backup(&backup)
+    assert!(xampp_toolbox::verify::verify_backup(&backup)
         .errors
         .is_empty());
     test_db::init_test_database(&work, "fixture", &source).unwrap();
@@ -286,8 +286,8 @@ PidFile "{apache}/fixture-runtime.pid"
         ),
     )
     .unwrap();
-    xampp_migrate::apache_smoke::apache_smoke_test(&work, "fixture").unwrap();
-    xampp_migrate::apache_smoke::start_test_apache(&work, "fixture").unwrap();
+    xampp_toolbox::apache_smoke::apache_smoke_test(&work, "fixture").unwrap();
+    xampp_toolbox::apache_smoke::start_test_apache(&work, "fixture").unwrap();
     let body = reqwest::blocking::get("http://127.0.0.1:8080/site/")
         .unwrap()
         .error_for_status()
@@ -299,7 +299,7 @@ PidFile "{apache}/fixture-runtime.pid"
         "fixture hello",
         "served fixture must read its isolated database"
     );
-    xampp_migrate::apache_smoke::stop_test_apache(&work).unwrap();
+    xampp_toolbox::apache_smoke::stop_test_apache(&work).unwrap();
     test_db::stop_test_database(&work, "fixture").unwrap();
     assert!(test_db::import_valid(&work, &backup));
     test_db::start_test_database(&work, "fixture").unwrap();
@@ -338,18 +338,18 @@ PidFile "{apache}/fixture-runtime.pid"
         record.status = TaskStatus::Done;
     }
     std::fs::write(
-        xampp_migrate::autopilot::run_path(&work),
+        xampp_toolbox::autopilot::run_path(&work),
         serde_json::to_vec(&run).unwrap(),
     )
     .unwrap();
     let outcome =
-        xampp_migrate::autopilot::resume_prepare_with(&work, &Secrets::default(), &RealExecutor)
+        xampp_toolbox::autopilot::resume_prepare_with(&work, &Secrets::default(), &RealExecutor)
             .unwrap();
     assert_eq!(
         outcome,
-        xampp_migrate::autopilot::PrepareOutcome::PausedForTests
+        xampp_toolbox::autopilot::PrepareOutcome::PausedForTests
     );
-    let resumed = xampp_migrate::autopilot::load_run(&work).unwrap().unwrap();
+    let resumed = xampp_toolbox::autopilot::load_run(&work).unwrap().unwrap();
     assert!(!resumed.tests_reviewed);
     assert!(test_db::import_valid(&work, &backup));
     assert_eq!(
@@ -360,6 +360,6 @@ PidFile "{apache}/fixture-runtime.pid"
             .trim(),
         "fixture hello"
     );
-    xampp_migrate::apache_smoke::stop_test_apache(&work).unwrap();
+    xampp_toolbox::apache_smoke::stop_test_apache(&work).unwrap();
     test_db::stop_test_database(&work, "fixture").unwrap();
 }

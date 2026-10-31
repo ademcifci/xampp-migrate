@@ -24,7 +24,7 @@ fn foreign_holder_message(work_root: &Path, file_name: &str, activity: &str) -> 
     let path = work_root.join(file_name);
     if lock_held_by_foreign_process(&path) {
         Some(format!(
-            "another xampp-migrate process is running {activity} on this work-root ({}); \
+            "another xampp-toolbox process is running {activity} on this work-root ({}); \
              wait for it to finish. Do not delete the lock file while another window may still \
              be running. Delete it only if you're certain no other instance is active.",
             path.display()
@@ -153,7 +153,7 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        std::env::temp_dir().join(format!("xampp-migrate-test-wrg-{tag}-{nanos}"))
+        std::env::temp_dir().join(format!("xampp-toolbox-test-wrg-{tag}-{nanos}"))
     }
 
     /// A PID that is always running on Windows (System).

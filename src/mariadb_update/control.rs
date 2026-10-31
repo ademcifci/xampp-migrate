@@ -16,8 +16,8 @@ use crate::php_update::prepare::{copy_tree, dir_reference_forms, rewrite_dir_ref
 
 /// Next to the PHP test instance's marker; its presence makes the switch use
 /// `InstanceMariaDb` instead of the service.
-pub const MARKER_FILE: &str = "xampp-migrate-test-instance-mariadb.json";
-const PROCESS_FILE: &str = "xampp-migrate-test-instance-mysqld.json";
+pub const MARKER_FILE: &str = "xampp-toolbox-test-instance-mariadb.json";
+const PROCESS_FILE: &str = "xampp-toolbox-test-instance-mysqld.json";
 
 const START_TIMEOUT: Duration = Duration::from_secs(120);
 /// A slow shutdown of a large buffer pool takes a while; the process is only
@@ -177,7 +177,7 @@ impl DbControl for InstanceMariaDb {
             .arg(format!("--defaults-file={}", self.ini().display()))
             .current_dir(self.root.join("mysql").join("bin"))
             .env_remove("MYSQL_PWD")
-            .env_remove("XAMPP_MIGRATE_DB_PASSWORD")
+            .env_remove("XAMPP_TOOLBOX_DB_PASSWORD")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())

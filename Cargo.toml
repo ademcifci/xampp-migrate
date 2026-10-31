@@ -9,7 +9,7 @@ opt-level = "s"
 strip = true
 
 [package]
-name = "xampp-migrate"
+name = "xampp-toolbox"
 version = "0.11.0"
 edition = "2021"
 description = "Guided XAMPP discovery, backup, and migration assistant for Windows"
@@ -17,11 +17,11 @@ license = "MIT"
 readme = "README.md"
 
 [lib]
-name = "xampp_migrate"
+name = "xampp_toolbox"
 path = "src/lib.rs"
 
 [[bin]]
-name = "xampp-migrate"
+name = "xampp-toolbox"
 path = "src/main.rs"
 
 [dependencies]

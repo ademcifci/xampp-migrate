@@ -8,7 +8,7 @@ failure does not block recovery or replace the original operation error.
 Logs are under the work folder's `logs` directory. The default is:
 
 ```text
-%LOCALAPPDATA%\xampp-migrate-work\logs
+%LOCALAPPDATA%\xampp-toolbox-work\logs
 ```
 
 Press Win+R and paste that path, or use the path shown in the app if you selected

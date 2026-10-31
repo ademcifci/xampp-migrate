@@ -33,7 +33,7 @@ Thumbs.db
 
 # --- Local tool output (if work-root is inside the repo) ---
 /.local-work/
-/xampp-migrate-work/
+/xampp-toolbox-work/
 /backups/
 /staged/
 /reports/
@@ -42,7 +42,7 @@ Thumbs.db
 /isolation-original-config/
 /service-backup/
 /cutover-wizard-session.json
-/xampp-migrate-ui-settings.json
+/xampp-toolbox-ui-settings.json
 /migration-plan.json
 /wordpress-rollout-catalog.json
 

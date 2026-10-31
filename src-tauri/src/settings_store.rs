@@ -2,14 +2,14 @@ use std::path::{Path, PathBuf};
 
 use crate::state::AppSettings;
 
-const FILE_NAME: &str = "xampp-migrate-ui-settings.json";
+const FILE_NAME: &str = "xampp-toolbox-ui-settings.json";
 const POINTER_FILE_NAME: &str = "last-work-root.json";
 
 /// Fixed, work-root-independent location used only to remember which
 /// work_root the real settings file lives under across app restarts.
 fn pointer_path() -> PathBuf {
     match std::env::var("APPDATA") {
-        Ok(appdata) => Path::new(&appdata).join("xampp-migrate").join(POINTER_FILE_NAME),
+        Ok(appdata) => Path::new(&appdata).join("xampp-toolbox").join(POINTER_FILE_NAME),
         Err(_) => PathBuf::from(POINTER_FILE_NAME),
     }
 }
@@ -43,11 +43,11 @@ pub fn load(work_root: &str) -> Option<AppSettings> {
 pub fn save(work_root: &str, settings: &AppSettings) -> Result<(), String> {
     let dir = Path::new(work_root);
     if let Some(root) = settings.xampp_root.as_ref().filter(|s| !s.trim().is_empty()) {
-        xampp_migrate::safety_io::separate(Path::new(root), dir).map_err(|e| e.to_string())?;
+        xampp_toolbox::safety_io::separate(Path::new(root), dir).map_err(|e| e.to_string())?;
     }
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let path = dir.join(FILE_NAME);
     let json = serde_json::to_string_pretty(settings).map_err(|e| e.to_string())?;
-    xampp_migrate::safety_io::atomic_write(&path, json.as_bytes()).map_err(|e| e.to_string())?;
+    xampp_toolbox::safety_io::atomic_write(&path, json.as_bytes()).map_err(|e| e.to_string())?;
     Ok(())
 }

@@ -13,13 +13,13 @@ use crate::error::{MigrateError, Result};
 
 /// Marks where the probe's JSON starts in `php.exe` output, so startup
 /// warnings printed before it can be told apart.
-const PROBE_MARKER: &str = "@@XAMPP_MIGRATE_PHP_PROBE@@";
+const PROBE_MARKER: &str = "@@XAMPP_TOOLBOX_PHP_PROBE@@";
 
 /// The probe script passed to `php.exe -r`. Single quotes only, so Windows
 /// argument quoting can't change it.
 const PROBE_SCRIPT: &str = "$r=['version'=>PHP_VERSION,'zts'=>(bool)PHP_ZTS,'int_size'=>PHP_INT_SIZE,\
 'ini'=>php_ini_loaded_file(),'extensions'=>get_loaded_extensions(),\
-'zend_extensions'=>get_loaded_extensions(true)];echo PHP_EOL,'@@XAMPP_MIGRATE_PHP_PROBE@@',json_encode($r);";
+'zend_extensions'=>get_loaded_extensions(true)];echo PHP_EOL,'@@XAMPP_TOOLBOX_PHP_PROBE@@',json_encode($r);";
 
 /// Only the first few health targets (the loopback root and dashboard URLs)
 /// are asked: one PHP serves them all, and this is a quick read-only check.

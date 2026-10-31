@@ -163,7 +163,7 @@ const PROMOTE_TASK = "promote_tree";
  *  (autopilot::ROLLBACK_TITLE). */
 const ROLLBACK_PROGRESS = "Put your old XAMPP back";
 
-const APP_TITLE = "XAMPP Migrate";
+const APP_TITLE = "XAMPP Toolbox";
 const TEST_SITE_BASE = "http://127.0.0.1:8080/";
 
 export type AutopilotHost = {
@@ -993,7 +993,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
 
   async function relaunchElevated() {
     const ok = await ask(
-      "Restart XAMPP Migrate as administrator? Windows will ask for permission, and the app opens " +
+      "Restart XAMPP Toolbox as administrator? Windows will ask for permission, and the app opens " +
         "this page again. You'll type the XAMPP folder again after it restarts.",
       { title: "Restart as administrator?", kind: "warning", okLabel: "Restart", cancelLabel: "Cancel" },
     );

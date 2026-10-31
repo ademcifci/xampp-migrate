@@ -87,7 +87,7 @@ export type Https = {
 type PageId = "overview" | "confirm" | "done";
 type Action = "apply" | "remove";
 
-const APP_TITLE = "XAMPP Migrate";
+const APP_TITLE = "XAMPP Toolbox";
 const SCOPE_TEXT: Record<TrustScope, string> = {
   current_user: "your Windows account",
   all_users: "every account on this computer",
@@ -399,7 +399,7 @@ export function initHttps(host: HttpsHost): Https {
       summaryRow(dl, "Valid for", "397 days (the longest browsers accept); set it up again to renew");
       steps.push(
         "Make the certificate and its one-off local authority; the authority's key is never saved.",
-        "Save the certificate in apache\\conf\\xampp-migrate-https and point the HTTPS sites above at it. Each changed line is kept, commented out, above its replacement.",
+        "Save the certificate in apache\\conf\\xampp-toolbox-https and point the HTTPS sites above at it. Each changed line is kept, commented out, above its replacement.",
         "Test Apache's configuration, restart Apache (a few seconds without the website), and check it serves the new certificate. If anything fails, the previous settings are put back.",
         scope() === "current_user"
           ? "Ask Windows to trust it for your account. Windows shows its own confirmation: choose Yes."
@@ -440,7 +440,7 @@ export function initHttps(host: HttpsHost): Https {
 
   async function relaunch() {
     const ok = await ask(
-      "Restart XAMPP Migrate as administrator? Windows will ask for permission. You'll type the XAMPP folder again after it restarts.",
+      "Restart XAMPP Toolbox as administrator? Windows will ask for permission. You'll type the XAMPP folder again after it restarts.",
       { title: "Restart as administrator?", kind: "warning", okLabel: "Restart", cancelLabel: "Cancel" },
     );
     if (!ok) return;

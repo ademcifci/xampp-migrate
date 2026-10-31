@@ -498,7 +498,7 @@ mod tests {
 
     fn temp_work(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "xampp-migrate-test-php-release-{tag}-{}",
+            "xampp-toolbox-test-php-release-{tag}-{}",
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()

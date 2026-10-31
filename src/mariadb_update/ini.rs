@@ -225,7 +225,7 @@ fn apply(text: &str, complaint: &Complaint, version: &str, changes: &mut Vec<Ini
                 Complaint::Prefix { full, .. } => {
                     let key = line.split('=').next().unwrap_or(line);
                     let indent = &key[..key.len() - key.trim_start().len()];
-                    out.push_str(&format!("# xampp-migrate: renamed from {} for MariaDB {version}\n", key.trim()));
+                    out.push_str(&format!("# xampp-toolbox: renamed from {} for MariaDB {version}\n", key.trim()));
                     match line.split_once('=') {
                         Some((_, rest)) => out.push_str(&format!("{indent}{full} ={rest}\n")),
                         None => out.push_str(&format!("{indent}{full}\n")),
@@ -234,7 +234,7 @@ fn apply(text: &str, complaint: &Complaint, version: &str, changes: &mut Vec<Ini
                 }
                 _ => {
                     let why = if matches!(complaint, Complaint::Unknown(_)) { "not accepted by" } else { "removed in" };
-                    out.push_str(&format!("# xampp-migrate: {why} MariaDB {version} (was: {})\n", line.trim()));
+                    out.push_str(&format!("# xampp-toolbox: {why} MariaDB {version} (was: {})\n", line.trim()));
                     changes.push(IniChange { kind: ChangeKind::Removed, option: target.clone(), detail: format!("{why} MariaDB {version}: {}", line.trim()) });
                 }
             }
@@ -339,7 +339,7 @@ pub fn prepare(
         let value = if old_value.contains(',') || old_value.is_empty() { format!("\"{old_value}\"") } else { old_value.to_owned() };
         text = insert_after_mysqld(
             &text,
-            &format!("# xampp-migrate: kept the previous default; MariaDB {version} defaults to {new_value}\n{setting} = {value}\n"),
+            &format!("# xampp-toolbox: kept the previous default; MariaDB {version} defaults to {new_value}\n{setting} = {value}\n"),
         );
         changes.push(IniChange { kind: ChangeKind::Pinned, option: setting, detail: format!("{old_value} (MariaDB {version} default: {new_value})") });
     }

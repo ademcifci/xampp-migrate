@@ -1,12 +1,12 @@
 //! Apache config for local domains: a file this app owns
-//! (`conf/extra/xampp-migrate-sites.conf`), included once from `httpd.conf`.
+//! (`conf/extra/xampp-toolbox-sites.conf`), included once from `httpd.conf`.
 
 use serde::{Deserialize, Serialize};
 
 /// Relative to `apache\conf`.
-pub const SITES_CONF: &str = "extra/xampp-migrate-sites.conf";
-pub const INCLUDE_MARKER: &str = "# xampp-migrate local domains: their virtual hosts";
-pub const INCLUDE_LINE: &str = "Include conf/extra/xampp-migrate-sites.conf";
+pub const SITES_CONF: &str = "extra/xampp-toolbox-sites.conf";
+pub const INCLUDE_MARKER: &str = "# xampp-toolbox local domains: their virtual hosts";
+pub const INCLUDE_LINE: &str = "Include conf/extra/xampp-toolbox-sites.conf";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Site {
@@ -44,7 +44,7 @@ fn directory_block(folder: &str) -> String {
 /// `http://localhost/` as it was.
 pub fn sites_conf(sites: &[Site], ports: &Ports, cert: Option<&CertFiles>, default_htdocs: Option<&std::path::Path>) -> String {
     let mut out = String::from(
-        "# Managed by XAMPP Migrate (Local domains). Changes made here are replaced\n\
+        "# Managed by XAMPP Toolbox (Local domains). Changes made here are replaced\n\
          # the next time a site is added or removed in the app.\n\n",
     );
     if let Some(htdocs) = default_htdocs {

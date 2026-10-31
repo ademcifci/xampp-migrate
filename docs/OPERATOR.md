@@ -1,4 +1,4 @@
-# Operator notes (xampp-migrate)
+# Operator notes (xampp-toolbox)
 
 Short reference for running upgrades safely. For the full automatic flow see [AUTOMATED_MODE_PLAN.md](AUTOMATED_MODE_PLAN.md) and [GUI.md](GUI.md).
 
@@ -14,7 +14,7 @@ Only one process should mutate a work-root at a time. While an **automatic upgra
 
 | Path | What you need |
 |------|----------------|
-| **CLI** | `allow_production_cutover` / read flags in settings **and** `XAMPP_MIGRATE_ALLOW_PRODUCTION_WRITES=1` / `XAMPP_MIGRATE_ALLOW_PRODUCTION_READS=1` |
+| **CLI** | `allow_production_cutover` / read flags in settings **and** `XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1` / `XAMPP_TOOLBOX_ALLOW_PRODUCTION_READS=1` |
 | **Advanced GUI** | Restart as administrator, type the production path to authorize (session-bound; not saved to disk) |
 | **Automatic upgrade (page 9)** | Administrator + typed path per attempt only; not stored in app state |
 
@@ -39,7 +39,7 @@ Health checks do **not** follow HTTP redirects. If `http://127.0.0.1/` redirects
 
 ## Promote and large `htdocs` trees
 
-Before promote, the wizard reconciles production `htdocs` against the promotion preview (depth **12**, up to **100 000** files by default). Deeper or larger trees fail with an error naming `XAMPP_MIGRATE_HTDOCS_RECONCILE_DEPTH` and `XAMPP_MIGRATE_HTDOCS_RECONCILE_MAX_FILES`. Raising those values weakens the check — prefer narrowing the assembly profile or splitting content only when you understand the tradeoff.
+Before promote, the wizard reconciles production `htdocs` against the promotion preview (depth **12**, up to **100 000** files by default). Deeper or larger trees fail with an error naming `XAMPP_TOOLBOX_HTDOCS_RECONCILE_DEPTH` and `XAMPP_TOOLBOX_HTDOCS_RECONCILE_MAX_FILES`. Raising those values weakens the check — prefer narrowing the assembly profile or splitting content only when you understand the tradeoff.
 
 ## Robocopy and backups
 
@@ -49,7 +49,7 @@ Backup, assembly preview, and promote treat robocopy **failed file** counts as h
 
 ## Cold DB snapshot inventory
 
-By default the cold datadir copy records **critical** MariaDB files plus total file count/size (not a full per-file hash of every table file). Set `XAMPP_MIGRATE_FULL_SNAPSHOT_INVENTORY=1` before snapshot if you want a full hash walk (slower on large datadirs).
+By default the cold datadir copy records **critical** MariaDB files plus total file count/size (not a full per-file hash of every table file). Set `XAMPP_TOOLBOX_FULL_SNAPSHOT_INVENTORY=1` before snapshot if you want a full hash walk (slower on large datadirs).
 
 ## WordPress rollout catalog
 
@@ -61,7 +61,7 @@ On the automatic upgrade **Options** step, each discovered WordPress folder is a
 
 ## MariaDB “Test connection” / `SHOW DATABASES` failures
 
-On failure, the GUI message includes a **redacted command line** (password file path hidden). For a fuller trace, set **`XAMPP_MIGRATE_MYSQL_DEBUG=1`** before launching the app, retry **Test connection**, then open **`%TEMP%\xampp-migrate-mysql-client.log`**. You can also run `C:\xampp\mysql\bin\mysql.exe --help` in the VM and check which `defaults*` options the client lists.
+On failure, the GUI message includes a **redacted command line** (password file path hidden). For a fuller trace, set **`XAMPP_TOOLBOX_MYSQL_DEBUG=1`** before launching the app, retry **Test connection**, then open **`%TEMP%\xampp-toolbox-mysql-client.log`**. You can also run `C:\xampp\mysql\bin\mysql.exe --help` in the VM and check which `defaults*` options the client lists.
 
 ## Pinning a new XAMPP version
 

@@ -5371,7 +5371,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "xampp-migrate"
+name = "xampp-toolbox"
 version = "0.11.0"
 dependencies = [
  "anyhow",
@@ -5394,7 +5394,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "xampp-migrate-gui"
+name = "xampp-toolbox-gui"
 version = "0.11.0"
 dependencies = [
  "chrono",
@@ -5405,7 +5405,7 @@ dependencies = [
  "tauri-plugin-dialog",
  "tauri-plugin-opener",
  "windows-sys 0.60.2",
- "xampp-migrate",
+ "xampp-toolbox",
 ]
 
 [[package]]

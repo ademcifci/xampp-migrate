@@ -253,7 +253,7 @@ pub(crate) fn run_create(
         .arg(&guard.0)
         .env("PHP_INI_SCAN_DIR", "")
         .env_remove("MYSQL_PWD")
-        .env_remove("XAMPP_MIGRATE_DB_PASSWORD")
+        .env_remove("XAMPP_TOOLBOX_DB_PASSWORD")
         .current_dir(guard.0.parent().unwrap());
     let result = storage::run_bounded(&mut command, input, std::time::Duration::from_secs(30))?;
     if result != b"ok" {

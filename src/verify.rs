@@ -217,7 +217,7 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let dir = std::env::temp_dir().join(format!("xampp-migrate-verify-failed-{nanos}"));
+        let dir = std::env::temp_dir().join(format!("xampp-toolbox-verify-failed-{nanos}"));
         std::fs::create_dir_all(&dir).unwrap();
         let root = PathBuf::from(r"C:\fake-xampp");
         let manifest = BackupManifest {

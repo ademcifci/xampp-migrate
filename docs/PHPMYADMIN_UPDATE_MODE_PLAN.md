@@ -91,17 +91,17 @@ Comparing with the old release's zip is more exact than PHP's "only in the old f
 ### 4.2 CLI
 
 ```text
-xampp-migrate phpmyadmin check
-xampp-migrate phpmyadmin release list [--online] | pin <version> [--approve]
-xampp-migrate phpmyadmin prepare <version> [--fix <name>...]
-xampp-migrate phpmyadmin storage-check <version>
-xampp-migrate phpmyadmin create-missing-tables <version> --approve --confirm-root <install>
-xampp-migrate phpmyadmin validate <version> [--port 8189]
-xampp-migrate phpmyadmin switch <version> --approve --confirm-root <install>
-xampp-migrate phpmyadmin rollback --approve --confirm-root <install>
-xampp-migrate phpmyadmin recover --approve --confirm-root <install>
-xampp-migrate phpmyadmin finalize [--delete-old --approve --confirm-root <install>]
-xampp-migrate phpmyadmin status
+xampp-toolbox phpmyadmin check
+xampp-toolbox phpmyadmin release list [--online] | pin <version> [--approve]
+xampp-toolbox phpmyadmin prepare <version> [--fix <name>...]
+xampp-toolbox phpmyadmin storage-check <version>
+xampp-toolbox phpmyadmin create-missing-tables <version> --approve --confirm-root <install>
+xampp-toolbox phpmyadmin validate <version> [--port 8189]
+xampp-toolbox phpmyadmin switch <version> --approve --confirm-root <install>
+xampp-toolbox phpmyadmin rollback --approve --confirm-root <install>
+xampp-toolbox phpmyadmin recover --approve --confirm-root <install>
+xampp-toolbox phpmyadmin finalize [--delete-old --approve --confirm-root <install>]
+xampp-toolbox phpmyadmin status
 ```
 
 ## 5. Design
@@ -148,7 +148,7 @@ Requests, all to 127.0.0.1:8080:
 
 1. `GET /phpmyadmin/` → 200; a body with the login form (cookie) or the main page (config); **no** `Fatal error`, `Warning:`, `Deprecated:` or `Notice:` in the body; nothing in the test PHP error log.
 2. One theme CSS file and one JS bundle → 200 (proves the folder and alias are complete).
-3. **A real cookie login, when a password is known.** It uses the same `XAMPP_MIGRATE_DB_PASSWORD` / in-memory password the backup uses, sending the login token and cookies with a reqwest cookie store. It expects the main page, with the server version and at least the `mysql` database listed. That covers the "browser login was never proven" gap at protocol level. The GUI asks for the password for this step only and doesn't keep it.
+3. **A real cookie login, when a password is known.** It uses the same `XAMPP_TOOLBOX_DB_PASSWORD` / in-memory password the backup uses, sending the login token and cookies with a reqwest cookie store. It expects the main page, with the server version and at least the `mysql` database listed. That covers the "browser login was never proven" gap at protocol level. The GUI asks for the password for this step only and doesn't keep it.
 4. With `config` auth: the main page loads without a login.
 
 The same probe (1 and, if a password is given, 3) runs against production's `/phpmyadmin/` before and after the switch.

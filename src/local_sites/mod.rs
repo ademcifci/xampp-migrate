@@ -479,7 +479,7 @@ fn check_served(root: &Path, site: &Site, ports: &conf::Ports, authority: Option
     let map = crate::php_update::test_instance::vhost_map(&httpd, root, path)?;
     let listed = map
         .lines()
-        .any(|l| l.contains(&format!(" {} (", site.domain)) && l.contains("xampp-migrate-sites.conf"));
+        .any(|l| l.contains(&format!(" {} (", site.domain)) && l.contains("xampp-toolbox-sites.conf"));
     if !listed {
         return Err(MigrateError::GateBlocked(format!(
             "Apache doesn't list {} among its sites (httpd -S)",

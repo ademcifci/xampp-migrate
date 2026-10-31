@@ -7,16 +7,16 @@ use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use xampp_migrate::hash::sha256_file;
-use xampp_migrate::release::{pin_release, XamppRelease};
-use xampp_migrate::stage::{run_stage, StageOptions};
+use xampp_toolbox::hash::sha256_file;
+use xampp_toolbox::release::{pin_release, XamppRelease};
+use xampp_toolbox::stage::{run_stage, StageOptions};
 
 fn temp_dir(tag: &str) -> PathBuf {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let dir = std::env::temp_dir().join(format!("xampp-migrate-it-{tag}-{nanos}"));
+    let dir = std::env::temp_dir().join(format!("xampp-toolbox-it-{tag}-{nanos}"));
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }

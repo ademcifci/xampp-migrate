@@ -157,7 +157,7 @@ fn run(
             .env("PHPRC", &scratch.0)
             .env("PHP_INI_SCAN_DIR", "")
             .env_remove("MYSQL_PWD")
-            .env_remove("XAMPP_MIGRATE_DB_PASSWORD")
+            .env_remove("XAMPP_TOOLBOX_DB_PASSWORD")
             .current_dir(&scratch.0)
             .stdin(Stdio::null())
             .stdout(Stdio::null())

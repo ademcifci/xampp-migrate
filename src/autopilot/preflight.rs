@@ -417,7 +417,7 @@ fn audit_check(inputs: &AutopilotInputs, secrets: &Secrets) -> PreflightCheck {
     let password = secrets
         .db_password
         .clone()
-        .or_else(|| std::env::var("XAMPP_MIGRATE_DB_PASSWORD").ok());
+        .or_else(|| std::env::var("XAMPP_TOOLBOX_DB_PASSWORD").ok());
     let report = match crate::audit::run_audit_with_password(
         Some(&inputs.production_root),
         &inputs.work_root,
@@ -614,11 +614,11 @@ mod tests {
 
     #[test]
     fn invalid_folders_stop_the_checks_with_one_failure() {
-        let missing = std::env::temp_dir().join("xampp-migrate-preflight-no-such-xampp");
+        let missing = std::env::temp_dir().join("xampp-toolbox-preflight-no-such-xampp");
         let inputs = AutopilotInputs {
-            work_root: std::env::temp_dir().join("xampp-migrate-preflight-work"),
+            work_root: std::env::temp_dir().join("xampp-toolbox-preflight-work"),
             production_root: missing,
-            rollback_root: std::env::temp_dir().join("xampp-migrate-preflight-rollback"),
+            rollback_root: std::env::temp_dir().join("xampp-toolbox-preflight-rollback"),
             staged_version: "8.2.12".into(),
             archive_path: None,
             databases: vec![],

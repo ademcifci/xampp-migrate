@@ -1,16 +1,16 @@
 //! IPC for the PHP-only update. Thin on purpose: the work is in
-//! `xampp_migrate::php_update`. See docs/PHP_ONLY_MODE_PLAN.md.
+//! `xampp_toolbox::php_update`. See docs/PHP_ONLY_MODE_PLAN.md.
 
 use serde::Serialize;
 use std::path::PathBuf;
 use tauri::{AppHandle, State};
-use xampp_migrate::php_update::inventory::{run_php_check, write_php_check_report, PhpCheckReport};
-use xampp_migrate::php_update::prepare::{run_php_prepare, write_php_prepare_report, PhpPrepareReport, PrepareOptions};
-use xampp_migrate::php_update::release::{self, PhpPinReport};
-use xampp_migrate::php_update::switch::{
+use xampp_toolbox::php_update::inventory::{run_php_check, write_php_check_report, PhpCheckReport};
+use xampp_toolbox::php_update::prepare::{run_php_prepare, write_php_prepare_report, PhpPrepareReport, PrepareOptions};
+use xampp_toolbox::php_update::release::{self, PhpPinReport};
+use xampp_toolbox::php_update::switch::{
     self, FinalizeReport, PhpUpdateStatus, SwitchJournal, SwitchOptions, SwitchReport,
 };
-use xampp_migrate::php_update::PhpVersion;
+use xampp_toolbox::php_update::PhpVersion;
 
 use crate::commands::{map_err, run_job};
 use crate::state::AppState;
@@ -41,9 +41,9 @@ pub async fn php_security_note(state: State<'_, AppState>) -> Result<Option<Stri
     let root = state.xampp_root();
     let work_root = state.work_root();
     tauri::async_runtime::spawn_blocking(move || {
-        let root = root.or_else(|| xampp_migrate::discover::auto_detect_root().ok())?;
-        let version = xampp_migrate::php_update::inventory::installed_php_version(&root)?;
-        xampp_migrate::php_update::support::security_note(
+        let root = root.or_else(|| xampp_toolbox::discover::auto_detect_root().ok())?;
+        let version = xampp_toolbox::php_update::inventory::installed_php_version(&root)?;
+        xampp_toolbox::php_update::support::security_note(
             &version,
             &work_root,
             chrono::Local::now().date_naive(),

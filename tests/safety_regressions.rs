@@ -1,6 +1,6 @@
 //! Deterministic acceptance tests for the independent review fixes.
 use std::path::{Path, PathBuf};
-use xampp_migrate::{file_inventory::FileInventory, safety_io};
+use xampp_toolbox::{file_inventory::FileInventory, safety_io};
 
 struct Fixture(PathBuf);
 impl Fixture {
@@ -121,11 +121,11 @@ fn server_endpoint_uses_server_section_not_client_port() {
     )
     .unwrap();
     assert_eq!(
-        xampp_migrate::production_endpoints::parse_mariadb_endpoint(&f.0).port,
+        xampp_toolbox::production_endpoints::parse_mariadb_endpoint(&f.0).port,
         3399
     );
     let mut command = std::process::Command::new("mysql.exe");
-    let _defaults = xampp_migrate::production_endpoints::configure_client(
+    let _defaults = xampp_toolbox::production_endpoints::configure_client(
         &mut command,
         &f.0,
         Some("synthetic-only"),
@@ -152,19 +152,19 @@ fn ambiguous_endpoint_config_fails_closed_and_ipv6_stays_ipv6() {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     for config in ["!include other.ini\n", "[mysqld]\nport=not-a-port\n", "[mysqld]\nbind-address=database.example\n", "[mysqld]\nport=3306\n[mariadb-10.4]\nport=3399\n"] {
         std::fs::write(&path, config).unwrap();
-        assert!(xampp_migrate::production_endpoints::configure_client(&mut std::process::Command::new("mysql.exe"), &f.0, None).is_err());
+        assert!(xampp_toolbox::production_endpoints::configure_client(&mut std::process::Command::new("mysql.exe"), &f.0, None).is_err());
     }
     std::fs::write(path, "[mysqld]\nport=3399\nbind-address=::\n").unwrap();
     let mut command = std::process::Command::new("mysql.exe");
-    xampp_migrate::production_endpoints::configure_client(&mut command, &f.0, None).unwrap();
+    xampp_toolbox::production_endpoints::configure_client(&mut command, &f.0, None).unwrap();
     assert!(command.get_args().any(|arg| arg == "--host=::1"));
 }
 
 #[test]
 fn missing_test_database_is_not_valid_resume_output() {
     let f = Fixture::new();
-    assert!(!xampp_migrate::test_db::initialization_valid(&f.0));
-    assert!(!xampp_migrate::test_db::import_valid(
+    assert!(!xampp_toolbox::test_db::initialization_valid(&f.0));
+    assert!(!xampp_toolbox::test_db::import_valid(
         &f.0,
         &f.0.join("backup")
     ));
@@ -172,7 +172,7 @@ fn missing_test_database_is_not_valid_resume_output() {
 
 #[test]
 fn legacy_ready_run_requires_the_new_rehearsal_task() {
-    use xampp_migrate::autopilot::{AutopilotInputs, AutopilotRun, PrepareTask, RunState};
+    use xampp_toolbox::autopilot::{AutopilotInputs, AutopilotRun, PrepareTask, RunState};
     let f = Fixture::new();
     let inputs: AutopilotInputs = serde_json::from_value(serde_json::json!({"work_root":f.0, "production_root":f.0.join("prod"), "rollback_root":f.0.join("old"), "staged_version":"8.2.12"})).unwrap();
     let mut run = AutopilotRun::new(inputs);
@@ -181,22 +181,22 @@ fn legacy_ready_run_requires_the_new_rehearsal_task() {
     run.tasks
         .retain(|r| r.task != PrepareTask::AssembleTestSites);
     std::fs::write(
-        xampp_migrate::autopilot::run_path(&f.0),
+        xampp_toolbox::autopilot::run_path(&f.0),
         serde_json::to_vec(&run).unwrap(),
     )
     .unwrap();
-    let migrated = xampp_migrate::autopilot::load_run(&f.0).unwrap().unwrap();
+    let migrated = xampp_toolbox::autopilot::load_run(&f.0).unwrap().unwrap();
     assert_eq!(migrated.state, RunState::Failed);
     assert!(!migrated.tests_reviewed);
     assert_eq!(
         migrated.record(PrepareTask::AssembleTestSites).status,
-        xampp_migrate::autopilot::TaskStatus::Pending
+        xampp_toolbox::autopilot::TaskStatus::Pending
     );
 }
 
 #[test]
 fn damaged_session_can_load_its_durable_previous_copy() {
-    use xampp_migrate::cutover_wizard::{load_session, save_session, start_session};
+    use xampp_toolbox::cutover_wizard::{load_session, save_session, start_session};
     let f = Fixture::new();
     let work = f.0.join("work");
     let mut session = start_session(
@@ -214,7 +214,7 @@ fn damaged_session_can_load_its_durable_previous_copy() {
 
 #[test]
 fn damaged_and_missing_session_can_load_recovery_journal() {
-    use xampp_migrate::cutover_wizard::{load_session, start_session};
+    use xampp_toolbox::cutover_wizard::{load_session, start_session};
     let f = Fixture::new();
     let work = f.0.join("work");
     let session = start_session(

@@ -169,7 +169,7 @@ impl MysqlClientDefaults {
     /// in the user's temp folder, never the work folder, and is removed on drop.
     pub fn write_group(base: &str, group: &str, password: &str) -> std::io::Result<Self> {
         let path = std::env::temp_dir().join(format!(
-            "xampp-migrate-mysql-{}-{:016x}.cnf",
+            "xampp-toolbox-mysql-{}-{:016x}.cnf",
             std::process::id(),
             rand::random::<u64>()
         ));
@@ -225,7 +225,7 @@ pub fn mysql_client_invocation_redacted(command: &std::process::Command) -> Stri
         .get_args()
         .map(|arg| {
             let s = arg.to_string_lossy();
-            if s.contains("xampp-migrate-mysql-") && s.ends_with(".cnf") {
+            if s.contains("xampp-toolbox-mysql-") && s.ends_with(".cnf") {
                 return "<password.cnf>".into();
             }
             if s.starts_with("--defaults-extra-file=") || s.starts_with("--defaults-file=") {
@@ -246,14 +246,14 @@ pub(crate) fn maybe_log_mysql_client_failure(
     stdout: &str,
     stderr: &str,
 ) {
-    if std::env::var("XAMPP_MIGRATE_MYSQL_DEBUG")
+    if std::env::var("XAMPP_TOOLBOX_MYSQL_DEBUG")
         .ok()
         .filter(|v| v == "1")
         .is_none()
     {
         return;
     }
-    let log_path = std::env::temp_dir().join("xampp-migrate-mysql-client.log");
+    let log_path = std::env::temp_dir().join("xampp-toolbox-mysql-client.log");
     let body = format!(
         "invocation: {}\nstdout:\n{}\nstderr:\n{}\n---\n",
         mysql_client_invocation_redacted(command),
@@ -441,7 +441,7 @@ mod tests {
     #[test]
     fn parses_listen_and_mariadb_bind() {
         let root = std::env::temp_dir().join(format!(
-            "xampp-migrate-endpoints-{}",
+            "xampp-toolbox-endpoints-{}",
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
@@ -469,7 +469,7 @@ mod tests {
     #[test]
     fn parses_listen_from_one_level_include() {
         let root = std::env::temp_dir().join(format!(
-            "xampp-migrate-endpoints-inc-{}",
+            "xampp-toolbox-endpoints-inc-{}",
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()

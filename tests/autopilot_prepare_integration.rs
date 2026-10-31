@@ -7,13 +7,13 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-use xampp_migrate::autopilot::{
+use xampp_toolbox::autopilot::{
     continue_after_tests_with, load_run, resume_prepare_with, run_path, start_prepare_with, start_test_site_with,
     validate_inputs, AutopilotInputs, AutopilotRun, PrepareExecutor, PrepareOutcome, PrepareTask,
     RunState, Secrets, TaskResult, TaskStatus,
 };
-use xampp_migrate::jobs::{with_job, JobControl};
-use xampp_migrate::MigrateError;
+use xampp_toolbox::jobs::{with_job, JobControl};
+use xampp_toolbox::MigrateError;
 
 #[derive(Default)]
 struct FakeExecutor {
@@ -94,7 +94,7 @@ fn fixture(tag: &str) -> Fixture {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let root = std::env::temp_dir().join(format!("xampp-migrate-autopilot-{tag}-{nanos}"));
+    let root = std::env::temp_dir().join(format!("xampp-toolbox-autopilot-{tag}-{nanos}"));
     let production_root = root.join("xampp");
     std::fs::create_dir_all(&production_root).unwrap();
     let inputs = AutopilotInputs {
@@ -338,7 +338,7 @@ fn unsafe_inputs_are_rejected_before_anything_runs() {
     // Promote renames production to the rollback path; renames can't
     // cross drives. Pick a drive letter that isn't the fixture's.
     let mut other_drive = f.inputs.clone();
-    let here = xampp_migrate::disk::drive_of(&f.root).unwrap_or_default();
+    let here = xampp_toolbox::disk::drive_of(&f.root).unwrap_or_default();
     let elsewhere = if here.starts_with('q') { r"R:\xampp-original" } else { r"Q:\xampp-original" };
     other_drive.rollback_root = PathBuf::from(elsewhere);
     assert!(validate_inputs(&other_drive).unwrap_err().to_string().contains("same drive"));

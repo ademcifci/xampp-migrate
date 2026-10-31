@@ -1,20 +1,20 @@
-# Interactive wrapper around xampp-migrate CLI (staged / work-root only by default).
+# Interactive wrapper around xampp-toolbox CLI (staged / work-root only by default).
 param(
     [string]$Exe = "",
-    [string]$WorkRoot = "D:\xampp-migrate-work",
+    [string]$WorkRoot = "D:\xampp-toolbox-work",
     [string]$XamppRoot = "",
     [switch]$CutoverWizard
 )
 
 $ErrorActionPreference = "Stop"
 if (-not $Exe) {
-    $built = Join-Path $PSScriptRoot "..\target\release\xampp-migrate.exe"
-    $Exe = if (Test-Path $built) { $built } else { "xampp-migrate" }
+    $built = Join-Path $PSScriptRoot "..\target\release\xampp-toolbox.exe"
+    $Exe = if (Test-Path $built) { $built } else { "xampp-toolbox" }
 }
 
 function Invoke-Migrate([string[]]$Args) {
     & $Exe @Args
-    if ($LASTEXITCODE -ne 0) { throw "xampp-migrate failed: $Args" }
+    if ($LASTEXITCODE -ne 0) { throw "xampp-toolbox failed: $Args" }
 }
 
 $common = @("--work-root", $WorkRoot)

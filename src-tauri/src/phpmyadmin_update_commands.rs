@@ -4,7 +4,7 @@
 use crate::commands::run_job;
 use crate::state::AppState;
 use tauri::{AppHandle, State};
-use xampp_migrate::phpmyadmin_update::{artifact, inventory, prepare, release, storage, web_check, validate, switch};
+use xampp_toolbox::phpmyadmin_update::{artifact, inventory, prepare, release, storage, web_check, validate, switch};
 
 #[tauri::command]
 pub async fn phpmyadmin_check(
@@ -42,7 +42,7 @@ pub async fn phpmyadmin_pin_release(
     let root = state.xampp_root();
     run_job(app, &state, move || {
         if let Some(root) = root {
-            xampp_migrate::safety_io::separate(&root, &work).map_err(|e| e.to_string())?;
+            xampp_toolbox::safety_io::separate(&root, &work).map_err(|e| e.to_string())?;
         }
         artifact::pin(&work, &version, true).map_err(|e| e.to_string())
     })
@@ -59,7 +59,7 @@ pub async fn phpmyadmin_download(
     let root = state.xampp_root();
     run_job(app, &state, move || {
         if let Some(root) = root {
-            xampp_migrate::safety_io::separate(&root, &work).map_err(|e| e.to_string())?;
+            xampp_toolbox::safety_io::separate(&root, &work).map_err(|e| e.to_string())?;
         }
         artifact::download(&work, &version).map_err(|e| e.to_string())
     })
@@ -155,7 +155,7 @@ pub async fn phpmyadmin_status(state: State<'_, AppState>) -> Result<switch::Sta
 pub async fn phpmyadmin_schema_review(app: AppHandle, state: State<'_, AppState>, version: String) -> Result<validate::SchemaReview, String> {
     let root = state.xampp_root(); let work = state.work_root();
     run_job(app, &state, move || {
-        let root = root.or_else(|| xampp_migrate::discover::auto_detect_root().ok()).ok_or_else(|| "no XAMPP installation found".to_owned())?;
+        let root = root.or_else(|| xampp_toolbox::discover::auto_detect_root().ok()).ok_or_else(|| "no XAMPP installation found".to_owned())?;
         validate::schema_review(&root, &work, &version).map_err(|e| e.to_string())
     }).await
 }
@@ -182,7 +182,7 @@ pub async fn phpmyadmin_switch(app: AppHandle, state: State<'_, AppState>, versi
 pub async fn phpmyadmin_rollback(app: AppHandle, state: State<'_, AppState>, typed_path: String) -> Result<switch::Journal, String> {
     let root = state.xampp_root(); let work = state.work_root();
     run_job(app, &state, move || {
-        let root = root.or_else(|| xampp_migrate::discover::auto_detect_root().ok()).ok_or_else(|| "no XAMPP installation found".to_owned())?;
+        let root = root.or_else(|| xampp_toolbox::discover::auto_detect_root().ok()).ok_or_else(|| "no XAMPP installation found".to_owned())?;
         switch::rollback(&root, &work, &typed_path, true).map_err(|e| e.to_string())
     }).await
 }
@@ -191,7 +191,7 @@ pub async fn phpmyadmin_rollback(app: AppHandle, state: State<'_, AppState>, typ
 pub async fn phpmyadmin_finalize(app: AppHandle, state: State<'_, AppState>, typed_path: String, delete_old: bool) -> Result<switch::FinalizeReport, String> {
     let root = state.xampp_root(); let work = state.work_root();
     run_job(app, &state, move || {
-        let root = root.or_else(|| xampp_migrate::discover::auto_detect_root().ok()).ok_or_else(|| "no XAMPP installation found".to_owned())?;
+        let root = root.or_else(|| xampp_toolbox::discover::auto_detect_root().ok()).ok_or_else(|| "no XAMPP installation found".to_owned())?;
         switch::finalize(&root, &work, &typed_path, true, delete_old).map_err(|e| e.to_string())
     }).await
 }
@@ -200,17 +200,17 @@ pub async fn phpmyadmin_finalize(app: AppHandle, state: State<'_, AppState>, typ
 pub async fn phpmyadmin_create_missing_tables(app: AppHandle, state: State<'_, AppState>, version: String, typed_path: String, password: Option<String>) -> Result<storage::StorageReport, String> {
     let root = state.xampp_root(); let work = state.work_root();
     run_job(app, &state, move || {
-        let root = root.or_else(|| xampp_migrate::discover::auto_detect_root().ok()).ok_or_else(|| "no XAMPP installation found".to_owned())?;
-        xampp_migrate::phpmyadmin_update::schema::create_missing(&root, &work, &version, &typed_path, true, password.as_deref()).map_err(|e| e.to_string())
+        let root = root.or_else(|| xampp_toolbox::discover::auto_detect_root().ok()).ok_or_else(|| "no XAMPP installation found".to_owned())?;
+        xampp_toolbox::phpmyadmin_update::schema::create_missing(&root, &work, &version, &typed_path, true, password.as_deref()).map_err(|e| e.to_string())
     }).await
 }
 
 #[tauri::command]
-pub async fn phpmyadmin_repair_storage(app: AppHandle, state: State<'_, AppState>, version: String, typed_path: String, password: String, allow_offline_repair: bool) -> Result<xampp_migrate::phpmyadmin_update::storage_repair::RepairReport, String> {
+pub async fn phpmyadmin_repair_storage(app: AppHandle, state: State<'_, AppState>, version: String, typed_path: String, password: String, allow_offline_repair: bool) -> Result<xampp_toolbox::phpmyadmin_update::storage_repair::RepairReport, String> {
     let root = state.xampp_root(); let work = state.work_root();
     run_job(app, &state, move || {
-        let root = root.or_else(|| xampp_migrate::discover::auto_detect_root().ok()).ok_or_else(|| "no XAMPP installation found".to_owned())?;
-        xampp_migrate::phpmyadmin_update::storage_repair::repair(xampp_migrate::phpmyadmin_update::storage_repair::Options {
+        let root = root.or_else(|| xampp_toolbox::discover::auto_detect_root().ok()).ok_or_else(|| "no XAMPP installation found".to_owned())?;
+        xampp_toolbox::phpmyadmin_update::storage_repair::repair(xampp_toolbox::phpmyadmin_update::storage_repair::Options {
             root: &root, work: &work, version: &version, typed_path: &typed_path, approved: true,
             allow_offline_repair, password: &password,
         }).map_err(|e| e.to_string())
@@ -218,19 +218,19 @@ pub async fn phpmyadmin_repair_storage(app: AppHandle, state: State<'_, AppState
 }
 
 #[tauri::command]
-pub async fn phpmyadmin_storage_repair_plan(state: State<'_, AppState>, version: String) -> Result<xampp_migrate::phpmyadmin_update::storage_repair::PlanPreview, String> {
+pub async fn phpmyadmin_storage_repair_plan(state: State<'_, AppState>, version: String) -> Result<xampp_toolbox::phpmyadmin_update::storage_repair::PlanPreview, String> {
     let root = state.xampp_root(); let work = state.work_root();
     tauri::async_runtime::spawn_blocking(move || {
-        let root = root.or_else(|| xampp_migrate::discover::auto_detect_root().ok()).ok_or_else(|| "no XAMPP installation found".to_owned())?;
-        xampp_migrate::phpmyadmin_update::storage_repair::preview(&root, &work, &version).map_err(|e| e.to_string())
+        let root = root.or_else(|| xampp_toolbox::discover::auto_detect_root().ok()).ok_or_else(|| "no XAMPP installation found".to_owned())?;
+        xampp_toolbox::phpmyadmin_update::storage_repair::preview(&root, &work, &version).map_err(|e| e.to_string())
     }).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub async fn phpmyadmin_storage_repair_status(state: State<'_, AppState>) -> Result<Option<xampp_migrate::phpmyadmin_update::storage_repair::RecoveryStatus>, String> {
+pub async fn phpmyadmin_storage_repair_status(state: State<'_, AppState>) -> Result<Option<xampp_toolbox::phpmyadmin_update::storage_repair::RecoveryStatus>, String> {
     let root = state.xampp_root(); let work = state.work_root();
     tauri::async_runtime::spawn_blocking(move || {
-        let root = root.or_else(|| xampp_migrate::discover::auto_detect_root().ok()).ok_or_else(|| "no XAMPP installation found".to_owned())?;
-        xampp_migrate::phpmyadmin_update::storage_repair::recovery_status(&root, &work).map_err(|e| e.to_string())
+        let root = root.or_else(|| xampp_toolbox::discover::auto_detect_root().ok()).ok_or_else(|| "no XAMPP installation found".to_owned())?;
+        xampp_toolbox::phpmyadmin_update::storage_repair::recovery_status(&root, &work).map_err(|e| e.to_string())
     }).await.map_err(|e| e.to_string())?
 }

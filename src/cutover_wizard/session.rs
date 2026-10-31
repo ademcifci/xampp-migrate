@@ -457,7 +457,7 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let work_root = std::env::temp_dir().join(format!("xampp-migrate-test-session-{tag}-{nanos}"));
+        let work_root = std::env::temp_dir().join(format!("xampp-toolbox-test-session-{tag}-{nanos}"));
         CutoverWizardSession {
             created_at: Utc::now(),
             updated_at: Utc::now(),

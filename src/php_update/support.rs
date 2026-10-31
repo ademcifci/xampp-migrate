@@ -222,7 +222,7 @@ mod tests {
 
     #[test]
     fn security_note_flags_old_end_of_life_and_soon_to_end() {
-        let work = std::env::temp_dir().join("xampp-migrate-test-php-note-no-override");
+        let work = std::env::temp_dir().join("xampp-toolbox-test-php-note-no-override");
         let today = date(2026, 10, 30);
         let note = security_note(&v("8.2.12"), &work, today).unwrap();
         assert!(note.contains("below 8.2.35"), "{note}");
@@ -236,7 +236,7 @@ mod tests {
     #[test]
     fn work_folder_override_replaces_a_line() {
         let work = std::env::temp_dir().join(format!(
-            "xampp-migrate-test-php-support-{}",
+            "xampp-toolbox-test-php-support-{}",
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()

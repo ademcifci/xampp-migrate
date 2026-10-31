@@ -1,10 +1,10 @@
 //! IPC for the MariaDB-only update. Thin on purpose: the work is in
-//! `xampp_migrate::mariadb_update`. See docs/MARIADB_ONLY_MODE_PLAN.md.
+//! `xampp_toolbox::mariadb_update`. See docs/MARIADB_ONLY_MODE_PLAN.md.
 //! Root passwords arrive per call, are used for that job only and are never
 //! stored.
 use std::path::PathBuf;
 use tauri::{AppHandle, State};
-use xampp_migrate::mariadb_update::{inventory, prepare, release, switch, tablespaces};
+use xampp_toolbox::mariadb_update::{inventory, prepare, release, switch, tablespaces};
 
 use crate::commands::{map_err, run_job};
 use crate::state::AppState;
@@ -48,7 +48,7 @@ pub async fn mariadb_pin_release(app: AppHandle, state: State<'_, AppState>, ver
     let root = state.xampp_root();
     run_job(app, &state, move || {
         if let Some(root) = root {
-            xampp_migrate::safety_io::separate(&root, &work).map_err(|e| e.to_string())?;
+            xampp_toolbox::safety_io::separate(&root, &work).map_err(|e| e.to_string())?;
         }
         release::pin(&work, &version, true).map_err(map_err)
     })
@@ -91,7 +91,7 @@ fn install_root(state: &AppState, work: &std::path::Path) -> Result<PathBuf, Str
     if let Some(j) = switch::load_journal(work).filter(switch::SwitchJournal::is_open) {
         return Ok(j.xampp_root);
     }
-    xampp_migrate::mariadb_update::resolve_root(state.xampp_root().as_deref()).map_err(map_err)
+    xampp_toolbox::mariadb_update::resolve_root(state.xampp_root().as_deref()).map_err(map_err)
 }
 
 /// The switch (plan §4.1 page 5). The typed folder stands in for the CLI's
@@ -108,7 +108,7 @@ pub async fn mariadb_switch(
 ) -> Result<switch::SwitchReport, String> {
     let work = state.work_root();
     let root = install_root(&state, &work)?;
-    xampp_migrate::component_swap::confirm_typed_root(&typed_path, &root).map_err(map_err)?;
+    xampp_toolbox::component_swap::confirm_typed_root(&typed_path, &root).map_err(map_err)?;
     run_job(app, &state, move || {
         switch::run_switch(switch::SwitchOptions {
             xampp_root: Some(&root),
@@ -150,7 +150,7 @@ pub async fn mariadb_tablespace_repair(
 ) -> Result<tablespaces::RepairReport, String> {
     let work = state.work_root();
     let root = install_root(&state, &work)?;
-    xampp_migrate::component_swap::confirm_typed_root(&typed_path, &root).map_err(map_err)?;
+    xampp_toolbox::component_swap::confirm_typed_root(&typed_path, &root).map_err(map_err)?;
     run_job(app, &state, move || {
         tablespaces::repair(&tablespaces::RepairOptions {
             xampp_root: Some(&root),
@@ -176,7 +176,7 @@ pub async fn mariadb_rollback(
 ) -> Result<switch::RollbackReport, String> {
     let work = state.work_root();
     let root = install_root(&state, &work)?;
-    xampp_migrate::component_swap::confirm_typed_root(&typed_path, &root).map_err(map_err)?;
+    xampp_toolbox::component_swap::confirm_typed_root(&typed_path, &root).map_err(map_err)?;
     run_job(app, &state, move || {
         switch::rollback(Some(&root), &work, true, dump_first, password.as_deref().filter(|p| !p.is_empty())).map_err(map_err)
     })
@@ -198,7 +198,7 @@ pub async fn mariadb_finalize(
         None => return Err("there's no MariaDB update to finalize".into()),
     };
     if delete_old {
-        xampp_migrate::component_swap::confirm_typed_root(typed_path.as_deref().unwrap_or(""), &root).map_err(map_err)?;
+        xampp_toolbox::component_swap::confirm_typed_root(typed_path.as_deref().unwrap_or(""), &root).map_err(map_err)?;
     }
     run_job(app, &state, move || switch::finalize(Some(&root), &work, delete_old).map_err(map_err)).await
 }

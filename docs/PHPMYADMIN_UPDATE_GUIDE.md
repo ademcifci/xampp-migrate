@@ -154,9 +154,9 @@ phpmyadmin recover --approve --confirm-root <install>
 phpmyadmin finalize [--delete-old --approve --confirm-root <install>]
 ```
 
-Set `XAMPP_MIGRATE_DB_PASSWORD` for transient root authentication. It is passed
+Set `XAMPP_TOOLBOX_DB_PASSWORD` for transient root authentication. It is passed
 to helper probes through stdin and removed from their environment. A real
-installation also needs `XAMPP_MIGRATE_ALLOW_PRODUCTION_WRITES=1` for switching,
+installation also needs `XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1` for switching,
 rollback/recovery, missing-table creation and retained-copy deletion. The GUI's
 typed confirmation supplies its explicit authorization. Administrator rights
 are needed only when filesystem permissions require them; no service edit is
@@ -256,10 +256,10 @@ ports, uses fixture credentials/data, and tests official 5.2.1 → 5.2.3. It doe
 not open vendor `mysql/data`, stop services, edit hosts or trust certificates.
 
 ```text
-cargo test -p xampp-migrate --lib complete_phpmyadmin_update_qualifies_real_apache_login_swap_crash_recovery_and_config_auth -- --ignored --nocapture
+cargo test -p xampp-toolbox --lib complete_phpmyadmin_update_qualifies_real_apache_login_swap_crash_recovery_and_config_auth -- --ignored --nocapture
 ```
 
-Set `XAMPP_MIGRATE_TEST_VENDOR_ROOT` explicitly to the vendor program/template
+Set `XAMPP_TOOLBOX_TEST_VENDOR_ROOT` explicitly to the vendor program/template
 tree. The test fingerprints source inputs and cleans up its processes/folders.
 It downloads official archives and can take several minutes on Windows.
 Windows VM/installer acceptance remains a separate release check.

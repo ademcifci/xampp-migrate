@@ -27,8 +27,8 @@ the MSI `ProductVersion` and the executable's file and product versions are
 
 | Artifact under `target/release/bundle/` | Bytes | SHA-256 |
 |---|---:|---|
-| `msi/XAMPP Migrate_0.11.0_x64_en-US.msi` | 6193152 | `9521F34DFB4D9DD6E03884E175EE976D21BA53500C3DAC02D007D8C1899ADF78` |
-| `nsis/XAMPP Migrate_0.11.0_x64-setup.exe` | 4360414 | `5FECC4E77739C02BDF6C139761A2735E845C3616EADEE38491D7866A20211A2F` |
+| `msi/XAMPP Toolbox_0.11.0_x64_en-US.msi` | 6193152 | `9521F34DFB4D9DD6E03884E175EE976D21BA53500C3DAC02D007D8C1899ADF78` |
+| `nsis/XAMPP Toolbox_0.11.0_x64-setup.exe` | 4360414 | `5FECC4E77739C02BDF6C139761A2735E845C3616EADEE38491D7866A20211A2F` |
 
 Still pending:
 
@@ -64,8 +64,8 @@ installation:
 
 | Artifact under `target/release/bundle/` | Bytes | SHA-256 |
 |---|---:|---|
-| `msi/XAMPP Migrate_0.10.9_x64_en-US.msi` | 5931008 | `C8697FE5DF2A898D636F86B55A4BBB51ED7F32970E1ECFD4FD43A48378DF68DD` |
-| `nsis/XAMPP Migrate_0.10.9_x64-setup.exe` | 4182121 | `D4074A8FBED9087853B956B4658AB5807F5B5F63B8B9F1CC5587BC85387B3EFB` |
+| `msi/XAMPP Toolbox_0.10.9_x64_en-US.msi` | 5931008 | `C8697FE5DF2A898D636F86B55A4BBB51ED7F32970E1ECFD4FD43A48378DF68DD` |
+| `nsis/XAMPP Toolbox_0.10.9_x64-setup.exe` | 4182121 | `D4074A8FBED9087853B956B4658AB5807F5B5F63B8B9F1CC5587BC85387B3EFB` |
 
 ### Automated storage permission/recovery flow (0.10.8, 2026-10-31)
 
@@ -102,8 +102,8 @@ real backend test uses owned disposable processes and copied programs/templates.
 
 | Artifact under `target/release/bundle/` | Bytes | SHA-256 |
 |---|---:|---|
-| `msi/XAMPP Migrate_0.10.8_x64_en-US.msi` | 5918720 | `6BB1D264EF93394270B7396346F479FED058F1B8CC0FAAB2DC3ACB4FCBE4C389` |
-| `nsis/XAMPP Migrate_0.10.8_x64-setup.exe` | 4177393 | `B48AE937321D695436789DDAB8D1F9EEABED0F1FB0DE781BAA2B782FC6F3BC27` |
+| `msi/XAMPP Toolbox_0.10.8_x64_en-US.msi` | 5918720 | `6BB1D264EF93394270B7396346F479FED058F1B8CC0FAAB2DC3ACB4FCBE4C389` |
+| `nsis/XAMPP Toolbox_0.10.8_x64-setup.exe` | 4177393 | `B48AE937321D695436789DDAB8D1F9EEABED0F1FB0DE781BAA2B782FC6F3BC27` |
 
 ### Shared progress and storage diagnostics (0.10.7, 2026-10-31)
 
@@ -135,8 +135,8 @@ installing them:
 
 | Artifact under `target/release/bundle/` | Bytes | SHA-256 |
 |---|---:|---|
-| `msi/XAMPP Migrate_0.10.7_x64_en-US.msi` | 5861376 | `5856330A5CC504A6BA4F4D2FA17070C0B049CFF41960BA8AB3A2BAEC02E2FF36` |
-| `nsis/XAMPP Migrate_0.10.7_x64-setup.exe` | 4138258 | `7889DF5160DF58941D1F340A70DBE0D28D22B66351C541CCA269E5993D40FDA5` |
+| `msi/XAMPP Toolbox_0.10.7_x64_en-US.msi` | 5861376 | `5856330A5CC504A6BA4F4D2FA17070C0B049CFF41960BA8AB3A2BAEC02E2FF36` |
+| `nsis/XAMPP Toolbox_0.10.7_x64-setup.exe` | 4138258 | `7889DF5160DF58941D1F340A70DBE0D28D22B66351C541CCA269E5993D40FDA5` |
 
 The CLI and GUI now cover the full supported-layout flow. Read the
 [user guide](PHPMYADMIN_UPDATE_GUIDE.md) for exact commands, permissions and
@@ -239,14 +239,14 @@ the time. The completion status above and the user guide supersede their old
 CLI commands:
 
 ```text
-xampp-migrate phpmyadmin check
-xampp-migrate phpmyadmin release list
-xampp-migrate phpmyadmin release list --online
-xampp-migrate phpmyadmin release pin 5.2.3
-xampp-migrate phpmyadmin release pin 5.2.3 --approve
-xampp-migrate phpmyadmin download 5.2.3
-xampp-migrate phpmyadmin baseline 5.2.1 [--offline]
-xampp-migrate phpmyadmin prepare 5.2.3 [--offline] [--fix cookie-secret]
+xampp-toolbox phpmyadmin check
+xampp-toolbox phpmyadmin release list
+xampp-toolbox phpmyadmin release list --online
+xampp-toolbox phpmyadmin release pin 5.2.3
+xampp-toolbox phpmyadmin release pin 5.2.3 --approve
+xampp-toolbox phpmyadmin download 5.2.3
+xampp-toolbox phpmyadmin baseline 5.2.1 [--offline]
+xampp-toolbox phpmyadmin prepare 5.2.3 [--offline] [--fix cookie-secret]
 ```
 
 `check` prints a redacted JSON report and exits 2 for blockers. Its
@@ -382,7 +382,7 @@ closed. The static helper file is removed after each attempt.
 
 The configured control account takes precedence. Without one, config-auth
 credentials can be used; cookie auth requires an explicit root-password fallback
-(`XAMPP_MIGRATE_DB_PASSWORD` in CLI, transient password field in GUI). Blank GUI
+(`XAMPP_TOOLBOX_DB_PASSWORD` in CLI, transient password field in GUI). Blank GUI
 input supplies no fallback; the check does not guess a passwordless root login.
 The field clears as the check starts. Unconfigured `pmadb` is explicitly not
 applicable, with no database connection. Missing credentials produce an unchecked
@@ -498,14 +498,14 @@ Additionally ran the normally ignored
 official endpoints, in a disposable temp folder. This needs network access:
 
 ```text
-cargo test -p xampp-migrate --lib official_release_can_be_pinned_downloaded_and_extracted -- --ignored
-cargo test -p xampp-migrate --lib official_archived_baseline_is_verified_without_creating_an_update_pin -- --ignored
-cargo test -p xampp-migrate --lib official_archives_prepare_against_a_disposable_install_without_changing_source_files -- --ignored
-cargo test -p xampp-migrate --lib real_php_storage_probe_qualifies_select_missing_denied_and_bad_credentials_on_a_disposable_database -- --ignored
-cargo test -p xampp-migrate --lib complete_phpmyadmin_update_qualifies_real_apache_login_swap_crash_recovery_and_config_auth -- --ignored --nocapture
+cargo test -p xampp-toolbox --lib official_release_can_be_pinned_downloaded_and_extracted -- --ignored
+cargo test -p xampp-toolbox --lib official_archived_baseline_is_verified_without_creating_an_update_pin -- --ignored
+cargo test -p xampp-toolbox --lib official_archives_prepare_against_a_disposable_install_without_changing_source_files -- --ignored
+cargo test -p xampp-toolbox --lib real_php_storage_probe_qualifies_select_missing_denied_and_bad_credentials_on_a_disposable_database -- --ignored
+cargo test -p xampp-toolbox --lib complete_phpmyadmin_update_qualifies_real_apache_login_swap_crash_recovery_and_config_auth -- --ignored --nocapture
 ```
 
-The storage qualification requires `XAMPP_MIGRATE_TEST_VENDOR_ROOT` pointing to
+The storage qualification requires `XAMPP_TOOLBOX_TEST_VENDOR_ROOT` pointing to
 read-only vendor program/template inputs; its datadir and listener are disposable.
 
 The other optional database-stack qualification and synthetic PHP-runtime test remain
@@ -524,8 +524,8 @@ Artifacts under `target/release/bundle/`:
 
 | Artifact | Bytes | SHA-256 |
 |---|---:|---|
-| `msi/XAMPP Migrate_0.10.0_x64_en-US.msi` | 5812224 | `28D8A52BA9C666597E1D32B38BEB1496CDA6776B0E4FFC67D621A7931DFEEADD` |
-| `nsis/XAMPP Migrate_0.10.0_x64-setup.exe` | 4105648 | `A07329621D8CB156A525FF0D736970D8FF10B3C990668A0CF9C5C11A9C47F113` |
+| `msi/XAMPP Toolbox_0.10.0_x64_en-US.msi` | 5812224 | `28D8A52BA9C666597E1D32B38BEB1496CDA6776B0E4FFC67D621A7931DFEEADD` |
+| `nsis/XAMPP Toolbox_0.10.0_x64-setup.exe` | 4105648 | `A07329621D8CB156A525FF0D736970D8FF10B3C990668A0CF9C5C11A9C47F113` |
 
 ## Persistent diagnostic release (0.10.1, 2026-10-31)
 
@@ -551,8 +551,8 @@ after compilation passed.
 
 | Artifact under `target/release/bundle/` | Bytes | SHA-256 |
 |---|---:|---|
-| `msi/XAMPP Migrate_0.10.1_x64_en-US.msi` | 5844992 | `BEBD8F1437EB2126C27CC1DA799094E32AB7E34AC61ED45DFD60667049F73940` |
-| `nsis/XAMPP Migrate_0.10.1_x64-setup.exe` | 4122747 | `EE241CAFDD53E412FA10349F19EC0769251BF6A829C671D4D75F35173F7641EF` |
+| `msi/XAMPP Toolbox_0.10.1_x64_en-US.msi` | 5844992 | `BEBD8F1437EB2126C27CC1DA799094E32AB7E34AC61ED45DFD60667049F73940` |
+| `nsis/XAMPP Toolbox_0.10.1_x64-setup.exe` | 4122747 | `EE241CAFDD53E412FA10349F19EC0769251BF6A829C671D4D75F35173F7641EF` |
 
 ## Retained PHP fix (0.10.2, 2026-10-31)
 
@@ -582,8 +582,8 @@ and finalization.
 
 | Artifact under `target/release/bundle/` | Bytes | SHA-256 |
 |---|---:|---|
-| `msi/XAMPP Migrate_0.10.2_x64_en-US.msi` | 5844992 | `79F11203212628C684A0C65E375ACF70F6D3525486FAF4347B1BA2F4480C32C9` |
-| `nsis/XAMPP Migrate_0.10.2_x64-setup.exe` | 4128104 | `E93FAE1D26C8BC0AC4E76CA35AE3EE1ADC0FD5141A28F21D881F8038E213C9CD` |
+| `msi/XAMPP Toolbox_0.10.2_x64_en-US.msi` | 5844992 | `79F11203212628C684A0C65E375ACF70F6D3525486FAF4347B1BA2F4480C32C9` |
+| `nsis/XAMPP Toolbox_0.10.2_x64-setup.exe` | 4128104 | `E93FAE1D26C8BC0AC4E76CA35AE3EE1ADC0FD5141A28F21D881F8038E213C9CD` |
 
 ## PHP DLL preload reconciliation (0.10.3, 2026-10-31)
 
@@ -615,8 +615,8 @@ installing them:
 
 | Artifact under `target/release/bundle/` | Bytes | SHA-256 |
 |---|---:|---|
-| `msi/XAMPP Migrate_0.10.3_x64_en-US.msi` | 5853184 | `6E90D3BF17B2E26DC9C4F620FD4C981D8C88B2AFB07F8C85531B7FC8EE27EF78` |
-| `nsis/XAMPP Migrate_0.10.3_x64-setup.exe` | 4130311 | `66220BEF58B7CF2A520C30CAAE00A5D7BDB7D4E2AB5CF5F46CD4D06C73CA04ED` |
+| `msi/XAMPP Toolbox_0.10.3_x64_en-US.msi` | 5853184 | `6E90D3BF17B2E26DC9C4F620FD4C981D8C88B2AFB07F8C85531B7FC8EE27EF78` |
+| `nsis/XAMPP Toolbox_0.10.3_x64-setup.exe` | 4130311 | `66220BEF58B7CF2A520C30CAAE00A5D7BDB7D4E2AB5CF5F46CD4D06C73CA04ED` |
 
 ## Historical phpMyAdmin baseline fix (0.10.4, 2026-10-31)
 
@@ -644,7 +644,7 @@ inventory and cleaned its disposable folder. It used no XAMPP programs,
 services, database or production HTTP endpoint. Run it with:
 
 ```text
-cargo test -p xampp-migrate --lib official_492_baseline_qualifies_composer_stubs_without_creating_filesystem_links -- --ignored --nocapture
+cargo test -p xampp-toolbox --lib official_492_baseline_qualifies_composer_stubs_without_creating_filesystem_links -- --ignored --nocapture
 ```
 
 Both unsigned x64 installers were built and metadata/hash-verified without
@@ -653,8 +653,8 @@ pending.
 
 | Artifact under `target/release/bundle/` | Bytes | SHA-256 |
 |---|---:|---|
-| `msi/XAMPP Migrate_0.10.4_x64_en-US.msi` | 5849088 | `8D3B02E4A02B8ADCB6281922F6D4E485578CDEFCA0049AE6AE1CB65749BAFB76` |
-| `nsis/XAMPP Migrate_0.10.4_x64-setup.exe` | 4129376 | `4DC32C58B1D12C8E88DF8AD8329DBF77F5918163E1443D191F768FDF4EE17715` |
+| `msi/XAMPP Toolbox_0.10.4_x64_en-US.msi` | 5849088 | `8D3B02E4A02B8ADCB6281922F6D4E485578CDEFCA0049AE6AE1CB65749BAFB76` |
+| `nsis/XAMPP Toolbox_0.10.4_x64-setup.exe` | 4129376 | `4DC32C58B1D12C8E88DF8AD8329DBF77F5918163E1443D191F768FDF4EE17715` |
 
 ### Cross-version qualification of the 0.10.4 runtime
 
@@ -674,7 +674,7 @@ Combined with the earlier real 4.9.2 online/offline qualification, this covers
 multiple archive generations. It runs without XAMPP programs/services/databases:
 
 ```text
-cargo test -p xampp-migrate --lib official_baseline_release_matrix_qualifies_multiple_archive_generations -- --ignored --nocapture
+cargo test -p xampp-toolbox --lib official_baseline_release_matrix_qualifies_multiple_archive_generations -- --ignored --nocapture
 ```
 
 Only regression tests and documentation changed. The existing 0.10.4 installers
@@ -717,8 +717,8 @@ installing them:
 
 | Artifact under `target/release/bundle/` | Bytes | SHA-256 |
 |---|---:|---|
-| `msi/XAMPP Migrate_0.10.5_x64_en-US.msi` | 5853184 | `3EE1DFD052B242050D8B09A8DD0558F2E47973CB22B997B1F4CAE9A6396B6194` |
-| `nsis/XAMPP Migrate_0.10.5_x64-setup.exe` | 4133468 | `DE0CE584180E96DD7EE28C8E3D1CBC911ABC3CCA4EC3861B2F6B106D3091126C` |
+| `msi/XAMPP Toolbox_0.10.5_x64_en-US.msi` | 5853184 | `3EE1DFD052B242050D8B09A8DD0558F2E47973CB22B997B1F4CAE9A6396B6194` |
+| `nsis/XAMPP Toolbox_0.10.5_x64-setup.exe` | 4133468 | `DE0CE584180E96DD7EE28C8E3D1CBC911ABC3CCA4EC3861B2F6B106D3091126C` |
 
 ## Optional Composer CLI omissions (0.10.6, 2026-10-31)
 
@@ -752,7 +752,7 @@ were unchanged and did not use any XAMPP programs/services, production HTTP or
 database. Run this optional reproduction with:
 
 ```text
-cargo test -p xampp-migrate --lib official_492_without_cli_helpers_prepares_for_523_without_runtime_integrity_blockers -- --ignored --nocapture
+cargo test -p xampp-toolbox --lib official_492_without_cli_helpers_prepares_for_523_without_runtime_integrity_blockers -- --ignored --nocapture
 ```
 
 Both unsigned x64 installers were built and metadata/hash-verified without
@@ -760,5 +760,5 @@ installing them:
 
 | Artifact under `target/release/bundle/` | Bytes | SHA-256 |
 |---|---:|---|
-| `msi/XAMPP Migrate_0.10.6_x64_en-US.msi` | 5857280 | `F1CC8D91429B44F58D3D596681135DEFD30AC76E20D0093E274E5EBD74EB1C4F` |
-| `nsis/XAMPP Migrate_0.10.6_x64-setup.exe` | 4126731 | `068B58E6D55807F6C6CCE7BEDE5C929855C4932ED1DC7A5C3E117B9D12DD5C7E` |
+| `msi/XAMPP Toolbox_0.10.6_x64_en-US.msi` | 5857280 | `F1CC8D91429B44F58D3D596681135DEFD30AC76E20D0093E274E5EBD74EB1C4F` |
+| `nsis/XAMPP Toolbox_0.10.6_x64-setup.exe` | 4126731 | `068B58E6D55807F6C6CCE7BEDE5C929855C4932ED1DC7A5C3E117B9D12DD5C7E` |

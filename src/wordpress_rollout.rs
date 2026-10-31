@@ -747,7 +747,7 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let work_root = std::env::temp_dir().join(format!("xampp-migrate-test-wp-{tag}-{nanos}"));
+        let work_root = std::env::temp_dir().join(format!("xampp-toolbox-test-wp-{tag}-{nanos}"));
         std::fs::create_dir_all(&work_root).unwrap();
         std::fs::write(
             work_root.join("wordpress-rollout-catalog.json"),
@@ -786,7 +786,7 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let root = std::env::temp_dir().join(format!("xampp-migrate-catalog-sync-{nanos}"));
+        let root = std::env::temp_dir().join(format!("xampp-toolbox-catalog-sync-{nanos}"));
         let htdocs = root.join("htdocs");
         let work = root.join("work");
         std::fs::create_dir_all(htdocs.join("shop")).unwrap();

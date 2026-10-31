@@ -655,7 +655,7 @@ mod tests {
     #[test]
     fn parse_robocopy_log_populates_all_four_fields_not_just_dirs_and_files() {
         let dir = std::env::temp_dir().join(format!(
-            "xampp-migrate-test-robocopy-log-{}",
+            "xampp-toolbox-test-robocopy-log-{}",
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
@@ -763,7 +763,7 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let dir = std::env::temp_dir().join(format!("xampp-migrate-dl-{tag}-{nanos}"));
+        let dir = std::env::temp_dir().join(format!("xampp-toolbox-dl-{tag}-{nanos}"));
         std::fs::create_dir_all(&dir).unwrap();
         dir.join("file.zip")
     }

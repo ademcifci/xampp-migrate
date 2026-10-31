@@ -77,8 +77,8 @@ pub fn issue(names: &[String], label: &str) -> Result<Issued> {
     let ca_key = KeyPair::generate().map_err(err)?;
     let mut ca = CertificateParams::default();
     let mut ca_name = DistinguishedName::new();
-    ca_name.push(DnType::CommonName, format!("XAMPP Migrate local HTTPS ({label})"));
-    ca_name.push(DnType::OrganizationName, "XAMPP Migrate (this computer only)");
+    ca_name.push(DnType::CommonName, format!("XAMPP Toolbox local HTTPS ({label})"));
+    ca_name.push(DnType::OrganizationName, "XAMPP Toolbox (this computer only)");
     ca.distinguished_name = ca_name;
     ca.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
     ca.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];

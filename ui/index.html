@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>XAMPP Migrate</title>
+    <title>XAMPP Toolbox</title>
     <link rel="stylesheet" href="/src/styles.css" />
   </head>
   <body>
@@ -13,7 +13,7 @@
     <div class="app narrow-app" id="mode-app">
       <header class="app-header">
         <div class="brand">
-          <h1>XAMPP Migrate</h1>
+          <h1>XAMPP Toolbox</h1>
           <p class="subtitle">Upgrade XAMPP without putting your current install at risk.</p>
         </div>
       </header>
@@ -67,7 +67,7 @@
 
     <div class="app narrow-app" id="parts-app" hidden>
       <header class="app-header">
-        <div class="brand"><h1>XAMPP Migrate</h1><p class="subtitle">Update part of XAMPP</p></div>
+        <div class="brand"><h1>XAMPP Toolbox</h1><p class="subtitle">Update part of XAMPP</p></div>
         <button type="button" id="parts-back" class="secondary">Back</button>
       </header>
       <main id="parts-main" class="mode-main">
@@ -98,7 +98,7 @@
 
     <div class="app narrow-app" id="mariadb-app" hidden>
       <header class="app-header">
-        <div class="brand"><h1>XAMPP Migrate</h1><p class="subtitle">Update MariaDB</p></div>
+        <div class="brand"><h1>XAMPP Toolbox</h1><p class="subtitle">Update MariaDB</p></div>
         <button type="button" id="mariadb-change-mode" class="secondary">Change mode</button>
       </header>
       <main id="mariadb-main" class="auto-main">
@@ -224,7 +224,7 @@
 
     <div class="app narrow-app" id="phpmyadmin-app" hidden>
       <header class="app-header">
-        <div class="brand"><h1>XAMPP Migrate</h1><p class="subtitle">Update phpMyAdmin</p></div>
+        <div class="brand"><h1>XAMPP Toolbox</h1><p class="subtitle">Update phpMyAdmin</p></div>
         <button type="button" id="phpmyadmin-change-mode" class="secondary">Change mode</button>
       </header>
       <main id="phpmyadmin-main" class="auto-main">
@@ -341,7 +341,7 @@
     <div class="app narrow-app" id="sites-app" hidden>
       <header class="app-header">
         <div class="brand">
-          <h1>XAMPP Migrate</h1>
+          <h1>XAMPP Toolbox</h1>
           <p class="subtitle">Local domains</p>
         </div>
         <div class="header-meta">
@@ -481,7 +481,7 @@
     <div class="app narrow-app" id="https-app" hidden>
       <header class="app-header">
         <div class="brand">
-          <h1>XAMPP Migrate</h1>
+          <h1>XAMPP Toolbox</h1>
           <p class="subtitle">Local HTTPS</p>
         </div>
         <div class="header-meta">
@@ -654,7 +654,7 @@
     <div class="app narrow-app" id="php-app" hidden>
       <header class="app-header">
         <div class="brand">
-          <h1>XAMPP Migrate</h1>
+          <h1>XAMPP Toolbox</h1>
           <p class="subtitle">Update PHP only</p>
         </div>
         <div class="header-meta">
@@ -888,7 +888,7 @@
     <div class="app narrow-app" id="auto-app" hidden>
       <header class="app-header">
         <div class="brand">
-          <h1>XAMPP Migrate</h1>
+          <h1>XAMPP Toolbox</h1>
           <p class="subtitle">Automatic upgrade</p>
         </div>
         <div class="header-meta">
@@ -1302,7 +1302,7 @@
     <div class="app guide-app" id="advanced-app" hidden>
       <header class="app-header">
         <div class="brand">
-          <h1>XAMPP Migrate</h1>
+          <h1>XAMPP Toolbox</h1>
           <p class="subtitle">Follow the steps below — production stays safe until you explicitly enable cutover.</p>
         </div>
         <div class="header-meta">
@@ -1736,12 +1736,12 @@
                 <input id="allow-production-readonly" type="checkbox" aria-describedby="allow-production-readonly-hint" />
                 <label for="allow-production-readonly">Allow reading production (cold snapshot, httpd -t)</label>
               </div>
-              <p id="allow-production-readonly-hint" class="field-hint checkbox-hint">Enable this <em>or</em> set <code>XAMPP_MIGRATE_ALLOW_PRODUCTION_READS=1</code> before starting the app (authorizing above is simpler).</p>
+              <p id="allow-production-readonly-hint" class="field-hint checkbox-hint">Enable this <em>or</em> set <code>XAMPP_TOOLBOX_ALLOW_PRODUCTION_READS=1</code> before starting the app (authorizing above is simpler).</p>
               <div class="checkbox-row danger">
                 <input id="allow-production-cutover" type="checkbox" aria-describedby="allow-production-cutover-hint" />
                 <label for="allow-production-cutover">Allow production cutover writes</label>
               </div>
-              <p id="allow-production-cutover-hint" class="field-hint checkbox-hint">Also needs <code>XAMPP_MIGRATE_ALLOW_PRODUCTION_WRITES=1</code>.</p>
+              <p id="allow-production-cutover-hint" class="field-hint checkbox-hint">Also needs <code>XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1</code>.</p>
             </details>
 
             <div id="weak-baseline-banner" class="callout" hidden role="status">

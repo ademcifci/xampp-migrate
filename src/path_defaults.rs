@@ -70,7 +70,7 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let prod = std::env::temp_dir().join(format!("xampp-migrate-pathdef-prod-{nanos}"));
+        let prod = std::env::temp_dir().join(format!("xampp-toolbox-pathdef-prod-{nanos}"));
         std::fs::create_dir_all(&prod).unwrap();
         let rb = default_rollback_root(&prod);
         assert!(
@@ -89,7 +89,7 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let prod = std::env::temp_dir().join(format!("xampp-migrate-pathdef-cfg-{nanos}"));
+        let prod = std::env::temp_dir().join(format!("xampp-toolbox-pathdef-cfg-{nanos}"));
         std::fs::create_dir_all(&prod).unwrap();
         let free = prod.parent().unwrap().join(format!("rollback-free-{nanos}"));
         assert_eq!(resolve_rollback_root(&free, &prod).unwrap(), free);
@@ -99,7 +99,7 @@ mod tests {
     #[test]
     fn configured_existing_path_errors_instead_of_fallback() {
         let taken = std::env::temp_dir();
-        let prod = std::env::temp_dir().join("xampp-migrate-fake-prod-never-create");
+        let prod = std::env::temp_dir().join("xampp-toolbox-fake-prod-never-create");
         let err = resolve_rollback_root(&taken, &prod).unwrap_err();
         assert!(err.to_string().contains("already exists"), "{err}");
     }

@@ -541,7 +541,7 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        std::env::temp_dir().join(format!("xampp-migrate-test-svcbackup-{tag}-{nanos}"))
+        std::env::temp_dir().join(format!("xampp-toolbox-test-svcbackup-{tag}-{nanos}"))
     }
 
     fn write_manifest(work_root: &Path, entries: Vec<ServiceBackupEntry>) {

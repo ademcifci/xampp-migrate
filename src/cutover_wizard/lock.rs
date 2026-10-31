@@ -73,7 +73,7 @@ pub(crate) fn acquire_lock_file(
                 }
                 if start.elapsed() >= timeout {
                     return Err(MigrateError::GateBlocked(format!(
-                        "another xampp-migrate process is running {holder} on this \
+                        "another xampp-toolbox process is running {holder} on this \
                          work-root ({}); wait for it to finish. Do not delete the lock file \
                          while another window may still be running — that can corrupt the \
                          session. Delete it only if you're certain no other instance is active.",
@@ -184,7 +184,7 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        std::env::temp_dir().join(format!("xampp-migrate-test-lock-{tag}-{nanos}"))
+        std::env::temp_dir().join(format!("xampp-toolbox-test-lock-{tag}-{nanos}"))
     }
 
     #[test]
@@ -209,7 +209,7 @@ mod tests {
             Duration::from_millis(30),
         )
         .expect_err("should time out while the first lock is held");
-        assert!(err.to_string().contains("another xampp-migrate process"), "{err}");
+        assert!(err.to_string().contains("another xampp-toolbox process"), "{err}");
         let _ = std::fs::remove_dir_all(&work_root);
     }
 

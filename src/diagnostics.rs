@@ -124,7 +124,7 @@ pub fn init(work: &Path, application: &str) -> Status {
     ));
     LOGGER.get_or_init(|| Mutex::new(Logger::open(path, LIMIT)));
     prune_logs(&work.join("logs"), std::time::SystemTime::now());
-    for key in ["XAMPP_MIGRATE_DB_PASSWORD", "MYSQL_PWD"] {
+    for key in ["XAMPP_TOOLBOX_DB_PASSWORD", "MYSQL_PWD"] {
         if let Ok(value) = std::env::var(key) {
             register_secrets(&[value]);
         }

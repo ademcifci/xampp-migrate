@@ -8,16 +8,16 @@
 
 use std::path::PathBuf;
 
-use xampp_migrate::backup::{latest_backup_dir, run_backup, BackupOptions};
-use xampp_migrate::manifest::BackupManifest;
-use xampp_migrate::verify::verify_backup;
+use xampp_toolbox::backup::{latest_backup_dir, run_backup, BackupOptions};
+use xampp_toolbox::manifest::BackupManifest;
+use xampp_toolbox::verify::verify_backup;
 
 fn temp_dir(tag: &str) -> PathBuf {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let dir = std::env::temp_dir().join(format!("xampp-migrate-it-{tag}-{nanos}"));
+    let dir = std::env::temp_dir().join(format!("xampp-toolbox-it-{tag}-{nanos}"));
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }
@@ -104,8 +104,8 @@ fn verify_flags_a_database_export_marked_failed_at_backup_time() {
         schema_version: BackupManifest::SCHEMA_VERSION,
         created_at: chrono::Utc::now(),
         xampp_root: xampp_root.clone(),
-        install_snapshot: xampp_migrate::discover::discover(Some(&xampp_root)).unwrap(),
-        databases: vec![xampp_migrate::manifest::DatabaseExportRecord {
+        install_snapshot: xampp_toolbox::discover::discover(Some(&xampp_root)).unwrap(),
+        databases: vec![xampp_toolbox::manifest::DatabaseExportRecord {
             name: "broken_db".to_string(),
             sql_file: PathBuf::from("sql/broken_db.sql"),
             bytes: 0,

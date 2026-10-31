@@ -1,12 +1,12 @@
 //! IPC for the automatic (installer-style) upgrade. Thin on purpose: the
-//! work is in `xampp_migrate::autopilot`. See docs/AUTOMATED_MODE_PLAN.md.
+//! work is in `xampp_toolbox::autopilot`. See docs/AUTOMATED_MODE_PLAN.md.
 
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, State};
-use xampp_migrate::autopilot::{self, AutopilotInputs, AutopilotRun, Secrets};
-use xampp_migrate::config_diff::ConfigDifferences;
-use xampp_migrate::cutover_wizard::{ensure_session, ProductionAuthorization};
+use xampp_toolbox::autopilot::{self, AutopilotInputs, AutopilotRun, Secrets};
+use xampp_toolbox::config_diff::ConfigDifferences;
+use xampp_toolbox::cutover_wizard::{ensure_session, ProductionAuthorization};
 
 use crate::commands::{map_err, off_ui_thread, run_job};
 use crate::settings_store;
@@ -34,10 +34,10 @@ fn suggest_inputs(state: &AppState) -> AutopilotInputs {
         .xampp_root
         .clone()
         .map(PathBuf::from)
-        .or_else(|| xampp_migrate::discover::auto_detect_root().ok())
+        .or_else(|| xampp_toolbox::discover::auto_detect_root().ok())
         .unwrap_or_default();
     let rollback_root = if s.rollback_root.trim().is_empty() {
-        xampp_migrate::suggest_rollback_root(&production_root)
+        xampp_toolbox::suggest_rollback_root(&production_root)
     } else {
         PathBuf::from(s.rollback_root.trim())
     };
@@ -65,14 +65,14 @@ fn suggest_inputs(state: &AppState) -> AutopilotInputs {
 #[tauri::command]
 pub fn autopilot_validate_inputs(inputs: AutopilotInputs) -> Result<Vec<String>, String> {
     autopilot::validate_inputs(&inputs).map_err(map_err)?;
-    if !xampp_migrate::discover::is_probable_xampp(&inputs.production_root) {
+    if !xampp_toolbox::discover::is_probable_xampp(&inputs.production_root) {
         return Err(format!(
             "{} doesn't look like an XAMPP folder (no Apache, MariaDB, or PHP in it)",
             inputs.production_root.display()
         ));
     }
     let mut warnings = Vec::new();
-    if !xampp_migrate::disk::same_drive(&inputs.work_root, &inputs.production_root) {
+    if !xampp_toolbox::disk::same_drive(&inputs.work_root, &inputs.production_root) {
         warnings.push(
             "The work folder is on a different drive from XAMPP. That works, but the upgrade \
              copies the new version across drives, which can take longer."
@@ -89,7 +89,7 @@ pub async fn autopilot_list_databases(
 ) -> Result<Vec<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let password = secrets(db_password).db_password;
-        xampp_migrate::discover::list_databases_with_password(Path::new(&production_root), password.as_deref())
+        xampp_toolbox::discover::list_databases_with_password(Path::new(&production_root), password.as_deref())
             .map_err(map_err)
     })
     .await
@@ -124,10 +124,10 @@ pub async fn autopilot_list_wordpress_sites(
     tauri::async_runtime::spawn_blocking(move || {
         let htdocs = Path::new(&production_root).join("htdocs");
         let work = Path::new(&work_root);
-        xampp_migrate::wordpress_rollout::sync_catalog_from_htdocs(work, &htdocs)
+        xampp_toolbox::wordpress_rollout::sync_catalog_from_htdocs(work, &htdocs)
             .map_err(map_err)?;
-        let sites = xampp_migrate::discover::scan_wordpress_sites(&htdocs);
-        let catalog = xampp_migrate::wordpress_rollout::load_catalog(work);
+        let sites = xampp_toolbox::discover::scan_wordpress_sites(&htdocs);
+        let catalog = xampp_toolbox::wordpress_rollout::load_catalog(work);
         Ok(wordpress_folders(&htdocs, &sites)
             .into_iter()
             .map(|folder| WordPressSiteChoice {
@@ -407,9 +407,9 @@ mod tests {
 
     #[test]
     fn rollback_suggestion_keeps_a_free_configured_path() {
-        let free = std::env::temp_dir().join("xampp-migrate-no-such-rollback-dir");
+        let free = std::env::temp_dir().join("xampp-toolbox-no-such-rollback-dir");
         assert_eq!(
-            xampp_migrate::resolve_rollback_root(&free, Path::new(r"D:\xampp")).unwrap(),
+            xampp_toolbox::resolve_rollback_root(&free, Path::new(r"D:\xampp")).unwrap(),
             free
         );
     }
@@ -417,8 +417,8 @@ mod tests {
     #[test]
     fn configured_existing_rollback_path_errors() {
         let taken = std::env::temp_dir();
-        let prod = std::env::temp_dir().join("xampp-migrate-fake-prod");
-        let err = xampp_migrate::resolve_rollback_root(&taken, &prod).unwrap_err();
+        let prod = std::env::temp_dir().join("xampp-toolbox-fake-prod");
+        let err = xampp_toolbox::resolve_rollback_root(&taken, &prod).unwrap_err();
         assert!(err.to_string().contains("already exists"), "{err}");
     }
 }

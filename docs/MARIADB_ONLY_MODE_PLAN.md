@@ -212,7 +212,7 @@ With line 1 removed and the collation rewritten to `utf8mb4_unicode_520_ci`, the
 - `mariadb finalize [--delete-old --confirm-root <folder>]`
 - `mariadb status`
 
-A real install also needs `XAMPP_MIGRATE_ALLOW_PRODUCTION_WRITES=1` and administrator rights; test instances use their own process. The root password, if set, comes from `XAMPP_MIGRATE_DB_PASSWORD`.
+A real install also needs `XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1` and administrator rights; test instances use their own process. The root password, if set, comes from `XAMPP_TOOLBOX_DB_PASSWORD`.
 
 **Gates:**
 
@@ -351,14 +351,14 @@ Pages, matching the PHP mode:
 ### 4.2 CLI
 
 ```text
-xampp-migrate mariadb check
-xampp-migrate mariadb release list [--online] | pin <line|version> [--approve]
-xampp-migrate mariadb prepare <version> [--rehearsal-port 3307]
-xampp-migrate mariadb switch <version> --approve     # + XAMPP_MIGRATE_ALLOW_PRODUCTION_WRITES=1 on a real install
-xampp-migrate mariadb rollback --approve [--dump-first]
-xampp-migrate mariadb finalize [--delete-old]
-xampp-migrate mariadb status
-xampp-migrate test-instance create --to <dir> --port 8181 --db-port 3308   # §5.7
+xampp-toolbox mariadb check
+xampp-toolbox mariadb release list [--online] | pin <line|version> [--approve]
+xampp-toolbox mariadb prepare <version> [--rehearsal-port 3307]
+xampp-toolbox mariadb switch <version> --approve     # + XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1 on a real install
+xampp-toolbox mariadb rollback --approve [--dump-first]
+xampp-toolbox mariadb finalize [--delete-old]
+xampp-toolbox mariadb status
+xampp-toolbox test-instance create --to <dir> --port 8181 --db-port 3308   # §5.7
 ```
 
 ## 5. Design
@@ -378,7 +378,7 @@ xampp-migrate test-instance create --to <dir> --port 8181 --db-port 3308   # §5
 
 Start from production's `my.ini` byte for byte (its paths are right once the folder is called `mysql` again), then:
 
-1. **Find options the new server rejects or deprecates.** Run the new `mysqld.exe --defaults-file=<ini> --help --verbose`. An unknown variable gives exit 7 and `[ERROR] … unknown variable 'x=…'`. A removed option still gives exit 0, with `[Warning] '…' was removed`, and a prefix gives `[Note] Using unique option prefix '…'` (M0). Comment out each one rejected or removed, with `# xampp-migrate: removed in MariaDB X (was: …)`, and run it again until it's clean. Rename a prefix to its full name (`key_buffer` → `key_buffer_size`) instead of commenting it out. List every change. This is the counterpart of PHP's deprecated-setting handling, and it doesn't need a list of options per version. M0 runs it against XAMPP's stock 10.4 `my.ini` for each target line. Candidates to look at: `innodb_log_files_in_group`, `innodb_buffer_pool_instances`, `innodb_page_cleaners`, and `key_buffer` / `read_buffer` written as prefixes.
+1. **Find options the new server rejects or deprecates.** Run the new `mysqld.exe --defaults-file=<ini> --help --verbose`. An unknown variable gives exit 7 and `[ERROR] … unknown variable 'x=…'`. A removed option still gives exit 0, with `[Warning] '…' was removed`, and a prefix gives `[Note] Using unique option prefix '…'` (M0). Comment out each one rejected or removed, with `# xampp-toolbox: removed in MariaDB X (was: …)`, and run it again until it's clean. Rename a prefix to its full name (`key_buffer` → `key_buffer_size`) instead of commenting it out. List every change. This is the counterpart of PHP's deprecated-setting handling, and it doesn't need a list of options per version. M0 runs it against XAMPP's stock 10.4 `my.ini` for each target line. Candidates to look at: `innodb_log_files_in_group`, `innodb_buffer_pool_instances`, `innodb_page_cleaners`, and `key_buffer` / `read_buffer` written as prefixes.
 2. **Keep the setting that matters most to existing sites:** `sql_mode` stays as the user set it. If it isn't set, **pin the old default** explicitly (`STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION` for 10.4, with `NO_AUTO_CREATE_USER` dropped if the new server rejects it), so that apps don't start failing on stricter defaults. Do the same for `character-set-server` / `collation-server` when the target is 11.8 or later (M0: 11.4 still defaults to latin1), so new tables match old ones and can still be dumped back into 10.4. For the same targets, pin `innodb_snapshot_isolation = OFF`, which 11.8 turned on and which can make existing transactions fail with "record has changed since last read". Each pin is shown and can be removed.
 3. `plugin_dir` now exists, since the zip has `lib\plugin`; nothing to change.
 4. **Never add `skip-name-resolve`.** phpMyAdmin's control user `pma@localhost` stops matching connections from 127.0.0.1 (historical lesson).

@@ -1,4 +1,4 @@
-# xampp-migrate
+# xampp-toolbox
 
 Windows CLI for **discovering** a XAMPP install, **auditing**, **planning**, **backing up**, **verifying**, **staging** a new official XAMPP build, **preparing** a read-only cutover report, and building a **config package** with path rewrites.
 
@@ -10,7 +10,7 @@ It generalizes the PowerShell archive in the parent folder: manifests, SHA256 ch
 - Windows 10/11
 - [Rust](https://rustup.rs/) 1.75+ (to build)
 - A **standard Windows XAMPP** install (`apache`, `mysql`, `php`, `htdocs`) with **Apache and MariaDB registered as Windows services** for that folder (stock or renamed service names are fine). **Portable XAMPP is not supported.**
-- For database listing/backup: MariaDB/MySQL running and credentials via the `XAMPP_MIGRATE_DB_PASSWORD` env var (no `--db-password` CLI flag, so the password never sits in plaintext in this process's own command line)
+- For database listing/backup: MariaDB/MySQL running and credentials via the `XAMPP_TOOLBOX_DB_PASSWORD` env var (no `--db-password` CLI flag, so the password never sits in plaintext in this process's own command line)
 - Network access for `stage` download (or supply `--archive-path`)
 
 ## Build
@@ -19,11 +19,11 @@ It generalizes the PowerShell archive in the parent folder: manifests, SHA256 ch
 
 ```powershell
 cd D:\dev\XAMPP-Upgrade\xampp-migrate
-cargo build --release -p xampp-migrate
+cargo build --release -p xampp-toolbox
 .\installer\build-release.ps1   # optional: copy to dist\
 ```
 
-Binary: `target\release\xampp-migrate.exe`
+Binary: `target\release\xampp-toolbox.exe`
 
 ### Desktop app (Tauri)
 
@@ -41,7 +41,7 @@ for locations, retention, redaction and what to collect for troubleshooting.
 
 ### Antivirus false positives
 
-The binaries this project builds aren't code-signed, and they do things that heuristic scanners treat as suspicious: they download files, run `robocopy`, `sc.exe`, and `mysqldump`, stop and start Windows services, and can restart themselves as administrator. On the development machine, ESET's machine-learning detection reported the CLI's test binary (`target\debug\deps\xampp_migrate-*.exe`) as an **ML/Augur trojan** and quarantined it as soon as cargo built it. The same happened with the source as it was before that day's changes, so it isn't tied to a particular change. Only ESET has been seen doing this so far, but other antivirus products may do the same.
+The binaries this project builds aren't code-signed, and they do things that heuristic scanners treat as suspicious: they download files, run `robocopy`, `sc.exe`, and `mysqldump`, stop and start Windows services, and can restart themselves as administrator. On the development machine, ESET's machine-learning detection reported the CLI's test binary (`target\debug\deps\xampp_toolbox-*.exe`) as an **ML/Augur trojan** and quarantined it as soon as cargo built it. The same happened with the source as it was before that day's changes, so it isn't tied to a particular change. Only ESET has been seen doing this so far, but other antivirus products may do the same.
 
 **What it looks like:**
 
@@ -56,7 +56,7 @@ The binaries this project builds aren't code-signed, and they do things that heu
 
 You don't need to restore the quarantined file; the next build recreates it.
 
-**Release builds** (`xampp-migrate.exe`, the desktop app, and its MSI/NSIS installers) are unsigned too, so expect the same detection on other people's machines. There are no plans to sign them for now. Don't hand builds to anyone without warning them, and never ask anyone to turn their antivirus off to run one.
+**Release builds** (`xampp-toolbox.exe`, the desktop app, and its MSI/NSIS installers) are unsigned too, so expect the same detection on other people's machines. There are no plans to sign them for now. Don't hand builds to anyone without warning them, and never ask anyone to turn their antivirus off to run one.
 
 ## Install (local)
 
@@ -67,44 +67,44 @@ cargo install --path . --force
 ## Recommended workflow
 
 ```powershell
-$work = 'D:\xampp-migrate-work'
+$work = 'D:\xampp-toolbox-work'
 
-xampp-migrate audit --work-root $work
-xampp-migrate plan --work-root $work
+xampp-toolbox audit --work-root $work
+xampp-toolbox plan --work-root $work
 
-$env:XAMPP_MIGRATE_DB_PASSWORD = 'your-root-password'
-xampp-migrate backup --work-root $work
-xampp-migrate verify --work-root $work
+$env:XAMPP_TOOLBOX_DB_PASSWORD = 'your-root-password'
+xampp-toolbox backup --work-root $work
+xampp-toolbox verify --work-root $work
 
 # backup exits 2 if any DB export failed (pass --allow-partial on backup
 # itself to exit 0 instead); stage separately needs --allow-partial-backup
 # to proceed past a backup already marked partial/failed
-xampp-migrate stage --work-root $work --allow-partial-backup
+xampp-toolbox stage --work-root $work --allow-partial-backup
 
-xampp-migrate prepare --work-root $work
-xampp-migrate config-package --work-root $work   # target root defaults to --xampp-root / auto-detect
+xampp-toolbox prepare --work-root $work
+xampp-toolbox config-package --work-root $work   # target root defaults to --xampp-root / auto-detect
 
 # Isolated test stack (staged tree only)
-xampp-migrate test isolate --work-root $work
-xampp-migrate test validate --work-root $work
-xampp-migrate test db-init --work-root $work
-xampp-migrate test db-start --work-root $work
-xampp-migrate test db-import --work-root $work
-xampp-migrate test apache-smoke --work-root $work
-xampp-migrate test db-stop --work-root $work
+xampp-toolbox test isolate --work-root $work
+xampp-toolbox test validate --work-root $work
+xampp-toolbox test db-init --work-root $work
+xampp-toolbox test db-start --work-root $work
+xampp-toolbox test db-import --work-root $work
+xampp-toolbox test apache-smoke --work-root $work
+xampp-toolbox test db-stop --work-root $work
 
-xampp-migrate wordpress init-catalog --work-root $work
-xampp-migrate wordpress readiness --work-root $work
-xampp-migrate wordpress configure-db --work-root $work --site wp-clone-test
-xampp-migrate wordpress configure-db --work-root $work --site wp-clone-test --approve
-xampp-migrate wordpress prepare-http --work-root $work --site wp-clone-test --approve
-xampp-migrate rehearse --work-root $work --xampp-root C:\xampp
+xampp-toolbox wordpress init-catalog --work-root $work
+xampp-toolbox wordpress readiness --work-root $work
+xampp-toolbox wordpress configure-db --work-root $work --site wp-clone-test
+xampp-toolbox wordpress configure-db --work-root $work --site wp-clone-test --approve
+xampp-toolbox wordpress prepare-http --work-root $work --site wp-clone-test --approve
+xampp-toolbox rehearse --work-root $work --xampp-root C:\xampp
 
-xampp-migrate cutover plan --work-root $work --xampp-root C:\xampp
-xampp-migrate cutover gates --work-root $work --xampp-root C:\xampp
-xampp-migrate cutover backup-services --work-root $work
+xampp-toolbox cutover plan --work-root $work --xampp-root C:\xampp
+xampp-toolbox cutover gates --work-root $work --xampp-root C:\xampp
+xampp-toolbox cutover backup-services --work-root $work
 # execute always stops: manual cutover only
-xampp-migrate cutover execute --work-root $work --xampp-root C:\xampp --approve
+xampp-toolbox cutover execute --work-root $work --xampp-root C:\xampp --approve
 ```
 
 Helper script: `.\scripts\wizard.ps1` — runs `audit`, `plan`, and `cutover gates` (and, with `-CutoverWizard`, starts a wizard session) and prints the next commands to run; it does not drive backup/stage/the wizard loop itself, so you still run those steps by hand.
@@ -112,7 +112,7 @@ Helper script: `.\scripts\wizard.ps1` — runs `audit`, `plan`, and `cutover gat
 Use a local ZIP instead of download:
 
 ```powershell
-xampp-migrate stage --work-root $work --archive-path 'D:\Downloads\xampp-windows-x64-8.2.12-0-VS16.zip' --allow-partial-backup
+xampp-toolbox stage --work-root $work --archive-path 'D:\Downloads\xampp-windows-x64-8.2.12-0-VS16.zip' --allow-partial-backup
 ```
 
 ## Commands
@@ -228,14 +228,14 @@ In progress: an installer-style **automatic upgrade** mode. [docs/AUTOMATED_MODE
 
 | Action | CLI | Desktop app |
 |--------|-----|-------------|
-| Read production files (cold snapshot, `httpd -t`) | `--allow-production-reads` **or** `XAMPP_MIGRATE_ALLOW_PRODUCTION_READS=1` | Authorize session **or** readonly checkbox **or** env var |
-| Write production (stop services, promote) | `--allow-production-cutover` **and** `XAMPP_MIGRATE_ALLOW_PRODUCTION_WRITES=1` | Authorize session (admin + typed path) **or** checkbox **and** env var |
+| Read production files (cold snapshot, `httpd -t`) | `--allow-production-reads` **or** `XAMPP_TOOLBOX_ALLOW_PRODUCTION_READS=1` | Authorize session **or** readonly checkbox **or** env var |
+| Write production (stop services, promote) | `--allow-production-cutover` **and** `XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1` | Authorize session (admin + typed path) **or** checkbox **and** env var |
 
 Reads and writes use different rules on purpose: writes always need an extra explicit env var on the CLI unless you authorize in the app.
 
 ### Security notes (local admin tool)
 
-- Database password: use `XAMPP_MIGRATE_DB_PASSWORD` or the GUI session field (not persisted in settings JSON). The CLI has no `--db-password` flag so the value does not appear in this process's command line.
+- Database password: use `XAMPP_TOOLBOX_DB_PASSWORD` or the GUI session field (not persisted in settings JSON). The CLI has no `--db-password` flag so the value does not appear in this process's command line.
 - When a password is set, MySQL clients get it from a short-lived `--defaults-extra-file` under `%TEMP%`, passed as the first option. `--no-defaults` is not passed in that case (it would stop the client reading the password file), so the client also reads the usual option files, such as `my.ini`. Host, port, protocol and user are always passed explicitly and override those files. Without a password, `--no-defaults` is passed.
 - Isolated test DB credentials are stored under the work root with Windows DPAPI (`isolated-mariadb/admin.dpapi`).
 - Do not treat SQL verification as a restore test. Use `mysql-data-recovery` (wizard cold snapshot) for DR planning.
@@ -244,9 +244,9 @@ Reads and writes use different rules on purpose: writes always need an extra exp
 ### Example: safe wizard dry run (CLI)
 
 ```powershell
-$w = 'D:\xampp-migrate-work'
-xampp-migrate cutover wizard start --work-root $w --xampp-root D:\xampp
-xampp-migrate cutover wizard run --work-root $w
+$w = 'D:\xampp-toolbox-work'
+xampp-toolbox cutover wizard start --work-root $w --xampp-root D:\xampp
+xampp-toolbox cutover wizard run --work-root $w
 # repeat run until complete; production steps print planned_commands only
 ```
 
