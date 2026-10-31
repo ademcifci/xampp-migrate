@@ -157,6 +157,52 @@ With line 1 removed and the collation rewritten to `utf8mb4_unicode_520_ci`, the
   - With the archive address broken, the mirror fallback downloaded a file with the right hash.
   - A tampered cached zip was deleted and refused.
 
+## 0.4 M3 as built (2026-10-31)
+
+**Test instances with MariaDB (§5.7, brought forward from M4 because prepare needs a source server that isn't production):**
+
+- `php test-instance create --to <dir> --port 8181 --db-port 3308` copies the source's `mysql` folder without `data`. It builds the data folder from XAMPP's empty template (`mysql\backup`) and refuses if there's no template; live data is never used.
+- It rewrites `my.ini` to the copy, the given port everywhere and `bind-address = 127.0.0.1`. It refuses if any active line still names the source, matching at path boundaries.
+- `mariadb test-instance start|stop` runs that server as a tracked process (`OwnedProcess`). Stop uses `mysqladmin shutdown` and force-stops only its own PID, and only if the shutdown fails.
+- `control.rs` has `DbControl` with `InstanceMariaDb` and `ServiceMariaDb`, and `for_install()` picks one. The check accepts an instance's process in place of a service.
+
+**`my.ini` (`ini.rs`, §5.3):**
+
+- `retarget()` points a copy at other folders, mapping data first, then tmp, then `mysql`. It forces `datadir`, `port` and a loopback bind, and refuses leftover install paths outside the targets.
+- Every `--help --verbose` run uses a copy aimed at an empty scratch data folder, because the server opens `mysql.plugin` even for `--help`.
+- `prepare()` handles the new server's complaints:
+  - unknown options (`[ERROR] … unknown variable`) and removed or deprecated ones (`[Warning] '…' was removed|is deprecated`) are commented out with a reason;
+  - prefixes (`[Note] Using unique option prefix 'x' … full name 'y'`) are renamed, in server groups only.
+- Then it compares the old and new servers' effective values. Where `my.ini` doesn't set them, it pins `sql_mode`, `character_set_server`, `collation_server` and `innodb_snapshot_isolation` (absent in 10.x, so OFF) to the old values, then re-checks.
+
+**Prepare (`prepare.rs`, §5.4), `mariadb prepare <version> [--rehearsal-port 3307] [--keep-rehearsal]`:**
+
+- **Gates:** no check blockers; the target is newer, with no downgrade or sideways move; the rehearsal port is free; the source server is running.
+- **The prepared folder:**
+  - it's built at `mariadb-prepared\mariadb-<v>` from the extraction without `.pdb` files;
+  - carry-over copies what's only in the old `mysql` folder, but never `data`, `lib`, `share`, `include` or old `bin` programs (`exe`, `dll`, `pdb`, `pl`, `lib`), and never over a release file;
+  - `bin\my.ini` comes from `ini.rs`;
+  - a full file-hash inventory is saved and re-verified after the rehearsal.
+- **The rehearsal:**
+  - The old `mariabackup --backup` runs against the running server, with a password if given in a temporary copy of `my.ini` that's removed straight after. Then `--prepare`.
+  - The old server starts on the copy and runs `mysqlcheck --all-databases --check`; that's the baseline.
+  - The new server starts on the copy. `mariadb-upgrade` runs, then a restart.
+  - Checks: `VERSION()`; every `.frm` table on the copy is present in `information_schema` (orphaned `#sql-*` files are ignored); `mariadb-check` errors not in the baseline; `[ERROR]` lines since the restart, except those naming baseline tables; logins for root and each local WordPress site's `DB_USER`, using credentials from a temporary defaults file.
+  - Clean shutdown with `innodb_fast_shutdown = 0`.
+- **The marker** `mariadb-prepared\mariadb-<v>.json` records the versions, the hash of the source `my.ini`, the inventory path, the `my.ini` changes, the carried items, the rehearsal results and timings, a downtime estimate, `ready` and the findings.
+
+**Test-instance qualification:**
+
+- Source: an instance made from `D:\xampp` (file reads only), seeded with M0's synthetic data plus 200 MyISAM tables (227 tables in total) and a WordPress `wp-config.php`.
+- Prepare to 10.11.19 passed in 27 s: 227 tables present, no table errors, a clean log after the restart, root and the site login checked, `key_buffer` renamed, the install's items carried over, about 10 s downtime estimated.
+- Prepare to 11.8.9 passed with the three default pins.
+- Negative run:
+  - a second site with a wrong password blocked;
+  - a deliberately damaged MyISAM index was reported as already damaged in the baseline (a warning, not a new error, after the log filter);
+  - `innodb_log_files_in_group` was commented out;
+  - with the source stopped, prepare blocked without leaving rehearsal data.
+- Production's MariaDB programs, template, `my.ini` and data listing fingerprinted the same before and after, and its service ran throughout.
+
 ## 1. Short answer
 
 Add a mode, **Update MariaDB only**. It replaces the MariaDB programs in an existing XAMPP install with a newer official build from mariadb.org, carries over `my.ini`, upgrades the data in place with `mariadb-upgrade`, and leaves Apache, PHP, phpMyAdmin and the sites alone. Downtime is the database being stopped while the data is copied and upgraded: about a minute for this install's 433 MB.
@@ -362,7 +408,7 @@ Changed elsewhere: `services` (a MariaDB-only resolver, `resolve_production_mari
 | **M0** | **Done 2026-10-31 (§0.1)**; the production `mariabackup` read was dropped. Research, no code: per target line, whether the zip keeps `mysqld.exe` and `mysql*.exe`; run XAMPP's stock 10.4 `my.ini` through each new `mysqld --help --verbose`; a real 10.4.32 → 10.11 / 11.4 / 11.8 / 12.3 upgrade on a copy of this machine's data (direct jump, `mariadb-upgrade`), timed; `mariabackup` from 10.4.32 against this data and how long the non-InnoDB lock lasts; the app's client options against an 11.4+ server; `mariadb-migrate-config-file`. Record in this file. | Notes here |
 | **M1** | **Done 2026-10-31.** `mariadb check` (CLI and GUI page 1), parsed version, support table, `sys` filter, downgrade blocker in audit and pre-flight. | Unit tests; run against `D:\xampp` read-only |
 | **M2** | **Done 2026-10-31 (§0.3).** Release list, pin, download, verify, extract. | Unit tests; hash-mismatch test |
-| **M3** | Prepare: folder, `my.ini`, rehearsal on 3307, marker with hashes. | Prepare against a test instance with MariaDB (§5.7) here; the real-service prepare runs on the VM (M6). Never against `D:\xampp`. |
+| **M3** | **Done 2026-10-31 (§0.4).** Prepare: folder, `my.ini`, rehearsal on 3307, marker with hashes. | Prepare against a test instance with MariaDB (§5.7) here; the real-service prepare runs on the VM (M6). Never against `D:\xampp`. |
 | **M4** | Switch, rollback (`--dump-first`), recover, finalize; test instances with MariaDB. | Test instance: patch update, line jump, forced failure after the swap (corrupt `mariadb-upgrade.exe` in the prepared folder), a crash during the copy, manual rollback |
 | **M5** | GUI pages 2–6 with a task list. | Playwright with a mocked backend; click-through against a test instance |
 | **M6** | Windows VM with the official installer and a real service: line jump, forced failure, crash, rollback after writes (checks the warning is true), finalize. | Results here |

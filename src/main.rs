@@ -285,6 +285,31 @@ enum MariaDbCommands {
         /// Version (10.11.19) or line (10.11) of a pinned release
         version: String,
     },
+    /// Build the new MariaDB folder and rehearse the upgrade on a copy of the
+    /// data taken with the running server's own mariabackup. The install's
+    /// files are only read. Root password, if set, from XAMPP_MIGRATE_DB_PASSWORD.
+    Prepare {
+        /// Version (10.11.19) or line (10.11) of a pinned release
+        version: String,
+        #[arg(long, default_value_t = 3307)]
+        rehearsal_port: u16,
+        /// Keep the rehearsal's full copy of the data in the work folder
+        #[arg(long)]
+        keep_rehearsal: bool,
+    },
+    /// Start or stop a test instance's MariaDB (--xampp-root is the instance;
+    /// add one with `php test-instance create --db-port`)
+    TestInstance {
+        #[command(subcommand)]
+        command: MariaDbTestInstanceCommands,
+    },
+}
+
+#[derive(Subcommand)]
+enum MariaDbTestInstanceCommands {
+    Start,
+    /// Clean shutdown (root password, if set, from XAMPP_MIGRATE_DB_PASSWORD)
+    Stop,
 }
 
 #[derive(Subcommand)]
@@ -454,6 +479,11 @@ enum TestInstanceCommands {
         port: u16,
         #[arg(long)]
         ssl_port: Option<u16>,
+        /// Also give the instance its own MariaDB on 127.0.0.1:<db-port>, made
+        /// from the source's programs and XAMPP's empty-data template (never
+        /// the source's data)
+        #[arg(long)]
+        db_port: Option<u16>,
     },
     /// Start the test instance's Apache (--xampp-root is the instance)
     Start,
@@ -1187,6 +1217,31 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                 let dir = xampp_migrate::mariadb_update::release::download_and_extract(&work_root, &release)?;
                 println!("MariaDB {} extracted to {}", release.version, dir.display());
             }
+            MariaDbCommands::Prepare { version, rehearsal_port, keep_rehearsal } => {
+                let password = std::env::var("XAMPP_MIGRATE_DB_PASSWORD").ok();
+                let marker = xampp_migrate::mariadb_update::prepare::prepare(&xampp_migrate::mariadb_update::prepare::PrepareOptions {
+                    xampp_root: cli.xampp_root.as_deref(),
+                    work_root: &work_root,
+                    version: &version,
+                    rehearsal_port,
+                    keep_rehearsal,
+                    root_password: password.as_deref(),
+                })?;
+                println!("{}", serde_json::to_string_pretty(&marker)?);
+                if !marker.ready { diagnostic_exit(2, "MariaDB preparation has blockers; inspect its findings"); }
+            }
+            MariaDbCommands::TestInstance { command } => {
+                use xampp_migrate::mariadb_update::control::{DbControl, InstanceMariaDb};
+                let root = cli.xampp_root.clone().ok_or_else(|| anyhow::anyhow!("pass --xampp-root <test instance folder>"))?;
+                let mut db = InstanceMariaDb::for_root(&root)
+                    .ok_or_else(|| anyhow::anyhow!("{} isn't a test instance with a MariaDB", root.display()))?;
+                db.root_password = std::env::var("XAMPP_MIGRATE_DB_PASSWORD").ok();
+                match command {
+                    MariaDbTestInstanceCommands::Start => db.start()?,
+                    MariaDbTestInstanceCommands::Stop => db.stop()?,
+                }
+                println!("{}: {}", if matches!(command, MariaDbTestInstanceCommands::Start) { "Started" } else { "Stopped" }, db.describe());
+            }
         },
         Commands::PhpMyAdmin { command } => match command {
             PhpMyAdminCommands::Check => {
@@ -1458,7 +1513,7 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
             PhpCommands::TestInstance { command } => {
                 use xampp_migrate::php_update::test_instance::{self, ApacheControl, InstanceApache};
                 match command {
-                    TestInstanceCommands::Create { to, port, ssl_port } => {
+                    TestInstanceCommands::Create { to, port, ssl_port, db_port } => {
                         let source = match cli.xampp_root.clone() {
                             Some(p) => p,
                             None => xampp_migrate::discover::auto_detect_root()?,
@@ -1471,6 +1526,10 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                             instance.port,
                             instance.ssl_port.map(|p| format!(", HTTPS {p}")).unwrap_or_default()
                         );
+                        if let Some(db_port) = db_port {
+                            xampp_migrate::mariadb_update::control::add_to_test_instance(&to, db_port)?;
+                            println!("Test MariaDB on 127.0.0.1:{db_port}, data from XAMPP's empty template. Start it with `mariadb test-instance start`.");
+                        }
                         println!("Use it with --xampp-root {}", to.display());
                     }
                     TestInstanceCommands::Start | TestInstanceCommands::Stop => {

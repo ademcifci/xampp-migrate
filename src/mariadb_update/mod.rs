@@ -3,7 +3,10 @@
 //! support table, the read-only check, the full upgrade's downgrade blocker,
 //! and verified release pinning and extraction. Nothing here connects to the
 //! database.
+pub mod control;
+pub mod ini;
 pub mod inventory;
+pub mod prepare;
 pub mod release;
 pub mod support;
 

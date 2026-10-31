@@ -173,6 +173,15 @@ impl CheckReport {
     }
 
     fn check_service(&mut self, root: &Path, services: Option<&[ServiceInfo]>) {
+        if let Some(db) = super::control::InstanceMariaDb::for_root(root) {
+            use super::control::DbControl;
+            self.service = Some(ServiceSummary {
+                name: format!("test instance process on port {}", db.port),
+                state: if db.is_running() { "Running" } else { "Stopped" }.into(),
+                uses_install_my_ini: true,
+            });
+            return;
+        }
         let Some(services) = services else {
             self.add(Level::Blocker, "Could not list Windows services to find this install's MariaDB service.");
             return;

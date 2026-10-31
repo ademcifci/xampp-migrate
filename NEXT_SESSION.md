@@ -39,9 +39,22 @@ blocker in the audit, pre-flight and cutover gates. Passed:
 `mariadb release pin`, and `mariadb download`. Both published hashes must
 agree, and only general-availability releases of supported long-term lines
 can be pinned. Live qualification against mariadb.org passed, including the
-mirror fallback. No version bump or installer yet. **Next:** M3 (prepare). It
-needs a test instance with its own MariaDB first, since prepare's
-`mariabackup` must never read production.
+mirror fallback.
+
+**M3 done** (plan §0.4). It adds:
+
+- `php test-instance create --db-port`, which gives an instance its own
+  MariaDB built from XAMPP's empty template, never live data
+- `mariadb test-instance start|stop`
+- `mariadb prepare`, which builds the folder, makes `my.ini` acceptable to
+  the new server (pinning old defaults), and rehearses on a `mariabackup`
+  copy. The rehearsal takes a baseline check with the old server, upgrades,
+  restarts, and checks tables, the log and site logins.
+
+10.11 and 11.8 were qualified on a test instance, along with failure cases.
+No version bump or installer yet. **Next:** M4 (switch, rollback with
+`--dump-first`, recover, finalize). It runs on test instances only; the real
+service is for the VM.
 
 **0.10.9 schema-review handoff:** the user's 0.10.8 repair restored access,
 but validation then stopped at the separate changed-storage-SQL acknowledgement.
