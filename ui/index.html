@@ -604,6 +604,8 @@
               You can cancel until Apache is stopped. From then on, if anything fails, your previous
               PHP is put back.
             </p>
+            <p>Earlier PHP folders are preserved. This update records its own backup folder for rollback;
+              finalization keeps that copy unless you choose to delete it.</p>
             <div class="checkbox-row">
               <input id="php-auto-rollback" type="checkbox" checked aria-describedby="php-auto-rollback-hint" />
               <label for="php-auto-rollback">If the switch fails, put my previous PHP back automatically</label>

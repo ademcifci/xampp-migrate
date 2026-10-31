@@ -1622,7 +1622,7 @@ async function phpUpdateMock(cmd, args, state) {
   };
   const journal = (step, extra = {}) => ({
     xampp_root: "D:\\xampp", test_instance: false, from_version: "8.2.12", to_version: "8.2.35-1",
-    previous_dir: "D:\\xampp\\php-previous-8.2.12", incoming_dir: "D:\\xampp\\php-incoming-8.2.35-1",
+    previous_dir: state.previousDir ?? "D:\\xampp\\php-previous-8.2.12", incoming_dir: "D:\\xampp\\php-incoming-8.2.35-1",
     failed_dir: null, config_backup: null, preload: [], step, message: null,
     started_at: "2026-10-30T10:00:00Z", updated_at: "2026-10-30T10:00:05Z", ...extra,
   });
@@ -1653,7 +1653,7 @@ async function phpUpdateMock(cmd, args, state) {
       return {
         xampp_root: "D:\\xampp", error: null, test_instance: false,
         current_version: state.journal?.step === "switched" ? "8.2.35-1" : "8.2.12",
-        previous_dir: "D:\\xampp\\php-previous-8.2.12", journal: state.journal ?? null,
+        previous_dir: state.previousDir ?? "D:\\xampp\\php-previous-8.2.12", journal: state.journal ?? null,
         ready_to_switch: state.ready ?? [],
       };
     case "php_check":
@@ -1724,7 +1724,7 @@ async function phpUpdateMock(cmd, args, state) {
         from_version: "8.2.12", to_version: args.version, apache: "Apache2.4",
         outcome: state.failSwitch ? { outcome: "rolled_back", reason } : { outcome: "switched" },
         website_php_before: "8.2.12", website_php_after: "8.2.35", regressions: [],
-        previous_dir: "D:\\xampp\\php-previous-8.2.12", journal: state.journal,
+        previous_dir: state.journal.previous_dir, journal: state.journal,
       };
     }
     case "php_rollback":
@@ -1748,7 +1748,7 @@ async function testPhpUpdateFlow(browser) {
   console.log("Update PHP only: choose, pin, prepare, switch, roll back, finalize");
   const page = await browser.newPage({ viewport: { width: 1000, height: 900 } });
   page.on("pageerror", (err) => console.log("  [pageerror]", err.message));
-  await withMockedTauri(page, phpUpdateMock, { pinned: [] });
+  await withMockedTauri(page, phpUpdateMock, { pinned: [], previousDir: "D:\\xampp\\php-previous-8.2.12-2" });
   await page.goto(BASE_URL, { waitUntil: "networkidle" });
   await page.waitForTimeout(300);
 
@@ -1800,7 +1800,8 @@ async function testPhpUpdateFlow(browser) {
   check("confirm page shown", (await phpTitle(page)) === "Ready to switch");
   check("not administrator: restart offered", await page.isVisible("#php-admin-needed"));
   check("not administrator: no switch form", await page.isHidden("#php-authorize"));
-  check("summary says where the old PHP goes", (await page.textContent("#php-confirm-summary")).includes("D:\\xampp\\php-previous-8.2.12"));
+  check("summary shows the unused backup name alongside retained PHP", (await page.textContent("#php-confirm-summary")).includes("D:\\xampp\\php-previous-8.2.12-2"));
+  check("summary makes deletion optional", (await page.textContent("#php-confirm-summary")).includes("kept unless you choose to delete it"));
 
   await page.evaluate(() => (window.__mockState.elevated = true));
   await page.click("#php-confirm-back");
@@ -1845,7 +1846,7 @@ async function testPhpUpdateFlow(browser) {
     (await page.textContent("#php-finish-summary")).includes("Website PHP after8.2.35"));
   check("rollback offered", await page.isVisible("#php-rollback-section"));
   check("finalize offered", await page.isVisible("#php-finalize-section"));
-  check("delete path is the previous PHP", (await page.textContent("#php-delete-old-path")) === "D:\\xampp\\php-previous-8.2.12");
+  check("delete path is this update's suffixed backup", (await page.textContent("#php-delete-old-path")) === "D:\\xampp\\php-previous-8.2.12-2");
 
   await page.fill("#php-rollback-path", "D:\\xampp");
   await page.click("#php-rollback-go");

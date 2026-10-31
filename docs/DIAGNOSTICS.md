@@ -54,9 +54,15 @@ for diagnosis but cannot authorize or replace a recovery journal.
 
 ## Existing previous-PHP blocker
 
-An error such as `C:\xampp\php-previous-8.2.12 is still there ... finalize that
-update first` means the switch was refused before changing XAMPP. Logging does
-not bypass this gate or delete the retained PHP copy. Review the earlier PHP
-update and use its finalization flow after confirming the current installation
-works. If the folder remains without a matching journal, preserve the folder
-and collect the logs/status for review rather than deleting it blindly.
+In 0.10.1 and earlier, an error such as `C:\xampp\php-previous-8.2.12 is still
+there ... finalize that update first` meant the switch was refused before
+changing XAMPP. This overly strict folder-presence gate is fixed in **0.10.2**.
+Existing PHP versions can stay in separate folders. A new switch chooses an
+unused backup name (`php-previous-<version>`, then `-2`, `-3`, etc.) and records
+that exact path in its journal. There is no need to delete older folders to
+clear this error after installing 0.10.2.
+
+An active or unreadable recovery journal still requires finalization/recovery
+before a new switch. Finalization keeps the recorded backup unless you select
+deletion; other retained versions remain untouched. Once finalized, older
+folders are retained files rather than selectable managed rollback targets.

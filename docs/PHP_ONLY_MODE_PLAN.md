@@ -4,6 +4,22 @@
 
 ## 0.4 P6 findings so far (2026-10-31)
 
+**0.10.2 retained-PHP fix:** existing `php-previous-*` folders no longer block
+another update. The switch chooses an unused sibling name, for example
+`php-previous-8.2.12-2`, and records that exact path in its journal. The GUI
+previews the available name; the switch checks again under the installation
+lock. Existing folders/files are preserved. Recovery and finalization use only
+the journal's backup path. Finalization keeps it by default; explicit deletion
+affects only that update's copy. Archived journal filenames are unique even
+when finalizations happen within the same second. Existing legacy journals
+remain readable, and active/unreadable journals still block a new switch.
+
+Regression coverage uses synthetic folders and fake Apache controls to exercise
+same-version name collisions, different retained versions, occupied filenames,
+old/new journal recovery after either rename, keep/delete finalization, separate
+archive records and the existing recovery gates. The UI smoke flow previews and
+uses a suffixed backup. Separate live-service VM acceptance remains pending.
+
 **First VM prepare (XAMPP at `C:\xampp`, 8.2.12 → 8.2.35-1) was blocked:** under Apache the new PHP didn't load curl or intl. The P3/P4 runs passed only because the development machine has `D:\xampp\php` on the system `PATH`. **XAMPP doesn't add it:** it ships copies of the DLLs PHP's extensions need in `apache\bin` (ICU 71, libssh2, nghttp2, OpenSSL, zlib, brotlicommon/brotlienc), which Windows finds because it's Apache's own folder.
 
 - **curl:** PHP 8.2.35's `php_curl.dll` imports `brotlidec.dll`, which 8.2.12's didn't and XAMPP's `apache\bin` doesn't have. Reproduced on a test instance made from the official XAMPP 8.2.12 zip (SHA-256 matches the pinned seed) with no XAMPP folder on `PATH`.
@@ -48,7 +64,7 @@ Noticed, not changed:
 
 Still open from §5.8 and P4:
 
-- **Backups copy the kept `php-previous-*` folder** (about 190 MB) until finalize. Excluding it needs the backup copy to take more than one excluded folder (`jobs::run_robocopy` takes one, `mysql\data`).
+- Full file-copy backups now exclude component remnants, including all `php-previous-*` names and their numbered suffixes. Retained copies stay separate from the active `php` folder.
 - **The prepared folder isn't re-verified before the switch** beyond its key files existing; a folder changed after prepare is caught by `httpd -t` and the website check, then rolled back (the corrupted-DLL run above). Recording file hashes at prepare would catch it before Apache stops.
 - **Recovery after a crash** is `php rollback`, which works from whatever step the journal reached. A Windows service install hasn't been tried (no test instance runs as a service).
 **Date:** 2026-10-30
@@ -336,7 +352,7 @@ Every production write needs the typed-path authorization and administrator righ
 
 | | Question | Decision |
 |---|---|---|
-| **Q1** | Where does the old PHP go? | **`C:\xampp\php-previous-<version>`**, a same-drive rename (instant both ways, no copy during downtime). **Only one is kept**: a new PHP update is refused, or offers to finalize first, while a `php-previous-*` folder exists. **Finalize** deletes it. Backups and the full upgrade's promote exclude it (§5.8). |
+| **Q1** | Where does the old PHP go? | **`<install>\php-previous-<version>[-N]`**, an unused same-drive sibling selected for this update and recorded in its journal. Multiple older copies may coexist. An active/unreadable recovery journal still blocks a new switch. **Finalize** archives the journal and keeps its copy unless deletion is explicitly selected; it never removes unrelated retained copies. Finalization ends managed rollback for that update. Backups and the full upgrade's promote exclude retained component folders (§5.8). |
 | **Q2** | Patch updates first, line changes later? | **Both together.** PHP 8.2 reaches end of life on 31 Dec 2026, so patch-only would leave 8.2 users needing a line change soon after. The code is the same; line changes add warnings and a second confirmation. 8.2/8.3 are vs16 builds and 8.4+ are vs17, so the VC runtime check (§5.4) matters only when moving to 8.4 or later. |
 | **Q3** | How is the website's PHP version checked? | **`X-Powered-By` first.** XAMPP's `http://localhost/` is an `index.php` redirect, so it returns the header without writing anything. **Every PHP page checked must report the same version**, which also catches a "two PHPs" setup. The **token file** is only an opt-in fallback, and the user is told exactly what's written and when it's deleted. |
 | **Q4** | Try the real sites before switching? | **Not yet.** Running the real sites on the test server against the production database would let WordPress write to it (cron, options, transients). A proper site test needs the copied test database from the automatic upgrade, so it comes in a later milestone. Instead, **every WordPress site found goes into the after-switch health check** (home page and `wp-login.php`), so a site that breaks on the new PHP triggers the rollback in Q5. Line changes say plainly that only page loads are checked. |

@@ -425,3 +425,34 @@ after compilation passed.
 |---|---:|---|
 | `msi/XAMPP Migrate_0.10.1_x64_en-US.msi` | 5844992 | `BEBD8F1437EB2126C27CC1DA799094E32AB7E34AC61ED45DFD60667049F73940` |
 | `nsis/XAMPP Migrate_0.10.1_x64-setup.exe` | 4122747 | `EE241CAFDD53E412FA10349F19EC0769251BF6A829C671D4D75F35173F7641EF` |
+
+## Retained PHP fix (0.10.2, 2026-10-31)
+
+The user's 0.10.1 log confirmed that a retained `php-previous-8.2.12` directory
+blocked a new switch even without an active recovery journal. Removed that
+folder-presence gate. PHP switches now select an unused
+`php-previous-<version>[-N]` sibling, preserve existing directories/files and
+save the exact chosen path in the current journal. The GUI previews the name
+and the persistent log records the actual selection. Active/unreadable journals
+still block a new switch. Legacy journal paths remain supported.
+
+Recovery restores this update's copy, and finalization keeps it unless deletion
+is explicitly chosen; other retained versions are untouched. Archive filenames
+are unique so rapid finalizations retain distinct records. See the updated
+[PHP plan](PHP_ONLY_MODE_PLAN.md) and [diagnostics guide](DIAGNOSTICS.md).
+
+Both unsigned x64 installers were rebuilt and their version metadata/hashes
+verified without installing them. No real XAMPP folders, databases or services
+were changed; live-service VM acceptance remains pending.
+
+Validation passed: workspace tests, Clippy with warnings denied, frontend and
+release builds, packaging regression, synchronized manifest/lockfile versions
+and the full UI smoke suite. New backend cases cover occupied folders/files,
+preserved journal gates, suffixed crash recovery, keep/delete finalization and
+distinct archived journals; the UI flow uses the suffixed name through switch
+and finalization.
+
+| Artifact under `target/release/bundle/` | Bytes | SHA-256 |
+|---|---:|---|
+| `msi/XAMPP Migrate_0.10.2_x64_en-US.msi` | 5844992 | `79F11203212628C684A0C65E375ACF70F6D3525486FAF4347B1BA2F4480C32C9` |
+| `nsis/XAMPP Migrate_0.10.2_x64-setup.exe` | 4128104 | `E93FAE1D26C8BC0AC4E76CA35AE3EE1ADC0FD5141A28F21D881F8038E213C9CD` |

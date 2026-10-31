@@ -7,7 +7,7 @@
 //!    still running; same drive, so the renames below are all-or-nothing);
 //! 2. record the website's PHP version and which pages load (baseline);
 //! 3. stop Apache;
-//! 4. rename `php` → `php-previous-<old version>`, then the incoming folder
+//! 4. rename `php` → an unused `php-previous-<old version>[-N]`, then the incoming folder
 //!    → `php`;
 //! 5. if prepare preloaded DLLs (P3 findings), back up `httpd-xampp.conf`
 //!    to the work folder and add the `LoadFile` lines;
@@ -19,7 +19,8 @@
 //! before the next starts. A failure after step 3 rolls back (by default):
 //! the new folder is moved aside to `php-failed-...`, the old one renamed
 //! back, the config restored, Apache started. A crash is recovered from the
-//! journal. Only one previous PHP is kept (plan Q1): finalize deletes it.
+//! journal. Older PHP folders coexist; the journal names this update's exact
+//! backup. Finalize keeps it unless deletion is explicitly requested.
 //!
 //! A test instance (see `test_instance`) goes through exactly the same
 //! steps, with its Apache run as a process instead of the Windows service.
@@ -185,12 +186,6 @@ pub fn run_php_switch(opts: SwitchOptions) -> Result<SwitchReport> {
             if j.step == SwitchStep::Switched { "waiting to be finalized" } else { "unfinished" }
         )));
     }
-    if let Some(existing) = previous_dirs(&root)?.first() {
-        return Err(MigrateError::GateBlocked(format!(
-            "{} is still there from an earlier PHP update; finalize that update first (only one previous PHP is kept)",
-            existing.display()
-        )));
-    }
     let current = inventory::installed_php_version(&root)
         .ok_or_else(|| MigrateError::Other("couldn't read this install's PHP version".into()))?;
     let prepared = check_prepared(work_root, &release, &root, &current)?;
@@ -223,7 +218,7 @@ pub fn run_php_switch(opts: SwitchOptions) -> Result<SwitchReport> {
         test_instance: InstanceApache::for_root(&root).is_some(),
         from_version: current.to_string(),
         to_version: release.version.clone(),
-        previous_dir: root.join(format!("{PREVIOUS_PREFIX}{current}")),
+        previous_dir: next_previous_dir(&root, &current)?,
         incoming_dir: incoming.clone(),
         failed_dir: None,
         config_backup: None,
@@ -239,6 +234,7 @@ pub fn run_php_switch(opts: SwitchOptions) -> Result<SwitchReport> {
     }
     journal.save(work_root)?;
 
+    crate::jobs::report_progress(&format!("Retaining the current PHP in {}", journal.previous_dir.display()));
     let mut website_php_after = None;
     let mut regressions = Vec::new();
     let result = (|| -> Result<()> {
@@ -378,6 +374,21 @@ pub fn previous_dirs(root: &Path) -> Result<Vec<PathBuf>> {
     crate::component_swap::previous_dirs(root, PREVIOUS_PREFIX)
 }
 
+/// Pick a free sibling without touching any retained PHP directory or file.
+/// Status is a preview; the switch chooses again while holding its root lock.
+fn next_previous_dir(root: &Path, current: &PhpVersion) -> Result<PathBuf> {
+    for number in 1..=10_000 {
+        let suffix = if number == 1 { String::new() } else { format!("-{number}") };
+        let candidate = root.join(format!("{PREVIOUS_PREFIX}{current}{suffix}"));
+        match std::fs::symlink_metadata(&candidate) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(candidate),
+            Err(error) => return Err(error.into()),
+            Ok(_) => continue,
+        }
+    }
+    Err(MigrateError::GateBlocked("no unused previous-PHP folder name is available; preserve existing copies and review the installation".into()))
+}
+
 /// What the GUI needs to choose its page (plan §4.1): an update that's
 /// unfinished or waiting to be finalized, and builds ready to switch to.
 #[derive(Debug, Clone, Serialize)]
@@ -416,7 +427,10 @@ pub fn update_status(xampp_root: Option<&Path>, work_root: &Path) -> PhpUpdateSt
     };
     status.test_instance = InstanceApache::for_root(&root).is_some();
     if let Some(current) = inventory::installed_php_version(&root) {
-        status.previous_dir = Some(root.join(format!("{PREVIOUS_PREFIX}{current}")));
+        match next_previous_dir(&root, &current) {
+            Ok(path) => status.previous_dir = Some(path),
+            Err(error) => status.error = Some(error.to_string()),
+        }
         status.ready_to_switch = release::load_pinned(work_root)
             .iter()
             .filter(|r| check_prepared(work_root, r, &root, &current).is_ok())
@@ -600,7 +614,7 @@ pub fn finalize(xampp_root: Option<&Path>, work_root: &Path, delete_old: bool) -
     }
     let reports = work_root.join("reports");
     std::fs::create_dir_all(&reports)?;
-    let archived = reports.join(format!("php-update-journal-{}.json", Utc::now().format("%Y%m%d-%H%M%S")));
+    let archived = reports.join(format!("php-update-journal-{}-{:016x}.json", Utc::now().format("%Y%m%d-%H%M%S%.9f"), rand::random::<u64>()));
     std::fs::rename(journal_path(work_root), &archived)?;
     let _ = std::fs::remove_dir_all(work_root.join(BACKUP_DIR));
     Ok(FinalizeReport {
@@ -626,6 +640,8 @@ mod tests {
             let root = base.join("instance");
             let work = base.join("work");
             std::fs::create_dir_all(root.join("php")).unwrap();
+            std::fs::create_dir_all(root.join("mysql")).unwrap();
+            std::fs::create_dir_all(root.join("htdocs")).unwrap();
             std::fs::create_dir_all(httpd_xampp_conf(&root).parent().unwrap()).unwrap();
             std::fs::create_dir_all(&work).unwrap();
             std::fs::write(root.join("php/php.exe"), "old PHP").unwrap();
@@ -662,6 +678,99 @@ mod tests {
         fn start(&self) -> Result<()> { self.starts.set(self.starts.get() + 1); Ok(()) }
         fn config_test(&self) -> Result<()> { Ok(()) }
         fn describe(&self) -> String { "fixture Apache".into() }
+    }
+
+    #[test]
+    fn retained_php_copies_get_unused_names_and_do_not_replace_journal_gates() {
+        let f = RecoveryFixture::new();
+        let current = PhpVersion::parse("8.2.12").unwrap();
+        assert_eq!(next_previous_dir(&f.root, &current).unwrap(), f.root.join("php-previous-8.2.12"));
+        for name in ["php-previous-8.2.12", "php-previous-8.2.12-2", "php-previous-8.1.0"] {
+            std::fs::create_dir_all(f.root.join(name)).unwrap();
+            std::fs::write(f.root.join(name).join("keep.txt"), name).unwrap();
+        }
+        // Occupied files also reserve their names; never overwrite/remove them.
+        std::fs::write(f.root.join("php-previous-8.2.12-3"), "keep file").unwrap();
+        assert_eq!(next_previous_dir(&f.root, &current).unwrap(), f.root.join("php-previous-8.2.12-4"));
+        assert_eq!(std::fs::read_to_string(f.root.join("php-previous-8.2.12-3")).unwrap(), "keep file");
+        let instance = super::super::test_instance::TestInstance {
+            source: f.base.join("unused-source"), port: 18189, ssl_port: None, created_at: Utc::now(),
+        };
+        std::fs::write(f.root.join(super::super::test_instance::MARKER_FILE), serde_json::to_vec(&instance).unwrap()).unwrap();
+        release::save_pin(&f.work, PhpRelease {
+            version: "8.3.30".into(), build: "fixture".into(), zip_name: "fixture.zip".into(),
+            download_urls: Vec::new(), expected_sha256: String::new(), zip_size_bytes: None,
+        }).unwrap();
+        // Stop at a later read-only validation: no executable, HTTP, service or database.
+        std::fs::remove_file(f.root.join("php/php.exe")).unwrap();
+        let run = || run_php_switch(SwitchOptions {
+            xampp_root: Some(&f.root), work_root: &f.work, version: "8.3.30",
+            auto_rollback: true, allow_production_writes: false,
+        }).unwrap_err().to_string();
+        assert!(run().contains("couldn't read this install's PHP version"));
+        for (step, reason) in [(SwitchStep::Started, "unfinished"), (SwitchStep::Switched, "waiting to be finalized")] {
+            f.journal(step).save(&f.work).unwrap();
+            assert!(run().contains(reason));
+        }
+        std::fs::write(journal_path(&f.work), "invalid journal").unwrap();
+        assert!(run().contains("unreadable"));
+        assert_eq!(std::fs::read_to_string(f.root.join("php-previous-8.2.12/keep.txt")).unwrap(), "php-previous-8.2.12");
+    }
+
+    #[test]
+    fn suffixed_backup_recovery_restores_only_this_updates_php() {
+        for step in [SwitchStep::ApacheStopped, SwitchStep::OldMovedAside] {
+            let f = RecoveryFixture::new();
+            let retained = f.root.join("php-previous-8.2.12");
+            std::fs::create_dir_all(&retained).unwrap();
+            std::fs::write(retained.join("php.exe"), "older retained PHP").unwrap();
+            let mut journal = f.journal(step);
+            journal.previous_dir = next_previous_dir(&f.root, &PhpVersion::parse("8.2.12").unwrap()).unwrap();
+            assert_eq!(journal.previous_dir, f.root.join("php-previous-8.2.12-2"));
+            journal.save(&f.work).unwrap();
+            if step == SwitchStep::ApacheStopped {
+                std::fs::rename(f.root.join("php"), &journal.previous_dir).unwrap();
+            } else { f.swap_without_recording(&journal); }
+            rollback_journal(&mut load_journal(&f.work).unwrap(), &f.work, &FakeApache::default()).unwrap();
+            assert_eq!(std::fs::read_to_string(f.root.join("php/php.exe")).unwrap(), "old PHP");
+            assert_eq!(std::fs::read_to_string(retained.join("php.exe")).unwrap(), "older retained PHP");
+            let report = finalize(Some(&f.root), &f.work, true).unwrap();
+            assert!(retained.exists());
+            assert!(!report.deleted.contains(&retained));
+            assert!(report.journal_archived_to.exists());
+        }
+    }
+
+    #[test]
+    fn sequential_finalizations_preserve_older_php_and_archive_each_exact_backup() {
+        let f = RecoveryFixture::new();
+        let retained = f.root.join("php-previous-8.2.12");
+        std::fs::create_dir_all(&retained).unwrap();
+        std::fs::write(retained.join("php.exe"), "older retained PHP").unwrap();
+        let mut first = f.journal(SwitchStep::Switched);
+        first.previous_dir = next_previous_dir(&f.root, &PhpVersion::parse("8.2.12").unwrap()).unwrap();
+        f.swap_without_recording(&first);
+        first.save(&f.work).unwrap();
+        let kept = finalize(Some(&f.root), &f.work, false).unwrap();
+        assert_eq!(kept.kept, vec![first.previous_dir.clone()]);
+        assert!(first.previous_dir.exists());
+        // A later update keeps its own copy and can delete only that copy.
+        let mut second = f.journal(SwitchStep::Switched);
+        second.from_version = "8.3.30".into();
+        second.to_version = "8.4.0".into();
+        second.previous_dir = next_previous_dir(&f.root, &PhpVersion::parse("8.3.30").unwrap()).unwrap();
+        f.swap_without_recording(&second);
+        second.save(&f.work).unwrap();
+        let deleted = finalize(Some(&f.root), &f.work, true).unwrap();
+        assert_eq!(deleted.deleted, vec![second.previous_dir.clone()]);
+        assert_ne!(kept.journal_archived_to, deleted.journal_archived_to);
+        for (path, expected) in [(&kept.journal_archived_to, &first.previous_dir), (&deleted.journal_archived_to, &second.previous_dir)] {
+            let journal: SwitchJournal = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+            assert_eq!(&journal.previous_dir, expected);
+        }
+        assert_eq!(std::fs::read_to_string(retained.join("php.exe")).unwrap(), "older retained PHP");
+        assert_eq!(std::fs::read_to_string(first.previous_dir.join("php.exe")).unwrap(), "old PHP");
+        assert_eq!(std::fs::read_to_string(f.root.join("php/php.exe")).unwrap(), "new PHP");
     }
 
     #[test]

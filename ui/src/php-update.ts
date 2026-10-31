@@ -742,7 +742,7 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
       s.test_instance ? "The test instance's Apache (a process, not a service)" : (report?.apache_service ?? "The Apache service"),
     );
     summaryRow(dl, "Expected downtime", "One Apache restart, usually under a minute. MariaDB keeps running.");
-    if (s.previous_dir) summaryRow(dl, "Your current PHP moves to", `${s.previous_dir} (kept until you finalize)`);
+    if (s.previous_dir) summaryRow(dl, "Your current PHP moves to", `${s.previous_dir} (kept unless you choose to delete it; an unused suffix is added if needed)`);
     $("php-confirm-path-expected").textContent = s.xampp_root ?? "";
     field("php-reviewed").checked = false;
     field("php-confirm-path").value = "";

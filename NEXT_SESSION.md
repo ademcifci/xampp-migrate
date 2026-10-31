@@ -4,12 +4,24 @@ Last updated 2026-10-31, after completing the phpMyAdmin update flow. The full d
 
 ## Current status at a glance (2026-10-31)
 
-The user subsequently requested persistent logs before testing again. Version
+**0.10.2:** fixed the retained-PHP folder blocker reported from the VM. Existing
+`php-previous-*` folders may coexist; each switch selects an unused backup name
+and records it in the journal. Recovery/finalization use that exact copy, and
+deletion remains optional. Active/unreadable journals still block new switches.
+Added collision, keep/delete, archive and crash-recovery regression coverage.
+No real XAMPP folders or services were changed. See the current PHP plan's P6
+section for details. Both 0.10.2 x64 MSI/NSIS installers were built under
+`target/release/bundle/`; version metadata and hashes were verified without
+installing them. Separate live-service/VM acceptance remains pending.
+Workspace tests, Clippy, builds, packaging/version checks and the full UI smoke
+suite passed for 0.10.2, including suffixed-backup confirmation/finalization.
+
+The user previously requested persistent logs before testing again. Version
 **0.10.1** adds per-session desktop/CLI JSONL diagnostics, progress/errors and
 selected recovery outcomes, redaction, rotation/retention and an always-visible
 log location/open-folder button. See [diagnostics](docs/DIAGNOSTICS.md). The
-reported retained previous-PHP folder gate remains in place; no real XAMPP
-folder or service was changed to clear it. Both 0.10.1 x64 MSI/NSIS installers
+reported retained previous-PHP folder gate was left in place in that release
+(superseded by 0.10.2 above). Both 0.10.1 x64 MSI/NSIS installers
 were built under `target/release/bundle/`; their versions and hashes were
 verified without installing them. Do not start unrelated feature work.
 Workspace tests, Clippy, frontend build, packaging regression and the final full
