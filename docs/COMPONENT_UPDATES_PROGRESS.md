@@ -8,7 +8,35 @@ production XAMPP switch, service operation, database query or production HTTP pr
 was performed. The workspace suite uses its private certificate test store,
 not Trusted Root.
 
-## Current status: phpMyAdmin implemented end to end
+## MariaDB-only update release (0.11.0, 2026-11-01)
+
+This release adds the MariaDB-only update: check, verified release download,
+prepare with a rehearsal on a backup copy, switch, rollback with dump-first,
+recovery and finalize, in the CLI and the app. Details and qualification are in
+[MARIADB_ONLY_MODE_PLAN.md](MARIADB_ONLY_MODE_PLAN.md) §0.1–§0.6.
+
+- **Before the build:** workspace tests (470), Clippy with warnings denied,
+  the frontend build, the full UI smoke suite (583 checks) and the packaging
+  regression passed.
+- **Version 0.11.0** is synchronized across the Cargo, npm and Tauri
+  manifests and lockfiles. `sha2`'s own 0.10.9 in `Cargo.lock` is unchanged.
+
+Both unsigned x64 installers were built. Their embedded versions were checked:
+the MSI `ProductVersion` and the executable's file and product versions are
+0.11.0. They were not installed.
+
+| Artifact under `target/release/bundle/` | Bytes | SHA-256 |
+|---|---:|---|
+| `msi/XAMPP Migrate_0.11.0_x64_en-US.msi` | 6193152 | `9521F34DFB4D9DD6E03884E175EE976D21BA53500C3DAC02D007D8C1899ADF78` |
+| `nsis/XAMPP Migrate_0.11.0_x64-setup.exe` | 4360414 | `5FECC4E77739C02BDF6C139761A2735E845C3616EADEE38491D7866A20211A2F` |
+
+Still pending:
+
+- clicking through the real app against a test instance with
+  `--db-port`
+- M6 on the Windows VM with the real MariaDB service
+
+## Status before 0.11.0: phpMyAdmin implemented end to end
 
 ### Schema-review handoff after repair (0.10.9, 2026-10-31)
 

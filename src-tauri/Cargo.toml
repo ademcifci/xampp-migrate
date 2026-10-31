@@ -1,6 +1,6 @@
 [package]
 name = "xampp-migrate-gui"
-version = "0.10.9"
+version = "0.11.0"
 description = "XAMPP Migrate desktop assistant"
 authors = ["XAMPP Migrate"]
 edition = "2021"

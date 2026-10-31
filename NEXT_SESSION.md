@@ -69,9 +69,10 @@ prepare, review, ready-to-switch, the 8-task switch list with Cancel off from
 the stop, the result, rollback (dump-first by default), finalize and
 recovery on launch. It's covered by Playwright with a mocked backend.
 
-No version bump or installer yet. **Next:**
+**0.11.0 is built** (2026-11-01). Both unsigned x64 installers (MSI and
+NSIS) are in `target/release/bundle/`, with their versions and hashes
+verified; see `docs/COMPONENT_UPDATES_PROGRESS.md`. **Next:**
 
-- build an installer
 - click through the real app against a test instance
   (`php test-instance create --db-port 3308`, then point the app's XAMPP
   folder setting at it)
