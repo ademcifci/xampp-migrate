@@ -548,12 +548,16 @@ pub async fn run_rehearsal_cmd(
 ) -> Result<GatesResult, String> {
     let s = state.lock_settings().clone();
     let production = production_root(&state)?;
+    // Same resolution as cutover and the CLI: a blank setting means the
+    // suggested sibling folder, not an empty path that never exists.
+    let rollback =
+        xampp_toolbox::resolve_rollback_root(Path::new(&s.rollback_root), &production).map_err(map_err)?;
     run_job(app, &state, move || {
         let report = run_rehearsal(RehearseOptions {
             work_root: PathBuf::from(&s.work_root),
             production_root: production,
             staged_version: s.staged_version.clone(),
-            rollback_root: PathBuf::from(&s.rollback_root),
+            rollback_root: rollback,
         })
         .map_err(map_err)?;
         Ok(gates_from_rehearsal(report))

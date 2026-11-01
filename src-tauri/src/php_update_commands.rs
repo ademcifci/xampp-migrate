@@ -56,11 +56,12 @@ pub async fn php_security_note(state: State<'_, AppState>) -> Result<Option<Stri
 }
 
 /// Which page to open on: an update in progress or waiting to be
-/// finalized, and builds already prepared. Reads only.
+/// finalized, and builds already prepared. Reads only. An open update is
+/// found even if the saved XAMPP folder changed since it started.
 #[tauri::command]
 pub async fn php_update_status(state: State<'_, AppState>) -> Result<PhpUpdateStatus, String> {
-    let root = explicit_xampp_root_setting(&state)?;
     let work_root = state.work_root();
+    let root = install_root(&state, &work_root)?;
     tauri::async_runtime::spawn_blocking(move || switch::update_status(Some(&root), &work_root))
         .await
         .map_err(|e| e.to_string())
@@ -172,7 +173,7 @@ pub async fn php_prepare(
 }
 
 /// The folder a typed confirmation has to match: the open update's install,
-/// else the configured or detected one.
+/// else the saved XAMPP folder.
 fn install_root(state: &AppState, work_root: &std::path::Path) -> Result<PathBuf, String> {
     if let Some(j) = switch::load_journal(work_root).filter(SwitchJournal::is_open) {
         return Ok(j.xampp_root);

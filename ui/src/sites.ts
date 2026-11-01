@@ -145,12 +145,12 @@ export function initSites(host: SitesHost): Sites {
     );
   }
 
-  function setBusy(next: boolean, label = "") {
+  function setBusy(next: boolean, label = ""): boolean {
     if (next) {
-      if (busy) return;
+      if (busy) return true;
       if (!tryBeginOperation()) {
         reportAppError("An operation is already running. Wait for it to finish or cancel it.");
-        return;
+        return false;
       }
     } else if (busy) {
       endOperation();
@@ -167,6 +167,7 @@ export function initSites(host: SitesHost): Sites {
     });
     $("sites-job-row").hidden = !next;
     $("sites-job-progress").textContent = label;
+    return true;
   }
 
   function scope(): TrustScope {
@@ -418,7 +419,7 @@ export function initSites(host: SitesHost): Sites {
 
   async function add(typedPath: string) {
     const c = checked!;
-    setBusy(true, `Adding ${c.domain}…`);
+    if (!setBusy(true, `Adding ${c.domain}…`)) return;
     let report: AddReport;
     try {
       report = await invoke<AddReport>("sites_add", {
@@ -458,7 +459,7 @@ export function initSites(host: SitesHost): Sites {
 
   async function remove(typedPath: string) {
     const site = removing!;
-    setBusy(true, `Removing ${site.domain}…`);
+    if (!setBusy(true, `Removing ${site.domain}…`)) return;
     try {
       await invoke("sites_remove", { domain: site.domain, typedPath });
     } catch (e) {

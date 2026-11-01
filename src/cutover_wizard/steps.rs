@@ -36,13 +36,21 @@ use crate::test_db::stop_test_database;
 const STOP_SERVICE_TIMEOUT: Duration = Duration::from_secs(30);
 const START_SERVICE_TIMEOUT: Duration = Duration::from_secs(45);
 
+/// sc.exe exits with the Win32 error code. These mean the service is already
+/// in (or moving to) the wanted state; the caller's wait confirms it.
+/// 1056 ERROR_SERVICE_ALREADY_RUNNING, 1061 ERROR_SERVICE_CANNOT_ACCEPT_CTRL
+/// (start/stop pending), 1062 ERROR_SERVICE_NOT_ACTIVE.
+fn sc_exit_ok(code: Option<i32>) -> bool {
+    matches!(code, Some(0 | 1056 | 1061 | 1062))
+}
+
 fn run_sc(args: &[&str]) -> Result<()> {
     let label = format!("sc.exe {}", args.join(" "));
     let status = crate::platform::command("sc.exe")
         .args(args)
         .status()
         .map_err(|e| MigrateError::GateBlocked(format!("{label} failed: {e}")))?;
-    if !status.success() {
+    if !sc_exit_ok(status.code()) {
         return Err(MigrateError::GateBlocked(format!(
             "{label} returned exit code {}",
             status.code().unwrap_or(-1)
@@ -1474,6 +1482,17 @@ pub struct StepDescription {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sc_already_in_state_is_not_a_failure() {
+        for ok in [0, 1056, 1061, 1062] {
+            assert!(sc_exit_ok(Some(ok)), "{ok}");
+        }
+        // Access denied, service doesn't exist, killed by a signal.
+        for bad in [Some(5), Some(1060), None] {
+            assert!(!sc_exit_ok(bad), "{bad:?}");
+        }
+    }
 
     #[test]
     fn snapshot_completion_is_bound_to_the_session_and_stop() {

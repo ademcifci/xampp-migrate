@@ -23,8 +23,9 @@ pub async fn mariadb_check(state: State<'_, AppState>) -> Result<inventory::Chec
 /// and releases already prepared. Reads only.
 #[tauri::command]
 pub async fn mariadb_status(state: State<'_, AppState>) -> Result<switch::UpdateStatus, String> {
-    let root = explicit_xampp_root_setting(&state)?;
     let work = state.work_root();
+    // An open update is shown even if the saved XAMPP folder changed since.
+    let root = install_root(&state, &work)?;
     tauri::async_runtime::spawn_blocking(move || switch::status(Some(&root), &work))
         .await
         .map_err(|e| e.to_string())
@@ -84,7 +85,7 @@ pub async fn mariadb_prepared(state: State<'_, AppState>, version: String) -> Re
 }
 
 /// The folder a typed confirmation has to match: the open update's install,
-/// else the configured or detected one.
+/// else the saved XAMPP folder.
 fn install_root(state: &AppState, work: &std::path::Path) -> Result<PathBuf, String> {
     if let Some(j) = switch::load_journal(work).filter(switch::SwitchJournal::is_open) {
         return Ok(j.xampp_root);

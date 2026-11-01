@@ -79,6 +79,30 @@ async function testPersistentDiagnostics(browser) {
   await page.close();
 }
 
+async function testFirstLaunchWithoutXamppRoot(browser) {
+  console.log("First launch: no XAMPP folder saved yet");
+  const page = await browser.newPage();
+  await withMockedTauri(page, (cmd) => {
+    switch (cmd) {
+      case "get_settings":
+        return { work_root: "D:\\xampp-toolbox-work", xampp_root: null, staged_version: "8.2.12", rollback_root: "" };
+      case "list_known_releases":
+      case "cutover_wizard_list_steps":
+        return [];
+      case "php_update_status":
+      case "phpmyadmin_status":
+        throw "Set the XAMPP root folder in settings (Browse or Detect) and save before this step.";
+      default:
+        return null;
+    }
+  });
+  await page.goto(BASE_URL, { waitUntil: "networkidle" });
+  await page.waitForTimeout(300);
+  check("no error banner before an XAMPP folder is chosen", await page.isHidden("#app-global-error"));
+  check("mode chooser shown", await page.isVisible("#mode-title"));
+  await page.close();
+}
+
 async function testElevatedRelaunchNotice(browser) {
   console.log("Elevated relaunch: notice after Restart as administrator");
   const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
@@ -172,6 +196,19 @@ async function withMockedTauri(page, invokeHandler, initialState = {}) {
             window.__diagnosticEvents = window.__diagnosticEvents || [];
             window.__diagnosticEvents.push(args);
             return null;
+          }
+          if (cmd === "plugin:dialog|message") {
+            let fromHandler = handler(cmd, args, window.__mockState);
+            if (fromHandler != null && typeof fromHandler.then === "function") {
+              fromHandler = await fromHandler;
+            }
+            if (fromHandler != null) return fromHandler;
+            const buttons = args?.buttons;
+            if (buttons?.OkCancelCustom) return buttons.OkCancelCustom[0];
+            if (buttons?.OkCustom) return buttons.OkCustom;
+            if (buttons === "YesNo") return "Yes";
+            if (buttons === "OkCancel") return "Ok";
+            return "Yes";
           }
           return handler(cmd, args, window.__mockState);
         },
@@ -1975,6 +2012,10 @@ async function phpMyAdminLifecycleMock(cmd, args, state) {
   const journal = (step) => ({ step, from_version: "5.2.1", to_version: "5.2.3", message: null });
   switch (cmd) {
     case "get_settings": return { work_root: "D:\\fixture-work", xampp_root: "D:\\fixture", staged_version: "8.2.12", rollback_root: "", backup_databases: [], backup_exclude_databases: [], service_backup_names: [] };
+    case "autopilot_get_run":
+      return null;
+    case "php_update_status":
+      return { journal: null };
     case "cutover_wizard_list_steps": return [];
     case "plugin:event|listen": if (args.event === "job-progress") state.progressHandler = args.handler; return 1;
     case "component_versions": return { php: "8.2.12", mariadb: "10.4.32", phpmyadmin: "5.2.1" };
@@ -2210,8 +2251,16 @@ async function testPhpMyAdminLifecycle(browser) {
 
   const recovery = await browser.newPage({ viewport: { width: 1000, height: 900 } });
   await withMockedTauri(recovery, phpMyAdminLifecycleMock, { journal: { step: "old_moved_aside", from_version: "5.2.1", to_version: "5.2.3", message: "interrupted" } });
-  await recovery.goto(BASE_URL, { waitUntil: "networkidle" }); await recovery.waitForTimeout(200);
-  check("interrupted phpMyAdmin update reopens automatically", await recovery.isVisible("#phpmyadmin-app") && (await recovery.textContent("#phpmyadmin-lifecycle-title")).includes("Recover"));
+  await recovery.goto(BASE_URL, { waitUntil: "networkidle" });
+  await recovery.waitForFunction(
+    () => {
+      const app = document.getElementById("phpmyadmin-app");
+      const lifecycle = document.getElementById("phpmyadmin-lifecycle");
+      return app && !app.hidden && lifecycle && !lifecycle.hidden;
+    },
+    { timeout: 10000 },
+  );
+  check("interrupted phpMyAdmin update reopens automatically", (await recovery.textContent("#phpmyadmin-lifecycle-title")).includes("Recover"));
   check("unfinished update cannot be finalized or re-prepared", await recovery.isHidden("#phpmyadmin-finalize-options") && await recovery.isDisabled("#phpmyadmin-check"));
   await recovery.fill("#phpmyadmin-confirm-root", "D:\\fixture"); await recovery.click("#phpmyadmin-rollback"); await recovery.waitForTimeout(250);
   await recovery.click("#phpmyadmin-finalize"); await recovery.waitForTimeout(250);
@@ -2263,6 +2312,8 @@ async function phpUpdateMock(cmd, args, state) {
       return args?.buttons?.OkCancelCustom?.[0] ?? "Yes";
     case "cutover_wizard_list_steps":
       return [];
+    case "autopilot_get_run":
+      return null;
     case "php_security_note":
       return null;
     case "php_update_status":
@@ -2565,7 +2616,10 @@ async function testPhpUpdateStopsAndRecovery(browser) {
   page.on("pageerror", (err) => console.log("  [pageerror]", err.message));
   await withMockedTauri(page, phpUpdateMock, { launchJournal: "new_in_place" });
   await page.goto(BASE_URL, { waitUntil: "networkidle" });
-  await page.waitForTimeout(400);
+  await page.waitForFunction(() => {
+    const app = document.getElementById("php-app");
+    return app && !app.hidden;
+  }, { timeout: 10000 });
   check("unfinished switch opens on launch", await page.isVisible("#php-app"));
   check("titled as stopped part-way", (await phpTitle(page)) === "The switch stopped part-way");
   check("says where it stopped and why",
@@ -2707,6 +2761,15 @@ async function testHttps(browser) {
   await page.click("#https-go");
   check("wrong folder refused", (await page.textContent("#https-confirm-path-error")).includes("That doesn't match"));
   check("nothing applied yet", !(await last("https_apply")));
+  // Another mode holds the shared operation lock: nothing may reach the backend.
+  await page.evaluate(async () => (await import("/src/operation-lock.ts")).tryBeginOperation());
+  await page.fill("#https-confirm-path", "d:/XAMPP");
+  await page.click("#https-go");
+  await page.waitForTimeout(200);
+  check("another mode's operation blocks Set up HTTPS", !(await last("https_apply")));
+  check("and says why", (await page.textContent("#app-global-error")).includes("already running"));
+  check("screen not left busy", await page.isEnabled("#https-go"));
+  await page.evaluate(async () => (await import("/src/operation-lock.ts")).endOperation());
   await page.fill("#https-confirm-path", "d:/XAMPP");
   await page.click("#https-go");
   await page.waitForTimeout(400);
@@ -2725,6 +2788,7 @@ async function testHttps(browser) {
   check("trust asked again for the same scope", (await last("https_trust"))?.args.scope === "current_user");
   check("now trusted", (await page.textContent("#https-done-lead")).includes("Windows trusts the certificate for your Windows account"));
   check("trust notice gone", await page.isHidden("#https-done-trust"));
+  check("stale not-trusted error cleared", await page.isHidden("#app-global-error"));
 
   await page.click("#https-done-back");
   await page.waitForTimeout(300);
@@ -2992,6 +3056,7 @@ async function main() {
     );
     try {
       await testPersistentDiagnostics(browser);
+      await testFirstLaunchWithoutXamppRoot(browser);
       await testElevatedRelaunchNotice(browser);
       await testWorkRootLockFooter(browser);
       await testVersionPicker(browser);

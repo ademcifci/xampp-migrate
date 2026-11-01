@@ -644,8 +644,12 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
 
   $("mariadb-cancel").addEventListener("click", async () => {
     if (!cancellable) return;
-    button("mariadb-cancel").disabled = true;
-    await invoke<boolean>("cancel_job");
+    const cancelBtn = button("mariadb-cancel");
+    cancelBtn.disabled = true;
+    const asked = await invoke<boolean>("cancel_job");
+    if (!asked && working) {
+      cancelBtn.disabled = false;
+    }
   });
   $("mariadb-check").addEventListener("click", () => void runCheck());
   $("mariadb-change-mode").addEventListener("click", () => {

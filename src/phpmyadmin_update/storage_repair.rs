@@ -657,7 +657,9 @@ impl Runtime for RealRuntime<'_, '_> {
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .status()?;
-            if !status.success() {
+            // 1056 ERROR_SERVICE_ALREADY_RUNNING: e.g. a resumed repair whose
+            // earlier start succeeded; the health check that follows decides.
+            if !status.success() && status.code() != Some(1056) {
                 return Err(blocked(
                     "MariaDB service could not be started; service control requires administrator rights. Resume storage repair to retry startup",
                 ));

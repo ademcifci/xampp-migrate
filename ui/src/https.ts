@@ -177,12 +177,12 @@ export function initHttps(host: HttpsHost): Https {
   }
 
   /** Disables the screen's controls while a call runs. */
-  function setBusy(next: boolean, label = "") {
+  function setBusy(next: boolean, label = ""): boolean {
     if (next) {
-      if (busy) return;
+      if (busy) return true;
       if (!tryBeginOperation()) {
         reportAppError("An operation is already running. Wait for it to finish or cancel it.");
-        return;
+        return false;
       }
     } else if (busy) {
       endOperation();
@@ -199,6 +199,7 @@ export function initHttps(host: HttpsHost): Https {
     });
     $("https-job-row").hidden = !next;
     $("https-job-progress").textContent = label;
+    return true;
   }
 
   function onProgress(message: string) {
@@ -487,7 +488,7 @@ export function initHttps(host: HttpsHost): Https {
   }
 
   async function apply(typedPath: string) {
-    setBusy(true, "Setting up HTTPS…");
+    if (!setBusy(true, "Setting up HTTPS…")) return;
     let report: ApplyReport;
     try {
       report = await invoke<ApplyReport>("https_apply", { names: plan!.names, scope: scope(), typedPath });
@@ -506,7 +507,7 @@ export function initHttps(host: HttpsHost): Https {
     if (report.left_alone.length) summaryRow(dl, "Left as they are", report.left_alone.join("; "));
     $("https-done-lead").textContent = report.trusted
       ? `Done. Apache serves the new certificate, and Windows trusts it for ${SCOPE_TEXT[report.scope]}.`
-      : "Apache is serving the new certificate, but Windows does not trust it yet. Browsers will still show a security warning until trust succeeds.";
+      : "Apache is serving the new certificate, but Windows doesn't trust it yet, so browsers will still show a security warning.";
     $("https-done-trust").hidden = report.trusted;
     const trustDetail = report.trust_error?.trim()
       ? report.trust_error
@@ -525,7 +526,7 @@ export function initHttps(host: HttpsHost): Https {
   }
 
   async function remove(typedPath: string) {
-    setBusy(true, "Removing the certificate…");
+    if (!setBusy(true, "Removing the certificate…")) return;
     let report: RemoveReport;
     try {
       report = await invoke<RemoveReport>("https_remove", { typedPath });
@@ -553,7 +554,7 @@ export function initHttps(host: HttpsHost): Https {
 
   async function trustAgain(from: "overview" | "done") {
     const s = from === "overview" ? (status?.state?.scope ?? scope()) : scope();
-    setBusy(true, "Asking Windows to trust it…");
+    if (!setBusy(true, "Asking Windows to trust it…")) return;
     try {
       await invoke("https_trust", { scope: s });
     } catch (e) {

@@ -297,12 +297,12 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
 
   /** Disables the page's controls while a call runs. Only controls this
    *  disabled are re-enabled after, so permanently disabled ones stay so. */
-  function setBusy(next: boolean, label = "", cancellable = true) {
+  function setBusy(next: boolean, label = "", cancellable = true): boolean {
     if (next) {
-      if (busy) return;
+      if (busy) return true;
       if (!tryBeginOperation()) {
         reportAppError("Wait for the current step to finish.");
-        return;
+        return false;
       }
     } else if (busy) {
       endOperation();
@@ -335,6 +335,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
       $("ap-job-row").hidden = true;
     }
     updateFooter();
+    return true;
   }
 
   function onProgress(message: string) {
@@ -415,7 +416,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     i.work_root = field("ap-work-root").value.trim();
     i.rollback_root = field("ap-rollback-root").value.trim();
     try {
-      setBusy(true, "Checking the folders…", false);
+      if (!setBusy(true, "Checking the folders…", false)) return false;
       await invoke<string[]>("autopilot_validate_inputs", { inputs: i });
     } catch (e) {
       setBusy(false);
@@ -476,10 +477,10 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
   // ---- page 4: database --------------------------------------------------
 
   async function testConnection() {
+    if (!setBusy(true, "Connecting to MariaDB…", false)) return;
     dbPassword = field("ap-db-password").value;
     const result = $("ap-db-result");
     result.textContent = "";
-    setBusy(true, "Connecting to MariaDB…", false);
     try {
       const dbs = await invoke<string[]>("autopilot_list_databases", {
         productionRoot: current().production_root,
@@ -624,12 +625,12 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
   // ---- page 6: pre-flight ------------------------------------------------
 
   async function runChecks() {
+    if (!setBusy(true, "Running the checks…")) return;
     preflight = null;
     $("ap-checks").replaceChildren();
     $("ap-checks-summary").textContent = "";
     $("ap-ack-row").hidden = true;
     field("ap-ack").checked = false;
-    setBusy(true, "Running the checks…");
     try {
       preflight = await invoke<PreflightResult>("autopilot_preflight", {
         inputs: current(),
@@ -745,7 +746,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
 
   /** Runs a preparation call, then shows where the run ended up. */
   async function runPreparation(call: () => Promise<AutopilotRun>) {
-    setBusy(true, "Starting…");
+    if (!setBusy(true, "Starting…")) return;
     try {
       await loadTaskTitles();
       if (page !== "preparing") showPage("preparing");
@@ -1060,7 +1061,13 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
 
   /** Runs a rehearsal or the upgrade, then shows how it ended. */
   async function runCutover(call: () => Promise<AutopilotRun>, rehearsal: boolean) {
-    await loadCutoverTitles();
+    if (!setBusy(true, rehearsal ? "Starting the rehearsal…" : "Starting the upgrade…")) return;
+    try {
+      await loadCutoverTitles();
+    } catch (e) {
+      setBusy(false);
+      throw e;
+    }
     const startedAt = Date.now();
     if (run) run.cutover = freshCutover(rehearsal);
     showPage("upgrading");
@@ -1071,7 +1078,6 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     $("ap-cutover-outcome").hidden = true;
     currentTaskIndex = -1;
     renderCutoverTasks();
-    setBusy(true, rehearsal ? "Starting the rehearsal…" : "Starting the upgrade…");
     let error: string | null = null;
     try {
       run = await call();
@@ -1109,9 +1115,9 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
       { title: "Put your old XAMPP back?", kind: "warning", okLabel: "Put it back", cancelLabel: "Cancel" },
     );
     if (!ok) return;
+    if (!setBusy(true, "Putting your old XAMPP back…", false)) return;
     field("ap-recover-path").value = "";
     $("ap-cutover-outcome").hidden = true;
-    setBusy(true, "Putting your old XAMPP back…", false);
     let error: string | null = null;
     try {
       run = await invoke<AutopilotRun>("autopilot_recover", { typedPath: typed });
@@ -1167,7 +1173,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
       );
       if (!ok) return;
     }
-    setBusy(true, deleteOld ? "Deleting the old install…" : "Finalizing…", false);
+    if (!setBusy(true, deleteOld ? "Deleting the old install…" : "Finalizing…", false)) return;
     const typedPath = deleteOld ? field("ap-finalize-path").value : undefined;
     if (deleteOld) field("ap-finalize-path").value = "";
     try {
@@ -1337,7 +1343,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
   });
 
   button("ap-versions-online").addEventListener("click", async () => {
-    setBusy(true, "Checking for XAMPP releases online…", false);
+    if (!setBusy(true, "Checking for XAMPP releases online…", false)) return;
     try {
       await loadVersions(true);
     } catch (e) {
@@ -1366,7 +1372,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
       if (!okMd5) return;
       withoutFeedMd5 = true;
     }
-    setBusy(true, `Downloading XAMPP ${version}…`);
+    if (!setBusy(true, `Downloading XAMPP ${version}…`)) return;
     try {
       await invoke("pin_release_cmd", { version, approve: true, withoutFeedMd5 });
       await loadVersions(true);
@@ -1390,10 +1396,14 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
   });
 
   button("ap-cancel").addEventListener("click", async () => {
-    button("ap-cancel").disabled = true;
+    const cancelBtn = button("ap-cancel");
+    cancelBtn.disabled = true;
     const asked = await invoke<boolean>("cancel_job");
     jobMessage = asked ? "Cancelling… (stops at the next safe point)" : "Nothing to cancel";
     renderJobProgress();
+    if (!asked && busy) {
+      cancelBtn.disabled = false;
+    }
   });
 
   button("ap-retry").addEventListener("click", () => {

@@ -325,12 +325,12 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
 
   /** Disables the page's controls while a call runs. Only controls this
    *  disabled are re-enabled after, so permanently disabled ones stay so. */
-  function setBusy(next: boolean, label = "", cancellable = true) {
+  function setBusy(next: boolean, label = "", cancellable = true): boolean {
     if (next) {
-      if (busy) return;
+      if (busy) return true;
       if (!tryBeginOperation()) {
         reportAppError("An operation is already running. Wait for it to finish or cancel it.");
-        return;
+        return false;
       }
     } else if (busy) {
       endOperation();
@@ -360,6 +360,7 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
       window.clearInterval(jobTimer);
       $("php-job-row").hidden = true;
     }
+    return true;
   }
 
   function onProgress(message: string) {
@@ -542,8 +543,8 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
   }
 
   async function loadVersions() {
+    if (!setBusy(true, "Checking windows.php.net…", false)) return;
     $("php-versions-status").textContent = "Checking windows.php.net for the current builds…";
-    setBusy(true, "Checking windows.php.net…", false);
     try {
       const result = await invoke<{ choices: VersionChoice[]; online_error: string | null }>(
         "php_list_versions",
@@ -591,7 +592,7 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
         { title: "Download this version?", kind: "info", okLabel: "Download", cancelLabel: "Cancel" },
       );
       if (!ok) return;
-      setBusy(true, `Downloading PHP ${choice.version}…`);
+      if (!setBusy(true, `Downloading PHP ${choice.version}…`)) return;
       try {
         await invoke("php_pin_release", { version: choice.version });
         choice.pinned = true;
@@ -705,6 +706,7 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
   }
 
   async function runPrepare(version: string) {
+    if (!setBusy(true, `Preparing PHP ${version}…`)) return;
     selected = version;
     prepared = null;
     showPage("prepare");
@@ -715,7 +717,6 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
     $("php-prepare-outcome").textContent = "";
     button("php-to-confirm").hidden = true;
     button("php-prepare-again").hidden = true;
-    setBusy(true, `Preparing PHP ${version}…`);
     let outcome: string;
     try {
       prepared = await invoke<PrepareReport>("php_prepare", { version });
@@ -812,6 +813,7 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
       { title: "Switch PHP now?", kind: "warning", okLabel: "Switch now", cancelLabel: "Cancel" },
     );
     if (!ok) return;
+    if (!setBusy(true, "Starting the switch…")) return;
     const typedPath = field("php-confirm-path").value;
     field("php-confirm-path").value = "";
     const autoRollback = field("php-auto-rollback").checked;
@@ -819,7 +821,6 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
     showPage("switching");
     $("php-switch-ponr").hidden = true;
     $("php-switch-outcome").hidden = true;
-    setBusy(true, "Starting the switch…");
     let error: string | null = null;
     try {
       lastSwitch = await invoke<SwitchReport>("php_switch", { version: selected, typedPath, autoRollback });
@@ -919,9 +920,9 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
       { title: "Put my old PHP back?", kind: "warning", okLabel: "Put it back", cancelLabel: "Cancel" },
     );
     if (!ok) return;
+    if (!setBusy(true, `Putting PHP ${j.from_version} back…`, false)) return;
     const typedPath = field("php-rollback-path").value;
     field("php-rollback-path").value = "";
-    setBusy(true, `Putting PHP ${j.from_version} back…`, false);
     try {
       await invoke<SwitchJournal>("php_rollback", { typedPath });
       lastSwitch = null;
@@ -952,7 +953,7 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
       );
       if (!ok) return;
     }
-    setBusy(true, "Finalizing…", false);
+    if (!setBusy(true, "Finalizing…", false)) return;
     let result: FinalizeReport;
     const typedPath = deleteOld ? field("php-finalize-path").value : undefined;
     if (deleteOld) field("php-finalize-path").value = "";
@@ -1018,10 +1019,14 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
     void runCheck();
   });
   button("php-cancel").addEventListener("click", async () => {
-    button("php-cancel").disabled = true;
+    const cancelBtn = button("php-cancel");
+    cancelBtn.disabled = true;
     const asked = await invoke<boolean>("cancel_job");
     jobMessage = asked ? "Cancelling… (stops at the next safe point)" : "Nothing to cancel";
     renderJobProgress();
+    if (!asked && busy) {
+      cancelBtn.disabled = false;
+    }
   });
 
   return {

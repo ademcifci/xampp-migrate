@@ -126,10 +126,11 @@ pub fn final_path(path: &Path) -> io::Result<PathBuf> {
         }
         if len < size {
             let s = String::from_utf16_lossy(&buf[..len as usize]);
-            let stripped = s
-                .strip_prefix(r"\\?\")
-                .or_else(|| s.strip_prefix(r"\\?\UNC\"))
-                .unwrap_or(&s);
+            // The longer UNC prefix first; it would otherwise match `\\?\`.
+            let stripped = match s.strip_prefix(r"\\?\UNC\") {
+                Some(share) => format!(r"\\{share}"),
+                None => s.strip_prefix(r"\\?\").unwrap_or(&s).to_string(),
+            };
             return Ok(PathBuf::from(stripped.to_lowercase()));
         }
         size = len + 1;

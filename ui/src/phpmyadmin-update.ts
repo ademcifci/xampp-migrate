@@ -80,12 +80,14 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     dd.textContent = value;
     $("phpmyadmin-summary").append(dt, dd);
   }
-  function setBusy(value: boolean) {
+  function setBusy(value: boolean): boolean {
     if (value) {
-      if (busy) return;
+      if (busy) return true;
       if (!tryBeginOperation()) {
+        // Callers set `working` first; nothing of this screen's is running.
+        working = false;
         reportAppError("An operation is already running. Wait for it to finish or cancel it.");
-        return;
+        return false;
       }
     } else if (busy) {
       endOperation();
@@ -121,6 +123,7 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     $("phpmyadmin-cancel").hidden = !working;
     ($("phpmyadmin-cancel") as HTMLButtonElement).disabled = false;
     if (!value) reveal(!$("phpmyadmin-error").hidden ? $("phpmyadmin-error") : completionTarget ?? $("phpmyadmin-status"));
+    return true;
   }
   function error(message: string) {
     $("phpmyadmin-error").textContent = message;
@@ -194,9 +197,9 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     if (busy) return;
     const current = generation;
     working = true;
+    if (!setBusy(true)) return;
     $("phpmyadmin-prepare-review").hidden = true;
     ($("phpmyadmin-storage-password") as HTMLInputElement).value = "";
-    setBusy(true);
     $("phpmyadmin-error").hidden = true;
     $("phpmyadmin-status").textContent = pinned ? "Verifying and extracting phpMyAdmin…" : "Verifying the official phpMyAdmin release…";
     try {
@@ -264,6 +267,8 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
   }
   async function prepareFiles(version: string) {
     if (busy || !canPrepare) return;
+    working = true;
+    if (!setBusy(true)) return;
     const current = generation;
     preparedVersion = null;
     preparationEligible = false; storagePassed = null;
@@ -278,8 +283,6 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     const fixRetiredSettings = ($("phpmyadmin-fix-retired-settings") as HTMLInputElement).checked;
     const offline = ($("phpmyadmin-offline") as HTMLInputElement).checked;
     const allowUnsupportedPhp = !$("phpmyadmin-unsupported-option").hidden && ($("phpmyadmin-allow-unsupported") as HTMLInputElement).checked;
-    working = true;
-    setBusy(true);
     $("phpmyadmin-error").hidden = true;
     $("phpmyadmin-prepare-review").hidden = true;
     $("phpmyadmin-status").textContent = "Preparing phpMyAdmin files in the work folder…";
@@ -301,6 +304,7 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
   }
   async function check() {
     if (busy || repairPending) return;
+    if (!setBusy(true)) return;
     const current = ++generation;
     canPrepare = false;
     $("phpmyadmin-storage-repair").hidden = true;
@@ -317,7 +321,6 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     ($("phpmyadmin-skip-login") as HTMLInputElement).checked = false;
     ($("phpmyadmin-schema-reviewed") as HTMLInputElement).checked = false;
     $("phpmyadmin-prepare-review").hidden = true;
-    setBusy(true);
     $("phpmyadmin-error").hidden = true;
     $("phpmyadmin-summary").replaceChildren();
     $("phpmyadmin-findings").replaceChildren();
@@ -341,7 +344,7 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     const current = generation;
     const version = preparedVersion;
     working = true;
-    setBusy(true);
+    if (!setBusy(true)) return;
     $("phpmyadmin-error").hidden = true;
     $("phpmyadmin-web-result").hidden = true;
     $("phpmyadmin-status").textContent = "Checking the release login page on temporary Apache…";
@@ -415,7 +418,8 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
   }
   async function lifecycleJob(label: string, action: () => Promise<unknown>) {
     if (busy) return;
-    working = true; uncancellable = false; setBusy(true);
+    working = true; uncancellable = false;
+    if (!setBusy(true)) return;
     $("phpmyadmin-error").hidden = true; $("phpmyadmin-status").textContent = label;
     try { await action(); }
     catch (e) { error(String(e)); $("phpmyadmin-status").textContent = "The operation did not finish. Review the result and recovery state."; }
@@ -491,12 +495,12 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     if (busy || !preparedVersion) return;
     const current = generation;
     const version = preparedVersion;
+    working = true;
+    if (!setBusy(true)) return;
     const input = $("phpmyadmin-storage-password") as HTMLInputElement;
     const rootPassword = input.value || null;
     input.value = "";
     storagePassed = null;
-    working = true;
-    setBusy(true);
     $("phpmyadmin-error").hidden = true;
     const result = $("phpmyadmin-storage-result");
     result.hidden = true;
@@ -633,16 +637,27 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
   });
   $("phpmyadmin-cancel").addEventListener("click", async () => {
     if (uncancellable) return;
-    ($("phpmyadmin-cancel") as HTMLButtonElement).disabled = true;
+    const cancelBtn = $("phpmyadmin-cancel") as HTMLButtonElement;
+    cancelBtn.disabled = true;
     try {
       const asked = await invoke<boolean>("cancel_job");
-      $("phpmyadmin-status").textContent = asked ? "Cancelling at the next safe point…" : "The operation has already finished.";
-    } catch (e) { error(String(e)); }
+      $("phpmyadmin-status").textContent = asked
+        ? "Cancelling at the next safe point…"
+        : "The operation has already finished.";
+      if (!asked && busy) {
+        cancelBtn.disabled = false;
+      }
+    } catch (e) {
+      error(String(e));
+      if (busy) {
+        cancelBtn.disabled = false;
+      }
+    }
   });
   $("phpmyadmin-refresh-releases").addEventListener("click", async () => {
     if (busy) return;
     const current = generation;
-    setBusy(true);
+    if (!setBusy(true)) return;
     $("phpmyadmin-status").textContent = "Refreshing available releases…";
     $("phpmyadmin-error").hidden = true;
     try { await releases(true, current); }

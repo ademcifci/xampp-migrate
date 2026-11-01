@@ -425,7 +425,9 @@ function setBusy(next: boolean, label = "") {
     jobStartedAt = Date.now();
     jobMessage = label || "Working…";
     $("job-row").hidden = false;
-    $("btn-cancel-job").hidden = false;
+    // Some Advanced actions aren't cancellable jobs; Cancel appears with the
+    // first worker progress event (onJobProgress), when cancel_job can act.
+    $("btn-cancel-job").hidden = true;
     renderJobProgress();
     jobTimer = window.setInterval(() => {
       if (!$("job-row").hidden) renderJobProgress();
@@ -437,8 +439,6 @@ function setBusy(next: boolean, label = "") {
   setFormControlsDisabled(next);
   document.querySelectorAll("button").forEach((b) => {
     const id = (b as HTMLButtonElement).id;
-    if (id === "tab-compat-wizard") return;
-    if (id === "tab-compat-backup") return;
     if (id === "btn-cancel-job") return;
     if (id === "open-diagnostic-logs") return;
     if (id === "work-root-lock-refresh") return;
@@ -1394,12 +1394,16 @@ function wireActions() {
   });
 
   $("btn-cancel-job").addEventListener("click", async () => {
-    ($("btn-cancel-job") as HTMLButtonElement).disabled = true;
+    const cancelBtn = $("btn-cancel-job") as HTMLButtonElement;
+    cancelBtn.disabled = true;
     const asked = await invoke<boolean>("cancel_job");
     jobMessage = asked
       ? "Cancelling… (finishes the current safe point first)"
       : "Nothing to cancel";
     renderJobProgress();
+    if (!asked && busy) {
+      cancelBtn.disabled = false;
+    }
   });
 
   $("btn-authorize").addEventListener("click", async () => {
@@ -1487,37 +1491,85 @@ listen<string>("job-progress", (e) => {
   sites.onProgress(e.payload);
 }).catch((e) => {
   console.error("Job progress events unavailable", e);
-  reportAppError("Progress updates are unavailable; cancel may not work until you restart the app.");
+  reportAppError("Progress updates are unavailable; cancel may not work until you restart the app.", true);
 });
 showMode("choose", false);
 
-// An automatic run in the work folder opens straight to where it stopped.
-invoke<AutopilotRun | null>("autopilot_get_run")
-  .then(async (run) => {
-    if (!run) return;
-    showMode("auto");
-    await autopilot.openRun(run);
-  })
-  .catch((e) => reportRefreshError("Could not resume automatic upgrade", e));
+async function confirmResume(title: string, message: string): Promise<boolean> {
+  return ask(message, {
+    title,
+    kind: "info",
+    okLabel: "Resume",
+    cancelLabel: "Stay on menu",
+  });
+}
 
-// So does a PHP switch that's unfinished or waiting to be finalized
-// (including after Restart as administrator from its rollback).
-invoke<PhpUpdateStatus>("php_update_status")
-  .then(async (status) => {
-    const step = status.journal?.step;
-    if (!step || step === "rolled_back" || !$("auto-app").hidden) return;
-    showMode("php", false);
-    await phpUpdate.enter();
-  })
-  .catch((e) => reportRefreshError("Could not open PHP update mode", e));
+/** Offer to reopen an in-progress flow; never jumps modes without confirmation. */
+async function offerResumeOnLaunch() {
+  // The PHP and phpMyAdmin checks need a saved XAMPP folder; before one is
+  // set (first launch) their errors just mean there's nothing to resume.
+  const settings = await invoke<AppSettings | null>("get_settings").catch(() => null);
+  const hasXamppRoot = Boolean(settings?.xampp_root?.trim());
 
-invoke<{ journal: { step: string } | null; error: string | null } | null>("phpmyadmin_status")
-  .then(async (status) => {
-    if (!status || (!status.journal && !status.error) || !$("auto-app").hidden || !$("php-app").hidden) return;
-    showMode("phpmyadmin", false);
-    await phpMyAdminUpdate.enter();
-  })
-  .catch((e) => reportRefreshError("Could not open phpMyAdmin update mode", e));
+  try {
+    const run = await invoke<AutopilotRun | null>("autopilot_get_run");
+    if (run) {
+      const ok = await confirmResume(
+        "Resume automatic upgrade?",
+        "An automatic upgrade was started in this work folder and has not finished. Open it where you left off?",
+      );
+      if (ok) {
+        showMode("auto");
+        await autopilot.openRun(run);
+        return;
+      }
+    }
+  } catch (e) {
+    reportRefreshError("Could not check for an automatic upgrade to resume", e);
+  }
+
+  if (!$("auto-app").hidden) return;
+
+  try {
+    const status = await invoke<PhpUpdateStatus>("php_update_status");
+    const step = status?.journal?.step;
+    if (step && step !== "rolled_back") {
+      const ok = await confirmResume(
+        "Resume PHP update?",
+        "A PHP update on your XAMPP install is unfinished or waiting to be finalized. Open the PHP update screen?",
+      );
+      if (ok) {
+        showMode("php", false);
+        await phpUpdate.enter();
+        return;
+      }
+    }
+  } catch (e) {
+    if (hasXamppRoot) reportRefreshError("Could not check for a PHP update to resume", e);
+  }
+
+  if (!$("auto-app").hidden || !$("php-app").hidden) return;
+
+  try {
+    const status = await invoke<{ journal: { step: string } | null; error: string | null } | null>(
+      "phpmyadmin_status",
+    );
+    if (status && (status.journal || status.error)) {
+      const ok = await confirmResume(
+        "Resume phpMyAdmin update?",
+        "A phpMyAdmin update is unfinished or needs recovery. Open the phpMyAdmin update screen?",
+      );
+      if (ok) {
+        showMode("phpmyadmin", false);
+        await phpMyAdminUpdate.enter();
+      }
+    }
+  } catch (e) {
+    if (hasXamppRoot) reportRefreshError("Could not check for a phpMyAdmin update to resume", e);
+  }
+}
+
+void offerResumeOnLaunch();
 
 loadSettings()
   .then(async () => {

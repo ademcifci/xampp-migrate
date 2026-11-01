@@ -4,6 +4,9 @@ let depth = 0;
 export function tryBeginOperation(): boolean {
   if (depth > 0) return false;
   depth += 1;
+  // A new operation makes earlier errors stale; sticky ones describe a lasting condition.
+  const el = document.getElementById("app-global-error");
+  if (el && !el.dataset.sticky) reportAppError("");
   return true;
 }
 
@@ -11,15 +14,18 @@ export function endOperation(): void {
   depth = Math.max(0, depth - 1);
 }
 
-export function reportAppError(message: string): void {
+export function reportAppError(message: string, sticky = false): void {
   const el = document.getElementById("app-global-error");
   if (!el) return;
   const trimmed = message.trim();
   if (!trimmed) {
     el.hidden = true;
     el.textContent = "";
+    delete el.dataset.sticky;
     return;
   }
   el.textContent = trimmed;
   el.hidden = false;
+  if (sticky) el.dataset.sticky = "1";
+  else delete el.dataset.sticky;
 }

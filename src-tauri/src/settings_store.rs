@@ -36,7 +36,22 @@ pub fn load(work_root: &str) -> Option<AppSettings> {
         return None;
     }
     let raw = std::fs::read_to_string(&path).ok()?;
-    serde_json::from_str(&raw).ok()
+    let mut settings: AppSettings = serde_json::from_str(&raw).ok()?;
+    // Production opt-ins live in memory only, even if the file was edited.
+    settings.allow_production_cutover = false;
+    settings.allow_production_readonly_access = false;
+    Some(settings)
+}
+
+/// Settings exactly as written to disk: without the in-memory-only
+/// production opt-ins.
+fn persisted_json(settings: &AppSettings) -> Result<String, String> {
+    let mut value = serde_json::to_value(settings).map_err(|e| e.to_string())?;
+    if let Some(map) = value.as_object_mut() {
+        map.remove("allow_production_cutover");
+        map.remove("allow_production_readonly_access");
+    }
+    serde_json::to_string_pretty(&value).map_err(|e| e.to_string())
 }
 
 /// Loads saved UI settings, or creates and persists defaults for a new work root
@@ -63,7 +78,41 @@ pub fn save(work_root: &str, settings: &AppSettings) -> Result<(), String> {
     }
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let path = dir.join(FILE_NAME);
-    let json = serde_json::to_string_pretty(settings).map_err(|e| e.to_string())?;
+    let json = persisted_json(settings)?;
     xampp_toolbox::safety_io::atomic_write(&path, json.as_bytes()).map_err(|e| e.to_string())?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn production_opt_ins_are_never_written_or_reloaded() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("xampp-toolbox-settings-{nanos}"));
+        let work = dir.to_string_lossy().to_string();
+        let settings = AppSettings {
+            work_root: work.clone(),
+            allow_production_cutover: true,
+            allow_production_readonly_access: true,
+            ..Default::default()
+        };
+        save(&work, &settings).unwrap();
+        let raw = std::fs::read_to_string(dir.join(FILE_NAME)).unwrap();
+        assert!(!raw.contains("allow_production"), "{raw}");
+
+        // A hand-edited file can't turn them on either.
+        std::fs::write(dir.join(FILE_NAME), raw.replacen('{', r#"{"allow_production_cutover": true, "allow_production_readonly_access": true,"#, 1)).unwrap();
+        let loaded = load(&work).unwrap();
+        assert!(!loaded.allow_production_cutover && !loaded.allow_production_readonly_access);
+
+        // The UI still receives them while the app runs.
+        let ipc = serde_json::to_value(&settings).unwrap();
+        assert_eq!(ipc["allow_production_cutover"], true);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

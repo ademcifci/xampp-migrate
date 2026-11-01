@@ -10,12 +10,27 @@ Short reference for running upgrades safely. For the full automatic flow see [AU
 
 Only one process should mutate a work-root at a time. While an **automatic upgrade** holds `autopilot-run.lock`, or a **cutover wizard** step holds `cutover-wizard-session.lock`, other backup/stage/wizard commands on that work-root are refused with a clear error. Stale locks (dead PID) are removed automatically.
 
+### Why “another operation is running” can come from several places
+
+The desktop app and CLI stack several independent guards; the message is the same symptom but the fix differs:
+
+| Layer | What it does |
+|-------|----------------|
+| **UI operation lock** | One long-running action at a time across modes (Advanced, Automatic, component updates, Local HTTPS, Local domains). |
+| **Backend `current_job`** | The Tauri worker running backup/stage/wizard/etc.; **Cancel** sets a flag read at safe points (work past a point of no return ignores cancel). |
+| **Work-root lock files** | `autopilot-run.lock` and `cutover-wizard-session.lock` under the work folder — block a second **process** (or a conflicting mode) from mutating that work-root. |
+| **Global mutex** | `Global\XamppMigrate-{hash}` — one per normalized folder: mutating library calls lock the work folder and, when they touch it, the XAMPP folder too, machine-wide (CLI + GUI share these). |
+
+Use **Advanced → work-root lock panel** (or wait for the other window) when lock files name a live PID. Use **Cancel** when the same window still shows progress. Do not delete lock files while another xampp-toolbox window may be running.
+
+On launch, the app **asks** before reopening an unfinished automatic upgrade or component update; choose **Stay on menu** to pick a different mode.
+
 ## Authorizing production changes
 
 | Path | What you need |
 |------|----------------|
 | **CLI** | `allow_production_cutover` / read flags in settings **and** `XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1` / `XAMPP_TOOLBOX_ALLOW_PRODUCTION_READS=1` |
-| **Advanced GUI** | Restart as administrator, type the production path to authorize (in memory only; covers wizard steps, component updates, and local domains for that install) |
+| **Advanced GUI** | Restart as administrator, type the production path to authorize (in memory only; covers wizard steps, component updates, and local domains for that install). The **Allow production cutover** / **Allow reading production** checkboxes are **not saved** (they last until the app closes) — after restart you must enable them again (and set env vars for the checkbox path) so live writes cannot stay enabled by accident. |
 | **Automatic upgrade (page 9)** | Administrator + typed path per live cutover attempt (not stored in app state) |
 
 ## First live automatic cutover (M6)

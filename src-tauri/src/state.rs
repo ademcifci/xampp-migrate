@@ -41,13 +41,14 @@ pub struct AppSettings {
     #[serde(default)]
     pub preserve_promote_acls: bool,
     /// Must also set env XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1 to mutate production paths.
-    /// Never persisted to disk (see settings_store::save) so a restart always
-    /// requires fresh opt-in rather than silently reloading "writes enabled".
-    #[serde(default, skip_serializing)]
+    /// Sent to the UI (so a settings reload keeps the checkbox) but never
+    /// persisted: settings_store strips it on save and clears it on load, so a
+    /// restart always requires fresh opt-in rather than reloading "writes enabled".
+    #[serde(default)]
     pub allow_production_cutover: bool,
     /// Cold DB snapshot + httpd -t; optional env XAMPP_TOOLBOX_ALLOW_PRODUCTION_READS=1.
     /// Never persisted to disk — see allow_production_cutover above.
-    #[serde(default, skip_serializing)]
+    #[serde(default)]
     pub allow_production_readonly_access: bool,
 }
 
