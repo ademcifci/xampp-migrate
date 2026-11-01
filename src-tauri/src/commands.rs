@@ -1,10 +1,10 @@
 use serde::Serialize;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{AppHandle, Emitter, Manager, State};
-use xampp_toolbox::jobs::{with_job, JobControl};
 use tauri_plugin_dialog::DialogExt;
+use xampp_toolbox::jobs::{with_job, JobControl};
 
 use crate::settings_store;
 use crate::state::{AppSettings, AppState};
@@ -42,6 +42,55 @@ pub(crate) fn map_err(e: xampp_toolbox::MigrateError) -> String {
     e.to_string()
 }
 
+static ELEVATED_RELAUNCH_NOTICE: AtomicBool = AtomicBool::new(false);
+
+pub fn note_elevated_relaunch_arg() {
+    if std::env::args().any(|a| a == "--elevated-relaunch") {
+        ELEVATED_RELAUNCH_NOTICE.store(true, Ordering::SeqCst);
+    }
+}
+
+#[tauri::command]
+pub fn take_elevated_relaunch_notice() -> bool {
+    ELEVATED_RELAUNCH_NOTICE.swap(false, Ordering::SeqCst)
+}
+
+const EXPLICIT_XAMPP_ROOT_MSG: &str = "Set the XAMPP root folder in settings (Browse or Detect) and save before changing production. \
+    Auto-detect is not used for live production changes when the folder is left blank.";
+
+/// Production mutations in the GUI always use the saved XAMPP root, never silent auto-detect.
+pub(crate) fn explicit_xampp_root_setting(state: &AppState) -> Result<PathBuf, String> {
+    let s = state.lock_settings();
+    let raw = s
+        .xampp_root
+        .as_ref()
+        .map(|p| p.trim())
+        .filter(|p| !p.is_empty())
+        .ok_or_else(|| EXPLICIT_XAMPP_ROOT_MSG.to_string())?;
+    let path = PathBuf::from(raw);
+    if !xampp_toolbox::discover::is_probable_xampp(&path) {
+        return Err(format!(
+            "{} doesn't look like an XAMPP folder (no Apache, MariaDB, or PHP in it)",
+            path.display()
+        ));
+    }
+    Ok(path)
+}
+
+fn install_root_matches_explicit_setting(state: &AppState, install_root: &Path) -> Result<(), String> {
+    let explicit = explicit_xampp_root_setting(state)?;
+    let a = xampp_toolbox::safety_io::normalized(&explicit).map_err(|e| e.to_string())?;
+    let b = xampp_toolbox::safety_io::normalized(install_root).map_err(|e| e.to_string())?;
+    if a != b {
+        return Err(format!(
+            "the install folder for this action ({}) does not match the XAMPP root in settings ({})",
+            install_root.display(),
+            explicit.display()
+        ));
+    }
+    Ok(())
+}
+
 pub const JOB_PROGRESS_EVENT: &str = "job-progress";
 
 /// Runs `f` on a blocking worker as the app's current job: progress is
@@ -60,14 +109,14 @@ pub(crate) async fn run_job<T: Send + 'static>(
     })));
     let flag = ctrl.cancel_flag();
     {
-        let mut current = state.current_job.lock().unwrap();
+        let mut current = state.lock_current_job();
         if current.is_some() { return Err("another operation is already running".into()); }
         *current = Some(flag.clone());
     }
     let result = tauri::async_runtime::spawn_blocking(move || with_job(ctrl, f))
         .await
         .map_err(|e| e.to_string());
-    let mut current = state.current_job.lock().unwrap();
+    let mut current = state.lock_current_job();
     if current.as_ref().is_some_and(|c| Arc::ptr_eq(c, &flag)) {
         *current = None;
     }
@@ -93,7 +142,7 @@ pub(crate) async fn off_ui_thread<T: Send + 'static>(
 }
 
 pub(crate) fn require_no_background_job(state: &AppState) -> Result<(), String> {
-    if state.current_job.lock().unwrap().is_some() {
+    if state.lock_current_job().is_some() {
         return Err("another operation is already running; wait for it to finish or cancel it".into());
     }
     Ok(())
@@ -104,7 +153,7 @@ pub(crate) fn require_no_background_job(state: &AppState) -> Result<(), String> 
 #[tauri::command]
 pub fn cancel_job(state: State<AppState>) -> bool {
     xampp_toolbox::diagnostics::record("cancel_requested", "job", "Cancellation requested; protected changes may run to completion");
-    match state.current_job.lock().unwrap().as_ref() {
+    match state.lock_current_job().as_ref() {
         Some(flag) => {
             flag.store(true, Ordering::SeqCst);
             true
@@ -166,7 +215,7 @@ fn resolve_backup_dir(work_root: &Path, backup_path: Option<String>) -> Result<P
 }
 
 fn cutover_opts(state: &AppState) -> Result<CutoverOptions, String> {
-    let s = state.settings.lock().unwrap().clone();
+    let s = state.lock_settings().clone();
     let production = production_root(state)?;
     let rollback =
         xampp_toolbox::resolve_rollback_root(Path::new(&s.rollback_root), &production).map_err(map_err)?;
@@ -180,17 +229,34 @@ fn cutover_opts(state: &AppState) -> Result<CutoverOptions, String> {
 
 #[tauri::command]
 pub fn get_settings(state: State<AppState>) -> AppSettings {
-    state.settings.lock().unwrap().clone()
+    state.lock_settings().clone()
+}
+
+fn validate_staged_version(work_root: &str, version: &str) -> Result<(), String> {
+    let version = version.trim();
+    if version.is_empty() {
+        return Err("choose a staged XAMPP version in settings".into());
+    }
+    if xampp_toolbox::release::by_version(Path::new(work_root), version).is_none() {
+        return Err(format!(
+            "staged version \"{version}\" is not a built-in or pinned release for this work folder; \
+             refresh the version list or pin it before saving"
+        ));
+    }
+    Ok(())
 }
 
 #[tauri::command]
 pub fn set_settings(state: State<AppState>, settings: AppSettings) -> Result<(), String> {
     require_no_background_job(&state)?;
-    let previous = state.settings.lock().unwrap().clone();
-    *state.settings.lock().unwrap() = settings.clone();
-    *state.validated_autopilot_production.lock().unwrap() = None;
-    if xampp_root_setting_changed(&previous, &settings) {
-        *state.authorization.lock().unwrap() = None;
+    validate_staged_version(&settings.work_root, &settings.staged_version)?;
+    let previous = state.lock_settings().clone();
+    *state.lock_settings() = settings.clone();
+    *state.lock_validated_autopilot() = None;
+    if xampp_root_setting_changed(&previous, &settings)
+        || work_root_setting_changed(&previous, &settings)
+    {
+        *state.lock_authorization() = None;
     }
     settings_store::save(&settings.work_root, &settings)?;
     settings_store::save_last_work_root(&settings.work_root);
@@ -472,7 +538,7 @@ pub async fn run_rehearsal_cmd(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<GatesResult, String> {
-    let s = state.settings.lock().unwrap().clone();
+    let s = state.lock_settings().clone();
     let production = production_root(&state)?;
     run_job(app, &state, move || {
         let report = run_rehearsal(RehearseOptions {
@@ -493,7 +559,7 @@ pub async fn run_backup_cmd(
     state: State<'_, AppState>,
     db_password: Option<String>,
 ) -> Result<serde_json::Value, String> {
-    let s = state.settings.lock().unwrap().clone();
+    let s = state.lock_settings().clone();
     let xampp = state.xampp_root();
     run_job(app, &state, move || {
         let manifest = run_backup(BackupOptions {
@@ -561,7 +627,7 @@ pub async fn run_stage_cmd(
     backup_path: Option<String>,
     force: bool,
 ) -> Result<serde_json::Value, String> {
-    let s = state.settings.lock().unwrap().clone();
+    let s = state.lock_settings().clone();
     let backup = optional_path(backup_path);
     let archive = optional_path(Some(s.stage_archive_path.clone()));
     run_job(app, &state, move || {
@@ -627,7 +693,7 @@ pub async fn run_isolate_cmd(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<serde_json::Value, String> {
-    let s = state.settings.lock().unwrap().clone();
+    let s = state.lock_settings().clone();
     let prod = production_root(&state)?;
     run_job(app, &state, move || {
         let report = run_isolate(
@@ -646,7 +712,7 @@ pub async fn run_validate_cmd(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<serde_json::Value, String> {
-    let s = state.settings.lock().unwrap().clone();
+    let s = state.lock_settings().clone();
     let prod = production_root(&state)?;
     run_job(app, &state, move || {
         let report = run_validate(
@@ -665,7 +731,7 @@ pub async fn run_db_init_cmd(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<serde_json::Value, String> {
-    let s = state.settings.lock().unwrap().clone();
+    let s = state.lock_settings().clone();
     let prod = production_root(&state)?;
     run_job(app, &state, move || {
         let report = init_test_database(
@@ -684,7 +750,7 @@ pub async fn run_db_start_cmd(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<serde_json::Value, String> {
-    let s = state.settings.lock().unwrap().clone();
+    let s = state.lock_settings().clone();
     run_job(app, &state, move || {
         let pid = start_test_database(&PathBuf::from(&s.work_root), &s.staged_version).map_err(map_err)?;
         Ok(serde_json::json!({
@@ -700,7 +766,7 @@ pub async fn run_db_stop_cmd(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    let s = state.settings.lock().unwrap().clone();
+    let s = state.lock_settings().clone();
     run_job(app, &state, move || {
         stop_test_database(&PathBuf::from(&s.work_root), &s.staged_version).map_err(map_err)?;
         Ok(())
@@ -715,7 +781,7 @@ pub async fn run_db_import_cmd(
     backup_path: Option<String>,
     db_password: Option<String>,
 ) -> Result<serde_json::Value, String> {
-    let s = state.settings.lock().unwrap().clone();
+    let s = state.lock_settings().clone();
     let db_password = resolve_db_password(db_password);
     run_job(app, &state, move || {
         let work = PathBuf::from(&s.work_root);
@@ -736,7 +802,7 @@ pub async fn run_apache_smoke_cmd(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<serde_json::Value, String> {
-    let s = state.settings.lock().unwrap().clone();
+    let s = state.lock_settings().clone();
     run_job(app, &state, move || {
         let work = PathBuf::from(&s.work_root);
         let result = apache_smoke_test(&work, &s.staged_version).map_err(map_err)?;
@@ -755,7 +821,7 @@ pub async fn run_wordpress_scan(
     live: bool,
     db_password: Option<String>,
 ) -> Result<serde_json::Value, String> {
-    let s = state.settings.lock().unwrap().clone();
+    let s = state.lock_settings().clone();
     let xampp = state.xampp_root();
     let password = resolve_db_password(db_password);
     run_job(app, &state, move || {
@@ -782,7 +848,7 @@ pub async fn run_wordpress_readiness(
     site: Option<String>,
     db_password: Option<String>,
 ) -> Result<serde_json::Value, String> {
-    let s = state.settings.lock().unwrap().clone();
+    let s = state.lock_settings().clone();
     let db_password = resolve_db_password(db_password);
     run_job(app, &state, move || {
         let rows = rollout_readiness(
@@ -824,7 +890,7 @@ pub async fn run_wordpress_configure_db(
     if site.is_empty() {
         return Err("site folder name is required".to_string());
     }
-    let s = state.settings.lock().unwrap().clone();
+    let s = state.lock_settings().clone();
     let db_password = resolve_db_password(db_password);
     run_job(app, &state, move || {
         let report = configure_site_db(
@@ -851,7 +917,7 @@ pub async fn run_wordpress_prepare_http(
     if site.is_empty() {
         return Err("site folder name is required".to_string());
     }
-    let s = state.settings.lock().unwrap().clone();
+    let s = state.lock_settings().clone();
     run_job(app, &state, move || {
         let report = prepare_rollout_http(
             &PathBuf::from(&s.work_root),
@@ -870,7 +936,7 @@ pub async fn run_config_package(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<String, String> {
-    let s = state.settings.lock().unwrap().clone();
+    let s = state.lock_settings().clone();
     let prod = production_root(&state)?;
     run_job(app, &state, move || {
         let target = xampp_toolbox::default_config_target_root(&prod);
@@ -895,7 +961,7 @@ pub async fn run_service_backup(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<serde_json::Value, String> {
-    let s = state.settings.lock().unwrap().clone();
+    let s = state.lock_settings().clone();
     let work = state.work_root();
     let prod = production_root(&state).ok();
     run_job(app, &state, move || {
@@ -912,7 +978,7 @@ pub async fn run_prepare_cmd(
     state: State<'_, AppState>,
     backup_path: Option<String>,
 ) -> Result<serde_json::Value, String> {
-    let s = state.settings.lock().unwrap().clone();
+    let s = state.lock_settings().clone();
     let prod = production_root(&state)?;
     let backup = backup_path.and_then(|p| {
         let t = p.trim();
@@ -1012,8 +1078,8 @@ fn wizard_ctx_from_parts(
 }
 
 fn wizard_ctx(state: &AppState) -> WizardContext {
-    let s = state.settings.lock().unwrap().clone();
-    let authorization = state.authorization.lock().unwrap().clone();
+    let s = state.lock_settings().clone();
+    let authorization = state.lock_authorization().clone();
     wizard_ctx_from_parts(&s, authorization)
 }
 
@@ -1032,8 +1098,8 @@ pub(crate) fn resolve_production_authorization(
     if let Some(session) = load_session(work_root) {
         return ProductionAuthorization::by_confirmation(typed_path, &session).map_err(map_err);
     }
-    let prod = production_root(state)?;
-    let s = state.settings.lock().unwrap().clone();
+    let prod = explicit_xampp_root_setting(state)?;
+    let s = state.lock_settings().clone();
     let rollback =
         xampp_toolbox::resolve_rollback_root(Path::new(&s.rollback_root), &prod).map_err(map_err)?;
     ProductionAuthorization::by_confirmation_for_install(typed_path, &prod, &rollback).map_err(map_err)
@@ -1048,6 +1114,7 @@ pub(crate) fn component_allow_production_writes(
     typed_path: &str,
     install_root: &Path,
 ) -> Result<bool, String> {
+    install_root_matches_explicit_setting(state, install_root)?;
     xampp_toolbox::php_update::switch::confirm_typed_root(typed_path, install_root).map_err(map_err)?;
     if component_production_writes_allowed(state) {
         return Ok(true);
@@ -1063,6 +1130,8 @@ pub(crate) fn component_allow_production_writes_typed(
     work_root: &Path,
     typed_path: &str,
 ) -> Result<bool, String> {
+    let install_root = explicit_xampp_root_setting(state)?;
+    xampp_toolbox::php_update::switch::confirm_typed_root(typed_path, &install_root).map_err(map_err)?;
     if component_production_writes_allowed(state) {
         return Ok(true);
     }
@@ -1073,12 +1142,12 @@ pub(crate) fn component_allow_production_writes_typed(
 /// Same production-write gate as the cutover wizard (settings + env, or
 /// in-session authorization). Test instances still bypass this in the library.
 pub(crate) fn component_production_writes_allowed(state: &AppState) -> bool {
-    if production_writes_allowed(state.settings.lock().unwrap().allow_production_cutover) {
+    if production_writes_allowed(state.lock_settings().allow_production_cutover) {
         return true;
     }
     let work_root = state.work_root();
-    let settings = state.settings.lock().unwrap().clone();
-    let authorization = state.authorization.lock().unwrap().clone();
+    let settings = state.lock_settings().clone();
+    let authorization = state.lock_authorization().clone();
     let ctx = wizard_ctx_from_parts(&settings, authorization.clone());
     if let Some(session) = load_session(&work_root) {
         if ctx.resolve_access(&session).0 {
@@ -1146,8 +1215,8 @@ pub async fn cutover_wizard_start(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<serde_json::Value, String> {
-    let s = state.settings.lock().unwrap().clone();
-    let prod = production_root(&state)?;
+    let s = state.lock_settings().clone();
+    let prod = explicit_xampp_root_setting(&state)?;
     let session = run_job(app, &state, move || {
         let rollback =
             xampp_toolbox::resolve_rollback_root(Path::new(&s.rollback_root), &prod).map_err(map_err)?;
@@ -1162,7 +1231,7 @@ pub async fn cutover_wizard_start(
         serde_json::to_value(&session).map_err(|e| e.to_string())
     })
     .await?;
-    *state.authorization.lock().unwrap() = None;
+    *state.lock_authorization() = None;
     Ok(session)
 }
 
@@ -1173,8 +1242,8 @@ pub async fn cutover_wizard_run_current(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<serde_json::Value, String> {
-    let s = state.settings.lock().unwrap().clone();
-    let authorization = state.authorization.lock().unwrap().clone();
+    let s = state.lock_settings().clone();
+    let authorization = state.lock_authorization().clone();
     let work_root = state.work_root();
     run_job(app, &state, move || {
         let ctx = wizard_ctx_from_parts(&s, authorization);
@@ -1191,8 +1260,8 @@ pub async fn cutover_wizard_rollback_production(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<serde_json::Value, String> {
-    let s = state.settings.lock().unwrap().clone();
-    let authorization = state.authorization.lock().unwrap().clone();
+    let s = state.lock_settings().clone();
+    let authorization = state.lock_authorization().clone();
     let work_root = state.work_root();
     run_job(app, &state, move || {
         let ctx = wizard_ctx_from_parts(&s, authorization);
@@ -1209,7 +1278,7 @@ pub async fn cutover_wizard_rollback_production(
 }
 
 fn authorization_status(state: &AppState) -> serde_json::Value {
-    let auth = state.authorization.lock().unwrap().clone();
+    let auth = state.lock_authorization().clone();
     let session = load_session(&state.work_root());
     let install_root = production_install_root(state);
     let covers = match &auth {
@@ -1240,13 +1309,13 @@ pub fn cutover_wizard_authorize(
 ) -> Result<serde_json::Value, String> {
     require_no_background_job(&state)?;
     let auth = resolve_production_authorization(&state, &state.work_root(), &typed_path)?;
-    *state.authorization.lock().unwrap() = Some(auth);
+    *state.lock_authorization() = Some(auth);
     Ok(authorization_status(&state))
 }
 
 #[tauri::command]
 pub fn cutover_wizard_revoke_authorization(state: State<AppState>) -> serde_json::Value {
-    *state.authorization.lock().unwrap() = None;
+    *state.lock_authorization() = None;
     authorization_status(&state)
 }
 
@@ -1353,6 +1422,36 @@ mod tests {
         assert!(!xampp_root_setting_changed(&a, &c));
         let none = AppSettings::default();
         assert!(xampp_root_setting_changed(&a, &none));
+    }
+
+    #[test]
+    fn validate_staged_version_accepts_builtin_release() {
+        super::validate_staged_version(r"D:\work", "8.2.12").unwrap();
+    }
+
+    #[test]
+    fn validate_staged_version_rejects_unknown_release() {
+        let err = super::validate_staged_version(r"D:\work", "99.99.99").unwrap_err();
+        assert!(err.contains("not a built-in or pinned"), "{err}");
+    }
+
+    #[test]
+    fn validate_staged_version_rejects_blank() {
+        let err = super::validate_staged_version(r"D:\work", "  ").unwrap_err();
+        assert!(err.contains("choose a staged"), "{err}");
+    }
+
+    #[test]
+    fn work_root_setting_changed_when_path_differs() {
+        let a = AppSettings {
+            work_root: r"D:\work-a".into(),
+            ..AppSettings::default()
+        };
+        let b = AppSettings {
+            work_root: r"D:\work-b".into(),
+            ..AppSettings::default()
+        };
+        assert!(work_root_setting_changed(&a, &b));
     }
 
     #[test]

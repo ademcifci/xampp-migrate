@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use super::control::{DbControl, InstanceMariaDb, ServiceMariaDb};
@@ -621,8 +622,41 @@ fn dump_all(root: &Path, work: &Path, journal: &SwitchJournal, password: Option<
     Ok((full, old))
 }
 
+static UCA1400_COLLATION: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new(r"(utf8mb[34])_uca1400_[a-z0-9_]+")
+        .expect("uca1400 collation rewrite pattern is valid")
+});
+
+fn rewrite_uca1400_collations(line: &[u8]) -> Vec<u8> {
+    if !line.windows(9).any(|w| w == b"_uca1400_") {
+        return line.to_vec();
+    }
+    match std::str::from_utf8(line) {
+        Ok(text) => UCA1400_COLLATION
+            .replace_all(text, "${1}_unicode_520_ci")
+            .into_owned()
+            .into_bytes(),
+        Err(_) if line.iter().all(|&b| b < 0x80) => {
+            let text = std::str::from_utf8(line).expect("checked ASCII");
+            UCA1400_COLLATION
+                .replace_all(text, "${1}_unicode_520_ci")
+                .into_owned()
+                .into_bytes()
+        }
+        Err(_) => {
+            let text = String::from_utf8_lossy(line);
+            if !text.contains("_uca1400_") {
+                return line.to_vec();
+            }
+            UCA1400_COLLATION
+                .replace_all(text.as_ref(), "${1}_unicode_520_ci")
+                .into_owned()
+                .into_bytes()
+        }
+    }
+}
+
 pub(crate) fn write_dump_for_old_version(from: &Path, to: &Path) -> Result<()> {
-    let collation = regex::Regex::new(r"(utf8mb[34])_uca1400_[a-z0-9_]+").unwrap();
     let reader = std::io::BufReader::new(std::fs::File::open(from)?);
     let mut writer = std::io::BufWriter::new(std::fs::File::create(to)?);
     for (i, line) in reader.split(b'\n').enumerate() {
@@ -630,10 +664,8 @@ pub(crate) fn write_dump_for_old_version(from: &Path, to: &Path) -> Result<()> {
         if i == 0 && line.starts_with(b"/*M!999999") {
             continue;
         }
-        match std::str::from_utf8(&line) {
-            Ok(text) if text.contains("_uca1400_") => writer.write_all(collation.replace_all(text, "${1}_unicode_520_ci").as_bytes())?,
-            _ => writer.write_all(&line)?,
-        }
+        let rewritten = rewrite_uca1400_collations(&line);
+        writer.write_all(&rewritten)?;
         writer.write_all(b"\n")?;
     }
     writer.flush()?;

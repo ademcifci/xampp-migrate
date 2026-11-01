@@ -79,6 +79,69 @@ async function testPersistentDiagnostics(browser) {
   await page.close();
 }
 
+async function testElevatedRelaunchNotice(browser) {
+  console.log("Elevated relaunch: notice after Restart as administrator");
+  const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
+  page.on("pageerror", (err) => console.log("  [pageerror]", err.message));
+  await withMockedTauri(page, (cmd, _args, state) => {
+    switch (cmd) {
+      case "get_settings":
+        return {
+          work_root: "D:\\xampp-toolbox-work",
+          xampp_root: "D:\\xampp",
+          staged_version: "8.2.12",
+          rollback_root: "",
+          allow_partial_backup: false,
+          backup_databases: [],
+          backup_exclude_databases: [],
+          skip_file_copy: false,
+          stage_archive_path: "",
+          skip_stage_backup_check: false,
+          service_backup_names: [],
+          allow_production_cutover: false,
+          allow_production_readonly_access: false,
+        };
+      case "take_elevated_relaunch_notice":
+        if (state.elevatedNoticeConsumed) return false;
+        state.elevatedNoticeConsumed = true;
+        return true;
+      case "run_latest_backup_path":
+      case "cutover_wizard_get_session":
+      case "autopilot_get_run":
+      case "phpmyadmin_status":
+        return null;
+      case "php_update_status":
+        return { journal: null };
+      case "list_known_releases":
+        return [{ version: "8.2.12", label: "8.2.12" }];
+      case "list_available_releases_online":
+        return [];
+      case "cutover_wizard_authorization_status":
+        return { authorized: false };
+      case "cutover_wizard_list_steps":
+        return [];
+      case "work_root_lock_status":
+        return [];
+      case "diagnostic_status":
+        return { path: "D:\\xampp-toolbox-work\\logs\\session-test.jsonl", error: null };
+      default:
+        return null;
+    }
+  }, { elevatedNoticeConsumed: false });
+  await page.goto(BASE_URL, { waitUntil: "networkidle" });
+  await page.waitForTimeout(400);
+  check("notice banner visible on launch", await page.isVisible("#elevated-relaunch-notice"));
+  check(
+    "notice says production authorization was cleared",
+    (await page.textContent("#elevated-relaunch-notice")).includes("authorization"),
+  );
+  check(
+    "notice only shown once per session",
+    (await page.evaluate(() => window.__mockState.elevatedNoticeConsumed)) === true,
+  );
+  await page.close();
+}
+
 // `invokeHandler` runs inside the page, serialized via toString() + eval —
 // it can NOT close over variables from this Node-side scope (that was a
 // real bug caught while writing this script: a handler that referenced an
@@ -661,6 +724,8 @@ async function autopilotMock(cmd, args, state) {
       return cutoverTasks;
     case "get_elevation_status":
       return state.elevated ?? false;
+    case "take_elevated_relaunch_notice":
+      return !!state.elevatedRelaunchNotice;
     case "relaunch_elevated":
       state.relaunched = true;
       return null;
@@ -2935,6 +3000,7 @@ async function main() {
     );
     try {
       await testPersistentDiagnostics(browser);
+      await testElevatedRelaunchNotice(browser);
       await testWorkRootLockFooter(browser);
       await testVersionPicker(browser);
       await testWizardConfirmDialog(browser);

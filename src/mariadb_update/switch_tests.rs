@@ -174,6 +174,21 @@ fn finalize_deletes_only_this_updates_folders_inside_the_install() {
 }
 
 #[test]
+fn the_old_version_copy_rewrites_uca1400_on_non_utf8_but_ascii_lines() {
+    let f = Fixture::new();
+    let full = f.work.join("full.sql");
+    std::fs::write(
+        &full,
+        b"CREATE TABLE `t` DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_uca1400_ai_ci;\n",
+    )
+    .unwrap();
+    let old = f.work.join("old.sql");
+    write_dump_for_old_version(&full, &old).unwrap();
+    let text = std::fs::read_to_string(&old).unwrap();
+    assert!(text.contains("utf8mb4_unicode_520_ci"), "{text}");
+}
+
+#[test]
 fn the_old_version_copy_of_a_dump_drops_the_sandbox_line_and_new_collations() {
     let f = Fixture::new();
     let full = f.work.join("full.sql");

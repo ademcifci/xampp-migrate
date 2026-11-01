@@ -9,12 +9,14 @@ mod php_update_commands;
 mod phpmyadmin_update_commands;
 mod settings_store;
 mod state;
+mod sync_util;
 
 use state::{AppSettings, AppState};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     xampp_toolbox::platform::ensure_windows();
+    commands::note_elevated_relaunch_arg();
     let boot_work_root = settings_store::load_last_work_root()
         .unwrap_or_else(|| AppSettings::default().work_root);
     let initial = settings_store::load_or_create(&boot_work_root);
@@ -110,6 +112,7 @@ pub fn run() {
             commands::cutover_wizard_rollback_production,
             commands::cutover_wizard_write_profile,
             commands::get_elevation_status,
+            commands::take_elevated_relaunch_notice,
             commands::cancel_job,
             commands::cutover_wizard_authorize,
             commands::cutover_wizard_revoke_authorization,

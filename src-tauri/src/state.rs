@@ -1,6 +1,10 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::atomic::AtomicBool;
+
+use crate::settings_store;
+use crate::sync_util::lock_cleared_on_poison;
 
 fn default_allow_partial_backup() -> bool {
     false
@@ -77,18 +81,50 @@ pub struct AppState {
     /// Set when automatic-upgrade folder inputs pass validation; cleared when settings change.
     pub validated_autopilot_production: Mutex<Option<PathBuf>>,
     /// Cancel flag of the job currently running, if any.
-    pub current_job: Mutex<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>>,
+    pub current_job: Mutex<Option<Arc<AtomicBool>>>,
 }
 
 impl AppState {
+    /// Settings survive poison by reloading from disk when possible.
+    pub(crate) fn lock_settings(&self) -> MutexGuard<'_, AppSettings> {
+        match self.settings.lock() {
+            Ok(guard) => guard,
+            Err(poison) => {
+                xampp_toolbox::diagnostics::record(
+                    "mutex_poison_recovered",
+                    "desktop",
+                    "settings; reloaded from work-root file when available",
+                );
+                let mut guard = poison.into_inner();
+                let work = guard.work_root.clone();
+                if let Some(disk) = settings_store::load(&work) {
+                    *guard = disk;
+                }
+                guard
+            }
+        }
+    }
+
+    pub(crate) fn lock_authorization(
+        &self,
+    ) -> MutexGuard<'_, Option<xampp_toolbox::cutover_wizard::ProductionAuthorization>> {
+        lock_cleared_on_poison(&self.authorization)
+    }
+
+    pub(crate) fn lock_validated_autopilot(&self) -> MutexGuard<'_, Option<PathBuf>> {
+        lock_cleared_on_poison(&self.validated_autopilot_production)
+    }
+
+    pub(crate) fn lock_current_job(&self) -> MutexGuard<'_, Option<Arc<AtomicBool>>> {
+        lock_cleared_on_poison(&self.current_job)
+    }
+
     pub fn work_root(&self) -> PathBuf {
-        self.settings.lock().unwrap().work_root.clone().into()
+        self.lock_settings().work_root.clone().into()
     }
 
     pub fn xampp_root(&self) -> Option<PathBuf> {
-        self.settings
-            .lock()
-            .unwrap()
+        self.lock_settings()
             .xampp_root
             .clone()
             .map(PathBuf::from)

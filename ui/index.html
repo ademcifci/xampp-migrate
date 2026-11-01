@@ -10,6 +10,10 @@
     <h1 class="visually-hidden" id="app-title">XAMPP Toolbox</h1>
     <a class="skip-link" id="skip-link" href="#mode-main">Skip to main content</a>
 
+    <p id="elevated-relaunch-notice" class="callout warning-notice" role="status" hidden>
+      This window is running as administrator. Production authorization from before the restart was cleared — type the XAMPP folder again before any live cutover or component switch.
+    </p>
+
     <!-- Mode selection, shown on launch unless an automatic run exists -->
     <div class="app narrow-app" id="mode-app">
       <header class="app-header">
@@ -1378,7 +1382,12 @@
               </div>
               <div class="field">
                 <label for="xampp-root">XAMPP root</label>
-                <p id="xampp-root-hint" class="field-hint">The install to upgrade. Leave it empty to detect it automatically.</p>
+                <p id="xampp-root-hint" class="field-hint">
+                  The install to upgrade. Use Detect or Browse, then Save settings. Live production changes require a saved folder here — auto-detect is not used for them.
+                </p>
+                <p id="xampp-root-auto-warning" class="callout warning-notice" role="note" hidden>
+                  No XAMPP folder is saved yet. Detect or Browse, then Save settings, before authorizing production changes or running component updates on your real install.
+                </p>
                 <div class="path-row">
                   <input id="xampp-root" type="text" spellcheck="false" autocomplete="off" aria-describedby="xampp-root-hint" />
                   <button type="button" class="browse secondary" data-target="xampp-root" aria-label="Browse for the XAMPP root folder">Browse…</button>
@@ -1751,7 +1760,9 @@
             </div>
 
             <h3 class="block-title stage-title"><span class="seq-num" aria-hidden="true">2</span> Allow changes to production</h3>
-            <p class="hint stage-hint">Only needed for the steps that change production. You can run the others, and see what the rest would do, without it.</p>
+            <p class="hint stage-hint">
+              Use one path: restart as administrator and type your exact XAMPP folder when asked (Authorize below, or at each component/HTTPS/sites switch — no env vars), <em>or</em> for cutover wizard live steps only, use the checkboxes below with matching environment variables set before launch.
+            </p>
             <div class="authorize-block" role="group" aria-labelledby="admin-rights-title">
               <h4 id="admin-rights-title" class="block-subtitle">Administrator rights</h4>
               <p id="elevation-status" class="hint">Checking…</p>
@@ -1762,8 +1773,7 @@
             <div class="authorize-block" role="group" aria-labelledby="authorize-title">
               <h4 id="authorize-title" class="block-subtitle">Authorize this session</h4>
               <p id="authorize-help" class="hint">
-                Lets this session stop services, swap the production tree, and read production files. Needs
-                administrator rights. It's forgotten when the app closes or the session is reset.
+                Covers this wizard session and the same typed-folder confirmation used by PHP/MariaDB/phpMyAdmin updates, Local HTTPS, and Local domains. Needs administrator rights. Forgotten when the app closes or the session is reset.
               </p>
               <div class="field">
                 <label for="authorize-path">Type the production XAMPP folder to confirm</label>
@@ -1777,21 +1787,20 @@
               <p id="authorization-status" class="hint"></p>
             </div>
             <details class="details-block">
-              <summary>Environment-variable opt-in (instead of authorizing above)</summary>
+              <summary>Environment-variable opt-in (cutover wizard alternative to Authorize above)</summary>
               <p class="field-hint">
-                The command line's way in. These only take effect if the matching environment variable was set
-                before the app started; authorizing above is simpler.
+                For cutover wizard <strong>live</strong> steps only — component updates can use Authorize or typed-folder confirmation instead. Env vars must be set before starting the app.
               </p>
               <div class="checkbox-row">
                 <input id="allow-production-readonly" type="checkbox" aria-describedby="allow-production-readonly-hint" />
                 <label for="allow-production-readonly">Allow reading production (cold snapshot, httpd -t)</label>
               </div>
-              <p id="allow-production-readonly-hint" class="field-hint checkbox-hint">Enable this <em>or</em> set <code>XAMPP_TOOLBOX_ALLOW_PRODUCTION_READS=1</code> before starting the app (authorizing above is simpler).</p>
+              <p id="allow-production-readonly-hint" class="field-hint checkbox-hint">Checkbox <em>or</em> <code>XAMPP_TOOLBOX_ALLOW_PRODUCTION_READS=1</code> before launch (either alone is enough). Authorize above also covers reads for the wizard session.</p>
               <div class="checkbox-row danger">
                 <input id="allow-production-cutover" type="checkbox" aria-describedby="allow-production-cutover-hint" />
                 <label for="allow-production-cutover">Allow production cutover writes</label>
               </div>
-              <p id="allow-production-cutover-hint" class="field-hint checkbox-hint">Also needs <code>XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1</code>.</p>
+              <p id="allow-production-cutover-hint" class="field-hint checkbox-hint">Cutover wizard live steps only: requires <em>both</em> this checkbox and <code>XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1</code> set before launch. Component switches do not need the env var when you confirm by typing the XAMPP folder as administrator.</p>
             </details>
 
             <div id="weak-baseline-banner" class="callout" hidden role="status">

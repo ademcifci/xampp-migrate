@@ -132,22 +132,28 @@ pub(crate) fn normalize_typed_path(raw: &str) -> String {
         .to_ascii_lowercase()
 }
 
+/// How to allow **writes** to the live XAMPP tree (shared by CLI/GUI gate errors).
+pub const PRODUCTION_WRITES_ACCESS_HELP: &str = "Production XAMPP is never modified by default. \
+Allow writes using one path: (1) Restart as administrator, then type the exact XAMPP folder when \
+the app asks (cutover wizard Authorize, or at each PHP/MariaDB/phpMyAdmin/Local HTTPS/Local domains \
+switch) — no environment variables needed; or (2) for cutover wizard live steps only, enable \
+allow_production_cutover in Advanced settings and set XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1 before \
+starting the app — both the checkbox and the env var are required.";
+
+/// How to allow **read-only** touches (cold datadir copy, httpd -t, etc.).
+pub const PRODUCTION_READS_ACCESS_HELP: &str = "Allow read-only production access using one path: \
+(1) restart as administrator and authorize by typing the exact XAMPP folder (cutover wizard Authorize \
+covers the session); or (2) enable allow_production_readonly_access in Advanced settings; or (3) set \
+XAMPP_TOOLBOX_ALLOW_PRODUCTION_READS=1 before starting the app (settings checkbox or env alone is enough).";
+
 /// Error for a production-writing action that isn't allowed, whichever
 /// opt-in path was expected.
 pub fn writes_blocked_error(action: &str) -> MigrateError {
-    MigrateError::GateBlocked(format!(
-        "{action} is disabled. Production XAMPP is never modified by default. \
-         To enable (not recommended on a live machine), either set allow_production_cutover \
-         in settings AND environment variable XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1, \
-         or authorize production changes in the app (administrator + typed production path)."
-    ))
+    MigrateError::GateBlocked(format!("{action} is disabled. {PRODUCTION_WRITES_ACCESS_HELP}"))
 }
 
 pub fn reads_blocked_error(action: &str) -> MigrateError {
-    MigrateError::GateBlocked(format!(
-        "{action} is disabled. Enable allow_production_readonly_access in settings, \
-         set XAMPP_TOOLBOX_ALLOW_PRODUCTION_READS=1, or authorize production changes in the app."
-    ))
+    MigrateError::GateBlocked(format!("{action} is disabled. {PRODUCTION_READS_ACCESS_HELP}"))
 }
 
 /// Production tree writes are disabled unless the user explicitly opts in

@@ -37,7 +37,7 @@ fn resolve_list_databases_root(state: &AppState, claimed: &str) -> Result<PathBu
             return Ok(claimed_path);
         }
     }
-    if let Some(validated) = state.validated_autopilot_production.lock().unwrap().clone() {
+    if let Some(validated) = state.lock_validated_autopilot().clone() {
         if matches(&validated)? {
             return Ok(claimed_path);
         }
@@ -77,7 +77,7 @@ pub async fn autopilot_suggest_inputs(app: AppHandle) -> Result<AutopilotInputs,
 }
 
 fn suggest_inputs(state: &AppState) -> AutopilotInputs {
-    let s = state.settings.lock().unwrap().clone();
+    let s = state.lock_settings().clone();
     let production_root = s
         .xampp_root
         .clone()
@@ -119,7 +119,7 @@ pub fn autopilot_validate_inputs(state: State<AppState>, inputs: AutopilotInputs
             inputs.production_root.display()
         ));
     }
-    *state.validated_autopilot_production.lock().unwrap() = Some(inputs.production_root.clone());
+    *state.lock_validated_autopilot() = Some(inputs.production_root.clone());
     let mut warnings = Vec::new();
     if !xampp_toolbox::disk::same_drive(&inputs.work_root, &inputs.production_root) {
         warnings.push(
@@ -325,7 +325,7 @@ pub async fn autopilot_get_run(app: AppHandle) -> Result<Option<AutopilotRun>, S
 /// Saves the run's folders and version as the app settings, so the next
 /// launch finds the run and Advanced mode works on the same install.
 fn remember_inputs(state: &AppState, inputs: &AutopilotInputs) -> Result<(), String> {
-    let mut s = state.settings.lock().unwrap().clone();
+    let mut s = state.lock_settings().clone();
     s.work_root = inputs.work_root.display().to_string();
     s.xampp_root = Some(inputs.production_root.display().to_string());
     s.rollback_root = inputs.rollback_root.display().to_string();
@@ -341,7 +341,7 @@ fn remember_inputs(state: &AppState, inputs: &AutopilotInputs) -> Result<(), Str
     s.preserve_promote_acls = inputs.preserve_acls;
     settings_store::save(&s.work_root, &s)?;
     settings_store::save_last_work_root(&s.work_root);
-    *state.settings.lock().unwrap() = s;
+    *state.lock_settings() = s;
     Ok(())
 }
 

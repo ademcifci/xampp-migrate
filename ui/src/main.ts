@@ -120,6 +120,29 @@ const GUIDE_STEPS: GuideStepDef[] = [
 const GUIDE_STORAGE_KEY_PREFIX = "xampp-toolbox-guide-step-index";
 const APP_TITLE = "XAMPP Toolbox";
 
+/** Last saved work root (from disk), not the live form field — keys progress marks. */
+let savedWorkRoot = "";
+
+const PRODUCTION_ACCESS_HELP =
+  "Allow production changes using one path: (A) Restart as administrator, then type your exact XAMPP folder when prompted (cutover wizard Authorize, or at each PHP/MariaDB/phpMyAdmin/Local HTTPS/Local domains step) — no environment variables needed. (B) Cutover wizard alternative only: enable Allow production cutover writes, set XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1 before starting the app, save settings — both checkbox and env are required. Read-only production checks: enable Allow reading production or set XAMPP_TOOLBOX_ALLOW_PRODUCTION_READS=1 before launch, or use path (A).";
+
+function isProductionGateMessage(message: string): boolean {
+  const m = message.toLowerCase();
+  return (
+    m.includes("phase gate blocked") &&
+    (m.includes("is disabled") ||
+      m.includes("production-write authorization") ||
+      m.includes("authorizing production") ||
+      m.includes("allow_production"))
+  );
+}
+
+function appendProductionGateHelp(message: string): string {
+  if (!isProductionGateMessage(message)) return message;
+  if (message.includes(PRODUCTION_ACCESS_HELP)) return message;
+  return `${message}\n\n${PRODUCTION_ACCESS_HELP}`;
+}
+
 function setDocumentTitle(step: GuideStepDef, index: number) {
   document.title = `Step ${index + 1}: ${step.title} — ${APP_TITLE}`;
 }
@@ -137,6 +160,23 @@ function joinCsv(values: string[] | undefined): string {
 
 const input = (id: string) => document.getElementById(id) as HTMLInputElement;
 const $ = (id: string) => document.getElementById(id)!;
+
+function updateXamppRootWarning() {
+  const warn = document.getElementById("xampp-root-auto-warning");
+  if (!warn) return;
+  warn.hidden = input("xampp-root").value.trim().length > 0;
+}
+
+async function showElevatedRelaunchNoticeIfNeeded() {
+  try {
+    if (await invoke<boolean>("take_elevated_relaunch_notice")) {
+      $("elevated-relaunch-notice").hidden = false;
+    }
+  } catch {
+    // optional notice
+  }
+}
+
 const output = $("output");
 const statusEl = $("status");
 const guideMain = $("guide-main");
@@ -239,11 +279,11 @@ const OUTCOMES_KEY = "xampp-toolbox-outcomes";
 let lastActionId = "";
 
 function outcomesKey(): string {
-  return `${OUTCOMES_KEY}:${input("work-root").value.trim().toLowerCase()}`;
+  return `${OUTCOMES_KEY}:${savedWorkRoot.trim().toLowerCase()}`;
 }
 
 function guideStorageKey(): string {
-  return `${GUIDE_STORAGE_KEY_PREFIX}:${input("work-root").value.trim().toLowerCase()}`;
+  return `${GUIDE_STORAGE_KEY_PREFIX}:${savedWorkRoot.trim().toLowerCase()}`;
 }
 
 function loadOutcomes(): Outcomes {
@@ -498,6 +538,7 @@ function setStagedVersion(version: string) {
 }
 
 function writeForm(s: AppSettings) {
+  savedWorkRoot = s.work_root;
   input("work-root").value = s.work_root;
   input("xampp-root").value = s.xampp_root ?? "";
   setStagedVersion(s.staged_version);
@@ -518,6 +559,7 @@ function writeForm(s: AppSettings) {
     s.allow_production_readonly_access ?? false;
   input("service-backup-names").value = joinCsv(s.service_backup_names);
   updateRiskySettingsNotice();
+  updateXamppRootWarning();
 }
 
 function riskySettingsActive(): boolean {
@@ -700,7 +742,9 @@ function wpLiveScan(): boolean {
 }
 
 async function saveSettings() {
-  await invoke("set_settings", { settings: readForm() });
+  const settings = readForm();
+  await invoke("set_settings", { settings });
+  savedWorkRoot = settings.work_root;
 }
 
 async function refreshLatestBackupPath() {
@@ -730,9 +774,15 @@ async function runAction(label: string, fn: () => Promise<unknown>) {
     recordOutcome(actionId, summary.kind === "error" ? "failed" : "done");
     return result;
   } catch (e) {
-    const msg = String(e);
+    const msg = appendProductionGateHelp(String(e));
     log(msg);
-    showSummary({ headline: `Action failed: ${statusSummary(msg)}`, kind: "error", items: [] });
+    showSummary({
+      headline: `Action failed: ${statusSummary(msg)}`,
+      kind: "error",
+      items: isProductionGateMessage(msg)
+        ? [{ text: PRODUCTION_ACCESS_HELP }]
+        : [],
+    });
     recordOutcome(actionId, "failed");
   } finally {
     setBusy(false);
@@ -818,7 +868,7 @@ function goToGuideStepId(id: string) {
 
 function renderGuideProgress() {
   const list = $("guide-progress");
-  list.innerHTML = "";
+  list.replaceChildren();
   const outcomes = loadOutcomes().steps;
   GUIDE_STEPS.forEach((step, i) => {
     const li = document.createElement("li");
@@ -1033,7 +1083,10 @@ function initBrowse() {
     btn.addEventListener("click", async () => {
       const target = btn.dataset.target!;
       const picked = await invoke<string | null>("pick_folder");
-      if (picked) input(target).value = picked;
+      if (picked) {
+        input(target).value = picked;
+        if (target === "xampp-root") updateXamppRootWarning();
+      }
     });
   });
   document.querySelectorAll<HTMLButtonElement>(".pick-zip").forEach((btn) => {
@@ -1072,6 +1125,8 @@ async function loadSettings() {
 }
 
 function wireActions() {
+  input("xampp-root").addEventListener("input", () => updateXamppRootWarning());
+
   $("save-settings").addEventListener("click", async () => {
     await runAction("Saving…", async () => {
       await saveSettings();
@@ -1089,7 +1144,15 @@ function wireActions() {
     ),
   );
   $("btn-detect").addEventListener("click", () =>
-    runAction("Detecting…", () => invoke("detect_install", { dbPassword: dbPassword() })),
+    runAction("Detecting…", async () => {
+      const install = await invoke<{ root: string }>("detect_install", { dbPassword: dbPassword() });
+      if (install?.root) {
+        input("xampp-root").value = install.root;
+        updateXamppRootWarning();
+        return `${install.root} detected — click Save settings to use this folder for production changes.`;
+      }
+      return install;
+    }),
   );
   $("btn-audit").addEventListener("click", () =>
     runAction("Running audit…", () => invoke("run_audit_cmd", { dbPassword: dbPassword() })),
@@ -1437,11 +1500,12 @@ invoke<{ journal: { step: string } | null; error: string | null } | null>("phpmy
   .catch((e) => reportRefreshError("Could not open phpMyAdmin update mode", e));
 
 loadSettings()
-  .then(() =>
-    refreshWizardSession().catch((e) =>
+  .then(async () => {
+    await showElevatedRelaunchNoticeIfNeeded();
+    await refreshWizardSession().catch((e) =>
       reportRefreshError("Could not refresh cutover wizard", e),
-    ),
-  )
+    );
+  })
   .catch((e) => {
     const msg = String(e);
     log(msg);
