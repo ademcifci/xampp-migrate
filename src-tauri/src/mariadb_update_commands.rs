@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use tauri::{AppHandle, State};
 use xampp_toolbox::mariadb_update::{inventory, prepare, release, switch, tablespaces};
 
-use crate::commands::{component_production_writes_allowed, map_err, run_job};
+use crate::commands::{component_allow_production_writes, map_err, run_job};
 use crate::state::AppState;
 
 /// The read-only check; never connects to the database.
@@ -108,8 +108,7 @@ pub async fn mariadb_switch(
 ) -> Result<switch::SwitchReport, String> {
     let work = state.work_root();
     let root = install_root(&state, &work)?;
-    xampp_toolbox::component_swap::confirm_typed_root(&typed_path, &root).map_err(map_err)?;
-    let allow_writes = component_production_writes_allowed(&state);
+    let allow_writes = component_allow_production_writes(&state, &work, &typed_path, &root)?;
     run_job(app, &state, move || {
         switch::run_switch(switch::SwitchOptions {
             xampp_root: Some(&root),
@@ -151,8 +150,7 @@ pub async fn mariadb_tablespace_repair(
 ) -> Result<tablespaces::RepairReport, String> {
     let work = state.work_root();
     let root = install_root(&state, &work)?;
-    xampp_toolbox::component_swap::confirm_typed_root(&typed_path, &root).map_err(map_err)?;
-    let allow_writes = component_production_writes_allowed(&state);
+    let allow_writes = component_allow_production_writes(&state, &work, &typed_path, &root)?;
     run_job(app, &state, move || {
         tablespaces::repair(&tablespaces::RepairOptions {
             xampp_root: Some(&root),
@@ -178,8 +176,7 @@ pub async fn mariadb_rollback(
 ) -> Result<switch::RollbackReport, String> {
     let work = state.work_root();
     let root = install_root(&state, &work)?;
-    xampp_toolbox::component_swap::confirm_typed_root(&typed_path, &root).map_err(map_err)?;
-    let allow_writes = component_production_writes_allowed(&state);
+    let allow_writes = component_allow_production_writes(&state, &work, &typed_path, &root)?;
     run_job(app, &state, move || {
         switch::rollback(Some(&root), &work, allow_writes, dump_first, password.as_deref().filter(|p| !p.is_empty())).map_err(map_err)
     })
@@ -201,7 +198,8 @@ pub async fn mariadb_finalize(
         None => return Err("there's no MariaDB update to finalize".into()),
     };
     if delete_old {
-        xampp_toolbox::component_swap::confirm_typed_root(typed_path.as_deref().unwrap_or(""), &root).map_err(map_err)?;
+        let typed = typed_path.as_deref().unwrap_or("");
+        component_allow_production_writes(&state, &work, typed, &root)?;
     }
     run_job(app, &state, move || switch::finalize(Some(&root), &work, delete_old).map_err(map_err)).await
 }

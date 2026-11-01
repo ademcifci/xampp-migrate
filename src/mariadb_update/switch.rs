@@ -163,8 +163,9 @@ pub fn db_control(root: &Path, allow_production_writes: bool, root_password: Opt
     }
     if !allow_production_writes {
         return Err(MigrateError::GateBlocked(format!(
-            "{} is a real install, not a test instance. Changing its MariaDB needs \
-             XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1 (CLI) or the app's confirmation.",
+            "{} is a real install, not a test instance. Changing its MariaDB needs production-write \
+             authorization (CLI: allow flag + XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1, cutover \
+             wizard authorization, or typing the production folder when switching, elevated).",
             root.display()
         )));
     }

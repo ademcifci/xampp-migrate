@@ -6,7 +6,7 @@ use tauri::{AppHandle, State};
 use xampp_toolbox::local_https::TrustScope;
 use xampp_toolbox::local_sites::{self, AddReport, RemoveReport, SiteCheck, SitesStatus};
 
-use crate::commands::{component_production_writes_allowed, map_err, run_job};
+use crate::commands::{component_allow_production_writes, map_err, run_job};
 use crate::state::AppState;
 
 /// The local domains set up, `htdocs`'s folders, and the ports. Reads only.
@@ -69,8 +69,7 @@ pub async fn sites_add(
 ) -> Result<AddReport, String> {
     let work_root = state.work_root();
     let root = install_root(&state)?;
-    xampp_toolbox::php_update::switch::confirm_typed_root(&typed_path, &root).map_err(map_err)?;
-    let allow_writes = component_production_writes_allowed(&state);
+    let allow_writes = component_allow_production_writes(&state, &work_root, &typed_path, &root)?;
     run_job(app, &state, move || {
         local_sites::add(local_sites::AddOptions {
             xampp_root: Some(&root),
@@ -99,8 +98,7 @@ pub async fn sites_remove(
 ) -> Result<RemoveReport, String> {
     let work_root = state.work_root();
     let root = install_root(&state)?;
-    xampp_toolbox::php_update::switch::confirm_typed_root(&typed_path, &root).map_err(map_err)?;
-    let allow_writes = component_production_writes_allowed(&state);
+    let allow_writes = component_allow_production_writes(&state, &work_root, &typed_path, &root)?;
     run_job(app, &state, move || {
         local_sites::remove(Some(&root), &work_root, &domain, allow_writes, None).map_err(map_err)
     })

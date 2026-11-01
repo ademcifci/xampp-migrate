@@ -1039,6 +1039,37 @@ pub(crate) fn resolve_production_authorization(
     ProductionAuthorization::by_confirmation_for_install(typed_path, &prod, &rollback).map_err(map_err)
 }
 
+/// Production writes for component / Local HTTPS / Local domains flows:
+/// settings + env, wizard authorization, or the same elevated typed-path
+/// confirmation as automatic upgrade (checked per command, not stored).
+pub(crate) fn component_allow_production_writes(
+    state: &AppState,
+    work_root: &Path,
+    typed_path: &str,
+    install_root: &Path,
+) -> Result<bool, String> {
+    xampp_toolbox::php_update::switch::confirm_typed_root(typed_path, install_root).map_err(map_err)?;
+    if component_production_writes_allowed(state) {
+        return Ok(true);
+    }
+    resolve_production_authorization(state, work_root, typed_path)?;
+    Ok(true)
+}
+
+/// Same as [`component_allow_production_writes`] when the install root is
+/// resolved inside the job (phpMyAdmin IPC).
+pub(crate) fn component_allow_production_writes_typed(
+    state: &AppState,
+    work_root: &Path,
+    typed_path: &str,
+) -> Result<bool, String> {
+    if component_production_writes_allowed(state) {
+        return Ok(true);
+    }
+    resolve_production_authorization(state, work_root, typed_path)?;
+    Ok(true)
+}
+
 /// Same production-write gate as the cutover wizard (settings + env, or
 /// in-session authorization). Test instances still bypass this in the library.
 pub(crate) fn component_production_writes_allowed(state: &AppState) -> bool {

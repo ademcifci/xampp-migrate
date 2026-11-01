@@ -141,7 +141,7 @@ pub fn load_journal(work: &Path) -> Result<Option<Journal>> {
 pub(crate) fn authorize(root: &Path, typed: &str, allow: bool) -> Result<()> {
     crate::component_swap::confirm_typed_root(typed, root)?;
     if !allow && !crate::php_update::test_instance::is_test_instance(root) {
-        return Err(blocked("changing real phpMyAdmin requires explicit production-write authorization (CLI: --approve and XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1)"));
+        return Err(blocked("changing real phpMyAdmin requires explicit production-write authorization (CLI: --approve and XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1, cutover wizard authorization, or typing the production folder when switching, elevated)"));
     }
     Ok(())
 }

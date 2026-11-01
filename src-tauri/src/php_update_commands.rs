@@ -12,7 +12,7 @@ use xampp_toolbox::php_update::switch::{
 };
 use xampp_toolbox::php_update::PhpVersion;
 
-use crate::commands::{component_production_writes_allowed, map_err, run_job};
+use crate::commands::{component_allow_production_writes, map_err, run_job};
 use crate::state::AppState;
 
 /// The read-only check (plan §4.1 page 1). Runs php.exe and asks the local
@@ -194,8 +194,7 @@ pub async fn php_switch(
 ) -> Result<SwitchReport, String> {
     let work_root = state.work_root();
     let root = install_root(&state, &work_root)?;
-    switch::confirm_typed_root(&typed_path, &root).map_err(map_err)?;
-    let allow_writes = component_production_writes_allowed(&state);
+    let allow_writes = component_allow_production_writes(&state, &work_root, &typed_path, &root)?;
     run_job(app, &state, move || {
         switch::run_php_switch(SwitchOptions {
             xampp_root: Some(&root),
@@ -219,8 +218,7 @@ pub async fn php_rollback(
 ) -> Result<SwitchJournal, String> {
     let work_root = state.work_root();
     let root = install_root(&state, &work_root)?;
-    switch::confirm_typed_root(&typed_path, &root).map_err(map_err)?;
-    let allow_writes = component_production_writes_allowed(&state);
+    let allow_writes = component_allow_production_writes(&state, &work_root, &typed_path, &root)?;
     run_job(app, &state, move || {
         switch::rollback(Some(&root), &work_root, allow_writes).map_err(map_err)
     })
@@ -243,7 +241,8 @@ pub async fn php_finalize(
         None => return Err("there's no PHP update to finalize".into()),
     };
     if delete_old {
-        switch::confirm_typed_root(typed_path.as_deref().unwrap_or(""), &root).map_err(map_err)?;
+        let typed = typed_path.as_deref().unwrap_or("");
+        component_allow_production_writes(&state, &work_root, typed, &root)?;
     }
     let typed = typed_path;
     run_job(app, &state, move || {
