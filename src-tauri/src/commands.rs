@@ -259,7 +259,7 @@ pub fn set_settings(state: State<AppState>, settings: AppSettings) -> Result<(),
         *state.lock_authorization() = None;
     }
     settings_store::save(&settings.work_root, &settings)?;
-    settings_store::save_last_work_root(&settings.work_root);
+    settings_store::save_last_work_root(&settings.work_root)?;
     if work_root_setting_changed(&previous, &settings) {
         xampp_toolbox::diagnostics::set_work_root(
             Path::new(&settings.work_root),
@@ -570,19 +570,17 @@ pub async fn run_backup_cmd(
     let s = state.lock_settings().clone();
     let xampp = explicit_xampp_root_setting(&state)?;
     run_job(app, &state, move || {
-        let manifest = run_backup(BackupOptions {
+        let (backup_dir, manifest) = run_backup(BackupOptions {
             xampp_root: Some(xampp),
             work_root: PathBuf::from(&s.work_root),
             databases: s.backup_databases.clone(),
             exclude_databases: s.backup_exclude_databases.clone(),
             skip_file_copy: s.skip_file_copy,
             db_password: resolve_db_password(db_password),
+            allow_partial_exports: s.allow_partial_backup,
         })
         .map_err(|e| e.to_string())?;
-        let dir = latest_backup_dir(&PathBuf::from(&s.work_root))
-            .map_err(|e| e.to_string())?
-            .map(|d| d.display().to_string())
-            .unwrap_or_default();
+        let dir = backup_dir.display().to_string();
         let failed_exports = manifest.databases.iter().filter(|d| !d.success).count();
         // Mirrors the CLI's exit(2) on a failed export unless --allow-partial
         // is passed: without this, a GUI-only operator could easily miss a
@@ -591,7 +589,8 @@ pub async fn run_backup_cmd(
         // stage gate's opt-in) rather than adding a second flag.
         if failed_exports > 0 && !s.allow_partial_backup {
             return Err(format!(
-                "{failed_exports} database export(s) failed — see database-failures.json in {dir}"
+                "{failed_exports} database export(s) failed — see database-failures.json in {dir}. \
+                 latest-backup.json was not updated."
             ));
         }
         Ok(serde_json::json!({
@@ -839,7 +838,9 @@ pub async fn run_wordpress_scan(
     run_job(app, &state, move || {
         let work = PathBuf::from(&s.work_root);
         let htdocs = if live {
-            let root = xampp.as_ref().expect("live scan checked xampp root before job");
+            let root = xampp.as_ref().ok_or_else(|| {
+                "live WordPress scan requires a saved XAMPP root in settings".to_string()
+            })?;
             discover_with_password(Some(root), password.as_deref()).map_err(map_err)?.htdocs
         } else {
             staged_xampp_root(&work, &s.staged_version).join("htdocs")

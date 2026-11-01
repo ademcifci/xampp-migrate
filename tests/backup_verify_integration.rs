@@ -43,8 +43,10 @@ fn backup_then_verify_round_trips_with_no_databases_and_no_file_copy() {
         exclude_databases: vec![],
         skip_file_copy: true,
         db_password: None,
+        allow_partial_exports: false,
     })
-    .expect("backup against a fake install with no reachable DB should still succeed");
+    .expect("backup against a fake install with no reachable DB should still succeed")
+    .1;
 
     assert!(manifest.databases.is_empty());
     assert!(manifest.file_copy.is_none());
@@ -72,8 +74,10 @@ fn backup_then_verify_round_trips_with_real_robocopy_file_copy() {
         exclude_databases: vec![],
         skip_file_copy: false,
         db_password: None,
+        allow_partial_exports: false,
     })
-    .expect("backup with file copy against a fake install should succeed");
+    .expect("backup with file copy against a fake install should succeed")
+    .1;
 
     let file_copy = manifest.file_copy.as_ref().expect("file copy should have run");
     assert_eq!(file_copy.tool, "robocopy");

@@ -6,15 +6,15 @@ use std::path::PathBuf;
 use tauri::{AppHandle, State};
 use xampp_toolbox::mariadb_update::{inventory, prepare, release, switch, tablespaces};
 
-use crate::commands::{component_allow_production_writes, map_err, run_job};
+use crate::commands::{component_allow_production_writes, explicit_xampp_root_setting, map_err, run_job};
 use crate::state::AppState;
 
 /// The read-only check; never connects to the database.
 #[tauri::command]
 pub async fn mariadb_check(state: State<'_, AppState>) -> Result<inventory::CheckReport, String> {
-    let root = state.xampp_root();
+    let root = explicit_xampp_root_setting(&state)?;
     let work = state.work_root();
-    tauri::async_runtime::spawn_blocking(move || inventory::check(root.as_deref(), &work).map_err(|e| e.to_string()))
+    tauri::async_runtime::spawn_blocking(move || inventory::check(Some(&root), &work).map_err(|e| e.to_string()))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -23,9 +23,9 @@ pub async fn mariadb_check(state: State<'_, AppState>) -> Result<inventory::Chec
 /// and releases already prepared. Reads only.
 #[tauri::command]
 pub async fn mariadb_status(state: State<'_, AppState>) -> Result<switch::UpdateStatus, String> {
-    let root = state.xampp_root();
+    let root = explicit_xampp_root_setting(&state)?;
     let work = state.work_root();
-    tauri::async_runtime::spawn_blocking(move || switch::status(root.as_deref(), &work))
+    tauri::async_runtime::spawn_blocking(move || switch::status(Some(&root), &work))
         .await
         .map_err(|e| e.to_string())
 }
@@ -45,11 +45,9 @@ pub async fn mariadb_list_releases(state: State<'_, AppState>, online: bool) -> 
 #[tauri::command]
 pub async fn mariadb_pin_release(app: AppHandle, state: State<'_, AppState>, version: String) -> Result<release::PinReport, String> {
     let work = state.work_root();
-    let root = state.xampp_root();
+    let root = explicit_xampp_root_setting(&state)?;
     run_job(app, &state, move || {
-        if let Some(root) = root {
-            xampp_toolbox::safety_io::separate(&root, &work).map_err(|e| e.to_string())?;
-        }
+        xampp_toolbox::safety_io::separate(&root, &work).map_err(|e| e.to_string())?;
         release::pin(&work, &version, true).map_err(map_err)
     })
     .await
@@ -60,11 +58,11 @@ pub async fn mariadb_pin_release(app: AppHandle, state: State<'_, AppState>, ver
 /// Cancellable.
 #[tauri::command]
 pub async fn mariadb_prepare(app: AppHandle, state: State<'_, AppState>, version: String, password: Option<String>) -> Result<prepare::PreparedMarker, String> {
-    let root = state.xampp_root();
+    let root = explicit_xampp_root_setting(&state)?;
     let work = state.work_root();
     run_job(app, &state, move || {
         prepare::prepare(&prepare::PrepareOptions {
-            xampp_root: root.as_deref(),
+            xampp_root: Some(&root),
             work_root: &work,
             version: &version,
             rehearsal_port: prepare::DEFAULT_REHEARSAL_PORT,
@@ -91,7 +89,7 @@ fn install_root(state: &AppState, work: &std::path::Path) -> Result<PathBuf, Str
     if let Some(j) = switch::load_journal(work).filter(switch::SwitchJournal::is_open) {
         return Ok(j.xampp_root);
     }
-    xampp_toolbox::mariadb_update::resolve_root(state.xampp_root().as_deref()).map_err(map_err)
+    explicit_xampp_root_setting(state)
 }
 
 /// The switch (plan §4.1 page 5). The typed folder stands in for the CLI's
@@ -131,9 +129,9 @@ pub async fn mariadb_tablespace_plan(
     state: State<'_, AppState>,
     password: Option<String>,
 ) -> Result<tablespaces::RepairPlan, String> {
-    let root = state.xampp_root();
+    let root = explicit_xampp_root_setting(&state)?;
     run_job(app, &state, move || {
-        tablespaces::plan(root.as_deref(), password.as_deref().filter(|p| !p.is_empty())).map_err(map_err)
+        tablespaces::plan(Some(&root), password.as_deref().filter(|p| !p.is_empty())).map_err(map_err)
     })
     .await
 }

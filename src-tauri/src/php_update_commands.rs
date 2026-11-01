@@ -12,7 +12,7 @@ use xampp_toolbox::php_update::switch::{
 };
 use xampp_toolbox::php_update::PhpVersion;
 
-use crate::commands::{component_allow_production_writes, map_err, run_job};
+use crate::commands::{component_allow_production_writes, explicit_xampp_root_setting, map_err, run_job};
 use crate::state::AppState;
 
 /// The read-only check (plan §4.1 page 1). Runs php.exe and asks the local
@@ -20,10 +20,10 @@ use crate::state::AppState;
 /// nothing except writing `reports/php-check.json` in the work folder.
 #[tauri::command]
 pub async fn php_check(state: State<'_, AppState>) -> Result<PhpCheckReport, String> {
-    let root = state.xampp_root();
+    let root = explicit_xampp_root_setting(&state)?;
     let work_root = state.work_root();
     tauri::async_runtime::spawn_blocking(move || {
-        let report = run_php_check(root.as_deref(), &work_root).map_err(map_err)?;
+        let report = run_php_check(Some(&root), &work_root).map_err(map_err)?;
         // The report is a convenience copy; failing to save it shouldn't
         // hide the result.
         let _ = write_php_check_report(&report, &work_root);
@@ -38,10 +38,12 @@ pub async fn php_check(state: State<'_, AppState>) -> Result<PhpCheckReport, Str
 /// XAMPP was found.
 #[tauri::command]
 pub async fn php_security_note(state: State<'_, AppState>) -> Result<Option<String>, String> {
-    let root = state.xampp_root();
+    let root = match explicit_xampp_root_setting(&state) {
+        Ok(root) => root,
+        Err(_) => return Ok(None),
+    };
     let work_root = state.work_root();
     tauri::async_runtime::spawn_blocking(move || {
-        let root = root.or_else(|| xampp_toolbox::discover::auto_detect_root().ok())?;
         let version = xampp_toolbox::php_update::inventory::installed_php_version(&root)?;
         xampp_toolbox::php_update::support::security_note(
             &version,
@@ -57,9 +59,9 @@ pub async fn php_security_note(state: State<'_, AppState>) -> Result<Option<Stri
 /// finalized, and builds already prepared. Reads only.
 #[tauri::command]
 pub async fn php_update_status(state: State<'_, AppState>) -> Result<PhpUpdateStatus, String> {
-    let root = state.xampp_root();
+    let root = explicit_xampp_root_setting(&state)?;
     let work_root = state.work_root();
-    tauri::async_runtime::spawn_blocking(move || switch::update_status(root.as_deref(), &work_root))
+    tauri::async_runtime::spawn_blocking(move || switch::update_status(Some(&root), &work_root))
         .await
         .map_err(|e| e.to_string())
 }
@@ -153,11 +155,11 @@ pub async fn php_prepare(
     state: State<'_, AppState>,
     version: String,
 ) -> Result<PhpPrepareReport, String> {
-    let root = state.xampp_root();
+    let root = explicit_xampp_root_setting(&state)?;
     let work_root = state.work_root();
     run_job(app, &state, move || {
         let report = run_php_prepare(PrepareOptions {
-            xampp_root: root.as_deref(),
+            xampp_root: Some(&root),
             work_root: &work_root,
             version: &version,
             run_test_server: true,
@@ -175,10 +177,7 @@ fn install_root(state: &AppState, work_root: &std::path::Path) -> Result<PathBuf
     if let Some(j) = switch::load_journal(work_root).filter(SwitchJournal::is_open) {
         return Ok(j.xampp_root);
     }
-    let status = switch::update_status(state.xampp_root().as_deref(), work_root);
-    status
-        .xampp_root
-        .ok_or_else(|| status.error.unwrap_or_else(|| "no XAMPP folder found".into()))
+    explicit_xampp_root_setting(state)
 }
 
 /// The switch (plan §4.1 page 5). The typed folder stands in for the CLI's

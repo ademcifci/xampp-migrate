@@ -4,16 +4,22 @@
 use tauri::{AppHandle, State};
 use xampp_toolbox::local_https::{self, ApplyReport, HttpsPlan, HttpsState, HttpsStatus, RemoveReport, TrustScope};
 
-use crate::commands::{component_allow_production_writes, map_err, run_job};
+use crate::commands::{component_allow_production_writes, explicit_xampp_root_setting, map_err, run_job};
 use crate::state::AppState;
+
+fn parts_https_root(state: &AppState) -> Result<std::path::PathBuf, String> {
+    let root = explicit_xampp_root_setting(state)?;
+    local_https::reject_stale_work_root_install(&state.work_root(), &root, "Local HTTPS").map_err(map_err)?;
+    Ok(root)
+}
 
 /// HTTPS virtual hosts, their certificates, names on offer, and what this
 /// tool set up. Runs XAMPP's openssl.exe, so off the UI thread. Reads only.
 #[tauri::command]
 pub async fn https_status(state: State<'_, AppState>) -> Result<HttpsStatus, String> {
-    let root = state.xampp_root();
+    let root = parts_https_root(&state)?;
     let work_root = state.work_root();
-    tauri::async_runtime::spawn_blocking(move || local_https::status(root.as_deref(), &work_root))
+    tauri::async_runtime::spawn_blocking(move || local_https::status(Some(&root), &work_root))
         .await
         .map_err(|e| e.to_string())
 }
@@ -22,15 +28,15 @@ pub async fn https_status(state: State<'_, AppState>) -> Result<HttpsStatus, Str
 /// off the UI thread. Reads only.
 #[tauri::command]
 pub async fn https_plan(state: State<'_, AppState>, names: Vec<String>) -> Result<HttpsPlan, String> {
-    let root = state.xampp_root();
-    tauri::async_runtime::spawn_blocking(move || local_https::plan(root.as_deref(), &names).map_err(map_err))
+    let root = parts_https_root(&state)?;
+    tauri::async_runtime::spawn_blocking(move || local_https::plan(Some(&root), &names).map_err(map_err))
         .await
         .map_err(|e| e.to_string())?
 }
 
 /// The XAMPP folder the typed confirmation has to match.
 fn install_root(state: &AppState) -> Result<std::path::PathBuf, String> {
-    local_https::resolve_install_root(&state.work_root(), state.xampp_root().as_deref()).map_err(map_err)
+    parts_https_root(state)
 }
 
 /// Makes the certificate, points Apache at it, restarts Apache and asks

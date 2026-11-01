@@ -176,8 +176,10 @@ fn real_export_fresh_import_credentials_rehearsal_and_restart() {
         exclude_databases: vec![],
         skip_file_copy: false,
         db_password: Some("source-fixture-secret".into()),
+        allow_partial_exports: false,
     })
-    .unwrap();
+    .unwrap()
+    .1;
     assert_eq!(manifest.databases.len(), 1);
     assert!(manifest.databases[0].success);
     let backup = xampp_toolbox::backup::latest_backup_dir(&work)

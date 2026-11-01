@@ -246,16 +246,7 @@ pub fn operation_lock(root: &Path) -> io::Result<OperationGuard> {
             return Err(io::Error::last_os_error());
         }
         let status = unsafe { WaitForSingleObject(handle, 0) };
-        if status == WAIT_ABANDONED {
-            unsafe {
-                CloseHandle(handle);
-            }
-            return Err(io::Error::other(
-                "a previous migration operation ended unexpectedly while holding this folder; \
-                 confirm no other xampp-toolbox window is running, then retry",
-            ));
-        }
-        if status != WAIT_OBJECT_0 {
+        if status != WAIT_OBJECT_0 && status != WAIT_ABANDONED {
             unsafe {
                 CloseHandle(handle);
             }

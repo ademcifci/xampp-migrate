@@ -162,12 +162,22 @@ export function summarize(result: unknown): Summary {
   // Staging.
   if (typeof r.version === "string" && typeof r.stage_root === "string") {
     const warnings = ((r.warnings as unknown[] | undefined) ?? []).map(str);
+    const verifySummary = str(r.verify_summary);
+    const partialBackup = verifySummary.includes("PARTIAL");
     return {
       headline: `Staged XAMPP ${r.version} at ${r.stage_root}.`,
-      kind: warnings.length ? "warning" : "success",
+      kind: warnings.length || partialBackup ? "warning" : "success",
       items: [
+        ...(partialBackup
+          ? [
+              {
+                status: "warn" as const,
+                text: "The latest backup is partial. Staging does not fix missing database exports; cutover promote still requires a fully verified backup and cold datadir snapshot.",
+              },
+            ]
+          : []),
         ...warnings.map((w) => ({ status: "warn" as const, text: w })),
-        ...(r.verify_summary ? [{ text: `Backup check: ${str(r.verify_summary)}` }] : []),
+        ...(verifySummary ? [{ text: `Backup check: ${verifySummary}` }] : []),
       ],
     };
   }
@@ -179,7 +189,15 @@ export function summarize(result: unknown): Summary {
       headline: str(r.summary) || "Backup finished.",
       kind: failed > 0 ? "warning" : "success",
       items: [
-        ...(failed > 0 ? [{ status: "warn" as const, text: `${failed} database export(s) failed` }] : []),
+        ...(failed > 0
+          ? [
+              { status: "warn" as const, text: `${failed} database export(s) failed` },
+              {
+                status: "warn" as const,
+                text: "latest-backup.json was not updated until every export succeeds (or Allow partial backup is enabled).",
+              },
+            ]
+          : []),
         ...pathItems(r),
       ],
     };

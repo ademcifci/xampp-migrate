@@ -75,7 +75,6 @@ fn suggest_inputs(state: &AppState) -> AutopilotInputs {
         .xampp_root
         .clone()
         .map(PathBuf::from)
-        .or_else(|| xampp_toolbox::discover::auto_detect_root().ok())
         .unwrap_or_default();
     let rollback_root = if s.rollback_root.trim().is_empty() {
         xampp_toolbox::suggest_rollback_root(&production_root)
@@ -336,7 +335,7 @@ fn remember_inputs(state: &AppState, inputs: &AutopilotInputs) -> Result<(), Str
     s.allow_partial_backup = inputs.allow_partial_backup;
     s.preserve_promote_acls = inputs.preserve_acls;
     settings_store::save(&s.work_root, &s)?;
-    settings_store::save_last_work_root(&s.work_root);
+    settings_store::save_last_work_root(&s.work_root)?;
     *state.lock_settings() = s;
     Ok(())
 }

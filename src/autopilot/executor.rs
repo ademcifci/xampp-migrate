@@ -67,6 +67,7 @@ fn backup_options(run: &AutopilotRun, secrets: &Secrets) -> crate::backup::Backu
         exclude_databases: i.exclude_databases.clone(),
         skip_file_copy: false,
         db_password: password,
+        allow_partial_exports: i.allow_partial_backup,
     }
 }
 

@@ -24,9 +24,10 @@ fn foreign_holder_message(work_root: &Path, file_name: &str, activity: &str) -> 
     let path = work_root.join(file_name);
     if lock_held_by_foreign_process(&path) {
         Some(format!(
-            "another xampp-toolbox process is running {activity} on this work-root ({}); \
-             wait for it to finish. Do not delete the lock file while another window may still \
-             be running. Delete it only if you're certain no other instance is active.",
+            "another xampp-toolbox process may still be running {activity} on this work-root ({}); \
+             wait for it to finish and check Task Manager for its PID. If the holder crashed and \
+             tasklist cannot confirm the PID is gone, stop every xampp-toolbox window before \
+             deleting the lock file manually.",
             path.display()
         ))
     } else {
@@ -138,9 +139,15 @@ pub fn break_work_root_lock(work_root: &Path, lock_file: Option<&str>) -> Result
             continue;
         }
         if lock_held_by_foreign_process(&path) {
+            let pid = lock_file_pid(&path)
+                .map(|p| p.to_string())
+                .unwrap_or_else(|| "unknown".into());
             return Err(MigrateError::GateBlocked(format!(
-                "refusing to remove {} while another process may still hold it; \
-                 wait for that process to finish or confirm its PID is gone in the lock panel",
+                "refusing to remove {} while another process may still hold it (PID {pid}). \
+                 Wait for that process to finish, confirm it exited in Task Manager, or use the lock \
+                 panel. If the holder crashed and tasklist cannot confirm the PID is gone, stop all \
+                 xampp-toolbox windows and delete the lock file only after you are sure nothing \
+                 else is using this work folder.",
                 path.display()
             )));
         }

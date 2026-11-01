@@ -308,7 +308,9 @@ fn ensure_backup(root: &Path, work: &Path, password: Option<&str>) -> Result<Pat
         exclude_databases: Vec::new(),
         skip_file_copy: true,
         db_password: password.map(str::to_owned),
-    })?;
+        allow_partial_exports: false,
+    })?
+    .1;
     if !manifest.is_complete() {
         return Err(MigrateError::GateBlocked("the SQL backup before the switch didn't complete; nothing was stopped".into()));
     }

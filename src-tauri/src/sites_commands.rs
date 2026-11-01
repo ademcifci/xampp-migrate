@@ -6,15 +6,15 @@ use tauri::{AppHandle, State};
 use xampp_toolbox::local_https::TrustScope;
 use xampp_toolbox::local_sites::{self, AddReport, RemoveReport, SiteCheck, SitesStatus};
 
-use crate::commands::{component_allow_production_writes, map_err, run_job};
+use crate::commands::{component_allow_production_writes, explicit_xampp_root_setting, map_err, run_job};
 use crate::state::AppState;
 
 /// The local domains set up, `htdocs`'s folders, and the ports. Reads only.
 #[tauri::command]
 pub async fn sites_status(state: State<'_, AppState>) -> Result<SitesStatus, String> {
-    let root = state.xampp_root();
+    let root = explicit_xampp_root_setting(&state)?;
     let work_root = state.work_root();
-    tauri::async_runtime::spawn_blocking(move || local_sites::status(root.as_deref(), &work_root))
+    tauri::async_runtime::spawn_blocking(move || local_sites::status(Some(&root), &work_root))
         .await
         .map_err(|e| e.to_string())
 }
@@ -28,11 +28,11 @@ pub async fn sites_check(
     https: bool,
     allow_outside_htdocs: bool,
 ) -> Result<SiteCheck, String> {
-    let root = state.xampp_root();
+    let root = explicit_xampp_root_setting(&state)?;
     let work_root = state.work_root();
     tauri::async_runtime::spawn_blocking(move || {
         local_sites::check(
-            root.as_deref(),
+            Some(&root),
             &work_root,
             &domain,
             &PathBuf::from(folder),
@@ -48,7 +48,8 @@ pub async fn sites_check(
 
 /// The XAMPP folder the typed confirmation has to match.
 fn install_root(state: &AppState) -> Result<PathBuf, String> {
-    local_sites::resolve_install_root(&state.work_root(), state.xampp_root().as_deref()).map_err(map_err)
+    let root = explicit_xampp_root_setting(state)?;
+    local_sites::resolve_install_root(&state.work_root(), Some(&root)).map_err(map_err)
 }
 
 /// Adds the site: Apache's settings, the hosts file, and with HTTPS the

@@ -506,9 +506,15 @@ export function initHttps(host: HttpsHost): Https {
     if (report.left_alone.length) summaryRow(dl, "Left as they are", report.left_alone.join("; "));
     $("https-done-lead").textContent = report.trusted
       ? `Done. Apache serves the new certificate, and Windows trusts it for ${SCOPE_TEXT[report.scope]}.`
-      : "Apache serves the new certificate, but Windows doesn't trust it yet, so browsers still warn.";
+      : "Apache is serving the new certificate, but Windows does not trust it yet. Browsers will still show a security warning until trust succeeds.";
     $("https-done-trust").hidden = report.trusted;
-    $("https-done-trust-text").textContent = report.trust_error ?? "";
+    const trustDetail = report.trust_error?.trim()
+      ? report.trust_error
+      : "Choose “Ask Windows to trust it” below, or restart as administrator if trust for all accounts was blocked.";
+    $("https-done-trust-text").textContent = trustDetail;
+    if (!report.trusted) {
+      reportAppError(`HTTPS is active but not trusted by Windows: ${trustDetail}`);
+    }
     $("https-done-next").hidden = false;
     $("https-authority-file").textContent = report.authority_file;
     $("https-done-renew").textContent = `It's valid until ${day(report.not_after)}. Open Local HTTPS and set it up again before then to renew it.`;

@@ -15,6 +15,8 @@ pub struct BackupOptions {
     pub exclude_databases: Vec<String>,
     pub skip_file_copy: bool,
     pub db_password: Option<String>,
+    /// When false (default), failed SQL exports do not update `latest-backup.json`.
+    pub allow_partial_exports: bool,
 }
 
 /// Discovery result plus the locks that keep production and the work folder
@@ -73,9 +75,8 @@ pub fn new_backup_dir(work_root: &Path) -> std::io::Result<PathBuf> {
     Ok(backup_dir)
 }
 
-/// Exports databases into `backup_dir` and, on success, makes it the latest
-/// backup. This is the last backup step, so only a backup that has its SQL
-/// exports is ever pointed at by `latest-backup.json`.
+/// Exports databases into `backup_dir`. Updates `latest-backup.json` only when
+/// exports are acceptable for [`BackupOptions::allow_partial_exports`].
 pub fn run_backup_databases(
     opts: &BackupOptions,
     backup_dir: &Path,
@@ -102,7 +103,7 @@ fn backup_databases_in(
         .and_then(|m| m.file_copy);
     let manifest = build_manifest(session.install.clone(), opts, records, existing_file_copy);
     manifest.save(backup_dir)?;
-    write_latest_backup_pointer(&opts.work_root, backup_dir)?;
+    maybe_update_latest_backup_pointer(&opts.work_root, backup_dir, &manifest, opts.allow_partial_exports)?;
     Ok(manifest)
 }
 
@@ -133,7 +134,7 @@ fn backup_files_in(
     Ok(manifest)
 }
 
-pub fn run_backup(opts: BackupOptions) -> std::io::Result<BackupManifest> {
+pub fn run_backup(opts: BackupOptions) -> std::io::Result<(PathBuf, BackupManifest)> {
     let session = begin_backup_session(&opts)?;
     let work_root = opts.work_root.clone();
     let backup_dir = new_backup_dir(&work_root)?;
@@ -149,7 +150,7 @@ pub fn run_backup(opts: BackupOptions) -> std::io::Result<BackupManifest> {
         let _ = std::fs::remove_dir_all(&backup_dir);
         clear_latest_backup_pointer_if(&work_root, &backup_dir);
     }
-    result
+    result.map(|manifest| (backup_dir, manifest))
 }
 
 const LATEST_BACKUP_FILE: &str = "latest-backup.json";
@@ -179,6 +180,20 @@ fn write_latest_backup_pointer(work_root: &Path, backup_dir: &Path) -> std::io::
     let path = work_root.join(LATEST_BACKUP_FILE);
     crate::safety_io::atomic_write(&path, &serde_json::to_vec_pretty(&pointer)?)?;
     Ok(())
+}
+
+fn maybe_update_latest_backup_pointer(
+    work_root: &Path,
+    backup_dir: &Path,
+    manifest: &BackupManifest,
+    allow_partial_exports: bool,
+) -> std::io::Result<()> {
+    let failed = manifest.databases.iter().filter(|d| !d.success).count();
+    if failed == 0 || allow_partial_exports {
+        write_latest_backup_pointer(work_root, backup_dir)
+    } else {
+        Ok(())
+    }
 }
 
 fn clear_latest_backup_pointer_if(work_root: &Path, backup_dir: &Path) {
@@ -349,7 +364,12 @@ fn build_manifest(
 /// Rejects names that could escape `sql_dir` when joined into a file path
 /// (e.g. `--databases "../../elsewhere"`).
 fn is_safe_db_name(name: &str) -> bool {
-    !name.contains(['\\', '/']) && !name.contains("..") && !name.starts_with('-')
+    !name.is_empty()
+        && name.len() <= 64
+        && !name.contains(['\\', '/'])
+        && !name.contains("..")
+        && !name.starts_with('-')
+        && !name.chars().any(|c| c.is_control())
 }
 
 /// How to pick a backup folder when `latest-backup.json` is missing or stale.
@@ -598,6 +618,16 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(&work);
         let _ = std::fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn is_safe_db_name_rejects_traversal_and_control_chars() {
+        assert!(!is_safe_db_name(""));
+        assert!(!is_safe_db_name("db\\evil"));
+        assert!(!is_safe_db_name("db/evil"));
+        assert!(!is_safe_db_name("-drop"));
+        assert!(!is_safe_db_name("bad\x01name"));
+        assert!(is_safe_db_name("review_fixture"));
     }
 
     #[test]

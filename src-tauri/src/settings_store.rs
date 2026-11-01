@@ -14,15 +14,14 @@ fn pointer_path() -> PathBuf {
     }
 }
 
-pub fn save_last_work_root(work_root: &str) {
+pub fn save_last_work_root(work_root: &str) -> Result<(), String> {
     let path = pointer_path();
     if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     let json = serde_json::json!({ "work_root": work_root });
-    if let Ok(text) = serde_json::to_string_pretty(&json) {
-        let _ = std::fs::write(path, text);
-    }
+    let text = serde_json::to_string_pretty(&json).map_err(|e| e.to_string())?;
+    std::fs::write(path, text).map_err(|e| e.to_string())
 }
 
 pub fn load_last_work_root() -> Option<String> {

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use xampp_toolbox::audit::{run_audit, write_audit_report};
 use xampp_toolbox::backup::{
-    explicit_or_latest_backup, latest_backup_dir, run_backup, BackupOptions, LatestBackupPolicy,
+    explicit_or_latest_backup, run_backup, BackupOptions, LatestBackupPolicy,
 };
 use xampp_toolbox::discover::{discover, is_probable_xampp, COMMON_ROOTS};
 use xampp_toolbox::phase::Phase;
@@ -774,7 +774,8 @@ fn main() -> anyhow::Result<()> {
     let mut command = matches.subcommand();
     let mut names = Vec::new();
     while let Some((name, args)) = command { names.push(name); command = args.subcommand(); }
-    xampp_toolbox::diagnostics::record("command_started", "cli", &names.join(" "));
+    let operation = names.last().map(|s| s.as_ref()).unwrap_or("cli");
+    xampp_toolbox::diagnostics::record("command_started", "cli", operation);
     let result = run_cli(cli, work_root);
     match &result {
         Ok(_) => xampp_toolbox::diagnostics::record("completed", "cli", "Command completed"),
@@ -829,22 +830,24 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
             // process's own command line for as long as it runs (visible via
             // `Get-CimInstance Win32_Process` etc.). Use the env var instead;
             // run_backup falls back to it internally.
-            let manifest = run_backup(BackupOptions {
+            let (backup_dir, manifest) = run_backup(BackupOptions {
                 xampp_root: cli.xampp_root,
                 work_root: work_root.clone(),
                 databases: database,
                 exclude_databases: exclude_database,
                 skip_file_copy,
                 db_password: None,
+                allow_partial_exports: allow_partial,
             })?;
-            let backup_dir = latest_backup_dir(&work_root)?
-                .ok_or_else(|| anyhow::anyhow!("backup dir not found after backup completed"))?;
             println!("Backup folder: {}", backup_dir.display());
             println!("Summary: {}", manifest.summary_label());
             let failed = manifest.databases.iter().filter(|d| !d.success).count();
             if failed > 0 {
                 eprintln!("{} database export(s) failed — see database-failures.json", failed);
                 if !allow_partial {
+                    eprintln!(
+                        "latest-backup.json was not updated; fix the failed exports or pass --allow-partial"
+                    );
                     diagnostic_exit(2, "Database exports failed; see database-failures.json");
                 }
             }
