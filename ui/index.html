@@ -1893,13 +1893,10 @@
           <button type="button" id="work-root-lock-refresh" class="secondary">Check again</button>
           <button type="button" id="work-root-lock-break" class="secondary">Remove stale lock</button>
         </div>
-        <div class="checkbox-row">
-          <input id="work-root-lock-force" type="checkbox" aria-describedby="work-root-lock-force-hint" />
-          <label for="work-root-lock-force">Force remove (only if no other Toolbox window is open)</label>
-        </div>
-        <p id="work-root-lock-force-hint" class="field-hint checkbox-hint">
-          Stale locks can be removed without force. A lock held by a live process cannot be removed
-          from here — wait for that process to finish first.
+        <p id="work-root-lock-hint" class="field-hint">
+          Stale locks (dead PID or invalid contents) can be removed with the button above. If a live
+          process holds the lock, close that Toolbox window first — the status line shows its PID
+          and program name when known.
         </p>
       </details>
       <button type="button" id="open-diagnostic-logs" class="secondary">Open logs folder</button>

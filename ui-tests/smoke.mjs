@@ -2905,6 +2905,7 @@ async function testWorkRootLockFooter(browser) {
             path: "D:\\w\\autopilot-run.lock",
             exists: false,
             pid: null,
+            holder_executable: null,
             stale: false,
             held_by_foreign_process: false,
             held_by_this_process: false,
@@ -2918,6 +2919,7 @@ async function testWorkRootLockFooter(browser) {
           path: "D:\\w\\autopilot-run.lock",
           exists: true,
           pid: 4,
+          holder_executable: "System",
           stale: false,
           held_by_foreign_process: true,
           held_by_this_process: false,
@@ -2926,11 +2928,8 @@ async function testWorkRootLockFooter(browser) {
       ];
     }
     if (cmd === "break_work_root_lock_cmd") {
-      if (args?.force) {
-        state.locksCleared = true;
-        return { removed: ["D:\\w\\autopilot-run.lock"] };
-      }
-      return { removed: [] };
+      state.locksCleared = true;
+      return { removed: ["D:\\w\\autopilot-run.lock"] };
     }
     if (cmd === "get_settings") {
       return {
@@ -2956,14 +2955,7 @@ async function testWorkRootLockFooter(browser) {
   await page.click("#work-root-lock-break");
   await page.waitForTimeout(200);
   check(
-    "remove without force can leave locks in place",
-    (await page.textContent("#work-root-lock-status")).includes("No lock files"),
-  );
-  await page.check("#work-root-lock-force");
-  await page.click("#work-root-lock-break");
-  await page.waitForTimeout(200);
-  check(
-    "force remove clears active locks",
+    "remove stale lock refreshes status",
     (await page.textContent("#work-root-lock-status")).includes("No lock files"),
   );
   await page.close();

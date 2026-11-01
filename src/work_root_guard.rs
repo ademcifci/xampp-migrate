@@ -73,6 +73,8 @@ pub struct WorkRootLockRow {
     pub path: PathBuf,
     pub exists: bool,
     pub pid: Option<u32>,
+    /// Basename of the lock holder's executable when the PID is alive and queryable.
+    pub holder_executable: Option<String>,
     pub stale: bool,
     pub held_by_foreign_process: bool,
     pub held_by_this_process: bool,
@@ -91,11 +93,22 @@ pub fn work_root_lock_status(work_root: &Path) -> Vec<WorkRootLockRow> {
             let held_by_this = exists
                 && !stale
                 && pid.is_some_and(|p| p == std::process::id());
+            let holder_executable = if stale {
+                None
+            } else {
+                pid.and_then(|p| {
+                    crate::owned_process::executable_path_for_pid(p).and_then(|exe| {
+                        exe.file_name()
+                            .map(|name| name.to_string_lossy().into_owned())
+                    })
+                })
+            };
             WorkRootLockRow {
                 file_name: (*file_name).to_string(),
                 path,
                 exists,
                 pid,
+                holder_executable,
                 stale,
                 held_by_foreign_process: foreign,
                 held_by_this_process: held_by_this,
@@ -105,12 +118,8 @@ pub fn work_root_lock_status(work_root: &Path) -> Vec<WorkRootLockRow> {
         .collect()
 }
 
-/// Remove one or both work-root lock files when safe, or when `force` is set.
-pub fn break_work_root_lock(
-    work_root: &Path,
-    lock_file: Option<&str>,
-    _force: bool,
-) -> Result<Vec<PathBuf>> {
+/// Remove one or both work-root lock files when the recorded PID is gone or invalid.
+pub fn break_work_root_lock(work_root: &Path, lock_file: Option<&str>) -> Result<Vec<PathBuf>> {
     let targets: Vec<&str> = match lock_file {
         Some(name) => {
             if name != AUTOPILOT_LOCK_FILE && name != WIZARD_LOCK_FILE {
@@ -198,10 +207,10 @@ mod tests {
     }
 
     #[test]
-    fn break_lock_refuses_live_foreign_pid_without_force() {
+    fn break_lock_refuses_live_foreign_pid() {
         let work_root = temp_work_root("break-refuse");
         write_foreign_lock(&work_root, WIZARD_LOCK_FILE);
-        assert!(break_work_root_lock(&work_root, None, false).is_err());
+        assert!(break_work_root_lock(&work_root, None).is_err());
         let _ = std::fs::remove_dir_all(&work_root);
     }
 
@@ -210,7 +219,7 @@ mod tests {
         let work_root = temp_work_root("break-stale");
         std::fs::create_dir_all(&work_root).unwrap();
         std::fs::write(work_root.join(WIZARD_LOCK_FILE), "999999999").unwrap();
-        let removed = break_work_root_lock(&work_root, Some(WIZARD_LOCK_FILE), false).unwrap();
+        let removed = break_work_root_lock(&work_root, Some(WIZARD_LOCK_FILE)).unwrap();
         assert_eq!(removed.len(), 1);
         let _ = std::fs::remove_dir_all(&work_root);
     }

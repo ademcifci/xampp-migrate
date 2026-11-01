@@ -638,7 +638,7 @@ fn run_stop_production(
     require_writes(writes_ok, "Stopping production services")?;
     require_elevated("Stopping production services")?;
     for name in services {
-        let _ = run_sc(&["stop", name])?;
+        run_sc(&["stop", name])?;
         wait_for_service_state(name, false, STOP_SERVICE_TIMEOUT).map_err(|e| {
             MigrateError::GateBlocked(format!("failed to confirm {name} stopped: {e}"))
         })?;

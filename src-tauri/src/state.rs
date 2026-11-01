@@ -127,8 +127,7 @@ impl AppState {
         let settings = self.lock_settings();
         let raw = settings
             .xampp_root
-            .as_ref()
-            .map(|p| p.as_str())
+            .as_deref()
             .map(str::trim)
             .filter(|p| !p.is_empty())?;
         Some(PathBuf::from(raw))

@@ -4,7 +4,7 @@
 // src-tauri/src/sites_commands.rs.
 import { invoke } from "./diagnostics";
 import { ask } from "@tauri-apps/plugin-dialog";
-import { endOperation, tryBeginOperation } from "./operation-lock";
+import { endOperation, reportAppError, tryBeginOperation } from "./operation-lock";
 import { openHttpUrl } from "./safe-open";
 
 type TrustScope = "current_user" | "all_users";
@@ -148,7 +148,10 @@ export function initSites(host: SitesHost): Sites {
   function setBusy(next: boolean, label = "") {
     if (next) {
       if (busy) return;
-      if (!tryBeginOperation()) return;
+      if (!tryBeginOperation()) {
+        reportAppError("An operation is already running. Wait for it to finish or cancel it.");
+        return;
+      }
     } else if (busy) {
       endOperation();
     }

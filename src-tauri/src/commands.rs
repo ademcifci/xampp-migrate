@@ -167,7 +167,7 @@ fn resolve_db_password(explicit: Option<String>) -> Option<String> {
         .filter(|p| !p.trim().is_empty())
         .or_else(|| std::env::var("XAMPP_TOOLBOX_DB_PASSWORD").ok());
     if let Some(ref value) = password {
-        xampp_toolbox::diagnostics::register_secrets(&[value.clone()]);
+        xampp_toolbox::diagnostics::register_secrets(std::slice::from_ref(value));
     }
     password
 }
@@ -254,6 +254,7 @@ pub fn set_settings(state: State<AppState>, settings: AppSettings) -> Result<(),
     *state.lock_validated_autopilot() = None;
     if xampp_root_setting_changed(&previous, &settings)
         || work_root_setting_changed(&previous, &settings)
+        || rollback_root_setting_changed(&previous, &settings)
     {
         *state.lock_authorization() = None;
     }
@@ -286,6 +287,20 @@ fn xampp_root_setting_changed(previous: &AppSettings, next: &AppSettings) -> boo
 
 fn work_root_setting_changed(previous: &AppSettings, next: &AppSettings) -> bool {
     normalized_work_root_setting(&previous.work_root) != normalized_work_root_setting(&next.work_root)
+}
+
+fn rollback_root_setting_changed(previous: &AppSettings, next: &AppSettings) -> bool {
+    normalized_rollback_root_setting(&previous.rollback_root) != normalized_rollback_root_setting(&next.rollback_root)
+}
+
+fn normalized_rollback_root_setting(value: &str) -> Option<String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    xampp_toolbox::safety_io::normalized(Path::new(trimmed))
+        .ok()
+        .map(|p| p.to_string_lossy().to_ascii_lowercase())
 }
 
 fn normalized_work_root_setting(value: &str) -> Option<String> {
@@ -1377,14 +1392,12 @@ pub async fn work_root_lock_status(app: AppHandle) -> Result<serde_json::Value, 
 #[tauri::command]
 pub fn break_work_root_lock_cmd(
     state: State<AppState>,
-    force: bool,
     lock_file: Option<String>,
 ) -> Result<serde_json::Value, String> {
     require_no_background_job(&state)?;
     let removed = xampp_toolbox::work_root_guard::break_work_root_lock(
         &state.work_root(),
         lock_file.as_deref(),
-        force,
     )
     .map_err(map_err)?;
     Ok(serde_json::json!({
@@ -1414,6 +1427,25 @@ mod tests {
         assert!(!xampp_root_setting_changed(&a, &c));
         let none = AppSettings::default();
         assert!(xampp_root_setting_changed(&a, &none));
+    }
+
+    #[test]
+    fn rollback_root_setting_changed_when_path_differs() {
+        let a = AppSettings {
+            rollback_root: r"D:\rollback-a".into(),
+            ..AppSettings::default()
+        };
+        let b = AppSettings {
+            rollback_root: r"D:\rollback-b".into(),
+            ..AppSettings::default()
+        };
+        assert!(rollback_root_setting_changed(&a, &b));
+        let c = AppSettings {
+            rollback_root: r"d:/rollback-a/".into(),
+            ..AppSettings::default()
+        };
+        assert!(!rollback_root_setting_changed(&a, &c));
+        assert!(!rollback_root_setting_changed(&AppSettings::default(), &AppSettings::default()));
     }
 
     #[test]

@@ -1,5 +1,5 @@
 import { invoke } from "./diagnostics";
-import { endOperation, tryBeginOperation } from "./operation-lock";
+import { endOperation, reportAppError, tryBeginOperation } from "./operation-lock";
 
 type Finding = { level: "blocker" | "warning" | "info"; message: string };
 type CheckReport = {
@@ -83,7 +83,10 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
   function setBusy(value: boolean) {
     if (value) {
       if (busy) return;
-      if (!tryBeginOperation()) return;
+      if (!tryBeginOperation()) {
+        reportAppError("An operation is already running. Wait for it to finish or cancel it.");
+        return;
+      }
     } else if (busy) {
       endOperation();
     }

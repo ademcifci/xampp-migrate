@@ -7,6 +7,7 @@ type WorkRootLockRow = {
   path: string;
   exists: boolean;
   pid: number | null;
+  holder_executable: string | null;
   stale: boolean;
   held_by_foreign_process: boolean;
   held_by_this_process: boolean;
@@ -101,7 +102,7 @@ function formatLockRows(rows: WorkRootLockRow[]): string {
         : r.stale
           ? "stale (process no longer running)"
           : r.pid != null
-            ? `process ${r.pid}`
+            ? `process ${r.pid}${r.holder_executable ? ` (${r.holder_executable})` : ""}`
             : "another process";
       return `${r.file_name}: ${r.activity} (${who})`;
     })
@@ -140,9 +141,8 @@ function initWorkRootLockPanel() {
   });
   document.getElementById("work-root-lock-break")?.addEventListener("click", async () => {
     const status = document.getElementById("work-root-lock-status");
-    const force = (document.getElementById("work-root-lock-force") as HTMLInputElement | null)?.checked ?? false;
     try {
-      const result = await invoke<{ removed: string[] }>("break_work_root_lock_cmd", { force });
+      const result = await invoke<{ removed: string[] }>("break_work_root_lock_cmd", {});
       const removed = result.removed ?? [];
       if (removed.length) {
         void refreshWorkRootLockStatus();

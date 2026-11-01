@@ -9,6 +9,11 @@ pub struct OwnedProcess {
     pub config: PathBuf,
 }
 
+/// Executable path for a live Windows process, when queryable.
+pub fn executable_path_for_pid(pid: u32) -> Option<PathBuf> {
+    identity(pid).ok().map(|(exe, _)| exe)
+}
+
 impl OwnedProcess {
     pub fn belongs_to(&self, work: &Path, config: &Path, executable_name: &str) -> bool {
         let valid = || -> std::io::Result<bool> {

@@ -675,10 +675,8 @@ enum WizardCommands {
     AcknowledgeWeakBaseline,
     /// Show autopilot/wizard lock files under work_root
     LockStatus,
-    /// Remove stale work-root lock files (or --force when sure no other instance is running)
+    /// Remove stale work-root lock files (dead PID or invalid contents only)
     BreakLock {
-        #[arg(long)]
-        force: bool,
         /// `autopilot-run.lock` or `cutover-wizard-session.lock` (default: both when safe)
         #[arg(long)]
         lock_file: Option<String>,
@@ -1226,11 +1224,10 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                             let rows = xampp_toolbox::work_root_guard::work_root_lock_status(&work_root);
                             println!("{}", serde_json::to_string_pretty(&rows)?);
                         }
-                        WizardCommands::BreakLock { force, lock_file } => {
+                        WizardCommands::BreakLock { lock_file } => {
                             let removed = xampp_toolbox::work_root_guard::break_work_root_lock(
                                 &work_root,
                                 lock_file.as_deref(),
-                                force,
                             )?;
                             if removed.is_empty() {
                                 println!("No lock files removed.");
