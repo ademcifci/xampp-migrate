@@ -17,7 +17,7 @@ pub fn run() {
     xampp_toolbox::platform::ensure_windows();
     let boot_work_root = settings_store::load_last_work_root()
         .unwrap_or_else(|| AppSettings::default().work_root);
-    let initial = settings_store::load(&boot_work_root).unwrap_or_default();
+    let initial = settings_store::load_or_create(&boot_work_root);
     xampp_toolbox::diagnostics::init(std::path::Path::new(&initial.work_root), "desktop");
 
     tauri::Builder::default()

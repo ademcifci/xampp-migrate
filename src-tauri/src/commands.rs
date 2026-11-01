@@ -194,6 +194,12 @@ pub fn set_settings(state: State<AppState>, settings: AppSettings) -> Result<(),
     }
     settings_store::save(&settings.work_root, &settings)?;
     settings_store::save_last_work_root(&settings.work_root);
+    if work_root_setting_changed(&previous, &settings) {
+        xampp_toolbox::diagnostics::set_work_root(
+            Path::new(&settings.work_root),
+            "desktop",
+        );
+    }
     Ok(())
 }
 
@@ -211,6 +217,16 @@ fn normalized_xampp_root_setting(value: &Option<String>) -> Option<String> {
 
 fn xampp_root_setting_changed(previous: &AppSettings, next: &AppSettings) -> bool {
     normalized_xampp_root_setting(&previous.xampp_root) != normalized_xampp_root_setting(&next.xampp_root)
+}
+
+fn work_root_setting_changed(previous: &AppSettings, next: &AppSettings) -> bool {
+    normalized_work_root_setting(&previous.work_root) != normalized_work_root_setting(&next.work_root)
+}
+
+fn normalized_work_root_setting(value: &str) -> Option<String> {
+    xampp_toolbox::safety_io::normalized(Path::new(value.trim()))
+        .ok()
+        .map(|p| p.to_string_lossy().to_ascii_lowercase())
 }
 
 #[tauri::command]

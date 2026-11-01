@@ -10,6 +10,96 @@ use std::sync::{Mutex, OnceLock};
 
 const LIMIT: u64 = 2 * 1024 * 1024;
 static LOGGER: OnceLock<Mutex<Logger>> = OnceLock::new();
+static PANIC_HOOK: OnceLock<()> = OnceLock::new();
+static ENV_SECRETS: OnceLock<()> = OnceLock::new();
+
+fn session_log_path(work: &Path) -> PathBuf {
+    work.join("logs").join(format!(
+        "session-{}-{}.jsonl",
+        Utc::now().format("%Y%m%dT%H%M%S%.3fZ"),
+        std::process::id()
+    ))
+}
+
+fn work_logs_key(work: &Path) -> Option<String> {
+    crate::safety_io::normalized(work).ok().map(|p| {
+        p.join("logs")
+            .to_string_lossy()
+            .to_ascii_lowercase()
+    })
+}
+
+fn logger_work_logs_key(logger: &Logger) -> Option<String> {
+    logger
+        .path
+        .parent()
+        .and_then(|logs| logs.parent())
+        .and_then(work_logs_key)
+}
+
+fn install_panic_hook() {
+    PANIC_HOOK.get_or_init(|| {
+        let previous = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            record("panic", "application", &info.to_string());
+            previous(info);
+        }));
+    });
+}
+
+fn register_env_secrets() {
+    ENV_SECRETS.get_or_init(|| {
+        for key in ["XAMPP_TOOLBOX_DB_PASSWORD", "MYSQL_PWD"] {
+            if let Ok(value) = std::env::var(key) {
+                register_secrets(&[value]);
+            }
+        }
+    });
+}
+
+fn open_session_log(work: &Path, application: &str, record_startup: bool) {
+    let logs_dir = work.join("logs");
+    prune_logs(&logs_dir, std::time::SystemTime::now());
+    let new_path = session_log_path(work);
+    let target_key = work_logs_key(work);
+
+    if let Some(logger) = LOGGER.get() {
+        let mut logger = logger.lock().unwrap_or_else(|e| e.into_inner());
+        if logger_work_logs_key(&logger) == target_key {
+            return;
+        }
+        let secrets = std::mem::take(&mut logger.secrets);
+        logger.file.take();
+        logger.path = new_path;
+        logger.bytes = 0;
+        logger.error = None;
+        if let Err(e) = logger.reopen() {
+            logger.error = Some(e.to_string());
+        }
+        logger.secrets = secrets;
+        logger.write(
+            "work_root_changed",
+            application,
+            &format!("work={}", work.display()),
+        );
+        return;
+    }
+
+    let _ = LOGGER.set(Mutex::new(Logger::open(new_path, LIMIT)));
+    if record_startup {
+        record(
+            "startup",
+            application,
+            &format!(
+                "version={} os={} arch={} work={}",
+                env!("CARGO_PKG_VERSION"),
+                std::env::consts::OS,
+                std::env::consts::ARCH,
+                work.display()
+            ),
+        );
+    }
+}
 
 #[derive(Clone, Serialize)]
 pub struct Status {
@@ -117,35 +207,21 @@ impl Logger {
 }
 
 pub fn init(work: &Path, application: &str) -> Status {
-    let path = work.join("logs").join(format!(
-        "session-{}-{}.jsonl",
-        Utc::now().format("%Y%m%dT%H%M%S%.3fZ"),
-        std::process::id()
-    ));
-    LOGGER.get_or_init(|| Mutex::new(Logger::open(path, LIMIT)));
-    prune_logs(&work.join("logs"), std::time::SystemTime::now());
-    for key in ["XAMPP_TOOLBOX_DB_PASSWORD", "MYSQL_PWD"] {
-        if let Ok(value) = std::env::var(key) {
-            register_secrets(&[value]);
-        }
+    install_panic_hook();
+    register_env_secrets();
+    open_session_log(work, application, true);
+    status().expect("diagnostics logger initialized")
+}
+
+/// Moves session logging to `{work}/logs` when the operator changes work root.
+pub fn set_work_root(work: &Path, application: &str) {
+    if LOGGER.get().is_none() {
+        init(work, application);
+        return;
     }
-    record(
-        "startup",
-        application,
-        &format!(
-            "version={} os={} arch={} work={}",
-            env!("CARGO_PKG_VERSION"),
-            std::env::consts::OS,
-            std::env::consts::ARCH,
-            work.display()
-        ),
-    );
-    let previous = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |info| {
-        record("panic", "application", &info.to_string());
-        previous(info);
-    }));
-    status().unwrap()
+    install_panic_hook();
+    register_env_secrets();
+    open_session_log(work, application, false);
 }
 
 // Only our regular session files older than 30 days. Never follow directory
@@ -258,6 +334,13 @@ mod tests {
         logger.write("failed", "test", "safe error");
         assert!(logger.error.is_some());
         std::fs::remove_file(dir).unwrap();
+    }
+
+    #[test]
+    fn work_logs_key_normalizes_paths_for_comparison() {
+        let a = work_logs_key(Path::new(r"D:\work-a")).unwrap();
+        let b = work_logs_key(Path::new(r"d:\work-a\")).unwrap();
+        assert_eq!(a, b);
     }
 
     #[test]

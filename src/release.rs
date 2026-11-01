@@ -76,6 +76,15 @@ pub fn by_version(work_root: &Path, version: &str) -> Option<XamppRelease> {
         .find(|r| r.version == version)
 }
 
+/// Highest known (built-in or pinned) XAMPP version for this work root.
+pub fn suggest_staged_version(work_root: &Path) -> String {
+    load_known_releases(work_root)
+        .into_iter()
+        .max_by_key(|r| version_key(&r.version))
+        .map(|r| r.version)
+        .unwrap_or_else(|| "8.2.12".to_string())
+}
+
 /// Writes (or updates) one pinned release into `known-releases.json` under
 /// `work_root`. Only `release pin` should call this, after it has already
 /// downloaded the file and verified its hash — this function itself does no
@@ -134,6 +143,27 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("xampp-toolbox-test-{}", rand_suffix()));
         let release = by_version(&dir, "8.2.12").expect("builtin release");
         assert_eq!(release.zip_name, "xampp-windows-x64-8.2.12-0-VS16.zip");
+    }
+
+    #[test]
+    fn suggest_staged_version_uses_highest_known_release() {
+        let dir = std::env::temp_dir().join(format!("xampp-toolbox-test-{}", rand_suffix()));
+        fs::create_dir_all(&dir).unwrap();
+        assert_eq!(suggest_staged_version(&dir), "8.2.12");
+        pin_release(
+            &dir,
+            XamppRelease {
+                version: "8.3.1".to_string(),
+                zip_name: "xampp-windows-x64-8.3.1-0-VS16.zip".to_string(),
+                download_url: "https://example.invalid/xampp-windows-x64-8.3.1-0-VS16.zip"
+                    .to_string(),
+                expected_sha256: "a".repeat(64),
+                zip_size_bytes: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(suggest_staged_version(&dir), "8.3.1");
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

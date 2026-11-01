@@ -52,7 +52,9 @@ impl Default for AppSettings {
         Self {
             work_root: xampp_toolbox::default_work_root().to_string_lossy().into_owned(),
             xampp_root: None,
-            staged_version: "8.2.12".to_string(),
+            staged_version: xampp_toolbox::release::suggest_staged_version(
+                &xampp_toolbox::default_work_root(),
+            ),
             rollback_root: String::new(),
             allow_partial_backup: false,
             backup_databases: Vec::new(),

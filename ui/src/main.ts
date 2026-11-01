@@ -117,7 +117,7 @@ const GUIDE_STEPS: GuideStepDef[] = [
   },
 ];
 
-const GUIDE_STORAGE_KEY = "xampp-toolbox-guide-step-index";
+const GUIDE_STORAGE_KEY_PREFIX = "xampp-toolbox-guide-step-index";
 const APP_TITLE = "XAMPP Toolbox";
 
 function setDocumentTitle(step: GuideStepDef, index: number) {
@@ -240,6 +240,10 @@ let lastActionId = "";
 
 function outcomesKey(): string {
   return `${OUTCOMES_KEY}:${input("work-root").value.trim().toLowerCase()}`;
+}
+
+function guideStorageKey(): string {
+  return `${GUIDE_STORAGE_KEY_PREFIX}:${input("work-root").value.trim().toLowerCase()}`;
 }
 
 function loadOutcomes(): Outcomes {
@@ -407,7 +411,7 @@ function readForm(): AppSettings {
   return {
     work_root: input("work-root").value.trim(),
     xampp_root: xampp.length ? xampp : null,
-    staged_version: stagedVersionSelect().value.trim() || "8.2.12",
+    staged_version: stagedVersionSelect().value.trim() || stagedVersionSelect().options[0]?.value || "8.2.12",
     rollback_root: input("rollback-root").value.trim(),
     allow_partial_backup: (document.getElementById("allow-partial-backup") as HTMLInputElement).checked,
     backup_databases: splitCsv(input("backup-databases").value),
@@ -742,7 +746,7 @@ async function runAction(label: string, fn: () => Promise<unknown>) {
 
 function loadGuideIndex(): number {
   try {
-    const raw = localStorage.getItem(GUIDE_STORAGE_KEY);
+    const raw = localStorage.getItem(guideStorageKey());
     if (raw === null) return 0;
     const n = parseInt(raw, 10);
     if (Number.isNaN(n) || n < 0 || n >= GUIDE_STEPS.length) return 0;
@@ -754,7 +758,7 @@ function loadGuideIndex(): number {
 
 function persistGuideIndex() {
   try {
-    localStorage.setItem(GUIDE_STORAGE_KEY, String(guideIndex));
+    localStorage.setItem(guideStorageKey(), String(guideIndex));
   } catch {
     // ignore
   }
@@ -1047,6 +1051,10 @@ async function loadSettings() {
   );
   const s = await invoke<AppSettings>("get_settings");
   writeForm(s);
+  guideIndex = loadGuideIndex();
+  if (!$("advanced-app").hidden) {
+    showGuideStep(guideIndex);
+  }
   if (!input("rollback-root").value.trim()) {
     try {
       const suggested = await invoke<string>("suggest_rollback_path");
@@ -1067,6 +1075,10 @@ function wireActions() {
   $("save-settings").addEventListener("click", async () => {
     await runAction("Saving…", async () => {
       await saveSettings();
+      guideIndex = loadGuideIndex();
+      if (!$("advanced-app").hidden) {
+        showGuideStep(guideIndex);
+      }
       return "Settings saved to work root.";
     });
   });
@@ -1394,7 +1406,6 @@ listen<string>("job-progress", (e) => {
 }).catch((e) => {
   console.error("Job progress events unavailable", e);
 });
-guideIndex = loadGuideIndex();
 showMode("choose", false);
 
 // An automatic run in the work folder opens straight to where it stopped.

@@ -40,6 +40,32 @@ pub fn load(work_root: &str) -> Option<AppSettings> {
     serde_json::from_str(&raw).ok()
 }
 
+/// Loads saved UI settings, or creates and persists defaults for a new work root
+/// (including a staged XAMPP version from pinned releases and, when online, the feed).
+pub fn load_or_create(work_root: &str) -> AppSettings {
+    if let Some(settings) = load(work_root) {
+        return settings;
+    }
+    let mut settings = AppSettings::default();
+    settings.work_root = work_root.to_string();
+    let root = Path::new(work_root);
+    settings.staged_version = xampp_toolbox::release::suggest_staged_version(root);
+    if let Ok(feed) = xampp_toolbox::release_discovery::fetch_available_versions() {
+        if let Some(latest) = feed
+            .iter()
+            .max_by_key(|r| xampp_toolbox::release::version_key(&r.version))
+        {
+            if xampp_toolbox::release::version_key(&latest.version)
+                > xampp_toolbox::release::version_key(&settings.staged_version)
+            {
+                settings.staged_version = latest.version.clone();
+            }
+        }
+    }
+    let _ = save(work_root, &settings);
+    settings
+}
+
 pub fn save(work_root: &str, settings: &AppSettings) -> Result<(), String> {
     let dir = Path::new(work_root);
     if let Some(root) = settings.xampp_root.as_ref().filter(|s| !s.trim().is_empty()) {
