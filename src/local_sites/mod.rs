@@ -224,11 +224,16 @@ pub fn check(
         );
     }
     let hosts_path = hosts_file.map(Path::to_path_buf).unwrap_or_else(hosts::system_path);
-    if let Some(line) = std::fs::read_to_string(&hosts_path).ok().and_then(|t| hosts::existing_entry(&t, &domain)) {
-        add(
-            Level::Warning,
-            format!("The hosts file already has \"{line}\". The app adds its own entry; remove that line if it points elsewhere."),
-        );
+    match hosts::read_hosts(&hosts_path) {
+        Ok((text, _)) => {
+            if let Some(line) = hosts::existing_entry(&text, &domain) {
+                add(
+                    Level::Warning,
+                    format!("The hosts file already has \"{line}\". The app adds its own entry; remove that line if it points elsewhere."),
+                );
+            }
+        }
+        Err(e) => add(Level::Blocker, e.to_string()),
     }
 
     if !folder.is_dir() {
@@ -311,27 +316,6 @@ pub struct AddReport {
     pub hosts_file: PathBuf,
 }
 
-struct Backup(Vec<(PathBuf, Option<Vec<u8>>)>);
-
-impl Backup {
-    fn take(paths: &[&Path]) -> Self {
-        Backup(paths.iter().map(|p| (p.to_path_buf(), std::fs::read(p).ok())).collect())
-    }
-
-    fn restore(&self) {
-        for (path, content) in &self.0 {
-            match content {
-                Some(bytes) => {
-                    let _ = std::fs::write(path, bytes);
-                }
-                None => {
-                    let _ = std::fs::remove_file(path);
-                }
-            }
-        }
-    }
-}
-
 fn hosts_path(given: Option<&Path>) -> Result<PathBuf> {
     match given {
         Some(p) => Ok(p.to_path_buf()),
@@ -367,10 +351,18 @@ pub fn add(opts: AddOptions) -> Result<AddReport> {
     let mut sites = sites_for(work_root, &root);
     sites.push(site.clone());
 
+    let previous_https = local_https::load_state(work_root);
+    let https_backup = if opts.https {
+        let apply_paths = local_https::production_apply_paths(&root);
+        let paths: Vec<&Path> = apply_paths.iter().map(|p| p.as_path()).collect();
+        Some(crate::production_backup::ProductionBackup::take(work_root, "local-https-before-site-add", &paths)?)
+    } else {
+        None
+    };
+
     let certificate = if opts.https {
         crate::jobs::report_progress("Adding the name to the HTTPS certificate");
-        let previous = local_https::load_state(work_root);
-        let mut names: Vec<String> = previous
+        let mut names: Vec<String> = previous_https
             .as_ref()
             .map(|s| s.names.clone())
             .unwrap_or_else(|| local_https::DEFAULT_NAMES.iter().map(|n| n.to_string()).collect());
@@ -383,7 +375,7 @@ pub fn add(opts: AddOptions) -> Result<AddReport> {
             xampp_root: Some(&root),
             work_root,
             names,
-            scope: previous.map(|p| p.scope).unwrap_or(opts.scope),
+            scope: previous_https.as_ref().map(|p| p.scope).unwrap_or(opts.scope),
             allow_production_writes: opts.allow_production_writes,
             skip_trust: opts.skip_trust,
             verify_served: false,
@@ -395,7 +387,17 @@ pub fn add(opts: AddOptions) -> Result<AddReport> {
     let _production = crate::safety_io::operation_lock(&root)?;
     let _work = crate::safety_io::operation_lock(work_root)?;
     let authority = local_https::load_state(work_root).map(|s| s.authority());
-    write_and_restart(&root, &sites, &hosts_file, control.as_ref(), Some(&site), authority)?;
+    if let Err(e) = write_and_restart(work_root, &root, &sites, &hosts_file, control.as_ref(), Some(&site), authority) {
+        if let (Some(backup), Some(ref report)) = (https_backup, &certificate) {
+            let _ = local_https::rollback_after_apply(work_root, &backup, previous_https, report);
+            let _ = control.stop();
+            let _ = control.start();
+            return Err(MigrateError::GateBlocked(format!(
+                "{e}; the HTTPS certificate and settings were also put back"
+            )));
+        }
+        return Err(e);
+    }
     save_state(work_root, &SitesState { xampp_root: root.clone(), sites })?;
     let ports = ports(&root)?;
     Ok(AddReport {
@@ -417,6 +419,7 @@ pub fn add(opts: AddOptions) -> Result<AddReport> {
 /// tests and restarts Apache, and (for `added`) checks Apache answers for
 /// it. Any failure puts the three files back and restarts Apache.
 fn write_and_restart(
+    work_root: &Path,
     root: &Path,
     sites: &[Site],
     hosts_file: &Path,
@@ -427,7 +430,12 @@ fn write_and_restart(
     let ports = ports(root)?;
     let httpd_conf = conf_file(root, "httpd.conf");
     let sites_conf = conf_file(root, conf::SITES_CONF);
-    let backup = Backup::take(&[&httpd_conf, &sites_conf, hosts_file]);
+    let _hosts_snapshot = crate::production_backup::ProductionBackup::take(work_root, "hosts-before-local-sites", &[hosts_file])?;
+    let backup = crate::production_backup::ProductionBackup::take(
+        work_root,
+        "local-sites-write",
+        &[&httpd_conf, &sites_conf, hosts_file],
+    )?;
     let result = (|| -> Result<()> {
         let httpd_text = std::fs::read_to_string(&httpd_conf)?;
         if sites.is_empty() {
@@ -437,13 +445,12 @@ fn write_and_restart(
             let default = (!conf::has_vhost_on(&vhosts_text, ports.http)).then(|| root.join("htdocs"));
             let (crt, key) = local_https::certificate_files(root);
             let cert = conf::CertFiles { crt, key };
-            std::fs::write(&sites_conf, conf::sites_conf(sites, &ports, Some(&cert), default.as_deref()))?;
+            crate::safety_io::atomic_write(&sites_conf, conf::sites_conf(sites, &ports, Some(&cert), default.as_deref()).as_bytes())?;
         }
-        std::fs::write(&httpd_conf, conf::with_include(&httpd_text, !sites.is_empty()))?;
-        let hosts_text = std::fs::read_to_string(hosts_file).unwrap_or_default();
+        crate::safety_io::atomic_write(&httpd_conf, conf::with_include(&httpd_text, !sites.is_empty()).as_bytes())?;
+        let (hosts_text, hosts_encoding) = hosts::read_hosts(hosts_file)?;
         let domains: Vec<String> = sites.iter().map(|s| s.domain.clone()).collect();
-        std::fs::write(hosts_file, hosts::with_domains(&hosts_text, &domains))
-            .map_err(|e| MigrateError::Other(format!("couldn't write {}: {e}", hosts_file.display())))?;
+        hosts::write_hosts(hosts_file, &hosts::with_domains(&hosts_text, &domains), hosts_encoding)?;
 
         crate::jobs::report_progress("Checking Apache's configuration");
         control.config_test()?;
@@ -552,7 +559,7 @@ pub fn remove(
     let _production = crate::safety_io::operation_lock(&root)?;
     let _work = crate::safety_io::operation_lock(work_root)?;
     let site = state.sites.remove(index);
-    write_and_restart(&root, &state.sites, &hosts_file, control.as_ref(), None, None)?;
+    write_and_restart(work_root, &root, &state.sites, &hosts_file, control.as_ref(), None, None)?;
     let all_removed = state.sites.is_empty();
     if all_removed {
         let _ = std::fs::remove_file(work_root.join(STATE_FILE));

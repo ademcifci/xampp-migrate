@@ -67,7 +67,7 @@ type FinalizeReport = { deleted: string[]; kept: string[] };
 const SWITCH_TASKS = [
   "Copy the new MariaDB next to the current one",
   "Back up every database",
-  "Record the tables and pages",
+  "Record website pages before the switch",
   "Stop MariaDB cleanly",
   "Copy the data folder",
   "Swap in the new MariaDB",
@@ -588,7 +588,7 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
       }));
       $("mariadb-lifecycle-title").textContent = "MariaDB update finalized";
       $("mariadb-lifecycle-text").textContent = report.deleted.length
-        ? `Deleted ${report.deleted.join(", ")}.`
+        ? `Deleted ${report.deleted.join(", ")}. The SQL backup under backups\\ (including mysql) still holds users and grants.`
         : `Nothing was deleted${report.kept.length ? `; ${report.kept.join(", ")} is kept and can be removed later` : ""}.`;
       $("mariadb-rollback-block").hidden = true;
       $("mariadb-finalize-block").hidden = true;
@@ -650,6 +650,10 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
     onProgress(message: string) {
       if (!working) return;
       $("mariadb-job-progress").textContent = message;
+      if (message.includes("cancellation is now disabled") && cancellable) {
+        cancellable = false;
+        button("mariadb-cancel").disabled = true;
+      }
       const step = /^Step (\d+) of \d+: /.exec(message);
       if (step) {
         const n = parseInt(step[1], 10);

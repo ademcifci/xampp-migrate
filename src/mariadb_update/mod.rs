@@ -48,6 +48,17 @@ pub fn resolve_root(xampp_root: Option<&Path>) -> crate::error::Result<std::path
     Ok(std::path::absolute(crate::php_update::inventory::resolve_xampp_root(xampp_root)?)?)
 }
 
+/// Whether `SELECT VERSION()` matches a pinned release string (not `starts_with`).
+pub fn version_reported_matches_target(expected: &str, reported: &str) -> bool {
+    let Some(target) = MariaDbVersion::parse_release(expected) else {
+        return false;
+    };
+    let Some(actual) = MariaDbVersion::parse(reported.trim()) else {
+        return false;
+    };
+    (target.major, target.minor, target.patch, target.build) == (actual.major, actual.minor, actual.patch, actual.build)
+}
+
 /// `mysqld --no-defaults --version` under `<root>\mysql\bin`. Starts no server
 /// and reads no option file.
 pub fn read_banner(root: &Path) -> Option<String> {
@@ -91,6 +102,12 @@ mod tests {
 
     fn v(s: &str) -> MariaDbVersion {
         MariaDbVersion::parse_release(s).unwrap()
+    }
+
+    #[test]
+    fn version_match_rejects_prefix_false_positives() {
+        assert!(version_reported_matches_target("10.11.1", "10.11.1-MariaDB"));
+        assert!(!version_reported_matches_target("10.11.1", "10.11.10-MariaDB"));
     }
 
     #[test]

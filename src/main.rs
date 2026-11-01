@@ -1321,7 +1321,7 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
             MariaDbCommands::Finalize { delete_old, confirm_root } => {
                 let root = xampp_toolbox::mariadb_update::resolve_root(cli.xampp_root.as_deref())?;
                 if delete_old {
-                    let typed = confirm_root.ok_or_else(|| anyhow::anyhow!("deleting the previous MariaDB ends the rollback window; pass --confirm-root <folder>"))?;
+                    let typed = confirm_root.ok_or_else(|| anyhow::anyhow!("deleting the previous MariaDB ends the rollback window; pass --confirm-root <folder>. Users and grants stay in the SQL backup under backups\\ (including mysql), not in the deleted folder"))?;
                     xampp_toolbox::component_swap::confirm_typed_root(&typed, &root)?;
                 }
                 let report = xampp_toolbox::mariadb_update::switch::finalize(Some(&root), &work_root, delete_old)?;

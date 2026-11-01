@@ -362,8 +362,14 @@ impl RehearsalServer {
     /// `mysqladmin shutdown`. Forced only if the server doesn't go in time.
     fn stop(self, creds: Option<&MysqlClientDefaults>) -> Result<u64> {
         let started = Instant::now();
-        let _ = run(self.client("mysql.exe", creds).args(["-e", "SET GLOBAL innodb_fast_shutdown = 0"]));
-        let _ = run(self.client("mysqladmin.exe", creds).arg("shutdown"));
+        run(self.client("mysql.exe", creds).args(["-e", "SET GLOBAL innodb_fast_shutdown = 0"]))?;
+        let mode = run(self.client("mysql.exe", creds).args(["-N", "-e", "SELECT @@innodb_fast_shutdown"]))?;
+        if mode.trim() != "0" {
+            return Err(MigrateError::GateBlocked(
+                "couldn't set innodb_fast_shutdown to 0 on the rehearsal server; the copy wasn't shut down".into(),
+            ));
+        }
+        run(self.client("mysqladmin.exe", creds).arg("shutdown"))?;
         while self.process.matches() && started.elapsed() < STOP_TIMEOUT {
             std::thread::sleep(Duration::from_millis(200));
         }
@@ -551,7 +557,11 @@ fn rehearse(root: &Path, work: &Path, prepared: &Path, prepared_ini: &str, optio
         progress(&format!("Starting MariaDB {version} on the copy"));
         let new_bin = prepared.join("bin");
         let new_ini = dir.join("new.ini");
-        std::fs::write(&new_ini, ini::retarget(prepared_ini, root, &ini::Target { mysql_dir: prepared, data_dir: &data, tmp_dir: &tmp, port })?)?;
+        let new_ini_text = ini::pin_rehearsal_log_error(
+            &ini::retarget(prepared_ini, root, &ini::Target { mysql_dir: prepared, data_dir: &data, tmp_dir: &tmp, port })?,
+            &data,
+        );
+        std::fs::write(&new_ini, new_ini_text)?;
         let (server, ms) = RehearsalServer::start(&new_bin, &new_ini, port, &log)?;
         r.timings.first_start_ms = ms;
         progress("Running mariadb-upgrade on the copy");
@@ -576,7 +586,7 @@ fn rehearse(root: &Path, work: &Path, prepared: &Path, prepared_ini: &str, optio
         let outcome = (|| -> Result<()> {
             let version_now = run(server.client("mysql.exe", creds.as_ref()).args(["-N", "-e", "SELECT VERSION()"]))?;
             r.server_version = Some(version_now.trim().to_owned());
-            if !version_now.trim().starts_with(version) {
+            if !super::version_reported_matches_target(version, &version_now) {
                 r.log_errors.push(format!("the copy reports version {}", version_now.trim()));
             }
             let listed = run(server.client("mysql.exe", creds.as_ref()).args(["-N", "-e", "SELECT table_schema, table_name FROM information_schema.tables"]))?;

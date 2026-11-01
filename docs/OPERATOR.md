@@ -29,6 +29,16 @@ Before cutover, a **baseline** probes `http://localhost[:port]/` and top-level `
 
 See [HEALTH_CHECKS.md](HEALTH_CHECKS.md) for detail.
 
+## Local domains and the hosts file
+
+Adding or removing a local domain reads the system **hosts** file as UTF-8 or UTF-16 only. If the file uses another encoding, the app blocks the change with an error — save the file as UTF-8 (Notepad: **Save as** → **UTF-8**) before continuing. A snapshot of the original hosts bytes is kept under `work-root/production-snapshots/` before the first change.
+
+## MariaDB-only update
+
+- The switch reuses an SQL backup under `backups/` only when it is **complete**, less than an hour old, has **no excluded databases**, and covers every user database on the server (including **`mysql`** for users and grants).
+- Cancel is honoured through step 3; after that the switch runs to completion or rolls back (no stop mid-copy from a late cancel).
+- **`mariadb finalize --delete-old`** removes the physical `mysql-previous-*` folder (rollback window). Users and grants remain in the SQL backup under `backups/`, not in that folder.
+
 ### Weak HTTP baseline
 
 If no probe URL returned 2xx/3xx at baseline capture, promote requires an explicit **weak baseline** acknowledgment. Post-cutover health checks are stricter when you add URLs to `cutover-wizard/health-probes.json` — configure those probes (and optional `body_contains`) before promoting if the live site was already flaky.

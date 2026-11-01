@@ -88,6 +88,22 @@ pub fn retarget(text: &str, install_root: &Path, target: &Target) -> Result<Stri
     Ok(out)
 }
 
+/// Rehearsal copies must not append to a production log named by an absolute path.
+pub fn pin_rehearsal_log_error(text: &str, data_dir: &Path) -> String {
+    let rel = "mysql_error.log";
+    let abs_data = data_dir.to_string_lossy().replace('\\', "/");
+    if let Some(line) = server_option(text, "log_error").filter(|l| !l.is_empty()) {
+        let path = Path::new(line.trim_matches('"'));
+        if path.is_absolute() {
+            let norm = path.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
+            if !norm.starts_with(&abs_data.to_ascii_lowercase()) {
+                return set_server_option(text, "log_error", &format!("\"{rel}\""));
+            }
+        }
+    }
+    text.to_owned()
+}
+
 /// An active line referring to `dir` or something under it, matched at path
 /// boundaries as the rewrite does (`D:\xampp-work` doesn't name `D:\xampp`).
 pub(crate) fn names_dir(line: &str, dir: &Path) -> bool {

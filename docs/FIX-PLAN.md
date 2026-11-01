@@ -36,6 +36,20 @@ This document tracks remediations from the independent code review (2026-10-17).
 | P3 | F19 | `release pin --approve` requires feed MD5 or `--without-feed-md5` | Small | **done** |
 | P3 | F20 | Operator notes (htdocs limits, weak baseline, health redirects, tiered snapshot) | Small | **done** |
 
+## November 2026 review ([review-2026-11-01/REVIEW.md](review-2026-11-01/REVIEW.md))
+
+| P | ID | Issue | Status |
+|---|-----|--------|--------|
+| P1 | F21 | Hosts file encoding + fail-closed read; `production_backup`; atomic writes | **done** |
+| P2 | F22 | Tablespace repair production lock + `ensure_no_other_update` | **done** |
+| P2 | F23 | MariaDB switch backup reuse covers all DBs (incl. `mysql`) | **done** |
+| P3 | F24 | MariaDB switch uncancellable section, slow shutdown verify, version match | **done** |
+| P3 | F25 | MariaDB journal save/rollback, status, locks, table baseline timing | **done** |
+| P3 | F26 | PHP switch absolute root, rename retry, pre-swap rollback parity | **done** |
+| P3 | F27 | Local HTTPS + site add all-or-nothing rollback | **done** |
+| P3 | F28 | MariaDB UI cancel PONR + finalize/delete-old messaging | **done** |
+| — | F29 | OPERATOR.md + CLI finalize hint | **done** |
+
 ## Deferred (later)
 
 Larger optional backlog: same-volume promote rename, deeper symlink scan, robocopy log progress, mock-server `release pin` test, rich vhost merge, `wizard.ps1` expansion.
@@ -61,6 +75,7 @@ Larger optional backlog: same-volume promote rename, deeper symlink scan, roboco
 - **F16:** `.github/workflows/ci.yml` runs `scripts/check.ps1` on `windows-latest`.
 - **F19:** `pin_approve_allowed` / `release pin --without-feed-md5`; GUI second confirm when feed omits MD5.
 - **F20:** `docs/OPERATOR.md` — robocopy failed files, htdocs reconcile env vars, weak baseline, health redirects, cold snapshot inventory.
+- **F21–F29:** See `production_backup`, `local_sites/hosts` read/write, MariaDB/PHP switch hardening, `local_https::rollback_after_apply`, OPERATOR MariaDB/local-domains notes.
 
 ## Acceptance criteria
 
@@ -87,3 +102,10 @@ Larger optional backlog: same-volume promote rename, deeper symlink scan, roboco
 | F16 | CI workflow green on Windows for test + clippy + UI build |
 | F19 | Approve-pin blocked without MD5 unless explicit opt-in |
 | F20 | Operator doc covers reconcile limits and health/snapshot caveats |
+| F21 | Hosts read fails closed; production snapshots under work-root; restore never deletes on read error |
+| F23 | Tablespace repair holds install lock; blocks open component journals |
+| F24 | Switch won't reuse partial or subset SQL backups |
+| F25 | Switch confirms slow shutdown; VERSION() match is exact; cancel disabled after step 3 in library |
+| F26 | PHP switch uses absolute paths and rename retry; pre-swap failures restart Apache when auto-rollback off |
+| F27 | HTTPS site add rolls back cert/state when Apache/sites step fails |
+| F28 | GUI reflects cancel PONR and delete-old vs SQL backup messaging |

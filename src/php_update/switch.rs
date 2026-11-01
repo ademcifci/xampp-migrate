@@ -28,6 +28,7 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use super::inventory;
 use super::prepare::{copy_tree, load_prepared_marker};
@@ -39,6 +40,7 @@ use crate::error::{MigrateError, Result};
 pub const JOURNAL_FILE: &str = "php-update-journal.json";
 const BACKUP_DIR: &str = "php-update-backup";
 const PREVIOUS_PREFIX: &str = "php-previous-";
+const RENAME_TIMEOUT: Duration = Duration::from_secs(30);
 const PREPARED_FILE_CHECK: &str = "php8apache2_4.dll";
 /// Website PHP is read from the first few health targets, as in the check.
 const WEBSITE_PROBES: usize = 4;
@@ -164,7 +166,7 @@ pub struct SwitchReport {
 }
 
 pub fn run_php_switch(opts: SwitchOptions) -> Result<SwitchReport> {
-    let root = inventory::resolve_xampp_root(opts.xampp_root)?;
+    let root = std::path::absolute(inventory::resolve_xampp_root(opts.xampp_root)?)?;
     let work_root = opts.work_root;
     crate::safety_io::separate(&root, work_root)?;
     let release = release::find_pinned(work_root, opts.version).ok_or_else(|| {
@@ -243,9 +245,9 @@ pub fn run_php_switch(opts: SwitchOptions) -> Result<SwitchReport> {
         journal.set(work_root, SwitchStep::ApacheStopped)?;
 
         crate::jobs::report_progress("Swapping in the new PHP");
-        std::fs::rename(root.join("php"), &journal.previous_dir)?;
+        crate::component_swap::rename_with_retry(&root.join("php"), &journal.previous_dir, RENAME_TIMEOUT)?;
         journal.set(work_root, SwitchStep::OldMovedAside)?;
-        std::fs::rename(&incoming, root.join("php"))?;
+        crate::component_swap::rename_with_retry(&incoming, &root.join("php"), RENAME_TIMEOUT)?;
         journal.set(work_root, SwitchStep::NewInPlace)?;
 
         if prepared.apache_config.before != prepared.apache_config.after {
@@ -293,8 +295,8 @@ pub fn run_php_switch(opts: SwitchOptions) -> Result<SwitchReport> {
         Err(e) => {
             let reason = e.to_string();
             journal.message = Some(reason.clone());
-            journal.save(work_root)?;
-            if opts.auto_rollback {
+            let _ = journal.save(work_root);
+            if opts.auto_rollback || journal.step < SwitchStep::OldMovedAside {
                 match rollback_journal(&mut journal, work_root, control.as_ref()) {
                     Ok(()) => SwitchOutcome::RolledBack { reason },
                     Err(rollback_error) => SwitchOutcome::NeedsRollback {
@@ -506,12 +508,12 @@ fn rollback_journal(journal: &mut SwitchJournal, work_root: &Path, control: &dyn
             journal.to_version,
             Utc::now().format("%Y%m%d-%H%M%S")
         ));
-        std::fs::rename(&php, &failed)?;
+        crate::component_swap::rename_with_retry(&php, &failed, RENAME_TIMEOUT)?;
         journal.failed_dir = Some(failed);
         journal.save(work_root)?;
     }
     if !php.exists() && journal.previous_dir.exists() {
-        std::fs::rename(&journal.previous_dir, &php)?;
+        crate::component_swap::rename_with_retry(&journal.previous_dir, &php, RENAME_TIMEOUT)?;
     }
     if let Some(bytes) = config_bytes {
         crate::safety_io::atomic_write(&httpd_xampp_conf(&root), &bytes)?;
@@ -533,7 +535,7 @@ fn rollback_journal(journal: &mut SwitchJournal, work_root: &Path, control: &dyn
 /// `php rollback`: put the previous PHP back after a switch (finished or
 /// not). Also how an interrupted switch is recovered.
 pub fn rollback(xampp_root: Option<&Path>, work_root: &Path, allow_production_writes: bool) -> Result<SwitchJournal> {
-    let root = inventory::resolve_xampp_root(xampp_root)?;
+    let root = std::path::absolute(inventory::resolve_xampp_root(xampp_root)?)?;
     let mut journal = load_journal(work_root)
         .filter(SwitchJournal::is_open)
         .ok_or_else(|| MigrateError::GateBlocked("there's no PHP switch to roll back".into()))?;
@@ -562,7 +564,7 @@ pub struct FinalizeReport {
 /// `reports\` and, with `delete_old`, deletes the previous PHP (after a
 /// switch) or the failed one (after a rollback). Until then rollback works.
 pub fn finalize(xampp_root: Option<&Path>, work_root: &Path, delete_old: bool) -> Result<FinalizeReport> {
-    let root = inventory::resolve_xampp_root(xampp_root)?;
+    let root = std::path::absolute(inventory::resolve_xampp_root(xampp_root)?)?;
     let journal = load_journal(work_root)
         .ok_or_else(|| MigrateError::GateBlocked("there's no PHP update to finalize".into()))?;
     if !matches!(journal.step, SwitchStep::Switched | SwitchStep::RolledBack) {

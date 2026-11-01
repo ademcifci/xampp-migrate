@@ -28,6 +28,7 @@ pub mod path_defaults;
 pub mod path_rewrite;
 pub mod plan;
 pub mod ports;
+pub mod production_backup;
 pub mod production_endpoints;
 pub mod prepare;
 pub mod production_config;

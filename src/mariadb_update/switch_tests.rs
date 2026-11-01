@@ -192,3 +192,38 @@ fn the_old_version_copy_of_a_dump_drops_the_sandbox_line_and_new_collations() {
     assert!(!text.contains("utf8mb4_uca1400") && !text.contains("utf8mb3_uca1400"), "{text}");
     assert!(text.contains("COLLATE=utf8mb4_unicode_520_ci") && text.contains("COLLATE=utf8mb3_unicode_520_ci"));
 }
+
+#[test]
+fn partial_backup_manifest_is_not_reused() {
+    use crate::discover::XamppInstall;
+    use crate::manifest::{BackupManifest, DatabaseExportRecord};
+    let expected: BTreeSet<String> = ["mysql", "wp"].into_iter().map(str::to_owned).map(|s| s.to_ascii_lowercase()).collect();
+    let root = PathBuf::from(r"C:\xampp");
+    let manifest = BackupManifest {
+        schema_version: BackupManifest::SCHEMA_VERSION,
+        created_at: Utc::now(),
+        xampp_root: root.clone(),
+        install_snapshot: XamppInstall {
+            root: root.clone(),
+            apache: None,
+            mysql: None,
+            php: None,
+            htdocs: root.join("htdocs"),
+            services: vec![],
+            detected_databases: vec![],
+            database_discovery_error: None,
+        },
+        databases: vec![DatabaseExportRecord {
+            name: "wp".into(),
+            sql_file: PathBuf::from("sql/database-0000.sql"),
+            bytes: 1,
+            sha256: String::new(),
+            success: true,
+            error: None,
+        }],
+        excluded_databases: vec![],
+        file_copy: None,
+        notes: vec![],
+    };
+    assert!(!backup_covers_install(&manifest, &expected));
+}

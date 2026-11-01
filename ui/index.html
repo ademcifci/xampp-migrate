@@ -204,7 +204,8 @@
             <div id="mariadb-finalize-block">
               <h4>Finalize</h4>
               <p>Finalizing ends this update. Deleting the old folder as well ends the rollback window.</p>
-              <label><input type="checkbox" id="mariadb-delete-old" /> Delete the kept MariaDB folder.</label>
+              <label><input type="checkbox" id="mariadb-delete-old" /> Delete the kept MariaDB folder (<code>mysql-previous-*</code>).</label>
+              <p class="field-hint">That folder is the physical rollback copy. Users and grants are in the SQL backup under <code>backups\</code> (including the <code>mysql</code> system database), not in the deleted folder.</p>
               <label for="mariadb-finalize-root">Type your XAMPP folder to delete it</label>
               <input id="mariadb-finalize-root" type="text" autocomplete="off" spellcheck="false" />
               <button type="button" id="mariadb-finalize-run" class="secondary">Finalize</button>

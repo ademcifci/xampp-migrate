@@ -294,6 +294,8 @@ pub fn repair(options: &RepairOptions) -> Result<RepairReport> {
     let root = super::resolve_root(options.xampp_root)?;
     let work = std::path::absolute(options.work_root)?;
     crate::safety_io::separate(&root, &work)?;
+    let _production = crate::safety_io::operation_lock(&root)?;
+    crate::component_swap::ensure_no_other_update(&work, crate::component_swap::Component::MariaDb)?;
     let _operation = crate::work_root_guard::assert_independent_work_root_access(&work, "repair MariaDB's tablespaces")?;
     if super::switch::load_journal(&work).is_some_and(|j| j.is_open()) {
         return Err(MigrateError::GateBlocked("a MariaDB update is still open; finish it or roll it back first".into()));
@@ -484,5 +486,14 @@ mod tests {
         assert_eq!(files_of(&planned(r"mixed\m.ibd", Action::MoveOut), &data), [r"mixed\m.ibd"]);
         assert_eq!(files_of(&planned(r"stray\t.ibd", Action::Reimport), &data), [r"stray\t.ibd"]);
         let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn another_components_open_journal_blocks_tablespace_repair_lock() {
+        let work = std::env::temp_dir().join(format!("xampp-tablespaces-lock-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::write(work.join("php-update-journal.json"), br#"{"step":"copying"}"#).unwrap();
+        assert!(crate::component_swap::ensure_no_other_update(&work, crate::component_swap::Component::MariaDb).is_err());
+        let _ = std::fs::remove_dir_all(&work);
     }
 }

@@ -42,6 +42,14 @@ fn retarget_refuses_paths_it_cannot_map_but_not_lookalikes() {
 }
 
 #[test]
+fn rehearsal_log_error_outside_data_is_pinned() {
+    let text = "[mysqld]\nlog_error = \"D:/prod/mysql/data/err.log\"\n";
+    let data = Path::new(r"D:\work\rehearsal\data");
+    let out = pin_rehearsal_log_error(text, data);
+    assert_eq!(server_option(&out, "log_error").as_deref(), Some("mysql_error.log"));
+}
+
+#[test]
 fn complaints_are_read_from_mariadb_messages() {
     // Verbatim shapes from M0's runs.
     let stderr = "2026-10-31 22:34:01 0 [Note] Using unique option prefix 'key_buffer' is error-prone and can break in the future. Please use the full name 'key_buffer_size' instead.\n\

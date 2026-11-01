@@ -1,10 +1,19 @@
 //! Windows' hosts file: one block this app owns, between two marker lines.
 //! Nothing outside the block is changed.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+use crate::error::{MigrateError, Result};
 
 pub const BEGIN: &str = "# xampp-toolbox local domains (begin): managed by XAMPP Toolbox";
 pub const END: &str = "# xampp-toolbox local domains (end)";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostsEncoding {
+    Utf8,
+    Utf16Le,
+    Utf16Be,
+}
 
 /// `%SystemRoot%\System32\drivers\etc\hosts`.
 pub fn system_path() -> PathBuf {
@@ -13,6 +22,84 @@ pub fn system_path() -> PathBuf {
         .join("drivers")
         .join("etc")
         .join("hosts")
+}
+
+pub fn read_hosts(path: &Path) -> Result<(String, HostsEncoding)> {
+    let bytes = std::fs::read(path).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            MigrateError::GateBlocked(format!("{} doesn't exist", path.display()))
+        } else {
+            MigrateError::GateBlocked(format!("couldn't read {}: {e}", path.display()))
+        }
+    })?;
+    decode_hosts_bytes(&bytes)
+}
+
+pub fn write_hosts(path: &Path, text: &str, encoding: HostsEncoding) -> Result<()> {
+    let bytes = encode_hosts_text(text, encoding);
+    crate::safety_io::atomic_write(path, &bytes).map_err(MigrateError::from)
+}
+
+fn decode_hosts_bytes(bytes: &[u8]) -> Result<(String, HostsEncoding)> {
+    if bytes.starts_with(&[0xFF, 0xFE]) {
+        return decode_utf16(&bytes[2..], HostsEncoding::Utf16Le);
+    }
+    if bytes.starts_with(&[0xFE, 0xFF]) {
+        return decode_utf16(&bytes[2..], HostsEncoding::Utf16Be);
+    }
+    if std::str::from_utf8(bytes).is_ok() {
+        return Ok((String::from_utf8(bytes.to_vec()).unwrap(), HostsEncoding::Utf8));
+    }
+    if bytes.len().is_multiple_of(2) && !bytes.is_empty() {
+        if let Ok(text) = decode_utf16(bytes, HostsEncoding::Utf16Le) {
+            return Ok(text);
+        }
+    }
+    Err(MigrateError::GateBlocked(
+        "the hosts file isn't UTF-8 or UTF-16; save it as UTF-8 (Notepad: Save as → UTF-8) before adding a local domain".into(),
+    ))
+}
+
+fn decode_utf16(bytes: &[u8], encoding: HostsEncoding) -> Result<(String, HostsEncoding)> {
+    if !bytes.len().is_multiple_of(2) {
+        return Err(MigrateError::GateBlocked(
+            "the hosts file looks like UTF-16 but has an odd byte length".into(),
+        ));
+    }
+    let units: Vec<u16> = bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|c| match encoding {
+            HostsEncoding::Utf16Le => u16::from_le_bytes(*c),
+            HostsEncoding::Utf16Be => u16::from_be_bytes(*c),
+            HostsEncoding::Utf8 => unreachable!(),
+        })
+        .collect();
+    let text = String::from_utf16(&units).map_err(|_| {
+        MigrateError::GateBlocked("the hosts file contains invalid UTF-16".into())
+    })?;
+    Ok((text, encoding))
+}
+
+fn encode_hosts_text(text: &str, encoding: HostsEncoding) -> Vec<u8> {
+    match encoding {
+        HostsEncoding::Utf8 => text.as_bytes().to_vec(),
+        HostsEncoding::Utf16Le => {
+            let mut out = vec![0xFF, 0xFE];
+            for u in text.encode_utf16() {
+                out.extend_from_slice(&u.to_le_bytes());
+            }
+            out
+        }
+        HostsEncoding::Utf16Be => {
+            let mut out = vec![0xFE, 0xFF];
+            for u in text.encode_utf16() {
+                out.extend_from_slice(&u.to_be_bytes());
+            }
+            out
+        }
+    }
 }
 
 /// `text` with the block replaced by one for `domains` (or removed when
@@ -98,5 +185,39 @@ mod tests {
         assert_eq!(existing_entry(&text, "MY.box").as_deref(), Some("127.0.0.1 my.box"));
         assert_eq!(existing_entry(&text, "a.test"), None, "its own block doesn't count");
         assert_eq!(existing_entry("# 127.0.0.1 c.test\n", "c.test"), None);
+    }
+
+    #[test]
+    fn utf8_round_trip() {
+        let dir = std::env::temp_dir().join(format!("xampp-hosts-utf8-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("hosts");
+        std::fs::write(&path, HOSTS).unwrap();
+        let (text, enc) = read_hosts(&path).unwrap();
+        assert_eq!(enc, HostsEncoding::Utf8);
+        write_hosts(&path, &with_domains(&text, &["z.test".into()]), enc).unwrap();
+        let (again, enc2) = read_hosts(&path).unwrap();
+        assert_eq!(enc2, HostsEncoding::Utf8);
+        assert!(again.contains("z.test"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn utf16le_round_trip() {
+        let dir = std::env::temp_dir().join(format!("xampp-hosts-utf16-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("hosts");
+        write_hosts(&path, HOSTS, HostsEncoding::Utf16Le).unwrap();
+        let (text, enc) = read_hosts(&path).unwrap();
+        assert_eq!(enc, HostsEncoding::Utf16Le);
+        write_hosts(&path, &with_domains(&text, &["u.test".into()]), enc).unwrap();
+        let (again, _) = read_hosts(&path).unwrap();
+        assert!(again.contains("u.test"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn invalid_bytes_are_refused() {
+        assert!(decode_hosts_bytes(&[0xFF, 0x00, 0x01]).is_err());
     }
 }

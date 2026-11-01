@@ -358,28 +358,7 @@ pub struct ApplyReport {
 }
 
 /// Copies of what apply changes, to put back if it fails.
-struct Backup {
-    files: Vec<(PathBuf, Option<Vec<u8>>)>,
-}
-
-impl Backup {
-    fn take(paths: &[PathBuf]) -> Self {
-        Backup { files: paths.iter().map(|p| (p.clone(), std::fs::read(p).ok())).collect() }
-    }
-
-    fn restore(&self) {
-        for (path, content) in &self.files {
-            match content {
-                Some(bytes) => {
-                    let _ = std::fs::write(path, bytes);
-                }
-                None => {
-                    let _ = std::fs::remove_file(path);
-                }
-            }
-        }
-    }
-}
+type ApplyBackup = crate::production_backup::ProductionBackup;
 
 fn describe_vhost(v: &apache_conf::Vhost) -> String {
     let names = v.names();
@@ -389,6 +368,49 @@ fn describe_vhost(v: &apache_conf::Vhost) -> String {
         v.line,
         if names.is_empty() { "the default HTTPS host".to_string() } else { names.join(", ") }
     )
+}
+
+/// Production paths `apply` overwrites (for snapshots before a site add).
+pub fn production_apply_paths(root: &Path) -> Vec<PathBuf> {
+    let dir = cert_dir(root);
+    let mut touched: Vec<PathBuf> = apache_conf::SSL_CONFIGS
+        .iter()
+        .map(|rel| root.join("apache").join("conf").join(rel))
+        .filter(|p| p.is_file())
+        .collect();
+    touched.extend([SERVER_CRT, SERVER_KEY, CA_CRT].map(|f| dir.join(f)));
+    touched
+}
+
+/// After `apply` succeeded but a later step failed, restore files, state, and trust.
+pub fn rollback_after_apply(
+    work_root: &Path,
+    backup: &crate::production_backup::ProductionBackup,
+    previous: Option<HttpsState>,
+    report: &ApplyReport,
+) -> Result<()> {
+    let new_state = load_state(work_root);
+    backup.restore();
+    if report.trusted {
+        if let Some(s) = new_state.as_ref() {
+            let _ = store::remove(s.scope, store::ROOT_STORE, &s.authority());
+        }
+    }
+    match previous {
+        Some(prev) => {
+            save_state(work_root, &prev)?;
+            if report.previous_removed && prev.trusted {
+                let _ = store::add(prev.scope, store::ROOT_STORE, &prev.authority());
+            }
+        }
+        None => {
+            let path = state_path(work_root);
+            if path.is_file() {
+                std::fs::remove_file(path)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The HTTPS virtual hosts that get the certificate, and descriptions of
@@ -462,14 +484,15 @@ pub fn apply(opts: ApplyOptions) -> Result<ApplyReport> {
         .collect();
     let mut touched = conf_files.clone();
     touched.extend([SERVER_CRT, SERVER_KEY, CA_CRT].map(|f| dir.join(f)));
-    let backup = Backup::take(&touched);
+    let touched_refs: Vec<&Path> = touched.iter().map(|p| p.as_path()).collect();
+    let backup = ApplyBackup::take(work_root, "local-https-apply", &touched_refs)?;
     crate::jobs::check_cancelled()?;
 
     let result = (|| -> Result<(Vec<String>, Vec<String>)> {
         std::fs::create_dir_all(&dir)?;
-        std::fs::write(dir.join(SERVER_CRT), &issued.server_pem)?;
-        std::fs::write(dir.join(SERVER_KEY), &issued.server_key_pem)?;
-        std::fs::write(dir.join(CA_CRT), &issued.ca_pem)?;
+        crate::safety_io::atomic_write(&dir.join(SERVER_CRT), issued.server_pem.as_bytes())?;
+        crate::safety_io::atomic_write(&dir.join(SERVER_KEY), issued.server_key_pem.as_bytes())?;
+        crate::safety_io::atomic_write(&dir.join(CA_CRT), issued.ca_pem.as_bytes())?;
         let crt = config_path(&root, SERVER_CRT);
         let key = config_path(&root, SERVER_KEY);
         let mut changed = Vec::new();
@@ -483,7 +506,7 @@ pub fn apply(opts: ApplyOptions) -> Result<ApplyReport> {
                 continue;
             }
             let text = std::fs::read_to_string(path)?;
-            std::fs::write(path, apache_conf::point_at(&text, &starts, &crt, &key))?;
+            crate::safety_io::atomic_write(path, apache_conf::point_at(&text, &starts, &crt, &key).as_bytes())?;
             changed.extend(starts.iter().map(|l| format!("{rel}:{l}")));
         }
         crate::jobs::report_progress("Checking Apache's configuration");
@@ -541,7 +564,7 @@ pub fn apply(opts: ApplyOptions) -> Result<ApplyReport> {
         crate::jobs::report_progress("Removing the previous certificate's authority from Windows");
         previous_removed = store::remove(prev.scope, store::ROOT_STORE, &prev.authority()).unwrap_or(false);
     }
-    let host = verified.first().map(String::as_str).unwrap_or("localhost");
+    let host = verified.first().map(|s| s.as_str()).unwrap_or("localhost");
     Ok(ApplyReport {
         url: if port == 443 { format!("https://{host}/") } else { format!("https://{host}:{port}/") },
         verified,
@@ -688,13 +711,14 @@ pub fn remove(xampp_root: Option<&Path>, work_root: &Path, allow_production_writ
         .map(|rel| root.join("apache").join("conf").join(rel))
         .filter(|p| p.is_file())
         .collect();
-    let backup = Backup::take(&conf_files);
+    let conf_refs: Vec<&Path> = conf_files.iter().map(|p| p.as_path()).collect();
+    let backup = ApplyBackup::take(work_root, "local-https-restore-defaults", &conf_refs)?;
     let mut restored_lines = 0;
     let result = (|| -> Result<()> {
         for path in &conf_files {
             let (text, n) = apache_conf::restore(&std::fs::read_to_string(path)?, &crt, &key);
             if n > 0 {
-                std::fs::write(path, text)?;
+                crate::safety_io::atomic_write(path, text.as_bytes())?;
                 restored_lines += n;
             }
         }
