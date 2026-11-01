@@ -1,4 +1,5 @@
 import { invoke } from "./diagnostics";
+import { endOperation, tryBeginOperation } from "./operation-lock";
 
 type Finding = { level: "blocker" | "warning" | "info"; message: string };
 type CheckReport = {
@@ -80,6 +81,12 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     $("phpmyadmin-summary").append(dt, dd);
   }
   function setBusy(value: boolean) {
+    if (value) {
+      if (busy) return;
+      if (!tryBeginOperation()) return;
+    } else if (busy) {
+      endOperation();
+    }
     busy = value;
     if (value) completionTarget = null;
     $("phpmyadmin-feedback").classList.toggle("is-busy", value);

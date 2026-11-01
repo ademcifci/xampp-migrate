@@ -55,8 +55,8 @@ pub fn take_elevated_relaunch_notice() -> bool {
     ELEVATED_RELAUNCH_NOTICE.swap(false, Ordering::SeqCst)
 }
 
-const EXPLICIT_XAMPP_ROOT_MSG: &str = "Set the XAMPP root folder in settings (Browse or Detect) and save before changing production. \
-    Auto-detect is not used for live production changes when the folder is left blank.";
+const EXPLICIT_XAMPP_ROOT_MSG: &str = "Set the XAMPP root folder in settings (Browse or Detect) and save before this step. \
+    Auto-detect is not used when the folder is left blank.";
 
 /// Production mutations in the GUI always use the saved XAMPP root, never silent auto-detect.
 pub(crate) fn explicit_xampp_root_setting(state: &AppState) -> Result<PathBuf, String> {
@@ -163,26 +163,17 @@ pub fn cancel_job(state: State<AppState>) -> bool {
 }
 
 fn resolve_db_password(explicit: Option<String>) -> Option<String> {
-    explicit
+    let password = explicit
         .filter(|p| !p.trim().is_empty())
-        .or_else(|| std::env::var("XAMPP_TOOLBOX_DB_PASSWORD").ok())
+        .or_else(|| std::env::var("XAMPP_TOOLBOX_DB_PASSWORD").ok());
+    if let Some(ref value) = password {
+        xampp_toolbox::diagnostics::register_secrets(&[value.clone()]);
+    }
+    password
 }
 
 fn production_root(state: &AppState) -> Result<PathBuf, String> {
-    production_root_with_db_password(state, None)
-}
-
-fn production_root_with_db_password(
-    state: &AppState,
-    db_password: Option<String>,
-) -> Result<PathBuf, String> {
-    if let Some(root) = state.xampp_root() {
-        return Ok(root);
-    }
-    let password = resolve_db_password(db_password);
-    discover_with_password(None, password.as_deref())
-        .map(|i| i.root)
-        .map_err(map_err)
+    explicit_xampp_root_setting(state)
 }
 
 fn optional_path(value: Option<String>) -> Option<PathBuf> {
@@ -203,6 +194,14 @@ fn resolve_backup_dir(work_root: &Path, backup_path: Option<String>) -> Result<P
             let pb = PathBuf::from(trimmed);
             if !pb.is_dir() {
                 return Err(format!("backup path not found: {}", pb.display()));
+            }
+            if !xampp_toolbox::backup::backup_dir_within_work_root(work_root, &pb)
+                .map_err(|e| e.to_string())?
+            {
+                return Err(
+                    "backup folder must be inside the work folder; pick a path under your work folder or leave blank to use the latest backup"
+                        .into(),
+                );
             }
             return Ok(pb);
         }
@@ -317,13 +316,10 @@ pub async fn list_xampp_services(
     state: State<'_, AppState>,
     db_password: Option<String>,
 ) -> Result<serde_json::Value, String> {
-    let xampp = state.xampp_root();
+    let xampp = explicit_xampp_root_setting(&state)?;
     let password = resolve_db_password(db_password);
     run_job(app, &state, move || {
-        let install = match xampp.as_deref() {
-            Some(p) => discover_with_password(Some(p), password.as_deref()).map_err(map_err)?,
-            None => discover_with_password(None, password.as_deref()).map_err(map_err)?,
-        };
+        let install = discover_with_password(Some(&xampp), password.as_deref()).map_err(map_err)?;
         serde_json::to_value(&install.services).map_err(|e| e.to_string())
     })
     .await
@@ -409,8 +405,8 @@ pub async fn run_audit_cmd(
     db_password: Option<String>,
 ) -> Result<AuditResult, String> {
     let work = state.work_root();
-    let xampp = state.xampp_root();
-    run_job(app, &state, move || build_audit_result(&work, xampp, db_password)).await
+    let xampp = explicit_xampp_root_setting(&state)?;
+    run_job(app, &state, move || build_audit_result(&work, Some(xampp), db_password)).await
 }
 
 #[derive(Serialize)]
@@ -451,13 +447,10 @@ pub async fn run_plan_cmd(
     db_password: Option<String>,
 ) -> Result<String, String> {
     let work = state.work_root();
-    let xampp = state.xampp_root();
+    let xampp = explicit_xampp_root_setting(&state)?;
     let password = resolve_db_password(db_password);
     run_job(app, &state, move || {
-        let install = match xampp.as_deref() {
-            Some(p) => discover_with_password(Some(p), password.as_deref()).map_err(map_err)?,
-            None => discover_with_password(None, password.as_deref()).map_err(map_err)?,
-        };
+        let install = discover_with_password(Some(&xampp), password.as_deref()).map_err(map_err)?;
         let plan = MigrationPlan::from_install(&install, &work);
         let path = plan.save(&work).map_err(|e| e.to_string())?;
         Ok(path.display().to_string())
@@ -560,10 +553,10 @@ pub async fn run_backup_cmd(
     db_password: Option<String>,
 ) -> Result<serde_json::Value, String> {
     let s = state.lock_settings().clone();
-    let xampp = state.xampp_root();
+    let xampp = explicit_xampp_root_setting(&state)?;
     run_job(app, &state, move || {
         let manifest = run_backup(BackupOptions {
-            xampp_root: xampp,
+            xampp_root: Some(xampp),
             work_root: PathBuf::from(&s.work_root),
             databases: s.backup_databases.clone(),
             exclude_databases: s.backup_exclude_databases.clone(),
@@ -822,15 +815,17 @@ pub async fn run_wordpress_scan(
     db_password: Option<String>,
 ) -> Result<serde_json::Value, String> {
     let s = state.lock_settings().clone();
-    let xampp = state.xampp_root();
+    let xampp = if live {
+        Some(explicit_xampp_root_setting(&state)?)
+    } else {
+        None
+    };
     let password = resolve_db_password(db_password);
     run_job(app, &state, move || {
         let work = PathBuf::from(&s.work_root);
         let htdocs = if live {
-            match xampp.as_deref() {
-                Some(p) => discover_with_password(Some(p), password.as_deref()).map_err(map_err)?.htdocs,
-                None => discover_with_password(None, password.as_deref()).map_err(map_err)?.htdocs,
-            }
+            let root = xampp.as_ref().expect("live scan checked xampp root before job");
+            discover_with_password(Some(root), password.as_deref()).map_err(map_err)?.htdocs
         } else {
             staged_xampp_root(&work, &s.staged_version).join("htdocs")
         };
@@ -1084,10 +1079,7 @@ fn wizard_ctx(state: &AppState) -> WizardContext {
 }
 
 fn production_install_root(state: &AppState) -> Option<PathBuf> {
-    if let Some(root) = state.xampp_root() {
-        return Some(root);
-    }
-    discover_with_password(None, None).ok().map(|i| i.root)
+    explicit_xampp_root_setting(state).ok()
 }
 
 pub(crate) fn resolve_production_authorization(
@@ -1283,7 +1275,7 @@ fn authorization_status(state: &AppState) -> serde_json::Value {
     let install_root = production_install_root(state);
     let covers = match &auth {
         Some(a) => match &session {
-            Some(s) => a.covers(s) || a.covers_install_root(&s.production_root),
+            Some(s) => a.covers(s),
             None => install_root.as_ref().is_some_and(|r| a.covers_install_root(r)),
         },
         None => false,
@@ -1489,13 +1481,31 @@ mod tests {
     }
 
     #[test]
-    fn resolve_backup_dir_uses_the_explicit_path_when_it_exists() {
+    fn resolve_backup_dir_uses_the_explicit_path_when_it_exists_under_work_root() {
         let work_root = temp_dir("resolve-backup-explicit");
         let explicit = work_root.join("some-backup-dir");
         std::fs::create_dir_all(&explicit).unwrap();
         let resolved = resolve_backup_dir(&work_root, Some(explicit.display().to_string())).unwrap();
         assert_eq!(resolved, explicit);
         let _ = std::fs::remove_dir_all(&work_root);
+    }
+
+    #[test]
+    fn resolve_backup_dir_rejects_explicit_path_outside_work_root() {
+        let work_root = temp_dir("resolve-backup-outside");
+        let outside = std::env::temp_dir().join(format!(
+            "xampp-toolbox-backup-outside-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&outside).unwrap();
+        let err = resolve_backup_dir(&work_root, Some(outside.display().to_string()))
+            .expect_err("backup outside work root must be rejected");
+        assert!(err.contains("inside the work folder"), "{err}");
+        let _ = std::fs::remove_dir_all(&work_root);
+        let _ = std::fs::remove_dir_all(&outside);
     }
 
     #[test]

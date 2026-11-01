@@ -210,7 +210,10 @@ pub fn init(work: &Path, application: &str) -> Status {
     install_panic_hook();
     register_env_secrets();
     open_session_log(work, application, true);
-    status().expect("diagnostics logger initialized")
+    status().unwrap_or(Status {
+        path: session_log_path(work),
+        error: Some("diagnostics logger failed to initialize".into()),
+    })
 }
 
 /// Moves session logging to `{work}/logs` when the operator changes work root.

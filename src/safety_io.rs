@@ -175,9 +175,12 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
         .parent()
         .ok_or_else(|| io::Error::other("output has no parent"))?;
     std::fs::create_dir_all(parent)?;
+    let name = path
+        .file_name()
+        .ok_or_else(|| io::Error::other("output has no file name"))?;
     let tmp = parent.join(format!(
         ".{}-{}-{:016x}.tmp",
-        path.file_name().unwrap().to_string_lossy(),
+        name.to_string_lossy(),
         std::process::id(),
         rand::random::<u64>()
     ));

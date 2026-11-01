@@ -1,4 +1,4 @@
-import { invoke, initDiagnostics } from "./diagnostics";
+import { invoke, initDiagnostics, redactSessionSecrets } from "./diagnostics";
 import { listen } from "@tauri-apps/api/event";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { initAutopilot, type AutopilotRun } from "./autopilot";
@@ -8,6 +8,7 @@ import { initMariaDbUpdate } from "./mariadb-update";
 import { initHttps } from "./https";
 import { initSites } from "./sites";
 import { summarize, type Summary, type SummaryItem } from "./advanced-results";
+import { endOperation, reportAppError, tryBeginOperation } from "./operation-lock";
 
 type AppSettings = {
   work_root: string;
@@ -240,7 +241,7 @@ function redactForLog(value: unknown): unknown {
 function log(data: unknown) {
   const safe = typeof data === "string" ? data : redactForLog(data);
   const text = typeof safe === "string" ? safe : JSON.stringify(safe, null, 2);
-  showOutput(text);
+  showOutput(redactSessionSecrets(text));
   const prev = stepResults.get(currentStepId());
   stepResults.set(currentStepId(), {
     output: text,
@@ -381,6 +382,7 @@ function reportRefreshError(label: string, e: unknown) {
   const detail = e instanceof Error ? e.message : String(e);
   console.error(label, e);
   setStatusMessage(`${label}: ${detail}`, "error", false);
+  reportAppError(`${label}: ${detail}`);
 }
 
 function setFormControlsDisabled(disabled: boolean) {
@@ -423,7 +425,7 @@ function setBusy(next: boolean, label = "") {
     jobStartedAt = Date.now();
     jobMessage = label || "Working…";
     $("job-row").hidden = false;
-    $("btn-cancel-job").hidden = true; // Preserve Cancel availability until worker progress begins.
+    $("btn-cancel-job").hidden = false;
     renderJobProgress();
     jobTimer = window.setInterval(() => {
       if (!$("job-row").hidden) renderJobProgress();
@@ -434,9 +436,13 @@ function setBusy(next: boolean, label = "") {
   }
   setFormControlsDisabled(next);
   document.querySelectorAll("button").forEach((b) => {
-    if ((b as HTMLButtonElement).id === "tab-compat-wizard") return;
-    if ((b as HTMLButtonElement).id === "tab-compat-backup") return;
-    if ((b as HTMLButtonElement).id === "btn-cancel-job") return;
+    const id = (b as HTMLButtonElement).id;
+    if (id === "tab-compat-wizard") return;
+    if (id === "tab-compat-backup") return;
+    if (id === "btn-cancel-job") return;
+    if (id === "open-diagnostic-logs") return;
+    if (id === "work-root-lock-refresh") return;
+    if (id === "work-root-lock-break") return;
     (b as HTMLButtonElement).disabled = next;
   });
   ($("btn-cancel-job") as HTMLButtonElement).disabled = false;
@@ -762,6 +768,10 @@ async function confirmApply(message: string): Promise<boolean> {
 }
 
 async function runAction(label: string, fn: () => Promise<unknown>) {
+  if (!tryBeginOperation()) {
+    reportAppError("An operation is already running. Wait for it to finish or cancel it.");
+    return;
+  }
   const actionId = lastActionId;
   const actionStep = currentStepId();
   setBusy(true, label);
@@ -786,6 +796,7 @@ async function runAction(label: string, fn: () => Promise<unknown>) {
     recordOutcome(actionId, "failed");
   } finally {
     setBusy(false);
+    endOperation();
     if (currentStepId() === actionStep && resultsRegion.getClientRects().length) {
       statusEl.tabIndex = -1;
       statusEl.focus({ preventScroll: true });
@@ -1081,19 +1092,27 @@ function initModes() {
 function initBrowse() {
   document.querySelectorAll<HTMLButtonElement>(".browse").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      const target = btn.dataset.target!;
-      const picked = await invoke<string | null>("pick_folder");
-      if (picked) {
-        input(target).value = picked;
-        if (target === "xampp-root") updateXamppRootWarning();
+      try {
+        const target = btn.dataset.target!;
+        const picked = await invoke<string | null>("pick_folder");
+        if (picked) {
+          input(target).value = picked;
+          if (target === "xampp-root") updateXamppRootWarning();
+        }
+      } catch (e) {
+        reportAppError(`Could not open folder picker: ${String(e)}`);
       }
     });
   });
   document.querySelectorAll<HTMLButtonElement>(".pick-zip").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      const target = btn.dataset.target!;
-      const picked = await invoke<string | null>("pick_zip_file");
-      if (picked) input(target).value = picked;
+      try {
+        const target = btn.dataset.target!;
+        const picked = await invoke<string | null>("pick_zip_file");
+        if (picked) input(target).value = picked;
+      } catch (e) {
+        reportAppError(`Could not open file picker: ${String(e)}`);
+      }
     });
   });
 }
@@ -1468,6 +1487,7 @@ listen<string>("job-progress", (e) => {
   sites.onProgress(e.payload);
 }).catch((e) => {
   console.error("Job progress events unavailable", e);
+  reportAppError("Progress updates are unavailable; cancel may not work until you restart the app.");
 });
 showMode("choose", false);
 

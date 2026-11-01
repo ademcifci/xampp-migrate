@@ -4,7 +4,8 @@
 // src-tauri/src/https_commands.rs.
 import { invoke } from "./diagnostics";
 import { ask } from "@tauri-apps/plugin-dialog";
-import { openUrl } from "@tauri-apps/plugin-opener";
+import { endOperation, tryBeginOperation } from "./operation-lock";
+import { openHttpUrl } from "./safe-open";
 
 type TrustScope = "current_user" | "all_users";
 
@@ -177,6 +178,12 @@ export function initHttps(host: HttpsHost): Https {
 
   /** Disables the screen's controls while a call runs. */
   function setBusy(next: boolean, label = "") {
+    if (next) {
+      if (busy) return;
+      if (!tryBeginOperation()) return;
+    } else if (busy) {
+      endOperation();
+    }
     busy = next;
     app.querySelectorAll<HTMLInputElement | HTMLButtonElement>("button, input").forEach((el) => {
       if (next && !el.disabled) {
@@ -457,6 +464,7 @@ export function initHttps(host: HttpsHost): Https {
   }
 
   async function go() {
+    if (busy) return;
     clearErrors();
     const expected = status!.state?.xampp_root ?? status!.xampp_root ?? "";
     const typed = field("https-confirm-path").value;
@@ -585,7 +593,7 @@ export function initHttps(host: HttpsHost): Https {
     await load();
   }));
   button("https-open-site").addEventListener("click", guard(async () => {
-    await openUrl(button("https-open-site").dataset.url!);
+    await openHttpUrl(button("https-open-site").dataset.url!);
   }));
 
   return {

@@ -69,6 +69,7 @@ pub(crate) fn acquire_lock_file(
                 // recorded in the lock file is still alive.
                 if lock_is_stale(&path) {
                     let _ = std::fs::remove_file(&path);
+                    std::thread::yield_now();
                     continue;
                 }
                 if start.elapsed() >= timeout {

@@ -4,7 +4,8 @@
 // src-tauri/src/sites_commands.rs.
 import { invoke } from "./diagnostics";
 import { ask } from "@tauri-apps/plugin-dialog";
-import { openUrl } from "@tauri-apps/plugin-opener";
+import { endOperation, tryBeginOperation } from "./operation-lock";
+import { openHttpUrl } from "./safe-open";
 
 type TrustScope = "current_user" | "all_users";
 type Level = "blocker" | "warning" | "info";
@@ -145,6 +146,12 @@ export function initSites(host: SitesHost): Sites {
   }
 
   function setBusy(next: boolean, label = "") {
+    if (next) {
+      if (busy) return;
+      if (!tryBeginOperation()) return;
+    } else if (busy) {
+      endOperation();
+    }
     busy = next;
     app.querySelectorAll<HTMLInputElement | HTMLButtonElement | HTMLSelectElement>("button, input, select").forEach((el) => {
       if (next && !el.disabled) {
@@ -180,7 +187,7 @@ export function initSites(host: SitesHost): Sites {
       open.className = "secondary";
       open.textContent = "Open";
       open.setAttribute("aria-label", `Open ${address}`);
-      open.addEventListener("click", () => void openUrl(address).catch((e) => showError(String(e))));
+      open.addEventListener("click", () => void openHttpUrl(address).catch((e) => showError(String(e))));
       const remove = document.createElement("button");
       remove.type = "button";
       remove.className = "secondary";
@@ -269,6 +276,7 @@ export function initSites(host: SitesHost): Sites {
   }
 
   async function runCheck() {
+    if (busy) return;
     const seq = ++checkSeq;
     const folder = field("sites-folder").value.trim();
     const domain = field("sites-domain").value.trim();
@@ -386,6 +394,7 @@ export function initSites(host: SitesHost): Sites {
   }
 
   async function go() {
+    if (busy) return;
     clearErrors();
     const expected = status?.xampp_root ?? "";
     const typed = field("sites-confirm-path").value;
@@ -504,7 +513,7 @@ export function initSites(host: SitesHost): Sites {
     await load();
   }));
   button("sites-open").addEventListener("click", guard(async () => {
-    await openUrl(button("sites-open").dataset.url!);
+    await openHttpUrl(button("sites-open").dataset.url!);
   }));
 
   return {

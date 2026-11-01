@@ -124,9 +124,13 @@ impl AppState {
     }
 
     pub fn xampp_root(&self) -> Option<PathBuf> {
-        self.lock_settings()
+        let settings = self.lock_settings();
+        let raw = settings
             .xampp_root
-            .clone()
-            .map(PathBuf::from)
+            .as_ref()
+            .map(|p| p.as_str())
+            .map(str::trim)
+            .filter(|p| !p.is_empty())?;
+        Some(PathBuf::from(raw))
     }
 }

@@ -5,7 +5,8 @@
 
 import { invoke } from "./diagnostics";
 import { ask } from "@tauri-apps/plugin-dialog";
-import { openUrl } from "@tauri-apps/plugin-opener";
+import { endOperation, reportAppError, tryBeginOperation } from "./operation-lock";
+import { openHttpUrl } from "./safe-open";
 
 export type AutopilotInputs = {
   work_root: string;
@@ -297,6 +298,15 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
   /** Disables the page's controls while a call runs. Only controls this
    *  disabled are re-enabled after, so permanently disabled ones stay so. */
   function setBusy(next: boolean, label = "", cancellable = true) {
+    if (next) {
+      if (busy) return;
+      if (!tryBeginOperation()) {
+        reportAppError("Wait for the current step to finish.");
+        return;
+      }
+    } else if (busy) {
+      endOperation();
+    }
     busy = next;
     const controls = app.querySelectorAll<HTMLInputElement | HTMLButtonElement | HTMLSelectElement>(
       "button, input, select",
@@ -735,27 +745,29 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
 
   /** Runs a preparation call, then shows where the run ended up. */
   async function runPreparation(call: () => Promise<AutopilotRun>) {
-    await loadTaskTitles();
-    if (page !== "preparing") showPage("preparing");
-    $("ap-run-outcome").hidden = true;
-    currentTaskIndex = -1;
-    renderTasks();
     setBusy(true, "Starting…");
-    let error: string | null = null;
     try {
-      run = await call();
-    } catch (e) {
-      error = String(e);
-      run = await invoke<AutopilotRun | null>("autopilot_get_run").catch(() => run);
+      await loadTaskTitles();
+      if (page !== "preparing") showPage("preparing");
+      $("ap-run-outcome").hidden = true;
+      currentTaskIndex = -1;
+      renderTasks();
+      let error: string | null = null;
+      try {
+        run = await call();
+      } catch (e) {
+        error = String(e);
+        run = await invoke<AutopilotRun | null>("autopilot_get_run").catch(() => run);
+      }
+      if (!error && run && (run.state === "paused_for_tests" || run.state === "ready_for_review")) {
+        showPage("results");
+        return;
+      }
+      renderTasks();
+      showOutcome(error);
     } finally {
       setBusy(false);
     }
-    if (!error && run && (run.state === "paused_for_tests" || run.state === "ready_for_review")) {
-      showPage("results");
-      return;
-    }
-    renderTasks();
-    showOutcome(error);
   }
 
   function stoppedTask(): { title: string; rec: TaskRecord } | null {
@@ -857,7 +869,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
         open.textContent = "Open in browser";
         open.setAttribute("aria-label", `Open ${url} in browser`);
         open.addEventListener("click", () => {
-          void openUrl(url);
+          void openHttpUrl(url);
         });
         li.appendChild(open);
         list.appendChild(li);

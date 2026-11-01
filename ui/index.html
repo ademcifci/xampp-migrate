@@ -14,6 +14,8 @@
       This window is running as administrator. Production authorization from before the restart was cleared — type the XAMPP folder again before any live cutover or component switch.
     </p>
 
+    <div id="app-global-error" class="callout error-notice" role="alert" aria-live="assertive" hidden></div>
+
     <!-- Mode selection, shown on launch unless an automatic run exists -->
     <div class="app narrow-app" id="mode-app">
       <header class="app-header">
@@ -117,7 +119,7 @@
           <p>This check reads files and the server's version only. It doesn't connect to MariaDB or change anything.</p>
           <progress id="mariadb-progress" aria-label="Check in progress" hidden></progress>
           <p id="mariadb-status" role="status" aria-live="polite" tabindex="-1"></p>
-          <div id="mariadb-error" class="error-summary" tabindex="-1" hidden></div>
+          <div id="mariadb-error" class="error-summary" role="alert" aria-live="assertive" tabindex="-1" hidden></div>
           <dl id="mariadb-summary"></dl>
           <h3 id="mariadb-findings-title">Findings</h3>
           <ul id="mariadb-findings" aria-labelledby="mariadb-findings-title"></ul>
@@ -1366,7 +1368,7 @@
         <main class="guide-main" id="guide-main">
           <div class="card step-card">
           <section class="step-header" aria-labelledby="step-title">
-            <h2 id="step-title" tabindex="-1">Paths &amp; settings</h2>
+            <h2 id="step-title" tabindex="-1" aria-describedby="step-desc">Paths &amp; settings</h2>
             <p id="step-desc" class="step-desc"></p>
           </section>
 
@@ -1896,8 +1898,8 @@
           <label for="work-root-lock-force">Force remove (only if no other Toolbox window is open)</label>
         </div>
         <p id="work-root-lock-force-hint" class="field-hint checkbox-hint">
-          Use force only when you’re certain another upgrade or wizard isn’t running. Removing a live
-          lock while another process holds it can corrupt the work folder.
+          Stale locks can be removed without force. A lock held by a live process cannot be removed
+          from here — wait for that process to finish first.
         </p>
       </details>
       <button type="button" id="open-diagnostic-logs" class="secondary">Open logs folder</button>

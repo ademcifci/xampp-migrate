@@ -303,9 +303,17 @@ fn fail(
             && health_failure_is_http_only(&error)
             && !cutover(run)?.rollback_on_http_regression;
         if !skip {
-            // Recorded in the run either way; the upgrade's own error is still
-            // what's reported.
-            let _ = roll_back(run, ctx, exec, true);
+            if let Err(rollback_err) = roll_back(run, ctx, exec, true) {
+                let note = format!("Automatic rollback also failed: {rollback_err}");
+                if let Some(rb) = cutover(run)?.rollback.as_mut() {
+                    rb.message = if rb.message.is_empty() {
+                        note
+                    } else {
+                        format!("{}; {}", rb.message, note)
+                    };
+                }
+                save_run(run)?;
+            }
         }
     }
     Err(if cancelled { MigrateError::Cancelled } else { error })

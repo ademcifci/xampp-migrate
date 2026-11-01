@@ -125,8 +125,15 @@ impl ProductionAuthorization {
 }
 
 pub(crate) fn normalize_typed_path(raw: &str) -> String {
-    raw.trim()
-        .trim_matches('"')
+    let trimmed = raw.trim().trim_matches('"');
+    let path = PathBuf::from(trimmed);
+    if let Ok(normalized) = crate::safety_io::normalized(&path) {
+        return normalized
+            .to_string_lossy()
+            .trim_end_matches('\\')
+            .to_ascii_lowercase();
+    }
+    trimmed
         .replace('/', "\\")
         .trim_end_matches('\\')
         .to_ascii_lowercase()

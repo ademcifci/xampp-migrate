@@ -4,6 +4,7 @@
 // src-tauri/src/php_update_commands.rs.
 import { invoke } from "./diagnostics";
 import { ask } from "@tauri-apps/plugin-dialog";
+import { endOperation, tryBeginOperation } from "./operation-lock";
 
 type FindingLevel = "blocker" | "warning" | "info";
 type Finding = { level: FindingLevel; message: string };
@@ -325,6 +326,12 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
   /** Disables the page's controls while a call runs. Only controls this
    *  disabled are re-enabled after, so permanently disabled ones stay so. */
   function setBusy(next: boolean, label = "", cancellable = true) {
+    if (next) {
+      if (busy) return;
+      if (!tryBeginOperation()) return;
+    } else if (busy) {
+      endOperation();
+    }
     busy = next;
     const controls = app.querySelectorAll<HTMLInputElement | HTMLButtonElement>("button, input");
     if (next) {

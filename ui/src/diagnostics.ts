@@ -13,6 +13,24 @@ type WorkRootLockRow = {
   activity: string;
 };
 
+function rememberSecrets(values: string[]) {
+  for (const value of values) {
+    if (!value || sessionSecrets.includes(value)) continue;
+    sessionSecrets.push(value);
+  }
+  sessionSecrets.sort((a, b) => b.length - a.length);
+}
+
+export function redactSessionSecrets(text: string): string {
+  let out = text;
+  for (const secret of sessionSecrets) {
+    out = out.split(secret).join("[redacted]");
+  }
+  return out;
+}
+
+const sessionSecrets: string[] = [];
+
 function secretsIn(value: unknown, key = ""): string[] {
   if (typeof value === "string") return /password|passwd|secret|token/i.test(key) && value ? [value] : [];
   if (!value || typeof value !== "object") return [];
@@ -53,6 +71,7 @@ export async function invoke<T>(command: string, args?: InvokeArgs, options?: In
   for (const input of document.querySelectorAll<HTMLInputElement>('input[type="password"]')) {
     if (input.value) secrets.push(input.value);
   }
+  rememberSecrets(secrets);
   await event("command_started", command, "", secrets);
   try {
     const result = await rawInvoke<T>(command, args, options);

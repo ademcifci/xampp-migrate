@@ -47,13 +47,6 @@ fn resolve_list_databases_root(state: &AppState, claimed: &str) -> Result<PathBu
             return Ok(cfg);
         }
     }
-    if state.xampp_root().is_none() {
-        if let Ok(detected) = xampp_toolbox::discover::auto_detect_root() {
-            if matches(&detected)? {
-                return Ok(detected);
-            }
-        }
-    }
     Err(
         "That production folder doesn't match the XAMPP folder in settings, the folders you validated on the automatic upgrade path, or the active upgrade run."
             .into(),
@@ -168,12 +161,15 @@ fn wordpress_folders(htdocs: &Path, sites: &[PathBuf]) -> Vec<String> {
 
 #[tauri::command]
 pub async fn autopilot_list_wordpress_sites(
+    state: State<'_, AppState>,
     production_root: String,
     work_root: String,
 ) -> Result<Vec<WordPressSiteChoice>, String> {
+    let root = resolve_list_databases_root(&state, &production_root)?;
+    let work = work_root.trim().to_string();
     tauri::async_runtime::spawn_blocking(move || {
-        let htdocs = Path::new(&production_root).join("htdocs");
-        let work = Path::new(&work_root);
+        let htdocs = root.join("htdocs");
+        let work = Path::new(&work);
         xampp_toolbox::wordpress_rollout::sync_catalog_from_htdocs(work, &htdocs)
             .map_err(map_err)?;
         let sites = xampp_toolbox::discover::scan_wordpress_sites(&htdocs);

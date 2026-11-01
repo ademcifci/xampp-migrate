@@ -1,4 +1,5 @@
 import { invoke } from "./diagnostics";
+import { endOperation, tryBeginOperation } from "./operation-lock";
 
 type Finding = { level: "blocker" | "warning" | "info"; message: string };
 type Support =
@@ -182,6 +183,14 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
 
   /** Runs one job with the progress row and, while `canCancel`, Cancel. */
   async function job<T>(start: string, canCancel: boolean, run: () => Promise<T>): Promise<T> {
+    if (working) {
+      showError("Wait for the current MariaDB step to finish.");
+      throw new Error("busy");
+    }
+    if (!tryBeginOperation()) {
+      showError("Wait for the current MariaDB step to finish.");
+      throw new Error("busy");
+    }
     working = true;
     cancellable = canCancel;
     $("mariadb-error").hidden = true;
@@ -194,6 +203,7 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
       working = false;
       cancellable = false;
       setBusy(false);
+      endOperation();
     }
   }
 

@@ -160,7 +160,7 @@ struct LatestBackupPointer {
     created_at: DateTime<Utc>,
 }
 
-fn backup_dir_within_work_root(work_root: &Path, backup_dir: &Path) -> std::io::Result<bool> {
+pub fn backup_dir_within_work_root(work_root: &Path, backup_dir: &Path) -> std::io::Result<bool> {
     let root = crate::safety_io::normalized(work_root)?;
     let dir = crate::safety_io::normalized(backup_dir)?;
     Ok(dir.starts_with(&root))

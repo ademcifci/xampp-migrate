@@ -36,6 +36,21 @@ use crate::test_db::stop_test_database;
 const STOP_SERVICE_TIMEOUT: Duration = Duration::from_secs(30);
 const START_SERVICE_TIMEOUT: Duration = Duration::from_secs(45);
 
+fn run_sc(args: &[&str]) -> Result<()> {
+    let label = format!("sc.exe {}", args.join(" "));
+    let status = crate::platform::command("sc.exe")
+        .args(args)
+        .status()
+        .map_err(|e| MigrateError::GateBlocked(format!("{label} failed: {e}")))?;
+    if !status.success() {
+        return Err(MigrateError::GateBlocked(format!(
+            "{label} returned exit code {}",
+            status.code().unwrap_or(-1)
+        )));
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StepRunReport {
     pub step: WizardStepId,
@@ -623,7 +638,7 @@ fn run_stop_production(
     require_writes(writes_ok, "Stopping production services")?;
     require_elevated("Stopping production services")?;
     for name in services {
-        let _ = crate::platform::command("sc.exe").args(["stop", name]).status();
+        let _ = run_sc(&["stop", name])?;
         wait_for_service_state(name, false, STOP_SERVICE_TIMEOUT).map_err(|e| {
             MigrateError::GateBlocked(format!("failed to confirm {name} stopped: {e}"))
         })?;
@@ -1272,8 +1287,9 @@ fn run_rollback_production(
     // starting them again after the file swap is best-effort (warnings only).
     let mut service_warnings = Vec::new();
     for name in [apache.as_str(), mysql.as_str()] {
-        let _ = crate::platform::command("sc.exe").args(["stop", name]).status();
-        if let Err(e) = wait_for_service_state(name, false, STOP_SERVICE_TIMEOUT) {
+        if let Err(e) = run_sc(&["stop", name]) {
+            service_warnings.push(e.to_string());
+        } else if let Err(e) = wait_for_service_state(name, false, STOP_SERVICE_TIMEOUT) {
             service_warnings.push(e.to_string());
         }
     }
@@ -1288,8 +1304,9 @@ fn run_rollback_production(
     save_session(session)?;
     if promote_incomplete_marker_path(session).exists() { std::fs::remove_file(promote_incomplete_marker_path(session))?; }
     for name in [mysql.as_str(), apache.as_str()] {
-        let _ = crate::platform::command("sc.exe").args(["start", name]).status();
-        if let Err(e) = wait_for_service_state(name, true, START_SERVICE_TIMEOUT) {
+        if let Err(e) = run_sc(&["start", name]) {
+            service_warnings.push(e.to_string());
+        } else if let Err(e) = wait_for_service_state(name, true, START_SERVICE_TIMEOUT) {
             service_warnings.push(e.to_string());
         }
     }
@@ -1390,7 +1407,7 @@ fn run_start_production(
     require_elevated("Starting production services")?;
     ensure_not_promote_incomplete(session)?;
     for name in services {
-        let _ = crate::platform::command("sc.exe").args(["start", name]).status();
+        run_sc(&["start", name])?;
         wait_for_service_state(name, true, START_SERVICE_TIMEOUT).map_err(|e| {
             MigrateError::GateBlocked(format!("failed to confirm {name} started: {e}"))
         })?;

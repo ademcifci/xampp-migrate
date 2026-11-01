@@ -752,6 +752,14 @@ code {
   margin-bottom: 0;
 }
 
+.callout.error-notice {
+  margin: 0 0 1rem;
+  padding: 0.65rem 0.85rem;
+  border: 2px solid var(--danger-border);
+  border-radius: 8px;
+  background: #fef2f2;
+}
+
 .auto-main {
   display: flex;
   flex-direction: column;

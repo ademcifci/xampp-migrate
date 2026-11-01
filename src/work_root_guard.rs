@@ -109,7 +109,7 @@ pub fn work_root_lock_status(work_root: &Path) -> Vec<WorkRootLockRow> {
 pub fn break_work_root_lock(
     work_root: &Path,
     lock_file: Option<&str>,
-    force: bool,
+    _force: bool,
 ) -> Result<Vec<PathBuf>> {
     let targets: Vec<&str> = match lock_file {
         Some(name) => {
@@ -128,10 +128,10 @@ pub fn break_work_root_lock(
         if !path.is_file() {
             continue;
         }
-        if lock_held_by_foreign_process(&path) && !force {
+        if lock_held_by_foreign_process(&path) {
             return Err(MigrateError::GateBlocked(format!(
                 "refusing to remove {} while another process may still hold it; \
-                 pass --force only if you're certain no other instance is active",
+                 wait for that process to finish or confirm its PID is gone in the lock panel",
                 path.display()
             )));
         }

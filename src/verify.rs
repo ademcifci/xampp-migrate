@@ -103,16 +103,28 @@ pub fn verify_backup(backup_dir: &Path) -> VerifyReport {
         let failed = fc.files_failed.unwrap_or(0);
         if failed > 0 {
             let log = backup_dir.join(&fc.log_path);
-            errors.push(format!(
-                "robocopy reported {failed} failed file(s) during backup; see {}",
-                log.display()
-            ));
+            let log_safe = !fc.log_path.as_os_str().is_empty()
+                && fc.log_path.components().all(|c| matches!(c, std::path::Component::Normal(_)))
+                && crate::safety_io::normalized(&log).ok().zip(crate::safety_io::normalized(backup_dir).ok()).is_some_and(|(p, root)| p.starts_with(root));
+            if log_safe {
+                errors.push(format!(
+                    "robocopy reported {failed} failed file(s) during backup; see {}",
+                    log.display()
+                ));
+            } else {
+                errors.push(format!(
+                    "robocopy reported {failed} failed file(s) during backup; see the robocopy log in the backup folder"
+                ));
+            }
         }
     }
 
     let file_copy_ok = manifest.file_copy.as_ref().map(|fc| {
         let log = backup_dir.join(&fc.log_path);
-        if !log.is_file() || fc.exit_code >= 8 || fc.files_failed.unwrap_or(0) > 0 {
+        let log_safe = !fc.log_path.as_os_str().is_empty()
+            && fc.log_path.components().all(|c| matches!(c, std::path::Component::Normal(_)))
+            && crate::safety_io::normalized(&log).ok().zip(crate::safety_io::normalized(backup_dir).ok()).is_some_and(|(p, root)| p.starts_with(root));
+        if !log_safe || !log.is_file() || fc.exit_code >= 8 || fc.files_failed.unwrap_or(0) > 0 {
             return false;
         }
         let inventory = std::fs::read(backup_dir.join("file-inventory.json"))
