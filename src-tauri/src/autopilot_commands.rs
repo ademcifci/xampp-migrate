@@ -10,6 +10,56 @@ use crate::commands::{map_err, off_ui_thread, resolve_production_authorization, 
 use crate::settings_store;
 use crate::state::AppState;
 
+fn normalized_path_key(path: &Path) -> Result<String, String> {
+    xampp_toolbox::safety_io::normalized(path)
+        .map(|p| p.to_string_lossy().to_ascii_lowercase())
+        .map_err(|e| e.to_string())
+}
+
+/// Lists databases only for an install the operator has bound in settings,
+/// validated automatic-upgrade inputs, or an active run — not an arbitrary path.
+fn resolve_list_databases_root(state: &AppState, claimed: &str) -> Result<PathBuf, String> {
+    let claimed_path = PathBuf::from(claimed.trim());
+    if !xampp_toolbox::discover::is_probable_xampp(&claimed_path) {
+        return Err(format!(
+            "{} doesn't look like an XAMPP folder (no Apache, MariaDB, or PHP in it)",
+            claimed_path.display()
+        ));
+    }
+    let claimed_key = normalized_path_key(&claimed_path)?;
+
+    let matches = |candidate: &Path| -> Result<bool, String> {
+        Ok(normalized_path_key(candidate)? == claimed_key)
+    };
+
+    if let Ok(Some(run)) = autopilot::load_run(&state.work_root()) {
+        if matches(&run.inputs.production_root)? {
+            return Ok(claimed_path);
+        }
+    }
+    if let Some(validated) = state.validated_autopilot_production.lock().unwrap().clone() {
+        if matches(&validated)? {
+            return Ok(claimed_path);
+        }
+    }
+    if let Some(cfg) = state.xampp_root() {
+        if matches(&cfg)? {
+            return Ok(cfg);
+        }
+    }
+    if state.xampp_root().is_none() {
+        if let Ok(detected) = xampp_toolbox::discover::auto_detect_root() {
+            if matches(&detected)? {
+                return Ok(detected);
+            }
+        }
+    }
+    Err(
+        "That production folder doesn't match the XAMPP folder in settings, the folders you validated on the automatic upgrade path, or the active upgrade run."
+            .into(),
+    )
+}
+
 /// Blank = no password; the library then falls back to the env var.
 fn secrets(db_password: Option<String>) -> Secrets {
     Secrets {
@@ -61,7 +111,7 @@ fn suggest_inputs(state: &AppState) -> AutopilotInputs {
 
 /// Err if the folders can't work at all; Ok carries warnings.
 #[tauri::command]
-pub fn autopilot_validate_inputs(inputs: AutopilotInputs) -> Result<Vec<String>, String> {
+pub fn autopilot_validate_inputs(state: State<AppState>, inputs: AutopilotInputs) -> Result<Vec<String>, String> {
     autopilot::validate_inputs(&inputs).map_err(map_err)?;
     if !xampp_toolbox::discover::is_probable_xampp(&inputs.production_root) {
         return Err(format!(
@@ -69,6 +119,7 @@ pub fn autopilot_validate_inputs(inputs: AutopilotInputs) -> Result<Vec<String>,
             inputs.production_root.display()
         ));
     }
+    *state.validated_autopilot_production.lock().unwrap() = Some(inputs.production_root.clone());
     let mut warnings = Vec::new();
     if !xampp_toolbox::disk::same_drive(&inputs.work_root, &inputs.production_root) {
         warnings.push(
@@ -82,13 +133,14 @@ pub fn autopilot_validate_inputs(inputs: AutopilotInputs) -> Result<Vec<String>,
 
 #[tauri::command]
 pub async fn autopilot_list_databases(
+    state: State<'_, AppState>,
     production_root: String,
     db_password: Option<String>,
 ) -> Result<Vec<String>, String> {
+    let root = resolve_list_databases_root(&state, &production_root)?;
     tauri::async_runtime::spawn_blocking(move || {
         let password = secrets(db_password).db_password;
-        xampp_toolbox::discover::list_databases_with_password(Path::new(&production_root), password.as_deref())
-            .map_err(map_err)
+        xampp_toolbox::discover::list_databases_with_password(&root, password.as_deref()).map_err(map_err)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -249,10 +301,16 @@ pub async fn autopilot_finalize(
     app: AppHandle,
     state: State<'_, AppState>,
     delete_old_install: bool,
+    typed_path: Option<String>,
 ) -> Result<AutopilotRun, String> {
     let work_root = state.work_root();
     run_job(app, &state, move || {
-        autopilot::finalize(&work_root, delete_old_install).map_err(map_err)?;
+        autopilot::finalize(
+            &work_root,
+            delete_old_install,
+            typed_path.as_deref().filter(|p| !p.trim().is_empty()),
+        )
+        .map_err(map_err)?;
         reload(&work_root)
     })
     .await

@@ -417,7 +417,11 @@ pub fn recover_with(
 /// The operator accepts a finished upgrade. Optionally deletes the old
 /// install (the rollback folder), after checking it's what it should be;
 /// rollback is impossible after that.
-pub fn finalize_with(work_root: &Path, delete_old_install: bool) -> Result<()> {
+pub fn finalize_with(
+    work_root: &Path,
+    delete_old_install: bool,
+    typed_production_path: Option<&str>,
+) -> Result<()> {
     let _lock = lock(work_root)?;
     let mut run = existing_run(work_root)?;
     let _production = crate::safety_io::operation_lock(&run.inputs.production_root)?;
@@ -429,6 +433,13 @@ pub fn finalize_with(work_root: &Path, delete_old_install: bool) -> Result<()> {
         return Err(MigrateError::GateBlocked("only a finished upgrade can be finalized".into()));
     }
     if delete_old_install {
+        let typed = typed_production_path.ok_or_else(|| {
+            MigrateError::GateBlocked(
+                "deleting the old install ends the rollback window; type the production XAMPP folder again to confirm"
+                    .into(),
+            )
+        })?;
+        crate::component_swap::confirm_typed_root(typed, &run.inputs.production_root)?;
         let old = run.inputs.rollback_root.clone();
         let prod = &run.inputs.production_root;
         let work = &run.inputs.work_root;
@@ -1035,7 +1046,7 @@ mod tests {
         let old = f.run().inputs.rollback_root;
         start_cutover_with(&f.work(), Some(f.auth.clone()), true, true, &FakeExecutor::default()).unwrap();
         fake_xampp(&old);
-        finalize_with(&f.work(), false).unwrap();
+        finalize_with(&f.work(), false, None).unwrap();
         let c = f.cutover();
         assert!(c.finalized_at.is_some());
         assert!(!c.old_install_deleted);
@@ -1049,12 +1060,18 @@ mod tests {
         start_cutover_with(&f.work(), Some(f.auth.clone()), true, true, &FakeExecutor::default()).unwrap();
         std::fs::create_dir_all(&old).unwrap();
         std::fs::write(old.join("precious.txt"), "not xampp").unwrap();
-        let err = finalize_with(&f.work(), true).unwrap_err();
+        let prod = f.run().inputs.production_root.to_string_lossy().into_owned();
+        let err = finalize_with(&f.work(), true, Some(&prod)).unwrap_err();
         assert!(err.to_string().contains("doesn't look like an XAMPP install"), "{err}");
         assert!(old.join("precious.txt").is_file());
 
+        let err = finalize_with(&f.work(), true, None).unwrap_err();
+        assert!(err.to_string().contains("type the production XAMPP folder"), "{err}");
+        let err = finalize_with(&f.work(), true, Some("D:\\wrong")).unwrap_err();
+        assert!(err.to_string().contains("doesn't match"), "{err}");
+
         fake_xampp(&old);
-        finalize_with(&f.work(), true).unwrap();
+        finalize_with(&f.work(), true, Some(&prod)).unwrap();
         assert!(!old.exists());
         assert!(f.cutover().old_install_deleted);
     }
@@ -1062,9 +1079,9 @@ mod tests {
     #[test]
     fn finalize_needs_a_finished_live_upgrade() {
         let f = fixture("finalize-early");
-        let err = finalize_with(&f.work(), false).unwrap_err();
+        let err = finalize_with(&f.work(), false, None).unwrap_err();
         assert!(err.to_string().contains("only a finished upgrade"), "{err}");
         start_cutover_with(&f.work(), None, false, true, &FakeExecutor::default()).unwrap();
-        assert!(finalize_with(&f.work(), false).is_err(), "a rehearsal isn't an upgrade");
+        assert!(finalize_with(&f.work(), false, None).is_err(), "a rehearsal isn't an upgrade");
     }
 }

@@ -72,6 +72,8 @@ pub struct AppState {
     pub settings: Mutex<AppSettings>,
     /// In-memory only: never written to disk, gone when the app closes.
     pub authorization: Mutex<Option<xampp_toolbox::cutover_wizard::ProductionAuthorization>>,
+    /// Set when automatic-upgrade folder inputs pass validation; cleared when settings change.
+    pub validated_autopilot_production: Mutex<Option<PathBuf>>,
     /// Cancel flag of the job currently running, if any.
     pub current_job: Mutex<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>>,
 }

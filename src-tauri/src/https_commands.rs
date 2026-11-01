@@ -30,12 +30,7 @@ pub async fn https_plan(state: State<'_, AppState>, names: Vec<String>) -> Resul
 
 /// The XAMPP folder the typed confirmation has to match.
 fn install_root(state: &AppState) -> Result<std::path::PathBuf, String> {
-    let work_root = state.work_root();
-    let status = local_https::status(state.xampp_root().as_deref(), &work_root);
-    if let Some(s) = status.state {
-        return Ok(s.xampp_root);
-    }
-    status.xampp_root.ok_or_else(|| status.error.unwrap_or_else(|| "no XAMPP folder found".into()))
+    local_https::resolve_install_root(&state.work_root(), state.xampp_root().as_deref()).map_err(map_err)
 }
 
 /// Makes the certificate, points Apache at it, restarts Apache and asks

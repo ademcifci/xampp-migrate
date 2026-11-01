@@ -136,6 +136,31 @@ pub(crate) fn resolve_root(xampp_root: Option<&Path>) -> Result<PathBuf> {
     }
 }
 
+/// Refuses when `local-https.json` records a different install than `current`.
+pub fn reject_stale_work_root_install(work_root: &Path, current: &Path, feature: &str) -> Result<()> {
+    if let Some(state) = load_state(work_root) {
+        let recorded = crate::safety_io::normalized(&state.xampp_root).ok();
+        let now = crate::safety_io::normalized(current).ok();
+        if recorded != now {
+            return Err(MigrateError::GateBlocked(format!(
+                "{feature} in this work folder was set up for {} but settings now point at {}. \
+                 Remove it from the old install, or use a different work folder, before continuing.",
+                state.xampp_root.display(),
+                current.display()
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Settings/discovery, checked against `local-https.json` so stale work-root state
+/// cannot target another install.
+pub fn resolve_install_root(work_root: &Path, configured: Option<&Path>) -> Result<PathBuf> {
+    let root = resolve_root(configured)?;
+    reject_stale_work_root_install(work_root, &root, "Local HTTPS")?;
+    Ok(root)
+}
+
 pub(crate) fn read_conf(root: &Path, rel: &str) -> Option<String> {
     std::fs::read_to_string(root.join("apache").join("conf").join(rel)).ok()
 }
@@ -787,6 +812,39 @@ mod tests {
         assert!(info.expired);
         assert_eq!(info.names, ["localhost", "127.0.0.1"]);
         assert!(!parse_x509_text("notAfter=x\nCertificate will not expire\n").expired);
+    }
+
+    #[test]
+    fn resolve_install_root_rejects_stale_state_root() {
+        let work = std::env::temp_dir().join(format!("xampp-https-root-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir_all(&work).unwrap();
+        let old = work.join("old-xampp");
+        let new = work.join("new-xampp");
+        for root in [&old, &new] {
+            for rel in ["apache/conf", "mysql", "php", "htdocs"] {
+                std::fs::create_dir_all(root.join(rel)).unwrap();
+            }
+            std::fs::write(root.join("apache/conf/httpd.conf"), "Listen 80\n").unwrap();
+        }
+        save_state(
+            &work,
+            &HttpsState {
+                xampp_root: old.clone(),
+                names: vec!["localhost".into()],
+                scope: TrustScope::CurrentUser,
+                trusted: false,
+                https_port: 443,
+                authority_der: String::new(),
+                authority_sha256: String::new(),
+                server_sha256: String::new(),
+                not_after: chrono::Utc::now(),
+                applied_at: chrono::Utc::now(),
+            },
+        )
+        .unwrap();
+        let err = resolve_install_root(&work, Some(&new)).unwrap_err();
+        assert!(err.to_string().contains("Local HTTPS"), "{err}");
+        let _ = std::fs::remove_dir_all(&work);
     }
 
     #[test]

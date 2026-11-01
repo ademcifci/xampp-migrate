@@ -187,6 +187,7 @@ pub fn get_settings(state: State<AppState>) -> AppSettings {
 pub fn set_settings(state: State<AppState>, settings: AppSettings) -> Result<(), String> {
     require_no_background_job(&state)?;
     *state.settings.lock().unwrap() = settings.clone();
+    *state.validated_autopilot_production.lock().unwrap() = None;
     settings_store::save(&settings.work_root, &settings)?;
     settings_store::save_last_work_root(&settings.work_root);
     Ok(())

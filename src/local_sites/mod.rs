@@ -47,6 +47,7 @@ pub fn resolve_install_root(work_root: &Path, configured: Option<&Path>) -> Resu
             )));
         }
     }
+    local_https::reject_stale_work_root_install(work_root, &root, "Local HTTPS")?;
     Ok(root)
 }
 
@@ -410,6 +411,8 @@ pub fn add(opts: AddOptions) -> Result<AddReport> {
     }
     let hosts_file = hosts_path(opts.hosts_file.as_deref())?;
     let control = crate::php_update::switch::apache_control(&root, opts.allow_production_writes)?;
+    let _production = crate::safety_io::operation_lock(&root)?;
+    let _work = crate::safety_io::operation_lock(work_root)?;
     let site = Site {
         domain: checked.domain.clone(),
         folder: opts.folder.clone(),
@@ -452,8 +455,6 @@ pub fn add(opts: AddOptions) -> Result<AddReport> {
         None
     };
 
-    let _production = crate::safety_io::operation_lock(&root)?;
-    let _work = crate::safety_io::operation_lock(work_root)?;
     let authority = local_https::load_state(work_root).map(|s| s.authority());
     if let Err(e) = write_and_restart(work_root, &root, &sites, &hosts_file, control.as_ref(), Some(&site), authority) {
         if let (Some(backup), Some(ref report)) = (https_backup, &certificate) {

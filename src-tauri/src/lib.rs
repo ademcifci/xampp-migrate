@@ -26,6 +26,7 @@ pub fn run() {
         .manage(AppState {
             settings: std::sync::Mutex::new(initial),
             authorization: std::sync::Mutex::new(None),
+            validated_autopilot_production: std::sync::Mutex::new(None),
             current_job: std::sync::Mutex::new(None),
         })
         .invoke_handler(tauri::generate_handler![

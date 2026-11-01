@@ -1283,6 +1283,15 @@
                 Deletes <code id="ap-delete-old-path"></code>. This can't be undone, and you won't be
                 able to roll back afterwards.
               </p>
+              <div id="ap-finalize-path-row" class="field" hidden>
+                <label for="ap-finalize-path">Type your XAMPP folder to confirm deletion</label>
+                <p id="ap-finalize-path-hint" class="field-hint">
+                  Must match <code id="ap-finalize-path-expected"></code>.
+                </p>
+                <input id="ap-finalize-path" type="text" autocomplete="off" spellcheck="false"
+                  aria-describedby="ap-finalize-path-hint ap-finalize-path-error" />
+                <p id="ap-finalize-path-error" class="field-error" hidden></p>
+              </div>
               <div class="action-row">
                 <button type="button" id="ap-finalize" class="primary-action">Finalize</button>
               </div>

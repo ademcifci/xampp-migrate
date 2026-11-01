@@ -67,6 +67,6 @@ pub fn recover(work_root: &Path, authorization: ProductionAuthorization) -> Resu
     recover_with(work_root, authorization, &RealCutoverExecutor)
 }
 
-pub fn finalize(work_root: &Path, delete_old_install: bool) -> Result<()> {
-    finalize_with(work_root, delete_old_install)
+pub fn finalize(work_root: &Path, delete_old_install: bool, typed_production_path: Option<&str>) -> Result<()> {
+    finalize_with(work_root, delete_old_install, typed_production_path)
 }

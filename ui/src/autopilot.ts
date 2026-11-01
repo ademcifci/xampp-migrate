@@ -1130,6 +1130,9 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     $("ap-finalize-form").hidden = finalized;
     const note = $("ap-finalized");
     note.hidden = !finalized;
+    $("ap-finalize-path-expected").textContent = i.production_root;
+    field("ap-finalize-path").value = "";
+    $("ap-finalize-path-row").hidden = !field("ap-delete-old").checked;
     if (finalized) {
       note.textContent = c?.old_install_deleted
         ? "Finalized. Your old install was deleted."
@@ -1140,6 +1143,11 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
   async function finalize() {
     const deleteOld = field("ap-delete-old").checked;
     if (deleteOld) {
+      if (!checkTypedPath("ap-finalize-path")) {
+        $("ap-finalize-path-row").hidden = false;
+        field("ap-finalize-path").focus();
+        return;
+      }
       const ok = await ask(
         `Delete your old install at ${current().rollback_root}? This can't be undone, and you won't be ` +
           "able to roll back afterwards.",
@@ -1148,8 +1156,13 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
       if (!ok) return;
     }
     setBusy(true, deleteOld ? "Deleting the old install…" : "Finalizing…", false);
+    const typedPath = deleteOld ? field("ap-finalize-path").value : undefined;
+    if (deleteOld) field("ap-finalize-path").value = "";
     try {
-      run = await invoke<AutopilotRun>("autopilot_finalize", { deleteOldInstall: deleteOld });
+      run = await invoke<AutopilotRun>("autopilot_finalize", {
+        deleteOldInstall: deleteOld,
+        typedPath,
+      });
     } catch (e) {
       setBusy(false);
       showError(`Couldn't finalize: ${String(e)}`);
@@ -1423,6 +1436,12 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
   });
   button("ap-finalize").addEventListener("click", () => {
     finalize().catch((e) => showError(String(e)));
+  });
+  field("ap-delete-old").addEventListener("change", () => {
+    $("ap-finalize-path-row").hidden = !field("ap-delete-old").checked;
+    if (field("ap-delete-old").checked) {
+      $("ap-finalize-path-expected").textContent = current().production_root;
+    }
   });
 
   return {
