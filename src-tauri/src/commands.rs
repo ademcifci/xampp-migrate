@@ -186,11 +186,31 @@ pub fn get_settings(state: State<AppState>) -> AppSettings {
 #[tauri::command]
 pub fn set_settings(state: State<AppState>, settings: AppSettings) -> Result<(), String> {
     require_no_background_job(&state)?;
+    let previous = state.settings.lock().unwrap().clone();
     *state.settings.lock().unwrap() = settings.clone();
     *state.validated_autopilot_production.lock().unwrap() = None;
+    if xampp_root_setting_changed(&previous, &settings) {
+        *state.authorization.lock().unwrap() = None;
+    }
     settings_store::save(&settings.work_root, &settings)?;
     settings_store::save_last_work_root(&settings.work_root);
     Ok(())
+}
+
+fn normalized_xampp_root_setting(value: &Option<String>) -> Option<String> {
+    value
+        .as_ref()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .and_then(|s| {
+            xampp_toolbox::safety_io::normalized(std::path::Path::new(s))
+                .ok()
+                .map(|p| p.to_string_lossy().to_ascii_lowercase())
+        })
+}
+
+fn xampp_root_setting_changed(previous: &AppSettings, next: &AppSettings) -> bool {
+    normalized_xampp_root_setting(&previous.xampp_root) != normalized_xampp_root_setting(&next.xampp_root)
 }
 
 #[tauri::command]
@@ -1267,6 +1287,26 @@ pub fn break_work_root_lock_cmd(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn xampp_root_setting_changed_when_path_differs() {
+        let a = AppSettings {
+            xampp_root: Some(r"D:\xampp".into()),
+            ..AppSettings::default()
+        };
+        let b = AppSettings {
+            xampp_root: Some(r"E:\other".into()),
+            ..AppSettings::default()
+        };
+        assert!(xampp_root_setting_changed(&a, &b));
+        let c = AppSettings {
+            xampp_root: Some(r"d:/xampp/".into()),
+            ..AppSettings::default()
+        };
+        assert!(!xampp_root_setting_changed(&a, &c));
+        let none = AppSettings::default();
+        assert!(xampp_root_setting_changed(&a, &none));
+    }
 
     #[test]
     fn optional_path_none_for_missing_or_blank_input() {

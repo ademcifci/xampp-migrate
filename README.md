@@ -202,6 +202,17 @@ If a test binary "can't be found" or a build fails with "Access is denied" on an
 
 The wizard's integration tests deliberately never go live (production writes/reads both disabled) — this project's own dev machine runs real XAMPP services, and a test that accidentally issued a real `sc.exe stop` could take down a developer's running Apache/MySQL. Dry-run mode is guaranteed safe while still exercising the same `run_step` dispatch, session locking, and recording a live run goes through.
 
+**Ignored / vendor qualification tests** (optional; not part of the default gate):
+
+| Test | Command | Requires |
+|------|---------|----------|
+| Disposable export/import + resume (`tests/real_stack.rs`) | `.\scripts\check.ps1 -RealStackVendorRoot 'D:\xampp'` | Free ports **3307** and **8080**; copies vendor binaries only — never touches production services |
+| InnoDB tablespace repair (`tests/tablespace_repair.rs`) | `cargo test --test tablespace_repair -- --ignored --nocapture` | Vendor tree + free **127.0.0.1:3318** (see test module comment) |
+| phpMyAdmin download/prepare qualification (`src/phpmyadmin_update/*_tests.rs`) | `cargo test phpmyadmin -- --ignored` | Network; disposable folders only |
+| MariaDB/phpMyAdmin vendor copies (`XAMPP_TOOLBOX_TEST_VENDOR_ROOT`) | `cargo test -- --ignored` with env set | Official binaries under the given XAMPP root |
+
+The desktop app footer (**Work folder locked?**) and CLI `cutover wizard lock-status` / `break-lock` clear stale `autopilot-run.lock` or `cutover-wizard-session.lock` files when no other instance is running.
+
 ## Roadmap
 
 The component-update feature branch has the complete phpMyAdmin CLI/GUI flow:
@@ -210,8 +221,10 @@ authenticated validation, installation, recovery, rollback and finalization.
 See the [phpMyAdmin guide](docs/PHPMYADMIN_UPDATE_GUIDE.md) for confirmation rules
 and recovery. Local qualification uses copied Apache/PHP/MariaDB programs and
 synthetic data; Windows VM/installer acceptance remains separate.
-PHP updating remains available; MariaDB updating is still planned. The user
-requested stopping after completing phpMyAdmin. See
+PHP and MariaDB component updates (check, prepare, switch, rollback, finalize) are
+available in the CLI and desktop app. See [OPERATOR.md](docs/OPERATOR.md) (MariaDB-only
+update) and the [phpMyAdmin guide](docs/PHPMYADMIN_UPDATE_GUIDE.md). phpMyAdmin was
+the last component-update feature completed on the branch; see
 [component progress](docs/COMPONENT_UPDATES_PROGRESS.md) for the handoff.
 
 See [docs/FEATURE_MATRIX.md](docs/FEATURE_MATRIX.md).

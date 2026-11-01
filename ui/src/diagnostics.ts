@@ -2,6 +2,17 @@ import { invoke as rawInvoke, type InvokeArgs, type InvokeOptions } from "@tauri
 
 type LogStatus = { path: string; error: string | null };
 
+type WorkRootLockRow = {
+  file_name: string;
+  path: string;
+  exists: boolean;
+  pid: number | null;
+  stale: boolean;
+  held_by_foreign_process: boolean;
+  held_by_this_process: boolean;
+  activity: string;
+};
+
 function secretsIn(value: unknown, key = ""): string[] {
   if (typeof value === "string") return /password|passwd|secret|token/i.test(key) && value ? [value] : [];
   if (!value || typeof value !== "object") return [];
@@ -52,6 +63,40 @@ export async function invoke<T>(command: string, args?: InvokeArgs, options?: In
     throw error;
   } finally {
     void refreshLogStatus();
+    if (command === "set_settings") {
+      void refreshWorkRootLockStatus();
+    }
+  }
+}
+
+function formatLockRows(rows: WorkRootLockRow[]): string {
+  if (!rows.length) return "Could not read lock status.";
+  const active = rows.filter((r) => r.exists && (r.held_by_foreign_process || r.held_by_this_process));
+  if (!active.length) {
+    return "No lock files, or only stale locks. If a step still says another process is running, open this panel and remove a stale lock.";
+  }
+  return active
+    .map((r) => {
+      const who = r.held_by_this_process
+        ? "this window"
+        : r.stale
+          ? "stale (process no longer running)"
+          : r.pid != null
+            ? `process ${r.pid}`
+            : "another process";
+      return `${r.file_name}: ${r.activity} (${who})`;
+    })
+    .join(" · ");
+}
+
+export async function refreshWorkRootLockStatus() {
+  const label = document.getElementById("work-root-lock-status");
+  if (!label) return;
+  try {
+    const rows = await rawInvoke<WorkRootLockRow[]>("work_root_lock_status");
+    label.textContent = formatLockRows(rows);
+  } catch (e) {
+    label.textContent = `Could not read lock files: ${String(e)}`;
   }
 }
 
@@ -66,6 +111,33 @@ export async function refreshLogStatus() {
   } catch { label.textContent = "Diagnostic logging is unavailable."; }
 }
 
+function initWorkRootLockPanel() {
+  const details = document.getElementById("work-root-lock-details");
+  details?.addEventListener("toggle", () => {
+    if ((details as HTMLDetailsElement).open) void refreshWorkRootLockStatus();
+  });
+  document.getElementById("work-root-lock-refresh")?.addEventListener("click", () => {
+    void refreshWorkRootLockStatus();
+  });
+  document.getElementById("work-root-lock-break")?.addEventListener("click", async () => {
+    const status = document.getElementById("work-root-lock-status");
+    const force = (document.getElementById("work-root-lock-force") as HTMLInputElement | null)?.checked ?? false;
+    try {
+      const result = await invoke<{ removed: string[] }>("break_work_root_lock_cmd", { force });
+      const removed = result.removed ?? [];
+      if (removed.length) {
+        void refreshWorkRootLockStatus();
+      } else if (status) {
+        status.textContent =
+          "No lock files were removed (none present, or another process may still hold them).";
+      }
+    } catch (e) {
+      if (status) status.textContent = String(e);
+    }
+  });
+  void refreshWorkRootLockStatus();
+}
+
 export function initDiagnostics() {
   document.getElementById("open-diagnostic-logs")?.addEventListener("click", async () => {
     try { await invoke("open_diagnostic_folder"); }
@@ -74,6 +146,7 @@ export function initDiagnostics() {
       if (label) label.textContent = `Could not open logs: ${String(error)}`;
     }
   });
+  initWorkRootLockPanel();
   // Store the failure category, not arbitrary browser errors which may contain
   // input values, response text or configuration data.
   window.addEventListener("error", () => { void event("frontend_error", "desktop", "Unhandled frontend error; inspect the visible error and reproduction steps"); });

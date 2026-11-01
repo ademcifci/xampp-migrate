@@ -489,7 +489,12 @@ pub fn apply(opts: ApplyOptions) -> Result<ApplyReport> {
     let control = crate::php_update::switch::apache_control(&root, opts.allow_production_writes)?;
     let port = read_conf(&root, "extra/httpd-ssl.conf")
         .and_then(|t| apache_conf::https_port(&t))
-        .expect("checked by blockers");
+        .ok_or_else(|| {
+            MigrateError::GateBlocked(
+                "httpd-ssl.conf has no active Listen line for HTTPS (Local HTTPS blockers should have caught this)"
+                    .into(),
+            )
+        })?;
     let _production = crate::safety_io::operation_lock(&root)?;
     let _work = crate::safety_io::operation_lock(work_root)?;
     let previous = load_state(work_root);

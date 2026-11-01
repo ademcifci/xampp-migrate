@@ -76,7 +76,7 @@ body {
   margin-bottom: 1.25rem;
 }
 
-.brand h1 {
+.brand .brand-title {
   margin: 0 0 0.35rem;
   font-size: 1.65rem;
   font-weight: 700;
@@ -1406,6 +1406,10 @@ button.danger-outline:disabled {
 /* Available from every mode, including failed startup/recovery screens. */
 .diagnostic-footer { margin: 1rem auto; padding: 0 1rem 1rem; max-width: 1100px; font-size: .85rem; }
 .diagnostic-footer p { overflow-wrap: anywhere; }
+.work-root-lock-details { margin: 0.75rem 0; max-width: 42rem; }
+.work-root-lock-details summary { cursor: pointer; font-weight: 600; }
+.work-root-lock-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.5rem 0; }
+.portable-xampp-note { margin: 0 0 1rem; max-width: 42rem; }
 
 :is(.job-row:not([hidden]), #phpmyadmin-feedback.is-busy) {
   position: fixed;

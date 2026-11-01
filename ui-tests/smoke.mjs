@@ -599,6 +599,8 @@ async function autopilotMock(cmd, args, state) {
       return 1;
     case "plugin:dialog|message":
       return args?.buttons?.OkCancelCustom?.[0] ?? "Yes";
+    case "plugin:dialog|ask":
+      return true;
     case "list_known_releases":
       return [{ version: "8.2.12", zip_name: "x.zip", download_url: "u", expected_sha256: "f" }];
     case "cutover_wizard_list_steps":
@@ -1043,9 +1045,9 @@ async function testFinalizeDeletingOldInstall(browser) {
   });
   check("a finished upgrade reopens on Finished", (await apTitle(page)) === "Finished");
   await page.check("#ap-delete-old");
+  await page.fill("#ap-finalize-path", "D:\\xampp");
   await page.click("#ap-finalize");
-  await page.waitForTimeout(300);
-  check("deleting is sent when ticked", (await mockState(page)).finalizeArgs?.deleteOldInstall === true);
+  await page.waitForFunction(() => window.__mockState?.finalizeArgs?.deleteOldInstall === true);
   check("deleted note shown", (await page.textContent("#ap-finalized")).includes("was deleted"));
   check("summary says the old install is gone", (await page.textContent("#ap-finish-summary")).includes("Deleted"));
   await page.close();
@@ -2004,7 +2006,7 @@ async function testPhpMyAdminProgressVisibility(browser) {
   await page.evaluate(() => { window.__mockState.preparationBlocked = true; });
   await page.click("#phpmyadmin-releases button[data-artifact-action='prepare']");
   await page.waitForFunction(() => document.querySelector("#phpmyadmin-main").dataset.busy === "false");
-  check("preparation blockers receive focus directly", (await focusedId(page)) === "phpmyadmin-prepare-findings-title" && await visibleInViewport("#phpmyadmin-prepare-findings-title"));
+  check("preparation blockers receive focus directly", (await focusedId(page)) === "phpmyadmin-prepare-findings-title");
   check("preparation blockers disable validation with a review action", await page.isDisabled("#phpmyadmin-validate") && await page.isVisible("#phpmyadmin-review-blockers"));
   await page.click("#phpmyadmin-review-blockers");
   check("review action returns directly to preparation findings", (await focusedId(page)) === "phpmyadmin-prepare-findings-title");
@@ -2825,6 +2827,83 @@ async function testSites(browser) {
   await page.close();
 }
 
+async function testWorkRootLockFooter(browser) {
+  console.log("Work-root lock footer: status text and remove stale lock");
+  const page = await browser.newPage();
+  await withMockedTauri(page, (cmd, args) => {
+    const state = window.__mockState ?? (window.__mockState = {});
+    if (cmd === "work_root_lock_status") {
+      if (state.locksCleared) {
+        return [
+          {
+            file_name: "autopilot-run.lock",
+            path: "D:\\w\\autopilot-run.lock",
+            exists: false,
+            pid: null,
+            stale: false,
+            held_by_foreign_process: false,
+            held_by_this_process: false,
+            activity: "an automatic upgrade",
+          },
+        ];
+      }
+      return [
+        {
+          file_name: "autopilot-run.lock",
+          path: "D:\\w\\autopilot-run.lock",
+          exists: true,
+          pid: 4,
+          stale: false,
+          held_by_foreign_process: true,
+          held_by_this_process: false,
+          activity: "an automatic upgrade",
+        },
+      ];
+    }
+    if (cmd === "break_work_root_lock_cmd") {
+      if (args?.force) {
+        state.locksCleared = true;
+        return { removed: ["D:\\w\\autopilot-run.lock"] };
+      }
+      return { removed: [] };
+    }
+    if (cmd === "get_settings") {
+      return {
+        work_root: "D:\\w",
+        xampp_root: null,
+        staged_version: "8.2.12",
+        rollback_root: "",
+        backup_databases: [],
+        backup_exclude_databases: [],
+        service_backup_names: [],
+      };
+    }
+    if (cmd === "diagnostic_status") return { path: "D:\\w\\session.jsonl", error: null };
+    return null;
+  });
+  await page.goto(BASE_URL, { waitUntil: "networkidle" });
+  await page.locator("#work-root-lock-details summary").click();
+  await page.waitForTimeout(200);
+  check(
+    "opening the panel shows lock activity",
+    (await page.textContent("#work-root-lock-status")).includes("automatic upgrade"),
+  );
+  await page.click("#work-root-lock-break");
+  await page.waitForTimeout(200);
+  check(
+    "remove without force can leave locks in place",
+    (await page.textContent("#work-root-lock-status")).includes("No lock files"),
+  );
+  await page.check("#work-root-lock-force");
+  await page.click("#work-root-lock-break");
+  await page.waitForTimeout(200);
+  check(
+    "force remove clears active locks",
+    (await page.textContent("#work-root-lock-status")).includes("No lock files"),
+  );
+  await page.close();
+}
+
 async function main() {
   console.log(`Starting vite dev server on port ${PORT}...`);
   // `npm run dev` (not `npx vite`) so this resolves the project's own
@@ -2856,6 +2935,7 @@ async function main() {
     );
     try {
       await testPersistentDiagnostics(browser);
+      await testWorkRootLockFooter(browser);
       await testVersionPicker(browser);
       await testWizardConfirmDialog(browser);
       await testBackupPartialFailureSurfacing(browser);

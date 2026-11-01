@@ -194,21 +194,23 @@ pub fn start_cutover_with(
     Ok(if rehearsal { CutoverOutcome::Rehearsed } else { CutoverOutcome::Upgraded })
 }
 
-fn cutover(run: &mut AutopilotRun) -> &mut CutoverRun {
-    run.cutover.as_mut().expect("cutover started")
+fn cutover(run: &mut AutopilotRun) -> Result<&mut CutoverRun> {
+    run.cutover
+        .as_mut()
+        .ok_or_else(|| MigrateError::Other("cutover was not started".into()))
 }
 
 fn drive(run: &mut AutopilotRun, ctx: &WizardContext, exec: &dyn CutoverExecutor) -> Result<()> {
-    let rehearsal = cutover(run).rehearsal;
+    let rehearsal = cutover(run)?.rehearsal;
     for &task in CutoverTask::all_in_order() {
-        let passed = cutover(run).point_of_no_return_passed;
+        let passed = cutover(run)?.point_of_no_return_passed;
         if !passed {
             if let Err(e) = crate::jobs::check_cancelled() {
                 return fail(run, task, e, ctx, exec);
             }
         }
         {
-            let rec = cutover(run).record_mut(task);
+            let rec = cutover(run)?.record_mut(task);
             rec.status = TaskStatus::Running;
             rec.started_at = Some(Utc::now());
         }
@@ -225,7 +227,7 @@ fn drive(run: &mut AutopilotRun, ctx: &WizardContext, exec: &dyn CutoverExecutor
             exec.run_step(step, &snapshot, ctx)
         };
         if task == CutoverTask::PromoteTree && !rehearsal {
-            cutover(run).point_of_no_return_passed = exec.point_of_no_return_passed(run);
+            cutover(run)?.point_of_no_return_passed = exec.point_of_no_return_passed(run);
         }
         let result = result.and_then(|report| {
             if !rehearsal && task.must_go_live() && report.dry_run {
@@ -240,7 +242,7 @@ fn drive(run: &mut AutopilotRun, ctx: &WizardContext, exec: &dyn CutoverExecutor
         });
         match result {
             Ok(report) => {
-                let rec = cutover(run).record_mut(task);
+                let rec = cutover(run)?.record_mut(task);
                 rec.status = if report.skipped { TaskStatus::Skipped } else { TaskStatus::Done };
                 rec.finished_at = Some(Utc::now());
                 rec.message = report.summary;
@@ -249,7 +251,7 @@ fn drive(run: &mut AutopilotRun, ctx: &WizardContext, exec: &dyn CutoverExecutor
             Err(e) => return fail(run, task, e, ctx, exec),
         }
     }
-    let c = cutover(run);
+    let c = cutover(run)?;
     c.state = CutoverState::Completed;
     c.finished_at = Some(Utc::now());
     save_run(run)?;
@@ -268,11 +270,11 @@ fn fail(
     ctx: &WizardContext,
     exec: &dyn CutoverExecutor,
 ) -> Result<()> {
-    let passed = cutover(run).point_of_no_return_passed;
+    let passed = cutover(run)?.point_of_no_return_passed;
     let cancelled = !passed && (matches!(error, MigrateError::Cancelled) || crate::jobs::cancel_requested());
-    let rehearsal = cutover(run).rehearsal;
+    let rehearsal = cutover(run)?.rehearsal;
     {
-        let c = cutover(run);
+        let c = cutover(run)?;
         let rec = c.record_mut(task);
         rec.status = if cancelled { TaskStatus::Cancelled } else { TaskStatus::Failed };
         rec.finished_at = Some(Utc::now());
@@ -288,18 +290,18 @@ fn fail(
     }
     // Production is intact but may be stopped: bring it back before
     // reporting, so the failure costs as little downtime as possible.
-    let stop_attempted = cutover(run).record(CutoverTask::StopProductionServices).status != TaskStatus::Pending;
+    let stop_attempted = cutover(run)?.record(CutoverTask::StopProductionServices).status != TaskStatus::Pending;
     if !passed && !rehearsal && stop_attempted {
         save_run(run)?;
         crate::jobs::report_progress("Starting Apache and MariaDB again");
         let note = restart_note(run, exec);
-        cutover(run).services_note = note;
+        cutover(run)?.services_note = note;
     }
     save_run(run)?;
-    if passed && !rehearsal && cutover(run).auto_rollback {
+    if passed && !rehearsal && cutover(run)?.auto_rollback {
         let skip = task == CutoverTask::HealthCheck
             && health_failure_is_http_only(&error)
-            && !cutover(run).rollback_on_http_regression;
+            && !cutover(run)?.rollback_on_http_regression;
         if !skip {
             // Recorded in the run either way; the upgrade's own error is still
             // what's reported.
@@ -322,7 +324,7 @@ fn restart_note(run: &AutopilotRun, exec: &dyn CutoverExecutor) -> String {
 /// Puts the old install back (wizard Rollback production), then checks the
 /// sites against the pre-cutover baseline. Never cancellable.
 fn roll_back(run: &mut AutopilotRun, ctx: &WizardContext, exec: &dyn CutoverExecutor, automatic: bool) -> Result<()> {
-    cutover(run).rollback = Some(RollbackRecord {
+    cutover(run)?.rollback = Some(RollbackRecord {
         automatic,
         status: TaskStatus::Running,
         started_at: Utc::now(),
@@ -348,9 +350,11 @@ fn roll_back(run: &mut AutopilotRun, ctx: &WizardContext, exec: &dyn CutoverExec
                 Ok(summary) => summary,
                 Err(e) => format!("Couldn't check the sites after the rollback: {e}"),
             };
-            let c = cutover(run);
+            let c = cutover(run)?;
             c.state = CutoverState::RolledBack;
-            let rb = c.rollback.as_mut().expect("rollback started");
+            let rb = c.rollback.as_mut().ok_or_else(|| {
+                MigrateError::Other("rollback record missing after a successful rollback".into())
+            })?;
             rb.status = TaskStatus::Done;
             rb.finished_at = Some(Utc::now());
             rb.message = report.summary;
@@ -359,9 +363,11 @@ fn roll_back(run: &mut AutopilotRun, ctx: &WizardContext, exec: &dyn CutoverExec
             Ok(())
         }
         Err(e) => {
-            let c = cutover(run);
+            let c = cutover(run)?;
             c.state = CutoverState::NeedsRollback;
-            let rb = c.rollback.as_mut().expect("rollback started");
+            let rb = c.rollback.as_mut().ok_or_else(|| {
+                MigrateError::Other("rollback record missing after a failed rollback".into())
+            })?;
             rb.status = TaskStatus::Failed;
             rb.finished_at = Some(Utc::now());
             rb.message = e.to_string();
@@ -401,13 +407,13 @@ pub fn recover_with(
     };
     exec.check_access(&run, &ctx)?;
     if exec.point_of_no_return_passed(&run) {
-        cutover(&mut run).point_of_no_return_passed = true;
+        cutover(&mut run)?.point_of_no_return_passed = true;
         roll_back(&mut run, &ctx, exec, false)?;
         return Ok(RecoverOutcome::RolledBack);
     }
     crate::jobs::report_progress("Starting Apache and MariaDB again");
     let note = restart_note(&run, exec);
-    let c = cutover(&mut run);
+    let c = cutover(&mut run)?;
     c.services_note = note;
     c.state = CutoverState::Failed;
     save_run(&mut run)?;
@@ -480,9 +486,9 @@ pub fn finalize_with(
             crate::jobs::report_progress("Deleting the old install");
             std::fs::remove_dir_all(&old)?;
         }
-        cutover(&mut run).old_install_deleted = true;
+        cutover(&mut run)?.old_install_deleted = true;
     }
-    cutover(&mut run).finalized_at = Some(Utc::now());
+    cutover(&mut run)?.finalized_at = Some(Utc::now());
     save_run(&mut run)?;
     Ok(())
 }

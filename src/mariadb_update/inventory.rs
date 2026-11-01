@@ -196,7 +196,13 @@ impl CheckReport {
                 return;
             }
         };
-        let service = services.iter().find(|s| s.name == name).expect("found above");
+        let Some(service) = services.iter().find(|s| s.name == name) else {
+            self.add(
+                Level::Blocker,
+                format!("Could not re-read the MariaDB Windows service '{name}'."),
+            );
+            return;
+        };
         let defaults = defaults_file(&service.image_path);
         let uses_install_my_ini = defaults.as_deref().is_some_and(|p| same_path(p, &self.my_ini));
         match defaults {
