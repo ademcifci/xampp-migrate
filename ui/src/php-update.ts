@@ -293,9 +293,14 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
     }
   }
 
-  async function refreshStatus(): Promise<PhpUpdateStatus> {
-    status = await invoke<PhpUpdateStatus>("php_update_status");
-    return status;
+  async function refreshStatus(): Promise<PhpUpdateStatus | null> {
+    try {
+      status = await invoke<PhpUpdateStatus>("php_update_status");
+      return status;
+    } catch (e) {
+      showError(`Could not refresh status: ${String(e)}`);
+      return null;
+    }
   }
 
   /** A switch that's unfinished or waiting to be finalized. */
@@ -731,6 +736,7 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
     selected = version;
     showPage("confirm");
     const s = await refreshStatus();
+    if (!s) return;
     const dl = $("php-confirm-summary");
     dl.replaceChildren();
     summaryRow(dl, "XAMPP folder", s.xampp_root ?? "Not found");
@@ -813,7 +819,7 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
     } finally {
       setBusy(false);
     }
-    await refreshStatus().catch(() => null);
+    await refreshStatus();
     if (error && !openJournal()) {
       // Stopped before anything changed (refused, or cancelled before
       // Apache was stopped).
@@ -948,7 +954,7 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
     button("php-finish-check").hidden = false;
     $("php-finalized").focus();
     lastSwitch = null;
-    await refreshStatus().catch(() => null);
+    await refreshStatus();
   }
 
   // ---- wiring ----------------------------------------------------------------
@@ -994,7 +1000,7 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
     async enter() {
       // An unfinished switch, or one waiting to be finalized, opens on
       // the finished page; otherwise start with the check.
-      await refreshStatus().catch(() => null);
+      await refreshStatus();
       if (openJournal()) {
         showFinish();
         return;

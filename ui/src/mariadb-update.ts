@@ -686,10 +686,14 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
       await loadReleases(false);
       const ready = s?.ready_versions[0];
       if (ready) {
-        const m = await invoke<Marker | null>("mariadb_prepared", { version: ready }).catch(() => null);
-        if (m) {
-          prepareVersion = m.version;
-          renderReview(m);
+        try {
+          const m = await invoke<Marker | null>("mariadb_prepared", { version: ready });
+          if (m) {
+            prepareVersion = m.version;
+            renderReview(m);
+          }
+        } catch (e) {
+          showError(`Could not load preparation for MariaDB ${ready}: ${String(e)}`);
         }
       }
     },

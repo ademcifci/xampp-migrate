@@ -1,9 +1,9 @@
 # Local pre-commit gate — run by hand (or wire into a local git hook) before pushing.
-# Also run on GitHub Actions (`.github/workflows/ci.yml`, Windows). Run locally before push.
+# Also run on GitHub Actions (`.github/workflows/ci.yml`, Windows) with UI smoke.
 #
 #   .\scripts\check.ps1              # Rust tests/lint + UI typecheck/build
-#   .\scripts\check.ps1 -IncludeUiSmoke   # also runs the Playwright UI smoke test
-#                                          # (needs `npx playwright install chromium` once)
+#   .\scripts\check.ps1 -IncludeUiSmoke   # also Playwright smoke (same as CI;
+#                                          # needs `npx playwright install chromium` once)
 param(
     [switch]$IncludeUiSmoke,
     [string]$RealStackVendorRoot = ""

@@ -1024,7 +1024,10 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
 
   /** Shows the administrator notice or the confirmation form. */
   async function showAdminOrForm(adminId: string, formId: string) {
-    const elevated = await invoke<boolean>("get_elevation_status").catch(() => false);
+    const elevated = await invoke<boolean>("get_elevation_status").catch((e) => {
+      showError(`Could not read administrator status: ${String(e)}`);
+      return false;
+    });
     $(adminId).hidden = !!elevated;
     $(formId).hidden = !elevated;
   }
@@ -1257,7 +1260,9 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
       $("ap-recover-path-expected").textContent = i.production_root;
       button("ap-recover-go").textContent =
         c?.state === "interrupted" ? "Recover" : "Put my old XAMPP back";
-      showAdminOrForm("ap-recover-admin", "ap-recover-form").catch(() => undefined);
+      showAdminOrForm("ap-recover-admin", "ap-recover-form").catch((e) =>
+        showError(`Could not show recovery confirmation: ${String(e)}`),
+      );
     }
     $("ap-cutover-outcome").hidden = false;
     if (moveFocus) {

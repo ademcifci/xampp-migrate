@@ -158,7 +158,7 @@ enum Commands {
         #[command(subcommand)]
         command: PhpCommands,
     },
-    /// Update MariaDB only (so far: the read-only check)
+    /// Update MariaDB only (replace the mysql folder; Apache and PHP stay)
     #[command(name = "mariadb")]
     MariaDb {
         #[command(subcommand)]

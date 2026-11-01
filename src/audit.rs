@@ -123,6 +123,17 @@ pub fn run_audit_with_password(
         });
     }
 
+    if let Some(message) = crate::services::production_services_blocker(&install.root) {
+        findings.push(Finding {
+            severity: FindingSeverity::Blocker,
+            area: "service".into(),
+            message,
+        });
+        workflow
+            .blockers
+            .push("Windows services for this XAMPP install".into());
+    }
+
     if let Some(err) = &install.database_discovery_error {
         // Distinct from "genuinely zero databases" below: here discovery was
         // *attempted and failed* (unreachable server, bad credentials), so

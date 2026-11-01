@@ -332,6 +332,13 @@ function setStatusMessage(
   }
 }
 
+/** Background refresh failed (wizard session, backup path, etc.). */
+function reportRefreshError(label: string, e: unknown) {
+  const detail = e instanceof Error ? e.message : String(e);
+  console.error(label, e);
+  setStatusMessage(`${label}: ${detail}`, "error", false);
+}
+
 function setFormControlsDisabled(disabled: boolean) {
   guideMain.querySelectorAll("input, select, textarea").forEach((el) => {
     (el as HTMLInputElement).disabled = disabled;
@@ -568,7 +575,11 @@ async function refreshWizardSession() {
     session?.health_baseline_weak && !session?.weak_baseline_acknowledged;
   banner.hidden = !showWeak;
   if (showWeak) {
-    await loadWizardHealthProbes().catch(() => undefined);
+    try {
+      await loadWizardHealthProbes();
+    } catch (e) {
+      reportRefreshError("Could not load health probe URLs", e);
+    }
   }
   await refreshElevationStatus();
   await refreshAuthorizationStatus();
@@ -728,7 +739,9 @@ function showGuideStep(index: number) {
   titleEl.focus();
 
   if (step.id === "cutover-wizard") {
-    refreshWizardSession().catch(() => undefined);
+    refreshWizardSession().catch((e) =>
+      reportRefreshError("Could not refresh cutover wizard", e),
+    );
   }
 }
 
@@ -978,7 +991,9 @@ function initBrowse() {
 }
 
 async function loadSettings() {
-  await loadVersionOptions(false).catch(() => undefined);
+  await loadVersionOptions(false).catch((e) =>
+    reportRefreshError("Could not load staged XAMPP versions", e),
+  );
   const s = await invoke<AppSettings>("get_settings");
   writeForm(s);
   if (!input("rollback-root").value.trim()) {
@@ -992,7 +1007,9 @@ async function loadSettings() {
   // Progress marks are kept per work root, now known.
   renderGuideProgress();
   renderActionMarks();
-  await refreshLatestBackupPath().catch(() => undefined);
+  await refreshLatestBackupPath().catch((e) =>
+    reportRefreshError("Could not read latest backup path", e),
+  );
 }
 
 function wireActions() {
@@ -1041,7 +1058,9 @@ function wireActions() {
         if (result?.backup_dir) input("backup-path").value = result.backup_dir;
         return result;
       } finally {
-        await refreshLatestBackupPath().catch(() => undefined);
+        await refreshLatestBackupPath().catch((e) =>
+          reportRefreshError("Could not read latest backup path", e),
+        );
       }
     }),
   );
@@ -1319,8 +1338,8 @@ listen<string>("job-progress", (e) => {
   mariaDbUpdate.onProgress(e.payload);
   https.onProgress(e.payload);
   sites.onProgress(e.payload);
-}).catch(() => {
-  // Progress is a convenience; actions still work without it.
+}).catch((e) => {
+  console.error("Job progress events unavailable", e);
 });
 guideIndex = loadGuideIndex();
 showMode("choose", false);
@@ -1332,7 +1351,7 @@ invoke<AutopilotRun | null>("autopilot_get_run")
     showMode("auto");
     await autopilot.openRun(run);
   })
-  .catch(() => undefined);
+  .catch((e) => reportRefreshError("Could not resume automatic upgrade", e));
 
 // So does a PHP switch that's unfinished or waiting to be finalized
 // (including after Restart as administrator from its rollback).
@@ -1343,7 +1362,7 @@ invoke<PhpUpdateStatus>("php_update_status")
     showMode("php", false);
     await phpUpdate.enter();
   })
-  .catch(() => undefined);
+  .catch((e) => reportRefreshError("Could not open PHP update mode", e));
 
 invoke<{ journal: { step: string } | null; error: string | null } | null>("phpmyadmin_status")
   .then(async (status) => {
@@ -1351,10 +1370,14 @@ invoke<{ journal: { step: string } | null; error: string | null } | null>("phpmy
     showMode("phpmyadmin", false);
     await phpMyAdminUpdate.enter();
   })
-  .catch(() => undefined);
+  .catch((e) => reportRefreshError("Could not open phpMyAdmin update mode", e));
 
 loadSettings()
-  .then(() => refreshWizardSession())
+  .then(() =>
+    refreshWizardSession().catch((e) =>
+      reportRefreshError("Could not refresh cutover wizard", e),
+    ),
+  )
   .catch((e) => {
     const msg = String(e);
     log(msg);

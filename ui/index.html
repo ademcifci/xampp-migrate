@@ -554,6 +554,11 @@
 
               <fieldset class="option-group">
                 <legend>Who should trust it</legend>
+                <p class="field-hint">
+                  This adds a one-off local authority to Windows Trusted Root. On a shared PC,
+                  prefer <strong>Just my Windows account</strong>. Use Local HTTPS → remove when
+                  you no longer need the certificate.
+                </p>
                 <div class="checkbox-row">
                   <input type="radio" name="https-scope" id="https-scope-user" value="current_user" checked
                     aria-describedby="https-scope-user-hint" />
@@ -568,7 +573,10 @@
                     aria-describedby="https-scope-all-hint" />
                   <label for="https-scope-all">Every account on this computer</label>
                 </div>
-                <p id="https-scope-all-hint" class="field-hint checkbox-hint">Needs administrator rights.</p>
+                <p id="https-scope-all-hint" class="field-hint checkbox-hint">
+                  Needs administrator rights. Every account on this computer will trust sites signed
+                  by this authority until you remove Local HTTPS.
+                </p>
               </fieldset>
 
               <h3 class="block-title">What changes</h3>

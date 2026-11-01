@@ -102,6 +102,14 @@ pub fn resolve_production_services(production_root: &Path) -> Result<(String, St
     resolve_services_from_list(&services, production_root)
 }
 
+/// Blocker text when Apache/MariaDB are not registered as Windows services for
+/// this install (portable XAMPP, ambiguous duplicates, or `sc.exe` failure).
+pub fn production_services_blocker(production_root: &Path) -> Option<String> {
+    resolve_production_services(production_root)
+        .err()
+        .map(|e| e.to_string())
+}
+
 /// The production Apache service alone, for operations that leave MariaDB
 /// running (the PHP-only update). Same ownership rules as
 /// `resolve_production_services`.
@@ -518,6 +526,22 @@ mod tests {
             err.to_string().contains("Portable XAMPP is not supported"),
             "{err}"
         );
+    }
+
+    #[test]
+    fn production_services_blocker_when_no_registered_services() {
+        let root = std::env::temp_dir().join(format!(
+            "xampp-toolbox-audit-svc-{:016x}",
+            rand::random::<u64>()
+        ));
+        std::fs::create_dir_all(root.join("apache").join("bin")).unwrap();
+        std::fs::create_dir_all(root.join("mysql").join("bin")).unwrap();
+        let msg = production_services_blocker(&root).expect("should block");
+        assert!(
+            msg.contains("Portable XAMPP") || msg.contains("found none"),
+            "{msg}"
+        );
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

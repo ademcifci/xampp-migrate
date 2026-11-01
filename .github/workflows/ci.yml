@@ -20,6 +20,8 @@ jobs:
           cache-dependency-path: package-lock.json
       - name: Install UI dependencies
         run: npm ci
-      - name: check.ps1 (tests, clippy, UI build)
+      - name: Install Playwright Chromium
+        run: npx playwright install chromium
+      - name: check.ps1 (tests, clippy, UI build, smoke)
         shell: pwsh
-        run: ./scripts/check.ps1
+        run: ./scripts/check.ps1 -IncludeUiSmoke

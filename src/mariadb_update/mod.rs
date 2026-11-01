@@ -1,8 +1,7 @@
 //! Update MariaDB independently of the rest of XAMPP
-//! (docs/MARIADB_ONLY_MODE_PLAN.md). So far: the server's version banner, the
-//! support table, the read-only check, the full upgrade's downgrade blocker,
-//! and verified release pinning and extraction. Nothing here connects to the
-//! database.
+//! (docs/MARIADB_ONLY_MODE_PLAN.md): read-only check, release pin/prepare,
+//! production switch with rollback/finalize, tablespace repair, and the full
+//! upgrade's downgrade blocker.
 pub mod control;
 pub mod ini;
 pub mod inventory;
