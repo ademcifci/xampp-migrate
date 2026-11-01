@@ -12,7 +12,7 @@ use xampp_toolbox::php_update::switch::{
 };
 use xampp_toolbox::php_update::PhpVersion;
 
-use crate::commands::{map_err, run_job};
+use crate::commands::{component_production_writes_allowed, map_err, run_job};
 use crate::state::AppState;
 
 /// The read-only check (plan §4.1 page 1). Runs php.exe and asks the local
@@ -195,13 +195,14 @@ pub async fn php_switch(
     let work_root = state.work_root();
     let root = install_root(&state, &work_root)?;
     switch::confirm_typed_root(&typed_path, &root).map_err(map_err)?;
+    let allow_writes = component_production_writes_allowed(&state);
     run_job(app, &state, move || {
         switch::run_php_switch(SwitchOptions {
             xampp_root: Some(&root),
             work_root: &work_root,
             version: &version,
             auto_rollback,
-            allow_production_writes: true,
+            allow_production_writes: allow_writes,
         })
         .map_err(map_err)
     })
@@ -219,8 +220,9 @@ pub async fn php_rollback(
     let work_root = state.work_root();
     let root = install_root(&state, &work_root)?;
     switch::confirm_typed_root(&typed_path, &root).map_err(map_err)?;
+    let allow_writes = component_production_writes_allowed(&state);
     run_job(app, &state, move || {
-        switch::rollback(Some(&root), &work_root, true).map_err(map_err)
+        switch::rollback(Some(&root), &work_root, allow_writes).map_err(map_err)
     })
     .await
 }
@@ -233,14 +235,25 @@ pub async fn php_finalize(
     app: AppHandle,
     state: State<'_, AppState>,
     delete_old: bool,
+    typed_path: Option<String>,
 ) -> Result<FinalizeReport, String> {
     let work_root = state.work_root();
     let root = match switch::load_journal(&work_root) {
         Some(j) => j.xampp_root,
         None => return Err("there's no PHP update to finalize".into()),
     };
+    if delete_old {
+        switch::confirm_typed_root(typed_path.as_deref().unwrap_or(""), &root).map_err(map_err)?;
+    }
+    let typed = typed_path;
     run_job(app, &state, move || {
-        switch::finalize(Some(&root), &work_root, delete_old).map_err(map_err)
+        switch::finalize(
+            Some(&root),
+            &work_root,
+            typed.as_deref(),
+            delete_old,
+        )
+        .map_err(map_err)
     })
     .await
 }

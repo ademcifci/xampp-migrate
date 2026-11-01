@@ -390,7 +390,10 @@ pub fn rollback_after_apply(
     report: &ApplyReport,
 ) -> Result<()> {
     let new_state = load_state(work_root);
-    backup.restore();
+    let restore = backup.restore();
+    if restore.is_err() {
+        return restore;
+    }
     if report.trusted {
         if let Some(s) = new_state.as_ref() {
             let _ = store::remove(s.scope, store::ROOT_STORE, &s.authority());
@@ -526,13 +529,17 @@ pub fn apply(opts: ApplyOptions) -> Result<ApplyReport> {
         Ok(c) => c,
         Err(e) => {
             crate::jobs::report_progress("Putting the previous HTTPS settings back");
-            backup.restore();
+            let restore = backup.restore();
             let _ = control.stop();
             let restarted = control.start();
-            return Err(MigrateError::GateBlocked(match restarted {
-                Ok(()) => format!("{e}; the previous HTTPS settings are back and Apache is running"),
-                Err(r) => format!("{e}; the previous HTTPS settings are back but Apache didn't start: {r}"),
-            }));
+            return Err(MigrateError::GateBlocked(
+                crate::production_backup::format_after_failed_restore(
+                    e,
+                    restore,
+                    restarted,
+                    "the previous HTTPS settings are back and Apache is running",
+                ),
+            ));
         }
     };
 
@@ -729,10 +736,16 @@ pub fn remove(xampp_root: Option<&Path>, work_root: &Path, allow_production_writ
         control.start()
     })();
     if let Err(e) = result {
-        backup.restore();
+        let restore = backup.restore();
         let _ = control.stop();
         let _ = control.start();
-        return Err(MigrateError::GateBlocked(format!("{e}; the HTTPS settings were left as they were")));
+        let msg = match restore {
+            Ok(()) => format!("{e}; the HTTPS settings were left as they were"),
+            Err(re) => format!(
+                "{e}; tried to put the previous HTTPS settings back but some files couldn't be restored: {re}"
+            ),
+        };
+        return Err(MigrateError::GateBlocked(msg));
     }
     let _ = std::fs::remove_dir_all(cert_dir(&root));
 

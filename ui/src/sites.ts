@@ -264,6 +264,10 @@ export function initSites(host: SitesHost): Sites {
     checkTimer = window.setTimeout(() => void runCheck(), delay);
   }
 
+  function allowOutsideHtdocs(): boolean {
+    return field("sites-outside-htdocs").checked;
+  }
+
   async function runCheck() {
     const seq = ++checkSeq;
     const folder = field("sites-folder").value.trim();
@@ -276,7 +280,12 @@ export function initSites(host: SitesHost): Sites {
       return;
     }
     try {
-      const c = await invoke<SiteCheck>("sites_check", { domain, folder, https: field("sites-https").checked });
+      const c = await invoke<SiteCheck>("sites_check", {
+        domain,
+        folder,
+        https: field("sites-https").checked,
+        allowOutsideHtdocs: allowOutsideHtdocs(),
+      });
       if (seq !== checkSeq) return;
       checked = c;
       renderFindings(c);
@@ -406,6 +415,7 @@ export function initSites(host: SitesHost): Sites {
         https: field("sites-https").checked,
         scope: scope(),
         typedPath,
+        allowOutsideHtdocs: allowOutsideHtdocs(),
       });
     } catch (e) {
       setBusy(false);
@@ -469,6 +479,7 @@ export function initSites(host: SitesHost): Sites {
     folderChanged();
   });
   field("sites-folder").addEventListener("input", folderChanged);
+  field("sites-outside-htdocs").addEventListener("change", () => scheduleCheck());
   button("sites-browse").addEventListener("click", guard(async () => {
     const picked = await invoke<string | null>("pick_folder");
     if (picked) {

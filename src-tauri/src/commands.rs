@@ -988,6 +988,19 @@ fn wizard_ctx(state: &AppState) -> WizardContext {
     wizard_ctx_from_parts(&s, authorization)
 }
 
+/// Same production-write gate as the cutover wizard (settings + env, or
+/// in-session authorization). Test instances still bypass this in the library.
+pub(crate) fn component_production_writes_allowed(state: &AppState) -> bool {
+    let settings = state.settings.lock().unwrap().clone();
+    let authorization = state.authorization.lock().unwrap().clone();
+    let ctx = wizard_ctx_from_parts(&settings, authorization);
+    if let Some(session) = load_session(&state.work_root()) {
+        ctx.resolve_access(&session).0
+    } else {
+        production_writes_allowed(settings.allow_production_cutover)
+    }
+}
+
 /// Access for the current session if there is one; otherwise just the
 /// settings + env path (an authorization is always tied to a session).
 fn resolved_access(state: &AppState, ctx: &WizardContext) -> (bool, bool) {

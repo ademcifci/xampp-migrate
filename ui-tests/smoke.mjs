@@ -2407,10 +2407,12 @@ async function testPhpUpdateFlow(browser) {
   check("delete path is the failed PHP", (await page.textContent("#php-delete-old-path")) === "D:\\xampp\\php-failed-20261030");
 
   await page.check("#php-delete-old");
+  await page.fill("#php-finalize-path", "D:\\xampp");
   await page.click("#php-finalize");
   await page.waitForTimeout(300);
   check("deleting asks first", (await page.evaluate(() => window.__mockState.dialogs.at(-1))).includes("can't be undone"));
-  check("finalize deletes when ticked", (await lastCall(page, "php_finalize"))?.args.deleteOld === true);
+  const fin = await lastCall(page, "php_finalize");
+  check("finalize deletes when ticked", fin?.args.deleteOld === true && fin?.args.typedPath === "D:\\xampp");
   check("finalized message says what was deleted", (await page.textContent("#php-finalized")).includes("Deleted D:\\xampp\\php-failed-20261030"));
   check("focus moves to the finalized message", (await focusedId(page)) === "php-finalized");
   check("check again offered", await page.isVisible("#php-finish-check"));

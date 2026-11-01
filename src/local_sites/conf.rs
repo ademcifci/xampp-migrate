@@ -3,6 +3,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::error::{MigrateError, Result};
+
 /// Relative to `apache\conf`.
 pub const SITES_CONF: &str = "extra/xampp-toolbox-sites.conf";
 pub const INCLUDE_MARKER: &str = "# xampp-toolbox local domains: their virtual hosts";
@@ -31,51 +33,61 @@ fn fwd(p: &std::path::Path) -> String {
     p.display().to_string().replace('\\', "/")
 }
 
-fn directory_block(folder: &str) -> String {
-    format!(
+/// Apache `"..."` path token; rejects `"` so the config can't break.
+pub fn apache_quoted_path(path: &str) -> Result<String> {
+    if path.contains('"') {
+        return Err(MigrateError::GateBlocked(format!(
+            "The folder path contains a double quote (\") character, which Apache can't use in a site: {path}"
+        )));
+    }
+    Ok(path.to_string())
+}
+
+fn directory_block(folder: &str) -> Result<String> {
+    let folder = apache_quoted_path(folder)?;
+    Ok(format!(
         "    <Directory \"{folder}\">\n        Options Indexes FollowSymLinks Includes ExecCGI\n        \
          AllowOverride All\n        Require all granted\n    </Directory>\n"
-    )
+    ))
 }
 
 /// The whole sites file. `default_htdocs`: when Apache has no other
 /// virtual host on the HTTP port, the first one listed becomes the default
 /// for every name, so `localhost` (serving `htdocs`) goes first to keep
 /// `http://localhost/` as it was.
-pub fn sites_conf(sites: &[Site], ports: &Ports, cert: Option<&CertFiles>, default_htdocs: Option<&std::path::Path>) -> String {
+pub fn sites_conf(sites: &[Site], ports: &Ports, cert: Option<&CertFiles>, default_htdocs: Option<&std::path::Path>) -> Result<String> {
     let mut out = String::from(
         "# Managed by XAMPP Toolbox (Local domains). Changes made here are replaced\n\
          # the next time a site is added or removed in the app.\n\n",
     );
     if let Some(htdocs) = default_htdocs {
+        let doc = apache_quoted_path(&fwd(htdocs))?;
         out.push_str(&format!(
             "# Default site, so http://localhost/ still serves htdocs.\n<VirtualHost *:{}>\n    \
-             ServerName localhost\n    DocumentRoot \"{}\"\n</VirtualHost>\n\n",
+             ServerName localhost\n    DocumentRoot \"{doc}\"\n</VirtualHost>\n\n",
             ports.http,
-            fwd(htdocs)
         ));
     }
     for site in sites {
-        let folder = fwd(&site.folder);
+        let folder = apache_quoted_path(&fwd(&site.folder))?;
+        let dir = directory_block(&folder)?;
         out.push_str(&format!(
-            "<VirtualHost *:{}>\n    ServerName {}\n    DocumentRoot \"{folder}\"\n{}</VirtualHost>\n",
+            "<VirtualHost *:{}>\n    ServerName {}\n    DocumentRoot \"{folder}\"\n{dir}</VirtualHost>\n",
             ports.http,
             site.domain,
-            directory_block(&folder)
         ));
         if let (true, Some(port), Some(cert)) = (site.https, ports.https, cert) {
             out.push_str(&format!(
                 "<VirtualHost *:{port}>\n    ServerName {}\n    DocumentRoot \"{folder}\"\n    SSLEngine on\n    \
-                 SSLCertificateFile \"{}\"\n    SSLCertificateKeyFile \"{}\"\n{}</VirtualHost>\n",
+                 SSLCertificateFile \"{}\"\n    SSLCertificateKeyFile \"{}\"\n{dir}</VirtualHost>\n",
                 site.domain,
                 cert.crt,
                 cert.key,
-                directory_block(&folder)
             ));
         }
         out.push('\n');
     }
-    out
+    Ok(out)
 }
 
 /// `httpd.conf` with the include added at the end (once), or removed.
@@ -136,7 +148,8 @@ mod tests {
             &Ports { http: 80, https: Some(443) },
             Some(&cert),
             Some(Path::new(r"D:\xampp\htdocs")),
-        );
+        )
+        .unwrap();
         let localhost = text.find("ServerName localhost").unwrap();
         assert!(localhost < text.find("ServerName mysite.test").unwrap(), "default first");
         assert!(text.contains("DocumentRoot \"D:/xampp/htdocs/mysite\""));
@@ -144,7 +157,7 @@ mod tests {
         assert!(!text.contains("<VirtualHost *:443>\n    ServerName other.test"), "HTTP only");
         assert_eq!(text.matches("SSLCertificateFile \"C:/x/server.crt\"").count(), 1);
         assert_eq!(text.matches("Require all granted").count(), 3);
-        let no_default = sites_conf(&[site("a.test", false)], &Ports { http: 8183, https: None }, None, None);
+        let no_default = sites_conf(&[site("a.test", false)], &Ports { http: 8183, https: None }, None, None).unwrap();
         assert!(!no_default.contains("localhost"));
         assert!(no_default.contains("<VirtualHost *:8183>"));
     }
@@ -164,5 +177,12 @@ mod tests {
         assert!(has_vhost_on("<VirtualHost *:80>\n</VirtualHost>\n", 80));
         assert!(has_vhost_on("<VirtualHost 127.0.0.1:80 [::1]:80>\n", 80));
         assert!(!has_vhost_on("##<VirtualHost *:80>\n<VirtualHost *:443>\n", 80));
+    }
+
+    #[test]
+    fn rejects_paths_with_double_quotes() {
+        let mut s = site("bad.test", false);
+        s.folder = PathBuf::from(r#"D:\xampp\htdocs\bad"quote"#);
+        assert!(sites_conf(&[s], &Ports { http: 80, https: None }, None, None).is_err());
     }
 }

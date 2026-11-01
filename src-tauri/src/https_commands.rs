@@ -4,7 +4,7 @@
 use tauri::{AppHandle, State};
 use xampp_toolbox::local_https::{self, ApplyReport, HttpsPlan, HttpsState, HttpsStatus, RemoveReport, TrustScope};
 
-use crate::commands::{map_err, run_job};
+use crate::commands::{component_production_writes_allowed, map_err, run_job};
 use crate::state::AppState;
 
 /// HTTPS virtual hosts, their certificates, names on offer, and what this
@@ -39,9 +39,8 @@ fn install_root(state: &AppState) -> Result<std::path::PathBuf, String> {
 }
 
 /// Makes the certificate, points Apache at it, restarts Apache and asks
-/// Windows to trust it. The typed folder stands in for the CLI's production
-/// opt-in, as for the PHP switch; administrator rights are checked by the
-/// library.
+/// Windows to trust it. Needs the same production-write opt-in as the
+/// cutover wizard; administrator rights are checked by the library.
 #[tauri::command]
 pub async fn https_apply(
     app: AppHandle,
@@ -53,13 +52,14 @@ pub async fn https_apply(
     let work_root = state.work_root();
     let root = install_root(&state)?;
     xampp_toolbox::php_update::switch::confirm_typed_root(&typed_path, &root).map_err(map_err)?;
+    let allow_writes = component_production_writes_allowed(&state);
     run_job(app, &state, move || {
         local_https::apply(local_https::ApplyOptions {
             xampp_root: Some(&root),
             work_root: &work_root,
             names,
             scope,
-            allow_production_writes: true,
+            allow_production_writes: allow_writes,
             skip_trust: false,
             verify_served: true,
         })
@@ -87,5 +87,6 @@ pub async fn https_remove(
     let work_root = state.work_root();
     let root = install_root(&state)?;
     xampp_toolbox::php_update::switch::confirm_typed_root(&typed_path, &root).map_err(map_err)?;
-    run_job(app, &state, move || local_https::remove(Some(&root), &work_root, true).map_err(map_err)).await
+    let allow_writes = component_production_writes_allowed(&state);
+    run_job(app, &state, move || local_https::remove(Some(&root), &work_root, allow_writes).map_err(map_err)).await
 }

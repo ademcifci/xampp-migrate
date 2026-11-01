@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use tauri::{AppHandle, State};
 use xampp_toolbox::mariadb_update::{inventory, prepare, release, switch, tablespaces};
 
-use crate::commands::{map_err, run_job};
+use crate::commands::{component_production_writes_allowed, map_err, run_job};
 use crate::state::AppState;
 
 /// The read-only check; never connects to the database.
@@ -109,13 +109,14 @@ pub async fn mariadb_switch(
     let work = state.work_root();
     let root = install_root(&state, &work)?;
     xampp_toolbox::component_swap::confirm_typed_root(&typed_path, &root).map_err(map_err)?;
+    let allow_writes = component_production_writes_allowed(&state);
     run_job(app, &state, move || {
         switch::run_switch(switch::SwitchOptions {
             xampp_root: Some(&root),
             work_root: &work,
             version: &version,
             auto_rollback,
-            allow_production_writes: true,
+            allow_production_writes: allow_writes,
             root_password: password.as_deref().filter(|p| !p.is_empty()),
         })
         .map_err(map_err)
@@ -151,12 +152,13 @@ pub async fn mariadb_tablespace_repair(
     let work = state.work_root();
     let root = install_root(&state, &work)?;
     xampp_toolbox::component_swap::confirm_typed_root(&typed_path, &root).map_err(map_err)?;
+    let allow_writes = component_production_writes_allowed(&state);
     run_job(app, &state, move || {
         tablespaces::repair(&tablespaces::RepairOptions {
             xampp_root: Some(&root),
             work_root: &work,
             root_password: password.as_deref().filter(|p| !p.is_empty()),
-            allow_production_writes: true,
+            allow_production_writes: allow_writes,
             expected: &expected,
         })
         .map_err(map_err)
@@ -177,8 +179,9 @@ pub async fn mariadb_rollback(
     let work = state.work_root();
     let root = install_root(&state, &work)?;
     xampp_toolbox::component_swap::confirm_typed_root(&typed_path, &root).map_err(map_err)?;
+    let allow_writes = component_production_writes_allowed(&state);
     run_job(app, &state, move || {
-        switch::rollback(Some(&root), &work, true, dump_first, password.as_deref().filter(|p| !p.is_empty())).map_err(map_err)
+        switch::rollback(Some(&root), &work, allow_writes, dump_first, password.as_deref().filter(|p| !p.is_empty())).map_err(map_err)
     })
     .await
 }

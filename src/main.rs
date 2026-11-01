@@ -197,6 +197,9 @@ enum SitesCommands {
         https: bool,
         #[arg(long)]
         hosts_file: Option<PathBuf>,
+        /// Allow a folder outside htdocs (still under the XAMPP root)
+        #[arg(long)]
+        allow_outside_htdocs: bool,
     },
     /// Serve --folder at --domain: virtual hosts, a hosts-file entry, and
     /// with --https a certificate that covers it (Local HTTPS)
@@ -221,6 +224,9 @@ enum SitesCommands {
         /// XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1 and administrator rights.
         #[arg(long)]
         approve: bool,
+        /// Allow a folder outside htdocs (still under the XAMPP root)
+        #[arg(long)]
+        allow_outside_htdocs: bool,
     },
     /// Take a local domain out again (the folder isn't touched)
     Remove {
@@ -506,6 +512,8 @@ enum PhpCommands {
     Finalize {
         #[arg(long)]
         delete_old: bool,
+        #[arg(long)]
+        confirm_root: Option<String>,
     },
     /// Show the PHP update in progress, if any
     Status,
@@ -1619,10 +1627,18 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                     println!("The new PHP is in {} until `php finalize --delete-old`.", failed.display());
                 }
             }
-            PhpCommands::Finalize { delete_old } => {
+            PhpCommands::Finalize { delete_old, confirm_root } => {
+                let root = xampp_toolbox::mariadb_update::resolve_root(cli.xampp_root.as_deref())?;
+                if delete_old {
+                    let typed = confirm_root.as_deref().ok_or_else(|| anyhow::anyhow!(
+                        "deleting the previous PHP ends the rollback window; pass --confirm-root <folder>"
+                    ))?;
+                    xampp_toolbox::component_swap::confirm_typed_root(typed, &root)?;
+                }
                 let report = xampp_toolbox::php_update::switch::finalize(
                     cli.xampp_root.as_deref(),
                     &work_root,
+                    confirm_root.as_deref(),
                     delete_old,
                 )?;
                 for d in &report.deleted {
@@ -2023,8 +2039,16 @@ fn run_sites(command: SitesCommands, xampp_root: Option<&std::path::Path>, work_
                 );
             }
         }
-        SitesCommands::Check { domain, folder, https, hosts_file } => {
-            let c = local_sites::check(xampp_root, work_root, &domain, &folder, https, hosts_file.as_deref())?;
+        SitesCommands::Check { domain, folder, https, hosts_file, allow_outside_htdocs } => {
+            let c = local_sites::check(
+                xampp_root,
+                work_root,
+                &domain,
+                &folder,
+                https,
+                hosts_file.as_deref(),
+                allow_outside_htdocs,
+            )?;
             println!("{} -> {}", c.https_url.as_deref().unwrap_or(&c.http_url), c.folder.display());
             for f in &c.findings {
                 let label = match f.level {
@@ -2036,7 +2060,7 @@ fn run_sites(command: SitesCommands, xampp_root: Option<&std::path::Path>, work_
             }
             println!("Can be added: {}", if c.ok { "yes" } else { "no" });
         }
-        SitesCommands::Add { domain, folder, https, all_users, no_trust, hosts_file, approve } => {
+        SitesCommands::Add { domain, folder, https, all_users, no_trust, hosts_file, approve, allow_outside_htdocs } => {
             if !approve {
                 anyhow::bail!("this changes Apache's settings and the hosts file; re-run with --approve");
             }
@@ -2048,6 +2072,7 @@ fn run_sites(command: SitesCommands, xampp_root: Option<&std::path::Path>, work_
                 https,
                 scope: if all_users { TrustScope::AllUsers } else { TrustScope::CurrentUser },
                 allow_production_writes: production_writes_allowed(approve),
+                allow_outside_htdocs,
                 hosts_file,
                 skip_trust: no_trust,
             })?;

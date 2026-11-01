@@ -563,8 +563,16 @@ pub struct FinalizeReport {
 /// Ends an update (switched or rolled back): archives the journal to
 /// `reports\` and, with `delete_old`, deletes the previous PHP (after a
 /// switch) or the failed one (after a rollback). Until then rollback works.
-pub fn finalize(xampp_root: Option<&Path>, work_root: &Path, delete_old: bool) -> Result<FinalizeReport> {
+pub fn finalize(xampp_root: Option<&Path>, work_root: &Path, typed_path: Option<&str>, delete_old: bool) -> Result<FinalizeReport> {
     let root = std::path::absolute(inventory::resolve_xampp_root(xampp_root)?)?;
+    if delete_old {
+        let typed = typed_path.ok_or_else(|| {
+            MigrateError::GateBlocked(
+                "deleting the previous PHP ends the rollback window; pass the XAMPP folder typed again to confirm".into(),
+            )
+        })?;
+        crate::component_swap::confirm_typed_root(typed, &root)?;
+    }
     let journal = load_journal(work_root)
         .ok_or_else(|| MigrateError::GateBlocked("there's no PHP update to finalize".into()))?;
     if !matches!(journal.step, SwitchStep::Switched | SwitchStep::RolledBack) {
@@ -714,7 +722,7 @@ mod tests {
             rollback_journal(&mut load_journal(&f.work).unwrap(), &f.work, &FakeApache::default()).unwrap();
             assert_eq!(std::fs::read_to_string(f.root.join("php/php.exe")).unwrap(), "old PHP");
             assert_eq!(std::fs::read_to_string(retained.join("php.exe")).unwrap(), "older retained PHP");
-            let report = finalize(Some(&f.root), &f.work, true).unwrap();
+            let report = finalize(Some(&f.root), &f.work, Some(&f.root.to_string_lossy()), true).unwrap();
             assert!(retained.exists());
             assert!(!report.deleted.contains(&retained));
             assert!(report.journal_archived_to.exists());
@@ -731,7 +739,7 @@ mod tests {
         first.previous_dir = next_previous_dir(&f.root, &PhpVersion::parse("8.2.12").unwrap()).unwrap();
         f.swap_without_recording(&first);
         first.save(&f.work).unwrap();
-        let kept = finalize(Some(&f.root), &f.work, false).unwrap();
+        let kept = finalize(Some(&f.root), &f.work, None, false).unwrap();
         assert_eq!(kept.kept, vec![first.previous_dir.clone()]);
         assert!(first.previous_dir.exists());
         // A later update keeps its own copy and can delete only that copy.
@@ -741,7 +749,7 @@ mod tests {
         second.previous_dir = next_previous_dir(&f.root, &PhpVersion::parse("8.3.30").unwrap()).unwrap();
         f.swap_without_recording(&second);
         second.save(&f.work).unwrap();
-        let deleted = finalize(Some(&f.root), &f.work, true).unwrap();
+        let deleted = finalize(Some(&f.root), &f.work, Some(&f.root.to_string_lossy()), true).unwrap();
         assert_eq!(deleted.deleted, vec![second.previous_dir.clone()]);
         assert_ne!(kept.journal_archived_to, deleted.journal_archived_to);
         for (path, expected) in [(&kept.journal_archived_to, &first.previous_dir), (&deleted.journal_archived_to, &second.previous_dir)] {

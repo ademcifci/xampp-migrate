@@ -888,6 +888,9 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
       field("php-delete-old").checked = false;
       field("php-delete-old").disabled = !oldDir;
       $("php-delete-old-path").textContent = oldDir ?? "";
+      $("php-finalize-path-expected").textContent = j.xampp_root;
+      field("php-finalize-path").value = "";
+      $("php-finalize-path-row").hidden = true;
     }
     $("php-finalized").hidden = true;
     button("php-finish-check").hidden = j.step !== "rolled_back";
@@ -926,7 +929,13 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
   async function finalize() {
     clearErrors();
     const deleteOld = field("php-delete-old").checked;
+    const j = status?.journal;
     if (deleteOld) {
+      if (!j || !checkTypedPath("php-finalize-path", j.xampp_root)) {
+        $("php-finalize-path-row").hidden = false;
+        field("php-finalize-path").focus();
+        return;
+      }
       const ok = await ask(
         `Delete ${$("php-delete-old-path").textContent}? This can't be undone.`,
         { title: "Delete the old PHP folder?", kind: "warning", okLabel: "Delete and finalize", cancelLabel: "Cancel" },
@@ -935,8 +944,10 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
     }
     setBusy(true, "Finalizing…", false);
     let result: FinalizeReport;
+    const typedPath = deleteOld ? field("php-finalize-path").value : undefined;
+    if (deleteOld) field("php-finalize-path").value = "";
     try {
-      result = await invoke<FinalizeReport>("php_finalize", { deleteOld });
+      result = await invoke<FinalizeReport>("php_finalize", { deleteOld, typedPath });
     } catch (e) {
       setBusy(false);
       showError(`Couldn't finalize: ${String(e)}`);
@@ -985,6 +996,13 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
   button("php-rollback-relaunch").addEventListener("click", guard(relaunchElevated));
   button("php-rollback-go").addEventListener("click", guard(rollBack));
   button("php-finalize").addEventListener("click", guard(finalize));
+  field("php-delete-old").addEventListener("change", () => {
+    const show = field("php-delete-old").checked && status?.journal;
+    $("php-finalize-path-row").hidden = !show;
+    if (show && status?.journal) {
+      $("php-finalize-path-expected").textContent = status.journal.xampp_root;
+    }
+  });
   button("php-finish-check").addEventListener("click", () => {
     showPage("check");
     void runCheck();

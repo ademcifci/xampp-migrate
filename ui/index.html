@@ -378,7 +378,7 @@
               <h3 class="block-title">Add a site</h3>
               <div class="field">
                 <label for="sites-folder">Folder <span class="req">(required)</span></label>
-                <p id="sites-folder-hint" class="field-hint">Choose one of your <code>htdocs</code> folders, or browse for any folder.</p>
+                <p id="sites-folder-hint" class="field-hint">Choose one of your <code>htdocs</code> folders. To use a folder elsewhere under XAMPP, tick the option below.</p>
                 <select id="sites-folder-pick" aria-label="Folders in htdocs"></select>
                 <div class="path-row">
                   <input id="sites-folder" type="text" spellcheck="false" autocomplete="off" required aria-required="true"
@@ -387,6 +387,13 @@
                 </div>
                 <p id="sites-folder-error" class="field-error" hidden></p>
               </div>
+              <div class="checkbox-row">
+                <input id="sites-outside-htdocs" type="checkbox" aria-describedby="sites-outside-htdocs-hint" />
+                <label for="sites-outside-htdocs">Use a folder outside htdocs</label>
+              </div>
+              <p id="sites-outside-htdocs-hint" class="field-hint checkbox-hint">
+                The folder must still be inside your XAMPP install. Apache will serve it with read access on this computer.
+              </p>
               <div class="field">
                 <label for="sites-domain">Domain <span class="req">(required)</span></label>
                 <p id="sites-domain-hint" class="field-hint">
@@ -870,6 +877,15 @@
               <p id="php-delete-old-hint" class="field-hint checkbox-hint">
                 Deletes <code id="php-delete-old-path"></code>. This can't be undone.
               </p>
+              <div id="php-finalize-path-row" class="field" hidden>
+                <label for="php-finalize-path">Type the XAMPP folder to confirm <span class="req">(required)</span></label>
+                <p id="php-finalize-path-hint" class="field-hint">
+                  Type <code id="php-finalize-path-expected"></code> exactly to delete the old PHP folder.
+                </p>
+                <input id="php-finalize-path" type="text" spellcheck="false" autocomplete="off"
+                  aria-describedby="php-finalize-path-hint php-finalize-path-error" />
+                <p id="php-finalize-path-error" class="field-error" hidden></p>
+              </div>
               <div class="action-row">
                 <button type="button" id="php-finalize" class="primary-action">Finalize</button>
               </div>

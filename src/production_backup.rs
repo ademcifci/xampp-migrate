@@ -73,17 +73,48 @@ impl ProductionBackup {
     }
 
     /// Puts every captured path back; removes files that were absent at take time.
-    pub fn restore(&self) {
+    pub fn restore(&self) -> Result<()> {
+        let mut errors = Vec::new();
         for entry in &self.entries {
-            match &entry.bytes {
-                Some(bytes) => {
-                    let _ = safety_io::atomic_write(&entry.path, bytes);
-                }
-                None => {
-                    let _ = std::fs::remove_file(&entry.path);
-                }
+            let path = &entry.path;
+            let result = match &entry.bytes {
+                Some(bytes) => safety_io::atomic_write(path, bytes),
+                None => std::fs::remove_file(path),
+            };
+            if let Err(e) = result {
+                errors.push(format!("{}: {e}", path.display()));
             }
         }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(MigrateError::GateBlocked(format!(
+                "couldn't restore every file: {}",
+                errors.join("; ")
+            )))
+        }
+    }
+}
+
+/// Message after a failed change where a production snapshot was restored.
+pub fn format_after_failed_restore(
+    operation_error: impl std::fmt::Display,
+    restore: Result<()>,
+    apache_restart: Result<()>,
+    restored_ok_phrase: &str,
+) -> String {
+    let base = operation_error.to_string();
+    let restore_err = restore.err().map(|e| e.to_string());
+    let apache_err = apache_restart.err().map(|e| e.to_string());
+    match (restore_err.as_deref(), apache_err.as_deref()) {
+        (None, None) => format!("{base}; {restored_ok_phrase}"),
+        (None, Some(r)) => format!("{base}; {restored_ok_phrase} but Apache didn't start: {r}"),
+        (Some(re), None) => format!(
+            "{base}; tried to put the previous settings back but some files couldn't be restored: {re}"
+        ),
+        (Some(re), Some(r)) => format!(
+            "{base}; tried to put the previous settings back but some files couldn't be restored: {re}; Apache didn't start: {r}"
+        ),
     }
 }
 
@@ -99,7 +130,7 @@ mod tests {
         std::fs::write(&file, b"before").unwrap();
         let backup = ProductionBackup::take(&work, "test", &[&file]).unwrap();
         std::fs::write(&file, b"after").unwrap();
-        backup.restore();
+        backup.restore().unwrap();
         assert_eq!(std::fs::read(&file).unwrap(), b"before");
         let _ = std::fs::remove_dir_all(&work);
     }
@@ -113,7 +144,7 @@ mod tests {
         std::fs::write(&present, b"x").unwrap();
         let backup = ProductionBackup::take(&work, "test", &[&present, &absent]).unwrap();
         std::fs::write(&absent, b"new").unwrap();
-        backup.restore();
+        backup.restore().unwrap();
         assert!(!absent.exists());
         assert_eq!(std::fs::read(&present).unwrap(), b"x");
         let _ = std::fs::remove_dir_all(&work);

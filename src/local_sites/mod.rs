@@ -63,6 +63,10 @@ fn url(scheme: &str, domain: &str, port: u16) -> String {
     }
 }
 
+fn folder_under_htdocs(root: &Path, folder: &Path) -> Result<bool> {
+    crate::services::path_is_strictly_under_root(folder, &root.join("htdocs"))
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct SiteStatus {
     #[serde(flatten)]
@@ -175,6 +179,7 @@ pub fn check(
     folder: &Path,
     https: bool,
     hosts_file: Option<&Path>,
+    allow_outside_htdocs: bool,
 ) -> Result<SiteCheck> {
     let root = local_https::resolve_root(xampp_root)?;
     let ports = ports(&root)?;
@@ -238,6 +243,40 @@ pub fn check(
 
     if !folder.is_dir() {
         add(Level::Blocker, format!("{} isn't a folder.", folder.display()));
+    } else {
+        match folder_under_htdocs(&root, folder) {
+            Ok(true) => {}
+            Ok(false) if allow_outside_htdocs => {
+                if !crate::services::path_is_strictly_under_root(folder, &root)? {
+                    add(
+                        Level::Blocker,
+                        format!(
+                            "{} isn't under {}. Local domains can only serve folders inside this XAMPP install.",
+                            folder.display(),
+                            root.display()
+                        ),
+                    );
+                } else {
+                    add(
+                        Level::Warning,
+                        format!(
+                            "Apache will serve {} with read access on this computer. Prefer a folder under {} when you can.",
+                            folder.display(),
+                            root.join("htdocs").display()
+                        ),
+                    );
+                }
+            }
+            Ok(false) => add(
+                Level::Blocker,
+                format!(
+                    "{} isn't under {}. Pick a folder inside htdocs, or confirm you want a folder outside it.",
+                    folder.display(),
+                    root.join("htdocs").display()
+                ),
+            ),
+            Err(e) => add(Level::Blocker, e.to_string()),
+        }
     }
     let scheme = if https { "https" } else { "http" };
     let site_url = url(scheme, &domain, if https { ports.https.unwrap_or(443) } else { ports.http });
@@ -300,6 +339,8 @@ pub struct AddOptions<'a> {
     /// For the certificate, when Local HTTPS hasn't made one yet.
     pub scope: TrustScope,
     pub allow_production_writes: bool,
+    /// Allow `folder` outside `htdocs` (still under the same XAMPP install).
+    pub allow_outside_htdocs: bool,
     /// Another hosts file (tests); the system one needs administrator rights.
     pub hosts_file: Option<PathBuf>,
     pub skip_trust: bool,
@@ -330,7 +371,15 @@ pub fn add(opts: AddOptions) -> Result<AddReport> {
     let root = local_https::resolve_root(opts.xampp_root)?;
     let work_root = opts.work_root;
     crate::safety_io::separate(&root, work_root)?;
-    let checked = check(Some(&root), work_root, &opts.domain, &opts.folder, opts.https, opts.hosts_file.as_deref())?;
+    let checked = check(
+        Some(&root),
+        work_root,
+        &opts.domain,
+        &opts.folder,
+        opts.https,
+        opts.hosts_file.as_deref(),
+        opts.allow_outside_htdocs,
+    )?;
     let blockers: Vec<&str> = checked
         .findings
         .iter()
@@ -445,7 +494,7 @@ fn write_and_restart(
             let default = (!conf::has_vhost_on(&vhosts_text, ports.http)).then(|| root.join("htdocs"));
             let (crt, key) = local_https::certificate_files(root);
             let cert = conf::CertFiles { crt, key };
-            crate::safety_io::atomic_write(&sites_conf, conf::sites_conf(sites, &ports, Some(&cert), default.as_deref()).as_bytes())?;
+            crate::safety_io::atomic_write(&sites_conf, conf::sites_conf(sites, &ports, Some(&cert), default.as_deref())?.as_bytes())?;
         }
         crate::safety_io::atomic_write(&httpd_conf, conf::with_include(&httpd_text, !sites.is_empty()).as_bytes())?;
         let (hosts_text, hosts_encoding) = hosts::read_hosts(hosts_file)?;
@@ -465,13 +514,17 @@ fn write_and_restart(
     })();
     if let Err(e) = result {
         crate::jobs::report_progress("Putting the previous settings back");
-        backup.restore();
+        let restore = backup.restore();
         let _ = control.stop();
         let restarted = control.start();
-        return Err(MigrateError::GateBlocked(match restarted {
-            Ok(()) => format!("{e}; the previous settings are back and Apache is running"),
-            Err(r) => format!("{e}; the previous settings are back but Apache didn't start: {r}"),
-        }));
+        return Err(MigrateError::GateBlocked(
+            crate::production_backup::format_after_failed_restore(
+                e,
+                restore,
+                restarted,
+                "the previous settings are back and Apache is running",
+            ),
+        ));
     }
     Ok(())
 }
