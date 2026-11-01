@@ -6,9 +6,7 @@ use std::path::{Path, PathBuf};
 use tauri::{AppHandle, State};
 use xampp_toolbox::autopilot::{self, AutopilotInputs, AutopilotRun, Secrets};
 use xampp_toolbox::config_diff::ConfigDifferences;
-use xampp_toolbox::cutover_wizard::{ensure_session, ProductionAuthorization};
-
-use crate::commands::{map_err, off_ui_thread, run_job};
+use crate::commands::{map_err, off_ui_thread, resolve_production_authorization, run_job};
 use crate::settings_store;
 use crate::state::AppState;
 
@@ -215,7 +213,7 @@ pub async fn autopilot_upgrade(
     rollback_on_http_regression: bool,
 ) -> Result<AutopilotRun, String> {
     let work_root = state.work_root();
-    let authorization = confirm(&work_root, &typed_path)?;
+    let authorization = resolve_production_authorization(&state, &work_root, &typed_path)?;
     run_job(app, &state, move || {
         autopilot::start_cutover(
             &work_root,
@@ -229,13 +227,6 @@ pub async fn autopilot_upgrade(
     .await
 }
 
-/// Same rules as `autopilot_upgrade`: typed path + administrator, used for
-/// this one call.
-fn confirm(work_root: &Path, typed_path: &str) -> Result<ProductionAuthorization, String> {
-    let session = ensure_session(work_root).map_err(map_err)?;
-    ProductionAuthorization::by_confirmation(typed_path, &session).map_err(map_err)
-}
-
 /// After an upgrade stopped part-way: puts the old install back, or just
 /// restarts the services if production was never swapped.
 #[tauri::command]
@@ -245,7 +236,7 @@ pub async fn autopilot_recover(
     typed_path: String,
 ) -> Result<AutopilotRun, String> {
     let work_root = state.work_root();
-    let authorization = confirm(&work_root, &typed_path)?;
+    let authorization = resolve_production_authorization(&state, &work_root, &typed_path)?;
     run_job(app, &state, move || {
         autopilot::recover(&work_root, authorization).map_err(map_err)?;
         reload(&work_root)

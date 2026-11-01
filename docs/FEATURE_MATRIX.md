@@ -12,7 +12,7 @@
 | phpMyAdmin GUI including startup recovery | Implemented and covered by mocked-IPC UI smoke tests |
 | Complete phpMyAdmin backend-stack qualification | Disposable copied Apache/PHP/MariaDB, official 5.2.1/5.2.3, synthetic data and warm opcache |
 | Windows VM/installer acceptance | Still deferred; local qualification is separate |
-| MariaDB updater | Planned; not started beyond shared foundations |
+| MariaDB updater (check, prepare, switch, tablespace repair, rollback, finalize; GUI + CLI) | Implemented; exercise on a copy before production |
 
 See the [phpMyAdmin guide](PHPMYADMIN_UPDATE_GUIDE.md) and
 [completion/handoff record](COMPONENT_UPDATES_PROGRESS.md). The user requested
@@ -51,13 +51,13 @@ stopping after completing phpMyAdmin; no subsequent feature work is implied.
 | Work-root exclusivity (`autopilot-run.lock` vs wizard lock cross-check) | Done (`work_root_guard`) |
 | Scoped `mysqld` gate + post-stop quiescence before cold snapshot | Done (`services::cutover_mysqld_block_reason`, `wait_for_production_mariadb_quiescence`) |
 | `latest-backup.json` pointer; automatic cutover stops test stack first; optional rollback on HTTP regression only | Done |
-| Production writes | Opt-in: setting + `XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1`, or in the GUI, authorize in-app (administrator + typed production path, current session only) |
-| Production reads (cold snapshot, httpd -t) | Opt-in: setting + `XAMPP_TOOLBOX_ALLOW_PRODUCTION_READS=1` |
+| Production writes | Opt-in: settings + `XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1`, or in the GUI authorize (administrator + typed production path; applies to wizard, component updates, and local domains for that install until revoked or the app closes) |
+| Production reads (cold snapshot, httpd -t) | Opt-in: settings + `XAMPP_TOOLBOX_ALLOW_PRODUCTION_READS=1`, or the same in-app authorization |
 | One-shot automated cutover execute | Intentionally blocked |
 | Rich per-site assembly / vhost merge rules | Partial (`overlay_htdocs_from_latest_backup` only) |
 | PowerShell `scripts/wizard.ps1` | Minimal audit/plan/gates wrapper |
 | Automated tests: unit (library + GUI commands) + integration (`tests/*.rs`: fake ZIP staging, real-robocopy backup/verify, wizard dry-run) + Playwright UI smoke | Done locally via `scripts/check.ps1` |
-| Remote CI (GitHub Actions on Windows) | **Deferred** — see [FIX-PLAN.md](FIX-PLAN.md) F16 |
+| Remote CI (GitHub Actions on Windows) | Manual `workflow_dispatch` only (see `.github/workflows/ci.yml`); not on every push until release prep |
 
 ## Safety model (summary)
 

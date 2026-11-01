@@ -48,18 +48,14 @@ pub async fn sites_check(
 
 /// The XAMPP folder the typed confirmation has to match.
 fn install_root(state: &AppState) -> Result<PathBuf, String> {
-    let work_root = state.work_root();
-    if let Some(s) = local_sites::load_state(&work_root) {
-        return Ok(s.xampp_root);
-    }
-    let status = local_sites::status(state.xampp_root().as_deref(), &work_root);
-    status.xampp_root.ok_or_else(|| status.error.unwrap_or_else(|| "no XAMPP folder found".into()))
+    local_sites::resolve_install_root(&state.work_root(), state.xampp_root().as_deref()).map_err(map_err)
 }
 
 /// Adds the site: Apache's settings, the hosts file, and with HTTPS the
 /// certificate. Needs the same production-write opt-in as the cutover wizard
 /// (settings + env, or wizard authorization); administrator rights are
 /// checked by the library.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn sites_add(
     app: AppHandle,

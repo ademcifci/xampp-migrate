@@ -1,5 +1,5 @@
-// Local UI smoke test — no CI, run by hand (`npm run test:ui`) or from
-// scripts/check.ps1. Drives the real compiled frontend (via `vite dev`,
+// Local UI smoke test — run by hand (`npm run test:ui`) or from
+// scripts/check.ps1 (and manual GitHub Actions CI). Drives the real compiled frontend (via `vite dev`,
 // not a build) in headless Chromium, mocking the Tauri IPC bridge
 // (window.__TAURI_INTERNALS__.invoke) with canned responses — both
 // @tauri-apps/api's invoke() and @tauri-apps/plugin-dialog's ask()/

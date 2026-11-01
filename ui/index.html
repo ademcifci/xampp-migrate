@@ -1408,6 +1408,13 @@
                 <label for="allow-partial-backup">Allow staging when the backup is partial</label>
               </div>
               <p id="allow-partial-backup-hint" class="field-hint checkbox-hint">Not recommended: databases that failed to export won't be in the test copy.</p>
+              <div id="risky-settings-notice" class="callout warning-notice" role="status" hidden>
+                <p>
+                  <strong>Risky backup or staging options are on.</strong>
+                  You can stage without a complete backup, skip the backup check, or delete an existing staged copy.
+                  Confirm you accept that before running Stage or relying on the test stack.
+                </p>
+              </div>
               <div class="checkbox-row">
                 <input id="skip-file-copy" type="checkbox" />
                 <label for="skip-file-copy">Skip the file copy (SQL export only)</label>
@@ -1421,9 +1428,12 @@
                 </div>
               </div>
               <div class="checkbox-row">
-                <input id="skip-stage-backup-check" type="checkbox" />
+                <input id="skip-stage-backup-check" type="checkbox" aria-describedby="skip-stage-backup-check-hint" />
                 <label for="skip-stage-backup-check">Skip the backup check when staging</label>
               </div>
+              <p id="skip-stage-backup-check-hint" class="field-hint checkbox-hint">
+                Not recommended: staging can proceed even when backup or verify failed. You will be asked to confirm before enabling this.
+              </p>
               <div class="checkbox-row">
                 <input id="stage-force" type="checkbox" aria-describedby="stage-force-hint" />
                 <label for="stage-force">Force re-stage</label>

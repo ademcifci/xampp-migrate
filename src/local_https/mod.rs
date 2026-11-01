@@ -390,10 +390,7 @@ pub fn rollback_after_apply(
     report: &ApplyReport,
 ) -> Result<()> {
     let new_state = load_state(work_root);
-    let restore = backup.restore();
-    if restore.is_err() {
-        return restore;
-    }
+    backup.restore()?;
     if report.trusted {
         if let Some(s) = new_state.as_ref() {
             let _ = store::remove(s.scope, store::ROOT_STORE, &s.authority());

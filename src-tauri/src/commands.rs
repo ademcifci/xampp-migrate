@@ -180,15 +180,7 @@ fn cutover_opts(state: &AppState) -> Result<CutoverOptions, String> {
 
 #[tauri::command]
 pub fn get_settings(state: State<AppState>) -> AppSettings {
-    let current = state.settings.lock().unwrap().clone();
-    if let Some(from_disk) = settings_store::load(&current.work_root) {
-        let mut merged = from_disk;
-        merged.allow_production_cutover = current.allow_production_cutover;
-        merged.allow_production_readonly_access = current.allow_production_readonly_access;
-        *state.settings.lock().unwrap() = merged.clone();
-        return merged;
-    }
-    current
+    state.settings.lock().unwrap().clone()
 }
 
 #[tauri::command]
@@ -988,17 +980,51 @@ fn wizard_ctx(state: &AppState) -> WizardContext {
     wizard_ctx_from_parts(&s, authorization)
 }
 
+fn production_install_root(state: &AppState) -> Option<PathBuf> {
+    if let Some(root) = state.xampp_root() {
+        return Some(root);
+    }
+    discover_with_password(None, None).ok().map(|i| i.root)
+}
+
+pub(crate) fn resolve_production_authorization(
+    state: &AppState,
+    work_root: &Path,
+    typed_path: &str,
+) -> Result<ProductionAuthorization, String> {
+    if let Some(session) = load_session(work_root) {
+        return ProductionAuthorization::by_confirmation(typed_path, &session).map_err(map_err);
+    }
+    let prod = production_root(state)?;
+    let s = state.settings.lock().unwrap().clone();
+    let rollback =
+        xampp_toolbox::resolve_rollback_root(Path::new(&s.rollback_root), &prod).map_err(map_err)?;
+    ProductionAuthorization::by_confirmation_for_install(typed_path, &prod, &rollback).map_err(map_err)
+}
+
 /// Same production-write gate as the cutover wizard (settings + env, or
 /// in-session authorization). Test instances still bypass this in the library.
 pub(crate) fn component_production_writes_allowed(state: &AppState) -> bool {
+    if production_writes_allowed(state.settings.lock().unwrap().allow_production_cutover) {
+        return true;
+    }
+    let work_root = state.work_root();
     let settings = state.settings.lock().unwrap().clone();
     let authorization = state.authorization.lock().unwrap().clone();
-    let ctx = wizard_ctx_from_parts(&settings, authorization);
-    if let Some(session) = load_session(&state.work_root()) {
-        ctx.resolve_access(&session).0
-    } else {
-        production_writes_allowed(settings.allow_production_cutover)
+    let ctx = wizard_ctx_from_parts(&settings, authorization.clone());
+    if let Some(session) = load_session(&work_root) {
+        if ctx.resolve_access(&session).0 {
+            return true;
+        }
     }
+    if let Some(auth) = authorization {
+        if let Some(root) = production_install_root(state) {
+            if auth.covers_install_root(&root) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// Access for the current session if there is one; otherwise just the
@@ -1117,9 +1143,13 @@ pub async fn cutover_wizard_rollback_production(
 fn authorization_status(state: &AppState) -> serde_json::Value {
     let auth = state.authorization.lock().unwrap().clone();
     let session = load_session(&state.work_root());
-    let covers = match (&auth, &session) {
-        (Some(a), Some(s)) => a.covers(s),
-        _ => false,
+    let install_root = production_install_root(state);
+    let covers = match &auth {
+        Some(a) => match &session {
+            Some(s) => a.covers(s) || a.covers_install_root(&s.production_root),
+            None => install_root.as_ref().is_some_and(|r| a.covers_install_root(r)),
+        },
+        None => false,
     };
     serde_json::json!({
         "authorized": covers,
@@ -1141,8 +1171,7 @@ pub fn cutover_wizard_authorize(
     typed_path: String,
 ) -> Result<serde_json::Value, String> {
     require_no_background_job(&state)?;
-    let session = ensure_session(&state.work_root()).map_err(map_err)?;
-    let auth = ProductionAuthorization::by_confirmation(&typed_path, &session).map_err(map_err)?;
+    let auth = resolve_production_authorization(&state, &state.work_root(), &typed_path)?;
     *state.authorization.lock().unwrap() = Some(auth);
     Ok(authorization_status(&state))
 }

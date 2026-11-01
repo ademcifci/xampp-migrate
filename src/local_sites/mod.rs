@@ -31,6 +31,25 @@ pub fn load_state(work_root: &Path) -> Option<SitesState> {
     serde_json::from_slice(&std::fs::read(work_root.join(STATE_FILE)).ok()?).ok()
 }
 
+/// The XAMPP folder local domains apply to: settings/discovery, checked against
+/// `local-sites.json` so a stale work-root state cannot target another install.
+pub fn resolve_install_root(work_root: &Path, configured: Option<&Path>) -> Result<PathBuf> {
+    let root = local_https::resolve_root(configured)?;
+    if let Some(state) = load_state(work_root) {
+        let recorded = crate::safety_io::normalized(&state.xampp_root).ok();
+        let current = crate::safety_io::normalized(&root).ok();
+        if recorded != current {
+            return Err(MigrateError::GateBlocked(format!(
+                "Local domains in this work folder were set up for {} but settings now point at {}. \
+                 Remove those sites from the old install, or use a different work folder, before continuing.",
+                state.xampp_root.display(),
+                root.display()
+            )));
+        }
+    }
+    Ok(root)
+}
+
 fn save_state(work_root: &Path, state: &SitesState) -> Result<()> {
     std::fs::create_dir_all(work_root)?;
     crate::safety_io::atomic_write(&work_root.join(STATE_FILE), &serde_json::to_vec_pretty(state)?)?;
@@ -631,5 +650,30 @@ mod tests {
         assert_eq!(url("http", "a.test", 80), "http://a.test/");
         assert_eq!(url("https", "a.test", 443), "https://a.test/");
         assert_eq!(url("https", "a.test", 8443), "https://a.test:8443/");
+    }
+
+    #[test]
+    fn resolve_install_root_rejects_stale_state_root() {
+        let work = std::env::temp_dir().join(format!("xampp-sites-root-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir_all(&work).unwrap();
+        let old = work.join("old-xampp");
+        let new = work.join("new-xampp");
+        for root in [&old, &new] {
+            for rel in ["apache/conf", "mysql", "php", "htdocs"] {
+                std::fs::create_dir_all(root.join(rel)).unwrap();
+            }
+            std::fs::write(root.join("apache/conf/httpd.conf"), "Listen 80\n").unwrap();
+        }
+        save_state(
+            &work,
+            &SitesState {
+                xampp_root: old.clone(),
+                sites: Vec::new(),
+            },
+        )
+        .unwrap();
+        let err = resolve_install_root(&work, Some(&new)).unwrap_err();
+        assert!(err.to_string().contains("were set up for"), "{err}");
+        let _ = std::fs::remove_dir_all(&work);
     }
 }

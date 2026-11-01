@@ -183,12 +183,14 @@ work-root/
 
 ## Testing
 
-No CI — everything runs locally.
+Run the full gate locally before pushing:
 
 ```powershell
 .\scripts\check.ps1                  # cargo test/clippy (workspace) + UI typecheck/build
 .\scripts\check.ps1 -IncludeUiSmoke  # + Playwright UI smoke test (one-time: npx playwright install chromium)
 ```
+
+**GitHub Actions** (`.github/workflows/ci.yml`) runs the same `check.ps1 -IncludeUiSmoke` on `windows-latest` when triggered manually (`workflow_dispatch`). It is not on every push until release prep.
 
 If a test binary "can't be found" or a build fails with "Access is denied" on an `.exe` under `target\`, see [Antivirus false positives](#antivirus-false-positives).
 

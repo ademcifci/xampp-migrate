@@ -24,14 +24,34 @@ impl ProductionAuthorization {
     pub fn by_confirmation(typed_production_path: &str, session: &CutoverWizardSession) -> Result<Self> {
         Self::check_confirmation(
             typed_production_path,
-            session,
+            &session.production_root,
+            session.rollback_root.clone(),
+            Some(session.created_at),
+            crate::elevation::process_is_elevated(),
+        )
+    }
+
+    /// Same confirmation rules as the wizard, without an active session (component
+    /// updates, local domains, autopilot when no session file exists yet).
+    pub fn by_confirmation_for_install(
+        typed_production_path: &str,
+        production_root: &Path,
+        rollback_root: &Path,
+    ) -> Result<Self> {
+        Self::check_confirmation(
+            typed_production_path,
+            production_root,
+            rollback_root.to_path_buf(),
+            None,
             crate::elevation::process_is_elevated(),
         )
     }
 
     fn check_confirmation(
         typed_production_path: &str,
-        session: &CutoverWizardSession,
+        production_root: &Path,
+        rollback_root: PathBuf,
+        session_created_at: Option<DateTime<Utc>>,
         elevated: bool,
     ) -> Result<Self> {
         if !elevated {
@@ -41,23 +61,45 @@ impl ProductionAuthorization {
             ));
         }
         let typed = normalize_typed_path(typed_production_path);
-        if typed.is_empty() || typed != normalize_typed_path(&session.production_root.to_string_lossy()) {
+        if typed.is_empty() || typed != normalize_typed_path(&production_root.to_string_lossy()) {
             return Err(MigrateError::GateBlocked(format!(
-                "typed path does not match this session's production root ({})",
-                session.production_root.display()
+                "typed path does not match the production XAMPP folder ({})",
+                production_root.display()
             )));
         }
         Ok(Self {
-            production_root: session.production_root.clone(),
-            rollback_root: session.rollback_root.clone(),
-            session_created_at: session.created_at,
+            production_root: production_root.to_path_buf(),
+            rollback_root,
+            session_created_at: session_created_at.unwrap_or(DateTime::<Utc>::MIN_UTC),
             granted_at: Utc::now(),
         })
     }
 
     #[cfg(test)]
+    pub(crate) fn check_confirmation_for_test(
+        typed_production_path: &str,
+        session: &CutoverWizardSession,
+        elevated: bool,
+    ) -> Result<Self> {
+        Self::check_confirmation(
+            typed_production_path,
+            &session.production_root,
+            session.rollback_root.clone(),
+            Some(session.created_at),
+            elevated,
+        )
+    }
+
+    #[cfg(test)]
     pub(crate) fn granted_for_test(session: &CutoverWizardSession) -> Self {
-        Self::check_confirmation(&session.production_root.to_string_lossy(), session, true).unwrap()
+        Self::check_confirmation(
+            &session.production_root.to_string_lossy(),
+            &session.production_root,
+            session.rollback_root.clone(),
+            Some(session.created_at),
+            true,
+        )
+        .unwrap()
     }
 
     pub fn covers(&self, session: &CutoverWizardSession) -> bool {
@@ -72,6 +114,13 @@ impl ProductionAuthorization {
 
     pub fn granted_at(&self) -> DateTime<Utc> {
         self.granted_at
+    }
+
+    /// Whether this in-memory grant applies to the given install folder (normalized
+    /// path compare). Used when there is no wizard session or the session was reset.
+    pub fn covers_install_root(&self, install_root: &Path) -> bool {
+        normalize_typed_path(&self.production_root.to_string_lossy())
+            == normalize_typed_path(&install_root.to_string_lossy())
     }
 }
 
@@ -235,7 +284,7 @@ mod tests {
     #[test]
     fn authorization_requires_elevation() {
         let s = session(r"D:\xampp", r"D:\xampp-original");
-        let err = ProductionAuthorization::check_confirmation(r"D:\xampp", &s, false).unwrap_err();
+        let err = ProductionAuthorization::check_confirmation_for_test(r"D:\xampp", &s, false).unwrap_err();
         assert!(err.to_string().contains("administrator"), "{err}");
     }
 
@@ -244,7 +293,7 @@ mod tests {
         let s = session(r"D:\xampp", r"D:\xampp-original");
         for wrong in ["", "   ", r"D:\xampp2", r"C:\xampp", r"D:\xampp\htdocs", "yes"] {
             assert!(
-                ProductionAuthorization::check_confirmation(wrong, &s, true).is_err(),
+                ProductionAuthorization::check_confirmation_for_test(wrong, &s, true).is_err(),
                 "{wrong:?} must not authorize"
             );
         }
@@ -255,16 +304,26 @@ mod tests {
         let s = session(r"D:\xampp", r"D:\xampp-original");
         for typed in [r"D:\xampp", "d:/xampp", r"D:\XAMPP\", "  \"D:\\xampp\"  "] {
             assert!(
-                ProductionAuthorization::check_confirmation(typed, &s, true).is_ok(),
+                ProductionAuthorization::check_confirmation_for_test(typed, &s, true).is_ok(),
                 "{typed:?} should authorize"
             );
         }
     }
 
     #[test]
+    fn authorization_still_covers_install_after_session_reset() {
+        let s = session(r"D:\xampp", r"D:\xampp-original");
+        let auth = ProductionAuthorization::check_confirmation_for_test(r"D:\xampp", &s, true).unwrap();
+        let mut reset = s.clone();
+        reset.created_at = s.created_at + chrono::Duration::seconds(1);
+        assert!(!auth.covers(&reset));
+        assert!(auth.covers_install_root(&s.production_root));
+    }
+
+    #[test]
     fn authorization_only_covers_the_session_it_was_granted_for() {
         let s = session(r"D:\xampp", r"D:\xampp-original");
-        let auth = ProductionAuthorization::check_confirmation(r"D:\xampp", &s, true).unwrap();
+        let auth = ProductionAuthorization::check_confirmation_for_test(r"D:\xampp", &s, true).unwrap();
         assert!(auth.covers(&s));
 
         let mut reset = s.clone();

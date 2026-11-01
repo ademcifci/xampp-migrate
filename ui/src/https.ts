@@ -396,6 +396,11 @@ export function initHttps(host: HttpsHost): Https {
       summaryRow(dl, "HTTPS sites that change", plan!.changed.join("; "));
       if (plan!.left_alone.length) summaryRow(dl, "Left as they are", plan!.left_alone.join("; "));
       summaryRow(dl, "Trusted for", SCOPE_TEXT[scope()]);
+      if (scope() === "all_users") {
+        steps.unshift(
+          "Every account on this computer will trust the new certificate authority until you remove Local HTTPS. Prefer “Just my Windows account” unless you need machine-wide trust.",
+        );
+      }
       summaryRow(dl, "Valid for", "397 days (the longest browsers accept); set it up again to renew");
       steps.push(
         "Make the certificate and its one-off local authority; the authority's key is never saved.",

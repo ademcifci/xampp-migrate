@@ -513,6 +513,57 @@ function writeForm(s: AppSettings) {
   (document.getElementById("allow-production-readonly") as HTMLInputElement).checked =
     s.allow_production_readonly_access ?? false;
   input("service-backup-names").value = joinCsv(s.service_backup_names);
+  updateRiskySettingsNotice();
+}
+
+function riskySettingsActive(): boolean {
+  return (
+    (document.getElementById("allow-partial-backup") as HTMLInputElement).checked ||
+    (document.getElementById("skip-stage-backup-check") as HTMLInputElement).checked ||
+    stageForce()
+  );
+}
+
+function updateRiskySettingsNotice() {
+  $("risky-settings-notice").hidden = !riskySettingsActive();
+}
+
+function wireRiskySettingsGuards() {
+  const partial = document.getElementById("allow-partial-backup") as HTMLInputElement;
+  const skipCheck = document.getElementById("skip-stage-backup-check") as HTMLInputElement;
+  const force = document.getElementById("stage-force") as HTMLInputElement;
+  partial.addEventListener("change", () => updateRiskySettingsNotice());
+  force.addEventListener("change", () => updateRiskySettingsNotice());
+  skipCheck.addEventListener("change", async () => {
+    if (!skipCheck.checked) {
+      updateRiskySettingsNotice();
+      return;
+    }
+    const ok = await ask(
+      "Staging will no longer require a complete, verified backup in this work folder. Continue?",
+      {
+        title: "Skip backup check when staging?",
+        kind: "warning",
+        okLabel: "Enable",
+        cancelLabel: "Cancel",
+      },
+    );
+    if (!ok) skipCheck.checked = false;
+    updateRiskySettingsNotice();
+  });
+}
+
+async function confirmRiskyStage(): Promise<boolean> {
+  if (!riskySettingsActive()) return true;
+  return ask(
+    "Risky backup or staging options are enabled (partial backup allowance, skip backup check, and/or force re-stage). Stage anyway?",
+    {
+      title: "Confirm staging",
+      kind: "warning",
+      okLabel: "Stage",
+      cancelLabel: "Cancel",
+    },
+  );
 }
 
 function wizardStepModeSuffix(s: WizardStepDesc): string {
@@ -1067,11 +1118,12 @@ function wireActions() {
   $("btn-verify").addEventListener("click", () =>
     runAction("Verifying…", () => invoke("run_verify_cmd", { backupPath: backupPath() })),
   );
-  $("btn-stage").addEventListener("click", () =>
-    runAction("Staging (download/extract)…", () =>
+  $("btn-stage").addEventListener("click", async () => {
+    if (!(await confirmRiskyStage())) return;
+    await runAction("Staging (download/extract)…", () =>
       invoke("run_stage_cmd", { backupPath: backupPath(), force: stageForce() }),
-    ),
-  );
+    );
+  });
   $("btn-refresh-versions").addEventListener("click", () =>
     runAction("Fetching live version list…", async () => {
       await loadVersionOptions(true);
@@ -1328,6 +1380,7 @@ initDiagnostics();
 initBrowse();
 initGuideNav();
 wireActions();
+wireRiskySettingsGuards();
 initModes();
 // One listener for all modes; each ignores events while it isn't busy.
 listen<string>("job-progress", (e) => {

@@ -15,8 +15,19 @@ Only one process should mutate a work-root at a time. While an **automatic upgra
 | Path | What you need |
 |------|----------------|
 | **CLI** | `allow_production_cutover` / read flags in settings **and** `XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1` / `XAMPP_TOOLBOX_ALLOW_PRODUCTION_READS=1` |
-| **Advanced GUI** | Restart as administrator, type the production path to authorize (session-bound; not saved to disk) |
-| **Automatic upgrade (page 9)** | Administrator + typed path per attempt only; not stored in app state |
+| **Advanced GUI** | Restart as administrator, type the production path to authorize (in memory only; covers wizard steps, component updates, and local domains for that install) |
+| **Automatic upgrade (page 9)** | Administrator + typed path per live cutover attempt (not stored in app state) |
+
+## First live automatic cutover (M6)
+
+Rehearsal mode on page 9 must complete with **no production changes** before the first live run. For live cutover:
+
+1. Complete backup, verify, stage, isolated test stack, and pre-flight gates with **no blockers**.
+2. Run **Rehearsal** on page 9 and confirm every production step reports dry-run (nothing changed on disk).
+3. Ensure rollback folder is free, on the same drive as production, and you have a recent SQL + file backup.
+4. Run live cutover only in a maintenance window; keep **Put my old XAMPP back** / recover paths in mind until you **Finalize**.
+
+See [AUTOMATED_MODE_PLAN.md](AUTOMATED_MODE_PLAN.md) for the full flow.
 
 ## Database cutover vs SQL backups
 
