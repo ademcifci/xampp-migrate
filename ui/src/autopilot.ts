@@ -41,7 +41,8 @@ type CutoverState =
   | "cancelled"
   | "needs_rollback"
   | "rolled_back"
-  | "interrupted";
+  | "interrupted"
+  | "site_regressions";
 
 type RollbackRecord = {
   automatic: boolean;
@@ -58,6 +59,7 @@ type CutoverRun = {
   tasks: TaskRecord[];
   point_of_no_return_passed: boolean;
   services_note: string;
+  site_regressions_accepted_at?: string | null;
   auto_rollback?: boolean;
   rollback?: RollbackRecord | null;
   finalized_at?: string | null;
@@ -1139,6 +1141,28 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     showCutoverOutcome(null, true, error);
   }
 
+  /** After `site_regressions`: keep the new version, then finish. */
+  async function keepDespiteSiteCheck() {
+    clearErrors();
+    const ok = await ask(
+      "Keep the new version? Do this only if you've checked your sites and they work. Your old XAMPP " +
+        `stays in ${current().rollback_root} until you finalize, so you can still switch back with the ` +
+        "cutover wizard's Rollback production.",
+      { title: "Keep the new version?", kind: "warning", okLabel: "Keep it", cancelLabel: "Cancel" },
+    );
+    if (!ok) return;
+    if (!setBusy(true, "Keeping the new version…", false)) return;
+    try {
+      run = await invoke<AutopilotRun>("autopilot_accept_site_regressions");
+    } catch (e) {
+      setBusy(false);
+      showError(`Couldn't keep the new version: ${String(e)}`);
+      return;
+    }
+    setBusy(false);
+    showPage("finish");
+  }
+
   // ---- page 11: finish ----------------------------------------------------
 
   function renderFinish() {
@@ -1148,7 +1172,9 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     const dl = $("ap-finish-summary");
     dl.replaceChildren();
     const health = c?.tasks.find((r) => r.task === "health_check")?.message;
-    if (health) summaryRow(dl, "Your sites", health);
+    if (health) {
+      summaryRow(dl, "Your sites", c?.site_regressions_accepted_at ? `Kept despite the site check: ${health}` : health);
+    }
     summaryRow(dl, "XAMPP folder", i.production_root);
     summaryRow(dl, "Old install", c?.old_install_deleted ? "Deleted" : i.rollback_root);
     $("ap-delete-old-path").textContent = i.rollback_root;
@@ -1222,6 +1248,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     let offerBack = false;
     let offerWizard = false;
     let offerRecover = false;
+    let offerKeep = false;
     let offerDataRecovery = false;
     if (notStarted || !c) {
       text = `The upgrade didn't start: ${sentence(notStarted ?? "")} Nothing was changed.`;
@@ -1268,6 +1295,15 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
           offerWizard = true;
           break;
         }
+        case "site_regressions":
+          text =
+            `XAMPP ${i.staged_version} is installed and Apache and MariaDB are running, but the site check ` +
+            `after the upgrade found problems: ${sentence(stop?.rec.message)} Nothing was put back. Check ` +
+            "your sites now. If they work, keep the new version. If not, put your old XAMPP back below: " +
+            `it's in ${i.rollback_root}.`;
+          offerKeep = true;
+          offerRecover = true;
+          break;
         case "rolled_back": {
           const rb = c.rollback;
           text =
@@ -1303,6 +1339,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     button("ap-cutover-back").hidden = !offerBack;
     button("ap-cutover-wizard").hidden = !offerWizard;
     button("ap-cutover-recovery").hidden = !offerDataRecovery;
+    button("ap-cutover-keep").hidden = !offerKeep;
     $("ap-recover").hidden = !offerRecover;
     if (offerRecover) {
       $("ap-recover-path-expected").textContent = i.production_root;
@@ -1468,6 +1505,9 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
   button("ap-cutover-back").addEventListener("click", () => showPage("confirm"));
   button("ap-cutover-wizard").addEventListener("click", () => host.openCutoverWizard());
   button("ap-cutover-recovery").addEventListener("click", () => host.openRecovery());
+  button("ap-cutover-keep").addEventListener("click", () => {
+    keepDespiteSiteCheck().catch((e) => showError(String(e)));
+  });
   button("ap-recover-relaunch").addEventListener("click", () => {
     relaunchElevated().catch((e) => showError(String(e)));
   });

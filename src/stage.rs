@@ -233,7 +233,7 @@ pub(crate) fn extract_zip(archive: &Path, dest: &Path) -> Result<()> {
             crate::jobs::report_progress(&format!("Extracting {i} of {count} files"));
         }
         let mut entry = zip.by_index(i).map_err(|e| MigrateError::Other(e.to_string()))?;
-        let raw_name = entry.name().to_string();
+        let raw_name = entry.name().map_err(|e| MigrateError::Other(e.to_string()))?.into_owned();
         let name = raw_name.replace('/', std::path::MAIN_SEPARATOR_STR);
         let rel = Path::new(&name);
         if rel.is_absolute() || rel.components().any(|c| matches!(c, std::path::Component::ParentDir)) {

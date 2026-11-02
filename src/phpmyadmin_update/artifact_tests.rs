@@ -82,7 +82,7 @@ impl Fixture {
             .join("phpmyadmin-downloads")
             .join(archive_name(version).unwrap());
         let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
-        let opts: zip::write::FileOptions<'_, ()> = zip::write::FileOptions::default();
+        let opts: zip::write::FileOptions<'_, '_, ()> = zip::write::FileOptions::default();
         let root = "phpMyAdmin-5.2.3-all-languages";
         for (file, bytes) in [
             ("index.php", "<?php".to_string()),
@@ -304,7 +304,7 @@ fn historical_composer_stubs_are_regular_baseline_files_and_never_allowed_in_upg
             let package = format!(r#"{{"version":"{version}"}}"#);
             let vendor_file = format!("vendor/example/package/bin/{command}");
             let target = format!("../example/package/bin/{command}");
-            let opts: zip::write::FileOptions<'_, ()> = zip::write::FileOptions::default();
+            let opts: zip::write::FileOptions<'_, '_, ()> = zip::write::FileOptions::default();
             let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
             for (file, body) in [
                 ("index.php", "<?php"),
@@ -364,7 +364,7 @@ fn historical_stub_targets_cannot_escape_point_to_links_or_missing_files_or_othe
         let f = Fixture::new();
         let path = f.work.join("bad-stub.zip");
         let root = format!("phpMyAdmin-{version}-all-languages");
-        let opts: zip::write::FileOptions<'_, ()> = zip::write::FileOptions::default();
+        let opts: zip::write::FileOptions<'_, '_, ()> = zip::write::FileOptions::default();
         for (name, target) in [
             ("vendor/bin/tool", "../../../outside.php"),
             ("vendor/bin/tool", "/outside.php"),

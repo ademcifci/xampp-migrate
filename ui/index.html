@@ -221,7 +221,7 @@
               <h4>Finalize</h4>
               <p>Finalizing ends this update. Deleting the old folder as well ends the rollback window.</p>
               <label><input type="checkbox" id="mariadb-delete-old" /> Delete the kept MariaDB folder (<code>mysql-previous-*</code>).</label>
-              <p class="field-hint">That folder is the physical rollback copy. Users and grants are in the SQL backup under <code>backups\</code> (including the <code>mysql</code> system database), not in the deleted folder.</p>
+              <p class="field-hint">That folder is the physical rollback copy. Users and grants are in the SQL backup under <code>backups\</code> (including the <code>mysql</code> system database), not in the deleted folder. If you keep it, delete it by hand before the next MariaDB update: only one previous version is kept.</p>
               <label for="mariadb-finalize-root">Type your XAMPP folder to delete it</label>
               <input id="mariadb-finalize-root" type="text" autocomplete="off" spellcheck="false" />
               <button type="button" id="mariadb-finalize-run" class="secondary">Finalize</button>
@@ -489,6 +489,9 @@
             </p>
             <p id="sites-status" class="result-line" role="status"></p>
 
+            <div id="sites-out-of-date" class="callout warning-notice" hidden>
+              <p id="sites-out-of-date-text"></p>
+            </div>
             <div id="sites-current" hidden>
               <h3 class="block-title">Your local domains</h3>
               <ul id="sites-list" class="check-list" aria-label="Local domains"></ul>
@@ -645,6 +648,7 @@
 
             <div id="https-current" class="callout safe-banner" hidden>
               <p id="https-current-text"></p>
+              <p id="https-out-of-date" hidden></p>
               <div class="action-row">
                 <button type="button" id="https-trust-current" class="secondary" hidden>Ask Windows to trust it</button>
                 <button type="button" id="https-remove" class="secondary">Remove it</button>
@@ -1306,7 +1310,8 @@
             <p id="ap-rollback-on-http-hint" class="field-hint checkbox-hint">
               When ticked, a site that worked before the upgrade but not after triggers automatic
               rollback (if enabled above). Untick if you'll verify sites yourself and only want
-              rollback on swap or service failures.
+              rollback on swap or service failures: a failed site check then leaves the new version
+              running and lets you keep it or put your old XAMPP back.
             </p>
             <div class="checkbox-row">
               <input id="ap-reviewed" type="checkbox" aria-describedby="ap-reviewed-error" />
@@ -1389,6 +1394,7 @@
                 </div>
               </div>
               <div class="action-row">
+                <button type="button" id="ap-cutover-keep" hidden>Keep the new version</button>
                 <button type="button" id="ap-cutover-back" class="secondary" hidden>Back to Ready to upgrade</button>
                 <button type="button" id="ap-cutover-wizard" class="secondary" hidden>Open the cutover wizard</button>
                 <button type="button" id="ap-cutover-recovery" class="secondary" hidden>Get data back from the new version</button>

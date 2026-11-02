@@ -1376,7 +1376,9 @@ pub fn get_elevation_status() -> bool {
 }
 
 #[tauri::command]
-pub fn relaunch_elevated(app: AppHandle) -> Result<(), String> {
+pub fn relaunch_elevated(app: AppHandle, state: State<AppState>) -> Result<(), String> {
+    // The relaunch exits this process, which would end the job mid-way.
+    require_no_background_job(&state)?;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     crate::elevated_launch::launch_elevated(&exe)?;
     app.exit(0);

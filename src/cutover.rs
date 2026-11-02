@@ -172,6 +172,14 @@ pub fn run_gates_scoped(opts: &CutoverOptions, scope: GateScope) -> Result<Cutov
             Some(reason) => push(&mut checks, "Programs running from production", CheckStatus::Blocker, reason),
             None => push(&mut checks, "Programs running from production", CheckStatus::Pass, "only Apache and MariaDB"),
         }
+        match production_datadir_blocker(&opts.production_root) {
+            Some(reason) => push(&mut checks, "MariaDB data folder", CheckStatus::Blocker, reason),
+            None => push(&mut checks, "MariaDB data folder", CheckStatus::Pass, "mysql\\data"),
+        }
+        match production_link_blocker(&opts.production_root) {
+            Some(reason) => push(&mut checks, "Junctions and symbolic links", CheckStatus::Blocker, reason),
+            None => push(&mut checks, "Junctions and symbolic links", CheckStatus::Pass, "none the upgrade would refuse"),
+        }
     } else {
         push(&mut checks, "Production root", CheckStatus::Blocker, "missing");
     }
@@ -507,6 +515,43 @@ fn expected_php_prefix(staged_version: &str) -> String {
     }
 }
 
+/// The full upgrade copies and restores `mysql\data` only: a `datadir` set
+/// elsewhere in `my.ini` would be left out of the snapshot and the swap.
+pub fn production_datadir_blocker(production_root: &Path) -> Option<String> {
+    let mysql = production_root.join("mysql");
+    let text = std::fs::read_to_string(mysql.join("bin").join("my.ini")).ok()?;
+    let datadir = crate::mariadb_update::ini::server_option(&text, "datadir").filter(|d| !d.is_empty())?;
+    let datadir = if Path::new(&datadir).is_absolute() { PathBuf::from(&datadir) } else { mysql.join(&datadir) };
+    let expected = mysql.join("data");
+    let same = matches!(
+        (crate::safety_io::normalized(&datadir), crate::safety_io::normalized(&expected)),
+        (Ok(a), Ok(b)) if a == b
+    );
+    (!same).then(|| {
+        format!(
+            "my.ini keeps MariaDB's data in {}, not {}. The full upgrade only copies and restores \
+             mysql\\data, so that data would be left out; move it into mysql\\data or upgrade by hand.",
+            datadir.display(),
+            expected.display()
+        )
+    })
+}
+
+/// Junctions or symlinks in production that the full upgrade's copies refuse.
+pub fn production_link_blocker(production_root: &Path) -> Option<String> {
+    const SHOWN: usize = 5;
+    match crate::jobs::production_links(production_root, SHOWN) {
+        Ok(found) if found.is_empty() => None,
+        Ok(found) => Some(format!(
+            "the full upgrade doesn't copy junctions or symbolic links, and these are in your XAMPP folder: {}{}. \
+             Replace them with real folders, or move them out, before upgrading.",
+            found.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", "),
+            if found.len() == SHOWN { " (and maybe more)" } else { "" }
+        )),
+        Err(e) => Some(format!("couldn't check the XAMPP folder for junctions or symbolic links: {e}")),
+    }
+}
+
 fn phase(id: &str, title: &str, manual: bool, steps: &[&str]) -> CutoverPhase {
     CutoverPhase {
         id: id.to_string(),
@@ -549,6 +594,51 @@ mod tests {
             .iter()
             .find(|c| c.name == "Cold DB snapshot marker")
             .unwrap()
+    }
+
+    fn fake_production(tag: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("xampp-layout-{tag}-{:016x}", rand::random::<u64>()));
+        for dir in ["mysql/bin", "mysql/data", "htdocs/site", "apache/conf"] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        root
+    }
+
+    #[test]
+    fn a_data_folder_outside_mysql_data_blocks_the_full_upgrade() {
+        let root = fake_production("datadir");
+        let ini = root.join("mysql/bin/my.ini");
+        assert_eq!(production_datadir_blocker(&root), None, "no my.ini");
+        let inside = root.join("mysql/data").to_string_lossy().replace('\\', "/");
+        std::fs::write(&ini, format!("[mysqld]\ndatadir=\"{inside}\"\n")).unwrap();
+        assert_eq!(production_datadir_blocker(&root), None);
+        std::fs::write(&ini, "[mysqld]\ndatadir=\"E:/mariadb-data\"\n").unwrap();
+        assert!(production_datadir_blocker(&root).unwrap().contains("E:/mariadb-data"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn junctions_anywhere_the_upgrade_copies_are_reported() {
+        let root = fake_production("links");
+        let target = root.with_file_name(format!("{}-target", root.file_name().unwrap().to_string_lossy()));
+        std::fs::create_dir_all(&target).unwrap();
+        assert_eq!(production_link_blocker(&root), None);
+        // Deeper than the backup's shallow scan, but inside htdocs.
+        // Backslashes only: mklink reads "/site" as a switch.
+        let deep = ["htdocs", "site", "a", "b", "c"].iter().fold(root.clone(), |p, part| p.join(part));
+        std::fs::create_dir_all(&deep).unwrap();
+        let made = crate::platform::command("cmd.exe")
+            .args(["/C", "mklink", "/J"])
+            .arg(deep.join("linked"))
+            .arg(&target)
+            .status()
+            .expect("mklink /J");
+        assert!(made.success() && deep.join("linked").is_dir(), "junction fixture");
+        let reason = production_link_blocker(&root).unwrap();
+        assert!(reason.contains("linked"), "{reason}");
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&target);
     }
 
     #[test]

@@ -49,6 +49,7 @@ export type HttpsStatus = {
   names: { name: string; local: boolean; source: string }[];
   state: HttpsState | null;
   trusted_now: boolean;
+  out_of_date?: string | null;
 };
 
 type HttpsPlan = { names: string[]; changed: string[]; left_alone: string[] };
@@ -308,6 +309,8 @@ export function initHttps(host: HttpsHost): Https {
           : "Windows doesn't trust it yet, so browsers still warn.") +
         " Setting it up again below makes a new certificate (renews it).";
       button("https-trust-current").hidden = s.trusted_now;
+      $("https-out-of-date").textContent = s.out_of_date ?? "";
+      $("https-out-of-date").hidden = !s.out_of_date;
     }
 
     const list = $("https-vhosts");

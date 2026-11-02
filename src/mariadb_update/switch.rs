@@ -344,7 +344,9 @@ pub fn run_switch(opts: SwitchOptions) -> Result<SwitchReport> {
     let leftovers = component_swap::previous_dirs(&root, PREVIOUS_PREFIX)?;
     if !leftovers.is_empty() {
         return Err(MigrateError::GateBlocked(format!(
-            "{} is still here from an earlier MariaDB update; only one previous version is kept, so finalize or remove it first",
+            "{} is still here from an earlier MariaDB update that was finalized without deleting it. Only one \
+             previous version is kept, so delete that folder by hand (once you're sure you won't switch back to \
+             it) before updating MariaDB again",
             leftovers[0].display()
         )));
     }

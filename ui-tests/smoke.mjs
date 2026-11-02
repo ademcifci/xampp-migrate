@@ -794,6 +794,14 @@ async function autopilotMock(cmd, args, state) {
         state.currentRun = prepared();
         throw new Error("post-cutover health check found 1 regression(s)");
       }
+      if (outcome === "site_regressions") {
+        state.cutover = makeCutover("site_regressions", "ddddddddfp", {
+          messages: { health_check: "post-cutover health check found 1 regression(s): http://localhost/shop/ 200 -> 500" },
+          ponr: true,
+        });
+        state.currentRun = prepared();
+        throw new Error("post-cutover health check found 1 regression(s)");
+      }
       if (outcome === "needs_rollback") {
         state.cutover = makeCutover("needs_rollback", "ddddddfppp", {
           messages: { validate_production: "httpd -t failed: syntax error" },
@@ -820,6 +828,12 @@ async function autopilotMock(cmd, args, state) {
         state: "rolled_back",
         rollback: { automatic: false, status: "done", message: "Restored production from rollback", health: backToNormal },
       };
+      state.currentRun = prepared();
+      return state.currentRun;
+    case "autopilot_accept_site_regressions":
+      state.accepted = true;
+      state.cutover = { ...state.cutover, state: "completed", site_regressions_accepted_at: new Date().toISOString() };
+      state.cutover.tasks = state.cutover.tasks.map((t) => (t.task === "complete" ? { ...t, status: "done" } : t));
       state.currentRun = prepared();
       return state.currentRun;
     case "autopilot_finalize":
@@ -1152,6 +1166,40 @@ async function testFinalizeDeletingOldInstall(browser) {
   await page.waitForFunction(() => window.__mockState?.finalizeArgs?.deleteOldInstall === true);
   check("deleted note shown", (await page.textContent("#ap-finalized")).includes("was deleted"));
   check("summary says the old install is gone", (await page.textContent("#ap-finish-summary")).includes("Deleted"));
+  await page.close();
+}
+
+async function testKeepDespiteSiteCheck(browser) {
+  console.log("Automatic upgrade: site check failures without a rollback can be kept or put back");
+  let page = await openAutopilotPage(browser, { ...readyRun, elevated: true, release: true, upgradeOutcome: "site_regressions" });
+  await page.uncheck("#ap-rollback-on-http");
+  await page.check("#ap-reviewed");
+  await page.fill("#ap-confirm-path", "D:\\xampp");
+  await page.click("#ap-upgrade");
+  await page.waitForTimeout(400);
+  const text = await page.textContent("#ap-cutover-outcome-text");
+  check("says the new version is running", text.includes("Apache and MariaDB are running"));
+  check("names the site check problem", text.includes("http://localhost/shop/ 200 -> 500"));
+  check("doesn't say to leave the services alone", !text.includes("Don't start Apache"));
+  check("keep offered", await page.isVisible("#ap-cutover-keep"));
+  check("putting it back offered too", await page.isVisible("#ap-recover"));
+  await page.click("#ap-cutover-keep");
+  await page.waitForFunction(() => window.__mockState?.accepted === true);
+  await page.waitForTimeout(200);
+  check("kept: finish page shown", await page.isVisible("#ap-finalize-form"));
+  check("finish page says it was kept despite the check", (await page.textContent("#ap-finish-summary")).includes("Kept despite the site check"));
+  await page.close();
+
+  page = await openAutopilotPage(browser, { ...readyRun, elevated: true, release: true, upgradeOutcome: "site_regressions" });
+  await page.check("#ap-reviewed");
+  await page.fill("#ap-confirm-path", "D:\\xampp");
+  await page.click("#ap-upgrade");
+  await page.waitForTimeout(400);
+  await page.fill("#ap-recover-path", "D:\\xampp");
+  await page.click("#ap-recover-go");
+  await page.waitForTimeout(400);
+  check("put back instead of kept", (await page.textContent("#ap-cutover-outcome-text")).includes("Your old XAMPP was put back"));
+  check("keep no longer offered", await page.isHidden("#ap-cutover-keep"));
   await page.close();
 }
 
@@ -3214,6 +3262,7 @@ async function main() {
       await testUpgradeNeedsRollbackOnLaunch(browser);
       await testFinalizeDeletingOldInstall(browser);
       await testAutoRollbackAndRecovery(browser);
+      await testKeepDespiteSiteCheck(browser);
       await testPhpCheck(browser);
       await testMariaDbCheck(browser);
       await testMariaDbTablespaceRepair(browser);

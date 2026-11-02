@@ -599,7 +599,7 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
       $("mariadb-lifecycle-title").textContent = "MariaDB update finalized";
       $("mariadb-lifecycle-text").textContent = report.deleted.length
         ? `Deleted ${report.deleted.join(", ")}. The SQL backup under backups\\ (including mysql) still holds users and grants.`
-        : `Nothing was deleted${report.kept.length ? `; ${report.kept.join(", ")} is kept and can be removed later` : ""}.`;
+        : `Nothing was deleted${report.kept.length ? `; ${report.kept.join(", ")} is kept. Delete it by hand when you no longer need it; the next MariaDB update needs it gone` : ""}.`;
       $("mariadb-rollback-block").hidden = true;
       $("mariadb-finalize-block").hidden = true;
       announce("MariaDB update finalized.");

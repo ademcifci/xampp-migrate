@@ -22,7 +22,7 @@ pub fn run() {
         .unwrap_or_else(|| AppSettings::default().work_root);
     let initial = settings_store::load_or_create(&boot_work_root);
     xampp_toolbox::diagnostics::init(std::path::Path::new(&initial.work_root), "desktop");
-    // tasklist per leftover file; off the boot path.
+    // A process check per leftover file; off the boot path.
     std::thread::spawn(xampp_toolbox::production_endpoints::sweep_stale_client_defaults);
 
     tauri::Builder::default()
@@ -33,6 +33,29 @@ pub fn run() {
             authorization: std::sync::Mutex::new(None),
             validated_autopilot_production: std::sync::Mutex::new(None),
             current_job: std::sync::Mutex::new(None),
+        })
+        .on_window_event(|window, event| {
+            // Closing ends the process and every job in it: a switch could stop
+            // half-way with Apache or MariaDB down.
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                use tauri::Manager;
+                use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+                if window.state::<AppState>().lock_current_job().is_some() {
+                    api.prevent_close();
+                    xampp_toolbox::diagnostics::record("close_blocked", "window", "an operation was still running");
+                    window
+                        .dialog()
+                        .message(
+                            "An operation is still running, so XAMPP Toolbox can't close yet. Closing now \
+                             could leave Apache or MariaDB stopped or an update half-done. Wait for it to \
+                             finish, or press Cancel in the app first (steps that can't be stopped safely \
+                             finish anyway).",
+                        )
+                        .title("Still working")
+                        .kind(MessageDialogKind::Warning)
+                        .show(|_| {});
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             diagnostic_commands::diagnostic_status,
@@ -163,6 +186,7 @@ pub fn run() {
             autopilot_commands::autopilot_rehearse_cutover,
             autopilot_commands::autopilot_upgrade,
             autopilot_commands::autopilot_recover,
+            autopilot_commands::autopilot_accept_site_regressions,
             autopilot_commands::autopilot_finalize,
         ])
         .run(tauri::generate_context!())

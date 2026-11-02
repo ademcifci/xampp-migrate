@@ -295,6 +295,21 @@ pub async fn autopilot_recover(
     .await
 }
 
+/// After the site check found problems and nothing was rolled back: keeps
+/// the new version so it can be finalized. Changes nothing in production.
+#[tauri::command]
+pub async fn autopilot_accept_site_regressions(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<AutopilotRun, String> {
+    let work_root = state.work_root();
+    run_job(app, &state, move || {
+        autopilot::accept_site_regressions(&work_root).map_err(map_err)?;
+        reload(&work_root)
+    })
+    .await
+}
+
 #[tauri::command]
 pub async fn autopilot_finalize(
     app: AppHandle,

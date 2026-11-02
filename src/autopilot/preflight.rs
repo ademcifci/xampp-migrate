@@ -89,6 +89,17 @@ pub fn run_preflight(inputs: &AutopilotInputs, secrets: &Secrets) -> Result<Pref
     checks.push(admin_check(crate::elevation::process_is_elevated()));
 
     crate::jobs::check_cancelled()?;
+    crate::jobs::report_progress("Checking the layout of your XAMPP folder");
+    checks.push(match crate::cutover::production_datadir_blocker(&inputs.production_root) {
+        Some(reason) => PreflightCheck::new("datadir", "MariaDB data folder", CheckStatus::Fail, reason),
+        None => PreflightCheck::new("datadir", "MariaDB data folder", CheckStatus::Pass, "In mysql\\data, where the upgrade copies it from."),
+    });
+    checks.push(match crate::cutover::production_link_blocker(&inputs.production_root) {
+        Some(reason) => PreflightCheck::new("links", "Junctions and symbolic links", CheckStatus::Fail, reason),
+        None => PreflightCheck::new("links", "Junctions and symbolic links", CheckStatus::Pass, "None that the upgrade would refuse to copy."),
+    });
+
+    crate::jobs::check_cancelled()?;
     crate::jobs::report_progress("Auditing the current install");
     checks.push(audit_check(inputs, secrets));
     if let Some(check) = php_security_check(inputs) {

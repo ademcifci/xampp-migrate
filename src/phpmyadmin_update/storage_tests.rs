@@ -38,7 +38,7 @@ impl Fixture {
         std::fs::create_dir_all(work.join("phpmyadmin-downloads")).unwrap();
         let archive = work.join("phpmyadmin-downloads/phpMyAdmin-5.2.3-all-languages.zip");
         let mut zip = zip::ZipWriter::new(std::fs::File::create(&archive).unwrap());
-        let options: zip::write::FileOptions<'_, ()> = zip::write::FileOptions::default();
+        let options: zip::write::FileOptions<'_, '_, ()> = zip::write::FileOptions::default();
         for (name, text) in [
             ("index.php", "<?php"),
             ("package.json", r#"{"version":"5.2.3"}"#),

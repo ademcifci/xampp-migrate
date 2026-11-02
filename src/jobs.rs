@@ -381,6 +381,42 @@ pub fn robocopy_xampp_files_scoped(
     )
 }
 
+/// Junctions and symlinks the full upgrade's copies would refuse later (the
+/// backup copy's shallow scan, the promote's htdocs check and the cold
+/// snapshot), so they can be reported before preparation starts. At most
+/// `limit` are returned.
+pub fn production_links(root: &Path, limit: usize) -> Result<Vec<PathBuf>> {
+    let excluded = xampp_copy_exclusions(root)?;
+    let (htdocs_depth, _) = crate::file_inventory::htdocs_reconcile_limits();
+    let mut found = Vec::new();
+    let scans: [(PathBuf, usize, &[PathBuf]); 3] = [
+        (root.to_path_buf(), 3, &excluded),
+        (root.join("htdocs"), htdocs_depth, &[]),
+        (root.join("mysql").join("data"), usize::MAX, &[]),
+    ];
+    for (dir, depth, skip) in scans {
+        if !dir.is_dir() {
+            continue;
+        }
+        let walker = walkdir::WalkDir::new(&dir)
+            .min_depth(1)
+            .max_depth(depth)
+            .into_iter()
+            .filter_entry(|e| !skip.iter().any(|x| x == e.path()));
+        for entry in walker {
+            check_cancelled()?;
+            let entry = entry.map_err(|e| MigrateError::Other(e.to_string()))?;
+            if entry.path_is_symlink() && !found.iter().any(|f| f == entry.path()) {
+                found.push(entry.path().to_path_buf());
+                if found.len() >= limit {
+                    return Ok(found);
+                }
+            }
+        }
+    }
+    Ok(found)
+}
+
 /// Concrete top-level paths keep /XD exclusions scoped to component
 /// remnants, rather than matching similarly named folders under sites.
 fn xampp_copy_exclusions(root: &Path) -> Result<Vec<PathBuf>> {
@@ -417,9 +453,13 @@ struct RobocopySummary {
 /// robocopy.exe output — see tests below and the fixture in
 /// `backup_verify_integration.rs`.
 fn parse_robocopy_log(path: &Path) -> RobocopySummary {
-    let text = std::fs::read_to_string(path).unwrap_or_default();
-    let dirs_row = capture_summary_row(&text, "Dirs");
-    let files_row = capture_summary_row(&text, "Files");
+    // Lossy: robocopy writes the log in the console code page, and a
+    // translated header word is enough to make it invalid UTF-8.
+    let text = String::from_utf8_lossy(&std::fs::read(path).unwrap_or_default()).into_owned();
+    let (dirs_row, files_row) = match (capture_summary_row(&text, "Dirs"), capture_summary_row(&text, "Files")) {
+        (Some(dirs), Some(files)) => (Some(dirs), Some(files)),
+        _ => positional_summary_rows(&text),
+    };
 
     RobocopySummary {
         dirs: dirs_row.map(|r| r.copied),
@@ -427,6 +467,28 @@ fn parse_robocopy_log(path: &Path) -> RobocopySummary {
         skipped: files_row.map(|r| r.skipped),
         failed: files_row.map(|r| r.failed),
     }
+}
+
+/// Robocopy translates its row labels ("Verzeich.", "Dateien" ...). In any
+/// language the summary after the last dashed line has the Dirs row and then
+/// the Files row, each six numbers, so those are taken by position.
+fn positional_summary_rows(text: &str) -> (Option<SummaryRow>, Option<SummaryRow>) {
+    let lines: Vec<&str> = text.lines().collect();
+    let Some(last_rule) = lines
+        .iter()
+        .rposition(|l| l.trim().len() >= 20 && l.trim().chars().all(|c| c == '-'))
+    else {
+        return (None, None);
+    };
+    let Ok(row) = Regex::new(r"^[^:]+:\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s*$") else {
+        return (None, None);
+    };
+    let mut rows = lines[last_rule + 1..].iter().filter_map(|l| {
+        let caps = row.captures(l.trim_end())?;
+        let num = |i: usize| caps.get(i)?.as_str().parse::<u64>().ok();
+        Some(SummaryRow { copied: num(2)?, skipped: num(3)?, failed: num(5)? })
+    });
+    (rows.next(), rows.next())
 }
 
 #[derive(Clone, Copy)]
@@ -644,6 +706,25 @@ mod tests {
    Speed :               0.916 MegaBytes/min.
    Ended : Wednesday, 14 October 2026 9:49:49 PM
 ";
+
+    #[test]
+    fn a_translated_summary_is_read_by_position_even_in_another_code_page() {
+        let german = REAL_SUCCESS_LOG
+            .replace("    Dirs :         6         4", " Verzeich.:         6         4")
+            .replace("   Files :         1         1         0         0         0", "  Dateien:         1         1         0         0         3")
+            .replace("Skipped", "\u{dc}bersprungen");
+        // OEM 850: Ü is 0x9A, not valid UTF-8.
+        let bytes: Vec<u8> = german.chars().map(|c| if c == '\u{dc}' { 0x9A } else { c as u8 }).collect();
+        let dir = std::env::temp_dir().join(format!("xampp-toolbox-test-robocopy-de-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let log_path = dir.join("robocopy.log");
+        std::fs::write(&log_path, bytes).unwrap();
+        let summary = parse_robocopy_log(&log_path);
+        assert_eq!(summary.dirs, Some(4));
+        assert_eq!(summary.files, Some(1));
+        assert_eq!(summary.failed, Some(3));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn parses_copied_column_not_total_from_real_robocopy_output() {

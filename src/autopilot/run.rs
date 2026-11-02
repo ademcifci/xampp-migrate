@@ -123,6 +123,10 @@ pub enum CutoverState {
     RolledBack,
     /// The app closed or crashed while the cutover was running.
     Interrupted,
+    /// The new version is in place and running, but only the site check
+    /// after it failed and no rollback ran: the operator keeps it
+    /// (`accept_site_regressions`) or rolls back (`recover`).
+    SiteRegressions,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -184,6 +188,9 @@ pub struct CutoverRun {
     pub rollback_on_http_regression: bool,
     #[serde(default)]
     pub rollback: Option<RollbackRecord>,
+    /// The operator kept the new version despite site check failures.
+    #[serde(default)]
+    pub site_regressions_accepted_at: Option<DateTime<Utc>>,
     /// The operator accepted the upgrade (Finish page).
     #[serde(default)]
     pub finalized_at: Option<DateTime<Utc>>,
@@ -213,6 +220,7 @@ impl CutoverRun {
             auto_rollback,
             rollback_on_http_regression,
             rollback: None,
+            site_regressions_accepted_at: None,
             finalized_at: None,
             old_install_deleted: false,
         }

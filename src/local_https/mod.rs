@@ -126,6 +126,9 @@ pub struct HttpsStatus {
     pub state: Option<HttpsState>,
     /// The authority in `state` is in its store now.
     pub trusted_now: bool,
+    /// Set when `state` records a certificate for this install that Apache no
+    /// longer uses (a full upgrade or its rollback replaced the config).
+    pub out_of_date: Option<String>,
 }
 
 pub(crate) fn resolve_root(xampp_root: Option<&Path>) -> Result<PathBuf> {
@@ -186,6 +189,7 @@ pub fn status(xampp_root: Option<&Path>, work_root: &Path) -> HttpsStatus {
         names: Vec::new(),
         trusted_now: state.as_ref().is_some_and(|s| store::contains(s.scope, store::ROOT_STORE, &s.authority())),
         state,
+        out_of_date: None,
     };
     let root = match resolve_root(xampp_root) {
         Ok(r) => r,
@@ -217,8 +221,31 @@ pub fn status(xampp_root: Option<&Path>, work_root: &Path) -> HttpsStatus {
         })
         .collect();
     status.names = name_choices(&vhosts);
+    let ours = status.state.as_ref().is_some_and(|s| {
+        crate::safety_io::normalized(&s.xampp_root).ok() == crate::safety_io::normalized(&root).ok()
+    });
+    if ours && !certificate_in_use(&root, &vhosts) {
+        status.out_of_date = Some(
+            "Apache no longer uses the certificate this app set up (a full upgrade, or rolling one back, \
+             replaced its configuration). Set up HTTPS again below to put it back."
+                .into(),
+        );
+    }
     status.xampp_root = Some(root);
     status
+}
+
+/// This app's certificate files exist and some HTTPS virtual host uses them.
+fn certificate_in_use(root: &Path, vhosts: &[apache_conf::Vhost]) -> bool {
+    let dir = cert_dir(root);
+    dir.join(SERVER_CRT).is_file()
+        && dir.join(SERVER_KEY).is_file()
+        && vhosts.iter().any(|v| {
+            v.ssl
+                && v.certificate.as_deref().is_some_and(|c| {
+                    c.replace('\\', "/").to_ascii_lowercase().contains(&format!("/{CERT_DIR}/"))
+                })
+        })
 }
 
 /// Why HTTPS can't be set up on this install; empty when it can.
@@ -497,6 +524,7 @@ pub fn apply(opts: ApplyOptions) -> Result<ApplyReport> {
         })?;
     let _production = crate::safety_io::operation_lock(&root)?;
     let _work = crate::safety_io::operation_lock(work_root)?;
+    crate::component_swap::ensure_no_full_upgrade_open_for(work_root, "setting up HTTPS")?;
     let previous = load_state(work_root);
 
     let vhosts = all_vhosts(&root);
@@ -737,6 +765,7 @@ pub fn remove(xampp_root: Option<&Path>, work_root: &Path, allow_production_writ
     let control = crate::php_update::switch::apache_control(&root, allow_production_writes)?;
     let _production = crate::safety_io::operation_lock(&root)?;
     let _work = crate::safety_io::operation_lock(work_root)?;
+    crate::component_swap::ensure_no_full_upgrade_open_for(work_root, "removing HTTPS")?;
 
     let crt = config_path(&root, SERVER_CRT);
     let key = config_path(&root, SERVER_KEY);
@@ -795,6 +824,22 @@ pub fn remove(xampp_root: Option<&Path>, work_root: &Path, allow_production_writ
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_certificate_apache_no_longer_uses_is_out_of_date() {
+        let root = std::env::temp_dir().join(format!("xampp-https-in-use-{:016x}", rand::random::<u64>()));
+        let ours = "<VirtualHost _default_:443>\nSSLEngine on\nSSLCertificateFile \"conf/xampp-toolbox-https/server.crt\"\n</VirtualHost>\n";
+        let stock = "<VirtualHost _default_:443>\nSSLEngine on\nSSLCertificateFile \"conf/ssl.crt/server.crt\"\n</VirtualHost>\n";
+        let ours = apache_conf::vhosts("extra/httpd-ssl.conf", ours);
+        let stock = apache_conf::vhosts("extra/httpd-ssl.conf", stock);
+        assert!(!certificate_in_use(&root, &ours), "no certificate files yet");
+        std::fs::create_dir_all(cert_dir(&root)).unwrap();
+        std::fs::write(cert_dir(&root).join(SERVER_CRT), "crt").unwrap();
+        std::fs::write(cert_dir(&root).join(SERVER_KEY), "key").unwrap();
+        assert!(certificate_in_use(&root, &ours));
+        assert!(!certificate_in_use(&root, &stock), "the stock config replaced ours");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn names_are_checked_and_tidied() {

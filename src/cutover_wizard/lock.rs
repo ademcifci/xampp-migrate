@@ -129,41 +129,30 @@ fn lock_is_stale(path: &Path) -> bool {
     !pid_is_running(pid)
 }
 
+/// Asks Windows directly (no `tasklist` output to parse, so it works in any
+/// display language). Fails closed: only "no such process" or an exited
+/// process counts as not running; anything else may still be the holder.
+#[cfg(windows)]
 pub(crate) fn pid_is_running(pid: u32) -> bool {
-    match crate::platform::command("tasklist.exe")
-        .args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"])
-        .output()
-    {
-        Ok(out) => tasklist_pid_is_running(pid, out.status.success(), &String::from_utf8_lossy(&out.stdout)),
-        // Fail closed: if we can't check, assume it might still be
-        // running rather than steal a lock that's actually still held.
-        Err(_) => true,
+    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_INVALID_PARAMETER, STILL_ACTIVE};
+    use windows_sys::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    // SAFETY: query-only access; the handle is closed on every path and
+    // `code` outlives the call.
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle.is_null() {
+            return GetLastError() != ERROR_INVALID_PARAMETER;
+        }
+        let mut code = 0u32;
+        let ok = GetExitCodeProcess(handle, &mut code);
+        CloseHandle(handle);
+        ok == 0 || code == STILL_ACTIVE as u32
     }
 }
 
-fn tasklist_pid_is_running(pid: u32, success: bool, stdout: &str) -> bool {
-    if !success {
-        return true;
-    }
-    // The second quoted CSV field is the PID. Do not match digits in an
-    // executable name, session number, or memory size.
-    for line in stdout.lines().map(str::trim).filter(|line| !line.is_empty()) {
-        if let Some(rest) = line.strip_prefix('"') {
-            if let Some((_, fields)) = rest.split_once("\",\"") {
-                if let Some((pid_field, _)) = fields.split_once('"') {
-                    if let Ok(found) = pid_field.parse::<u32>() {
-                        if found == pid { return true; }
-                        continue;
-                    }
-                }
-            }
-        }
-        // tasklist emits INFO rather than CSV when the filter has no matches.
-        if line.starts_with("INFO:") { continue; }
-        return true; // Unknown/error output is not evidence of a dead holder.
-    }
-    // Empty output is inconclusive too.
-    stdout.trim().is_empty()
+#[cfg(not(windows))]
+pub(crate) fn pid_is_running(_pid: u32) -> bool {
+    true
 }
 
 #[cfg(test)]
@@ -171,13 +160,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn process_listing_fails_closed_and_matches_only_pid_fields() {
-        assert!(tasklist_pid_is_running(42, false, ""));
-        assert!(tasklist_pid_is_running(42, true, "ERROR: Access denied"));
-        assert!(tasklist_pid_is_running(42, true, ""));
-        assert!(tasklist_pid_is_running(42, true, "\"node.exe\",\"42\",\"Console\",\"1\",\"123 K\""));
-        assert!(!tasklist_pid_is_running(42, true, "\"node42.exe\",\"142\",\"Console\",\"1\",\"42 K\""));
-        assert!(!tasklist_pid_is_running(42, true, "INFO: No tasks are running which match the specified criteria."));
+    fn live_and_missing_processes_are_told_apart() {
+        assert!(pid_is_running(std::process::id()));
+        assert!(!pid_is_running(999_999_999));
+        // System: running, whether or not it can be queried.
+        assert!(pid_is_running(4));
     }
 
     fn temp_work_root(tag: &str) -> PathBuf {

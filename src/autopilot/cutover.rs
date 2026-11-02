@@ -165,6 +165,10 @@ pub fn start_cutover_with(
                 "the last upgrade attempt stopped after production was changed, or was interrupted; \
                  roll back (cutover wizard, Rollback production) before trying again",
             ),
+            CutoverState::SiteRegressions => Some(
+                "the last upgrade is in place but its site check found problems; keep it or put the \
+                 old XAMPP back before trying again",
+            ),
             CutoverState::Running => Some("an upgrade is already running"),
             CutoverState::Failed | CutoverState::Cancelled | CutoverState::RolledBack => None,
         };
@@ -275,6 +279,9 @@ fn fail(
     let passed = cutover(run)?.point_of_no_return_passed;
     let cancelled = !passed && (matches!(error, MigrateError::Cancelled) || crate::jobs::cancel_requested());
     let rehearsal = cutover(run)?.rehearsal;
+    // Only the site check failed: the new version runs and MariaDB is as it
+    // was, so the operator may keep it unless the run rolls back by itself.
+    let site_only = passed && !rehearsal && task == CutoverTask::HealthCheck && health_failure_is_http_only(&error);
     {
         let c = cutover(run)?;
         let rec = c.record_mut(task);
@@ -282,7 +289,9 @@ fn fail(
         rec.finished_at = Some(Utc::now());
         rec.message = error.to_string();
         c.finished_at = Some(Utc::now());
-        c.state = if passed {
+        c.state = if site_only {
+            CutoverState::SiteRegressions
+        } else if passed {
             CutoverState::NeedsRollback
         } else if cancelled {
             CutoverState::Cancelled
@@ -301,9 +310,7 @@ fn fail(
     }
     save_run(run)?;
     if passed && !rehearsal && cutover(run)?.auto_rollback {
-        let skip = task == CutoverTask::HealthCheck
-            && health_failure_is_http_only(&error)
-            && !cutover(run)?.rollback_on_http_regression;
+        let skip = site_only && !cutover(run)?.rollback_on_http_regression;
         if !skip {
             if let Err(rollback_err) = roll_back(run, ctx, exec, true) {
                 let note = format!("Automatic rollback also failed: {rollback_err}");
@@ -408,7 +415,13 @@ pub fn recover_with(
     let needs = run
         .cutover
         .as_ref()
-        .is_some_and(|c| !c.rehearsal && matches!(c.state, CutoverState::NeedsRollback | CutoverState::Interrupted));
+        .is_some_and(|c| {
+            !c.rehearsal
+                && matches!(
+                    c.state,
+                    CutoverState::NeedsRollback | CutoverState::Interrupted | CutoverState::SiteRegressions
+                )
+        });
     if !needs {
         return Err(MigrateError::GateBlocked("there's no stopped upgrade to recover from".into()));
     }
@@ -431,6 +444,44 @@ pub fn recover_with(
     c.state = CutoverState::Failed;
     save_run(&mut run)?;
     Ok(RecoverOutcome::Restarted)
+}
+
+/// After `SiteRegressions`: the operator checked the sites and keeps the new
+/// version. Finishes the cutover (wizard Complete) so it can be finalized;
+/// the old install stays in the rollback folder until then. Changes nothing
+/// in production.
+pub fn accept_site_regressions_with(work_root: &Path, exec: &dyn CutoverExecutor) -> Result<()> {
+    let _lock = lock(work_root)?;
+    let mut run = existing_run(work_root)?;
+    let _production = crate::safety_io::operation_lock(&run.inputs.production_root)?;
+    let waiting = run
+        .cutover
+        .as_ref()
+        .is_some_and(|c| !c.rehearsal && c.state == CutoverState::SiteRegressions);
+    if !waiting {
+        return Err(MigrateError::GateBlocked(
+            "there's no upgrade waiting for its site check problems to be accepted".into(),
+        ));
+    }
+    let ctx = WizardContext {
+        allow_production_writes: false,
+        allow_production_reads: false,
+        authorization: None,
+        db_password: None,
+    };
+    let started = Utc::now();
+    let snapshot = run.clone();
+    let report = exec.run_step(WizardStepId::Complete, &snapshot, &ctx)?;
+    let c = cutover(&mut run)?;
+    let rec = c.record_mut(CutoverTask::Complete);
+    rec.status = TaskStatus::Done;
+    rec.started_at = Some(started);
+    rec.finished_at = Some(Utc::now());
+    rec.message = report.summary;
+    c.site_regressions_accepted_at = Some(Utc::now());
+    c.state = CutoverState::Completed;
+    save_run(&mut run)?;
+    Ok(())
 }
 
 /// The operator accepts a finished upgrade. Optionally deletes the old
@@ -968,9 +1019,45 @@ mod tests {
             exec.health_failure.set(Some(http_only));
             start_cutover_with(&f.work(), Some(f.auth.clone()), None, true, false, &exec).unwrap_err();
             assert_eq!(rolled_back(&exec), rolled, "http_only = {http_only}");
-            let expected = if rolled { CutoverState::RolledBack } else { CutoverState::NeedsRollback };
+            let expected = if rolled { CutoverState::RolledBack } else { CutoverState::SiteRegressions };
             assert_eq!(f.cutover().state, expected);
         }
+    }
+
+    #[test]
+    fn site_check_failures_without_auto_rollback_can_be_kept_and_finalized() {
+        let f = fixture("keep-despite-sites");
+        let exec = FakeExecutor::default();
+        exec.promote_renames.set(true);
+        exec.health_failure.set(Some(true));
+        start_cutover_with(&f.work(), Some(f.auth.clone()), None, false, true, &exec).unwrap_err();
+        assert_eq!(f.cutover().state, CutoverState::SiteRegressions);
+        assert!(!rolled_back(&exec));
+        assert!(finalize_with(&f.work(), false, None).is_err(), "not finalizable before it's kept");
+        let again = start_cutover_with(&f.work(), Some(f.auth.clone()), None, false, true, &exec).unwrap_err();
+        assert!(again.to_string().contains("keep it or put"), "{again}");
+
+        accept_site_regressions_with(&f.work(), &exec).unwrap();
+        assert_eq!(exec.calls.borrow().last(), Some(&WizardStepId::Complete));
+        let c = f.cutover();
+        assert_eq!(c.state, CutoverState::Completed);
+        assert!(c.site_regressions_accepted_at.is_some());
+        assert_eq!(c.record(CutoverTask::HealthCheck).status, TaskStatus::Failed);
+        assert_eq!(c.record(CutoverTask::Complete).status, TaskStatus::Done);
+        assert!(accept_site_regressions_with(&f.work(), &exec).is_err());
+        finalize_with(&f.work(), false, None).unwrap();
+    }
+
+    #[test]
+    fn site_check_failures_can_still_be_rolled_back() {
+        let f = fixture("roll-back-after-sites");
+        let exec = FakeExecutor::default();
+        exec.promote_renames.set(true);
+        exec.health_failure.set(Some(true));
+        start_cutover_with(&f.work(), Some(f.auth.clone()), None, true, false, &exec).unwrap_err();
+        assert_eq!(f.cutover().state, CutoverState::SiteRegressions);
+        assert_eq!(recover_with(&f.work(), f.auth.clone(), &exec).unwrap(), RecoverOutcome::RolledBack);
+        assert_eq!(f.cutover().state, CutoverState::RolledBack);
     }
 
     #[test]

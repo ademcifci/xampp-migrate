@@ -29,6 +29,7 @@ export type SitesStatus = {
   certificate_set_up: boolean;
   sites: SiteStatus[];
   htdocs_folders: string[];
+  out_of_date?: string | null;
 };
 
 type SiteCheck = {
@@ -202,6 +203,8 @@ export function initSites(host: SitesHost): Sites {
       list.appendChild(li);
     }
     $("sites-current").hidden = !s.sites.length;
+    $("sites-out-of-date-text").textContent = s.out_of_date ?? "";
+    $("sites-out-of-date").hidden = !s.out_of_date;
   }
 
   function renderForm(s: SitesStatus) {

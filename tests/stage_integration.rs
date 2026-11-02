@@ -27,7 +27,7 @@ fn temp_dir(tag: &str) -> PathBuf {
 fn write_fake_xampp_zip(path: &Path) {
     let file = File::create(path).unwrap();
     let mut zip = zip::ZipWriter::new(file);
-    let options: zip::write::FileOptions<'_, ()> =
+    let options: zip::write::FileOptions<'_, '_, ()> =
         zip::write::FileOptions::default().compression_method(zip::CompressionMethod::Stored);
 
     zip.add_directory("xampp/", options).unwrap();

@@ -70,31 +70,39 @@ fn ensure_no_open_journal(work: &Path, component: Option<Component>) -> Result<(
 /// production and the swap isn't accepted yet, since rolling that back would
 /// put the old tree, configs included, back over the component change.
 pub fn ensure_no_full_upgrade_open(work: &Path) -> Result<()> {
+    ensure_no_full_upgrade_open_for(work, "updating a single component")
+}
+
+/// `ensure_no_full_upgrade_open` for other changes to the install (Local
+/// HTTPS, Local domains, tablespace repair): a full-upgrade rollback would
+/// silently undo them. `action` completes "... before <action>".
+pub fn ensure_no_full_upgrade_open_for(work: &Path, action: &str) -> Result<()> {
     use crate::autopilot::CutoverState;
     let cutover = crate::autopilot::load_run(work)?.and_then(|r| r.cutover).filter(|c| !c.rehearsal);
     if let Some(c) = cutover {
         let open = match c.state {
-            CutoverState::Running | CutoverState::NeedsRollback | CutoverState::Interrupted => true,
+            CutoverState::Running
+            | CutoverState::NeedsRollback
+            | CutoverState::Interrupted
+            | CutoverState::SiteRegressions => true,
             CutoverState::Completed => c.finalized_at.is_none(),
             CutoverState::Failed | CutoverState::Cancelled | CutoverState::RolledBack => false,
         };
         if open {
-            return Err(MigrateError::GateBlocked(
+            return Err(MigrateError::GateBlocked(format!(
                 "the full upgrade isn't finished; finish it on its last page, or roll it back, before \
-                 updating a single component"
-                    .into(),
-            ));
+                 {action}"
+            )));
         }
     }
     if let Some(session) = crate::cutover_wizard::load_session(work) {
         if session.promote_live_completed
             && !crate::cutover_wizard::step_completed(&session, crate::cutover_wizard::WizardStepId::Complete)
         {
-            return Err(MigrateError::GateBlocked(
+            return Err(MigrateError::GateBlocked(format!(
                 "the cutover wizard has swapped production but isn't complete; complete it, or roll \
-                 production back, before updating a single component"
-                    .into(),
-            ));
+                 production back, before {action}"
+            )));
         }
     }
     Ok(())

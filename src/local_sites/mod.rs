@@ -111,6 +111,9 @@ pub struct SitesStatus {
     /// `htdocs`'s subfolders, to choose from.
     pub htdocs_folders: Vec<PathBuf>,
     pub hosts_file: PathBuf,
+    /// Set when sites are recorded but Apache's config no longer has them
+    /// (a full upgrade or its rollback replaced it).
+    pub out_of_date: Option<String>,
 }
 
 /// Reads only.
@@ -126,6 +129,7 @@ pub fn status(xampp_root: Option<&Path>, work_root: &Path) -> SitesStatus {
         sites: Vec::new(),
         htdocs_folders: Vec::new(),
         hosts_file: hosts::system_path(),
+        out_of_date: None,
     };
     let root = match local_https::resolve_root(xampp_root) {
         Ok(r) => r,
@@ -149,6 +153,7 @@ pub fn status(xampp_root: Option<&Path>, work_root: &Path) -> SitesStatus {
             site,
         })
         .collect();
+    s.out_of_date = config_out_of_date(&root, !s.sites.is_empty());
     if let Ok(entries) = std::fs::read_dir(root.join("htdocs")) {
         let mut folders: Vec<PathBuf> = entries
             .filter_map(|e| e.ok())
@@ -164,6 +169,24 @@ pub fn status(xampp_root: Option<&Path>, work_root: &Path) -> SitesStatus {
     }
     s.xampp_root = Some(root);
     s
+}
+
+/// Why recorded sites aren't in Apache's config any more, if they aren't.
+fn config_out_of_date(root: &Path, has_sites: bool) -> Option<String> {
+    if !has_sites {
+        return None;
+    }
+    let included = std::fs::read_to_string(conf_file(root, "httpd.conf"))
+        .is_ok_and(|t| t.lines().any(|l| l.trim().eq_ignore_ascii_case(conf::INCLUDE_LINE)));
+    if included && conf_file(root, conf::SITES_CONF).is_file() {
+        return None;
+    }
+    Some(
+        "Apache's configuration no longer has these local domains (a full upgrade, or rolling one back, \
+         replaced it), so they aren't served. Remove each one and add it again to write it back; for an \
+         HTTPS site, set up Local HTTPS again first."
+            .into(),
+    )
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -413,6 +436,7 @@ pub fn add(opts: AddOptions) -> Result<AddReport> {
     let control = crate::php_update::switch::apache_control(&root, opts.allow_production_writes)?;
     let _production = crate::safety_io::operation_lock(&root)?;
     let _work = crate::safety_io::operation_lock(work_root)?;
+    crate::component_swap::ensure_no_full_upgrade_open_for(work_root, "adding a local domain")?;
     let site = Site {
         domain: checked.domain.clone(),
         folder: opts.folder.clone(),
@@ -633,6 +657,7 @@ pub fn remove(
     let control = crate::php_update::switch::apache_control(&root, allow_production_writes)?;
     let _production = crate::safety_io::operation_lock(&root)?;
     let _work = crate::safety_io::operation_lock(work_root)?;
+    crate::component_swap::ensure_no_full_upgrade_open_for(work_root, "removing a local domain")?;
     let site = state.sites.remove(index);
     write_and_restart(work_root, &root, &state.sites, &hosts_file, control.as_ref(), None, None)?;
     let all_removed = state.sites.is_empty();
@@ -647,6 +672,20 @@ pub fn remove(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recorded_sites_missing_from_apache_are_reported() {
+        let root = std::env::temp_dir().join(format!("xampp-sites-stale-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir_all(root.join("apache/conf/extra")).unwrap();
+        std::fs::write(conf_file(&root, "httpd.conf"), "Listen 80\n").unwrap();
+        assert!(config_out_of_date(&root, false).is_none(), "nothing recorded, nothing missing");
+        assert!(config_out_of_date(&root, true).is_some());
+        std::fs::write(conf_file(&root, "httpd.conf"), conf::with_include("Listen 80\n", true)).unwrap();
+        assert!(config_out_of_date(&root, true).is_some(), "include without the sites file");
+        std::fs::write(conf_file(&root, conf::SITES_CONF), "# sites\n").unwrap();
+        assert!(config_out_of_date(&root, true).is_none());
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn urls_leave_out_default_ports() {

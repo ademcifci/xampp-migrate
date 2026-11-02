@@ -1396,8 +1396,21 @@ pub fn rolled_back_displaced(work_root: &std::path::Path) -> Option<(PathBuf, Pa
 
 fn restore_rollback_files(session: &CutoverWizardSession) -> Result<PathBuf> {
     let path = session.work_root.join("cutover-wizard/rollback-recovery.json");
-    let previous = std::fs::read(&path).ok().and_then(|raw| serde_json::from_slice::<RestoreJournal>(&raw).ok());
-    let mut journal = if let Some(journal) = previous.filter(|j| j.session.created_at == session.created_at) {
+    let previous = std::fs::read(&path)
+        .ok()
+        .and_then(|raw| serde_json::from_slice::<RestoreJournal>(&raw).ok())
+        .filter(|j| j.session.created_at == session.created_at);
+    if let Some(done) = previous.as_ref().filter(|j| j.restored) {
+        // This promote was already put back (a crash came before the session
+        // was saved). Otherwise the journal is from an earlier promote in this
+        // session, whose displaced tree is kept: start a new one.
+        if !session.rollback_root.exists()
+            && crate::safety_io::directory_id(&session.production_root).ok().as_ref() == Some(&done.original_directory_id)
+        {
+            return Ok(done.displaced.clone());
+        }
+    }
+    let mut journal = if let Some(journal) = previous.filter(|j| !j.restored) {
         if journal.schema_version != 1 || journal.session.production_root != session.production_root || journal.session.rollback_root != session.rollback_root {
             return Err(MigrateError::GateBlocked("rollback journal does not match this session".into()));
         }
@@ -1703,6 +1716,33 @@ mod tests {
         assert!(session.production_root.join("old-data").is_file());
         assert!(displaced.join("new-data").is_file());
         assert_eq!(restore_rollback_files(&session).unwrap(), displaced);
+        std::fs::remove_dir_all(base).unwrap();
+        std::fs::remove_dir_all(session.work_root).unwrap();
+    }
+
+    #[test]
+    fn a_second_rollback_in_the_session_keeps_the_first_displaced_tree() {
+        let mut session = temp_session("rollback-twice");
+        let base = session.work_root.with_file_name(format!("rollback-twice-files-{:016x}", rand::random::<u64>()));
+        session.production_root = base.join("production");
+        session.rollback_root = base.join("rollback");
+        std::fs::create_dir_all(&session.production_root).unwrap();
+        std::fs::write(session.production_root.join("old-data"), "original").unwrap();
+        let promote = |marker: &str| {
+            std::fs::rename(&session.production_root, &session.rollback_root).unwrap();
+            std::fs::create_dir_all(&session.production_root).unwrap();
+            std::fs::write(session.production_root.join("new-data"), marker).unwrap();
+        };
+        promote("first attempt");
+        let first = restore_rollback_files(&session).unwrap();
+        promote("second attempt");
+        let second = restore_rollback_files(&session).unwrap();
+        assert_ne!(first, second);
+        assert_eq!(std::fs::read_to_string(first.join("new-data")).unwrap(), "first attempt");
+        assert_eq!(std::fs::read_to_string(second.join("new-data")).unwrap(), "second attempt");
+        assert!(session.production_root.join("old-data").is_file());
+        assert!(!session.rollback_root.exists());
+        assert_eq!(rolled_back_displaced(&session.work_root).unwrap().0, second);
         std::fs::remove_dir_all(base).unwrap();
         std::fs::remove_dir_all(session.work_root).unwrap();
     }

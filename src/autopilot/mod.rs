@@ -14,7 +14,7 @@ use std::path::Path;
 use crate::cutover_wizard::ProductionAuthorization;
 
 pub use cutover::{
-    finalize_with, recover_with, start_cutover_with, CutoverExecutor, CutoverOutcome, CutoverTask,
+    accept_site_regressions_with, finalize_with, recover_with, start_cutover_with, CutoverExecutor, CutoverOutcome, CutoverTask,
     RealCutoverExecutor, RecoverOutcome, ROLLBACK_HEALTH_TITLE, ROLLBACK_TITLE,
 };
 pub use executor::RealExecutor;
@@ -67,6 +67,11 @@ pub fn start_cutover(
 
 pub fn recover(work_root: &Path, authorization: ProductionAuthorization) -> Result<RecoverOutcome> {
     recover_with(work_root, authorization, &RealCutoverExecutor)
+}
+
+/// Keeps a new version whose only problem was the site check after it.
+pub fn accept_site_regressions(work_root: &Path) -> Result<()> {
+    accept_site_regressions_with(work_root, &RealCutoverExecutor)
 }
 
 pub fn finalize(work_root: &Path, delete_old_install: bool, typed_production_path: Option<&str>) -> Result<()> {
