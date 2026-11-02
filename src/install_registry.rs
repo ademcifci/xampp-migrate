@@ -127,6 +127,7 @@ fn claim_in(base: &Path, install: &Path, work: &Path, scope: Scope) -> Result<()
 /// conflict with. Unreadable state counts, so it's never silently ignored.
 fn open_state(work: &Path, install: &Path, scope: Scope) -> Vec<String> {
     let mut reasons = Vec::new();
+    if crate::local_config::pending(work) { reasons.push("an interrupted local configuration change".into()); }
     for component in Component::all() {
         let Ok(raw) = std::fs::read(work.join(component.journal_file())) else {
             continue;

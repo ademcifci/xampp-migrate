@@ -40,7 +40,7 @@ pub fn write_hosts(path: &Path, text: &str, encoding: HostsEncoding) -> Result<(
     crate::safety_io::atomic_write(path, &bytes).map_err(MigrateError::from)
 }
 
-fn decode_hosts_bytes(bytes: &[u8]) -> Result<(String, HostsEncoding)> {
+pub(crate) fn decode_hosts_bytes(bytes: &[u8]) -> Result<(String, HostsEncoding)> {
     if bytes.starts_with(&[0xFF, 0xFE]) {
         return decode_utf16(&bytes[2..], HostsEncoding::Utf16Le);
     }
@@ -106,15 +106,19 @@ fn encode_hosts_text(text: &str, encoding: HostsEncoding) -> Vec<u8> {
 /// line: with the end missing, rewriting the block would drop every line
 /// after the begin marker.
 fn check_markers(text: &str) -> Result<()> {
+    check_named_markers(text, BEGIN, END)
+}
+
+fn check_named_markers(text: &str, begin: &str, end: &str) -> Result<()> {
     let lines: Vec<&str> = text.lines().map(str::trim).collect();
-    let begins: Vec<usize> = lines.iter().enumerate().filter(|(_, l)| **l == BEGIN).map(|(i, _)| i).collect();
-    let ends: Vec<usize> = lines.iter().enumerate().filter(|(_, l)| **l == END).map(|(i, _)| i).collect();
+    let begins: Vec<usize> = lines.iter().enumerate().filter(|(_, l)| **l == begin).map(|(i, _)| i).collect();
+    let ends: Vec<usize> = lines.iter().enumerate().filter(|(_, l)| **l == end).map(|(i, _)| i).collect();
     match (begins.as_slice(), ends.as_slice()) {
         ([], []) => Ok(()),
         ([b], [e]) if b < e => Ok(()),
         _ => Err(MigrateError::GateBlocked(format!(
-            "the hosts file's XAMPP Toolbox block is damaged: it needs one \"{BEGIN}\" line followed by \
-             one \"{END}\" line, and has {} and {}. Fix or remove those lines in the hosts file, then \
+            "the hosts file's XAMPP Toolbox block is damaged: it needs one \"{begin}\" line followed by \
+             one \"{end}\" line, and has {} and {}. Fix or remove those lines in the hosts file, then \
              try again; nothing was changed.",
             begins.len(),
             ends.len()
@@ -125,18 +129,22 @@ fn check_markers(text: &str) -> Result<()> {
 /// `text` with the block replaced by one for `domains` (or removed when
 /// there are none). Keeps the file's line endings.
 pub fn with_domains(text: &str, domains: &[String]) -> Result<String> {
-    check_markers(text)?;
+    with_markers(text, domains, BEGIN, END)
+}
+
+fn with_markers(text: &str, domains: &[String], begin: &str, end: &str) -> Result<String> {
+    check_named_markers(text, begin, end)?;
     let eol = if text.contains("\r\n") || text.is_empty() { "\r\n" } else { "\n" };
     let mut out = String::new();
     let mut inside = false;
     for line in text.split_inclusive('\n') {
         let trimmed = line.trim_end_matches(['\r', '\n']).trim();
-        if trimmed == BEGIN {
+        if trimmed == begin {
             inside = true;
             continue;
         }
         if inside {
-            if trimmed == END {
+            if trimmed == end {
                 inside = false;
             }
             continue;
@@ -149,14 +157,106 @@ pub fn with_domains(text: &str, domains: &[String]) -> Result<String> {
     if !out.is_empty() && !out.ends_with('\n') {
         out.push_str(eol);
     }
-    out.push_str(BEGIN);
+    out.push_str(begin);
     out.push_str(eol);
     for d in domains {
         out.push_str(&format!("127.0.0.1\t{d}{eol}::1\t{d}{eol}"));
     }
-    out.push_str(END);
+    out.push_str(end);
     out.push_str(eol);
     Ok(out)
+}
+
+/// An installation owns only its own block. Legacy entries migrate only
+/// when the caller's existing site state establishes ownership of the name.
+pub fn with_owned_domains(text: &str, root: &Path, domains: &[String], legacy_domains: &[String]) -> Result<String> {
+    use sha2::{Digest, Sha256};
+    let identity = crate::safety_io::normalized(root)?;
+    let owner = hex::encode(Sha256::digest(identity.to_string_lossy().as_bytes()));
+    let begin = format!("# xampp-toolbox local domains owner {owner} (begin)");
+    let end = format!("# xampp-toolbox local domains owner {owner} (end)");
+    let restored = with_markers(text, &[], &begin, &end)?;
+    check_markers(&restored)?;
+    let mut legacy = Vec::<String>::new();
+    let mut inside = false;
+    for line in restored.lines() {
+        if line.trim() == BEGIN { inside = true; continue; }
+        if line.trim() == END { inside = false; continue; }
+        if inside {
+            for name in line.split('#').next().unwrap_or("").split_whitespace().skip(1) {
+                if !legacy_domains.iter().any(|d| d.eq_ignore_ascii_case(name)) && !legacy.iter().any(|d| d.eq_ignore_ascii_case(name)) {
+                    legacy.push(name.to_owned());
+                }
+            }
+        }
+    }
+    let restored = with_domains(&restored, &legacy)?;
+    // Check every other owner's mappings, including unmigrated legacy ones.
+    for domain in domains {
+        if restored.lines().any(|line| line.split('#').next().unwrap_or("").split_whitespace().skip(1).any(|name| name.eq_ignore_ascii_case(domain))) {
+            return Err(MigrateError::GateBlocked(format!("{domain} is already mapped by another hosts-file owner; nothing was changed")));
+        }
+    }
+    with_markers(&restored, domains, &begin, &end)
+}
+
+/// Recovery may happen after another installation changed its own block.
+/// Restore only this installation's mappings, never the whole old hosts file.
+pub(crate) fn restore_owned_domains(current: &str, before: &str, root: &Path, legacy: &[String]) -> Result<String> {
+    use sha2::{Digest, Sha256};
+    let identity = crate::safety_io::normalized(root)?;
+    let owner = hex::encode(Sha256::digest(identity.to_string_lossy().as_bytes()));
+    let begin = format!("# xampp-toolbox local domains owner {owner} (begin)");
+    let end = format!("# xampp-toolbox local domains owner {owner} (end)");
+    let mut owned = false;
+    let mut old_legacy = false;
+    let mut domains = Vec::<String>::new();
+    for line in before.lines() {
+        if line.trim() == begin { owned = true; continue; }
+        if line.trim() == end { owned = false; continue; }
+        if line.trim() == BEGIN { old_legacy = true; continue; }
+        if line.trim() == END { old_legacy = false; continue; }
+        for name in line.split('#').next().unwrap_or("").split_whitespace().skip(1) {
+            if (owned || (old_legacy && legacy.iter().any(|d| d.eq_ignore_ascii_case(name))))
+                && !domains.iter().any(|d| d.eq_ignore_ascii_case(name)) { domains.push(name.to_owned()); }
+        }
+    }
+    with_owned_domains(current, root, &domains, legacy)
+}
+
+#[cfg(test)]
+mod ownership_tests {
+    use super::*;
+
+    #[test]
+    fn owners_add_remove_conflict_and_recover_without_erasing_each_other() {
+        let a = std::env::temp_dir().join("hosts-owner-a");
+        let b = std::env::temp_dir().join("hosts-owner-b");
+        let original = "127.0.0.1 localhost\r\n";
+        let first = with_owned_domains(original, &a, &["a.test".into()], &[]).unwrap();
+        let both = with_owned_domains(&first, &b, &["b.test".into()], &[]).unwrap();
+        assert!(both.contains("a.test") && both.contains("b.test"));
+        assert!(with_owned_domains(&both, &a, &["b.test".into()], &[]).is_err());
+        let removed = with_owned_domains(&both, &a, &[], &[]).unwrap();
+        assert!(!removed.contains("a.test") && removed.contains("b.test"));
+        let recovered = restore_owned_domains(&removed, &first, &a, &[]).unwrap();
+        assert!(recovered.contains("a.test") && recovered.contains("b.test"));
+        assert!(recovered.contains("127.0.0.1 localhost"));
+    }
+
+    #[test]
+    fn migration_claims_only_names_in_the_owners_saved_state() {
+        let a = std::env::temp_dir().join("hosts-legacy-owner-a");
+        let b = std::env::temp_dir().join("hosts-legacy-owner-b");
+        let legacy = with_domains("", &["a.test".into(), "b.test".into()]).unwrap();
+        let migrated = with_owned_domains(&legacy, &a, &["a.test".into()], &["a.test".into()]).unwrap();
+        assert!(migrated.contains("a.test") && migrated.contains("b.test"));
+        assert!(with_owned_domains(&migrated, &b, &["a.test".into()], &[]).is_err());
+        let removed = with_owned_domains(&migrated, &a, &[], &[]).unwrap();
+        assert!(!removed.contains("a.test") && removed.contains("b.test"));
+        let broken = migrated.replace(" (end)", " (missing)");
+        assert!(with_owned_domains(&broken, &a, &[], &[]).is_err());
+    }
 }
 
 /// A line outside this app's block that already maps `domain`, if any.

@@ -348,7 +348,8 @@ impl ApacheControl for InstanceApache {
             .stderr(Stdio::null())
             .spawn()
             .map_err(|e| MigrateError::ToolMissing(format!("{}: {e}", self.httpd().display())))?;
-        let process = crate::owned_process::OwnedProcess::capture(child.id(), &self.httpd(), &self.conf())?;
+        let startup = crate::owned_process::StartupChild::new(child, self.process_file());
+        let process = crate::owned_process::OwnedProcess::capture(startup.child.id(), &self.httpd(), &self.conf())?;
         process.save(&self.process_file())?;
         wait_for_port(port, false, Duration::from_secs(30)).map_err(|_| {
             MigrateError::GateBlocked(format!(
@@ -362,6 +363,7 @@ impl ApacheControl for InstanceApache {
                 "something else answered on port {port}, not the test instance's Apache"
             )));
         }
+        startup.commit();
         Ok(())
     }
 

@@ -37,6 +37,7 @@ impl Component {
 /// Call while holding both operation locks. Invalid journals block rather
 /// than disappear; another mode must not overwrite recovery evidence.
 pub fn ensure_no_other_update(work: &Path, component: Component) -> Result<()> {
+    crate::local_config::ensure_no_pending(work)?;
     ensure_no_open_journal(work, Some(component))
 }
 
@@ -44,6 +45,7 @@ pub fn ensure_no_other_update(work: &Path, component: Component) -> Result<()> {
 /// rollback would put the old tree's files back under that journal, and the
 /// journal's rollback would put its backups over the new tree.
 pub fn ensure_no_component_update_open(work: &Path) -> Result<()> {
+    crate::local_config::ensure_no_pending(work)?;
     ensure_no_open_journal(work, None)
 }
 
@@ -127,13 +129,28 @@ pub fn open_full_upgrade(work: &Path) -> Result<Option<OpenUpgrade>> {
             }
         }
     }
-    if let Some(session) = crate::cutover_wizard::load_session(work) {
-        if session.promote_live_completed && session.accepted_at.is_none()
+    if let Some(session) = crate::cutover_wizard::checked_session(work)? {
+        if crate::cutover_wizard::recovery_pending(&session)?
         {
             return Ok(Some(OpenUpgrade::Wizard(session.production_root)));
         }
     }
     Ok(None)
+}
+
+/// Preserve the closed history before replacing the active file. Caller owns
+/// the work-folder lock and has already excluded pending recovery.
+pub(crate) fn archive_history(work: &Path, path: &Path) -> Result<()> {
+    match std::fs::read(path) {
+        Ok(bytes) => {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            let archive = work.join("reports").join(format!("{name}-{:032x}.json", rand::random::<u128>()));
+            crate::safety_io::atomic_write(&archive, &bytes)?;
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
+    Ok(())
 }
 
 pub fn previous_dirs(root: &Path, prefix: &str) -> Result<Vec<PathBuf>> {

@@ -183,7 +183,8 @@ impl DbControl for InstanceMariaDb {
             .stderr(Stdio::null())
             .spawn()
             .map_err(|e| MigrateError::ToolMissing(format!("{}: {e}", self.mysqld().display())))?;
-        let process = crate::owned_process::OwnedProcess::capture(child.id(), &self.mysqld(), &self.ini())?;
+        let startup = crate::owned_process::StartupChild::new(child, self.process_file());
+        let process = crate::owned_process::OwnedProcess::capture(startup.child.id(), &self.mysqld(), &self.ini())?;
         process.save(&self.process_file())?;
         let log = self.root.join("mysql").join("data").join("mysql_error.log");
         let deadline = Instant::now() + START_TIMEOUT;
@@ -202,6 +203,7 @@ impl DbControl for InstanceMariaDb {
             let _ = process.stop();
             return Err(MigrateError::GateBlocked(format!("something else answered on port {}, not the test MariaDB", self.port)));
         }
+        startup.commit();
         Ok(())
     }
 

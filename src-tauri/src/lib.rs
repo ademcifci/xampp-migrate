@@ -163,6 +163,7 @@ pub fn run() {
             recovery_copy_commands::recovery_copy_remove,
             recovery_copy_commands::recovery_copy_open_export,
             https_commands::https_status,
+            https_commands::https_recover_configuration,
             https_commands::https_plan,
             https_commands::https_apply,
             https_commands::https_trust,

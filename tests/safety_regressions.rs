@@ -21,6 +21,42 @@ impl Drop for Fixture {
 }
 
 #[test]
+fn independent_changes_refuse_disk_recovery_evidence_and_unreadable_sessions() {
+    use xampp_toolbox::{component_swap::ensure_no_full_upgrade_open, cutover_wizard::*};
+    for kind in ["promotion", "rollback", "corrupt", "unsupported", "stale"] {
+        let f = Fixture::new();
+        let root = f.0.join("xampp");
+        let work = f.0.join("work");
+        let rollback = f.0.join("old");
+        std::fs::create_dir_all(&root).unwrap();
+        let session = start_session(work.clone(), root.clone(), "8.2.12".into(), rollback.clone(), false).unwrap();
+        let journal_dir = work.join("cutover-wizard");
+        std::fs::create_dir_all(&journal_dir).unwrap();
+        match kind {
+            "promotion" | "stale" => {
+                if kind == "promotion" { std::fs::rename(&root, &rollback).unwrap(); }
+                std::fs::write(journal_dir.join("promote-incomplete.json"), serde_json::to_vec(&serde_json::json!({"schema_version":1,"session":session})).unwrap()).unwrap();
+            }
+            "rollback" => {
+                std::fs::write(journal_dir.join("rollback-recovery.json"), serde_json::to_vec(&serde_json::json!({"schema_version":1,"session":session,"displaced":f.0.join("displaced"),"original_directory_id":"fixture","restored":false})).unwrap()).unwrap();
+            }
+            "corrupt" => { std::fs::write(session_path(&work), b"broken").unwrap(); }
+            _ => {
+                let mut value = serde_json::to_value(session).unwrap(); value["schema_version"] = serde_json::json!(99);
+                std::fs::write(session_path(&work), serde_json::to_vec(&value).unwrap()).unwrap();
+            }
+        }
+        if kind == "stale" {
+            assert!(ensure_no_full_upgrade_open(&work).is_ok());
+            start_session(work.clone(), root, "8.2.12".into(), rollback, false).unwrap();
+            assert!(!journal_dir.join("promote-incomplete.json").exists());
+            assert!(std::fs::read_dir(work.join("reports")).unwrap().any(|e| e.unwrap().file_name().to_string_lossy().starts_with("cutover-wizard-session.json-")));
+        }
+        else { assert!(ensure_no_full_upgrade_open(&work).is_err(), "{kind} was ignored"); }
+    }
+}
+
+#[test]
 fn nonexistent_dot_path_and_aliases_cannot_hide_overlap() {
     let f = Fixture::new();
     let prod = f.0.join("production");

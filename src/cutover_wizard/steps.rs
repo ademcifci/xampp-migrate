@@ -1065,6 +1065,41 @@ pub fn promote_changed_production(session: &CutoverWizardSession) -> bool {
         || (promote_incomplete_marker_path(session).is_file() && !marker_is_stale(session))
 }
 
+/// Shared by independent mutators and the install registry. Rollback intent
+/// survives even when the session checkpoint did not reach disk.
+pub fn recovery_pending(session: &CutoverWizardSession) -> Result<bool> {
+    let marker = promote_incomplete_marker_path(session);
+    match std::fs::read(&marker) {
+        Ok(bytes) => {
+            let value: serde_json::Value = serde_json::from_slice(&bytes)?;
+            let recorded: CutoverWizardSession = serde_json::from_value(value.get("session").cloned().unwrap_or_default())?;
+            if value.get("schema_version").and_then(|v| v.as_u64()) != Some(1)
+                || recorded.created_at != session.created_at
+                || recorded.production_root != session.production_root {
+                return Err(MigrateError::GateBlocked("promotion recovery marker does not match this session".into()));
+            }
+            if !marker_is_stale(session) { return Ok(true); }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
+    let path = session.work_root.join("cutover-wizard/rollback-recovery.json");
+    match std::fs::read(&path) {
+        Ok(bytes) => {
+            let journal: RestoreJournal = serde_json::from_slice(&bytes).map_err(|_| {
+                MigrateError::GateBlocked("rollback recovery journal is unreadable; recover it before changing this installation".into())
+            })?;
+            if journal.schema_version != 1 {
+                return Err(MigrateError::GateBlocked("unsupported rollback recovery journal".into()));
+            }
+            if !journal.restored { return Ok(true); }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
+    Ok(session.accepted_at.is_none() && promote_changed_production(session))
+}
+
 /// Removes a promote marker that never had a rename behind it (see
 /// `marker_is_stale`). One left behind blocks starting a new session.
 pub fn clear_stale_promote_marker(session: &CutoverWizardSession) -> Result<()> {

@@ -2074,13 +2074,17 @@ fn run_https(command: HttpsCommands, xampp_root: Option<&std::path::Path>, work_
                 anyhow::bail!("this changes Apache's HTTPS settings; re-run with --approve");
             }
             let r = local_https::remove(xampp_root, work_root, production_writes_allowed(approve))?;
-            println!("Put back {} line(s) of Apache's HTTPS settings; Apache restarted.", r.restored_lines);
+            println!("Apache's previous HTTPS settings are restored ({} line(s) changed in this call).", r.restored_lines);
             match &r.trust_error {
                 None if r.was_trusted => println!("Windows no longer trusts the certificate."),
-                None => println!("Windows hadn't been asked to trust it, so there was nothing to remove there."),
+                None => println!("Certificate trust cleanup is complete."),
                 Some(e) => println!("Windows still trusts it: {e}"),
             }
-            println!("Record archived to {}", r.state_archived_to.display());
+            if let Some(archive) = r.state_archived_to {
+                println!("Record archived to {}", archive.display());
+            } else {
+                anyhow::bail!("Certificate cleanup remains pending; retry https remove --approve after resolving the store error. The active HTTPS state was retained.");
+            }
         }
     }
     Ok(())

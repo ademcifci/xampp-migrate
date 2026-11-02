@@ -1,6 +1,83 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
+/// Own the actual child handle until startup is committed. Errors from
+/// identity capture, persistence, or readiness all pass through this guard.
+pub(crate) struct StartupChild {
+    pub child: std::process::Child,
+    tracking: Option<PathBuf>,
+    committed: bool,
+}
+
+impl StartupChild {
+    pub fn new(child: std::process::Child, tracking: PathBuf) -> Self {
+        Self { child, tracking: Some(tracking), committed: false }
+    }
+
+    pub fn commit(mut self) { self.committed = true; }
+}
+
+impl Drop for StartupChild {
+    fn drop(&mut self) {
+        if !self.committed {
+            // Use the original child handle, never an unverified PID. Retain
+            // tracking when termination/wait cannot confirm shutdown.
+            let stopped = self.child.kill().is_ok()
+                || self.child.try_wait().is_ok_and(|s| s.is_some());
+            if stopped && self.child.wait().is_ok() {
+                if let Some(path) = &self.tracking { let _ = std::fs::remove_file(path); }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod startup_tests {
+    use super::*;
+
+    #[test]
+    fn child_helper() {
+        if let Some(ready) = std::env::var_os("XAMPP_STARTUP_GUARD_CHILD") {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            std::fs::write(ready, listener.local_addr().unwrap().port().to_string()).unwrap();
+            std::thread::sleep(std::time::Duration::from_secs(30));
+        }
+    }
+
+    #[test]
+    fn capture_save_and_readiness_errors_kill_the_actual_child() {
+        for phase in ["capture", "save", "readiness"] {
+            let root = std::env::temp_dir().join(format!("startup-cleanup-{:016x}", rand::random::<u64>()));
+            std::fs::create_dir_all(&root).unwrap();
+            let ready = root.join("ready");
+            let exe = std::env::current_exe().unwrap();
+            let child = std::process::Command::new(&exe)
+                .args(["--exact", "owned_process::startup_tests::child_helper", "--nocapture"])
+                .env("XAMPP_STARTUP_GUARD_CHILD", &ready)
+                .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null())
+                .spawn().unwrap();
+            let tracking = root.join("process.json");
+            let guard = StartupChild::new(child, tracking.clone());
+            let owned = OwnedProcess::capture(guard.child.id(), &exe, &ready).unwrap();
+            for _ in 0..250 {
+                if ready.exists() { break; }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            let port: u16 = std::fs::read_to_string(&ready).unwrap().parse().unwrap();
+            assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_ok());
+            match phase {
+                "capture" => assert!(OwnedProcess::capture(guard.child.id(), &root.join("wrong.exe"), &ready).is_err()),
+                "save" => { std::fs::create_dir(&tracking).unwrap(); assert!(owned.save(&tracking).is_err()); }
+                _ => { owned.save(&tracking).unwrap(); }
+            }
+            drop(guard); // The same unwind path used by each startup failure.
+            assert!(!owned.matches(), "{phase} left the child running");
+            assert!(std::net::TcpListener::bind(("127.0.0.1", port)).is_ok());
+            let _ = std::fs::remove_dir_all(root);
+        }
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct OwnedProcess {
     pub pid: u32,

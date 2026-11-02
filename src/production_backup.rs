@@ -29,9 +29,62 @@ struct SnapshotFile {
     original: PathBuf,
     snapshot: String,
     missing: bool,
+    #[serde(default)]
+    sha256: Option<String>,
 }
 
 impl ProductionBackup {
+    pub(crate) fn directory(&self) -> &Path { &self._snapshot_dir }
+
+    pub(crate) fn load(directory: &Path, allowed: &[PathBuf]) -> Result<Self> {
+        let manifest: SnapshotManifest = serde_json::from_slice(&std::fs::read(directory.join("manifest.json"))?)?;
+        let mut entries = Vec::new();
+        for file in manifest.files {
+            let original = safety_io::normalized(&file.original)?;
+            if !allowed.iter().any(|p| safety_io::normalized(p).is_ok_and(|p| p == original))
+                || Path::new(&file.snapshot).components().count() != 1
+                || !matches!(Path::new(&file.snapshot).components().next(), Some(std::path::Component::Normal(_))) {
+                return Err(MigrateError::GateBlocked("configuration recovery snapshot has an unsafe target".into()));
+            }
+            let bytes = if file.missing { None } else {
+                let bytes = std::fs::read(directory.join(&file.snapshot))?;
+                if file.sha256.as_deref() != Some(crate::hash::sha256_bytes(&bytes).as_str()) {
+                    return Err(MigrateError::GateBlocked("configuration recovery snapshot failed verification".into()));
+                }
+                Some(bytes)
+            };
+            entries.push(Entry { path: file.original, bytes });
+        }
+        if entries.is_empty() { return Err(MigrateError::GateBlocked("empty configuration recovery snapshot".into())); }
+        Ok(Self { entries, _snapshot_dir: directory.to_owned() })
+    }
+
+    pub(crate) fn restore_configuration(&self, hosts: &Path, root: &Path, work: &Path) -> Result<()> {
+        let hosts_id = safety_io::normalized(hosts)?;
+        let mut entries = Vec::new();
+        let state_path = work.join(crate::local_sites::STATE_FILE);
+        let legacy = self.entries.iter().find(|e| e.path == state_path)
+            .and_then(|e| e.bytes.as_ref())
+            .and_then(|b| serde_json::from_slice::<crate::local_sites::SitesState>(b).ok())
+            .map(|s| s.sites.into_iter().map(|s| s.domain).collect::<Vec<_>>()).unwrap_or_default();
+        for entry in &self.entries {
+            let bytes = if safety_io::normalized(&entry.path)? == hosts_id {
+                match &entry.bytes {
+                    Some(before) => {
+                        let (before, _) = crate::local_sites::hosts::decode_hosts_bytes(before)?;
+                        let (current, encoding) = crate::local_sites::hosts::read_hosts(hosts)?;
+                        let restored = crate::local_sites::hosts::restore_owned_domains(&current, &before, root, &legacy)?;
+                        crate::local_sites::hosts::write_hosts(hosts, &restored, encoding)?;
+                        continue;
+                    }
+                    None => continue, // No hosts file was modified by this transaction.
+                }
+            } else { entry.bytes.clone() };
+            entries.push(Entry { path: entry.path.clone(), bytes });
+        }
+        Self { entries, _snapshot_dir: self._snapshot_dir.clone() }.restore()
+    }
+
     /// `paths`: each file is read once. Missing files are recorded as absent (restore deletes).
     /// Any read error other than `NotFound` fails the whole take.
     pub fn take(work_root: &Path, label: &str, paths: &[&Path]) -> Result<Self> {
@@ -60,6 +113,7 @@ impl ProductionBackup {
                 original: path.to_path_buf(),
                 snapshot: snapshot_name,
                 missing: bytes.is_none(),
+                sha256: bytes.as_ref().map(|b| crate::hash::sha256_bytes(b)),
             });
             entries.push(Entry { path: path.to_path_buf(), bytes });
         }
@@ -79,7 +133,10 @@ impl ProductionBackup {
             let path = &entry.path;
             let result = match &entry.bytes {
                 Some(bytes) => safety_io::atomic_write(path, bytes),
-                None => std::fs::remove_file(path),
+                None => match std::fs::remove_file(path) {
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                    result => result,
+                },
             };
             if let Err(e) = result {
                 errors.push(format!("{}: {e}", path.display()));

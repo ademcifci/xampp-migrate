@@ -78,6 +78,50 @@ impl FakeExecutor {
     }
 }
 
+#[test]
+fn live_recovery_state_cannot_be_replaced_or_resumed_as_preparation() {
+    use xampp_toolbox::autopilot::{CutoverRun, CutoverState};
+    use xampp_toolbox::cutover_wizard::{start_session, session_path};
+    for state in [CutoverState::Running, CutoverState::NeedsRollback,
+        CutoverState::Interrupted, CutoverState::SiteRegressions, CutoverState::Completed] {
+        let f = fixture("preserve-live-recovery");
+        start_session(f.inputs.work_root.clone(), f.inputs.production_root.clone(),
+            f.inputs.staged_version.clone(), f.inputs.rollback_root.clone(), false).unwrap();
+        let mut run = AutopilotRun::new(f.inputs.clone());
+        let mut cutover = CutoverRun::new(false, true, true);
+        cutover.state = state;
+        run.cutover = Some(cutover);
+        let path = run_path(&f.inputs.work_root);
+        std::fs::write(&path, serde_json::to_vec(&run).unwrap()).unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let wizard_before = std::fs::read(session_path(&f.inputs.work_root)).unwrap();
+        let exec = FakeExecutor::default();
+        let mut changed = f.inputs.clone();
+        changed.rollback_root = f.root.join("different-rollback");
+        assert!(start_prepare_with(changed.clone(), &Secrets::default(), &exec).is_err());
+        assert!(resume_prepare_with(&changed.work_root, &Secrets::default(), &exec).is_err());
+        assert!(continue_after_tests_with(&changed.work_root, &Secrets::default(), &exec).is_err());
+        assert!(start_session(changed.work_root.clone(), changed.production_root,
+            changed.staged_version, changed.rollback_root, false).is_err());
+        assert!(exec.take_calls().is_empty());
+        assert_eq!(std::fs::read(path).unwrap(), before);
+        assert_eq!(std::fs::read(session_path(&changed.work_root)).unwrap(), wizard_before);
+    }
+}
+
+#[test]
+fn wizard_reset_preserves_an_unaccepted_promotion() {
+    use xampp_toolbox::cutover_wizard::*;
+    let f = fixture("preserve-wizard");
+    let mut session = start_session(f.inputs.work_root.clone(), f.inputs.production_root.clone(),
+        f.inputs.staged_version.clone(), f.inputs.rollback_root.clone(), false).unwrap();
+    session.promote_live_completed = true;
+    save_session(&mut session).unwrap();
+    assert!(start_session(f.inputs.work_root.clone(), f.inputs.production_root.clone(),
+        f.inputs.staged_version.clone(), f.root.join("other-rollback"), false).is_err());
+    assert!(load_session(&f.inputs.work_root).unwrap().promote_live_completed);
+}
+
 struct Fixture {
     root: PathBuf,
     inputs: AutopilotInputs,

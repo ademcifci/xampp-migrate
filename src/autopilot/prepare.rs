@@ -224,6 +224,8 @@ pub fn start_prepare_with(
     crate::work_root_guard::assert_autopilot_may_start(&inputs.work_root)?;
     let work_root = inputs.work_root.clone();
     let _lock = lock(&work_root)?;
+    crate::component_swap::ensure_no_full_upgrade_open_for(&work_root, "starting new preparation")?;
+    crate::component_swap::archive_history(&work_root, &super::run::run_path(&work_root))?;
     let mut run = AutopilotRun::new(inputs);
     save_run(&mut run)?;
     drive(&mut run, secrets, exec)
@@ -239,6 +241,10 @@ pub fn resume_prepare_with(
     let _lock = lock(work_root)?;
     let mut run = existing_run(work_root)?;
     let _production = crate::safety_io::operation_lock(&run.inputs.production_root)?;
+    crate::component_swap::ensure_no_full_upgrade_open_for(work_root, "resuming preparation")?;
+    if run.cutover.as_ref().is_some_and(|c| !c.rehearsal && c.state == super::run::CutoverState::Completed) {
+        return Err(MigrateError::GateBlocked("this upgrade is complete; start a new preparation instead of resuming it".into()));
+    }
     crate::phpmyadmin_update::storage_repair::ensure_no_pending(work_root)?;
     drive(&mut run, secrets, exec)
 }
@@ -263,6 +269,7 @@ pub fn continue_after_tests_with(
     let _lock = lock(work_root)?;
     let mut run = existing_run(work_root)?;
     let _production = crate::safety_io::operation_lock(&run.inputs.production_root)?;
+    crate::component_swap::ensure_no_full_upgrade_open_for(work_root, "continuing preparation")?;
     crate::phpmyadmin_update::storage_repair::ensure_no_pending(work_root)?;
     exec.stop_manual_testing(&run)?;
     run.tests_reviewed = true;
@@ -287,6 +294,7 @@ pub(super) fn existing_run(work_root: &Path) -> Result<AutopilotRun> {
 }
 
 fn drive(run: &mut AutopilotRun, secrets: &Secrets, exec: &dyn PrepareExecutor) -> Result<PrepareOutcome> {
+    crate::component_swap::ensure_no_full_upgrade_open_for(&run.inputs.work_root, "preparing an upgrade")?;
     run.state = RunState::Preparing;
     save_run(run)?;
     // Once any task runs again, everything after it runs again too: its

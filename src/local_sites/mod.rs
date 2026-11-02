@@ -114,6 +114,7 @@ pub struct SitesStatus {
     /// Set when sites are recorded but Apache's config no longer has them
     /// (a full upgrade or its rollback replaced it).
     pub out_of_date: Option<String>,
+    pub configuration_recovery_pending: bool,
 }
 
 /// Reads only.
@@ -130,6 +131,7 @@ pub fn status(xampp_root: Option<&Path>, work_root: &Path) -> SitesStatus {
         htdocs_folders: Vec::new(),
         hosts_file: hosts::system_path(),
         out_of_date: None,
+        configuration_recovery_pending: crate::local_config::pending(work_root),
     };
     let root = match local_https::resolve_root(xampp_root) {
         Ok(r) => r,
@@ -154,6 +156,9 @@ pub fn status(xampp_root: Option<&Path>, work_root: &Path) -> SitesStatus {
         })
         .collect();
     s.out_of_date = config_out_of_date(&root, !s.sites.is_empty());
+    if crate::local_config::pending(work_root) {
+        s.out_of_date = Some("A local configuration change was interrupted. Retry Add or Remove to restore the saved settings, then reload this page.".into());
+    }
     if let Ok(entries) = std::fs::read_dir(root.join("htdocs")) {
         let mut folders: Vec<PathBuf> = entries
             .filter_map(|e| e.ok())
@@ -414,6 +419,12 @@ pub fn add(opts: AddOptions) -> Result<AddReport> {
     let root = local_https::resolve_root(opts.xampp_root)?;
     let work_root = opts.work_root;
     crate::safety_io::separate(&root, work_root)?;
+    let hosts_file = hosts_path(opts.hosts_file.as_deref())?;
+    let control = crate::php_update::switch::apache_control(&root, opts.allow_production_writes)?;
+    let _production = crate::safety_io::operation_lock(&root)?;
+    let _work = crate::safety_io::operation_lock(work_root)?;
+    let _hosts = crate::safety_io::operation_lock(&hosts_file)?;
+    crate::local_config::recover(&root, work_root, &hosts_file, control.as_ref())?;
     let checked = check(
         Some(&root),
         work_root,
@@ -432,10 +443,6 @@ pub fn add(opts: AddOptions) -> Result<AddReport> {
     if !blockers.is_empty() {
         return Err(MigrateError::GateBlocked(blockers.join(" ")));
     }
-    let hosts_file = hosts_path(opts.hosts_file.as_deref())?;
-    let control = crate::php_update::switch::apache_control(&root, opts.allow_production_writes)?;
-    let _production = crate::safety_io::operation_lock(&root)?;
-    let _work = crate::safety_io::operation_lock(work_root)?;
     crate::component_swap::ensure_no_full_upgrade_open_for(work_root, "adding a local domain")?;
     crate::install_registry::claim(&root, work_root, crate::install_registry::Scope::LocalConfig)?;
     let site = Site {
@@ -448,14 +455,8 @@ pub fn add(opts: AddOptions) -> Result<AddReport> {
     sites.push(site.clone());
 
     let previous_https = local_https::load_state(work_root);
-    let https_backup = if opts.https {
-        let apply_paths = local_https::production_apply_paths(&root);
-        let paths: Vec<&Path> = apply_paths.iter().map(|p| p.as_path()).collect();
-        Some(crate::production_backup::ProductionBackup::take(work_root, "local-https-before-site-add", &paths)?)
-    } else {
-        None
-    };
-
+    let transaction = crate::local_config::Transaction::begin(&root, work_root, &hosts_file)?;
+    let result = (|| -> Result<Option<local_https::ApplyReport>> {
     let certificate = if opts.https {
         crate::jobs::report_progress("Adding the name to the HTTPS certificate");
         let mut names: Vec<String> = previous_https
@@ -481,18 +482,21 @@ pub fn add(opts: AddOptions) -> Result<AddReport> {
     };
 
     let authority = local_https::load_state(work_root).map(|s| s.authority());
-    if let Err(e) = write_and_restart(work_root, &root, &sites, &hosts_file, control.as_ref(), Some(&site), authority) {
-        if let (Some(backup), Some(ref report)) = (https_backup, &certificate) {
-            let _ = local_https::rollback_after_apply(work_root, &backup, previous_https, report);
-            let _ = control.stop();
-            let _ = control.start();
-            return Err(MigrateError::GateBlocked(format!(
-                "{e}; the HTTPS certificate and settings were also put back"
-            )));
-        }
-        return Err(e);
-    }
+    write_and_restart(work_root, &root, &sites, &hosts_file, control.as_ref(), Some(&site), authority)?;
     save_state(work_root, &SitesState { xampp_root: root.clone(), sites })?;
+    transaction.commit()?;
+    Ok(certificate)
+    })();
+    let mut certificate = match result {
+        Ok(c) => c,
+        Err(e) => return Err(crate::local_config::failed_change(e, transaction.rollback(control.as_ref()))),
+    };
+    if let Some(report) = certificate.as_mut().filter(|_| !opts.skip_trust) {
+        match local_https::trust(work_root, report.scope) {
+            Ok(state) => { report.trusted = state.trusted; report.previous_removed = state.retired_authorities.is_empty(); }
+            Err(e) => { report.trust_error = Some(e.to_string()); report.trusted = local_https::load_state(work_root).is_some_and(|s| s.trusted); }
+        }
+    }
     let ports = ports(&root)?;
     Ok(AddReport {
         url: checked.https_url.clone().unwrap_or_else(|| checked.http_url.clone()),
@@ -524,20 +528,18 @@ fn write_and_restart(
     let ports = ports(root)?;
     let httpd_conf = conf_file(root, "httpd.conf");
     let sites_conf = conf_file(root, conf::SITES_CONF);
-    let _hosts_snapshot = crate::production_backup::ProductionBackup::take(work_root, "hosts-before-local-sites", &[hosts_file])?;
-    let backup = crate::production_backup::ProductionBackup::take(
-        work_root,
-        "local-sites-write",
-        &[&httpd_conf, &sites_conf, hosts_file],
-    )?;
     let result = (|| -> Result<()> {
         // Before anything is written, so a damaged hosts file changes nothing.
         let (hosts_text, hosts_encoding) = hosts::read_hosts(hosts_file)?;
         let domains: Vec<String> = sites.iter().map(|s| s.domain.clone()).collect();
-        let new_hosts = hosts::with_domains(&hosts_text, &domains)?;
+        let legacy: Vec<String> = sites_for(work_root, root).iter().map(|s| s.domain.clone()).collect();
+        let new_hosts = hosts::with_owned_domains(&hosts_text, root, &domains, &legacy)?;
         let httpd_text = std::fs::read_to_string(&httpd_conf)?;
         if sites.is_empty() {
-            let _ = std::fs::remove_file(&sites_conf);
+            match std::fs::remove_file(&sites_conf) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                result => result?,
+            }
         } else {
             let vhosts_text = local_https::read_conf(root, "extra/httpd-vhosts.conf").unwrap_or_default();
             let default = (!conf::has_vhost_on(&vhosts_text, ports.http)).then(|| root.join("htdocs"));
@@ -559,21 +561,7 @@ fn write_and_restart(
         }
         Ok(())
     })();
-    if let Err(e) = result {
-        crate::jobs::report_progress("Putting the previous settings back");
-        let restore = backup.restore();
-        let _ = control.stop();
-        let restarted = control.start();
-        return Err(MigrateError::GateBlocked(
-            crate::production_backup::format_after_failed_restore(
-                e,
-                restore,
-                restarted,
-                "the previous settings are back and Apache is running",
-            ),
-        ));
-    }
-    Ok(())
+    result
 }
 
 /// Apache's own listing maps the name to this app's sites file, and it
@@ -638,9 +626,16 @@ pub fn remove(
     allow_production_writes: bool,
     hosts_file: Option<&Path>,
 ) -> Result<RemoveReport> {
+    let previous = load_state(work_root);
+    let root = local_https::resolve_root(xampp_root.or(previous.as_ref().map(|s| s.xampp_root.as_path())))?;
+    let hosts_file = hosts_path(hosts_file)?;
+    let control = crate::php_update::switch::apache_control(&root, allow_production_writes)?;
+    let _production = crate::safety_io::operation_lock(&root)?;
+    let _work = crate::safety_io::operation_lock(work_root)?;
+    let _hosts = crate::safety_io::operation_lock(&hosts_file)?;
+    crate::local_config::recover(&root, work_root, &hosts_file, control.as_ref())?;
     let mut state = load_state(work_root)
         .ok_or_else(|| MigrateError::GateBlocked("this app hasn't set up any local domains".into()))?;
-    let root = local_https::resolve_root(xampp_root.or(Some(&state.xampp_root)))?;
     if crate::safety_io::normalized(&root)? != crate::safety_io::normalized(&state.xampp_root)? {
         return Err(MigrateError::GateBlocked(format!(
             "the local domains were set up for {}, not {}",
@@ -654,22 +649,25 @@ pub fn remove(
         .iter()
         .position(|s| s.domain == domain)
         .ok_or_else(|| MigrateError::GateBlocked(format!("{domain} isn't one of this app's local domains")))?;
-    let hosts_file = hosts_path(hosts_file)?;
-    let control = crate::php_update::switch::apache_control(&root, allow_production_writes)?;
-    let _production = crate::safety_io::operation_lock(&root)?;
-    let _work = crate::safety_io::operation_lock(work_root)?;
     crate::component_swap::ensure_no_full_upgrade_open_for(work_root, "removing a local domain")?;
     // Removing only takes out what this work folder set up.
     crate::install_registry::claim(&root, work_root, crate::install_registry::Scope::Upgrade)?;
+    let transaction = crate::local_config::Transaction::begin(&root, work_root, &hosts_file)?;
     let site = state.sites.remove(index);
+    let result = (|| -> Result<()> {
     write_and_restart(work_root, &root, &state.sites, &hosts_file, control.as_ref(), None, None)?;
     let all_removed = state.sites.is_empty();
     if all_removed {
-        let _ = std::fs::remove_file(work_root.join(STATE_FILE));
+        std::fs::remove_file(work_root.join(STATE_FILE))?;
     } else {
         save_state(work_root, &state)?;
     }
-    Ok(RemoveReport { site, all_removed })
+    transaction.commit()
+    })();
+    if let Err(e) = result {
+        return Err(crate::local_config::failed_change(e, transaction.rollback(control.as_ref())));
+    }
+    Ok(RemoveReport { site, all_removed: state.sites.is_empty() })
 }
 
 #[cfg(test)]

@@ -46,7 +46,14 @@ pub struct HttpsState {
     pub server_sha256: String,
     pub not_after: DateTime<Utc>,
     pub applied_at: DateTime<Utc>,
+    #[serde(default)]
+    pub removal_pending: bool,
+    #[serde(default)]
+    pub retired_authorities: Vec<RetiredAuthority>,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RetiredAuthority { pub scope: TrustScope, pub der: String }
 
 impl HttpsState {
     /// The local authority's certificate, DER.
@@ -129,6 +136,7 @@ pub struct HttpsStatus {
     /// Set when `state` records a certificate for this install that Apache no
     /// longer uses (a full upgrade or its rollback replaced the config).
     pub out_of_date: Option<String>,
+    pub configuration_recovery_pending: bool,
 }
 
 pub(crate) fn resolve_root(xampp_root: Option<&Path>) -> Result<PathBuf> {
@@ -190,6 +198,7 @@ pub fn status(xampp_root: Option<&Path>, work_root: &Path) -> HttpsStatus {
         trusted_now: state.as_ref().is_some_and(|s| store::contains(s.scope, store::ROOT_STORE, &s.authority())),
         state,
         out_of_date: None,
+        configuration_recovery_pending: crate::local_config::pending(work_root),
     };
     let root = match resolve_root(xampp_root) {
         Ok(r) => r,
@@ -230,6 +239,12 @@ pub fn status(xampp_root: Option<&Path>, work_root: &Path) -> HttpsStatus {
              replaced its configuration). Set up HTTPS again below to put it back."
                 .into(),
         );
+    }
+    if status.state.as_ref().is_some_and(|s| s.removal_pending) {
+        status.out_of_date = Some("Apache's previous HTTPS settings are back, but certificate trust cleanup is pending. Choose Remove again to finish cleanup.".into());
+    }
+    if crate::local_config::pending(work_root) {
+        status.out_of_date = Some("A local configuration change was interrupted. Retry Set up or Remove to restore the saved settings, then reload this page.".into());
     }
     status.xampp_root = Some(root);
     status
@@ -409,9 +424,6 @@ pub struct ApplyReport {
     pub verified: Vec<String>,
 }
 
-/// Copies of what apply changes, to put back if it fails.
-type ApplyBackup = crate::production_backup::ProductionBackup;
-
 fn describe_vhost(v: &apache_conf::Vhost) -> String {
     let names = v.names();
     format!(
@@ -507,13 +519,18 @@ pub fn apply(opts: ApplyOptions) -> Result<ApplyReport> {
     let work_root = opts.work_root;
     crate::safety_io::separate(&root, work_root)?;
     let names = clean_names(&opts.names)?;
+    let control = crate::php_update::switch::apache_control(&root, opts.allow_production_writes)?;
+    let _production = crate::safety_io::operation_lock(&root)?;
+    let _work = crate::safety_io::operation_lock(work_root)?;
+    let hosts_file = crate::local_sites::hosts::system_path();
+    let _hosts = crate::safety_io::operation_lock(&hosts_file)?;
+    crate::local_config::recover(&root, work_root, &hosts_file, control.as_ref())?;
     if opts.scope == TrustScope::AllUsers && !opts.skip_trust {
         crate::elevation::require_elevated("Trusting the certificate for every account")?;
     }
     if let Some(problem) = blockers(&root).first() {
         return Err(MigrateError::GateBlocked(problem.clone()));
     }
-    let control = crate::php_update::switch::apache_control(&root, opts.allow_production_writes)?;
     let port = read_conf(&root, "extra/httpd-ssl.conf")
         .and_then(|t| apache_conf::https_port(&t))
         .ok_or_else(|| {
@@ -522,11 +539,12 @@ pub fn apply(opts: ApplyOptions) -> Result<ApplyReport> {
                     .into(),
             )
         })?;
-    let _production = crate::safety_io::operation_lock(&root)?;
-    let _work = crate::safety_io::operation_lock(work_root)?;
     crate::component_swap::ensure_no_full_upgrade_open_for(work_root, "setting up HTTPS")?;
     crate::install_registry::claim(&root, work_root, crate::install_registry::Scope::LocalConfig)?;
     let previous = load_state(work_root);
+    if previous.as_ref().is_some_and(|s| s.removal_pending) {
+        return Err(MigrateError::GateBlocked("certificate trust removal is pending; retry Remove before setting up HTTPS again".into()));
+    }
 
     let vhosts = all_vhosts(&root);
     let (chosen, left_alone) = select_vhosts(&vhosts, &names)?;
@@ -541,11 +559,19 @@ pub fn apply(opts: ApplyOptions) -> Result<ApplyReport> {
         .map(|rel| root.join("apache").join("conf").join(rel))
         .filter(|p| p.is_file())
         .collect();
-    let mut touched = conf_files.clone();
-    touched.extend([SERVER_CRT, SERVER_KEY, CA_CRT].map(|f| dir.join(f)));
-    let touched_refs: Vec<&Path> = touched.iter().map(|p| p.as_path()).collect();
-    let backup = ApplyBackup::take(work_root, "local-https-apply", &touched_refs)?;
     crate::jobs::check_cancelled()?;
+    let transaction = crate::local_config::Transaction::begin_without_hosts(&root, work_root, &hosts_file)?;
+
+    let mut retired_authorities = previous.as_ref().map(|s| s.retired_authorities.clone()).unwrap_or_default();
+    if let Some(prev) = previous.as_ref() {
+        retired_authorities.push(RetiredAuthority { scope: prev.scope, der: prev.authority_der.clone() });
+    }
+    let state = HttpsState {
+        xampp_root: root.clone(), names: names.clone(), scope: opts.scope, trusted: false,
+        https_port: port, authority_der: hex::encode(&issued.ca_der),
+        authority_sha256: issued.ca_sha256.clone(), server_sha256: issued.server_sha256.clone(),
+        not_after: issued.not_after, applied_at: Utc::now(), removal_pending: false, retired_authorities,
+    };
 
     let result = (|| -> Result<(Vec<String>, Vec<String>)> {
         std::fs::create_dir_all(&dir)?;
@@ -579,54 +605,28 @@ pub fn apply(opts: ApplyOptions) -> Result<ApplyReport> {
         } else {
             Vec::new()
         };
+        save_state(work_root, &state)?;
+        transaction.commit()?;
         Ok((changed, verified))
     })();
     let (changed, verified) = match result {
         Ok(c) => c,
         Err(e) => {
             crate::jobs::report_progress("Putting the previous HTTPS settings back");
-            let restore = backup.restore();
-            let _ = control.stop();
-            let restarted = control.start();
-            return Err(MigrateError::GateBlocked(
-                crate::production_backup::format_after_failed_restore(
-                    e,
-                    restore,
-                    restarted,
-                    "the previous HTTPS settings are back and Apache is running",
-                ),
-            ));
+            return Err(crate::local_config::failed_change(e, transaction.rollback(control.as_ref())));
         }
     };
 
-    let mut state = HttpsState {
-        xampp_root: root.clone(),
-        names: names.clone(),
-        scope: opts.scope,
-        trusted: false,
-        https_port: port,
-        authority_der: hex::encode(&issued.ca_der),
-        authority_sha256: issued.ca_sha256.clone(),
-        server_sha256: issued.server_sha256.clone(),
-        not_after: issued.not_after,
-        applied_at: Utc::now(),
-    };
-    save_state(work_root, &state)?;
-
+    let mut state = state;
     let mut trust_error = None;
-    if !opts.skip_trust {
+    if !opts.skip_trust && transaction.is_outer() {
         crate::jobs::report_progress(&format!("Asking Windows to trust it for {}", opts.scope.describe()));
-        match store::add(opts.scope, store::ROOT_STORE, &issued.ca_der) {
-            Ok(()) => state.trusted = true,
-            Err(e) => trust_error = Some(e.to_string()),
+        match trust(work_root, opts.scope) {
+            Ok(trusted) => state = trusted,
+            Err(e) => { trust_error = Some(e.to_string()); if let Some(saved) = load_state(work_root) { state = saved; } }
         }
-        save_state(work_root, &state)?;
     }
-    let mut previous_removed = false;
-    if let Some(prev) = previous.filter(|p| p.authority_sha256 != state.authority_sha256 && p.trusted) {
-        crate::jobs::report_progress("Removing the previous certificate's authority from Windows");
-        previous_removed = store::remove(prev.scope, store::ROOT_STORE, &prev.authority()).unwrap_or(false);
-    }
+    let previous_removed = previous.is_some() && state.retired_authorities.is_empty();
     let host = verified.first().map(|s| s.as_str()).unwrap_or("localhost");
     Ok(ApplyReport {
         url: if port == 443 { format!("https://{host}/") } else { format!("https://{host}:{port}/") },
@@ -719,13 +719,19 @@ fn check_served(port: u16, authority_der: &[u8], name: &str) -> Result<()> {
 /// Asks Windows again to trust the current certificate (after the answer
 /// was No, or for another scope).
 pub fn trust(work_root: &Path, scope: TrustScope) -> Result<HttpsState> {
+    let _work = crate::safety_io::operation_lock(work_root)?;
+    crate::local_config::ensure_no_pending(work_root)?;
     let mut state = load_state(work_root)
         .ok_or_else(|| MigrateError::GateBlocked("this tool hasn't set up a certificate yet".into()))?;
+    if state.removal_pending {
+        return Err(MigrateError::GateBlocked("certificate removal is pending; retry Remove to finish cleanup".into()));
+    }
     if scope == TrustScope::AllUsers {
         crate::elevation::require_elevated("Trusting the certificate for every account")?;
     }
-    if state.trusted && state.scope != scope {
-        store::remove(state.scope, store::ROOT_STORE, &state.authority())?;
+    if state.scope != scope {
+        state.retired_authorities.push(RetiredAuthority { scope: state.scope, der: state.authority_der.clone() });
+        state.scope = scope;
         state.trusted = false;
         save_state(work_root, &state)?;
     }
@@ -733,7 +739,31 @@ pub fn trust(work_root: &Path, scope: TrustScope) -> Result<HttpsState> {
     state.scope = scope;
     state.trusted = true;
     save_state(work_root, &state)?;
+    cleanup_retired(work_root, &mut state, |scope, der| store::remove(scope, store::ROOT_STORE, der).map(|_| ()))?;
     Ok(state)
+}
+
+fn cleanup_retired(work: &Path, state: &mut HttpsState, mut remove: impl FnMut(TrustScope, &[u8]) -> Result<()>) -> Result<()> {
+    while let Some(old) = state.retired_authorities.last() {
+        let der = hex::decode(&old.der).map_err(|_| MigrateError::GateBlocked("invalid retired certificate identity; preserve the HTTPS state".into()))?;
+        if !(old.scope == state.scope && old.der == state.authority_der && !state.removal_pending) {
+            remove(old.scope, &der)?;
+        }
+        state.retired_authorities.pop();
+        save_state(work, state)?;
+    }
+    Ok(())
+}
+
+fn finish_removal(work: &Path, state: &mut HttpsState, mut remove: impl FnMut(TrustScope, &[u8]) -> Result<()>) -> Result<PathBuf> {
+    // Remove even if the saved trusted flag is false: a process could have
+    // died after adding trust but before updating that flag.
+    remove(state.scope, &state.authority())?;
+    cleanup_retired(work, state, &mut remove)?;
+    let archived = work.join("reports").join(format!("local-https-{:032x}.json", rand::random::<u128>()));
+    crate::safety_io::atomic_write(&archived, &serde_json::to_vec_pretty(state)?)?;
+    std::fs::remove_file(state_path(work))?;
+    Ok(archived)
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -744,7 +774,7 @@ pub struct RemoveReport {
     /// It isn't trusted any more (or never was).
     pub untrusted: bool,
     pub trust_error: Option<String>,
-    pub state_archived_to: PathBuf,
+    pub state_archived_to: Option<PathBuf>,
 }
 
 /// Local domains owns a separate config file. Never delete certificates
@@ -773,9 +803,16 @@ fn ensure_no_local_site_certificate_dependencies(root: &Path) -> Result<()> {
 /// Puts the config lines back, restarts Apache, removes the authority from
 /// Windows and deletes the certificate files.
 pub fn remove(xampp_root: Option<&Path>, work_root: &Path, allow_production_writes: bool) -> Result<RemoveReport> {
-    let state = load_state(work_root)
+    let previous = load_state(work_root);
+    let root = resolve_root(xampp_root.or(previous.as_ref().map(|s| s.xampp_root.as_path())))?;
+    let control = crate::php_update::switch::apache_control(&root, allow_production_writes)?;
+    let _production = crate::safety_io::operation_lock(&root)?;
+    let _work = crate::safety_io::operation_lock(work_root)?;
+    let hosts_file = crate::local_sites::hosts::system_path();
+    let _hosts = crate::safety_io::operation_lock(&hosts_file)?;
+    crate::local_config::recover(&root, work_root, &hosts_file, control.as_ref())?;
+    let mut state = load_state(work_root)
         .ok_or_else(|| MigrateError::GateBlocked("this tool hasn't set up a certificate to remove".into()))?;
-    let root = resolve_root(xampp_root.or(Some(&state.xampp_root)))?;
     if crate::safety_io::normalized(&root)? != crate::safety_io::normalized(&state.xampp_root)? {
         return Err(MigrateError::GateBlocked(format!(
             "the certificate was set up for {}, not {}",
@@ -783,12 +820,9 @@ pub fn remove(xampp_root: Option<&Path>, work_root: &Path, allow_production_writ
             root.display()
         )));
     }
-    if state.trusted && state.scope == TrustScope::AllUsers {
+    if state.scope == TrustScope::AllUsers || state.retired_authorities.iter().any(|a| a.scope == TrustScope::AllUsers) {
         crate::elevation::require_elevated("Removing a certificate trusted for every account")?;
     }
-    let control = crate::php_update::switch::apache_control(&root, allow_production_writes)?;
-    let _production = crate::safety_io::operation_lock(&root)?;
-    let _work = crate::safety_io::operation_lock(work_root)?;
     ensure_no_local_site_certificate_dependencies(&root)?;
     crate::component_swap::ensure_no_full_upgrade_open_for(work_root, "removing HTTPS")?;
     // Removing only takes out what this work folder set up.
@@ -801,9 +835,9 @@ pub fn remove(xampp_root: Option<&Path>, work_root: &Path, allow_production_writ
         .map(|rel| root.join("apache").join("conf").join(rel))
         .filter(|p| p.is_file())
         .collect();
-    let conf_refs: Vec<&Path> = conf_files.iter().map(|p| p.as_path()).collect();
-    let backup = ApplyBackup::take(work_root, "local-https-restore-defaults", &conf_refs)?;
     let mut restored_lines = 0;
+    if !state.removal_pending {
+    let transaction = crate::local_config::Transaction::begin_without_hosts(&root, work_root, &hosts_file)?;
     let result = (|| -> Result<()> {
         for path in &conf_files {
             let (text, n) = apache_conf::restore(&std::fs::read_to_string(path)?, &crt, &key);
@@ -816,41 +850,55 @@ pub fn remove(xampp_root: Option<&Path>, work_root: &Path, allow_production_writ
         control.config_test()?;
         crate::jobs::report_progress(&format!("Restarting {}", control.describe()));
         control.stop()?;
-        control.start()
+        control.start()?;
+        match std::fs::remove_dir_all(cert_dir(&root)) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            result => result?,
+        }
+        state.removal_pending = true;
+        save_state(work_root, &state)?;
+        transaction.commit()
     })();
     if let Err(e) = result {
-        let restore = backup.restore();
-        let _ = control.stop();
-        let _ = control.start();
-        let msg = match restore {
-            Ok(()) => format!("{e}; the HTTPS settings were left as they were"),
-            Err(re) => format!(
-                "{e}; tried to put the previous HTTPS settings back but some files couldn't be restored: {re}"
-            ),
-        };
-        return Err(MigrateError::GateBlocked(msg));
+        return Err(crate::local_config::failed_change(e, transaction.rollback(control.as_ref())));
     }
-    let _ = std::fs::remove_dir_all(cert_dir(&root));
-
-    let (untrusted, trust_error) = if state.trusted {
-        crate::jobs::report_progress("Removing the certificate's authority from Windows");
-        match store::remove(state.scope, store::ROOT_STORE, &state.authority()) {
-            Ok(_) => (true, None),
-            Err(e) => (false, Some(e.to_string())),
-        }
-    } else {
-        (true, None)
+    }
+    let (untrusted, trust_error, archived) = match finish_removal(work_root, &mut state,
+        |scope, der| store::remove(scope, store::ROOT_STORE, der).map(|_| ())) {
+        Ok(archived) => (true, None, Some(archived)),
+        Err(e) => (false, Some(format!("{e}. Removal is still recorded; open Local HTTPS and retry Remove.")), None),
     };
-    let reports = work_root.join("reports");
-    std::fs::create_dir_all(&reports)?;
-    let archived = reports.join(format!("local-https-{}.json", Utc::now().format("%Y%m%d-%H%M%S")));
-    std::fs::rename(state_path(work_root), &archived)?;
     Ok(RemoveReport { restored_lines, was_trusted: state.trusted, untrusted, trust_error, state_archived_to: archived })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_trust_cleanup_survives_reload_and_can_be_retried_without_apache() {
+        let work = std::env::temp_dir().join(format!("https-cleanup-{:016x}", rand::random::<u64>()));
+        let mut state = HttpsState {
+            xampp_root: work.join("xampp"), names: vec!["localhost".into()],
+            scope: TrustScope::CurrentUser, trusted: true, https_port: 443,
+            authority_der: "010203".into(), authority_sha256: "fixture".into(),
+            server_sha256: "fixture".into(), not_after: Utc::now(), applied_at: Utc::now(),
+            removal_pending: true,
+            retired_authorities: vec![RetiredAuthority { scope: TrustScope::AllUsers, der: "040506".into() }],
+        };
+        save_state(&work, &state).unwrap();
+        assert!(finish_removal(&work, &mut state, |_, _| Err(MigrateError::Other("injected store denial".into()))).is_err());
+        let mut reloaded = load_state(&work).unwrap();
+        assert!(reloaded.removal_pending);
+        assert_eq!(reloaded.authority_der, "010203");
+        assert_eq!(reloaded.retired_authorities.len(), 1);
+        let mut removed = Vec::new();
+        let archive = finish_removal(&work, &mut reloaded, |scope, der| { removed.push((scope, der.to_vec())); Ok(()) }).unwrap();
+        assert_eq!(removed, vec![(TrustScope::CurrentUser, vec![1,2,3]), (TrustScope::AllUsers, vec![4,5,6])]);
+        assert!(archive.is_file());
+        assert!(load_state(&work).is_none());
+        std::fs::remove_dir_all(work).unwrap();
+    }
 
     #[test]
     fn a_certificate_apache_no_longer_uses_is_out_of_date() {
@@ -916,6 +964,8 @@ mod tests {
                 server_sha256: String::new(),
                 not_after: chrono::Utc::now(),
                 applied_at: chrono::Utc::now(),
+                removal_pending: false,
+                retired_authorities: Vec::new(),
             },
         )
         .unwrap();

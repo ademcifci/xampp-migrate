@@ -214,6 +214,19 @@ pub fn save_session(session: &mut CutoverWizardSession) -> Result<()> {
     Ok(())
 }
 
+/// Missing state is distinct from unreadable recovery evidence. A usable
+/// previous copy/journal remains a valid recovery source, as in load_session.
+pub fn checked_session(work: &Path) -> Result<Option<CutoverWizardSession>> {
+    let session = load_session(work);
+    let evidence = [session_path(work), session_path(work).with_extension("json.previous"),
+        work.join("cutover-wizard/promote-incomplete.json"),
+        work.join("cutover-wizard/rollback-recovery.json")];
+    if session.is_none() && evidence.iter().any(|p| p.try_exists().unwrap_or(true)) {
+        return Err(MigrateError::GateBlocked("cutover recovery state is unreadable or unsupported; preserve it and recover the upgrade before changing this installation".into()));
+    }
+    Ok(session)
+}
+
 pub fn start_session(
     work_root: PathBuf,
     production_root: PathBuf,
@@ -226,6 +239,10 @@ pub fn start_session(
     crate::safety_io::separate(&work_root, &rollback_root)?;
     let _production = crate::safety_io::operation_lock(&production_root)?;
     let _work = crate::safety_io::operation_lock(&work_root)?;
+    crate::component_swap::ensure_no_full_upgrade_open_for(&work_root, "resetting the cutover session")?;
+    if let Some(previous) = checked_session(&work_root)? {
+        crate::cutover_wizard::clear_stale_promote_marker(&previous)?;
+    }
     if work_root.join("cutover-wizard").join("promote-incomplete.json").exists() {
         return Err(MigrateError::GateBlocked("recover the unfinished promotion before resetting its session".into()));
     }
@@ -233,6 +250,7 @@ pub fn start_session(
         &work_root,
         "start a cutover wizard session",
     )?;
+    crate::component_swap::archive_history(&work_root, &session_path(&work_root))?;
     let mut session = CutoverWizardSession {
         created_at: Utc::now(),
         updated_at: Utc::now(),

@@ -30,6 +30,7 @@ export type SitesStatus = {
   sites: SiteStatus[];
   htdocs_folders: string[];
   out_of_date?: string | null;
+  configuration_recovery_pending?: boolean;
 };
 
 type SiteCheck = {
@@ -88,7 +89,7 @@ export function initSites(host: SitesHost): Sites {
   const app = $("sites-app");
   let status: SitesStatus | null = null;
   let checked: SiteCheck | null = null;
-  let action: "add" | "remove" = "add";
+  let action: "add" | "remove" | "recover" = "add";
   let removing: SiteStatus | null = null;
   /** The person typed the domain, so a new folder doesn't replace it. */
   let domainEdited = false;
@@ -205,6 +206,7 @@ export function initSites(host: SitesHost): Sites {
     $("sites-current").hidden = !s.sites.length;
     $("sites-out-of-date-text").textContent = s.out_of_date ?? "";
     $("sites-out-of-date").hidden = !s.out_of_date;
+    button("sites-recover").hidden = !s.configuration_recovery_pending;
   }
 
   function renderForm(s: SitesStatus) {
@@ -387,6 +389,16 @@ export function initSites(host: SitesHost): Sites {
     await showAuthorize();
   }
 
+  async function openConfirmRecovery() {
+    action = "recover";
+    showPage("confirm", "Restore interrupted changes");
+    $("sites-confirm-lead").textContent = "This restores the saved configuration and restarts Apache.";
+    $("sites-confirm-summary").replaceChildren();
+    listItems($("sites-confirm-steps"), ["Restore Apache's settings and this app's saved site/certificate state.", "Preserve other installations' hosts mappings, test Apache's configuration, and restart Apache."]);
+    button("sites-go").textContent = "Restore interrupted changes";
+    await showAuthorize();
+  }
+
   async function relaunch() {
     const ok = await ask(
       "Restart XAMPP Toolbox as administrator? Windows will ask for permission. You'll type the XAMPP folder again after it restarts.",
@@ -417,7 +429,16 @@ export function initSites(host: SitesHost): Sites {
     }
     field("sites-confirm-path").value = "";
     if (action === "add") await add(typed);
-    else await remove(typed);
+    else if (action === "remove") await remove(typed);
+    else {
+      if (!setBusy(true, "Restoring saved settings…")) return;
+      try {
+        await invoke("https_recover_configuration", { typedPath: typed });
+        setBusy(false);
+        showPage("overview", "Local domains");
+        await load();
+      } catch (e) { setBusy(false); showError(`Couldn't restore the saved settings: ${String(e)}`); }
+    }
   }
 
   async function add(typedPath: string) {
@@ -488,6 +509,7 @@ export function initSites(host: SitesHost): Sites {
     if (!busy) host.changeMode();
   });
   button("sites-recheck").addEventListener("click", guard(load));
+  button("sites-recover").addEventListener("click", guard(openConfirmRecovery));
   ($("sites-folder-pick") as HTMLSelectElement).addEventListener("change", (e) => {
     const value = (e.target as HTMLSelectElement).value;
     if (!value) return;

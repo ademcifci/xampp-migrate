@@ -18,9 +18,18 @@ import { spawn, execSync } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { createServer } from "node:net";
 
 const repoRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-const PORT = 1421;
+// Isolate each run from surviving dev servers and their cached modules.
+const PORT = await new Promise((resolve, reject) => {
+  const probe = createServer();
+  probe.once("error", reject);
+  probe.listen(0, "::1", () => {
+    const port = probe.address().port;
+    probe.close((error) => error ? reject(error) : resolve(port));
+  });
+});
 // vite's dev server binds IPv6 loopback ([::1]) only by default on this
 // machine, not 127.0.0.1 — "localhost" resolves to ::1 first here, so it
 // works; an explicit 127.0.0.1 silently can't connect at all.
@@ -2705,6 +2714,7 @@ async function httpsMock(cmd, args, state) {
       return [];
     case "https_status":
       return {
+        configuration_recovery_pending: !!state.configurationPending,
         xampp_root: "D:\\xampp", error: null, test_instance: false, https_port: 443, blockers: [],
         vhosts: [
           vhost("extra/httpd-ssl.conf", 122, "www.example.com:443", state.state
@@ -2722,6 +2732,9 @@ async function httpsMock(cmd, args, state) {
         state: state.state ?? null,
         trusted_now: !!state.state?.trusted,
       };
+    case "https_recover_configuration":
+      state.configurationPending = false;
+      return true;
     case "https_plan":
       return {
         names: args.names,
@@ -2747,6 +2760,11 @@ async function httpsMock(cmd, args, state) {
       state.state.trusted = true;
       return state.state;
     case "https_remove":
+      if (state.failRemovalOnce) {
+        state.failRemovalOnce = false;
+        state.state.removal_pending = true;
+        return { restored_lines: 4, was_trusted: true, untrusted: false, trust_error: "store access denied; retry Remove", state_archived_to: null };
+      }
       state.state = null;
       return { restored_lines: 4, was_trusted: true, untrusted: true, trust_error: null, state_archived_to: "x" };
     default:
@@ -3018,11 +3036,16 @@ async function sitesMock(cmd, args, state) {
       return [];
     case "sites_status":
       return {
+        configuration_recovery_pending: !!state.configurationPending,
+        out_of_date: state.configurationPending ? "An interrupted configuration change needs restoration." : null,
         xampp_root: "D:\\xampp", error: null, test_instance: false, http_port: 80, https_port: 443,
         https_blockers: [], certificate_set_up: false,
         sites: state.sites ?? [],
         htdocs_folders: ["D:\\xampp\\htdocs\\blog", "D:\\xampp\\htdocs\\My Site", "D:\\xampp\\htdocs\\wp"],
       };
+    case "https_recover_configuration":
+      state.configurationPending = false;
+      return true;
     case "sites_check": {
       const findings = [];
       if (args.domain === "mysite.test") findings.push({ level: "blocker", message: "Apache already has a site for mysite.test." });
@@ -3049,6 +3072,60 @@ async function sitesMock(cmd, args, state) {
     default:
       return null;
   }
+}
+
+async function testLocalConfigurationRecovery(browser) {
+  console.log("Local configuration recovery: typed confirmation, restore, and failed trust cleanup");
+  for (const mode of ["https", "sites"]) {
+    const page = await browser.newPage({ viewport: { width: 1000, height: 900 } });
+    await withMockedTauri(page, mode === "https" ? httpsMock : sitesMock, { configurationPending: true, elevated: true });
+    await page.goto(BASE_URL, { waitUntil: "networkidle" });
+    await page.waitForTimeout(300);
+    await page.click(`#mode-${mode}`);
+    await page.waitForTimeout(300);
+    const recoveryVisible = await page.isVisible(`#${mode}-recover`);
+    check(`${mode}: recovery is available without an existing setup`, recoveryVisible);
+    if (!recoveryVisible) {
+      throw new Error("configuration recovery control is not visible");
+    }
+    await page.click(`#${mode}-recover`);
+    await page.waitForTimeout(200);
+    await page.fill(`#${mode}-confirm-path`, "D:\\wrong");
+    await page.click(`#${mode}-go`);
+    check(`${mode}: wrong folder cannot restore`, !(await page.evaluate(() => window.__mockState.calls.some(c => c.cmd === "https_recover_configuration"))));
+    await page.fill(`#${mode}-confirm-path`, "D:\\xampp");
+    await page.click(`#${mode}-go`);
+    await page.waitForTimeout(300);
+    check(`${mode}: recovery passes the typed folder`, await page.evaluate(() => window.__mockState.calls.some(c => c.cmd === "https_recover_configuration" && c.args.typedPath === "D:\\xampp")));
+    check(`${mode}: recovery disappears after restoration`, await page.isHidden(`#${mode}-recover`));
+    await page.close();
+  }
+  const page = await browser.newPage({ viewport: { width: 1000, height: 900 } });
+  await withMockedTauri(page, httpsMock, { elevated: true, failRemovalOnce: true, state: {
+    xampp_root: "D:\\xampp", names: ["localhost"], scope: "current_user", trusted: true,
+    https_port: 443, not_after: "2027-12-01T00:00:00Z", applied_at: "2026-11-02T00:00:00Z",
+  }});
+  await page.goto(BASE_URL, { waitUntil: "networkidle" });
+  await page.waitForTimeout(300);
+  await page.click("#mode-https");
+  await page.waitForTimeout(300);
+  await page.click("#https-remove");
+  await page.waitForTimeout(200);
+  await page.fill("#https-confirm-path", "D:\\xampp");
+  await page.click("#https-go");
+  await page.waitForTimeout(300);
+  check("trust failure is reported as pending cleanup", (await page.textContent("#https-title")) === "Certificate cleanup pending");
+  await page.click("#https-done-back");
+  await page.waitForTimeout(300);
+  check("pending trust cleanup keeps Remove available", await page.isVisible("#https-remove"));
+  check("pending removal hides re-trust and new setup", await page.isHidden("#https-trust-current") && await page.isHidden("#https-to-confirm"));
+  await page.click("#https-remove");
+  await page.waitForTimeout(200);
+  await page.fill("#https-confirm-path", "D:\\xampp");
+  await page.click("#https-go");
+  await page.waitForTimeout(300);
+  check("cleanup retry completes removal", (await page.textContent("#https-done-lead")).includes("no longer trusts"));
+  await page.close();
 }
 
 async function testSites(browser) {
@@ -3212,18 +3289,10 @@ async function testWorkRootLockFooter(browser) {
 
 async function main() {
   console.log(`Starting vite dev server on port ${PORT}...`);
-  // `npm run dev` (not `npx vite`) so this resolves the project's own
-  // pinned vite (package.json devDependencies), not whatever version npx
-  // happens to have cached globally — those can disagree in ways that
-  // matter: a globally-cached newer major was unreachable here even
-  // though it logged "ready". A single command string with shell:true
-  // (not an args array) — Node warns (and future versions may refuse)
-  // passing an argv array through a shell, since the shell re-parses each
-  // element without re-escaping it.
-  const vite = spawn(`npm run dev -- --port ${PORT} --strictPort`, {
+  // Own the pinned Vite process directly, rather than an npm/cmd wrapper.
+  const vite = spawn(process.execPath, [path.join(repoRoot, "node_modules", "vite", "bin", "vite.js"), "--port", String(PORT), "--strictPort"], {
     cwd: repoRoot,
     stdio: ["ignore", "pipe", "pipe"],
-    shell: true,
   });
   let viteOutput = "";
   vite.stdout?.on("data", (d) => (viteOutput += d.toString()));
@@ -3240,6 +3309,9 @@ async function main() {
       process.env.XM_TEST_CHROMIUM_PATH ? { executablePath: process.env.XM_TEST_CHROMIUM_PATH } : {},
     );
     try {
+      if (process.env.XM_TEST_SCENARIO === "local-recovery") {
+        await testLocalConfigurationRecovery(browser);
+      } else {
       await testPersistentDiagnostics(browser);
       await testFirstLaunchWithoutXamppRoot(browser);
       await testElevatedRelaunchNotice(browser);
@@ -3275,19 +3347,24 @@ async function main() {
       await testPhpUpdateStopsAndRecovery(browser);
       await testHttps(browser);
       await testSites(browser);
+      await testLocalConfigurationRecovery(browser);
       await testRecoveryCopy(browser);
+      }
     } finally {
       await browser.close();
     }
   } finally {
-    // vite.kill() alone only signals the shell:true wrapper process, not
-    // the actual vite/node process it spawned underneath — that survives
-    // and keeps the port bound for the next run. /T kills that whole tree.
+    // Stop Vite and its esbuild child. Also close the pipe handles: a
+    // surviving descendant must not keep a completed test runner alive.
     try {
       execSync(`taskkill /PID ${vite.pid} /T /F`, { stdio: "ignore" });
     } catch {
       // already exited
     }
+    vite.kill();
+    vite.stdout?.destroy();
+    vite.stderr?.destroy();
+    vite.unref();
   }
 
   if (failures > 0) {

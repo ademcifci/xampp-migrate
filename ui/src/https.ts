@@ -37,6 +37,8 @@ type HttpsState = {
   https_port: number;
   not_after: string;
   applied_at: string;
+  removal_pending?: boolean;
+  retired_authorities?: unknown[];
 };
 
 export type HttpsStatus = {
@@ -50,6 +52,7 @@ export type HttpsStatus = {
   state: HttpsState | null;
   trusted_now: boolean;
   out_of_date?: string | null;
+  configuration_recovery_pending?: boolean;
 };
 
 type HttpsPlan = { names: string[]; changed: string[]; left_alone: string[] };
@@ -87,7 +90,7 @@ export type Https = {
 };
 
 type PageId = "overview" | "confirm" | "done";
-type Action = "apply" | "remove";
+type Action = "apply" | "remove" | "recover";
 
 const APP_TITLE = "XAMPP Toolbox";
 const SCOPE_TEXT: Record<TrustScope, string> = {
@@ -122,7 +125,7 @@ export function initHttps(host: HttpsHost): Https {
 
   const TITLES: Record<PageId, () => string> = {
     overview: () => "Local HTTPS",
-    confirm: () => (action === "apply" ? "Ready to set up HTTPS" : "Ready to remove the certificate"),
+    confirm: () => (action === "apply" ? "Ready to set up HTTPS" : action === "recover" ? "Restore interrupted changes" : "Ready to remove the certificate"),
     done: () => (action === "apply" ? "HTTPS set up" : "Certificate removed"),
   };
 
@@ -285,7 +288,7 @@ export function initHttps(host: HttpsHost): Https {
         ...p.left_alone.map((c) => `Left as it is: ${c}`),
       ]);
       $("https-preview-status").textContent = `${p.changed.length} HTTPS site(s) would use the new certificate.`;
-      button("https-to-confirm").hidden = !!status?.blockers.length;
+      button("https-to-confirm").hidden = !!status?.blockers.length || !!status?.state?.removal_pending;
     } catch (e) {
       if (seq !== planSeq) return;
       plan = null;
@@ -296,19 +299,22 @@ export function initHttps(host: HttpsHost): Https {
   }
 
   function renderOverview(s: HttpsStatus) {
+    $("https-recovery").hidden = !s.configuration_recovery_pending;
     $("https-blockers").hidden = !s.blockers.length;
     listItems($("https-blocker-list"), s.blockers);
 
     const st = s.state;
     $("https-current").hidden = !st;
     if (st) {
-      $("https-current-text").textContent =
+      $("https-current-text").textContent = st.removal_pending
+        ? "Apache's previous HTTPS settings are back. Certificate trust cleanup is pending; choose Remove again to finish it."
+        :
         `Set up by this app on ${day(st.applied_at)} for ${st.names.join(", ")}, valid until ${day(st.not_after)}. ` +
         (s.trusted_now
           ? `Trusted for ${SCOPE_TEXT[st.scope]}.`
           : "Windows doesn't trust it yet, so browsers still warn.") +
         " Setting it up again below makes a new certificate (renews it).";
-      button("https-trust-current").hidden = s.trusted_now;
+      button("https-trust-current").hidden = !!st.removal_pending || (s.trusted_now && !st.retired_authorities?.length);
       $("https-out-of-date").textContent = s.out_of_date ?? "";
       $("https-out-of-date").hidden = !s.out_of_date;
     }
@@ -426,6 +432,10 @@ export function initHttps(host: HttpsHost): Https {
       );
       if (s.state?.trusted) steps.push("Remove the previous certificate's authority from Windows.");
       button("https-go").textContent = "Set up HTTPS";
+    } else if (next === "recover") {
+      $("https-confirm-lead").textContent = "This restores the saved configuration and restarts Apache.";
+      steps.push("Restore the configuration and management state saved before the interrupted change.", "Preserve other installations' hosts mappings, test Apache's configuration, and restart Apache.");
+      button("https-go").textContent = "Restore interrupted changes";
     } else {
       $("https-confirm-lead").textContent = "This puts Apache's previous HTTPS settings back and restarts Apache.";
       summaryRow(dl, "Certificate for", s.state!.names.join(", "));
@@ -487,7 +497,16 @@ export function initHttps(host: HttpsHost): Https {
     }
     field("https-confirm-path").value = "";
     if (action === "apply") await apply(typed);
-    else await remove(typed);
+    else if (action === "remove") await remove(typed);
+    else {
+      if (!setBusy(true, "Restoring saved settings…")) return;
+      try {
+        await invoke("https_recover_configuration", { typedPath: typed });
+        setBusy(false);
+        showPage("overview");
+        await load();
+      } catch (e) { setBusy(false); showError(`Couldn't restore the saved settings: ${String(e)}`); }
+    }
   }
 
   async function apply(typedPath: string) {
@@ -511,12 +530,12 @@ export function initHttps(host: HttpsHost): Https {
     $("https-done-lead").textContent = report.trusted
       ? `Done. Apache serves the new certificate, and Windows trusts it for ${SCOPE_TEXT[report.scope]}.`
       : "Apache is serving the new certificate, but Windows doesn't trust it yet, so browsers will still show a security warning.";
-    $("https-done-trust").hidden = report.trusted;
+    $("https-done-trust").hidden = report.trusted && !report.trust_error;
     const trustDetail = report.trust_error?.trim()
       ? report.trust_error
       : "Choose “Ask Windows to trust it” below, or restart as administrator if trust for all accounts was blocked.";
     $("https-done-trust-text").textContent = trustDetail;
-    if (!report.trusted) {
+    if (!report.trusted || report.trust_error) {
       reportAppError(`HTTPS is active but not trusted by Windows: ${trustDetail}`);
     }
     $("https-done-next").hidden = false;
@@ -543,6 +562,7 @@ export function initHttps(host: HttpsHost): Https {
     const dl = $("https-done-summary");
     dl.replaceChildren();
     summaryRow(dl, "Settings lines put back", String(report.restored_lines));
+    if (!report.untrusted) $("https-title").textContent = "Certificate cleanup pending";
     $("https-done-lead").textContent = report.trust_error
       ? `Apache's previous HTTPS settings are back, but Windows still trusts the certificate: ${report.trust_error}`
       : report.was_trusted
@@ -596,6 +616,7 @@ export function initHttps(host: HttpsHost): Https {
   for (const id of ["https-scope-user", "https-scope-all"]) field(id).addEventListener("change", guard(refreshPlan));
   button("https-to-confirm").addEventListener("click", guard(() => openConfirm("apply")));
   button("https-remove").addEventListener("click", guard(() => openConfirm("remove")));
+  button("https-recover").addEventListener("click", guard(() => openConfirm("recover")));
   button("https-trust-current").addEventListener("click", guard(() => trustAgain("overview")));
   button("https-trust-again").addEventListener("click", guard(() => trustAgain("done")));
   button("https-relaunch").addEventListener("click", guard(relaunch));

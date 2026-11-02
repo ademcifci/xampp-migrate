@@ -20,6 +20,7 @@ pub mod hash;
 pub mod health;
 pub mod local_https;
 pub mod local_sites;
+pub mod local_config;
 pub mod jobs;
 pub mod manifest;
 pub mod mariadb_update;

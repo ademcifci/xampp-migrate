@@ -399,13 +399,7 @@ pub fn probe_http(targets: &[HttpProbeTarget]) -> Vec<HttpProbe> {
                 Ok(resp) => {
                     let status = Some(resp.status().as_u16());
                     let body_match = t.body_contains.as_ref().map(|needle| {
-                        match resp.bytes() {
-                            Ok(bytes) => {
-                                let n = bytes.len().min(MAX_HTTP_BODY_BYTES);
-                                String::from_utf8_lossy(&bytes[..n]).contains(needle.as_str())
-                            }
-                            Err(_) => false,
-                        }
+                        bounded_body_contains(resp, needle).unwrap_or(false)
                     });
                     HttpProbe {
                         url: t.url.clone(),
@@ -427,6 +421,56 @@ pub fn probe_http(targets: &[HttpProbeTarget]) -> Vec<HttpProbe> {
             }
         })
         .collect()
+}
+
+/// Search only the bounded prefix. The reader never buffers the remainder,
+/// including for responses without Content-Length (chunked transfer).
+fn bounded_body_contains(reader: impl Read, needle: &str) -> std::io::Result<bool> {
+    let mut bytes = Vec::new();
+    reader.take(MAX_HTTP_BODY_BYTES as u64).read_to_end(&mut bytes)?;
+    Ok(String::from_utf8_lossy(&bytes).contains(needle))
+}
+
+#[cfg(test)]
+mod bounded_tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn a_reader_is_never_consumed_past_the_body_limit() {
+        let mut reader = std::io::Cursor::new(vec![b'x'; MAX_HTTP_BODY_BYTES * 4]);
+        assert!(!bounded_body_contains(&mut reader, "absent").unwrap());
+        assert_eq!(reader.position(), MAX_HTTP_BODY_BYTES as u64);
+    }
+
+    #[test]
+    fn content_length_and_chunked_responses_search_only_the_bounded_prefix() {
+        for chunked in [false, true] {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}/", listener.local_addr().unwrap());
+            let server = std::thread::spawn(move || {
+                let (mut socket, _) = listener.accept().unwrap();
+                socket.set_write_timeout(Some(Duration::from_secs(5))).unwrap();
+                let mut request = [0; 2048];
+                let _ = socket.read(&mut request);
+                let mut body = vec![b'x'; MAX_HTTP_BODY_BYTES * 2];
+                body[..6].copy_from_slice(b"needle");
+                if chunked {
+                    let _ = socket.write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n");
+                    for chunk in body.chunks(4096) {
+                        if write!(socket, "{:x}\r\n", chunk.len()).and_then(|_| socket.write_all(chunk)).and_then(|_| socket.write_all(b"\r\n")).is_err() { break; }
+                    }
+                    let _ = socket.write_all(b"0\r\n\r\n");
+                } else {
+                    let _ = write!(socket, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                    let _ = socket.write_all(&body);
+                }
+            });
+            let response = reqwest::blocking::get(&url).unwrap();
+            assert!(bounded_body_contains(response, "needle").unwrap());
+            server.join().unwrap();
+        }
+    }
 }
 
 /// MariaDB sends a handshake (or an error packet) as soon as a client connects.
