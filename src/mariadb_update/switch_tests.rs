@@ -1,6 +1,13 @@
 use super::*;
 use std::cell::RefCell;
 
+// The fixture binaries contain text; the production entry point reads mysqld's
+// version, while these tests exercise the same locked finalization with the
+// fixture's version provider.
+fn finalize(root: Option<&Path>, work: &Path, delete: bool) -> Result<FinalizeReport> {
+    finalize_with_version(root, work, delete, &|root| std::fs::read_to_string(root.join("mysql/VERSION")).ok())
+}
+
 /// Records what rollback asks of the server.
 #[derive(Default)]
 struct FakeDb {
@@ -241,4 +248,95 @@ fn partial_backup_manifest_is_not_reused() {
         notes: vec![],
     };
     assert!(!backup_covers_install(&manifest, &expected));
+}
+
+#[test]
+fn compatibility_dump_changes_only_collation_syntax_and_preserves_raw_data() {
+    let f = Fixture::new();
+    let full = f.work.join("full.sql");
+    let old = f.work.join("compatible.sql");
+    let original = b"-- COLLATE=utf8mb4_uca1400_ai_ci\r\n\
+        /* COLLATE utf8mb4_uca1400_ai_ci\n still a comment */\n\
+        CREATE TABLE `utf8mb4_uca1400_ai_ci` (`value` text) COLLATE\n = UTF8MB4_UCA1400_AI_CI;\r\n\
+        INSERT INTO `t` VALUES ('utf8mb4_uca1400_ai_ci'), ('COLLATE=utf8mb4_uca1400_ai_ci'),\n\
+        ('a:1:{s:4:\"test\";s:21:\"utf8mb4_uca1400_ai_ci\";}'),\n\
+        ('multiline\nCOLLATE=utf8mb4_uca1400_ai_ci'),\n\
+        ('escaped \\' COLLATE=utf8mb4_uca1400_ai_ci'),\n\
+        ('doubled '' COLLATE=utf8mb4_uca1400_ai_ci'),\n\
+        ('raw \xff COLLATE=utf8mb4_uca1400_ai_ci');\n\
+        ALTER TABLE `t` COLLATE utf8mb3_uca1400_as_cs;\n\
+        # COLLATE=utf8mb4_uca1400_ai_ci\n\
+        INSERT INTO `t` VALUES ('no final newline');";
+    std::fs::write(&full, original).unwrap();
+    write_dump_for_old_version(&full, &old).unwrap();
+    let expected = original.windows(b"UTF8MB4_UCA1400_AI_CI".len()).position(|w| w == b"UTF8MB4_UCA1400_AI_CI").unwrap();
+    let mut bytes = original.to_vec();
+    bytes.splice(expected..expected + b"UTF8MB4_UCA1400_AI_CI".len(), b"UTF8MB4_unicode_520_ci".iter().copied());
+    let second = bytes.windows(b"utf8mb3_uca1400_as_cs".len()).position(|w| w == b"utf8mb3_uca1400_as_cs").unwrap();
+    bytes.splice(second..second + b"utf8mb3_uca1400_as_cs".len(), b"utf8mb3_unicode_520_ci".iter().copied());
+    assert_eq!(std::fs::read(old).unwrap(), bytes);
+    assert_eq!(std::fs::read(full).unwrap(), original, "the original recovery dump is never modified");
+}
+
+#[test]
+fn compatibility_dump_converts_executable_schema_comments_but_preserves_their_literals() {
+    let f = Fixture::new();
+    let from = f.work.join("schema.sql");
+    let to = f.work.join("compatible.sql");
+    let original = b"CREATE DATABASE /*!32312 IF NOT EXISTS*/ `shop` /*!40100 DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_uca1400_ai_ci */;\n\
+        /*M!100100 ALTER TABLE `t` COLLATE\n utf8mb3_uca1400_as_cs */;\n\
+        /*!40101 SET @literal='COLLATE utf8mb4_uca1400_ai_ci' */;\n";
+    let expected = b"CREATE DATABASE /*!32312 IF NOT EXISTS*/ `shop` /*!40100 DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_520_ci */;\n\
+        /*M!100100 ALTER TABLE `t` COLLATE\n utf8mb3_unicode_520_ci */;\n\
+        /*!40101 SET @literal='COLLATE utf8mb4_uca1400_ai_ci' */;\n";
+    std::fs::write(&from, original).unwrap();
+    write_dump_for_old_version(&from, &to).unwrap();
+    assert_eq!(std::fs::read(to).unwrap(), expected);
+}
+
+#[test]
+fn finalization_refuses_other_installs_and_changed_live_mariadb_without_archiving() {
+    let f = Fixture::new();
+    f.mysql_folder("mysql", "10.11.19", "upgraded");
+    f.mysql_folder("mysql-previous-10.4.32", "10.4.32", "original");
+    for dir in ["apache", "php", "htdocs"] { std::fs::create_dir_all(f.root.join(dir)).unwrap(); }
+    let other = f.base.join("other-install");
+    for dir in ["apache", "mysql", "php", "htdocs"] { std::fs::create_dir_all(other.join(dir)).unwrap(); }
+    let mut journal = f.journal(SwitchStep::Switched);
+    journal.save(&f.work).unwrap();
+    assert!(finalize(Some(&other), &f.work, true).unwrap_err().to_string().contains("different XAMPP"));
+    assert!(journal_path(&f.work).exists() && journal.previous_dir.exists());
+    std::fs::write(f.root.join("mysql/VERSION"), "11.8.9").unwrap();
+    assert!(finalize(Some(&f.root), &f.work, true).unwrap_err().to_string().contains("does not match"));
+    assert!(journal_path(&f.work).exists() && journal.previous_dir.exists());
+}
+
+#[test]
+fn backup_reuse_checks_every_sql_file_not_just_the_manifest() {
+    use crate::discover::XamppInstall;
+    use crate::manifest::DatabaseExportRecord;
+    let f = Fixture::new();
+    std::fs::create_dir_all(&f.root).unwrap();
+    let backup = f.work.join("backup");
+    std::fs::create_dir_all(backup.join("sql")).unwrap();
+    let sql = backup.join("sql/db.sql");
+    let contents = b"CREATE DATABASE `shop`;\n";
+    std::fs::write(&sql, contents).unwrap();
+    let manifest = BackupManifest {
+        schema_version: BackupManifest::SCHEMA_VERSION, created_at: Utc::now(), xampp_root: f.root.clone(),
+        install_snapshot: XamppInstall { root: f.root.clone(), apache: None, mysql: None, php: None,
+            htdocs: f.root.join("htdocs"), services: vec![], detected_databases: vec!["shop".into()], database_discovery_error: None },
+        databases: vec![DatabaseExportRecord { name: "shop".into(), sql_file: PathBuf::from("sql/db.sql"),
+            bytes: contents.len() as u64, sha256: crate::hash::sha256_bytes(contents), success: true, error: None }],
+        excluded_databases: vec![], file_copy: None, notes: vec![],
+    };
+    manifest.save(&backup).unwrap();
+    let expected = ["shop".to_string()].into_iter().collect();
+    assert!(reusable_backup(&backup, &f.root, &expected));
+    for corrupt in [b"x".to_vec(), vec![b'x'; contents.len()]] {
+        std::fs::write(&sql, corrupt).unwrap();
+        assert!(!reusable_backup(&backup, &f.root, &expected));
+    }
+    std::fs::remove_file(&sql).unwrap();
+    assert!(!reusable_backup(&backup, &f.root, &expected));
 }

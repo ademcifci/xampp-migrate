@@ -226,7 +226,9 @@ fn drive(run: &mut AutopilotRun, ctx: &WizardContext, exec: &dyn CutoverExecutor
             rec.status = TaskStatus::Running;
             rec.started_at = Some(Utc::now());
         }
-        save_run(run)?;
+        if let Err(e) = save_run(run) {
+            return fail(run, task, e, ctx, exec);
+        }
         crate::jobs::report_progress(task.title());
 
         let step = task.wizard_step();
@@ -258,7 +260,9 @@ fn drive(run: &mut AutopilotRun, ctx: &WizardContext, exec: &dyn CutoverExecutor
                 rec.status = if report.skipped { TaskStatus::Skipped } else { TaskStatus::Done };
                 rec.finished_at = Some(Utc::now());
                 rec.message = report.summary;
-                save_run(run)?;
+                if let Err(e) = save_run(run) {
+                    return fail(run, task, e, ctx, exec);
+                }
             }
             Err(e) => return fail(run, task, e, ctx, exec),
         }
@@ -266,7 +270,9 @@ fn drive(run: &mut AutopilotRun, ctx: &WizardContext, exec: &dyn CutoverExecutor
     let c = cutover(run)?;
     c.state = CutoverState::Completed;
     c.finished_at = Some(Utc::now());
-    save_run(run)?;
+    if let Err(e) = save_run(run) {
+        return fail(run, CutoverTask::Complete, e, ctx, exec);
+    }
     Ok(())
 }
 
@@ -281,6 +287,7 @@ fn fail(
     ctx: &WizardContext,
     exec: &dyn CutoverExecutor,
 ) -> Result<()> {
+    let mut recovery_errors = Vec::new();
     let passed = cutover(run)?.point_of_no_return_passed;
     let cancelled = !passed && (matches!(error, MigrateError::Cancelled) || crate::jobs::cancel_requested());
     let rehearsal = cutover(run)?.rehearsal;
@@ -308,17 +315,32 @@ fn fail(
     // reporting, so the failure costs as little downtime as possible.
     let stop_attempted = cutover(run)?.record(CutoverTask::StopProductionServices).status != TaskStatus::Pending;
     if !passed && !rehearsal && stop_attempted {
-        save_run(run)?;
+        let recovered_state = cutover(run)?.state;
+        // A crash during the restart must still offer recovery on launch.
+        cutover(run)?.state = CutoverState::Interrupted;
+        persist_recovery(run, &mut recovery_errors);
         crate::jobs::report_progress("Starting Apache and MariaDB again");
-        let note = restart_note(run, exec);
-        cutover(run)?.services_note = note;
+        match restart_production(run, exec) {
+            Ok(note) => {
+                let c = cutover(run)?;
+                c.services_note = note;
+                c.state = recovered_state;
+            }
+            Err(e) => {
+                let c = cutover(run)?;
+                c.services_note = e.to_string();
+                c.state = CutoverState::Interrupted;
+                recovery_errors.push(e.to_string());
+            }
+        }
     }
-    save_run(run)?;
+    persist_recovery(run, &mut recovery_errors);
     if passed && !rehearsal && cutover(run)?.auto_rollback {
         let skip = site_only && !cutover(run)?.rollback_on_http_regression;
         if !skip {
             if let Err(rollback_err) = roll_back(run, ctx, exec, true) {
-                let note = format!("Automatic rollback also failed: {rollback_err}");
+                let note = format!("Automatic rollback reported an error: {rollback_err}");
+                recovery_errors.push(note.clone());
                 if let Some(rb) = cutover(run)?.rollback.as_mut() {
                     rb.message = if rb.message.is_empty() {
                         note
@@ -326,21 +348,33 @@ fn fail(
                         format!("{}; {}", rb.message, note)
                     };
                 }
-                save_run(run)?;
+                persist_recovery(run, &mut recovery_errors);
             }
         }
     }
-    Err(if cancelled { MigrateError::Cancelled } else { error })
+    Err(with_recovery_errors(if cancelled { MigrateError::Cancelled } else { error }, recovery_errors))
 }
 
-fn restart_note(run: &AutopilotRun, exec: &dyn CutoverExecutor) -> String {
-    match crate::jobs::uncancellable(|| exec.restart_production(run)) {
-        Ok(summary) => summary,
-        Err(e) => format!(
-            "Apache and MariaDB could not be confirmed running again ({e}). Start them from the \
-             XAMPP Control Panel or Windows Services."
-        ),
+/// Status persistence must never prevent restoring a stopped installation.
+fn persist_recovery(run: &mut AutopilotRun, errors: &mut Vec<String>) {
+    if let Err(e) = save_run(run) {
+        let message = format!("couldn't save recovery status: {e}");
+        if !errors.contains(&message) { errors.push(message); }
     }
+}
+
+fn with_recovery_errors(error: MigrateError, errors: Vec<String>) -> MigrateError {
+    if errors.is_empty() { error }
+    else { MigrateError::Other(format!("{error}; {}", errors.join("; "))) }
+}
+
+fn restart_production(run: &AutopilotRun, exec: &dyn CutoverExecutor) -> Result<String> {
+    crate::jobs::uncancellable(|| exec.restart_production(run)).map_err(|e| {
+        MigrateError::Other(format!(
+            "Apache and MariaDB could not be confirmed running again ({e}). Start them from the \
+             XAMPP Control Panel or Windows Services, or retry recovery."
+        ))
+    })
 }
 
 /// Puts the old install back (wizard Rollback production), then checks the
@@ -355,7 +389,8 @@ fn roll_back(run: &mut AutopilotRun, ctx: &WizardContext, exec: &dyn CutoverExec
         health: String::new(),
         displaced: None,
     });
-    save_run(run)?;
+    let mut persistence_errors = Vec::new();
+    persist_recovery(run, &mut persistence_errors);
     crate::jobs::report_progress(ROLLBACK_TITLE);
     let snapshot = run.clone();
     let result = crate::jobs::uncancellable(|| exec.run_step(WizardStepId::RollbackProduction, &snapshot, ctx))
@@ -383,8 +418,9 @@ fn roll_back(run: &mut AutopilotRun, ctx: &WizardContext, exec: &dyn CutoverExec
             rb.message = report.summary;
             rb.health = health;
             rb.displaced = report.report_path;
-            save_run(run)?;
-            Ok(())
+            persist_recovery(run, &mut persistence_errors);
+            if persistence_errors.is_empty() { Ok(()) }
+            else { Err(MigrateError::Other(format!("production was restored; {}", persistence_errors.join("; ")))) }
         }
         Err(e) => {
             let c = cutover(run)?;
@@ -395,8 +431,8 @@ fn roll_back(run: &mut AutopilotRun, ctx: &WizardContext, exec: &dyn CutoverExec
             rb.status = TaskStatus::Failed;
             rb.finished_at = Some(Utc::now());
             rb.message = e.to_string();
-            save_run(run)?;
-            Err(e)
+            persist_recovery(run, &mut persistence_errors);
+            Err(with_recovery_errors(e, persistence_errors))
         }
     }
 }
@@ -443,7 +479,17 @@ pub fn recover_with(
         return Ok(RecoverOutcome::RolledBack);
     }
     crate::jobs::report_progress("Starting Apache and MariaDB again");
-    let note = restart_note(&run, exec);
+    let note = match restart_production(&run, exec) {
+        Ok(note) => note,
+        Err(e) => {
+            let c = cutover(&mut run)?;
+            c.state = CutoverState::Interrupted;
+            c.services_note = e.to_string();
+            let mut errors = Vec::new();
+            persist_recovery(&mut run, &mut errors);
+            return Err(with_recovery_errors(e, errors));
+        }
+    };
     if let Some(session) = load_session(work_root) {
         crate::cutover_wizard::clear_stale_promote_marker(&session)?;
     }
@@ -510,6 +556,14 @@ pub fn finalize_with(
     if !done {
         return Err(MigrateError::GateBlocked("only a finished upgrade can be finalized".into()));
     }
+    let mut session = load_session(work_root).filter(|s| {
+        s.production_root == run.inputs.production_root
+            && s.rollback_root == run.inputs.rollback_root
+            && s.promote_live_completed
+    }).ok_or_else(|| MigrateError::GateBlocked(
+        "the finished upgrade's cutover session is missing, unreadable or does not match; recover its session before finalizing".into()
+    ))?;
+    let mut delete_path = None;
     if delete_old_install {
         let typed = typed_production_path.ok_or_else(|| {
             MigrateError::GateBlocked(
@@ -555,20 +609,19 @@ pub fn finalize_with(
                     old.display()
                 )));
             }
-            crate::jobs::report_progress("Deleting the old install");
-            std::fs::remove_dir_all(&old)?;
+            delete_path = Some(old);
         }
-        cutover(&mut run)?.old_install_deleted = true;
     }
+    // Accepted: Rollback production (Advanced mode) must not put the old
+    // install back over later changes. Persist this before unlocking them.
+    crate::cutover_wizard::accept_promoted_install(&mut session)?;
+    if let Some(old) = delete_path {
+        crate::jobs::report_progress("Deleting the old install");
+        std::fs::remove_dir_all(old)?;
+    }
+    if delete_old_install { cutover(&mut run)?.old_install_deleted = true; }
     cutover(&mut run)?.finalized_at = Some(Utc::now());
     save_run(&mut run)?;
-    // Accepted: Rollback production (Advanced mode) must not put the old
-    // install back over whatever changes once components are unlocked.
-    if let Some(mut session) = load_session(&run.inputs.work_root).filter(|s| {
-        s.production_root == run.inputs.production_root && s.rollback_root == run.inputs.rollback_root
-    }) {
-        crate::cutover_wizard::accept_promoted_install(&mut session)?;
-    }
     Ok(())
 }
 
@@ -709,6 +762,11 @@ mod tests {
         fail_rollback: Cell<bool>,
         /// The health check fails this way: `Some(http_only)`.
         health_failure: Cell<Option<bool>>,
+        fail_restart: Cell<bool>,
+        #[cfg(windows)]
+        fail_persist_at: Cell<Option<WizardStepId>>,
+        #[cfg(windows)]
+        persistence_lock: RefCell<Option<std::fs::File>>,
     }
 
     impl CutoverExecutor for FakeExecutor {
@@ -721,11 +779,20 @@ mod tests {
         }
         fn run_step(&self, step: WizardStepId, _run: &AutopilotRun, ctx: &WizardContext) -> Result<StepRunReport> {
             self.calls.borrow_mut().push(step);
+            #[cfg(windows)]
+            if self.fail_persist_at.get() == Some(step) {
+                use std::os::windows::fs::OpenOptionsExt;
+                *self.persistence_lock.borrow_mut() = Some(std::fs::OpenOptions::new()
+                    .read(true).share_mode(1).open(crate::autopilot::run_path(&_run.inputs.work_root)).unwrap());
+            }
             if self.cancel_at.get() == Some(step) {
                 self.cancel_flag.borrow().as_ref().unwrap().store(true, Ordering::SeqCst);
             }
             if step == WizardStepId::PromoteTree && self.promote_renames.get() {
                 self.renamed.set(true);
+                let mut session = load_session(&_run.inputs.work_root).unwrap();
+                session.promote_live_completed = true;
+                crate::cutover_wizard::save_session(&mut session)?;
             }
             if let Some(http_only) = self.health_failure.get().filter(|_| step == WizardStepId::HealthCheck) {
                 return Err(MigrateError::HealthCheckFailed { http_only, message: "sites got worse".into() });
@@ -735,6 +802,12 @@ mod tests {
                 return Err(MigrateError::Other(format!("{step:?} broke")));
             }
             let live = ctx.authorization.is_some() && !self.dry_run_live.get();
+            if step == WizardStepId::PromoteTree && live {
+                self.renamed.set(true);
+                let mut session = load_session(&_run.inputs.work_root).unwrap();
+                session.promote_live_completed = true;
+                crate::cutover_wizard::save_session(&mut session)?;
+            }
             Ok(StepRunReport {
                 step,
                 summary: "ok".into(),
@@ -749,6 +822,7 @@ mod tests {
         }
         fn restart_production(&self, _run: &AutopilotRun) -> Result<String> {
             self.restarts.set(self.restarts.get() + 1);
+            if self.fail_restart.get() { return Err(MigrateError::Other("service start failed".into())); }
             Ok("restarted".into())
         }
         fn health_after_rollback(&self, _run: &AutopilotRun) -> Result<String> {
@@ -1230,5 +1304,90 @@ mod tests {
         assert!(err.to_string().contains("only a finished upgrade"), "{err}");
         start_cutover_with(&f.work(), None, None, false, true, &FakeExecutor::default()).unwrap();
         assert!(finalize_with(&f.work(), false, None).is_err(), "a rehearsal isn't an upgrade");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn persistence_failures_never_prevent_service_restart_or_rollback() {
+        for (step, fail_step, rollback) in [
+            (WizardStepId::StopProductionServices, false, false),
+            (WizardStepId::ColdDbSnapshot, true, false),
+            (WizardStepId::ValidateProduction, false, true),
+        ] {
+            let f = fixture("unwritable-run");
+            let exec = FakeExecutor::default();
+            exec.fail_persist_at.set(Some(step));
+            if fail_step { exec.fail_at.set(Some(step)); }
+            let error = start_cutover_with(&f.work(), Some(f.auth.clone()), None, true, true, &exec).unwrap_err();
+            assert!(error.to_string().contains("save recovery status"), "{error}");
+            assert_eq!(rolled_back(&exec), rollback, "{step:?}");
+            assert_eq!(exec.restarts.get(), u32::from(!rollback), "{step:?}");
+            exec.persistence_lock.borrow_mut().take();
+            assert_eq!(f.cutover().state, CutoverState::Interrupted, "last durable state stays recoverable");
+        }
+    }
+
+    #[test]
+    fn failed_restart_stays_recoverable_until_a_successful_retry() {
+        let f = fixture("restart-retry");
+        let exec = FakeExecutor::default();
+        exec.fail_at.set(Some(WizardStepId::ColdDbSnapshot));
+        exec.fail_restart.set(true);
+        let error = start_cutover_with(&f.work(), Some(f.auth.clone()), None, true, true, &exec).unwrap_err();
+        assert!(error.to_string().contains("service start failed"));
+        assert_eq!(f.cutover().state, CutoverState::Interrupted);
+        assert!(recover_with(&f.work(), f.auth.clone(), &exec).unwrap_err().to_string().contains("service start failed"));
+        assert_eq!(f.cutover().state, CutoverState::Interrupted);
+        exec.fail_restart.set(false);
+        assert_eq!(recover_with(&f.work(), f.auth.clone(), &exec).unwrap(), RecoverOutcome::Restarted);
+        assert_eq!(f.cutover().state, CutoverState::Failed);
+    }
+
+    #[test]
+    fn finalization_requires_matching_session_and_repairs_legacy_acceptance_gap() {
+        let f = fixture("finalize-session");
+        start_cutover_with(&f.work(), Some(f.auth.clone()), None, true, true, &FakeExecutor::default()).unwrap();
+        let mut session = load_session(&f.work()).unwrap();
+        let production = session.production_root.clone();
+        session.production_root = f.root.join("other-install");
+        crate::cutover_wizard::save_session(&mut session).unwrap();
+        assert!(finalize_with(&f.work(), false, None).is_err());
+        assert!(f.cutover().finalized_at.is_none());
+        session.production_root = production;
+        crate::cutover_wizard::save_session(&mut session).unwrap();
+        let mut run = f.run();
+        run.cutover.as_mut().unwrap().finalized_at = Some(Utc::now());
+        save_run(&mut run).unwrap();
+        assert!(crate::component_swap::ensure_no_full_upgrade_open(&f.work()).is_err());
+        finalize_with(&f.work(), false, None).unwrap();
+        assert!(load_session(&f.work()).unwrap().accepted_at.is_some());
+        assert!(crate::component_swap::ensure_no_full_upgrade_open(&f.work()).is_ok());
+        std::fs::remove_file(crate::cutover_wizard::session_path(&f.work())).unwrap();
+        let previous = crate::cutover_wizard::session_path(&f.work()).with_extension("json.previous");
+        if previous.exists() { std::fs::remove_file(previous).unwrap(); }
+        assert!(finalize_with(&f.work(), false, None).is_err());
+        assert!(crate::component_swap::ensure_no_full_upgrade_open(&f.work()).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn acceptance_is_durable_before_finalization_unlocks_components() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let f = fixture("acceptance-order");
+        start_cutover_with(&f.work(), Some(f.auth.clone()), None, true, true, &FakeExecutor::default()).unwrap();
+        let session_lock = std::fs::OpenOptions::new().read(true).share_mode(1)
+            .open(crate::cutover_wizard::session_path(&f.work())).unwrap();
+        assert!(finalize_with(&f.work(), false, None).is_err());
+        assert!(f.cutover().finalized_at.is_none());
+        assert!(crate::component_swap::ensure_no_full_upgrade_open(&f.work()).is_err());
+        drop(session_lock);
+        let run_lock = std::fs::OpenOptions::new().read(true).share_mode(1)
+            .open(crate::autopilot::run_path(&f.work())).unwrap();
+        assert!(finalize_with(&f.work(), false, None).is_err());
+        assert!(load_session(&f.work()).unwrap().accepted_at.is_some());
+        assert!(crate::component_swap::ensure_no_full_upgrade_open(&f.work()).is_err());
+        drop(run_lock);
+        finalize_with(&f.work(), false, None).unwrap();
+        assert!(crate::component_swap::ensure_no_full_upgrade_open(&f.work()).is_ok());
     }
 }

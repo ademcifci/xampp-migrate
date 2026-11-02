@@ -747,6 +747,29 @@ pub struct RemoveReport {
     pub state_archived_to: PathBuf,
 }
 
+/// Local domains owns a separate config file. Never delete certificates
+/// referenced by it, even if its work-folder state was lost or changed.
+fn ensure_no_local_site_certificate_dependencies(root: &Path) -> Result<()> {
+    let rel = crate::local_sites::conf::SITES_CONF;
+    let path = root.join("apache/conf").join(rel);
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.into()),
+    };
+    let certificates = crate::safety_io::normalized(&cert_dir(root))?;
+    for vhost in apache_conf::vhosts(rel, &text) {
+        for reference in [vhost.certificate.as_deref(), vhost.key.as_deref()].into_iter().flatten() {
+            if crate::safety_io::normalized(&resolve_config_path(root, reference))?.starts_with(&certificates) {
+                return Err(MigrateError::GateBlocked(
+                    "Local domains still uses this HTTPS certificate. Remove the HTTPS local domains before removing Local HTTPS; their folders will be kept.".into()
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Puts the config lines back, restarts Apache, removes the authority from
 /// Windows and deletes the certificate files.
 pub fn remove(xampp_root: Option<&Path>, work_root: &Path, allow_production_writes: bool) -> Result<RemoveReport> {
@@ -766,6 +789,7 @@ pub fn remove(xampp_root: Option<&Path>, work_root: &Path, allow_production_writ
     let control = crate::php_update::switch::apache_control(&root, allow_production_writes)?;
     let _production = crate::safety_io::operation_lock(&root)?;
     let _work = crate::safety_io::operation_lock(work_root)?;
+    ensure_no_local_site_certificate_dependencies(&root)?;
     crate::component_swap::ensure_no_full_upgrade_open_for(work_root, "removing HTTPS")?;
     // Removing only takes out what this work folder set up.
     crate::install_registry::claim(&root, work_root, crate::install_registry::Scope::Upgrade)?;
@@ -912,5 +936,28 @@ mod tests {
         assert!(find("shop.test").local);
         assert!(!find("www.shop.com.au").local);
         assert_eq!(find("localhost").source, "always offered");
+    }
+
+    #[test]
+    fn generated_https_local_domains_block_certificate_removal_until_removed() {
+        use crate::local_sites::conf::{self, CertFiles, Ports, Site};
+        let root = std::env::temp_dir().join(format!("xampp-https-dependency-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir_all(root.join("apache/conf/extra")).unwrap();
+        std::fs::create_dir_all(cert_dir(&root)).unwrap();
+        std::fs::write(cert_dir(&root).join(SERVER_CRT), b"certificate").unwrap();
+        std::fs::write(cert_dir(&root).join(SERVER_KEY), b"key").unwrap();
+        let (crt, key) = certificate_files(&root);
+        let site = Site { domain: "shop.test".into(), folder: root.join("htdocs/shop"), https: true, added_at: Utc::now() };
+        let generated = conf::sites_conf(&[site], &Ports { http: 80, https: Some(443) }, Some(&CertFiles { crt, key }), None).unwrap();
+        let config = root.join("apache/conf").join(conf::SITES_CONF);
+        std::fs::write(&config, &generated).unwrap();
+        assert!(ensure_no_local_site_certificate_dependencies(&root).unwrap_err().to_string().contains("Local domains still uses"));
+        assert_eq!(std::fs::read_to_string(&config).unwrap(), generated);
+        assert!(cert_dir(&root).join(SERVER_CRT).is_file());
+        // Inspect actual config even when local-sites.json is absent.
+        assert!(!root.join(crate::local_sites::STATE_FILE).exists());
+        std::fs::remove_file(config).unwrap();
+        ensure_no_local_site_certificate_dependencies(&root).unwrap();
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

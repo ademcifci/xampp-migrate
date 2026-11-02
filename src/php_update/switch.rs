@@ -66,6 +66,11 @@ pub struct SwitchJournal {
     pub test_instance: bool,
     pub from_version: String,
     pub to_version: String,
+    /// Binary identities allow recovery after a restore whose journal write failed.
+    #[serde(default)]
+    pub from_php_exe_sha256: Option<String>,
+    #[serde(default)]
+    pub to_php_exe_sha256: Option<String>,
     pub previous_dir: PathBuf,
     pub incoming_dir: PathBuf,
     /// Where a rolled-back new PHP was moved.
@@ -224,6 +229,8 @@ pub fn run_php_switch(opts: SwitchOptions) -> Result<SwitchReport> {
         test_instance: InstanceApache::for_root(&root).is_some(),
         from_version: current.to_string(),
         to_version: release.version.clone(),
+        from_php_exe_sha256: Some(crate::hash::sha256_file(&root.join("php/php.exe"))?),
+        to_php_exe_sha256: Some(crate::hash::sha256_file(&incoming.join("php.exe"))?),
         previous_dir: next_previous_dir(&root, &current)?,
         incoming_dir: incoming.clone(),
         failed_dir: None,
@@ -486,9 +493,37 @@ fn backup_config(journal: &mut SwitchJournal, work_root: &Path) -> Result<()> {
     journal.save(work_root)
 }
 
+/// Verify binary identity, falling back to the version for legacy journals.
+fn verify_php_identity(dir: &Path, version: &str, expected_hash: Option<&str>) -> Result<()> {
+    let verified = match expected_hash {
+        Some(expected) => crate::hash::sha256_file(&dir.join("php.exe"))
+            .is_ok_and(|actual| actual == expected),
+        None => dir.parent().and_then(inventory::installed_php_version)
+            .zip(PhpVersion::parse(version)).is_some_and(|(actual, expected)| actual.same_release(&expected)),
+    };
+    if !verified {
+        return Err(MigrateError::GateBlocked(format!(
+            "could not verify PHP {version} in {}; preserve the recovery folders and restore the recorded PHP before retrying",
+            dir.display()
+        )));
+    }
+    Ok(())
+}
+
 /// Puts the previous PHP back, whatever step the journal reached.
 fn rollback_journal(journal: &mut SwitchJournal, work_root: &Path, control: &dyn ApacheControl) -> Result<()> {
     let root = journal.xampp_root.clone();
+    let php = root.join("php");
+    if journal.previous_dir.exists() {
+        // Legacy journals have no hash; the retained folder is checked after
+        // it returns to its normal path, where php -v uses its own files.
+        if journal.from_php_exe_sha256.is_some() {
+            verify_php_identity(&journal.previous_dir, &journal.from_version, journal.from_php_exe_sha256.as_deref())?;
+        }
+    } else {
+        // A missing backup is only safe if the original is already restored.
+        verify_php_identity(&php, &journal.from_version, journal.from_php_exe_sha256.as_deref())?;
+    }
     // Older journals saved the reference only after editing the config.
     // Recover their existing backup too, and fail if it cannot be read.
     let legacy_backup = work_root.join(BACKUP_DIR).join("httpd-xampp.conf");
@@ -504,7 +539,6 @@ fn rollback_journal(journal: &mut SwitchJournal, work_root: &Path, control: &dyn
     crate::jobs::report_progress("Rolling back: stopping Apache");
     // Not running is fine: it may have failed to start.
     let _ = control.stop();
-    let php = root.join("php");
     // The second rename may have completed before its journal write.
     if php.exists() && journal.previous_dir.exists() {
         let failed = root.join(format!(
@@ -519,6 +553,7 @@ fn rollback_journal(journal: &mut SwitchJournal, work_root: &Path, control: &dyn
     if !php.exists() && journal.previous_dir.exists() {
         crate::component_swap::rename_with_retry(&journal.previous_dir, &php, RENAME_TIMEOUT)?;
     }
+    verify_php_identity(&php, &journal.from_version, journal.from_php_exe_sha256.as_deref())?;
     if let Some(bytes) = config_bytes {
         crate::safety_io::atomic_write(&httpd_xampp_conf(&root), &bytes)?;
     }
@@ -540,6 +575,8 @@ fn rollback_journal(journal: &mut SwitchJournal, work_root: &Path, control: &dyn
 /// not). Also how an interrupted switch is recovered.
 pub fn rollback(xampp_root: Option<&Path>, work_root: &Path, allow_production_writes: bool) -> Result<SwitchJournal> {
     let root = std::path::absolute(inventory::resolve_xampp_root(xampp_root)?)?;
+    let _production = crate::safety_io::operation_lock(&root)?;
+    let _work = crate::safety_io::operation_lock(work_root)?;
     let mut journal = load_journal(work_root)
         .filter(SwitchJournal::is_open)
         .ok_or_else(|| MigrateError::GateBlocked("there's no PHP switch to roll back".into()))?;
@@ -551,8 +588,6 @@ pub fn rollback(xampp_root: Option<&Path>, work_root: &Path, allow_production_wr
         )));
     }
     let control = apache_control(&root, allow_production_writes)?;
-    let _production = crate::safety_io::operation_lock(&root)?;
-    let _work = crate::safety_io::operation_lock(work_root)?;
     rollback_journal(&mut journal, work_root, control.as_ref())?;
     Ok(journal)
 }
@@ -569,6 +604,9 @@ pub struct FinalizeReport {
 /// switch) or the failed one (after a rollback). Until then rollback works.
 pub fn finalize(xampp_root: Option<&Path>, work_root: &Path, typed_path: Option<&str>, delete_old: bool) -> Result<FinalizeReport> {
     let root = std::path::absolute(inventory::resolve_xampp_root(xampp_root)?)?;
+    crate::safety_io::separate(&root, work_root)?;
+    let _production = crate::safety_io::operation_lock(&root)?;
+    let _work = crate::safety_io::operation_lock(work_root)?;
     if delete_old {
         let typed = typed_path.ok_or_else(|| {
             MigrateError::GateBlocked(
@@ -579,12 +617,18 @@ pub fn finalize(xampp_root: Option<&Path>, work_root: &Path, typed_path: Option<
     }
     let journal = load_journal(work_root)
         .ok_or_else(|| MigrateError::GateBlocked("there's no PHP update to finalize".into()))?;
+    if crate::safety_io::normalized(&journal.xampp_root)? != crate::safety_io::normalized(&root)? {
+        return Err(MigrateError::GateBlocked("the PHP journal belongs to a different XAMPP installation; nothing was finalized".into()));
+    }
     if !matches!(journal.step, SwitchStep::Switched | SwitchStep::RolledBack) {
         return Err(MigrateError::GateBlocked(
             "the PHP switch didn't finish; roll it back (`php rollback`) before finalizing".into(),
         ));
     }
-    let _work = crate::safety_io::operation_lock(work_root)?;
+    let (version, hash) = if journal.step == SwitchStep::Switched {
+        (&journal.to_version, journal.to_php_exe_sha256.as_deref())
+    } else { (&journal.from_version, journal.from_php_exe_sha256.as_deref()) };
+    verify_php_identity(&root.join("php"), version, hash)?;
     let old = match journal.step {
         SwitchStep::Switched => Some(journal.previous_dir.clone()),
         _ => journal.failed_dir.clone(),
@@ -645,6 +689,9 @@ mod tests {
             SwitchJournal {
                 xampp_root: self.root.clone(), test_instance: true,
                 from_version: "8.2.12".into(), to_version: "8.3.30".into(),
+                from_php_exe_sha256: Some(crate::hash::sha256_file(&self.root.join("php/php.exe"))
+                    .unwrap_or_else(|_| crate::hash::sha256_bytes(b"old PHP"))),
+                to_php_exe_sha256: Some(crate::hash::sha256_bytes(b"new PHP")),
                 previous_dir: self.root.join("php-previous-8.2.12"),
                 incoming_dir: self.root.join("php-incoming-8.3.30"), failed_dir: None,
                 config_backup: None, preload: Vec::new(), step, message: None,
@@ -954,5 +1001,38 @@ mod tests {
         assert!(SwitchStep::Started < SwitchStep::NewInPlace);
         assert!(SwitchStep::ConfigEdited > SwitchStep::NewInPlace);
         assert!(SwitchStep::Switched > SwitchStep::ApacheStarted);
+    }
+
+    #[test]
+    fn missing_retained_php_never_reports_rollback_until_original_is_verified() {
+        let f = RecoveryFixture::new();
+        let mut journal = f.journal(SwitchStep::Switched);
+        std::fs::write(f.root.join("php/php.exe"), "new PHP").unwrap();
+        journal.save(&f.work).unwrap();
+        let control = FakeApache::default();
+        assert!(rollback_journal(&mut journal, &f.work, &control).unwrap_err().to_string().contains("could not verify PHP 8.2.12"));
+        assert_eq!(control.starts.get(), 0);
+        assert_eq!(load_journal(&f.work).unwrap().step, SwitchStep::Switched);
+        // The original may already have been restored before a crash.
+        std::fs::write(f.root.join("php/php.exe"), "old PHP").unwrap();
+        rollback_journal(&mut journal, &f.work, &control).unwrap();
+        assert_eq!(load_journal(&f.work).unwrap().step, SwitchStep::RolledBack);
+    }
+
+    #[test]
+    fn finalization_refuses_other_installs_and_changed_live_php_without_archiving() {
+        let f = RecoveryFixture::new();
+        let other = f.base.join("other-install");
+        for dir in ["apache", "mysql", "php", "htdocs"] { std::fs::create_dir_all(other.join(dir)).unwrap(); }
+        let mut journal = f.journal(SwitchStep::Switched);
+        f.swap_without_recording(&journal);
+        journal.save(&f.work).unwrap();
+        assert!(finalize(Some(&other), &f.work, None, false).unwrap_err().to_string().contains("different XAMPP"));
+        assert!(journal_path(&f.work).exists() && journal.previous_dir.exists());
+        std::fs::write(f.root.join("php/php.exe"), "unrelated PHP").unwrap();
+        assert!(finalize(Some(&f.root), &f.work, Some(&f.root.to_string_lossy()), true).is_err());
+        assert!(journal_path(&f.work).exists() && journal.previous_dir.exists());
+        std::fs::write(f.root.join("php/php.exe"), "new PHP").unwrap();
+        assert!(finalize(Some(&f.root), &f.work, None, false).is_ok());
     }
 }

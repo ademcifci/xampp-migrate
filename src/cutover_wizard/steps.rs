@@ -2001,6 +2001,8 @@ mod tests {
         assert!(crate::component_swap::ensure_no_full_upgrade_open(&session.work_root).is_err());
         session.history.push(completed(WizardStepId::Complete, StepOutcome::Completed));
         save_session(&mut session).unwrap();
+        assert!(crate::component_swap::ensure_no_full_upgrade_open(&session.work_root).is_err());
+        accept_promoted_install(&mut session).unwrap();
         assert!(crate::component_swap::ensure_no_full_upgrade_open(&session.work_root).is_ok());
         let _ = std::fs::remove_dir_all(&session.work_root);
     }

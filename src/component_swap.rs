@@ -114,7 +114,12 @@ pub fn open_full_upgrade(work: &Path) -> Result<Option<OpenUpgrade>> {
                 | CutoverState::NeedsRollback
                 | CutoverState::Interrupted
                 | CutoverState::SiteRegressions => true,
-                CutoverState::Completed => c.finalized_at.is_none(),
+                CutoverState::Completed => c.finalized_at.is_none()
+                    || !crate::cutover_wizard::load_session(work).is_some_and(|s| {
+                        s.production_root == run.inputs.production_root
+                            && s.rollback_root == run.inputs.rollback_root
+                            && s.accepted_at.is_some()
+                    }),
                 CutoverState::Failed | CutoverState::Cancelled | CutoverState::RolledBack => false,
             };
             if open {
@@ -123,8 +128,7 @@ pub fn open_full_upgrade(work: &Path) -> Result<Option<OpenUpgrade>> {
         }
     }
     if let Some(session) = crate::cutover_wizard::load_session(work) {
-        if session.promote_live_completed
-            && !crate::cutover_wizard::step_completed(&session, crate::cutover_wizard::WizardStepId::Complete)
+        if session.promote_live_completed && session.accepted_at.is_none()
         {
             return Ok(Some(OpenUpgrade::Wizard(session.production_root)));
         }

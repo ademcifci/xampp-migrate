@@ -14,7 +14,6 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
 use std::time::Duration;
 
 use super::control::{DbControl, InstanceMariaDb, ServiceMariaDb};
@@ -282,15 +281,7 @@ fn ensure_backup(root: &Path, work: &Path, password: Option<&str>) -> Result<Pat
     let listed = sql(root, "mysql.exe", password, &["-N", "-e", "SHOW DATABASES"])?;
     let expected = user_database_names(&listed);
     if let Some(latest) = super::inventory::latest_backup(work) {
-        let same_install = BackupManifest::load(&latest.path)
-            .ok()
-            .and_then(|m| crate::safety_io::normalized(&m.xampp_root).ok())
-            == crate::safety_io::normalized(root).ok();
-        if same_install
-            && latest.complete
-            && Utc::now() - latest.created_at < BACKUP_MAX_AGE
-            && BackupManifest::load(&latest.path).ok().is_some_and(|m| backup_covers_install(&m, &expected))
-        {
+        if reusable_backup(&latest.path, root, &expected) {
             return Ok(latest.path);
         }
     }
@@ -304,7 +295,7 @@ fn ensure_backup(root: &Path, work: &Path, password: Option<&str>) -> Result<Pat
         }
     }
     let databases: Vec<String> = expected.into_iter().collect();
-    let manifest = crate::backup::run_backup(crate::backup::BackupOptions {
+    let (backup_dir, manifest) = crate::backup::run_backup(crate::backup::BackupOptions {
         xampp_root: Some(root.to_owned()),
         work_root: work.to_owned(),
         databases,
@@ -312,14 +303,27 @@ fn ensure_backup(root: &Path, work: &Path, password: Option<&str>) -> Result<Pat
         skip_file_copy: true,
         db_password: password.map(str::to_owned),
         allow_partial_exports: false,
-    })?
-    .1;
+    })?;
     if !manifest.is_complete() {
         return Err(MigrateError::GateBlocked("the SQL backup before the switch didn't complete; nothing was stopped".into()));
     }
-    super::inventory::latest_backup(work)
-        .map(|b| b.path)
-        .ok_or_else(|| MigrateError::Other("the new backup couldn't be found".into()))
+    let verified = crate::verify::verify_backup(&backup_dir);
+    if !verified.integrity_ok || !verified.errors.is_empty() {
+        return Err(MigrateError::GateBlocked(format!("the new SQL backup failed verification: {}", verified.errors.join("; "))));
+    }
+    Ok(backup_dir)
+}
+
+fn reusable_backup(path: &Path, root: &Path, expected: &BTreeSet<String>) -> bool {
+    let Ok(manifest) = BackupManifest::load(path) else { return false };
+    let same_install = crate::safety_io::normalized(&manifest.xampp_root).ok()
+        .zip(crate::safety_io::normalized(root).ok()).is_some_and(|(a, b)| a == b);
+    let age = Utc::now() - manifest.created_at;
+    if !same_install || manifest.databases.is_empty() || !manifest.is_complete()
+        || age < chrono::Duration::zero() || age >= BACKUP_MAX_AGE
+        || !backup_covers_install(&manifest, expected) { return false; }
+    let verified = crate::verify::verify_backup(path);
+    verified.integrity_ok && verified.errors.is_empty()
 }
 
 pub fn run_switch(opts: SwitchOptions) -> Result<SwitchReport> {
@@ -631,51 +635,114 @@ fn dump_all(root: &Path, work: &Path, journal: &SwitchJournal, password: Option<
     Ok((full, old))
 }
 
-static UCA1400_COLLATION: LazyLock<regex::Regex> = LazyLock::new(|| {
-    regex::Regex::new(r"(utf8mb[34])_uca1400_[a-z0-9_]+")
-        .expect("uca1400 collation rewrite pattern is valid")
-});
+#[derive(Default)]
+struct SqlCollationRewriter {
+    quote: Option<u8>,
+    block_comment: bool,
+    executable_comment: bool,
+    after_collate: bool,
+}
 
-fn rewrite_uca1400_collations(line: &[u8]) -> Vec<u8> {
-    if !line.windows(9).any(|w| w == b"_uca1400_") {
-        return line.to_vec();
-    }
-    match std::str::from_utf8(line) {
-        Ok(text) => UCA1400_COLLATION
-            .replace_all(text, "${1}_unicode_520_ci")
-            .into_owned()
-            .into_bytes(),
-        Err(_) if line.iter().all(|&b| b < 0x80) => {
-            let text = std::str::from_utf8(line).expect("checked ASCII");
-            UCA1400_COLLATION
-                .replace_all(text, "${1}_unicode_520_ci")
-                .into_owned()
-                .into_bytes()
-        }
-        Err(_) => {
-            let text = String::from_utf8_lossy(line);
-            if !text.contains("_uca1400_") {
-                return line.to_vec();
+impl SqlCollationRewriter {
+    /// Only an unquoted identifier following COLLATE [=] is syntax we
+    /// convert. State spans lines; all literal/comment/identifier bytes stay
+    /// intact, including non-UTF-8 dump data and existing line endings.
+    fn rewrite(&mut self, line: &[u8]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(line.len());
+        let mut i = 0;
+        while i < line.len() {
+            let byte = line[i];
+            let next = line.get(i + 1).copied();
+            if let Some(quote) = self.quote {
+                out.push(byte);
+                i += 1;
+                if byte == b'\\' && quote != b'`' && i < line.len() {
+                    out.push(line[i]);
+                    i += 1;
+                } else if byte == quote {
+                    if next == Some(quote) { out.push(quote); i += 1; }
+                    else { self.quote = None; }
+                }
+                continue;
             }
-            UCA1400_COLLATION
-                .replace_all(text.as_ref(), "${1}_unicode_520_ci")
-                .into_owned()
-                .into_bytes()
+            if self.block_comment {
+                out.push(byte);
+                i += 1;
+                if byte == b'*' && next == Some(b'/') {
+                    out.push(b'/'); i += 1; self.block_comment = false;
+                }
+                continue;
+            }
+            // mysqldump puts database defaults in MySQL/MariaDB executable
+            // comments. Their bodies are SQL, unlike ordinary comments.
+            if self.executable_comment && byte == b'*' && next == Some(b'/') {
+                out.extend_from_slice(b"*/");
+                i += 2;
+                self.executable_comment = false;
+                self.after_collate = false;
+                continue;
+            }
+            if byte == b'#' || (byte == b'-' && next == Some(b'-')
+                && line.get(i + 2).is_none_or(|b| b.is_ascii_whitespace())) {
+                out.extend_from_slice(&line[i..]);
+                break;
+            }
+            if byte == b'/' && next == Some(b'*') {
+                out.extend_from_slice(b"/*");
+                i += 2;
+                if line.get(i) == Some(&b'!') {
+                    out.push(b'!');
+                    i += 1;
+                    self.executable_comment = true;
+                } else if line.get(i..i + 2) == Some(b"M!") {
+                    out.extend_from_slice(b"M!");
+                    i += 2;
+                    self.executable_comment = true;
+                } else {
+                    self.block_comment = true;
+                }
+                continue;
+            }
+            if b"'\"`".contains(&byte) {
+                self.quote = Some(byte); self.after_collate = false;
+            } else if byte.is_ascii_alphanumeric() || byte == b'_' || byte >= 0x80 {
+                let start = i;
+                while i < line.len() && (line[i].is_ascii_alphanumeric() || line[i] == b'_' || line[i] >= 0x80) { i += 1; }
+                let token = &line[start..i];
+                let lower = token.to_ascii_lowercase();
+                if self.after_collate && lower.len() > b"utf8mb4_uca1400_".len()
+                    && (lower.starts_with(b"utf8mb4_uca1400_") || lower.starts_with(b"utf8mb3_uca1400_"))
+                    && lower.iter().all(|b| b.is_ascii_alphanumeric() || *b == b'_') {
+                    out.extend_from_slice(&token[..7]);
+                    out.extend_from_slice(b"_unicode_520_ci");
+                } else { out.extend_from_slice(token); }
+                self.after_collate = token.eq_ignore_ascii_case(b"collate");
+                continue;
+            } else if !byte.is_ascii_whitespace() && byte != b'=' {
+                self.after_collate = false;
+            }
+            out.push(byte);
+            i += 1;
         }
+        out
     }
 }
 
 pub(crate) fn write_dump_for_old_version(from: &Path, to: &Path) -> Result<()> {
-    let reader = std::io::BufReader::new(std::fs::File::open(from)?);
+    let mut reader = std::io::BufReader::new(std::fs::File::open(from)?);
     let mut writer = std::io::BufWriter::new(std::fs::File::create(to)?);
-    for (i, line) in reader.split(b'\n').enumerate() {
-        let line = line?;
-        if i == 0 && line.starts_with(b"/*M!999999") {
+    let mut lexer = SqlCollationRewriter::default();
+    let mut line = Vec::new();
+    let mut first = true;
+    while reader.read_until(b'\n', &mut line)? != 0 {
+        if first && line.starts_with(b"/*M!999999") {
+            first = false;
+            line.clear();
             continue;
         }
-        let rewritten = rewrite_uca1400_collations(&line);
-        writer.write_all(&rewritten)?;
-        writer.write_all(b"\n")?;
+        first = false;
+        writer.write_all(&lexer.rewrite(&line))?;
+        line.clear();
     }
     writer.flush()?;
     Ok(())
@@ -692,13 +759,25 @@ pub struct FinalizeReport {
 /// `reports\` and, with `delete_old`, deletes the previous MariaDB (after a
 /// switch: this ends the rollback window) or the failed one (after a rollback).
 pub fn finalize(xampp_root: Option<&Path>, work_root: &Path, delete_old: bool) -> Result<FinalizeReport> {
+    finalize_with_version(xampp_root, work_root, delete_old, &|root| super::installed_version(root).map(|v| v.to_string()))
+}
+
+fn finalize_with_version(xampp_root: Option<&Path>, work_root: &Path, delete_old: bool, version_of: &dyn Fn(&Path) -> Option<String>) -> Result<FinalizeReport> {
     let root = std::path::absolute(crate::php_update::inventory::resolve_xampp_root(xampp_root)?)?;
     let work = std::path::absolute(work_root)?;
+    crate::safety_io::separate(&root, &work)?;
+    let (_production, _work) = mariadb_update_locks(&root, &work)?;
     let journal = load_journal(&work).ok_or_else(|| MigrateError::GateBlocked("there's no MariaDB update to finalize".into()))?;
+    if crate::safety_io::normalized(&journal.xampp_root)? != crate::safety_io::normalized(&root)? {
+        return Err(MigrateError::GateBlocked("the MariaDB journal belongs to a different XAMPP installation; nothing was finalized".into()));
+    }
     if !matches!(journal.step, SwitchStep::Switched | SwitchStep::RolledBack) {
         return Err(MigrateError::GateBlocked("the MariaDB switch didn't finish; roll it back (`mariadb rollback`) before finalizing".into()));
     }
-    let (_production, _work) = mariadb_update_locks(&root, &work)?;
+    let expected = if journal.step == SwitchStep::Switched { &journal.to_version } else { &journal.from_version };
+    if version_of(&root).as_deref() != Some(expected.as_str()) {
+        return Err(MigrateError::GateBlocked(format!("live MariaDB does not match the finished journal ({expected}); recover before finalizing")));
+    }
     let old = match journal.step {
         SwitchStep::Switched => Some(journal.previous_dir.clone()),
         _ => journal.failed_dir.clone(),
