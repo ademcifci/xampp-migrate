@@ -177,6 +177,7 @@ pub fn run_php_switch(opts: SwitchOptions) -> Result<SwitchReport> {
     let _production = crate::safety_io::operation_lock(&root)?;
     let _work = crate::safety_io::operation_lock(work_root)?;
     crate::component_swap::ensure_no_other_update(work_root, crate::component_swap::Component::Php)?;
+    crate::component_swap::ensure_no_full_upgrade_open(work_root)?;
     if journal_path(work_root).exists() && load_journal(work_root).is_none() {
         return Err(MigrateError::GateBlocked("the PHP recovery journal is unreadable; recover it before starting another update".into()));
     }

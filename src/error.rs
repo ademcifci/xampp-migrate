@@ -27,6 +27,10 @@ pub enum MigrateError {
     InvalidManifest(String),
     #[error("phase gate blocked: {0}")]
     GateBlocked(String),
+    /// The post-cutover health check found something worse than before.
+    /// `http_only`: MariaDB is as it was; only site checks failed.
+    #[error("phase gate blocked: {message}")]
+    HealthCheckFailed { http_only: bool, message: String },
     #[error("cancelled by user")]
     Cancelled,
     #[error("{0}")]

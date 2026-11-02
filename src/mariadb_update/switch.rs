@@ -76,13 +76,15 @@ fn require_innodb_slow_shutdown(root: &Path, password: Option<&str>) -> Result<(
 
 const BACKUP_WORK_MARGIN: u64 = 512 << 20;
 
+/// As the server names them: with `lower_case_table_names` other than 1, a
+/// lowercased name may not exist.
 fn user_database_names(listed: &str) -> BTreeSet<String> {
     listed
         .lines()
         .map(str::trim)
         .filter(|d| !d.is_empty())
         .filter(|d| !["information_schema", "performance_schema", "sys"].contains(&d.to_ascii_lowercase().as_str()))
-        .map(|d| d.to_ascii_lowercase())
+        .map(str::to_owned)
         .collect()
 }
 
@@ -96,7 +98,7 @@ pub(crate) fn backup_covers_install(manifest: &BackupManifest, expected: &BTreeS
         .filter(|d| d.success)
         .map(|d| d.name.to_ascii_lowercase())
         .collect();
-    backed == *expected
+    backed == expected.iter().map(|d| d.to_ascii_lowercase()).collect()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -327,6 +329,7 @@ pub fn run_switch(opts: SwitchOptions) -> Result<SwitchReport> {
     let (_production, _work) = mariadb_update_locks(&root, &work)?;
     crate::work_root_guard::assert_independent_work_root_access(&work, "switch MariaDB")?;
     component_swap::ensure_no_other_update(&work, Component::MariaDb)?;
+    component_swap::ensure_no_full_upgrade_open(&work)?;
     if journal_path(&work).exists() && load_journal(&work).is_none() {
         return Err(MigrateError::GateBlocked("the MariaDB recovery journal is unreadable; recover it before starting another update".into()));
     }
@@ -474,7 +477,7 @@ pub fn run_switch(opts: SwitchOptions) -> Result<SwitchReport> {
             let mut command = crate::platform::command(root.join("mysql").join("bin").join("mysql.exe"));
             command
                 .arg(format!("--defaults-extra-file={}", login.path().display().to_string().replace('\\', "/")))
-                .args(["--protocol=tcp", "--host=127.0.0.1", &format!("--port={port}"), &format!("--user={user}"), &database, "-N", "-e", "SELECT 1"]);
+                .args(["--protocol=tcp", "--host=127.0.0.1", &format!("--port={port}"), &format!("--user={user}"), &format!("--database={database}"), "-N", "-e", "SELECT 1"]);
             prepare::run(&mut command).map_err(|e| MigrateError::GateBlocked(format!("{site}'s database login failed after the upgrade: {e}")))?;
         }
         regressions = crate::health::regressions_http_probes(&baseline_http, &crate::health::probe_http(&targets));

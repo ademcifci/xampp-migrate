@@ -210,6 +210,7 @@ pub fn switch(options: SwitchOptions<'_>) -> Result<SwitchReport> {
         options.work_root,
         crate::component_swap::Component::PhpMyAdmin,
     )?;
+    crate::component_swap::ensure_no_full_upgrade_open(options.work_root)?;
     if load_journal(options.work_root)?.is_some() {
         return Err(blocked(
             "finalize or recover the existing phpMyAdmin update first",

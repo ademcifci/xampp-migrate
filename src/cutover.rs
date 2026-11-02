@@ -168,6 +168,10 @@ pub fn run_gates_scoped(opts: &CutoverOptions, scope: GateScope) -> Result<Cutov
     }
     if opts.production_root.is_dir() {
         push(&mut checks, "Production root", CheckStatus::Pass, opts.production_root.display().to_string());
+        match crate::services::production_tree_block_reason(&opts.production_root, true) {
+            Some(reason) => push(&mut checks, "Programs running from production", CheckStatus::Blocker, reason),
+            None => push(&mut checks, "Programs running from production", CheckStatus::Pass, "only Apache and MariaDB"),
+        }
     } else {
         push(&mut checks, "Production root", CheckStatus::Blocker, "missing");
     }

@@ -506,6 +506,10 @@ fn write_and_restart(
         &[&httpd_conf, &sites_conf, hosts_file],
     )?;
     let result = (|| -> Result<()> {
+        // Before anything is written, so a damaged hosts file changes nothing.
+        let (hosts_text, hosts_encoding) = hosts::read_hosts(hosts_file)?;
+        let domains: Vec<String> = sites.iter().map(|s| s.domain.clone()).collect();
+        let new_hosts = hosts::with_domains(&hosts_text, &domains)?;
         let httpd_text = std::fs::read_to_string(&httpd_conf)?;
         if sites.is_empty() {
             let _ = std::fs::remove_file(&sites_conf);
@@ -517,9 +521,7 @@ fn write_and_restart(
             crate::safety_io::atomic_write(&sites_conf, conf::sites_conf(sites, &ports, Some(&cert), default.as_deref())?.as_bytes())?;
         }
         crate::safety_io::atomic_write(&httpd_conf, conf::with_include(&httpd_text, !sites.is_empty()).as_bytes())?;
-        let (hosts_text, hosts_encoding) = hosts::read_hosts(hosts_file)?;
-        let domains: Vec<String> = sites.iter().map(|s| s.domain.clone()).collect();
-        hosts::write_hosts(hosts_file, &hosts::with_domains(&hosts_text, &domains), hosts_encoding)?;
+        hosts::write_hosts(hosts_file, &new_hosts, hosts_encoding)?;
 
         crate::jobs::report_progress("Checking Apache's configuration");
         control.config_test()?;

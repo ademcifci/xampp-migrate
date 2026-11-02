@@ -164,6 +164,12 @@ enum Commands {
         #[command(subcommand)]
         command: MariaDbCommands,
     },
+    /// Read the databases of the install a rollback moved aside, from a copy
+    /// in the work folder (the moved-aside folder is only read)
+    RecoveryCopy {
+        #[command(subcommand)]
+        command: RecoveryCopyCommands,
+    },
     /// Inspect phpMyAdmin independently of PHP and MariaDB
     #[command(name = "phpmyadmin")]
     PhpMyAdmin {
@@ -273,6 +279,32 @@ enum HttpsCommands {
         #[arg(long)]
         approve: bool,
     },
+}
+
+#[derive(Subcommand)]
+enum RecoveryCopyCommands {
+    /// Copy the moved-aside mysql folder into the work folder (first time
+    /// only) and start it on 127.0.0.1. Root password of the moved-aside
+    /// install, if set, from XAMPP_TOOLBOX_DB_PASSWORD.
+    Start {
+        /// The moved-aside install (default: the one the last Rollback
+        /// production recorded)
+        #[arg(long)]
+        from: Option<PathBuf>,
+        #[arg(long, default_value_t = xampp_toolbox::recovery_copy::DEFAULT_PORT)]
+        port: u16,
+    },
+    /// Export databases from the running copy, one SQL file each, under
+    /// recovery-copy-exports in the work folder
+    Export {
+        /// Database to export (repeat); default: every non-system database
+        #[arg(long = "database")]
+        databases: Vec<String>,
+    },
+    /// Stop the copy's MariaDB (the copy is kept)
+    Stop,
+    /// Stop it and delete the copy (exports are kept)
+    Remove,
 }
 
 #[derive(Subcommand)]
@@ -1202,6 +1234,7 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                                 allow_production_writes: allow_production_cutover,
                                 allow_production_reads,
                                 authorization: None,
+                                db_password: None,
                             };
                             let report = run_step_with_options(
                                 &mut session,
@@ -1241,6 +1274,36 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                             }
                         }
                     }
+                }
+            }
+        }
+        Commands::RecoveryCopy { command } => {
+            use xampp_toolbox::recovery_copy;
+            let password = std::env::var("XAMPP_TOOLBOX_DB_PASSWORD").ok();
+            match command {
+                RecoveryCopyCommands::Start { from, port } => {
+                    let status = recovery_copy::start(
+                        &recovery_copy::StartOptions {
+                            work_root: &work_root,
+                            from: from.as_deref(),
+                            production_root: cli.xampp_root.as_deref(),
+                            port,
+                        },
+                        password.as_deref(),
+                    )?;
+                    println!("{}", serde_json::to_string_pretty(&status)?);
+                }
+                RecoveryCopyCommands::Export { databases } => {
+                    let report = recovery_copy::export(&work_root, &databases, password.as_deref())?;
+                    println!("{}", serde_json::to_string_pretty(&report)?);
+                }
+                RecoveryCopyCommands::Stop => {
+                    recovery_copy::stop(&work_root, password.as_deref())?;
+                    println!("The recovery copy's MariaDB is stopped; the copy is kept.");
+                }
+                RecoveryCopyCommands::Remove => {
+                    recovery_copy::remove(&work_root, password.as_deref())?;
+                    println!("The recovery copy is removed; exports under recovery-copy-exports are kept.");
                 }
             }
         }

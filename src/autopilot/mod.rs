@@ -51,12 +51,14 @@ pub fn continue_after_tests(work_root: &Path, secrets: &Secrets) -> Result<Prepa
 pub fn start_cutover(
     work_root: &Path,
     authorization: Option<ProductionAuthorization>,
+    secrets: &Secrets,
     auto_rollback: bool,
     rollback_on_http_regression: bool,
 ) -> Result<CutoverOutcome> {
     start_cutover_with(
         work_root,
         authorization,
+        secrets.db_password.clone(),
         auto_rollback,
         rollback_on_http_regression,
         &RealCutoverExecutor,

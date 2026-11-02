@@ -3,6 +3,7 @@ mod commands;
 mod diagnostic_commands;
 mod elevated_launch;
 mod https_commands;
+mod recovery_copy_commands;
 mod sites_commands;
 mod mariadb_update_commands;
 mod php_update_commands;
@@ -21,6 +22,8 @@ pub fn run() {
         .unwrap_or_else(|| AppSettings::default().work_root);
     let initial = settings_store::load_or_create(&boot_work_root);
     xampp_toolbox::diagnostics::init(std::path::Path::new(&initial.work_root), "desktop");
+    // tasklist per leftover file; off the boot path.
+    std::thread::spawn(xampp_toolbox::production_endpoints::sweep_stale_client_defaults);
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -130,6 +133,12 @@ pub fn run() {
             php_update_commands::php_switch,
             php_update_commands::php_rollback,
             php_update_commands::php_finalize,
+            recovery_copy_commands::recovery_copy_overview,
+            recovery_copy_commands::recovery_copy_start,
+            recovery_copy_commands::recovery_copy_export,
+            recovery_copy_commands::recovery_copy_stop,
+            recovery_copy_commands::recovery_copy_remove,
+            recovery_copy_commands::recovery_copy_open_export,
             https_commands::https_status,
             https_commands::https_plan,
             https_commands::https_apply,

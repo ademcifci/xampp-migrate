@@ -21,6 +21,6 @@ pub use session::{
 };
 pub use steps::{
     RunStepOptions, StepDescription, StepRunReport, WizardContext, list_step_descriptions,
-    run_step, run_step_with_options,
+    rolled_back_displaced, run_step, run_step_with_options,
 };
 pub(crate) use steps::run_step_locked;

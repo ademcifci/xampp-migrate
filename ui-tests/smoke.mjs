@@ -789,7 +789,7 @@ async function autopilotMock(cmd, args, state) {
         state.cutover = makeCutover("rolled_back", "ddddddddfp", {
           messages: { health_check: "post-cutover health check found 1 regression(s): http://localhost/shop/ 200 -> 500" },
           ponr: true,
-          rollback: { automatic: true, status: "done", message: "Restored production from rollback", health: backToNormal },
+          rollback: { automatic: true, status: "done", message: "Restored production from rollback", health: backToNormal, displaced: "D:\\xampp-displaced-promoted-1a2b" },
         });
         state.currentRun = prepared();
         throw new Error("post-cutover health check found 1 regression(s)");
@@ -1168,6 +1168,8 @@ async function testAutoRollbackAndRecovery(browser) {
   check("auto-rollback reports the sites afterwards", auto.includes("Back to how it was before"));
   check("auto-rollback offers to try again", await page.isVisible("#ap-cutover-back"));
   check("nothing left to recover", await page.isHidden("#ap-recover"));
+  check("auto-rollback says where the new version's data is", auto.includes("D:\\xampp-displaced-promoted-1a2b"));
+  check("auto-rollback offers to get that data back", await page.isVisible("#ap-cutover-recovery"));
   await page.close();
 
   page = await openAutopilotPage(browser, { ...readyRun, elevated: true, release: true, upgradeOutcome: "needs_rollback" });
@@ -1803,8 +1805,10 @@ async function testMariaDbUpdateFlow(browser) {
   const recovering = await browser.newPage({ viewport: { width: 1000, height: 900 } });
   await withMockedTauri(recovering, handler, { journal: { xampp_root: "D:\\xampp", from_version: "10.4.32", to_version: "11.8.9", previous_dir: "D:\\xampp\\mysql-previous-10.4.32", failed_dir: null, backup_dir: null, step: "data_copied", message: null, switched_at: null } });
   await recovering.goto(BASE_URL, { waitUntil: "networkidle" });
-  await recovering.click("#mode-parts"); await recovering.waitForTimeout(150);
-  await recovering.click("#mode-mariadb"); await recovering.waitForTimeout(300);
+  await recovering.waitForTimeout(300);
+  const offered = await recovering.evaluate(() =>
+    (window.__invokeLog || []).some((c) => c.cmd === "plugin:dialog|message" && c.args?.title === "Resume MariaDB update?"));
+  check("an interrupted update is offered on launch", offered && await recovering.isVisible("#mariadb-app"));
   check("an interrupted update opens on recovery", (await recovering.textContent("#mariadb-lifecycle-title")).includes("didn't finish") && (await focusedId(recovering)) === "mariadb-lifecycle-title");
   check("recovery offers rollback, not finalize or new versions", await recovering.isVisible("#mariadb-rollback-run") && await recovering.isHidden("#mariadb-finalize-block") && await recovering.isHidden("#mariadb-versions"));
   await recovering.close();
@@ -1812,8 +1816,8 @@ async function testMariaDbUpdateFlow(browser) {
   const reminder = await browser.newPage({ viewport: { width: 1000, height: 900 } });
   await withMockedTauri(reminder, handler, { days: 9, journal: { xampp_root: "D:\\xampp", from_version: "10.4.32", to_version: "10.11.19", previous_dir: "D:\\xampp\\mysql-previous-10.4.32", failed_dir: null, backup_dir: null, step: "switched", message: null, switched_at: "2026-10-22T12:00:00Z" } });
   await reminder.goto(BASE_URL, { waitUntil: "networkidle" });
-  await reminder.click("#mode-parts"); await reminder.waitForTimeout(150);
-  await reminder.click("#mode-mariadb"); await reminder.waitForTimeout(300);
+  // Waiting to be finalized: the launch prompt opens it.
+  await reminder.waitForTimeout(300);
   check("after 7 days the rollback cost is pointed out", (await reminder.textContent("#mariadb-lifecycle-summary")).includes("9 days ago"));
   await reminder.close();
 }
@@ -2702,6 +2706,139 @@ async function httpsMock(cmd, args, state) {
   }
 }
 
+async function recoveryMock(cmd, args, state) {
+  state.calls = state.calls ?? [];
+  state.calls.push({ cmd, args });
+  const displaced = "D:\\xampp-displaced-promoted-1a2b";
+  const exportDir = "D:\\xampp-toolbox-work\\recovery-copy-exports\\20261102-120000";
+  switch (cmd) {
+    case "get_settings":
+      return {
+        work_root: "D:\\xampp-toolbox-work", xampp_root: "D:\\xampp", staged_version: "8.2.12",
+        rollback_root: "", allow_partial_backup: false, backup_databases: [],
+        backup_exclude_databases: [], skip_file_copy: false, stage_archive_path: "",
+        skip_stage_backup_check: false, service_backup_names: [],
+        allow_production_cutover: false, allow_production_readonly_access: false,
+      };
+    case "plugin:dialog|message":
+      state.dialogs = [...(state.dialogs ?? []), args.message];
+      return state.declineDialogs ? args?.buttons?.OkCancelCustom?.[1] ?? "No" : args?.buttons?.OkCancelCustom?.[0] ?? "Yes";
+    case "cutover_wizard_list_steps":
+      return [];
+    case "recovery_copy_overview":
+      return {
+        recorded_from: state.recorded === false ? null : displaced,
+        copy: state.copied ? { from: state.from ?? displaced, port: 3310, copied_at: "2026-11-02T11:00:00Z" } : null,
+        running: !!state.running,
+        exports: state.exported ? [{ dir: exportDir, files: state.exported.map((d, i) => `${exportDir}\\0${i + 1}-${d}.sql`) }] : [],
+      };
+    case "recovery_copy_start":
+      if (args.dbPassword !== (state.password ?? null)) throw "phase gate blocked: the recovery copy is running on 127.0.0.1:3310, but the root login failed";
+      state.copied = true;
+      state.running = true;
+      state.from = args.from ?? state.from;
+      return {
+        from: state.from ?? displaced, root: "D:\\xampp-toolbox-work\\recovery-copy", port: 3310, pid: 4242,
+        server_version: "10.4.32-MariaDB", databases: ["blog", "shop"],
+      };
+    case "recovery_copy_export":
+      state.exported = args.databases;
+      return { dir: exportDir, files: args.databases.map((d, i) => `${exportDir}\\0${i + 1}-${d}.sql`) };
+    case "recovery_copy_open_export":
+      state.opened = args.dir;
+      return null;
+    case "recovery_copy_stop":
+      state.running = false;
+      return null;
+    case "recovery_copy_remove":
+      state.running = false;
+      state.copied = false;
+      return null;
+    default:
+      return null;
+  }
+}
+
+async function testRecoveryCopy(browser) {
+  console.log("Get data back after a rollback: entry points, start, export, open folder, stop, remove");
+  const page = await browser.newPage({ viewport: { width: 1000, height: 900 } });
+  page.on("pageerror", (err) => console.log("  [pageerror]", err.message));
+  await withMockedTauri(page, recoveryMock, { password: "s3cret" });
+  await page.goto(BASE_URL, { waitUntil: "networkidle" });
+  await page.waitForTimeout(300);
+  const last = (cmd) => page.evaluate((c) => [...window.__mockState.calls].reverse().find((x) => x.cmd === c) ?? null, cmd);
+
+  check("a recorded rollback is pointed out on the mode chooser", await page.isVisible("#mode-recovery-note"));
+  await page.click("#mode-recovery");
+  await page.waitForTimeout(300);
+  check("recovery screen shown with focus on its title", await page.isVisible("#recovery-app") && (await focusedId(page)) === "recovery-title");
+  check("the recorded folder is named and filled in",
+    (await page.textContent("#recovery-status")).includes("xampp-displaced-promoted-1a2b") &&
+    (await page.inputValue("#recovery-from")) === "D:\\xampp-displaced-promoted-1a2b");
+  check("before a copy: copy and start, nothing to manage", (await page.textContent("#recovery-start")) === "Copy and start" && await page.isHidden("#recovery-manage"));
+
+  await page.fill("#recovery-from", "");
+  await page.click("#recovery-start");
+  await page.waitForTimeout(150);
+  check("the folder is required", await page.isVisible("#recovery-from-error") && (await page.getAttribute("#recovery-from", "aria-invalid")) === "true");
+  check("nothing started without it", (await last("recovery_copy_start")) === null);
+
+  await page.fill("#recovery-from", "D:\\xampp-displaced-promoted-1a2b");
+  await page.click("#recovery-start");
+  await page.waitForTimeout(300);
+  check("a wrong password is reported in the error summary", await page.isVisible("#recovery-error") && (await focusedId(page)) === "recovery-error");
+  await page.fill("#recovery-password", "s3cret");
+  await page.click("#recovery-start");
+  await page.waitForTimeout(300);
+  const started = await last("recovery_copy_start");
+  check("start sends the folder and password", started.args.from === "D:\\xampp-displaced-promoted-1a2b" && started.args.dbPassword === "s3cret");
+  check("the running copy's databases are offered, all ticked",
+    (await page.$$eval("#recovery-databases input", (els) => els.map((e) => `${e.value}:${e.checked}`))).join() === "blog:true,shop:true");
+  check("the summary names the server", (await page.textContent("#recovery-summary")).includes("10.4.32-MariaDB on 127.0.0.1:3310"));
+  check("focus moves to the running copy", (await page.evaluate(() => document.activeElement?.textContent)) === "The recovery copy");
+  check("the start form is hidden while it runs", await page.isHidden("#recovery-connect") && await page.isHidden("#recovery-source"));
+
+  await page.uncheck("#recovery-db-0");
+  await page.uncheck("#recovery-db-1");
+  await page.click("#recovery-export");
+  await page.waitForTimeout(150);
+  check("exporting nothing is refused", await page.isVisible("#recovery-databases-error") && (await last("recovery_copy_export")) === null);
+  await page.check("#recovery-db-1");
+  await page.click("#recovery-export");
+  await page.waitForTimeout(300);
+  check("only the ticked database is exported", JSON.stringify((await last("recovery_copy_export")).args.databases) === '["shop"]');
+  check("the export is listed and announced",
+    (await page.textContent("#recovery-exports")).includes("01-shop.sql") && (await page.textContent("#recovery-status")).includes("Exported 1 database"));
+  await page.click("#recovery-exports button");
+  await page.waitForTimeout(150);
+  check("open folder opens that export", (await mockState(page)).opened?.endsWith("20261102-120000"));
+  check("open folder buttons say which folder", (await page.getAttribute("#recovery-exports button", "aria-label")) === "Open folder 20261102-120000");
+
+  await page.click("#recovery-stop");
+  await page.waitForTimeout(300);
+  check("stop keeps the copy", (await page.textContent("#recovery-status")).includes("stopped and kept") && await page.isVisible("#recovery-manage"));
+  check("a stopped copy can be started again", (await page.textContent("#recovery-start")) === "Start the recovery copy" && await page.isHidden("#recovery-source"));
+
+  await page.evaluate(() => { window.__mockState.declineDialogs = true; });
+  await page.click("#recovery-remove");
+  await page.waitForTimeout(200);
+  check("remove asks first, and No keeps the copy", (await last("recovery_copy_remove")) === null);
+  await page.evaluate(() => { window.__mockState.declineDialogs = false; });
+  await page.click("#recovery-remove");
+  await page.waitForTimeout(300);
+  check("remove deletes the copy and keeps the exports",
+    (await last("recovery_copy_remove")) !== null && await page.isHidden("#recovery-manage") && await page.isVisible("#recovery-exports-block"));
+  await page.close();
+
+  const quiet = await browser.newPage({ viewport: { width: 1000, height: 900 } });
+  await withMockedTauri(quiet, recoveryMock, { recorded: false });
+  await quiet.goto(BASE_URL, { waitUntil: "networkidle" });
+  await quiet.waitForTimeout(300);
+  check("without a rollback the mode chooser stays quiet", await quiet.isHidden("#mode-recovery-note"));
+  check("and the wizard offers no data recovery", await quiet.isHidden("#btn-wizard-recovery"));
+  await quiet.close();
+}
+
 async function testHttps(browser) {
   console.log("Local HTTPS: names, preview, confirm, apply, trust again, remove");
   const page = await browser.newPage({ viewport: { width: 1000, height: 900 } });
@@ -3089,6 +3226,7 @@ async function main() {
       await testPhpUpdateStopsAndRecovery(browser);
       await testHttps(browser);
       await testSites(browser);
+      await testRecoveryCopy(browser);
     } finally {
       await browser.close();
     }

@@ -616,7 +616,7 @@ fn rehearse(root: &Path, work: &Path, prepared: &Path, prepared_ini: &str, optio
                 let mut command = crate::platform::command(new_bin.join("mysql.exe"));
                 command
                     .arg(format!("--defaults-extra-file={}", login.path().display().to_string().replace('\\', "/")))
-                    .args(["--protocol=tcp", "--host=127.0.0.1", &format!("--port={port}"), &format!("--user={user}"), &database, "-N", "-e", "SELECT 1"]);
+                    .args(["--protocol=tcp", "--host=127.0.0.1", &format!("--port={port}"), &format!("--user={user}"), &format!("--database={database}"), "-N", "-e", "SELECT 1"]);
                 match run(&mut command) {
                     Ok(_) => r.logins_checked.push(site),
                     Err(e) => r.login_failures.push(format!("{site} ({user}): {e}")),

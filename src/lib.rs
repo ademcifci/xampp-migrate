@@ -32,6 +32,7 @@ pub mod production_backup;
 pub mod production_endpoints;
 pub mod prepare;
 pub mod production_config;
+pub mod recovery_copy;
 pub mod rehearse;
 pub mod release;
 pub mod release_discovery;

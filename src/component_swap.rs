@@ -28,6 +28,17 @@ impl Component {
 /// Call while holding both operation locks. Invalid journals block rather
 /// than disappear; another mode must not overwrite recovery evidence.
 pub fn ensure_no_other_update(work: &Path, component: Component) -> Result<()> {
+    ensure_no_open_journal(work, Some(component))
+}
+
+/// The full upgrade's check: any open component journal blocks it. Its
+/// rollback would put the old tree's files back under that journal, and the
+/// journal's rollback would put its backups over the new tree.
+pub fn ensure_no_component_update_open(work: &Path) -> Result<()> {
+    ensure_no_open_journal(work, None)
+}
+
+fn ensure_no_open_journal(work: &Path, component: Option<Component>) -> Result<()> {
     for other in [Component::Php, Component::PhpMyAdmin, Component::MariaDb, Component::StorageRepair] {
         let path = work.join(other.journal_file());
         let bytes = match std::fs::read(&path) {
@@ -45,11 +56,45 @@ pub fn ensure_no_other_update(work: &Path, component: Component) -> Result<()> {
             MigrateError::GateBlocked(format!("{} has no recovery step", other.journal_file()))
         })?;
         let closed = if other == Component::StorageRepair { step == "complete" } else { step == "rolled_back" };
-        if other != component && !closed {
+        if Some(other) != component && !closed {
             return Err(MigrateError::GateBlocked(format!(
                 "{} is still open; finalize or recover that component first",
                 other.journal_file()
             )));
+        }
+    }
+    Ok(())
+}
+
+/// A component switch's check: refuses while the full upgrade has swapped
+/// production and the swap isn't accepted yet, since rolling that back would
+/// put the old tree, configs included, back over the component change.
+pub fn ensure_no_full_upgrade_open(work: &Path) -> Result<()> {
+    use crate::autopilot::CutoverState;
+    let cutover = crate::autopilot::load_run(work)?.and_then(|r| r.cutover).filter(|c| !c.rehearsal);
+    if let Some(c) = cutover {
+        let open = match c.state {
+            CutoverState::Running | CutoverState::NeedsRollback | CutoverState::Interrupted => true,
+            CutoverState::Completed => c.finalized_at.is_none(),
+            CutoverState::Failed | CutoverState::Cancelled | CutoverState::RolledBack => false,
+        };
+        if open {
+            return Err(MigrateError::GateBlocked(
+                "the full upgrade isn't finished; finish it on its last page, or roll it back, before \
+                 updating a single component"
+                    .into(),
+            ));
+        }
+    }
+    if let Some(session) = crate::cutover_wizard::load_session(work) {
+        if session.promote_live_completed
+            && !crate::cutover_wizard::step_completed(&session, crate::cutover_wizard::WizardStepId::Complete)
+        {
+            return Err(MigrateError::GateBlocked(
+                "the cutover wizard has swapped production but isn't complete; complete it, or roll \
+                 production back, before updating a single component"
+                    .into(),
+            ));
         }
     }
     Ok(())
@@ -148,6 +193,22 @@ mod tests {
         assert!(ensure_no_other_update(&root, Component::Php).is_ok());
         std::fs::write(&journal, b"broken").unwrap();
         assert!(ensure_no_other_update(&root, Component::Php).is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn the_full_upgrade_is_blocked_by_any_open_component_journal() {
+        let root = std::env::temp_dir().join(format!(
+            "xampp-component-open-{:016x}",
+            rand::random::<u64>()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        assert!(ensure_no_component_update_open(&root).is_ok());
+        let journal = root.join(Component::Php.journal_file());
+        std::fs::write(&journal, br#"{"step":"switched"}"#).unwrap();
+        assert!(ensure_no_component_update_open(&root).is_err());
+        std::fs::write(&journal, br#"{"step":"rolled_back"}"#).unwrap();
+        assert!(ensure_no_component_update_open(&root).is_ok());
         std::fs::remove_dir_all(root).unwrap();
     }
 }

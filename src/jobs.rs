@@ -510,6 +510,12 @@ pub fn mysqldump_database(
         return Err(MigrateError::ToolMissing("mysqldump.exe".into()));
     }
 
+    // A name mysqldump would read as an option (it takes no --database=).
+    if database.starts_with('-') {
+        return Err(MigrateError::GateBlocked(format!(
+            "database name {database:?} starts with '-'; export it by hand"
+        )));
+    }
     let mut cmd = crate::platform::command(&mysqldump);
     let _client_defaults =
         crate::production_endpoints::configure_client(&mut cmd, xampp_root, password)?;

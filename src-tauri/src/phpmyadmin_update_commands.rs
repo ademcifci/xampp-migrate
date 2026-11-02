@@ -136,6 +136,7 @@ pub async fn phpmyadmin_storage_check(
     version: String,
     root_password: Option<String>,
 ) -> Result<storage::StorageReport, String> {
+    crate::commands::register_password(root_password.as_deref());
     let root = parts_root(&state)?;
     let work = state.work_root();
     run_job(app, &state, move || {
@@ -164,6 +165,7 @@ pub async fn phpmyadmin_schema_review(app: AppHandle, state: State<'_, AppState>
 
 #[tauri::command]
 pub async fn phpmyadmin_validate(app: AppHandle, state: State<'_, AppState>, version: String, password: Option<String>, allow_skipped_login: bool, acknowledge_schema_change: bool) -> Result<validate::Validation, String> {
+    crate::commands::register_password(password.as_deref());
     let root = parts_root(&state)?;
     let work = state.work_root();
     run_job(app, &state, move || validate::validate(validate::ValidateOptions {
@@ -174,6 +176,7 @@ pub async fn phpmyadmin_validate(app: AppHandle, state: State<'_, AppState>, ver
 
 #[tauri::command]
 pub async fn phpmyadmin_switch(app: AppHandle, state: State<'_, AppState>, version: String, typed_path: String, password: Option<String>, auto_rollback: bool) -> Result<switch::SwitchReport, String> {
+    crate::commands::register_password(password.as_deref());
     let root = parts_root(&state)?;
     let work = state.work_root();
     let allow_writes = component_allow_production_writes_typed(&state, &work, &typed_path)?;
@@ -205,6 +208,7 @@ pub async fn phpmyadmin_finalize(app: AppHandle, state: State<'_, AppState>, typ
 
 #[tauri::command]
 pub async fn phpmyadmin_create_missing_tables(app: AppHandle, state: State<'_, AppState>, version: String, typed_path: String, password: Option<String>) -> Result<storage::StorageReport, String> {
+    crate::commands::register_password(password.as_deref());
     let root = parts_root(&state)?;
     let work = state.work_root();
     let allow_writes = component_allow_production_writes_typed(&state, &work, &typed_path)?;
@@ -215,6 +219,7 @@ pub async fn phpmyadmin_create_missing_tables(app: AppHandle, state: State<'_, A
 
 #[tauri::command]
 pub async fn phpmyadmin_repair_storage(app: AppHandle, state: State<'_, AppState>, version: String, typed_path: String, password: String, allow_offline_repair: bool) -> Result<xampp_toolbox::phpmyadmin_update::storage_repair::RepairReport, String> {
+    crate::commands::register_password(Some(&password));
     let root = parts_root(&state)?;
     let work = state.work_root();
     let allow_writes = component_allow_production_writes_typed(&state, &work, &typed_path)?;

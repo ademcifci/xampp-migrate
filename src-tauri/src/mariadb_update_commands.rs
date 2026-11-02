@@ -59,6 +59,7 @@ pub async fn mariadb_pin_release(app: AppHandle, state: State<'_, AppState>, ver
 /// Cancellable.
 #[tauri::command]
 pub async fn mariadb_prepare(app: AppHandle, state: State<'_, AppState>, version: String, password: Option<String>) -> Result<prepare::PreparedMarker, String> {
+    crate::commands::register_password(password.as_deref());
     let root = explicit_xampp_root_setting(&state)?;
     let work = state.work_root();
     run_job(app, &state, move || {
@@ -105,6 +106,7 @@ pub async fn mariadb_switch(
     auto_rollback: bool,
     password: Option<String>,
 ) -> Result<switch::SwitchReport, String> {
+    crate::commands::register_password(password.as_deref());
     let work = state.work_root();
     let root = install_root(&state, &work)?;
     let allow_writes = component_allow_production_writes(&state, &work, &typed_path, &root)?;
@@ -130,6 +132,7 @@ pub async fn mariadb_tablespace_plan(
     state: State<'_, AppState>,
     password: Option<String>,
 ) -> Result<tablespaces::RepairPlan, String> {
+    crate::commands::register_password(password.as_deref());
     let root = explicit_xampp_root_setting(&state)?;
     run_job(app, &state, move || {
         tablespaces::plan(Some(&root), password.as_deref().filter(|p| !p.is_empty())).map_err(map_err)
@@ -147,6 +150,7 @@ pub async fn mariadb_tablespace_repair(
     password: Option<String>,
     expected: Vec<tablespaces::PlannedFile>,
 ) -> Result<tablespaces::RepairReport, String> {
+    crate::commands::register_password(password.as_deref());
     let work = state.work_root();
     let root = install_root(&state, &work)?;
     let allow_writes = component_allow_production_writes(&state, &work, &typed_path, &root)?;
@@ -173,6 +177,7 @@ pub async fn mariadb_rollback(
     dump_first: bool,
     password: Option<String>,
 ) -> Result<switch::RollbackReport, String> {
+    crate::commands::register_password(password.as_deref());
     let work = state.work_root();
     let root = install_root(&state, &work)?;
     let allow_writes = component_allow_production_writes(&state, &work, &typed_path, &root)?;

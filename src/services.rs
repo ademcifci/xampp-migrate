@@ -349,6 +349,73 @@ pub(crate) fn path_is_strictly_under_root(child: &Path, root: &Path) -> Result<b
     Ok(child.to_string_lossy().starts_with(prefix.as_str()))
 }
 
+/// (PID, executable) of every process whose executable is under `root`.
+pub fn processes_under(root: &Path) -> Result<Vec<(u32, String)>> {
+    let out = crate::platform::command("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "Get-CimInstance Win32_Process | ForEach-Object { Write-Output (\"{0}`t{1}\" -f $_.ProcessId, $_.ExecutablePath) }",
+        ])
+        .output()
+        .map_err(|e| MigrateError::Other(format!("could not list running processes (failed to run PowerShell: {e})")))?;
+    if !out.status.success() {
+        return Err(MigrateError::Other("could not list running processes (PowerShell failed)".into()));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|line| line.trim().split_once('\t'))
+        .filter_map(|(pid, path)| Some((pid.trim().parse().ok()?, path.trim().to_owned())))
+        .filter(|(_, path)| !path.is_empty() && executable_under_root(path, root))
+        .collect())
+}
+
+/// What Stop production services stops itself; anything else running from
+/// the folder would make the promote rename fail with "Access is denied".
+fn stopped_with_services(executable: &str) -> bool {
+    let name = Path::new(executable.trim_matches('"'))
+        .file_name()
+        .map(|n| n.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    matches!(name.as_str(), "httpd.exe" | "mysqld.exe" | "mariadbd.exe" | "php-cgi.exe")
+}
+
+fn tree_block_message(production_root: &Path, processes: &[(u32, String)]) -> Option<String> {
+    if processes.is_empty() {
+        return None;
+    }
+    let listed: Vec<String> = processes
+        .iter()
+        .map(|(pid, path)| {
+            let name = Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.clone());
+            format!("{name} (PID {pid})")
+        })
+        .collect();
+    Some(format!(
+        "programs are running from {}: {}. Close them (the XAMPP Control Panel, Mercury, FileZilla, \
+         a PHP or MySQL console) before upgrading; Windows won't let the folder be moved while they run",
+        production_root.display(),
+        listed.join(", ")
+    ))
+}
+
+/// Programs running from the production folder that would block the
+/// promote's rename. `services_running` leaves out Apache, MariaDB and PHP
+/// FastCGI, which Stop production services is about to stop. Fails closed
+/// when processes can't be listed.
+pub fn production_tree_block_reason(production_root: &Path, services_running: bool) -> Option<String> {
+    let processes = match processes_under(production_root) {
+        Ok(p) => p,
+        Err(e) => return Some(e.to_string()),
+    };
+    let blocking: Vec<_> = processes
+        .into_iter()
+        .filter(|(_, path)| !(services_running && stopped_with_services(path)))
+        .collect();
+    tree_block_message(production_root, &blocking)
+}
+
 /// When set, a cold snapshot or promote must not proceed. Fails closed when
 /// processes can't be listed or a path can't be classified.
 pub fn cutover_mysqld_block_reason(work_root: &Path, production_root: &Path) -> Option<String> {
@@ -490,6 +557,18 @@ pub fn wait_for_service_state(name: &str, want_running: bool, timeout: Duration)
 mod tests {
     use super::*;
     use crate::discover::ServiceInfo;
+
+    #[test]
+    fn only_programs_the_services_stop_are_left_out_before_the_stop() {
+        assert!(stopped_with_services(r"D:\xampp\apache\bin\httpd.exe"));
+        assert!(stopped_with_services(r#""D:\xampp\mysql\bin\MYSQLD.EXE""#));
+        assert!(!stopped_with_services(r"D:\xampp\xampp-control.exe"));
+        assert!(!stopped_with_services(r"D:\xampp\MercuryMail\mercury.exe"));
+        let root = Path::new(r"D:\xampp");
+        assert_eq!(tree_block_message(root, &[]), None);
+        let message = tree_block_message(root, &[(42, r"D:\xampp\xampp-control.exe".into())]).unwrap();
+        assert!(message.contains("xampp-control.exe (PID 42)"), "{message}");
+    }
 
     fn svc(name: &str, image_path: &str) -> ServiceInfo {
         ServiceInfo {

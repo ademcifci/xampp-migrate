@@ -314,6 +314,14 @@ pub fn repair(options: Options<'_>) -> Result<RepairReport> {
                 return Ok(RepairReport { storage_passed: false, permissions_granted: false, needs_privilege_repair: true, backup_dir: pending.map(|j| j.backup_dir), storage: None,
                     message: "Permission repair requires database recovery. Approve the separate backup/offline-repair option to continue; no grant was applied.".into() });
             }
+            // Stopping is an SQL SHUTDOWN, but starting again is sc.exe:
+            // without both, the repair would leave production MariaDB down.
+            if runtime.service.is_none() {
+                return Err(blocked(
+                    "offline repair needs MariaDB registered as a Windows service for this XAMPP folder (Portable XAMPP isn't supported); nothing was stopped",
+                ));
+            }
+            crate::elevation::require_elevated("Offline storage repair")?;
             validate_layout(
                 root,
                 &std::fs::read_to_string(root.join("mysql/bin/my.ini"))?,
@@ -665,7 +673,8 @@ impl Runtime for RealRuntime<'_, '_> {
                 ));
             }
         } else {
-            // Portable XAMPP uses its own verified executable/defaults file.
+            // Only the opt-in disposable-database qualification gets here:
+            // the repair itself refuses to start without a service.
             let log_path =
                 super::artifact::work_path(self.work, "reports/storage-repair-startup.log")?;
             std::fs::create_dir_all(log_path.parent().unwrap())?;

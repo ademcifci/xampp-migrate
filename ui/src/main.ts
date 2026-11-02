@@ -7,6 +7,7 @@ import { initPhpMyAdminUpdate } from "./phpmyadmin-update";
 import { initMariaDbUpdate } from "./mariadb-update";
 import { initHttps } from "./https";
 import { initSites } from "./sites";
+import { initRecovery, type RecoveryOverview } from "./recovery-copy";
 import { summarize, type Summary, type SummaryItem } from "./advanced-results";
 import { endOperation, reportAppError, tryBeginOperation } from "./operation-lock";
 
@@ -958,7 +959,7 @@ function initGuideNav() {
   });
 }
 
-type Mode = "choose" | "parts" | "mariadb" | "phpmyadmin" | "auto" | "advanced" | "php" | "https" | "sites";
+type Mode = "choose" | "parts" | "mariadb" | "phpmyadmin" | "auto" | "advanced" | "php" | "https" | "sites" | "recovery";
 
 const MODE_ROOTS: Record<Mode, { app: string; main: string }> = {
   choose: { app: "mode-app", main: "mode-main" },
@@ -970,6 +971,7 @@ const MODE_ROOTS: Record<Mode, { app: string; main: string }> = {
   php: { app: "php-app", main: "php-main" },
   https: { app: "https-app", main: "https-main" },
   sites: { app: "sites-app", main: "sites-main" },
+  recovery: { app: "recovery-app", main: "recovery-main" },
 };
 
 // Each mode is its own screen; only one is in the page at a time. Focus
@@ -1002,6 +1004,7 @@ const autopilot = initAutopilot({
   changeMode() {
     showMode("choose");
   },
+  openRecovery,
 });
 
 const phpUpdate = initPhpUpdate({
@@ -1040,6 +1043,34 @@ const sites = initSites({
     showMode("choose");
   },
 });
+
+const recovery = initRecovery({
+  changeMode() {
+    showMode("choose");
+    void showRecoveryEntryPoints();
+  },
+});
+
+function openRecovery() {
+  showMode("recovery");
+  recovery.enter().catch((e) => setStatusMessage(String(e), "error"));
+}
+
+/** Offered only once a rollback is recorded or a copy exists. Quiet on any
+ *  failure: it's only a pointer. */
+async function showRecoveryEntryPoints() {
+  try {
+    const o = await invoke<RecoveryOverview>("recovery_copy_overview");
+    const relevant = !!(o.recorded_from || o.copy);
+    $("mode-recovery-note-text").textContent = o.copy
+      ? `A recovery copy of ${o.copy.from} is kept in the work folder.`
+      : "A rollback moved a newer XAMPP aside. Anything your sites saved on it can be read back.";
+    $("mode-recovery-note").hidden = !relevant;
+    $("btn-wizard-recovery").hidden = !relevant;
+  } catch {
+    // No work folder yet.
+  }
+}
 
 function openPhpUpdate() {
   showMode("php");
@@ -1086,6 +1117,9 @@ function initModes() {
   });
   $("mode-php-note-check").addEventListener("click", openParts);
   void showPhpSecurityNote();
+  $("mode-recovery").addEventListener("click", openRecovery);
+  $("btn-wizard-recovery").addEventListener("click", openRecovery);
+  void showRecoveryEntryPoints();
   $("advanced-change-mode").addEventListener("click", () => showMode("choose"));
 }
 
@@ -1383,12 +1417,16 @@ function wireActions() {
   );
   $("btn-wizard-rollback").addEventListener("click", async () => {
     const ok = await confirmApply(
-      "This stops production services and restores the pre-cutover tree. Continue?",
+      "This stops production services and restores the pre-cutover tree, including its databases " +
+        "and htdocs. Anything written since the cutover (posts, comments, orders, uploads) isn't " +
+        "brought back; it stays in the moved-aside tree (xampp-displaced-promoted-…, shown in the " +
+        "result) for copying across by hand. Continue?",
     );
     if (!ok) return;
     await runAction("Rolling back production…", async () => {
       const result = await invoke("cutover_wizard_rollback_production");
       await refreshWizardSession();
+      await showRecoveryEntryPoints();
       return result;
     });
   });
@@ -1489,6 +1527,7 @@ listen<string>("job-progress", (e) => {
   mariaDbUpdate.onProgress(e.payload);
   https.onProgress(e.payload);
   sites.onProgress(e.payload);
+  recovery.onProgress(e.payload);
 }).catch((e) => {
   console.error("Job progress events unavailable", e);
   reportAppError("Progress updates are unavailable; cancel may not work until you restart the app.", true);
@@ -1549,6 +1588,29 @@ async function offerResumeOnLaunch() {
   }
 
   if (!$("auto-app").hidden || !$("php-app").hidden) return;
+
+  try {
+    const status = await invoke<{ xampp_root: string; journal: { step: string } | null; error: string | null } | null>(
+      "mariadb_status",
+    );
+    // The journal is only returned while open. An error without a folder
+    // means no XAMPP folder was found, not a damaged journal.
+    if (status && (status.journal || (status.error && status.xampp_root))) {
+      const ok = await confirmResume(
+        "Resume MariaDB update?",
+        "A MariaDB update is unfinished or waiting to be finalized, and MariaDB may not be running. Open the MariaDB update screen?",
+      );
+      if (ok) {
+        showMode("mariadb", false);
+        await mariaDbUpdate.enter();
+        return;
+      }
+    }
+  } catch (e) {
+    if (hasXamppRoot) reportRefreshError("Could not check for a MariaDB update to resume", e);
+  }
+
+  if (!$("auto-app").hidden || !$("php-app").hidden || !$("mariadb-app").hidden) return;
 
   try {
     const status = await invoke<{ journal: { step: string } | null; error: string | null } | null>(

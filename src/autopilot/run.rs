@@ -151,6 +151,10 @@ pub struct RollbackRecord {
     /// The health check against the pre-cutover baseline, after rolling back.
     #[serde(default)]
     pub health: String,
+    /// Where the new install was moved, with everything written to it since
+    /// the upgrade. Nothing deletes it.
+    #[serde(default)]
+    pub displaced: Option<std::path::PathBuf>,
 }
 
 /// The cutover phase of a run. The authorization that allowed it is never

@@ -55,6 +55,7 @@ fn resolve_list_databases_root(state: &AppState, claimed: &str) -> Result<PathBu
 
 /// Blank = no password; the library then falls back to the env var.
 fn secrets(db_password: Option<String>) -> Secrets {
+    crate::commands::register_password(db_password.as_deref());
     Secrets {
         db_password: db_password.filter(|p| !p.is_empty()),
     }
@@ -242,7 +243,7 @@ pub async fn autopilot_rehearse_cutover(
 ) -> Result<AutopilotRun, String> {
     let work_root = state.work_root();
     run_job(app, &state, move || {
-        autopilot::start_cutover(&work_root, None, false, true).map_err(map_err)?;
+        autopilot::start_cutover(&work_root, None, &Secrets::default(), false, true).map_err(map_err)?;
         reload(&work_root)
     })
     .await
@@ -258,13 +259,16 @@ pub async fn autopilot_upgrade(
     typed_path: String,
     auto_rollback: bool,
     rollback_on_http_regression: bool,
+    db_password: Option<String>,
 ) -> Result<AutopilotRun, String> {
     let work_root = state.work_root();
     let authorization = resolve_production_authorization(&state, &work_root, &typed_path)?;
+    let secrets = secrets(db_password);
     run_job(app, &state, move || {
         autopilot::start_cutover(
             &work_root,
             Some(authorization),
+            &secrets,
             auto_rollback,
             rollback_on_http_regression,
         )

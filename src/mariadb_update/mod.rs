@@ -76,6 +76,28 @@ pub fn installed_version(root: &Path) -> Option<MariaDbVersion> {
     }
 }
 
+/// The (installed, staged) versions when the staged MariaDB is a newer
+/// major.minor. The full upgrade copies `mysql\data` as it is, so its system
+/// tables then need `mariadb-upgrade` (10.4, for one, moved `mysql.user` to
+/// `mysql.global_priv`). Patch releases share their system tables.
+pub fn series_upgrade(current_root: &Path, staged_root: &Path) -> Option<(MariaDbVersion, MariaDbVersion)> {
+    let current = installed_version(current_root)?;
+    let staged = installed_version(staged_root)?;
+    is_series_upgrade(&current, &staged).then_some((current, staged))
+}
+
+pub fn is_series_upgrade(installed: &MariaDbVersion, staged: &MariaDbVersion) -> bool {
+    (staged.major, staged.minor) > (installed.major, installed.minor)
+}
+
+/// `mariadb-upgrade.exe`, or `mysql_upgrade.exe` for servers that only ship
+/// the old name (XAMPP's 10.4).
+pub fn upgrade_tool(root: &Path) -> std::path::PathBuf {
+    let bin = root.join("mysql").join("bin");
+    let new = bin.join("mariadb-upgrade.exe");
+    if new.is_file() { new } else { bin.join("mysql_upgrade.exe") }
+}
+
 /// Blocks the full upgrade when the staged XAMPP's MariaDB is older than the
 /// installed one. The full upgrade copies `mysql\data` across, and an older
 /// server can't open data a newer one has used (M0: 10.4 refuses 10.11 and
@@ -101,6 +123,14 @@ mod tests {
 
     fn v(s: &str) -> MariaDbVersion {
         MariaDbVersion::parse_release(s).unwrap()
+    }
+
+    #[test]
+    fn only_a_newer_series_needs_the_system_table_upgrade() {
+        assert!(is_series_upgrade(&v("10.1.38"), &v("10.4.32")));
+        assert!(is_series_upgrade(&v("10.4.32"), &v("11.4.2")));
+        assert!(!is_series_upgrade(&v("10.4.28"), &v("10.4.32")));
+        assert!(!is_series_upgrade(&v("10.4.32"), &v("10.1.38")));
     }
 
     #[test]

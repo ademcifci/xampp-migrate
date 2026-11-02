@@ -48,6 +48,7 @@ type RollbackRecord = {
   status: TaskStatus;
   message: string;
   health: string;
+  displaced?: string | null;
 };
 
 type CutoverRun = {
@@ -172,6 +173,8 @@ export type AutopilotHost = {
   openCutoverWizard(): void;
   /** Back to the mode chooser. */
   changeMode(): void;
+  /** The screen that reads back data from the version a rollback moved aside. */
+  openRecovery(): void;
 };
 
 export type Autopilot = {
@@ -961,6 +964,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
       steps.appendChild(li);
     }
     $("ap-confirm-path-expected").textContent = i.production_root;
+    field("ap-upgrade-password").value = dbPassword;
     await showAdminOrForm("ap-admin-needed", "ap-authorize");
   }
 
@@ -991,6 +995,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     );
     if (!ok) return;
     field("ap-confirm-path").value = "";
+    dbPassword = field("ap-upgrade-password").value;
     const autoRollback = field("ap-auto-rollback").checked;
     const rollbackOnHttp = field("ap-rollback-on-http").checked;
     await runCutover(
@@ -999,6 +1004,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
           typedPath: typed,
           autoRollback,
           rollbackOnHttpRegression: rollbackOnHttp,
+          dbPassword: password(),
         }),
       false,
     );
@@ -1110,8 +1116,10 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     const typed = field("ap-recover-path").value;
     const ok = await ask(
       "Put your old XAMPP back? Apache and MariaDB are stopped, the new version is moved aside, and " +
-        "your old install is restored and started. If the upgrade never got as far as moving it, " +
-        "Apache and MariaDB are just started again.",
+        "your old install is restored and started. Its databases and htdocs are as they were before " +
+        "the upgrade: anything your sites saved on the new version isn't brought back, but it's kept " +
+        "in the moved-aside folder. If the upgrade never got as far as moving it, Apache and MariaDB " +
+        "are just started again.",
       { title: "Put your old XAMPP back?", kind: "warning", okLabel: "Put it back", cancelLabel: "Cancel" },
     );
     if (!ok) return;
@@ -1214,6 +1222,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     let offerBack = false;
     let offerWizard = false;
     let offerRecover = false;
+    let offerDataRecovery = false;
     if (notStarted || !c) {
       text = `The upgrade didn't start: ${sentence(notStarted ?? "")} Nothing was changed.`;
       offerBack = true;
@@ -1231,7 +1240,10 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
             text =
               `XAMPP ${i.staged_version} is installed and running.${health ? ` ${sentence(health)}` : ""} ` +
               `Your previous install is in ${i.rollback_root}. Keep it until you're sure everything works: ` +
-              "the cutover wizard's Rollback production can switch back to it.";
+              "the cutover wizard's Rollback production can switch back to it. Switching back puts your " +
+              "databases and htdocs back as they were before the upgrade: anything written since (posts, " +
+              "comments, orders, uploads) isn't brought back. It's kept in a folder next to your XAMPP " +
+              "(named xampp-displaced-promoted-…), so you can copy it across by hand.";
           }
           break;
         case "cancelled":
@@ -1261,8 +1273,12 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
           text =
             `The upgrade stopped at ${where}: ${sentence(stop?.rec.message)} ` +
             `${rb?.automatic ? "Your old XAMPP was put back automatically" : "Your old XAMPP was put back"} and ` +
-            `is running. ${sentence(rb?.health)}`;
+            `is running. ${sentence(rb?.health)}` +
+            (rb?.displaced
+              ? ` The new version, with anything your sites saved while it ran, is kept in ${rb.displaced}.`
+              : "");
           offerBack = true;
+          offerDataRecovery = !!rb?.displaced;
           break;
         }
         case "interrupted":
@@ -1286,6 +1302,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     services.hidden = !c?.services_note;
     button("ap-cutover-back").hidden = !offerBack;
     button("ap-cutover-wizard").hidden = !offerWizard;
+    button("ap-cutover-recovery").hidden = !offerDataRecovery;
     $("ap-recover").hidden = !offerRecover;
     if (offerRecover) {
       $("ap-recover-path-expected").textContent = i.production_root;
@@ -1450,6 +1467,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
   });
   button("ap-cutover-back").addEventListener("click", () => showPage("confirm"));
   button("ap-cutover-wizard").addEventListener("click", () => host.openCutoverWizard());
+  button("ap-cutover-recovery").addEventListener("click", () => host.openRecovery());
   button("ap-recover-relaunch").addEventListener("click", () => {
     relaunchElevated().catch((e) => showError(String(e)));
   });

@@ -1464,3 +1464,7 @@ button.danger-outline:disabled {
 #mariadb-versions, #mariadb-prepare, #mariadb-review, #mariadb-ready, #mariadb-switching, #mariadb-lifecycle { margin-top: 1.5rem; }
 :is(#mariadb-app) h3[tabindex], #mariadb-error { scroll-margin-top: 1.25rem; }
 #mariadb-main:has(#mariadb-job-row:not([hidden])) { padding-bottom: 12rem; }
+#recovery-running, #recovery-exports-block, #recovery-manage { margin-top: 1.5rem; }
+#recovery-app fieldset { margin: 0 0 .5rem; padding: .8rem 1rem; border: 1px solid var(--border-subtle); border-radius: 8px; }
+#recovery-exports > li { margin-bottom: .75rem; }
+#recovery-exports p { margin: 0 0 .35rem; overflow-wrap: anywhere; }

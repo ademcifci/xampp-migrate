@@ -141,6 +141,7 @@ xampp-toolbox stage --work-root $work --archive-path 'D:\Downloads\xampp-windows
 | `phpmyadmin finalize [--delete-old --approve --confirm-root <install>]` | Archive the journal; keep the retained copy unless deletion is explicitly approved |
 | `phpmyadmin status` | Show recovery state and still-valid prepared versions |
 | `phpmyadmin test-instance-create <destination> --port <http> --db-port <db>` | Credential-free copied-program test instance; never copies vendor database data |
+| `recovery-copy start [--from <dir>] [--port 3310]` / `export [--database <name>]` / `stop` / `remove` | After a full-upgrade rollback: copy the moved-aside install's MariaDB into the work folder, start it on loopback, export databases ([OPERATOR.md](docs/OPERATOR.md#getting-data-back-after-a-rollback)) |
 | `release pin <version>` | Download, verify, and (with `--approve`) trust a new version for `stage`; use `--without-feed-md5` only when the feed omits MD5 |
 | `stage` | Verify ZIP SHA256, extract to `staged/xampp-<version>/` |
 | `prepare` | Compare live vs staged (read-only) |

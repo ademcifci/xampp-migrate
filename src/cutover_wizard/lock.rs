@@ -129,7 +129,7 @@ fn lock_is_stale(path: &Path) -> bool {
     !pid_is_running(pid)
 }
 
-fn pid_is_running(pid: u32) -> bool {
+pub(crate) fn pid_is_running(pid: u32) -> bool {
     match crate::platform::command("tasklist.exe")
         .args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"])
         .output()

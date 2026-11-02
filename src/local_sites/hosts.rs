@@ -102,9 +102,30 @@ fn encode_hosts_text(text: &str, encoding: HostsEncoding) -> Vec<u8> {
     }
 }
 
+/// Refuses a block that isn't exactly one begin line followed by one end
+/// line: with the end missing, rewriting the block would drop every line
+/// after the begin marker.
+fn check_markers(text: &str) -> Result<()> {
+    let lines: Vec<&str> = text.lines().map(str::trim).collect();
+    let begins: Vec<usize> = lines.iter().enumerate().filter(|(_, l)| **l == BEGIN).map(|(i, _)| i).collect();
+    let ends: Vec<usize> = lines.iter().enumerate().filter(|(_, l)| **l == END).map(|(i, _)| i).collect();
+    match (begins.as_slice(), ends.as_slice()) {
+        ([], []) => Ok(()),
+        ([b], [e]) if b < e => Ok(()),
+        _ => Err(MigrateError::GateBlocked(format!(
+            "the hosts file's XAMPP Toolbox block is damaged: it needs one \"{BEGIN}\" line followed by \
+             one \"{END}\" line, and has {} and {}. Fix or remove those lines in the hosts file, then \
+             try again; nothing was changed.",
+            begins.len(),
+            ends.len()
+        ))),
+    }
+}
+
 /// `text` with the block replaced by one for `domains` (or removed when
 /// there are none). Keeps the file's line endings.
-pub fn with_domains(text: &str, domains: &[String]) -> String {
+pub fn with_domains(text: &str, domains: &[String]) -> Result<String> {
+    check_markers(text)?;
     let eol = if text.contains("\r\n") || text.is_empty() { "\r\n" } else { "\n" };
     let mut out = String::new();
     let mut inside = false;
@@ -123,7 +144,7 @@ pub fn with_domains(text: &str, domains: &[String]) -> String {
         out.push_str(line);
     }
     if domains.is_empty() {
-        return out;
+        return Ok(out);
     }
     if !out.is_empty() && !out.ends_with('\n') {
         out.push_str(eol);
@@ -135,7 +156,7 @@ pub fn with_domains(text: &str, domains: &[String]) -> String {
     }
     out.push_str(END);
     out.push_str(eol);
-    out
+    Ok(out)
 }
 
 /// A line outside this app's block that already maps `domain`, if any.
@@ -166,22 +187,35 @@ mod tests {
 
     #[test]
     fn adds_replaces_and_removes_only_its_block() {
-        let one = with_domains(HOSTS, &["a.test".to_string()]);
+        let one = with_domains(HOSTS, &["a.test".to_string()]).unwrap();
         assert_eq!(
             one,
             format!("{HOSTS}{BEGIN}\r\n127.0.0.1\ta.test\r\n::1\ta.test\r\n{END}\r\n")
         );
-        let two = with_domains(&one, &["a.test".to_string(), "b.test".to_string()]);
+        let two = with_domains(&one, &["a.test".to_string(), "b.test".to_string()]).unwrap();
         assert_eq!(two.matches(BEGIN).count(), 1);
         assert!(two.contains("::1\tb.test\r\n"));
-        assert_eq!(with_domains(&two, &[]), HOSTS, "back byte for byte");
+        assert_eq!(with_domains(&two, &[]).unwrap(), HOSTS, "back byte for byte");
         let no_newline = "127.0.0.1 x";
-        assert_eq!(with_domains(&with_domains(no_newline, &["a.test".into()]), &[]), "127.0.0.1 x\n");
+        assert_eq!(with_domains(&with_domains(no_newline, &["a.test".into()]).unwrap(), &[]).unwrap(), "127.0.0.1 x\n");
+    }
+
+    #[test]
+    fn a_damaged_block_is_refused_instead_of_eating_the_file() {
+        let no_end = format!("{BEGIN}\r\n127.0.0.1\ta.test\r\n127.0.0.1 keep.me\r\n");
+        assert!(with_domains(&no_end, &["b.test".into()]).is_err());
+        assert!(with_domains(&no_end, &[]).is_err());
+        let two = format!("{BEGIN}\r\n{END}\r\n{BEGIN}\r\n{END}\r\n");
+        assert!(with_domains(&two, &[]).is_err());
+        let reversed = format!("{END}\r\n{BEGIN}\r\n");
+        assert!(with_domains(&reversed, &[]).is_err());
+        let no_begin = format!("{HOSTS}{END}\r\n");
+        assert!(with_domains(&no_begin, &[]).is_err());
     }
 
     #[test]
     fn finds_other_entries_for_a_name() {
-        let text = with_domains(HOSTS, &["a.test".to_string()]);
+        let text = with_domains(HOSTS, &["a.test".to_string()]).unwrap();
         assert_eq!(existing_entry(&text, "MY.box").as_deref(), Some("127.0.0.1 my.box"));
         assert_eq!(existing_entry(&text, "a.test"), None, "its own block doesn't count");
         assert_eq!(existing_entry("# 127.0.0.1 c.test\n", "c.test"), None);
@@ -195,7 +229,7 @@ mod tests {
         std::fs::write(&path, HOSTS).unwrap();
         let (text, enc) = read_hosts(&path).unwrap();
         assert_eq!(enc, HostsEncoding::Utf8);
-        write_hosts(&path, &with_domains(&text, &["z.test".into()]), enc).unwrap();
+        write_hosts(&path, &with_domains(&text, &["z.test".into()]).unwrap(), enc).unwrap();
         let (again, enc2) = read_hosts(&path).unwrap();
         assert_eq!(enc2, HostsEncoding::Utf8);
         assert!(again.contains("z.test"));
@@ -210,7 +244,7 @@ mod tests {
         write_hosts(&path, HOSTS, HostsEncoding::Utf16Le).unwrap();
         let (text, enc) = read_hosts(&path).unwrap();
         assert_eq!(enc, HostsEncoding::Utf16Le);
-        write_hosts(&path, &with_domains(&text, &["u.test".into()]), enc).unwrap();
+        write_hosts(&path, &with_domains(&text, &["u.test".into()]).unwrap(), enc).unwrap();
         let (again, _) = read_hosts(&path).unwrap();
         assert!(again.contains("u.test"));
         let _ = std::fs::remove_dir_all(&dir);

@@ -162,6 +162,14 @@ pub fn cancel_job(state: State<AppState>) -> bool {
     }
 }
 
+/// Adds a per-call password to log redaction, beyond the generic
+/// `password=` pattern.
+pub(crate) fn register_password(password: Option<&str>) {
+    if let Some(value) = password.filter(|p| !p.is_empty()) {
+        xampp_toolbox::diagnostics::register_secrets(&[value.to_owned()]);
+    }
+}
+
 fn resolve_db_password(explicit: Option<String>) -> Option<String> {
     let password = explicit
         .filter(|p| !p.trim().is_empty())
@@ -250,6 +258,10 @@ pub fn set_settings(state: State<AppState>, settings: AppSettings) -> Result<(),
     require_no_background_job(&state)?;
     validate_staged_version(&settings.work_root, &settings.staged_version)?;
     let previous = state.lock_settings().clone();
+    // Saved first: values the store rejects (overlapping folders) must not
+    // go live or cost the session its authorization.
+    settings_store::save(&settings.work_root, &settings)?;
+    settings_store::save_last_work_root(&settings.work_root)?;
     *state.lock_settings() = settings.clone();
     *state.lock_validated_autopilot() = None;
     if xampp_root_setting_changed(&previous, &settings)
@@ -258,8 +270,6 @@ pub fn set_settings(state: State<AppState>, settings: AppSettings) -> Result<(),
     {
         *state.lock_authorization() = None;
     }
-    settings_store::save(&settings.work_root, &settings)?;
-    settings_store::save_last_work_root(&settings.work_root)?;
     if work_root_setting_changed(&previous, &settings) {
         xampp_toolbox::diagnostics::set_work_root(
             Path::new(&settings.work_root),
@@ -1089,6 +1099,7 @@ fn wizard_ctx_from_parts(
         allow_production_writes: s.allow_production_cutover,
         allow_production_reads: s.allow_production_readonly_access,
         authorization,
+        db_password: None,
     }
 }
 

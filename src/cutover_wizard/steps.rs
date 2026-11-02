@@ -34,6 +34,11 @@ use crate::test_db::stop_test_database;
 /// treating it as failed. `sc.exe`'s own exit code only reflects whether the
 /// request was accepted, not whether the service got there.
 const STOP_SERVICE_TIMEOUT: Duration = Duration::from_secs(30);
+/// A large MariaDB can take minutes to flush and stop (MariaDB mode allows
+/// the same).
+const MARIADB_STOP_TIMEOUT: Duration = Duration::from_secs(300);
+/// Antivirus or an Explorer window can hold a handle briefly.
+const RENAME_TIMEOUT: Duration = Duration::from_secs(30);
 const START_SERVICE_TIMEOUT: Duration = Duration::from_secs(45);
 
 /// sc.exe exits with the Win32 error code. These mean the service is already
@@ -85,9 +90,20 @@ pub struct WizardContext {
     /// In-app opt-in (GUI). Grants writes and reads, but only for the
     /// session it was created for.
     pub authorization: Option<ProductionAuthorization>,
+    /// MariaDB root password, for `mariadb-upgrade` after a series change.
+    /// Never stored.
+    pub db_password: Option<String>,
 }
 
 impl WizardContext {
+    /// The password given for this run, else `XAMPP_TOOLBOX_DB_PASSWORD`.
+    fn db_password(&self) -> Option<String> {
+        self.db_password
+            .clone()
+            .filter(|p| !p.is_empty())
+            .or_else(|| std::env::var("XAMPP_TOOLBOX_DB_PASSWORD").ok())
+    }
+
     /// (writes allowed, reads allowed) for this session, after applying
     /// both opt-in paths.
     pub fn resolve_access(&self, session: &CutoverWizardSession) -> (bool, bool) {
@@ -171,20 +187,33 @@ pub(crate) fn run_step_locked(
         WizardStepId::StopProductionServices => {
             let (apache, mysql) =
                 services_for_step(&session.production_root, writes_ok)?;
-            run_stop_production(
-                !writes_ok,
-                writes_ok,
-                &session.work_root,
-                &session.production_root,
-                &[apache.as_str(), mysql.as_str()],
-            )
+            let checked = if writes_ok { check_before_stop(session, ctx) } else { Ok(()) };
+            checked.and_then(|()| {
+                run_stop_production(
+                    !writes_ok,
+                    writes_ok,
+                    &session.work_root,
+                    &session.production_root,
+                    &[(apache.as_str(), STOP_SERVICE_TIMEOUT), (mysql.as_str(), MARIADB_STOP_TIMEOUT)],
+                )
+            })
         }
         WizardStepId::PromoteTree => run_promote_tree(session, !writes_ok, writes_ok),
         WizardStepId::ValidateProduction => run_validate_production(session, !reads_ok, reads_ok),
         WizardStepId::StartProductionServices => {
             let (apache, mysql) =
                 services_for_step(&session.production_root, writes_ok)?;
-            run_start_production(session, !writes_ok, writes_ok, &[mysql.as_str(), apache.as_str()])
+            // After the swap the old tree is the rollback copy.
+            let upgrade =
+                crate::mariadb_update::series_upgrade(&session.rollback_root, &session.production_root)
+                    .is_some();
+            run_start_production(
+                session,
+                !writes_ok,
+                writes_ok,
+                &start_sequence(&mysql, &apache, upgrade),
+                ctx.db_password().as_deref(),
+            )
         }
         // Never interrupt a rollback: a half-restored production is the
         // worst state this tool can leave behind.
@@ -246,6 +275,7 @@ pub fn run_step_with_options(
     crate::safety_io::separate(&session.production_root, &session.work_root)?;
     let _production = crate::safety_io::operation_lock(&session.production_root)?;
     crate::phpmyadmin_update::storage_repair::ensure_no_pending(&session.work_root)?;
+    crate::component_swap::ensure_no_component_update_open(&session.work_root)?;
     // Held for the whole step, not just the final save_session() write: two
     // CLI/GUI processes running *different* steps concurrently against the
     // same session is exactly the interleaving this guards against, not
@@ -596,16 +626,20 @@ fn run_health_check(
     };
     let path = session.work_root.join("cutover-wizard").join("health-check.json");
     crate::health::save(&current, &path)?;
+    let http_only = crate::health::regressions_db(&baseline, &current).is_empty();
     if !regressions.is_empty() {
-        return Err(MigrateError::GateBlocked(format!(
-            "post-cutover health check found {} regression(s): {}. Review {} and consider Rollback production",
-            regressions.len(),
-            regressions.join("; "),
-            path.display()
-        )));
+        return Err(MigrateError::HealthCheckFailed {
+            http_only,
+            message: format!(
+                "post-cutover health check found {} regression(s): {}. Review {} and consider Rollback production",
+                regressions.len(),
+                regressions.join("; "),
+                path.display()
+            ),
+        });
     }
-    if let Some(msg) = crate::health::weak_baseline_post_cutover_failures(&baseline, &current, &session.work_root) {
-        return Err(MigrateError::GateBlocked(msg));
+    if let Some(message) = crate::health::weak_baseline_post_cutover_failures(&baseline, &current, &session.work_root) {
+        return Err(MigrateError::HealthCheckFailed { http_only, message });
     }
     Ok(StepRunReport {
         step: WizardStepId::HealthCheck,
@@ -627,10 +661,10 @@ fn run_stop_production(
     writes_ok: bool,
     work_root: &std::path::Path,
     production_root: &std::path::Path,
-    services: &[&str],
+    services: &[(&str, Duration)],
 ) -> Result<StepRunReport> {
     let mut planned = Vec::new();
-    for name in services {
+    for (name, _) in services {
         planned.push(format!("sc.exe stop {}", name));
     }
     if dry_run {
@@ -645,9 +679,9 @@ fn run_stop_production(
     }
     require_writes(writes_ok, "Stopping production services")?;
     require_elevated("Stopping production services")?;
-    for name in services {
+    for &(name, timeout) in services {
         run_sc(&["stop", name])?;
-        wait_for_service_state(name, false, STOP_SERVICE_TIMEOUT).map_err(|e| {
+        wait_for_service_state(name, false, timeout).map_err(|e| {
             MigrateError::GateBlocked(format!("failed to confirm {name} stopped: {e}"))
         })?;
     }
@@ -862,6 +896,9 @@ fn run_promote_tree(
         &session.work_root,
         &session.production_root,
     )?;
+    if let Some(reason) = crate::services::production_tree_block_reason(&session.production_root, false) {
+        return Err(MigrateError::GateBlocked(reason));
+    }
     let last_stop = last_completed_at(session, WizardStepId::StopProductionServices);
     let last_snapshot = last_completed_at(session, WizardStepId::ColdDbSnapshot);
     if snapshot_is_stale(last_stop, last_snapshot) {
@@ -1294,10 +1331,10 @@ fn run_rollback_production(
     // Services must be confirmed stopped before renaming production away;
     // starting them again after the file swap is best-effort (warnings only).
     let mut service_warnings = Vec::new();
-    for name in [apache.as_str(), mysql.as_str()] {
+    for (name, timeout) in [(apache.as_str(), STOP_SERVICE_TIMEOUT), (mysql.as_str(), MARIADB_STOP_TIMEOUT)] {
         if let Err(e) = run_sc(&["stop", name]) {
             service_warnings.push(e.to_string());
-        } else if let Err(e) = wait_for_service_state(name, false, STOP_SERVICE_TIMEOUT) {
+        } else if let Err(e) = wait_for_service_state(name, false, timeout) {
             service_warnings.push(e.to_string());
         }
     }
@@ -1349,6 +1386,14 @@ struct RestoreJournal {
     restored: bool,
 }
 
+/// After a finished Rollback production: (the moved-aside new install, the
+/// production folder it was moved out of).
+pub fn rolled_back_displaced(work_root: &std::path::Path) -> Option<(PathBuf, PathBuf)> {
+    let raw = std::fs::read(work_root.join("cutover-wizard/rollback-recovery.json")).ok()?;
+    let journal: RestoreJournal = serde_json::from_slice(&raw).ok()?;
+    journal.restored.then_some((journal.displaced, journal.session.production_root))
+}
+
 fn restore_rollback_files(session: &CutoverWizardSession) -> Result<PathBuf> {
     let path = session.work_root.join("cutover-wizard/rollback-recovery.json");
     let previous = std::fs::read(&path).ok().and_then(|raw| serde_json::from_slice::<RestoreJournal>(&raw).ok());
@@ -1379,9 +1424,9 @@ fn restore_rollback_files(session: &CutoverWizardSession) -> Result<PathBuf> {
         }
         if session.production_root.exists() {
             if journal.displaced.exists() { return Err(MigrateError::GateBlocked("both production and displaced trees exist; inspect rollback journal before retrying".into())); }
-            std::fs::rename(&session.production_root, &journal.displaced)?;
+            crate::component_swap::rename_with_retry(&session.production_root, &journal.displaced, RENAME_TIMEOUT)?;
         }
-        std::fs::rename(&session.rollback_root, &session.production_root)?;
+        crate::component_swap::rename_with_retry(&session.rollback_root, &session.production_root, RENAME_TIMEOUT)?;
     }
     if crate::safety_io::directory_id(&session.production_root)? != journal.original_directory_id {
         return Err(MigrateError::GateBlocked("restored production identity could not be established".into()));
@@ -1391,16 +1436,89 @@ fn restore_rollback_files(session: &CutoverWizardSession) -> Result<PathBuf> {
     Ok(journal.displaced)
 }
 
+/// What would fail later in the window, checked before anything stops so
+/// the downtime isn't wasted.
+fn check_before_stop(session: &CutoverWizardSession, ctx: &WizardContext) -> Result<()> {
+    if let Some(reason) = crate::services::production_tree_block_reason(&session.production_root, true) {
+        return Err(MigrateError::GateBlocked(reason));
+    }
+    check_upgrade_login(session, ctx.db_password().as_deref())
+}
+
+/// When the new XAMPP moves MariaDB to a newer series, Start production
+/// services runs `mariadb-upgrade` as root. Check that login while
+/// production still runs, not after the swap.
+fn check_upgrade_login(session: &CutoverWizardSession, password: Option<&str>) -> Result<()> {
+    let staged = staged_xampp_root(&session.work_root, &session.staged_version);
+    let Some((from, to)) = crate::mariadb_update::series_upgrade(&session.production_root, &staged) else {
+        return Ok(());
+    };
+    crate::mariadb_update::switch::sql(&session.production_root, "mysql.exe", password, &["-N", "-e", "SELECT 1"])
+        .map(drop)
+        .map_err(|e| {
+            MigrateError::GateBlocked(format!(
+                "The new XAMPP moves MariaDB from {from} to {to}, so its system tables are upgraded \
+                 after the swap, and that needs the MariaDB root login. The login failed ({e}). Make \
+                 sure MariaDB is running and enter the root password (or set XAMPP_TOOLBOX_DB_PASSWORD). \
+                 Nothing was stopped."
+            ))
+        })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StartAction<'a> {
+    Start(&'a str),
+    Stop(&'a str),
+    UpgradeSystemTables,
+}
+
+impl StartAction<'_> {
+    fn planned(&self) -> String {
+        match self {
+            StartAction::Start(name) => format!("sc.exe start {name}"),
+            StartAction::Stop(name) => format!("sc.exe stop {name}"),
+            StartAction::UpgradeSystemTables => "mariadb-upgrade (system tables, then restart MariaDB)".into(),
+        }
+    }
+}
+
+/// MariaDB first. After a series change, `mariadb-upgrade` and a restart so
+/// the server runs on the upgraded system tables, and only then Apache, so
+/// no site is served from the old ones.
+fn start_sequence<'a>(mysql: &'a str, apache: &'a str, upgrade: bool) -> Vec<StartAction<'a>> {
+    let mut actions = vec![StartAction::Start(mysql)];
+    if upgrade {
+        actions.extend([StartAction::UpgradeSystemTables, StartAction::Stop(mysql), StartAction::Start(mysql)]);
+    }
+    actions.push(StartAction::Start(apache));
+    actions
+}
+
+/// Stops at the first failure.
+fn run_start_actions<'a>(
+    actions: &[StartAction<'a>],
+    exec: impl FnMut(&StartAction<'a>) -> Result<()>,
+) -> Result<()> {
+    actions.iter().try_for_each(exec)
+}
+
+fn upgrade_system_tables(root: &std::path::Path, password: Option<&str>) -> Result<()> {
+    crate::jobs::report_progress("Upgrading MariaDB's system tables");
+    let mut command = crate::platform::command(crate::mariadb_update::upgrade_tool(root));
+    let _defaults = crate::production_endpoints::configure_client(&mut command, root, password)?;
+    crate::mariadb_update::prepare::run(&mut command)
+        .map(drop)
+        .map_err(|e| MigrateError::GateBlocked(format!("mariadb-upgrade failed: {e}")))
+}
+
 fn run_start_production(
     session: &CutoverWizardSession,
     dry_run: bool,
     writes_ok: bool,
-    services: &[&str],
+    actions: &[StartAction],
+    db_password: Option<&str>,
 ) -> Result<StepRunReport> {
-    let planned: Vec<String> = services
-        .iter()
-        .map(|name| format!("sc.exe start {}", name))
-        .collect();
+    let planned: Vec<String> = actions.iter().map(StartAction::planned).collect();
     if dry_run {
         return Ok(StepRunReport {
             step: WizardStepId::StartProductionServices,
@@ -1414,16 +1532,30 @@ fn run_start_production(
     require_writes(writes_ok, "Starting production services")?;
     require_elevated("Starting production services")?;
     ensure_not_promote_incomplete(session)?;
-    for name in services {
-        run_sc(&["start", name])?;
-        wait_for_service_state(name, true, START_SERVICE_TIMEOUT).map_err(|e| {
-            MigrateError::GateBlocked(format!("failed to confirm {name} started: {e}"))
-        })?;
-    }
+    run_start_actions(actions, |action| match *action {
+        StartAction::Start(name) => {
+            run_sc(&["start", name])?;
+            wait_for_service_state(name, true, START_SERVICE_TIMEOUT).map_err(|e| {
+                MigrateError::GateBlocked(format!("failed to confirm {name} started: {e}"))
+            })
+        }
+        StartAction::Stop(name) => {
+            run_sc(&["stop", name])?;
+            wait_for_service_state(name, false, MARIADB_STOP_TIMEOUT).map_err(|e| {
+                MigrateError::GateBlocked(format!("failed to confirm {name} stopped: {e}"))
+            })
+        }
+        StartAction::UpgradeSystemTables => upgrade_system_tables(&session.production_root, db_password),
+    })?;
+    let upgraded = actions.contains(&StartAction::UpgradeSystemTables);
     Ok(StepRunReport {
         step: WizardStepId::StartProductionServices,
         skipped: false,
-        summary: "Production services started and confirmed via sc.exe query".into(),
+        summary: if upgraded {
+            "MariaDB's system tables upgraded; production services started and confirmed via sc.exe query".into()
+        } else {
+            "Production services started and confirmed via sc.exe query".into()
+        },
         dry_run: false,
         report_path: None,
         planned_commands: planned,
@@ -1482,6 +1614,39 @@ pub struct StepDescription {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn start_upgrades_system_tables_before_apache_after_a_series_change() {
+        use StartAction::*;
+        assert_eq!(start_sequence("mysql", "Apache2.4", false), vec![Start("mysql"), Start("Apache2.4")]);
+        let actions = start_sequence("mysql", "Apache2.4", true);
+        let mut ran = Vec::new();
+        run_start_actions(&actions, |a| {
+            ran.push(*a);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            ran,
+            vec![Start("mysql"), UpgradeSystemTables, Stop("mysql"), Start("mysql"), Start("Apache2.4")]
+        );
+    }
+
+    #[test]
+    fn failed_system_table_upgrade_leaves_apache_stopped() {
+        let actions = start_sequence("mysql", "Apache2.4", true);
+        let mut ran = Vec::new();
+        let err = run_start_actions(&actions, |a| {
+            ran.push(*a);
+            match a {
+                StartAction::UpgradeSystemTables => Err(MigrateError::GateBlocked("mariadb-upgrade failed".into())),
+                _ => Ok(()),
+            }
+        })
+        .unwrap_err();
+        assert!(err.to_string().contains("mariadb-upgrade"));
+        assert!(!ran.contains(&StartAction::Start("Apache2.4")));
+    }
 
     #[test]
     fn sc_already_in_state_is_not_a_failure() {
@@ -1679,6 +1844,7 @@ mod tests {
             allow_production_writes: false,
             allow_production_reads: false,
             authorization,
+            db_password: None,
         }
     }
 
@@ -1719,6 +1885,19 @@ mod tests {
             summary: String::new(),
             report_path: None,
         }
+    }
+
+    #[test]
+    fn component_switches_wait_for_a_live_promote_to_complete() {
+        let mut session = temp_session("component-gate");
+        std::fs::create_dir_all(&session.work_root).unwrap();
+        session.promote_live_completed = true;
+        save_session(&mut session).unwrap();
+        assert!(crate::component_swap::ensure_no_full_upgrade_open(&session.work_root).is_err());
+        session.history.push(completed(WizardStepId::Complete, StepOutcome::Completed));
+        save_session(&mut session).unwrap();
+        assert!(crate::component_swap::ensure_no_full_upgrade_open(&session.work_root).is_ok());
+        let _ = std::fs::remove_dir_all(&session.work_root);
     }
 
     // These call the live promote path directly; every case is blocked by

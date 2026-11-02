@@ -31,6 +31,7 @@ const DRY_RUN_CTX: WizardContext = WizardContext {
     allow_production_writes: false,
     allow_production_reads: false,
     authorization: None,
+    db_password: None,
 };
 
 #[test]
@@ -164,6 +165,7 @@ fn production_write_steps_refuse_to_go_live_without_both_opt_ins() {
         allow_production_writes: true, // settings flag on...
         allow_production_reads: false,
         authorization: None,
+        db_password: None,
     };
     let report = run_step(&mut session, WizardStepId::StopProductionServices, &ctx)
         .expect("should still succeed, just as a dry run");

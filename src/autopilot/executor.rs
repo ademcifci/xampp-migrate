@@ -87,6 +87,7 @@ fn wizard_step(run: &AutopilotRun, step: WizardStepId) -> Result<TaskResult> {
         allow_production_writes: false,
         allow_production_reads: false,
         authorization: None,
+        db_password: None,
     };
     let report = run_step_locked(&mut session, step, &ctx)?;
     done(report.summary.clone(), serde_json::to_value(&report)?)

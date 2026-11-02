@@ -70,6 +70,10 @@
             <button type="button" id="mode-sites" class="secondary">Local domains</button>
           </li>
         </ul>
+        <div id="mode-recovery-note" class="mode-note" hidden>
+          <p id="mode-recovery-note-text"></p>
+          <button type="button" id="mode-recovery" class="secondary">Get data back after a rollback</button>
+        </div>
         <div id="mode-php-note" class="mode-note" hidden>
           <p id="mode-php-note-text"></p>
           <button type="button" id="mode-php-note-check" class="secondary">Check components</button>
@@ -351,6 +355,110 @@
     </div>
 
     <!-- Local domains: docs/LOCAL_DOMAINS_PLAN.md -->
+    <div class="app narrow-app" id="recovery-app" hidden>
+      <header class="app-header">
+        <div class="brand">
+          <p class="brand-title">XAMPP Toolbox</p>
+          <p class="subtitle">Get data back after a rollback</p>
+        </div>
+        <div class="header-meta">
+          <button type="button" id="recovery-change-mode" class="secondary">Change mode</button>
+        </div>
+      </header>
+
+      <main id="recovery-main" class="auto-main">
+        <section class="card auto-card" aria-labelledby="recovery-title">
+          <h2 id="recovery-title" class="page-title" tabindex="-1">Get data back after a rollback</h2>
+
+          <div id="recovery-error" class="error-summary" tabindex="-1" hidden>
+            <h3 class="error-summary-title">There's a problem</h3>
+            <p id="recovery-error-text"></p>
+          </div>
+
+          <p class="lead">
+            Rolling back an upgrade puts your old XAMPP back as it was, so anything your sites saved
+            on the new version (posts, comments, orders) isn't in it. That data isn't deleted: the
+            new version is kept in a folder next to your XAMPP.
+          </p>
+          <p>
+            The app copies that version's MariaDB into the work folder and starts the copy on
+            <code>127.0.0.1</code>, so you can export its databases to SQL files. The moved-aside
+            folder and your current XAMPP aren't changed. Uploaded files are in the moved-aside
+            folder's <code>htdocs</code>; copy those across by hand.
+          </p>
+          <p id="recovery-status" class="result-line" role="status"></p>
+
+          <!-- Before a copy exists -->
+          <div id="recovery-source" hidden>
+            <div class="field">
+              <label for="recovery-from">Moved-aside XAMPP folder <span class="req">(required)</span></label>
+              <p id="recovery-from-hint" class="field-hint">
+                The folder Rollback production moved the new version to, usually named
+                <code>xampp-displaced-promoted-…</code> next to your XAMPP. Filled in when this work
+                folder recorded the rollback.
+              </p>
+              <input id="recovery-from" type="text" spellcheck="false" autocomplete="off" required
+                aria-required="true" aria-describedby="recovery-from-hint recovery-from-error" />
+              <p id="recovery-from-error" class="field-error" hidden></p>
+            </div>
+          </div>
+
+          <div id="recovery-connect" hidden>
+            <div class="field">
+              <label for="recovery-password">MariaDB root password of the moved-aside version</label>
+              <p id="recovery-password-hint" class="field-hint">
+                The copy has that version's accounts. Leave empty if root had no password. It's
+                never saved.
+              </p>
+              <input id="recovery-password" type="password" autocomplete="off"
+                aria-describedby="recovery-password-hint" />
+            </div>
+            <div class="action-row">
+              <button type="button" id="recovery-start" class="primary-action">Start the recovery copy</button>
+            </div>
+          </div>
+
+          <!-- While the copy runs -->
+          <div id="recovery-running" hidden>
+            <h3 class="block-title" tabindex="-1">The recovery copy</h3>
+            <dl id="recovery-summary" class="summary-list"></dl>
+            <fieldset id="recovery-databases-group" aria-describedby="recovery-databases-error">
+              <legend>Databases to export</legend>
+              <div id="recovery-databases"></div>
+              <p id="recovery-databases-error" class="field-error" hidden></p>
+            </fieldset>
+            <div class="action-row">
+              <button type="button" id="recovery-export" class="primary-action">Export selected databases</button>
+            </div>
+          </div>
+
+          <div id="recovery-exports-block" hidden>
+            <h3 class="block-title" tabindex="-1">Exports</h3>
+            <p class="hint">
+              One SQL file per database. Import the rows you need into your current XAMPP, for
+              example with phpMyAdmin. Exports are kept when the copy is removed.
+            </p>
+            <ul id="recovery-exports" class="plain-steps"></ul>
+          </div>
+
+          <div id="recovery-manage" hidden>
+            <h3 class="block-title">When you're done</h3>
+            <div class="action-row">
+              <button type="button" id="recovery-stop" class="secondary">Stop the copy</button>
+              <button type="button" id="recovery-remove" class="danger-outline">Remove the copy</button>
+            </div>
+          </div>
+
+          <div id="recovery-job-row" class="job-row" hidden>
+            <progress class="operation-progressbar" aria-label="Operation in progress"></progress>
+            <!-- Not a live region: it updates often. Outcomes go through #recovery-status. -->
+            <p id="recovery-job-progress" class="hint"></p>
+            <button type="button" id="recovery-cancel" class="secondary">Cancel</button>
+          </div>
+        </section>
+      </main>
+    </div>
+
     <div class="app narrow-app" id="sites-app" hidden>
       <header class="app-header">
         <div class="brand">
@@ -1225,6 +1333,16 @@
                   aria-required="true" aria-describedby="ap-confirm-path-hint ap-confirm-path-error" />
                 <p id="ap-confirm-path-error" class="field-error" hidden></p>
               </div>
+              <div class="field">
+                <label for="ap-upgrade-password">MariaDB root password</label>
+                <p id="ap-upgrade-password-hint" class="field-hint">
+                  Needed when the new XAMPP has a newer MariaDB, to upgrade its system tables. Leave
+                  empty if root has no password. Kept from earlier unless you've closed the app
+                  since; it's never saved.
+                </p>
+                <input id="ap-upgrade-password" type="password" autocomplete="off"
+                  aria-describedby="ap-upgrade-password-hint" />
+              </div>
               <div class="action-row">
                 <button type="button" id="ap-upgrade" class="danger">Upgrade now</button>
               </div>
@@ -1273,6 +1391,7 @@
               <div class="action-row">
                 <button type="button" id="ap-cutover-back" class="secondary" hidden>Back to Ready to upgrade</button>
                 <button type="button" id="ap-cutover-wizard" class="secondary" hidden>Open the cutover wizard</button>
+                <button type="button" id="ap-cutover-recovery" class="secondary" hidden>Get data back from the new version</button>
               </div>
             </div>
           </div>
@@ -1850,6 +1969,7 @@
             <p class="hint stage-hint">After the production swap, Rollback production puts your old install back and restarts it.</p>
             <div class="action-row">
               <button type="button" id="btn-wizard-rollback" class="danger-outline">Rollback production (emergency)</button>
+              <button type="button" id="btn-wizard-recovery" class="secondary" hidden>Get data back after a rollback</button>
             </div>
           </section>
 

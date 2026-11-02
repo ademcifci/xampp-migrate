@@ -55,6 +55,31 @@ Before cutover, a **baseline** probes `http://localhost[:port]/` and top-level `
 
 See [HEALTH_CHECKS.md](HEALTH_CHECKS.md) for detail.
 
+### Getting data back after a rollback
+
+Rolling back a full upgrade restores the old install as it was at the cutover, including `mysql\data` and `htdocs`. Whatever the sites wrote on the new version (posts, comments, orders, uploads) isn't brought back, and nothing merges it automatically. It isn't deleted either: the new install is moved to a folder next to your XAMPP named `xampp-displaced-promoted-<random>`. The rollback result shows the exact path, and nothing removes that folder; delete it yourself once you've recovered what you need.
+
+- **Uploaded files:** copy them from `<displaced>\htdocs\…` into the same place under your XAMPP folder.
+- **Database rows:** use the recovery copy. It copies the displaced `mysql` folder into the work folder and starts it on `127.0.0.1` from there, so you can export from it. In the app, it's **Get data back after a rollback**. That screen is offered on the home screen once a rollback is recorded, after an automatic rollback, and next to Rollback production in the cutover wizard. From the command line:
+
+  ```powershell
+  $env:XAMPP_TOOLBOX_DB_PASSWORD = '<the new install''s root password>'   # skip if root had none
+  xampp-toolbox recovery-copy start                  # the folder the last rollback recorded; or --from <displaced>
+  xampp-toolbox recovery-copy export --database shop  # repeat --database, or leave it out for every database
+  xampp-toolbox recovery-copy remove                  # stops it and deletes the copy; exports are kept
+  ```
+
+  `start` prints the databases it found. Exports go to `recovery-copy-exports\<time>\` in the work folder, one SQL file per database. Then import or re-enter the rows you need on the live install. `--port` changes the port (default 3310), and `recovery-copy stop` stops the server but keeps the copy for later.
+
+  What it guarantees:
+  - The displaced folder is only read. `start` refuses a folder that anything is running from, or that overlaps the live XAMPP or the work folder.
+  - The copy's `my.ini` is written from scratch. Only the settings the data files need carry over (page size, redo log size, data file layout, undo tablespaces, `lower_case_table_names`). Every path in it is checked to be inside the copy before the server starts. The copy listens on loopback only, and binary logging and the event scheduler are off.
+  - The copy keeps the new install's accounts, so the root password is that install's.
+
+  **Never start the displaced MariaDB yourself with its own `my.ini`.** XAMPP's `my.ini` holds absolute paths, and after a rollback those paths point at the live data folder.
+
+  If the new XAMPP had a newer MariaDB than the old one, the dump may need collation edits before the older server accepts it (see the MariaDB plan §0.1).
+
 ## Local domains and the hosts file
 
 Adding or removing a local domain reads the system **hosts** file as UTF-8 or UTF-16 only. If the file uses another encoding, the app blocks the change with an error — save the file as UTF-8 (Notepad: **Save as** → **UTF-8**) before continuing. A snapshot of the original hosts bytes is kept under `work-root/production-snapshots/` before the first change.

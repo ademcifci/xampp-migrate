@@ -186,6 +186,30 @@ impl Drop for MysqlClientDefaults {
     }
 }
 
+/// Removes the password files a crash left behind: those named for a process
+/// that isn't running any more. Best effort.
+pub fn sweep_stale_client_defaults() {
+    let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let Some(pid) = client_defaults_pid(&entry.file_name().to_string_lossy()) else {
+            continue;
+        };
+        if pid != std::process::id() && !crate::cutover_wizard::lock::pid_is_running(pid) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// The PID in `xampp-toolbox-mysql-<pid>-<random>.cnf`.
+fn client_defaults_pid(name: &str) -> Option<u32> {
+    let rest = name.strip_prefix("xampp-toolbox-mysql-")?.strip_suffix(".cnf")?;
+    let (pid, random) = rest.split_once('-')?;
+    (random.len() == 16 && random.bytes().all(|b| b.is_ascii_hexdigit())).then_some(())?;
+    pid.parse().ok()
+}
+
 /// A double-quoted option file value. Unquoted, MariaDB ends a value at `#`
 /// (a comment) and trims spaces around it; quoted, both are kept, and `\\`,
 /// `\"`, `\n` and `\r` are read back as the characters they stand for.
@@ -409,6 +433,14 @@ fn push_endpoint(out: &mut Vec<Endpoint>, ep: Endpoint) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sweep_only_matches_its_own_password_files() {
+        assert_eq!(client_defaults_pid("xampp-toolbox-mysql-1234-00ff00ff00ff00ff.cnf"), Some(1234));
+        assert_eq!(client_defaults_pid("xampp-toolbox-mysql-client.log"), None);
+        assert_eq!(client_defaults_pid("xampp-toolbox-mysql-1234-notes.cnf"), None);
+        assert_eq!(client_defaults_pid("other-1234-00ff00ff00ff00ff.cnf"), None);
+    }
 
     fn write(p: &Path, rel: &str, text: &str) {
         let path = p.join(rel);
