@@ -187,6 +187,11 @@ pub fn start_cutover_with(
     };
     if !rehearsal {
         exec.check_access(&run, &ctx)?;
+        crate::install_registry::claim(
+            &run.inputs.production_root,
+            work_root,
+            crate::install_registry::Scope::Upgrade,
+        )?;
     }
     run.inputs.rollback_on_http_regression = rollback_on_http_regression;
     save_run(&mut run)?;
@@ -439,6 +444,9 @@ pub fn recover_with(
     }
     crate::jobs::report_progress("Starting Apache and MariaDB again");
     let note = restart_note(&run, exec);
+    if let Some(session) = load_session(work_root) {
+        crate::cutover_wizard::clear_stale_promote_marker(&session)?;
+    }
     let c = cutover(&mut run)?;
     c.services_note = note;
     c.state = CutoverState::Failed;
@@ -554,6 +562,13 @@ pub fn finalize_with(
     }
     cutover(&mut run)?.finalized_at = Some(Utc::now());
     save_run(&mut run)?;
+    // Accepted: Rollback production (Advanced mode) must not put the old
+    // install back over whatever changes once components are unlocked.
+    if let Some(mut session) = load_session(&run.inputs.work_root).filter(|s| {
+        s.production_root == run.inputs.production_root && s.rollback_root == run.inputs.rollback_root
+    }) {
+        crate::cutover_wizard::accept_promoted_install(&mut session)?;
+    }
     Ok(())
 }
 
@@ -615,8 +630,14 @@ impl CutoverExecutor for RealCutoverExecutor {
     }
 
     fn point_of_no_return_passed(&self, run: &AutopilotRun) -> bool {
+        // Same rule as the wizard's rollback, so a marker it would treat as
+        // stale (the promote never reached its rename) doesn't send recovery
+        // into a rollback that only reports "skipped".
         let work = &run.inputs.work_root;
-        load_session(work).is_some_and(|s| s.promote_live_completed) || promote_marker(work).is_file()
+        match load_session(work) {
+            Some(session) => crate::cutover_wizard::promote_changed_production(&session),
+            None => promote_marker(work).is_file(),
+        }
     }
 
     fn restart_production(&self, run: &AutopilotRun) -> Result<String> {

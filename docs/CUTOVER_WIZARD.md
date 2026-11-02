@@ -38,7 +38,7 @@ Cold snapshot copies **to** `work-root/mysql-data-recovery/` (satisfies gate mar
 12. Validate production: `httpd -t`, plus a check that the live configs point at the production root and ports, not the test stack or work folder (dry run until reads enabled)  
 13. Start production services (dry run by default)  
 14. **Post-cutover health check** — rechecks the baseline's URLs and MariaDB, retrying while services warm up. Anything that answered 2xx/3xx before and doesn't now (or MariaDB going from responding to not) fails the step; consider **Rollback production**. Skipped when Start production services didn't run live in this session.  
-15. Complete  
+15. Complete — accepts the upgrade. After it, **Rollback production** refuses (as it does once an automatic upgrade is finalized): putting the old tree back would restore `mysql\data` from cutover day and silently undo every change made since.  
 
 **Rollback production** is not part of the automatic forward sequence — it must be invoked explicitly (CLI `--step rollback_production`, or the dedicated confirm-gated button in the GUI), never auto-run as "the next step" after a successful cutover. See [Rollback](#rollback) below.
 
@@ -55,6 +55,8 @@ When true, assembly preview overlays `backups/<latest>/files/htdocs` onto the pr
 ## Rollback
 
 Rollback runs only if `promote_live_completed` is true in the session (set after a **live** promote step). It moves the current production tree aside under `cutover-wizard/displaced-promoted-*` and renames `rollback_root` back to production. If the file swap succeeds but Apache/MySQL cannot be confirmed running afterward, the step **fails** (files are already restored — start services manually, then verify the site).
+
+Rollback refuses once the upgrade has been accepted (wizard **Complete**, or **Finalize** on the automatic upgrade's last page). Before its renames it stops only for a `mysqld.exe` running from the install or the rollback folder; an unrelated MariaDB elsewhere, or the work folder's test copy, doesn't block it.
 
 ## CLI
 

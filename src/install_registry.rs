@@ -1,0 +1,248 @@
+//! Which work folders have changed an install. Recovery state (component
+//! journals, an unfinished full upgrade, local domains and HTTPS) lives in
+//! the work folder that made the change, so another work folder for the same
+//! install wouldn't see it. Each work folder that changes an install leaves
+//! an entry under `%ProgramData%\XAMPP Toolbox\installs\<install>\`, and a
+//! change refuses while another registered work folder still has state for
+//! that install. Entries are never removed: one for a work folder that has
+//! nothing open (or no longer exists) doesn't block anything.
+//!
+//! Each work folder writes only its own entry file, so an administrator and
+//! a standard user (test instances) never need to rewrite each other's file.
+//! Call while holding the install's operation lock.
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
+
+use crate::component_swap::{Component, OpenUpgrade};
+use crate::error::{MigrateError, Result};
+
+/// What the change would conflict with in another work folder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scope {
+    /// Component switches, repairs and the full upgrade: another folder's
+    /// unfinished updates.
+    Upgrade,
+    /// Adding local domains or HTTPS: also another folder's local domains
+    /// and HTTPS, which this change would rewrite without.
+    LocalConfig,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Entry {
+    xampp_root: PathBuf,
+    work_root: PathBuf,
+    registered_at: chrono::DateTime<chrono::Utc>,
+}
+
+fn base_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("XAMPP_TOOLBOX_INSTALL_REGISTRY") {
+        return PathBuf::from(dir);
+    }
+    if cfg!(test) {
+        return std::env::temp_dir().join("xampp-toolbox-test-install-registry");
+    }
+    std::env::var_os("ProgramData")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("XAMPP Toolbox")
+        .join("installs")
+}
+
+fn key(normalized: &Path) -> String {
+    hex::encode(Sha256::digest(normalized.to_string_lossy().as_bytes()))[..32].to_string()
+}
+
+fn same(a: &Path, b: &Path) -> bool {
+    crate::safety_io::normalized(a).ok().as_deref() == Some(b)
+}
+
+/// Refuses while another registered work folder has state for `install`
+/// (see `Scope`), then records `work` as one that has changed it.
+pub fn claim(install: &Path, work: &Path, scope: Scope) -> Result<()> {
+    claim_in(&base_dir(), install, work, scope)
+}
+
+fn claim_in(base: &Path, install: &Path, work: &Path, scope: Scope) -> Result<()> {
+    let install_id = crate::safety_io::normalized(install)?;
+    let work_id = crate::safety_io::normalized(work)?;
+    let dir = base.join(key(&install_id));
+    let mut conflicts = Vec::new();
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries.collect::<std::io::Result<Vec<_>>>()?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(e.into()),
+    };
+    for entry in entries {
+        let path = entry.path();
+        if path.extension().is_none_or(|e| e != "json") {
+            continue;
+        }
+        let Some(other) = std::fs::read(&path)
+            .ok()
+            .and_then(|raw| serde_json::from_slice::<Entry>(&raw).ok())
+        else {
+            conflicts.push(format!(
+                "the install registry entry {} is unreadable; delete it once you've checked no other \
+                 work folder has an unfinished update for this install",
+                path.display()
+            ));
+            continue;
+        };
+        if same(&other.work_root, &work_id) || !other.work_root.is_dir() {
+            continue;
+        }
+        let reasons = open_state(&other.work_root, &install_id, scope);
+        if !reasons.is_empty() {
+            conflicts.push(format!("{} has {}", other.work_root.display(), reasons.join(", ")));
+        }
+    }
+    if !conflicts.is_empty() {
+        return Err(MigrateError::GateBlocked(format!(
+            "{} was also changed from another work folder: {}. Finish or undo that in its own work \
+             folder (point the app's work folder at it) before changing this install from {}",
+            install.display(),
+            conflicts.join("; "),
+            work.display()
+        )));
+    }
+    let own = dir.join(format!("{}.json", key(&work_id)));
+    if !own.is_file() {
+        let entry = Entry {
+            xampp_root: install_id,
+            work_root: work_id,
+            registered_at: chrono::Utc::now(),
+        };
+        crate::safety_io::atomic_write(&own, &serde_json::to_vec_pretty(&entry)?).map_err(|e| {
+            MigrateError::GateBlocked(format!(
+                "couldn't record this work folder in the install registry ({}): {e}",
+                own.display()
+            ))
+        })?;
+    }
+    Ok(())
+}
+
+/// What `work` holds for `install` that a change from elsewhere would
+/// conflict with. Unreadable state counts, so it's never silently ignored.
+fn open_state(work: &Path, install: &Path, scope: Scope) -> Vec<String> {
+    let mut reasons = Vec::new();
+    for component in Component::all() {
+        let Ok(raw) = std::fs::read(work.join(component.journal_file())) else {
+            continue;
+        };
+        let value: Option<serde_json::Value> = serde_json::from_slice(&raw).ok();
+        let step = value.as_ref().and_then(|v| v.get("step")).and_then(|s| s.as_str());
+        let root = value
+            .as_ref()
+            .and_then(|v| v.get("xampp_root"))
+            .and_then(|r| r.as_str())
+            .map(PathBuf::from);
+        let open = step.is_none_or(|s| !component.is_closed(s));
+        if open && root.as_deref().is_none_or(|r| same(r, install)) {
+            reasons.push(format!("an unfinished update ({})", component.journal_file()));
+        }
+    }
+    match crate::component_swap::open_full_upgrade(work) {
+        Ok(Some(OpenUpgrade::Automatic(root) | OpenUpgrade::Wizard(root))) if same(&root, install) => {
+            reasons.push("an unfinished full upgrade".into());
+        }
+        Ok(_) => {}
+        Err(_) => reasons.push("an unreadable full-upgrade run file".into()),
+    }
+    if scope == Scope::LocalConfig {
+        if crate::local_sites::load_state(work)
+            .is_some_and(|s| !s.sites.is_empty() && same(&s.xampp_root, install))
+        {
+            reasons.push("local domains".into());
+        }
+        if crate::local_https::load_state(work).is_some_and(|s| same(&s.xampp_root, install)) {
+            reasons.push("Local HTTPS".into());
+        }
+    }
+    reasons
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Fixture {
+        base: PathBuf,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            let base = std::env::temp_dir().join(format!("xampp-install-registry-{:016x}", rand::random::<u64>()));
+            for dir in ["registry", "xampp", "work-a", "work-b"] {
+                std::fs::create_dir_all(base.join(dir)).unwrap();
+            }
+            Self { base }
+        }
+        fn path(&self, name: &str) -> PathBuf {
+            self.base.join(name)
+        }
+        fn claim(&self, work: &str, scope: Scope) -> Result<()> {
+            claim_in(&self.path("registry"), &self.path("xampp"), &self.path(work), scope)
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.base);
+        }
+    }
+
+    fn journal(work: &Path, component: Component, step: &str, root: &Path) {
+        let body = serde_json::json!({ "step": step, "xampp_root": root });
+        std::fs::write(work.join(component.journal_file()), serde_json::to_vec(&body).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn an_open_journal_in_another_work_folder_blocks_until_it_is_closed() {
+        let f = Fixture::new();
+        f.claim("work-a", Scope::Upgrade).unwrap();
+        journal(&f.path("work-a"), Component::Php, "switched", &f.path("xampp"));
+        let err = f.claim("work-b", Scope::Upgrade).unwrap_err().to_string();
+        assert!(err.contains("php-update-journal.json") && err.contains("work-a"), "{err}");
+        // Its own work folder isn't blocked by itself.
+        f.claim("work-a", Scope::Upgrade).unwrap();
+        journal(&f.path("work-a"), Component::Php, "rolled_back", &f.path("xampp"));
+        f.claim("work-b", Scope::Upgrade).unwrap();
+    }
+
+    #[test]
+    fn a_journal_for_another_install_does_not_block() {
+        let f = Fixture::new();
+        f.claim("work-a", Scope::Upgrade).unwrap();
+        journal(&f.path("work-a"), Component::MariaDb, "switched", &f.path("elsewhere"));
+        f.claim("work-b", Scope::Upgrade).unwrap();
+        // An unreadable journal can't be attributed, so it blocks.
+        std::fs::write(f.path("work-a").join(Component::MariaDb.journal_file()), "broken").unwrap();
+        assert!(f.claim("work-b", Scope::Upgrade).is_err());
+    }
+
+    #[test]
+    fn local_domains_block_only_local_config_changes() {
+        let f = Fixture::new();
+        f.claim("work-a", Scope::LocalConfig).unwrap();
+        let state = serde_json::json!({
+            "xampp_root": f.path("xampp"),
+            "sites": [{ "domain": "a.test", "folder": f.path("xampp"), "https": false, "added_at": chrono::Utc::now() }],
+        });
+        std::fs::write(f.path("work-a").join(crate::local_sites::STATE_FILE), serde_json::to_vec(&state).unwrap()).unwrap();
+        assert!(crate::local_sites::load_state(&f.path("work-a")).is_some(), "fixture must parse");
+        let err = f.claim("work-b", Scope::LocalConfig).unwrap_err().to_string();
+        assert!(err.contains("local domains"), "{err}");
+        f.claim("work-b", Scope::Upgrade).unwrap();
+    }
+
+    #[test]
+    fn a_deleted_work_folder_no_longer_blocks() {
+        let f = Fixture::new();
+        f.claim("work-a", Scope::Upgrade).unwrap();
+        journal(&f.path("work-a"), Component::PhpMyAdmin, "switched", &f.path("xampp"));
+        std::fs::remove_dir_all(f.path("work-a")).unwrap();
+        f.claim("work-b", Scope::Upgrade).unwrap();
+    }
+}

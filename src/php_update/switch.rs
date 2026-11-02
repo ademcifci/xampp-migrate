@@ -114,6 +114,7 @@ pub fn load_journal(work_root: &Path) -> Option<SwitchJournal> {
 /// production opt-in and administrator rights) the Windows service.
 pub fn apache_control(root: &Path, allow_production_writes: bool) -> Result<Box<dyn ApacheControl>> {
     if let Some(instance) = InstanceApache::for_root(root) {
+        super::test_instance::require_genuine(root)?;
         return Ok(Box::new(instance));
     }
     if !allow_production_writes {
@@ -178,6 +179,7 @@ pub fn run_php_switch(opts: SwitchOptions) -> Result<SwitchReport> {
     let _work = crate::safety_io::operation_lock(work_root)?;
     crate::component_swap::ensure_no_other_update(work_root, crate::component_swap::Component::Php)?;
     crate::component_swap::ensure_no_full_upgrade_open(work_root)?;
+    crate::install_registry::claim(&root, work_root, crate::install_registry::Scope::Upgrade)?;
     if journal_path(work_root).exists() && load_journal(work_root).is_none() {
         return Err(MigrateError::GateBlocked("the PHP recovery journal is unreadable; recover it before starting another update".into()));
     }

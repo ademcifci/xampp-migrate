@@ -23,6 +23,7 @@ pub fn create_missing(
         work,
         crate::component_swap::Component::PhpMyAdmin,
     )?;
+    crate::install_registry::claim(root, work, crate::install_registry::Scope::Upgrade)?;
     if switch::journal_path(work).exists() {
         return Err(blocked(
             "finish/recover the current update before creating storage tables",

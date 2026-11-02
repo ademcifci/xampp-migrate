@@ -437,6 +437,7 @@ pub fn add(opts: AddOptions) -> Result<AddReport> {
     let _production = crate::safety_io::operation_lock(&root)?;
     let _work = crate::safety_io::operation_lock(work_root)?;
     crate::component_swap::ensure_no_full_upgrade_open_for(work_root, "adding a local domain")?;
+    crate::install_registry::claim(&root, work_root, crate::install_registry::Scope::LocalConfig)?;
     let site = Site {
         domain: checked.domain.clone(),
         folder: opts.folder.clone(),
@@ -658,6 +659,8 @@ pub fn remove(
     let _production = crate::safety_io::operation_lock(&root)?;
     let _work = crate::safety_io::operation_lock(work_root)?;
     crate::component_swap::ensure_no_full_upgrade_open_for(work_root, "removing a local domain")?;
+    // Removing only takes out what this work folder set up.
+    crate::install_registry::claim(&root, work_root, crate::install_registry::Scope::Upgrade)?;
     let site = state.sites.remove(index);
     write_and_restart(work_root, &root, &state.sites, &hosts_file, control.as_ref(), None, None)?;
     let all_removed = state.sites.is_empty();

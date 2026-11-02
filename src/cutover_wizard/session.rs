@@ -74,7 +74,7 @@ impl WizardStepId {
             WizardStepId::ValidateProduction => "Validate production config (read-only)",
             WizardStepId::StartProductionServices => "Start production Apache/MySQL",
             WizardStepId::RollbackProduction => "Rollback: restore previous tree from rollback path",
-            WizardStepId::Complete => "Mark wizard complete",
+            WizardStepId::Complete => "Mark wizard complete (accepts the upgrade: no rollback afterwards)",
         }
     }
 
@@ -160,6 +160,11 @@ pub struct CutoverWizardSession {
     /// Incremented on every `save_session`; used to detect stale in-memory copies.
     #[serde(default)]
     pub revision: u64,
+    /// When the swapped-in install was accepted (wizard Complete, or the
+    /// automatic upgrade finalized). Rollback production refuses after it:
+    /// later changes to the install would be silently undone.
+    #[serde(default)]
+    pub accepted_at: Option<DateTime<Utc>>,
 }
 
 const SESSION_FILE: &str = "cutover-wizard-session.json";
@@ -244,6 +249,7 @@ pub fn start_session(
         health_baseline_weak: false,
         health_baseline_db_ok: false,
         weak_baseline_acknowledged: false,
+        accepted_at: None,
     };
     save_session(&mut session)?;
     Ok(session)
@@ -367,6 +373,7 @@ mod tests {
             health_baseline_weak: false,
             health_baseline_db_ok: false,
             weak_baseline_acknowledged: false,
+            accepted_at: None,
         }
     }
 
@@ -474,6 +481,7 @@ mod tests {
             health_baseline_weak: false,
             health_baseline_db_ok: false,
             weak_baseline_acknowledged: false,
+            accepted_at: None,
         }
     }
 

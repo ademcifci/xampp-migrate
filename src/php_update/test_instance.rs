@@ -42,6 +42,23 @@ pub fn is_test_instance(root: &Path) -> bool {
     load(root).is_some()
 }
 
+/// Before acting on a folder as a test instance, which skips the
+/// production-write check and controls a process instead of the services.
+/// The marker alone isn't proof: a folder a Windows service runs from is a
+/// real install, whatever files are in it.
+pub fn require_genuine(root: &Path) -> Result<()> {
+    let services = crate::services::services_running_from(root)?;
+    if !services.is_empty() {
+        return Err(MigrateError::GateBlocked(format!(
+            "{} has a test-instance marker ({MARKER_FILE}), but the Windows service(s) {} run from it, \
+             so it's a real install. Nothing was changed; delete that marker file if it doesn't belong there",
+            root.display(),
+            services.join(", ")
+        )));
+    }
+    Ok(())
+}
+
 /// Copies `source`'s `apache` and `php` folders (Apache's logs left out) to
 /// `dest`, which must not exist yet, plus XAMPP's start page and dashboard,
 /// and adjusts the copy as described above. Reads `source` only.

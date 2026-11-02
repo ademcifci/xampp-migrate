@@ -253,8 +253,8 @@ The list is worked out by comparing the old folder with the new zip's file list,
 xampp-toolbox php check                       # page 1, read-only
 xampp-toolbox php release list | pin <ver> [--approve]
 xampp-toolbox php prepare <ver>               # page 3
-xampp-toolbox php switch <ver> --approve      # page 5 (needs XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES, like the wizard)
-xampp-toolbox php rollback --approve
+xampp-toolbox php switch <ver> --approve --confirm-root <xampp> # page 5 (needs XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES, like the wizard)
+xampp-toolbox php rollback --approve --confirm-root <xampp>
 ```
 
 ## 5. Design

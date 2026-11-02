@@ -212,3 +212,17 @@ fn ibd_files_sharing_a_tablespace_id_block_preparing() {
     }]);
     assert!(!report.update_supported);
 }
+
+#[test]
+fn innodb_and_aria_folders_outside_the_data_folder_are_reported() {
+    let root = Path::new(r"D:\xampp");
+    let ini = |text: &str| data_dirs_outside(&parse_server_options(text).options, root);
+    // XAMPP's own layout, relative paths and subfolders of mysql\data are fine.
+    assert!(ini("[mysqld]\ninnodb_data_home_dir=\"D:/xampp/mysql/data\"\ninnodb_log_group_home_dir=\"D:/xampp/mysql/data\"\n").is_empty());
+    assert!(ini("[mysqld]\ninnodb_undo_directory=.\naria_log_dir_path=logs\n").is_empty());
+    assert!(ini("[client]\ninnodb_data_home_dir=E:/ibdata\n").is_empty(), "not a server group");
+    let found = ini("[mysqld]\ninnodb_data_home_dir=E:/ibdata\nloose-innodb_undo_directory=\"D:/xampp-undo\"\n");
+    assert_eq!(found, ["innodb_data_home_dir = \"E:/ibdata\"", "innodb_undo_directory = \"D:/xampp-undo\""]);
+    // Empty: innodb_data_file_path may name files anywhere.
+    assert_eq!(ini("[mysqld]\ninnodb_data_home_dir=\n").len(), 1);
+}

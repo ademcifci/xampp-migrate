@@ -23,6 +23,15 @@ impl Component {
             Self::StorageRepair => crate::phpmyadmin_update::storage_repair::JOURNAL,
         }
     }
+
+    pub fn all() -> [Component; 4] {
+        [Component::Php, Component::PhpMyAdmin, Component::MariaDb, Component::StorageRepair]
+    }
+
+    /// Whether a journal at `step` no longer needs finalizing or recovery.
+    pub fn is_closed(self, step: &str) -> bool {
+        if self == Component::StorageRepair { step == "complete" } else { step == "rolled_back" }
+    }
 }
 
 /// Call while holding both operation locks. Invalid journals block rather
@@ -39,7 +48,7 @@ pub fn ensure_no_component_update_open(work: &Path) -> Result<()> {
 }
 
 fn ensure_no_open_journal(work: &Path, component: Option<Component>) -> Result<()> {
-    for other in [Component::Php, Component::PhpMyAdmin, Component::MariaDb, Component::StorageRepair] {
+    for other in Component::all() {
         let path = work.join(other.journal_file());
         let bytes = match std::fs::read(&path) {
             Ok(bytes) => bytes,
@@ -55,8 +64,7 @@ fn ensure_no_open_journal(work: &Path, component: Option<Component>) -> Result<(
         let step = value.get("step").and_then(|v| v.as_str()).ok_or_else(|| {
             MigrateError::GateBlocked(format!("{} has no recovery step", other.journal_file()))
         })?;
-        let closed = if other == Component::StorageRepair { step == "complete" } else { step == "rolled_back" };
-        if Some(other) != component && !closed {
+        if Some(other) != component && !other.is_closed(step) {
             return Err(MigrateError::GateBlocked(format!(
                 "{} is still open; finalize or recover that component first",
                 other.journal_file()
@@ -77,35 +85,51 @@ pub fn ensure_no_full_upgrade_open(work: &Path) -> Result<()> {
 /// HTTPS, Local domains, tablespace repair): a full-upgrade rollback would
 /// silently undo them. `action` completes "... before <action>".
 pub fn ensure_no_full_upgrade_open_for(work: &Path, action: &str) -> Result<()> {
+    match open_full_upgrade(work)? {
+        Some(OpenUpgrade::Automatic(_)) => Err(MigrateError::GateBlocked(format!(
+            "the full upgrade isn't finished; finish it on its last page, or roll it back, before \
+             {action}"
+        ))),
+        Some(OpenUpgrade::Wizard(_)) => Err(MigrateError::GateBlocked(format!(
+            "the cutover wizard has swapped production but isn't complete; complete it, or roll \
+             production back, before {action}"
+        ))),
+        None => Ok(()),
+    }
+}
+
+/// A full upgrade in a work folder that has changed its install (named
+/// here) and isn't finished.
+pub enum OpenUpgrade {
+    Automatic(PathBuf),
+    Wizard(PathBuf),
+}
+
+pub fn open_full_upgrade(work: &Path) -> Result<Option<OpenUpgrade>> {
     use crate::autopilot::CutoverState;
-    let cutover = crate::autopilot::load_run(work)?.and_then(|r| r.cutover).filter(|c| !c.rehearsal);
-    if let Some(c) = cutover {
-        let open = match c.state {
-            CutoverState::Running
-            | CutoverState::NeedsRollback
-            | CutoverState::Interrupted
-            | CutoverState::SiteRegressions => true,
-            CutoverState::Completed => c.finalized_at.is_none(),
-            CutoverState::Failed | CutoverState::Cancelled | CutoverState::RolledBack => false,
-        };
-        if open {
-            return Err(MigrateError::GateBlocked(format!(
-                "the full upgrade isn't finished; finish it on its last page, or roll it back, before \
-                 {action}"
-            )));
+    if let Some(run) = crate::autopilot::load_run(work)? {
+        if let Some(c) = run.cutover.as_ref().filter(|c| !c.rehearsal) {
+            let open = match c.state {
+                CutoverState::Running
+                | CutoverState::NeedsRollback
+                | CutoverState::Interrupted
+                | CutoverState::SiteRegressions => true,
+                CutoverState::Completed => c.finalized_at.is_none(),
+                CutoverState::Failed | CutoverState::Cancelled | CutoverState::RolledBack => false,
+            };
+            if open {
+                return Ok(Some(OpenUpgrade::Automatic(run.inputs.production_root.clone())));
+            }
         }
     }
     if let Some(session) = crate::cutover_wizard::load_session(work) {
         if session.promote_live_completed
             && !crate::cutover_wizard::step_completed(&session, crate::cutover_wizard::WizardStepId::Complete)
         {
-            return Err(MigrateError::GateBlocked(format!(
-                "the cutover wizard has swapped production but isn't complete; complete it, or roll \
-                 production back, before {action}"
-            )));
+            return Ok(Some(OpenUpgrade::Wizard(session.production_root)));
         }
     }
-    Ok(())
+    Ok(None)
 }
 
 pub fn previous_dirs(root: &Path, prefix: &str) -> Result<Vec<PathBuf>> {

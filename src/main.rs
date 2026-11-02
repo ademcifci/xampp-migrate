@@ -531,6 +531,9 @@ enum PhpCommands {
         /// XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1 and administrator rights.
         #[arg(long)]
         approve: bool,
+        /// The XAMPP folder, typed again
+        #[arg(long)]
+        confirm_root: String,
         #[arg(long)]
         no_auto_rollback: bool,
     },
@@ -538,6 +541,9 @@ enum PhpCommands {
     Rollback {
         #[arg(long)]
         approve: bool,
+        /// The XAMPP folder, typed again
+        #[arg(long)]
+        confirm_root: String,
     },
     /// End an update: archive its journal, and with --delete-old delete the
     /// previous PHP (or a rolled-back new one)
@@ -1642,13 +1648,15 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                     diagnostic_exit(2, "PHP preparation is not ready; inspect its report");
                 }
             }
-            PhpCommands::Switch { version, approve, no_auto_rollback } => {
+            PhpCommands::Switch { version, approve, confirm_root, no_auto_rollback } => {
                 use xampp_toolbox::php_update::switch;
                 if !approve {
                     anyhow::bail!("switching PHP changes the install; re-run with --approve");
                 }
+                let root = xampp_toolbox::mariadb_update::resolve_root(cli.xampp_root.as_deref())?;
+                xampp_toolbox::component_swap::confirm_typed_root(&confirm_root, &root)?;
                 let report = switch::run_php_switch(switch::SwitchOptions {
-                    xampp_root: cli.xampp_root.as_deref(),
+                    xampp_root: Some(&root),
                     work_root: &work_root,
                     version: &version,
                     auto_rollback: !no_auto_rollback,
@@ -1663,7 +1671,7 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                 match &report.outcome {
                     switch::SwitchOutcome::Switched => {
                         println!("Switched. The previous PHP is kept in {}.", report.previous_dir.display());
-                        println!("Run `php finalize --delete-old` once you're happy, or `php rollback --approve` to go back.");
+                        println!("Run `php finalize --delete-old --confirm-root <folder>` once you're happy, or `php rollback --approve --confirm-root <folder>` to go back.");
                     }
                     switch::SwitchOutcome::RolledBack { reason } => {
                         println!("Failed and rolled back: {reason}");
@@ -1671,17 +1679,19 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                     }
                     switch::SwitchOutcome::NeedsRollback { reason } => {
                         println!("Failed and NOT rolled back: {reason}");
-                        println!("Run `php rollback --approve` to put the previous PHP back.");
+                        println!("Run `php rollback --approve --confirm-root <folder>` to put the previous PHP back.");
                         diagnostic_exit(3, reason);
                     }
                 }
             }
-            PhpCommands::Rollback { approve } => {
+            PhpCommands::Rollback { approve, confirm_root } => {
                 if !approve {
                     anyhow::bail!("rolling back changes the install; re-run with --approve");
                 }
+                let root = xampp_toolbox::mariadb_update::resolve_root(cli.xampp_root.as_deref())?;
+                xampp_toolbox::component_swap::confirm_typed_root(&confirm_root, &root)?;
                 let journal = xampp_toolbox::php_update::switch::rollback(
-                    cli.xampp_root.as_deref(),
+                    Some(&root),
                     &work_root,
                     production_writes_allowed(approve),
                 )?;

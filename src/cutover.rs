@@ -520,19 +520,30 @@ fn expected_php_prefix(staged_version: &str) -> String {
 pub fn production_datadir_blocker(production_root: &Path) -> Option<String> {
     let mysql = production_root.join("mysql");
     let text = std::fs::read_to_string(mysql.join("bin").join("my.ini")).ok()?;
-    let datadir = crate::mariadb_update::ini::server_option(&text, "datadir").filter(|d| !d.is_empty())?;
-    let datadir = if Path::new(&datadir).is_absolute() { PathBuf::from(&datadir) } else { mysql.join(&datadir) };
     let expected = mysql.join("data");
-    let same = matches!(
-        (crate::safety_io::normalized(&datadir), crate::safety_io::normalized(&expected)),
-        (Ok(a), Ok(b)) if a == b
-    );
-    (!same).then(|| {
+    if let Some(datadir) = crate::mariadb_update::ini::server_option(&text, "datadir").filter(|d| !d.is_empty()) {
+        let datadir = if Path::new(&datadir).is_absolute() { PathBuf::from(&datadir) } else { mysql.join(&datadir) };
+        let same = matches!(
+            (crate::safety_io::normalized(&datadir), crate::safety_io::normalized(&expected)),
+            (Ok(a), Ok(b)) if a == b
+        );
+        if !same {
+            return Some(format!(
+                "my.ini keeps MariaDB's data in {}, not {}. The full upgrade only copies and restores \
+                 mysql\\data, so that data would be left out; move it into mysql\\data or upgrade by hand.",
+                datadir.display(),
+                expected.display()
+            ));
+        }
+    }
+    let outside = crate::mariadb_update::inventory::data_outside_datadir(production_root);
+    (!outside.is_empty()).then(|| {
         format!(
-            "my.ini keeps MariaDB's data in {}, not {}. The full upgrade only copies and restores \
-             mysql\\data, so that data would be left out; move it into mysql\\data or upgrade by hand.",
-            datadir.display(),
-            expected.display()
+            "my.ini keeps some of MariaDB's files outside {} ({}). The full upgrade only copies and \
+             restores mysql\\data, so the new version would open those files in place and rolling back \
+             couldn't restore them; move them into mysql\\data or upgrade by hand.",
+            expected.display(),
+            outside.join(", ")
         )
     })
 }

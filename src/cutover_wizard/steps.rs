@@ -40,6 +40,8 @@ const MARIADB_STOP_TIMEOUT: Duration = Duration::from_secs(300);
 /// Antivirus or an Explorer window can hold a handle briefly.
 const RENAME_TIMEOUT: Duration = Duration::from_secs(30);
 const START_SERVICE_TIMEOUT: Duration = Duration::from_secs(45);
+/// Kept free on the XAMPP drive on top of the promoted tree and data.
+const PROMOTE_FREE_SPACE_MARGIN: u64 = 1 << 30;
 
 /// sc.exe exits with the Win32 error code. These mean the service is already
 /// in (or moving to) the wanted state; the caller's wait confirms it.
@@ -171,6 +173,15 @@ pub(crate) fn run_step_locked(
 ) -> Result<StepRunReport> {
     require_preflight_gates(session, step)?;
     let (writes_ok, reads_ok) = ctx.resolve_access(session);
+    // Not before a rollback: putting the old install back must never wait
+    // on another work folder.
+    if writes_ok && step.touches_production() && step != WizardStepId::RollbackProduction {
+        crate::install_registry::claim(
+            &session.production_root,
+            &session.work_root,
+            crate::install_registry::Scope::Upgrade,
+        )?;
+    }
     let result: Result<StepRunReport> = match step {
         WizardStepId::Initialize => run_initialize(session, writes_ok),
         WizardStepId::RunGates => run_gates_step(session),
@@ -290,7 +301,25 @@ pub fn run_step_with_options(
             ));
         }
     }
-    run_step_locked(session, step, ctx)
+    let report = run_step_locked(session, step, ctx)?;
+    // Completing the wizard accepts the swapped-in install. The automatic
+    // upgrade runs Complete itself and accepts only when it's finalized
+    // (`accept_promoted_install`), so it isn't done here for it.
+    if step == WizardStepId::Complete && session.promote_live_completed && session.accepted_at.is_none() {
+        session.accepted_at = Some(Utc::now());
+        save_session(session)?;
+    }
+    Ok(report)
+}
+
+/// Closes the rollback window of a promoted install (see
+/// `CutoverWizardSession::accepted_at`). Nothing if no promote is recorded.
+pub fn accept_promoted_install(session: &mut CutoverWizardSession) -> Result<()> {
+    if session.promote_live_completed && session.accepted_at.is_none() {
+        session.accepted_at = Some(Utc::now());
+        save_session(session)?;
+    }
+    Ok(())
 }
 
 fn run_initialize(session: &mut CutoverWizardSession, writes_ok: bool) -> Result<StepRunReport> {
@@ -927,6 +956,20 @@ fn run_promote_tree(
             if v.errors.is_empty() { v.summary.clone() } else { v.errors.join("; ") }
         )));
     }
+    // Checked now, not just at preparation: the old install stays on this
+    // drive as the rollback copy while the new tree and data are copied in.
+    crate::jobs::report_progress("Checking free space for the new install");
+    let needed = crate::disk::dir_size(&preview) + crate::disk::dir_size(&db_snapshot) + PROMOTE_FREE_SPACE_MARGIN;
+    if let Some(free) = crate::disk::free_space(prod) {
+        if free < needed {
+            return Err(MigrateError::GateBlocked(format!(
+                "not enough free space on the XAMPP drive for the new install ({} MB needed, {} MB free); \
+                 nothing was changed. Free up space and run Promote again",
+                needed >> 20,
+                free >> 20
+            )));
+        }
+    }
     // Past the rename, stopping halfway is worse than finishing: the copies
     // below ignore cancel requests.
     crate::jobs::uncancellable(|| promote_after_rename(session, &preview, &db_snapshot, planned))
@@ -1013,12 +1056,28 @@ fn marker_is_stale(session: &CutoverWizardSession) -> bool {
         && session.production_root.is_dir()
 }
 
-fn ensure_not_promote_incomplete(session: &CutoverWizardSession) -> Result<()> {
+/// Whether a promote in this session has renamed production away (or may
+/// have). The marker counts too: a crash right after the rename can come
+/// before `promote_live_completed` was saved. A stale marker (left by a
+/// promote that never got to its rename) doesn't.
+pub fn promote_changed_production(session: &CutoverWizardSession) -> bool {
+    session.promote_live_completed
+        || (promote_incomplete_marker_path(session).is_file() && !marker_is_stale(session))
+}
+
+/// Removes a promote marker that never had a rename behind it (see
+/// `marker_is_stale`). One left behind blocks starting a new session.
+pub fn clear_stale_promote_marker(session: &CutoverWizardSession) -> Result<()> {
     let marker = promote_incomplete_marker_path(session);
     if marker.is_file() && marker_is_stale(session) {
         std::fs::remove_file(&marker)?;
-        return Ok(());
     }
+    Ok(())
+}
+
+fn ensure_not_promote_incomplete(session: &CutoverWizardSession) -> Result<()> {
+    clear_stale_promote_marker(session)?;
+    let marker = promote_incomplete_marker_path(session);
     if marker.is_file() {
         return Err(MigrateError::GateBlocked(format!(
             "production is marked incomplete from a failed promote ({}); do NOT start \
@@ -1303,11 +1362,7 @@ fn run_rollback_production(
         format!("sc.exe start {mysql}"),
         format!("sc.exe start {apache}"),
     ];
-    // The marker counts too: a crash right after the rename can happen
-    // before promote_live_completed was saved.
-    let promote_started = session.promote_live_completed
-        || (promote_incomplete_marker_path(session).is_file() && !marker_is_stale(session));
-    if !promote_started {
+    if !promote_changed_production(session) {
         return Ok(StepRunReport {
             step: WizardStepId::RollbackProduction,
             skipped: true,
@@ -1316,6 +1371,15 @@ fn run_rollback_production(
             report_path: None,
             planned_commands: planned,
         });
+    }
+    if let Some(accepted) = session.accepted_at {
+        return Err(MigrateError::GateBlocked(format!(
+            "this upgrade was accepted on {}, so it can't be rolled back any more: putting the old \
+             install back now would restore its files and mysql\\data as they were at the cutover and \
+             silently undo every change made since (sites' data, component updates, local domains, \
+             HTTPS). Restore what you need from a backup instead.",
+            accepted.format("%Y-%m-%d %H:%M UTC")
+        )));
     }
     if dry_run {
         return Ok(StepRunReport {
@@ -1341,7 +1405,7 @@ fn run_rollback_production(
     if !service_warnings.is_empty() {
         return Err(MigrateError::GateBlocked(format!("cannot restore files until verified services have stopped: {}", service_warnings.join("; "))));
     }
-    if let Some(reason) = crate::services::cutover_mysqld_block_reason(&session.work_root, prod) {
+    if let Some(reason) = crate::services::rollback_mysqld_block_reason(prod, rollback) {
         return Err(MigrateError::GateBlocked(reason));
     }
     let displaced = restore_rollback_files(session)?;
@@ -1801,6 +1865,7 @@ mod tests {
             health_baseline_weak: false,
             health_baseline_db_ok: false,
             weak_baseline_acknowledged: false,
+            accepted_at: None,
         }
     }
 
@@ -2060,6 +2125,50 @@ mod tests {
         let report = run_rollback_production(&mut session, true, false).unwrap();
         assert!(!report.skipped, "rollback must be offered, not skipped");
         let _ = std::fs::remove_dir_all(&session.work_root);
+    }
+
+    #[test]
+    fn only_a_marker_with_a_rename_behind_it_counts_as_production_changed() {
+        let mut stale = temp_session("changed-stale");
+        stale.production_root = stale.work_root.join("prod");
+        stale.rollback_root = stale.work_root.join("rollback-absent");
+        std::fs::create_dir_all(&stale.production_root).unwrap();
+        write_marker(&stale);
+        assert!(!promote_changed_production(&stale), "the promote never reached its rename");
+        clear_stale_promote_marker(&stale).unwrap();
+        assert!(!marker_path(&stale).exists());
+        let _ = std::fs::remove_dir_all(&stale.work_root);
+
+        let mut crashed = temp_session("changed-crash");
+        crashed.production_root = crashed.work_root.join("prod-gone");
+        crashed.rollback_root = crashed.work_root.join("rollback");
+        std::fs::create_dir_all(&crashed.rollback_root).unwrap();
+        write_marker(&crashed);
+        assert!(promote_changed_production(&crashed));
+        clear_stale_promote_marker(&crashed).unwrap();
+        assert!(marker_path(&crashed).exists(), "a real one is kept");
+        let _ = std::fs::remove_dir_all(&crashed.work_root);
+    }
+
+    #[test]
+    fn an_accepted_upgrade_can_no_longer_be_rolled_back() {
+        let mut session = temp_session("accepted");
+        session.promote_live_completed = true;
+        accept_promoted_install(&mut session).unwrap();
+        let accepted = session.accepted_at.expect("accepted");
+        let err = run_rollback_production(&mut session, true, false).unwrap_err().to_string();
+        assert!(err.contains("accepted"), "{err}");
+        // Accepting again keeps the first time.
+        accept_promoted_install(&mut session).unwrap();
+        assert_eq!(session.accepted_at, Some(accepted));
+        let _ = std::fs::remove_dir_all(&session.work_root);
+    }
+
+    #[test]
+    fn nothing_is_accepted_without_a_live_promote() {
+        let mut session = temp_session("accept-nothing");
+        accept_promoted_install(&mut session).unwrap();
+        assert!(session.accepted_at.is_none());
     }
 
     #[test]

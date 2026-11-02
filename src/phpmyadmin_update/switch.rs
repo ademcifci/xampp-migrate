@@ -140,7 +140,9 @@ pub fn load_journal(work: &Path) -> Result<Option<Journal>> {
 }
 pub(crate) fn authorize(root: &Path, typed: &str, allow: bool) -> Result<()> {
     crate::component_swap::confirm_typed_root(typed, root)?;
-    if !allow && !crate::php_update::test_instance::is_test_instance(root) {
+    if !allow && crate::php_update::test_instance::is_test_instance(root) {
+        crate::php_update::test_instance::require_genuine(root)?;
+    } else if !allow {
         return Err(blocked("changing real phpMyAdmin requires explicit production-write authorization (CLI: --approve and XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1, cutover wizard authorization, or typing the production folder when switching, elevated)"));
     }
     Ok(())
@@ -211,6 +213,7 @@ pub fn switch(options: SwitchOptions<'_>) -> Result<SwitchReport> {
         crate::component_swap::Component::PhpMyAdmin,
     )?;
     crate::component_swap::ensure_no_full_upgrade_open(options.work_root)?;
+    crate::install_registry::claim(&root, options.work_root, crate::install_registry::Scope::Upgrade)?;
     if load_journal(options.work_root)?.is_some() {
         return Err(blocked(
             "finalize or recover the existing phpMyAdmin update first",

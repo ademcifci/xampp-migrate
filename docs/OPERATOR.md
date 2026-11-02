@@ -25,6 +25,10 @@ Use **Advanced → work-root lock panel** (or wait for the other window) when lo
 
 On launch, the app **asks** before reopening an unfinished automatic upgrade or component update; choose **Stay on menu** to pick a different mode.
 
+## One install, one work folder
+
+Recovery state (component update journals, an unfinished full upgrade, local domains and Local HTTPS) is kept in the work folder that made the change. So that a second work folder for the same XAMPP can't miss it, every work folder that changes an install is recorded under `%ProgramData%\XAMPP Toolbox\installs\`. A switch, repair, full upgrade or local-domain/HTTPS change then refuses while another recorded work folder still has an unfinished update for that install, and adding a local domain or HTTPS also refuses while another work folder has local domains or HTTPS set up for it (this one would rewrite Apache's config and the hosts file without them). Point the app back at that work folder to finish, roll back or remove them there. Removing a local domain or HTTPS, and Rollback production, are never blocked by another work folder's local domains.
+
 ## Authorizing production changes
 
 | Path | What you need |
@@ -40,7 +44,7 @@ Rehearsal mode on page 9 must complete with **no production changes** before the
 1. Complete backup, verify, stage, isolated test stack, and pre-flight gates with **no blockers**.
 2. Run **Rehearsal** on page 9 and confirm every production step reports dry-run (nothing changed on disk).
 3. Ensure rollback folder is free, on the same drive as production, and you have a recent SQL + file backup.
-4. Run live cutover only in a maintenance window; keep **Put my old XAMPP back** / recover paths in mind until you **Finalize**.
+4. Run live cutover only in a maintenance window; keep **Put my old XAMPP back** / recover paths in mind until you **Finalize**. Finalizing (with or without deleting the old install) accepts the upgrade: Rollback production refuses from then on.
 
 See [AUTOMATED_MODE_PLAN.md](AUTOMATED_MODE_PLAN.md) for the full flow.
 
@@ -99,6 +103,8 @@ If no probe URL returned 2xx/3xx at baseline capture, promote requires an explic
 Health checks do **not** follow HTTP redirects. If `http://127.0.0.1/` redirects to a hostname or another path, add the URL that actually answers (or a `Host` header via probe specs) in `health-probes.json`.
 
 ## Promote and large `htdocs` trees
+
+Right before its rename, promote checks that the XAMPP drive has room for the promotion preview plus the cold database copy and 1 GB to spare (the old install stays on that drive as the rollback copy); if not, it stops with nothing changed.
 
 Before promote, the wizard reconciles production `htdocs` against the promotion preview (depth **12**, up to **100 000** files by default). Deeper or larger trees fail with an error naming `XAMPP_TOOLBOX_HTDOCS_RECONCILE_DEPTH` and `XAMPP_TOOLBOX_HTDOCS_RECONCILE_MAX_FILES`. Raising those values weakens the check — prefer narrowing the assembly profile or splitting content only when you understand the tradeoff.
 

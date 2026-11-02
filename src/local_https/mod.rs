@@ -525,6 +525,7 @@ pub fn apply(opts: ApplyOptions) -> Result<ApplyReport> {
     let _production = crate::safety_io::operation_lock(&root)?;
     let _work = crate::safety_io::operation_lock(work_root)?;
     crate::component_swap::ensure_no_full_upgrade_open_for(work_root, "setting up HTTPS")?;
+    crate::install_registry::claim(&root, work_root, crate::install_registry::Scope::LocalConfig)?;
     let previous = load_state(work_root);
 
     let vhosts = all_vhosts(&root);
@@ -766,6 +767,8 @@ pub fn remove(xampp_root: Option<&Path>, work_root: &Path, allow_production_writ
     let _production = crate::safety_io::operation_lock(&root)?;
     let _work = crate::safety_io::operation_lock(work_root)?;
     crate::component_swap::ensure_no_full_upgrade_open_for(work_root, "removing HTTPS")?;
+    // Removing only takes out what this work folder set up.
+    crate::install_registry::claim(&root, work_root, crate::install_registry::Scope::Upgrade)?;
 
     let crt = config_path(&root, SERVER_CRT);
     let key = config_path(&root, SERVER_KEY);

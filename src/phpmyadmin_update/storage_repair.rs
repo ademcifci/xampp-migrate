@@ -239,6 +239,7 @@ pub fn repair(options: Options<'_>) -> Result<RepairReport> {
         work,
         crate::component_swap::Component::StorageRepair,
     )?;
+    crate::install_registry::claim(root, work, crate::install_registry::Scope::Upgrade)?;
     if switch::journal_path(work).exists() {
         return Err(blocked(
             "finalize or recover the current phpMyAdmin update before repairing storage",

@@ -291,6 +291,7 @@ mod tests {
             health_baseline_weak: false,
             health_baseline_db_ok: false,
             weak_baseline_acknowledged: false,
+            accepted_at: None,
         }
     }
 

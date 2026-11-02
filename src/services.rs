@@ -164,6 +164,23 @@ pub(crate) fn find_owned_service(
     }
 }
 
+/// Windows services whose program is inside `root`. A real install has
+/// them; a test instance never does.
+pub fn services_running_from(root: &Path) -> Result<Vec<String>> {
+    Ok(services_from_list(&crate::discover::list_services_via_sc()?, root))
+}
+
+fn services_from_list(services: &[crate::discover::ServiceInfo], root: &Path) -> Vec<String> {
+    services
+        .iter()
+        .filter(|s| {
+            service_executable(&s.image_path)
+                .is_some_and(|exe| path_is_strictly_under_root(&exe, root).unwrap_or(false))
+        })
+        .map(|s| s.name.clone())
+        .collect()
+}
+
 fn service_executable(command: &str) -> Option<PathBuf> {
     let command = command.trim();
     let executable = if let Some(quoted) = command.strip_prefix('"') {
@@ -460,6 +477,39 @@ pub fn cutover_mysqld_block_reason(work_root: &Path, production_root: &Path) -> 
     ))
 }
 
+/// Before a rollback's renames. Only a `mysqld.exe` running from the
+/// install or from the old install being put back can hold their files, so
+/// unlike the cold copy and the promote, an unrelated MariaDB elsewhere (or
+/// the work folder's test copy) doesn't stop an emergency rollback. Fails
+/// closed when processes can't be listed or a path can't be read.
+pub fn rollback_mysqld_block_reason(production_root: &Path, rollback_root: &Path) -> Option<String> {
+    match list_mysqld_processes() {
+        Ok(processes) => rollback_block_from(&processes, production_root, rollback_root),
+        Err(e) => Some(e.to_string()),
+    }
+}
+
+fn rollback_block_from(processes: &[MysqldProcess], production_root: &Path, rollback_root: &Path) -> Option<String> {
+    processes.iter().find_map(|p| {
+        if p.executable_path.is_empty() {
+            Some(format!(
+                "mysqld.exe is still running (PID {}) but its path could not be read; stop it before \
+                 rolling back",
+                p.pid
+            ))
+        } else if executable_under_root(&p.executable_path, production_root)
+            || executable_under_root(&p.executable_path, rollback_root)
+        {
+            Some(format!(
+                "MariaDB is still running from the install being rolled back (PID {}, {})",
+                p.pid, p.executable_path
+            ))
+        } else {
+            None
+        }
+    })
+}
+
 /// Production MariaDB Windows service must report STOPPED before a datadir copy or tree swap.
 pub fn assert_production_mariadb_service_stopped(production_root: &Path) -> Result<()> {
     let (_, mysql) = resolve_production_services(production_root)?;
@@ -599,6 +649,16 @@ mod tests {
     }
 
     #[test]
+    fn services_running_from_a_folder_are_matched_by_path_not_prefix() {
+        let services = vec![
+            svc("Apache2.4", r#""D:\xampp\apache\bin\httpd.exe" -k runservice"#),
+            svc("Other", r#""D:\xampp-test\apache\bin\httpd.exe" -k runservice"#),
+        ];
+        assert_eq!(services_from_list(&services, Path::new(r"D:\xampp")), ["Apache2.4"]);
+        assert!(services_from_list(&services, Path::new(r"D:\xampp-copy")).is_empty());
+    }
+
+    #[test]
     fn missing_services_message_states_portable_is_not_supported() {
         let err = resolve_services_from_list(&[], Path::new(r"D:\xampp")).unwrap_err();
         assert!(
@@ -621,6 +681,17 @@ mod tests {
             "{msg}"
         );
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn rollback_is_blocked_only_by_mysqld_from_either_install_or_an_unreadable_path() {
+        let prod = Path::new(r"D:\xampp");
+        let rollback = Path::new(r"D:\xampp-rollback");
+        let p = |path: &str| MysqldProcess { pid: 7, executable_path: path.into() };
+        assert_eq!(rollback_block_from(&[p(r"C:\Program Files\MariaDB 11\bin\mysqld.exe"), p(r"D:\work\isolated\mysql\bin\mysqld.exe")], prod, rollback), None);
+        assert!(rollback_block_from(&[p(r"D:\xampp\mysql\bin\mysqld.exe")], prod, rollback).is_some());
+        assert!(rollback_block_from(&[p(r"D:\xampp-rollback\mysql\bin\mysqld.exe")], prod, rollback).is_some());
+        assert!(rollback_block_from(&[p("")], prod, rollback).is_some());
     }
 
     #[test]

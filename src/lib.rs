@@ -13,6 +13,7 @@ pub mod discover;
 pub mod diagnostics;
 pub mod disk;
 pub mod elevation;
+pub mod install_registry;
 pub mod isolate;
 pub mod error;
 pub mod hash;

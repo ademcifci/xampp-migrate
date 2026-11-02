@@ -20,7 +20,8 @@ pub use session::{
     step_completed,
 };
 pub use steps::{
-    RunStepOptions, StepDescription, StepRunReport, WizardContext, list_step_descriptions,
-    rolled_back_displaced, run_step, run_step_with_options,
+    RunStepOptions, StepDescription, StepRunReport, WizardContext, accept_promoted_install,
+    clear_stale_promote_marker, list_step_descriptions, promote_changed_production, rolled_back_displaced, run_step,
+    run_step_with_options,
 };
 pub(crate) use steps::run_step_locked;

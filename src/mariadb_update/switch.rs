@@ -161,6 +161,7 @@ pub fn load_journal(work: &Path) -> Option<SwitchJournal> {
 /// and administrator rights) the install's Windows service.
 pub fn db_control(root: &Path, allow_production_writes: bool, root_password: Option<&str>) -> Result<Box<dyn DbControl>> {
     if let Some(mut instance) = InstanceMariaDb::for_root(root) {
+        crate::php_update::test_instance::require_genuine(root)?;
         instance.root_password = root_password.map(str::to_owned);
         return Ok(Box::new(instance));
     }
@@ -330,6 +331,7 @@ pub fn run_switch(opts: SwitchOptions) -> Result<SwitchReport> {
     crate::work_root_guard::assert_independent_work_root_access(&work, "switch MariaDB")?;
     component_swap::ensure_no_other_update(&work, Component::MariaDb)?;
     component_swap::ensure_no_full_upgrade_open(&work)?;
+    crate::install_registry::claim(&root, &work, crate::install_registry::Scope::Upgrade)?;
     if journal_path(&work).exists() && load_journal(&work).is_none() {
         return Err(MigrateError::GateBlocked("the MariaDB recovery journal is unreadable; recover it before starting another update".into()));
     }

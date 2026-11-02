@@ -262,6 +262,13 @@ impl CheckReport {
                 self.add(Level::Blocker, "my.ini's data folder isn't mysql\\data in this install. A data folder elsewhere needs manual review.");
             }
         }
+        for setting in data_dirs_outside(&ini.options, root) {
+            self.add(Level::Blocker, format!(
+                "my.ini's {setting} keeps database files outside mysql\\data. The update copies only mysql\\data, \
+                 so the new version would upgrade those files in place and rolling back couldn't restore them. \
+                 This layout needs manual review."
+            ));
+        }
         if option(&["sql-mode"]).is_none() {
             self.add(Level::Info, "my.ini doesn't set sql_mode. Preparing pins the current server's default so existing sites don't meet stricter rules.");
         }
@@ -429,6 +436,38 @@ fn defaults_file(command: &str) -> Option<PathBuf> {
 }
 
 /// Case-insensitive comparison that ignores slash direction and `.`/`..`.
+/// my.ini settings (as `name = "value"`) that keep InnoDB or Aria files
+/// outside `mysql\data`. A copy of `mysql\data` (the MariaDB switch, the full
+/// upgrade's cold snapshot) leaves those files out, and the new version
+/// upgrades them in place. A missing my.ini is reported elsewhere.
+pub fn data_outside_datadir(root: &Path) -> Vec<String> {
+    std::fs::read_to_string(root.join("mysql").join("bin").join("my.ini"))
+        .map(|text| data_dirs_outside(&parse_server_options(&text).options, root))
+        .unwrap_or_default()
+}
+
+fn data_dirs_outside(options: &[(String, String)], root: &Path) -> Vec<String> {
+    let data = root.join("mysql").join("data");
+    let mut found = Vec::new();
+    for name in ["innodb-data-home-dir", "innodb-log-group-home-dir", "innodb-undo-directory", "aria-log-dir-path"] {
+        let Some(value) = options.iter().rev().find(|(k, _)| k == name).map(|(_, v)| v.as_str()) else {
+            continue;
+        };
+        let outside = if value.is_empty() {
+            // An empty home dir lets innodb_data_file_path name files anywhere.
+            name == "innodb-data-home-dir"
+        } else {
+            let path = PathBuf::from(value.replace('/', "\\"));
+            let resolved = if path.is_absolute() { path } else { data.join(path) };
+            !crate::services::path_is_strictly_under_root(&resolved, &data).unwrap_or(false)
+        };
+        if outside {
+            found.push(format!("{} = \"{value}\"", name.replace('-', "_")));
+        }
+    }
+    found
+}
+
 fn same_path(a: &Path, b: &Path) -> bool {
     let key = |p: &Path| {
         let text = p.to_string_lossy().replace('/', "\\");
