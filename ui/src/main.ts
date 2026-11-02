@@ -58,6 +58,7 @@ type WizardSession = {
   history: { step: string; outcome: string }[];
   health_baseline_weak?: boolean;
   weak_baseline_acknowledged?: boolean;
+  rollback_restart_pending?: boolean;
 };
 
 type GuideStepDef = {
@@ -1568,6 +1569,23 @@ async function offerResumeOnLaunch() {
   }
 
   if (!$("auto-app").hidden) return;
+
+  try {
+    const session = await invoke<WizardSession | null>("cutover_wizard_get_session");
+    if (session?.rollback_restart_pending) {
+      const ok = await confirmResume(
+        "Finish rollback recovery?",
+        "The previous XAMPP files were restored, but Apache or MariaDB could not be confirmed running. Open Advanced and retry Rollback production to finish recovery?",
+      );
+      if (ok) {
+        showMode("advanced");
+        await refreshWizardSession();
+        return;
+      }
+    }
+  } catch (e) {
+    if (hasXamppRoot) reportRefreshError("Could not check for wizard recovery", e);
+  }
 
   try {
     const status = await invoke<PhpUpdateStatus>("php_update_status");

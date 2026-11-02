@@ -24,7 +24,7 @@ use xampp_toolbox::cutover::{
     build_plan, execute_cutover, run_backup_services, run_gates, CutoverOptions,
 };
 use xampp_toolbox::cutover_wizard::{
-    ensure_session, list_step_descriptions, load_session, parse_step_id, production_reads_allowed,
+    ensure_session, list_step_descriptions, parse_step_id, production_reads_allowed,
     production_writes_allowed, run_step_with_options, start_session, write_default_profile,
     RunStepOptions, WizardContext,
 };
@@ -1214,7 +1214,7 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                             }
                         }
                         WizardCommands::Status => {
-                            let session = load_session(&work_root)
+                            let session = xampp_toolbox::cutover_wizard::session_status(&work_root)?
                                 .ok_or_else(|| anyhow::anyhow!("no session; run cutover wizard start"))?;
                             println!("{}", serde_json::to_string_pretty(&session)?);
                         }

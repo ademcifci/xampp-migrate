@@ -9,6 +9,7 @@ pub mod prepare;
 pub mod release;
 pub mod support;
 pub mod switch;
+pub(crate) mod shutdown;
 pub mod tablespaces;
 
 use serde::Serialize;

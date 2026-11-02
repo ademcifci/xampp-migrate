@@ -221,6 +221,18 @@ pub struct Options<'a> {
     pub password: &'a str,
 }
 
+fn pending_for_repair(root: &Path, work: &Path, version: &str) -> Result<Option<Journal>> {
+    let pending = status(root, work)?.filter(|j| j.step != Step::Complete);
+    if let Some(journal) = &pending {
+        if journal.version != version {
+            return Err(blocked("resume storage repair for its recorded release before preparing another version"));
+        }
+    } else {
+        crate::component_swap::ensure_no_full_upgrade_open_for(work, "repairing phpMyAdmin storage")?;
+    }
+    Ok(pending)
+}
+
 pub fn repair(options: Options<'_>) -> Result<RepairReport> {
     let Options {
         root,
@@ -235,6 +247,9 @@ pub fn repair(options: Options<'_>) -> Result<RepairReport> {
     switch::authorize(root, typed_path, approved)?;
     let _root = crate::safety_io::operation_lock(root)?;
     let _work = crate::safety_io::operation_lock(work)?;
+    // Older releases could start a repair during an unfinished full upgrade.
+    // Permit only recovery of that existing repair, not a new mutation.
+    let pending = pending_for_repair(root, work, version)?;
     crate::component_swap::ensure_no_other_update(
         work,
         crate::component_swap::Component::StorageRepair,
@@ -282,12 +297,6 @@ pub fn repair(options: Options<'_>) -> Result<RepairReport> {
         control_password: storage::text_value(&config, "controlpass", "")?,
         database,
     };
-    let pending = status(root, work)?.filter(|j| j.step != Step::Complete);
-    if pending.as_ref().is_some_and(|j| j.version != version) {
-        return Err(blocked(
-            "resume storage repair for its recorded release before preparing another version",
-        ));
-    }
     marker.verify_files_and_source()?;
     crate::jobs::check_cancelled()?;
     crate::jobs::report_progress("Checking the matched storage account and privilege-table health; cancellation is now disabled");

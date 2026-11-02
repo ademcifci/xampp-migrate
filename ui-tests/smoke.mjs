@@ -112,6 +112,23 @@ async function testFirstLaunchWithoutXamppRoot(browser) {
   await page.close();
 }
 
+async function testWizardRollbackRestartOnLaunch(browser) {
+  console.log("Wizard recovery: restored files with pending service starts");
+  const page = await browser.newPage();
+  await withMockedTauri(page, (cmd) => {
+    if (cmd === "get_settings") return { work_root: "D:\\work", xampp_root: "D:\\xampp", staged_version: "8.2.12", rollback_root: "D:\\old" };
+    if (cmd === "cutover_wizard_get_session") return { current_step: "rollback_production", history: [], rollback_restart_pending: true };
+    if (cmd === "list_known_releases") return [{ version: "8.2.12" }];
+    if (cmd === "cutover_wizard_list_steps") return [];
+    if (cmd === "cutover_wizard_authorization_status") return { authorized: false, has_session: true };
+    return null;
+  });
+  await page.goto(BASE_URL, { waitUntil: "networkidle" });
+  check("pending rollback restart is offered on launch", await page.evaluate(() => window.__invokeLog.some(c => c.cmd === "plugin:dialog|message" && c.args.title === "Finish rollback recovery?")));
+  check("accepting opens Advanced recovery", await page.isVisible("#advanced-app"));
+  await page.close();
+}
+
 async function testElevatedRelaunchNotice(browser) {
   console.log("Elevated relaunch: notice after Restart as administrator");
   const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
@@ -3314,6 +3331,7 @@ async function main() {
       } else {
       await testPersistentDiagnostics(browser);
       await testFirstLaunchWithoutXamppRoot(browser);
+      await testWizardRollbackRestartOnLaunch(browser);
       await testElevatedRelaunchNotice(browser);
       await testWorkRootLockFooter(browser);
       await testVersionPicker(browser);

@@ -227,6 +227,16 @@ pub fn checked_session(work: &Path) -> Result<Option<CutoverWizardSession>> {
     Ok(session)
 }
 
+/// Read-only CLI/desktop status includes recovery that outlives the file swap.
+pub fn session_status(work: &Path) -> Result<Option<serde_json::Value>> {
+    checked_session(work)?.map(|session| {
+        let mut value = serde_json::to_value(&session)?;
+        value["rollback_restart_pending"] = serde_json::json!(super::rollback_restart_pending(&session)?);
+        value["recovery_pending"] = serde_json::json!(super::recovery_pending(&session)?);
+        Ok(value)
+    }).transpose()
+}
+
 pub fn start_session(
     work_root: PathBuf,
     production_root: PathBuf,

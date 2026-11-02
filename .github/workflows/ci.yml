@@ -1,11 +1,13 @@
 name: CI
 
-# Manual only until release prep. To run on every push again, restore:
-#   push:
-#     branches: [main, master]
-#   pull_request:
 on:
+  push:
+    branches: [main, master]
+  pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   windows:
@@ -25,3 +27,21 @@ jobs:
       - name: check.ps1 (tests, clippy, UI build, smoke)
         shell: pwsh
         run: ./scripts/check.ps1 -IncludeUiSmoke
+
+  dependencies:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - run: npm ci --ignore-scripts
+      - name: Audit npm dependencies (including development tools)
+        run: npm audit --audit-level=moderate
+      - name: Install Rust dependency auditor
+        run: cargo install cargo-audit --locked
+      - name: Audit Rust dependencies
+        # Vulnerabilities fail this job. Informational warnings remain visible;
+        # unsupported-platform dependency warnings are documented in the fix plan.
+        run: cargo audit --target-os windows --target-arch x86_64

@@ -62,17 +62,6 @@ fn mariadb_update_locks(root: &Path, work: &Path) -> Result<(OperationGuard, Ope
     ))
 }
 
-fn require_innodb_slow_shutdown(root: &Path, password: Option<&str>) -> Result<()> {
-    sql(root, "mysql.exe", password, &["-e", "SET GLOBAL innodb_fast_shutdown = 0"])?;
-    let mode = sql(root, "mysql.exe", password, &["-N", "-e", "SELECT @@innodb_fast_shutdown"])?;
-    if mode.trim() != "0" {
-        return Err(MigrateError::GateBlocked(
-            "MariaDB didn't confirm innodb_fast_shutdown = 0; the server wasn't shut down for a full flush".into(),
-        ));
-    }
-    Ok(())
-}
-
 const BACKUP_WORK_MARGIN: u64 = 512 << 20;
 
 /// As the server names them: with `lower_case_table_names` other than 1, a
@@ -417,16 +406,11 @@ pub fn run_switch(opts: SwitchOptions) -> Result<SwitchReport> {
             "Stopping {} (websites show database errors until it's back); cancellation is now disabled",
             control.describe()
         ));
-        require_innodb_slow_shutdown(&root, opts.root_password)?;
+        let shutdown = super::shutdown::UpgradeShutdown::begin(&root, opts.root_password)?;
         baseline_tables = tables(&root, opts.root_password)?;
-        let log = error_log(&root);
-        let log_from = log_len(&log);
         control.stop()?;
         journal.set(&work, SwitchStep::DbStopped)?;
-        let shutdown = log_since(&log, log_from);
-        if !shutdown.contains("Shutdown complete") {
-            return Err(MigrateError::GateBlocked("MariaDB's log doesn't show a clean shutdown; the data wasn't copied".into()));
-        }
+        shutdown.verify()?;
 
         // Step 5: the data, copied while stopped and checked.
         task(5, "Copying the data folder");
@@ -596,26 +580,60 @@ pub struct RollbackReport {
 /// `mariadb rollback`: put the previous MariaDB back after a switch (finished
 /// or not). Also how an interrupted switch is recovered. With `dump_first`
 /// and a running new server, every database is dumped to `reports\` first.
-pub fn rollback(xampp_root: Option<&Path>, work_root: &Path, allow_production_writes: bool, dump_first: bool, root_password: Option<&str>) -> Result<RollbackReport> {
-    let root = std::path::absolute(crate::php_update::inventory::resolve_xampp_root(xampp_root)?)?;
+pub fn rollback(
+    xampp_root: Option<&Path>,
+    work_root: &Path,
+    allow_production_writes: bool,
+    dump_first: bool,
+    root_password: Option<&str>,
+) -> Result<RollbackReport> {
+    let root = std::path::absolute(crate::php_update::inventory::resolve_xampp_root(
+        xampp_root,
+    )?)?;
     let work = std::path::absolute(work_root)?;
-    let mut journal = load_journal(&work)
+    with_rollback_journal(&root, &work, |mut journal| {
+        let control = db_control(&root, allow_production_writes, root_password)?;
+        let (mut dump, mut dump_for_old_version) = (None, None);
+        if dump_first && journal.step >= SwitchStep::DbStarted && control.is_running() {
+            crate::jobs::report_progress(
+                "Dumping every database from the new MariaDB before rolling back",
+            );
+            let (full, old) = dump_all(&root, &work, &journal, root_password)?;
+            dump = Some(full);
+            dump_for_old_version = Some(old);
+        }
+        rollback_journal(&mut journal, &work, control.as_ref())?;
+        Ok(RollbackReport {
+            switched_at: journal.switched_at,
+            journal,
+            dump,
+            dump_for_old_version,
+        })
+    })
+}
+
+/// The journal and the service controller must both be resolved under the
+/// same ownership as finalization, never from a pre-lock snapshot.
+fn with_rollback_journal<T>(
+    root: &Path,
+    work: &Path,
+    action: impl FnOnce(SwitchJournal) -> Result<T>,
+) -> Result<T> {
+    crate::safety_io::separate(root, work)?;
+    let (_production, _work) = mariadb_update_locks(root, work)?;
+    let journal = load_journal(work)
         .filter(SwitchJournal::is_open)
-        .ok_or_else(|| MigrateError::GateBlocked("there's no MariaDB switch to roll back".into()))?;
-    if crate::safety_io::normalized(&journal.xampp_root)? != crate::safety_io::normalized(&root)? {
-        return Err(MigrateError::GateBlocked(format!("the MariaDB switch in progress is for {}, not {}", journal.xampp_root.display(), root.display())));
+        .ok_or_else(|| {
+            MigrateError::GateBlocked("there's no MariaDB switch to roll back".into())
+        })?;
+    if crate::safety_io::normalized(&journal.xampp_root)? != crate::safety_io::normalized(root)? {
+        return Err(MigrateError::GateBlocked(format!(
+            "the MariaDB switch in progress is for {}, not {}",
+            journal.xampp_root.display(),
+            root.display()
+        )));
     }
-    let control = db_control(&root, allow_production_writes, root_password)?;
-    let (_production, _work) = mariadb_update_locks(&root, &work)?;
-    let (mut dump, mut dump_for_old_version) = (None, None);
-    if dump_first && journal.step >= SwitchStep::DbStarted && control.is_running() {
-        crate::jobs::report_progress("Dumping every database from the new MariaDB before rolling back");
-        let (full, old) = dump_all(&root, &work, &journal, root_password)?;
-        dump = Some(full);
-        dump_for_old_version = Some(old);
-    }
-    rollback_journal(&mut journal, &work, control.as_ref())?;
-    Ok(RollbackReport { switched_at: journal.switched_at, journal, dump, dump_for_old_version })
+    action(journal)
 }
 
 /// One dump of every database from the running new server, plus a copy the

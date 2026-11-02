@@ -127,13 +127,27 @@ fn claim_in(base: &Path, install: &Path, work: &Path, scope: Scope) -> Result<()
 /// conflict with. Unreadable state counts, so it's never silently ignored.
 fn open_state(work: &Path, install: &Path, scope: Scope) -> Vec<String> {
     let mut reasons = Vec::new();
-    if crate::local_config::pending(work) { reasons.push("an interrupted local configuration change".into()); }
+    if crate::local_config::pending(work) {
+        reasons.push("an interrupted local configuration change".into());
+    }
     for component in Component::all() {
-        let Ok(raw) = std::fs::read(work.join(component.journal_file())) else {
-            continue;
+        let path = work.join(component.journal_file());
+        let raw = match std::fs::read(&path) {
+            Ok(raw) => raw,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => {
+                reasons.push(format!(
+                    "unreadable recovery state ({}: {e})",
+                    path.display()
+                ));
+                continue;
+            }
         };
         let value: Option<serde_json::Value> = serde_json::from_slice(&raw).ok();
-        let step = value.as_ref().and_then(|v| v.get("step")).and_then(|s| s.as_str());
+        let step = value
+            .as_ref()
+            .and_then(|v| v.get("step"))
+            .and_then(|s| s.as_str());
         let root = value
             .as_ref()
             .and_then(|v| v.get("xampp_root"))
@@ -141,24 +155,33 @@ fn open_state(work: &Path, install: &Path, scope: Scope) -> Vec<String> {
             .map(PathBuf::from);
         let open = step.is_none_or(|s| !component.is_closed(s));
         if open && root.as_deref().is_none_or(|r| same(r, install)) {
-            reasons.push(format!("an unfinished update ({})", component.journal_file()));
+            reasons.push(format!(
+                "an unfinished update ({})",
+                component.journal_file()
+            ));
         }
     }
     match crate::component_swap::open_full_upgrade(work) {
-        Ok(Some(OpenUpgrade::Automatic(root) | OpenUpgrade::Wizard(root))) if same(&root, install) => {
+        Ok(Some(OpenUpgrade::Automatic(root) | OpenUpgrade::Wizard(root)))
+            if same(&root, install) =>
+        {
             reasons.push("an unfinished full upgrade".into());
         }
         Ok(_) => {}
         Err(_) => reasons.push("an unreadable full-upgrade run file".into()),
     }
     if scope == Scope::LocalConfig {
-        if crate::local_sites::load_state(work)
-            .is_some_and(|s| !s.sites.is_empty() && same(&s.xampp_root, install))
-        {
-            reasons.push("local domains".into());
+        match crate::local_sites::checked_state(work) {
+            Ok(Some(s)) if !s.sites.is_empty() && same(&s.xampp_root, install) => {
+                reasons.push("local domains".into())
+            }
+            Err(e) => reasons.push(format!("unreadable local domains state: {e}")),
+            _ => {}
         }
-        if crate::local_https::load_state(work).is_some_and(|s| same(&s.xampp_root, install)) {
-            reasons.push("Local HTTPS".into());
+        match crate::local_https::checked_state(work) {
+            Ok(Some(s)) if same(&s.xampp_root, install) => reasons.push("Local HTTPS".into()),
+            Err(e) => reasons.push(format!("unreadable Local HTTPS state: {e}")),
+            _ => {}
         }
     }
     reasons
@@ -245,5 +268,27 @@ mod tests {
         journal(&f.path("work-a"), Component::PhpMyAdmin, "switched", &f.path("xampp"));
         std::fs::remove_dir_all(f.path("work-a")).unwrap();
         f.claim("work-b", Scope::Upgrade).unwrap();
+    }
+
+    #[test]
+    fn unreadable_component_and_local_state_never_disappear_from_other_work_folders() {
+        let f = Fixture::new();
+        f.claim("work-a", Scope::Upgrade).unwrap();
+        for component in Component::all() {
+            let path = f.path("work-a").join(component.journal_file());
+            std::fs::create_dir(&path).unwrap(); // Deterministic read error, no ACL changes.
+            assert!(f.claim("work-b", Scope::Upgrade).unwrap_err().to_string().contains(component.journal_file()));
+            std::fs::remove_dir(path).unwrap();
+        }
+        for file in [crate::local_sites::STATE_FILE, crate::local_https::STATE_FILE] {
+            let path = f.path("work-a").join(file);
+            std::fs::create_dir(&path).unwrap();
+            assert!(f.claim("work-b", Scope::LocalConfig).is_err());
+            std::fs::remove_dir(&path).unwrap();
+            std::fs::write(&path, "corrupt JSON").unwrap();
+            assert!(f.claim("work-b", Scope::LocalConfig).is_err());
+            std::fs::remove_file(path).unwrap();
+        }
+        f.claim("work-b", Scope::LocalConfig).unwrap();
     }
 }

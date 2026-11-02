@@ -1228,9 +1228,9 @@ pub async fn cutover_wizard_list_steps(
 #[tauri::command]
 pub async fn cutover_wizard_get_session(app: AppHandle) -> Result<Option<serde_json::Value>, String> {
     off_ui_thread(&app, |state| {
-        load_session(&state.work_root()).map(|s| serde_json::to_value(&s).unwrap_or(serde_json::Value::Null))
+        xampp_toolbox::cutover_wizard::session_status(&state.work_root()).map_err(map_err)
     })
-    .await
+    .await?
 }
 
 #[tauri::command]

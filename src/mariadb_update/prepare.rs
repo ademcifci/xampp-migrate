@@ -140,6 +140,7 @@ pub fn prepare(options: &PrepareOptions) -> Result<PreparedMarker> {
             "MariaDB {to} isn't newer than the installed {from}; downgrades and moves to an older line aren't supported"
         )));
     }
+    recover_rehearsal(&root, &work, &to.to_string())?;
     if options.rehearsal_port < 1024 || options.rehearsal_port == check.port.unwrap_or(3306) || !crate::ports::is_port_free(options.rehearsal_port) {
         return Err(MigrateError::GateBlocked(format!("rehearsal port {} isn't free; choose another with --rehearsal-port", options.rehearsal_port)));
     }
@@ -315,6 +316,7 @@ fn carry_over(mysql: &Path, prepared: &Path) -> Result<Vec<String>> {
 
 /// A server this module starts on the rehearsal copy and stops again.
 struct RehearsalServer {
+    child: crate::owned_process::StartupChild,
     process: crate::owned_process::OwnedProcess,
     bin: PathBuf,
     port: u16,
@@ -333,25 +335,40 @@ impl RehearsalServer {
             .stderr(Stdio::null())
             .spawn()
             .map_err(|e| MigrateError::ToolMissing(format!("{}: {e}", mysqld.display())))?;
-        let process = crate::owned_process::OwnedProcess::capture(child.id(), &mysqld, ini)?;
+        let child =
+            crate::owned_process::StartupChild::new(child, ini.with_extension("process.json"));
+        let process = crate::owned_process::OwnedProcess::capture(child.child.id(), &mysqld, ini)?;
+        process.save(&ini.with_extension("process.json"))?;
         while crate::ports::is_port_free(port) {
-            crate::jobs::check_cancelled().inspect_err(|_| {
-                let _ = process.stop();
-            })?;
+            crate::jobs::check_cancelled()?;
             if !process.matches() {
-                return Err(MigrateError::GateBlocked(format!("the server exited while starting: {}", log_tail(log, 0))));
+                return Err(MigrateError::GateBlocked(format!(
+                    "the server exited while starting: {}",
+                    log_tail(log, 0)
+                )));
             }
             if started.elapsed() > START_TIMEOUT {
-                let _ = process.stop();
-                return Err(MigrateError::GateBlocked(format!("the server didn't open port {port} in time: {}", log_tail(log, 0))));
+                return Err(MigrateError::GateBlocked(format!(
+                    "the server didn't open port {port} in time: {}",
+                    log_tail(log, 0)
+                )));
             }
             std::thread::sleep(Duration::from_millis(200));
         }
         if !process.owns_port(port) {
-            let _ = process.stop();
-            return Err(MigrateError::GateBlocked(format!("something else answered on port {port}")));
+            return Err(MigrateError::GateBlocked(format!(
+                "something else answered on port {port}"
+            )));
         }
-        Ok((Self { process, bin: bin.to_owned(), port }, started.elapsed().as_millis() as u64))
+        Ok((
+            Self {
+                child,
+                process,
+                bin: bin.to_owned(),
+                port,
+            },
+            started.elapsed().as_millis() as u64,
+        ))
     }
 
     fn client(&self, exe: &str, creds: Option<&MysqlClientDefaults>) -> Command {
@@ -361,24 +378,87 @@ impl RehearsalServer {
     /// A clean shutdown: `innodb_fast_shutdown = 0` as the switch does, then
     /// `mysqladmin shutdown`. Forced only if the server doesn't go in time.
     fn stop(self, creds: Option<&MysqlClientDefaults>) -> Result<u64> {
+        self.stop_with(creds, run)
+    }
+
+    fn stop_with(
+        mut self,
+        creds: Option<&MysqlClientDefaults>,
+        mut run_client: impl FnMut(&mut Command) -> Result<String>,
+    ) -> Result<u64> {
         let started = Instant::now();
-        run(self.client("mysql.exe", creds).args(["-e", "SET GLOBAL innodb_fast_shutdown = 0"]))?;
-        let mode = run(self.client("mysql.exe", creds).args(["-N", "-e", "SELECT @@innodb_fast_shutdown"]))?;
-        if mode.trim() != "0" {
-            return Err(MigrateError::GateBlocked(
+        let result = (|| {
+            run_client(
+                self.client("mysql.exe", creds)
+                    .args(["-e", "SET GLOBAL innodb_fast_shutdown = 0"]),
+            )?;
+            let mode = run_client(self.client("mysql.exe", creds).args([
+                "-N",
+                "-e",
+                "SELECT @@innodb_fast_shutdown",
+            ]))?;
+            if mode.trim() != "0" {
+                return Err(MigrateError::GateBlocked(
                 "couldn't set innodb_fast_shutdown to 0 on the rehearsal server; the copy wasn't shut down".into(),
             ));
+            }
+            run_client(self.client("mysqladmin.exe", creds).arg("shutdown"))?;
+            while self.process.matches() && started.elapsed() < STOP_TIMEOUT {
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            if self.process.matches() {
+                return Err(MigrateError::GateBlocked(
+                    "the rehearsal server didn't shut down cleanly and was stopped".into(),
+                ));
+            }
+            Ok(started.elapsed().as_millis() as u64)
+        })();
+        // Even an early SQL/authentication failure must not abandon the owner.
+        let cleanup = self.child.terminate();
+        match (result, cleanup) {
+            (Ok(ms), Ok(())) => Ok(ms),
+            (Err(e), Ok(())) => Err(e),
+            (result, Err(e)) => Err(MigrateError::Other(format!("{}; rehearsal cleanup could not be confirmed: {e}; its process record was retained, retry preparation before deleting its files",
+                result.err().map(|e| e.to_string()).unwrap_or_else(|| "shutdown completed".into())))),
         }
-        run(self.client("mysqladmin.exe", creds).arg("shutdown"))?;
-        while self.process.matches() && started.elapsed() < STOP_TIMEOUT {
-            std::thread::sleep(Duration::from_millis(200));
-        }
-        if self.process.matches() {
-            self.process.stop()?;
-            return Err(MigrateError::GateBlocked("the rehearsal server didn't shut down cleanly and was stopped".into()));
-        }
-        Ok(started.elapsed().as_millis() as u64)
     }
+}
+
+/// A crash may leave a tracked rehearsal. Reconcile before reusing its port,
+/// binaries or data. Never send SQL to an endpoint based only on its port.
+fn recover_rehearsal(root: &Path, work: &Path, version: &str) -> Result<()> {
+    let dir = work.join(REHEARSAL_DIR).join(format!("mariadb-{version}"));
+    for (name, bin) in [
+        ("old", root.join("mysql/bin")),
+        ("new", prepared_dir(work, version).join("bin")),
+    ] {
+        let ini = dir.join(format!("{name}.ini"));
+        let tracking = ini.with_extension("process.json");
+        let process: Option<crate::owned_process::OwnedProcess> =
+            crate::safety_io::read_optional_json(&tracking)?;
+        if let Some(process) = process {
+            if process.executable != crate::safety_io::normalized(&bin.join("mysqld.exe"))?
+                || process.config != crate::safety_io::normalized(&ini)?
+            {
+                return Err(MigrateError::GateBlocked(format!(
+                    "rehearsal ownership record {} does not match; preserve its files",
+                    tracking.display()
+                )));
+            }
+            if process.matches_checked()? { process.stop()?; }
+            let started = Instant::now();
+            while process.matches_checked()? && started.elapsed() < Duration::from_secs(10) {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            if process.matches_checked()? {
+                return Err(MigrateError::GateBlocked(
+                    "rehearsal process has not exited; data and tracking were retained".into(),
+                ));
+            }
+            std::fs::remove_file(tracking)?;
+        }
+    }
+    Ok(())
 }
 
 fn client(exe: &Path, port: u16, creds: Option<&MysqlClientDefaults>) -> Command {
@@ -503,6 +583,7 @@ fn rehearse(root: &Path, work: &Path, prepared: &Path, prepared_ini: &str, optio
         return Err(MigrateError::GateBlocked(format!("MariaDB isn't running ({}); the rehearsal copies its data with mariabackup while it runs. Start it and prepare again.", install_db.describe())));
     }
     let dir = work.join(REHEARSAL_DIR).join(format!("mariadb-{version}"));
+    recover_rehearsal(root, work, version)?;
     if dir.exists() {
         std::fs::remove_dir_all(&dir)?;
     }
@@ -636,6 +717,11 @@ fn rehearse(root: &Path, work: &Path, prepared: &Path, prepared_ini: &str, optio
         outcome
     })();
     if let Err(e) = result {
+        // A failed destructor may have retained an owner. Reconcile it first;
+        // never partially delete a directory still in use by a server.
+        if let Err(cleanup) = recover_rehearsal(root, work, version) {
+            return Err(MigrateError::Other(format!("{e}; {cleanup}")));
+        }
         let _ = std::fs::remove_dir_all(&dir);
         return Err(e);
     }
@@ -697,6 +783,57 @@ pub(crate) fn wordpress_logins(root: &Path) -> Vec<(String, String, String, Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rehearsal_child_helper() {
+        if let Some(ready) = std::env::var_os("XAMPP_REHEARSAL_TEST_CHILD") {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            std::fs::write(ready, listener.local_addr().unwrap().port().to_string()).unwrap();
+            std::thread::sleep(Duration::from_secs(30));
+        }
+    }
+
+    #[test]
+    fn rehearsal_sql_failures_and_early_returns_terminate_and_reap_the_child() {
+        for fail in [0, 1, 2, 3, 4] {
+            let dir = std::env::temp_dir().join(format!("rehearsal-lifetime-{:016x}", rand::random::<u64>()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let exe = std::env::current_exe().unwrap();
+            let ini = dir.join("new.ini");
+            let tracking = ini.with_extension("process.json");
+            std::fs::write(&ini, "fixture").unwrap();
+            let ready = dir.join("ready");
+            let child = Command::new(&exe)
+                .args(["--exact", "mariadb_update::prepare::tests::rehearsal_child_helper", "--nocapture"])
+                .env("XAMPP_REHEARSAL_TEST_CHILD", &ready)
+                .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+            let child = crate::owned_process::StartupChild::new(child, tracking.clone());
+            let process = crate::owned_process::OwnedProcess::capture(child.child.id(), &exe, &ini).unwrap();
+            let observer = crate::owned_process::OwnedProcess::capture(child.child.id(), &exe, &ini).unwrap();
+            process.save(&tracking).unwrap();
+            for _ in 0..250 {
+                if ready.exists() { break; }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let port: u16 = std::fs::read_to_string(&ready).unwrap().parse().unwrap();
+            let server = RehearsalServer { child, process, bin: dir.clone(), port };
+            if fail == 0 {
+                drop(server); // Cancellation/error after startup, before explicit stop.
+            } else {
+                let mut calls = 0;
+                let result = server.stop_with(None, |_| {
+                    calls += 1;
+                    if calls == fail { return Err(MigrateError::Other("injected SQL failure".into())); }
+                    Ok(if calls == 2 && fail == 4 { "2" } else { "0" }.into())
+                });
+                assert!(result.is_err());
+            }
+            assert!(!observer.matches(), "failure {fail} left a live child");
+            assert!(crate::ports::is_port_free(port));
+            assert!(!tracking.exists());
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
 
     #[test]
     fn check_output_errors_are_attributed_to_tables() {

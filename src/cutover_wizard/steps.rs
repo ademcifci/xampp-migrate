@@ -1,4 +1,7 @@
 use chrono::Utc;
+#[cfg(test)]
+#[path = "current_review_tests.rs"]
+mod current_review_tests;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -172,6 +175,9 @@ pub(crate) fn run_step_locked(
     ctx: &WizardContext,
 ) -> Result<StepRunReport> {
     require_preflight_gates(session, step)?;
+    if step != WizardStepId::RollbackProduction && rollback_restart_pending(session)? {
+        return Err(MigrateError::GateBlocked("rollback restored the files but service recovery is still pending; retry Rollback production before continuing".into()));
+    }
     let (writes_ok, reads_ok) = ctx.resolve_access(session);
     // Not before a rollback: putting the old install back must never wait
     // on another work folder.
@@ -196,28 +202,46 @@ pub(crate) fn run_step_locked(
         }
         WizardStepId::HealthCheck => run_health_check(session, !reads_ok, reads_ok),
         WizardStepId::StopProductionServices => {
-            let (apache, mysql) =
-                services_for_step(&session.production_root, writes_ok)?;
-            let checked = if writes_ok { check_before_stop(session, ctx) } else { Ok(()) };
+            let (apache, mysql) = services_for_step(&session.production_root, writes_ok)?;
+            let checked = if writes_ok {
+                check_before_stop(session, ctx)
+            } else {
+                Ok(())
+            };
             checked.and_then(|()| {
-                run_stop_production(
-                    !writes_ok,
-                    writes_ok,
-                    &session.work_root,
-                    &session.production_root,
-                    &[(apache.as_str(), STOP_SERVICE_TIMEOUT), (mysql.as_str(), MARIADB_STOP_TIMEOUT)],
-                )
+                let shutdown = if writes_ok && needs_upgrade_shutdown(session) {
+                    require_elevated("Stopping production services")?;
+                    Some(crate::mariadb_update::shutdown::UpgradeShutdown::begin(
+                        &session.production_root,
+                        ctx.db_password().as_deref(),
+                    )?)
+                } else {
+                    None
+                };
+                stop_with_shutdown_proof(session, shutdown, || {
+                    run_stop_production(
+                        !writes_ok,
+                        writes_ok,
+                        &session.work_root,
+                        &session.production_root,
+                        &[
+                            (apache.as_str(), STOP_SERVICE_TIMEOUT),
+                            (mysql.as_str(), MARIADB_STOP_TIMEOUT),
+                        ],
+                    )
+                })
             })
         }
         WizardStepId::PromoteTree => run_promote_tree(session, !writes_ok, writes_ok),
         WizardStepId::ValidateProduction => run_validate_production(session, !reads_ok, reads_ok),
         WizardStepId::StartProductionServices => {
-            let (apache, mysql) =
-                services_for_step(&session.production_root, writes_ok)?;
+            let (apache, mysql) = services_for_step(&session.production_root, writes_ok)?;
             // After the swap the old tree is the rollback copy.
-            let upgrade =
-                crate::mariadb_update::series_upgrade(&session.rollback_root, &session.production_root)
-                    .is_some();
+            let upgrade = crate::mariadb_update::series_upgrade(
+                &session.rollback_root,
+                &session.production_root,
+            )
+            .is_some();
             run_start_production(
                 session,
                 !writes_ok,
@@ -228,9 +252,9 @@ pub(crate) fn run_step_locked(
         }
         // Never interrupt a rollback: a half-restored production is the
         // worst state this tool can leave behind.
-        WizardStepId::RollbackProduction => crate::jobs::uncancellable(|| {
-            run_rollback_production(session, !writes_ok, writes_ok)
-        }),
+        WizardStepId::RollbackProduction => {
+            crate::jobs::uncancellable(|| run_rollback_production(session, !writes_ok, writes_ok))
+        }
         WizardStepId::Complete => run_complete(session),
     };
     let report = match result {
@@ -730,6 +754,70 @@ fn run_stop_production(
     })
 }
 
+#[derive(Serialize, Deserialize)]
+struct SessionShutdownProof {
+    schema_version: u32,
+    session_created_at: chrono::DateTime<Utc>,
+    production_root: PathBuf,
+    proof: crate::mariadb_update::shutdown::ShutdownProof,
+}
+
+fn needs_upgrade_shutdown(session: &CutoverWizardSession) -> bool {
+    crate::mariadb_update::series_upgrade(
+        &session.production_root,
+        &staged_xampp_root(&session.work_root, &session.staged_version),
+    )
+    .is_some()
+}
+
+fn stop_with_shutdown_proof(
+    session: &CutoverWizardSession,
+    shutdown: Option<crate::mariadb_update::shutdown::UpgradeShutdown>,
+    stop: impl FnOnce() -> Result<StepRunReport>,
+) -> Result<StepRunReport> {
+    let mut report = stop()?;
+    if let Some(shutdown) = shutdown {
+        let proof = SessionShutdownProof {
+            schema_version: 1,
+            session_created_at: session.created_at,
+            production_root: crate::safety_io::normalized(&session.production_root)?,
+            proof: shutdown.verify()?,
+        };
+        let path = session
+            .work_root
+            .join("cutover-wizard")
+            .join(format!("shutdown-{:032x}.json", rand::random::<u128>()));
+        crate::safety_io::atomic_write(&path, &serde_json::to_vec_pretty(&proof)?)?;
+        report.report_path = Some(path);
+    }
+    Ok(report)
+}
+
+fn require_shutdown_proof(session: &CutoverWizardSession) -> Result<()> {
+    let path = session.history.iter().rev()
+        .find(|r| r.step == WizardStepId::StopProductionServices)
+        .filter(|r| matches!(r.outcome, StepOutcome::Completed))
+        .and_then(|r| r.report_path.as_ref())
+        .ok_or_else(|| MigrateError::GateBlocked("this MariaDB series change needs a newly verified clean shutdown; run Stop production services again".into()))?;
+    if crate::safety_io::normalized(path)?.parent()
+        != Some(crate::safety_io::normalized(&session.work_root.join("cutover-wizard"))?.as_path())
+    {
+        return Err(MigrateError::GateBlocked(
+            "unsafe shutdown evidence path".into(),
+        ));
+    }
+    let proof: SessionShutdownProof = serde_json::from_slice(&std::fs::read(path)?)?;
+    if proof.schema_version != 1
+        || proof.session_created_at != session.created_at
+        || proof.production_root != crate::safety_io::normalized(&session.production_root)?
+    {
+        return Err(MigrateError::GateBlocked(
+            "shutdown evidence belongs to another session or install; stop production again".into(),
+        ));
+    }
+    proof.proof.verify_unchanged()
+}
+
 fn run_promote_tree(
     session: &mut CutoverWizardSession,
     dry_run: bool,
@@ -1092,7 +1180,7 @@ pub fn recovery_pending(session: &CutoverWizardSession) -> Result<bool> {
             if journal.schema_version != 1 {
                 return Err(MigrateError::GateBlocked("unsupported rollback recovery journal".into()));
             }
-            if !journal.restored { return Ok(true); }
+            if !journal.restored || (journal.session.created_at == session.created_at && !journal.services_restarted(session)) { return Ok(true); }
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(e.into()),
@@ -1213,6 +1301,7 @@ fn snapshot_completion_path(session: &CutoverWizardSession) -> PathBuf {
 }
 
 fn require_current_snapshot(session: &CutoverWizardSession) -> Result<()> {
+    if needs_upgrade_shutdown(session) { require_shutdown_proof(session)?; }
     if !step_completed(session, WizardStepId::ColdDbSnapshot) {
         return Err(MigrateError::GateBlocked("Cold DB snapshot must complete live in this session before promote".into()));
     }
@@ -1277,6 +1366,7 @@ fn run_cold_db_snapshot(
         });
     }
     require_reads(reads_ok, "Cold DB snapshot")?;
+    if needs_upgrade_shutdown(session) { require_shutdown_proof(session)?; }
     let completion_path = snapshot_completion_path(session);
     if completion_path.exists() { std::fs::remove_file(&completion_path)?; }
     if !step_completed(session, WizardStepId::StopProductionServices) {
@@ -1386,18 +1476,50 @@ fn run_rollback_production(
     dry_run: bool,
     writes_ok: bool,
 ) -> Result<StepRunReport> {
+    let names = services_for_step(&session.production_root, !dry_run)?;
+    run_rollback_with(
+        session,
+        dry_run,
+        writes_ok,
+        &names,
+        |action, name, timeout| {
+            run_sc(&[action, name])?;
+            wait_for_service_state(name, action == "start", timeout)
+        },
+        |prod, rollback| {
+            if let Some(reason) = crate::services::rollback_mysqld_block_reason(prod, rollback) {
+                Err(MigrateError::GateBlocked(reason))
+            } else {
+                Ok(())
+            }
+        },
+    )
+}
+
+fn run_rollback_with(
+    session: &mut CutoverWizardSession,
+    dry_run: bool,
+    writes_ok: bool,
+    names: &(String, String),
+    mut service: impl FnMut(&str, &str, Duration) -> Result<()>,
+    quiescent: impl FnOnce(&std::path::Path, &std::path::Path) -> Result<()>,
+) -> Result<StepRunReport> {
     let prod = &session.production_root;
     let rollback = &session.rollback_root;
-    let (apache, mysql) = services_for_step(prod, !dry_run)?;
+    let (apache, mysql) = names;
+    let restarting = rollback_restart_pending(session)?;
     let planned = vec![
         format!("sc.exe stop {apache}"),
         format!("sc.exe stop {mysql}"),
-        format!("move {} -> a unique sibling on the production volume", prod.display()),
+        format!(
+            "move {} -> a unique sibling on the production volume",
+            prod.display()
+        ),
         format!("move {} -> {}", rollback.display(), prod.display()),
         format!("sc.exe start {mysql}"),
         format!("sc.exe start {apache}"),
     ];
-    if !promote_changed_production(session) {
+    if !promote_changed_production(session) && !restarting {
         return Ok(StepRunReport {
             step: WizardStepId::RollbackProduction,
             skipped: true,
@@ -1427,30 +1549,28 @@ fn run_rollback_production(
         });
     }
     require_writes(writes_ok, "Production rollback")?;
-    // Services must be confirmed stopped before renaming production away;
-    // starting them again after the file swap is best-effort (warnings only).
+    // After files are restored, retries only verify identity and start services.
     let mut service_warnings = Vec::new();
-    for (name, timeout) in [(apache.as_str(), STOP_SERVICE_TIMEOUT), (mysql.as_str(), MARIADB_STOP_TIMEOUT)] {
-        if let Err(e) = run_sc(&["stop", name]) {
-            service_warnings.push(e.to_string());
-        } else if let Err(e) = wait_for_service_state(name, false, timeout) {
-            service_warnings.push(e.to_string());
+    if !restarting {
+        for (name, timeout) in [
+            (apache.as_str(), STOP_SERVICE_TIMEOUT),
+            (mysql.as_str(), MARIADB_STOP_TIMEOUT),
+        ] {
+            if let Err(e) = service("stop", name, timeout) {
+                service_warnings.push(e.to_string());
+            }
         }
-    }
-    if !service_warnings.is_empty() {
-        return Err(MigrateError::GateBlocked(format!("cannot restore files until verified services have stopped: {}", service_warnings.join("; "))));
-    }
-    if let Some(reason) = crate::services::rollback_mysqld_block_reason(prod, rollback) {
-        return Err(MigrateError::GateBlocked(reason));
+        if !service_warnings.is_empty() {
+            return Err(MigrateError::GateBlocked(format!(
+                "cannot restore files until verified services have stopped: {}",
+                service_warnings.join("; ")
+            )));
+        }
+        quiescent(prod, rollback)?;
     }
     let displaced = restore_rollback_files(session)?;
-    session.promote_live_completed = false;
-    save_session(session)?;
-    if promote_incomplete_marker_path(session).exists() { std::fs::remove_file(promote_incomplete_marker_path(session))?; }
     for name in [mysql.as_str(), apache.as_str()] {
-        if let Err(e) = run_sc(&["start", name]) {
-            service_warnings.push(e.to_string());
-        } else if let Err(e) = wait_for_service_state(name, true, START_SERVICE_TIMEOUT) {
+        if let Err(e) = service("start", name, START_SERVICE_TIMEOUT) {
             service_warnings.push(e.to_string());
         }
     }
@@ -1462,6 +1582,18 @@ fn run_rollback_production(
             displaced.display(),
             service_warnings.join("; ")
         )));
+    }
+    let path = session
+        .work_root
+        .join("cutover-wizard/rollback-recovery.json");
+    let mut journal: RestoreJournal = crate::safety_io::read_optional_json(&path)?
+        .ok_or_else(|| MigrateError::GateBlocked("rollback recovery journal is missing".into()))?;
+    journal.services_restarted = Some(true);
+    crate::safety_io::atomic_write(&path, &serde_json::to_vec_pretty(&journal)?)?;
+    session.promote_live_completed = false;
+    save_session(session)?;
+    if promote_incomplete_marker_path(session).exists() {
+        std::fs::remove_file(promote_incomplete_marker_path(session))?;
     }
     Ok(StepRunReport {
         step: WizardStepId::RollbackProduction,
@@ -1483,6 +1615,33 @@ struct RestoreJournal {
     displaced: PathBuf,
     original_directory_id: String,
     restored: bool,
+    #[serde(default)]
+    services_restarted: Option<bool>,
+}
+
+impl RestoreJournal {
+    fn services_restarted(&self, session: &CutoverWizardSession) -> bool {
+        self.services_restarted.unwrap_or_else(|| {
+            session.history.iter().any(|record| {
+                record.step == WizardStepId::RollbackProduction
+                    && matches!(record.outcome, StepOutcome::Completed)
+                    && record.at >= self.session.updated_at
+            })
+        })
+    }
+}
+
+pub fn rollback_restart_pending(session: &CutoverWizardSession) -> Result<bool> {
+    let path = session
+        .work_root
+        .join("cutover-wizard/rollback-recovery.json");
+    let journal: Option<RestoreJournal> = crate::safety_io::read_optional_json(&path)?;
+    Ok(journal.is_some_and(|j| {
+        j.session.created_at == session.created_at
+            && j.session.production_root == session.production_root
+            && j.restored
+            && !j.services_restarted(session)
+    }))
 }
 
 /// After a finished Rollback production: (the moved-aside new install, the
@@ -1522,6 +1681,7 @@ fn restore_rollback_files(session: &CutoverWizardSession) -> Result<PathBuf> {
                 .join(format!("xampp-displaced-promoted-{:016x}", rand::random::<u64>())),
             original_directory_id: crate::safety_io::directory_id(&session.rollback_root)?,
             restored: false,
+            services_restarted: Some(false),
         }
     };
     if !crate::disk::same_drive(&journal.displaced, &session.production_root)
@@ -1807,7 +1967,7 @@ mod tests {
         std::fs::create_dir_all(&session.rollback_root).unwrap();
         std::fs::write(session.production_root.join("new-data"), "preserved").unwrap();
         std::fs::write(session.rollback_root.join("old-data"), "original").unwrap();
-        let journal = RestoreJournal { schema_version: 1, session: session.clone(), displaced: displaced.clone(), original_directory_id: crate::safety_io::directory_id(&session.rollback_root).unwrap(), restored: false };
+        let journal = RestoreJournal { schema_version: 1, session: session.clone(), displaced: displaced.clone(), original_directory_id: crate::safety_io::directory_id(&session.rollback_root).unwrap(), restored: false, services_restarted: Some(false) };
         crate::safety_io::atomic_write(&session.work_root.join("cutover-wizard/rollback-recovery.json"), &serde_json::to_vec(&journal).unwrap()).unwrap();
         // Simulated crash after first rename, before restoration/checkpoint.
         std::fs::rename(&session.production_root, &displaced).unwrap();
@@ -1877,7 +2037,7 @@ mod tests {
     /// Session with a unique scratch `work_root` under the OS temp dir, so
     /// marker-file tests don't collide with each other or with a real
     /// work-root. Callers are responsible for cleaning it up.
-    fn temp_session(tag: &str) -> CutoverWizardSession {
+    pub(super) fn temp_session(tag: &str) -> CutoverWizardSession {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()

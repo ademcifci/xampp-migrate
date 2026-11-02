@@ -28,14 +28,18 @@ pub struct SitesState {
 }
 
 pub fn load_state(work_root: &Path) -> Option<SitesState> {
-    serde_json::from_slice(&std::fs::read(work_root.join(STATE_FILE)).ok()?).ok()
+    checked_state(work_root).ok().flatten()
+}
+
+pub fn checked_state(work_root: &Path) -> Result<Option<SitesState>> {
+    Ok(crate::safety_io::read_optional_json(&work_root.join(STATE_FILE))?)
 }
 
 /// The XAMPP folder local domains apply to: settings/discovery, checked against
 /// `local-sites.json` so a stale work-root state cannot target another install.
 pub fn resolve_install_root(work_root: &Path, configured: Option<&Path>) -> Result<PathBuf> {
     let root = local_https::resolve_root(configured)?;
-    if let Some(state) = load_state(work_root) {
+    if let Some(state) = checked_state(work_root)? {
         let recorded = crate::safety_io::normalized(&state.xampp_root).ok();
         let current = crate::safety_io::normalized(&root).ok();
         if recorded != current {
@@ -230,6 +234,8 @@ pub fn check(
     allow_outside_htdocs: bool,
 ) -> Result<SiteCheck> {
     let root = local_https::resolve_root(xampp_root)?;
+    checked_state(work_root)?;
+    local_https::checked_state(work_root)?;
     let ports = ports(&root)?;
     let mut findings = Vec::new();
     let mut add = |level, message: String| findings.push(Finding { level, message });
@@ -626,7 +632,7 @@ pub fn remove(
     allow_production_writes: bool,
     hosts_file: Option<&Path>,
 ) -> Result<RemoveReport> {
-    let previous = load_state(work_root);
+    let previous = checked_state(work_root)?;
     let root = local_https::resolve_root(xampp_root.or(previous.as_ref().map(|s| s.xampp_root.as_path())))?;
     let hosts_file = hosts_path(hosts_file)?;
     let control = crate::php_update::switch::apache_control(&root, allow_production_writes)?;
@@ -634,7 +640,7 @@ pub fn remove(
     let _work = crate::safety_io::operation_lock(work_root)?;
     let _hosts = crate::safety_io::operation_lock(&hosts_file)?;
     crate::local_config::recover(&root, work_root, &hosts_file, control.as_ref())?;
-    let mut state = load_state(work_root)
+    let mut state = checked_state(work_root)?
         .ok_or_else(|| MigrateError::GateBlocked("this app hasn't set up any local domains".into()))?;
     if crate::safety_io::normalized(&root)? != crate::safety_io::normalized(&state.xampp_root)? {
         return Err(MigrateError::GateBlocked(format!(

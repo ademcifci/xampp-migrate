@@ -15,6 +15,21 @@ impl StartupChild {
     }
 
     pub fn commit(mut self) { self.committed = true; }
+
+    /// Confirm exit through the original child handle before releasing tracking.
+    pub fn terminate(&mut self) -> std::io::Result<()> {
+        if self.child.try_wait()?.is_none() {
+            self.child.kill()?;
+        }
+        self.child.wait()?;
+        if let Some(path) = &self.tracking {
+            match std::fs::remove_file(path) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                result => result?,
+            }
+        }
+        Ok(())
+    }
 }
 
 impl Drop for StartupChild {
@@ -22,11 +37,7 @@ impl Drop for StartupChild {
         if !self.committed {
             // Use the original child handle, never an unverified PID. Retain
             // tracking when termination/wait cannot confirm shutdown.
-            let stopped = self.child.kill().is_ok()
-                || self.child.try_wait().is_ok_and(|s| s.is_some());
-            if stopped && self.child.wait().is_ok() {
-                if let Some(path) = &self.tracking { let _ = std::fs::remove_file(path); }
-            }
+            let _ = self.terminate();
         }
     }
 }
@@ -34,6 +45,17 @@ impl Drop for StartupChild {
 #[cfg(test)]
 mod startup_tests {
     use super::*;
+
+    #[test]
+    fn identity_query_errors_cannot_be_treated_as_a_stopped_rehearsal() {
+        let process = OwnedProcess { pid: 1, executable: PathBuf::from("fixture.exe"), created: 42, config: PathBuf::from("fixture.ini") };
+        assert!(process.check_identity_result(Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))).is_err());
+        assert!(process.check_identity_result(Err(std::io::Error::from(std::io::ErrorKind::Other))).is_err());
+        assert!(process.check_identity_result(Ok((process.executable.clone(), 42))).unwrap());
+        assert!(!process.check_identity_result(Ok((process.executable.clone(), 43))).unwrap());
+        #[cfg(windows)]
+        assert!(!process.check_identity_result(Err(std::io::Error::from_raw_os_error(87))).unwrap());
+    }
 
     #[test]
     fn child_helper() {
@@ -124,6 +146,19 @@ impl OwnedProcess {
         identity(self.pid)
             .is_ok_and(|(exe, created)| exe == self.executable && created == self.created)
     }
+    /// Cleanup must distinguish a gone/reused PID from an identity query failure.
+    pub(crate) fn matches_checked(&self) -> crate::Result<bool> {
+        self.check_identity_result(identity(self.pid))
+    }
+
+    fn check_identity_result(&self, result: std::io::Result<(PathBuf, u64)>) -> crate::Result<bool> {
+        match result {
+            Ok((exe, created)) => Ok(exe == self.executable && created == self.created),
+            // OpenProcess reports ERROR_INVALID_PARAMETER for an exited PID.
+            Err(e) if cfg!(windows) && e.raw_os_error() == Some(87) => Ok(false),
+            Err(e) => Err(e.into()),
+        }
+    }
     pub fn load(path: &Path) -> Option<Self> {
         serde_json::from_slice(&std::fs::read(path).ok()?).ok()
     }
@@ -183,7 +218,7 @@ impl OwnedProcess {
 }
 
 #[cfg(windows)]
-fn identity(pid: u32) -> crate::Result<(PathBuf, u64)> {
+fn identity(pid: u32) -> std::io::Result<(PathBuf, u64)> {
     use windows_sys::Win32::{
         Foundation::{CloseHandle, FILETIME},
         System::Threading::{
@@ -195,7 +230,7 @@ fn identity(pid: u32) -> crate::Result<(PathBuf, u64)> {
     // close our handle; query-only access cannot control the process.
     let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
     if handle.is_null() {
-        return Err(std::io::Error::last_os_error().into());
+        return Err(std::io::Error::last_os_error());
     }
     let mut times = [FILETIME {
         dwLowDateTime: 0,
@@ -212,7 +247,7 @@ fn identity(pid: u32) -> crate::Result<(PathBuf, u64)> {
         CloseHandle(handle);
     }
     if !ok {
-        return Err(std::io::Error::last_os_error().into());
+        return Err(std::io::Error::last_os_error());
     }
     let created = ((times[0].dwHighDateTime as u64) << 32) | times[0].dwLowDateTime as u64;
     Ok((
@@ -222,8 +257,6 @@ fn identity(pid: u32) -> crate::Result<(PathBuf, u64)> {
 }
 
 #[cfg(not(windows))]
-fn identity(_pid: u32) -> crate::Result<(PathBuf, u64)> {
-    Err(crate::MigrateError::Other(
-        "Windows process identity unavailable".into(),
-    ))
+fn identity(_pid: u32) -> std::io::Result<(PathBuf, u64)> {
+    Err(std::io::Error::other("Windows process identity unavailable"))
 }

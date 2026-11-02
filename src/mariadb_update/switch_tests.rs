@@ -14,6 +14,34 @@ struct FakeDb {
     calls: RefCell<Vec<&'static str>>,
 }
 
+#[test]
+fn rollback_locks_cover_controller_resolution_and_observe_finalization() {
+    for delete in [false, true] {
+        let f = Fixture::new();
+        f.mysql_folder("mysql", "10.11.19", "new");
+        f.mysql_folder("mysql-previous-10.4.32", "10.4.32", "old");
+        for dir in ["apache", "php", "htdocs"] {
+            std::fs::create_dir_all(f.root.join(dir)).unwrap();
+        }
+        f.journal(SwitchStep::Switched).save(&f.work).unwrap();
+        with_rollback_journal(&f.root, &f.work, |_| {
+            let root = f.root.clone();
+            let work = f.work.clone();
+            // This models another process finalizing while db_control resolves.
+            // It must not acquire the locks, even though no service action ran yet.
+            let error = std::thread::spawn(move || finalize(Some(&root), &work, delete)).join().unwrap().unwrap_err().to_string();
+            assert!(error.contains("owns this folder"), "unexpected concurrent finalization error: {error}");
+            Ok(())
+        }).unwrap();
+        finalize(Some(&f.root), &f.work, delete).unwrap();
+        let called = std::cell::Cell::new(false);
+        assert!(with_rollback_journal(&f.root, &f.work, |_| { called.set(true); Ok(()) }).is_err());
+        assert!(!called.get(), "a finalized journal reached service control");
+        assert_eq!(f.data(), "new");
+        assert!(!journal_path(&f.work).exists());
+    }
+}
+
 impl DbControl for FakeDb {
     fn start(&self) -> Result<()> {
         self.calls.borrow_mut().push("start");

@@ -67,7 +67,11 @@ pub fn state_path(work_root: &Path) -> PathBuf {
 }
 
 pub fn load_state(work_root: &Path) -> Option<HttpsState> {
-    serde_json::from_slice(&std::fs::read(state_path(work_root)).ok()?).ok()
+    checked_state(work_root).ok().flatten()
+}
+
+pub fn checked_state(work_root: &Path) -> Result<Option<HttpsState>> {
+    Ok(crate::safety_io::read_optional_json(&state_path(work_root))?)
 }
 
 fn save_state(work_root: &Path, state: &HttpsState) -> Result<()> {
@@ -149,7 +153,7 @@ pub(crate) fn resolve_root(xampp_root: Option<&Path>) -> Result<PathBuf> {
 
 /// Refuses when `local-https.json` records a different install than `current`.
 pub fn reject_stale_work_root_install(work_root: &Path, current: &Path, feature: &str) -> Result<()> {
-    if let Some(state) = load_state(work_root) {
+    if let Some(state) = checked_state(work_root)? {
         let recorded = crate::safety_io::normalized(&state.xampp_root).ok();
         let now = crate::safety_io::normalized(current).ok();
         if recorded != now {
@@ -541,7 +545,7 @@ pub fn apply(opts: ApplyOptions) -> Result<ApplyReport> {
         })?;
     crate::component_swap::ensure_no_full_upgrade_open_for(work_root, "setting up HTTPS")?;
     crate::install_registry::claim(&root, work_root, crate::install_registry::Scope::LocalConfig)?;
-    let previous = load_state(work_root);
+    let previous = checked_state(work_root)?;
     if previous.as_ref().is_some_and(|s| s.removal_pending) {
         return Err(MigrateError::GateBlocked("certificate trust removal is pending; retry Remove before setting up HTTPS again".into()));
     }
@@ -721,7 +725,7 @@ fn check_served(port: u16, authority_der: &[u8], name: &str) -> Result<()> {
 pub fn trust(work_root: &Path, scope: TrustScope) -> Result<HttpsState> {
     let _work = crate::safety_io::operation_lock(work_root)?;
     crate::local_config::ensure_no_pending(work_root)?;
-    let mut state = load_state(work_root)
+    let mut state = checked_state(work_root)?
         .ok_or_else(|| MigrateError::GateBlocked("this tool hasn't set up a certificate yet".into()))?;
     if state.removal_pending {
         return Err(MigrateError::GateBlocked("certificate removal is pending; retry Remove to finish cleanup".into()));
@@ -803,7 +807,7 @@ fn ensure_no_local_site_certificate_dependencies(root: &Path) -> Result<()> {
 /// Puts the config lines back, restarts Apache, removes the authority from
 /// Windows and deletes the certificate files.
 pub fn remove(xampp_root: Option<&Path>, work_root: &Path, allow_production_writes: bool) -> Result<RemoveReport> {
-    let previous = load_state(work_root);
+    let previous = checked_state(work_root)?;
     let root = resolve_root(xampp_root.or(previous.as_ref().map(|s| s.xampp_root.as_path())))?;
     let control = crate::php_update::switch::apache_control(&root, allow_production_writes)?;
     let _production = crate::safety_io::operation_lock(&root)?;
@@ -811,7 +815,7 @@ pub fn remove(xampp_root: Option<&Path>, work_root: &Path, allow_production_writ
     let hosts_file = crate::local_sites::hosts::system_path();
     let _hosts = crate::safety_io::operation_lock(&hosts_file)?;
     crate::local_config::recover(&root, work_root, &hosts_file, control.as_ref())?;
-    let mut state = load_state(work_root)
+    let mut state = checked_state(work_root)?
         .ok_or_else(|| MigrateError::GateBlocked("this tool hasn't set up a certificate to remove".into()))?;
     if crate::safety_io::normalized(&root)? != crate::safety_io::normalized(&state.xampp_root)? {
         return Err(MigrateError::GateBlocked(format!(

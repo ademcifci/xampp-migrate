@@ -16,12 +16,12 @@ pub use safety::{
 pub(crate) use safety::normalize_typed_path;
 pub use session::{
     acknowledge_weak_health_baseline, CutoverWizardSession, StepOutcome, StepRecord, WizardStepId,
-    checked_session, ensure_session, load_session, parse_step_id, save_session, session_path, start_session,
+    checked_session, ensure_session, load_session, parse_step_id, save_session, session_path, session_status, start_session,
     step_completed,
 };
 pub use steps::{
     RunStepOptions, StepDescription, StepRunReport, WizardContext, accept_promoted_install,
-    clear_stale_promote_marker, list_step_descriptions, promote_changed_production, recovery_pending, rolled_back_displaced, run_step,
+    clear_stale_promote_marker, list_step_descriptions, promote_changed_production, recovery_pending, rollback_restart_pending, rolled_back_displaced, run_step,
     run_step_with_options,
 };
 pub(crate) use steps::run_step_locked;

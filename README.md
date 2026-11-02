@@ -191,7 +191,7 @@ Run the full gate locally before pushing:
 .\scripts\check.ps1 -IncludeUiSmoke  # + Playwright UI smoke test (one-time: npx playwright install chromium)
 ```
 
-**GitHub Actions** (`.github/workflows/ci.yml`) runs the same `check.ps1 -IncludeUiSmoke` on `windows-latest` when triggered manually (`workflow_dispatch`). It is not on every push until release prep.
+**GitHub Actions** (`.github/workflows/ci.yml`) runs the same `check.ps1 -IncludeUiSmoke` on `windows-latest` for pull requests, pushes to `main`/`master`, and manual runs. A separate job audits npm and Rust dependencies; vulnerabilities fail that job while informational Rust warnings remain visible.
 
 If a test binary "can't be found" or a build fails with "Access is denied" on an `.exe` under `target\`, see [Antivirus false positives](#antivirus-false-positives).
 

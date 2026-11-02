@@ -88,6 +88,20 @@ fn backup_precedes_repair_and_startup_is_verified() {
     assert!(status(&j.xampp_root, &work).unwrap().unwrap().step == Step::Complete);
     std::fs::remove_dir_all(work).unwrap();
 }
+
+#[test]
+fn an_existing_repair_can_recover_during_a_legacy_unfinished_full_upgrade() {
+    let (work, journal, _) = fixture();
+    std::fs::create_dir_all(&journal.xampp_root).unwrap();
+    let mut session = crate::cutover_wizard::start_session(work.clone(), work.with_extension("production"), "8.2.12".into(), work.with_extension("old"), false).unwrap();
+    session.promote_live_completed = true;
+    crate::cutover_wizard::save_session(&mut session).unwrap();
+    assert!(pending_for_repair(&journal.xampp_root, &work, &journal.version).is_err());
+    crate::component_swap::save_journal(&work.join(JOURNAL), &journal).unwrap();
+    assert!(pending_for_repair(&journal.xampp_root, &work, &journal.version).unwrap().is_some());
+    assert!(pending_for_repair(&journal.xampp_root, &work, "5.2.4").is_err());
+    std::fs::remove_dir_all(work).unwrap();
+}
 #[test]
 fn stop_or_backup_failure_cannot_reach_repair() {
     for failure in ["stop", "backup"] {

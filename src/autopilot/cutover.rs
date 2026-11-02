@@ -688,7 +688,8 @@ impl CutoverExecutor for RealCutoverExecutor {
         // into a rollback that only reports "skipped".
         let work = &run.inputs.work_root;
         match load_session(work) {
-            Some(session) => crate::cutover_wizard::promote_changed_production(&session),
+            Some(session) => crate::cutover_wizard::promote_changed_production(&session)
+                || crate::cutover_wizard::rollback_restart_pending(&session).unwrap_or(true),
             None => promote_marker(work).is_file(),
         }
     }

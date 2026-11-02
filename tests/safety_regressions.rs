@@ -3,6 +3,44 @@ use std::path::{Path, PathBuf};
 use xampp_toolbox::{file_inventory::FileInventory, safety_io};
 
 struct Fixture(PathBuf);
+
+#[test]
+fn phpmyadmin_new_storage_mutations_refuse_pending_full_upgrades_before_preparation_or_sql() {
+    use xampp_toolbox::{autopilot::*, cutover_wizard::*, phpmyadmin_update::{schema, storage_repair}};
+    for state in ["wizard", "marker", "running", "needs_rollback", "interrupted", "site_regressions", "completed"] {
+        let f = Fixture::new();
+        let root = f.0.join("xampp");
+        let work = f.0.join("work");
+        let old = f.0.join("old");
+        std::fs::create_dir_all(&root).unwrap();
+        let mut session = start_session(work.clone(), root.clone(), "8.2.12".into(), old.clone(), false).unwrap();
+        if state == "marker" {
+            std::fs::rename(&root, &old).unwrap();
+            std::fs::create_dir(&root).unwrap();
+            safety_io::atomic_write(&work.join("cutover-wizard/promote-incomplete.json"), &serde_json::to_vec(&serde_json::json!({"schema_version":1,"session":session})).unwrap()).unwrap();
+        } else {
+            session.promote_live_completed = true;
+            save_session(&mut session).unwrap();
+        }
+        if !matches!(state, "wizard" | "marker") {
+            // Use the public file format to exercise the actual persisted run guard.
+            let inputs: AutopilotInputs = serde_json::from_value(serde_json::json!({
+                "production_root": root, "work_root": work, "rollback_root": old, "staged_version": "8.2.12"
+            })).unwrap();
+            let mut run = AutopilotRun::new(inputs);
+            let mut cutover = CutoverRun::new(false, true, true);
+            cutover.state = serde_json::from_value(serde_json::json!(state)).unwrap();
+            run.cutover = Some(cutover);
+            safety_io::atomic_write(&run_path(&work), &serde_json::to_vec(&run).unwrap()).unwrap();
+        }
+        let typed = root.to_string_lossy();
+        let error = schema::create_missing(&root, &work, "5.2.3", &typed, true, None).err().unwrap().to_string();
+        assert!(error.contains("full upgrade") || error.contains("cutover wizard"), "{state}: {error}");
+        let error = storage_repair::repair(storage_repair::Options { root: &root, work: &work, version: "5.2.3", typed_path: &typed, approved: true, allow_offline_repair: true, password: "fixture" }).err().unwrap().to_string();
+        assert!(error.contains("full upgrade") || error.contains("cutover wizard"), "{state}: {error}");
+        assert!(!work.join(storage_repair::JOURNAL).exists());
+    }
+}
 impl Fixture {
     fn new() -> Self {
         let path = std::env::temp_dir().join(format!(
