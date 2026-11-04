@@ -88,7 +88,7 @@ pub async fn mariadb_prepared(state: State<'_, AppState>, version: String) -> Re
 /// The folder a typed confirmation has to match: the open update's install,
 /// else the saved XAMPP folder.
 fn install_root(state: &AppState, work: &std::path::Path) -> Result<PathBuf, String> {
-    if let Some(j) = switch::load_journal(work).filter(switch::SwitchJournal::is_open) {
+    if let Some(j) = switch::load_journal(work).map_err(map_err)?.filter(switch::SwitchJournal::is_open) {
         return Ok(j.xampp_root);
     }
     explicit_xampp_root_setting(state)
@@ -197,13 +197,14 @@ pub async fn mariadb_finalize(
     typed_path: Option<String>,
 ) -> Result<switch::FinalizeReport, String> {
     let work = state.work_root();
-    let root = match switch::load_journal(&work) {
+    let root = match switch::load_journal(&work).map_err(map_err)? {
         Some(j) => j.xampp_root,
         None => return Err("there's no MariaDB update to finalize".into()),
     };
-    if delete_old {
-        let typed = typed_path.as_deref().unwrap_or("");
-        component_allow_production_writes(&state, &work, typed, &root)?;
-    }
-    run_job(app, &state, move || switch::finalize(Some(&root), &work, delete_old).map_err(map_err)).await
+    let allowed = delete_old
+        && component_allow_production_writes(&state, &work, typed_path.as_deref().unwrap_or(""), &root)?;
+    run_job(app, &state, move || {
+        switch::finalize(Some(&root), &work, delete_old, typed_path.as_deref(), allowed).map_err(map_err)
+    })
+    .await
 }

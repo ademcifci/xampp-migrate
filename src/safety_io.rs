@@ -204,12 +204,40 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
         file.write_all(bytes)?;
         file.sync_all()?;
         drop(file);
-        std::fs::rename(&tmp, path)
+        replace_with_retry(&tmp, path)
     })();
     if result.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
     result
+}
+
+/// Antivirus or the search indexer can hold the target open for a moment,
+/// and replacing it fails until they let go. A journal write giving up on
+/// that would stop a switch half-way for nothing.
+fn replace_with_retry(from: &Path, to: &Path) -> io::Result<()> {
+    // About three seconds; tests that hold a file to make writes fail don't
+    // wait that long each time.
+    const ATTEMPTS: u32 = if cfg!(test) { 5 } else { 30 };
+    let mut attempt = 1;
+    loop {
+        match std::fs::rename(from, to) {
+            Err(e) if attempt < ATTEMPTS && is_transient_lock(&e, to) => {
+                attempt += 1;
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            result => return result,
+        }
+    }
+}
+
+/// A sharing or lock violation, or access denied on a writable file that
+/// another process has open. Not a folder or a read-only file in the way:
+/// waiting doesn't change those.
+fn is_transient_lock(e: &io::Error, target: &Path) -> bool {
+    (cfg!(windows) && matches!(e.raw_os_error(), Some(32) | Some(33)))
+        || (e.kind() == io::ErrorKind::PermissionDenied
+            && std::fs::symlink_metadata(target).is_ok_and(|m| m.is_file() && !m.permissions().readonly()))
 }
 
 thread_local! {
@@ -357,6 +385,26 @@ mod tests {
         assert!(path_is_strictly_nested(&child, &parent).unwrap());
         assert!(!path_is_strictly_nested(&parent, &parent).unwrap());
         let _ = std::fs::remove_dir_all(&parent);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn atomic_write_waits_for_a_briefly_locked_target() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = std::env::temp_dir().join(format!("xampp-toolbox-locked-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("journal.json");
+        std::fs::write(&path, "old").unwrap();
+        // As a scanner opens it: no delete sharing, so it can't be replaced.
+        let held = std::fs::OpenOptions::new().read(true).share_mode(1).open(&path).unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            drop(held);
+        });
+        atomic_write(&path, b"new").unwrap();
+        release.join().unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "new");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[cfg(windows)]

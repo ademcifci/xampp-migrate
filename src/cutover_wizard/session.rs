@@ -346,7 +346,7 @@ pub fn acknowledge_weak_health_baseline(session: &mut CutoverWizardSession) -> R
 }
 
 pub fn ensure_session(work_root: &Path) -> Result<CutoverWizardSession> {
-    load_session(work_root).ok_or_else(|| {
+    checked_session(work_root)?.ok_or_else(|| {
         MigrateError::GateBlocked(
             "no cutover wizard session; run Initialize first".into(),
         )
@@ -413,6 +413,18 @@ mod tests {
             summary: String::new(),
             report_path: None,
         }
+    }
+
+    #[test]
+    fn ensure_session_reports_unreadable_state_not_missing() {
+        let work = std::env::temp_dir().join(format!("xampp-wizard-session-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir_all(&work).unwrap();
+        let missing = ensure_session(&work).unwrap_err().to_string();
+        assert!(missing.contains("run Initialize first"), "{missing}");
+        std::fs::write(session_path(&work), "corrupt").unwrap();
+        let corrupt = ensure_session(&work).unwrap_err().to_string();
+        assert!(corrupt.contains("unreadable"), "{corrupt}");
+        let _ = std::fs::remove_dir_all(&work);
     }
 
     #[test]

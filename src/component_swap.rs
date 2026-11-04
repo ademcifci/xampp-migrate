@@ -184,6 +184,28 @@ pub fn confirm_typed_root(typed: &str, root: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Deleting a retained copy at finalize ends the rollback window: the
+/// folder typed again and, on a real install, the same production-write
+/// authorization as the switch. A genuine test instance needs none.
+pub fn authorize_retained_delete(root: &Path, typed: Option<&str>, allow: bool, what: &str) -> Result<()> {
+    let typed = typed.ok_or_else(|| {
+        MigrateError::GateBlocked(format!(
+            "deleting the previous {what} ends the rollback window; type the XAMPP folder again to confirm"
+        ))
+    })?;
+    confirm_typed_root(typed, root)?;
+    if crate::php_update::test_instance::is_test_instance(root) {
+        return crate::php_update::test_instance::require_genuine(root);
+    }
+    if !allow {
+        return Err(MigrateError::GateBlocked(format!(
+            "deleting the previous {what} from a real install needs production-write authorization \
+             (CLI: --approve and XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1, or the app's typed-folder confirmation)"
+        )));
+    }
+    Ok(())
+}
+
 pub fn save_journal<T: serde::Serialize>(path: &Path, journal: &T) -> Result<()> {
     crate::safety_io::atomic_write(path, &serde_json::to_vec_pretty(journal)?)?;
     Ok(())
@@ -246,6 +268,19 @@ mod tests {
         assert!(ensure_no_other_update(&root, Component::Php).is_ok());
         std::fs::write(&journal, b"broken").unwrap();
         assert!(ensure_no_other_update(&root, Component::Php).is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn deleting_a_real_installs_retained_copy_needs_the_folder_and_authorization() {
+        let root = std::env::temp_dir().join(format!("xampp-retained-delete-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir_all(&root).unwrap();
+        let typed = root.to_string_lossy().into_owned();
+        let refused = |typed: Option<&str>, allow| authorize_retained_delete(&root, typed, allow, "PHP").unwrap_err().to_string();
+        assert!(refused(None, true).contains("type the XAMPP folder"));
+        assert!(refused(Some("C:\\elsewhere"), true).contains("doesn't match"));
+        assert!(refused(Some(&typed), false).contains("production-write authorization"));
+        authorize_retained_delete(&root, Some(&typed), true, "PHP").unwrap();
         std::fs::remove_dir_all(root).unwrap();
     }
 

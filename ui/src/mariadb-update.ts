@@ -692,6 +692,13 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
       $("mariadb-rollback-block").hidden = false;
       const s = await refreshStatus();
       await runCheck();
+      // An error with a folder is an unreadable recovery journal: nothing
+      // can be switched, rolled back or finalized until it's restored.
+      if (s?.error && s.xampp_root) {
+        $("mariadb-versions").hidden = true;
+        showError(s.error);
+        return;
+      }
       if (s?.journal) {
         renderLifecycle(s);
         reveal($("mariadb-lifecycle-title"));

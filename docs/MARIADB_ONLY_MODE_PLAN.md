@@ -209,7 +209,7 @@ With line 1 removed and the collation rewritten to `utf8mb4_unicode_520_ci`, the
 
 - `mariadb switch <v> --approve --confirm-root <folder> [--no-auto-rollback]`
 - `mariadb rollback --approve --confirm-root <folder> [--dump-first]`
-- `mariadb finalize [--delete-old --confirm-root <folder>]`
+- `mariadb finalize [--delete-old --confirm-root <folder> --approve]` (a real install also needs `XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1`)
 - `mariadb status`
 
 A real install also needs `XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1` and administrator rights; test instances use their own process. The root password, if set, comes from `XAMPP_TOOLBOX_DB_PASSWORD`.

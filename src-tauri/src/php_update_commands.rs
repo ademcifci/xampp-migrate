@@ -175,7 +175,7 @@ pub async fn php_prepare(
 /// The folder a typed confirmation has to match: the open update's install,
 /// else the saved XAMPP folder.
 fn install_root(state: &AppState, work_root: &std::path::Path) -> Result<PathBuf, String> {
-    if let Some(j) = switch::load_journal(work_root).filter(SwitchJournal::is_open) {
+    if let Some(j) = switch::load_journal(work_root).map_err(map_err)?.filter(SwitchJournal::is_open) {
         return Ok(j.xampp_root);
     }
     explicit_xampp_root_setting(state)
@@ -236,14 +236,12 @@ pub async fn php_finalize(
     typed_path: Option<String>,
 ) -> Result<FinalizeReport, String> {
     let work_root = state.work_root();
-    let root = match switch::load_journal(&work_root) {
+    let root = match switch::load_journal(&work_root).map_err(map_err)? {
         Some(j) => j.xampp_root,
         None => return Err("there's no PHP update to finalize".into()),
     };
-    if delete_old {
-        let typed = typed_path.as_deref().unwrap_or("");
-        component_allow_production_writes(&state, &work_root, typed, &root)?;
-    }
+    let allowed = delete_old
+        && component_allow_production_writes(&state, &work_root, typed_path.as_deref().unwrap_or(""), &root)?;
     let typed = typed_path;
     run_job(app, &state, move || {
         switch::finalize(
@@ -251,6 +249,7 @@ pub async fn php_finalize(
             &work_root,
             typed.as_deref(),
             delete_old,
+            allowed,
         )
         .map_err(map_err)
     })

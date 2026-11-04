@@ -72,6 +72,29 @@ fn conf_file(root: &Path, rel: &str) -> PathBuf {
     root.join("apache").join("conf").join(rel)
 }
 
+/// A full upgrade's preview starts from the new XAMPP's own `httpd.conf`.
+/// Puts the sites file and its include back when production serves local
+/// domains, so they keep working after the swap (their folders and the
+/// certificate paths are production paths, which the preview takes over).
+/// Returns what was carried, relative to the install.
+pub fn carry_into_preview(production: &Path, preview: &Path) -> Result<Vec<String>> {
+    let from = conf_file(production, conf::SITES_CONF);
+    let included = local_https::read_conf(production, "httpd.conf")
+        .is_some_and(|t| t.lines().any(|l| l.trim().eq_ignore_ascii_case(conf::INCLUDE_LINE)));
+    if !included || !from.is_file() {
+        return Ok(Vec::new());
+    }
+    let httpd_conf = conf_file(preview, "httpd.conf");
+    let text = std::fs::read_to_string(&httpd_conf)?;
+    let to = conf_file(preview, conf::SITES_CONF);
+    if let Some(parent) = to.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::copy(&from, &to)?;
+    crate::safety_io::atomic_write(&httpd_conf, conf::with_include(&text, true).as_bytes())?;
+    Ok(vec![format!("apache/conf/{}", conf::SITES_CONF), "apache/conf/httpd.conf (include)".into()])
+}
+
 fn ports(root: &Path) -> Result<conf::Ports> {
     let http = local_https::read_conf(root, "httpd.conf")
         .and_then(|t| conf::http_port(&t))
@@ -692,6 +715,28 @@ mod tests {
         std::fs::write(conf_file(&root, conf::SITES_CONF), "# sites\n").unwrap();
         assert!(config_out_of_date(&root, true).is_none());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_full_upgrade_preview_keeps_the_sites_and_their_include() {
+        let base = std::env::temp_dir().join(format!("xampp-sites-carry-{:016x}", rand::random::<u64>()));
+        let (prod, preview) = (base.join("xampp"), base.join("preview"));
+        for root in [&prod, &preview] {
+            std::fs::create_dir_all(root.join("apache/conf/extra")).unwrap();
+            std::fs::write(conf_file(root, "httpd.conf"), "Listen 80\r\n").unwrap();
+        }
+        assert!(carry_into_preview(&prod, &preview).unwrap().is_empty(), "no sites, nothing carried");
+        std::fs::write(conf_file(&prod, "httpd.conf"), conf::with_include("Listen 80\r\n", true)).unwrap();
+        std::fs::write(conf_file(&prod, conf::SITES_CONF), "# sites\n").unwrap();
+
+        assert!(!carry_into_preview(&prod, &preview).unwrap().is_empty());
+        assert_eq!(std::fs::read_to_string(conf_file(&preview, conf::SITES_CONF)).unwrap(), "# sites\n");
+        assert!(config_out_of_date(&preview, true).is_none(), "the preview serves the sites");
+        // Running Assembly preview again doesn't add a second include.
+        carry_into_preview(&prod, &preview).unwrap();
+        let httpd = std::fs::read_to_string(conf_file(&preview, "httpd.conf")).unwrap();
+        assert_eq!(httpd.matches(conf::INCLUDE_LINE).count(), 1, "{httpd}");
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

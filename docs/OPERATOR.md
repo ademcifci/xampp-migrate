@@ -92,7 +92,7 @@ Adding or removing a local domain reads the system **hosts** file as UTF-8 or UT
 
 - The switch reuses an SQL backup under `backups/` only when it is **complete**, less than an hour old, has **no excluded databases**, and covers every user database on the server (including **`mysql`** for users and grants).
 - Cancel is honoured through step 3; after that the switch runs to completion or rolls back (no stop mid-copy from a late cancel).
-- **`mariadb finalize --delete-old`** removes the physical `mysql-previous-*` folder (rollback window). Users and grants remain in the SQL backup under `backups/`, not in that folder.
+- **`mariadb finalize --delete-old --confirm-root <folder> --approve`** removes the physical `mysql-previous-*` folder (rollback window). On a real install it needs `XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1` as well, like the switch; `php finalize --delete-old` works the same way. Users and grants remain in the SQL backup under `backups/`, not in that folder.
 
 ### Weak HTTP baseline
 

@@ -67,6 +67,24 @@ pub fn load_or_create(work_root: &str) -> AppSettings {
         staged_version: xampp_toolbox::release::suggest_staged_version(root),
         ..Default::default()
     };
+    // An unreadable file is kept aside for inspection, never overwritten.
+    let path = root.join(FILE_NAME);
+    if path.is_file() {
+        let aside = root.join(format!("{FILE_NAME}.corrupt-{}", chrono::Utc::now().format("%Y%m%d-%H%M%S")));
+        if let Err(e) = std::fs::rename(&path, &aside) {
+            xampp_toolbox::diagnostics::record(
+                "settings_unreadable",
+                "desktop",
+                &format!("{} is unreadable and could not be moved aside ({e}); using defaults without saving", path.display()),
+            );
+            return settings;
+        }
+        xampp_toolbox::diagnostics::record(
+            "settings_unreadable",
+            "desktop",
+            &format!("{} was unreadable; kept as {} and replaced with defaults", path.display(), aside.display()),
+        );
+    }
     let _ = save(work_root, &settings);
     settings
 }
@@ -113,6 +131,30 @@ mod tests {
         // The UI still receives them while the app runs.
         let ipc = serde_json::to_value(&settings).unwrap();
         assert_eq!(ipc["allow_production_cutover"], true);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unreadable_settings_are_kept_aside_not_overwritten() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("xampp-toolbox-settings-corrupt-{nanos}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let work = dir.to_string_lossy().to_string();
+        std::fs::write(dir.join(FILE_NAME), "{ not json").unwrap();
+
+        let settings = load_or_create(&work);
+        assert_eq!(settings.work_root, work);
+        let kept: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().starts_with(&format!("{FILE_NAME}.corrupt-")))
+            .collect();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(std::fs::read_to_string(kept[0].path()).unwrap(), "{ not json");
+        assert!(load(&work).is_some(), "defaults were saved in its place");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

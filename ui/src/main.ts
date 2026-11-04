@@ -1590,7 +1590,7 @@ async function offerResumeOnLaunch() {
   try {
     const status = await invoke<PhpUpdateStatus>("php_update_status");
     const step = status?.journal?.step;
-    if (step && step !== "rolled_back") {
+    if ((step && step !== "rolled_back") || status?.journal_unreadable) {
       const ok = await confirmResume(
         "Resume PHP update?",
         "A PHP update on your XAMPP install is unfinished or waiting to be finalized. Open the PHP update screen?",

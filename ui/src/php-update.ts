@@ -60,6 +60,7 @@ export type PhpUpdateStatus = {
   current_version: string | null;
   previous_dir: string | null;
   journal: SwitchJournal | null;
+  journal_unreadable: boolean;
   ready_to_switch: string[];
 };
 
@@ -1040,6 +1041,9 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
       }
       showPage("check");
       await runCheck();
+      // The check can pass while the status can't be trusted, e.g. an
+      // unreadable recovery journal that blocks every switch.
+      if (status?.error && $("php-error").hidden) showError(status.error);
     },
     onProgress,
   };

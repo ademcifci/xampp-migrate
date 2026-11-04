@@ -188,7 +188,10 @@ pub fn status(root: &Path, work: &Path) -> Result<Option<Journal>> {
     let journal: Journal = serde_json::from_slice(&std::fs::read(path)?).map_err(|_| {
         blocked("storage repair journal is unreadable; preserve it and the database backup")
     })?;
-    if journal.schema_version != 1 || journal.xampp_root != root {
+    // Normalized: the app and the CLI may spell the same folder differently.
+    if journal.schema_version != 1
+        || crate::safety_io::normalized(&journal.xampp_root)? != crate::safety_io::normalized(root)?
+    {
         return Err(blocked(
             "the storage repair belongs to a different installation or schema",
         ));

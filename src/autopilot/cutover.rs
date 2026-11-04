@@ -615,13 +615,31 @@ pub fn finalize_with(
     // Accepted: Rollback production (Advanced mode) must not put the old
     // install back over later changes. Persist this before unlocking them.
     crate::cutover_wizard::accept_promoted_install(&mut session)?;
-    if let Some(old) = delete_path {
-        crate::jobs::report_progress("Deleting the old install");
-        std::fs::remove_dir_all(old)?;
-    }
+    // Renamed out of the way first (one step, same folder), so a delete that
+    // stops part-way leaves a folder that's plainly scrap, not a half XAMPP
+    // at the rollback path that a retry would refuse to touch.
+    let doomed = match delete_path {
+        Some(old) => {
+            let name = old.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let doomed = old.with_file_name(format!("{name}.deleting-{:016x}", rand::random::<u64>()));
+            crate::component_swap::rename_with_retry(&old, &doomed, std::time::Duration::from_secs(30))?;
+            Some(doomed)
+        }
+        None => None,
+    };
     if delete_old_install { cutover(&mut run)?.old_install_deleted = true; }
     cutover(&mut run)?.finalized_at = Some(Utc::now());
     save_run(&mut run)?;
+    if let Some(doomed) = doomed {
+        crate::jobs::report_progress("Deleting the old install");
+        std::fs::remove_dir_all(&doomed).map_err(|e| {
+            MigrateError::Other(format!(
+                "the upgrade is finalized, but the old install could not be deleted completely ({e}); \
+                 delete {} by hand",
+                doomed.display()
+            ))
+        })?;
+    }
     Ok(())
 }
 

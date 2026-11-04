@@ -141,8 +141,18 @@ pub fn journal_path(work: &Path) -> PathBuf {
     work.join(JOURNAL_FILE)
 }
 
-pub fn load_journal(work: &Path) -> Option<SwitchJournal> {
-    serde_json::from_slice(&std::fs::read(journal_path(work)).ok()?).ok()
+/// Missing is `None`; present but unreadable is an error, never "no update".
+pub fn load_journal(work: &Path) -> Result<Option<SwitchJournal>> {
+    match std::fs::read(journal_path(work)) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map(Some).map_err(|_| {
+            MigrateError::GateBlocked(format!(
+                "the MariaDB recovery journal ({JOURNAL_FILE}) is unreadable; preserve it and restore a readable copy \
+                 before rolling back, finalizing or starting another MariaDB update"
+            ))
+        }),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+    }
 }
 
 /// A test instance's MariaDB process, or (with the explicit production opt-in
@@ -325,10 +335,7 @@ pub fn run_switch(opts: SwitchOptions) -> Result<SwitchReport> {
     component_swap::ensure_no_other_update(&work, Component::MariaDb)?;
     component_swap::ensure_no_full_upgrade_open(&work)?;
     crate::install_registry::claim(&root, &work, crate::install_registry::Scope::Upgrade)?;
-    if journal_path(&work).exists() && load_journal(&work).is_none() {
-        return Err(MigrateError::GateBlocked("the MariaDB recovery journal is unreadable; recover it before starting another update".into()));
-    }
-    if let Some(j) = load_journal(&work).filter(SwitchJournal::is_open) {
+    if let Some(j) = load_journal(&work)?.filter(SwitchJournal::is_open) {
         return Err(MigrateError::GateBlocked(format!(
             "a MariaDB switch from {} to {} is {}; finalize, roll back or recover it first",
             j.from_version,
@@ -621,7 +628,7 @@ fn with_rollback_journal<T>(
 ) -> Result<T> {
     crate::safety_io::separate(root, work)?;
     let (_production, _work) = mariadb_update_locks(root, work)?;
-    let journal = load_journal(work)
+    let journal = load_journal(work)?
         .filter(SwitchJournal::is_open)
         .ok_or_else(|| {
             MigrateError::GateBlocked("there's no MariaDB switch to roll back".into())
@@ -776,16 +783,36 @@ pub struct FinalizeReport {
 /// Ends an update (switched or rolled back): archives the journal to
 /// `reports\` and, with `delete_old`, deletes the previous MariaDB (after a
 /// switch: this ends the rollback window) or the failed one (after a rollback).
-pub fn finalize(xampp_root: Option<&Path>, work_root: &Path, delete_old: bool) -> Result<FinalizeReport> {
-    finalize_with_version(xampp_root, work_root, delete_old, &|root| super::installed_version(root).map(|v| v.to_string()))
+/// `typed_path` and `allow_production_writes` are only needed with
+/// `delete_old` (see `component_swap::authorize_retained_delete`).
+pub fn finalize(
+    xampp_root: Option<&Path>,
+    work_root: &Path,
+    delete_old: bool,
+    typed_path: Option<&str>,
+    allow_production_writes: bool,
+) -> Result<FinalizeReport> {
+    let delete = delete_old.then_some((typed_path, allow_production_writes));
+    finalize_with_version(xampp_root, work_root, delete, &|root| super::installed_version(root).map(|v| v.to_string()))
 }
 
-fn finalize_with_version(xampp_root: Option<&Path>, work_root: &Path, delete_old: bool, version_of: &dyn Fn(&Path) -> Option<String>) -> Result<FinalizeReport> {
+/// `delete`: the typed folder and production-write authorization, when the
+/// old folder is to be deleted.
+fn finalize_with_version(
+    xampp_root: Option<&Path>,
+    work_root: &Path,
+    delete: Option<(Option<&str>, bool)>,
+    version_of: &dyn Fn(&Path) -> Option<String>,
+) -> Result<FinalizeReport> {
     let root = std::path::absolute(crate::php_update::inventory::resolve_xampp_root(xampp_root)?)?;
     let work = std::path::absolute(work_root)?;
     crate::safety_io::separate(&root, &work)?;
     let (_production, _work) = mariadb_update_locks(&root, &work)?;
-    let journal = load_journal(&work).ok_or_else(|| MigrateError::GateBlocked("there's no MariaDB update to finalize".into()))?;
+    let delete_old = delete.is_some();
+    if let Some((typed, allow)) = delete {
+        component_swap::authorize_retained_delete(&root, typed, allow, "MariaDB")?;
+    }
+    let journal = load_journal(&work)?.ok_or_else(|| MigrateError::GateBlocked("there's no MariaDB update to finalize".into()))?;
     if crate::safety_io::normalized(&journal.xampp_root)? != crate::safety_io::normalized(&root)? {
         return Err(MigrateError::GateBlocked("the MariaDB journal belongs to a different XAMPP installation; nothing was finalized".into()));
     }
@@ -849,8 +876,10 @@ pub fn status(xampp_root: Option<&Path>, work_root: &Path) -> UpdateStatus {
             };
         }
     };
-    let journal_present = journal_path(work_root).exists();
-    let journal = load_journal(work_root).filter(SwitchJournal::is_open);
+    let (journal, error) = match load_journal(work_root) {
+        Ok(journal) => (journal.filter(SwitchJournal::is_open), None),
+        Err(e) => (None, Some(e.to_string())),
+    };
     let ready_versions = super::release::load_pinned(work_root)
         .into_iter()
         .filter(|p| prepare::load_marker(work_root, &p.version).is_some_and(|m| m.ready))
@@ -860,7 +889,7 @@ pub fn status(xampp_root: Option<&Path>, work_root: &Path) -> UpdateStatus {
         installed_version: super::installed_version(&root).map(|v| v.to_string()),
         days_since_switch: journal.as_ref().and_then(|j| j.switched_at).map(|t| (Utc::now() - t).num_days()),
         previous_dirs: component_swap::previous_dirs(&root, PREVIOUS_PREFIX).unwrap_or_default(),
-        error: (journal_present && load_journal(work_root).is_none()).then(|| "the MariaDB recovery journal is unreadable".into()),
+        error,
         journal,
         ready_versions,
         xampp_root: root,

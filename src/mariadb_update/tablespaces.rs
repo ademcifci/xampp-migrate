@@ -299,7 +299,7 @@ pub fn repair(options: &RepairOptions) -> Result<RepairReport> {
     crate::component_swap::ensure_no_full_upgrade_open_for(&work, "repairing MariaDB's tablespaces")?;
     crate::install_registry::claim(&root, &work, crate::install_registry::Scope::Upgrade)?;
     let _operation = crate::work_root_guard::assert_independent_work_root_access(&work, "repair MariaDB's tablespaces")?;
-    if super::switch::load_journal(&work).is_some_and(|j| j.is_open()) {
+    if super::switch::load_journal(&work)?.is_some_and(|j| j.is_open()) {
         return Err(MigrateError::GateBlocked("a MariaDB update is still open; finish it or roll it back first".into()));
     }
 

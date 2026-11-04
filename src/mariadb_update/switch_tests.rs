@@ -5,6 +5,8 @@ use std::cell::RefCell;
 // version, while these tests exercise the same locked finalization with the
 // fixture's version provider.
 fn finalize(root: Option<&Path>, work: &Path, delete: bool) -> Result<FinalizeReport> {
+    let typed = root.map(|r| r.to_string_lossy().into_owned());
+    let delete = delete.then_some((typed.as_deref(), true));
     finalize_with_version(root, work, delete, &|root| std::fs::read_to_string(root.join("mysql/VERSION")).ok())
 }
 
@@ -130,7 +132,7 @@ fn interrupted_between_the_renames_puts_the_old_folder_back() {
     assert!(journal.failed_dir.is_none());
     assert_eq!(journal.step, SwitchStep::RolledBack);
     assert_eq!(*db.calls.borrow(), ["stop", "start"]);
-    assert_eq!(load_journal(&f.work).unwrap().step, SwitchStep::RolledBack, "journaled");
+    assert_eq!(load_journal(&f.work).unwrap().unwrap().step, SwitchStep::RolledBack, "journaled");
 }
 
 #[test]
@@ -367,4 +369,21 @@ fn backup_reuse_checks_every_sql_file_not_just_the_manifest() {
     }
     std::fs::remove_file(&sql).unwrap();
     assert!(!reusable_backup(&backup, &f.root, &expected));
+}
+
+#[test]
+fn unreadable_journal_is_reported_not_treated_as_no_update() {
+    let f = Fixture::new();
+    for dir in ["apache", "mysql", "php", "htdocs"] {
+        std::fs::create_dir_all(f.root.join(dir)).unwrap();
+    }
+    std::fs::write(journal_path(&f.work), "invalid journal").unwrap();
+    let s = status(Some(&f.root), &f.work);
+    assert!(s.journal.is_none());
+    assert!(s.error.as_deref().is_some_and(|e| e.contains("unreadable")), "{:?}", s.error);
+    let rolled = with_rollback_journal(&f.root, &f.work, |_| Ok(())).unwrap_err().to_string();
+    assert!(rolled.contains("unreadable"), "{rolled}");
+    let finalized = finalize_with_version(Some(&f.root), &f.work, None, &|_| None).unwrap_err().to_string();
+    assert!(finalized.contains("unreadable"), "{finalized}");
+    assert_eq!(std::fs::read_to_string(journal_path(&f.work)).unwrap(), "invalid journal");
 }

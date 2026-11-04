@@ -455,7 +455,11 @@ fn run_assembly_preview(session: &CutoverWizardSession) -> Result<StepRunReport>
         &preview,
         &session.production_root,
     )?;
-    let carried_over = crate::config_diff::carry_over(&session.production_root, &preview)?;
+    let mut carried_over = crate::config_diff::carry_over(&session.production_root, &preview)?;
+    // This app's own Local HTTPS and Local domains setup, which the new
+    // XAMPP's configs don't have.
+    carried_over.extend(crate::local_https::carry_into_preview(&session.production_root, &preview)?);
+    carried_over.extend(crate::local_sites::carry_into_preview(&session.production_root, &preview)?);
     let profile = load_profile(&session.work_root)?;
     let overlay_log = apply_htdocs_overlay(&session.work_root, &preview)?;
     ensure_production_configs(&preview, &session.work_root)?;

@@ -160,7 +160,12 @@ pub fn download_file(url: &str, dest: &Path) -> Result<()> {
     }
     let client = reqwest::blocking::Client::builder()
         .redirect(reqwest::redirect::Policy::limited(10))
-        .timeout(Duration::from_secs(3600))
+        // The blocking client times the headers and then each body read on
+        // its own, not the whole download: a large file over a slow link is
+        // fine, while a stalled connection fails (and Cancel takes effect)
+        // within a minute instead of blocking a read for an hour.
+        .connect_timeout(Duration::from_secs(30))
+        .timeout(Duration::from_secs(60))
         .build()
         .map_err(|e| MigrateError::Other(e.to_string()))?;
     let mut response = client

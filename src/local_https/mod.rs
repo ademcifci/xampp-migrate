@@ -450,6 +450,57 @@ pub fn production_apply_paths(root: &Path) -> Vec<PathBuf> {
     touched
 }
 
+/// A full upgrade's preview starts from the new XAMPP's own config. Puts
+/// this tool's HTTPS setup back into it: the certificate files, and the
+/// certificate lines of each `httpd-ssl.conf` host that uses them in
+/// production, matched by its names (`httpd-vhosts.conf` is carried over
+/// whole). The paths stay right: the preview becomes the production folder.
+/// Returns what was carried, relative to the install.
+pub fn carry_into_preview(production: &Path, preview: &Path) -> Result<Vec<String>> {
+    let vhosts = all_vhosts(production);
+    if !certificate_in_use(production, &vhosts) {
+        return Ok(Vec::new());
+    }
+    let mut carried = Vec::new();
+    let (from, to) = (cert_dir(production), cert_dir(preview));
+    std::fs::create_dir_all(&to)?;
+    for file in [SERVER_CRT, SERVER_KEY, CA_CRT] {
+        if from.join(file).is_file() {
+            std::fs::copy(from.join(file), to.join(file))?;
+            carried.push(format!("apache/conf/{CERT_DIR}/{file}"));
+        }
+    }
+    let ssl = "extra/httpd-ssl.conf";
+    let (crt, key) = certificate_files(production);
+    let names_of = |v: &apache_conf::Vhost| {
+        let mut names = v.names();
+        names.sort();
+        names
+    };
+    let ours: Vec<Vec<String>> = vhosts
+        .iter()
+        .filter(|v| {
+            v.ssl && v.file == ssl && v.certificate.as_deref().is_some_and(|c| {
+                c.replace('\\', "/").to_ascii_lowercase().contains(&format!("/{CERT_DIR}/"))
+            })
+        })
+        .map(names_of)
+        .collect();
+    if let (false, Some(text)) = (ours.is_empty(), read_conf(preview, ssl)) {
+        let starts: Vec<usize> = apache_conf::vhosts(ssl, &text)
+            .iter()
+            .filter(|v| v.ssl && ours.contains(&names_of(v)))
+            .map(|v| v.line)
+            .collect();
+        if !starts.is_empty() {
+            let path = preview.join("apache").join("conf").join(ssl);
+            crate::safety_io::atomic_write(&path, apache_conf::point_at(&text, &starts, &crt, &key).as_bytes())?;
+            carried.push(format!("apache/conf/{ssl}"));
+        }
+    }
+    Ok(carried)
+}
+
 /// After `apply` succeeded but a later step failed, restore files, state, and trust.
 pub fn rollback_after_apply(
     work_root: &Path,
@@ -1013,5 +1064,38 @@ mod tests {
         std::fs::remove_file(config).unwrap();
         ensure_no_local_site_certificate_dependencies(&root).unwrap();
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_full_upgrade_preview_keeps_the_certificate_and_its_hosts() {
+        let base = std::env::temp_dir().join(format!("xampp-https-carry-{:016x}", rand::random::<u64>()));
+        let (prod, preview) = (base.join("xampp"), base.join("preview"));
+        let stock = "Listen 443\n<VirtualHost _default_:443>\nServerName www.example.com:443\nSSLEngine on\n\
+                     SSLCertificateFile \"conf/ssl.crt/server.crt\"\nSSLCertificateKeyFile \"conf/ssl.key/server.key\"\n</VirtualHost>\n\
+                     <VirtualHost *:443>\nServerName other.test\nSSLEngine on\nSSLCertificateFile \"conf/other.crt\"\n</VirtualHost>\n";
+        for root in [&prod, &preview] {
+            std::fs::create_dir_all(root.join("apache/conf/extra")).unwrap();
+            std::fs::write(root.join("apache/conf/extra/httpd-ssl.conf"), stock).unwrap();
+        }
+        assert!(carry_into_preview(&prod, &preview).unwrap().is_empty(), "nothing set up, nothing carried");
+
+        std::fs::create_dir_all(cert_dir(&prod)).unwrap();
+        for file in [SERVER_CRT, SERVER_KEY, CA_CRT] {
+            std::fs::write(cert_dir(&prod).join(file), file).unwrap();
+        }
+        let (crt, key) = certificate_files(&prod);
+        let ours = apache_conf::point_at(stock, &[2], &crt, &key);
+        std::fs::write(prod.join("apache/conf/extra/httpd-ssl.conf"), &ours).unwrap();
+
+        let carried = carry_into_preview(&prod, &preview).unwrap();
+        assert!(carried.iter().any(|c| c.ends_with("httpd-ssl.conf")), "{carried:?}");
+        for file in [SERVER_CRT, SERVER_KEY, CA_CRT] {
+            assert_eq!(std::fs::read_to_string(cert_dir(&preview).join(file)).unwrap(), file);
+        }
+        let text = read_conf(&preview, "extra/httpd-ssl.conf").unwrap();
+        let hosts = apache_conf::vhosts("extra/httpd-ssl.conf", &text);
+        assert_eq!(hosts[0].certificate.as_deref(), Some(crt.as_str()), "points at production's certificate path");
+        assert_eq!(hosts[1].certificate.as_deref(), Some("conf/other.crt"), "a host that didn't use it is left alone");
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

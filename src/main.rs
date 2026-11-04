@@ -362,12 +362,15 @@ enum MariaDbCommands {
         dump_first: bool,
     },
     /// End a finished update; --delete-old deletes the previous (or failed)
-    /// MariaDB folder, which ends the rollback window
+    /// MariaDB folder, which ends the rollback window. On a real install that
+    /// also needs --approve and XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1.
     Finalize {
         #[arg(long)]
         delete_old: bool,
         #[arg(long)]
         confirm_root: Option<String>,
+        #[arg(long)]
+        approve: bool,
     },
     /// Show the update journal, retained folders and prepared releases
     Status,
@@ -546,12 +549,15 @@ enum PhpCommands {
         confirm_root: String,
     },
     /// End an update: archive its journal, and with --delete-old delete the
-    /// previous PHP (or a rolled-back new one)
+    /// previous PHP (or a rolled-back new one). On a real install that also
+    /// needs --approve and XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1.
     Finalize {
         #[arg(long)]
         delete_old: bool,
         #[arg(long)]
         confirm_root: Option<String>,
+        #[arg(long)]
+        approve: bool,
     },
     /// Show the PHP update in progress, if any
     Status,
@@ -1395,13 +1401,19 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                 let report = xampp_toolbox::mariadb_update::switch::rollback(Some(&root), &work_root, production_writes_allowed(approve), dump_first, password.as_deref())?;
                 println!("{}", serde_json::to_string_pretty(&report)?);
             }
-            MariaDbCommands::Finalize { delete_old, confirm_root } => {
+            MariaDbCommands::Finalize { delete_old, confirm_root, approve } => {
                 let root = xampp_toolbox::mariadb_update::resolve_root(cli.xampp_root.as_deref())?;
                 if delete_old {
-                    let typed = confirm_root.ok_or_else(|| anyhow::anyhow!("deleting the previous MariaDB ends the rollback window; pass --confirm-root <folder>. Users and grants stay in the SQL backup under backups\\ (including mysql), not in the deleted folder"))?;
-                    xampp_toolbox::component_swap::confirm_typed_root(&typed, &root)?;
+                    let typed = confirm_root.as_deref().ok_or_else(|| anyhow::anyhow!("deleting the previous MariaDB ends the rollback window; pass --confirm-root <folder>. Users and grants stay in the SQL backup under backups\\ (including mysql), not in the deleted folder"))?;
+                    xampp_toolbox::component_swap::confirm_typed_root(typed, &root)?;
                 }
-                let report = xampp_toolbox::mariadb_update::switch::finalize(Some(&root), &work_root, delete_old)?;
+                let report = xampp_toolbox::mariadb_update::switch::finalize(
+                    Some(&root),
+                    &work_root,
+                    delete_old,
+                    confirm_root.as_deref(),
+                    production_writes_allowed(approve),
+                )?;
                 println!("{}", serde_json::to_string_pretty(&report)?);
             }
             MariaDbCommands::Status => {
@@ -1700,7 +1712,7 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                     println!("The new PHP is in {} until `php finalize --delete-old`.", failed.display());
                 }
             }
-            PhpCommands::Finalize { delete_old, confirm_root } => {
+            PhpCommands::Finalize { delete_old, confirm_root, approve } => {
                 let root = xampp_toolbox::mariadb_update::resolve_root(cli.xampp_root.as_deref())?;
                 if delete_old {
                     let typed = confirm_root.as_deref().ok_or_else(|| anyhow::anyhow!(
@@ -1713,6 +1725,7 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                     &work_root,
                     confirm_root.as_deref(),
                     delete_old,
+                    production_writes_allowed(approve),
                 )?;
                 for d in &report.deleted {
                     println!("Deleted {}", d.display());
@@ -1722,7 +1735,7 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                 }
                 println!("Journal archived to {}", report.journal_archived_to.display());
             }
-            PhpCommands::Status => match xampp_toolbox::php_update::switch::load_journal(&work_root) {
+            PhpCommands::Status => match xampp_toolbox::php_update::switch::load_journal(&work_root)? {
                 Some(j) => {
                     println!("PHP {} -> {} in {}: {:?}", j.from_version, j.to_version, j.xampp_root.display(), j.step);
                     if let Some(m) = &j.message {
