@@ -1,8 +1,14 @@
 # xampp-toolbox
 
-Windows CLI for **discovering** a XAMPP install, **auditing**, **planning**, **backing up**, **verifying**, **staging** a new official XAMPP build, **preparing** a read-only cutover report, and building a **config package** with path rewrites.
+Windows desktop app and CLI for upgrading and maintaining a XAMPP install. It has five modes:
 
-It generalizes the PowerShell archive in the parent folder: manifests, SHA256 checks, Robocopy with `mysql\data` excluded, verified SourceForge ZIP staging, and explicit phases instead of hard-coded `D:\` paths.
+- **Full upgrade** (automatic, or step by step in Advanced mode / the cutover wizard): back up, stage a new official XAMPP build, test it on separate ports, swap it in, and roll back if anything fails.
+- **PHP only**: replace the `php` folder with a newer official build from windows.php.net.
+- **MariaDB only**: replace the `mysql` folder with a newer long-term release, upgrading a copy of the data so the original stays available for rollback.
+- **phpMyAdmin only**: install a newer official release, keeping your configuration and checking its configuration storage.
+- **Local HTTPS and local domains**: a locally trusted certificate for `https://localhost`, and folders served at names such as `mysite.test`.
+
+Every change to an install is journaled and can be rolled back. Releases are pinned and hash-verified before use, and nothing is hard-coded to a drive or folder.
 
 ## Requirements
 
@@ -136,6 +142,12 @@ xampp-toolbox stage --work-root $work --archive-path 'D:\Downloads\xampp-windows
 | `backup` | SQL dumps + Robocopy files |
 | `verify` | Check manifest hashes |
 | `release list` / `release list --online` | Pinned (trusted) versions / live SourceForge list |
+| `php check` / `release` / `download` / `prepare` / `switch` / `rollback` / `finalize` / `status` | PHP-only update: check, pin and verify a windows.php.net build, prepare and try it under a test Apache, swap it in with automatic rollback ([PHP plan](docs/PHP_ONLY_MODE_PLAN.md)) |
+| `php test-instance create/start/stop` | Copy an install's programs into a test instance for trying switches safely (`--db-port` adds a MariaDB built from XAMPP's empty template) |
+| `mariadb check` / `release` / `download` / `prepare` / `switch` / `rollback [--dump-first]` / `finalize` / `status` | MariaDB-only update: rehearse on a `mariabackup` copy, then swap with a cold data copy; rollback loses writes made since the switch ([OPERATOR.md](docs/OPERATOR.md)) |
+| `mariadb repair-tablespaces` | Repair InnoDB files that share a tablespace ID (they stop preparing); copies every file to the work folder first |
+| `https status` / `apply` / `trust` / `remove` | Local HTTPS: certificate, HTTPS virtual hosts and Windows trust ([plan](docs/LOCAL_HTTPS_PLAN.md)) |
+| `sites list` / `check` / `add` / `remove` | Local domains: virtual hosts and a hosts-file entry for a folder ([plan](docs/LOCAL_DOMAINS_PLAN.md)) |
 | `phpmyadmin check` | Read-only configuration, alias and website-PHP compatibility inspection; redacted JSON |
 | `phpmyadmin release list [--online]` | Recorded or live upstream release metadata; does not pin/download/install |
 | `phpmyadmin release pin <version> [--approve]` | Verify both published hashes and the ZIP; `--approve` saves the trusted pin |
@@ -201,7 +213,7 @@ Run the full gate locally before pushing:
 .\scripts\check.ps1 -IncludeUiSmoke  # + Playwright UI smoke test (one-time: npx playwright install chromium)
 ```
 
-**GitHub Actions** (`.github/workflows/ci.yml`) runs the same `check.ps1 -IncludeUiSmoke` on `windows-latest` for pull requests, pushes to `main`/`master`, and manual runs. A separate job audits npm and Rust dependencies; vulnerabilities fail that job while informational Rust warnings remain visible.
+**GitHub Actions** (`.github/workflows/ci.yml`) runs the same `check.ps1 -IncludeUiSmoke` on `windows-latest`. For now it runs only when started by hand (`workflow_dispatch`); the push and pull-request triggers go back on at release prep, and the workflow file says how. A separate job audits npm and Rust dependencies; vulnerabilities fail that job while informational Rust warnings remain visible.
 
 If a test binary "can't be found" or a build fails with "Access is denied" on an `.exe` under `target\`, see [Antivirus false positives](#antivirus-false-positives).
 
@@ -226,21 +238,16 @@ The desktop app footer (**Work folder locked?**) and CLI `cutover wizard lock-st
 
 ## Roadmap
 
-The component-update feature branch has the complete phpMyAdmin CLI/GUI flow:
-trusted releases, file/configuration preparation, approved storage-table fixes,
-authenticated validation, installation, recovery, rollback and finalization.
-See the [phpMyAdmin guide](docs/PHPMYADMIN_UPDATE_GUIDE.md) for confirmation rules
-and recovery. Local qualification uses copied Apache/PHP/MariaDB programs and
-synthetic data; Windows VM/installer acceptance remains separate.
-PHP and MariaDB component updates (check, prepare, switch, rollback, finalize) are
-available in the CLI and desktop app. See [OPERATOR.md](docs/OPERATOR.md) (MariaDB-only
-update) and the [phpMyAdmin guide](docs/PHPMYADMIN_UPDATE_GUIDE.md). phpMyAdmin was
-the last component-update feature completed on the branch; see
-[component progress](docs/COMPONENT_UPDATES_PROGRESS.md) for the handoff.
+All five modes are implemented in the CLI and the desktop app. They have been qualified locally against test instances (copied Apache/PHP/MariaDB programs and synthetic data), never against this machine's real XAMPP. The PHP-only patch update has also run on a Windows VM.
 
-See [docs/FEATURE_MATRIX.md](docs/FEATURE_MATRIX.md).
+Before the first release:
 
-In progress: an installer-style **automatic upgrade** mode. [docs/AUTOMATED_MODE_PLAN.md](docs/AUTOMATED_MODE_PLAN.md) has the plan, and its "Where we're up to" section says what's done and what's next.
+- an end-to-end pass on a Windows VM with real services, for every mode: line changes, forced failures, a crash mid-switch, rollback and finalize
+- a code-signed build (see [Antivirus false positives](#antivirus-false-positives))
+- releases published where the app's **Check for updates** can see them; the button is hidden until then (`UPDATE_CHECK_ENABLED` in `ui/src/diagnostics.ts`)
+- CI back on for pushes and pull requests
+
+Details: [feature matrix](docs/FEATURE_MATRIX.md), [component progress](docs/COMPONENT_UPDATES_PROGRESS.md), [automatic upgrade plan](docs/AUTOMATED_MODE_PLAN.md), [phpMyAdmin guide](docs/PHPMYADMIN_UPDATE_GUIDE.md), and the latest review, [REVIEW-2026-11-05](docs/REVIEW-2026-11-05.md).
 
 ## Safety
 
