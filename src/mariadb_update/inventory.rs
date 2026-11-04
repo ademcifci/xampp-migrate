@@ -206,7 +206,10 @@ impl CheckReport {
         let defaults = defaults_file(&service.image_path);
         let uses_install_my_ini = defaults.as_deref().is_some_and(|p| same_path(p, &self.my_ini));
         match defaults {
-            None => self.add(Level::Warning, "The MariaDB service doesn't name a --defaults-file, so the server reads my.ini from Windows' default locations. Check which settings it uses before updating."),
+            // Preparing pins settings in mysql\bin\my.ini, which such a
+            // server never reads (its default is mysql\my.ini), so the
+            // rehearsal wouldn't match what production runs.
+            None => self.add(Level::Blocker, "The MariaDB service doesn't name a --defaults-file, so the server doesn't read mysql\\bin\\my.ini, where updating keeps its settings. Reinstall the service with --defaults-file pointing at mysql\\bin\\my.ini (as the XAMPP Control Panel does) before updating."),
             Some(_) if !uses_install_my_ini => self.add(Level::Blocker, "The MariaDB service reads a my.ini outside this install's mysql\\bin folder. Custom service wiring needs manual review."),
             Some(_) => {}
         }

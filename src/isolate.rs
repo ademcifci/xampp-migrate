@@ -355,14 +355,10 @@ fn processes_under_tree(root: &Path) -> Result<bool> {
         root_str = stripped.to_string();
     }
     let root_str = format!("{}\\", root_str.trim_end_matches('\\'));
-    let output = crate::platform::command("powershell.exe")
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            "Get-CimInstance Win32_Process | Select-Object -ExpandProperty ExecutablePath",
-        ])
-        .output()
+    let output = crate::platform::powershell(
+        "Get-CimInstance Win32_Process | Select-Object -ExpandProperty ExecutablePath",
+    )
+    .output()
         .map_err(|e| MigrateError::ToolMissing(e.to_string()))?;
     if !output.status.success() {
         return Err(MigrateError::Other(

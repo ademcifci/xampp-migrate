@@ -176,14 +176,10 @@ pub fn list_services_via_sc() -> std::io::Result<Vec<ServiceInfo>> {
 }
 
 fn list_services_via_cim() -> std::io::Result<Vec<ServiceInfo>> {
-    let output = crate::platform::command("powershell.exe")
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            "Get-CimInstance Win32_Service | Select-Object Name,State,PathName | ConvertTo-Json -Compress",
-        ])
-        .output()?;
+    let output = crate::platform::powershell(
+        "Get-CimInstance Win32_Service | Select-Object Name,State,PathName | ConvertTo-Json -Compress",
+    )
+    .output()?;
     if !output.status.success() {
         return Err(std::io::Error::other("powershell Get-CimInstance Win32_Service failed"));
     }

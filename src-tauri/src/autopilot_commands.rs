@@ -318,6 +318,12 @@ pub async fn autopilot_finalize(
     typed_path: Option<String>,
 ) -> Result<AutopilotRun, String> {
     let work_root = state.work_root();
+    // Deleting the old install ends the rollback window: the same
+    // confirmation as the upgrade (typed folder, elevated), as component
+    // finalize asks for its retained copy.
+    if delete_old_install {
+        resolve_production_authorization(&state, &work_root, typed_path.as_deref().unwrap_or(""))?;
+    }
     run_job(app, &state, move || {
         autopilot::finalize(
             &work_root,

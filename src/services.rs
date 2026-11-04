@@ -312,14 +312,10 @@ pub struct MysqldProcess {
 /// Running `mysqld.exe` instances with executable paths when Windows
 /// exposes them.
 pub fn list_mysqld_processes() -> Result<Vec<MysqldProcess>> {
-    let out = crate::platform::command("powershell.exe")
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            "Get-CimInstance Win32_Process -Filter \"Name='mysqld.exe'\" | ForEach-Object { Write-Output (\"{0}`t{1}\" -f $_.ProcessId, $_.ExecutablePath) }",
-        ])
-        .output()
+    let out = crate::platform::powershell(
+        "Get-CimInstance Win32_Process -Filter \"Name='mysqld.exe'\" | ForEach-Object { Write-Output (\"{0}`t{1}\" -f $_.ProcessId, $_.ExecutablePath) }",
+    )
+    .output()
         .map_err(|e| MigrateError::Other(format!(
             "could not verify whether mysqld.exe is still running (failed to run PowerShell: {e}); \
              stop MariaDB manually and retry"
@@ -374,14 +370,10 @@ pub(crate) fn path_is_strictly_under_root(child: &Path, root: &Path) -> Result<b
 
 /// (PID, executable) of every process whose executable is under `root`.
 pub fn processes_under(root: &Path) -> Result<Vec<(u32, String)>> {
-    let out = crate::platform::command("powershell.exe")
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            "Get-CimInstance Win32_Process | ForEach-Object { Write-Output (\"{0}`t{1}\" -f $_.ProcessId, $_.ExecutablePath) }",
-        ])
-        .output()
+    let out = crate::platform::powershell(
+        "Get-CimInstance Win32_Process | ForEach-Object { Write-Output (\"{0}`t{1}\" -f $_.ProcessId, $_.ExecutablePath) }",
+    )
+    .output()
         .map_err(|e| MigrateError::Other(format!("could not list running processes (failed to run PowerShell: {e})")))?;
     if !out.status.success() {
         return Err(MigrateError::Other("could not list running processes (PowerShell failed)".into()));

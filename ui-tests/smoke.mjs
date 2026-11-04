@@ -3368,6 +3368,10 @@ async function testUpdateCheck(browser) {
   });
   await page.goto(BASE_URL, { waitUntil: "networkidle" });
   check("nothing is asked of GitHub on launch", !(await page.evaluate(() => window.__mockState.checks)));
+  // Hidden until releases are published (UPDATE_CHECK_ENABLED in diagnostics.ts);
+  // the handlers stay wired, so the flow is still exercised once shown.
+  check("the update check is hidden for now", await page.locator("#update-check").isHidden());
+  await page.evaluate(() => { document.getElementById("update-check").hidden = false; });
   check("no release link before checking", await page.locator("#open-update-release").isHidden());
   await page.click("#check-for-update");
   await page.waitForFunction(() => document.querySelector("#update-check-status")?.textContent?.includes("available"));

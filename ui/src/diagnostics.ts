@@ -160,8 +160,14 @@ function initWorkRootLockPanel() {
   void refreshWorkRootLockStatus();
 }
 
+// Off until releases are published where an anonymous request can see them:
+// until then every check would report "no release found".
+const UPDATE_CHECK_ENABLED = false;
+
 // Only on request: the app never contacts GitHub by itself.
 function initUpdateCheck() {
+  const section = document.getElementById("update-check");
+  if (section) section.hidden = !UPDATE_CHECK_ENABLED;
   const button = document.getElementById("check-for-update") as HTMLButtonElement | null;
   const open = document.getElementById("open-update-release") as HTMLButtonElement | null;
   const status = document.getElementById("update-check-status");

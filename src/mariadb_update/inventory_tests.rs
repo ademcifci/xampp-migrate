@@ -123,8 +123,8 @@ fn service_wiring_must_belong_to_this_install() {
     assert!(!f.inspect_with(Some(BANNER), Some(&elsewhere)).update_supported);
     let none = f.service("");
     let report = f.inspect_with(Some(BANNER), Some(&none));
-    assert!(report.update_supported);
-    assert!(warnings(&report).iter().any(|m| m.contains("--defaults-file")));
+    assert!(!report.update_supported, "without --defaults-file the server never reads mysql\\bin\\my.ini");
+    assert!(blockers(&report).iter().any(|m| m.contains("--defaults-file")));
     let quoted = f.service(&format!("\"--defaults-file={}/mysql/bin/my.ini\"", f.slash()));
     assert!(f.inspect_with(Some(BANNER), Some(&quoted)).service.unwrap().uses_install_my_ini);
 }
