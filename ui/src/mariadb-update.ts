@@ -54,6 +54,8 @@ type Journal = {
 type Status = {
   xampp_root: string; installed_version: string | null; journal: Journal | null; previous_dirs: string[];
   ready_versions: string[]; days_since_switch: number | null; error: string | null;
+  /** A rolled-back switch that hasn't been finalized. */
+  rolled_back?: Journal | null;
 };
 type SwitchReport = {
   from_version: string; to_version: string; version_after: string | null; backup_dir: string | null;
@@ -397,16 +399,21 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
 
   function renderLifecycle(s: Status, note?: string) {
 
-    const j = s.journal;
+    const j = s.journal ?? s.rolled_back ?? null;
     $("mariadb-lifecycle").hidden = !j;
     if (!j) return;
     const finished = j.step === "switched";
+    const undone = j.step === "rolled_back";
     $("mariadb-lifecycle-title").textContent = finished
       ? `MariaDB ${j.to_version} is running`
-      : `A MariaDB update from ${j.from_version} to ${j.to_version} didn't finish`;
+      : undone
+        ? `MariaDB ${j.from_version} is back`
+        : `A MariaDB update from ${j.from_version} to ${j.to_version} didn't finish`;
     $("mariadb-lifecycle-text").textContent = note ?? (finished
       ? `The previous MariaDB ${j.from_version} and its original data are kept in ${j.previous_dir}.`
-      : `It stopped at "${j.step.replace(/_/g, " ")}"${j.message ? `: ${j.message}` : ""}. Put the old MariaDB back to recover.`);
+      : undone
+        ? `The update to MariaDB ${j.to_version} was undone. ${j.failed_dir ? `The new folder is kept in ${j.failed_dir}; finalize to delete it or keep it.` : "Finalize to close it."}`
+        : `It stopped at "${j.step.replace(/_/g, " ")}"${j.message ? `: ${j.message}` : ""}. Put the old MariaDB back to recover.`);
     $("mariadb-lifecycle-summary").replaceChildren();
     row("mariadb-lifecycle-summary", "Installed MariaDB", s.installed_version ?? "Unknown");
     if (j.switched_at) row("mariadb-lifecycle-summary", "Switched", new Date(j.switched_at).toLocaleString());
@@ -417,7 +424,8 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
     $("mariadb-rollback-warning").textContent = j.switched_at
       ? `This puts MariaDB ${j.from_version} and its data from ${new Date(j.switched_at).toLocaleString()} back. Anything written since then is lost, apart from what's in the dump.`
       : `This puts MariaDB ${j.from_version} and its original data back.`;
-    $("mariadb-finalize-block").hidden = !finished;
+    $("mariadb-finalize-block").hidden = !finished && !undone;
+    $("mariadb-rollback-block").hidden = undone;
     $("mariadb-versions").hidden = true;
     $("mariadb-prepare").hidden = true;
     $("mariadb-ready").hidden = true;
@@ -699,7 +707,7 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
         showError(s.error);
         return;
       }
-      if (s?.journal) {
+      if (s?.journal || s?.rolled_back) {
         renderLifecycle(s);
         reveal($("mariadb-lifecycle-title"));
         return;

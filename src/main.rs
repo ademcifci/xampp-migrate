@@ -230,6 +230,9 @@ enum SitesCommands {
         /// XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1 and administrator rights.
         #[arg(long)]
         approve: bool,
+        /// Required: the XAMPP folder, typed again to confirm
+        #[arg(long)]
+        confirm_root: String,
         /// Allow a folder outside htdocs (still under the XAMPP root)
         #[arg(long)]
         allow_outside_htdocs: bool,
@@ -241,6 +244,9 @@ enum SitesCommands {
         hosts_file: Option<PathBuf>,
         #[arg(long)]
         approve: bool,
+        /// Required: the XAMPP folder, typed again to confirm
+        #[arg(long)]
+        confirm_root: String,
     },
 }
 
@@ -267,6 +273,9 @@ enum HttpsCommands {
         /// XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1 and administrator rights.
         #[arg(long)]
         approve: bool,
+        /// Required: the XAMPP folder, typed again to confirm
+        #[arg(long)]
+        confirm_root: String,
     },
     /// Ask Windows (again) to trust the current certificate
     Trust {
@@ -278,6 +287,9 @@ enum HttpsCommands {
     Remove {
         #[arg(long)]
         approve: bool,
+        /// Required: the XAMPP folder, typed again to confirm
+        #[arg(long)]
+        confirm_root: String,
     },
 }
 
@@ -820,7 +832,7 @@ fn main() -> anyhow::Result<()> {
     while let Some((name, args)) = command { names.push(name); command = args.subcommand(); }
     let operation = names.last().map(|s| s.as_ref()).unwrap_or("cli");
     xampp_toolbox::diagnostics::record("command_started", "cli", operation);
-    let result = run_cli(cli, work_root);
+    let result = xampp_toolbox::jobs::with_job(xampp_toolbox::jobs::console_job(), || run_cli(cli, work_root));
     match &result {
         Ok(_) => xampp_toolbox::diagnostics::record("completed", "cli", "Command completed"),
         Err(error) => xampp_toolbox::diagnostics::record("failed", "cli", &format!("{error:#}")),
@@ -2042,10 +2054,12 @@ fn run_https(command: HttpsCommands, xampp_root: Option<&std::path::Path>, work_
                 None => println!("Not set up by this tool."),
             }
         }
-        HttpsCommands::Apply { names, all_users, no_trust, approve } => {
+        HttpsCommands::Apply { names, all_users, no_trust, approve, confirm_root } => {
             if !approve {
                 anyhow::bail!("this changes Apache's HTTPS settings; re-run with --approve");
             }
+            let root = confirmed_root(xampp_root, &confirm_root)?;
+            let xampp_root = Some(root.as_path());
             let names = if names.is_empty() {
                 let s = local_https::status(xampp_root, work_root);
                 s.names.into_iter().filter(|n| n.local).map(|n| n.name).collect()
@@ -2082,10 +2096,12 @@ fn run_https(command: HttpsCommands, xampp_root: Option<&std::path::Path>, work_
             let st = local_https::trust(work_root, scope(all_users))?;
             println!("Trusted for {}.", st.scope.describe());
         }
-        HttpsCommands::Remove { approve } => {
+        HttpsCommands::Remove { approve, confirm_root } => {
             if !approve {
                 anyhow::bail!("this changes Apache's HTTPS settings; re-run with --approve");
             }
+            let root = confirmed_root(xampp_root, &confirm_root)?;
+            let xampp_root = Some(root.as_path());
             let r = local_https::remove(xampp_root, work_root, production_writes_allowed(approve))?;
             println!("Apache's previous HTTPS settings are restored ({} line(s) changed in this call).", r.restored_lines);
             match &r.trust_error {
@@ -2101,6 +2117,14 @@ fn run_https(command: HttpsCommands, xampp_root: Option<&std::path::Path>, work_
         }
     }
     Ok(())
+}
+
+/// Changes to an install need its folder typed again, as every other change
+/// does, so an omitted --xampp-root can't land on another detected install.
+fn confirmed_root(xampp_root: Option<&std::path::Path>, typed: &str) -> anyhow::Result<PathBuf> {
+    let root = xampp_toolbox::mariadb_update::resolve_root(xampp_root)?;
+    xampp_toolbox::component_swap::confirm_typed_root(typed, &root)?;
+    Ok(root)
 }
 
 fn run_sites(command: SitesCommands, xampp_root: Option<&std::path::Path>, work_root: &std::path::Path) -> anyhow::Result<()> {
@@ -2150,10 +2174,12 @@ fn run_sites(command: SitesCommands, xampp_root: Option<&std::path::Path>, work_
             }
             println!("Can be added: {}", if c.ok { "yes" } else { "no" });
         }
-        SitesCommands::Add { domain, folder, https, all_users, no_trust, hosts_file, approve, allow_outside_htdocs } => {
+        SitesCommands::Add { domain, folder, https, all_users, no_trust, hosts_file, approve, confirm_root, allow_outside_htdocs } => {
             if !approve {
                 anyhow::bail!("this changes Apache's settings and the hosts file; re-run with --approve");
             }
+            let root = confirmed_root(xampp_root, &confirm_root)?;
+            let xampp_root = Some(root.as_path());
             let r = local_sites::add(local_sites::AddOptions {
                 xampp_root,
                 work_root,
@@ -2179,10 +2205,12 @@ fn run_sites(command: SitesCommands, xampp_root: Option<&std::path::Path>, work_
             }
             println!("Hosts file: {}", r.hosts_file.display());
         }
-        SitesCommands::Remove { domain, hosts_file, approve } => {
+        SitesCommands::Remove { domain, hosts_file, approve, confirm_root } => {
             if !approve {
                 anyhow::bail!("this changes Apache's settings and the hosts file; re-run with --approve");
             }
+            let root = confirmed_root(xampp_root, &confirm_root)?;
+            let xampp_root = Some(root.as_path());
             let r = local_sites::remove(xampp_root, work_root, &domain, production_writes_allowed(approve), hosts_file.as_deref())?;
             println!("{} removed; {} wasn't touched.", r.site.domain, r.site.folder.display());
             if r.all_removed {

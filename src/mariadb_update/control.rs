@@ -24,6 +24,10 @@ const START_TIMEOUT: Duration = Duration::from_secs(120);
 /// forced after this.
 const STOP_TIMEOUT: Duration = Duration::from_secs(300);
 const SERVICE_TIMEOUT: Duration = Duration::from_secs(300);
+/// While the service reports it's still stopping or starting: the switch's
+/// slow shutdown (`innodb_fast_shutdown = 0`) purges and merges everything
+/// first, which on a large database outlasts `SERVICE_TIMEOUT`.
+const SERVICE_PENDING_LIMIT: Duration = Duration::from_secs(60 * 60);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DbInstance {
@@ -253,13 +257,13 @@ impl DbControl for ServiceMariaDb {
     fn start(&self) -> Result<()> {
         crate::elevation::require_elevated("Starting MariaDB")?;
         let _ = crate::platform::command("sc.exe").args(["start", &self.name]).status();
-        crate::services::wait_for_service_state(&self.name, true, SERVICE_TIMEOUT)
+        crate::services::wait_for_service_state_patiently(&self.name, true, SERVICE_TIMEOUT, SERVICE_PENDING_LIMIT)
     }
 
     fn stop(&self) -> Result<()> {
         crate::elevation::require_elevated("Stopping MariaDB")?;
         let _ = crate::platform::command("sc.exe").args(["stop", &self.name]).status();
-        crate::services::wait_for_service_state(&self.name, false, SERVICE_TIMEOUT)
+        crate::services::wait_for_service_state_patiently(&self.name, false, SERVICE_TIMEOUT, SERVICE_PENDING_LIMIT)
     }
 
     fn is_running(&self) -> bool {

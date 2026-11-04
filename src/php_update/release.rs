@@ -136,6 +136,9 @@ pub fn parse_sha256sum(text: &str) -> BTreeMap<String, String> {
 
 fn http_get_text(url: &str) -> Result<String> {
     let client = reqwest::blocking::Client::builder()
+        // Release lists and hashes vouch for downloads: never over HTTP,
+        // redirects included.
+        .https_only(true)
         .timeout(std::time::Duration::from_secs(30))
         .build()
         .map_err(|e| MigrateError::Other(e.to_string()))?;

@@ -264,6 +264,12 @@ fn state_matches(sc_query_output: &str, want_running: bool) -> bool {
     sc_query_output.to_uppercase().contains(target)
 }
 
+/// The service is still on its way to the state `state_matches` waits for.
+fn state_pending(sc_query_output: &str, want_running: bool) -> bool {
+    let pending = if want_running { "START_PENDING" } else { "STOP_PENDING" };
+    sc_query_output.to_uppercase().contains(pending)
+}
+
 /// True if `tasklist` output lists `image_name` as a running process.
 /// Split out from `mysqld_process_running` so it's testable without a real
 /// `tasklist.exe` call.
@@ -586,13 +592,32 @@ pub fn wait_for_production_mariadb_quiescence(
 /// the production tree out from under a service that might still be
 /// running).
 pub fn wait_for_service_state(name: &str, want_running: bool, timeout: Duration) -> Result<()> {
+    wait_for_service_state_patiently(name, want_running, timeout, timeout)
+}
+
+/// `wait_for_service_state`, but while the service reports it's on its way
+/// (`STOP_PENDING` or `START_PENDING`) it gets up to `pending_limit`: a
+/// MariaDB slow shutdown, or crash recovery on start, can take far longer
+/// than `timeout` on a large database. Any other state still fails at
+/// `timeout`.
+pub fn wait_for_service_state_patiently(name: &str, want_running: bool, timeout: Duration, pending_limit: Duration) -> Result<()> {
     let start = Instant::now();
+    let mut reported = start;
     loop {
-        if let Ok(out) = run_sc(&["query", name]) {
-            if state_matches(&out, want_running) {
-                return Ok(());
-            }
+        let out = run_sc(&["query", name]).ok();
+        if out.as_deref().is_some_and(|o| state_matches(o, want_running)) {
+            return Ok(());
         }
+        let pending = out.as_deref().is_some_and(|o| state_pending(o, want_running));
+        if pending && reported.elapsed() >= Duration::from_secs(30) {
+            reported = Instant::now();
+            crate::jobs::report_progress(&format!(
+                "Still waiting for {name} to {} ({} s so far; on a large database this can take a while)",
+                if want_running { "start" } else { "stop" },
+                start.elapsed().as_secs()
+            ));
+        }
+        let timeout = if pending { pending_limit.max(timeout) } else { timeout };
         if start.elapsed() >= timeout {
             let target = if want_running { "RUNNING" } else { "STOPPED" };
             return Err(MigrateError::Other(format!(
@@ -844,6 +869,16 @@ mod tests {
     // Verbatim shape of real `sc query <name>` output.
     const RUNNING_OUTPUT: &str = "SERVICE_NAME: Apache2.4\r\n        TYPE               : 10  WIN32_OWN_PROCESS\r\n        STATE              : 4  RUNNING\r\n                                (STOPPABLE, NOT_PAUSABLE, ACCEPTS_SHUTDOWN)\r\n";
     const STOPPED_OUTPUT: &str = "SERVICE_NAME: mysql\r\n        TYPE               : 10  WIN32_OWN_PROCESS\r\n        STATE              : 1  STOPPED\r\n";
+
+    #[test]
+    fn a_service_on_its_way_counts_as_pending_only_towards_that_state() {
+        let stopping = "SERVICE_NAME: mysql\r\n        STATE              : 3  STOP_PENDING\r\n";
+        let starting = "SERVICE_NAME: mysql\r\n        STATE              : 2  START_PENDING\r\n";
+        assert!(state_pending(stopping, false) && !state_pending(stopping, true));
+        assert!(state_pending(starting, true) && !state_pending(starting, false));
+        assert!(!state_matches(stopping, false), "stop pending isn't stopped");
+        assert!(!state_pending(RUNNING_OUTPUT, false) && !state_pending(STOPPED_OUTPUT, true));
+    }
 
     #[test]
     fn state_matches_detects_running() {

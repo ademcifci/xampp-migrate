@@ -239,8 +239,20 @@ fn log_len(log: &Path) -> u64 {
     std::fs::metadata(log).map(|m| m.len()).unwrap_or(0)
 }
 
+/// What the log gained since `from`, read from there (a long-lived log can
+/// be gigabytes) and capped: one restart writes far less than this.
 fn log_since(log: &Path, from: u64) -> String {
-    std::fs::read(log).ok().map(|b| String::from_utf8_lossy(&b[(from as usize).min(b.len())..]).into_owned()).unwrap_or_default()
+    use std::io::{Read, Seek, SeekFrom};
+    const LIMIT: u64 = 16 << 20;
+    let mut bytes = Vec::new();
+    let read = std::fs::File::open(log).and_then(|mut file| {
+        file.seek(SeekFrom::Start(from.min(file.metadata()?.len())))?;
+        file.take(LIMIT).read_to_end(&mut bytes)
+    });
+    match read {
+        Ok(_) => String::from_utf8_lossy(&bytes).into_owned(),
+        Err(_) => String::new(),
+    }
 }
 
 /// The prepared build must have passed prepare, be for this install, and have
@@ -402,6 +414,9 @@ pub fn run_switch(opts: SwitchOptions) -> Result<SwitchReport> {
         switched_at: None,
         updated_at: Utc::now(),
     };
+    // A rolled-back switch that wasn't finalized: keep its record (and where
+    // its failed copy is) instead of overwriting it.
+    component_swap::archive_history(&work, &journal_path(&work)).map_err(cleanup_incoming)?;
     journal.save(&work)?;
 
     let mut version_after = None;
@@ -534,15 +549,42 @@ pub fn run_switch(opts: SwitchOptions) -> Result<SwitchReport> {
 }
 
 /// Puts the previous MariaDB, with its original data, back, whatever step the
-/// journal reached. The new folder is kept as `mysql-failed-<time>`.
+/// journal reached. The new folder is kept as `mysql-failed-<time>`. Never
+/// cancellable: stopping between its renames is worse than finishing.
 fn rollback_journal(journal: &mut SwitchJournal, work: &Path, control: &dyn DbControl) -> Result<()> {
-    rollback_with(journal, work, control, &|root| super::installed_version(root).map(|v| v.to_string()))
+    crate::jobs::uncancellable(|| rollback_with(journal, work, control, &|mysql| super::folder_version(mysql).map(|v| v.to_string())))
 }
 
-/// `rollback_journal` with the version check passed in (tests can't run mysqld).
+/// The folder a rollback will run: the retained copy, or (when it's already
+/// back, or the swap never happened) the live one. Checked before anything
+/// is stopped, so a rollback that can't finish leaves the server running.
+fn verify_rollback_source(journal: &SwitchJournal, version_of: &dyn Fn(&Path) -> Option<String>) -> Result<()> {
+    let source = if journal.previous_dir.exists() { journal.previous_dir.clone() } else { journal.xampp_root.join("mysql") };
+    if !source.join("bin").join("mysqld.exe").is_file() || !source.join("data").is_dir() {
+        return Err(MigrateError::GateBlocked(format!(
+            "{} has no mysqld.exe or data folder, so there's nothing safe to roll back to; nothing was stopped. \
+             Put the previous MariaDB back by hand from {}",
+            source.display(),
+            journal.previous_dir.display()
+        )));
+    }
+    let version = version_of(&source).unwrap_or_default();
+    if version != journal.from_version {
+        return Err(MigrateError::GateBlocked(format!(
+            "{} reports MariaDB {version}, not {}; nothing was stopped. Check it by hand",
+            source.display(),
+            journal.from_version
+        )));
+    }
+    Ok(())
+}
+
+/// `rollback_journal` with the version check passed in (tests can't run
+/// mysqld). `version_of` takes a MariaDB folder (`<dir>\bin\mysqld.exe`).
 fn rollback_with(journal: &mut SwitchJournal, work: &Path, control: &dyn DbControl, version_of: &dyn Fn(&Path) -> Option<String>) -> Result<()> {
     let root = journal.xampp_root.clone();
     let mysql = root.join("mysql");
+    verify_rollback_source(journal, version_of)?;
     crate::jobs::report_progress("Rolling back: stopping MariaDB");
     // Not running is fine: it may have failed to start.
     let _ = control.stop();
@@ -566,7 +608,7 @@ fn rollback_with(journal: &mut SwitchJournal, work: &Path, control: &dyn DbContr
             journal.previous_dir.display()
         )));
     }
-    let back = version_of(&root).unwrap_or_default();
+    let back = version_of(&mysql).unwrap_or_default();
     if back != journal.from_version {
         return Err(MigrateError::GateBlocked(format!("after rolling back, mysqld reports {back}, not {}; check {} by hand", journal.from_version, mysql.display())));
     }
@@ -829,22 +871,24 @@ fn finalize_with_version(
     };
     let mut deleted = Vec::new();
     let mut kept = Vec::new();
+    let mut set_aside = None;
     if let Some(dir) = old.filter(|d| d.exists()) {
         let inside = dir.parent().is_some_and(|p| crate::safety_io::normalized(p).ok() == crate::safety_io::normalized(&root).ok());
         let name = dir.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
         let ours = name.starts_with(PREVIOUS_PREFIX) || name.starts_with(FAILED_PREFIX);
         if delete_old && inside && ours {
-            crate::jobs::report_progress(&format!("Deleting {}", dir.display()));
-            std::fs::remove_dir_all(&dir)?;
+            set_aside = Some(component_swap::set_aside_for_deletion(&dir)?);
             deleted.push(dir);
         } else {
             kept.push(dir);
         }
     }
     let reports = work.join("reports");
-    std::fs::create_dir_all(&reports)?;
     let archived = reports.join(format!("mariadb-update-journal-{}-{:016x}.json", Utc::now().format("%Y%m%d-%H%M%S%.9f"), rand::random::<u64>()));
-    std::fs::rename(journal_path(&work), &archived)?;
+    component_swap::close_then_delete(set_aside, || {
+        std::fs::create_dir_all(&reports)?;
+        component_swap::rename_with_retry(&journal_path(&work), &archived, component_swap::JOURNAL_CLOSE_TIMEOUT)
+    })?;
     Ok(FinalizeReport { deleted, kept, journal_archived_to: archived })
 }
 
@@ -858,6 +902,9 @@ pub struct UpdateStatus {
     /// Days since the switch, for the reminder that rolling back loses writes
     /// (plan Q4).
     pub days_since_switch: Option<i64>,
+    /// A rolled-back switch not finalized yet, so the app can offer to
+    /// finalize it (deleting or keeping its failed copy).
+    pub rolled_back: Option<SwitchJournal>,
     pub error: Option<String>,
 }
 
@@ -872,13 +919,15 @@ pub fn status(xampp_root: Option<&Path>, work_root: &Path) -> UpdateStatus {
                 previous_dirs: Vec::new(),
                 ready_versions: Vec::new(),
                 days_since_switch: None,
+                rolled_back: None,
                 error: Some(e.to_string()),
             };
         }
     };
-    let (journal, error) = match load_journal(work_root) {
-        Ok(journal) => (journal.filter(SwitchJournal::is_open), None),
-        Err(e) => (None, Some(e.to_string())),
+    let (journal, rolled_back, error) = match load_journal(work_root) {
+        Ok(Some(journal)) if journal.is_open() => (Some(journal), None, None),
+        Ok(closed) => (None, closed, None),
+        Err(e) => (None, None, Some(e.to_string())),
     };
     let ready_versions = super::release::load_pinned(work_root)
         .into_iter()
@@ -889,6 +938,7 @@ pub fn status(xampp_root: Option<&Path>, work_root: &Path) -> UpdateStatus {
         installed_version: super::installed_version(&root).map(|v| v.to_string()),
         days_since_switch: journal.as_ref().and_then(|j| j.switched_at).map(|t| (Utc::now() - t).num_days()),
         previous_dirs: component_swap::previous_dirs(&root, PREVIOUS_PREFIX).unwrap_or_default(),
+        rolled_back,
         error,
         journal,
         ready_versions,

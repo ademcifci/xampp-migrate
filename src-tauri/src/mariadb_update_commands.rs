@@ -25,7 +25,12 @@ pub async fn mariadb_check(state: State<'_, AppState>) -> Result<inventory::Chec
 pub async fn mariadb_status(state: State<'_, AppState>) -> Result<switch::UpdateStatus, String> {
     let work = state.work_root();
     // An open update is shown even if the saved XAMPP folder changed since.
-    let root = install_root(&state, &work)?;
+    // An unreadable journal is for the status to report (`error`), not a
+    // reason to fail: the app must still offer recovery.
+    let root = match switch::load_journal(&work) {
+        Ok(Some(j)) if j.is_open() => j.xampp_root,
+        _ => explicit_xampp_root_setting(&state)?,
+    };
     tauri::async_runtime::spawn_blocking(move || switch::status(Some(&root), &work))
         .await
         .map_err(|e| e.to_string())

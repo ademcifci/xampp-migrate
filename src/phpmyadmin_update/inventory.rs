@@ -159,6 +159,9 @@ pub fn inspect(root: &Path, website_php: Option<&str>) -> Result<CheckReport> {
             "config.inc.php is missing or unreadable; no configuration values were logged.",
         ),
     }
+    if let Some(message) = crate::component_swap::leftover_warning(root) {
+        report.add(Level::Warning, message);
+    }
     report.add(Level::Info, "Database login, configuration-storage tables, release-file integrity and phpMyAdmin page loading have not been checked. This inspection issues no database commands and changes no configuration.");
     report.configuration_supported = !report
         .findings

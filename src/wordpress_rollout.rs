@@ -23,24 +23,6 @@ pub struct RolloutCatalog {
     pub sites: BTreeMap<String, RolloutSiteSpec>,
 }
 
-/// The real default catalog lives in a local, gitignored seed file
-/// (`wordpress-rollout-catalog.default.json`, embedded at compile time via
-/// `include_str!`) so this machine's actual site/database/user names never
-/// land in tracked source. `build.rs` seeds an empty placeholder for that
-/// file when it's missing (e.g. right after a fresh clone), so the
-/// `include_str!` below always has something to compile against. If the
-/// seed is empty or malformed, this falls back to an empty catalog at
-/// runtime rather than panicking — `wordpress init-catalog` then just writes
-/// an empty template to fill in by hand.
-impl Default for RolloutCatalog {
-    fn default() -> Self {
-        const SEED: &str = include_str!("wordpress-rollout-catalog.default.json");
-        serde_json::from_str(SEED).unwrap_or_else(|_| RolloutCatalog {
-            sites: BTreeMap::new(),
-        })
-    }
-}
-
 /// Identifiers that flow into generated SQL (`sql_literal`/`mysql_account`)
 /// or PHP (`replace_define_value`) are restricted to a safe charset. This
 /// is a defense-in-depth check, not the only escaping: it protects a
@@ -226,9 +208,8 @@ pub fn rollout_readiness(
     root_password: Option<&str>,
 ) -> Result<Vec<ReadinessRow>> {
     let catalog = load_catalog(work_root);
-    // A fresh clone's catalog is empty by design (see RolloutCatalog's
-    // Default impl) until `wordpress init-catalog` is run and the result
-    // edited by hand. Sweeping an empty catalog with no --site filter used
+    // A new work folder's catalog is empty by design until `wordpress
+    // init-catalog` is run and the result edited by hand. Sweeping an empty catalog with no --site filter used
     // to silently return zero rows — indistinguishable from "all sites
     // ready" at a glance — rather than telling the operator there's
     // nothing to check yet.

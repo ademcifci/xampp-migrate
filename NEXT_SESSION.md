@@ -364,7 +364,7 @@ Checks: workspace tests (outside the sandbox), Clippy, UI build, UI smoke tests 
 
 ## Local HTTPS (fourth mode, added 2026-10-31)
 
-Built and tried on a stock-XAMPP test instance (`test-instance create --ssl-port 8443`, then `https apply --no-trust --approve` and `https remove --approve`). **Next on the VM:** apply for real (the Apache service; Windows' Trusted Root dialog; a browser showing the padlock), "every account" as administrator, Firefox, then remove. Details and open items: [LOCAL_HTTPS_PLAN.md](docs/LOCAL_HTTPS_PLAN.md) §6–7.
+Built and tried on a stock-XAMPP test instance (`test-instance create --ssl-port 8443`, then `https apply --no-trust --approve --confirm-root <instance folder>` and `https remove --approve --confirm-root <instance folder>`). **Next on the VM:** apply for real (the Apache service; Windows' Trusted Root dialog; a browser showing the padlock), "every account" as administrator, Firefox, then remove. Details and open items: [LOCAL_HTTPS_PLAN.md](docs/LOCAL_HTTPS_PLAN.md) §6–7.
 
 - **Don't add test certificates to this machine's Trusted Root.** Tests use a private store; end-to-end runs here use `--no-trust`.
 - Browsers refuse `*.localhost`-style wildcards (one-word parent); the tool refuses them too.
@@ -372,7 +372,7 @@ Built and tried on a stock-XAMPP test instance (`test-instance create --ssl-port
 
 ## Local domains (fifth mode, added 2026-10-31)
 
-Built and tried on the same stock-XAMPP test instance with a scratch hosts file (`sites add --hosts-file <file>`). **Never write this machine's real hosts file in tests.** Next on the VM: add and remove for real, with and without HTTPS, and a WordPress folder. Details: [LOCAL_DOMAINS_PLAN.md](docs/LOCAL_DOMAINS_PLAN.md).
+Built and tried on the same stock-XAMPP test instance with a scratch hosts file (`sites add --hosts-file <file> --approve --confirm-root <instance folder>`). **Never write this machine's real hosts file in tests.** Next on the VM: add and remove for real, with and without HTTPS, and a WordPress folder. Details: [LOCAL_DOMAINS_PLAN.md](docs/LOCAL_DOMAINS_PLAN.md).
 
 ## Next modes: MariaDB-only and phpMyAdmin updates (planned 2026-10-31)
 

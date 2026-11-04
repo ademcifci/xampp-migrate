@@ -177,6 +177,9 @@ pub fn run_php_check(xampp_root: Option<&Path>, work_root: &Path) -> Result<PhpC
         update_supported: false,
     };
     report.findings = findings(&report, today);
+    if let Some(message) = crate::component_swap::leftover_warning(&report.xampp_root) {
+        report.findings.push(PhpFinding { level: FindingLevel::Warning, message });
+    }
     report.update_supported = !report
         .findings
         .iter()

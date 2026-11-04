@@ -32,6 +32,8 @@ pub struct DiscoveredRelease {
 
 pub fn fetch_available_versions() -> Result<Vec<DiscoveredRelease>> {
     let client = reqwest::blocking::Client::builder()
+        // The feed's MD5 checks the download, so it must not come over HTTP.
+        .https_only(true)
         .redirect(reqwest::redirect::Policy::limited(10))
         .timeout(Duration::from_secs(30))
         .build()

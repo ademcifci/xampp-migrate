@@ -30,9 +30,74 @@ impl JobControl {
     }
 }
 
+/// What the second Ctrl+C does: end the process, unless a step past a point
+/// of no return is running.
+#[derive(Debug, PartialEq, Eq)]
+enum ConsoleBreak {
+    StopAtSafePoint,
+    EndNow,
+    StillFinishing,
+}
+
+fn console_break(already_asked: bool, no_return_running: bool) -> ConsoleBreak {
+    match (already_asked, no_return_running) {
+        (false, _) => ConsoleBreak::StopAtSafePoint,
+        (true, false) => ConsoleBreak::EndNow,
+        (true, true) => ConsoleBreak::StillFinishing,
+    }
+}
+
+/// The CLI's job: Ctrl+C (and Ctrl+Break) asks it to cancel, as the app's
+/// Cancel does, instead of ending the process. It then stops at its next
+/// cancellation point, and steps past a point of no return finish first.
+/// Pressing it again ends the process at once, as Ctrl+C used to, except
+/// during those steps. Closing the console window can't be caught this way.
+#[cfg(windows)]
+pub fn console_job() -> JobControl {
+    use windows_sys::Win32::System::Console::{SetConsoleCtrlHandler, CTRL_BREAK_EVENT, CTRL_C_EVENT};
+    static FLAG: std::sync::OnceLock<Arc<AtomicBool>> = std::sync::OnceLock::new();
+    unsafe extern "system" fn handler(event: u32) -> windows_sys::core::BOOL {
+        if event != CTRL_C_EVENT && event != CTRL_BREAK_EVENT {
+            return 0;
+        }
+        let Some(flag) = FLAG.get() else { return 0 };
+        let asked = flag.swap(true, Ordering::SeqCst);
+        match console_break(asked, NO_RETURN_DEPTH.load(Ordering::SeqCst) > 0) {
+            ConsoleBreak::StopAtSafePoint => {
+                eprintln!(
+                    "\nStopping at the next safe point. Steps that can't be stopped safely (once a service \
+                     is stopped or files are being swapped) finish first; the command then reports where it \
+                     stopped. Press Ctrl+C again to end it now."
+                );
+                1
+            }
+            ConsoleBreak::EndNow => {
+                eprintln!("\nEnding now.");
+                // Not handled: Windows' default handler ends the process.
+                0
+            }
+            ConsoleBreak::StillFinishing => {
+                eprintln!("\nA step that can't be stopped safely is running; it finishes first.");
+                1
+            }
+        }
+    }
+    let ctrl = JobControl::new(None);
+    if FLAG.set(ctrl.cancel_flag()).is_ok() {
+        // SAFETY: `handler` is a plain function valid for the process's life.
+        unsafe { SetConsoleCtrlHandler(Some(handler), 1) };
+    }
+    ctrl
+}
+
+#[cfg(not(windows))]
+pub fn console_job() -> JobControl {
+    JobControl::new(None)
+}
+
 // Thread-local rather than a parameter on every phase function: GUI jobs
-// each run on their own blocking worker thread, and the CLI never installs
-// one (Ctrl+C already ends the process), so the default is "no job".
+// each run on their own blocking worker thread, and the CLI installs
+// `console_job` on its main thread, so the default is "no job".
 thread_local! {
     static CURRENT_JOB: RefCell<Option<JobControl>> = const { RefCell::new(None) };
     static UNCANCELLABLE_DEPTH: Cell<u32> = const { Cell::new(0) };
@@ -54,6 +119,10 @@ pub fn with_job<R>(ctrl: JobControl, f: impl FnOnce() -> R) -> R {
     f()
 }
 
+/// `uncancellable` sections running on any thread: the console handler runs
+/// on its own thread and can't see `UNCANCELLABLE_DEPTH`.
+static NO_RETURN_DEPTH: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 /// Runs `f` with cancellation ignored. For work past a point of no return
 /// (e.g. repopulating production after it was renamed away), where
 /// stopping halfway is worse than finishing.
@@ -62,9 +131,11 @@ pub fn uncancellable<R>(f: impl FnOnce() -> R) -> R {
     impl Drop for Exit {
         fn drop(&mut self) {
             UNCANCELLABLE_DEPTH.with(|d| d.set(d.get() - 1));
+            NO_RETURN_DEPTH.fetch_sub(1, Ordering::SeqCst);
         }
     }
     UNCANCELLABLE_DEPTH.with(|d| d.set(d.get() + 1));
+    NO_RETURN_DEPTH.fetch_add(1, Ordering::SeqCst);
     let _exit = Exit;
     f()
 }
@@ -152,13 +223,21 @@ pub(crate) fn run_streaming(command: &mut Command, mut input: Box<dyn std::io::R
 /// Downloads `url` to `dest` via `dest.part`, renamed into place only once
 /// complete, so an interrupted or cancelled download never leaves a
 /// truncated file at `dest` (which callers treat as already downloaded).
+/// HTTPS only, redirects included: a mirror can't hand the download to
+/// plain HTTP.
 pub fn download_file(url: &str, dest: &Path) -> Result<()> {
+    download(url, dest, true)
+}
+
+/// `download_file`, with plain HTTP allowed only for tests' local servers.
+fn download(url: &str, dest: &Path, https_only: bool) -> Result<()> {
     use std::io::{Read, Write};
 
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent)?;
     }
     let client = reqwest::blocking::Client::builder()
+        .https_only(https_only)
         .redirect(reqwest::redirect::Policy::limited(10))
         // The blocking client times the headers and then each body read on
         // its own, not the whole download: a large file over a slow link is
@@ -430,7 +509,7 @@ fn xampp_copy_exclusions(root: &Path) -> Result<Vec<PathBuf>> {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
         if ["php-previous-", "php-failed-", "php-incoming-", "mysql-previous-", "mysql-failed-", "mysql-incoming-",
-            "phpmyadmin-previous-", "phpmyadmin-failed-", "phpmyadmin-incoming-"]
+            "phpmyadmin-previous-", "phpmyadmin-failed-", "phpmyadmin-incoming-", crate::component_swap::DELETING_PREFIX]
             .iter().any(|prefix| name.starts_with(prefix)) {
             excluded.push(entry.path());
         }
@@ -639,12 +718,13 @@ mod tests {
     #[test]
     fn xampp_backups_exclude_component_remnants_without_excluding_site_subfolders() {
         let root = std::env::temp_dir().join(format!("xampp-copy-exclusions-{:016x}", rand::random::<u64>()));
+        let deleting = "xampp-toolbox-deleting-mysql-previous-10.4.32-0123456789abcdef";
         for rel in ["php-previous-8.2.12", "mysql-failed-10.11", "phpMyAdmin-previous-5.2.1", "mysql-incoming-11.8",
-            "htdocs/mysql-previous-site", "php", "mysql", "phpMyAdmin"] {
+            deleting, "htdocs/mysql-previous-site", "php", "mysql", "phpMyAdmin"] {
             std::fs::create_dir_all(root.join(rel)).unwrap();
         }
         let excluded = xampp_copy_exclusions(&root).unwrap();
-        for rel in ["mysql/data", "php-previous-8.2.12", "mysql-failed-10.11", "phpMyAdmin-previous-5.2.1", "mysql-incoming-11.8"] {
+        for rel in ["mysql/data", "php-previous-8.2.12", "mysql-failed-10.11", "phpMyAdmin-previous-5.2.1", "mysql-incoming-11.8", deleting] {
             assert!(excluded.contains(&root.join(rel)));
         }
         assert!(!excluded.contains(&root.join("htdocs/mysql-previous-site")));
@@ -793,6 +873,16 @@ mod tests {
     }
 
     #[test]
+    fn a_second_ctrl_c_ends_the_command_except_during_a_step_that_cant_stop() {
+        assert_eq!(console_break(false, false), ConsoleBreak::StopAtSafePoint);
+        assert_eq!(console_break(false, true), ConsoleBreak::StopAtSafePoint);
+        assert_eq!(console_break(true, false), ConsoleBreak::EndNow);
+        assert_eq!(console_break(true, true), ConsoleBreak::StillFinishing);
+        // Other tests run sections in parallel, so only "at least this one".
+        uncancellable(|| assert!(NO_RETURN_DEPTH.load(Ordering::SeqCst) > 0));
+    }
+
+    #[test]
     fn uncancellable_section_ignores_a_cancel_request() {
         with_job(cancelled_job(), || {
             assert!(cancel_requested());
@@ -863,9 +953,18 @@ mod tests {
     #[test]
     fn download_lands_at_dest_with_no_part_file_left() {
         let dest = temp_file_path("ok");
-        download_file(&serve_once(b"PK\x03\x04payload"), &dest).unwrap();
+        download(&serve_once(b"PK\x03\x04payload"), &dest, false).unwrap();
         assert_eq!(std::fs::read(&dest).unwrap(), b"PK\x03\x04payload");
         assert!(!dest.with_extension("zip.part").exists());
+        let _ = std::fs::remove_dir_all(dest.parent().unwrap());
+    }
+
+    #[test]
+    fn downloads_refuse_plain_http() {
+        let dest = temp_file_path("http");
+        // The local server would answer; the client refuses before asking.
+        assert!(download_file(&serve_once(b"PK\x03\x04payload"), &dest).is_err());
+        assert!(!dest.exists() && !dest.with_extension("zip.part").exists());
         let _ = std::fs::remove_dir_all(dest.parent().unwrap());
     }
 
@@ -873,7 +972,7 @@ mod tests {
     fn cancelled_download_leaves_neither_dest_nor_part_file() {
         let dest = temp_file_path("cancel");
         let url = serve_once(b"PK\x03\x04payload");
-        let result = with_job(cancelled_job(), || download_file(&url, &dest));
+        let result = with_job(cancelled_job(), || download(&url, &dest, false));
         assert!(matches!(result, Err(MigrateError::Cancelled)), "{result:?}");
         assert!(!dest.exists());
         assert!(!dest.with_extension("zip.part").exists());

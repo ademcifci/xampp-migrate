@@ -247,6 +247,12 @@ pub fn run_php_switch(opts: SwitchOptions) -> Result<SwitchReport> {
         started_at: Utc::now(),
         updated_at: Utc::now(),
     };
+    // A rolled-back switch that wasn't finalized: keep its record (and where
+    // its failed copy is) instead of overwriting it.
+    if let Err(e) = crate::component_swap::archive_history(work_root, &journal_path(work_root)) {
+        let _ = std::fs::remove_dir_all(&incoming);
+        return Err(e);
+    }
     // Persist the backup reference before any live mutation.
     if prepared.apache_config.before != prepared.apache_config.after {
         backup_config(&mut journal, work_root)?;
@@ -256,7 +262,9 @@ pub fn run_php_switch(opts: SwitchOptions) -> Result<SwitchReport> {
     crate::jobs::report_progress(&format!("Retaining the current PHP in {}", journal.previous_dir.display()));
     let mut website_php_after = None;
     let mut regressions = Vec::new();
-    let result = (|| -> Result<()> {
+    // Past the last cancellation point: from the stop on, the switch runs to
+    // the end or rolls back.
+    let result = crate::jobs::uncancellable(|| -> Result<()> {
         crate::jobs::report_progress(&format!("Stopping {}", control.describe()));
         control.stop()?;
         journal.set(work_root, SwitchStep::ApacheStopped)?;
@@ -301,12 +309,27 @@ pub fn run_php_switch(opts: SwitchOptions) -> Result<SwitchReport> {
             )));
         }
         Ok(())
-    })();
+    });
 
     let outcome = match result {
         Ok(()) => {
             journal.message = None;
-            journal.set(work_root, SwitchStep::Switched)?;
+            // The switch worked: a journal write failing now must not turn
+            // it into an error with no report.
+            let mut saved = false;
+            for _ in 0..3 {
+                if journal.set(work_root, SwitchStep::Switched).is_ok() {
+                    saved = true;
+                    break;
+                }
+            }
+            if !saved {
+                journal.message = Some(
+                    "The switch succeeded but the journal couldn't be updated; run php status before changing anything else."
+                        .to_string(),
+                );
+                let _ = journal.save(work_root);
+            }
             SwitchOutcome::Switched
         }
         Err(e) => {
@@ -525,8 +548,13 @@ fn verify_php_identity(dir: &Path, version: &str, expected_hash: Option<&str>) -
     Ok(())
 }
 
-/// Puts the previous PHP back, whatever step the journal reached.
+/// Puts the previous PHP back, whatever step the journal reached. Never
+/// cancellable: stopping between its renames is worse than finishing.
 fn rollback_journal(journal: &mut SwitchJournal, work_root: &Path, control: &dyn ApacheControl) -> Result<()> {
+    crate::jobs::uncancellable(|| rollback_steps(journal, work_root, control))
+}
+
+fn rollback_steps(journal: &mut SwitchJournal, work_root: &Path, control: &dyn ApacheControl) -> Result<()> {
     let root = journal.xampp_root.clone();
     let php = root.join("php");
     if journal.previous_dir.exists() {
@@ -651,6 +679,7 @@ pub fn finalize(
     };
     let mut deleted = Vec::new();
     let mut kept = Vec::new();
+    let mut set_aside = None;
     if let Some(dir) = old.filter(|d| d.exists()) {
         let inside = dir.parent().is_some_and(|p| {
             crate::safety_io::normalized(p).ok() == crate::safety_io::normalized(&root).ok()
@@ -658,17 +687,20 @@ pub fn finalize(
         let name = dir.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
         let ours = name.starts_with(PREVIOUS_PREFIX) || name.starts_with("php-failed-");
         if delete_old && inside && ours {
-            std::fs::remove_dir_all(&dir)?;
+            set_aside = Some(crate::component_swap::set_aside_for_deletion(&dir)?);
             deleted.push(dir);
         } else {
             kept.push(dir);
         }
     }
     let reports = work_root.join("reports");
-    std::fs::create_dir_all(&reports)?;
     let archived = reports.join(format!("php-update-journal-{}-{:016x}.json", Utc::now().format("%Y%m%d-%H%M%S%.9f"), rand::random::<u64>()));
-    std::fs::rename(journal_path(work_root), &archived)?;
-    let _ = std::fs::remove_dir_all(work_root.join(BACKUP_DIR));
+    crate::component_swap::close_then_delete(set_aside, || {
+        std::fs::create_dir_all(&reports)?;
+        crate::component_swap::rename_with_retry(&journal_path(work_root), &archived, crate::component_swap::JOURNAL_CLOSE_TIMEOUT)?;
+        let _ = std::fs::remove_dir_all(work_root.join(BACKUP_DIR));
+        Ok(())
+    })?;
     Ok(FinalizeReport {
         deleted,
         kept,
@@ -841,6 +873,50 @@ mod tests {
         assert_eq!(std::fs::read_to_string(retained.join("php.exe")).unwrap(), "older retained PHP");
         assert_eq!(std::fs::read_to_string(first.previous_dir.join("php.exe")).unwrap(), "old PHP");
         assert_eq!(std::fs::read_to_string(f.root.join("php/php.exe")).unwrap(), "new PHP");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn finalize_never_leaves_a_half_deleted_copy_under_an_open_journal() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let f = RecoveryFixture::new();
+        let mut journal = f.journal(SwitchStep::Switched);
+        f.swap_without_recording(&journal);
+        journal.save(&f.work).unwrap();
+        let typed = f.root.to_string_lossy().into_owned();
+        // A scanner holding a file: the folder can't be set aside, so the
+        // journal stays open and the retained copy stays whole.
+        let held = std::fs::OpenOptions::new().read(true).share_mode(1).open(journal.previous_dir.join("php.exe")).unwrap();
+        assert!(finalize(Some(&f.root), &f.work, Some(&typed), true, true).is_err());
+        assert!(journal_path(&f.work).exists());
+        assert_eq!(std::fs::read_to_string(journal.previous_dir.join("php.exe")).unwrap(), "old PHP");
+        drop(held);
+        let report = finalize(Some(&f.root), &f.work, Some(&typed), true, true).unwrap();
+        assert_eq!(report.deleted, vec![journal.previous_dir.clone()]);
+        assert!(!journal.previous_dir.exists() && !journal_path(&f.work).exists());
+        assert!(crate::component_swap::leftover_dirs(&f.root).is_empty(), "set-aside folder left behind");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_journal_that_wont_close_keeps_the_previous_php_for_rollback() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let f = RecoveryFixture::new();
+        let mut journal = f.journal(SwitchStep::Switched);
+        f.swap_without_recording(&journal);
+        journal.save(&f.work).unwrap();
+        let typed = f.root.to_string_lossy().into_owned();
+        // A scanner holding the journal: it can't be archived, so finalize
+        // fails and the retained copy must be back where the journal says.
+        let held = std::fs::OpenOptions::new().read(true).share_mode(1).open(journal_path(&f.work)).unwrap();
+        let error = finalize(Some(&f.root), &f.work, Some(&typed), true, true).unwrap_err().to_string();
+        drop(held);
+        assert!(!error.contains("by hand"), "{error}");
+        assert_eq!(load_journal(&f.work).unwrap().unwrap().step, SwitchStep::Switched);
+        assert_eq!(std::fs::read_to_string(journal.previous_dir.join("php.exe")).unwrap(), "old PHP");
+        assert!(crate::component_swap::leftover_dirs(&f.root).is_empty());
+        let report = finalize(Some(&f.root), &f.work, Some(&typed), true, true).unwrap();
+        assert_eq!(report.deleted, vec![journal.previous_dir.clone()]);
     }
 
     #[test]

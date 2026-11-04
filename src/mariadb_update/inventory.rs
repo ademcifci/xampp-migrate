@@ -354,6 +354,9 @@ impl CheckReport {
             }
             self.leftovers = leftovers;
         }
+        if let Some(message) = crate::component_swap::leftover_warning(root) {
+            self.add(Level::Warning, message);
+        }
         let Ok(entries) = std::fs::read_dir(root.join("mysql")) else { return };
         let mut extra: Vec<ExtraItem> = entries
             .flatten()

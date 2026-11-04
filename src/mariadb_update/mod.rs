@@ -62,7 +62,13 @@ pub fn version_reported_matches_target(expected: &str, reported: &str) -> bool {
 /// `mysqld --no-defaults --version` under `<root>\mysql\bin`. Starts no server
 /// and reads no option file.
 pub fn read_banner(root: &Path) -> Option<String> {
-    crate::platform::command(root.join("mysql").join("bin").join("mysqld.exe"))
+    read_folder_banner(&root.join("mysql"))
+}
+
+/// `read_banner` for a MariaDB folder wherever it is (its own `bin`), such as
+/// a retained `mysql-previous-*` copy.
+fn read_folder_banner(mysql: &Path) -> Option<String> {
+    crate::platform::command(mysql.join("bin").join("mysqld.exe"))
         .args(["--no-defaults", "--version"])
         .output()
         .ok()
@@ -71,7 +77,13 @@ pub fn read_banner(root: &Path) -> Option<String> {
 }
 
 pub fn installed_version(root: &Path) -> Option<MariaDbVersion> {
-    match parse_banner(&read_banner(root)?)? {
+    folder_version(&root.join("mysql"))
+}
+
+/// The version of the MariaDB folder `mysql` (the install's `mysql`, or a
+/// retained copy next to it).
+pub fn folder_version(mysql: &Path) -> Option<MariaDbVersion> {
+    match parse_banner(&read_folder_banner(mysql)?)? {
         ServerBanner::MariaDb { version } => Some(version),
         ServerBanner::MySql { .. } => None,
     }

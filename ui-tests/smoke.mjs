@@ -1718,7 +1718,9 @@ async function testMariaDbUpdateFlow(browser) {
       case "component_versions": return { php: "8.2.12", mariadb: "10.4.32", phpmyadmin: "5.2.1" };
       case "mariadb_status": return {
         xampp_root: "D:\\xampp", installed_version: state.journal?.step === "switched" ? "10.11.19" : "10.4.32",
-        journal: state.journal ?? null, previous_dirs: [], ready_versions: [], days_since_switch: state.days ?? null, error: null,
+        journal: state.journal ?? null, previous_dirs: [], ready_versions: [], days_since_switch: state.days ?? null,
+        rolled_back: state.rolledBack ?? null,
+        error: state.unreadable ? "the MariaDB recovery journal (mariadb-update-journal.json) is unreadable" : null,
       };
       case "mariadb_check": return {
         installed_version: "10.4.32", support: { status: "end_of_life", line: "10.4", ended: "2024-06-18" }, support_recorded: "2026-10-31",
@@ -1894,6 +1896,34 @@ async function testMariaDbUpdateFlow(browser) {
   await reminder.waitForTimeout(300);
   check("after 7 days the rollback cost is pointed out", (await reminder.textContent("#mariadb-lifecycle-summary")).includes("9 days ago"));
   await reminder.close();
+
+  const undone = await browser.newPage({ viewport: { width: 1000, height: 900 } });
+  await withMockedTauri(undone, handler, { rolledBack: { xampp_root: "D:\\xampp", from_version: "10.4.32", to_version: "10.11.19", previous_dir: "D:\\xampp\\mysql-previous-10.4.32", failed_dir: "D:\\xampp\\mysql-failed-10.11.19-20261031", backup_dir: null, step: "rolled_back", message: null, switched_at: "2026-10-31T12:00:00Z" } });
+  await undone.goto(BASE_URL, { waitUntil: "networkidle" });
+  await undone.waitForTimeout(300);
+  const promptedUndone = await undone.evaluate(() =>
+    (window.__invokeLog || []).some((c) => c.cmd === "plugin:dialog|message" && c.args?.title === "Resume MariaDB update?"));
+  check("a rolled-back update isn't offered as one to resume", !promptedUndone);
+  await undone.click("#mode-parts");
+  await undone.waitForTimeout(150);
+  await undone.click("#mode-mariadb");
+  await undone.waitForTimeout(300);
+  check("a rolled-back update offers finalize for its failed copy, not rollback or new versions",
+    (await undone.textContent("#mariadb-lifecycle-text")).includes("mysql-failed-10.11.19-20261031")
+      && await undone.isVisible("#mariadb-finalize-block") && await undone.isHidden("#mariadb-rollback-block")
+      && await undone.isHidden("#mariadb-versions"));
+  await undone.close();
+
+  const unreadable = await browser.newPage({ viewport: { width: 1000, height: 900 } });
+  await withMockedTauri(unreadable, handler, { unreadable: true });
+  await unreadable.goto(BASE_URL, { waitUntil: "networkidle" });
+  await unreadable.waitForTimeout(300);
+  const offeredUnreadable = await unreadable.evaluate(() =>
+    (window.__invokeLog || []).some((c) => c.cmd === "plugin:dialog|message" && c.args?.title === "Resume MariaDB update?"));
+  check("an unreadable MariaDB journal is offered on launch", offeredUnreadable && await unreadable.isVisible("#mariadb-app"));
+  check("an unreadable MariaDB journal is shown, with no new versions offered",
+    (await unreadable.textContent("#mariadb-error")).includes("unreadable") && await unreadable.isHidden("#mariadb-versions"));
+  await unreadable.close();
 }
 
 async function testComponentChooserAndPhpMyAdmin(browser) {
@@ -2396,7 +2426,9 @@ async function phpUpdateMock(cmd, args, state) {
       return null;
     case "php_update_status":
       return {
-        xampp_root: "D:\\xampp", error: null, test_instance: false,
+        xampp_root: "D:\\xampp", test_instance: false,
+        error: state.unreadable ? "the PHP recovery journal (php-update-journal.json) is unreadable" : null,
+        journal_unreadable: !!state.unreadable,
         current_version: state.journal?.step === "switched" ? "8.2.35-1" : "8.2.12",
         previous_dir: state.previousDir ?? "D:\\xampp\\php-previous-8.2.12", journal: state.journal ?? null,
         ready_to_switch: state.ready ?? [],
@@ -2705,6 +2737,19 @@ async function testPhpUpdateStopsAndRecovery(browser) {
   check("rollback offered", await page.isVisible("#php-rollback-section"));
   check("not administrator: restart offered for rollback", await page.isVisible("#php-rollback-admin"));
   check("no finalize until rolled back", await page.isHidden("#php-finalize-section"));
+  await page.close();
+
+  page = await browser.newPage({ viewport: { width: 1000, height: 900 } });
+  page.on("pageerror", (err) => console.log("  [pageerror]", err.message));
+  await withMockedTauri(page, phpUpdateMock, { unreadable: true });
+  await page.goto(BASE_URL, { waitUntil: "networkidle" });
+  await page.waitForFunction(() => {
+    const app = document.getElementById("php-app");
+    return app && !app.hidden;
+  }, { timeout: 10000 });
+  check("an unreadable PHP journal is offered on launch", await page.isVisible("#php-app"));
+  await page.waitForTimeout(300);
+  check("an unreadable PHP journal is shown", (await page.textContent("#php-error")).includes("unreadable"));
   await page.close();
 }
 

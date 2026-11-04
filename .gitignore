@@ -46,7 +46,7 @@ Thumbs.db
 /migration-plan.json
 /wordpress-rollout-catalog.json
 
-# --- Personal data embedded at build time via include_str! (see wordpress_rollout.rs) ---
+# --- Personal data: an old local catalog seed, no longer built in; keep it out of git ---
 /src/wordpress-rollout-catalog.default.json
 
 # --- Downloaded / built artifacts ---

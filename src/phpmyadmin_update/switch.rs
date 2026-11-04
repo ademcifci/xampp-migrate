@@ -427,6 +427,12 @@ fn restore(journal: &mut Journal, work: &Path) -> Result<()> {
     journal.set(work, Step::RolledBack)
 }
 fn remove_owned_tree(root: &Path, path: &Path) -> Result<()> {
+    check_owned_tree(root, path)?;
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}
+/// Only a real folder directly inside XAMPP, with no links in it, may be deleted.
+fn check_owned_tree(root: &Path, path: &Path) -> Result<()> {
     reject_reparse(path)?;
     if crate::safety_io::normalized(path)?.parent()
         != Some(crate::safety_io::normalized(root)?.as_path())
@@ -437,7 +443,6 @@ fn remove_owned_tree(root: &Path, path: &Path) -> Result<()> {
     }
     // The walk refuses reparse points before recursive deletion.
     FileInventory::capture(path)?;
-    std::fs::remove_dir_all(path)?;
     Ok(())
 }
 fn reject_reparse(path: &Path) -> Result<()> {
@@ -536,16 +541,19 @@ pub fn finalize(
         journal_archived_to: archived,
     };
     crate::jobs::uncancellable(|| -> Result<()> {
+        let mut set_aside = None;
         if old.exists() {
             if delete_old {
-                remove_owned_tree(root, &old)?;
+                check_owned_tree(root, &old)?;
+                set_aside = Some(crate::component_swap::set_aside_for_deletion(&old)?);
                 report.deleted.push(old);
             } else {
                 report.kept.push(old);
             }
         }
-        std::fs::remove_file(journal_path(work))?;
-        Ok(())
+        crate::component_swap::close_then_delete(set_aside, || {
+            crate::component_swap::remove_file_with_retry(&journal_path(work), crate::component_swap::JOURNAL_CLOSE_TIMEOUT)
+        })
     })?;
     Ok(report)
 }

@@ -14,14 +14,17 @@ pub fn ensure_windows() {
 /// PowerShell, httpd, robocopy…). The desktop app has no console, so
 /// Windows would otherwise open a console window for each one. With a
 /// console (the CLI, `tauri dev`), children share it as before, so their
-/// inherited output still shows.
+/// inherited output still shows, but in their own process group: Ctrl+C
+/// goes to this tool's handler (`jobs::console_job`), which stops them at a
+/// safe point, instead of killing robocopy or `mariadb-upgrade` mid-swap.
 pub fn command(program: impl AsRef<OsStr>) -> Command {
     let mut cmd = Command::new(program);
     #[cfg(windows)]
-    if !has_console() {
+    {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        cmd.creation_flags(if has_console() { CREATE_NEW_PROCESS_GROUP } else { CREATE_NO_WINDOW });
     }
     cmd
 }

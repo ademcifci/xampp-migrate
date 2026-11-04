@@ -206,17 +206,106 @@ pub fn authorize_retained_delete(root: &Path, typed: Option<&str>, allow: bool, 
     Ok(())
 }
 
+/// Prefix of a retained folder set aside for deletion at finalize. No
+/// component treats it as a retained copy to roll back to.
+pub const DELETING_PREFIX: &str = "xampp-toolbox-deleting-";
+
+/// Tests that hold a file to make a rename fail don't wait the full time.
+const SET_ASIDE_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 30 });
+
+/// A retained folder `set_aside_for_deletion` moved, and where it was.
+pub struct SetAside {
+    original: PathBuf,
+    doomed: PathBuf,
+}
+
+/// Renames a retained folder out of the way (one step, same folder) before
+/// finalize closes its journal, so a delete that stops part-way leaves a
+/// folder that's plainly scrap, not a half copy a rollback would use.
+pub fn set_aside_for_deletion(dir: &Path) -> Result<SetAside> {
+    let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let doomed = dir.with_file_name(format!("{DELETING_PREFIX}{name}-{:016x}", rand::random::<u64>()));
+    rename_with_retry(dir, &doomed, SET_ASIDE_TIMEOUT)?;
+    Ok(SetAside { original: dir.to_owned(), doomed })
+}
+
+/// Finalize's last step: `close` archives or removes the journal, then the
+/// set-aside folder is deleted. If `close` fails the folder goes back under
+/// its own name first, so the journal that's still open points at a whole
+/// copy again and a rollback can use it.
+pub fn close_then_delete(set_aside: Option<SetAside>, close: impl FnOnce() -> Result<()>) -> Result<()> {
+    if let Err(e) = close() {
+        if let Some(s) = set_aside {
+            if let Err(back) = rename_with_retry(&s.doomed, &s.original, SET_ASIDE_TIMEOUT) {
+                return Err(MigrateError::Other(format!(
+                    "{e}; the update is still open, but its previous folder couldn't be put back ({back}). \
+                     Rename {} to {} by hand before rolling back or finalizing",
+                    s.doomed.display(),
+                    s.original.display()
+                )));
+            }
+        }
+        return Err(e);
+    }
+    match set_aside {
+        Some(s) => delete_set_aside(&s.doomed),
+        None => Ok(()),
+    }
+}
+
+/// Folders a finalize set aside but couldn't delete. Nothing uses them; they
+/// can be deleted by hand.
+pub fn leftover_dirs(root: &Path) -> Vec<PathBuf> {
+    previous_dirs(root, DELETING_PREFIX).unwrap_or_default()
+}
+
+/// The checks' warning about `leftover_dirs`, if there are any.
+pub fn leftover_warning(root: &Path) -> Option<String> {
+    let dirs = leftover_dirs(root);
+    (!dirs.is_empty()).then(|| {
+        let names: Vec<String> = dirs.iter().map(|d| d.display().to_string()).collect();
+        format!(
+            "An earlier finalize couldn't finish deleting {}. Nothing uses it and backups leave it out; \
+             delete it by hand to free the space.",
+            names.join(", ")
+        )
+    })
+}
+
+/// Deletes a folder `set_aside_for_deletion` moved, once the journal is closed.
+fn delete_set_aside(doomed: &Path) -> Result<()> {
+    crate::jobs::report_progress(&format!("Deleting {}", doomed.display()));
+    std::fs::remove_dir_all(doomed).map_err(|e| {
+        MigrateError::Other(format!(
+            "the update is finalized, but the old folder could not be deleted completely ({e}); delete {} by hand",
+            doomed.display()
+        ))
+    })
+}
+
 pub fn save_journal<T: serde::Serialize>(path: &Path, journal: &T) -> Result<()> {
     crate::safety_io::atomic_write(path, &serde_json::to_vec_pretty(journal)?)?;
     Ok(())
 }
 
+/// How long closing a journal at finalize waits out a scanner holding it.
+pub const JOURNAL_CLOSE_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 10 });
+
 /// Folder renames can briefly fail while Apache holds a PHP file open.
 /// No cancellation here: the caller may already have moved the old tree.
 pub fn rename_with_retry(from: &Path, to: &Path, timeout: Duration) -> Result<()> {
+    retry_while_locked(timeout, || std::fs::rename(from, to))
+}
+
+/// `remove_file`, waiting out antivirus or the indexer holding the file.
+pub fn remove_file_with_retry(path: &Path, timeout: Duration) -> Result<()> {
+    retry_while_locked(timeout, || std::fs::remove_file(path))
+}
+
+fn retry_while_locked(timeout: Duration, mut op: impl FnMut() -> std::io::Result<()>) -> Result<()> {
     let start = Instant::now();
     loop {
-        match std::fs::rename(from, to) {
+        match op() {
             Ok(()) => return Ok(()),
             Err(e)
                 if (matches!(
@@ -281,6 +370,28 @@ mod tests {
         assert!(refused(Some("C:\\elsewhere"), true).contains("doesn't match"));
         assert!(refused(Some(&typed), false).contains("production-write authorization"));
         authorize_retained_delete(&root, Some(&typed), true, "PHP").unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_journal_that_wont_close_gets_its_previous_folder_back() {
+        let root = std::env::temp_dir().join(format!("xampp-set-aside-{:016x}", rand::random::<u64>()));
+        let previous = root.join("php-previous-8.2.12");
+        std::fs::create_dir_all(&previous).unwrap();
+        std::fs::write(previous.join("php.exe"), "old PHP").unwrap();
+
+        let set_aside = set_aside_for_deletion(&previous).unwrap();
+        assert!(!previous.exists());
+        assert_eq!(leftover_dirs(&root).len(), 1);
+        let failed = close_then_delete(Some(set_aside), || Err(MigrateError::Other("journal held".into())));
+        assert!(failed.unwrap_err().to_string().contains("journal held"));
+        assert_eq!(std::fs::read_to_string(previous.join("php.exe")).unwrap(), "old PHP");
+        assert!(leftover_dirs(&root).is_empty());
+
+        let set_aside = set_aside_for_deletion(&previous).unwrap();
+        close_then_delete(Some(set_aside), || Ok(())).unwrap();
+        assert!(!previous.exists());
+        assert!(leftover_dirs(&root).is_empty(), "the set-aside folder was deleted");
         std::fs::remove_dir_all(root).unwrap();
     }
 

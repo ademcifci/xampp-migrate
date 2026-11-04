@@ -111,7 +111,7 @@ impl Fixture {
     }
 
     fn rollback(&self, journal: &mut SwitchJournal, db: &FakeDb) -> Result<()> {
-        rollback_with(journal, &self.work, db, &|root| std::fs::read_to_string(root.join("mysql").join("VERSION")).ok())
+        rollback_with(journal, &self.work, db, &|mysql| std::fs::read_to_string(mysql.join("VERSION")).ok())
     }
 
     fn data(&self) -> String {
@@ -168,16 +168,35 @@ fn rollback_refuses_to_start_anything_it_cannot_verify() {
     let f = Fixture::new();
     let mut journal = f.journal(SwitchStep::NewInPlace);
     let db = FakeDb::default();
-    assert!(f.rollback(&mut journal, &db).unwrap_err().to_string().contains("put the previous MariaDB back by hand"));
-    assert_eq!(*db.calls.borrow(), ["stop"], "never started");
+    assert!(f.rollback(&mut journal, &db).unwrap_err().to_string().contains("Put the previous MariaDB back by hand"));
+    assert!(db.calls.borrow().is_empty(), "nothing stopped or started");
 
-    // A folder that reports the wrong version isn't started either.
+    // A healthy new server with no retained copy keeps running.
     f.mysql_folder("mysql", "10.11.19", "upgraded");
     let db = FakeDb::default();
     let mut journal = f.journal(SwitchStep::Switched);
     journal.previous_dir = f.root.join("mysql-previous-missing");
     assert!(f.rollback(&mut journal, &db).unwrap_err().to_string().contains("not 10.4.32"));
-    assert_eq!(*db.calls.borrow(), ["stop"]);
+    assert!(db.calls.borrow().is_empty(), "the live server was stopped");
+    assert_eq!(f.data(), "upgraded");
+}
+
+#[test]
+fn a_damaged_retained_copy_leaves_the_live_server_running_and_in_place() {
+    // As after a finalize delete that stopped part-way.
+    for damage in ["bin/mysqld.exe", "data", "VERSION"] {
+        let f = Fixture::new();
+        f.mysql_folder("mysql", "10.11.19", "upgraded");
+        f.mysql_folder("mysql-previous-10.4.32", "10.4.32", "original");
+        let damaged = f.root.join("mysql-previous-10.4.32").join(damage);
+        if damaged.is_dir() { std::fs::remove_dir_all(&damaged).unwrap() } else { std::fs::remove_file(&damaged).unwrap() }
+        let db = FakeDb::default();
+        let mut journal = f.journal(SwitchStep::Switched);
+        assert!(f.rollback(&mut journal, &db).is_err(), "{damage}");
+        assert!(db.calls.borrow().is_empty(), "{damage}: the live server was stopped");
+        assert_eq!(f.data(), "upgraded", "{damage}: the live folder was moved");
+        assert!(journal.failed_dir.is_none());
+    }
 }
 
 #[test]
@@ -386,4 +405,31 @@ fn unreadable_journal_is_reported_not_treated_as_no_update() {
     let finalized = finalize_with_version(Some(&f.root), &f.work, None, &|_| None).unwrap_err().to_string();
     assert!(finalized.contains("unreadable"), "{finalized}");
     assert_eq!(std::fs::read_to_string(journal_path(&f.work)).unwrap(), "invalid journal");
+}
+
+#[test]
+fn the_log_is_read_from_the_restart_offset() {
+    let f = Fixture::new();
+    let log = f.work.join("mysql_error.log");
+    std::fs::write(&log, "[ERROR] before the restart\n[Note] after\n").unwrap();
+    let from = "[ERROR] before the restart\n".len() as u64;
+    assert_eq!(log_since(&log, from), "[Note] after\n");
+    assert_eq!(log_since(&log, 10_000), "", "an offset past the end (log rotated) reads nothing");
+    assert_eq!(log_since(&f.work.join("missing.log"), 0), "");
+}
+
+#[test]
+fn a_rolled_back_switch_is_offered_for_finalizing_apart_from_open_ones() {
+    let f = Fixture::new();
+    for dir in ["apache", "mysql", "php", "htdocs"] {
+        std::fs::create_dir_all(f.root.join(dir)).unwrap();
+    }
+    f.journal(SwitchStep::RolledBack).save(&f.work).unwrap();
+    let s = status(Some(&f.root), &f.work);
+    assert!(s.journal.is_none(), "a rollback isn't an update to resume");
+    assert_eq!(s.rolled_back.map(|j| j.step), Some(SwitchStep::RolledBack));
+
+    f.journal(SwitchStep::Switched).save(&f.work).unwrap();
+    let s = status(Some(&f.root), &f.work);
+    assert!(s.journal.is_some() && s.rolled_back.is_none());
 }

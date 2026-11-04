@@ -61,7 +61,12 @@ pub async fn php_security_note(state: State<'_, AppState>) -> Result<Option<Stri
 #[tauri::command]
 pub async fn php_update_status(state: State<'_, AppState>) -> Result<PhpUpdateStatus, String> {
     let work_root = state.work_root();
-    let root = install_root(&state, &work_root)?;
+    // An unreadable journal is for the status to report (`journal_unreadable`),
+    // not a reason to fail: the app must still offer recovery.
+    let root = match switch::load_journal(&work_root) {
+        Ok(Some(j)) if j.is_open() => j.xampp_root,
+        _ => explicit_xampp_root_setting(&state)?,
+    };
     tauri::async_runtime::spawn_blocking(move || switch::update_status(Some(&root), &work_root))
         .await
         .map_err(|e| e.to_string())

@@ -17,7 +17,7 @@ The desktop app and CLI stack several independent guards; the message is the sam
 | Layer | What it does |
 |-------|----------------|
 | **UI operation lock** | One long-running action at a time across modes (Advanced, Automatic, component updates, Local HTTPS, Local domains). |
-| **Backend `current_job`** | The Tauri worker running backup/stage/wizard/etc.; **Cancel** sets a flag read at safe points (work past a point of no return ignores cancel). |
+| **Backend `current_job`** | The Tauri worker running backup/stage/wizard/etc.; **Cancel** sets a flag read at safe points (work past a point of no return ignores cancel). In the CLI, **Ctrl+C** sets the same flag instead of ending the process, and child programs (robocopy, `mariadb-upgrade`) don't receive it. A second **Ctrl+C** ends the process at once, except while a step past a point of no return runs (a switch's swap, a rollback), which finishes first. Closing the console window still ends everything at once; recover from the journal. |
 | **Work-root lock files** | `autopilot-run.lock` and `cutover-wizard-session.lock` under the work folder — block a second **process** (or a conflicting mode) from mutating that work-root. |
 | **Global mutex** | `Global\XamppMigrate-{hash}` — one per normalized folder: mutating library calls lock the work folder and, when they touch it, the XAMPP folder too, machine-wide (CLI + GUI share these). |
 
