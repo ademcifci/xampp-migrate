@@ -43,6 +43,7 @@ pub mod wp_config;
 pub mod wordpress_rollout;
 pub mod stage;
 pub mod test_db;
+pub mod update_check;
 pub mod verify;
 pub mod wordpress;
 pub mod work_root_guard;

@@ -190,11 +190,16 @@ fn server_tablespaces(root: &Path, password: Option<&str>) -> Result<BTreeMap<St
         .collect())
 }
 
+/// An `.ibd` path relative to `mysql\data` as InnoDB names it (`schema/table`).
+fn encoded_name(file: &str) -> String {
+    file.strip_suffix(".ibd").or_else(|| file.strip_suffix(".IBD")).unwrap_or(file).replace('\\', "/")
+}
+
 fn decide(clashes: &[Clash], dictionary: &BTreeMap<String, u32>, bytes: impl Fn(&str) -> u64) -> Vec<PlannedFile> {
     let mut out = Vec::new();
     for clash in clashes {
         for file in &clash.files {
-            let inner = file.strip_suffix(".ibd").or_else(|| file.strip_suffix(".IBD")).unwrap_or(file).replace('\\', "/");
+            let inner = encoded_name(file);
             let table = sql_names(&inner).map(|(schema, table)| format!("{schema}.{table}"));
             let server_space_id = dictionary.get(&inner.to_ascii_lowercase()).copied();
             let shown = table.clone().unwrap_or_else(|| inner.clone());
@@ -243,9 +248,12 @@ fn sql_names(encoded: &str) -> Option<(String, String)> {
     Some((decode(schema)?, decode(table)?))
 }
 
-fn quoted(table: &str) -> String {
-    let (schema, name) = table.split_once('.').unwrap_or(("", table));
-    format!("`{}`.`{}`", schema.replace('`', "``"), name.replace('`', "``"))
+/// The SQL for an `.ibd` file's table, from the file name itself: the
+/// `schema.table` shown to the person can't be split back when either name
+/// contains a dot (`@002e`), and the wrong split would DISCARD another table.
+fn quoted_table_of(file: &str) -> Option<String> {
+    let (schema, name) = sql_names(&encoded_name(file))?;
+    Some(format!("`{}`.`{}`", schema.replace('`', "``"), name.replace('`', "``")))
 }
 
 /// The files that leave the data folder for `f`: its `.ibd`, and for an
@@ -366,11 +374,14 @@ pub fn repair(options: &RepairOptions) -> Result<RepairReport> {
     let mut outcomes = Vec::new();
     for f in &chosen {
         let outcome = match f.action {
-            Action::Reimport => {
-                let table = f.table.as_deref().unwrap_or_default();
-                progress(&format!("Importing {table} again"));
-                reimport(&root, options.root_password, table, &data.join(&f.file), &backup_dir.join("files").join(&f.file))
-            }
+            Action::Reimport => match quoted_table_of(&f.file) {
+                Some(sql_table) => {
+                    progress(&format!("Importing {} again", f.table.as_deref().unwrap_or(&f.file)));
+                    reimport(&root, options.root_password, &sql_table, &data.join(&f.file), &backup_dir.join("files").join(&f.file))
+                }
+                // `decide` only plans a re-import for a readable name.
+                None => (false, format!("{}'s table name can't be read safely, so it wasn't imported. The original file is kept at {}.", f.file, backup_dir.join("files").join(&f.file).display())),
+            },
             _ => (true, format!("Moved to {}.", backup_dir.join("files").join(&f.file).display())),
         };
         outcomes.push(FileOutcome { file: f.file.clone(), table: f.table.clone(), action: f.action, done: outcome.0, detail: outcome.1 });
@@ -385,9 +396,9 @@ pub fn repair(options: &RepairOptions) -> Result<RepairReport> {
 /// DISCARD, the file back in place, IMPORT, CHECK TABLE. A failed import or
 /// check is undone with DISCARD, so the table is left as unusable as before
 /// rather than holding wrong data. (done, what happened)
-fn reimport(root: &Path, password: Option<&str>, table: &str, target: &Path, copy: &Path) -> (bool, String) {
+/// `t` is the quoted SQL table (`quoted_table_of`).
+fn reimport(root: &Path, password: Option<&str>, t: &str, target: &Path, copy: &Path) -> (bool, String) {
     let sql = |statement: &str| super::switch::sql(root, "mysql.exe", password, &["-N", "-B", "-e", &format!("SET SESSION foreign_key_checks = 0; {statement}")]);
-    let t = quoted(table);
     let kept = format!("The original file is kept at {}.", copy.display());
     if let Err(e) = sql(&format!("ALTER TABLE {t} DISCARD TABLESPACE")) {
         return (false, format!("The server wouldn't release the table: {e}. {kept}"));
@@ -465,7 +476,11 @@ mod tests {
         assert_eq!(sql_names("shop/#sql-1a2b_3"), None);
         assert_eq!(sql_names("odd/@0g"), None);
         assert_eq!(sql_names("loose"), None);
-        assert_eq!(quoted("we`ird.t"), "`we``ird`.`t`");
+        assert_eq!(quoted_table_of(r"amm\assessments.ibd").as_deref(), Some("`amm`.`assessments`"));
+        // A dot in a name must not move the split: `my.db`.`t`, not `my`.`db.t`.
+        assert_eq!(quoted_table_of(r"my@002edb\t.ibd").as_deref(), Some("`my.db`.`t`"));
+        assert_eq!(quoted_table_of(r"s\a@002eb.ibd").as_deref(), Some("`s`.`a.b`"));
+        assert_eq!(quoted_table_of(r"shop\#sql-1a2b_3.ibd"), None);
     }
 
     #[test]

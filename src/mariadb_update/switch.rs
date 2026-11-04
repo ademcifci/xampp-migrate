@@ -259,6 +259,19 @@ fn log_since(log: &Path, from: u64) -> String {
 /// been prepared from the MariaDB and `my.ini` the install has now; its files
 /// must match their hashes.
 fn check_prepared(work: &Path, root: &Path, version: &str) -> Result<(PreparedMarker, FileInventory)> {
+    let marker = check_prepared_for_install(work, root, version)?;
+    let raw = std::fs::read(&marker.inventory_file)
+        .map_err(|_| MigrateError::GateBlocked("the prepared folder's file list is missing; prepare again".into()))?;
+    let inventory: FileInventory = serde_json::from_slice(&raw)?;
+    inventory
+        .verify(&marker.prepared_dir)
+        .map_err(|e| MigrateError::GateBlocked(format!("the prepared MariaDB folder changed since it was prepared ({e}); prepare again")))?;
+    Ok((marker, inventory))
+}
+
+/// `check_prepared` without hashing the prepared files: cheap enough for the
+/// status the app reads on every visit. The switch still runs the full check.
+fn check_prepared_for_install(work: &Path, root: &Path, version: &str) -> Result<PreparedMarker> {
     let pin = super::release::find_pinned(work, version)
         .ok_or_else(|| MigrateError::GateBlocked(format!("no pinned MariaDB release matches {version}")))?;
     let marker = prepare::load_marker(work, &pin.version)
@@ -276,13 +289,10 @@ fn check_prepared(work: &Path, root: &Path, version: &str) -> Result<(PreparedMa
     if crate::hash::sha256_file(&root.join("mysql").join("bin").join("my.ini"))? != marker.source_my_ini_sha256 {
         return Err(MigrateError::GateBlocked("my.ini changed since MariaDB was prepared; prepare again".into()));
     }
-    let raw = std::fs::read(&marker.inventory_file)
-        .map_err(|_| MigrateError::GateBlocked("the prepared folder's file list is missing; prepare again".into()))?;
-    let inventory: FileInventory = serde_json::from_slice(&raw)?;
-    inventory
-        .verify(&marker.prepared_dir)
-        .map_err(|e| MigrateError::GateBlocked(format!("the prepared MariaDB folder changed since it was prepared ({e}); prepare again")))?;
-    Ok((marker, inventory))
+    if !marker.inventory_file.is_file() || !marker.prepared_dir.is_dir() {
+        return Err(MigrateError::GateBlocked("the prepared MariaDB folder or its file list is missing; prepare again".into()));
+    }
+    Ok(marker)
 }
 
 /// Plan §5.5: an SQL backup of every database (including `phpmyadmin`) from
@@ -929,11 +939,14 @@ pub fn status(xampp_root: Option<&Path>, work_root: &Path) -> UpdateStatus {
         Ok(closed) => (None, closed, None),
         Err(e) => (None, None, Some(e.to_string())),
     };
-    let ready_versions = super::release::load_pinned(work_root)
+    // The switch's own check: prepared for this install, from the MariaDB and
+    // my.ini it has now, with the prepared files unchanged. Newest first.
+    let mut ready_versions: Vec<String> = super::release::load_pinned(work_root)
         .into_iter()
-        .filter(|p| prepare::load_marker(work_root, &p.version).is_some_and(|m| m.ready))
+        .filter(|p| check_prepared_for_install(work_root, &root, &p.version).is_ok())
         .map(|p| p.version)
         .collect();
+    ready_versions.sort_by_key(|v| std::cmp::Reverse(crate::component_version::ComponentVersion::parse(v)));
     UpdateStatus {
         installed_version: super::installed_version(&root).map(|v| v.to_string()),
         days_since_switch: journal.as_ref().and_then(|j| j.switched_at).map(|t| (Utc::now() - t).num_days()),

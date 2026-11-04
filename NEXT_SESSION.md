@@ -1,6 +1,37 @@
 # Pick-up notes: PHP-only update, Local HTTPS, Local domains
 
-Last updated 2026-10-31, after completing the phpMyAdmin update flow. The full design and findings are in [docs/PHP_ONLY_MODE_PLAN.md](docs/PHP_ONLY_MODE_PLAN.md), [docs/LOCAL_HTTPS_PLAN.md](docs/LOCAL_HTTPS_PLAN.md) and [docs/LOCAL_DOMAINS_PLAN.md](docs/LOCAL_DOMAINS_PLAN.md). This file is the short version: where things stand, the rules to work by, and what to do next.
+## Status 2026-11-04: production-readiness review
+
+All five modes (full upgrade, PHP, MariaDB, phpMyAdmin, Local HTTPS/domains)
+are implemented. A full review of the production-write paths found no
+blocking design problems. These fixes were made (not yet committed or
+released):
+
+- **PHP rollback** no longer overwrites `httpd-xampp.conf` edited after the
+  switch: the journal records the hash the switch wrote; if the file changed,
+  only the updater's DLL preload block is put back, and an unidentifiable
+  block refuses before anything stops (`config_to_restore`).
+- **MariaDB status** offers only preparations the switch would accept
+  (this install, current version and `my.ini`), newest first.
+- **Install registry**: a work folder on a disconnected drive or share now
+  blocks instead of being skipped as deleted.
+- **Tablespace repair**: table names with a `.` (`@002e`) were split wrongly,
+  so DISCARD could hit another table; the SQL name now comes from the file.
+- **Cutover wizard** Stop test stack also stops the test site on 8080.
+- **Packaging**: `installer/sign.ps1` signs via `bundle.windows.signCommand`
+  (set `XAMPP_TOOLBOX_SIGN_THUMBPRINT`; `XAMPP_TOOLBOX_REQUIRE_SIGNING=1`
+  for release builds); NSIS installs per machine.
+- **Check for updates** button in the footer (GitHub releases; only on
+  request).
+- `LICENSE` added; yanked `async-executor` updated.
+
+Still to do before release: buy/configure a code-signing certificate, publish
+releases on GitHub so the update check finds them, `cargo fmt` as its own
+commit, merge to `main`, re-enable CI, then the VM end-to-end pass below.
+
+---
+
+Earlier notes, last updated 2026-10-31, after completing the phpMyAdmin update flow. The full design and findings are in [docs/PHP_ONLY_MODE_PLAN.md](docs/PHP_ONLY_MODE_PLAN.md), [docs/LOCAL_HTTPS_PLAN.md](docs/LOCAL_HTTPS_PLAN.md) and [docs/LOCAL_DOMAINS_PLAN.md](docs/LOCAL_DOMAINS_PLAN.md). This file is the short version: where things stand, the rules to work by, and what to do next.
 
 ## Current status at a glance (2026-10-31)
 

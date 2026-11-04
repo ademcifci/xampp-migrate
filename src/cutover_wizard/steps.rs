@@ -418,11 +418,14 @@ fn run_backup_services_step(session: &CutoverWizardSession) -> Result<StepRunRep
 }
 
 fn run_stop_test_stack(session: &CutoverWizardSession) -> Result<StepRunReport> {
+    // The test site too: started from Advanced or the upgrade's testing page,
+    // it would otherwise keep serving through the cutover with no database.
+    crate::apache_smoke::stop_test_apache(&session.work_root)?;
     stop_test_database(&session.work_root, &session.staged_version)?;
     Ok(StepRunReport {
         step: WizardStepId::StopTestStack,
         skipped: false,
-        summary: "Stop signal sent to isolated test MariaDB (if it was running)".into(),
+        summary: "Stopped the test site and the isolated test MariaDB (if they were running)".into(),
         dry_run: false,
         report_path: None,
         planned_commands: vec![],

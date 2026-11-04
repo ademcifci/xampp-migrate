@@ -419,6 +419,33 @@ fn the_log_is_read_from_the_restart_offset() {
 }
 
 #[test]
+fn status_offers_only_preparations_the_switch_would_accept() {
+    let f = Fixture::new();
+    for dir in ["apache", "mysql", "php", "htdocs"] {
+        std::fs::create_dir_all(f.root.join(dir)).unwrap();
+    }
+    super::super::release::save_pin(&f.work, super::super::release::MariaDbRelease {
+        version: "10.11.19".into(), zip_name: "fixture.zip".into(), download_urls: Vec::new(),
+        expected_sha256: String::new(), zip_size_bytes: None, release_date: None,
+    }).unwrap();
+    let marker = serde_json::json!({
+        "version": "10.11.19", "from_version": "10.4.32", "install_root": f.base.join("another-install"),
+        "prepared_dir": prepare::prepared_dir(&f.work, "10.11.19"), "source_my_ini_sha256": "",
+        "inventory_file": prepare::inventory_path(&f.work, "10.11.19"), "ini_changes": [], "carried_over": [],
+        "rehearsal": { "passed": true, "data_bytes": 0, "server_version": null, "schemas_checked": 0,
+            "tables_checked": 0, "baseline_table_errors": [], "new_table_errors": [], "missing_tables": [],
+            "log_errors": [], "logins_checked": [], "login_failures": [], "timings": crate::mariadb_update::prepare::Timings::default(), "kept_copy": null },
+        "estimated_downtime_seconds": 0, "ready": true, "findings": [], "prepared_at": Utc::now(),
+    });
+    let path = prepare::marker_path(&f.work, "10.11.19");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, serde_json::to_vec(&marker).unwrap()).unwrap();
+    assert!(prepare::load_marker(&f.work, "10.11.19").is_some_and(|m| m.ready), "fixture must parse");
+    // Ready, but for another install: the switch would refuse it, so it's not offered.
+    assert!(status(Some(&f.root), &f.work).ready_versions.is_empty());
+}
+
+#[test]
 fn a_rolled_back_switch_is_offered_for_finalizing_apart_from_open_ones() {
     let f = Fixture::new();
     for dir in ["apache", "mysql", "php", "htdocs"] {

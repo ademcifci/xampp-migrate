@@ -3349,6 +3349,39 @@ async function testWorkRootLockFooter(browser) {
   await page.close();
 }
 
+async function testUpdateCheck(browser) {
+  console.log("Update check: only on request, newer and current outcomes");
+  const page = await browser.newPage();
+  await withMockedTauri(page, (cmd, args, state) => {
+    if (cmd === "check_for_update") {
+      state.checks = (state.checks ?? 0) + 1;
+      return state.upToDate
+        ? { current: "0.12.0", latest: "0.12.0", newer_available: false, release_url: null }
+        : { current: "0.11.0", latest: "0.12.0", newer_available: true, release_url: "https://github.com/ademcifci/xampp-migrate/releases/tag/v0.12.0" };
+    }
+    if (cmd === "plugin:opener|open_url") { state.opened = args.url; return null; }
+    if (cmd === "get_settings") {
+      return { work_root: "D:\\w", xampp_root: null, staged_version: "8.2.12", rollback_root: "",
+        backup_databases: [], backup_exclude_databases: [], service_backup_names: [] };
+    }
+    return null;
+  });
+  await page.goto(BASE_URL, { waitUntil: "networkidle" });
+  check("nothing is asked of GitHub on launch", !(await page.evaluate(() => window.__mockState.checks)));
+  check("no release link before checking", await page.locator("#open-update-release").isHidden());
+  await page.click("#check-for-update");
+  await page.waitForFunction(() => document.querySelector("#update-check-status")?.textContent?.includes("available"));
+  check("a newer version is announced", (await page.textContent("#update-check-status")).includes("0.12.0 is available"));
+  await page.click("#open-update-release");
+  await page.waitForTimeout(100);
+  check("the release page opens", (await page.evaluate(() => window.__mockState.opened ?? "")).endsWith("/tag/v0.12.0"));
+  await page.evaluate(() => { window.__mockState.upToDate = true; });
+  await page.click("#check-for-update");
+  await page.waitForFunction(() => document.querySelector("#update-check-status")?.textContent?.includes("latest"));
+  check("an up-to-date build says so and hides the link", await page.locator("#open-update-release").isHidden());
+  await page.close();
+}
+
 async function main() {
   console.log(`Starting vite dev server on port ${PORT}...`);
   // Own the pinned Vite process directly, rather than an npm/cmd wrapper.
@@ -3379,6 +3412,7 @@ async function main() {
       await testWizardRollbackRestartOnLaunch(browser);
       await testElevatedRelaunchNotice(browser);
       await testWorkRootLockFooter(browser);
+      await testUpdateCheck(browser);
       await testVersionPicker(browser);
       await testWizardConfirmDialog(browser);
       await testBackupPartialFailureSurfacing(browser);

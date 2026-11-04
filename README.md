@@ -56,7 +56,17 @@ The binaries this project builds aren't code-signed, and they do things that heu
 
 You don't need to restore the quarantined file; the next build recreates it.
 
-**Release builds** (`xampp-toolbox.exe`, the desktop app, and its MSI/NSIS installers) are unsigned too, so expect the same detection on other people's machines. There are no plans to sign them for now. Don't hand builds to anyone without warning them, and never ask anyone to turn their antivirus off to run one.
+**Release builds** (`xampp-toolbox.exe`, the desktop app, and its MSI/NSIS installers) are unsigned unless a code-signing certificate is configured, so expect the same detection on other people's machines. Don't hand unsigned builds to anyone without warning them, and never ask anyone to turn their antivirus off to run one.
+
+`npm run tauri:build` signs the app and both installers through [installer/sign.ps1](installer/sign.ps1) when these are set:
+
+```powershell
+$env:XAMPP_TOOLBOX_SIGN_THUMBPRINT = "<SHA-1 thumbprint of a code-signing certificate in your Personal store>"
+$env:XAMPP_TOOLBOX_REQUIRE_SIGNING = "1"   # fail instead of building unsigned; use for anything you hand out
+npm run tauri:build
+```
+
+Optional: `XAMPP_TOOLBOX_SIGN_TIMESTAMP` (timestamp server) and `XAMPP_TOOLBOX_SIGNTOOL` (path to `signtool.exe`). Without a thumbprint the build still works, prints an UNSIGNED warning for each file, and produces unsigned installers. The NSIS installer installs for all users (Program Files), so the app it relaunches as administrator can't be replaced by a standard user.
 
 ## Install (local)
 

@@ -146,6 +146,34 @@ pub(crate) fn reconcile(text: &str, root: &Path, preloads: &[String]) -> Result<
     Ok(out)
 }
 
+/// The DLLs `text`'s updater-owned lines preload (the marked block and the
+/// legacy marked lines), in order. Errors as `reconcile` does on a damaged block.
+pub(crate) fn managed_preloads(text: &str, root: &Path) -> Result<Vec<String>> {
+    reconcile(text, root, &[])?;
+    let mut out: Vec<String> = Vec::new();
+    let (mut explicit, mut legacy) = (false, false);
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed == BEGIN { explicit = true; continue; }
+        if trimmed == END { explicit = false; continue; }
+        if trimmed == LEGACY { legacy = true; continue; }
+        let dll = php_dll(line, root);
+        let managed = explicit
+            || (legacy && dll.as_ref().is_some_and(|d| !CORE.contains(&d.to_ascii_lowercase().as_str())));
+        if !managed { legacy = false; continue; }
+        if let Some(dll) = dll.filter(|d| !out.iter().any(|o| o.eq_ignore_ascii_case(d))) {
+            out.push(dll);
+        }
+    }
+    Ok(out)
+}
+
+/// `current` with its updater-owned preloads put back as they were in
+/// `before`; every other line of `current` is kept.
+pub(crate) fn restore_managed(current: &str, before: &str, root: &Path) -> Result<String> {
+    reconcile(current, root, &managed_preloads(before, root)?)
+}
+
 pub(crate) fn plan(root: &Path, prepared: &Path, preloads: &[String]) -> Result<Plan> {
     let before = std::fs::read_to_string(root.join("apache/conf/extra/httpd-xampp.conf"))?;
     let after = reconcile(&before, root, preloads)?;
@@ -223,6 +251,22 @@ mod tests {
             &[]
         )
         .is_err());
+    }
+
+    #[test]
+    fn restoring_the_managed_block_keeps_later_edits() {
+        let root = Path::new("C:/fixture");
+        let before = format!("{LEGACY}\r\nLoadFile \"C:/fixture/php/icudt71.dll\"\r\n{STOCK}");
+        let switched = reconcile(&before, root, &["icudt74.dll".into()]).unwrap();
+        assert_eq!(managed_preloads(&before, root).unwrap(), vec!["icudt71.dll"]);
+        assert_eq!(managed_preloads(&switched, root).unwrap(), vec!["icudt74.dll"]);
+        let edited = format!("Alias /extra \"C:/extra\"\r\n{switched}");
+        let restored = restore_managed(&edited, &before, root).unwrap();
+        assert!(restored.starts_with("Alias /extra"), "{restored}");
+        assert!(restored.contains("icudt71.dll") && !restored.contains("icudt74.dll"), "{restored}");
+        assert_eq!(restore_managed(&edited, STOCK, root).unwrap(), format!("Alias /extra \"C:/extra\"\r\n{STOCK}"));
+        let damaged = format!("{BEGIN}\r\nInclude custom.conf\r\n{END}\r\n{STOCK}");
+        assert!(restore_managed(&damaged, &before, root).is_err());
     }
 
     #[test]

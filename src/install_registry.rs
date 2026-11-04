@@ -53,6 +53,14 @@ fn key(normalized: &Path) -> String {
     hex::encode(Sha256::digest(normalized.to_string_lossy().as_bytes()))[..32].to_string()
 }
 
+/// The drive or share `path` is on (`C:\`, `\\?\UNC\server\share\`).
+fn volume_root(path: &Path) -> PathBuf {
+    use std::path::Component;
+    path.components()
+        .take_while(|c| matches!(c, Component::Prefix(_) | Component::RootDir))
+        .collect()
+}
+
 fn same(a: &Path, b: &Path) -> bool {
     crate::safety_io::normalized(a).ok().as_deref() == Some(b)
 }
@@ -89,7 +97,20 @@ fn claim_in(base: &Path, install: &Path, work: &Path, scope: Scope) -> Result<()
             ));
             continue;
         };
-        if same(&other.work_root, &work_id) || !other.work_root.is_dir() {
+        if same(&other.work_root, &work_id) {
+            continue;
+        }
+        if !other.work_root.is_dir() {
+            // Deleted from a drive that's still here: nothing open there. An
+            // unplugged drive or offline share may still hold an open journal.
+            if !volume_root(&other.work_root).is_dir() {
+                conflicts.push(format!(
+                    "{} can't be reached (its drive or network share isn't connected), so its recovery state \
+                     can't be checked; reconnect it, or delete {} if that work folder is gone for good",
+                    other.work_root.display(),
+                    path.display()
+                ));
+            }
             continue;
         }
         let reasons = open_state(&other.work_root, &install_id, scope);
@@ -267,6 +288,26 @@ mod tests {
         f.claim("work-a", Scope::Upgrade).unwrap();
         journal(&f.path("work-a"), Component::PhpMyAdmin, "switched", &f.path("xampp"));
         std::fs::remove_dir_all(f.path("work-a")).unwrap();
+        f.claim("work-b", Scope::Upgrade).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_work_folder_on_a_missing_drive_blocks_until_reconnected_or_its_entry_is_deleted() {
+        let f = Fixture::new();
+        f.claim("work-a", Scope::Upgrade).unwrap();
+        // An entry for a work folder on a drive letter that isn't mounted.
+        let missing = (b'D'..=b'Z')
+            .map(|d| PathBuf::from(format!("{}:\\", d as char)))
+            .find(|p| !p.exists())
+            .expect("a free drive letter");
+        let install = crate::safety_io::normalized(&f.path("xampp")).unwrap();
+        let entry = Entry { xampp_root: install.clone(), work_root: missing.join("work"), registered_at: chrono::Utc::now() };
+        let file = f.path("registry").join(key(&install)).join("offline.json");
+        std::fs::write(&file, serde_json::to_vec(&entry).unwrap()).unwrap();
+        let err = f.claim("work-b", Scope::Upgrade).unwrap_err().to_string();
+        assert!(err.contains("can't be reached"), "{err}");
+        std::fs::remove_file(file).unwrap();
         f.claim("work-b", Scope::Upgrade).unwrap();
     }
 

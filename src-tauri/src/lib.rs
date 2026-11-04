@@ -61,6 +61,7 @@ pub fn run() {
             diagnostic_commands::diagnostic_status,
             diagnostic_commands::diagnostic_event,
             diagnostic_commands::open_diagnostic_folder,
+            diagnostic_commands::check_for_update,
             phpmyadmin_update_commands::phpmyadmin_check,
             phpmyadmin_update_commands::phpmyadmin_list_releases,
             phpmyadmin_update_commands::phpmyadmin_pin_release,

@@ -79,6 +79,11 @@ pub struct SwitchJournal {
     /// Copy of `httpd-xampp.conf` from before the `LoadFile` lines.
     #[serde(default)]
     pub config_backup: Option<PathBuf>,
+    /// SHA-256 of the `httpd-xampp.conf` the switch writes. A rollback that
+    /// finds anything else there keeps those later edits and puts back only
+    /// the updater's preload lines.
+    #[serde(default)]
+    pub config_after_sha256: Option<String>,
     #[serde(default)]
     pub preload: Vec<String>,
     pub step: SwitchStep,
@@ -241,6 +246,8 @@ pub fn run_php_switch(opts: SwitchOptions) -> Result<SwitchReport> {
         incoming_dir: incoming.clone(),
         failed_dir: None,
         config_backup: None,
+        config_after_sha256: (prepared.apache_config.before != prepared.apache_config.after)
+            .then(|| crate::hash::sha256_bytes(prepared.apache_config.after.as_bytes())),
         preload: prepared.marker.preload.clone(),
         step: SwitchStep::Started,
         message: None,
@@ -548,6 +555,33 @@ fn verify_php_identity(dir: &Path, version: &str, expected_hash: Option<&str>) -
     Ok(())
 }
 
+/// What rollback writes to `httpd-xampp.conf`, worked out before anything
+/// stops. The backup as it was when the file is still what the switch wrote
+/// (or a legacy journal can't tell); otherwise the file was edited since, so
+/// only the updater's preload lines go back to how they were.
+fn config_to_restore(journal: &SwitchJournal, backup_path: &Path, backup: Vec<u8>) -> Result<Vec<u8>> {
+    let Some(after) = journal.config_after_sha256.as_deref() else { return Ok(backup) };
+    let current = match std::fs::read(httpd_xampp_conf(&journal.xampp_root)) {
+        Ok(current) => current,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(backup),
+        Err(e) => return Err(e.into()),
+    };
+    if current == backup || crate::hash::sha256_bytes(&current) == after {
+        return Ok(backup);
+    }
+    let refused = || MigrateError::GateBlocked(format!(
+        "httpd-xampp.conf was changed after the PHP switch and its updater-managed preload lines can't be \
+         identified, so rolling back would lose those changes; nothing was stopped. Compare it with {} and \
+         fix it by hand, then retry",
+        backup_path.display()
+    ));
+    let current = String::from_utf8(current).map_err(|_| refused())?;
+    let before = String::from_utf8(backup).map_err(|_| refused())?;
+    super::preload::restore_managed(&current, &before, &journal.xampp_root)
+        .map(String::into_bytes)
+        .map_err(|_| refused())
+}
+
 /// Puts the previous PHP back, whatever step the journal reached. Never
 /// cancellable: stopping between its renames is worse than finishing.
 fn rollback_journal(journal: &mut SwitchJournal, work_root: &Path, control: &dyn ApacheControl) -> Result<()> {
@@ -575,9 +609,10 @@ fn rollback_steps(journal: &mut SwitchJournal, work_root: &Path, control: &dyn A
             .then_some(legacy_backup)
     });
     let config_bytes = config_backup.as_ref().map(|path| {
-        std::fs::read(path).map_err(|_| MigrateError::GateBlocked(
+        let backup = std::fs::read(path).map_err(|_| MigrateError::GateBlocked(
             "the Apache configuration backup is missing or unreadable; restore it before retrying PHP rollback".into()
-        ))
+        ))?;
+        config_to_restore(journal, path, backup)
     }).transpose()?;
     crate::jobs::report_progress("Rolling back: stopping Apache");
     // Not running is fine: it may have failed to start.
@@ -742,7 +777,7 @@ mod tests {
                 to_php_exe_sha256: Some(crate::hash::sha256_bytes(b"new PHP")),
                 previous_dir: self.root.join("php-previous-8.2.12"),
                 incoming_dir: self.root.join("php-incoming-8.3.30"), failed_dir: None,
-                config_backup: None, preload: Vec::new(), step, message: None,
+                config_backup: None, config_after_sha256: None, preload: Vec::new(), step, message: None,
                 started_at: Utc::now(), updated_at: Utc::now(),
             }
         }
@@ -951,6 +986,48 @@ mod tests {
         assert_eq!(std::fs::read_to_string(httpd_xampp_conf(&f.root)).unwrap(), "old config");
         assert_eq!(std::fs::read_to_string(f.root.join("php/php.exe")).unwrap(), "old PHP");
         }
+    }
+
+    #[test]
+    fn rollback_keeps_config_edits_made_after_the_switch() {
+        let f = RecoveryFixture::new();
+        let fwd = f.root.to_string_lossy().replace('\\', "/");
+        let before = format!("LoadFile \"{fwd}/php/php8ts.dll\"\n");
+        std::fs::write(httpd_xampp_conf(&f.root), &before).unwrap();
+        let after = super::super::preload::reconcile(&before, &f.root, &["libssh2.dll".into()]).unwrap();
+        let mut j = f.journal(SwitchStep::Switched);
+        j.preload = vec!["libssh2.dll".into()];
+        j.config_after_sha256 = Some(crate::hash::sha256_bytes(after.as_bytes()));
+        backup_config(&mut j, &f.work).unwrap();
+        f.swap_without_recording(&j);
+        // Untouched since the switch: the backup goes back byte for byte.
+        std::fs::write(httpd_xampp_conf(&f.root), &after).unwrap();
+        assert_eq!(config_to_restore(&j, Path::new("backup"), before.clone().into_bytes()).unwrap(), before.as_bytes());
+        // Edited since: the edit stays, the updater's preload goes.
+        let edited = format!("Alias /extra \"C:/extra\"\n{after}");
+        std::fs::write(httpd_xampp_conf(&f.root), &edited).unwrap();
+        rollback_journal(&mut j, &f.work, &FakeApache::default()).unwrap();
+        assert_eq!(std::fs::read_to_string(httpd_xampp_conf(&f.root)).unwrap(), format!("Alias /extra \"C:/extra\"\n{before}"));
+        assert_eq!(std::fs::read_to_string(f.root.join("php/php.exe")).unwrap(), "old PHP");
+    }
+
+    #[test]
+    fn rollback_refuses_before_stopping_when_an_edited_config_cant_be_reconciled() {
+        let f = RecoveryFixture::new();
+        let mut j = f.journal(SwitchStep::Switched);
+        j.preload = vec!["libssh2.dll".into()];
+        j.config_after_sha256 = Some(crate::hash::sha256_bytes(b"what the switch wrote"));
+        backup_config(&mut j, &f.work).unwrap();
+        f.swap_without_recording(&j);
+        // The updater's block was edited by hand and lost its end marker.
+        let damaged = "# BEGIN xampp-toolbox PHP DLL preloads\nhand-edited\n";
+        std::fs::write(httpd_xampp_conf(&f.root), damaged).unwrap();
+        let control = FakeApache::default();
+        let error = rollback_journal(&mut j, &f.work, &control).unwrap_err().to_string();
+        assert!(error.contains("changed after the PHP switch"), "{error}");
+        assert_eq!(control.starts.get(), 0);
+        assert_eq!(std::fs::read_to_string(httpd_xampp_conf(&f.root)).unwrap(), damaged);
+        assert_eq!(std::fs::read_to_string(f.root.join("php/php.exe")).unwrap(), "new PHP");
     }
 
     #[test]

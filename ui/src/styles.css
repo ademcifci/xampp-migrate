@@ -1417,6 +1417,8 @@ button.danger-outline:disabled {
 .work-root-lock-details { margin: 0.75rem 0; max-width: 42rem; }
 .work-root-lock-details summary { cursor: pointer; font-weight: 600; }
 .work-root-lock-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.5rem 0; }
+.update-check { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-top: 0.75rem; }
+.update-check p { margin: 0; }
 .portable-xampp-note { margin: 0 0 1rem; max-width: 42rem; }
 
 :is(.job-row:not([hidden]), #phpmyadmin-feedback.is-busy) {

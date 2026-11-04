@@ -1,6 +1,9 @@
 import { invoke as rawInvoke, type InvokeArgs, type InvokeOptions } from "@tauri-apps/api/core";
+import { openHttpUrl } from "./safe-open";
 
 type LogStatus = { path: string; error: string | null };
+
+type UpdateCheck = { current: string; latest: string; newer_available: boolean; release_url: string | null };
 
 type WorkRootLockRow = {
   file_name: string;
@@ -157,7 +160,39 @@ function initWorkRootLockPanel() {
   void refreshWorkRootLockStatus();
 }
 
+// Only on request: the app never contacts GitHub by itself.
+function initUpdateCheck() {
+  const button = document.getElementById("check-for-update") as HTMLButtonElement | null;
+  const open = document.getElementById("open-update-release") as HTMLButtonElement | null;
+  const status = document.getElementById("update-check-status");
+  let releaseUrl: string | null = null;
+  button?.addEventListener("click", async () => {
+    if (!status || !open) return;
+    button.disabled = true;
+    open.hidden = true;
+    status.textContent = "Checking GitHub for a newer version…";
+    try {
+      const result = await invoke<UpdateCheck>("check_for_update");
+      releaseUrl = result.release_url;
+      status.textContent = result.newer_available
+        ? `XAMPP Toolbox ${result.latest} is available; this is ${result.current}. Finish or roll back any open update before installing it.`
+        : `You have the latest version (${result.current}).`;
+      open.hidden = !(result.newer_available && releaseUrl);
+    } catch (e) {
+      status.textContent = `Couldn't check for updates: ${String(e)}`;
+    } finally {
+      button.disabled = false;
+    }
+  });
+  open?.addEventListener("click", async () => {
+    if (!releaseUrl) return;
+    try { await openHttpUrl(releaseUrl); }
+    catch (e) { if (status) status.textContent = `Couldn't open the release page: ${String(e)}`; }
+  });
+}
+
 export function initDiagnostics() {
+  initUpdateCheck();
   document.getElementById("open-diagnostic-logs")?.addEventListener("click", async () => {
     try { await invoke("open_diagnostic_folder"); }
     catch (error) {
