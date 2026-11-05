@@ -43,6 +43,39 @@ try {
     } elseif ($r['action'] === 'health') {
         $reply['state'] = 'healthy';
     } else {
+        // Authenticate the intended existing account before diagnosing damage.
+        // Bad saved credentials must never authorize an offline repair cycle.
+        $reply['state'] = 'control_account_unverified';
+        $user = $r['control_user'];
+        $database = $r['database'];
+        if (!is_string($user) || $user === '' || strcasecmp($user, 'root') === 0
+            || strlen($user) > 128 || preg_match('/[\x00-\x1f\x7f]/', $user)
+            || !is_string($database) || $database === '' || strlen($database) > 256
+            || preg_match('/[\x00-\x1f\x7f]/', $database)
+            || in_array(strtolower($database), ['mysql', 'sys', 'information_schema', 'performance_schema'], true)) {
+            throw new RuntimeException('unsupported storage account/database');
+        }
+        try { $control = $connect($user, $r['control_password']); }
+        catch (mysqli_sql_exception $e) {
+            $reply['state'] = 'control_connect_failed';
+            throw $e;
+        }
+        $matched = $control->query('SELECT CURRENT_USER()')->fetch_row()[0];
+        $at = strrpos($matched, '@');
+        if ($at === false || substr($matched, 0, $at) !== $user) {
+            throw new RuntimeException('anonymous or different matched account');
+        }
+        $host = substr($matched, $at + 1);
+        // Verify the account already exists; GRANT must never create a user.
+        $exists = $root->prepare('SELECT COUNT(*) FROM mysql.user WHERE User=? AND Host=?');
+        $exists->bind_param('ss', $user, $host);
+        $exists->execute();
+        $exists->bind_result($count);
+        $exists->fetch();
+        $exists->close();
+        if ($count !== 1 && $count !== '1') { throw new RuntimeException('account not unique'); }
+        $control->close();
+        $reply['state'] = 'refused';
         // Check the database-grant table before attempting GRANT. Never infer
         // corruption from a denied storage SELECT.
         $engine = $root->query("SHOW TABLE STATUS FROM mysql LIKE 'db'")->fetch_assoc();
@@ -57,30 +90,6 @@ try {
             $reply['state'] = strcasecmp($engine['Engine'] ?? '', 'Aria') === 0
                 ? 'privilege_table_corrupt' : 'unsupported_privilege_engine';
         } else {
-            $user = $r['control_user'];
-            $database = $r['database'];
-            if (!is_string($user) || $user === '' || strcasecmp($user, 'root') === 0
-                || strlen($user) > 128 || preg_match('/[\x00-\x1f\x7f]/', $user)
-                || !is_string($database) || $database === '' || strlen($database) > 256
-                || preg_match('/[\x00-\x1f\x7f]/', $database)
-                || in_array(strtolower($database), ['mysql', 'sys', 'information_schema', 'performance_schema'], true)) {
-                throw new RuntimeException('unsupported storage account/database');
-            }
-            $control = $connect($user, $r['control_password']);
-            $matched = $control->query('SELECT CURRENT_USER()')->fetch_row()[0];
-            $at = strrpos($matched, '@');
-            if ($at === false || substr($matched, 0, $at) !== $user) {
-                throw new RuntimeException('anonymous or different matched account');
-            }
-            $host = substr($matched, $at + 1);
-            // Verify the account already exists; GRANT must never create a user.
-            $exists = $root->prepare('SELECT COUNT(*) FROM mysql.user WHERE User=? AND Host=?');
-            $exists->bind_param('ss', $user, $host);
-            $exists->execute();
-            $exists->bind_result($count);
-            $exists->fetch();
-            $exists->close();
-            if ($count !== 1 && $count !== '1') { throw new RuntimeException('account not unique'); }
             // Old MySQL/MariaDB GRANT can otherwise create a user after a
             // concurrent DROP USER. MySQL 8+ already disallows that behavior.
             $mode = (stripos($meta[3], 'MariaDB') !== false || (int) $meta[3] < 8)
@@ -99,7 +108,6 @@ try {
             $identifier = '`' . str_replace('`', '``', $scope) . '`';
             $root->query('GRANT SELECT, INSERT, UPDATE, DELETE ON ' . $identifier . '.* TO '
                 . $literal($user) . '@' . $literal($host));
-            $control->close();
             $reply['state'] = 'granted';
         }
     }

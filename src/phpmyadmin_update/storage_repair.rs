@@ -405,7 +405,13 @@ pub fn repair(options: Options<'_>) -> Result<RepairReport> {
 
 fn reply_error(reply: &Reply) -> MigrateError {
     blocked(&format!("storage permission repair did not complete (state: {}; database error code: {}). No raw server messages or credentials were recorded",
-        match reply.state.as_str() { "connect_failed" => "administrator connection failed", "unsupported_privilege_engine" => "unsupported privilege-table engine", _ => "account/server verification or grant failed" },
+        match reply.state.as_str() {
+            "connect_failed" => "administrator connection failed",
+            "control_connect_failed" => "control-account login failed; verify the saved control credentials before retrying",
+            "control_account_unverified" => "storage target or existing control account could not be verified; check configuration and credentials before retrying",
+            "unsupported_privilege_engine" => "unsupported privilege-table engine",
+            _ => "account/server verification or grant failed",
+        },
         reply.error_code.map(|n| n.to_string()).unwrap_or_else(|| "none".into())))
 }
 

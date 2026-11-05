@@ -47,6 +47,15 @@ can abandon a pending attempt. Storage S14 is implemented; S4 and S12–S13
 and actual vendor/service qualification remain open. Validation is in the
 progress document.
 
+The fifth batch was committed and pushed as `dc2ba8d`. The sixth addresses
+Storage S13: control credentials, matched account and existing grant identity
+are verified before the protocol can diagnose corruption and request downtime.
+Shutdown/health recovery stays independent of the control login. A PHP-8+
+fixture executes the actual protocol with fake mysqli and no DB/network;
+include it with `scripts/check.ps1 -ProtocolPhp <php.exe>`. Validation is in
+the progress document. Storage S4/S12, other audit findings and actual
+vendor/service qualification remain open.
+
 ## Status 2026-11-04: production-readiness review
 
 All five modes (full upgrade, PHP, MariaDB, phpMyAdmin, Local HTTPS/domains)

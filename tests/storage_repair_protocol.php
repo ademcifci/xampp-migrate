@@ -1,0 +1,140 @@
+<?php
+// Run with php -n tests/storage_repair_protocol.php. No mysqli extension,
+// database, network connection or XAMPP configuration is used.
+if (extension_loaded('mysqli')) {
+    fwrite(STDERR, "Run this fixture with -n and without mysqli.\n");
+    exit(1);
+}
+
+if (getenv('XAMPP_STORAGE_PROTOCOL_FAKE') === '1') {
+    define('MYSQLI_REPORT_ERROR', 1);
+    define('MYSQLI_REPORT_STRICT', 2);
+    define('MYSQLI_OPT_CONNECT_TIMEOUT', 0);
+    define('MYSQLI_OPT_READ_TIMEOUT', 1);
+    define('MYSQLI_OPT_LOCAL_INFILE', 2);
+    $GLOBALS['trace'] = [];
+    register_shutdown_function(static function () {
+        fwrite(STDERR, json_encode($GLOBALS['trace'], JSON_THROW_ON_ERROR));
+    });
+    class mysqli_sql_exception extends RuntimeException {}
+    function mysqli_report($flags) {}
+    function mysqli_init() { return new ProtocolConnection(); }
+    class ProtocolResult {
+        private $rows;
+        function __construct($rows) { $this->rows = $rows; }
+        function fetch_row() { return array_shift($this->rows); }
+        function fetch_assoc() { return array_shift($this->rows); }
+        function free() {}
+    }
+    class ProtocolStatement {
+        private $count;
+        function bind_param($types, &$user, &$host) {}
+        function execute() {}
+        function bind_result(&$count) { $this->count =& $count; }
+        function fetch() { $this->count = $GLOBALS['argv'][1] === 'missing_account' ? 0 : 1; }
+        function close() {}
+    }
+    class ProtocolConnection {
+        private $user;
+        function options($option, $value) {}
+        function real_connect($host, $user, $password, $database, $port, $socket, $flags) {
+            $this->user = $user;
+            $GLOBALS['trace'][] = 'connect:' . $user;
+            if (($user === 'root' && $password !== 'root-fixture-secret')
+                || ($user !== 'root' && $password !== 'control-fixture-secret')) {
+                throw new mysqli_sql_exception('raw credential failure must not escape', 1045);
+            }
+        }
+        function query($sql) {
+            $GLOBALS['trace'][] = $sql;
+            $scenario = $GLOBALS['argv'][1];
+            if ($sql === 'SELECT CURRENT_USER(), @@datadir, @@port, VERSION()') {
+                return new ProtocolResult([['root@localhost', 'C:/fixture/mysql/data/', 3319, '10.4.32-MariaDB']]);
+            }
+            if ($sql === 'SELECT CURRENT_USER()') {
+                $user = $scenario === 'anonymous' ? '' : ($scenario === 'different_account' ? 'other' : $this->user);
+                return new ProtocolResult([[$user . '@localhost']]);
+            }
+            if ($sql === "SHOW TABLE STATUS FROM mysql LIKE 'db'") {
+                return new ProtocolResult([['Engine' => $scenario === 'unsupported_engine' ? 'InnoDB' : 'Aria']]);
+            }
+            if ($sql === 'CHECK TABLE mysql.db') {
+                if ($scenario === 'check_denied') { throw new mysqli_sql_exception('raw check denied', 1142); }
+                $damaged = in_array($scenario, ['corrupt', 'unsupported_engine', 'bad_control'], true);
+                return new ProtocolResult([['Msg_type' => $damaged ? 'error' : 'status', 'Msg_text' => $damaged ? 'Corrupt' : 'OK']]);
+            }
+            if ($sql === 'SHUTDOWN') {
+                if ($scenario === 'lost_shutdown') { throw new mysqli_sql_exception('raw lost reply', 2013); }
+                return true;
+            }
+            if (str_starts_with($sql, 'SET SESSION sql_mode=') || str_starts_with($sql, 'GRANT SELECT, INSERT, UPDATE, DELETE ON ')) {
+                return true;
+            }
+            throw new RuntimeException('unexpected fixture SQL');
+        }
+        function prepare($sql) {
+            $GLOBALS['trace'][] = $sql;
+            if ($sql !== 'SELECT COUNT(*) FROM mysql.user WHERE User=? AND Host=?') { throw new RuntimeException('unexpected prepared SQL'); }
+            return new ProtocolStatement();
+        }
+        function close() {}
+    }
+    return;
+}
+
+function verify($condition, $message) {
+    if (!$condition) { throw new RuntimeException($message); }
+}
+
+$protocol = dirname(__DIR__) . '/src/phpmyadmin_update/storage_repair.php';
+$cases = [
+    'healthy' => 'granted', 'corrupt' => 'privilege_table_corrupt',
+    'bad_control' => 'control_connect_failed', 'bad_root' => 'connect_failed',
+    'anonymous' => 'control_account_unverified', 'different_account' => 'control_account_unverified',
+    'missing_account' => 'control_account_unverified', 'system_database' => 'control_account_unverified',
+    'unsupported_engine' => 'unsupported_privilege_engine', 'check_denied' => 'refused',
+    'health' => 'healthy', 'shutdown' => 'shutdown', 'lost_shutdown' => 'shutdown_requested',
+];
+foreach ($cases as $scenario => $expected) {
+    $request = [
+        'action' => $scenario === 'health' ? 'health' : (in_array($scenario, ['shutdown', 'lost_shutdown'], true) ? 'shutdown' : 'grant'),
+        'host' => '127.0.0.1', 'port' => 3319, 'data_dir' => 'C:/fixture/mysql/data',
+        'root_password' => $scenario === 'bad_root' ? 'bad-fixture-secret' : 'root-fixture-secret',
+        'control_user' => 'fixture_control', 'control_password' => $scenario === 'bad_control' ? 'bad-fixture-secret' : 'control-fixture-secret',
+        'database' => $scenario === 'system_database' ? 'mysql' : 'pma_fixture',
+    ];
+    putenv('XAMPP_STORAGE_PROTOCOL_FAKE=1');
+    $child = proc_open([PHP_BINARY, '-n', '-d', 'auto_prepend_file=' . __FILE__, '-f', $protocol, '--', $scenario],
+        [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+    putenv('XAMPP_STORAGE_PROTOCOL_FAKE');
+    verify(is_resource($child), 'fixture child did not start');
+    fwrite($pipes[0], json_encode($request, JSON_THROW_ON_ERROR));
+    fclose($pipes[0]);
+    $output = stream_get_contents($pipes[1]);
+    $errors = stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+    verify(proc_close($child) === 0, "$scenario: child failed: $errors");
+    $reply = json_decode($output, true, 32, JSON_THROW_ON_ERROR);
+    $trace = json_decode($errors, true, 32, JSON_THROW_ON_ERROR);
+    verify($reply['state'] === $expected, "$scenario: wrong state: $output");
+    verify(!str_contains($output, 'fixture-secret') && !str_contains($output, 'raw '), "$scenario: private error escaped");
+    $checks = array_keys($trace, 'CHECK TABLE mysql.db', true);
+    $grants = array_values(array_filter($trace, static fn($sql) => str_starts_with($sql, 'GRANT ')));
+    verify(count($grants) === ($scenario === 'healthy' ? 1 : 0), "$scenario: unexpected grant");
+    if (in_array($expected, ['control_connect_failed', 'control_account_unverified', 'connect_failed'], true)) {
+        verify($checks === [], "$scenario: damage diagnosis ran before account verification");
+    }
+    if ($checks !== []) {
+        $verified = array_search('SELECT COUNT(*) FROM mysql.user WHERE User=? AND Host=?', $trace, true);
+        verify($verified !== false && $verified < $checks[0], "$scenario: account verification was too late");
+    }
+    if ($scenario === 'healthy') {
+        verify($grants[0] === "GRANT SELECT, INSERT, UPDATE, DELETE ON `pma\\_fixture`.* TO 'fixture_control'@'localhost'", 'grant scope changed');
+    }
+    if (in_array($scenario, ['health', 'shutdown', 'lost_shutdown'], true)) {
+        verify(!in_array('connect:fixture_control', $trace, true), "$scenario: service recovery incorrectly required control login");
+    }
+    echo "ok $scenario\n";
+}
+echo "All storage protocol checks passed (fake database calls only).\n";

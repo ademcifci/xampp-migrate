@@ -6,7 +6,9 @@
 #                                          # needs `npx playwright install chromium` once)
 param(
     [switch]$IncludeUiSmoke,
-    [string]$RealStackVendorRoot = ""
+    [string]$RealStackVendorRoot = "",
+    # Optional PHP CLI: uses -n and fake mysqli, no database or XAMPP config.
+    [string]$ProtocolPhp = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -33,6 +35,10 @@ Step "cargo test (workspace)" { cargo test --workspace }
 Step "cargo clippy (workspace, deny warnings)" { cargo clippy --workspace --all-targets -- -D warnings }
 Step "UI typecheck + build" { npm.cmd run build }
 Step "Packaging failure regression" { powershell.exe -NoProfile -File tests/packaging_regression.ps1 }
+
+if ($ProtocolPhp) {
+    Step "Storage repair PHP protocol (fake database calls)" { & $ProtocolPhp -n tests/storage_repair_protocol.php }
+}
 
 if ($IncludeUiSmoke) {
     Step "UI smoke test (Playwright)" { npm.cmd run test:ui }

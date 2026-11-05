@@ -214,6 +214,7 @@ Run the full gate locally before pushing:
 ```powershell
 .\scripts\check.ps1                  # cargo test/clippy (workspace) + UI typecheck/build
 .\scripts\check.ps1 -IncludeUiSmoke  # + Playwright UI smoke test (one-time: npx playwright install chromium)
+.\scripts\check.ps1 -ProtocolPhp '<path-to-PHP-8-or-newer.exe>' # + storage repair protocol with fake DB calls, no mysqli/INI
 ```
 
 **GitHub Actions** (`.github/workflows/ci.yml`) runs the same `check.ps1 -IncludeUiSmoke` on `windows-latest`. For now it runs only when started by hand (`workflow_dispatch`); the push and pull-request triggers go back on at release prep, and the workflow file says how. A separate job audits npm and Rust dependencies; vulnerabilities fail that job while informational Rust warnings remain visible.
