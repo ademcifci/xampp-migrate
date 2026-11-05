@@ -153,6 +153,7 @@ pub fn run_php_prepare(opts: PrepareOptions) -> Result<PhpPrepareReport> {
 
     crate::jobs::check_cancelled()?;
     crate::jobs::report_progress("Copying XAMPP's extra files into the new PHP");
+    let source_carry_over = capture_carry_over_source(&old_php)?;
     let (carried_over, left_behind) = carry_over(&old_php, &prepared)?;
     let production_ini = std::fs::read_to_string(old_php.join("php.ini"))
         .map_err(|e| MigrateError::Other(format!("couldn't read {}: {e}", old_php.join("php.ini").display())))?;
@@ -297,6 +298,7 @@ pub fn run_php_prepare(opts: PrepareOptions) -> Result<PhpPrepareReport> {
         source_ini_sha256: Some(crate::hash::sha256_bytes(production_ini.as_bytes())),
         source_apache_sha256: Some(source_apache_sha256),
         apache_config_sha256: Some(crate::hash::sha256_bytes(apache_plan.after.as_bytes())),
+        source_carry_over: Some(source_carry_over),
     };
     marker.verify_source(&root)?;
     crate::safety_io::atomic_write(
@@ -328,6 +330,10 @@ pub struct PreparedMarker {
     /// Exact reconciled configuration whose PHP preloads were tested.
     #[serde(default)]
     pub apache_config_sha256: Option<String>,
+    /// Source non-build files, including shared extras directories. Compare
+    /// the whole set so newly added packages/logs cannot be silently lost.
+    #[serde(default)]
+    pub source_carry_over: Option<std::collections::BTreeMap<PathBuf, (u64, String)>>,
 }
 
 impl PreparedMarker {
@@ -341,6 +347,14 @@ impl PreparedMarker {
     }
 
     pub(crate) fn verify_source(&self, root: &Path) -> Result<()> {
+        let expected = self.source_carry_over.as_ref().ok_or_else(|| MigrateError::GateBlocked(
+            "PHP preparation has no source extras inventory; prepare PHP again".into()
+        ))?;
+        if &capture_carry_over_source(&root.join("php"))? != expected {
+            return Err(MigrateError::GateBlocked(
+                "PHP packages, extras or other non-build files changed since preparation; prepare PHP again before switching so those changes are preserved".into()
+            ));
+        }
         for (rel, expected) in [
             ("php/php.ini", &self.source_ini_sha256),
             ("apache/conf/extra/httpd-xampp.conf", &self.source_apache_sha256),
@@ -413,16 +427,16 @@ pub(crate) fn carry_over_plan(
 
 fn carry_over(old_php: &Path, new_php: &Path) -> Result<(Vec<String>, Vec<String>)> {
     let new_names: BTreeSet<String> = std::fs::read_dir(new_php)?
-        .filter_map(|e| e.ok())
+        .collect::<std::io::Result<Vec<_>>>()?.into_iter()
         .map(|e| e.file_name().to_string_lossy().to_ascii_lowercase())
         .collect();
     let old_entries: Vec<(String, bool)> = std::fs::read_dir(old_php)?
-        .filter_map(|e| e.ok())
+        .collect::<std::io::Result<Vec<_>>>()?.into_iter()
         .map(|e| {
-            let is_dir = e.file_type().map(|t| t.is_dir()).unwrap_or(false);
-            (e.file_name().to_string_lossy().into_owned(), is_dir)
+            let is_dir = e.file_type()?.is_dir();
+            Ok((e.file_name().to_string_lossy().into_owned(), is_dir))
         })
-        .collect();
+        .collect::<std::io::Result<_>>()?;
     let (mut carry, leave) = carry_over_plan(&old_entries, &new_names);
     for name in &carry {
         copy_tree(&old_php.join(name), &new_php.join(name))?;
@@ -445,6 +459,32 @@ fn carry_over(old_php: &Path, new_php: &Path) -> Result<(Vec<String>, Vec<String
 /// Folders that belong to the PHP build itself: old files in them are for
 /// the old PHP and must not be mixed into the new one.
 const BUILD_DIRS: &[&str] = &["ext", "lib", "dev"];
+
+/// Protect all non-build source data, including shared directories whose
+/// vendor files win during merging. This deliberately requires a fresh
+/// preparation after any edit in those directories, even a vendor collision.
+pub(crate) fn capture_carry_over_source(php: &Path) -> Result<std::collections::BTreeMap<PathBuf, (u64, String)>> {
+    let mut files = std::collections::BTreeMap::new();
+    let walk = walkdir::WalkDir::new(php).min_depth(1).into_iter().filter_entry(|entry| {
+        !(entry.depth() == 1 && entry.file_type().is_dir()
+            && BUILD_DIRS.contains(&entry.file_name().to_string_lossy().to_ascii_lowercase().as_str()))
+    });
+    for entry in walk {
+        crate::jobs::check_cancelled()?;
+        let entry = entry.map_err(|e| MigrateError::Other(e.to_string()))?;
+        if entry.path_is_symlink() {
+            return Err(MigrateError::GateBlocked(format!("PHP source extras contain a link: {}; review it before preparing PHP", entry.path().display())));
+        }
+        if !entry.file_type().is_file() { continue; }
+        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        if entry.depth() == 1 && (name == "php.ini" || [".dll", ".exe", ".lib"].iter().any(|ext| name.ends_with(ext))) {
+            continue;
+        }
+        let path = entry.path().strip_prefix(php).map_err(|e| MigrateError::Other(e.to_string()))?.to_owned();
+        files.insert(path, (entry.metadata().map_err(|e| MigrateError::Other(e.to_string()))?.len(), crate::hash::sha256_file(entry.path())?));
+    }
+    Ok(files)
+}
 
 /// Copies files under `from` that don't exist under `to`. Returns how many.
 fn fill_missing(from: &Path, to: &Path) -> Result<usize> {
@@ -1539,6 +1579,23 @@ session.save_path = "\xampp\tmp"
         assert!(new.join("pear").is_dir());
         assert!(carried.iter().any(|c| c.starts_with("extras (2 file(s)")), "{carried:?}");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_locked_source_extra_cannot_be_skipped_during_preparation() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let root = std::env::temp_dir().join(format!("xampp-php-extra-lock-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir_all(root.join("pear")).unwrap();
+        let source = root.join("pear/Package.php");
+        std::fs::write(&source, "package bytes").unwrap();
+        let expected = capture_carry_over_source(&root).unwrap();
+        let locked = std::fs::OpenOptions::new().read(true).share_mode(0).open(&source).unwrap();
+        assert!(capture_carry_over_source(&root).is_err());
+        drop(locked);
+        assert_eq!(capture_carry_over_source(&root).unwrap(), expected);
+        assert_eq!(std::fs::read(source).unwrap(), b"package bytes");
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

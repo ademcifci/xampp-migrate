@@ -66,6 +66,14 @@ journals remain compatible. Regression evidence and validation are in the
 progress document. S12, partial storage items, other audit findings and VM
 qualification remain open.
 
+The seventh batch was committed and pushed as `cb8aab9`. The eighth addresses
+PHP F6: hashed source extras/packages/logs must still match preparation,
+including added and removed files. Checks run before copying, before stopping
+and after Apache stops before any rename. Old PHP preparations need to be
+prepared again; existing switch recovery remains available. Unreadable carry
+entries now refuse. Validation and the conservative source-inventory scope
+are in the progress document; PHP F2/F12 and VM qualification remain open.
+
 ## Status 2026-11-04: production-readiness review
 
 All five modes (full upgrade, PHP, MariaDB, phpMyAdmin, Local HTTPS/domains)

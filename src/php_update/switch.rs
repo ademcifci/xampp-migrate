@@ -299,6 +299,9 @@ pub fn run_php_switch(opts: SwitchOptions) -> Result<SwitchReport> {
         crate::jobs::report_progress(&format!("Stopping {}", control.describe()));
         control.stop()?;
         journal.set(work_root, SwitchStep::ApacheStopped)?;
+        // A package/log may have changed while the incoming copy was built
+        // or Apache was stopping. Refuse before moving the live PHP tree.
+        prepared.marker.verify_source(&root)?;
 
         crate::jobs::report_progress("Swapping in the new PHP");
         crate::component_swap::rename_with_retry(&root.join("php"), &journal.previous_dir, RENAME_TIMEOUT)?;
@@ -1120,6 +1123,12 @@ mod tests {
     fn prepared_integrity_rejects_changed_files_source_configs_and_legacy_markers() {
         let f = RecoveryFixture::new();
         std::fs::write(f.root.join("php/php.ini"), "old ini").unwrap();
+        let extra_paths = ["pear/Package.php", "extras/browscap.ini", "logs/current.log"];
+        for relative in extra_paths {
+            let source = f.root.join("php").join(relative);
+            std::fs::create_dir_all(source.parent().unwrap()).unwrap();
+            std::fs::write(source, "old data").unwrap();
+        }
         let release = PhpRelease { version: "8.3.30".into(), build: "fixture".into(), zip_name: "fixture.zip".into(),
             download_urls: Vec::new(), expected_sha256: String::new(), zip_size_bytes: None };
         let dir = release::extracted_dir(&f.work, &release);
@@ -1133,11 +1142,38 @@ mod tests {
             source_ini_sha256: Some(crate::hash::sha256_file(&f.root.join("php/php.ini")).unwrap()),
             source_apache_sha256: Some(crate::hash::sha256_file(&httpd_xampp_conf(&f.root)).unwrap()),
             apache_config_sha256: Some(crate::hash::sha256_bytes(b"old config")),
+            source_carry_over: Some(super::super::prepare::capture_carry_over_source(&f.root.join("php")).unwrap()),
         };
         let path = super::super::prepare::prepared_marker_path(&f.work, &release);
         std::fs::write(&path, serde_json::to_vec(&marker).unwrap()).unwrap();
         let current = PhpVersion::parse("8.2.12").unwrap();
         assert!(check_prepared(&f.work, &release, &f.root, &current).is_ok());
+        for relative in extra_paths {
+            let source = f.root.join("php").join(relative);
+            // Same length: counts and sizes cannot protect changed packages.
+            std::fs::write(&source, "new data").unwrap();
+            let error = check_prepared(&f.work, &release, &f.root, &current).err().unwrap().to_string();
+            assert!(error.contains("changed since preparation"), "{error}");
+            assert_eq!(std::fs::read(&source).unwrap(), b"new data");
+            std::fs::remove_file(&source).unwrap();
+            assert!(check_prepared(&f.work, &release, &f.root, &current).is_err());
+            std::fs::write(source, "old data").unwrap();
+        }
+        for relative in ["pear/New.php", "new-package/entry.php", "new-log.txt"] {
+            let source = f.root.join("php").join(relative);
+            std::fs::create_dir_all(source.parent().unwrap()).unwrap();
+            std::fs::write(&source, "new file").unwrap();
+            assert!(check_prepared(&f.work, &release, &f.root, &current).is_err());
+            std::fs::remove_file(source).unwrap();
+        }
+        std::fs::create_dir_all(f.root.join("php/ext")).unwrap();
+        std::fs::write(f.root.join("php/ext/old-build.dll"), "runtime files are not carried over").unwrap();
+        assert!(check_prepared(&f.work, &release, &f.root, &current).is_ok());
+        let mut missing_extras = serde_json::to_value(&marker).unwrap();
+        missing_extras.as_object_mut().unwrap().remove("source_carry_over");
+        std::fs::write(&path, serde_json::to_vec(&missing_extras).unwrap()).unwrap();
+        assert!(check_prepared(&f.work, &release, &f.root, &current).err().unwrap().to_string().contains("source extras inventory"));
+        std::fs::write(&path, serde_json::to_vec(&marker).unwrap()).unwrap();
         std::fs::write(dir.join(PREPARED_FILE_CHECK), "evil DLL").unwrap();
         assert!(check_prepared(&f.work, &release, &f.root, &current).is_err());
         std::fs::write(dir.join(PREPARED_FILE_CHECK), "good DLL").unwrap();
