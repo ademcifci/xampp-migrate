@@ -157,7 +157,9 @@ pub fn load_journal(work: &Path) -> Result<Option<SwitchJournal>> {
 
 /// A test instance's MariaDB process, or (with the explicit production opt-in
 /// and administrator rights) the install's Windows service.
-pub fn db_control(root: &Path, allow_production_writes: bool, root_password: Option<&str>) -> Result<Box<dyn DbControl>> {
+/// `typed_root` is the install folder typed again by the person; a real
+/// install needs it to match, whichever caller (app or CLI) asked.
+pub fn db_control(root: &Path, typed_root: &str, allow_production_writes: bool, root_password: Option<&str>) -> Result<Box<dyn DbControl>> {
     if let Some(mut instance) = InstanceMariaDb::for_root(root) {
         crate::php_update::test_instance::require_genuine(root)?;
         instance.root_password = root_password.map(str::to_owned);
@@ -171,6 +173,7 @@ pub fn db_control(root: &Path, allow_production_writes: bool, root_password: Opt
             root.display()
         )));
     }
+    component_swap::confirm_typed_root(typed_root, root)?;
     crate::elevation::require_elevated("Updating MariaDB")?;
     let services = crate::discover::list_services_via_sc()?;
     let name = crate::services::find_owned_service(&services, root, "mysql\\bin\\mysqld.exe")?;
@@ -184,6 +187,8 @@ pub struct SwitchOptions<'a> {
     /// Roll back straight away if anything fails after the swap (plan §7: on
     /// by default).
     pub auto_rollback: bool,
+    /// The install folder typed again to confirm (checked for a real install).
+    pub typed_root: &'a str,
     pub allow_production_writes: bool,
     pub root_password: Option<&'a str>,
 }
@@ -347,11 +352,30 @@ fn reusable_backup(path: &Path, root: &Path, expected: &BTreeSet<String>) -> boo
     verified.integrity_ok && verified.errors.is_empty()
 }
 
+/// `needed` bytes plus the margin free on the install's drive, or refuse.
+/// Free space that can't be read refuses too: the copy runs with MariaDB
+/// stopped, so finding out then costs downtime.
+fn require_copy_space(root: &Path, needed: u64) -> Result<()> {
+    space_problem(needed + FREE_SPACE_MARGIN, crate::disk::free_space(root)).map_or(Ok(()), |p| Err(MigrateError::GateBlocked(p)))
+}
+
+fn space_problem(needed: u64, free: Option<u64>) -> Option<String> {
+    match free {
+        None => Some("couldn't read the free space on the install's drive; nothing was stopped".into()),
+        Some(free) if free < needed => Some(format!(
+            "not enough free space for a copy of the data folder ({} MB needed, {} MB free); nothing was stopped",
+            needed >> 20,
+            free >> 20
+        )),
+        Some(_) => None,
+    }
+}
+
 pub fn run_switch(opts: SwitchOptions) -> Result<SwitchReport> {
     let root = std::path::absolute(crate::php_update::inventory::resolve_xampp_root(opts.xampp_root)?)?;
     let work = std::path::absolute(opts.work_root)?;
     crate::safety_io::separate(&root, &work)?;
-    let control = db_control(&root, opts.allow_production_writes, opts.root_password)?;
+    let control = db_control(&root, opts.typed_root, opts.allow_production_writes, opts.root_password)?;
     let (_production, _work) = mariadb_update_locks(&root, &work)?;
     crate::work_root_guard::assert_independent_work_root_access(&work, "switch MariaDB")?;
     component_swap::ensure_no_other_update(&work, Component::MariaDb)?;
@@ -375,20 +399,12 @@ pub fn run_switch(opts: SwitchOptions) -> Result<SwitchReport> {
         )));
     }
     let (marker, inventory) = check_prepared(&work, &root, opts.version)?;
-    if !control.is_running() {
+    if !control.running_state()? {
         return Err(MigrateError::GateBlocked(format!("MariaDB isn't running ({}); start it so it can be backed up and shut down cleanly", control.describe())));
     }
     let data = root.join("mysql").join("data");
     let data_bytes = crate::disk::dir_size(&data);
-    if let Some(free) = crate::disk::free_space(&root) {
-        if free < data_bytes + inventory.total_bytes + FREE_SPACE_MARGIN {
-            return Err(MigrateError::GateBlocked(format!(
-                "not enough free space for a copy of the data folder ({} MB needed, {} MB free)",
-                (data_bytes + inventory.total_bytes + FREE_SPACE_MARGIN) >> 20,
-                free >> 20
-            )));
-        }
-    }
+    require_copy_space(&root, data_bytes + inventory.total_bytes)?;
 
     // Steps 3-4: incoming copy and backup while MariaDB keeps running.
     let incoming = root.join(format!("{INCOMING_PREFIX}{}", marker.version));
@@ -405,9 +421,18 @@ pub fn run_switch(opts: SwitchOptions) -> Result<SwitchReport> {
     component_swap::copy_verified(&marker.prepared_dir, &incoming, &inventory).map_err(cleanup_incoming)?;
     task(2, "Backing up every database (a complete backup under an hour old is reused)");
     let backup_dir = ensure_backup(&root, &work, opts.root_password).map_err(cleanup_incoming)?;
+    // Again after the backup: with the work folder on the install's drive,
+    // the dumps use space the data copy (after the stop) needs.
+    require_copy_space(&root, crate::disk::dir_size(&data)).map_err(cleanup_incoming)?;
     task(3, "Recording website pages before the switch");
     let targets = crate::health::health_targets(&root, &work);
     let baseline_http = crate::health::probe_http(&targets);
+    // Site logins that work now, on the running server: only these must
+    // work after the upgrade (one already failing says nothing about it).
+    let db_port = crate::production_endpoints::parse_mariadb_endpoint(&root).port;
+    let live_mysql = root.join("mysql").join("bin").join("mysql.exe");
+    let (working_logins, _) =
+        prepare::baseline_logins(prepare::wordpress_logins(&root), |login| prepare::try_site_login(&live_mysql, db_port, login));
     // Last point to cancel (plan §7).
     crate::jobs::check_cancelled().map_err(cleanup_incoming)?;
 
@@ -489,22 +514,14 @@ pub fn run_switch(opts: SwitchOptions) -> Result<SwitchReport> {
             return Err(MigrateError::GateBlocked(format!("tables missing after the upgrade: {}", missing.join(", "))));
         }
         let damaged: BTreeSet<String> = marker.rehearsal.baseline_table_errors.iter().cloned().collect();
-        let errors: Vec<String> = log_since(&error_log(&root), log_from)
-            .lines()
-            .filter(|l| l.contains("[ERROR]") && !prepare::names_any_table(l, &damaged))
-            .map(|l| l.trim().to_owned())
-            .collect();
+        let errors = prepare::new_log_errors(&log_since(&error_log(&root), log_from), &damaged, &marker.rehearsal.baseline_log_errors, &data);
         if !errors.is_empty() {
             return Err(MigrateError::GateBlocked(format!("errors in MariaDB's log after the upgrade: {}", errors.join(" | "))));
         }
-        let port = crate::production_endpoints::parse_mariadb_endpoint(&root).port;
-        for (site, user, password, database) in prepare::wordpress_logins(&root) {
-            let login = crate::production_endpoints::MysqlClientDefaults::write(&password)?;
-            let mut command = crate::platform::command(root.join("mysql").join("bin").join("mysql.exe"));
-            command
-                .arg(format!("--defaults-extra-file={}", login.path().display().to_string().replace('\\', "/")))
-                .args(["--protocol=tcp", "--host=127.0.0.1", &format!("--port={port}"), &format!("--user={user}"), &format!("--database={database}"), "-N", "-e", "SELECT 1"]);
-            prepare::run(&mut command).map_err(|e| MigrateError::GateBlocked(format!("{site}'s database login failed after the upgrade: {e}")))?;
+        for login in &working_logins {
+            prepare::try_site_login(&live_mysql, db_port, login).map_err(|e| {
+                MigrateError::GateBlocked(format!("{}'s database login worked before the switch and fails after the upgrade: {e}", login.label()))
+            })?;
         }
         regressions = crate::health::regressions_http_probes(&baseline_http, &crate::health::probe_http(&targets));
         if !regressions.is_empty() {
@@ -597,6 +614,19 @@ fn rollback_with(journal: &mut SwitchJournal, work: &Path, control: &dyn DbContr
     let root = journal.xampp_root.clone();
     let mysql = root.join("mysql");
     verify_rollback_source(journal, version_of)?;
+    if journal.step == SwitchStep::Started {
+        // Nothing but the incoming copy changed: MariaDB isn't stopped and
+        // restarted for nothing. It's started only if a crash came between
+        // the stop and its journal write.
+        if journal.incoming_dir.exists() {
+            let _ = std::fs::remove_dir_all(&journal.incoming_dir);
+        }
+        if !control.running_state()? {
+            crate::jobs::report_progress("Rolling back: starting MariaDB");
+            control.start()?;
+        }
+        return journal.set(work, SwitchStep::RolledBack);
+    }
     crate::jobs::report_progress("Rolling back: stopping MariaDB");
     // Not running is fine: it may have failed to start.
     let _ = control.stop();
@@ -687,6 +717,7 @@ fn plan_dump(dump_first: bool, step: SwitchStep, new_server_running: bool) -> Re
 pub fn rollback(
     xampp_root: Option<&Path>,
     work_root: &Path,
+    typed_root: &str,
     allow_production_writes: bool,
     dump_first: bool,
     root_password: Option<&str>,
@@ -696,9 +727,9 @@ pub fn rollback(
     )?)?;
     let work = std::path::absolute(work_root)?;
     with_rollback_journal(&root, &work, |mut journal| {
-        let control = db_control(&root, allow_production_writes, root_password)?;
+        let control = db_control(&root, typed_root, allow_production_writes, root_password)?;
         let (mut dump, mut dump_for_old_version, mut no_dump_reason) = (None, None, None);
-        match plan_dump(dump_first, journal.step, control.is_running())? {
+        match plan_dump(dump_first, journal.step, control.running_state()?)? {
             DumpPlan::Dump => {
                 crate::jobs::report_progress(
                     "Dumping every database from the new MariaDB before rolling back",
@@ -1003,6 +1034,9 @@ pub struct UpdateStatus {
     /// A rolled-back switch not finalized yet, so the app can offer to
     /// finalize it (deleting or keeping its failed copy).
     pub rolled_back: Option<SwitchJournal>,
+    /// A tablespace repair that stopped part-way: MariaDB may be stopped and
+    /// files may be out of the data folder until it's recovered.
+    pub tablespace_repair: Option<super::tablespaces::RepairJournal>,
     pub error: Option<String>,
 }
 
@@ -1018,14 +1052,22 @@ pub fn status(xampp_root: Option<&Path>, work_root: &Path) -> UpdateStatus {
                 ready_versions: Vec::new(),
                 days_since_switch: None,
                 rolled_back: None,
+                tablespace_repair: None,
                 error: Some(e.to_string()),
             };
         }
     };
-    let (journal, rolled_back, error) = match load_journal(work_root) {
+    let (journal, rolled_back, mut error) = match load_journal(work_root) {
         Ok(Some(journal)) if journal.is_open() => (Some(journal), None, None),
         Ok(closed) => (None, closed, None),
         Err(e) => (None, None, Some(e.to_string())),
+    };
+    let tablespace_repair = match super::tablespaces::open_repair(work_root) {
+        Ok(open) => open,
+        Err(e) => {
+            error.get_or_insert(e.to_string());
+            None
+        }
     };
     // The switch's own check: prepared for this install, from the MariaDB and
     // my.ini it has now, with the prepared files unchanged. Newest first.
@@ -1040,6 +1082,7 @@ pub fn status(xampp_root: Option<&Path>, work_root: &Path) -> UpdateStatus {
         days_since_switch: journal.as_ref().and_then(|j| j.switched_at).map(|t| (Utc::now() - t).num_days()),
         previous_dirs: component_swap::previous_dirs(&root, PREVIOUS_PREFIX).unwrap_or_default(),
         rolled_back,
+        tablespace_repair,
         error,
         journal,
         ready_versions,

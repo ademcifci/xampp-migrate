@@ -100,6 +100,13 @@ pub fn verify_backup(backup_dir: &Path) -> VerifyReport {
     }
 
     if let Some(fc) = &manifest.file_copy {
+        // A count that wasn't read can't rule out failed files: the file
+        // inventory is taken from the copy, so it can't show them either.
+        if fc.files_failed.is_none() {
+            errors.push(
+                "robocopy's summary wasn't readable when this backup was made, so files that failed to copy can't be ruled out; take a new backup".into(),
+            );
+        }
         let failed = fc.files_failed.unwrap_or(0);
         if failed > 0 {
             let log = backup_dir.join(&fc.log_path);
@@ -124,7 +131,7 @@ pub fn verify_backup(backup_dir: &Path) -> VerifyReport {
         let log_safe = !fc.log_path.as_os_str().is_empty()
             && fc.log_path.components().all(|c| matches!(c, std::path::Component::Normal(_)))
             && crate::safety_io::normalized(&log).ok().zip(crate::safety_io::normalized(backup_dir).ok()).is_some_and(|(p, root)| p.starts_with(root));
-        if !log_safe || !log.is_file() || fc.exit_code >= 8 || fc.files_failed.unwrap_or(0) > 0 {
+        if !log_safe || !log.is_file() || fc.exit_code >= 8 || fc.files_failed != Some(0) {
             return false;
         }
         let inventory = std::fs::read(backup_dir.join("file-inventory.json"))
@@ -272,6 +279,18 @@ mod tests {
             "{:?}",
             report.errors
         );
+
+        // A summary that wasn't read when the backup was made is no proof
+        // that nothing failed.
+        let mut unread = manifest;
+        if let Some(fc) = unread.file_copy.as_mut() {
+            fc.files_failed = None;
+        }
+        unread.save(&dir).unwrap();
+        let report = verify_backup(&dir);
+        assert_eq!(report.file_copy_ok, Some(false));
+        assert!(!report.integrity_ok || !report.errors.is_empty());
+        assert!(report.errors.iter().any(|e| e.contains("wasn't readable")), "{:?}", report.errors);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

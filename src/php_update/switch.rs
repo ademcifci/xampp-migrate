@@ -133,6 +133,17 @@ pub fn load_journal(work_root: &Path) -> Result<Option<SwitchJournal>> {
 /// The install's Apache: a test instance's process, or (with the explicit
 /// production opt-in and administrator rights) the Windows service.
 pub fn apache_control(root: &Path, allow_production_writes: bool) -> Result<Box<dyn ApacheControl>> {
+    apache_control_checked(root, None, allow_production_writes)
+}
+
+/// `apache_control` for the PHP switch and rollback: `typed_root` is the
+/// install folder typed again by the person, and a real install needs it to
+/// match, whichever caller (app or CLI) asked.
+fn apache_control_confirmed(root: &Path, typed_root: &str, allow_production_writes: bool) -> Result<Box<dyn ApacheControl>> {
+    apache_control_checked(root, Some(typed_root), allow_production_writes)
+}
+
+fn apache_control_checked(root: &Path, typed_root: Option<&str>, allow_production_writes: bool) -> Result<Box<dyn ApacheControl>> {
     if let Some(instance) = InstanceApache::for_root(root) {
         super::test_instance::require_genuine(root)?;
         return Ok(Box::new(instance));
@@ -144,6 +155,9 @@ pub fn apache_control(root: &Path, allow_production_writes: bool) -> Result<Box<
              wizard authorization, or typing the production folder when switching, elevated).",
             root.display()
         )));
+    }
+    if let Some(typed) = typed_root {
+        confirm_typed_root(typed, root)?;
     }
     crate::elevation::require_elevated("Updating PHP")?;
     Ok(Box::new(ServiceApache {
@@ -160,6 +174,8 @@ pub struct SwitchOptions<'a> {
     /// Roll back straight away if anything fails after Apache is stopped
     /// (plan Q5: on by default).
     pub auto_rollback: bool,
+    /// The install folder typed again to confirm (checked for a real install).
+    pub typed_root: &'a str,
     pub allow_production_writes: bool,
 }
 
@@ -194,7 +210,7 @@ pub fn run_php_switch(opts: SwitchOptions) -> Result<SwitchReport> {
     let release = release::find_pinned(work_root, opts.version).ok_or_else(|| {
         MigrateError::GateBlocked(format!("no pinned PHP build matches {}", opts.version))
     })?;
-    let control = apache_control(&root, opts.allow_production_writes)?;
+    let control = apache_control_confirmed(&root, opts.typed_root, opts.allow_production_writes)?;
     let _production = crate::safety_io::operation_lock(&root)?;
     let _work = crate::safety_io::operation_lock(work_root)?;
     crate::component_swap::ensure_no_other_update(work_root, crate::component_swap::Component::Php)?;
@@ -657,7 +673,7 @@ fn rollback_steps(journal: &mut SwitchJournal, work_root: &Path, control: &dyn A
 
 /// `php rollback`: put the previous PHP back after a switch (finished or
 /// not). Also how an interrupted switch is recovered.
-pub fn rollback(xampp_root: Option<&Path>, work_root: &Path, allow_production_writes: bool) -> Result<SwitchJournal> {
+pub fn rollback(xampp_root: Option<&Path>, work_root: &Path, typed_root: &str, allow_production_writes: bool) -> Result<SwitchJournal> {
     let root = std::path::absolute(inventory::resolve_xampp_root(xampp_root)?)?;
     let _production = crate::safety_io::operation_lock(&root)?;
     let _work = crate::safety_io::operation_lock(work_root)?;
@@ -671,7 +687,7 @@ pub fn rollback(xampp_root: Option<&Path>, work_root: &Path, allow_production_wr
             root.display()
         )));
     }
-    let control = apache_control(&root, allow_production_writes)?;
+    let control = apache_control_confirmed(&root, typed_root, allow_production_writes)?;
     rollback_journal(&mut journal, work_root, control.as_ref())?;
     Ok(journal)
 }
@@ -833,7 +849,7 @@ mod tests {
         std::fs::remove_file(f.root.join("php/php.exe")).unwrap();
         let run = || run_php_switch(SwitchOptions {
             xampp_root: Some(&f.root), work_root: &f.work, version: "8.3.30",
-            auto_rollback: true, allow_production_writes: false,
+            auto_rollback: true, typed_root: "", allow_production_writes: false,
         }).unwrap_err().to_string();
         assert!(run().contains("couldn't read this install's PHP version"));
         for (step, reason) in [(SwitchStep::Started, "unfinished"), (SwitchStep::Switched, "waiting to be finalized")] {
@@ -852,7 +868,7 @@ mod tests {
         let status = update_status(Some(&f.root), &f.work);
         assert!(status.journal_unreadable && status.journal.is_none());
         assert!(status.error.as_deref().is_some_and(|e| e.contains("unreadable")), "{:?}", status.error);
-        let rolled = rollback(Some(&f.root), &f.work, false).unwrap_err().to_string();
+        let rolled = rollback(Some(&f.root), &f.work, "", false).unwrap_err().to_string();
         assert!(rolled.contains("unreadable"), "{rolled}");
         let finalized = finalize(Some(&f.root), &f.work, None, false, false).unwrap_err().to_string();
         assert!(finalized.contains("unreadable"), "{finalized}");
@@ -1158,6 +1174,18 @@ mod tests {
         let r = http_regressions(&before, &after);
         assert_eq!(r.len(), 1, "{r:?}");
         assert!(r[0].contains("/a: was HTTP 200, now HTTP 500"), "{r:?}");
+    }
+
+    #[test]
+    fn the_php_switch_checks_the_typed_folder_itself_for_a_real_install() {
+        let root = std::env::temp_dir().join(format!("xampp-php-typed-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir_all(&root).unwrap();
+        let error = match apache_control_confirmed(&root, "C:/somewhere-else", true) {
+            Ok(_) => panic!("a mismatched typed folder must refuse"),
+            Err(e) => e.to_string(),
+        };
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(error.contains("doesn't match"), "{error}");
     }
 
     #[test]

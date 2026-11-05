@@ -71,8 +71,18 @@ pub struct Rehearsal {
     pub new_table_errors: Vec<String>,
     pub missing_tables: Vec<String>,
     pub log_errors: Vec<String>,
+    /// `[ERROR]` lines the current server already writes (on start, or while
+    /// checking the tables), as `log_error_key`s: the same error from the
+    /// upgraded server says nothing about the upgrade.
+    #[serde(default)]
+    pub baseline_log_errors: Vec<String>,
     pub logins_checked: Vec<String>,
+    /// Logins that worked on the current server and fail after the upgrade.
     pub login_failures: Vec<String>,
+    /// Logins that already fail on the current server, so they weren't
+    /// checked after the upgrade.
+    #[serde(default)]
+    pub baseline_login_failures: Vec<String>,
     pub timings: Timings,
     pub kept_copy: Option<PathBuf>,
 }
@@ -540,6 +550,54 @@ fn table_files(data: &Path) -> BTreeMap<String, BTreeSet<String>> {
     out
 }
 
+/// The log from byte `from` on; empty if it can't be read. A missing log
+/// with the server confirmed running and stopped means nothing was logged.
+fn read_log_from(log: &Path, from: u64) -> String {
+    std::fs::read(log).ok().map(|b| String::from_utf8_lossy(&b[(from as usize).min(b.len())..]).into_owned()).unwrap_or_default()
+}
+
+/// An `[ERROR]` line without what changes between runs: the timestamp and
+/// thread, numbers, and the data folder's own path.
+pub(crate) fn log_error_key(line: &str, data_dir: &Path) -> Option<String> {
+    let (_, message) = line.split_once("[ERROR]")?;
+    let mut text = message.trim().to_ascii_lowercase().replace('\\', "/");
+    let data = data_dir.display().to_string().to_ascii_lowercase().replace('\\', "/");
+    if !data.is_empty() {
+        text = text.replace(&data, "<data>");
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut in_number = false;
+    for c in text.chars() {
+        if c.is_ascii_digit() {
+            if !in_number {
+                out.push('#');
+            }
+            in_number = true;
+        } else {
+            in_number = false;
+            out.push(c);
+        }
+    }
+    Some(out)
+}
+
+fn log_error_keys(text: &str, data_dir: &Path) -> Vec<String> {
+    let mut keys: Vec<String> = text.lines().filter_map(|l| log_error_key(l, data_dir)).collect();
+    keys.sort();
+    keys.dedup();
+    keys
+}
+
+/// `[ERROR]` lines in `text` that are new: not about a table the baseline
+/// found damaged, and not an error the current server also logs.
+pub(crate) fn new_log_errors(text: &str, damaged: &BTreeSet<String>, baseline_keys: &[String], data_dir: &Path) -> Vec<String> {
+    text.lines()
+        .filter(|l| l.contains("[ERROR]") && !names_any_table(l, damaged))
+        .filter(|l| log_error_key(l, data_dir).is_none_or(|k| !baseline_keys.contains(&k)))
+        .map(|l| l.trim().to_owned())
+        .collect()
+}
+
 /// `schema.table` names whose check didn't end in OK.
 fn table_errors(check_output: &str) -> BTreeSet<String> {
     let mut errors = BTreeSet::new();
@@ -572,7 +630,11 @@ pub(crate) fn names_any_table(line: &str, tables: &BTreeSet<String>) -> bool {
     let lower = line.to_ascii_lowercase().replace('/', "\\");
     tables.iter().filter_map(|t| t.split_once('.')).any(|(schema, table)| {
         let (s, t) = (schema.to_ascii_lowercase(), table.to_ascii_lowercase());
-        lower.contains(&format!("\\{s}\\{t}.")) || lower.contains(&format!("`{s}`.`{t}`"))
+        // `.\shop\orders.MYI`, `Table '.\shop\orders' is marked as crashed`,
+        // or `` `shop`.`orders` ``.
+        lower.contains(&format!("\\{s}\\{t}."))
+            || lower.contains(&format!("\\{s}\\{t}'"))
+            || lower.contains(&format!("`{s}`.`{t}`"))
     })
 }
 
@@ -627,9 +689,17 @@ fn rehearse(root: &Path, work: &Path, prepared: &Path, prepared_ini: &str, optio
         let old_ini = dir.join("old.ini");
         std::fs::write(&old_ini, ini::retarget(&source_text, root, &ini::Target { mysql_dir: &root.join("mysql"), data_dir: &data, tmp_dir: &tmp, port })?)?;
         let started = Instant::now();
+        let old_log_from = std::fs::metadata(&log).map(|m| m.len()).unwrap_or(0);
         let (old_server, _) = RehearsalServer::start(&old_bin, &old_ini, port, &log)?;
         let check = run(old_server.client("mysqlcheck.exe", creds.as_ref()).args(["--all-databases", "--check"]));
+        // Which site logins work before the upgrade; only those must work after.
+        let (logins, unreadable) = site_logins(root);
+        let (working_logins, mut already_failing) =
+            baseline_logins(logins, |login| try_site_login(&old_bin.join("mysql.exe"), port, login));
+        already_failing.extend(unreadable);
+        r.baseline_login_failures = already_failing;
         old_server.stop(creds.as_ref())?;
+        r.baseline_log_errors = log_error_keys(&read_log_from(&log, old_log_from), &data);
         let baseline = table_errors(&check.map_err(|e| MigrateError::GateBlocked(format!("the current server couldn't check the copy's tables: {e}")))?);
         r.timings.baseline_check_ms = started.elapsed().as_millis() as u64;
         r.baseline_table_errors = baseline.iter().cloned().collect();
@@ -692,27 +762,19 @@ fn rehearse(root: &Path, work: &Path, prepared: &Path, prepared_ini: &str, optio
                 }
             }
             r.logins_checked.push("root".into());
-            for (site, user, password, database) in wordpress_logins(root) {
-                let login = MysqlClientDefaults::write(&password)?;
-                let mut command = crate::platform::command(new_bin.join("mysql.exe"));
-                command
-                    .arg(format!("--defaults-extra-file={}", login.path().display().to_string().replace('\\', "/")))
-                    .args(["--protocol=tcp", "--host=127.0.0.1", &format!("--port={port}"), &format!("--user={user}"), &format!("--database={database}"), "-N", "-e", "SELECT 1"]);
-                match run(&mut command) {
-                    Ok(_) => r.logins_checked.push(site),
-                    Err(e) => r.login_failures.push(format!("{site} ({user}): {e}")),
+            for login in &working_logins {
+                match try_site_login(&new_bin.join("mysql.exe"), port, login) {
+                    Ok(()) => r.logins_checked.push(login.site.clone()),
+                    Err(e) => r.login_failures.push(format!("{}: {e}", login.label())),
                 }
             }
             Ok(())
         })();
-        let text = std::fs::read(&log).ok().map(|b| String::from_utf8_lossy(&b[(log_from as usize).min(b.len())..]).into_owned()).unwrap_or_default();
+        let text = read_log_from(&log, log_from);
         // Checking a table the old server already reported as damaged logs
-        // errors about it too; those are reported with the baseline instead.
-        r.log_errors.extend(
-            text.lines()
-                .filter(|l| l.contains("[ERROR]") && !names_any_table(l, &baseline))
-                .map(|l| l.trim().to_owned()),
-        );
+        // errors about it too, and the old server may log some errors every
+        // time: those are reported with the baseline instead.
+        r.log_errors.extend(new_log_errors(&text, &baseline, &r.baseline_log_errors, &data));
         r.timings.final_stop_ms = server.stop(creds.as_ref())?;
         outcome
     })();
@@ -730,7 +792,8 @@ fn rehearse(root: &Path, work: &Path, prepared: &Path, prepared_ini: &str, optio
         (&r.missing_tables, Level::Blocker, "Tables missing after the upgrade"),
         (&r.new_table_errors, Level::Blocker, "Tables with errors after the upgrade that the current server doesn't report"),
         (&r.log_errors, Level::Blocker, "Errors in the upgraded server's log after its restart"),
-        (&r.login_failures, Level::Blocker, "Database logins that failed on the upgraded copy"),
+        (&r.login_failures, Level::Blocker, "Database logins that work on the current server but failed on the upgraded copy"),
+        (&r.baseline_login_failures, Level::Warning, "Database logins that already fail on the current server, so they weren't checked after the upgrade (fix or remove those sites if they're still used)"),
         (&r.baseline_table_errors, Level::Warning, "Tables the current server already reports as damaged (repair them before switching)"),
     ] {
         if !items.is_empty() {
@@ -760,7 +823,31 @@ fn rehearse(root: &Path, work: &Path, prepared: &Path, prepared_ini: &str, optio
 
 /// (site folder, user, password, database) for each WordPress site whose
 /// database is on this install's MariaDB.
-pub(crate) fn wordpress_logins(root: &Path) -> Vec<(String, String, String, String)> {
+pub(crate) fn wordpress_logins(root: &Path) -> Vec<SiteLogin> {
+    site_logins(root).0
+}
+
+/// The logins to check, and the local sites whose `DB_USER` or `DB_NAME`
+/// couldn't be read from `wp-config.php` (constants, `getenv()`...), so
+/// the report can say they weren't checked rather than leave them out.
+pub(crate) fn site_logins(root: &Path) -> (Vec<SiteLogin>, Vec<String>) {
+    let mut unreadable = Vec::new();
+    let logins = local_site_configs(root)
+        .into_iter()
+        .filter_map(|(folder, login)| match login {
+            Some(login) => Some(login),
+            None => {
+                unreadable.push(format!("{folder}: DB_USER or DB_NAME couldn't be read from wp-config.php"));
+                None
+            }
+        })
+        .collect();
+    (logins, unreadable)
+}
+
+/// Each local WordPress site's folder and its login, `None` when the login
+/// can't be read.
+fn local_site_configs(root: &Path) -> Vec<(String, Option<SiteLogin>)> {
     let htdocs = root.join("htdocs");
     let port = crate::production_endpoints::parse_mariadb_endpoint(root).port;
     crate::discover::scan_wordpress_sites(&htdocs)
@@ -775,14 +862,128 @@ pub(crate) fn wordpress_logins(root: &Path) -> Vec<(String, String, String, Stri
                 return None;
             }
             let folder = site.strip_prefix(&htdocs).unwrap_or(&site).display().to_string();
-            Some((folder, get("DB_USER")?, get("DB_PASSWORD").unwrap_or_default(), get("DB_NAME")?))
+            let login = (|| {
+                Some(SiteLogin {
+                    site: folder.clone(),
+                    user: get("DB_USER").filter(|u| !u.is_empty())?,
+                    // Unreadable (a constant, getenv()...) is tried as empty and
+                    // then fails on the current server too: reported, not blocking.
+                    password: get("DB_PASSWORD").unwrap_or_default(),
+                    database: get("DB_NAME").filter(|d| !d.is_empty())?,
+                })
+            })();
+            Some((folder, login))
         })
         .collect()
+}
+
+/// A WordPress site's database login, as its `wp-config.php` gives it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SiteLogin {
+    pub site: String,
+    pub user: String,
+    pub password: String,
+    pub database: String,
+}
+
+impl SiteLogin {
+    /// How the login appears in reports, never with its password.
+    pub fn label(&self) -> String {
+        format!("{} ({})", self.site, self.user)
+    }
+}
+
+/// Tries `login` with `mysql_exe` against 127.0.0.1:`port`.
+pub(crate) fn try_site_login(mysql_exe: &Path, port: u16, login: &SiteLogin) -> Result<()> {
+    let defaults = MysqlClientDefaults::write(&login.password)?;
+    let mut command = crate::platform::command(mysql_exe);
+    command
+        .arg(format!("--defaults-extra-file={}", defaults.path().display().to_string().replace('\\', "/")))
+        .args(["--protocol=tcp", "--host=127.0.0.1", &format!("--port={port}"), &format!("--user={}", login.user), &format!("--database={}", login.database), "-N", "-e", "SELECT 1"]);
+    run(&mut command).map(|_| ())
+}
+
+/// Splits `logins` by whether they work on the current server: only those
+/// that do are checked after the upgrade. A login that already fails (a
+/// stale site, a dropped database, a password this can't read) says nothing
+/// about the upgrade, so it's reported, not blocking.
+pub(crate) fn baseline_logins(logins: Vec<SiteLogin>, mut try_login: impl FnMut(&SiteLogin) -> Result<()>) -> (Vec<SiteLogin>, Vec<String>) {
+    let mut working = Vec::new();
+    let mut already_failing = Vec::new();
+    for login in logins {
+        match try_login(&login) {
+            Ok(()) => working.push(login),
+            Err(e) => already_failing.push(format!("{}: {e}", login.label())),
+        }
+    }
+    (working, already_failing)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn errors_the_current_server_also_logs_or_about_damaged_tables_are_not_new() {
+        let data = Path::new(r"C:\work\rehearsal\data");
+        let old = r"2026-11-05 10:00:01 0 [ERROR] InnoDB: Cannot open C:\work\rehearsal\data\ib_buffer_pool for reading";
+        let keys = log_error_keys(old, data);
+        let damaged: BTreeSet<String> = ["shop.orders".to_string()].into();
+        let new = [
+            r"2026-11-05 10:05:44 7 [ERROR] InnoDB: Cannot open D:\xampp\mysql\data\ib_buffer_pool for reading",
+            r"2026-11-05 10:05:45 9 [ERROR] mysqld.exe: Table '.\shop\orders' is marked as crashed and should be repaired",
+            r"2026-11-05 10:05:46 9 [ERROR] Incorrect definition of table mysql.proc",
+        ]
+        .join("\n");
+        let new = new.as_str();
+        let found = new_log_errors(new, &damaged, &keys, Path::new(r"D:\xampp\mysql\data"));
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].contains("mysql.proc"));
+    }
+
+    #[test]
+    fn only_logins_that_work_on_the_current_server_are_checked_after_the_upgrade() {
+        let login = |site: &str| SiteLogin { site: site.into(), user: format!("{site}_user"), password: "secret".into(), database: format!("{site}_db") };
+        let (working, already_failing) = baseline_logins(vec![login("live"), login("stale")], |l| {
+            if l.site == "stale" { Err(MigrateError::Other("Unknown database 'stale_db'".into())) } else { Ok(()) }
+        });
+        assert_eq!(working, vec![login("live")]);
+        assert_eq!(already_failing.len(), 1);
+        assert!(already_failing[0].starts_with("stale (stale_user): ") && already_failing[0].contains("Unknown database"));
+        assert!(!already_failing[0].contains("secret"), "never the password");
+    }
+
+    #[test]
+    fn a_site_whose_login_cannot_be_read_is_reported_not_left_out() {
+        let root = std::env::temp_dir().join(format!("xampp-wp-unreadable-{:016x}", rand::random::<u64>()));
+        let dir = root.join("htdocs").join("env-site");
+        std::fs::create_dir_all(dir.join("wp-includes")).unwrap();
+        std::fs::write(dir.join("wp-includes").join("version.php"), "<?php $wp_version = '6.4';").unwrap();
+        std::fs::write(dir.join("wp-config.php"), "<?php\ndefine('DB_NAME', getenv('DB'));\ndefine('DB_USER', 'u');\ndefine('DB_HOST', 'localhost');\n").unwrap();
+        let (logins, unreadable) = site_logins(&root);
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(logins.is_empty());
+        assert_eq!(unreadable.len(), 1);
+        assert!(unreadable[0].starts_with("env-site: "), "{unreadable:?}");
+    }
+
+    #[test]
+    fn site_logins_come_from_wp_config_and_skip_sites_on_other_servers() {
+        let root = std::env::temp_dir().join(format!("xampp-wp-logins-{:016x}", rand::random::<u64>()));
+        let site = |name: &str, body: &str| {
+            let dir = root.join("htdocs").join(name);
+            std::fs::create_dir_all(dir.join("wp-includes")).unwrap();
+            std::fs::write(dir.join("wp-includes").join("version.php"), "<?php $wp_version = '6.4';").unwrap();
+            // One define per line, as in a real wp-config.php.
+            std::fs::write(dir.join("wp-config.php"), format!("<?php\n{}\n", body.replace("; ", ";\n"))).unwrap();
+        };
+        site("quoted", r"define('DB_NAME', 'q'); define('DB_USER', 'qu'); define('DB_PASSWORD', 'ab\'cd'); define('DB_HOST', 'localhost');");
+        site("remote", "define('DB_NAME', 'r'); define('DB_USER', 'ru'); define('DB_PASSWORD', 'x'); define('DB_HOST', 'db.example.com');");
+        let logins = wordpress_logins(&root);
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(logins.len(), 1, "{logins:?}");
+        assert_eq!((logins[0].user.as_str(), logins[0].password.as_str()), ("qu", "ab'cd"));
+    }
 
     #[test]
     fn rehearsal_child_helper() {

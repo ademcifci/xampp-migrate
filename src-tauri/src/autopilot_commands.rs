@@ -379,6 +379,9 @@ pub async fn autopilot_start_prepare(
     db_password: Option<String>,
 ) -> Result<AutopilotRun, String> {
     autopilot::validate_inputs(&inputs).map_err(map_err)?;
+    // The settings change below must not happen under another job, or when
+    // that job makes this start refuse anyway.
+    crate::commands::require_no_background_job(&state)?;
     remember_inputs(&state, &inputs)?;
     let work_root = inputs.work_root.clone();
     let secrets = secrets(db_password);

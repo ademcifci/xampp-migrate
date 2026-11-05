@@ -110,7 +110,7 @@ impl Fixture {
         }
     }
 
-    fn rollback(&self, journal: &mut SwitchJournal, db: &FakeDb) -> Result<()> {
+    fn rollback(&self, journal: &mut SwitchJournal, db: &dyn DbControl) -> Result<()> {
         rollback_with(journal, &self.work, db, &|mysql| std::fs::read_to_string(mysql.join("VERSION")).ok())
     }
 
@@ -490,4 +490,70 @@ fn a_rolled_back_switch_is_offered_for_finalizing_apart_from_open_ones() {
     f.journal(SwitchStep::Switched).save(&f.work).unwrap();
     let s = status(Some(&f.root), &f.work);
     assert!(s.journal.is_some() && s.rolled_back.is_none());
+}
+
+/// Running or not, as given.
+struct StateDb {
+    running: std::cell::Cell<bool>,
+    calls: RefCell<Vec<&'static str>>,
+}
+impl DbControl for StateDb {
+    fn start(&self) -> Result<()> {
+        self.calls.borrow_mut().push("start");
+        self.running.set(true);
+        Ok(())
+    }
+    fn stop(&self) -> Result<()> {
+        self.calls.borrow_mut().push("stop");
+        self.running.set(false);
+        Ok(())
+    }
+    fn is_running(&self) -> bool {
+        self.running.get()
+    }
+    fn describe(&self) -> String {
+        "fake".into()
+    }
+}
+
+#[test]
+fn a_switch_that_failed_before_the_stop_never_stops_mariadb_to_roll_back() {
+    let f = Fixture::new();
+    f.mysql_folder("mysql", "10.4.32", "original");
+    f.mysql_folder("mysql-incoming-10.11.19", "10.11.19", "copy");
+    let db = StateDb { running: true.into(), calls: RefCell::new(vec![]) };
+    let mut journal = f.journal(SwitchStep::Started);
+    f.rollback(&mut journal, &db).unwrap();
+    assert!(db.calls.borrow().is_empty(), "no stop and start: {:?}", db.calls.borrow());
+    assert!(!journal.incoming_dir.exists());
+    assert_eq!(journal.step, SwitchStep::RolledBack);
+    assert_eq!(f.data(), "original");
+}
+
+#[test]
+fn a_crash_between_the_stop_and_its_journal_write_starts_mariadb_again() {
+    let f = Fixture::new();
+    f.mysql_folder("mysql", "10.4.32", "original");
+    let db = StateDb { running: false.into(), calls: RefCell::new(vec![]) };
+    let mut journal = f.journal(SwitchStep::Started);
+    f.rollback(&mut journal, &db).unwrap();
+    assert_eq!(*db.calls.borrow(), ["start"]);
+}
+
+#[test]
+fn free_space_is_needed_and_must_be_readable() {
+    assert!(space_problem(100, Some(50)).unwrap().contains("not enough free space"));
+    assert!(space_problem(100, None).unwrap().contains("couldn't read"));
+    assert_eq!(space_problem(100, Some(100)), None);
+}
+
+#[test]
+fn a_real_install_needs_its_folder_typed_in_the_library_too() {
+    let f = Fixture::new();
+    std::fs::create_dir_all(&f.root).unwrap();
+    let error = match db_control(&f.root, "C:/somewhere-else", true, None) {
+        Ok(_) => panic!("a mismatched typed folder must refuse"),
+        Err(e) => e.to_string(),
+    };
+    assert!(error.contains("doesn't match"), "{error}");
 }

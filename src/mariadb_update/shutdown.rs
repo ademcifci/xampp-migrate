@@ -64,9 +64,7 @@ impl UpgradeShutdown {
         log.seek(SeekFrom::Start(self.offset))?;
         let mut bytes = Vec::new();
         log.take(4 * 1024 * 1024 + 1).read_to_end(&mut bytes)?;
-        if bytes.len() > 4 * 1024 * 1024
-            || !String::from_utf8_lossy(&bytes).contains("Shutdown complete")
-        {
+        if bytes.len() > 4 * 1024 * 1024 || !proves_clean_shutdown(&String::from_utf8_lossy(&bytes)) {
             return Err(MigrateError::GateBlocked("MariaDB's new log output does not prove a clean shutdown; do not copy or promote its data".into()));
         }
         Ok(ShutdownProof {
@@ -75,6 +73,15 @@ impl UpgradeShutdown {
             log: self.log,
         })
     }
+}
+
+/// The server's own "Shutdown complete" follows `lc_messages`, so a server
+/// set to another language writes it translated. InnoDB's slow-shutdown
+/// line (`InnoDB: Shutdown completed; log sequence number ...`) is never
+/// translated, and with `innodb_fast_shutdown = 0` it's the evidence that
+/// matters for the next version opening the data.
+fn proves_clean_shutdown(new_log: &str) -> bool {
+    new_log.contains("Shutdown complete") || new_log.contains("InnoDB: Shutdown completed")
 }
 
 impl ShutdownProof {
@@ -127,6 +134,13 @@ mod tests {
         proof.verify_unchanged().unwrap();
         std::fs::write(&log, "server restarted").unwrap();
         assert!(proof.verify_unchanged().is_err());
+        // A server logging in German still proves its InnoDB shutdown.
+        let shutdown = begin();
+        std::fs::write(&log, "server restarted
+[Note] InnoDB: Shutdown completed; log sequence number 4711; transaction id 9
+[Note] mysqld.exe: Herunterfahren beendet
+").unwrap();
+        shutdown.verify().unwrap();
         std::fs::remove_dir_all(root).unwrap();
     }
 }

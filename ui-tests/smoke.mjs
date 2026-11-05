@@ -2148,6 +2148,10 @@ async function phpMyAdminLifecycleMock(cmd, args, state) {
     case "phpmyadmin_schema_review":
       if (state.failSchemaReview) throw "verified schema comparison unavailable";
       return { schema_review_required: !!state.schemaChanged, from_version: "5.2.1", target_version: "5.2.3", source_sql: "CREATE TABLE pma__bookmark (id INT);", target_sql: state.schemaChanged ? "CREATE TABLE pma__bookmark (id BIGINT);" : "CREATE TABLE pma__bookmark (id INT);" };
+    case "phpmyadmin_recover_storage":
+      state.lastRecover = args;
+      state.repairPending = false;
+      return { restored_files: [], backup_dir: "D:\\fixture-work\\phpmyadmin-storage-backups\\fixture", message: "MariaDB is running again as it was before the repair" };
     case "phpmyadmin_repair_storage":
       state.lastRepair = args;
       window.__callbacks?.[state.progressHandler]?.({ event: "job-progress", id: 1, payload: "Applying storage repair; cancellation is now disabled" });
@@ -2326,10 +2330,21 @@ async function testPhpMyAdminStorageRepair(browser) {
   const recovery = await browser.newPage();
   await withMockedTauri(recovery, phpMyAdminLifecycleMock, { repairPending: true, ready: true });
   await recovery.goto(BASE_URL, { waitUntil: "networkidle" });
-  await recovery.click("#mode-parts"); await recovery.click("#mode-phpmyadmin");
+  // MariaDB may be stopped: the launch prompt offers the repair, and
+  // accepting it (the mock answers Resume) opens the phpMyAdmin screen.
   await recovery.waitForFunction(() => !document.querySelector("#phpmyadmin-storage-repair").hidden);
+  check("an interrupted repair is offered on launch", await recovery.evaluate(() =>
+    (window.__invokeLog || []).some((c) => c.cmd === "plugin:dialog|message" && c.args?.title === "Finish the storage repair?")));
   check("interrupted repair reopens without preparing again", (await recovery.textContent("#phpmyadmin-repair-result")).includes("Interrupted storage repair"));
   check("pending repair prevents offering a stale switch", await recovery.isHidden("#phpmyadmin-switch"));
+  check("pending repair offers putting the database back", await recovery.isVisible("#phpmyadmin-repair-recover"));
+  await recovery.fill("#phpmyadmin-repair-root", "D:\\fixture");
+  await recovery.fill("#phpmyadmin-repair-password", "recover-fixture-pass");
+  await recovery.click("#phpmyadmin-repair-recover");
+  await recovery.waitForFunction(() => (window.__mockState?.lastRecover ?? null) !== null);
+  check("putting the database back sends the folder and password, then clears them", await recovery.evaluate(() =>
+    window.__mockState.lastRecover.typedPath === "D:\\fixture" && window.__mockState.lastRecover.password === "recover-fixture-pass")
+    && await recovery.inputValue("#phpmyadmin-repair-password") === "");
   await recovery.close();
 }
 
@@ -3159,7 +3174,14 @@ async function testLocalConfigurationRecovery(browser) {
     await withMockedTauri(page, mode === "https" ? httpsMock : sitesMock, { configurationPending: true, elevated: true });
     await page.goto(BASE_URL, { waitUntil: "networkidle" });
     await page.waitForTimeout(300);
-    await page.click(`#mode-${mode}`);
+    if (await page.isVisible(`#mode-${mode}`)) {
+      await page.click(`#mode-${mode}`);
+    } else {
+      // The launch prompt offered the interrupted change and (the mock
+      // answers Resume) opened Local HTTPS by itself.
+      check(`${mode}: the interrupted change is offered on launch`, await page.evaluate(() =>
+        (window.__invokeLog || []).some((c) => c.cmd === "plugin:dialog|message" && c.args?.title === "Restore an interrupted configuration change?")));
+    }
     await page.waitForTimeout(300);
     const recoveryVisible = await page.isVisible(`#${mode}-recover`);
     check(`${mode}: recovery is available without an existing setup`, recoveryVisible);

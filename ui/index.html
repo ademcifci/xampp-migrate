@@ -203,6 +203,15 @@
             <ol id="mariadb-tasks" class="task-list" aria-label="Switch tasks"></ol>
           </section>
 
+          <section id="mariadb-tablespace-recovery" hidden aria-labelledby="mariadb-tablespace-recovery-title">
+            <h3 id="mariadb-tablespace-recovery-title" tabindex="-1">A tablespace repair didn't finish</h3>
+            <p id="mariadb-tablespace-recovery-text"></p>
+            <label for="mariadb-tablespace-recovery-password">MariaDB root password (leave empty if root has none)</label>
+            <input id="mariadb-tablespace-recovery-password" type="password" autocomplete="off" spellcheck="false" />
+            <label for="mariadb-tablespace-recovery-root">Type the XAMPP folder to confirm</label>
+            <input id="mariadb-tablespace-recovery-root" type="text" autocomplete="off" spellcheck="false" />
+            <button type="button" id="mariadb-tablespace-recover">Put the files back and start MariaDB</button>
+          </section>
           <section id="mariadb-lifecycle" hidden aria-labelledby="mariadb-lifecycle-title">
             <h3 id="mariadb-lifecycle-title" tabindex="-1">MariaDB update</h3>
             <p id="mariadb-lifecycle-text"></p>
@@ -326,6 +335,10 @@
             <label><input id="phpmyadmin-repair-offline" type="checkbox" /> If database recovery is needed, I also approve database downtime, a full verified backup and offline repair of the mysql.db Aria privilege table. Damaged permission records may be lost.</label>
             <p>With offline repair approved, the app manages stopping, backup, repair, restart and storage rechecking. Backups are retained. Cancellation is disabled once changes start. The password is cleared when repair starts.</p>
             <button id="phpmyadmin-repair-run" type="button">Repair storage access</button>
+            <div id="phpmyadmin-repair-recover-block" hidden>
+              <p>Or stop here: put the database back as it was before the repair, from the verified backup, and start MariaDB. Uses the password and typed folder above; the approval boxes aren't needed.</p>
+              <button id="phpmyadmin-repair-recover" type="button">Put the database back and start MariaDB</button>
+            </div>
             <p id="phpmyadmin-repair-result" role="status" tabindex="-1" hidden></p>
           </section>
           <section id="phpmyadmin-lifecycle" hidden aria-labelledby="phpmyadmin-lifecycle-title">

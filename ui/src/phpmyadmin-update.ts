@@ -377,8 +377,9 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     if (!report) return; // Older mocked backends have no lifecycle state.
     lifecycle = report;
     const repair = await invoke<StorageRepairStatus | null>("phpmyadmin_storage_repair_status");
-    repairPending = !!repair && repair.step !== "complete";
-    if (repair && repair.step !== "complete") {
+    repairPending = !!repair && !["complete", "abandoned"].includes(repair.step);
+    $("phpmyadmin-repair-recover-block").hidden = !repairPending;
+    if (repair && !["complete", "abandoned"].includes(repair.step)) {
       canPrepare = false;
       await showStorageRepair(repair.version);
       storagePassed = false;
@@ -387,7 +388,7 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
       completionTarget = $("phpmyadmin-repair-result");
     }
     switchVersion = report.ready_versions.includes(preparedVersion ?? "") ? preparedVersion : report.ready_versions[0] ?? null;
-    if (repair && repair.step !== "complete") switchVersion = null;
+    if (repair && !["complete", "abandoned"].includes(repair.step)) switchVersion = null;
     const journal = report.journal;
     $("phpmyadmin-lifecycle").hidden = !journal && !switchVersion && !report.error;
     $("phpmyadmin-install-root").textContent = `XAMPP folder: ${report.xampp_root}`;
@@ -618,6 +619,22 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
       $("phpmyadmin-storage-result").hidden = true;
       $("phpmyadmin-create-options").hidden = true;
       $("phpmyadmin-status").textContent = result.needs_privilege_repair ? "Approve offline recovery and run repair again to continue." : "Storage repair finished. Runtime validation remains required.";
+    });
+  });
+  $("phpmyadmin-repair-recover").addEventListener("click", () => {
+    if (busy || !repairPending) return;
+    const typedPath = ($("phpmyadmin-repair-root") as HTMLInputElement).value;
+    const normalize = (s: string) => s.trim().replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+    if (!lifecycle || normalize(typedPath) !== normalize(lifecycle.xampp_root)) { error("Type the XAMPP folder shown in the repair panel."); $("phpmyadmin-repair-root").focus(); return; }
+    const input = $("phpmyadmin-repair-password") as HTMLInputElement;
+    const password = input.value; input.value = "";
+    ($("phpmyadmin-repair-root") as HTMLInputElement).value = "";
+    void lifecycleJob("Putting the database back as it was and starting MariaDB…", async () => {
+      const result = await invoke<{ message: string }>("phpmyadmin_recover_storage", { typedPath, password });
+      const output = $("phpmyadmin-repair-result");
+      output.textContent = result.message;
+      output.hidden = false; completionTarget = output;
+      $("phpmyadmin-status").textContent = "The storage repair was closed without repairing. MariaDB is running.";
     });
   });
   $("phpmyadmin-create-tables").addEventListener("click", () => {

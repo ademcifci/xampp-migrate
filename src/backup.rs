@@ -320,6 +320,12 @@ fn copy_xampp_files(
     xampp_root: &Path,
     work_root: &Path,
 ) -> std::io::Result<FileCopySummary> {
+    // robocopy /XJ skips junctions without counting them as failed, so a
+    // junction deeper than its own short scan would leave its contents out
+    // of a backup reported complete. Same check as the full upgrade's.
+    if let Some(reason) = crate::cutover::backup_link_blocker(xampp_root) {
+        return Err(std::io::Error::other(reason));
+    }
     let files_dest = backup_dir.join("files");
     let log_path = backup_dir.join("robocopy.log");
     let copy = robocopy_xampp_files_scoped(xampp_root, &files_dest, &log_path, Some(work_root))

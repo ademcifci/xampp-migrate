@@ -24,6 +24,9 @@ use std::path::{Path, PathBuf};
 use crate::error::{MigrateError, Result};
 
 const REPAIRS_DIR: &str = "mariadb-tablespace-repairs";
+/// In the work folder while a repair is changing the data folder: what was
+/// taken out and how far it got, so a crash can be recovered.
+pub const JOURNAL_FILE: &str = "mariadb-tablespace-repair.json";
 /// Kept free on the work folder's drive on top of the copies.
 const FREE_SPACE_MARGIN: u64 = 64 << 20;
 
@@ -77,6 +80,8 @@ pub struct RepairOptions<'a> {
     pub xampp_root: Option<&'a Path>,
     pub work_root: &'a Path,
     pub root_password: Option<&'a str>,
+    /// The install folder typed again to confirm (checked for a real install).
+    pub typed_root: &'a str,
     pub allow_production_writes: bool,
     /// The files the person looked at; the repair refuses if they changed.
     pub expected: &'a [PlannedFile],
@@ -282,12 +287,80 @@ fn copy_verified(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
+/// How far a repair got. Saved before each change to the data folder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RepairStep {
+    /// Copies made and verified; MariaDB may be stopping, files may be leaving.
+    Copied,
+    /// Every file is out of the data folder; MariaDB not started yet.
+    FilesOut,
+    /// MariaDB runs without the files; re-imports may be under way.
+    Restarted,
+    Complete,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RepairJournal {
+    pub xampp_root: PathBuf,
+    pub backup_dir: PathBuf,
+    /// (file in the data folder, its verified copy).
+    pub taken: Vec<(PathBuf, PathBuf)>,
+    pub restart_needed: bool,
+    pub step: RepairStep,
+    pub updated_at: DateTime<Utc>,
+}
+
+impl RepairJournal {
+    fn set(&mut self, work: &Path, step: RepairStep) -> Result<()> {
+        self.step = step;
+        self.updated_at = Utc::now();
+        crate::component_swap::save_journal(&work.join(JOURNAL_FILE), self)
+    }
+}
+
+/// Missing is `None`; present but unreadable is an error.
+pub fn load_journal(work: &Path) -> Result<Option<RepairJournal>> {
+    match std::fs::read(work.join(JOURNAL_FILE)) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map(Some).map_err(|_| {
+            MigrateError::GateBlocked(format!(
+                "the tablespace repair journal ({JOURNAL_FILE}) is unreadable; preserve it and the copies under {REPAIRS_DIR} before changing MariaDB"
+            ))
+        }),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// A repair that didn't finish, for the status and launch prompt.
+pub fn open_repair(work: &Path) -> Result<Option<RepairJournal>> {
+    Ok(load_journal(work)?.filter(|j| j.step != RepairStep::Complete))
+}
+
 /// Puts back every file taken out of the data folder (after a failure).
-fn put_back(taken: &[(PathBuf, PathBuf)]) {
+/// The files that couldn't be put back, with why.
+fn put_back(taken: &[(PathBuf, PathBuf)]) -> Vec<String> {
+    let mut failed = Vec::new();
     for (original, copy) in taken {
-        if !original.exists() {
-            let _ = std::fs::copy(copy, original);
+        if original.exists() {
+            continue;
         }
+        if let Err(e) = copy_verified(copy, original) {
+            failed.push(format!("{} ({e})", original.display()));
+        }
+    }
+    failed
+}
+
+fn put_back_note(failed: &[String], copies: &Path) -> String {
+    if failed.is_empty() {
+        "everything was put back".into()
+    } else {
+        format!(
+            "these files could NOT be put back: {}. Copy them back by hand from {} before starting MariaDB",
+            failed.join(", "),
+            copies.display()
+        )
     }
 }
 
@@ -303,7 +376,14 @@ pub fn repair(options: &RepairOptions) -> Result<RepairReport> {
     let work = std::path::absolute(options.work_root)?;
     crate::safety_io::separate(&root, &work)?;
     let _production = crate::safety_io::operation_lock(&root)?;
-    crate::component_swap::ensure_no_other_update(&work, crate::component_swap::Component::MariaDb)?;
+    crate::component_swap::ensure_no_other_update(&work, crate::component_swap::Component::TablespaceRepair)?;
+    if let Some(open) = open_repair(&work)? {
+        return Err(MigrateError::GateBlocked(format!(
+            "an earlier tablespace repair stopped part-way ({:?}); recover it first (it puts back what it took out). Copies are in {}",
+            open.step,
+            open.backup_dir.display()
+        )));
+    }
     crate::component_swap::ensure_no_full_upgrade_open_for(&work, "repairing MariaDB's tablespaces")?;
     crate::install_registry::claim(&root, &work, crate::install_registry::Scope::Upgrade)?;
     let _operation = crate::work_root_guard::assert_independent_work_root_access(&work, "repair MariaDB's tablespaces")?;
@@ -319,7 +399,7 @@ pub fn repair(options: &RepairOptions) -> Result<RepairReport> {
     if !plan.has_work() {
         return Err(MigrateError::GateBlocked("There's nothing this repair can change here.".into()));
     }
-    let control = super::switch::db_control(&root, options.allow_production_writes, options.root_password)?;
+    let control = super::switch::db_control(&root, options.typed_root, options.allow_production_writes, options.root_password)?;
     let data = root.join("mysql").join("data");
     let chosen: Vec<&PlannedFile> = plan.files.iter().filter(|f| matches!(f.action, Action::MoveOut | Action::Reimport)).collect();
     let needed: u64 = chosen.iter().flat_map(|f| files_of(f, &data)).map(|rel| std::fs::metadata(data.join(rel)).map(|m| m.len()).unwrap_or(0)).sum();
@@ -342,32 +422,29 @@ pub fn repair(options: &RepairOptions) -> Result<RepairReport> {
         }
     }
     crate::safety_io::atomic_write(&backup_dir.join("plan.json"), &serde_json::to_vec_pretty(&plan)?)?;
+    // Journaled before anything in the data folder changes or MariaDB stops.
+    let mut journal = RepairJournal {
+        xampp_root: root.clone(),
+        backup_dir: backup_dir.clone(),
+        taken: taken.clone(),
+        restart_needed: plan.restart_needed,
+        step: RepairStep::Copied,
+        updated_at: Utc::now(),
+    };
+    crate::component_swap::archive_history(&work, &work.join(JOURNAL_FILE))?;
+    journal.set(&work, RepairStep::Copied)?;
 
     // 2. Out of the data folder. Re-importing needs a restart without the
     // files, which also clears InnoDB's in-memory "corrupted" mark.
-    if plan.restart_needed {
-        progress("Stopping MariaDB");
-        control.stop()?;
-    }
-    for (original, _) in &taken {
-        if let Err(e) = std::fs::remove_file(original) {
-            put_back(&taken);
-            if plan.restart_needed {
-                let _ = control.start();
-            }
-            return Err(MigrateError::GateBlocked(format!("{} couldn't be moved ({e}); everything was put back", original.display())));
+    let copies = backup_dir.join("files");
+    let result = crate::jobs::uncancellable(|| move_out_and_restart(&work, &mut journal, control.as_ref(), &copies));
+    if let Err(e) = result {
+        // Nothing changed for good when every file is back and MariaDB runs:
+        // the record is closed. Otherwise it stays open for `recover`.
+        if journal.taken.iter().all(|(original, _)| original.exists()) && control.is_running() {
+            let _ = journal.set(&work, RepairStep::Complete);
         }
-    }
-    if plan.restart_needed {
-        progress("Starting MariaDB");
-        if let Err(e) = control.start() {
-            put_back(&taken);
-            let started_again = control.start().is_ok();
-            return Err(MigrateError::GateBlocked(format!(
-                "MariaDB didn't start without the files ({e}). They were put back{}.",
-                if started_again { " and MariaDB is running again" } else { "; start MariaDB yourself" }
-            )));
-        }
+        return Err(e);
     }
 
     // 3. Re-imports.
@@ -390,7 +467,117 @@ pub fn repair(options: &RepairOptions) -> Result<RepairReport> {
     progress("Checking the data folder again");
     let report = RepairReport { restarted: plan.restart_needed, outcomes, remaining: clashes(&data), finished_at: Utc::now(), backup_dir: backup_dir.clone() };
     crate::safety_io::atomic_write(&backup_dir.join("report.json"), &serde_json::to_vec_pretty(&report)?)?;
+    journal.set(&work, RepairStep::Complete)?;
     Ok(report)
+}
+
+/// Step 2 of the repair: stop (if a restart is needed), take the files out,
+/// start. Every failure puts the files back and says what state it left.
+fn move_out_and_restart(work: &Path, journal: &mut RepairJournal, control: &dyn super::control::DbControl, copies: &Path) -> Result<()> {
+    let restart = journal.restart_needed;
+    if restart {
+        progress("Stopping MariaDB");
+        if let Err(e) = control.stop() {
+            let running = control.is_running() || control.start().is_ok();
+            return Err(MigrateError::GateBlocked(format!(
+                "MariaDB couldn't be stopped for the repair ({e}); no file was moved{}",
+                if running { " and MariaDB is running" } else { "; MariaDB may be stopped: start it from the XAMPP Control Panel or `sc start`" }
+            )));
+        }
+    }
+    let taken = journal.taken.clone();
+    for (original, _) in &taken {
+        if let Err(e) = std::fs::remove_file(original) {
+            let failed = put_back(&taken);
+            let running = !restart || (failed.is_empty() && control.start().is_ok());
+            return Err(MigrateError::GateBlocked(format!(
+                "{} couldn't be moved ({e}); {}{}",
+                original.display(),
+                put_back_note(&failed, copies),
+                if running { "" } else { ". MariaDB is stopped: start it from the XAMPP Control Panel or `sc start` once the files are back" }
+            )));
+        }
+    }
+    journal.set(work, RepairStep::FilesOut)?;
+    if restart {
+        progress("Starting MariaDB");
+        if let Err(e) = control.start() {
+            let failed = put_back(&taken);
+            let started_again = failed.is_empty() && control.start().is_ok();
+            return Err(MigrateError::GateBlocked(format!(
+                "MariaDB didn't start without the files ({e}); {}{}.",
+                put_back_note(&failed, copies),
+                if started_again { " and MariaDB is running again" } else { "; start MariaDB yourself" }
+            )));
+        }
+    }
+    journal.set(work, RepairStep::Restarted)
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RecoverReport {
+    pub put_back: Vec<PathBuf>,
+    pub backup_dir: PathBuf,
+    pub message: String,
+}
+
+/// After a tablespace repair stopped part-way (a crash, or a failure that
+/// couldn't undo itself): before MariaDB ran without the files, puts every
+/// file back and starts it; after, only makes sure it runs, since re-imports
+/// may have used the files. Closes the record either way.
+pub fn recover(xampp_root: Option<&Path>, work_root: &Path, typed_root: &str, allow_production_writes: bool, root_password: Option<&str>) -> Result<RecoverReport> {
+    let root = super::resolve_root(xampp_root)?;
+    let work = std::path::absolute(work_root)?;
+    crate::safety_io::separate(&root, &work)?;
+    let _production = crate::safety_io::operation_lock(&root)?;
+    let _work = crate::safety_io::operation_lock(&work)?;
+    let mut journal = open_repair(&work)?
+        .ok_or_else(|| MigrateError::GateBlocked("there's no interrupted tablespace repair to recover".into()))?;
+    if crate::safety_io::normalized(&journal.xampp_root)? != crate::safety_io::normalized(&root)? {
+        return Err(MigrateError::GateBlocked(format!("the interrupted tablespace repair is for {}, not {}", journal.xampp_root.display(), root.display())));
+    }
+    let control = super::switch::db_control(&root, typed_root, allow_production_writes, root_password)?;
+    crate::jobs::uncancellable(|| recover_with(&work, &mut journal, control.as_ref()))
+}
+
+fn recover_with(work: &Path, journal: &mut RepairJournal, control: &dyn super::control::DbControl) -> Result<RecoverReport> {
+    let copies = journal.backup_dir.join("files");
+    let mut put_back_files = Vec::new();
+    if journal.step < RepairStep::Restarted {
+        let missing: Vec<PathBuf> = journal.taken.iter().filter(|(o, _)| !o.exists()).map(|(o, _)| o.clone()).collect();
+        if !missing.is_empty() && journal.restart_needed && control.is_running() {
+            // A re-import file only goes back with MariaDB stopped.
+            progress("Stopping MariaDB");
+            control.stop()?;
+        }
+        let failed = put_back(&journal.taken);
+        if !failed.is_empty() {
+            return Err(MigrateError::GateBlocked(format!("tablespace recovery: {}", put_back_note(&failed, &copies))));
+        }
+        put_back_files = missing;
+    }
+    if !control.is_running() {
+        progress("Starting MariaDB");
+        control.start()?;
+    }
+    let after_restart = journal.step >= RepairStep::Restarted;
+    journal.set(work, RepairStep::Complete)?;
+    Ok(RecoverReport {
+        message: if after_restart {
+            format!(
+                "MariaDB is running. The repair had already restarted it without the files, so they weren't put back; \
+                 copies of every file are in {}. Look at the files again to see what's left",
+                copies.display()
+            )
+        } else {
+            format!(
+                "{} file(s) put back and MariaDB is running; the data folder is as it was before the repair",
+                put_back_files.len()
+            )
+        },
+        put_back: put_back_files,
+        backup_dir: journal.backup_dir.clone(),
+    })
 }
 
 /// DISCARD, the file back in place, IMPORT, CHECK TABLE. A failed import or
@@ -431,6 +618,92 @@ fn check_passed(out: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct FakeDb {
+        running: std::cell::Cell<bool>,
+        fail_start: std::cell::Cell<u32>,
+        events: std::cell::RefCell<Vec<&'static str>>,
+    }
+    impl super::super::control::DbControl for FakeDb {
+        fn start(&self) -> Result<()> {
+            self.events.borrow_mut().push("start");
+            if self.fail_start.get() > 0 {
+                self.fail_start.set(self.fail_start.get() - 1);
+                return Err(MigrateError::Other("start refused".into()));
+            }
+            self.running.set(true);
+            Ok(())
+        }
+        fn stop(&self) -> Result<()> {
+            self.events.borrow_mut().push("stop");
+            self.running.set(false);
+            Ok(())
+        }
+        fn is_running(&self) -> bool { self.running.get() }
+        fn describe(&self) -> String { "fake".into() }
+    }
+
+    fn repair_fixture() -> (PathBuf, RepairJournal, FakeDb) {
+        let base = std::env::temp_dir().join(format!("xampp-tablespace-journal-{:016x}", rand::random::<u64>()));
+        let data = base.join("data/shop");
+        let copies = base.join("work/repairs/files/shop");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::create_dir_all(&copies).unwrap();
+        std::fs::write(data.join("orders.ibd"), b"ibd bytes").unwrap();
+        std::fs::write(copies.join("orders.ibd"), b"ibd bytes").unwrap();
+        let journal = RepairJournal {
+            xampp_root: base.join("xampp"),
+            backup_dir: base.join("work/repairs"),
+            taken: vec![(data.join("orders.ibd"), copies.join("orders.ibd"))],
+            restart_needed: true,
+            step: RepairStep::Copied,
+            updated_at: Utc::now(),
+        };
+        (base, journal, FakeDb { running: true.into(), fail_start: 0.into(), events: Default::default() })
+    }
+
+    #[test]
+    fn a_failed_start_puts_the_files_back_and_says_whether_mariadb_runs() {
+        let (base, mut journal, db) = repair_fixture();
+        let work = base.join("work");
+        db.fail_start.set(1);
+        let error = move_out_and_restart(&work, &mut journal, &db, &base.join("work/repairs/files")).unwrap_err().to_string();
+        assert!(journal.taken[0].0.exists(), "the file is back");
+        assert!(db.running.get() && error.contains("everything was put back") && error.contains("running again"), "{error}");
+        assert_eq!(load_journal(&work).unwrap().unwrap().step, RepairStep::FilesOut, "journaled before the start");
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn a_crash_before_the_restart_is_recovered_by_putting_the_files_back() {
+        let (base, mut journal, db) = repair_fixture();
+        let work = base.join("work");
+        // The app died after taking the file out with MariaDB stopped.
+        std::fs::remove_file(&journal.taken[0].0).unwrap();
+        db.running.set(false);
+        journal.set(&work, RepairStep::FilesOut).unwrap();
+        assert!(crate::component_swap::ensure_no_other_update(&work, crate::component_swap::Component::Php).is_err(), "other updates wait");
+        let report = recover_with(&work, &mut journal, &db).unwrap();
+        assert_eq!(report.put_back, [journal.taken[0].0.clone()]);
+        assert_eq!(std::fs::read(&journal.taken[0].0).unwrap(), b"ibd bytes");
+        assert!(db.running.get());
+        assert!(open_repair(&work).unwrap().is_none());
+        crate::component_swap::ensure_no_other_update(&work, crate::component_swap::Component::Php).unwrap();
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn after_the_restart_recovery_only_makes_sure_mariadb_runs() {
+        let (base, mut journal, db) = repair_fixture();
+        let work = base.join("work");
+        std::fs::remove_file(&journal.taken[0].0).unwrap();
+        db.running.set(false);
+        journal.set(&work, RepairStep::Restarted).unwrap();
+        let report = recover_with(&work, &mut journal, &db).unwrap();
+        assert!(report.put_back.is_empty() && !journal.taken[0].0.exists(), "re-imports may have used it");
+        assert_eq!(*db.events.borrow(), ["start"]);
+        std::fs::remove_dir_all(base).unwrap();
+    }
 
     #[test]
     fn space_id_needs_both_header_fields_to_agree() {

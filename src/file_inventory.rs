@@ -185,12 +185,13 @@ impl FileInventory {
     ) -> std::io::Result<Vec<PathBuf>> {
         let prod = Self::capture_limited(production_htdocs, max_depth, max_files)?;
         let preview = Self::capture_limited(preview_htdocs, max_depth, max_files)?;
+        // Both lists are sorted by path (`capture_limited`): one lookup each.
         let mut missing = Vec::new();
         for e in &prod.files {
-            match preview.files.iter().find(|p| p.path == e.path) {
-                None => missing.push(e.path.clone()),
-                Some(p) if p.bytes != e.bytes || p.sha256 != e.sha256 => missing.push(e.path.clone()),
-                _ => {}
+            match preview.files.binary_search_by(|p| p.path.cmp(&e.path)) {
+                Err(_) => missing.push(e.path.clone()),
+                Ok(i) if preview.files[i].bytes != e.bytes || preview.files[i].sha256 != e.sha256 => missing.push(e.path.clone()),
+                Ok(_) => {}
             }
         }
         Ok(missing)

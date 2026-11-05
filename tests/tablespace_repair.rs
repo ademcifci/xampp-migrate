@@ -145,7 +145,7 @@ fn clashing_tablespaces_are_kept_moved_or_reimported_and_mariabackup_works_again
     assert!(plan.restart_needed);
 
     let work = base.join("work");
-    let options = |expected| RepairOptions { xampp_root: Some(&root), work_root: &work, root_password: None, allow_production_writes: false, expected };
+    let options = |expected| RepairOptions { xampp_root: Some(&root), work_root: &work, root_password: None, typed_root: "", allow_production_writes: false, expected };
     let stale = tablespaces::repair(&options(&plan.files[..1])).unwrap_err().to_string();
     assert!(stale.contains("changed since you looked"), "{stale}");
 

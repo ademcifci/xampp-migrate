@@ -575,6 +575,7 @@ fn run_capture_health_baseline(
     dry_run_reads: bool,
     reads_ok: bool,
 ) -> Result<StepRunReport> {
+    crate::health::require_readable_probe_file(&session.work_root)?;
     let planned = crate::health::health_targets(&session.production_root, &session.work_root)
         .into_iter()
         .map(|t| t.url)
@@ -1055,8 +1056,10 @@ fn run_promote_tree(
     // drive as the rollback copy while the new tree and data are copied in.
     crate::jobs::report_progress("Checking free space for the new install");
     let needed = crate::disk::dir_size(&preview) + crate::disk::dir_size(&db_snapshot) + PROMOTE_FREE_SPACE_MARGIN;
-    if let Some(free) = crate::disk::free_space(prod) {
-        if free < needed {
+    // Free space that can't be read refuses too: running out after the
+    // rename leaves production half-copied.
+    match crate::disk::free_space(prod) {
+        Some(free) if free < needed => {
             return Err(MigrateError::GateBlocked(format!(
                 "not enough free space on the XAMPP drive for the new install ({} MB needed, {} MB free); \
                  nothing was changed. Free up space and run Promote again",
@@ -1064,6 +1067,14 @@ fn run_promote_tree(
                 free >> 20
             )));
         }
+        None => {
+            return Err(MigrateError::GateBlocked(
+                "couldn't read the free space on the XAMPP drive; nothing was changed. Start production \
+                 services again and check the drive before promoting"
+                    .into(),
+            ));
+        }
+        Some(_) => {}
     }
     // Past the rename, stopping halfway is worse than finishing: the copies
     // below ignore cancel requests.
@@ -1091,10 +1102,16 @@ fn promote_after_rename(
             promote_incomplete_marker_path(session).display()
         ))
     })?;
-    if let Err(e) = std::fs::rename(&prod, &session.rollback_root) {
+    // Retried while antivirus or the indexer briefly holds a handle, as the
+    // rollback renames are; each attempt is all-or-nothing.
+    if let Err(e) = crate::component_swap::rename_with_retry(&prod, &session.rollback_root, RENAME_TIMEOUT) {
         // rename is all-or-nothing: production is untouched.
         let _ = std::fs::remove_file(promote_incomplete_marker_path(session));
-        return Err(e.into());
+        return Err(MigrateError::GateBlocked(format!(
+            "{e}. Production wasn't changed, but its services are stopped: start them (Start production \
+             services, the XAMPP Control Panel or `sc start`), or close what holds files in {} and promote again",
+            prod.display()
+        )));
     }
     session.promote_live_completed = true;
     save_session(session)?;
@@ -1720,6 +1737,10 @@ fn restore_rollback_files(session: &CutoverWizardSession) -> Result<PathBuf> {
 fn check_before_stop(session: &CutoverWizardSession, ctx: &WizardContext) -> Result<()> {
     if let Some(reason) = crate::services::production_tree_block_reason(&session.production_root, true) {
         return Err(MigrateError::GateBlocked(reason));
+    }
+    // Promote would refuse this with the sites already down.
+    if let Some(reason) = crate::cutover::htdocs_limit_blocker(&session.production_root) {
+        return Err(MigrateError::GateBlocked(format!("{reason}. Nothing was stopped.")));
     }
     check_upgrade_login(session, ctx.db_password().as_deref())
 }

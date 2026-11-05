@@ -132,6 +132,10 @@ pub trait DbControl {
     /// A clean shutdown, waiting until the server has gone.
     fn stop(&self) -> Result<()>;
     fn is_running(&self) -> bool;
+    /// `is_running`, with "couldn't tell" as an error rather than "no".
+    fn running_state(&self) -> Result<bool> {
+        Ok(self.is_running())
+    }
     fn describe(&self) -> String;
 }
 
@@ -267,10 +271,14 @@ impl DbControl for ServiceMariaDb {
     }
 
     fn is_running(&self) -> bool {
-        crate::discover::list_services_via_sc()
-            .ok()
-            .and_then(|all| all.into_iter().find(|s| s.name == self.name))
-            .is_some_and(|s| s.state.eq_ignore_ascii_case("running"))
+        self.running_state().unwrap_or(false)
+    }
+
+    fn running_state(&self) -> Result<bool> {
+        let all = crate::discover::list_services_via_sc().map_err(|e| {
+            MigrateError::GateBlocked(format!("couldn't read the state of the {} service ({e}); nothing was changed", self.name))
+        })?;
+        Ok(all.into_iter().find(|s| s.name == self.name).is_some_and(|s| s.state.eq_ignore_ascii_case("running")))
     }
 
     fn describe(&self) -> String {

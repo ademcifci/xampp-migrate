@@ -121,6 +121,7 @@ pub async fn mariadb_switch(
             work_root: &work,
             version: &version,
             auto_rollback,
+            typed_root: &typed_path,
             allow_production_writes: allow_writes,
             root_password: password.as_deref().filter(|p| !p.is_empty()),
         })
@@ -164,10 +165,33 @@ pub async fn mariadb_tablespace_repair(
             xampp_root: Some(&root),
             work_root: &work,
             root_password: password.as_deref().filter(|p| !p.is_empty()),
+            typed_root: &typed_path,
             allow_production_writes: allow_writes,
             expected: &expected,
         })
         .map_err(map_err)
+    })
+    .await
+}
+
+/// After a tablespace repair stopped part-way: puts the files back (if
+/// MariaDB never ran without them) and starts MariaDB. Same confirmation.
+#[tauri::command]
+pub async fn mariadb_tablespace_recover(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    typed_path: String,
+    password: Option<String>,
+) -> Result<tablespaces::RecoverReport, String> {
+    crate::commands::register_password(password.as_deref());
+    let work = state.work_root();
+    let root = match tablespaces::open_repair(&work).map_err(map_err)? {
+        Some(j) => j.xampp_root,
+        None => explicit_xampp_root_setting(&state)?,
+    };
+    let allow_writes = component_allow_production_writes(&state, &work, &typed_path, &root)?;
+    run_job(app, &state, move || {
+        tablespaces::recover(Some(&root), &work, &typed_path, allow_writes, password.as_deref().filter(|p| !p.is_empty())).map_err(map_err)
     })
     .await
 }
@@ -187,7 +211,7 @@ pub async fn mariadb_rollback(
     let root = install_root(&state, &work)?;
     let allow_writes = component_allow_production_writes(&state, &work, &typed_path, &root)?;
     run_job(app, &state, move || {
-        switch::rollback(Some(&root), &work, allow_writes, dump_first, password.as_deref().filter(|p| !p.is_empty())).map_err(map_err)
+        switch::rollback(Some(&root), &work, &typed_path, allow_writes, dump_first, password.as_deref().filter(|p| !p.is_empty())).map_err(map_err)
     })
     .await
 }

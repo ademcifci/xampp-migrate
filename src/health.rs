@@ -121,6 +121,29 @@ struct HealthProbesFile {
     probes: Vec<HealthProbeSpec>,
 }
 
+/// Refuses a `health-probes.json` that exists but can't be read or parsed:
+/// loading it falls back to no configured URLs, which would quietly drop
+/// the sites the person asked to have checked.
+pub fn require_readable_probe_file(work_root: &Path) -> crate::Result<()> {
+    let path = health_probes_path(work_root);
+    let raw = match std::fs::read_to_string(&path) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => {
+            return Err(crate::MigrateError::GateBlocked(format!(
+                "{} can't be read ({e}), so the extra site URLs to check are unknown; fix or delete it",
+                path.display()
+            )))
+        }
+    };
+    serde_json::from_str::<HealthProbesFile>(&raw).map(drop).map_err(|e| {
+        crate::MigrateError::GateBlocked(format!(
+            "{} isn't valid ({e}), so the extra site URLs to check are unknown; fix or delete it",
+            path.display()
+        ))
+    })
+}
+
 pub fn load_health_probe_specs(work_root: &Path) -> Vec<HealthProbeSpec> {
     let path = health_probes_path(work_root);
     if !path.is_file() {
@@ -434,6 +457,19 @@ fn bounded_body_contains(reader: impl Read, needle: &str) -> std::io::Result<boo
 #[cfg(test)]
 mod bounded_tests {
     use super::*;
+
+    #[test]
+    fn an_unreadable_probe_file_blocks_instead_of_dropping_its_urls() {
+        let work = std::env::temp_dir().join(format!("xampp-health-file-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir_all(&work).unwrap();
+        require_readable_probe_file(&work).unwrap();
+        save_extra_health_urls(&work, &["http://127.0.0.1/shop/".into()]).unwrap();
+        require_readable_probe_file(&work).unwrap();
+        std::fs::write(health_probes_path(&work), "{ not json").unwrap();
+        let error = require_readable_probe_file(&work).unwrap_err().to_string();
+        let _ = std::fs::remove_dir_all(&work);
+        assert!(error.contains("isn't valid"), "{error}");
+    }
     use std::io::Write;
 
     #[test]

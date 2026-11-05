@@ -170,6 +170,11 @@ fn list_xampp_services(root: &Path) -> Vec<ServiceInfo> {
 /// and both are Unicode end to end.
 pub fn list_services_via_sc() -> std::io::Result<Vec<ServiceInfo>> {
     match list_services_via_cim() {
+        // CIM can hide a command line from a standard user; ownership checks
+        // ("does a service run from this folder") then miss that service.
+        Ok(services) if services.iter().any(|s| s.image_path.trim().is_empty()) => {
+            list_services_via_scm().or(Ok(services))
+        }
         Ok(services) => Ok(services),
         Err(_) => list_services_via_scm(),
     }

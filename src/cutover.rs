@@ -180,6 +180,10 @@ pub fn run_gates_scoped(opts: &CutoverOptions, scope: GateScope) -> Result<Cutov
             Some(reason) => push(&mut checks, "Junctions and symbolic links", CheckStatus::Blocker, reason),
             None => push(&mut checks, "Junctions and symbolic links", CheckStatus::Pass, "none the upgrade would refuse"),
         }
+        match htdocs_limit_blocker(&opts.production_root) {
+            Some(reason) => push(&mut checks, "htdocs size", CheckStatus::Blocker, reason),
+            None => push(&mut checks, "htdocs size", CheckStatus::Pass, "within what Promote can check"),
+        }
     } else {
         push(&mut checks, "Production root", CheckStatus::Blocker, "missing");
     }
@@ -550,16 +554,48 @@ pub fn production_datadir_blocker(production_root: &Path) -> Option<String> {
 
 /// Junctions or symlinks in production that the full upgrade's copies refuse.
 pub fn production_link_blocker(production_root: &Path) -> Option<String> {
+    link_blocker(production_root, "the full upgrade doesn't copy", "before upgrading")
+}
+
+/// The same for a file backup: robocopy skips links without counting them
+/// as failed, so the backup would leave out what they point to.
+pub fn backup_link_blocker(production_root: &Path) -> Option<String> {
+    link_blocker(
+        production_root,
+        "a file backup can't include",
+        "before backing up the files (or back up the databases only)",
+    )
+}
+
+fn link_blocker(production_root: &Path, what: &str, when: &str) -> Option<String> {
     const SHOWN: usize = 5;
     match crate::jobs::production_links(production_root, SHOWN) {
         Ok(found) if found.is_empty() => None,
         Ok(found) => Some(format!(
-            "the full upgrade doesn't copy junctions or symbolic links, and these are in your XAMPP folder: {}{}. \
-             Replace them with real folders, or move them out, before upgrading.",
+            "{what} junctions or symbolic links, and these are in your XAMPP folder: {}{}. \
+             Replace them with real folders, or move them out, {when}.",
             found.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", "),
             if found.len() == SHOWN { " (and maybe more)" } else { "" }
         )),
         Err(e) => Some(format!("couldn't check the XAMPP folder for junctions or symbolic links: {e}")),
+    }
+}
+
+/// htdocs beyond what Promote can reconcile (files or depth). Promote runs
+/// with production stopped, so this has to block before the stop.
+pub fn htdocs_limit_blocker(production_root: &Path) -> Option<String> {
+    let (depth, files) = crate::file_inventory::htdocs_reconcile_limits();
+    htdocs_limit_blocker_with(production_root, depth, files)
+}
+
+fn htdocs_limit_blocker_with(production_root: &Path, depth: usize, files: usize) -> Option<String> {
+    match crate::file_inventory::scan_htdocs_for_promote(&production_root.join("htdocs"), depth, files) {
+        Ok(scan) if scan.risk_label() == "over_limit" => Some(format!(
+            "htdocs is larger than the full upgrade can check while your sites are stopped (limits: {files} files,              {depth} folder levels; {}). Move unused sites or dependency folders such as node_modules out of htdocs,              or raise XAMPP_TOOLBOX_HTDOCS_RECONCILE_MAX_FILES / XAMPP_TOOLBOX_HTDOCS_RECONCILE_DEPTH",
+            if scan.over_file_limit { format!("more than {files} files") } else { format!("deeper than {depth} levels") }
+        )),
+        Ok(_) => None,
+        Err(e) => Some(format!("couldn't check htdocs before the upgrade: {e}")),
     }
 }
 
@@ -650,6 +686,20 @@ mod tests {
         assert!(reason.contains("linked"), "{reason}");
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&target);
+    }
+
+    #[test]
+    fn htdocs_over_the_promote_limits_blocks_before_anything_stops() {
+        let root = fake_production("htdocs-limit");
+        let site = root.join("htdocs").join("site");
+        std::fs::create_dir_all(site.join("a").join("b")).unwrap();
+        for n in 0..4 {
+            std::fs::write(site.join(format!("f{n}.php")), b"x").unwrap();
+        }
+        assert_eq!(htdocs_limit_blocker_with(&root, 12, 10), None);
+        assert!(htdocs_limit_blocker_with(&root, 12, 3).unwrap().contains("more than 3 files"));
+        assert!(htdocs_limit_blocker_with(&root, 2, 100).unwrap().contains("deeper than 2 levels"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

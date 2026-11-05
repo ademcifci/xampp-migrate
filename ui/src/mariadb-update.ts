@@ -56,6 +56,8 @@ type Status = {
   ready_versions: string[]; days_since_switch: number | null; error: string | null;
   /** A rolled-back switch that hasn't been finalized. */
   rolled_back?: Journal | null;
+  /** A tablespace repair that stopped part-way. */
+  tablespace_repair?: { step: string; backup_dir: string } | null;
 };
 type SwitchReport = {
   from_version: string; to_version: string; version_after: string | null; backup_dir: string | null;
@@ -416,6 +418,13 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
   }
 
   function renderLifecycle(s: Status, note?: string) {
+    const repair = s.tablespace_repair ?? null;
+    $("mariadb-tablespace-recovery").hidden = !repair;
+    if (repair) {
+      $("mariadb-tablespace-recovery-text").textContent = repair.step === "restarted"
+        ? `MariaDB was restarted without some files before the repair stopped. Copies of every file are in ${repair.backup_dir}. Recovering makes sure MariaDB runs and closes the repair.`
+        : `The repair stopped after taking files out of the data folder (${repair.step}); MariaDB may be stopped. Copies of every file are in ${repair.backup_dir}. Recovering puts them back and starts MariaDB.`;
+    }
 
     const j = s.journal ?? s.rolled_back ?? null;
     $("mariadb-lifecycle").hidden = !j;
@@ -454,7 +463,10 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
       const s = await invoke<Status>("mariadb_status");
       renderLifecycle(s);
       return s;
-    } catch {
+    } catch (e) {
+      // An update in progress may be behind this: say so rather than show
+      // an empty page.
+      showError(`Couldn't read the MariaDB update status, so an update in progress may not be shown: ${String(e)}`);
       return null;
     }
   }
@@ -648,6 +660,22 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
     }
   });
 
+  $("mariadb-tablespace-recover").addEventListener("click", async () => {
+    const password = input("mariadb-tablespace-recovery-password").value;
+    input("mariadb-tablespace-recovery-password").value = "";
+    const typedPath = input("mariadb-tablespace-recovery-root").value;
+    input("mariadb-tablespace-recovery-root").value = "";
+    try {
+      const report = await job("Putting the files back and starting MariaDB…", false, () =>
+        invoke<{ message: string }>("mariadb_tablespace_recover", { typedPath, password: password || null }));
+      announce(report.message);
+      $("mariadb-job-progress").textContent = report.message;
+    } catch (e) {
+      if (String(e) !== "Error: busy") showError(String(e));
+    } finally {
+      await refreshStatus();
+    }
+  });
   $("mariadb-tablespaces-run").addEventListener("click", async () => {
     if (!tablespacePlan) return;
     const password = input("mariadb-tablespaces-repair-password").value;

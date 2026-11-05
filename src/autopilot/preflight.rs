@@ -101,6 +101,10 @@ pub fn run_preflight(inputs: &AutopilotInputs, secrets: &Secrets) -> Result<Pref
         Some(reason) => PreflightCheck::new("links", "Junctions and symbolic links", CheckStatus::Fail, reason),
         None => PreflightCheck::new("links", "Junctions and symbolic links", CheckStatus::Pass, "None that the upgrade would refuse to copy."),
     });
+    checks.push(match crate::cutover::htdocs_limit_blocker(&inputs.production_root) {
+        Some(reason) => PreflightCheck::new("htdocs_size", "Size of htdocs", CheckStatus::Fail, reason),
+        None => PreflightCheck::new("htdocs_size", "Size of htdocs", CheckStatus::Pass, "Within what the swap can check while your sites are stopped."),
+    });
 
     crate::jobs::check_cancelled()?;
     crate::jobs::report_progress("Auditing the current install");

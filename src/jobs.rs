@@ -311,8 +311,16 @@ pub struct RobocopyResult {
 /// Robocopy exit codes 0–7 mean the run finished, but individual files can
 /// still fail to copy (locked handles, ACL writes without elevation, I/O).
 /// Skipped files are allowed (`/MIR` often skips unchanged files).
+/// A summary that couldn't be read also blocks: the parser handles robocopy's
+/// translated logs, so a missing count means the log can't be trusted, not
+/// that nothing failed.
 pub fn require_robocopy_integrity(result: &RobocopyResult, what: &str) -> Result<()> {
-    let failed = result.files_failed.unwrap_or(0);
+    let Some(failed) = result.files_failed else {
+        return Err(MigrateError::GateBlocked(format!(
+            "{what}: robocopy's summary couldn't be read, so failed files can't be ruled out; see {}",
+            result.log_path.display()
+        )));
+    };
     if failed > 0 {
         return Err(MigrateError::GateBlocked(format!(
             "{what}: robocopy reported {failed} failed file(s); see {}",
@@ -1050,7 +1058,12 @@ mod tests {
     #[test]
     fn require_robocopy_integrity_passes_with_no_failures() {
         assert!(require_robocopy_integrity(&robocopy_result(Some(0)), "test").is_ok());
-        assert!(require_robocopy_integrity(&robocopy_result(None), "test").is_ok());
+    }
+
+    #[test]
+    fn require_robocopy_integrity_blocks_when_the_summary_is_unreadable() {
+        let msg = require_robocopy_integrity(&robocopy_result(None), "backup file copy").unwrap_err().to_string();
+        assert!(msg.contains("couldn't be read") && msg.contains("robocopy.log"), "{msg}");
     }
 
     #[test]

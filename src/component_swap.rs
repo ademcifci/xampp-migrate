@@ -12,6 +12,7 @@ pub enum Component {
     PhpMyAdmin,
     MariaDb,
     StorageRepair,
+    TablespaceRepair,
 }
 
 impl Component {
@@ -21,16 +22,21 @@ impl Component {
             Self::PhpMyAdmin => "phpmyadmin-update-journal.json",
             Self::MariaDb => "mariadb-update-journal.json",
             Self::StorageRepair => crate::phpmyadmin_update::storage_repair::JOURNAL,
+            Self::TablespaceRepair => crate::mariadb_update::tablespaces::JOURNAL_FILE,
         }
     }
 
-    pub fn all() -> [Component; 4] {
-        [Component::Php, Component::PhpMyAdmin, Component::MariaDb, Component::StorageRepair]
+    pub fn all() -> [Component; 5] {
+        [Component::Php, Component::PhpMyAdmin, Component::MariaDb, Component::StorageRepair, Component::TablespaceRepair]
     }
 
     /// Whether a journal at `step` no longer needs finalizing or recovery.
     pub fn is_closed(self, step: &str) -> bool {
-        if self == Component::StorageRepair { step == "complete" } else { step == "rolled_back" }
+        match self {
+            Component::StorageRepair => step == "complete" || step == "abandoned",
+            Component::TablespaceRepair => step == "complete",
+            _ => step == "rolled_back",
+        }
     }
 }
 

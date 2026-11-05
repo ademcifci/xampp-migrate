@@ -1571,11 +1571,21 @@ async function offerResumeOnLaunch() {
   if (!$("auto-app").hidden) return;
 
   try {
-    const session = await invoke<WizardSession | null>("cutover_wizard_get_session");
+    const session = await invoke<(WizardSession & { recovery_pending?: boolean }) | null>("cutover_wizard_get_session");
     if (session?.rollback_restart_pending) {
       const ok = await confirmResume(
         "Finish rollback recovery?",
         "The previous XAMPP files were restored, but Apache or MariaDB could not be confirmed running. Open Advanced and retry Rollback production to finish recovery?",
+      );
+      if (ok) {
+        showMode("advanced");
+        await refreshWizardSession();
+        return;
+      }
+    } else if (session?.recovery_pending) {
+      const ok = await confirmResume(
+        "Finish the full upgrade?",
+        "The cutover wizard changed your production XAMPP and the upgrade isn't finished, or it stopped part-way (Apache and MariaDB may be stopped). Open Advanced to finish it or roll production back?",
       );
       if (ok) {
         showMode("advanced");
@@ -1608,15 +1618,15 @@ async function offerResumeOnLaunch() {
   if (!$("auto-app").hidden || !$("php-app").hidden) return;
 
   try {
-    const status = await invoke<{ xampp_root: string; journal: { step: string } | null; error: string | null } | null>(
+    const status = await invoke<{ xampp_root: string; journal: { step: string } | null; error: string | null; tablespace_repair?: unknown } | null>(
       "mariadb_status",
     );
     // The journal is only returned while open. An error without a folder
     // means no XAMPP folder was found, not a damaged journal.
-    if (status && (status.journal || (status.error && status.xampp_root))) {
+    if (status && (status.journal || status.tablespace_repair || (status.error && status.xampp_root))) {
       const ok = await confirmResume(
         "Resume MariaDB update?",
-        "A MariaDB update is unfinished or waiting to be finalized, and MariaDB may not be running. Open the MariaDB update screen?",
+        "A MariaDB update or tablespace repair is unfinished or waiting to be finalized, and MariaDB may not be running. Open the MariaDB update screen?",
       );
       if (ok) {
         showMode("mariadb", false);
@@ -1634,7 +1644,21 @@ async function offerResumeOnLaunch() {
     const status = await invoke<{ journal: { step: string } | null; error: string | null } | null>(
       "phpmyadmin_status",
     );
-    if (status && (status.journal || status.error)) {
+    const repair = hasXamppRoot
+      ? await invoke<{ step: string } | null>("phpmyadmin_storage_repair_status").catch(() => null)
+      : null;
+    const repairOpen = !!repair && !["complete", "abandoned"].includes(repair.step);
+    if (repairOpen) {
+      const ok = await confirmResume(
+        "Finish the storage repair?",
+        "A phpMyAdmin storage repair stopped part-way, and MariaDB may be stopped. Open the phpMyAdmin screen to resume it, or put the database back as it was and start MariaDB?",
+      );
+      if (ok) {
+        showMode("phpmyadmin", false);
+        await phpMyAdminUpdate.enter();
+        return;
+      }
+    } else if (status && (status.journal || status.error)) {
       const ok = await confirmResume(
         "Resume phpMyAdmin update?",
         "A phpMyAdmin update is unfinished or needs recovery. Open the phpMyAdmin update screen?",
@@ -1646,6 +1670,24 @@ async function offerResumeOnLaunch() {
     }
   } catch (e) {
     if (hasXamppRoot) reportRefreshError("Could not check for a phpMyAdmin update to resume", e);
+  }
+
+  if (!$("phpmyadmin-app").hidden || !hasXamppRoot) return;
+
+  try {
+    const status = await invoke<{ configuration_recovery_pending?: boolean } | null>("https_status");
+    if (status?.configuration_recovery_pending) {
+      const ok = await confirmResume(
+        "Restore an interrupted configuration change?",
+        "A Local HTTPS or Local domains change stopped part-way, so Apache's configuration or the hosts file may be half-changed. Open Local HTTPS to restore it?",
+      );
+      if (ok) {
+        showMode("https", false);
+        await https.enter();
+      }
+    }
+  } catch (e) {
+    reportRefreshError("Could not check for an interrupted Local HTTPS or Local domains change", e);
   }
 }
 

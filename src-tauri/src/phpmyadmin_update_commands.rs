@@ -231,6 +231,21 @@ pub async fn phpmyadmin_repair_storage(app: AppHandle, state: State<'_, AppState
     }).await
 }
 
+/// Puts the database back as it was before an interrupted or failed
+/// offline repair and starts MariaDB. Same confirmation as the repair.
+#[tauri::command]
+pub async fn phpmyadmin_recover_storage(app: AppHandle, state: State<'_, AppState>, typed_path: String, password: String) -> Result<xampp_toolbox::phpmyadmin_update::storage_repair::RecoverReport, String> {
+    crate::commands::register_password(Some(&password));
+    let root = parts_root(&state)?;
+    let work = state.work_root();
+    let allow_writes = component_allow_production_writes_typed(&state, &work, &typed_path)?;
+    run_job(app, &state, move || {
+        xampp_toolbox::phpmyadmin_update::storage_repair::recover_stopped(xampp_toolbox::phpmyadmin_update::storage_repair::RecoverOptions {
+            root: &root, work: &work, typed_path: &typed_path, approved: allow_writes, password: &password,
+        }).map_err(|e| e.to_string())
+    }).await
+}
+
 #[tauri::command]
 pub async fn phpmyadmin_storage_repair_plan(state: State<'_, AppState>, version: String) -> Result<xampp_toolbox::phpmyadmin_update::storage_repair::PlanPreview, String> {
     let root = parts_root(&state)?;

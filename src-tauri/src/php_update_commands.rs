@@ -206,6 +206,7 @@ pub async fn php_switch(
             work_root: &work_root,
             version: &version,
             auto_rollback,
+            typed_root: &typed_path,
             allow_production_writes: allow_writes,
         })
         .map_err(map_err)
@@ -225,7 +226,7 @@ pub async fn php_rollback(
     let root = install_root(&state, &work_root)?;
     let allow_writes = component_allow_production_writes(&state, &work_root, &typed_path, &root)?;
     run_job(app, &state, move || {
-        switch::rollback(Some(&root), &work_root, allow_writes).map_err(map_err)
+        switch::rollback(Some(&root), &work_root, &typed_path, allow_writes).map_err(map_err)
     })
     .await
 }

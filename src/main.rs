@@ -399,6 +399,15 @@ enum MariaDbCommands {
         #[arg(long)]
         confirm_root: Option<String>,
     },
+    /// After a tablespace repair stopped part-way: put its files back and
+    /// start MariaDB. Needs --approve, the folder typed again and
+    /// XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1 on a real install.
+    RecoverTablespaces {
+        #[arg(long)]
+        approve: bool,
+        #[arg(long)]
+        confirm_root: String,
+    },
     /// Start or stop a test instance's MariaDB (--xampp-root is the instance;
     /// add one with `php test-instance create --db-port`)
     TestInstance {
@@ -458,6 +467,9 @@ enum PhpMyAdminCommands {
     StorageCheck { version: String },
     /// Create only missing storage tables from the pinned release (never ALTER or GRANT)
     CreateMissingTables { version: String, #[arg(long)] approve: bool, #[arg(long)] confirm_root: String },
+    /// End an interrupted or failed storage repair without repairing: put the
+    /// verified backup back, start MariaDB (root password via XAMPP_TOOLBOX_DB_PASSWORD)
+    StorageRecover { #[arg(long)] approve: bool, #[arg(long)] confirm_root: String },
     /// Validate preserved configuration, storage and login before switching
     Validate {
         version: String,
@@ -1387,6 +1399,7 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                     work_root: &work_root,
                     version: &version,
                     auto_rollback: !no_auto_rollback,
+                    typed_root: &confirm_root,
                     allow_production_writes: production_writes_allowed(approve),
                     root_password: password.as_deref(),
                 })?;
@@ -1410,7 +1423,7 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                 let root = xampp_toolbox::mariadb_update::resolve_root(cli.xampp_root.as_deref())?;
                 xampp_toolbox::component_swap::confirm_typed_root(&confirm_root, &root)?;
                 let password = std::env::var("XAMPP_TOOLBOX_DB_PASSWORD").ok();
-                let report = xampp_toolbox::mariadb_update::switch::rollback(Some(&root), &work_root, production_writes_allowed(approve), dump_first, password.as_deref())?;
+                let report = xampp_toolbox::mariadb_update::switch::rollback(Some(&root), &work_root, &confirm_root, production_writes_allowed(approve), dump_first, password.as_deref())?;
                 println!("{}", serde_json::to_string_pretty(&report)?);
                 match (&report.dump, &report.dump_for_old_version, &report.no_dump_reason) {
                     (Some(full), Some(old), _) => println!(
@@ -1441,6 +1454,15 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                 let status = xampp_toolbox::mariadb_update::switch::status(cli.xampp_root.as_deref(), &work_root);
                 println!("{}", serde_json::to_string_pretty(&status)?);
             }
+            MariaDbCommands::RecoverTablespaces { approve, confirm_root } => {
+                anyhow::ensure!(approve, "recovering the tablespace repair may stop and start MariaDB; re-run with --approve");
+                let root = xampp_toolbox::mariadb_update::resolve_root(cli.xampp_root.as_deref())?;
+                xampp_toolbox::component_swap::confirm_typed_root(&confirm_root, &root)?;
+                let password = std::env::var("XAMPP_TOOLBOX_DB_PASSWORD").ok();
+                let report = xampp_toolbox::mariadb_update::tablespaces::recover(Some(&root), &work_root, &confirm_root, production_writes_allowed(approve), password.as_deref())?;
+                println!("{}", serde_json::to_string_pretty(&report)?);
+                println!("{}", report.message);
+            }
             MariaDbCommands::RepairTablespaces { approve, confirm_root } => {
                 use xampp_toolbox::mariadb_update::tablespaces;
                 let password = std::env::var("XAMPP_TOOLBOX_DB_PASSWORD").ok();
@@ -1464,6 +1486,7 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                     xampp_root: Some(&plan.xampp_root),
                     work_root: &work_root,
                     root_password: password.as_deref(),
+                    typed_root: &typed,
                     allow_production_writes: production_writes_allowed(approve),
                     expected: &plan.files,
                 })?;
@@ -1523,6 +1546,16 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                 })?;
                 println!("{}", serde_json::to_string_pretty(&report)?);
                 if !report.storage_passed { diagnostic_exit(2, "phpMyAdmin storage check failed; see reports/phpmyadmin-storage-check.json"); }
+            }
+            PhpMyAdminCommands::StorageRecover { approve, confirm_root } => {
+                anyhow::ensure!(approve, "recovering the storage repair starts MariaDB and may put back database files; re-run with --approve");
+                let root = cli.xampp_root.clone().map(Ok).unwrap_or_else(xampp_toolbox::discover::auto_detect_root)?;
+                let password = std::env::var("XAMPP_TOOLBOX_DB_PASSWORD").unwrap_or_default();
+                let report = xampp_toolbox::phpmyadmin_update::storage_repair::recover_stopped(xampp_toolbox::phpmyadmin_update::storage_repair::RecoverOptions {
+                    root: &root, work: &work_root, typed_path: &confirm_root, approved: production_writes_allowed(approve), password: &password,
+                })?;
+                println!("{}", serde_json::to_string_pretty(&report)?);
+                println!("{}", report.message);
             }
             PhpMyAdminCommands::CreateMissingTables { version, approve, confirm_root } => {
                 anyhow::ensure!(approve, "creating storage tables requires --approve");
@@ -1693,6 +1726,7 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                     work_root: &work_root,
                     version: &version,
                     auto_rollback: !no_auto_rollback,
+                    typed_root: &confirm_root,
                     allow_production_writes: production_writes_allowed(approve),
                 })?;
                 println!("PHP {} -> {} ({})", report.from_version, report.to_version, report.apache);
@@ -1726,6 +1760,7 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                 let journal = xampp_toolbox::php_update::switch::rollback(
                     Some(&root),
                     &work_root,
+                    &confirm_root,
                     production_writes_allowed(approve),
                 )?;
                 println!("PHP {} is back; {} was moved aside.", journal.from_version, journal.to_version);

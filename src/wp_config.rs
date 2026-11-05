@@ -7,18 +7,120 @@ pub struct WpDefineMatch {
     pub value_end: usize,
 }
 
+/// The first active `define('NAME', '...');` whose value is a plain PHP
+/// string literal. `value` is what PHP would see (escapes resolved);
+/// `value_start..value_end` spans the literal's text between its quotes.
+/// `None` when the value isn't a literal this can read exactly (a
+/// constant, `getenv()`, concatenation, `$` interpolation, octal or hex
+/// escapes): guessing would hand callers a wrong password.
 pub fn wp_define(source: &str, name: &str) -> Option<WpDefineMatch> {
-    let pattern = format!(
-        "(?im)^\\s*define\\s*\\(\\s*['\"]{name}['\"]\\s*,\\s*['\"]([^'\"]+)['\"]\\s*\\)\\s*;"
-    );
+    let pattern = format!("(?im)^\\s*define\\s*\\(\\s*['\"]{}['\"]\\s*,\\s*", regex::escape(name));
     let re = Regex::new(&pattern).ok()?;
-    let caps = re.captures(source)?;
-    let g = caps.get(1)?;
-    Some(WpDefineMatch {
-        value: g.as_str().to_string(),
-        value_start: g.start(),
-        value_end: g.end(),
-    })
+    // Matched on a copy with comments blanked out (same byte offsets), so a
+    // commented-out older define isn't read instead of the live one.
+    let masked = without_comments(source);
+    let found = re.find(&masked)?.end();
+    let (value, value_start, value_end) = php_string_literal(source, found)?;
+    let tail = Regex::new(r"^\s*\)\s*;").ok()?;
+    tail.is_match(&source[value_end + 1..]).then_some(WpDefineMatch { value, value_start, value_end })
+}
+
+/// `source` with the text of PHP comments (`//`, `#`, `/* */`) replaced by
+/// spaces byte for byte, so offsets still match `source`. Strings are kept.
+fn without_comments(source: &str) -> String {
+    let bytes = source.as_bytes();
+    let mut out = bytes.to_vec();
+    let mut i = 0;
+    let mut quote: Option<u8> = None;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if let Some(q) = quote {
+            if b == b'\\' {
+                i += 2;
+                continue;
+            }
+            if b == q {
+                quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        let blank = |out: &mut Vec<u8>, from: usize, to: usize| {
+            for byte in &mut out[from..to] {
+                if *byte != b'\n' && *byte != b'\r' {
+                    *byte = b' ';
+                }
+            }
+        };
+        match b {
+            b'\'' | b'"' => {
+                quote = Some(b);
+                i += 1;
+            }
+            b'#' => {
+                let end = bytes[i..].iter().position(|&c| c == b'\n').map_or(bytes.len(), |n| i + n);
+                blank(&mut out, i, end);
+                i = end;
+            }
+            b'/' if bytes.get(i + 1) == Some(&b'/') => {
+                let end = bytes[i..].iter().position(|&c| c == b'\n').map_or(bytes.len(), |n| i + n);
+                blank(&mut out, i, end);
+                i = end;
+            }
+            b'/' if bytes.get(i + 1) == Some(&b'*') => {
+                let end = source[i + 2..].find("*/").map_or(bytes.len(), |n| i + 2 + n + 2);
+                blank(&mut out, i, end);
+                i = end;
+            }
+            _ => i += 1,
+        }
+    }
+    // Only ASCII bytes were replaced, by ASCII spaces: still valid UTF-8.
+    String::from_utf8(out).unwrap_or_else(|_| source.to_owned())
+}
+
+/// Reads the PHP string literal opening at byte `at`: (value, start of its
+/// text, end of its text, before the closing quote).
+fn php_string_literal(source: &str, at: usize) -> Option<(String, usize, usize)> {
+    let quote = source[at..].chars().next().filter(|c| *c == '\'' || *c == '"')?;
+    let start = at + 1;
+    let mut value = String::new();
+    let mut chars = source[start..].char_indices();
+    while let Some((i, c)) = chars.next() {
+        if c == quote {
+            return Some((value, start, start + i));
+        }
+        if quote == '"' && c == '$' {
+            return None;
+        }
+        if c != '\\' {
+            value.push(c);
+            continue;
+        }
+        let (_, next) = chars.next()?;
+        match (quote, next) {
+            ('\'', '\'' | '\\') => value.push(next),
+            // PHP keeps any other backslash in a single-quoted string.
+            ('\'', _) => {
+                value.push('\\');
+                value.push(next);
+            }
+            ('"', '"' | '\\' | '$') => value.push(next),
+            ('"', 'n') => value.push('\n'),
+            ('"', 'r') => value.push('\r'),
+            ('"', 't') => value.push('\t'),
+            ('"', 'v') => value.push('\u{0B}'),
+            ('"', 'e') => value.push('\u{1B}'),
+            ('"', 'f') => value.push('\u{0C}'),
+            ('"', '0'..='7' | 'x' | 'u') => return None,
+            ('"', _) => {
+                value.push('\\');
+                value.push(next);
+            }
+            _ => return None,
+        }
+    }
+    None
 }
 
 pub fn replace_define_value(content: &str, name: &str, new_value: &str) -> Option<String> {
@@ -61,6 +163,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_commented_out_define_is_not_read_instead_of_the_live_one() {
+        let source = "<?php\n/*\ndefine('DB_PASSWORD', 'old');\n*/\n// define('DB_PASSWORD', 'older');\ndefine('DB_PASSWORD', 'live /* not a comment */ // either');\n";
+        let found = wp_define(source, "DB_PASSWORD").unwrap();
+        assert_eq!(found.value, "live /* not a comment */ // either");
+        assert_eq!(&source[found.value_start..found.value_end], found.value);
+        let replaced = replace_define_value(source, "DB_PASSWORD", "new").unwrap();
+        assert!(replaced.contains("define('DB_PASSWORD', 'new');") && replaced.contains("'old'"));
+    }
+
+    #[test]
     fn escapes_backslash_before_quote_so_literal_cannot_break_out() {
         // A naive "double the quotes only" escaper turns `o'brien\` into
         // `o''brien\`, whose trailing backslash then escapes the closing
@@ -69,6 +181,27 @@ mod tests {
         let value = r"o'brien\";
         let literal = sql_literal(value);
         assert_eq!(literal, r"'o\'brien\\'");
+    }
+
+    #[test]
+    fn define_values_are_read_as_php_sees_them() {
+        let value = |src: &str| wp_define(src, "DB_PASSWORD").map(|m| m.value);
+        assert_eq!(value("define('DB_PASSWORD', 'plain');").as_deref(), Some("plain"));
+        assert_eq!(value("define( 'DB_PASSWORD', '' );").as_deref(), Some(""));
+        assert_eq!(value(r"define('DB_PASSWORD', 'ab\'cd');").as_deref(), Some("ab'cd"));
+        assert_eq!(value(r"define('DB_PASSWORD', 'a\\b');").as_deref(), Some(r"a\b"));
+        assert_eq!(value(r"define('DB_PASSWORD', 'a\nb');").as_deref(), Some(r"a\nb"));
+        assert_eq!(value(r#"define('DB_PASSWORD', 'say "hi"');"#).as_deref(), Some(r#"say "hi""#));
+        assert_eq!(value(r#"define("DB_PASSWORD", "it's \"x\" \$5");"#).as_deref(), Some(r#"it's "x" $5"#));
+        // Not a literal this can read exactly: no guess.
+        assert_eq!(value(r#"define('DB_PASSWORD', "p$var");"#), None);
+        assert_eq!(value(r#"define('DB_PASSWORD', "\x41");"#), None);
+        assert_eq!(value("define('DB_PASSWORD', getenv('X'));"), None);
+        assert_eq!(value("define('DB_PASSWORD', 'a' . 'b');"), None);
+        assert_eq!(value("// define('DB_PASSWORD', 'x');"), None);
+        // Replacing keeps the quotes and everything around the value.
+        let src = r"define('DB_PASSWORD', 'ab\'cd'); // keep";
+        assert_eq!(replace_define_value(src, "DB_PASSWORD", "new").unwrap(), "define('DB_PASSWORD', 'new'); // keep");
     }
 
     #[test]

@@ -174,11 +174,24 @@ fn services_from_list(services: &[crate::discover::ServiceInfo], root: &Path) ->
     services
         .iter()
         .filter(|s| {
-            service_executable(&s.image_path)
+            service_executable_lenient(&s.image_path)
                 .is_some_and(|exe| path_is_strictly_under_root(&exe, root).unwrap_or(false))
         })
         .map(|s| s.name.clone())
         .collect()
+}
+
+/// For "does any service run from this folder": an unquoted path with
+/// spaces (`D:\My Dev\xampp\mysql\bin\mysqld.exe --defaults-file=...`)
+/// still names a program in that folder. Missing it would treat a real
+/// install as a test instance, so this reads up to the first `.exe`.
+fn service_executable_lenient(command: &str) -> Option<PathBuf> {
+    let command = command.trim();
+    if command.starts_with('"') {
+        return service_executable(command);
+    }
+    let end = command.to_ascii_lowercase().find(".exe")? + 4;
+    Some(PathBuf::from(&command[..end]))
 }
 
 fn service_executable(command: &str) -> Option<PathBuf> {
@@ -384,6 +397,35 @@ pub fn processes_under(root: &Path) -> Result<Vec<(u32, String)>> {
         .filter_map(|(pid, path)| Some((pid.trim().parse().ok()?, path.trim().to_owned())))
         .filter(|(_, path)| !path.is_empty() && executable_under_root(path, root))
         .collect())
+}
+
+/// PIDs of `mysqld.exe` / `mariadbd.exe` processes that may belong to
+/// `root`: their executable is under it, or its path can't be read (so it
+/// can't be ruled out). Servers of other installs, other products or this
+/// app's own copies elsewhere don't count.
+pub fn database_processes_under(root: &Path) -> Result<Vec<u32>> {
+    let out = crate::platform::powershell(
+        "$ErrorActionPreference='Stop'; Get-CimInstance Win32_Process -Filter \"Name='mysqld.exe' OR Name='mariadbd.exe'\" | ForEach-Object { Write-Output (\"{0}`t{1}\" -f $_.ProcessId, $_.ExecutablePath) }",
+    )
+    .output()
+    .map_err(|e| MigrateError::Other(format!("could not list MariaDB processes (failed to run PowerShell: {e})")))?;
+    if !out.status.success() {
+        return Err(MigrateError::Other("could not list MariaDB processes (PowerShell failed)".into()));
+    }
+    Ok(database_pids_under(&String::from_utf8_lossy(&out.stdout), root))
+}
+
+fn database_pids_under(listing: &str, root: &Path) -> Vec<u32> {
+    listing
+        .lines()
+        .filter_map(|line| {
+            let line = line.trim();
+            let (pid, path) = line.split_once('\t').unwrap_or((line, ""));
+            let pid = pid.trim().parse().ok()?;
+            let path = path.trim();
+            (path.is_empty() || executable_under_root(path, root)).then_some(pid)
+        })
+        .collect()
 }
 
 /// What Stop production services stops itself; anything else running from
@@ -673,6 +715,20 @@ mod tests {
         ];
         assert_eq!(services_from_list(&services, Path::new(r"D:\xampp")), ["Apache2.4"]);
         assert!(services_from_list(&services, Path::new(r"D:\xampp-copy")).is_empty());
+    }
+
+    #[test]
+    fn an_unquoted_service_path_with_spaces_still_counts_as_running_from_the_folder() {
+        let services = [svc("mysql", r"D:\My Dev\xampp\mysql\bin\mysqld.exe --defaults-file=D:\My Dev\xampp\mysql\bin\my.ini mysql")];
+        assert_eq!(services_from_list(&services, Path::new(r"D:\My Dev\xampp")), ["mysql"]);
+        // Choosing a service to stop stays strict: Windows itself could run D:\My.exe.
+        assert!(find_owned_service(&services, Path::new(r"D:\My Dev\xampp"), MYSQLD_EXE).is_err());
+    }
+
+    #[test]
+    fn only_database_processes_of_this_install_or_of_unknown_path_count() {
+        let listing = "10\tD:\\xampp\\mysql\\bin\\mysqld.exe\n11\tC:\\Program Files\\MySQL\\bin\\mysqld.exe\n12\t\n13\tD:\\xampp-work\\recovery\\bin\\mysqld.exe\n";
+        assert_eq!(database_pids_under(listing, Path::new(r"D:\xampp")), [10, 12]);
     }
 
     #[test]
