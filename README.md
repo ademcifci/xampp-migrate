@@ -10,7 +10,7 @@ Windows desktop app and CLI for upgrading and maintaining a XAMPP install. It ha
 
 Production changes use journals and retained copies to support recovery. Releases are pinned and hash-verified before use, and nothing is hard-coded to a drive or folder.
 
-Production qualification remains open. See the [sixth-audit backlog](docs/PASS6-FINDINGS-2026-11-05.md) and [fix progress](docs/PASS6-FIX-PROGRESS-2026-11-05.md) for implemented fixes, unresolved recovery/backup/HTTPS findings and required VM checks.
+Production qualification remains open. See the [recommended launch gate](docs/PRODUCTION-LAUNCH-GATE.md), [sixth-audit backlog](docs/PASS6-FINDINGS-2026-11-05.md) and [fix progress](docs/PASS6-FIX-PROGRESS-2026-11-05.md) for required safety work, possible support limits, deferrable improvements and VM checks.
 
 ## Requirements
 

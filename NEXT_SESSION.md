@@ -4,8 +4,9 @@
 
 All ten reviewer scopes are now in `docs/results-2026-11-05/`. Reports
 04/06/08/09 arrived in `e3e4f36`; report 07 is the descriptively named wizard
-report. Start with the [reconciled finding ledger and priority order](docs/PASS6-FINDINGS-2026-11-05.md),
-then [sixth-audit progress](docs/PASS6-FIX-PROGRESS-2026-11-05.md) for the
+report. Start with the [recommended production launch gate](docs/PRODUCTION-LAUNCH-GATE.md),
+then the [reconciled finding ledger](docs/PASS6-FINDINGS-2026-11-05.md) and
+[sixth-audit progress](docs/PASS6-FIX-PROGRESS-2026-11-05.md) for the
 implementation batches and test evidence. The older readiness
 statement below predates these findings. The audit is not closed.
 
@@ -13,6 +14,15 @@ statement below predates these findings. The audit is not closed.
 The former 82-finding count omitted the four newly available reports. They
 add 59 IDs. STO S3 stays partial; AP #4 partly inherits the wizard resource
 checks. This reconciliation changes documentation only, not application code.
+
+Launch triage is a separate dimension: **61 must-address report IDs in eight
+work packages, 32 guarded/qualified limited-support cases, 18 deferrable
+improvements.** Do not implement every compatibility feature as a launch
+requirement. Some limited-support cases already refuse safely. Do not treat
+a proposed restriction as implemented, waive a destructive path with a
+warning, or silently disable a feature; all currently shipped modes are
+assumed until an explicit enforced scope cut. Existing implemented fixes still
+need the launch-gate VM qualification.
 
 **Current pickup: all ten implementation batches are committed and pushed,
 through `dac83d1` on `fix/independent-review-seven-issues`.** Latest workspace

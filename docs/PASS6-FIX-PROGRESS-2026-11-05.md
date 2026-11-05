@@ -6,6 +6,8 @@ All ten implementation batches are committed and pushed on `fix/independent-revi
 
 **Current backlog: 141 numbered findings — 30 implemented, 17 partial, 94 open.** The former 82-finding tally covered only the original six reports. The four newly available reports add 59 findings. STO S3 is conservatively partial; AP #4 is partly covered by the shared wizard pre-stop checks. There are 111 partial/open report IDs, with overlaps; this is not a count of unique defects or a time estimate. This documentation reconciliation adds no implementation batch.
 
+**Launch scope differs from backlog closure.** The [recommended production launch gate](PRODUCTION-LAUNCH-GATE.md) groups 61 unresolved report IDs into eight must-address work packages, assigns 32 to enforced/qualified limited support and defers 18 residual improvements. The local trusted-admin use case allows narrower compatibility and manual recovery contracts; it does not waive data preservation, correct targets, recoverability, exposed secrets or truthful outcomes. These are release-triage recommendations, not implemented guards or closed findings. All current shipped modes are assumed unless an explicit scope cut is adopted and enforced.
+
 ## Current status and validation
 
 | Batch | Commit | Implemented scope |

@@ -4,6 +4,8 @@ The review ran against `97baaa9`. Findings were then re-checked against `63c24e1
 
 Documentation reconciliation after `e3e4f36`: all ten source reports are now available and have been integrated into the [complete finding ledger and next-session triage](PASS6-FINDINGS-2026-11-05.md). The implementation remains the code at `63c24e1`; this intake adds no application fixes or new test runs. The ledger is the current count/pickup reference: **141 numbered findings, 30 implemented, 17 partial, 94 open**. The earlier 82-finding count covered only six reports. Report 07 is the existing descriptively named wizard report in the results folder.
 
+The [recommended production launch gate](PRODUCTION-LAUNCH-GATE.md) separates release blockers from the full audit backlog for a local trusted-admin app: 61 unresolved IDs in eight must-address work packages, 32 limited-support cases that need enforced/qualified contracts, and 18 deferrable residual improvements. The audit's OPEN/PARTIAL status is unchanged. A restricted, correctly enforced supported profile can ship before every compatibility enhancement is implemented; the destructive-operation and VM gates still apply.
+
 Ten reviewers each read one group of write paths in full, following the method in [AUDIT-PROMPT.md](AUDIT-PROMPT.md). Their complete reports are in [results-2026-11-05/](results-2026-11-05/). Each report has the evidence for its findings: file:line references, coverage rows, fallbacks, untested branches, files read and VM checks. Finding IDs below are prefixed by report:
 
 | Prefix | Report |

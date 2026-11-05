@@ -2,6 +2,8 @@
 
 Reconciled after the four additional reports and consolidated review arrived in `e3e4f36`. The implementation under review is still `63c24e1` (latest implementation batch `dac83d1`); `e3e4f36` adds documentation only. No application fixes or new test runs were performed during this reconciliation. See [fix progress](PASS6-FIX-PROGRESS-2026-11-05.md) for the ten implementation batches and their validation, and [the consolidated review](REVIEW-2026-11-05-sixth-pass.md) for severity and audit evidence.
 
+For production-launch decisions, use the [recommended launch gate](PRODUCTION-LAUNCH-GATE.md): eight must-address work packages cover 61 unresolved report IDs; 32 other IDs can use enforced/qualified launch limits and 18 residual improvements may wait. Those dispositions do not close audit findings or assume features have been disabled. This ledger preserves the complete backlog, rather than requiring every enhancement before launch.
+
 All ten reviewer scopes are present. Report 07 is [the descriptively named cutover-wizard report](results-2026-11-05/Audit%20pass%206%20full-upgrade%20cutover%20wizard%20%28Advanced%20mode%29.md); no separate `07-*.md` is needed. The original reviewer reports remain unchanged.
 
 ## Counting and status rules
