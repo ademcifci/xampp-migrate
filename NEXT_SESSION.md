@@ -38,6 +38,15 @@ and recovery guidance now distinguish the observed states. See the progress
 document for validation; storage S4 and S12–S14 remain open, alongside the
 other audit findings and VM qualification.
 
+The fourth batch was committed and pushed as `bf480d7`. The fifth adds
+`phpmyadmin storage-status` (journal discovery without DB access) and
+`storage-repair <version> --approve --confirm-root <install>` for GUI-free
+resume. Offline work additionally requires `--allow-offline-repair`; the
+root password stays in `XAMPP_TOOLBOX_DB_PASSWORD`. Existing storage-recover
+can abandon a pending attempt. Storage S14 is implemented; S4 and S12–S13
+and actual vendor/service qualification remain open. Validation is in the
+progress document.
+
 ## Status 2026-11-04: production-readiness review
 
 All five modes (full upgrade, PHP, MariaDB, phpMyAdmin, Local HTTPS/domains)

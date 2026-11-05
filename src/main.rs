@@ -465,6 +465,16 @@ enum PhpMyAdminCommands {
     },
     /// Check configuration-storage SELECT access (optional root password via XAMPP_TOOLBOX_DB_PASSWORD)
     StorageCheck { version: String },
+    /// Grant storage access or resume its pending repair (root password via XAMPP_TOOLBOX_DB_PASSWORD)
+    StorageRepair {
+        version: String,
+        #[arg(long)] approve: bool,
+        #[arg(long)] confirm_root: String,
+        /// Also approve stopping MariaDB, backing up data and repairing mysql.db offline
+        #[arg(long)] allow_offline_repair: bool,
+    },
+    /// Read the storage repair record without connecting to MariaDB; uses its recorded install when --xampp-root is absent
+    StorageStatus,
     /// Create only missing storage tables from the pinned release (never ALTER or GRANT)
     CreateMissingTables { version: String, #[arg(long)] approve: bool, #[arg(long)] confirm_root: String },
     /// End an interrupted or failed storage repair without repairing: put the
@@ -1557,6 +1567,24 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                 println!("{}", serde_json::to_string_pretty(&report)?);
                 println!("{}", report.message);
             }
+            PhpMyAdminCommands::StorageRepair { version, approve, confirm_root, allow_offline_repair } => {
+                anyhow::ensure!(approve, "repairing storage changes database permissions and may stop MariaDB; re-run with --approve");
+                let root = cli.xampp_root.clone().map(Ok).unwrap_or_else(xampp_toolbox::discover::auto_detect_root)?;
+                let password = std::env::var("XAMPP_TOOLBOX_DB_PASSWORD").unwrap_or_default();
+                let report = xampp_toolbox::phpmyadmin_update::storage_repair::repair(xampp_toolbox::phpmyadmin_update::storage_repair::Options {
+                    root: &root, work: &work_root, version: &version, typed_path: &confirm_root,
+                    approved: production_writes_allowed(approve), allow_offline_repair, password: &password,
+                })?;
+                println!("{}", serde_json::to_string_pretty(&report)?);
+                if !report.storage_passed { diagnostic_exit(2, &report.message); }
+            }
+            PhpMyAdminCommands::StorageStatus => {
+                let status = match cli.xampp_root.as_deref() {
+                    Some(root) => xampp_toolbox::phpmyadmin_update::storage_repair::recovery_status(root, &work_root)?,
+                    None => xampp_toolbox::phpmyadmin_update::storage_repair::recovery_status_in(&work_root)?,
+                };
+                println!("{}", serde_json::to_string_pretty(&status)?);
+            }
             PhpMyAdminCommands::CreateMissingTables { version, approve, confirm_root } => {
                 anyhow::ensure!(approve, "creating storage tables requires --approve");
                 let root = cli.xampp_root.clone().map(Ok).unwrap_or_else(xampp_toolbox::discover::auto_detect_root)?;
@@ -2269,6 +2297,17 @@ fn run_sites(command: SitesCommands, xampp_root: Option<&std::path::Path>, work_
 #[cfg(test)]
 mod component_cli_tests {
     use super::*;
+
+    #[test]
+    fn storage_repair_requires_a_release_and_confirmation_and_defaults_to_online_only() {
+        assert!(Cli::try_parse_from(["xampp-toolbox", "phpmyadmin", "storage-repair", "5.2.3", "--approve"]).is_err());
+        assert!(Cli::try_parse_from(["xampp-toolbox", "phpmyadmin", "storage-repair", "--confirm-root", r"D:\fixture"]).is_err());
+        assert!(matches!(Cli::try_parse_from(["xampp-toolbox", "phpmyadmin", "storage-repair", "5.2.3", "--confirm-root", r"D:\fixture"]).unwrap().command,
+            Commands::PhpMyAdmin { command: PhpMyAdminCommands::StorageRepair { approve: false, allow_offline_repair: false, .. } }));
+        assert!(matches!(Cli::try_parse_from(["xampp-toolbox", "phpmyadmin", "storage-repair", "5.2.3", "--approve", "--allow-offline-repair", "--confirm-root", r"D:\fixture"]).unwrap().command,
+            Commands::PhpMyAdmin { command: PhpMyAdminCommands::StorageRepair { approve: true, allow_offline_repair: true, .. } }));
+        assert!(Cli::try_parse_from(["xampp-toolbox", "phpmyadmin", "storage-repair", "5.2.3", "--confirm-root", r"D:\fixture", "--password", "secret"]).is_err());
+    }
 
     #[test]
     fn phpmyadmin_preparation_only_accepts_implemented_explicit_fixes() {

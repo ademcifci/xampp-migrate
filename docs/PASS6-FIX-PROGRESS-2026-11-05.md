@@ -84,6 +84,12 @@ Backup capacity now uses strict directory sizing and saturating arithmetic. Thes
 
 Fourth-batch validation: 27 targeted storage tests passed. Full `scripts/check.ps1 -IncludeUiSmoke` passed: 603 library tests, 20 desktop-library tests, CLI/integration suites, all-target workspace Clippy with warnings denied, UI typecheck/build, packaging failure regression and all UI smoke assertions. Eleven existing opt-in tests were ignored, with no exclusions. `git diff --check` passed. Logs: `.local-work/pass6-batch4-storage.log`, `.local-work/pass6-batch4-full-gate.log`.
 
+## Fifth batch: CLI storage repair and status
+
+The fourth batch was committed and pushed as `bf480d7`. Storage S14 is implemented with `phpmyadmin storage-status` and `phpmyadmin storage-repair <version>`. Status reads recovery evidence without a DB connection or automatic install discovery; an explicit `--xampp-root` is checked against the journal. Repair/resume calls the existing guarded library path, requires `--approve` and `--confirm-root`, and defaults to online grants only. `--allow-offline-repair` separately approves the stop/backup/repair lifecycle. Root credentials use `XAMPP_TOOLBOX_DB_PASSWORD`, never command arguments. Failed storage rechecks or a request for separate offline approval return a nonzero exit status while retaining the structured report. Existing `storage-recover` remains available to abandon/restore a pending attempt.
+
+CLI parsing and disposable subprocess tests cover required version/confirmation, separate offline approval, refusal before install/DB access without approval, absent status, unreadable journal evidence and credential redaction. The initial integration fixture referenced an unavailable test dependency; it was replaced by a local temporary-directory fixture without adding dependencies. Final `cargo test --workspace` passed: 603 library tests, 20 desktop-library tests, five CLI unit tests, both new subprocess tests and the other integration suites; 11 existing opt-in tests ignored, no exclusions. All-target workspace Clippy with warnings denied and `git diff --check` passed. The full UI/build/packaging gate passed in batch four; this batch changes only CLI, documentation and CLI tests. Logs: `.local-work/pass6-batch5-cli.log`, `.local-work/pass6-batch5-integration.log`, `.local-work/pass6-batch5-workspace.log`, `.local-work/pass6-batch5-clippy.log`.
+
 ## Partly addressed; keep open
 
 | Report / finding | Implemented | Remaining |
@@ -101,7 +107,7 @@ The reports are narrower than the whole app: filenames 04 and 06–09 are absent
 
 1. **Production downtime and process ownership:** Plumbing F8–F10 (child lifetime/backup-lock behavior and remaining unchecked service-state callers); Wizard F9/F11 (ports and promotion checkpoints); PHP F1's shell/handle cases and the remaining incoming-copy cleanup/reporting in F11. Qualify Storage S3/S8–S9 and the new Wizard F3/F4/F10 behavior on the VM.
 2. **Other correctness and preservation:** PHP F2–F4, F6, F10, F12; MariaDB F3–F5, F7–F9, F11–F16; Plumbing F6–F7, F12–F15 (F15 partly addressed as above); Wizard F5–F8, F12, F15–F16. These include GUI rehearsal ports, redirect regressions, unexpected content/config loss and uncompleted tablespace reimports.
-3. **Remaining storage behavior:** S4, S7, S12–S14, plus the partial items above. Preserve explicit recovery guidance and test real server/Aria error responses.
+3. **Remaining storage behavior:** S4, S12–S13, plus the partial items above. S7 diagnostics and S14 CLI access are implemented; qualify real server/Aria error responses and end-to-end CLI repair on the VM.
 4. **Entry points and concurrency:** Entry F2–F3, F5–F9 and the additional job-reservation/skipped-result observations, beyond the specific partial fixes above.
 5. Add remaining persistence-failure and interrupted-operation regressions, then run the full local gate again. Qualify actual services, crashes, disk exhaustion, locks/antivirus and alternate Windows identities in the VM before release.
 
@@ -119,4 +125,4 @@ Initial sandbox library run: 571 passed, 3 failed, 9 ignored. All three failures
 
 Logs: `.local-work/pass6-full-gate.log`, `.local-work/pass6-final-rust.log`, `.local-work/pass6-final-recovery.log`, `.local-work/pass6-final-clippy.log`. Actual service transitions, cross-account UAC relaunch and real vendor database/crash qualification still require the VM. The new full snapshot hashing adds I/O and maintenance-window time; it is required to detect same-sized changes to every user table.
 
-The first three batches are committed/pushed. The audit reports remain unchanged; subsequent batch status and validation are recorded above.
+The first four batches are committed/pushed. The audit reports remain unchanged; subsequent batch status and validation are recorded above.

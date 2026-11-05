@@ -156,6 +156,9 @@ xampp-toolbox stage --work-root $work --archive-path 'D:\Downloads\xampp-windows
 | `phpmyadmin prepare <version> [--offline] [--fix <name>]` | Prepare/review files; optional cookie-secret, cookie-auth and retired-settings fixes; run validate next |
 | `phpmyadmin web-check <version> [--port 8189]` | Isolated credential-free release page/assets check |
 | `phpmyadmin storage-check <version>` | Read-only configuration-storage table/control-user checks |
+| `phpmyadmin storage-status` | Read the repair journal without connecting; finds the recorded install even without `--xampp-root` |
+| `phpmyadmin storage-repair <version> --approve --confirm-root <install> [--allow-offline-repair]` | Grant storage access or resume a pending repair; offline stop/backup/Aria repair requires the separate flag |
+| `phpmyadmin storage-recover --approve --confirm-root <install>` | Recover a pending storage repair with verified files and restart MariaDB; preserve the recorded backup |
 | `phpmyadmin create-missing-tables <version> --approve --confirm-root <install>` | Create only explicitly approved missing tables from the pinned release; never ALTER or GRANT |
 | `phpmyadmin validate <version> [--port 8189]` | Validate preserved configuration, storage and login; bind readiness to exact files/runtime |
 | `phpmyadmin switch <version> --approve --confirm-root <install>` | Verified journaled folder swap with health checks and automatic rollback |
