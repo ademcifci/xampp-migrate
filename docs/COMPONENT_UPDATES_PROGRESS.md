@@ -1,5 +1,11 @@
 # Component updates — progress
 
+Current pickup (2026-11-05): the full ten-report sixth audit remains open.
+Use the [reconciled finding ledger](PASS6-FINDINGS-2026-11-05.md) and
+[fix progress](PASS6-FIX-PROGRESS-2026-11-05.md) for current status, validation
+and implementation order. The branch, milestone and release-build notes
+below are historical; passing those gates is not production qualification.
+
 Branch: `feature/component-updates`, based on safety commit `49c4ae8`.
 Started 2026-10-31. The user subsequently authorized automated testing along
 the way. The full automated suites now pass, including the first increment's

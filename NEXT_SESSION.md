@@ -2,17 +2,24 @@
 
 ## Pickup 2026-11-05: sixth audit fixes in progress
 
-The new reports are in `docs/results-2026-11-05/`. Start with
-[sixth-audit progress](docs/PASS6-FIX-PROGRESS-2026-11-05.md) for the current
-implementation, test evidence and remaining queue. The older readiness
+All ten reviewer scopes are now in `docs/results-2026-11-05/`. Reports
+04/06/08/09 arrived in `e3e4f36`; report 07 is the descriptively named wizard
+report. Start with the [reconciled finding ledger and priority order](docs/PASS6-FINDINGS-2026-11-05.md),
+then [sixth-audit progress](docs/PASS6-FIX-PROGRESS-2026-11-05.md) for the
+implementation batches and test evidence. The older readiness
 statement below predates these findings. The audit is not closed.
+
+**Backlog: 141 numbered findings — 30 implemented, 17 partial, 94 open.**
+The former 82-finding count omitted the four newly available reports. They
+add 59 IDs. STO S3 stays partial; AP #4 partly inherits the wizard resource
+checks. This reconciliation changes documentation only, not application code.
 
 **Current pickup: all ten implementation batches are committed and pushed,
 through `dac83d1` on `fix/independent-review-seven-issues`.** Latest workspace
-validation passed 613 library tests, 20 desktop-library tests and the
+validation passed 682 workspace tests in total: 613 library tests, 20 desktop-library tests and the
 CLI/integration suites, with 11 existing opt-in tests ignored. All-target
 Clippy with warnings denied passed. The complete UI/build/packaging/protocol
-gate passed in batch ten, including all 23 protocol scenarios and UI smoke.
+gate passed in batch ten, including all 23 protocol scenarios and 684 UI smoke assertions.
 The actual PHP metadata probe passed with a temporary INI and no scanned
 overrides; 77 PHP tests and Clippy also passed after the final message edit.
 
@@ -21,9 +28,18 @@ refused. **Prepare MariaDB again** for the rehearsal safety version. Existing
 interrupted-operation recovery remains available. No real XAMPP/database or
 services were changed.
 
-Next: PHP F3/F4 (accurate verification/outcome and rollback reporting), then the remaining
-downtime/process-ownership and preservation findings in the progress document's
-queue. PHP F12 is partial: unreadable configs now block, while ANSI support
+**Next: BAK F3, recovery-copy endpoint binding.** Every status/list/export/
+shutdown client must use the validated recorded copy endpoint, never fall
+back through mutable my.ini to production 3306. Use generated-argument tests
+and disposable dummy listeners only, never a real database or service.
+
+Then prioritize HTTPS #1/#2/#8 (certificate dependencies, hosts bytes and
+protected project roots), AP #1 (automatic/wizard rollback reconciliation),
+AP #5/WIZ F7 (preview/content preservation), and BAK F2/F7/F8/F9/F13
+(backup scope/completeness). HTTPS recovery/downtime findings, AP #2/#3/#4
+and PMA F1/F2 follow. The ledger keeps all remaining IDs and subparts.
+PHP F3/F4 remain open but no longer lead the queue. PHP F12 is partial:
+unreadable configs now block, while ANSI support
 and prepared-INI line endings remain open. Storage S12, other partial findings
 and actual service/vendor/crash/resource qualification also remain open.
 

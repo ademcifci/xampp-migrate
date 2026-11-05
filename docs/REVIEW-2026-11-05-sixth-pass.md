@@ -2,6 +2,8 @@
 
 The review ran against `97baaa9`. Findings were then re-checked against `63c24e1`, after the ten fix batches recorded in [PASS6-FIX-PROGRESS-2026-11-05.md](PASS6-FIX-PROGRESS-2026-11-05.md).
 
+Documentation reconciliation after `e3e4f36`: all ten source reports are now available and have been integrated into the [complete finding ledger and next-session triage](PASS6-FINDINGS-2026-11-05.md). The implementation remains the code at `63c24e1`; this intake adds no application fixes or new test runs. The ledger is the current count/pickup reference: **141 numbered findings, 30 implemented, 17 partial, 94 open**. The earlier 82-finding count covered only six reports. Report 07 is the existing descriptively named wizard report in the results folder.
+
 Ten reviewers each read one group of write paths in full, following the method in [AUDIT-PROMPT.md](AUDIT-PROMPT.md). Their complete reports are in [results-2026-11-05/](results-2026-11-05/). Each report has the evidence for its findings: file:line references, coverage rows, fallbacks, untested branches, files read and VM checks. Finding IDs below are prefixed by report:
 
 | Prefix | Report |
@@ -17,7 +19,7 @@ Ten reviewers each read one group of write paths in full, following the method i
 | BAK | 09, backup, staging and recovery copy |
 | ENT | 10, entry points |
 
-Nothing was done to a real XAMPP install, database, service, hosts file or certificate store.
+No real XAMPP install, database, service, hosts file or Windows trusted-root store was changed. The existing local gate uses its private certificate test store; this documentation reconciliation did not operate on any store.
 
 ## Verdict
 
@@ -26,7 +28,7 @@ Nothing was done to a real XAMPP install, database, service, hosts file or certi
 - STO S1: storage recovery overwrote newer data.
 - WIZ F1: Promote restored a stale snapshot.
 
-Four reports (04, 06, 08 and 09) were not available to the fix session, and their findings are untouched. Six open findings would leave production down, or report success for something that didn't happen:
+Four reports (04, 06, 08 and 09) were not available during the ten implementation batches. They have now been read and triaged; no new fixes were implemented in this documentation update. AP #4 is already partially covered by shared WIZ F4 resource checks, while its remaining causes and the other new findings stay open. Six open finding groups would leave production down, or report success for something that didn't happen:
 
 - HTTPS #1
 - HTTPS #2
@@ -37,25 +39,29 @@ Four reports (04, 06, 08 and 09) were not available to the fix session, and thei
 
 Medium findings that fail only after a stop also remain. Some fixes still need the VM to confirm them.
 
+The next implementation is **BAK F3 (recovery-copy client endpoint binding)**, followed by certificate/hosts/exposure safety, automatic-run reconciliation and backup/content preservation as ordered in the ledger. PHP F3/F4 reporting remains open but no longer leads the backlog.
+
 ## Gate results
 
-| Command | `97baaa9` (audited) | `63c24e1` (current) |
+| Command | `97baaa9` (audited) | `63c24e1` (implementation baseline) |
 |---|---|---|
 | `cargo test --workspace` | 633 passed, 0 failed, 11 ignored | 682 passed, 0 failed, 11 ignored |
 | `cargo clippy --workspace --all-targets -- -D warnings` | Clean | Clean |
 | `npm run build` | Pass | Pass |
 | `npm run test:ui` | 672 ok, "All UI smoke checks passed" | 684 ok, "All UI smoke checks passed" |
 
+The current 682 total workspace tests include 613 xampp-toolbox library tests, 20 desktop-library tests and the remaining CLI/integration tests. The progress document's 613 count is the main library subset, not a conflicting total. Existing stored gate logs support these current counts; no executable tests were rerun for the report reconciliation.
+
 ## Status of findings at `63c24e1`
 
 | Status | Meaning |
 |---|---|
-| FIXED | In the code at HEAD, with the named regression test passing at HEAD. |
+| FIXED | Implemented in the code at `63c24e1`, with local validation recorded below or in the fix progress log; vendor/service/crash VM qualification is separate. |
 | PARTIAL | Part fixed; the progress log names what remains. |
-| OPEN (verified) | I re-read the code at HEAD and the finding still applies. |
-| OPEN | Not addressed by any batch and not re-read at HEAD. Line numbers are from `97baaa9`. |
+| OPEN (verified) | The reviewer re-read the code at `63c24e1` and the finding still applied. The ledger names additional source spot checks made during intake. |
+| OPEN | Sufficient closure has not been established; unless marked otherwise, source re-validation remains necessary. Line numbers are from `97baaa9`. |
 
-I confirmed these fixes by their tests passing at HEAD:
+The reviewer confirmed these fixes by their tests passing at `63c24e1`:
 
 - `recovery_refuses_newer_database_writes_before_restoring_any_file` (STO S1)
 - `rollback_journal_write_failure_cannot_remove_the_live_mysql_folder` (MDB F1)
@@ -63,7 +69,7 @@ I confirmed these fixes by their tests passing at HEAD:
 - `table_inventory_uses_sql_names_and_skips_server_schemas` (PREP F1)
 - `database_rechecks_keep_the_baselines_ipv6_endpoint_after_reload` (PREP F5)
 
-The other FIXED entries rely on the progress log's evidence. The full workspace run at HEAD passed.
+The other FIXED entries rely on the progress log's evidence. The recorded full workspace run at `63c24e1` passed. These implementation statuses do not certify production readiness.
 
 **Fixed since the audit:**
 
@@ -82,6 +88,7 @@ The other FIXED entries rely on the progress log's evidence. The full workspace 
 - PREP F10, F15
 - PHP F1, F11, F12
 - ENT F1, F2, F3
+- AP #4 (shared Stop resource/backup/volume checks; remaining automatic preflight/layout/qualification work stays open)
 
 ## Open findings, most severe first
 

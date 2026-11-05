@@ -1,8 +1,10 @@
 # Sixth audit: review and implementation progress
 
-Source: the six reviewer reports in [results-2026-11-05](results-2026-11-05), against `97baaa9`. The audit brief describes a read-only review; the user's subsequent request authorizes continuing implementation. The reports are evidence to check, not proof that every proposed fix is sufficient. Report IDs below are local to each report.
+Source: all ten reviewer reports in [results-2026-11-05](results-2026-11-05), originally against `97baaa9`, plus the [consolidated recheck at `63c24e1`](REVIEW-2026-11-05-sixth-pass.md). Reports 04/06/08/09 arrived in `e3e4f36` after the ten implementation batches; report 07 is the existing descriptively named wizard report. The audit brief describes a read-only review; the user's subsequent request authorizes continuing implementation. Reports are evidence to check, not proof that every proposed fix is sufficient. IDs below are local to each report; the [reconciled ledger](PASS6-FINDINGS-2026-11-05.md) supplies the prefix mapping and complete inventory.
 
 All ten implementation batches are committed and pushed on `fix/independent-review-seven-issues`, through `dac83d1`. **The audit is not closed and the app is not release-qualified.** No real XAMPP installation, database, service, hosts file or trusted-root store was changed. Tests use disposable fixtures and the existing private test certificate store.
+
+**Current backlog: 141 numbered findings — 30 implemented, 17 partial, 94 open.** The former 82-finding tally covered only the original six reports. The four newly available reports add 59 findings. STO S3 is conservatively partial; AP #4 is partly covered by the shared wizard pre-stop checks. There are 111 partial/open report IDs, with overlaps; this is not a count of unique defects or a time estimate. This documentation reconciliation adds no implementation batch.
 
 ## Current status and validation
 
@@ -19,7 +21,7 @@ All ten implementation batches are committed and pushed on `fix/independent-revi
 | 9 | `ae91a0f` | Block PHP updates when Apache configs cannot be inspected |
 | 10 | `dac83d1` | Verify production PHP INI and extension paths before preparation/switch |
 
-Latest complete local gate (batch 10): **613 library tests**, 20 desktop-library tests and all CLI/integration suites passed; 11 existing opt-in tests ignored, no exclusions. All-target workspace Clippy with warnings denied, UI typecheck/build, packaging regression, all 23 protocol scenarios and all UI smoke checks passed. After a final diagnostic-text adjustment, all 77 PHP tests and all-target Clippy passed again. The actual PHP metadata probe also passed using only a temporary INI and an empty scan directory. `git diff --check` passed.
+Latest complete local gate (batch 10): **682 workspace tests in total**, including **613 xampp-toolbox library tests**, 20 desktop-library tests and the CLI/integration suites; 11 existing opt-in tests ignored, no exclusions. All-target workspace Clippy with warnings denied, UI typecheck/build, packaging regression, all 23 protocol scenarios and all **684 UI smoke assertions** passed. After a final diagnostic-text adjustment, all 77 PHP tests and all-target Clippy passed again. The actual PHP metadata probe also passed using only a temporary INI and an empty scan directory. These are the stored implementation-gate results, not new test runs for the documentation reconciliation. `git diff --check` passed.
 
 Prepare PHP again if its preparation lacks the source-extras inventory. Prepare MariaDB again if its marker lacks the rehearsal safety version. Existing interrupted-operation recovery remains available. The remaining implementation queue and partial findings below describe current outstanding work; actual services, vendor databases, crashes, disk exhaustion and alternate identities still need VM qualification.
 
@@ -95,7 +97,7 @@ Logs: `.local-work/pass6-batch3-final-rust.log`, `.local-work/pass6-batch3-full-
 
 | Report / finding | Implemented behavior | Regression evidence |
 | --- | --- | --- |
-| Storage S3 | The PHP protocol retains evidence that SHUTDOWN was attempted when its SQL reply is lost. Offline work still requires confirmed process/port exit, allowing up to 300 seconds. Following a failed stop, recovery waits for pending service transitions for up to another 60 seconds; unknown or unresolved state retains recovery responsibility. | `shutdown_resolution_waits_for_pending_states_and_preserves_unknown_state`, `a_stop_that_finishes_late_restarts_without_repair_but_an_unresolved_stop_stays_open`; real vendor replies/pending states still require VM qualification |
+| Storage S3 (partial) | The PHP protocol retains evidence that SHUTDOWN was attempted when its SQL reply is lost. Offline work still requires confirmed process/port exit, allowing up to 300 seconds. Following a failed stop, recovery waits for pending service transitions for up to another 60 seconds; unknown or unresolved state retains recovery responsibility. A RUNNING sample ends the secondary wait, so delayed/unconfirmed shutdown still needs recovery and qualification. | `shutdown_resolution_waits_for_pending_states_and_preserves_unknown_state`, `a_stop_that_finishes_late_restarts_without_repair_but_an_unresolved_stop_stays_open`; real vendor replies/pending states still require VM qualification |
 | Storage S8 | Successful restart and health verification after a pre-repair failure close the untouched attempt as Abandoned. Closed records without an inventory are valid. A fresh offline attempt archives the old record and uses a new backup directory; it never reuses a closed attempt's partial backup. Failed final persistence leaves the disk record pending. | Extended backup-failure/retry regressions and the real journal-sharing test; component guards release only after closure |
 | Storage S9 | A new repair refuses an already stopped database without starting or repairing it. Pending recovery remains available. | `a_new_repair_refuses_an_intentionally_stopped_database_without_starting_it` |
 | Storage S6 | A real Windows file-sharing violation prevents the Repairing checkpoint after backup; the database is still restarted untouched. If the final close also cannot be saved, explicit recovery later verifies the running database and closes the record. | `a_failed_repair_intent_checkpoint_restarts_the_untouched_database` |
@@ -151,21 +153,40 @@ The policy follows PHP's [extension_dir guidance](https://www.php.net/manual/en/
 
 Validation: all 77 PHP tests passed, including four new regressions for directory conflicts, foreign/missing probe metadata and scan overrides, PHP's false scan result, and an Apache-specific INI that blocks before any CLI probe. The actual embedded metadata probe ran successfully with the installed PHP executable using a temporary INI and empty scan directory; it loaded no production INI or database extensions. Full `scripts/check.ps1 -IncludeUiSmoke -ProtocolPhp <php.exe>` passed with 613 library tests, 20 desktop-library tests, CLI/integration suites, Clippy with warnings denied, UI build, packaging, 23 fake-database protocol scenarios and all UI smoke assertions. Eleven existing opt-in tests ignored, no exclusions. A final diagnostic-text adjustment was followed by all 77 PHP tests and all-target Clippy again; both passed. `git diff --check` passed. No real XAMPP configuration, database, service, logs or ports were changed. Logs: `.local-work/pass6-batch10-php.log`, `.local-work/pass6-batch10-final-php.log`, `.local-work/pass6-batch10-final-clippy.log`, `.local-work/pass6-batch10-probe.log`, `.local-work/pass6-batch10-full-gate.log`.
 
+## Full-report reconciliation after `e3e4f36`
+
+Reports 04 (phpMyAdmin), 06 (HTTPS/domains/hosts), 08 (automatic upgrade) and 09 (backup/staging/recovery copy) have now been read in full and integrated into the [finding ledger and next-session triage](PASS6-FINDINGS-2026-11-05.md). Source spot checks confirm key open mechanisms; other new findings remain report-based open work pending source re-validation. The original reports are unchanged. The application code is unchanged from `63c24e1`; no new executable tests were run for this documentation-only review.
+
+The ledger tracks every numbered ID, all PMA F9/AP #1/AP #10 subparts, cross-report overlaps and additional unnumbered observations. It corrects the former over-credit of STO S3 and credits AP #4 only partially through WIZ F4. Earlier descriptions of reports as missing and the prior 31/15/36 subset tally are superseded. The newly reported production-targeting, hosts/certificate, backup and recovery risks take priority over PHP F3/F4's reporting work.
+
 ## Partly addressed; keep open
 
 | Report / finding | Implemented | Remaining |
 | --- | --- | --- |
 | Storage S2 | Unknown extra files, including `db.TMD`, refuse before copying any backup file. | Explicit, verified handling of known temporary files; automatic cleanup is deliberately not inferred from a filename. |
+| Storage S3 | Lost-reply evidence and bounded pending-state waits preserve recovery responsibility. | RUNNING-to-late-stop/unconfirmed transitions and real vendor/service qualification; do not count the entire lifecycle finding as implemented. |
 | Storage S10 / Entry F1, F3 | Storage recovery discovery uses the journal's install, independently of saved XAMPP settings and phpMyAdmin pins. Unreadable evidence produces a visible launch error. Backup-parent comparison is normalized. | Other components still depend on saved settings; moving a work folder still requires recovery-path reconciliation. |
 | Storage S11 | Recovery rechecks that MariaDB is stopped before each changed file is restored. | A separately launched server can race any offline operation; VM qualification remains necessary. |
 | MariaDB F10 / Plumbing F10 | Service state distinguishes RUNNING, STOPPED, pending, missing and unknown. Tablespace planning and recovery use the checked state instead of defaulting unreadable state to stopped. | Audit remaining boolean `is_running` callers and real pending-state behavior. |
 | Wizard F2/F10 | Unrelated servers are ignored; pre-stop service/process consistency and work-folder process checks now run before downtime; post-stop checks and timeout diagnostics retain the blocking reason. | Real pending services, unmanaged launches, orphan rehearsal children and policy-restricted enumeration still need VM qualification. |
 | Entry F2 | Elevated relaunch explicitly carries the work folder; Windows argument quoting is tested. The last-work-folder pointer is written atomically. | Registry-based launch discovery, pointer-read diagnostics, changed-settings guards, cross-account filesystem access and CurrentUser certificate-store semantics. |
 | PHP F12 | Unreadable, undecodable and linked Apache configs block instead of silently disappearing from PHP wiring inspection. | ANSI configuration support and prepared-INI CRLF preservation; actual Apache encoding compatibility remains VM qualification. |
+| AP #4 / WIZ F4 | The automatic executor uses the shared Stop step, which now checks resources, backup and rollback volume before downtime. | Reconcile remaining links/datadir/snapshot capacity, automatic preflight enforcement and failure paths; AP #3's separate restart logic remains open. |
 
 ## Remaining implementation queue
 
-The reports are narrower than the whole app: filenames 04 and 06–09 are absent from this results folder. This batch makes no new audit-coverage claim for those missing scopes.
+All ten report scopes are present. The complete ID/status inventory is in the [reconciled ledger](PASS6-FINDINGS-2026-11-05.md); this queue groups related work without dropping the original report IDs.
+
+**Next implementation: BAK F3, recovery-copy client endpoint binding.** Status/list/export/shutdown must use the validated recorded copy endpoint instead of mutable my.ini/production fallback settings. Test with generated arguments and disposable dummy listeners only; never production 3306 or a real-server SHUTDOWN.
+
+New-report priority work, before the older reporting queue:
+
+1. **Certificate/hosts/exposure safety:** HTTPS #1, #2, #8, then #3/#4/#7; preserve referenced certificate files and original hosts bytes, refuse protected project roots, and make recovery independent of a failing hosts write or restart.
+2. **Automatic recovery and content preservation:** AP #1, AP #5/WIZ F7, BAK F2/F7/F8/F9/F13; reconcile run/disk state, carried content and full-backup completeness before finalization can delete retained data.
+3. **Downtime/workflow blockers:** AP #2/#3/#4, PMA F1/F2, the existing MariaDB stop/recovery findings, and PREP F8/F9. Shared wizard fixes do not automatically close automatic-upgrade callers.
+4. **Remaining new-report correctness:** PMA F3–F9; HTTPS #5/#6/#9–#22; AP #6–#12; BAK F1/F4–F6/F10–F12/F14–F16, including the partial work and overlaps above. All new report subparts and unnumbered observations remain in the ledger.
+
+Existing six-report implementation/qualification queue (still open):
 
 1. **Production downtime and process ownership:** Plumbing F8–F10 (child lifetime/backup-lock behavior and remaining unchecked service-state callers); Wizard F9/F11 (ports and promotion checkpoints); PHP F1's shell/handle cases and the remaining incoming-copy cleanup/reporting in F11. Qualify Storage S3/S8–S9 and the new Wizard F3/F4/F10 behavior on the VM.
 2. **Other correctness and preservation:** PHP F3–F4, F10, F12; MariaDB F3–F5, F7–F9, F11–F16; Plumbing F6–F7, F12–F15 (F15 partly addressed as above); Wizard F5–F8, F12, F15–F16. These include GUI rehearsal ports, redirect regressions, unexpected content/config loss and uncompleted tablespace reimports.

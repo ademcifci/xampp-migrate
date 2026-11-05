@@ -2,6 +2,13 @@
 
 Short reference for running upgrades safely. For the full automatic flow see [AUTOMATED_MODE_PLAN.md](AUTOMATED_MODE_PLAN.md) and [GUI.md](GUI.md).
 
+Production qualification is still open: the [sixth-audit finding ledger](PASS6-FINDINGS-2026-11-05.md)
+tracks unresolved recovery-copy endpoint, backup completeness, HTTPS/hosts,
+automatic recovery and other findings. Read it with the
+[current fix progress](PASS6-FIX-PROGRESS-2026-11-05.md) before treating any
+flow below as qualified for production. In particular, standalone backup
+coverage and a restore drill remain unqualified (BAK F2/F7–F9/F13).
+
 ## Supported installs
 
 **Standard Windows XAMPP only** — Apache and MariaDB must be registered as Windows services whose binaries live under your production folder (service names may differ from `Apache2.4` / `mysql`). **Portable XAMPP is not supported**; there is no manual service workaround in this tool.
