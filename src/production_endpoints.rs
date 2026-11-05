@@ -122,31 +122,7 @@ pub fn parse_mariadb_endpoint(production_root: &Path) -> Endpoint {
 }
 
 fn server_setting(text: &str, key: &str) -> Option<String> {
-    let mut server = false;
-    let mut found = None;
-    for line in text.lines().map(str::trim) {
-        if line.starts_with('[') {
-            server = matches!(
-                line.trim_matches(['[', ']']).to_ascii_lowercase().as_str(),
-                "mysqld" | "server" | "mariadb" | "mariadbd"
-            );
-        } else if server {
-            if let Some((k, value)) = line.split_once('=') {
-                if k.trim().eq_ignore_ascii_case(key) {
-                    found = Some(
-                        value
-                            .split(['#', ';'])
-                            .next()
-                            .unwrap_or("")
-                            .trim()
-                            .trim_matches(['\'', '"'])
-                            .to_owned(),
-                    );
-                }
-            }
-        }
-    }
-    found
+    crate::mariadb_update::ini::server_option(text, key)
 }
 
 /// Short-lived `[client]` defaults file so the password is not passed via `MYSQL_PWD`.

@@ -409,9 +409,9 @@ fn parse_server_options(text: &str) -> ServerOptions {
             continue;
         }
         if line.starts_with('[') {
-            let group = line.trim_matches(['[', ']']).trim().to_ascii_lowercase();
+            let group = super::ini::option_group(line).unwrap_or("").to_ascii_lowercase();
             parsed.version_groups |= ["mysqld-", "server-", "mariadb-", "mariadbd-"].iter().any(|p| group.starts_with(p));
-            server = matches!(group.as_str(), "mysqld" | "server" | "mariadb" | "mariadbd");
+            server = super::ini::is_server_group(&group);
             continue;
         }
         if !server {

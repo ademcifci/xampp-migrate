@@ -2,7 +2,7 @@
 
 Source: the six reviewer reports in [results-2026-11-05](results-2026-11-05), against `97baaa9`. The audit brief describes a read-only review; the user's subsequent request authorizes continuing implementation. The reports are evidence to check, not proof that every proposed fix is sufficient. Report IDs below are local to each report.
 
-This is a first implementation batch, prioritizing data loss and recovery. **The audit is not closed and the app is not release-qualified.** No real XAMPP installation, database, service, hosts file or trusted-root store was changed. Tests use disposable fixtures and the existing private test certificate store.
+The first batch, prioritizing data loss and recovery, was committed and pushed as `27c6612`. A second local batch follows below. **The audit is not closed and the app is not release-qualified.** No real XAMPP installation, database, service, hosts file or trusted-root store was changed. Tests use disposable fixtures and the existing private test certificate store.
 
 ## Implemented in this batch
 
@@ -24,6 +24,33 @@ This is a first implementation batch, prioritizing data loss and recovery. **The
 
 An additional bug found while implementing Wizard F1: the default schema-2 inventory has an empty `files` list by design, so the snapshot's empty-file check rejected valid snapshots. The emptiness check now accounts for `total_file_count`; the wizard also requires the full schema-1 inventory described above for safe promotion.
 
+## Second batch: rehearsal isolation and pre-stop checks
+
+| Report / finding | Implemented behavior | Regression evidence |
+| --- | --- | --- |
+| Plumbing F1 | The old rehearsal server supplies the baseline schema/table names through `information_schema.tables`. Final inventory uses the same parser; no filename decoding or blanket exemption for `@` names remains. Malformed metadata refuses instead of being silently skipped. | `table_inventory_uses_sql_names_and_skips_server_schemas`, including `my-shop`, `order-items` and literal `@` identifiers |
+| Plumbing F2 | Both servers get one explicit scratch `mysql_error.log`, including when production omits the option, uses a bare flag or defines it repeatedly. Baseline/final reads require readable, newly appended output; missing, empty and shorter logs refuse. Reads are bounded, and final verification includes shutdown output. | `absent_empty_bare_and_duplicate_error_logs_get_one_known_path`, `log_verification_requires_readable_new_output_from_the_rehearsal` |
+| Plumbing F3 | Retargeting pins configured general/slow/error logs, binary/relay logs and indexes, replication metadata, PID, buffer-pool and engine-home paths into the scratch datadir; tmp/socket paths are isolated too. Unrecognized path settings, external compound InnoDB filenames, includes/version groups, startup SQL, `log-basename` and wsrep providers refuse before launching a server. Read-only program/plugin/certificate paths remain separate. Rehearsal replication autostart and scheduled events are disabled. Only generated scratch configs change. | `both_rehearsal_engines_pin_every_configured_output_outside_the_install` exercises both old/new program folders and production/external/relative output paths; `unisolatable_paths_and_override_groups_are_refused_before_any_server_runs` |
+| Plumbing F4 | Preparation checks work-drive capacity before extraction/building, again after extraction and before the data backup. Estimates include the full data copy, 10% growth, program/carry-over bytes and a 1 GiB margin. ZIP extraction separately checks declared uncompressed size plus 256 MiB. Tree sizing propagates read/walk errors; unreadable free space refuses. | `disk_space_gates_refuse_unknown_and_insufficient_capacity`, `a_missing_tree_cannot_silently_count_as_zero_bytes`, existing release extraction/copy regressions |
+| Plumbing F5 | Saved DB probes retain the address actually probed, and recheck uses it. Legacy baselines use the recorded endpoint note before falling back to IPv4 loopback. A healthy IPv6-bound server no longer triggers a false DB regression and automatic rollback. | `database_rechecks_keep_the_baselines_ipv6_endpoint_after_reload`, using an actual disposable IPv6 handshake listener and both new/legacy serialized baselines |
+| PHP F9 | The current Apache configuration is tested before creating the incoming PHP copy or stopping Apache. A broken existing config refuses with an explicit untouched-state message. The post-swap config test is still required. | `invalid_current_apache_configuration_refuses_before_copying_or_stopping`, with unchanged-file inventory verification |
+| PHP F11, capacity portion | The incoming PHP copy requires install-drive space for its complete checked size plus 256 MiB before any copy begins. | Shared strict size/capacity regressions |
+
+Older MariaDB preparations have no `rehearsal_safety_version` and are refused by switch/status: **prepare MariaDB again** to obtain the new isolation and log checks. The existing status regression covers legacy-marker rejection. Failed rehearsals retain their scratch data/logs after child cleanup and report the location, rather than deleting evidence after a verification error (part of Plumbing F15).
+
+Final re-check found the same output-isolation symptom through additional server groups. The shared parser now covers `[client-server]` and `[galera]` as well as the original groups, and recognizes comments after group headers. Inventory checks, generated configs and production endpoint parsing share those rules, so a hidden data path or port does not evade one layer. The group list follows [MariaDB's option-file documentation](https://mariadb.com/docs/server/server-management/install-and-upgrade-mariadb/configuring-mariadb/configuring-mariadb-with-option-files). `shared_server_groups_and_header_comments_cannot_override_rehearsal_paths` and `shared_server_groups_are_checked_for_external_data_and_cluster_settings` cover the additional causes.
+
+This batch does not claim to solve crash-time child ownership, backup lock contention, command timeouts/cancellation, GUI rehearsal-port selection, or pre-stop process/service consistency. PHP F11's incoming-folder cleanup/reporting portion also remains open. Actual vendor compatibility of generated configs and resource-failure behavior remain VM qualification items.
+
+Second-batch validation passed:
+
+- Full `scripts/check.ps1 -IncludeUiSmoke`: workspace tests, Clippy, UI typecheck/build, packaging failure regression and all UI smoke checks.
+- After the final shared-group fix, `cargo test --workspace`: 590 library tests and 20 desktop-library tests passed, plus CLI/integration suites; 11 existing opt-in tests ignored, no exclusions.
+- Final workspace/all-target Clippy with warnings denied and `git diff --check`: passed.
+- Targeted tests also cover the IPv6 endpoint after serialization/reload, all five disk checks, pre-stop Apache refusal, shared config groups and existing production endpoint behavior.
+
+Logs: `.local-work/pass6-batch2-full-gate.log`, `.local-work/pass6-batch2-final-rust.log`, `.local-work/pass6-batch2-final-clippy.log`, `.local-work/pass6-batch2-mariadb.log`. The final Rust parsing change did not alter frontend or packaging files; the earlier complete UI/build/packaging gate remains applicable. VM checks still needed: real 10.4/new-engine generated configs, custom logs/binary logging, non-ASCII identifiers, unreadable/missing logs, low disk, invalid existing Apache config, pending services, crash-time child cleanup and backup contention.
+
 ## Partly addressed; keep open
 
 | Report / finding | Implemented | Remaining |
@@ -39,8 +66,8 @@ An additional bug found while implementing Wizard F1: the default schema-2 inven
 
 The reports are narrower than the whole app: filenames 04 and 06–09 are absent from this results folder. This batch makes no new audit-coverage claim for those missing scopes.
 
-1. **Production downtime and rehearsal isolation:** Plumbing F2–F4, F8–F10 (pin all rehearsal outputs, require an actual readable error log, space checks, child lifetime/backup-lock behavior); Wizard F3–F4, F9–F11 (durable pre-promote downtime recovery, pre-stop checks, ports, service/process consistency and promotion checkpoints); PHP F1, F9, F11 (pre-stop process/config/space checks). Storage S3 and S8–S9 need shutdown/restart responsibility and intentional-stopped-state handling.
-2. **Other correctness and preservation:** PHP F2–F4, F6, F10, F12; MariaDB F3–F5, F7–F9, F11–F16; Plumbing F1, F5–F7, F12–F15; Wizard F5–F8, F12, F15–F16. These include encoded schema names, correct DB recheck endpoints, redirect regressions, unexpected content/config loss and uncompleted tablespace reimports.
+1. **Production downtime and process ownership:** Plumbing F8–F10 (child lifetime/backup-lock behavior and remaining unchecked service-state callers); Wizard F3–F4, F9–F11 (durable pre-promote downtime recovery, pre-stop checks, ports, service/process consistency and promotion checkpoints); PHP F1 and the remaining incoming-copy cleanup/reporting in F11. Storage S3 and S8–S9 need shutdown/restart responsibility and intentional-stopped-state handling.
+2. **Other correctness and preservation:** PHP F2–F4, F6, F10, F12; MariaDB F3–F5, F7–F9, F11–F16; Plumbing F6–F7, F12–F15 (F15 partly addressed as above); Wizard F5–F8, F12, F15–F16. These include GUI rehearsal ports, redirect regressions, unexpected content/config loss and uncompleted tablespace reimports.
 3. **Remaining storage behavior:** S4, S7, S12–S14, plus the partial items above. Preserve explicit recovery guidance and test real server/Aria error responses.
 4. **Entry points and concurrency:** Entry F2–F9 and the additional job-reservation/skipped-result observations, beyond the specific partial fixes above.
 5. Add remaining persistence-failure and interrupted-operation regressions, then run the full local gate again. Qualify actual services, crashes, disk exhaustion, locks/antivirus and alternate Windows identities in the VM before release.
@@ -59,4 +86,4 @@ Initial sandbox library run: 571 passed, 3 failed, 9 ignored. All three failures
 
 Logs: `.local-work/pass6-full-gate.log`, `.local-work/pass6-final-rust.log`, `.local-work/pass6-final-recovery.log`, `.local-work/pass6-final-clippy.log`. Actual service transitions, cross-account UAC relaunch and real vendor database/crash qualification still require the VM. The new full snapshot hashing adds I/O and maintenance-window time; it is required to detect same-sized changes to every user table.
 
-Changes are local and uncommitted. The audit reports remain unchanged.
+The first batch is committed/pushed; the second batch is local and uncommitted. The audit reports remain unchanged.

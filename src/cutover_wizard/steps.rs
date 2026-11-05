@@ -2496,6 +2496,7 @@ mod tests {
                 body_contains_match: None,
             }],
             db: crate::health::DbProbe {
+                host: None,
                 port: closed_port(),
                 responding: false,
                 detail: String::new(),

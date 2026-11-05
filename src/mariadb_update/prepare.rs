@@ -30,8 +30,11 @@ use crate::production_endpoints::MysqlClientDefaults;
 const PREPARED_DIR: &str = "mariadb-prepared";
 const REHEARSAL_DIR: &str = "mariadb-rehearsal";
 pub const DEFAULT_REHEARSAL_PORT: u16 = 3307;
+pub(crate) const REHEARSAL_SAFETY_VERSION: u32 = 1;
 const START_TIMEOUT: Duration = Duration::from_secs(300);
 const STOP_TIMEOUT: Duration = Duration::from_secs(600);
+const PREPARE_SPACE_MARGIN: u64 = 1 << 30;
+const MAX_REHEARSAL_LOG_BYTES: u64 = 16 << 20;
 /// MariaDB's own schemas, left out of the "every table is still there" check
 /// (`sys` is added by the upgrade).
 const SERVER_SCHEMAS: &[&str] = &["mysql", "performance_schema", "information_schema", "sys"];
@@ -89,6 +92,9 @@ pub struct Rehearsal {
 
 #[derive(Serialize, Deserialize)]
 pub struct PreparedMarker {
+    /// Older preparations did not isolate all output paths or require log evidence.
+    #[serde(default)]
+    pub rehearsal_safety_version: u32,
     pub version: String,
     pub from_version: String,
     pub install_root: PathBuf,
@@ -155,8 +161,11 @@ pub fn prepare(options: &PrepareOptions) -> Result<PreparedMarker> {
         return Err(MigrateError::GateBlocked(format!("rehearsal port {} isn't free; choose another with --rehearsal-port", options.rehearsal_port)));
     }
 
+    require_prepare_space(&root, &work, pin.zip_size_bytes.unwrap_or(0))?;
+
     progress(&format!("Extracting MariaDB {to}"));
     let staged = release::download_and_extract(&work, &pin)?;
+    require_prepare_space(&root, &work, crate::disk::checked_dir_size(&staged)?)?;
     let mut findings = Vec::new();
 
     // 1. The prepared folder.
@@ -233,6 +242,7 @@ pub fn prepare(options: &PrepareOptions) -> Result<PreparedMarker> {
         },
     });
     let marker = PreparedMarker {
+        rehearsal_safety_version: REHEARSAL_SAFETY_VERSION,
         version: pin.version.clone(),
         from_version: from.to_string(),
         install_root: root,
@@ -253,6 +263,14 @@ pub fn prepare(options: &PrepareOptions) -> Result<PreparedMarker> {
 
 fn progress(message: &str) {
     crate::jobs::report_progress(message);
+}
+
+fn require_prepare_space(root: &Path, work: &Path, extra: u64) -> Result<()> {
+    let data = crate::disk::checked_dir_size(&root.join("mysql/data"))?;
+    let all = crate::disk::checked_dir_size(&root.join("mysql"))?;
+    let needed = data.saturating_add(data / 10).saturating_add(all.saturating_sub(data))
+        .saturating_add(extra).saturating_add(PREPARE_SPACE_MARGIN);
+    crate::disk::require_free_space(work, needed, "MariaDB preparation and its full rehearsal data copy")
 }
 
 fn is_debug_symbols(rel: &Path) -> bool {
@@ -526,34 +544,43 @@ fn log_tail(log: &Path, from: u64) -> String {
     lines[lines.len().saturating_sub(4)..].join(" | ")
 }
 
-/// Tables per schema on the copy, from its `.frm` files (tables and views).
-fn table_files(data: &Path) -> BTreeMap<String, BTreeSet<String>> {
+/// SQL identifiers from the old server, not MariaDB's encoded filenames.
+fn table_inventory(listed: &str) -> Result<BTreeMap<String, BTreeSet<String>>> {
     let mut out = BTreeMap::new();
-    for schema in std::fs::read_dir(data).into_iter().flatten().flatten() {
-        let name = schema.file_name().to_string_lossy().into_owned();
-        if !schema.path().is_dir() || name.starts_with('#') || SERVER_SCHEMAS.contains(&name.to_ascii_lowercase().as_str()) {
+    for line in listed.lines().filter(|l| !l.trim().is_empty()) {
+        let (schema, table) = line.split_once('\t').filter(|(s, t)| !s.is_empty() && !t.is_empty())
+            .ok_or_else(|| MigrateError::GateBlocked("the rehearsal server returned an unreadable table inventory".into()))?;
+        if SERVER_SCHEMAS.contains(&schema.to_ascii_lowercase().as_str()) {
             continue;
         }
-        let tables = std::fs::read_dir(schema.path())
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter_map(|f| {
-                let p = f.path();
-                p.extension().is_some_and(|e| e.eq_ignore_ascii_case("frm")).then(|| p.file_stem().unwrap().to_string_lossy().into_owned())
-            })
-            // Leftovers of interrupted ALTERs, not tables.
-            .filter(|t: &String| !t.starts_with("#sql"))
-            .collect();
-        out.insert(name, tables);
+        out.entry(schema.to_owned()).or_insert_with(BTreeSet::new).insert(table.to_owned());
     }
-    out
+    Ok(out)
 }
 
-/// The log from byte `from` on; empty if it can't be read. A missing log
-/// with the server confirmed running and stopped means nothing was logged.
-fn read_log_from(log: &Path, from: u64) -> String {
-    std::fs::read(log).ok().map(|b| String::from_utf8_lossy(&b[(from as usize).min(b.len())..]).into_owned()).unwrap_or_default()
+fn log_checkpoint(log: &Path) -> Result<u64> {
+    match std::fs::metadata(log) {
+        Ok(metadata) => Ok(metadata.len()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(0),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// The named server log must exist and contain new output for this start.
+/// Refuse an unreadable/truncated log instead of calling it clean.
+fn read_log_from(log: &Path, from: u64) -> Result<String> {
+    use std::io::{Read, Seek};
+    let mut file = std::fs::File::open(log).map_err(|e| MigrateError::GateBlocked(format!("couldn't read the rehearsal error log {} ({e}); log verification did not run", log.display())))?;
+    if file.metadata()?.len() <= from {
+        return Err(MigrateError::GateBlocked("the rehearsal error log was truncated or contains no new server output; log verification did not run".into()));
+    }
+    file.seek(std::io::SeekFrom::Start(from))?;
+    let mut bytes = Vec::new();
+    file.take(MAX_REHEARSAL_LOG_BYTES + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_REHEARSAL_LOG_BYTES {
+        return Err(MigrateError::GateBlocked("the rehearsal error log exceeded the verification limit; inspect it before preparing again".into()));
+    }
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// An `[ERROR]` line without what changes between runs: the timestamp and
@@ -641,11 +668,12 @@ pub(crate) fn names_any_table(line: &str, tables: &BTreeSet<String>) -> bool {
 fn rehearse(root: &Path, work: &Path, prepared: &Path, prepared_ini: &str, options: &PrepareOptions, version: &str, findings: &mut Vec<Finding>) -> Result<Rehearsal> {
     let mut r = Rehearsal::default();
     let install_db = super::control::for_install(root)?;
-    if !install_db.is_running() {
+    if !install_db.running_state()? {
         return Err(MigrateError::GateBlocked(format!("MariaDB isn't running ({}); the rehearsal copies its data with mariabackup while it runs. Start it and prepare again.", install_db.describe())));
     }
     let dir = work.join(REHEARSAL_DIR).join(format!("mariadb-{version}"));
     recover_rehearsal(root, work, version)?;
+    require_prepare_space(root, work, 0)?;
     if dir.exists() {
         std::fs::remove_dir_all(&dir)?;
     }
@@ -678,19 +706,18 @@ fn rehearse(root: &Path, work: &Path, prepared: &Path, prepared_ini: &str, optio
             .map_err(|e| MigrateError::GateBlocked(format!("mariabackup couldn't prepare the copy: {e}")))?;
         r.timings.backup_ms = started.elapsed().as_millis() as u64;
         r.data_bytes = crate::disk::dir_size(&data);
-        let expected = table_files(&data);
-        r.schemas_checked = expected.len();
-
         let source_text = std::fs::read_to_string(&source_ini)?;
-        let log = data.join(ini::server_option(&source_text, "log_error").filter(|l| !l.is_empty() && !Path::new(l).is_absolute()).unwrap_or_else(|| "mysql_error.log".into()));
+        let log = data.join("mysql_error.log");
 
         // b. The baseline: the old server checks every table on the copy.
         progress("Checking every table with the current MariaDB (baseline)");
         let old_ini = dir.join("old.ini");
         std::fs::write(&old_ini, ini::retarget(&source_text, root, &ini::Target { mysql_dir: &root.join("mysql"), data_dir: &data, tmp_dir: &tmp, port })?)?;
         let started = Instant::now();
-        let old_log_from = std::fs::metadata(&log).map(|m| m.len()).unwrap_or(0);
+        let old_log_from = log_checkpoint(&log)?;
         let (old_server, _) = RehearsalServer::start(&old_bin, &old_ini, port, &log)?;
+        let expected = table_inventory(&run(old_server.client("mysql.exe", creds.as_ref()).args(["-N", "-e", "SELECT table_schema, table_name FROM information_schema.tables"]))?)?;
+        r.schemas_checked = expected.len();
         let check = run(old_server.client("mysqlcheck.exe", creds.as_ref()).args(["--all-databases", "--check"]));
         // Which site logins work before the upgrade; only those must work after.
         let (logins, unreadable) = site_logins(root);
@@ -699,7 +726,7 @@ fn rehearse(root: &Path, work: &Path, prepared: &Path, prepared_ini: &str, optio
         already_failing.extend(unreadable);
         r.baseline_login_failures = already_failing;
         old_server.stop(creds.as_ref())?;
-        r.baseline_log_errors = log_error_keys(&read_log_from(&log, old_log_from), &data);
+        r.baseline_log_errors = log_error_keys(&read_log_from(&log, old_log_from)?, &data);
         let baseline = table_errors(&check.map_err(|e| MigrateError::GateBlocked(format!("the current server couldn't check the copy's tables: {e}")))?);
         r.timings.baseline_check_ms = started.elapsed().as_millis() as u64;
         r.baseline_table_errors = baseline.iter().cloned().collect();
@@ -728,7 +755,7 @@ fn rehearse(root: &Path, work: &Path, prepared: &Path, prepared_ini: &str, optio
         progress("Restarting the upgraded copy");
         let started = Instant::now();
         server.stop(creds.as_ref())?;
-        let log_from = std::fs::metadata(&log).map(|m| m.len()).unwrap_or(0);
+        let log_from = log_checkpoint(&log)?;
         let (server, _) = RehearsalServer::start(&new_bin, &new_ini, port, &log)?;
         r.timings.restart_ms = started.elapsed().as_millis() as u64;
 
@@ -741,16 +768,14 @@ fn rehearse(root: &Path, work: &Path, prepared: &Path, prepared_ini: &str, optio
                 r.log_errors.push(format!("the copy reports version {}", version_now.trim()));
             }
             let listed = run(server.client("mysql.exe", creds.as_ref()).args(["-N", "-e", "SELECT table_schema, table_name FROM information_schema.tables"]))?;
-            let present: BTreeSet<(String, String)> = listed
-                .lines()
-                .filter_map(|l| l.split_once('\t'))
-                .map(|(s, t)| (s.to_ascii_lowercase(), t.to_ascii_lowercase()))
+            let present: BTreeSet<(String, String)> = table_inventory(&listed)?
+                .into_iter()
+                .flat_map(|(schema, tables)| tables.into_iter().map(move |t| (schema.to_ascii_lowercase(), t.to_ascii_lowercase())))
                 .collect();
             for (schema, tables) in &expected {
                 for table in tables {
                     r.tables_checked += 1;
-                    // .frm names encode special characters; plain names are compared exactly.
-                    if !table.contains('@') && !present.contains(&(schema.to_ascii_lowercase(), table.to_ascii_lowercase())) {
+                    if !present.contains(&(schema.to_ascii_lowercase(), table.to_ascii_lowercase())) {
                         r.missing_tables.push(format!("{schema}.{table}"));
                     }
                 }
@@ -770,12 +795,12 @@ fn rehearse(root: &Path, work: &Path, prepared: &Path, prepared_ini: &str, optio
             }
             Ok(())
         })();
-        let text = read_log_from(&log, log_from);
+        r.timings.final_stop_ms = server.stop(creds.as_ref())?;
+        let text = read_log_from(&log, log_from)?;
         // Checking a table the old server already reported as damaged logs
         // errors about it too, and the old server may log some errors every
         // time: those are reported with the baseline instead.
         r.log_errors.extend(new_log_errors(&text, &baseline, &r.baseline_log_errors, &data));
-        r.timings.final_stop_ms = server.stop(creds.as_ref())?;
         outcome
     })();
     if let Err(e) = result {
@@ -784,8 +809,11 @@ fn rehearse(root: &Path, work: &Path, prepared: &Path, prepared_ini: &str, optio
         if let Err(cleanup) = recover_rehearsal(root, work, version) {
             return Err(MigrateError::Other(format!("{e}; {cleanup}")));
         }
-        let _ = std::fs::remove_dir_all(&dir);
-        return Err(e);
+        progress(&format!("Rehearsal stopped; its data and logs are retained for inspection in {}", dir.display()));
+        return match e {
+            MigrateError::Cancelled => Err(e),
+            _ => Err(MigrateError::Other(format!("{e}; rehearsal data and logs retained in {}", dir.display()))),
+        };
     }
 
     for (items, level, what) in [
@@ -922,6 +950,28 @@ pub(crate) fn baseline_logins(logins: Vec<SiteLogin>, mut try_login: impl FnMut(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn log_verification_requires_readable_new_output_from_the_rehearsal() {
+        let dir = std::env::temp_dir().join(format!("xampp-rehearsal-log-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("mysql_error.log");
+        assert_eq!(log_checkpoint(&log).unwrap(), 0);
+        assert!(read_log_from(&log, 0).is_err());
+        std::fs::write(&log, b"").unwrap();
+        assert!(read_log_from(&log, 0).is_err());
+        std::fs::write(&log, b"old errors\n").unwrap();
+        let before = log_checkpoint(&log).unwrap();
+        assert!(read_log_from(&log, before).is_err());
+        std::fs::write(&log, b"short").unwrap();
+        assert!(read_log_from(&log, before).is_err());
+        std::fs::write(&log, b"old errors\n[Note] ready\n").unwrap();
+        assert_eq!(read_log_from(&log, before).unwrap(), "[Note] ready\n");
+        std::fs::remove_file(&log).unwrap();
+        std::fs::create_dir(&log).unwrap();
+        assert!(log_checkpoint(&log).is_err() || read_log_from(&log, 0).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn errors_the_current_server_also_logs_or_about_damaged_tables_are_not_new() {
@@ -1102,15 +1152,14 @@ mod tests {
     }
 
     #[test]
-    fn table_files_skip_server_schemas() {
-        let base = std::env::temp_dir().join(format!("xampp-mariadb-frm-{:016x}", rand::random::<u64>()));
-        for path in ["shop/orders.frm", "shop/#sql-1a2b_3.frm", "shop/orders.ibd", "shop/db.opt", "mysql/user.frm", "#innodb_temp/x", "legacy/c.frm"] {
-            std::fs::create_dir_all(base.join(path).parent().unwrap()).unwrap();
-            std::fs::write(base.join(path), "").unwrap();
-        }
-        let tables = table_files(&base);
+    fn table_inventory_uses_sql_names_and_skips_server_schemas() {
+        let tables = table_inventory("shop\torders\nlegacy\tc\nmysql\tuser\nsys\tsys_config\n").unwrap();
         assert_eq!(tables.keys().collect::<Vec<_>>(), ["legacy", "shop"]);
         assert_eq!(tables["shop"].iter().collect::<Vec<_>>(), ["orders"]);
-        let _ = std::fs::remove_dir_all(&base);
+        let encoded_names = table_inventory("my-shop\torder-items\nmy@shop\ta@b\n").unwrap();
+        assert!(encoded_names["my-shop"].contains("order-items"));
+        assert!(encoded_names["my@shop"].contains("a@b"));
+        assert!(!encoded_names.contains_key("my@002dshop"));
+        assert!(table_inventory("unparseable output").is_err());
     }
 }

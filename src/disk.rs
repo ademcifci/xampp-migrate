@@ -54,9 +54,56 @@ pub fn dir_size(path: &Path) -> u64 {
         .sum()
 }
 
+/// Space gates must not treat an unreadable entry as zero bytes.
+pub fn checked_dir_size(path: &Path) -> std::io::Result<u64> {
+    let mut bytes = 0u64;
+    for entry in walkdir::WalkDir::new(path) {
+        crate::jobs::check_cancelled().map_err(std::io::Error::other)?;
+        let entry = entry?;
+        if entry.path_is_symlink() {
+            return Err(std::io::Error::other(format!("cannot size a linked tree safely: {}", entry.path().display())));
+        }
+        if entry.file_type().is_file() {
+            bytes = bytes.checked_add(entry.metadata()?.len()).ok_or_else(|| std::io::Error::other("folder size overflow"))?;
+        }
+    }
+    Ok(bytes)
+}
+
+pub(crate) fn require_free_space(path: &Path, needed: u64, action: &str) -> crate::Result<()> {
+    check_free_space(free_space(path), needed, action)
+}
+
+fn check_free_space(free: Option<u64>, needed: u64, action: &str) -> crate::Result<()> {
+    let free = free.ok_or_else(|| crate::MigrateError::GateBlocked(format!("couldn't read free disk space for {action}; nothing was stopped")))?;
+    if free < needed {
+        return Err(crate::MigrateError::GateBlocked(format!("not enough free disk space for {action} ({} MB needed, {} MB free); nothing was stopped", needed >> 20, free >> 20)));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn disk_space_gates_refuse_unknown_and_insufficient_capacity() {
+        let needed = 300 << 20;
+        assert!(check_free_space(None, needed, "test copy").unwrap_err().to_string().contains("nothing was stopped"));
+        assert!(check_free_space(Some(needed - 1), needed, "test copy").is_err());
+        check_free_space(Some(needed), needed, "test copy").unwrap();
+    }
+
+    #[test]
+    fn a_missing_tree_cannot_silently_count_as_zero_bytes() {
+        let base = std::env::temp_dir().join(format!("xampp-size-check-{:016x}", rand::random::<u64>()));
+        assert!(checked_dir_size(&base).is_err());
+        std::fs::create_dir_all(base.join("nested")).unwrap();
+        std::fs::write(base.join("a"), b"123").unwrap();
+        std::fs::write(base.join("nested/b"), b"4567").unwrap();
+        assert_eq!(checked_dir_size(&base).unwrap(), 7);
+        std::fs::remove_dir_all(base).unwrap();
+    }
 
     #[test]
     fn same_drive_compares_drive_letters_case_insensitively() {

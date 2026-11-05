@@ -16,8 +16,8 @@ fn retarget_points_every_path_at_the_copy() {
     assert!(!out.to_ascii_lowercase().contains("d:/xampp"), "{out}");
     assert!(out.contains("basedir=\"D:/work/new\""), "{out}");
     assert!(out.contains("plugin_dir=\"D:/work/new/lib/plugin/\""), "{out}");
-    assert!(out.contains("innodb_data_home_dir=\"D:/work/rehearsal/data\""), "data before mysql: {out}");
-    assert!(out.contains("tmpdir=\"D:/work/tmp\""), "{out}");
+    assert_eq!(server_option(&out, "innodb_data_home_dir").as_deref(), Some("D:/work/rehearsal/data"));
+    assert_eq!(server_option(&out, "tmpdir").as_deref(), Some("D:/work/tmp"));
     assert_eq!(server_option(&out, "datadir").as_deref(), Some("D:/work/rehearsal/data"));
     assert_eq!(out.matches("port = 3307").count(), 2, "{out}");
     assert_eq!(server_option(&out, "bind-address").as_deref(), Some("127.0.0.1"));
@@ -28,9 +28,9 @@ fn retarget_refuses_paths_it_cannot_map_but_not_lookalikes() {
     let target = Target { mysql_dir: Path::new(r"D:\xampp-work\new"), data_dir: Path::new(r"D:\xampp-work\data"), tmp_dir: Path::new(r"D:\xampp-work\tmp"), port: 3307 };
     // A work folder whose name starts with the install's is not the install.
     retarget(STOCK, Path::new(r"D:\xampp"), &target).unwrap();
-    let elsewhere = format!("{STOCK}[mysqld]\ngeneral_log_file = \"D:/xampp/logs/general.log\"\n");
+    let elsewhere = format!("{STOCK}[mysqld]\nunknown_output_file = \"D:/xampp/logs/general.log\"\n");
     let err = retarget(&elsewhere, Path::new(r"D:\xampp"), &target).unwrap_err().to_string();
-    assert!(err.contains("still names the install"), "{err}");
+    assert!(err.contains("cannot be isolated safely"), "{err}");
     // A commented-out reference is fine.
     retarget(&format!("{STOCK}# old = D:/xampp/x\n"), Path::new(r"D:\xampp"), &target).unwrap();
     // The current server's own folder as the target (its baseline run): its
@@ -46,7 +46,64 @@ fn rehearsal_log_error_outside_data_is_pinned() {
     let text = "[mysqld]\nlog_error = \"D:/prod/mysql/data/err.log\"\n";
     let data = Path::new(r"D:\work\rehearsal\data");
     let out = pin_rehearsal_log_error(text, data);
-    assert_eq!(server_option(&out, "log_error").as_deref(), Some("mysql_error.log"));
+    assert_eq!(server_option(&out, "log_error").as_deref(), Some("D:/work/rehearsal/data/mysql_error.log"));
+}
+
+#[test]
+fn both_rehearsal_engines_pin_every_configured_output_outside_the_install() {
+    for mysql in [Path::new(r"D:\xampp\mysql"), Path::new(r"E:\work\prepared")] {
+        for source in [r"D:/xampp/mysql/logs", r"C:/external/logs", "../../production"] {
+            let extra = format!("[mysqld]\nlog_error=\"{source}/error.log\"\ngeneral_log_file=\"{source}/general.log\"\nslow_query_log_file=\"{source}/slow.log\"\nlog-bin=\"{source}/bin\"\nlog-bin-index=\"{source}/bin.index\"\nrelay-log=\"{source}/relay\"\nrelay-log-index=\"{source}/relay.index\"\nmaster-info-file=\"{source}/master.info\"\nrelay-log-info-file=\"{source}/relay.info\"\npid-file=\"{source}/mysqld.pid\"\ninnodb-buffer-pool-filename=\"{source}/ib_buffer_pool\"\ninnodb-log-group-home-dir=\"{source}\"\naria-log-dir-path=\"{source}\"\nevent_scheduler=ON\n");
+            let data = Path::new(r"E:\work\rehearsal\data");
+            let out = retarget(&(STOCK.to_owned() + &extra), Path::new(r"D:\xampp"), &Target { mysql_dir: mysql, data_dir: data, tmp_dir: Path::new(r"E:\work\tmp"), port: 3311 }).unwrap();
+            for key in ["log_error", "general_log_file", "slow_query_log_file", "log-bin", "log-bin-index", "relay-log", "relay-log-index", "master-info-file", "relay-log-info-file", "pid-file", "innodb-buffer-pool-filename", "innodb-log-group-home-dir", "aria-log-dir-path"] {
+                let value = server_option(&out, key).unwrap();
+                assert!(value.starts_with("E:/work/rehearsal/data"), "{key} -> {value}");
+            }
+            assert_eq!(server_option(&out, "event-scheduler").as_deref(), Some("OFF"));
+            assert_eq!(server_option(&out, "skip-slave-start").as_deref(), Some("1"));
+        }
+    }
+}
+
+#[test]
+fn absent_empty_bare_and_duplicate_error_logs_get_one_known_path() {
+    for setting in ["", "log_error\n", "log_error=\n", "log_error=one.log\n[server]\nloose-log-error=two.log\n"] {
+        let text = format!("[mysqld]\n{setting}");
+        let out = retarget(&text, Path::new(r"D:\xampp"), &Target { mysql_dir: Path::new(r"D:\xampp\mysql"), data_dir: Path::new(r"E:\work\data"), tmp_dir: Path::new(r"E:\work\tmp"), port: 3311 }).unwrap();
+        assert_eq!(server_option(&out, "log_error").as_deref(), Some("E:/work/data/mysql_error.log"));
+        assert_eq!(with_groups(&out).into_iter().filter(|(server, l)| *server && option_name(l).as_deref() == Some("log-error")).count(), 1);
+        assert!(server_option(&out, "log-bin").is_none(), "don't enable optional logging");
+    }
+}
+
+#[test]
+fn unisolatable_paths_and_override_groups_are_refused_before_any_server_runs() {
+    let target = Target { mysql_dir: Path::new(r"D:\xampp\mysql"), data_dir: Path::new(r"E:\work\data"), tmp_dir: Path::new(r"E:\work\tmp"), port: 3311 };
+    for extra in [
+        "[mysqld]\ninnodb_data_file_path=C:/external/ibdata1:12M:autoextend\n",
+        "[mysqld]\ninnodb_temp_data_file_path=../ibtmp1:12M:autoextend\n",
+        "[mysqld]\nunknown_log_file=C:/external/log\n",
+        "[mysqld]\ngeneral_log_f=C:/external/log\n",
+        "[mysqld]\ninit_file=C:/external/start.sql\n",
+        "!include C:/external/my.ini\n",
+        "[mysqld-10.4]\nlog_error=C:/external/log\n",
+    ] {
+        assert!(retarget(&(STOCK.to_owned() + extra), Path::new(r"D:\xampp"), &target).is_err(), "{extra}");
+    }
+    retarget(&(STOCK.to_owned() + "[mysqld]\ninnodb_data_file_path=ibdata1:12M:autoextend\n"), Path::new(r"D:\xampp"), &target).unwrap();
+}
+
+#[test]
+fn shared_server_groups_and_header_comments_cannot_override_rehearsal_paths() {
+    for group in ["[mysqld] # comment", "[server] ; comment", "[client-server]", "[galera]"] {
+        let source = format!("[mysqld]\nport=3306\n{group}\nlog_error=C:/production/error.log\ngeneral_log_file=C:/production/general.log\ndatadir=C:/production/data\nport=3315\n");
+        let out = retarget(&source, Path::new(r"D:\xampp"), &Target { mysql_dir: Path::new(r"D:\xampp\mysql"), data_dir: Path::new(r"E:\work\data"), tmp_dir: Path::new(r"E:\work\tmp"), port: 3311 }).unwrap();
+        assert_eq!(server_option(&out, "log_error").as_deref(), Some("E:/work/data/mysql_error.log"), "{group}");
+        assert_eq!(server_option(&out, "general_log_file").as_deref(), Some("E:/work/data/general.log"), "{group}");
+        assert_eq!(server_option(&out, "datadir").as_deref(), Some("E:/work/data"), "{group}");
+        assert!(!out.contains("C:/production"), "{out}");
+    }
 }
 
 #[test]

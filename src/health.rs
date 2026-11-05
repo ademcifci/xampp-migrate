@@ -68,6 +68,9 @@ pub struct HealthProbeSpec {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct DbProbe {
+    /// The address actually probed. Older saved baselines use the endpoint note.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<std::net::IpAddr>,
     pub port: u16,
     pub responding: bool,
     pub detail: String,
@@ -517,6 +520,7 @@ pub fn probe_db_endpoint(ep: &Endpoint) -> DbProbe {
         let result = probe_db_at(addr);
         if result.responding {
             return DbProbe {
+                host: result.host,
                 port,
                 responding: true,
                 detail: result.detail,
@@ -525,6 +529,7 @@ pub fn probe_db_endpoint(ep: &Endpoint) -> DbProbe {
         last_err = result.detail;
     }
     DbProbe {
+        host: Some(ep.host),
         port,
         responding: false,
         detail: last_err,
@@ -546,11 +551,13 @@ fn probe_db_at(addr: SocketAddr) -> DbProbe {
     })();
     match result {
         Ok(detail) => DbProbe {
+            host: Some(addr.ip()),
             port,
             responding: true,
             detail,
         },
         Err(e) => DbProbe {
+            host: Some(addr.ip()),
             port,
             responding: false,
             detail: e.to_string(),
@@ -597,7 +604,10 @@ pub fn recheck(baseline: &HealthSnapshot) -> HealthSnapshot {
             body_contains: p.required_body_contains.clone(),
         })
         .collect();
-    let db_ep = Endpoint::loopback(baseline.db.port);
+    let host = baseline.db.host.or_else(|| baseline.mariadb_endpoint_note.as_deref()
+        .and_then(|note| note.rsplit_once(':')).and_then(|(host, _)| host.parse().ok()))
+        .unwrap_or(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST));
+    let db_ep = Endpoint { host, port: baseline.db.port };
     let snap = capture_with(
         &targets,
         &db_ep,
@@ -744,6 +754,38 @@ pub fn load(path: &Path) -> Result<HealthSnapshot> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn database_rechecks_keep_the_baselines_ipv6_endpoint_after_reload() {
+        use std::io::Write;
+        let listener = std::net::TcpListener::bind("[::1]:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let server = std::thread::spawn(move || {
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+            let mut served = 0;
+            while served < 3 && std::time::Instant::now() < deadline {
+                match listener.accept() {
+                    Ok((mut stream, _)) => { stream.write_all(&[1, 0, 0, 0, 0x0a]).unwrap(); served += 1; },
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(10)),
+                    Err(e) => panic!("{e}"),
+                }
+            }
+            served
+        });
+        let baseline = capture_with(&[], &Endpoint { host: addr.ip(), port: addr.port() }, vec![]);
+        let mut saved = serde_json::to_value(&baseline).unwrap();
+        let reloaded: HealthSnapshot = serde_json::from_value(saved.clone()).unwrap();
+        let current = recheck(&reloaded);
+        // Existing snapshots have no host field, but recorded this endpoint note.
+        saved["db"].as_object_mut().unwrap().remove("host");
+        let legacy: HealthSnapshot = serde_json::from_value(saved).unwrap();
+        let legacy_current = recheck(&legacy);
+        assert_eq!(server.join().unwrap(), 3);
+        assert_eq!(baseline.db.host, Some(addr.ip()));
+        assert!(baseline.db.responding && current.db.responding && legacy_current.db.responding);
+        assert!(regressions_db(&baseline, &current).is_empty());
+    }
     use std::io::Write;
     use std::net::TcpListener;
 
@@ -762,6 +804,7 @@ mod tests {
                 })
                 .collect(),
             db: DbProbe {
+                host: None,
                 port: 3306,
                 responding: db,
                 detail: String::new(),

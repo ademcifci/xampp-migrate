@@ -231,6 +231,8 @@ pub fn run_php_switch(opts: SwitchOptions) -> Result<SwitchReport> {
         .php_version()
         .ok_or_else(|| MigrateError::Other(format!("unreadable version {}", release.version)))?;
 
+    check_before_incoming_copy(&root, &prepared.dir, control.as_ref())?;
+
     let incoming = root.join(format!("php-incoming-{}", release.version));
     if incoming.exists() {
         std::fs::remove_dir_all(&incoming)?;
@@ -388,6 +390,12 @@ pub fn run_php_switch(opts: SwitchOptions) -> Result<SwitchReport> {
         previous_dir: journal.previous_dir.clone(),
         journal,
     })
+}
+
+fn check_before_incoming_copy(root: &Path, prepared: &Path, control: &dyn ApacheControl) -> Result<()> {
+    control.config_test().map_err(|e| MigrateError::GateBlocked(format!("the current Apache configuration failed its check ({e}); nothing was stopped or copied")))?;
+    let needed = crate::disk::checked_dir_size(prepared)?.saturating_add(256 << 20);
+    crate::disk::require_free_space(root, needed, "the incoming PHP copy")
 }
 
 struct Prepared {
@@ -822,6 +830,23 @@ mod tests {
         fn start(&self) -> Result<()> { self.starts.set(self.starts.get() + 1); Ok(()) }
         fn config_test(&self) -> Result<()> { Ok(()) }
         fn describe(&self) -> String { "fixture Apache".into() }
+    }
+
+    #[test]
+    fn invalid_current_apache_configuration_refuses_before_copying_or_stopping() {
+        struct BrokenApache;
+        impl ApacheControl for BrokenApache {
+            fn stop(&self) -> Result<()> { panic!("must not stop Apache") }
+            fn start(&self) -> Result<()> { panic!("must not start Apache") }
+            fn config_test(&self) -> Result<()> { Err(MigrateError::Other("syntax error in existing configuration".into())) }
+            fn describe(&self) -> String { "broken fixture".into() }
+        }
+        let f = RecoveryFixture::new();
+        let before = crate::file_inventory::FileInventory::capture(&f.root).unwrap();
+        let error = check_before_incoming_copy(&f.root, &f.base.join("no-prepared-copy"), &BrokenApache).unwrap_err().to_string();
+        assert!(error.contains("syntax error") && error.contains("nothing was stopped or copied"), "{error}");
+        before.verify(&f.root).unwrap();
+        assert!(!journal_path(&f.work).exists());
     }
 
     #[test]

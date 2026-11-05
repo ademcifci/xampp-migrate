@@ -1,6 +1,18 @@
 use super::*;
 
 #[test]
+fn shared_server_groups_are_checked_for_external_data_and_cluster_settings() {
+    for group in ["[mysqld] # comment", "[client-server]", "[galera] ; comment"] {
+        let f = Fixture::new();
+        f.write_ini(&format!("{group}\ninnodb_data_home_dir=E:/external/data\nwsrep_on=ON\n"));
+        assert!(!data_outside_datadir(&f.root).is_empty(), "{group}");
+        let text = std::fs::read_to_string(f.root.join("mysql/bin/my.ini")).unwrap();
+        let parsed = parse_server_options(&text);
+        assert!(parsed.options.iter().any(|(name, _)| name == "wsrep-on"), "{group}");
+    }
+}
+
+#[test]
 fn external_innodb_tablespace_links_block_both_upgrade_modes() {
     let f = Fixture::new();
     std::fs::write(f.root.join("mysql/data/wp/orders.ISL"), b"E:/external/orders.ibd").unwrap();

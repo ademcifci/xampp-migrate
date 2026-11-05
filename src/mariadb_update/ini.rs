@@ -20,7 +20,17 @@ use std::path::{Path, PathBuf};
 use crate::error::{MigrateError, Result};
 use crate::php_update::prepare::{dir_reference_forms, rewrite_dir_references};
 
-const SERVER_GROUPS: &[&str] = &["mysqld", "server", "mariadb", "mariadbd"];
+const SERVER_GROUPS: &[&str] = &["mysqld", "server", "mariadb", "mariadbd", "client-server", "galera"];
+
+pub(crate) fn option_group(line: &str) -> Option<&str> {
+    let (name, rest) = line.trim().strip_prefix('[')?.split_once(']')?;
+    let rest = rest.trim();
+    (rest.is_empty() || rest.starts_with(['#', ';'])).then(|| name.trim())
+}
+
+pub(crate) fn is_server_group(name: &str) -> bool {
+    SERVER_GROUPS.iter().any(|group| name.eq_ignore_ascii_case(group))
+}
 const MAX_PASSES: usize = 25;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -74,6 +84,9 @@ pub fn retarget(text: &str, install_root: &Path, target: &Target) -> Result<Stri
     out = set_server_option(&out, "datadir", &format!("\"{}\"", fwd(target.data_dir)));
     out = set_option_everywhere(&out, "port", &target.port.to_string());
     out = set_server_option(&out, "bind-address", "127.0.0.1");
+    out = set_server_option(&out, "skip-slave-start", "1");
+    out = set_server_option(&out, "event-scheduler", "OFF");
+    out = isolate_writable_paths(&out, target)?;
     // References inside a target are fine even when the target is under the
     // install (the current server's own programs, for its baseline run).
     let masked = |line: &str| {
@@ -88,20 +101,86 @@ pub fn retarget(text: &str, install_root: &Path, target: &Target) -> Result<Stri
     Ok(out)
 }
 
-/// Rehearsal copies must not append to a production log named by an absolute path.
+/// Both rehearsal servers must write a known log, even when production
+/// leaves log_error unset or uses a bare flag.
 pub fn pin_rehearsal_log_error(text: &str, data_dir: &Path) -> String {
-    let rel = "mysql_error.log";
-    let abs_data = data_dir.to_string_lossy().replace('\\', "/");
-    if let Some(line) = server_option(text, "log_error").filter(|l| !l.is_empty()) {
-        let path = Path::new(line.trim_matches('"'));
-        if path.is_absolute() {
-            let norm = path.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
-            if !norm.starts_with(&abs_data.to_ascii_lowercase()) {
-                return set_server_option(text, "log_error", &format!("\"{rel}\""));
+    let path = data_dir.join("mysql_error.log").to_string_lossy().replace('\\', "/");
+    set_server_option(text, "log_error", &format!("\"{path}\""))
+}
+
+fn isolate_writable_paths(text: &str, target: &Target) -> Result<String> {
+    let options: Vec<_> = with_groups(text).into_iter().filter(|(server, _)| *server)
+        .filter_map(|(_, line)| option_name(line)).collect();
+    // Includes/version-specific groups could override the forced paths.
+    for line in text.lines().filter(|l| is_active(l)) {
+        let group = line.trim().to_ascii_lowercase();
+        if group.starts_with('!') || ["[mysqld-", "[mariadb-", "[server-", "[mariadbd-"].iter().any(|p| group.starts_with(p)) {
+            return Err(MigrateError::GateBlocked("my.ini includes or version-specific server groups cannot be isolated safely for a rehearsal".into()));
+        }
+    }
+    if options.iter().any(|n| matches!(n.as_str(), "init-file" | "wsrep-provider" | "wsrep-provider-options" | "log-basename")) {
+        return Err(MigrateError::GateBlocked("my.ini startup SQL, log-basename or wsrep provider settings need manual rehearsal isolation".into()));
+    }
+    let mut out = pin_rehearsal_log_error(text, target.data_dir);
+    // Set optional outputs only when configured, so a rehearsal does not
+    // enable binary/relay/general logging that production leaves disabled.
+    for (name, file) in [
+        ("general-log-file", "general.log"), ("slow-query-log-file", "slow.log"),
+        ("log-bin", "binlog"), ("log-bin-index", "binlog.index"),
+        ("relay-log", "relaylog"), ("relay-log-index", "relaylog.index"),
+        ("relay-log-info-file", "relay-log.info"), ("master-info-file", "master.info"),
+        ("pid-file", "rehearsal.pid"), ("tc-log-file", "tc.log"),
+        ("innodb-buffer-pool-filename", "ib_buffer_pool"),
+    ] {
+        if options.iter().any(|n| n == name) {
+            let path = target.data_dir.join(file).to_string_lossy().replace('\\', "/");
+            out = set_server_option(&out, name, &format!("\"{path}\""));
+        }
+    }
+    for name in ["innodb-data-home-dir", "innodb-log-group-home-dir", "innodb-undo-directory", "aria-log-dir-path"] {
+        if options.iter().any(|n| n == name) {
+            let path = target.data_dir.to_string_lossy().replace('\\', "/");
+            out = set_server_option(&out, name, &format!("\"{path}\""));
+        }
+    }
+    // A filename-plus-size list can name an external file independently of
+    // its home directory. Keep relative names and sizes; refuse path syntax.
+    for name in ["innodb-data-file-path", "innodb-temp-data-file-path"] {
+        for (server, line) in with_groups(&out) {
+            if server && option_name(line).as_deref() == Some(name) {
+                let value = line.split_once('=').map(|(_, value)| value.trim().trim_matches(['\'', '"'])).unwrap_or("");
+                if value.contains(['/', '\\']) || value.split(';').any(|part| {
+                    let file = part.split(':').next().unwrap_or("").trim();
+                    file.is_empty() || file == "." || file == ".." || file.len() == 1
+                }) {
+                    return Err(MigrateError::GateBlocked(format!("my.ini {name} names an unsupported data path; isolate it manually before rehearsing")));
+                }
             }
         }
     }
-    text.to_owned()
+    let tmp = target.tmp_dir.to_string_lossy().replace('\\', "/");
+    out = set_server_option(&out, "tmpdir", &format!("\"{tmp}\""));
+    if options.iter().any(|n| n == "slave-load-tmpdir") {
+        out = set_server_option(&out, "slave-load-tmpdir", &format!("\"{tmp}\""));
+    }
+    let socket = target.data_dir.join("mysql.sock").to_string_lossy().replace('\\', "/");
+    out = set_option_everywhere(&out, "socket", &format!("\"{socket}\""));
+    for (server, line) in with_groups(&out) {
+        if !server || !is_active(line) { continue; }
+        let Some((name, value)) = line.split_once('=') else { continue; };
+        let name = normalize(name);
+        let value = value.trim().trim_matches(['\'', '"']);
+        let path_value = value.contains(['/', '\\']) || (value.as_bytes().get(1) == Some(&b':') && value.as_bytes()[0].is_ascii_alphabetic());
+        let read_only = matches!(name.as_str(), "basedir" | "plugin-dir" | "language" | "lc-messages-dir" | "character-sets-dir" | "ssl-ca" | "ssl-capath" | "ssl-cert" | "ssl-key" | "ssl-crl" | "ssl-crlpath");
+        if path_value && !read_only {
+            let isolated = matches!(name.as_str(), "datadir" | "tmpdir" | "socket" | "log-error" | "general-log-file" | "slow-query-log-file" | "log-bin" | "log-bin-index" | "relay-log" | "relay-log-index" | "relay-log-info-file" | "master-info-file" | "pid-file" | "tc-log-file" | "innodb-buffer-pool-filename" | "innodb-data-home-dir" | "innodb-log-group-home-dir" | "innodb-undo-directory" | "aria-log-dir-path" | "slave-load-tmpdir");
+            let safe = isolated && (names_dir(line, target.data_dir) || names_dir(line, target.tmp_dir));
+            if !safe {
+                return Err(MigrateError::GateBlocked(format!("my.ini {name} has a path that cannot be isolated safely for rehearsal; nothing was started")));
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// An active line referring to `dir` or something under it, matched at path
@@ -118,7 +197,8 @@ fn is_active(line: &str) -> bool {
 /// `innodb_log_file_size` → `innodb-log-file-size`; `loose-` dropped.
 fn normalize(name: &str) -> String {
     let n = name.trim().trim_start_matches('-').to_ascii_lowercase().replace('_', "-");
-    n.strip_prefix("loose-").map(str::to_owned).unwrap_or(n)
+    let n = n.strip_prefix("loose-").unwrap_or(&n);
+    n.strip_prefix("enable-").unwrap_or(n).to_owned()
 }
 
 /// Each line with the server group it's in (`None` outside server groups).
@@ -128,7 +208,7 @@ fn with_groups(text: &str) -> Vec<(bool, &str)> {
         .map(|line| {
             let t = line.trim();
             if t.starts_with('[') {
-                server = SERVER_GROUPS.contains(&t.trim_matches(['[', ']']).trim().to_ascii_lowercase().as_str());
+                server = option_group(t).is_some_and(is_server_group);
             }
             (server && !t.starts_with('['), line)
         })
@@ -169,7 +249,7 @@ fn insert_after_mysqld(text: &str, lines: &str) -> String {
     for line in text.lines() {
         out.push_str(line);
         out.push('\n');
-        if !inserted && line.trim().eq_ignore_ascii_case("[mysqld]") {
+        if !inserted && option_group(line).is_some_and(|name| name.eq_ignore_ascii_case("mysqld")) {
             out.push_str(lines);
             inserted = true;
         }

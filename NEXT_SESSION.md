@@ -13,6 +13,13 @@ InnoDB tablespaces, and hardens interrupted recovery and launch discovery.
 No real XAMPP installation or database was changed. Do not release until the
 remaining findings and VM qualification are complete.
 
+That first batch was committed and pushed as `27c6612`. The second local
+batch isolates MariaDB rehearsal outputs, requires readable log evidence,
+uses SQL table names for the baseline, checks disk capacity before copies,
+preserves the DB health endpoint, and checks Apache config before PHP stops.
+Previously prepared MariaDB builds must be prepared again. See the progress
+document for validation and the remaining process/downtime recovery work.
+
 ## Status 2026-11-04: production-readiness review
 
 All five modes (full upgrade, PHP, MariaDB, phpMyAdmin, Local HTTPS/domains)

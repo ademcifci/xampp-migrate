@@ -487,7 +487,8 @@ fn status_offers_only_preparations_the_switch_would_accept() {
         version: "10.11.19".into(), zip_name: "fixture.zip".into(), download_urls: Vec::new(),
         expected_sha256: String::new(), zip_size_bytes: None, release_date: None,
     }).unwrap();
-    let marker = serde_json::json!({
+    let mut marker = serde_json::json!({
+        "rehearsal_safety_version": prepare::REHEARSAL_SAFETY_VERSION,
         "version": "10.11.19", "from_version": "10.4.32", "install_root": f.base.join("another-install"),
         "prepared_dir": prepare::prepared_dir(&f.work, "10.11.19"), "source_my_ini_sha256": "",
         "inventory_file": prepare::inventory_path(&f.work, "10.11.19"), "ini_changes": [], "carried_over": [],
@@ -502,6 +503,10 @@ fn status_offers_only_preparations_the_switch_would_accept() {
     assert!(prepare::load_marker(&f.work, "10.11.19").is_some_and(|m| m.ready), "fixture must parse");
     // Ready, but for another install: the switch would refuse it, so it's not offered.
     assert!(status(Some(&f.root), &f.work).ready_versions.is_empty());
+    marker.as_object_mut().unwrap().remove("rehearsal_safety_version");
+    std::fs::write(&path, serde_json::to_vec(&marker).unwrap()).unwrap();
+    let error = check_prepared_for_install(&f.work, &f.root, "10.11.19").err().unwrap().to_string();
+    assert!(error.contains("predates rehearsal isolation"), "{error}");
 }
 
 #[test]

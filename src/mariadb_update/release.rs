@@ -496,6 +496,14 @@ pub fn extracted_dir(work_root: &Path, release: &MariaDbRelease) -> PathBuf {
 pub fn download_and_extract(work_root: &Path, release: &MariaDbRelease) -> Result<PathBuf> {
     let _work = crate::safety_io::operation_lock(work_root)?;
     let archive = ensure_archive(work_root, release)?;
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(&archive)?).map_err(|e| MigrateError::Other(e.to_string()))?;
+    let mut unpacked = 0u64;
+    for i in 0..zip.len() {
+        crate::jobs::check_cancelled()?;
+        unpacked = unpacked.saturating_add(zip.by_index(i).map_err(|e| MigrateError::Other(e.to_string()))?.size());
+    }
+    drop(zip);
+    crate::disk::require_free_space(work_root, unpacked.saturating_add(256 << 20), "extracting MariaDB")?;
     let dest = extracted_dir(work_root, release);
     let mut tmp_name = dest.as_os_str().to_owned();
     tmp_name.push(".partial");

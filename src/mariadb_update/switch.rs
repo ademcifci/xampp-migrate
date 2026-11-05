@@ -281,6 +281,9 @@ fn check_prepared_for_install(work: &Path, root: &Path, version: &str) -> Result
         .ok_or_else(|| MigrateError::GateBlocked(format!("no pinned MariaDB release matches {version}")))?;
     let marker = prepare::load_marker(work, &pin.version)
         .ok_or_else(|| MigrateError::GateBlocked(format!("MariaDB {} hasn't been prepared; run prepare first", pin.version)))?;
+    if marker.rehearsal_safety_version != prepare::REHEARSAL_SAFETY_VERSION {
+        return Err(MigrateError::GateBlocked("this MariaDB preparation predates rehearsal isolation and log verification; prepare it again".into()));
+    }
     if !marker.ready {
         return Err(MigrateError::GateBlocked(format!("MariaDB {}'s preparation didn't pass; resolve its findings and prepare again", pin.version)));
     }
