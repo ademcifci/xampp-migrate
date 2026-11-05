@@ -2,9 +2,29 @@
 
 Source: the six reviewer reports in [results-2026-11-05](results-2026-11-05), against `97baaa9`. The audit brief describes a read-only review; the user's subsequent request authorizes continuing implementation. The reports are evidence to check, not proof that every proposed fix is sufficient. Report IDs below are local to each report.
 
-The first batch, prioritizing data loss and recovery, was committed and pushed as `27c6612`; the rehearsal/pre-stop batch as `203b62f`; stopped-production recovery as `d46e641`. Further recovery work follows below. **The audit is not closed and the app is not release-qualified.** No real XAMPP installation, database, service, hosts file or trusted-root store was changed. Tests use disposable fixtures and the existing private test certificate store.
+All nine implementation batches are committed and pushed on `fix/independent-review-seven-issues`, through `ae91a0f`. **The audit is not closed and the app is not release-qualified.** No real XAMPP installation, database, service, hosts file or trusted-root store was changed. Tests use disposable fixtures and the existing private test certificate store.
 
-## Implemented in this batch
+## Current status and validation
+
+| Batch | Commit | Implemented scope |
+| --- | --- | --- |
+| 1 | `27c6612` | Data preservation, rollback checkpoints and recovery guards |
+| 2 | `203b62f` | Rehearsal isolation, log evidence and capacity/pre-stop checks |
+| 3 | `d46e641` | Durable stopped-production recovery and wizard pre-stop checks |
+| 4 | `bf480d7` | Storage shutdown/restart responsibility and intentionally stopped databases |
+| 5 | `dc2ba8d` | CLI storage repair and recovery status |
+| 6 | `8c0390e` | Verify control credentials before storage downtime |
+| 7 | `cb8aab9` | Distinguish table upgrades, unverified checks and no-damage outcomes |
+| 8 | `bfe3e28` | Refuse stale PHP preparations after source extras change |
+| 9 | `ae91a0f` | Block PHP updates when Apache configs cannot be inspected |
+
+Latest workspace validation (batch 9): **609 library tests**, 20 desktop-library tests and all CLI/integration suites passed; 11 existing opt-in tests ignored, no exclusions. All-target workspace Clippy with warnings denied and `git diff --check` passed. The latest complete UI/build/packaging/protocol gate passed in batch 8, including all 23 protocol scenarios and all UI smoke checks. Batch 9 changed Rust inventory reading/tests and documentation only.
+
+Prepare PHP again if its preparation lacks the source-extras inventory. Prepare MariaDB again if its marker lacks the rehearsal safety version. Existing interrupted-operation recovery remains available. The remaining implementation queue and partial findings below describe current outstanding work; actual services, vendor databases, crashes, disk exhaustion and alternate identities still need VM qualification.
+
+The batch sections below preserve implementation history and validation at the time of each batch. Earlier statements that an item remains open may be superseded by a later batch; use the current queue for pickup.
+
+## First batch: data preservation and recovery
 
 | Report / finding | Checked behavior and change | Regression evidence |
 | --- | --- | --- |
@@ -142,7 +162,7 @@ The reports are narrower than the whole app: filenames 04 and 06–09 are absent
 4. **Entry points and concurrency:** Entry F2–F3, F5–F9 and the additional job-reservation/skipped-result observations, beyond the specific partial fixes above.
 5. Add remaining persistence-failure and interrupted-operation regressions, then run the full local gate again. Qualify actual services, crashes, disk exhaustion, locks/antivirus and alternate Windows identities in the VM before release.
 
-## Validation
+## First-batch validation (historical)
 
 | Check | Result |
 | --- | --- |
@@ -156,4 +176,4 @@ Initial sandbox library run: 571 passed, 3 failed, 9 ignored. All three failures
 
 Logs: `.local-work/pass6-full-gate.log`, `.local-work/pass6-final-rust.log`, `.local-work/pass6-final-recovery.log`, `.local-work/pass6-final-clippy.log`. Actual service transitions, cross-account UAC relaunch and real vendor database/crash qualification still require the VM. The new full snapshot hashing adds I/O and maintenance-window time; it is required to detect same-sized changes to every user table.
 
-The first eight batches are committed/pushed. The audit reports remain unchanged; subsequent batch status and validation are recorded above.
+All nine implementation batches are committed and pushed through `ae91a0f`. The original audit reports remain unchanged; current implementation status, validation and remaining work are recorded above.

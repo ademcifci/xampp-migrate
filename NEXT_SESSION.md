@@ -7,6 +7,27 @@ The new reports are in `docs/results-2026-11-05/`. Start with
 implementation, test evidence and remaining queue. The older readiness
 statement below predates these findings. The audit is not closed.
 
+**Current pickup: all nine implementation batches are committed and pushed,
+through `ae91a0f` on `fix/independent-review-seven-issues`.** Latest workspace
+validation passed 609 library tests, 20 desktop-library tests and the
+CLI/integration suites, with 11 existing opt-in tests ignored. All-target
+Clippy with warnings denied passed. The complete UI/build/packaging/protocol
+gate passed in batch eight; batch nine changed Rust inventory/tests only.
+
+**Prepare PHP again** for the source-extras inventory; old preparations are
+refused. **Prepare MariaDB again** for the rehearsal safety version. Existing
+interrupted-operation recovery remains available. No real XAMPP/database or
+services were changed.
+
+Next: PHP F2 (production PHPINIDir/extension_dir validation), then the remaining
+downtime/process-ownership and preservation findings in the progress document's
+queue. PHP F12 is partial: unreadable configs now block, while ANSI support
+and prepared-INI line endings remain open. Storage S12, other partial findings
+and actual service/vendor/crash/resource qualification also remain open.
+
+The following batch notes are historical. Their remaining-work statements
+describe that batch's point in time; the current progress queue takes priority.
+
 The first local batch protects newer data during storage recovery and full
 promotion, journals rollback destinations before renames, detects external
 InnoDB tablespaces, and hardens interrupted recovery and launch discovery.
@@ -81,7 +102,11 @@ ANSI comment hiding CGI and a locked second-module config. ANSI support and
 prepared-INI line endings remain open, as do PHP F2 and the other audit/VM
 items. Validation is in the progress document.
 
-## Status 2026-11-04: production-readiness review
+## Historical status 2026-11-04: superseded readiness review
+
+This assessment and the older dated notes below are retained as history.
+Their readiness claims, planned milestones and uncommitted-change statements
+are superseded by the current sixth-audit progress and pickup above.
 
 All five modes (full upgrade, PHP, MariaDB, phpMyAdmin, Local HTTPS/domains)
 are implemented. A full review of the production-write paths found no
