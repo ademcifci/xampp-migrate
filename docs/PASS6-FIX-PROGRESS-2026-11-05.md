@@ -2,7 +2,7 @@
 
 Source: the six reviewer reports in [results-2026-11-05](results-2026-11-05), against `97baaa9`. The audit brief describes a read-only review; the user's subsequent request authorizes continuing implementation. The reports are evidence to check, not proof that every proposed fix is sufficient. Report IDs below are local to each report.
 
-All nine implementation batches are committed and pushed on `fix/independent-review-seven-issues`, through `ae91a0f`. **The audit is not closed and the app is not release-qualified.** No real XAMPP installation, database, service, hosts file or trusted-root store was changed. Tests use disposable fixtures and the existing private test certificate store.
+All ten implementation batches are committed and pushed on `fix/independent-review-seven-issues`, through `dac83d1`. **The audit is not closed and the app is not release-qualified.** No real XAMPP installation, database, service, hosts file or trusted-root store was changed. Tests use disposable fixtures and the existing private test certificate store.
 
 ## Current status and validation
 
@@ -17,8 +17,9 @@ All nine implementation batches are committed and pushed on `fix/independent-rev
 | 7 | `cb8aab9` | Distinguish table upgrades, unverified checks and no-damage outcomes |
 | 8 | `bfe3e28` | Refuse stale PHP preparations after source extras change |
 | 9 | `ae91a0f` | Block PHP updates when Apache configs cannot be inspected |
+| 10 | `dac83d1` | Verify production PHP INI and extension paths before preparation/switch |
 
-Latest workspace validation (batch 9): **609 library tests**, 20 desktop-library tests and all CLI/integration suites passed; 11 existing opt-in tests ignored, no exclusions. All-target workspace Clippy with warnings denied and `git diff --check` passed. The latest complete UI/build/packaging/protocol gate passed in batch 8, including all 23 protocol scenarios and all UI smoke checks. Batch 9 changed Rust inventory reading/tests and documentation only.
+Latest complete local gate (batch 10): **613 library tests**, 20 desktop-library tests and all CLI/integration suites passed; 11 existing opt-in tests ignored, no exclusions. All-target workspace Clippy with warnings denied, UI typecheck/build, packaging regression, all 23 protocol scenarios and all UI smoke checks passed. After a final diagnostic-text adjustment, all 77 PHP tests and all-target Clippy passed again. The actual PHP metadata probe also passed using only a temporary INI and an empty scan directory. `git diff --check` passed.
 
 Prepare PHP again if its preparation lacks the source-extras inventory. Prepare MariaDB again if its marker lacks the rehearsal safety version. Existing interrupted-operation recovery remains available. The remaining implementation queue and partial findings below describe current outstanding work; actual services, vendor databases, crashes, disk exhaustion and alternate identities still need VM qualification.
 
@@ -140,6 +141,16 @@ The eighth batch was committed and pushed as `bfe3e28`. The silent-skip portion 
 
 Ten inventory tests passed, including an ANSI-comment fixture hiding a CGI handler and a real Windows file-sharing violation hiding a second PHP module. Removing the invalid file restores Standard classification; releasing the lock reveals the second-module blocker. Final `cargo test --workspace` passed: 609 library tests, 20 desktop-library tests, CLI/integration suites; 11 existing opt-in tests ignored, no exclusions. All-target workspace Clippy with warnings denied and `git diff --check` passed. Logs: `.local-work/pass6-batch9-inventory.log`, `.local-work/pass6-batch9-workspace.log`, `.local-work/pass6-batch9-clippy.log`. This batch changes only Rust inventory reading/tests and documentation; the full UI/build/packaging/protocol gate passed in batch eight. No real XAMPP files, databases or services were changed.
 
+## Tenth batch: verify production PHP configuration paths
+
+Committed as `dac83d1`. PHP F2 is implemented for the inspected configuration: every PHPINIDir directive must name this install's absolute php folder. Missing, foreign, conflicting or ambiguous relative directory settings block. The fresh CLI probe now records its actual loaded INI, effective extension_dir and scanned INI files; the check requires this install's php/php.ini and absolute php/ext directory. Additional scanned INI overrides and an Apache-specific php-apache2handler.ini refuse, because isolated preparation does not prove those settings. Duplicate PHPINIDir directives are checked in both orders; a later correct path cannot hide an earlier foreign path.
+
+Preparation receives these blockers through the existing PHP check. Switch repeats the fresh configuration/probe check before copying incoming PHP and again immediately before creating the stop journal, so a previously prepared build cannot bypass the new checks. Configuration is not rewritten. Existing switch rollback/recovery paths are unchanged. No additional marker migration is needed: the fresh switch gate also applies to existing preparations. Directory comparison accepts Windows case/slash/trailing-separator differences and matching UNC paths, while refusing paths whose drive/current directory would need to be guessed.
+
+The policy follows PHP's [extension_dir guidance](https://www.php.net/manual/en/ini.core.php) and [configuration search/override rules](https://www.php.net/manual/en/configuration.file.php). It deliberately refuses unsupported configurations rather than treating the isolated test INI as production evidence. Real Apache service environments, registry/PHPRC differences, vendor behavior and concurrent config changes still need VM qualification; the audit remains open.
+
+Validation: all 77 PHP tests passed, including four new regressions for directory conflicts, foreign/missing probe metadata and scan overrides, PHP's false scan result, and an Apache-specific INI that blocks before any CLI probe. The actual embedded metadata probe ran successfully with the installed PHP executable using a temporary INI and empty scan directory; it loaded no production INI or database extensions. Full `scripts/check.ps1 -IncludeUiSmoke -ProtocolPhp <php.exe>` passed with 613 library tests, 20 desktop-library tests, CLI/integration suites, Clippy with warnings denied, UI build, packaging, 23 fake-database protocol scenarios and all UI smoke assertions. Eleven existing opt-in tests ignored, no exclusions. A final diagnostic-text adjustment was followed by all 77 PHP tests and all-target Clippy again; both passed. `git diff --check` passed. No real XAMPP configuration, database, service, logs or ports were changed. Logs: `.local-work/pass6-batch10-php.log`, `.local-work/pass6-batch10-final-php.log`, `.local-work/pass6-batch10-final-clippy.log`, `.local-work/pass6-batch10-probe.log`, `.local-work/pass6-batch10-full-gate.log`.
+
 ## Partly addressed; keep open
 
 | Report / finding | Implemented | Remaining |
@@ -157,7 +168,7 @@ Ten inventory tests passed, including an ANSI-comment fixture hiding a CGI handl
 The reports are narrower than the whole app: filenames 04 and 06–09 are absent from this results folder. This batch makes no new audit-coverage claim for those missing scopes.
 
 1. **Production downtime and process ownership:** Plumbing F8–F10 (child lifetime/backup-lock behavior and remaining unchecked service-state callers); Wizard F9/F11 (ports and promotion checkpoints); PHP F1's shell/handle cases and the remaining incoming-copy cleanup/reporting in F11. Qualify Storage S3/S8–S9 and the new Wizard F3/F4/F10 behavior on the VM.
-2. **Other correctness and preservation:** PHP F2–F4, F10, F12; MariaDB F3–F5, F7–F9, F11–F16; Plumbing F6–F7, F12–F15 (F15 partly addressed as above); Wizard F5–F8, F12, F15–F16. These include GUI rehearsal ports, redirect regressions, unexpected content/config loss and uncompleted tablespace reimports.
+2. **Other correctness and preservation:** PHP F3–F4, F10, F12; MariaDB F3–F5, F7–F9, F11–F16; Plumbing F6–F7, F12–F15 (F15 partly addressed as above); Wizard F5–F8, F12, F15–F16. These include GUI rehearsal ports, redirect regressions, unexpected content/config loss and uncompleted tablespace reimports.
 3. **Remaining storage behavior:** S12, plus the partial items above. S4 classification/no-damage handling, S7 diagnostics, S13 pre-downtime account validation and S14 CLI access are implemented; qualify real server/Aria error responses and end-to-end CLI repair on the VM.
 4. **Entry points and concurrency:** Entry F2–F3, F5–F9 and the additional job-reservation/skipped-result observations, beyond the specific partial fixes above.
 5. Add remaining persistence-failure and interrupted-operation regressions, then run the full local gate again. Qualify actual services, crashes, disk exhaustion, locks/antivirus and alternate Windows identities in the VM before release.
@@ -176,4 +187,4 @@ Initial sandbox library run: 571 passed, 3 failed, 9 ignored. All three failures
 
 Logs: `.local-work/pass6-full-gate.log`, `.local-work/pass6-final-rust.log`, `.local-work/pass6-final-recovery.log`, `.local-work/pass6-final-clippy.log`. Actual service transitions, cross-account UAC relaunch and real vendor database/crash qualification still require the VM. The new full snapshot hashing adds I/O and maintenance-window time; it is required to detect same-sized changes to every user table.
 
-All nine implementation batches are committed and pushed through `ae91a0f`. The original audit reports remain unchanged; current implementation status, validation and remaining work are recorded above.
+All ten implementation batches are committed and pushed through `dac83d1`. The original audit reports remain unchanged; current implementation status, validation and remaining work are recorded above.

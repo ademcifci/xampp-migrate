@@ -7,19 +7,21 @@ The new reports are in `docs/results-2026-11-05/`. Start with
 implementation, test evidence and remaining queue. The older readiness
 statement below predates these findings. The audit is not closed.
 
-**Current pickup: all nine implementation batches are committed and pushed,
-through `ae91a0f` on `fix/independent-review-seven-issues`.** Latest workspace
-validation passed 609 library tests, 20 desktop-library tests and the
+**Current pickup: all ten implementation batches are committed and pushed,
+through `dac83d1` on `fix/independent-review-seven-issues`.** Latest workspace
+validation passed 613 library tests, 20 desktop-library tests and the
 CLI/integration suites, with 11 existing opt-in tests ignored. All-target
 Clippy with warnings denied passed. The complete UI/build/packaging/protocol
-gate passed in batch eight; batch nine changed Rust inventory/tests only.
+gate passed in batch ten, including all 23 protocol scenarios and UI smoke.
+The actual PHP metadata probe passed with a temporary INI and no scanned
+overrides; 77 PHP tests and Clippy also passed after the final message edit.
 
 **Prepare PHP again** for the source-extras inventory; old preparations are
 refused. **Prepare MariaDB again** for the rehearsal safety version. Existing
 interrupted-operation recovery remains available. No real XAMPP/database or
 services were changed.
 
-Next: PHP F2 (production PHPINIDir/extension_dir validation), then the remaining
+Next: PHP F3/F4 (accurate verification/outcome and rollback reporting), then the remaining
 downtime/process-ownership and preservation findings in the progress document's
 queue. PHP F12 is partial: unreadable configs now block, while ANSI support
 and prepared-INI line endings remain open. Storage S12, other partial findings
@@ -101,6 +103,14 @@ configuration links block PHP updates with a visible reason. Tests cover an
 ANSI comment hiding CGI and a locked second-module config. ANSI support and
 prepared-INI line endings remain open, as do PHP F2 and the other audit/VM
 items. Validation is in the progress document.
+
+The tenth batch (`dac83d1`) addresses PHP F2. Every inspected PHPINIDir must
+point to this install's absolute php folder; a fresh CLI probe must load its
+php.ini and absolute php/ext directory. Scanned INI overrides and an
+Apache-specific INI refuse. Checks run during preparation, before incoming
+copy and again before the stop journal. Existing preparations receive the
+fresh switch check; interrupted switch recovery is unchanged. Configuration
+is not rewritten. Real service/environment/vendor qualification remains open.
 
 ## Historical status 2026-11-04: superseded readiness review
 
