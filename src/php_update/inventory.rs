@@ -317,20 +317,39 @@ fn first_lines(text: &str, n: usize) -> String {
 
 /// Reads every `.conf` under `apache\conf` for the directives that load PHP.
 pub fn read_apache_wiring(root: &Path) -> ApacheWiring {
+    match read_apache_wiring_checked(root) {
+        Ok(wiring) => wiring,
+        Err(error) => ApacheWiring {
+            kind: WiringKind::Nonstandard { reason: format!("Apache configuration could not be fully read: {error}") },
+            config_file: None, module_name: None, module_path: None,
+            load_files: Vec::new(), php_ini_dir: None,
+        },
+    }
+}
+
+fn read_apache_wiring_checked(root: &Path) -> Result<ApacheWiring> {
     let conf_dir = root.join("apache").join("conf");
-    let mut files: Vec<PathBuf> = walkdir::WalkDir::new(&conf_dir)
-        .into_iter()
-        .filter_map(|e| e.ok())
-        .filter(|e| e.file_type().is_file())
-        .map(|e| e.into_path())
-        .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("conf")))
-        .collect();
+    let mut files = Vec::new();
+    for entry in walkdir::WalkDir::new(&conf_dir) {
+        let entry = entry.map_err(|error| MigrateError::Other(error.to_string()))?;
+        if entry.path_is_symlink() {
+            return Err(MigrateError::GateBlocked(format!("configuration link needs review: {}", entry.path().display())));
+        }
+        if entry.file_type().is_file() && entry.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("conf")) {
+            files.push(entry.into_path());
+        }
+    }
     files.sort();
     let texts: Vec<(PathBuf, String)> = files
         .into_iter()
-        .filter_map(|p| std::fs::read_to_string(&p).ok().map(|t| (p, t)))
-        .collect();
-    wiring_from_configs(root, &texts)
+        .map(|path| {
+            let text = std::fs::read_to_string(&path).map_err(|error| MigrateError::Other(
+                format!("couldn't read {} as UTF-8: {error}", path.display())
+            ))?;
+            Ok((path, text))
+        })
+        .collect::<Result<_>>()?;
+    Ok(wiring_from_configs(root, &texts))
 }
 
 fn wiring_from_configs(root: &Path, configs: &[(PathBuf, String)]) -> ApacheWiring {
@@ -709,6 +728,43 @@ LoadModule php_module "D:/xampp/php/php8apache2_4.dll"
         assert_eq!(w.kind, WiringKind::Standard);
         assert_eq!(w.load_files, vec!["D:/xampp/php/php8ts.dll", "D:/xampp/php/libpq.dll"]);
         assert_eq!(w.php_ini_dir.as_deref(), Some("D:/xampp/php"));
+    }
+
+    fn wiring_fixture() -> PathBuf {
+        let root = std::env::temp_dir().join(format!("xampp-php-wiring-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir_all(root.join("apache/conf/extra")).unwrap();
+        let config = XAMPP_CONF.replace("D:/xampp", &root.to_string_lossy().replace('\\', "/"));
+        std::fs::write(root.join("apache/conf/httpd.conf"), config).unwrap();
+        root
+    }
+
+    #[test]
+    fn undecodable_apache_configs_cannot_hide_an_additional_php_handler() {
+        let root = wiring_fixture();
+        assert_eq!(read_apache_wiring(&root).kind, WiringKind::Standard);
+        let path = root.join("apache/conf/extra/other.CONF");
+        let bytes = b"# ANSI comment: \xe9\nSetHandler application/x-httpd-php-cgi\n";
+        std::fs::write(&path, bytes).unwrap();
+        let wiring = read_apache_wiring(&root);
+        assert!(matches!(&wiring.kind, WiringKind::Nonstandard { reason } if reason.contains("could not be fully read") && reason.contains("other.CONF")));
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(read_apache_wiring(&root).kind, WiringKind::Standard);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_locked_apache_config_is_a_blocker_instead_of_being_skipped() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let root = wiring_fixture();
+        let path = root.join("apache/conf/extra/second.conf");
+        std::fs::write(&path, "LoadModule php_module another-php.dll").unwrap();
+        let locked = std::fs::OpenOptions::new().read(true).share_mode(0).open(&path).unwrap();
+        assert!(matches!(read_apache_wiring(&root).kind, WiringKind::Nonstandard { reason } if reason.contains("could not be fully read") && reason.contains("second.conf")));
+        drop(locked);
+        assert!(matches!(read_apache_wiring(&root).kind, WiringKind::Nonstandard { reason } if reason.contains("2 PHP modules")));
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

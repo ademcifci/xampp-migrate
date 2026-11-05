@@ -74,6 +74,13 @@ prepared again; existing switch recovery remains available. Unreadable carry
 entries now refuse. Validation and the conservative source-inventory scope
 are in the progress document; PHP F2/F12 and VM qualification remain open.
 
+The eighth batch was committed and pushed as `bfe3e28`. The ninth fixes the
+silent-skip portion of PHP F12: unreadable/undecodable Apache configs or
+configuration links block PHP updates with a visible reason. Tests cover an
+ANSI comment hiding CGI and a locked second-module config. ANSI support and
+prepared-INI line endings remain open, as do PHP F2 and the other audit/VM
+items. Validation is in the progress document.
+
 ## Status 2026-11-04: production-readiness review
 
 All five modes (full upgrade, PHP, MariaDB, phpMyAdmin, Local HTTPS/domains)

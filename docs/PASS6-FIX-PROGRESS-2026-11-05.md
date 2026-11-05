@@ -114,6 +114,12 @@ The inventory excludes top-level build DLL/EXE/LIB files, `php.ini` (already has
 
 All 71 PHP tests passed. The preparation-integrity regression now checks same-sized package/extras/log edits, missing files, new packages/top-level data, legacy marker rejection and exclusion of old build extensions. A Windows file-sharing regression proves unreadable package data cannot silently disappear from the source evidence. Full `scripts/check.ps1 -IncludeUiSmoke -ProtocolPhp <php.exe>` passed: 607 library tests, 20 desktop-library tests, CLI/integration suites, all-target Clippy with warnings denied, UI build, packaging regression, all 23 protocol scenarios and all UI smoke assertions; 11 existing opt-in tests ignored, no exclusions. `git diff --check` passed. Logs: `.local-work/pass6-batch8-php.log`, `.local-work/pass6-batch8-full-gate.log`. No real XAMPP files or services were changed. Concurrent external writers/handles and actual service-stop/restart behavior remain VM qualification items.
 
+## Ninth batch: unreadable Apache configs block PHP updates
+
+The eighth batch was committed and pushed as `bfe3e28`. The silent-skip portion of PHP F12 is fixed: Apache config enumeration, links, file reads and UTF-8 decoding must succeed before the reader classifies PHP wiring. Failure produces the existing Nonstandard blocker with the affected path/error; a readable main config can no longer make an unreadable second module or CGI handler disappear from the PHP check. Configs remain unchanged. This does not add ANSI decoding or address prepared-INI line endings.
+
+Ten inventory tests passed, including an ANSI-comment fixture hiding a CGI handler and a real Windows file-sharing violation hiding a second PHP module. Removing the invalid file restores Standard classification; releasing the lock reveals the second-module blocker. Final `cargo test --workspace` passed: 609 library tests, 20 desktop-library tests, CLI/integration suites; 11 existing opt-in tests ignored, no exclusions. All-target workspace Clippy with warnings denied and `git diff --check` passed. Logs: `.local-work/pass6-batch9-inventory.log`, `.local-work/pass6-batch9-workspace.log`, `.local-work/pass6-batch9-clippy.log`. This batch changes only Rust inventory reading/tests and documentation; the full UI/build/packaging/protocol gate passed in batch eight. No real XAMPP files, databases or services were changed.
+
 ## Partly addressed; keep open
 
 | Report / finding | Implemented | Remaining |
@@ -124,6 +130,7 @@ All 71 PHP tests passed. The preparation-integrity regression now checks same-si
 | MariaDB F10 / Plumbing F10 | Service state distinguishes RUNNING, STOPPED, pending, missing and unknown. Tablespace planning and recovery use the checked state instead of defaulting unreadable state to stopped. | Audit remaining boolean `is_running` callers and real pending-state behavior. |
 | Wizard F2/F10 | Unrelated servers are ignored; pre-stop service/process consistency and work-folder process checks now run before downtime; post-stop checks and timeout diagnostics retain the blocking reason. | Real pending services, unmanaged launches, orphan rehearsal children and policy-restricted enumeration still need VM qualification. |
 | Entry F2 | Elevated relaunch explicitly carries the work folder; Windows argument quoting is tested. The last-work-folder pointer is written atomically. | Registry-based launch discovery, pointer-read diagnostics, changed-settings guards, cross-account filesystem access and CurrentUser certificate-store semantics. |
+| PHP F12 | Unreadable, undecodable and linked Apache configs block instead of silently disappearing from PHP wiring inspection. | ANSI configuration support and prepared-INI CRLF preservation; actual Apache encoding compatibility remains VM qualification. |
 
 ## Remaining implementation queue
 
@@ -149,4 +156,4 @@ Initial sandbox library run: 571 passed, 3 failed, 9 ignored. All three failures
 
 Logs: `.local-work/pass6-full-gate.log`, `.local-work/pass6-final-rust.log`, `.local-work/pass6-final-recovery.log`, `.local-work/pass6-final-clippy.log`. Actual service transitions, cross-account UAC relaunch and real vendor database/crash qualification still require the VM. The new full snapshot hashing adds I/O and maintenance-window time; it is required to detect same-sized changes to every user table.
 
-The first seven batches are committed/pushed. The audit reports remain unchanged; subsequent batch status and validation are recorded above.
+The first eight batches are committed/pushed. The audit reports remain unchanged; subsequent batch status and validation are recorded above.
