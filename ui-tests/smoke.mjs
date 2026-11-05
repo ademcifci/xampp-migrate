@@ -129,6 +129,30 @@ async function testWizardRollbackRestartOnLaunch(browser) {
   await page.close();
 }
 
+async function testWizardStopRecoveryOnLaunch(browser) {
+  console.log("Wizard recovery: durable stop before any promotion");
+  const page = await browser.newPage();
+  await withMockedTauri(page, (cmd, _args, state) => {
+    if (cmd === "get_settings") return { work_root: "D:\\work", xampp_root: "D:\\fixture", staged_version: "8.2.12", rollback_root: "D:\\old" };
+    if (cmd === "cutover_wizard_get_session") return { current_step: state.restarted ? "capture_health_baseline" : "cold_db_snapshot", history: [], production_stop_pending: !state.restarted, recovery_pending: !state.restarted };
+    if (cmd === "list_known_releases") return [{ version: "8.2.12" }];
+    if (cmd === "cutover_wizard_list_steps") return [];
+    if (cmd === "cutover_wizard_authorization_status") return { authorized: false, has_session: true };
+    if (cmd === "cutover_wizard_rollback_production") { state.restarted = true; return { summary: "Original production files kept; original service states restored" }; }
+    return null;
+  }, { restarted: false });
+  await page.goto(BASE_URL, { waitUntil: "networkidle" });
+  check("an interrupted pre-promote stop is offered on launch", await page.evaluate(() => window.__invokeLog.some(c => c.cmd === "plugin:dialog|message" && c.args.title === "Restart stopped production?")));
+  check("stop recovery opens Advanced", await page.isVisible("#advanced-app"));
+  await page.click('[data-tab="wizard"]');
+  check("pre-promote recovery has an explicit restart action", (await page.textContent("#btn-wizard-rollback")).includes("Start production again"));
+  await page.click("#btn-wizard-rollback");
+  await page.waitForFunction(() => window.__mockState.restarted);
+  check("restart confirmation explains original files and a fresh snapshot", await page.evaluate(() => window.__invokeLog.some(c => c.cmd === "plugin:dialog|message" && String(c.args?.message).includes("original production services") && String(c.args?.message).includes("fresh baseline"))));
+  check("restart invokes recovery and leaves promotion untouched", await page.evaluate(() => !window.__invokeLog.some(c => c.cmd === "cutover_wizard_run_current")));
+  await page.close();
+}
+
 async function testElevatedRelaunchNotice(browser) {
   console.log("Elevated relaunch: notice after Restart as administrator");
   const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
@@ -329,7 +353,7 @@ async function testVersionPicker(browser) {
 async function testWizardConfirmDialog(browser) {
   console.log("Wizard confirm dialog: default_mode gating");
 
-  for (const mode of ["dry_run", "live"]) {
+  for (const mode of ["dry_run", "live", "settings_changed"]) {
     const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
     page.on("pageerror", (err) => console.log("  [pageerror]", err.message));
 
@@ -346,6 +370,8 @@ async function testWizardConfirmDialog(browser) {
               allow_production_cutover: false, allow_production_readonly_access: false,
             };
           case "set_settings":
+            state.savedAllowWrites = args.settings.allow_production_cutover;
+            return null;
           case "run_latest_backup_path":
             return null;
           case "list_known_releases":
@@ -358,7 +384,7 @@ async function testWizardConfirmDialog(browser) {
               title: "Stop production Apache/MySQL",
               touches_production: true,
               reads_production: false,
-              default_mode: state.mode,
+              default_mode: state.mode === "settings_changed" ? (state.savedAllowWrites ? "live" : "dry_run") : state.mode,
             }];
           case "cutover_wizard_run_current":
             window.__runCurrentCalled = true;
@@ -377,6 +403,10 @@ async function testWizardConfirmDialog(browser) {
     await page.waitForTimeout(300);
     await page.click('[data-tab="wizard"]');
     await page.waitForTimeout(100);
+    if (mode === "settings_changed") {
+      await page.locator("summary").filter({ hasText: "Environment-variable opt-in" }).click();
+      await page.check("#allow-production-cutover");
+    }
     if (mode === "live") {
       check("the run button names the current step", (await page.textContent("#btn-wizard-run")) === "Run: Stop production Apache/MySQL");
     }
@@ -3469,6 +3499,7 @@ async function main() {
       await testPersistentDiagnostics(browser);
       await testFirstLaunchWithoutXamppRoot(browser);
       await testWizardRollbackRestartOnLaunch(browser);
+      await testWizardStopRecoveryOnLaunch(browser);
       await testElevatedRelaunchNotice(browser);
       await testWorkRootLockFooter(browser);
       await testUpdateCheck(browser);

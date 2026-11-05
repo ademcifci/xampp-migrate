@@ -420,16 +420,6 @@ fn database_pids_under(listing: &str, root: &Path) -> Vec<u32> {
         .collect()
 }
 
-/// What Stop production services stops itself; anything else running from
-/// the folder would make the promote rename fail with "Access is denied".
-fn stopped_with_services(executable: &str) -> bool {
-    let name = Path::new(executable.trim_matches('"'))
-        .file_name()
-        .map(|n| n.to_string_lossy().to_ascii_lowercase())
-        .unwrap_or_default();
-    matches!(name.as_str(), "httpd.exe" | "mysqld.exe" | "mariadbd.exe" | "php-cgi.exe")
-}
-
 fn tree_block_message(production_root: &Path, processes: &[(u32, String)]) -> Option<String> {
     if processes.is_empty() {
         return None;
@@ -450,19 +440,70 @@ fn tree_block_message(production_root: &Path, processes: &[(u32, String)]) -> Op
 }
 
 /// Programs running from the production folder that would block the
-/// promote's rename. `services_running` leaves out Apache, MariaDB and PHP
-/// FastCGI, which Stop production services is about to stop. Fails closed
+/// promote's rename. `services_running` leaves out only the programs owned
+/// by verified RUNNING services. Standalone or pending servers block. Fails closed
 /// when processes can't be listed.
 pub fn production_tree_block_reason(production_root: &Path, services_running: bool) -> Option<String> {
     let processes = match processes_under(production_root) {
         Ok(p) => p,
         Err(e) => return Some(e.to_string()),
     };
-    let blocking: Vec<_> = processes
-        .into_iter()
-        .filter(|(_, path)| !(services_running && stopped_with_services(path)))
-        .collect();
+    let blocking = if services_running {
+        let services = match crate::discover::list_services_via_sc() {
+            Ok(services) => services,
+            Err(e) => return Some(e.to_string()),
+        };
+        match programs_not_stopped_by_services(production_root, &processes, &services) {
+            Ok(blocking) => blocking,
+            Err(e) => return Some(e.to_string()),
+        }
+    } else { processes };
     tree_block_message(production_root, &blocking)
+}
+
+fn programs_not_stopped_by_services(root: &Path, processes: &[(u32, String)], services: &[crate::discover::ServiceInfo]) -> Result<Vec<(u32, String)>> {
+    let names = resolve_services_from_list(services, root)?;
+    let mut allowed = Vec::new();
+    for (name, executable) in [(&names.0, APACHE_EXE), (&names.1, MYSQLD_EXE)] {
+        let service = services.iter().find(|service| &service.name == name)
+            .ok_or_else(|| MigrateError::GateBlocked("a verified production service disappeared; nothing was stopped".into()))?;
+        match service.state.to_ascii_lowercase().as_str() {
+            "running" => allowed.push(crate::safety_io::normalized(&root.join(executable))?),
+            "stopped" => {},
+            state => return Err(MigrateError::GateBlocked(format!("production service {} is {state}; wait for RUNNING or STOPPED before upgrading; nothing was stopped", service.name))),
+        }
+    }
+    Ok(processes.iter().filter(|(_, executable)| {
+        crate::safety_io::normalized(Path::new(executable.trim_matches('"'))).map_or(true, |path| !allowed.contains(&path))
+    }).cloned().collect())
+}
+
+pub(crate) fn require_apache_running(root: &Path) -> Result<()> {
+    let services = crate::discover::list_services_via_sc()?;
+    let name = find_owned_service(&services, root, APACHE_EXE)?;
+    if !services.iter().any(|service| service.name == name && service.state.eq_ignore_ascii_case("running")) {
+        return Err(MigrateError::GateBlocked(format!("the registered Apache service {name} is not RUNNING. Stop any Apache started outside that service, then start the registered service before switching PHP; nothing was stopped")));
+    }
+    Ok(())
+}
+
+pub(crate) fn component_program_block_reason(directory: &Path, allowed: &[PathBuf]) -> Option<String> {
+    let programs = match processes_under(directory) {
+        Ok(programs) => programs,
+        Err(e) => return Some(e.to_string()),
+    };
+    let allowed: Result<Vec<_>> = allowed.iter().map(|path| crate::safety_io::normalized(path).map_err(Into::into)).collect();
+    let allowed = match allowed { Ok(paths) => paths, Err(e) => return Some(e.to_string()) };
+    let blocking: Vec<_> = programs.into_iter().filter(|(_, executable)| {
+        crate::safety_io::normalized(Path::new(executable.trim_matches('"'))).map_or(true, |path| !allowed.contains(&path))
+    }).collect();
+    tree_block_message(directory, &blocking)
+}
+
+pub(crate) fn cutover_pre_stop_database_block_reason(work: &Path, production: &Path) -> Option<String> {
+    let processes = match list_mysqld_processes() { Ok(processes) => processes, Err(e) => return Some(e.to_string()) };
+    let other: Vec<_> = processes.into_iter().filter(|process| !executable_under_root(&process.executable_path, production)).collect();
+    cutover_block_from(&other, work, production)
 }
 
 /// When set, a cold snapshot or promote must not proceed. Fails closed when
@@ -602,8 +643,9 @@ pub fn wait_for_production_mariadb_quiescence(
     Err(MigrateError::GateBlocked(
         format!(
             "MariaDB did not stay fully stopped and port {} free long enough after stopping the \
-             service; wait and try the step again",
-            crate::production_endpoints::parse_mariadb_endpoint(production_root).port
+             service: {}. Services may be stopped; use wizard recovery to restart the original install, or close the named process and retry",
+            crate::production_endpoints::parse_mariadb_endpoint(production_root).port,
+            cutover_mysqld_block_reason(work_root, production_root).unwrap_or_else(|| "the production database port is still occupied or did not remain free".into())
         ),
     ))
 }
@@ -670,11 +712,14 @@ mod tests {
 
     #[test]
     fn only_programs_the_services_stop_are_left_out_before_the_stop() {
-        assert!(stopped_with_services(r"D:\xampp\apache\bin\httpd.exe"));
-        assert!(stopped_with_services(r#""D:\xampp\mysql\bin\MYSQLD.EXE""#));
-        assert!(!stopped_with_services(r"D:\xampp\xampp-control.exe"));
-        assert!(!stopped_with_services(r"D:\xampp\MercuryMail\mercury.exe"));
         let root = Path::new(r"D:\xampp");
+        let mut services = vec![svc("Apache", r#""D:\xampp\apache\bin\httpd.exe""#), svc("MariaDB", r#""D:\xampp\mysql\bin\mysqld.exe""#)];
+        let programs = vec![(1, r"D:\xampp\apache\bin\httpd.exe".into()), (2, r"D:\xampp\mysql\bin\mysqld.exe".into()), (3, r"D:\xampp\php\php.exe".into())];
+        assert_eq!(programs_not_stopped_by_services(root, &programs, &services).unwrap(), vec![programs[2].clone()]);
+        services[0].state = "STOPPED".into();
+        assert_eq!(programs_not_stopped_by_services(root, &programs, &services).unwrap(), vec![programs[0].clone(), programs[2].clone()]);
+        services[1].state = "START_PENDING".into();
+        assert!(programs_not_stopped_by_services(root, &programs, &services).is_err());
         assert_eq!(tree_block_message(root, &[]), None);
         let message = tree_block_message(root, &[(42, r"D:\xampp\xampp-control.exe".into())]).unwrap();
         assert!(message.contains("xampp-control.exe (PID 42)"), "{message}");

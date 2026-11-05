@@ -408,6 +408,10 @@ pub fn run_switch(opts: SwitchOptions) -> Result<SwitchReport> {
     if !control.running_state()? {
         return Err(MigrateError::GateBlocked(format!("MariaDB isn't running ({}); start it so it can be backed up and shut down cleanly", control.describe())));
     }
+    let allowed = [root.join("mysql/bin/mysqld.exe"), root.join("mysql/bin/mariadbd.exe")];
+    if let Some(reason) = crate::services::component_program_block_reason(&root.join("mysql"), &allowed) {
+        return Err(MigrateError::GateBlocked(format!("{reason}; nothing was stopped")));
+    }
     let data = root.join("mysql").join("data");
     let data_bytes = crate::disk::dir_size(&data);
     require_copy_space(&root, data_bytes + inventory.total_bytes)?;

@@ -217,7 +217,7 @@ pub fn run_gates_scoped(opts: &CutoverOptions, scope: GateScope) -> Result<Cutov
             push(
                 &mut checks,
                 "Backup verify",
-                if v.errors.is_empty() {
+                if v.integrity_ok && v.errors.is_empty() {
                     CheckStatus::Pass
                 } else {
                     CheckStatus::Blocker

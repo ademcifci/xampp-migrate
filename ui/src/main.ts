@@ -59,6 +59,7 @@ type WizardSession = {
   health_baseline_weak?: boolean;
   weak_baseline_acknowledged?: boolean;
   rollback_restart_pending?: boolean;
+  production_stop_pending?: boolean;
 };
 
 type GuideStepDef = {
@@ -675,6 +676,9 @@ async function loadWizardHealthProbes() {
 async function refreshWizardSession() {
   const session = await invoke<WizardSession | null>("cutover_wizard_get_session");
   await renderWizardSteps(session);
+  $("btn-wizard-rollback").textContent = session?.production_stop_pending && !session.rollback_restart_pending
+    ? "Start production again (abandon this window)"
+    : "Rollback production (emergency)";
   const banner = $("weak-baseline-banner");
   const showWeak =
     session?.health_baseline_weak && !session?.weak_baseline_acknowledged;
@@ -1388,6 +1392,7 @@ function wireActions() {
     runAction("Refreshing…", () => refreshWizardSession()),
   );
   $("btn-wizard-run").addEventListener("click", async () => {
+    try { await saveSettings(); } catch (e) { reportAppError(String(e)); return; }
     const session = await invoke<WizardSession | null>("cutover_wizard_get_session");
     const steps = await invoke<WizardStepDesc[]>("cutover_wizard_list_steps");
     const current = steps.find((s) => s.id === session?.current_step);
@@ -1417,7 +1422,11 @@ function wireActions() {
     })),
   );
   $("btn-wizard-rollback").addEventListener("click", async () => {
+    try { await saveSettings(); } catch (e) { reportAppError(String(e)); return; }
+    const session = await invoke<WizardSession | null>("cutover_wizard_get_session");
+    const restartOriginal = !!session?.production_stop_pending && !session.rollback_restart_pending;
     const ok = await confirmApply(
+      restartOriginal ? "Restart the original production services and abandon this maintenance window? The original files stay in place. A fresh baseline, stop and cold snapshot will be required before promoting again." :
       "This stops production services and restores the pre-cutover tree, including its databases " +
         "and htdocs. Anything written since the cutover (posts, comments, orders, uploads) isn't " +
         "brought back; it stays in the moved-aside tree (xampp-displaced-promoted-…, shown in the " +
@@ -1572,7 +1581,17 @@ async function offerResumeOnLaunch() {
 
   try {
     const session = await invoke<(WizardSession & { recovery_pending?: boolean }) | null>("cutover_wizard_get_session");
-    if (session?.rollback_restart_pending) {
+    if (session?.production_stop_pending && !session.rollback_restart_pending) {
+      const ok = await confirmResume(
+        "Restart stopped production?",
+        "The wizard may have stopped Apache or MariaDB before replacing any files. Open Advanced to continue the maintenance window, or use Start production again to restart the original install and take a fresh baseline and snapshot later?",
+      );
+      if (ok) {
+        showMode("advanced");
+        await refreshWizardSession();
+        return;
+      }
+    } else if (session?.rollback_restart_pending) {
       const ok = await confirmResume(
         "Finish rollback recovery?",
         "The previous XAMPP files were restored, but Apache or MariaDB could not be confirmed running. Open Advanced and retry Rollback production to finish recovery?",
@@ -1594,7 +1613,7 @@ async function offerResumeOnLaunch() {
       }
     }
   } catch (e) {
-    if (hasXamppRoot) reportRefreshError("Could not check for wizard recovery", e);
+    reportRefreshError("Could not check for wizard recovery", e);
   }
 
   try {

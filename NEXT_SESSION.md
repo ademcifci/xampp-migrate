@@ -20,6 +20,15 @@ preserves the DB health endpoint, and checks Apache config before PHP stops.
 Previously prepared MariaDB builds must be prepared again. See the progress
 document for validation and the remaining process/downtime recovery work.
 
+The second batch was committed and pushed as `203b62f`. The third batch adds
+a durable stop-recovery record before service stops and an Advanced **Start
+production again** action for pre-promote failures. Recovery verifies the
+original runtime/service/directory, preserves prior stopped states, and
+invalidates the old snapshot before restarting. Read/space/volume/backup
+and managed-process checks run before downtime; wizard confirmation uses the
+current form. Full local validation and the remaining queue are in the
+progress document. Real service/crash/resource qualification still needs the VM.
+
 ## Status 2026-11-04: production-readiness review
 
 All five modes (full upgrade, PHP, MariaDB, phpMyAdmin, Local HTTPS/domains)

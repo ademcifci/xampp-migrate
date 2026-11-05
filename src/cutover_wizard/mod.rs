@@ -1,4 +1,5 @@
 mod assembly;
+mod maintenance;
 pub(crate) mod lock;
 mod safety;
 mod session;

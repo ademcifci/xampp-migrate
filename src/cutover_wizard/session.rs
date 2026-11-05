@@ -221,7 +221,8 @@ pub fn checked_session(work: &Path) -> Result<Option<CutoverWizardSession>> {
     let evidence = [session_path(work), session_path(work).with_extension("json.previous"),
         work.join("cutover-wizard/promote-incomplete.json"),
         work.join("cutover-wizard/rollback-recovery.json")];
-    if session.is_none() && evidence.iter().any(|p| p.try_exists().unwrap_or(true)) {
+    let stop_evidence = work.join("cutover-wizard/stopped-production.json");
+    if session.is_none() && evidence.iter().chain(std::iter::once(&stop_evidence)).any(|p| p.try_exists().unwrap_or(true)) {
         return Err(MigrateError::GateBlocked("cutover recovery state is unreadable or unsupported; preserve it and recover the upgrade before changing this installation".into()));
     }
     Ok(session)
@@ -233,6 +234,7 @@ pub fn session_status(work: &Path) -> Result<Option<serde_json::Value>> {
         let mut value = serde_json::to_value(&session)?;
         value["rollback_restart_pending"] = serde_json::json!(super::rollback_restart_pending(&session)?);
         value["recovery_pending"] = serde_json::json!(super::recovery_pending(&session)?);
+        value["production_stop_pending"] = serde_json::json!(super::steps::production_stop_pending(&session)?);
         Ok(value)
     }).transpose()
 }

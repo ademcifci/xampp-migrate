@@ -174,6 +174,9 @@ pub(crate) fn run_step_locked(
     step: WizardStepId,
     ctx: &WizardContext,
 ) -> Result<StepRunReport> {
+    if session.accepted_at.is_some() && matches!(step, WizardStepId::StopProductionServices | WizardStepId::PromoteTree) {
+        return Err(MigrateError::GateBlocked("this wizard session was already accepted; initialize a fresh session before another maintenance window; nothing was stopped".into()));
+    }
     require_preflight_gates(session, step)?;
     if step != WizardStepId::RollbackProduction && rollback_restart_pending(session)? {
         return Err(MigrateError::GateBlocked("rollback restored the files but service recovery is still pending; retry Rollback production before continuing".into()));
@@ -220,10 +223,9 @@ pub(crate) fn run_step_locked(
                 };
                 stop_with_shutdown_proof(session, shutdown, || {
                     run_stop_production(
+                        session,
                         !writes_ok,
                         writes_ok,
-                        &session.work_root,
-                        &session.production_root,
                         &[
                             (apache.as_str(), STOP_SERVICE_TIMEOUT),
                             (mysql.as_str(), MARIADB_STOP_TIMEOUT),
@@ -260,6 +262,10 @@ pub(crate) fn run_step_locked(
     let report = match result {
         Ok(report) => report,
         Err(e) => {
+            let e = if matches!(step, WizardStepId::StopProductionServices | WizardStepId::ColdDbSnapshot | WizardStepId::PromoteTree | WizardStepId::ValidateProduction | WizardStepId::StartProductionServices)
+                && super::maintenance::pending(session).unwrap_or(true) {
+                MigrateError::GateBlocked(format!("{e}. Production services may be stopped. Use Start production again / Rollback production to restart the original install before promotion, or restore the previous tree after promotion; recovery remains pending until startup is confirmed"))
+            } else { e };
             // Best-effort: a failure to persist this record must not mask
             // the original error, and a failed step must not advance
             // current_step past itself (see record_step) so it can be
@@ -719,10 +725,9 @@ fn run_health_check(
 }
 
 fn run_stop_production(
+    session: &CutoverWizardSession,
     dry_run: bool,
     writes_ok: bool,
-    work_root: &std::path::Path,
-    production_root: &std::path::Path,
     services: &[(&str, Duration)],
 ) -> Result<StepRunReport> {
     let mut planned = Vec::new();
@@ -741,6 +746,9 @@ fn run_stop_production(
     }
     require_writes(writes_ok, "Stopping production services")?;
     require_elevated("Stopping production services")?;
+    crate::jobs::check_cancelled()?;
+    let names = (services[0].0.to_owned(), services[1].0.to_owned());
+    super::maintenance::begin(session, &names, &crate::discover::list_services_via_sc()?)?;
     for &(name, timeout) in services {
         run_sc(&["stop", name])?;
         wait_for_service_state(name, false, timeout).map_err(|e| {
@@ -748,11 +756,14 @@ fn run_stop_production(
         })?;
     }
     crate::services::wait_for_production_mariadb_quiescence(
-        work_root,
-        production_root,
+        &session.work_root,
+        &session.production_root,
         Duration::from_secs(5),
         Duration::from_secs(45),
     )?;
+    if let Some(reason) = crate::services::production_tree_block_reason(&session.production_root, false) {
+        return Err(MigrateError::GateBlocked(reason));
+    }
     Ok(StepRunReport {
         step: WizardStepId::StopProductionServices,
         skipped: false,
@@ -1210,7 +1221,11 @@ pub fn recovery_pending(session: &CutoverWizardSession) -> Result<bool> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(e.into()),
     }
-    Ok(session.accepted_at.is_none() && promote_changed_production(session))
+    Ok(super::maintenance::pending(session)? || (session.accepted_at.is_none() && promote_changed_production(session)))
+}
+
+pub fn production_stop_pending(session: &CutoverWizardSession) -> Result<bool> {
+    Ok(!promote_changed_production(session) && super::maintenance::pending(session)?)
 }
 
 /// Removes a promote marker that never had a rename behind it (see
@@ -1511,6 +1526,30 @@ fn run_rollback_production(
     dry_run: bool,
     writes_ok: bool,
 ) -> Result<StepRunReport> {
+    if production_stop_pending(session)? && !rollback_restart_pending(session)? {
+        let planned = vec!["restart the original install's previously running services; invalidate the old snapshot".into()];
+        if dry_run {
+            return Ok(StepRunReport { step: WizardStepId::RollbackProduction, skipped: false, dry_run: true,
+                summary: "Dry run: would restart the original production services and abandon this maintenance window".into(), report_path: None, planned_commands: planned });
+        }
+        require_writes(writes_ok, "Restarting original production services")?;
+        require_elevated("Restarting original production services")?;
+        let all = crate::discover::list_services_via_sc()?;
+        let names = crate::services::resolve_services_from_list(&all, &session.production_root)?;
+        let legacy = super::maintenance::restart_original_with(session, &names, &all, |name, timeout| {
+            crate::jobs::report_progress(&format!("Restarting original production service {name}"));
+            run_sc(&["start", name])?;
+            wait_for_service_state(name, true, timeout)
+        })?;
+        let restored = if legacy {
+            "Both original production services were started. This older session did not record which services were running before its stop."
+        } else {
+            "The previously running production services were restarted; services already stopped before the window were left stopped."
+        };
+        return Ok(StepRunReport { step: WizardStepId::RollbackProduction, skipped: false, dry_run: false,
+            summary: format!("Original production files were kept. {restored} This maintenance window was abandoned; capture a fresh baseline, stop and snapshot before promoting again"),
+            report_path: None, planned_commands: planned });
+    }
     let names = services_for_step(&session.production_root, !dry_run)?;
     run_rollback_with(
         session,
@@ -1626,7 +1665,8 @@ fn run_rollback_with(
     journal.services_restarted = Some(true);
     crate::safety_io::atomic_write(&path, &serde_json::to_vec_pretty(&journal)?)?;
     session.promote_live_completed = false;
-    save_session(session)?;
+    super::maintenance::finish(session)?;
+    super::maintenance::invalidate_window(session)?;
     if promote_incomplete_marker_path(session).exists() {
         std::fs::remove_file(promote_incomplete_marker_path(session))?;
     }
@@ -1746,14 +1786,55 @@ fn restore_rollback_files(session: &CutoverWizardSession) -> Result<PathBuf> {
 /// What would fail later in the window, checked before anything stops so
 /// the downtime isn't wasted.
 fn check_before_stop(session: &CutoverWizardSession, ctx: &WizardContext) -> Result<()> {
+    crate::jobs::report_progress("Checking read access, disk space, rollback volume and backup before stopping production");
+    let (_, reads_ok) = ctx.resolve_access(session);
+    check_before_stop_resources(session, reads_ok, crate::disk::free_space(&session.work_root))
+        .map_err(|e| MigrateError::GateBlocked(format!("{e}; nothing was stopped")))?;
+    crate::disk::require_free_space(&session.production_root, promote_copy_bytes_before_stop(session)?, "the promoted install and database copy")?;
     if let Some(reason) = crate::services::production_tree_block_reason(&session.production_root, true) {
         return Err(MigrateError::GateBlocked(reason));
+    }
+    if let Some(reason) = crate::services::cutover_pre_stop_database_block_reason(&session.work_root, &session.production_root) {
+        return Err(MigrateError::GateBlocked(format!("{reason}; nothing was stopped")));
     }
     // Promote would refuse this with the sites already down.
     if let Some(reason) = crate::cutover::htdocs_limit_blocker(&session.production_root) {
         return Err(MigrateError::GateBlocked(format!("{reason}. Nothing was stopped.")));
     }
     check_upgrade_login(session, ctx.db_password().as_deref())
+}
+
+fn promote_copy_bytes_before_stop(session: &CutoverWizardSession) -> Result<u64> {
+    let preview = session.work_root.join("cutover-wizard/promotion-preview").join(&session.staged_version);
+    let programs = crate::disk::checked_dir_size(&preview)?
+        .saturating_sub(crate::disk::checked_dir_size(&preview.join("htdocs"))?);
+    Ok(programs.saturating_add(crate::disk::checked_dir_size(&session.production_root.join("htdocs"))?)
+        .saturating_add(crate::disk::checked_dir_size(&session.production_root.join("mysql/data"))?)
+        .saturating_add(PROMOTE_FREE_SPACE_MARGIN))
+}
+
+fn check_before_stop_resources(session: &CutoverWizardSession, reads_ok: bool, free: Option<u64>) -> Result<()> {
+    if !reads_ok {
+        return Err(MigrateError::GateBlocked("production read access is required for the cold snapshot and health checks; nothing was stopped".into()));
+    }
+    if !crate::disk::same_drive(&crate::safety_io::normalized(&session.production_root)?, &crate::safety_io::normalized(&session.rollback_root)?) {
+        return Err(MigrateError::GateBlocked("the rollback folder must be on the production volume for the rename; nothing was stopped".into()));
+    }
+    let bytes = crate::disk::checked_dir_size(&session.production_root.join("mysql/data"))?
+        .saturating_add(crate::disk::checked_dir_size(&session.production_root.join("htdocs"))?)
+        .saturating_add(PROMOTE_FREE_SPACE_MARGIN);
+    match free {
+        None => return Err(MigrateError::GateBlocked("couldn't read free space for the cold snapshot and htdocs resync; nothing was stopped".into())),
+        Some(free) if free < bytes => return Err(MigrateError::GateBlocked(format!("not enough work-drive space for the cold snapshot and htdocs resync ({} MB needed, {} MB free); nothing was stopped", bytes >> 20, free >> 20))),
+        _ => {},
+    }
+    let backup = crate::backup::resolve_latest_backup(&session.work_root, crate::backup::LatestBackupPolicy::PointerOnly)?
+        .ok_or_else(|| MigrateError::GateBlocked("a verified backup is required before stopping production; nothing was stopped".into()))?;
+    let verified = crate::verify::verify_backup(&backup);
+    if !verified.integrity_ok || !verified.errors.is_empty() {
+        return Err(MigrateError::GateBlocked(format!("the backup would be refused by Promote ({}); nothing was stopped", verified.summary)));
+    }
+    Ok(())
 }
 
 /// When the new XAMPP moves MariaDB to a newer series, Start production
@@ -1858,6 +1939,7 @@ fn run_start_production(
         }
         StartAction::UpgradeSystemTables => upgrade_system_tables(&session.production_root, db_password),
     })?;
+    super::maintenance::finish(session)?;
     let upgraded = actions.contains(&StartAction::UpgradeSystemTables);
     Ok(StepRunReport {
         step: WizardStepId::StartProductionServices,
@@ -1925,6 +2007,65 @@ pub struct StepDescription {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_accepted_session_cannot_stop_production_for_another_window() {
+        let mut session = temp_session("accepted-stop");
+        session.accepted_at = Some(Utc::now());
+        let ctx = WizardContext { allow_production_writes: true, allow_production_reads: true, authorization: None, db_password: None };
+        let error = run_step_locked(&mut session, WizardStepId::StopProductionServices, &ctx).unwrap_err().to_string();
+        assert!(error.contains("fresh session") && error.contains("nothing was stopped"), "{error}");
+        assert!(!session.work_root.exists());
+    }
+
+    #[test]
+    fn predictable_stop_refusals_are_checked_before_the_maintenance_window() {
+        let mut session = temp_session("before-stop-resources");
+        session.rollback_root = session.production_root.with_extension("rollback");
+        for dir in ["mysql/data", "htdocs"] { std::fs::create_dir_all(session.production_root.join(dir)).unwrap(); }
+        std::fs::create_dir_all(&session.work_root).unwrap();
+        std::fs::write(session.production_root.join("mysql/data/ibdata1"), b"rows").unwrap();
+        let preview = session.work_root.join("cutover-wizard/promotion-preview").join(&session.staged_version);
+        std::fs::create_dir_all(preview.join("htdocs")).unwrap();
+        std::fs::write(preview.join("program"), b"binary").unwrap();
+        std::fs::write(preview.join("htdocs/site.php"), b"stale").unwrap();
+        std::fs::write(session.production_root.join("htdocs/site.php"), b"latest bytes").unwrap();
+        assert_eq!(promote_copy_bytes_before_stop(&session).unwrap(), 22 + PROMOTE_FREE_SPACE_MARGIN);
+        for (reads, free, expected) in [(false, Some(u64::MAX), "read access"), (true, None, "couldn't read free space"), (true, Some(0), "not enough work-drive space")] {
+            let error = check_before_stop_resources(&session, reads, free).unwrap_err().to_string();
+            assert!(error.contains(expected) && error.contains("nothing was stopped"), "{error}");
+        }
+        let backup = session.work_root.join("backups/fixture");
+        std::fs::create_dir_all(backup.join("sql")).unwrap();
+        let sql = b"synthetic export";
+        std::fs::write(backup.join("sql/shop.sql"), sql).unwrap();
+        let mut manifest = serde_json::json!({
+            "schema_version": 2, "created_at": Utc::now(), "xampp_root": session.production_root,
+            "install_snapshot": { "root": session.production_root, "apache": null, "mysql": null, "php": null,
+                "htdocs": session.production_root.join("htdocs"), "services": [], "detected_databases": ["shop"], "database_discovery_error": null },
+            "databases": [{ "name": "shop", "sql_file": "sql/shop.sql", "bytes": sql.len(), "sha256": crate::hash::sha256_bytes(sql), "success": true, "error": null }],
+            "excluded_databases": [], "file_copy": null, "notes": []
+        });
+        let save_manifest = |value: &serde_json::Value| std::fs::write(backup.join("backup-manifest.json"), serde_json::to_vec(value).unwrap()).unwrap();
+        save_manifest(&manifest);
+        std::fs::write(session.work_root.join("latest-backup.json"), serde_json::to_vec(&serde_json::json!({ "path": backup, "created_at": Utc::now() })).unwrap()).unwrap();
+        check_before_stop_resources(&session, true, Some(u64::MAX)).unwrap();
+        manifest["install_snapshot"]["database_discovery_error"] = "fixture listing failed".into();
+        save_manifest(&manifest);
+        let verified = crate::verify::verify_backup(&backup);
+        assert!(verified.errors.is_empty() && !verified.integrity_ok, "the exact gate/promote mismatch from the audit");
+        assert!(check_before_stop_resources(&session, true, Some(u64::MAX)).unwrap_err().to_string().contains("nothing was stopped"));
+        manifest["install_snapshot"]["database_discovery_error"] = serde_json::Value::Null;
+        manifest["databases"][0]["success"] = false.into();
+        save_manifest(&manifest);
+        assert!(check_before_stop_resources(&session, true, Some(u64::MAX)).is_err(), "failed exports are still refused");
+        let other = if crate::disk::drive_of(&session.production_root).unwrap().starts_with('c') { 'D' } else { 'C' };
+        session.rollback_root = PathBuf::from(format!("{other}:\\xampp-toolbox-fixture-rollback-{:016x}", rand::random::<u64>()));
+        let error = check_before_stop_resources(&session, true, Some(u64::MAX)).unwrap_err().to_string();
+        assert!(error.contains("production volume") && error.contains("nothing was stopped"), "{error}");
+        std::fs::remove_dir_all(session.production_root).unwrap();
+        std::fs::remove_dir_all(session.work_root).unwrap();
+    }
 
     #[test]
     fn start_upgrades_system_tables_before_apache_after_a_series_change() {

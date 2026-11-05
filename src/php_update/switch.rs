@@ -394,6 +394,10 @@ pub fn run_php_switch(opts: SwitchOptions) -> Result<SwitchReport> {
 
 fn check_before_incoming_copy(root: &Path, prepared: &Path, control: &dyn ApacheControl) -> Result<()> {
     control.config_test().map_err(|e| MigrateError::GateBlocked(format!("the current Apache configuration failed its check ({e}); nothing was stopped or copied")))?;
+    if !super::test_instance::is_test_instance(root) { crate::services::require_apache_running(root)?; }
+    if let Some(reason) = crate::services::component_program_block_reason(&root.join("php"), &[]) {
+        return Err(MigrateError::GateBlocked(format!("{reason}; nothing was stopped or copied")));
+    }
     let needed = crate::disk::checked_dir_size(prepared)?.saturating_add(256 << 20);
     crate::disk::require_free_space(root, needed, "the incoming PHP copy")
 }
