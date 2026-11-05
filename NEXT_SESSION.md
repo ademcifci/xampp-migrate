@@ -1,5 +1,18 @@
 # Pick-up notes: PHP-only update, Local HTTPS, Local domains
 
+## Pickup 2026-11-05: sixth audit fixes in progress
+
+The new reports are in `docs/results-2026-11-05/`. Start with
+[sixth-audit progress](docs/PASS6-FIX-PROGRESS-2026-11-05.md) for the current
+implementation, test evidence and remaining queue. The older readiness
+statement below predates these findings. The audit is not closed.
+
+The first local batch protects newer data during storage recovery and full
+promotion, journals rollback destinations before renames, detects external
+InnoDB tablespaces, and hardens interrupted recovery and launch discovery.
+No real XAMPP installation or database was changed. Do not release until the
+remaining findings and VM qualification are complete.
+
 ## Status 2026-11-04: production-readiness review
 
 All five modes (full upgrade, PHP, MariaDB, phpMyAdmin, Local HTTPS/domains)

@@ -321,6 +321,13 @@ pub fn parse_step_id(name: &str) -> Result<WizardStepId> {
 }
 
 pub fn acknowledge_weak_health_baseline(session: &mut CutoverWizardSession) -> Result<()> {
+    let _lock = super::lock::acquire_session_lock(&session.work_root)?;
+    if let Some(current) = checked_session(&session.work_root)? {
+        if current.created_at != session.created_at || current.revision != session.revision {
+            return Err(MigrateError::GateBlocked("session changed; reload it before acknowledging the baseline".into()));
+        }
+    }
+    crate::health::require_readable_probe_file(&session.work_root)?;
     if !session.health_baseline_weak {
         return Err(MigrateError::GateBlocked(
             "the health baseline is not weak; nothing to acknowledge".into(),
@@ -550,6 +557,23 @@ mod tests {
         save_session(&mut session).unwrap();
         assert_eq!(session.revision, 1);
         let _ = std::fs::remove_dir_all(&session.work_root);
+    }
+
+    #[test]
+    fn baseline_acknowledgement_cannot_overwrite_a_newer_session_revision() {
+        let mut session = temp_session("stale-ack", WizardStepId::CaptureHealthBaseline);
+        session.health_baseline_weak = true;
+        session.health_baseline_db_ok = true;
+        save_session(&mut session).unwrap();
+        let mut stale = session.clone();
+        session.promote_live_completed = true;
+        save_session(&mut session).unwrap();
+        let error = acknowledge_weak_health_baseline(&mut stale).unwrap_err().to_string();
+        assert!(error.contains("session changed"), "{error}");
+        let saved = checked_session(&session.work_root).unwrap().unwrap();
+        assert!(saved.promote_live_completed);
+        assert_eq!(saved.revision, session.revision);
+        std::fs::remove_dir_all(session.work_root).unwrap();
     }
 
     #[test]

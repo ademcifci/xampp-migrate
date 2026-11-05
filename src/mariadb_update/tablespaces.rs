@@ -170,7 +170,7 @@ pub fn plan(xampp_root: Option<&Path>, password: Option<&str>) -> Result<RepairP
     let root = super::resolve_root(xampp_root)?;
     let data = root.join("mysql").join("data");
     let control = super::control::for_install(&root)?;
-    if !control.is_running() {
+    if !control.running_state()? {
         return Err(MigrateError::GateBlocked(format!(
             "MariaDB ({}) isn't running. Start it and look again: the repair asks the server which files it uses.",
             control.describe()
@@ -280,10 +280,16 @@ fn copy_verified(from: &Path, to: &Path) -> Result<()> {
     if let Some(parent) = to.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    std::fs::copy(from, to)?;
-    if crate::hash::sha256_file(from)? != crate::hash::sha256_file(to)? {
+    let temporary = to.with_extension(format!("restore-{:016x}.tmp", rand::random::<u64>()));
+    std::fs::copy(from, &temporary)?;
+    if crate::hash::sha256_file(from)? != crate::hash::sha256_file(&temporary)? {
+        let _ = std::fs::remove_file(&temporary);
         return Err(MigrateError::GateBlocked(format!("the copy of {} doesn't match the original; nothing was changed", from.display())));
     }
+    // Publish only a complete verified copy. A crash cannot leave a partial
+    // destination that the next recovery would mistake for the original.
+    std::fs::OpenOptions::new().write(true).open(&temporary)?.sync_all()?;
+    crate::safety_io::replace_with_retry(&temporary, to)?;
     Ok(())
 }
 
@@ -343,6 +349,10 @@ fn put_back(taken: &[(PathBuf, PathBuf)]) -> Vec<String> {
     let mut failed = Vec::new();
     for (original, copy) in taken {
         if original.exists() {
+            match (crate::hash::sha256_file(original), crate::hash::sha256_file(copy)) {
+                (Ok(a), Ok(b)) if a == b => {},
+                _ => failed.push(format!("{} differs from its backup; preserve both files for manual recovery", original.display())),
+            }
             continue;
         }
         if let Err(e) = copy_verified(copy, original) {
@@ -441,7 +451,9 @@ pub fn repair(options: &RepairOptions) -> Result<RepairReport> {
     if let Err(e) = result {
         // Nothing changed for good when every file is back and MariaDB runs:
         // the record is closed. Otherwise it stays open for `recover`.
-        if journal.taken.iter().all(|(original, _)| original.exists()) && control.is_running() {
+        if journal.taken.iter().all(|(original, copy)| {
+            matches!((crate::hash::sha256_file(original), crate::hash::sha256_file(copy)), (Ok(a), Ok(b)) if a == b)
+        }) && matches!(control.running_state(), Ok(true)) {
             let _ = journal.set(&work, RepairStep::Complete);
         }
         return Err(e);
@@ -545,7 +557,7 @@ fn recover_with(work: &Path, journal: &mut RepairJournal, control: &dyn super::c
     let mut put_back_files = Vec::new();
     if journal.step < RepairStep::Restarted {
         let missing: Vec<PathBuf> = journal.taken.iter().filter(|(o, _)| !o.exists()).map(|(o, _)| o.clone()).collect();
-        if !missing.is_empty() && journal.restart_needed && control.is_running() {
+        if !missing.is_empty() && control.running_state()? {
             // A re-import file only goes back with MariaDB stopped.
             progress("Stopping MariaDB");
             control.stop()?;
@@ -556,7 +568,7 @@ fn recover_with(work: &Path, journal: &mut RepairJournal, control: &dyn super::c
         }
         put_back_files = missing;
     }
-    if !control.is_running() {
+    if !control.running_state()? {
         progress("Starting MariaDB");
         control.start()?;
     }
@@ -702,6 +714,19 @@ mod tests {
         let report = recover_with(&work, &mut journal, &db).unwrap();
         assert!(report.put_back.is_empty() && !journal.taken[0].0.exists(), "re-imports may have used it");
         assert_eq!(*db.events.borrow(), ["start"]);
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn a_partial_existing_file_never_closes_recovery_as_successful() {
+        let (base, mut journal, db) = repair_fixture();
+        std::fs::write(&journal.taken[0].0, b"partial").unwrap();
+        db.running.set(false);
+        let error = recover_with(&base.join("work"), &mut journal, &db).err().unwrap().to_string();
+        assert!(error.contains("differs from its backup"), "{error}");
+        assert!(!db.running.get());
+        assert_eq!(journal.step, RepairStep::Copied);
+        assert_eq!(std::fs::read(&journal.taken[0].0).unwrap(), b"partial");
         std::fs::remove_dir_all(base).unwrap();
     }
 

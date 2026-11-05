@@ -195,6 +195,34 @@ fn before_the_swap_only_the_incoming_copy_is_removed() {
 }
 
 #[test]
+fn rollback_journal_write_failure_cannot_remove_the_live_mysql_folder() {
+    let f = Fixture::new();
+    f.mysql_folder("mysql", "10.11.19", "new writes");
+    f.mysql_folder("mysql-previous-10.4.32", "10.4.32", "original");
+    let mut journal = f.journal(SwitchStep::Switched);
+    // A directory at the journal path deterministically prevents saving.
+    std::fs::create_dir_all(f.work.join(JOURNAL_FILE)).unwrap();
+    let db = FakeDb::default();
+    assert!(f.rollback(&mut journal, &db).is_err());
+    assert_eq!(f.data(), "new writes");
+    assert!(journal.previous_dir.join("data/marker").is_file());
+    assert!(!journal.failed_dir.as_ref().unwrap().exists());
+}
+
+#[test]
+fn rollback_after_displacing_the_new_server_does_not_require_starting_it_for_a_dump() {
+    let f = Fixture::new();
+    f.mysql_folder("mysql-previous-10.4.32", "10.4.32", "original");
+    f.mysql_folder("mysql-failed-10.11.19", "10.11.19", "new writes");
+    let mut journal = f.journal(SwitchStep::Switched);
+    journal.failed_dir = Some(f.root.join("mysql-failed-10.11.19"));
+    assert!(matches!(rollback_dump_plan(true, &journal, false).unwrap(), DumpPlan::Skip(_)));
+    f.rollback(&mut journal, &FakeDb::default()).unwrap();
+    assert_eq!(f.data(), "original");
+    assert_eq!(std::fs::read_to_string(journal.failed_dir.unwrap().join("data/marker")).unwrap(), "new writes");
+}
+
+#[test]
 fn rollback_refuses_to_start_anything_it_cannot_verify() {
     let f = Fixture::new();
     let mut journal = f.journal(SwitchStep::NewInPlace);

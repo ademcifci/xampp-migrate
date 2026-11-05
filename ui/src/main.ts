@@ -1641,12 +1641,7 @@ async function offerResumeOnLaunch() {
   if (!$("auto-app").hidden || !$("php-app").hidden || !$("mariadb-app").hidden) return;
 
   try {
-    const status = await invoke<{ journal: { step: string } | null; error: string | null } | null>(
-      "phpmyadmin_status",
-    );
-    const repair = hasXamppRoot
-      ? await invoke<{ step: string } | null>("phpmyadmin_storage_repair_status").catch(() => null)
-      : null;
+    const repair = await invoke<{ step: string } | null>("phpmyadmin_storage_repair_status");
     const repairOpen = !!repair && !["complete", "abandoned"].includes(repair.step);
     if (repairOpen) {
       const ok = await confirmResume(
@@ -1658,7 +1653,19 @@ async function offerResumeOnLaunch() {
         await phpMyAdminUpdate.enter();
         return;
       }
-    } else if (status && (status.journal || status.error)) {
+    }
+  } catch (e) {
+    reportRefreshError("Could not check storage repair recovery; MariaDB may be stopped. Preserve the work folder and database backup", e);
+    return;
+  }
+
+  if (!$("phpmyadmin-app").hidden) return;
+
+  try {
+    const status = await invoke<{ journal: { step: string } | null; error: string | null } | null>(
+      "phpmyadmin_status",
+    );
+    if (status && (status.journal || status.error)) {
       const ok = await confirmResume(
         "Resume phpMyAdmin update?",
         "A phpMyAdmin update is unfinished or needs recovery. Open the phpMyAdmin update screen?",

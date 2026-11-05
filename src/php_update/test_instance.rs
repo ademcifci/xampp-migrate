@@ -111,16 +111,15 @@ pub fn create(source: &Path, dest: &Path, port: u16, ssl_port: Option<u16>) -> R
     let dest_fwd = dest.display().to_string().replace('\\', "/");
     let mut configs: Vec<PathBuf> = walkdir::WalkDir::new(apache.join("conf"))
         .into_iter()
-        .filter_map(|e| e.ok())
+        .collect::<std::result::Result<Vec<_>, _>>().map_err(std::io::Error::other)?
+        .into_iter()
         .filter(|e| e.file_type().is_file())
         .map(|e| e.into_path())
         .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("conf")))
         .collect();
     configs.push(dest.join("php").join("php.ini"));
     for path in &configs {
-        let Ok(text) = std::fs::read_to_string(path) else {
-            continue;
-        };
+        let text = std::fs::read_to_string(path)?;
         let rewritten: String = text
             .lines()
             .map(|l| rewrite_dir_references(l, &forms, &dest_fwd) + "\n")
@@ -133,8 +132,10 @@ pub fn create(source: &Path, dest: &Path, port: u16, ssl_port: Option<u16>) -> R
     if let Some(ssl_port) = ssl_port {
         for rel in ["extra/httpd-ssl.conf", "extra/httpd-vhosts.conf"] {
             let path = apache.join("conf").join(rel);
-            if let Ok(text) = std::fs::read_to_string(&path) {
-                std::fs::write(&path, isolate_ssl_conf(&text, ssl_port))?;
+            match std::fs::read_to_string(&path) {
+                Ok(text) => std::fs::write(&path, isolate_ssl_conf(&text, ssl_port))?,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {},
+                Err(e) => return Err(e.into()),
             }
         }
     }
@@ -450,6 +451,23 @@ impl ApacheControl for ServiceApache {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_undecodable_config_cannot_produce_a_usable_test_instance() {
+        let base = std::env::temp_dir().join(format!("xampp-instance-encoding-{:016x}", rand::random::<u64>()));
+        let source = base.join("source");
+        for dir in ["apache/conf", "mysql", "php", "htdocs"] {
+            std::fs::create_dir_all(source.join(dir)).unwrap();
+        }
+        std::fs::write(source.join("apache/conf/httpd.conf"), b"Listen 80\n#\xff\n").unwrap();
+        std::fs::write(source.join("php/php.ini"), b"extension_dir=ext\n").unwrap();
+        let before = crate::file_inventory::FileInventory::capture(&source).unwrap();
+        let dest = base.join("instance");
+        assert!(create(&source, &dest, 8181, None).is_err());
+        assert!(!dest.join(MARKER_FILE).exists());
+        before.verify(&source).unwrap();
+        std::fs::remove_dir_all(base).unwrap();
+    }
 
     #[test]
     fn copy_listens_on_loopback_only_without_ssl() {

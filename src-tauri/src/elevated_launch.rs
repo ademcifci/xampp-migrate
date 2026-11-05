@@ -3,8 +3,8 @@ use std::path::Path;
 /// Starts `exe` through the UAC "runas" verb. Err if the user declines the
 /// prompt or the launch fails; the caller exits only on Ok.
 #[cfg(windows)]
-pub fn launch_elevated(exe: &Path) -> Result<(), String> {
-    launch_elevated_with_parameters(exe, "--elevated-relaunch")
+pub fn launch_elevated(exe: &Path, work_root: &Path) -> Result<(), String> {
+    launch_elevated_with_parameters(exe, &format!("--elevated-relaunch --work-root {}", quote_argument(&work_root.to_string_lossy())))
 }
 
 #[cfg(windows)]
@@ -42,6 +42,39 @@ pub fn launch_elevated_with_parameters(exe: &Path, parameters: &str) -> Result<(
 }
 
 #[cfg(not(windows))]
-pub fn launch_elevated(_exe: &Path) -> Result<(), String> {
+pub fn launch_elevated(_exe: &Path, _work_root: &Path) -> Result<(), String> {
     Err("restarting as administrator is only supported on Windows".into())
+}
+
+fn quote_argument(value: &str) -> String {
+    let mut quoted = String::from("\"");
+    let mut slashes = 0;
+    for c in value.chars() {
+        if c == '\\' { slashes += 1; continue; }
+        quoted.extend(std::iter::repeat_n('\\', if c == '"' { slashes * 2 + 1 } else { slashes }));
+        quoted.push(c);
+        slashes = 0;
+    }
+    quoted.extend(std::iter::repeat_n('\\', slashes * 2));
+    quoted.push('"');
+    quoted
+}
+
+pub fn work_root_argument(args: impl IntoIterator<Item = String>) -> Option<String> {
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        if arg == "--work-root" { return args.next().filter(|s| !s.is_empty()); }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn relaunch_keeps_the_work_folder_across_windows_argument_parsing() {
+        assert_eq!(quote_argument(r"D:\Work folder\"), "\"D:\\Work folder\\\\\"");
+        assert_eq!(quote_argument("D:\\Développement\\work"), "\"D:\\Développement\\work\"");
+        assert_eq!(work_root_argument(["app", "--elevated-relaunch", "--work-root", r"D:\Work folder\"].map(String::from)), Some(r"D:\Work folder\".into()));
+    }
 }

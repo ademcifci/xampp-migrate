@@ -21,7 +21,7 @@ pub fn save_last_work_root(work_root: &str) -> Result<(), String> {
     }
     let json = serde_json::json!({ "work_root": work_root });
     let text = serde_json::to_string_pretty(&json).map_err(|e| e.to_string())?;
-    std::fs::write(path, text).map_err(|e| e.to_string())
+    xampp_toolbox::safety_io::atomic_write(&path, text.as_bytes()).map_err(|e| e.to_string())
 }
 
 pub fn load_last_work_root() -> Option<String> {

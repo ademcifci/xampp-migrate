@@ -257,9 +257,8 @@ pub async fn phpmyadmin_storage_repair_plan(state: State<'_, AppState>, version:
 
 #[tauri::command]
 pub async fn phpmyadmin_storage_repair_status(state: State<'_, AppState>) -> Result<Option<xampp_toolbox::phpmyadmin_update::storage_repair::RecoveryStatus>, String> {
-    let root = parts_root(&state)?;
     let work = state.work_root();
     tauri::async_runtime::spawn_blocking(move || {
-        xampp_toolbox::phpmyadmin_update::storage_repair::recovery_status(&root, &work).map_err(|e| e.to_string())
+        xampp_toolbox::phpmyadmin_update::storage_repair::recovery_status_in(&work).map_err(|e| e.to_string())
     }).await.map_err(|e| e.to_string())?
 }

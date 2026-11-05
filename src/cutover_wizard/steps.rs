@@ -663,6 +663,7 @@ fn run_health_check(
         });
     }
     require_reads(reads_ok, "Post-cutover health check")?;
+    crate::health::require_readable_probe_file(&session.work_root)?;
     let baseline_path = health_baseline_path(session);
     let baseline = crate::health::load(&baseline_path).map_err(|e| {
         MigrateError::GateBlocked(format!(
@@ -1331,12 +1332,18 @@ fn require_current_snapshot(session: &CutoverWizardSession) -> Result<()> {
     }
     let raw = std::fs::read(snapshot_completion_path(session)).map_err(|_| MigrateError::GateBlocked("snapshot has no completion record; take a fresh Cold DB snapshot".into()))?;
     let completion: SnapshotCompletion = serde_json::from_slice(&raw)?;
+    if completion.inventory.schema_version != 1 {
+        return Err(MigrateError::GateBlocked("this cold snapshot has no complete content inventory; take a fresh Cold DB snapshot before promoting".into()));
+    }
     if completion.schema_version != 1 || completion.session_created_at != session.created_at
         || Some(completion.stopped_at) != last_completed_at(session, WizardStepId::StopProductionServices)
         || completion.production_root != crate::safety_io::normalized(&session.production_root)? {
         return Err(MigrateError::GateBlocked("cold snapshot belongs to another session, source, or maintenance window".into()));
     }
     completion.inventory.verify(&session.work_root.join("mysql-data-recovery"))?;
+    completion.inventory.verify(&session.production_root.join("mysql/data")).map_err(|e| {
+        MigrateError::GateBlocked(format!("production data changed since the cold snapshot ({e}); promote refused to preserve newer writes. Start a new maintenance window and take a fresh Cold DB snapshot"))
+    })?;
     Ok(())
 }
 
@@ -1390,6 +1397,9 @@ fn run_cold_db_snapshot(
         });
     }
     require_reads(reads_ok, "Cold DB snapshot")?;
+    if let Some(problem) = crate::mariadb_update::inventory::external_tablespace_blocker(&session.production_root) {
+        return Err(MigrateError::GateBlocked(problem));
+    }
     if needs_upgrade_shutdown(session) { require_shutdown_proof(session)?; }
     let completion_path = snapshot_completion_path(session);
     if completion_path.exists() { std::fs::remove_file(&completion_path)?; }
@@ -1421,9 +1431,10 @@ fn run_cold_db_snapshot(
         stopped_at: last_completed_at(session, WizardStepId::StopProductionServices)
             .ok_or_else(|| MigrateError::GateBlocked("no live production stop".into()))?,
         production_root: crate::safety_io::normalized(&session.production_root)?,
-        inventory: crate::file_inventory::FileInventory::capture_for_cold_snapshot(&dest)?,
+        inventory: crate::file_inventory::FileInventory::capture(&dest)?,
     };
-    if completion.inventory.files.is_empty() { return Err(MigrateError::GateBlocked("cold snapshot contains no files".into())); }
+    if completion.inventory.files.is_empty() && completion.inventory.total_file_count == 0 { return Err(MigrateError::GateBlocked("cold snapshot contains no files".into())); }
+    completion.inventory.verify(&source).map_err(|e| MigrateError::GateBlocked(format!("production changed during the cold snapshot ({e}); no completion record was saved")))?;
     crate::safety_io::atomic_write(&completion_path, &serde_json::to_vec_pretty(&completion)?)?;
     Ok(StepRunReport {
         step: WizardStepId::ColdDbSnapshot,
@@ -1965,6 +1976,8 @@ mod tests {
         let data = session.work_root.join("mysql-data-recovery");
         std::fs::create_dir_all(&data).unwrap();
         std::fs::write(data.join("ibdata1"), "synthetic database").unwrap();
+        std::fs::create_dir_all(data.join("shop")).unwrap();
+        std::fs::write(data.join("shop/orders.ibd"), "synthetic database").unwrap();
         let stopped = Utc::now();
         for step in [WizardStepId::StopProductionServices, WizardStepId::ColdDbSnapshot] {
             session.history.push(crate::cutover_wizard::session::StepRecord { step, outcome: StepOutcome::Completed, at: stopped, summary: String::new(), report_path: None });
@@ -1972,15 +1985,27 @@ mod tests {
         let completion = SnapshotCompletion {
             schema_version: 1, session_created_at: session.created_at, stopped_at: stopped,
             production_root: crate::safety_io::normalized(&session.production_root).unwrap(),
-            inventory: crate::file_inventory::FileInventory::capture_for_cold_snapshot(&data).unwrap(),
+            inventory: crate::file_inventory::FileInventory::capture(&data).unwrap(),
         };
         crate::safety_io::atomic_write(&snapshot_completion_path(&session), &serde_json::to_vec(&completion).unwrap()).unwrap();
+        let live = session.production_root.join("mysql/data");
+        std::fs::create_dir_all(&live).unwrap();
+        std::fs::copy(data.join("ibdata1"), live.join("ibdata1")).unwrap();
+        std::fs::create_dir_all(live.join("shop")).unwrap();
+        std::fs::copy(data.join("shop/orders.ibd"), live.join("shop/orders.ibd")).unwrap();
         require_current_snapshot(&session).unwrap();
+        // Same-sized writes must be detected, including files the old
+        // tiered snapshot inventory did not hash.
+        std::fs::write(live.join("shop/orders.ibd"), "newer database row").unwrap();
+        let error = require_current_snapshot(&session).unwrap_err().to_string();
+        assert!(error.contains("newer writes"), "{error}");
+        std::fs::copy(data.join("shop/orders.ibd"), live.join("shop/orders.ibd")).unwrap();
         session.created_at += chrono::Duration::seconds(1);
         assert!(require_current_snapshot(&session).is_err());
         session.created_at -= chrono::Duration::seconds(1);
         session.history.retain(|r| r.step != WizardStepId::ColdDbSnapshot);
         assert!(require_current_snapshot(&session).is_err());
+        std::fs::remove_dir_all(&session.production_root).unwrap();
         std::fs::remove_dir_all(&session.work_root).unwrap();
     }
 

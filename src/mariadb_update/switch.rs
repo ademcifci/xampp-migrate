@@ -399,6 +399,9 @@ pub fn run_switch(opts: SwitchOptions) -> Result<SwitchReport> {
         )));
     }
     let (marker, inventory) = check_prepared(&work, &root, opts.version)?;
+    if let Some(problem) = super::inventory::external_tablespace_blocker(&root) {
+        return Err(MigrateError::GateBlocked(problem));
+    }
     if !control.running_state()? {
         return Err(MigrateError::GateBlocked(format!("MariaDB isn't running ({}); start it so it can be backed up and shut down cleanly", control.describe())));
     }
@@ -633,9 +636,9 @@ fn rollback_with(journal: &mut SwitchJournal, work: &Path, control: &dyn DbContr
     // The second rename may have completed before its journal write.
     if mysql.exists() && journal.previous_dir.exists() {
         let failed = root.join(format!("{FAILED_PREFIX}{}-{}", journal.to_version, Utc::now().format("%Y%m%d-%H%M%S")));
-        component_swap::rename_with_retry(&mysql, &failed, RENAME_TIMEOUT)?;
-        journal.failed_dir = Some(failed);
+        journal.failed_dir = Some(failed.clone());
         journal.save(work)?;
+        component_swap::rename_with_retry(&mysql, &failed, RENAME_TIMEOUT)?;
     }
     if !mysql.exists() && journal.previous_dir.exists() {
         component_swap::rename_with_retry(&journal.previous_dir, &mysql, RENAME_TIMEOUT)?;
@@ -678,6 +681,17 @@ pub struct RollbackReport {
 enum DumpPlan {
     Dump,
     Skip(String),
+}
+
+fn rollback_dump_plan(dump_first: bool, journal: &SwitchJournal, running: bool) -> Result<DumpPlan> {
+    // A retry after the first rollback rename cannot start the new server:
+    // its data is already preserved in failed_dir. Keep that folder and
+    // finish restoring the old server instead of demanding an impossible dump.
+    if journal.failed_dir.as_ref().is_some_and(|p| p.is_dir())
+        && (!journal.xampp_root.join("mysql").exists() || !journal.previous_dir.exists()) {
+        return Ok(DumpPlan::Skip("Rollback had already moved the new server aside; its database files are retained in the recorded failed folder. Preserve that folder to recover writes made since the switch".into()));
+    }
+    plan_dump(dump_first, journal.step, running)
 }
 
 /// With `dump_first`, a dump is made whenever the new server may have taken
@@ -729,7 +743,7 @@ pub fn rollback(
     with_rollback_journal(&root, &work, |mut journal| {
         let control = db_control(&root, typed_root, allow_production_writes, root_password)?;
         let (mut dump, mut dump_for_old_version, mut no_dump_reason) = (None, None, None);
-        match plan_dump(dump_first, journal.step, control.running_state()?)? {
+        match rollback_dump_plan(dump_first, &journal, control.running_state()?)? {
             DumpPlan::Dump => {
                 crate::jobs::report_progress(
                     "Dumping every database from the new MariaDB before rolling back",

@@ -2135,7 +2135,7 @@ async function testComponentChooserAndPhpMyAdmin(browser) {
 async function phpMyAdminLifecycleMock(cmd, args, state) {
   const journal = (step) => ({ step, from_version: "5.2.1", to_version: "5.2.3", message: null });
   switch (cmd) {
-    case "get_settings": return { work_root: "D:\\fixture-work", xampp_root: "D:\\fixture", staged_version: "8.2.12", rollback_root: "", backup_databases: [], backup_exclude_databases: [], service_backup_names: [] };
+    case "get_settings": return { work_root: "D:\\fixture-work", xampp_root: state.noSavedRoot ? null : "D:\\fixture", staged_version: "8.2.12", rollback_root: "", backup_databases: [], backup_exclude_databases: [], service_backup_names: [] };
     case "autopilot_get_run":
       return null;
     case "php_update_status":
@@ -2143,7 +2143,9 @@ async function phpMyAdminLifecycleMock(cmd, args, state) {
     case "cutover_wizard_list_steps": return [];
     case "plugin:event|listen": if (args.event === "job-progress") state.progressHandler = args.handler; return 1;
     case "component_versions": return { php: "8.2.12", mariadb: "10.4.32", phpmyadmin: "5.2.1" };
-    case "phpmyadmin_storage_repair_status": return state.repairPending ? { version: "5.2.3", step: "repairing", backup_dir: "D:\\fixture-work\\phpmyadmin-storage-backups\\fixture" } : null;
+    case "phpmyadmin_storage_repair_status":
+      if (state.failRepairStatus) throw "storage repair journal is unreadable";
+      return state.repairPending ? { version: "5.2.3", step: "repairing", backup_dir: "D:\\fixture-work\\phpmyadmin-storage-backups\\fixture" } : null;
     case "phpmyadmin_storage_repair_plan": return { control_user: "fixture-control", database: "fixture-storage", host: "127.0.0.1", port: 3319 };
     case "phpmyadmin_schema_review":
       if (state.failSchemaReview) throw "verified schema comparison unavailable";
@@ -2159,7 +2161,9 @@ async function phpMyAdminLifecycleMock(cmd, args, state) {
       if (state.repairCorrupt && !args.allowOfflineRepair) return { permissions_granted: false, needs_privilege_repair: true, backup_dir: null, storage: null, message: "Approve backup/offline repair to continue." };
       state.repairPending = false; state.storageDenied = false;
       return { permissions_granted: true, needs_privilege_repair: false, backup_dir: args.allowOfflineRepair ? "D:\\fixture-work\\backup" : null, storage: { storage_passed: true }, message: "Scoped permissions applied and storage rechecked." };
-    case "phpmyadmin_status": return { xampp_root: "D:\\fixture", installed_version: state.journal?.step === "switched" ? "5.2.3" : "5.2.1", journal: state.journal ?? null, ready_versions: state.ready ? ["5.2.3"] : [], ready_warnings: state.ready ? ["Review the configuration findings."] : [], previous_dir: state.journal ? "D:\\fixture\\phpMyAdmin-previous-fixture" : null, error: state.corrupt ? "recovery journal unreadable" : null };
+    case "phpmyadmin_status":
+      if (state.failPmaStatus) throw "phpMyAdmin pins are unreadable";
+      return { xampp_root: "D:\\fixture", installed_version: state.journal?.step === "switched" ? "5.2.3" : "5.2.1", journal: state.journal ?? null, ready_versions: state.ready ? ["5.2.3"] : [], ready_warnings: state.ready ? ["Review the configuration findings."] : [], previous_dir: state.journal ? "D:\\fixture\\phpMyAdmin-previous-fixture" : null, error: state.corrupt ? "recovery journal unreadable" : null };
     case "phpmyadmin_check": return { installed_version: "5.2.1", website_php: "8.2.12", latest_compatible_version: "5.2.3", metadata_recorded: "2026-10-31", configuration_supported: true, configuration: null, findings: state.longPage ? Array.from({ length: 35 }, (_, i) => ({ level: "warning", message: `Review finding ${i}: configuration details for this installation.` })) : [] };
     case "phpmyadmin_list_releases": return { recorded: "2026-10-31", releases: [{ version: "5.2.3", php_versions: ">=7.2,<8.4", mysql_versions: ">=5.5", date: "2025-10-08", pinned: true }] };
     case "phpmyadmin_prepare":
@@ -2346,6 +2350,19 @@ async function testPhpMyAdminStorageRepair(browser) {
     window.__mockState.lastRecover.typedPath === "D:\\fixture" && window.__mockState.lastRecover.password === "recover-fixture-pass")
     && await recovery.inputValue("#phpmyadmin-repair-password") === "");
   await recovery.close();
+  for (const flags of [{ repairPending: true, failPmaStatus: true }, { repairPending: true, noSavedRoot: true }]) {
+    const launch = await browser.newPage();
+    await withMockedTauri(launch, phpMyAdminLifecycleMock, flags);
+    await launch.goto(BASE_URL, { waitUntil: "networkidle" });
+    check(`storage repair launch discovery survives ${flags.noSavedRoot ? "cleared settings" : "unreadable phpMyAdmin state"}`, await launch.evaluate(() =>
+      window.__invokeLog.some(c => c.cmd === "plugin:dialog|message" && c.args?.title === "Finish the storage repair?")));
+    await launch.close();
+  }
+  const unreadable = await browser.newPage();
+  await withMockedTauri(unreadable, phpMyAdminLifecycleMock, { failRepairStatus: true, failPmaStatus: true });
+  await unreadable.goto(BASE_URL, { waitUntil: "networkidle" });
+  check("unreadable storage recovery evidence stays visible on launch", (await unreadable.textContent("#app-global-error")).includes("MariaDB may be stopped"));
+  await unreadable.close();
 }
 
 async function testPhpMyAdminLifecycle(browser) {

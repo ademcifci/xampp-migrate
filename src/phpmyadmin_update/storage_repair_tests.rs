@@ -381,3 +381,74 @@ fn recovery_of_a_database_started_by_hand_only_closes_the_record() {
     assert!(j.step == Step::Abandoned);
     std::fs::remove_dir_all(work).unwrap();
 }
+
+#[test]
+fn recovery_refuses_newer_database_writes_before_restoring_any_file() {
+    for change in ["changed", "new", "missing", "temporary"] {
+        let (work, mut journal, mut fake) = fixture();
+        let data = work.join("live-data");
+        std::fs::create_dir_all(data.join("mysql")).unwrap();
+        std::fs::write(data.join("mysql/db.MAD"), b"original database bytes").unwrap();
+        std::fs::write(data.join("ibdata1"), b"original rows").unwrap();
+        journal.inventory = Some(FileInventory::capture(&data).unwrap());
+        let backup = journal.backup_dir.join("data");
+        std::fs::create_dir_all(backup.join("mysql")).unwrap();
+        std::fs::copy(data.join("mysql/db.MAD"), backup.join("mysql/db.MAD")).unwrap();
+        std::fs::copy(data.join("ibdata1"), backup.join("ibdata1")).unwrap();
+        journal.step = Step::Repairing;
+        fake.down = true;
+        std::fs::write(data.join("mysql/db.MAD"), b"partial repair to preserve").unwrap();
+        match change {
+            "changed" => std::fs::write(data.join("ibdata1"), b"new customer orders").unwrap(),
+            "new" => { std::fs::create_dir_all(data.join("newdb")).unwrap(); std::fs::write(data.join("newdb/t.ibd"), b"new table").unwrap(); },
+            "missing" => std::fs::remove_file(data.join("ibdata1")).unwrap(),
+            _ => std::fs::write(data.join("mysql/db.TMD"), b"repair temporary").unwrap(),
+        }
+        let before = FileInventory::capture(&data).unwrap();
+        let error = recover_with(&work, &mut journal, &mut fake, &data).err().unwrap().to_string();
+        assert!(error.contains("could lose newer writes"), "{change}: {error}");
+        before.verify(&data).unwrap();
+        assert!(fake.events.is_empty() && fake.down);
+        std::fs::remove_dir_all(work).unwrap();
+    }
+}
+
+#[test]
+fn recovery_preserves_the_partial_repair_before_restoring_the_privilege_table() {
+    let (work, mut journal, mut fake) = fixture();
+    let data = work.join("live-data");
+    std::fs::create_dir_all(data.join("mysql")).unwrap();
+    std::fs::write(data.join("mysql/db.MAD"), b"original database bytes").unwrap();
+    fake.fail = Some("repair");
+    offline_repair(&work, &mut journal, &mut fake).unwrap_err();
+    std::fs::write(data.join("mysql/db.MAD"), b"partial repair").unwrap();
+    recover_with(&work, &mut journal, &mut fake, &data).unwrap();
+    assert_eq!(std::fs::read(journal.backup_dir.join("recovery-displaced/mysql/db.MAD")).unwrap(), b"partial repair");
+    std::fs::remove_dir_all(work).unwrap();
+}
+
+#[test]
+fn resuming_a_repair_never_stops_a_database_started_since_the_backup() {
+    let (work, mut journal, mut fake) = fixture();
+    fake.fail = Some("repair");
+    offline_repair(&work, &mut journal, &mut fake).unwrap_err();
+    fake.down = false;
+    fake.fail = None;
+    fake.events.clear();
+    let error = offline_repair(&work, &mut journal, &mut fake).unwrap_err().to_string();
+    assert!(error.contains("ran again"), "{error}");
+    assert!(fake.events.is_empty() && !fake.down);
+    std::fs::remove_dir_all(work).unwrap();
+}
+
+#[test]
+fn launch_discovers_repairs_without_saved_install_settings_and_reports_corrupt_evidence() {
+    let (work, mut journal, _) = fixture();
+    journal.step = Step::Stopping;
+    crate::component_swap::save_journal(&work.join(JOURNAL), &journal).unwrap();
+    assert!(recovery_status_in(&work).unwrap().is_some());
+    std::fs::write(work.join(JOURNAL), b"corrupt").unwrap();
+    let error = recovery_status_in(&work).err().unwrap().to_string();
+    assert!(error.contains("MariaDB may be stopped"), "{error}");
+    std::fs::remove_dir_all(work).unwrap();
+}

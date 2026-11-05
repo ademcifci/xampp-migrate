@@ -118,6 +118,20 @@ pub fn recovery_status(root: &Path, work: &Path) -> Result<Option<RecoveryStatus
     }))
 }
 
+/// Launch discovery must follow the repair's recorded install, even if the
+/// user cleared or changed the XAMPP setting after the failure.
+pub fn recovery_status_in(work: &Path) -> Result<Option<RecoveryStatus>> {
+    let path = super::artifact::work_path(work, JOURNAL)?;
+    let raw = match std::fs::read(path) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    let journal: Journal = serde_json::from_slice(&raw)
+        .map_err(|_| blocked("storage repair journal is unreadable; MariaDB may be stopped. Preserve the journal and database backup"))?;
+    recovery_status(&journal.xampp_root, work)
+}
+
 // The request never implements Debug and is never written to a report.
 #[derive(Serialize)]
 pub(crate) struct Request<'a> {
@@ -206,7 +220,7 @@ pub fn status(root: &Path, work: &Path) -> Result<Option<Journal>> {
         ));
     }
     let parent = super::artifact::work_path(work, "phpmyadmin-storage-backups")?;
-    if journal.backup_dir.parent() != Some(parent.as_path())
+    if journal.backup_dir.parent().map(crate::safety_io::normalized).transpose()? != Some(crate::safety_io::normalized(&parent)?)
         || !journal
             .backup_dir
             .file_name()
@@ -438,7 +452,30 @@ pub fn recover_stopped(options: RecoverOptions<'_>) -> Result<RecoverReport> {
     if runtime.service.is_none() {
         return Err(blocked("recovery needs MariaDB registered as a Windows service for this XAMPP folder; nothing was changed"));
     }
-    recover_with(work, &mut journal, &mut runtime, &root.join("mysql/data"))
+    crate::jobs::uncancellable(|| recover_with(work, &mut journal, &mut runtime, &root.join("mysql/data")))
+}
+
+/// Only aria_chk's documented targets may differ from the cold backup.
+/// Check the entire live tree before restoring anything: a server started
+/// outside the app may have committed writes to unrelated tables.
+fn require_unchanged_unrepaired_data(inventory: &FileInventory, data: &Path) -> Result<()> {
+    let live = FileInventory::capture(data)?;
+    let repair_target = |path: &Path| {
+        let key = path.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
+        matches!(key.as_str(), "mysql/db.mad" | "mysql/db.mai")
+            || (!key.contains('/') && key.starts_with("aria_log"))
+    };
+    let stable = |files: &[crate::file_inventory::InventoryEntry]| {
+        files.iter().filter(|e| !repair_target(&e.path))
+            .map(|e| (e.path.clone(), (e.bytes, e.sha256.clone())))
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    let known: std::collections::BTreeSet<_> = inventory.files.iter().map(|e| &e.path).collect();
+    if inventory.schema_version != 1 || stable(&inventory.files) != stable(&live.files)
+        || live.files.iter().any(|e| !known.contains(&e.path)) {
+        return Err(blocked("database files outside the mysql.db repair changed or appeared since the backup; MariaDB may have run again. Nothing was restored or repaired. Preserve the live data and backup for manual recovery; restoring this backup could lose newer writes"));
+    }
+    Ok(())
 }
 
 fn recover_with(work: &Path, journal: &mut Journal, runtime: &mut impl Runtime, data: &Path) -> Result<RecoverReport> {
@@ -471,10 +508,31 @@ fn recover_with(work: &Path, journal: &mut Journal, runtime: &mut impl Runtime, 
         let inventory = journal.inventory.as_ref().ok_or_else(|| blocked("the repair's backup inventory is missing; nothing was changed"))?;
         let backup = journal.backup_dir.join("data");
         inventory.verify(&backup).map_err(|e| blocked(&format!("the repair's backup doesn't match its inventory ({e}); nothing was changed")))?;
+        require_unchanged_unrepaired_data(inventory, data)?;
         for entry in &inventory.files {
             let live = data.join(&entry.path);
-            let same = live.is_file() && crate::hash::sha256_file(&live).is_ok_and(|h| h == entry.sha256);
+            let same = match std::fs::metadata(&live) {
+                Ok(_) => crate::hash::sha256_file(&live)? == entry.sha256,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+                Err(e) => return Err(e.into()),
+            };
             if !same {
+                if !runtime.stopped()? {
+                    return Err(blocked("MariaDB restarted during recovery; no further files were restored. Stop it and inspect the retained backup before retrying"));
+                }
+                // Preserve the first live version, including a partial repair,
+                // before overwriting. Retries never replace that evidence.
+                let displaced = journal.backup_dir.join("recovery-displaced").join(&entry.path);
+                if live.exists() && !displaced.exists() {
+                    std::fs::create_dir_all(displaced.parent().ok_or_else(|| blocked("invalid recovery path"))?)?;
+                    let temporary = displaced.with_extension(format!("preserve-{:016x}.tmp", rand::random::<u64>()));
+                    std::fs::copy(&live, &temporary)?;
+                    if crate::hash::sha256_file(&temporary)? != crate::hash::sha256_file(&live)? {
+                        return Err(blocked("couldn't preserve the live repair file; MariaDB is still stopped and nothing was restored"));
+                    }
+                    std::fs::OpenOptions::new().write(true).open(&temporary)?.sync_all()?;
+                    crate::safety_io::replace_with_retry(&temporary, &displaced)?;
+                }
                 if let Some(parent) = live.parent() {
                     std::fs::create_dir_all(parent)?;
                 }
@@ -501,6 +559,7 @@ fn recover_with(work: &Path, journal: &mut Journal, runtime: &mut impl Runtime, 
 }
 
 trait Runtime {
+    fn data_dir(&self) -> Option<PathBuf> { None }
     fn binding(&self) -> Result<String>;
     fn stopped(&mut self) -> Result<bool>;
     /// The install's MariaDB service reports STOPPED. Used after a stop that
@@ -586,6 +645,17 @@ fn stop_and_back_up(work: &Path, journal: &mut Journal, runtime: &mut impl Runti
         crate::component_swap::save_journal(&super::artifact::work_path(work, JOURNAL)?, j)
     };
     {
+        if journal.step >= Step::BackedUp {
+            if !runtime.stopped()? {
+                return Err(blocked("MariaDB ran again after the repair backup; resume refused without stopping it. Use storage recovery to close the record while it is running, or preserve the live data for manual recovery"));
+            }
+            let inventory = journal.inventory.as_ref().ok_or_else(|| blocked("verified backup is missing"))?;
+            // The production runtime supplies the live datadir. Fake runtimes
+            // can omit it when they never write database files.
+            if let Some(data) = runtime.data_dir() {
+                require_unchanged_unrepaired_data(inventory, &data)?;
+            }
+        }
         if journal.step < Step::Stopped {
             journal.step = Step::Stopping;
             save(journal)?;
@@ -627,8 +697,12 @@ fn stop_and_back_up(work: &Path, journal: &mut Journal, runtime: &mut impl Runti
                 "database restarted before offline repair; backup retained",
             ));
         }
+        let previous = journal.step;
         journal.step = Step::Repairing;
-        save(journal)?;
+        if let Err(error) = save(journal) {
+            journal.step = previous;
+            return Err(error);
+        }
     }
     Ok(())
 }
@@ -777,6 +851,7 @@ impl<'a, 'b> RealRuntime<'a, 'b> {
 }
 
 impl Runtime for RealRuntime<'_, '_> {
+    fn data_dir(&self) -> Option<PathBuf> { Some(self.root.join("mysql/data")) }
     fn binding(&self) -> Result<String> {
         let mut hashes = vec![];
         for path in [

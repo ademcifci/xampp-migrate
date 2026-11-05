@@ -1827,6 +1827,7 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                             .xampp_root
                             .clone()
                             .ok_or_else(|| anyhow::anyhow!("pass --xampp-root <test instance folder>"))?;
+                        xampp_toolbox::php_update::test_instance::require_genuine(&root)?;
                         let apache = InstanceApache::for_root(&root)
                             .ok_or_else(|| anyhow::anyhow!("{} isn't a test instance", root.display()))?;
                         if matches!(command, TestInstanceCommands::Start) {

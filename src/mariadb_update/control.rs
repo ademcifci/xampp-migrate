@@ -278,11 +278,21 @@ impl DbControl for ServiceMariaDb {
         let all = crate::discover::list_services_via_sc().map_err(|e| {
             MigrateError::GateBlocked(format!("couldn't read the state of the {} service ({e}); nothing was changed", self.name))
         })?;
-        Ok(all.into_iter().find(|s| s.name == self.name).is_some_and(|s| s.state.eq_ignore_ascii_case("running")))
+        checked_service_running(&all, &self.name)
     }
 
     fn describe(&self) -> String {
         format!("Windows service {}", self.name)
+    }
+}
+
+fn checked_service_running(services: &[crate::discover::ServiceInfo], name: &str) -> Result<bool> {
+    let service = services.iter().find(|s| s.name == name)
+        .ok_or_else(|| MigrateError::GateBlocked(format!("MariaDB service {name} disappeared; its stopped state could not be confirmed")))?;
+    match service.state.to_ascii_lowercase().as_str() {
+        "running" => Ok(true),
+        "stopped" => Ok(false),
+        state => Err(MigrateError::GateBlocked(format!("MariaDB service {name} is {state}; wait for RUNNING or STOPPED before retrying"))),
     }
 }
 
@@ -300,6 +310,19 @@ pub fn for_install(root: &Path) -> Result<Box<dyn DbControl>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pending_missing_or_unknown_service_is_never_treated_as_stopped() {
+        for state in ["start pending", "stop pending", "paused", "unknown", "START_PENDING"] {
+            let services = [crate::discover::ServiceInfo { name: "mysql".into(), state: state.into(), image_path: String::new() }];
+            assert!(checked_service_running(&services, "mysql").is_err(), "{state}");
+        }
+        assert!(checked_service_running(&[], "mysql").is_err());
+        for (state, running) in [("running", true), ("stopped", false)] {
+            let services = [crate::discover::ServiceInfo { name: "mysql".into(), state: state.into(), image_path: String::new() }];
+            assert_eq!(checked_service_running(&services, "mysql").unwrap(), running);
+        }
+    }
 
     const STOCK: &str = "[client]\n# password = your_password\nport=3306\nsocket=\"D:/xampp/mysql/mysql.sock\"\n\n\
         [mysqld]\nport= 3306\nsocket=\"D:/xampp/mysql/mysql.sock\"\nbasedir=\"D:/xampp/mysql\"\ntmpdir=\"D:/xampp/tmp\"\n\

@@ -278,6 +278,9 @@ impl CheckReport {
     }
 
     fn check_data(&mut self, root: &Path) {
+        if let Some(problem) = external_tablespace_blocker(root) {
+            self.add(Level::Blocker, problem);
+        }
         let path = root.join("mysql").join("data");
         if !path.is_dir() {
             self.add(Level::Blocker, "mysql\\data is missing.");
@@ -447,9 +450,26 @@ fn defaults_file(command: &str) -> Option<PathBuf> {
 /// upgrade's cold snapshot) leaves those files out, and the new version
 /// upgrades them in place. A missing my.ini is reported elsewhere.
 pub fn data_outside_datadir(root: &Path) -> Vec<String> {
-    std::fs::read_to_string(root.join("mysql").join("bin").join("my.ini"))
+    let mut outside = std::fs::read_to_string(root.join("mysql").join("bin").join("my.ini"))
         .map(|text| data_dirs_outside(&parse_server_options(&text).options, root))
-        .unwrap_or_default()
+        .unwrap_or_default();
+    if let Some(problem) = external_tablespace_blocker(root) { outside.push(problem); }
+    outside
+}
+
+pub(crate) fn external_tablespace_blocker(root: &Path) -> Option<String> {
+    let data = root.join("mysql/data");
+    if !data.exists() { return None; }
+    for entry in walkdir::WalkDir::new(&data).min_depth(1) {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(e) => return Some(format!("couldn't inspect database files for external tablespaces ({e}); nothing was changed")),
+        };
+        if entry.path().extension().is_some_and(|ext| ext.eq_ignore_ascii_case("isl")) {
+            return Some(format!("{} references an external InnoDB tablespace (DATA DIRECTORY). A data-folder copy cannot preserve it for rollback; upgrade this layout manually", entry.path().display()));
+        }
+    }
+    None
 }
 
 fn data_dirs_outside(options: &[(String, String)], root: &Path) -> Vec<String> {

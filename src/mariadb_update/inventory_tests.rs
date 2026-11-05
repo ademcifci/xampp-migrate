@@ -1,5 +1,13 @@
 use super::*;
 
+#[test]
+fn external_innodb_tablespace_links_block_both_upgrade_modes() {
+    let f = Fixture::new();
+    std::fs::write(f.root.join("mysql/data/wp/orders.ISL"), b"E:/external/orders.ibd").unwrap();
+    assert!(external_tablespace_blocker(&f.root).unwrap().contains("DATA DIRECTORY"));
+    assert!(data_outside_datadir(&f.root).iter().any(|p| p.contains("orders.ISL")));
+}
+
 const BANNER: &str = r"X:\xampp\mysql\bin\mysqld.exe  Ver 10.4.32-MariaDB for Win64 on AMD64 (mariadb.org binary distribution)";
 
 struct Fixture {

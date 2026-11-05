@@ -646,9 +646,9 @@ fn rollback_steps(journal: &mut SwitchJournal, work_root: &Path, control: &dyn A
             journal.to_version,
             Utc::now().format("%Y%m%d-%H%M%S")
         ));
-        crate::component_swap::rename_with_retry(&php, &failed, RENAME_TIMEOUT)?;
-        journal.failed_dir = Some(failed);
+        journal.failed_dir = Some(failed.clone());
         journal.save(work_root)?;
+        crate::component_swap::rename_with_retry(&php, &failed, RENAME_TIMEOUT)?;
     }
     if !php.exists() && journal.previous_dir.exists() {
         crate::component_swap::rename_with_retry(&journal.previous_dir, &php, RENAME_TIMEOUT)?;

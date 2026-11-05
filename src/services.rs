@@ -370,15 +370,7 @@ fn executable_under_root(executable: &str, root: &Path) -> bool {
 pub(crate) fn path_is_strictly_under_root(child: &Path, root: &Path) -> Result<bool> {
     let child = crate::safety_io::normalized(child)?;
     let root = crate::safety_io::normalized(root)?;
-    if child == root {
-        return Ok(true);
-    }
-    let prefix = format!(
-        "{}{}",
-        root.to_string_lossy(),
-        std::path::MAIN_SEPARATOR
-    );
-    Ok(child.to_string_lossy().starts_with(prefix.as_str()))
+    Ok(child.starts_with(root))
 }
 
 /// (PID, executable) of every process whose executable is under `root`.
@@ -480,10 +472,11 @@ pub fn cutover_mysqld_block_reason(work_root: &Path, production_root: &Path) -> 
         Ok(p) => p,
         Err(e) => return Some(e.to_string()),
     };
-    if processes.is_empty() {
-        return None;
-    }
-    for p in &processes {
+    cutover_block_from(&processes, work_root, production_root)
+}
+
+fn cutover_block_from(processes: &[MysqldProcess], work_root: &Path, production_root: &Path) -> Option<String> {
+    for p in processes {
         if executable_under_root(&p.executable_path, production_root) {
             return Some(format!(
                 "production MariaDB is still running (PID {}, {})",
@@ -492,7 +485,7 @@ pub fn cutover_mysqld_block_reason(work_root: &Path, production_root: &Path) -> 
             ));
         }
     }
-    for p in &processes {
+    for p in processes {
         if executable_under_root(&p.executable_path, work_root) {
             return Some(format!(
                 "the isolated test MariaDB under the work folder is still running (PID {})",
@@ -500,7 +493,7 @@ pub fn cutover_mysqld_block_reason(work_root: &Path, production_root: &Path) -> 
             ));
         }
     }
-    for p in &processes {
+    for p in processes {
         if p.executable_path.is_empty() {
             return Some(format!(
                 "mysqld.exe is still running (PID {}) but its path could not be read; stop every \
@@ -509,12 +502,7 @@ pub fn cutover_mysqld_block_reason(work_root: &Path, production_root: &Path) -> 
             ));
         }
     }
-    let p = &processes[0];
-    Some(format!(
-        "another mysqld.exe is still running (PID {}, {}); stop it before continuing",
-        p.pid,
-        p.executable_path
-    ))
+    None
 }
 
 /// Before a rollback's renames. Only a `mysqld.exe` running from the
@@ -666,6 +654,19 @@ pub fn wait_for_service_state_patiently(name: &str, want_running: bool, timeout:
 mod tests {
     use super::*;
     use crate::discover::ServiceInfo;
+
+    #[test]
+    fn cutover_ignores_foreign_servers_but_blocks_ours_and_unreadable_paths() {
+        let root = Path::new(r"D:\fixture-xampp");
+        let work = Path::new(r"D:\fixture-work");
+        let process = |path: &str| MysqldProcess { pid: 42, executable_path: path.into() };
+        assert!(cutover_block_from(&[process(r"C:\Program Files\MySQL\bin\mysqld.exe")], work, root).is_none());
+        for path in [r"D:\fixture-xampp\mysql\bin\mysqld.exe", r"D:\fixture-work\test\bin\mysqld.exe", ""] {
+            assert!(cutover_block_from(&[process(path)], work, root).is_some(), "{path}");
+        }
+        assert!(path_is_strictly_under_root(Path::new(r"D:\fixture-xampp\php\php.exe"), Path::new(r"D:\")).unwrap());
+        assert!(!path_is_strictly_under_root(Path::new(r"D:\fixture-xampp-other\php.exe"), root).unwrap());
+    }
 
     #[test]
     fn only_programs_the_services_stop_are_left_out_before_the_stop() {

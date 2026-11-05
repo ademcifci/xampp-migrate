@@ -215,7 +215,7 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
 /// Antivirus or the search indexer can hold the target open for a moment,
 /// and replacing it fails until they let go. A journal write giving up on
 /// that would stop a switch half-way for nothing.
-fn replace_with_retry(from: &Path, to: &Path) -> io::Result<()> {
+pub(crate) fn replace_with_retry(from: &Path, to: &Path) -> io::Result<()> {
     // About three seconds; tests that hold a file to make writes fail don't
     // wait that long each time.
     const ATTEMPTS: u32 = if cfg!(test) { 5 } else { 30 };
