@@ -81,14 +81,25 @@ try {
         $engine = $root->query("SHOW TABLE STATUS FROM mysql LIKE 'db'")->fetch_assoc();
         $check = $root->query('CHECK TABLE mysql.db');
         $healthy = false;
+        $failed = false;
+        $corrupt = false;
+        $upgrade = false;
         while ($row = $check->fetch_assoc()) {
             if ($row['Msg_type'] === 'status' && $row['Msg_text'] === 'OK') { $healthy = true; }
-            if ($row['Msg_type'] === 'error') { $healthy = false; break; }
+            // Consume every row: a later upgrade/error must override an OK
+            // or corruption row. Only the server's explicit corruption
+            // result authorizes the separately approved offline repair.
+            if ($row['Msg_type'] === 'error') { $failed = true; }
+            if ($row['Msg_type'] === 'error' && strcasecmp(trim($row['Msg_text']), 'Corrupt') === 0) { $corrupt = true; }
+            if (preg_match('/upgrade|rebuild|\brepair\s+table\b/i', $row['Msg_text'])) { $upgrade = true; }
         }
         $check->free();
-        if (!$healthy) {
-            $reply['state'] = strcasecmp($engine['Engine'] ?? '', 'Aria') === 0
-                ? 'privilege_table_corrupt' : 'unsupported_privilege_engine';
+        if ($upgrade) {
+            $reply['state'] = 'privilege_table_upgrade_required';
+        } elseif (!$healthy || $failed) {
+            $reply['state'] = !$corrupt ? 'privilege_table_unverified'
+                : (strcasecmp($engine['Engine'] ?? '', 'Aria') === 0
+                    ? 'privilege_table_corrupt' : 'unsupported_privilege_engine');
         } else {
             // Old MySQL/MariaDB GRANT can otherwise create a user after a
             // concurrent DROP USER. MySQL 8+ already disallows that behavior.

@@ -8,6 +8,7 @@ struct Fake {
     events: Vec<&'static str>,
     fail: Option<&'static str>,
     before_state: Option<Box<dyn FnMut()>>,
+    outcome: OfflineOutcome,
 }
 impl Fake {
     fn event(&mut self, name: &'static str) -> Result<()> {
@@ -48,9 +49,10 @@ impl Runtime for Fake {
         )?;
         Ok(FileInventory::capture(&destination.join("data"))?)
     }
-    fn repair(&mut self, _: &Path) -> Result<()> {
+    fn repair(&mut self, _: &Path) -> Result<OfflineOutcome> {
         assert!(self.down);
-        self.event("repair")
+        self.event("repair")?;
+        Ok(self.outcome)
     }
     fn start(&mut self) -> Result<()> {
         self.event("start")?;
@@ -75,6 +77,7 @@ fn fixture() -> (PathBuf, Journal, Fake) {
         backup_dir: work.join("phpmyadmin-storage-backups/0123456789abcdef"),
         inventory: None,
         runtime_binding: "fixture binding".into(),
+        offline_outcome: None,
     };
     (
         work,
@@ -85,6 +88,7 @@ fn fixture() -> (PathBuf, Journal, Fake) {
             events: vec![],
             fail: None,
             before_state: None,
+            outcome: OfflineOutcome::Repaired,
         },
     )
 }
@@ -99,6 +103,60 @@ fn backup_precedes_repair_and_startup_is_verified() {
         b"original database bytes"
     );
     assert!(status(&j.xampp_root, &work).unwrap().unwrap().step == Step::Complete);
+    std::fs::remove_dir_all(work).unwrap();
+}
+
+#[test]
+fn a_clean_offline_check_restarts_and_closes_without_claiming_repair() {
+    let (work, mut journal, mut fake) = fixture();
+    fake.outcome = OfflineOutcome::NoDamage;
+    assert_eq!(offline_repair(&work, &mut journal, &mut fake).unwrap(), OfflineOutcome::NoDamage);
+    assert!(journal.step == Step::Abandoned && !fake.down);
+    assert_eq!(fake.events, ["stop", "backup", "repair", "start", "health"]);
+    let saved = status(&journal.xampp_root, &work).unwrap().unwrap();
+    assert_eq!(saved.offline_outcome, Some(OfflineOutcome::NoDamage));
+    saved.inventory.as_ref().unwrap().verify(&saved.backup_dir.join("data")).unwrap();
+    ensure_no_pending(&work).unwrap();
+    std::fs::remove_dir_all(work).unwrap();
+}
+
+#[test]
+fn a_clean_check_outcome_survives_failed_start_or_health_and_resume_never_repairs_again() {
+    for failure in ["start", "health"] {
+        let (work, mut journal, mut fake) = fixture();
+        fake.outcome = OfflineOutcome::NoDamage;
+        fake.fail = Some(failure);
+        offline_repair(&work, &mut journal, &mut fake).unwrap_err();
+        let mut saved = status(&journal.xampp_root, &work).unwrap().unwrap();
+        assert!(saved.step == Step::Starting);
+        assert_eq!(saved.offline_outcome, Some(OfflineOutcome::NoDamage));
+        assert!(ensure_no_pending(&work).is_err());
+        fake.events.clear();
+        fake.fail = None;
+        assert_eq!(offline_repair(&work, &mut saved, &mut fake).unwrap(), OfflineOutcome::NoDamage);
+        assert!(!fake.events.contains(&"repair") && !fake.events.contains(&"stop") && !fake.events.contains(&"backup"));
+        assert!(saved.step == Step::Abandoned && !fake.down);
+        ensure_no_pending(&work).unwrap();
+        std::fs::remove_dir_all(work).unwrap();
+    }
+}
+
+#[test]
+fn legacy_starting_records_without_an_outcome_resume_without_repairing() {
+    let (work, mut journal, mut fake) = fixture();
+    fake.fail = Some("start");
+    offline_repair(&work, &mut journal, &mut fake).unwrap_err();
+    let path = work.join(JOURNAL);
+    let mut legacy = serde_json::to_value(&journal).unwrap();
+    legacy.as_object_mut().unwrap().remove("offline_outcome");
+    std::fs::write(&path, serde_json::to_vec(&legacy).unwrap()).unwrap();
+    let mut saved = status(&journal.xampp_root, &work).unwrap().unwrap();
+    assert_eq!(saved.offline_outcome, None);
+    fake.events.clear();
+    fake.fail = None;
+    assert_eq!(offline_repair(&work, &mut saved, &mut fake).unwrap(), OfflineOutcome::Repaired);
+    assert_eq!(fake.events, ["start", "health"]);
+    assert!(saved.step == Step::Complete);
     std::fs::remove_dir_all(work).unwrap();
 }
 
@@ -170,7 +228,7 @@ impl Runtime for Wrapped {
     fn service_stopped(&mut self) -> Result<bool> { self.inner.service_stopped() }
     fn stop(&mut self) -> Result<()> { self.inner.stop() }
     fn backup(&mut self, d: &Path) -> Result<FileInventory> { self.inner.backup(d) }
-    fn repair(&mut self, b: &Path) -> Result<()> { self.inner.repair(b) }
+    fn repair(&mut self, b: &Path) -> Result<OfflineOutcome> { self.inner.repair(b) }
     fn start(&mut self) -> Result<()> {
         if self.fail_start {
             self.inner.events.push("start");
@@ -359,7 +417,7 @@ fn an_unconfirmed_shutdown_says_so_instead_of_claiming_nothing_stopped() {
         fn service_stopped(&mut self) -> Result<bool> { Err(blocked("service list failed")) }
         fn stop(&mut self) -> Result<()> { self.0.stop()?; Err(blocked("MariaDB did not stop cleanly")) }
         fn backup(&mut self, d: &Path) -> Result<FileInventory> { self.0.backup(d) }
-        fn repair(&mut self, b: &Path) -> Result<()> { self.0.repair(b) }
+        fn repair(&mut self, b: &Path) -> Result<OfflineOutcome> { self.0.repair(b) }
         fn start(&mut self) -> Result<()> { self.0.start() }
         fn health(&mut self) -> Result<()> { self.0.health() }
     }
@@ -443,7 +501,7 @@ fn a_stop_that_finishes_late_restarts_without_repair_but_an_unresolved_stop_stay
             Ok(down)
         }
         fn backup(&mut self, path: &Path) -> Result<FileInventory> { self.inner.backup(path) }
-        fn repair(&mut self, path: &Path) -> Result<()> { self.inner.repair(path) }
+        fn repair(&mut self, path: &Path) -> Result<OfflineOutcome> { self.inner.repair(path) }
         fn start(&mut self) -> Result<()> { self.inner.start() }
         fn health(&mut self) -> Result<()> { self.inner.health() }
     }

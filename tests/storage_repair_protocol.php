@@ -60,6 +60,19 @@ if (getenv('XAMPP_STORAGE_PROTOCOL_FAKE') === '1') {
             }
             if ($sql === 'CHECK TABLE mysql.db') {
                 if ($scenario === 'check_denied') { throw new mysqli_sql_exception('raw check denied', 1142); }
+                $cases = [
+                    'upgrade' => [['Msg_type' => 'error', 'Msg_text' => 'Table upgrade required. Please do REPAIR TABLE mysql.db']],
+                    'rebuild' => [['Msg_type' => 'error', 'Msg_text' => 'Table rebuild required']],
+                    'unknown_check_error' => [['Msg_type' => 'error', 'Msg_text' => 'Unknown internal error']],
+                    'empty_check' => [],
+                    'ok_then_error' => [['Msg_type' => 'status', 'Msg_text' => 'OK'], ['Msg_type' => 'error', 'Msg_text' => 'Unknown internal error']],
+                    'error_then_ok' => [['Msg_type' => 'error', 'Msg_text' => 'Unknown internal error'], ['Msg_type' => 'status', 'Msg_text' => 'OK']],
+                    'corrupt_then_upgrade' => [['Msg_type' => 'error', 'Msg_text' => 'Corrupt'], ['Msg_type' => 'error', 'Msg_text' => 'Table upgrade required']],
+                    'upgrade_then_corrupt' => [['Msg_type' => 'error', 'Msg_text' => 'Table upgrade required'], ['Msg_type' => 'error', 'Msg_text' => 'Corrupt']],
+                    'upgrade_tool_advice' => [['Msg_type' => 'error', 'Msg_text' => 'Corrupt'], ['Msg_type' => 'note', 'Msg_text' => 'Please run mysql_upgrade']],
+                    'warning_only' => [['Msg_type' => 'warning', 'Msg_text' => 'Table is marked as crashed']],
+                ];
+                if (array_key_exists($scenario, $cases)) { return new ProtocolResult($cases[$scenario]); }
                 $damaged = in_array($scenario, ['corrupt', 'unsupported_engine', 'bad_control'], true);
                 return new ProtocolResult([['Msg_type' => $damaged ? 'error' : 'status', 'Msg_text' => $damaged ? 'Corrupt' : 'OK']]);
             }
@@ -94,6 +107,12 @@ $cases = [
     'missing_account' => 'control_account_unverified', 'system_database' => 'control_account_unverified',
     'unsupported_engine' => 'unsupported_privilege_engine', 'check_denied' => 'refused',
     'health' => 'healthy', 'shutdown' => 'shutdown', 'lost_shutdown' => 'shutdown_requested',
+    'upgrade' => 'privilege_table_upgrade_required', 'rebuild' => 'privilege_table_upgrade_required',
+    'unknown_check_error' => 'privilege_table_unverified', 'empty_check' => 'privilege_table_unverified',
+    'ok_then_error' => 'privilege_table_unverified', 'error_then_ok' => 'privilege_table_unverified',
+    'corrupt_then_upgrade' => 'privilege_table_upgrade_required', 'upgrade_then_corrupt' => 'privilege_table_upgrade_required',
+    'warning_only' => 'privilege_table_unverified',
+    'upgrade_tool_advice' => 'privilege_table_upgrade_required',
 ];
 foreach ($cases as $scenario => $expected) {
     $request = [

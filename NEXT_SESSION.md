@@ -56,6 +56,16 @@ include it with `scripts/check.ps1 -ProtocolPhp <php.exe>`. Validation is in
 the progress document. Storage S4/S12, other audit findings and actual
 vendor/service qualification remain open.
 
+The sixth batch was committed and pushed as `8c0390e`. The seventh addresses
+Storage S4: upgrade/rebuild and unverified table-check results refuse before
+offline repair; only explicit Aria corruption qualifies. A clean offline
+check saves NoDamage before startup, resumes failed startup without further
+repair, and closes with unresolved storage after verified health. No grant
+is attempted on that path; the UI keeps validation blocked. Older startup
+journals remain compatible. Regression evidence and validation are in the
+progress document. S12, partial storage items, other audit findings and VM
+qualification remain open.
+
 ## Status 2026-11-04: production-readiness review
 
 All five modes (full upgrade, PHP, MariaDB, phpMyAdmin, Local HTTPS/domains)

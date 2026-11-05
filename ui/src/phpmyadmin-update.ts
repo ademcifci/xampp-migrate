@@ -618,7 +618,9 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
       }
       $("phpmyadmin-storage-result").hidden = true;
       $("phpmyadmin-create-options").hidden = true;
-      $("phpmyadmin-status").textContent = result.needs_privilege_repair ? "Approve offline recovery and run repair again to continue." : "Storage repair finished. Runtime validation remains required.";
+      $("phpmyadmin-status").textContent = result.needs_privilege_repair ? "Approve offline recovery and run repair again to continue."
+        : result.storage?.storage_passed ? "Storage repair finished. Runtime validation remains required."
+          : "Storage remains unresolved. Review the repair result before continuing.";
     });
   });
   $("phpmyadmin-repair-recover").addEventListener("click", () => {

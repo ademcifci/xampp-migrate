@@ -2189,6 +2189,10 @@ async function phpMyAdminLifecycleMock(cmd, args, state) {
       window.__callbacks?.[state.progressHandler]?.({ event: "job-progress", id: 1, payload: "Applying storage repair; cancellation is now disabled" });
       while (state.holdRepair) await new Promise(r => setTimeout(r, 25));
       if (state.repairCorrupt && !args.allowOfflineRepair) return { permissions_granted: false, needs_privilege_repair: true, backup_dir: null, storage: null, message: "Approve backup/offline repair to continue." };
+      if (state.repairNoDamage) {
+        state.repairPending = false;
+        return { permissions_granted: false, needs_privilege_repair: false, backup_dir: "D:\\fixture-work\\backup", storage: null, message: "The offline tool found no damage. MariaDB was started and verified. Storage remains unresolved." };
+      }
       state.repairPending = false; state.storageDenied = false;
       return { permissions_granted: true, needs_privilege_repair: false, backup_dir: args.allowOfflineRepair ? "D:\\fixture-work\\backup" : null, storage: { storage_passed: true }, message: "Scoped permissions applied and storage rechecked." };
     case "phpmyadmin_status":
@@ -2332,7 +2336,16 @@ async function testPhpMyAdminStorageRepair(browser) {
   await page.waitForFunction(() => document.querySelector("#phpmyadmin-main").dataset.busy === "false");
   check("approved recovery is sent and retained backup shown", await page.evaluate(() => window.__mockState.lastRepair.allowOfflineRepair) && (await page.textContent("#phpmyadmin-repair-result")).includes("Backup retained"));
   check("recovery approvals are cleared after use", !await page.isChecked("#phpmyadmin-repair-approved") && !await page.isChecked("#phpmyadmin-repair-offline"));
-  await page.evaluate(() => { window.__mockState.storageDenied = true; window.__mockState.repairCorrupt = false; window.__mockState.schemaChanged = true; });
+  await page.evaluate(() => { window.__mockState.storageDenied = true; window.__mockState.repairNoDamage = true; });
+  await page.click("#phpmyadmin-storage-check");
+  await page.waitForFunction(() => document.querySelector("#phpmyadmin-main").dataset.busy === "false");
+  await page.check("#phpmyadmin-repair-approved"); await page.check("#phpmyadmin-repair-offline");
+  await page.fill("#phpmyadmin-repair-root", "D:\\fixture");
+  await page.click("#phpmyadmin-repair-run");
+  await page.waitForFunction(() => document.querySelector("#phpmyadmin-main").dataset.busy === "false");
+  check("a clean offline check keeps validation blocked and reports unresolved storage", await page.isDisabled("#phpmyadmin-validate") && (await page.textContent("#phpmyadmin-status")).includes("Storage remains unresolved"));
+  check("no-damage outcome keeps its backup visible without requesting another offline cycle", (await page.textContent("#phpmyadmin-repair-result")).includes("found no damage") && (await page.textContent("#phpmyadmin-repair-result")).includes("Backup retained") && !(await page.textContent("#phpmyadmin-status")).includes("Approve offline"));
+  await page.evaluate(() => { window.__mockState.storageDenied = true; window.__mockState.repairNoDamage = false; window.__mockState.repairCorrupt = false; window.__mockState.schemaChanged = true; });
   await page.click("#phpmyadmin-storage-check");
   await page.waitForFunction(() => document.querySelector("#phpmyadmin-main").dataset.busy === "false");
   await page.check("#phpmyadmin-repair-approved");

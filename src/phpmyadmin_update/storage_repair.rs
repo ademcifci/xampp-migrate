@@ -60,7 +60,15 @@ pub struct Journal {
     pub backup_dir: PathBuf,
     inventory: Option<FileInventory>,
     runtime_binding: String,
+    /// Persist before startup so a resumed start never repeats offline work
+    /// or turns a clean offline check into a claimed successful repair.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    offline_outcome: Option<OfflineOutcome>,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum OfflineOutcome { Repaired, NoDamage }
 
 #[derive(Serialize)]
 pub struct RepairReport {
@@ -375,6 +383,7 @@ pub fn repair(options: Options<'_>) -> Result<RepairReport> {
                 )?,
                 inventory: None,
                 runtime_binding: runtime.binding()?,
+                offline_outcome: None,
             });
             if journal.step < Step::BackedUp {
                 require_backup_space(&root.join("mysql/data"), work)?;
@@ -382,7 +391,14 @@ pub fn repair(options: Options<'_>) -> Result<RepairReport> {
             if !continuing {
                 crate::component_swap::archive_history(work, &super::artifact::work_path(work, JOURNAL)?)?;
             }
-            offline_repair(work, &mut journal, &mut runtime)?;
+            let outcome = offline_repair(work, &mut journal, &mut runtime)?;
+            if outcome == OfflineOutcome::NoDamage {
+                return Ok(RepairReport {
+                    storage_passed: false, permissions_granted: false, needs_privilege_repair: false,
+                    backup_dir: Some(journal.backup_dir), storage: None,
+                    message: "The offline tool found no damage in mysql.db; no further repair or grant was performed. MariaDB was started and its identity/health verified. Storage remains unresolved: review the table's upgrade requirements and server diagnostics before retrying. The backup and tool log are retained.".into(),
+                });
+            }
             backup_dir = Some(journal.backup_dir);
             let result = run(root, work, &request)?;
             if result.state != "granted" {
@@ -410,6 +426,9 @@ fn reply_error(reply: &Reply) -> MigrateError {
             "control_connect_failed" => "control-account login failed; verify the saved control credentials before retrying",
             "control_account_unverified" => "storage target or existing control account could not be verified; check configuration and credentials before retrying",
             "unsupported_privilege_engine" => "unsupported privilege-table engine",
+            "privilege_table_corrupt" => "mysql.db still reports corruption; preserve the backup and tool log and inspect the server before attempting another repair",
+            "privilege_table_upgrade_required" => "mysql.db reports an upgrade/rebuild requirement; offline corruption repair was refused; review the server's system-table upgrade requirements",
+            "privilege_table_unverified" => "mysql.db did not pass its check, but corruption was not confirmed; offline repair was refused; inspect the server diagnostics",
             _ => "account/server verification or grant failed",
         },
         reply.error_code.map(|n| n.to_string()).unwrap_or_else(|| "none".into())))
@@ -582,7 +601,7 @@ trait Runtime {
     }
     fn stop(&mut self) -> Result<()>;
     fn backup(&mut self, destination: &Path) -> Result<FileInventory>;
-    fn repair(&mut self, backup: &Path) -> Result<()>;
+    fn repair(&mut self, backup: &Path) -> Result<OfflineOutcome>;
     fn start(&mut self) -> Result<()>;
     fn health(&mut self) -> Result<()>;
 }
@@ -613,7 +632,7 @@ fn wait_shutdown_resolution(
     }
 }
 
-fn offline_repair(work: &Path, journal: &mut Journal, runtime: &mut impl Runtime) -> Result<()> {
+fn offline_repair(work: &Path, journal: &mut Journal, runtime: &mut impl Runtime) -> Result<OfflineOutcome> {
     if journal.step.is_closed() {
         return Err(blocked("this storage repair record is already closed; check storage again before starting a new repair"));
     }
@@ -632,7 +651,7 @@ fn offline_repair(work: &Path, journal: &mut Journal, runtime: &mut impl Runtime
             return Err(blocked("MariaDB repair inputs changed after backup; database left stopped and backup retained"));
         }
         crate::jobs::report_progress("Repairing only the mysql.db Aria privilege table; the original full backup is retained");
-        runtime.repair(&journal.backup_dir)?;
+        journal.offline_outcome = Some(runtime.repair(&journal.backup_dir)?);
         journal.step = Step::Repaired;
         save(journal)?;
     }
@@ -648,9 +667,10 @@ fn offline_repair(work: &Path, journal: &mut Journal, runtime: &mut impl Runtime
         runtime.start()?;
     }
     runtime.health()?;
-    journal.step = Step::Complete;
+    let outcome = journal.offline_outcome.unwrap_or(OfflineOutcome::Repaired);
+    journal.step = if outcome == OfflineOutcome::NoDamage { Step::Abandoned } else { Step::Complete };
     save(journal)?;
-    Ok(())
+    Ok(outcome)
 }
 
 /// Space a stopped-database backup needs beyond the data itself.
@@ -1028,17 +1048,18 @@ impl Runtime for RealRuntime<'_, '_> {
         }
         Ok(inventory)
     }
-    fn repair(&mut self, backup: &Path) -> Result<()> {
+    fn repair(&mut self, backup: &Path) -> Result<OfflineOutcome> {
         if !self.stopped()? {
             return Err(blocked("MariaDB is running; offline repair refused"));
         }
         reject_links(&self.root.join("mysql/data"))?;
         let log = backup.join("repair-tool.log");
         if self.tool("--check", &log).is_ok() {
-            return Ok(());
+            return Ok(OfflineOutcome::NoDamage);
         }
         self.tool("--recover", &log)?;
-        self.tool("--check", &log)
+        self.tool("--check", &log)?;
+        Ok(OfflineOutcome::Repaired)
     }
     fn start(&mut self) -> Result<()> {
         if let Some(service) = &self.service {
@@ -1245,6 +1266,7 @@ pub(super) fn qualify_offline_fixture(
         backup_dir: work.join("phpmyadmin-storage-backups/0123456789abcdef"),
         inventory: None,
         runtime_binding: runtime.binding().unwrap(),
+        offline_outcome: None,
     };
     struct Cleanup<'a> {
         root: &'a Path,
