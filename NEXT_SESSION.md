@@ -29,6 +29,15 @@ and managed-process checks run before downtime; wizard confirmation uses the
 current form. Full local validation and the remaining queue are in the
 progress document. Real service/crash/resource qualification still needs the VM.
 
+The third batch was committed and pushed as `d46e641`. The fourth batch
+handles lost shutdown replies and pending transitions in storage repair,
+refuses a new repair of an intentionally stopped database, and closes an
+untouched attempt after a verified restart. A real Windows journal-lock
+regression covers failed Repairing/final checkpoints. Start/health errors
+and recovery guidance now distinguish the observed states. See the progress
+document for validation; storage S4 and S12–S14 remain open, alongside the
+other audit findings and VM qualification.
+
 ## Status 2026-11-04: production-readiness review
 
 All five modes (full upgrade, PHP, MariaDB, phpMyAdmin, Local HTTPS/domains)

@@ -7,6 +7,7 @@ struct Fake {
     hidden: bool,
     events: Vec<&'static str>,
     fail: Option<&'static str>,
+    before_state: Option<Box<dyn FnMut()>>,
 }
 impl Fake {
     fn event(&mut self, name: &'static str) -> Result<()> {
@@ -23,6 +24,7 @@ impl Runtime for Fake {
         Ok("fixture binding".into())
     }
     fn stopped(&mut self) -> Result<bool> {
+        if let Some(hook) = &mut self.before_state { hook(); }
         Ok(self.down && !self.hidden)
     }
     fn service_stopped(&mut self) -> Result<bool> {
@@ -82,6 +84,7 @@ fn fixture() -> (PathBuf, Journal, Fake) {
             hidden: false,
             events: vec![],
             fail: None,
+            before_state: None,
         },
     )
 }
@@ -130,11 +133,14 @@ fn a_failed_backup_starts_the_untouched_database_again_and_can_be_retried() {
     let error = offline_repair(&work, &mut j, &mut fake).unwrap_err().to_string();
     assert_eq!(fake.events, ["stop", "backup", "start", "health"]);
     assert!(!fake.down, "MariaDB is running again");
-    assert!(j.step == Step::Planned);
+    assert!(j.step == Step::Abandoned && j.step.is_closed());
+    ensure_no_pending(&work).unwrap();
+    assert!(recovery_status_in(&work).unwrap().is_some_and(|status| status.step.is_closed()));
     assert!(error.contains("injected failure") && error.contains("started again"), "{error}");
     // The retry stops and backs up afresh, then repairs.
     fake.fail = None;
     fake.events.clear();
+    j = Journal { step: Step::Planned, inventory: None, backup_dir: work.join("phpmyadmin-storage-backups/fedcba9876543210"), ..j };
     offline_repair(&work, &mut j, &mut fake).unwrap();
     assert_eq!(fake.events, ["stop", "backup", "repair", "start", "health"]);
     std::fs::remove_dir_all(work).unwrap();
@@ -183,6 +189,21 @@ fn a_failed_restart_after_a_failed_backup_says_so() {
     let error = offline_repair(&work, &mut j, &mut runtime).unwrap_err().to_string();
     assert!(error.contains("couldn't be started again") && error.contains("start refused"), "{error}");
     assert!(runtime.inner.down && j.step < Step::Repairing);
+    std::fs::remove_dir_all(work).unwrap();
+}
+
+#[test]
+fn an_unverified_health_check_does_not_claim_the_start_request_failed_or_close_recovery() {
+    let (work, mut journal, mut fake) = fixture();
+    journal.step = Step::Stopped;
+    crate::component_swap::save_journal(&work.join(JOURNAL), &journal).unwrap();
+    fake.down = true;
+    fake.fail = Some("health");
+    let error = restart_if_untouched(&work, &mut journal, &mut fake, blocked("backup failed")).to_string();
+    assert_eq!(fake.events, ["start", "health"]);
+    assert!(!fake.down);
+    assert!(error.contains("start request succeeded") && error.contains("may be running"), "{error}");
+    assert!(!journal.step.is_closed() && ensure_no_pending(&work).is_err());
     std::fs::remove_dir_all(work).unwrap();
 }
 
@@ -324,7 +345,7 @@ fn a_shutdown_that_took_effect_but_cant_be_confirmed_starts_mariadb_again() {
     let error = offline_repair(&work, &mut j, &mut fake).unwrap_err().to_string();
     assert_eq!(fake.events, ["stop", "start", "health"], "the service says stopped, so it's started");
     assert!(!fake.down);
-    assert!(j.step == Step::Planned);
+    assert!(j.step == Step::Abandoned && j.step.is_closed());
     assert!(error.contains("started again"), "{error}");
     std::fs::remove_dir_all(work).unwrap();
 }
@@ -379,6 +400,101 @@ fn recovery_of_a_database_started_by_hand_only_closes_the_record() {
     assert!(report.restored_files.is_empty());
     assert_eq!(fake.events, ["health"]);
     assert!(j.step == Step::Abandoned);
+    std::fs::remove_dir_all(work).unwrap();
+}
+
+#[test]
+fn a_new_repair_refuses_an_intentionally_stopped_database_without_starting_it() {
+    let (work, _, mut fake) = fixture();
+    fake.down = true;
+    let error = require_running_for_new_repair(false, &mut fake).unwrap_err().to_string();
+    assert!(error.contains("corruption cannot be inferred") && error.contains("Nothing was repaired or started"), "{error}");
+    assert!(fake.down && fake.events.is_empty() && !work.join(JOURNAL).exists());
+    require_running_for_new_repair(true, &mut fake).unwrap();
+    std::fs::remove_dir_all(work).unwrap();
+}
+
+#[test]
+fn shutdown_resolution_waits_for_pending_states_and_preserves_unknown_state() {
+    let mut states = [ShutdownState::Pending, ShutdownState::Pending, ShutdownState::Stopped].into_iter();
+    let mut pauses = 0;
+    assert!(wait_shutdown_resolution(Duration::from_secs(1), || Ok(states.next().unwrap()), || pauses += 1).unwrap());
+    assert_eq!(pauses, 2);
+    assert!(!wait_shutdown_resolution(Duration::ZERO, || Ok(ShutdownState::Running), || panic!("must not wait")).unwrap());
+    assert!(wait_shutdown_resolution(Duration::ZERO, || Ok(ShutdownState::Pending), || panic!("timeout must return")).is_err());
+    assert!(wait_shutdown_resolution(Duration::ZERO, || Err(blocked("state unreadable")), || panic!("must not wait")).is_err());
+}
+
+#[test]
+fn a_stop_that_finishes_late_restarts_without_repair_but_an_unresolved_stop_stays_open() {
+    struct Delayed { inner: Fake, unresolved: bool }
+    impl Runtime for Delayed {
+        fn binding(&self) -> Result<String> { self.inner.binding() }
+        fn stopped(&mut self) -> Result<bool> { self.inner.stopped() }
+        fn service_stopped(&mut self) -> Result<bool> { self.inner.service_stopped() }
+        fn stop(&mut self) -> Result<()> { self.inner.events.push("stop"); Err(blocked("shutdown reply lost")) }
+        fn wait_after_stop_failure(&mut self) -> Result<bool> {
+            let mut checks = 0;
+            let down = wait_shutdown_resolution(Duration::from_secs(u64::from(!self.unresolved)), || {
+                checks += 1;
+                Ok(if self.unresolved || checks == 1 { ShutdownState::Pending } else { ShutdownState::Stopped })
+            }, || {})?;
+            self.inner.down = down;
+            Ok(down)
+        }
+        fn backup(&mut self, path: &Path) -> Result<FileInventory> { self.inner.backup(path) }
+        fn repair(&mut self, path: &Path) -> Result<()> { self.inner.repair(path) }
+        fn start(&mut self) -> Result<()> { self.inner.start() }
+        fn health(&mut self) -> Result<()> { self.inner.health() }
+    }
+    for unresolved in [false, true] {
+        let (work, mut journal, fake) = fixture();
+        let mut runtime = Delayed { inner: fake, unresolved };
+        let error = offline_repair(&work, &mut journal, &mut runtime).unwrap_err().to_string();
+        assert!(!runtime.inner.events.contains(&"repair") && !runtime.inner.events.contains(&"backup"));
+        if unresolved {
+            assert_eq!(runtime.inner.events, ["stop"]);
+            assert!(error.contains("recovery remains open") && !journal.step.is_closed(), "{error}");
+            assert!(ensure_no_pending(&work).is_err());
+        } else {
+            assert_eq!(runtime.inner.events, ["stop", "start", "health"]);
+            assert!(error.contains("started again") && journal.step.is_closed(), "{error}");
+            ensure_no_pending(&work).unwrap();
+        }
+        std::fs::remove_dir_all(work).unwrap();
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn a_failed_repair_intent_checkpoint_restarts_the_untouched_database() {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
+    let (work, mut journal, mut fake) = fixture();
+    fake.down = true;
+    journal.inventory = Some(fake.backup(&journal.backup_dir).unwrap());
+    journal.step = Step::BackedUp;
+    fake.down = true;
+    fake.events.clear();
+    let tracking = work.join(JOURNAL);
+    let held = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let held_from_hook = held.clone();
+    let mut checks = 0;
+    fake.before_state = Some(Box::new(move || {
+        checks += 1;
+        if checks == 4 {
+            *held_from_hook.borrow_mut() = Some(std::fs::OpenOptions::new().read(true).share_mode(FILE_SHARE_READ).open(&tracking).unwrap());
+        }
+    }));
+    let error = offline_repair(&work, &mut journal, &mut fake).unwrap_err().to_string();
+    assert_eq!(fake.events, ["start", "health"]);
+    assert!(!fake.down && error.contains("started again"), "{error}");
+    drop(held.borrow_mut().take());
+    let on_disk = status(&journal.xampp_root, &work).unwrap().unwrap();
+    assert!(on_disk.step == Step::BackedUp, "failed persistence retains recovery evidence");
+    assert!(ensure_no_pending(&work).is_err());
+    recover_with(&work, &mut journal, &mut fake, &work.join("unused")).unwrap();
+    ensure_no_pending(&work).unwrap();
     std::fs::remove_dir_all(work).unwrap();
 }
 

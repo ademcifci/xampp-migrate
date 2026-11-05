@@ -634,7 +634,7 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
       const output = $("phpmyadmin-repair-result");
       output.textContent = result.message;
       output.hidden = false; completionTarget = output;
-      $("phpmyadmin-status").textContent = "The storage repair was closed without repairing. MariaDB is running.";
+      $("phpmyadmin-status").textContent = "Storage recovery is complete. MariaDB is running; review the result below.";
     });
   });
   $("phpmyadmin-create-tables").addEventListener("click", () => {

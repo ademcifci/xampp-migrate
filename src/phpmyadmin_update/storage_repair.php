@@ -35,6 +35,9 @@ try {
         throw new RuntimeException('server identity differs');
     }
     if ($r['action'] === 'shutdown') {
+        // Keep evidence that SHUTDOWN was attempted if the server closes
+        // the connection before its reply arrives.
+        $reply['state'] = 'shutdown_requested';
         $root->query('SHUTDOWN');
         $reply['state'] = 'shutdown';
     } elseif ($r['action'] === 'health') {

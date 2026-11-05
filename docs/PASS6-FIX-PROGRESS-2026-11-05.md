@@ -2,7 +2,7 @@
 
 Source: the six reviewer reports in [results-2026-11-05](results-2026-11-05), against `97baaa9`. The audit brief describes a read-only review; the user's subsequent request authorizes continuing implementation. The reports are evidence to check, not proof that every proposed fix is sufficient. Report IDs below are local to each report.
 
-The first batch, prioritizing data loss and recovery, was committed and pushed as `27c6612`; the rehearsal/pre-stop batch was committed and pushed as `203b62f`. Further recovery work follows below. **The audit is not closed and the app is not release-qualified.** No real XAMPP installation, database, service, hosts file or trusted-root store was changed. Tests use disposable fixtures and the existing private test certificate store.
+The first batch, prioritizing data loss and recovery, was committed and pushed as `27c6612`; the rehearsal/pre-stop batch as `203b62f`; stopped-production recovery as `d46e641`. Further recovery work follows below. **The audit is not closed and the app is not release-qualified.** No real XAMPP installation, database, service, hosts file or trusted-root store was changed. Tests use disposable fixtures and the existing private test certificate store.
 
 ## Implemented in this batch
 
@@ -14,7 +14,7 @@ The first batch, prioritizing data loss and recovery, was committed and pushed a
 | MariaDB F2 | Tablespace copies are written to a unique temporary file, hash-verified and flushed before publication. An existing destination must match its backup; a partial or different file never counts as successful restoration. | `a_partial_existing_file_never_closes_recovery_as_successful`, existing interrupted-repair tests |
 | MariaDB F6 | `.isl` external InnoDB tablespaces block inventory/preparation, switching, full-upgrade gates and cold snapshots. The tool cannot safely copy and roll back their external data. | `external_innodb_tablespace_links_block_both_upgrade_modes` |
 | Storage S5 | Storage recovery uses the same uncancellable section as offline repair. | Existing recovery behavior; cancellation primitive already has dedicated tests |
-| Storage S6 | If saving the intent to repair fails, the in-memory step is restored so the untouched-database restart path remains available. | Existing restart regressions; dedicated journal-save injection still needed |
+| Storage S6 | If saving the intent to repair fails, the in-memory step is restored so the untouched-database restart path remains available. | Fourth-batch real Windows journal-sharing regression now covers failed intent and failed final checkpoint, followed by recovery |
 | PHP F5 | Rollback saves its failed-folder destination before renaming PHP. | Existing rollback/recovery tests |
 | PHP F7 | Test-instance creation propagates directory-walk and config read/decoding errors before writing a usable instance marker. | Workspace tests; explicit invalid-encoding fixture added in this batch |
 | PHP F8 | CLI test-instance start/stop verifies that the folder is a genuine test instance before using the process controller. | Existing genuine-instance authorization regression |
@@ -70,6 +70,20 @@ The full local gate passed, including all UI smoke assertions. The initial new t
 
 Logs: `.local-work/pass6-batch3-final-rust.log`, `.local-work/pass6-batch3-full-gate.log`, `.local-work/pass6-batch3-final-clippy.log`, `.local-work/pass6-batch3-maintenance.log`. The last production change was confined to Rust recovery checks; frontend/build/packaging had passed the complete gate. No real XAMPP install/database or antivirus settings were changed. VM qualification remains outstanding for actual service stops/pending states, power loss at each checkpoint, low disk, live handles, control-panel launches and renamed services.
 
+## Fourth batch: storage shutdown and restart responsibility
+
+| Report / finding | Implemented behavior | Regression evidence |
+| --- | --- | --- |
+| Storage S3 | The PHP protocol retains evidence that SHUTDOWN was attempted when its SQL reply is lost. Offline work still requires confirmed process/port exit, allowing up to 300 seconds. Following a failed stop, recovery waits for pending service transitions for up to another 60 seconds; unknown or unresolved state retains recovery responsibility. | `shutdown_resolution_waits_for_pending_states_and_preserves_unknown_state`, `a_stop_that_finishes_late_restarts_without_repair_but_an_unresolved_stop_stays_open`; real vendor replies/pending states still require VM qualification |
+| Storage S8 | Successful restart and health verification after a pre-repair failure close the untouched attempt as Abandoned. Closed records without an inventory are valid. A fresh offline attempt archives the old record and uses a new backup directory; it never reuses a closed attempt's partial backup. Failed final persistence leaves the disk record pending. | Extended backup-failure/retry regressions and the real journal-sharing test; component guards release only after closure |
+| Storage S9 | A new repair refuses an already stopped database without starting or repairing it. Pending recovery remains available. | `a_new_repair_refuses_an_intentionally_stopped_database_without_starting_it` |
+| Storage S6 | A real Windows file-sharing violation prevents the Repairing checkpoint after backup; the database is still restarted untouched. If the final close also cannot be saved, explicit recovery later verifies the running database and closes the record. | `a_failed_repair_intent_checkpoint_restarts_the_untouched_database` |
+| Storage S7 | Start failures report service-control status instead of assuming missing elevation. Health failures retain a redacted cause and distinguish an accepted start request from verified health. Public recovery errors include retry/backup guidance; the UI success message also covers completed repairs. | `an_unverified_health_check_does_not_claim_the_start_request_failed_or_close_recovery`, existing startup/health/recovery tests and UI smoke checks |
+
+Backup capacity now uses strict directory sizing and saturating arithmetic. These changes do not classify upgrade-required tables, change offline Aria repair decisions, validate control credentials earlier, or add CLI resume/status commands; S4 and S12–S14 remain open. Actual lost SHUTDOWN replies, slow server exit, pending Windows services and Aria failures still need the disposable VM/vendor qualification.
+
+Fourth-batch validation: 27 targeted storage tests passed. Full `scripts/check.ps1 -IncludeUiSmoke` passed: 603 library tests, 20 desktop-library tests, CLI/integration suites, all-target workspace Clippy with warnings denied, UI typecheck/build, packaging failure regression and all UI smoke assertions. Eleven existing opt-in tests were ignored, with no exclusions. `git diff --check` passed. Logs: `.local-work/pass6-batch4-storage.log`, `.local-work/pass6-batch4-full-gate.log`.
+
 ## Partly addressed; keep open
 
 | Report / finding | Implemented | Remaining |
@@ -85,7 +99,7 @@ Logs: `.local-work/pass6-batch3-final-rust.log`, `.local-work/pass6-batch3-full-
 
 The reports are narrower than the whole app: filenames 04 and 06–09 are absent from this results folder. This batch makes no new audit-coverage claim for those missing scopes.
 
-1. **Production downtime and process ownership:** Plumbing F8–F10 (child lifetime/backup-lock behavior and remaining unchecked service-state callers); Wizard F9/F11 (ports and promotion checkpoints); PHP F1's shell/handle cases and the remaining incoming-copy cleanup/reporting in F11. Storage S3 and S8–S9 need shutdown/restart responsibility and intentional-stopped-state handling. Qualify the new Wizard F3/F4/F10 behavior on the VM.
+1. **Production downtime and process ownership:** Plumbing F8–F10 (child lifetime/backup-lock behavior and remaining unchecked service-state callers); Wizard F9/F11 (ports and promotion checkpoints); PHP F1's shell/handle cases and the remaining incoming-copy cleanup/reporting in F11. Qualify Storage S3/S8–S9 and the new Wizard F3/F4/F10 behavior on the VM.
 2. **Other correctness and preservation:** PHP F2–F4, F6, F10, F12; MariaDB F3–F5, F7–F9, F11–F16; Plumbing F6–F7, F12–F15 (F15 partly addressed as above); Wizard F5–F8, F12, F15–F16. These include GUI rehearsal ports, redirect regressions, unexpected content/config loss and uncompleted tablespace reimports.
 3. **Remaining storage behavior:** S4, S7, S12–S14, plus the partial items above. Preserve explicit recovery guidance and test real server/Aria error responses.
 4. **Entry points and concurrency:** Entry F2–F3, F5–F9 and the additional job-reservation/skipped-result observations, beyond the specific partial fixes above.
@@ -105,4 +119,4 @@ Initial sandbox library run: 571 passed, 3 failed, 9 ignored. All three failures
 
 Logs: `.local-work/pass6-full-gate.log`, `.local-work/pass6-final-rust.log`, `.local-work/pass6-final-recovery.log`, `.local-work/pass6-final-clippy.log`. Actual service transitions, cross-account UAC relaunch and real vendor database/crash qualification still require the VM. The new full snapshot hashing adds I/O and maintenance-window time; it is required to detect same-sized changes to every user table.
 
-The first two batches are committed/pushed. The audit reports remain unchanged; subsequent batch status and validation are recorded above.
+The first three batches are committed/pushed. The audit reports remain unchanged; subsequent batch status and validation are recorded above.

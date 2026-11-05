@@ -229,7 +229,7 @@ pub fn status(root: &Path, work: &Path) -> Result<Option<Journal>> {
     {
         return Err(blocked("the storage repair backup path is invalid"));
     }
-    if journal.step >= Step::BackedUp && journal.inventory.is_none() {
+    if !journal.step.is_closed() && journal.step >= Step::BackedUp && journal.inventory.is_none() {
         return Err(blocked(
             "the storage repair has no verified backup inventory",
         ));
@@ -330,6 +330,7 @@ pub fn repair(options: Options<'_>) -> Result<RepairReport> {
     // durable recovery stage, rather than being interrupted by Cancel.
     crate::jobs::uncancellable(|| {
         let mut runtime = RealRuntime::new(root, work, &request)?;
+        require_running_for_new_repair(pending.is_some(), &mut runtime)?;
         let reply = if pending.is_none() && !runtime.stopped()? {
             Some(run(root, work, &request)?)
         } else {
@@ -362,6 +363,7 @@ pub fn repair(options: Options<'_>) -> Result<RepairReport> {
                 root,
                 &std::fs::read_to_string(root.join("mysql/bin/my.ini"))?,
             )?;
+            let continuing = pending.is_some();
             let mut journal = pending.unwrap_or(Journal {
                 schema_version: 1,
                 xampp_root: root.into(),
@@ -376,6 +378,9 @@ pub fn repair(options: Options<'_>) -> Result<RepairReport> {
             });
             if journal.step < Step::BackedUp {
                 require_backup_space(&root.join("mysql/data"), work)?;
+            }
+            if !continuing {
+                crate::component_swap::archive_history(work, &super::artifact::work_path(work, JOURNAL)?)?;
             }
             offline_repair(work, &mut journal, &mut runtime)?;
             backup_dir = Some(journal.backup_dir);
@@ -453,6 +458,7 @@ pub fn recover_stopped(options: RecoverOptions<'_>) -> Result<RecoverReport> {
         return Err(blocked("recovery needs MariaDB registered as a Windows service for this XAMPP folder; nothing was changed"));
     }
     crate::jobs::uncancellable(|| recover_with(work, &mut journal, &mut runtime, &root.join("mysql/data")))
+        .map_err(|error| blocked(&format!("{error}. Storage recovery did not finish; check MariaDB's state in the XAMPP Control Panel and retry recovery after fixing the cause. Preserve the backup in {}", journal.backup_dir.display())))
 }
 
 /// Only aria_chk's documented targets may differ from the cold backup.
@@ -565,6 +571,9 @@ trait Runtime {
     /// The install's MariaDB service reports STOPPED. Used after a stop that
     /// may have taken effect when `stopped()` can't confirm it.
     fn service_stopped(&mut self) -> Result<bool>;
+    fn wait_after_stop_failure(&mut self) -> Result<bool> {
+        Ok(matches!(self.stopped(), Ok(true)) || matches!(self.service_stopped(), Ok(true)))
+    }
     fn stop(&mut self) -> Result<()>;
     fn backup(&mut self, destination: &Path) -> Result<FileInventory>;
     fn repair(&mut self, backup: &Path) -> Result<()>;
@@ -572,7 +581,36 @@ trait Runtime {
     fn health(&mut self) -> Result<()>;
 }
 
+fn require_running_for_new_repair(pending: bool, runtime: &mut impl Runtime) -> Result<()> {
+    if !pending && runtime.stopped()? {
+        return Err(blocked("MariaDB is stopped and no repair is pending; corruption cannot be inferred from a stopped database. Nothing was repaired or started. Start MariaDB when you intend to use it, then check storage again"));
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+enum ShutdownState { Stopped, Pending, Running }
+
+fn wait_shutdown_resolution(
+    timeout: Duration,
+    mut sample: impl FnMut() -> Result<ShutdownState>,
+    mut pause: impl FnMut(),
+) -> Result<bool> {
+    let started = Instant::now();
+    loop {
+        match sample()? {
+            ShutdownState::Stopped => return Ok(true),
+            ShutdownState::Running => return Ok(false),
+            ShutdownState::Pending if started.elapsed() >= timeout => return Err(blocked("the MariaDB service is still in a pending transition")),
+            ShutdownState::Pending => pause(),
+        }
+    }
+}
+
 fn offline_repair(work: &Path, journal: &mut Journal, runtime: &mut impl Runtime) -> Result<()> {
+    if journal.step.is_closed() {
+        return Err(blocked("this storage repair record is already closed; check storage again before starting a new repair"));
+    }
     if runtime.binding()? != journal.runtime_binding {
         return Err(blocked("MariaDB tools, configuration or service identity changed since repair began; no recovery action was attempted"));
     }
@@ -616,14 +654,14 @@ const BACKUP_SPACE_MARGIN: u64 = 256 << 20;
 /// hold a full copy of `data`: a backup that fails part-way would otherwise
 /// be found only after the sites are down.
 pub(crate) fn require_backup_space(data: &Path, work: &Path) -> Result<()> {
-    match backup_space_problem(crate::disk::dir_size(data), crate::disk::free_space(work)) {
+    match backup_space_problem(crate::disk::checked_dir_size(data)?, crate::disk::free_space(work)) {
         Some(problem) => Err(MigrateError::GateBlocked(problem)),
         None => Ok(()),
     }
 }
 
 fn backup_space_problem(data_bytes: u64, free: Option<u64>) -> Option<String> {
-    let needed = data_bytes + BACKUP_SPACE_MARGIN;
+    let needed = data_bytes.saturating_add(BACKUP_SPACE_MARGIN);
     // Unknown counts as too little: the backup runs with MariaDB stopped.
     let Some(free) = free else {
         return Some("couldn't read the free space on the work folder's drive for the full database backup the repair makes first; nothing was stopped".into());
@@ -709,7 +747,7 @@ fn stop_and_back_up(work: &Path, journal: &mut Journal, runtime: &mut impl Runti
 
 /// After `stop_and_back_up` failed: if the repair hadn't begun, the
 /// database is as it was, so it's started again rather than left down, and
-/// the journal goes back to `Planned` (a retry stops and backs up afresh;
+/// the journal closes as `Abandoned` (a new attempt stops and backs up afresh;
 /// a partial backup folder is kept, never reused). From `Repairing` on, or
 /// when the MariaDB tools, config or service changed, it stays stopped for
 /// recovery, as before.
@@ -720,7 +758,10 @@ fn restart_if_untouched(work: &Path, journal: &mut Journal, runtime: &mut impl R
     // A shutdown may have taken effect even though the stop reported an
     // error (it timed out, or the process check failed): the service state
     // decides then. Only a database known to be down is started.
-    let down = matches!(runtime.stopped(), Ok(true)) || matches!(runtime.service_stopped(), Ok(true));
+    let down = match runtime.wait_after_stop_failure() {
+        Ok(down) => down,
+        Err(state_error) => return blocked(&format!("{error}. Nothing was repaired, but MariaDB shutdown is still pending or unconfirmed ({state_error}); recovery remains open. Wait for the service to settle, then use storage recovery or start MariaDB from the XAMPP Control Panel")),
+    };
     if !down {
         return if journal.step >= Step::Stopping {
             blocked(&format!(
@@ -740,9 +781,12 @@ fn restart_if_untouched(work: &Path, journal: &mut Journal, runtime: &mut impl R
         ));
     }
     crate::jobs::report_progress("Nothing was repaired; starting MariaDB again");
-    match runtime.start().and_then(|()| runtime.health()) {
+    if let Err(start_error) = runtime.start() {
+        return blocked(&format!("{error}. Nothing was repaired, but MariaDB couldn't be started again ({start_error}); start it from the XAMPP Control Panel or `sc start`, or retry storage recovery"));
+    }
+    match runtime.health() {
         Ok(()) => {
-            journal.step = Step::Planned;
+            journal.step = Step::Abandoned;
             let saved = super::artifact::work_path(work, JOURNAL)
                 .and_then(|path| crate::component_swap::save_journal(&path, journal));
             let note = match saved {
@@ -753,9 +797,8 @@ fn restart_if_untouched(work: &Path, journal: &mut Journal, runtime: &mut impl R
                 "{error}. Nothing was repaired and MariaDB was started again{note}; fix the cause and retry the repair"
             ))
         }
-        Err(start_error) => blocked(&format!(
-            "{error}. Nothing was repaired, but MariaDB couldn't be started again ({start_error}); start it from \
-             the XAMPP Control Panel or `sc start`, or retry the repair"
+        Err(health_error) => blocked(&format!(
+            "{error}. Nothing was repaired. MariaDB's start request succeeded, but its identity/health could not be verified ({health_error}); the service may be running. Recovery remains open; inspect it in the XAMPP Control Panel and retry storage recovery"
         )),
     }
 }
@@ -896,12 +939,32 @@ impl Runtime for RealRuntime<'_, '_> {
         let services = crate::discover::list_services_via_sc()?;
         Ok(services.iter().any(|s| &s.name == name && s.state.eq_ignore_ascii_case("stopped")))
     }
+    fn wait_after_stop_failure(&mut self) -> Result<bool> {
+        wait_shutdown_resolution(Duration::from_secs(60), || {
+            if matches!(self.stopped(), Ok(true)) || matches!(self.service_stopped(), Ok(true)) {
+                return Ok(ShutdownState::Stopped);
+            }
+            let Some(name) = &self.service else { return Ok(ShutdownState::Running) };
+            let services = crate::discover::list_services_via_sc()?;
+            let service = services.iter().find(|service| &service.name == name)
+                .ok_or_else(|| blocked("the MariaDB service disappeared during shutdown"))?;
+            match service.state.to_ascii_lowercase().replace([' ', '_'], "").as_str() {
+                "stopped" => Ok(ShutdownState::Stopped),
+                "running" => Ok(ShutdownState::Running),
+                "stoppending" | "startpending" => Ok(ShutdownState::Pending),
+                _ => Err(blocked("the MariaDB service state could not be confirmed after shutdown")),
+            }
+        }, || std::thread::sleep(Duration::from_millis(200)))
+    }
     fn stop(&mut self) -> Result<()> {
         let result = self.request("shutdown")?;
-        if result.state != "shutdown" {
+        if !matches!(result.state.as_str(), "shutdown" | "shutdown_requested") {
             return Err(reply_error(&result));
         }
-        let deadline = Instant::now() + Duration::from_secs(45);
+        // A lost SQL reply after SHUTDOWN does not prove that it failed.
+        // Confirm process/port exit, with the same slow-shutdown allowance
+        // as component updates, before backing up or running offline tools.
+        let deadline = Instant::now() + Duration::from_secs(300);
         while Instant::now() < deadline {
             if self.stopped()? {
                 std::thread::sleep(Duration::from_millis(500));
@@ -981,9 +1044,7 @@ impl Runtime for RealRuntime<'_, '_> {
             // 1056 ERROR_SERVICE_ALREADY_RUNNING: e.g. a resumed repair whose
             // earlier start succeeded; the health check that follows decides.
             if !status.success() && status.code() != Some(1056) {
-                return Err(blocked(
-                    "MariaDB service could not be started; service control requires administrator rights. Resume storage repair to retry startup",
-                ));
+                return Err(blocked(&format!("MariaDB service {service} could not be started (service-control exit code {}); the backup is retained. Retry storage repair/recovery or inspect the service in the XAMPP Control Panel", status.code().map_or_else(|| "unknown".into(), |code| code.to_string()))));
             }
         } else {
             // Only the opt-in disposable-database qualification gets here:
@@ -1035,15 +1096,16 @@ impl Runtime for RealRuntime<'_, '_> {
     }
     fn health(&mut self) -> Result<()> {
         let deadline = Instant::now() + Duration::from_secs(30);
+        let mut last = "no health response".to_owned();
         while Instant::now() < deadline {
-            if let Ok(result) = self.request("health") {
-                if result.state == "healthy" {
-                    return Ok(());
-                }
+            match self.request("health") {
+                Ok(result) if result.state == "healthy" => return Ok(()),
+                Ok(result) => last = reply_error(&result).to_string(),
+                Err(error) => last = error.to_string(),
             }
             std::thread::sleep(Duration::from_millis(500));
         }
-        Err(blocked("database startup identity check failed; backup retained; resume repair to retry startup"))
+        Err(blocked(&format!("database identity/health check did not pass ({last}); MariaDB may be running. The backup and recovery record are retained; inspect the service and retry storage repair/recovery")))
     }
 }
 
