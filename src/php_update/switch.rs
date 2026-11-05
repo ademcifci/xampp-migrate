@@ -253,6 +253,8 @@ pub fn run_php_switch(opts: SwitchOptions) -> Result<SwitchReport> {
         crate::jobs::check_cancelled()?;
         prepared.marker.verify_source(&root)?;
 
+        inventory::require_production_paths(&root)?;
+
         let mut journal = SwitchJournal {
             xampp_root: root.clone(),
             test_instance: InstanceApache::for_root(&root).is_some(),
@@ -397,6 +399,7 @@ pub fn run_php_switch(opts: SwitchOptions) -> Result<SwitchReport> {
 
 fn check_before_incoming_copy(root: &Path, prepared: &Path, control: &dyn ApacheControl) -> Result<()> {
     control.config_test().map_err(|e| MigrateError::GateBlocked(format!("the current Apache configuration failed its check ({e}); nothing was stopped or copied")))?;
+    inventory::require_production_paths(root)?;
     if !super::test_instance::is_test_instance(root) { crate::services::require_apache_running(root)?; }
     if let Some(reason) = crate::services::component_program_block_reason(&root.join("php"), &[]) {
         return Err(MigrateError::GateBlocked(format!("{reason}; nothing was stopped or copied")));
