@@ -16,6 +16,11 @@ Push-Location $root
 function Step([string]$Name, [scriptblock]$Action) {
     Write-Host ""
     Write-Host "== $Name ==" -ForegroundColor Cyan
+    # Exit codes decide success. With "Stop", Windows PowerShell 5.1 turns
+    # each line a tool writes to stderr (cargo's "Compiling …") into a
+    # terminating error as soon as the script's output is redirected
+    # (`check.ps1 *> log.txt`), failing a step that passed.
+    $ErrorActionPreference = "Continue"
     & $Action
     if ($LASTEXITCODE -ne 0) {
         Write-Host "FAILED: $Name" -ForegroundColor Red

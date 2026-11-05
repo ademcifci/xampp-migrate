@@ -120,6 +120,37 @@ impl Fixture {
 }
 
 #[test]
+fn a_requested_dump_that_cannot_be_made_refuses_the_rollback() {
+    use SwitchStep::*;
+    // The new server may have taken writes and isn't running: refuse.
+    for step in [DbStarted, Upgraded, Switched] {
+        let refused = plan_dump(true, step, false).unwrap_err().to_string();
+        assert!(refused.contains("Nothing was rolled back"), "{step:?}: {refused}");
+    }
+    // Running new server: dump, including when it started but the journal
+    // write recording that didn't happen.
+    for step in [NewInPlace, DbStarted, Upgraded, Switched] {
+        assert_eq!(plan_dump(true, step, true).unwrap(), DumpPlan::Dump, "{step:?}");
+    }
+    // Nothing of the new server's to keep, and the report says why.
+    for (step, running) in [(Started, true), (DbStopped, false), (DataCopied, true), (OldMovedAside, false), (NewInPlace, false)] {
+        assert!(matches!(plan_dump(true, step, running).unwrap(), DumpPlan::Skip(_)), "{step:?}");
+    }
+    // Not asked for: never refused, and still explained.
+    match plan_dump(false, Switched, false).unwrap() {
+        DumpPlan::Skip(reason) => assert!(reason.contains("lost")),
+        DumpPlan::Dump => panic!("dumped without being asked"),
+    }
+}
+
+#[test]
+fn the_dump_for_the_old_version_leaves_out_every_system_database() {
+    let listed = "information_schema\nmysql\nMySQL\nperformance_schema\nsys\nphpmyadmin\nshop\nwp_site\n\n";
+    assert_eq!(old_version_databases(listed), ["phpmyadmin", "shop", "wp_site"]);
+    assert!(old_version_databases("mysql\nsys\n").is_empty());
+}
+
+#[test]
 fn interrupted_between_the_renames_puts_the_old_folder_back() {
     let f = Fixture::new();
     f.mysql_folder("mysql-previous-10.4.32", "10.4.32", "original");

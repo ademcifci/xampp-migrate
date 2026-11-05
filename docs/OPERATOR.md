@@ -92,6 +92,11 @@ Adding or removing a local domain reads the system **hosts** file as UTF-8 or UT
 
 - The switch reuses an SQL backup under `backups/` only when it is **complete**, less than an hour old, has **no excluded databases**, and covers every user database on the server (including **`mysql`** for users and grants).
 - Cancel is honoured through step 3; after that the switch runs to completion or rolls back (no stop mid-copy from a late cancel).
+- **Rolling back loses what the sites wrote after the switch**, because the old version can't open upgraded data. With **dump first** (the app's default; `mariadb rollback --dump-first` on the command line), two files go to `reports\mariadb-rollback-<time>\` before anything stops:
+  - `all-databases-mariadb-<new>.sql`: every database, `mysql` included, as the new version wrote it. Keep it as the record. **Don't import it into the old server**: its `mysql` system tables have the new version's definitions and would replace the old server's own.
+  - `user-databases-for-mariadb-<old>.sql`: your databases only, with collations the old version doesn't know rewritten. Import it (or just the tables you need from it) into the restored server to bring the later writes back: `mysql -u root -p < user-databases-for-mariadb-<old>.sql`. Each table it holds replaces the restored one. Users and grants created after the switch aren't in it; recreate them by hand.
+
+  If you asked for a dump but the new MariaDB isn't running, the rollback refuses and changes nothing: start MariaDB and try again, or roll back without the dump if you accept losing those writes. When the new MariaDB never started, no dump is needed and the result says so.
 - **`mariadb finalize --delete-old --confirm-root <folder> --approve`** removes the physical `mysql-previous-*` folder (rollback window). On a real install it needs `XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1` as well, like the switch; `php finalize --delete-old` works the same way. Users and grants remain in the SQL backup under `backups/`, not in that folder.
 
 ### Weak HTTP baseline

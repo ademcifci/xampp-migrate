@@ -162,16 +162,16 @@ fn list_xampp_services(root: &Path) -> Vec<ServiceInfo> {
         .collect()
 }
 
-/// One PowerShell/CIM call instead of `sc query` plus one `sc qc`
-/// subprocess per service — hundreds of subprocess spawns on a busy
-/// machine (called from discover, gates, and rehearse paths; see audit).
-/// Falls back to the slower per-service `sc.exe` path if PowerShell is
-/// unavailable or returns something unparseable, so service discovery
-/// never silently returns nothing just because the fast path failed.
+/// Every Win32 service with its state and command line. One PowerShell/CIM
+/// call (the path qualified on real installs and the VM); if PowerShell is
+/// unavailable or returns something unparseable, the service control
+/// manager is asked directly, so discovery never silently returns nothing.
+/// Both report states as CIM names (`Running`, `Stopped`, `Stop Pending`…)
+/// and both are Unicode end to end.
 pub fn list_services_via_sc() -> std::io::Result<Vec<ServiceInfo>> {
     match list_services_via_cim() {
         Ok(services) => Ok(services),
-        Err(_) => list_services_via_sc_slow(),
+        Err(_) => list_services_via_scm(),
     }
 }
 
@@ -222,52 +222,136 @@ fn parse_cim_services_json(text: &str) -> std::io::Result<Vec<ServiceInfo>> {
         .collect())
 }
 
-/// Original `sc query state= all` + one `sc qc <name>` per service.
-/// Deliberately kept as a fallback for `list_services_via_sc` rather than
-/// removed — see its doc comment.
-fn list_services_via_sc_slow() -> std::io::Result<Vec<ServiceInfo>> {
-    let output = crate::platform::command("sc.exe").args(["query", "state=", "all"]).output()?;
-    let text = String::from_utf8_lossy(&output.stdout);
-    parse_sc_query_output(&text)
+/// The state names `Win32_Service` uses, so callers see one vocabulary
+/// whichever path listed the services.
+fn service_state_name(state: u32) -> &'static str {
+    match state {
+        1 => "Stopped",
+        2 => "Start Pending",
+        3 => "Stop Pending",
+        4 => "Running",
+        5 => "Continue Pending",
+        6 => "Pause Pending",
+        7 => "Paused",
+        _ => "Unknown",
+    }
 }
 
-fn parse_sc_query_output(text: &str) -> std::io::Result<Vec<ServiceInfo>> {
+/// The fallback: `EnumServicesStatusExW` plus `QueryServiceConfigW` per
+/// service. Replaces parsing `sc.exe` text, which came in the console's OEM
+/// code page (mangling non-ASCII install paths) and whose `STATE` line no
+/// caller could compare against.
+#[cfg(windows)]
+fn list_services_via_scm() -> std::io::Result<Vec<ServiceInfo>> {
+    use windows_sys::Win32::Foundation::{GetLastError, ERROR_MORE_DATA};
+    use windows_sys::Win32::System::Services::{
+        CloseServiceHandle, EnumServicesStatusExW, OpenSCManagerW, ENUM_SERVICE_STATUS_PROCESSW,
+        SC_ENUM_PROCESS_INFO, SC_HANDLE, SC_MANAGER_CONNECT, SC_MANAGER_ENUMERATE_SERVICE,
+        SERVICE_STATE_ALL, SERVICE_WIN32,
+    };
+    struct Handle(SC_HANDLE);
+    impl Drop for Handle {
+        fn drop(&mut self) {
+            // SAFETY: a handle this function opened and owns.
+            unsafe { CloseServiceHandle(self.0) };
+        }
+    }
+    // SAFETY: null machine and database names mean the local active database.
+    let scm = unsafe { OpenSCManagerW(std::ptr::null(), std::ptr::null(), SC_MANAGER_CONNECT | SC_MANAGER_ENUMERATE_SERVICE) };
+    if scm.is_null() {
+        return Err(std::io::Error::last_os_error());
+    }
+    let scm = Handle(scm);
     let mut services = Vec::new();
-    let mut current_name = String::new();
-    let mut current_state = String::new();
-
-    for line in text.lines() {
-        let trimmed = line.trim();
-        if let Some(rest) = trimmed.strip_prefix("SERVICE_NAME:") {
-            current_name = rest.trim().to_string();
-        } else if let Some(rest) = trimmed.strip_prefix("STATE") {
-            current_state = rest.trim().to_string();
-        } else if trimmed.starts_with("WIN32_EXIT_CODE") && !current_name.is_empty() {
-            let config = crate::platform::command("sc.exe")
-                .args(["qc", &current_name])
-                .output()?;
-            let cfg_text = String::from_utf8_lossy(&config.stdout);
-            let image = extract_binary_path(&cfg_text).unwrap_or_default();
+    let mut resume = 0u32;
+    // u64 elements keep the records the API writes at the start suitably aligned.
+    let mut buffer: Vec<u64> = vec![0; 32 * 1024];
+    loop {
+        let (mut needed, mut count) = (0u32, 0u32);
+        // SAFETY: the buffer pointer and its byte length describe one live
+        // allocation; the out-parameters are valid for the call.
+        let ok = unsafe {
+            EnumServicesStatusExW(
+                scm.0,
+                SC_ENUM_PROCESS_INFO,
+                SERVICE_WIN32,
+                SERVICE_STATE_ALL,
+                buffer.as_mut_ptr().cast(),
+                (buffer.len() * 8) as u32,
+                &mut needed,
+                &mut count,
+                &mut resume,
+                std::ptr::null(),
+            )
+        };
+        let more = ok == 0 && unsafe { GetLastError() } == ERROR_MORE_DATA;
+        if ok == 0 && !more {
+            return Err(std::io::Error::last_os_error());
+        }
+        // SAFETY: on success or ERROR_MORE_DATA the buffer starts with
+        // `count` records whose strings point into the same buffer, which
+        // isn't touched again until they've been copied out.
+        let records = unsafe {
+            std::slice::from_raw_parts(buffer.as_ptr().cast::<ENUM_SERVICE_STATUS_PROCESSW>(), count as usize)
+        };
+        for record in records {
             services.push(ServiceInfo {
-                name: current_name.clone(),
-                state: current_state.clone(),
-                image_path: image,
+                name: unsafe { wide_string(record.lpServiceName) },
+                state: service_state_name(record.ServiceStatusProcess.dwCurrentState).to_string(),
+                image_path: unsafe { service_binary_path(scm.0, record.lpServiceName) },
             });
-            current_name.clear();
-            current_state.clear();
+        }
+        if !more {
+            return Ok(services);
+        }
+        if count == 0 {
+            // Not even one record fitted: grow to what the API asked for.
+            buffer = vec![0; (needed as usize).div_ceil(8) + 1];
         }
     }
-    Ok(services)
 }
 
-fn extract_binary_path(sc_qc_output: &str) -> Option<String> {
-    for line in sc_qc_output.lines() {
-        let trimmed = line.trim();
-        if let Some(rest) = trimmed.strip_prefix("BINARY_PATH_NAME") {
-            return Some(rest.trim().trim_start_matches(':').trim().to_string());
-        }
+/// The service's configured command line, or empty when it can't be read
+/// (as the CIM path reports a service whose `PathName` it can't see).
+///
+/// # Safety
+/// `scm` is an open manager handle and `name` a NUL-terminated string.
+#[cfg(windows)]
+unsafe fn service_binary_path(scm: windows_sys::Win32::System::Services::SC_HANDLE, name: *const u16) -> String {
+    use windows_sys::Win32::System::Services::{
+        CloseServiceHandle, OpenServiceW, QueryServiceConfigW, QUERY_SERVICE_CONFIGW, SERVICE_QUERY_CONFIG,
+    };
+    let service = OpenServiceW(scm, name, SERVICE_QUERY_CONFIG);
+    if service.is_null() {
+        return String::new();
     }
-    None
+    let mut needed = 0u32;
+    QueryServiceConfigW(service, std::ptr::null_mut(), 0, &mut needed);
+    let mut buffer: Vec<u64> = vec![0; (needed as usize).div_ceil(8) + 1];
+    let config = buffer.as_mut_ptr().cast::<QUERY_SERVICE_CONFIGW>();
+    let path = if needed > 0 && QueryServiceConfigW(service, config, (buffer.len() * 8) as u32, &mut needed) != 0 {
+        wide_string((*config).lpBinaryPathName)
+    } else {
+        String::new()
+    };
+    CloseServiceHandle(service);
+    path
+}
+
+/// # Safety
+/// `p` is null or a NUL-terminated UTF-16 string.
+#[cfg(windows)]
+unsafe fn wide_string(p: *const u16) -> String {
+    if p.is_null() {
+        return String::new();
+    }
+    let len = (0..).take_while(|&i| *p.add(i) != 0).count();
+    String::from_utf16_lossy(std::slice::from_raw_parts(p, len))
+}
+
+#[cfg(not(windows))]
+fn list_services_via_scm() -> std::io::Result<Vec<ServiceInfo>> {
+    Err(std::io::Error::other("Windows services are only available on Windows"))
 }
 
 fn xampp_root_from_image_path(image_path: &str) -> Option<PathBuf> {
@@ -531,6 +615,39 @@ mod tests {
         // being silently conflated).
         assert!(parse_cim_services_json("").is_err());
         assert!(parse_cim_services_json("   ").is_err());
+    }
+
+    #[test]
+    fn service_manager_states_use_the_cim_names() {
+        let names: Vec<_> = (1..=7).map(service_state_name).collect();
+        assert_eq!(names, ["Stopped", "Start Pending", "Stop Pending", "Running", "Continue Pending", "Pause Pending", "Paused"]);
+        assert_eq!(service_state_name(0), "Unknown");
+    }
+
+    /// Read-only: lists this machine's services both ways. The fallback must
+    /// report the same command lines and comparable states, or a caller such
+    /// as MariaDB's `is_running` would decide differently depending on which
+    /// path happened to answer.
+    #[cfg(windows)]
+    #[test]
+    fn the_service_manager_fallback_agrees_with_cim() {
+        let native = list_services_via_scm().unwrap();
+        let cim = list_services_via_cim().unwrap();
+        let by_name: std::collections::HashMap<_, _> =
+            native.iter().map(|s| (s.name.to_ascii_lowercase(), s)).collect();
+        let mut compared = 0;
+        for c in &cim {
+            // CIM hides some protected services' command lines from a
+            // non-administrator (LSM, for one); the manager still gives them.
+            if let Some(n) = by_name.get(&c.name.to_ascii_lowercase()).filter(|_| !c.image_path.is_empty()) {
+                assert_eq!(n.image_path, c.image_path, "command line of {}", c.name);
+                compared += 1;
+            }
+        }
+        assert!(compared > 20, "only {compared} services in both lists");
+        // The Task Scheduler always runs, and the state compares the way
+        // `ServiceMariaDb::is_running` compares it.
+        assert!(by_name["schedule"].state.eq_ignore_ascii_case("running"));
     }
 
     #[test]

@@ -219,52 +219,58 @@ pub fn run_php_switch(opts: SwitchOptions) -> Result<SwitchReport> {
     if incoming.exists() {
         std::fs::remove_dir_all(&incoming)?;
     }
-    crate::jobs::report_progress("Copying the new PHP next to the current one (Apache keeps running)");
-    copy_tree(&prepared.dir, &incoming)?;
-    prepared.marker.verify_files(&incoming)?;
+    // Until the journal is saved, the incoming copy is the only change to
+    // the install; any failure up to there removes it again.
+    let before_stop = (|| -> Result<_> {
+        crate::jobs::report_progress("Copying the new PHP next to the current one (Apache keeps running)");
+        copy_tree(&prepared.dir, &incoming)?;
+        prepared.marker.verify_files(&incoming)?;
 
-    crate::jobs::report_progress("Checking the website before the switch");
-    let targets = crate::health::health_targets(&root, work_root);
-    let baseline = crate::health::probe_http(&targets);
-    let website_php_before = website_php(&targets);
-    // Last point to cancel (plan §7): nothing in the install has changed
-    // apart from the incoming copy.
-    if let Err(e) = crate::jobs::check_cancelled() {
-        let _ = std::fs::remove_dir_all(&incoming);
-        return Err(e);
-    }
-    prepared.marker.verify_source(&root)?;
+        crate::jobs::report_progress("Checking the website before the switch");
+        let targets = crate::health::health_targets(&root, work_root);
+        let baseline = crate::health::probe_http(&targets);
+        let website_php_before = website_php(&targets);
+        // Last point to cancel (plan §7): nothing in the install has changed
+        // apart from the incoming copy.
+        crate::jobs::check_cancelled()?;
+        prepared.marker.verify_source(&root)?;
 
-    let mut journal = SwitchJournal {
-        xampp_root: root.clone(),
-        test_instance: InstanceApache::for_root(&root).is_some(),
-        from_version: current.to_string(),
-        to_version: release.version.clone(),
-        from_php_exe_sha256: Some(crate::hash::sha256_file(&root.join("php/php.exe"))?),
-        to_php_exe_sha256: Some(crate::hash::sha256_file(&incoming.join("php.exe"))?),
-        previous_dir: next_previous_dir(&root, &current)?,
-        incoming_dir: incoming.clone(),
-        failed_dir: None,
-        config_backup: None,
-        config_after_sha256: (prepared.apache_config.before != prepared.apache_config.after)
-            .then(|| crate::hash::sha256_bytes(prepared.apache_config.after.as_bytes())),
-        preload: prepared.marker.preload.clone(),
-        step: SwitchStep::Started,
-        message: None,
-        started_at: Utc::now(),
-        updated_at: Utc::now(),
+        let mut journal = SwitchJournal {
+            xampp_root: root.clone(),
+            test_instance: InstanceApache::for_root(&root).is_some(),
+            from_version: current.to_string(),
+            to_version: release.version.clone(),
+            from_php_exe_sha256: Some(crate::hash::sha256_file(&root.join("php/php.exe"))?),
+            to_php_exe_sha256: Some(crate::hash::sha256_file(&incoming.join("php.exe"))?),
+            previous_dir: next_previous_dir(&root, &current)?,
+            incoming_dir: incoming.clone(),
+            failed_dir: None,
+            config_backup: None,
+            config_after_sha256: (prepared.apache_config.before != prepared.apache_config.after)
+                .then(|| crate::hash::sha256_bytes(prepared.apache_config.after.as_bytes())),
+            preload: prepared.marker.preload.clone(),
+            step: SwitchStep::Started,
+            message: None,
+            started_at: Utc::now(),
+            updated_at: Utc::now(),
+        };
+        // A rolled-back switch that wasn't finalized: keep its record (and where
+        // its failed copy is) instead of overwriting it.
+        crate::component_swap::archive_history(work_root, &journal_path(work_root))?;
+        // Persist the backup reference before any live mutation.
+        if prepared.apache_config.before != prepared.apache_config.after {
+            backup_config(&mut journal, work_root)?;
+        }
+        journal.save(work_root)?;
+        Ok((journal, targets, baseline, website_php_before))
+    })();
+    let (mut journal, targets, baseline, website_php_before) = match before_stop {
+        Ok(ready) => ready,
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&incoming);
+            return Err(e);
+        }
     };
-    // A rolled-back switch that wasn't finalized: keep its record (and where
-    // its failed copy is) instead of overwriting it.
-    if let Err(e) = crate::component_swap::archive_history(work_root, &journal_path(work_root)) {
-        let _ = std::fs::remove_dir_all(&incoming);
-        return Err(e);
-    }
-    // Persist the backup reference before any live mutation.
-    if prepared.apache_config.before != prepared.apache_config.after {
-        backup_config(&mut journal, work_root)?;
-    }
-    journal.save(work_root)?;
 
     crate::jobs::report_progress(&format!("Retaining the current PHP in {}", journal.previous_dir.display()));
     let mut website_php_after = None;

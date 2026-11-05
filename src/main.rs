@@ -1412,6 +1412,15 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                 let password = std::env::var("XAMPP_TOOLBOX_DB_PASSWORD").ok();
                 let report = xampp_toolbox::mariadb_update::switch::rollback(Some(&root), &work_root, production_writes_allowed(approve), dump_first, password.as_deref())?;
                 println!("{}", serde_json::to_string_pretty(&report)?);
+                match (&report.dump, &report.dump_for_old_version, &report.no_dump_reason) {
+                    (Some(full), Some(old), _) => println!(
+                        "Full dump: {}. To keep what was written since the switch, import {} (your databases only, never mysql) into MariaDB {}.",
+                        full.display(), old.display(), report.journal.from_version
+                    ),
+                    (Some(full), None, _) => println!("Full dump: {}. There were no databases of your own to copy for the old version.", full.display()),
+                    (None, _, Some(reason)) => println!("No dump was made. {reason}."),
+                    (None, _, None) => println!("No dump was made."),
+                }
             }
             MariaDbCommands::Finalize { delete_old, confirm_root, approve } => {
                 let root = xampp_toolbox::mariadb_update::resolve_root(cli.xampp_root.as_deref())?;

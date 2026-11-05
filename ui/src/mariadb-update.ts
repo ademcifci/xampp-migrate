@@ -62,7 +62,25 @@ type SwitchReport = {
   outcome: { outcome: "switched" } | { outcome: "rolled_back"; reason: string } | { outcome: "needs_rollback"; reason: string };
   journal: Journal;
 };
-type RollbackReport = { journal: Journal; switched_at: string | null; dump: string | null; dump_for_old_version: string | null };
+type RollbackReport = {
+  journal: Journal;
+  switched_at: string | null;
+  dump: string | null;
+  dump_for_old_version: string | null;
+  /** Why there's no dump, when there isn't one. */
+  no_dump_reason: string | null;
+};
+
+/** The dump sentence of the rollback result: where the files are, or why there are none. */
+function rollbackDumpText(report: RollbackReport): string {
+  if (!report.dump) {
+    return report.no_dump_reason ? ` No dump was made. ${report.no_dump_reason}.` : " No dump was made.";
+  }
+  const old = report.dump_for_old_version
+    ? ` To keep what was written since the switch, import ${report.dump_for_old_version} into MariaDB ${report.journal.from_version}: it has your databases only, never the mysql system database (best effort).`
+    : " There were no databases of your own to copy for the old version.";
+  return ` The full dump from the new MariaDB is in ${report.dump}.${old}`;
+}
 type FinalizeReport = { deleted: string[]; kept: string[] };
 
 /** Must match `SWITCH_TASKS` and `LAST_CANCELLABLE_TASK` in
@@ -585,7 +603,7 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
         dumpFirst: input("mariadb-dump-first").checked,
         password: password || null,
       }));
-      const dump = report.dump ? ` The dump from the new MariaDB is in ${report.dump}; a copy for MariaDB ${report.journal.from_version} is next to it (best effort).` : "";
+      const dump = rollbackDumpText(report);
       $("mariadb-lifecycle-title").textContent = `MariaDB ${report.journal.from_version} is back`;
       $("mariadb-lifecycle-text").textContent = `The previous MariaDB and its original data are back. The new folder is kept in ${report.journal.failed_dir ?? "the XAMPP folder"}.${dump}`;
       $("mariadb-rollback-block").hidden = true;

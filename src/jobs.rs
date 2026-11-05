@@ -666,6 +666,9 @@ pub fn mysqldump_database(
     let _client_defaults =
         crate::production_endpoints::configure_client(&mut cmd, xampp_root, password)?;
     cmd.args([
+        // Explicit: an option file could turn comments off, and the closing
+        // comment is what `require_complete_dump` checks.
+        "--comments",
         "--single-transaction",
         "--routines",
         "--triggers",
@@ -708,12 +711,54 @@ pub fn mysqldump_database(
             err.trim()
         )));
     }
-    Ok(())
+    require_complete_dump(output_sql)
+        .map_err(|e| MigrateError::Other(format!("mysqldump {database}: {e}")))
+}
+
+/// The closing comment mysqldump writes after the last statement. Its exit
+/// code alone doesn't prove the file is whole (a full disk or a killed
+/// process can leave a truncated file behind a success further up).
+const DUMP_COMPLETED: &[u8] = b"-- Dump completed";
+
+/// Refuses a dump file that doesn't end with mysqldump's closing comment.
+/// Only the last few KB are read, so this is cheap on any size of dump.
+pub(crate) fn require_complete_dump(path: &Path) -> Result<()> {
+    use std::io::{Read, Seek, SeekFrom};
+    const TAIL: u64 = 4096;
+    let mut file = std::fs::File::open(path)?;
+    let len = file.metadata()?.len();
+    file.seek(SeekFrom::Start(len.saturating_sub(TAIL)))?;
+    let mut tail = Vec::new();
+    file.read_to_end(&mut tail)?;
+    if tail.windows(DUMP_COMPLETED.len()).any(|w| w == DUMP_COMPLETED) {
+        Ok(())
+    } else {
+        Err(MigrateError::GateBlocked(format!(
+            "{} doesn't end with mysqldump's \"-- Dump completed\" line, so it may be truncated",
+            path.display()
+        )))
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_dump_must_end_with_mysqldumps_closing_comment() {
+        let dir = std::env::temp_dir().join(format!("xampp-dump-tail-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("db.sql");
+        let body = "INSERT INTO t VALUES (1);\n".repeat(1000);
+        std::fs::write(&file, format!("-- MariaDB dump\n{body}\n-- Dump completed on 2026-11-05 10:00:00\n")).unwrap();
+        require_complete_dump(&file).unwrap();
+        // Truncated mid-way: everything up to the last statement, no trailer.
+        std::fs::write(&file, format!("-- MariaDB dump\n{body}")).unwrap();
+        assert!(require_complete_dump(&file).unwrap_err().to_string().contains("truncated"));
+        std::fs::write(&file, "").unwrap();
+        assert!(require_complete_dump(&file).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn xampp_backups_exclude_component_remnants_without_excluding_site_subfolders() {

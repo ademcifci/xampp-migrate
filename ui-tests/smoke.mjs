@@ -1773,10 +1773,16 @@ async function testMariaDbUpdateFlow(browser) {
           outcome: { outcome: "switched" }, journal: state.journal };
       case "mariadb_rollback":
         state.rollbackArgs = args;
+        // As the backend's plan_dump: a requested dump of a stopped new
+        // server refuses before anything changes.
+        if (args.dumpFirst && state.newServerDown) {
+          throw "you asked for a dump of the new MariaDB before rolling back, but it isn't running, so no dump can be made. Nothing was rolled back.";
+        }
         state.journal = journal("rolled_back", { failed_dir: "D:\\xampp\\mysql-failed-10.11.19-20261031" });
         return { journal: state.journal, switched_at: "2026-10-31T12:00:00Z",
           dump: args.dumpFirst ? "D:\\w\\reports\\r\\all-databases-mariadb-10.11.19.sql" : null,
-          dump_for_old_version: args.dumpFirst ? "D:\\w\\reports\\r\\all-databases-for-mariadb-10.4.32.sql" : null };
+          dump_for_old_version: args.dumpFirst ? "D:\\w\\reports\\r\\user-databases-for-mariadb-10.4.32.sql" : null,
+          no_dump_reason: args.dumpFirst ? null : "You rolled back without one, so anything written to the new MariaDB since the switch is lost" };
       case "mariadb_finalize":
         state.finalizeArgs = args;
         state.journal = null;
@@ -1853,10 +1859,20 @@ async function testMariaDbUpdateFlow(browser) {
   check("all tasks are done", (await page.$$("#mariadb-tasks .task-done")).length === 8);
   check("rollback warns with the switch time and dumps first by default", (await page.textContent("#mariadb-rollback-warning")).includes("Anything written since then is lost") && await page.isChecked("#mariadb-dump-first"));
   await page.fill("#mariadb-rollback-root", "D:\\xampp");
+  // The new server is down: the requested dump can't be made, so the
+  // rollback is refused and the page stays on the rollback step.
+  await page.evaluate(() => { window.__mockState.newServerDown = true; });
+  await page.click("#mariadb-rollback-run");
+  await page.waitForTimeout(200);
+  check("a dump that can't be made refuses the rollback and says so",
+    (await page.textContent("#mariadb-error")).includes("Nothing was rolled back") && await page.isVisible("#mariadb-rollback-block"));
+  await page.evaluate(() => { window.__mockState.newServerDown = false; });
   await page.click("#mariadb-rollback-run");
   await page.waitForTimeout(200);
   check("rollback sends dump-first and the typed folder", (await state(page)).rollbackArgs.dumpFirst === true && (await state(page)).rollbackArgs.typedPath === "D:\\xampp");
   check("rollback reports the dump and the kept folder", (await page.textContent("#mariadb-lifecycle-text")).includes("all-databases-mariadb-10.11.19.sql") && (await page.textContent("#mariadb-lifecycle-text")).includes("mysql-failed-"));
+  check("rollback says the old-version copy has only the user databases",
+    (await page.textContent("#mariadb-lifecycle-text")).includes("user-databases-for-mariadb-10.4.32.sql") && (await page.textContent("#mariadb-lifecycle-text")).includes("never the mysql system database"));
   await page.check("#mariadb-delete-old");
   await page.fill("#mariadb-finalize-root", "D:\\xampp");
   await page.click("#mariadb-finalize-run");

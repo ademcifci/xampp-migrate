@@ -16,8 +16,14 @@ if ($LASTEXITCODE -ne 0) { throw "cargo build failed with exit code $LASTEXITCOD
 $exe = Join-Path $root "target\release\xampp-toolbox.exe"
 if (-not (Test-Path $exe)) { throw "Build failed: $exe missing" }
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
-Copy-Item -LiteralPath $exe -Destination (Join-Path $OutDir "xampp-toolbox.exe") -Force
-Write-Host "Built: $(Join-Path $OutDir 'xampp-toolbox.exe')"
+$out = Join-Path $OutDir "xampp-toolbox.exe"
+Copy-Item -LiteralPath $exe -Destination $out -Force
+# Signed like the desktop app and installers: same script, same
+# XAMPP_TOOLBOX_SIGN_* / XAMPP_TOOLBOX_REQUIRE_SIGNING settings. Without a
+# thumbprint it warns and leaves the file unsigned.
+& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "sign.ps1") $out
+if ($LASTEXITCODE -ne 0) { throw "signing $out failed with exit code $LASTEXITCODE" }
+Write-Host "Built: $out"
 } finally {
     Pop-Location
 }

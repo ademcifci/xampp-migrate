@@ -67,6 +67,9 @@ pub fn run_preflight(inputs: &AutopilotInputs, secrets: &Secrets) -> Result<Pref
         return Ok(PreflightReport { checks });
     }
     checks.push(folders_check(inputs));
+    if let Some(check) = leftover_old_install_check(&inputs.rollback_root) {
+        checks.push(check);
+    }
     checks.push(PreflightCheck::new(
         "production_reads",
         "Production folder access",
@@ -135,6 +138,16 @@ pub fn run_preflight(inputs: &AutopilotInputs, secrets: &Secrets) -> Result<Pref
     ));
 
     Ok(PreflightReport { checks })
+}
+
+/// An old install an earlier finalize set aside (next to the rollback
+/// folder, renamed with `DELETING_PREFIX`) but couldn't finish deleting.
+/// Nothing uses it; it only takes space.
+fn leftover_old_install_check(rollback_root: &Path) -> Option<PreflightCheck> {
+    let parent = rollback_root.parent()?;
+    crate::component_swap::leftover_warning(parent).map(|message| {
+        PreflightCheck::new("leftover_old_install", "Old install still being deleted", CheckStatus::Warn, message)
+    })
 }
 
 fn folders_check(inputs: &AutopilotInputs) -> PreflightCheck {
@@ -515,6 +528,20 @@ fn gib(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_old_install_that_finalize_could_not_delete_is_reported() {
+        let base = std::env::temp_dir().join(format!("xampp-leftover-install-{:016x}", rand::random::<u64>()));
+        let rollback = base.join("xampp-original");
+        std::fs::create_dir_all(&rollback).unwrap();
+        assert!(leftover_old_install_check(&rollback).is_none());
+        let doomed = base.join(format!("{}xampp-original-00ff00ff00ff00ff", crate::component_swap::DELETING_PREFIX));
+        std::fs::create_dir_all(&doomed).unwrap();
+        let check = leftover_old_install_check(&rollback).unwrap();
+        assert_eq!(check.status, CheckStatus::Warn);
+        assert!(check.detail.contains("xampp-original-00ff00ff00ff00ff"), "{}", check.detail);
+        let _ = std::fs::remove_dir_all(&base);
+    }
 
     fn status_of(checks: &[PreflightCheck], id: &str) -> CheckStatus {
         checks.iter().find(|c| c.id == id).unwrap().status

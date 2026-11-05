@@ -395,12 +395,14 @@ pub fn run_switch(opts: SwitchOptions) -> Result<SwitchReport> {
     if incoming.exists() {
         std::fs::remove_dir_all(&incoming)?;
     }
-    task(1, "Copying the new MariaDB next to the current one (MariaDB keeps running)");
-    component_swap::copy_verified(&marker.prepared_dir, &incoming, &inventory)?;
+    // Until the journal is saved, the incoming copy is the only change to
+    // the install; any failure up to there removes it again.
     let cleanup_incoming = |e: MigrateError| {
         let _ = std::fs::remove_dir_all(&incoming);
         e
     };
+    task(1, "Copying the new MariaDB next to the current one (MariaDB keeps running)");
+    component_swap::copy_verified(&marker.prepared_dir, &incoming, &inventory).map_err(cleanup_incoming)?;
     task(2, "Backing up every database (a complete backup under an hour old is reused)");
     let backup_dir = ensure_backup(&root, &work, opts.root_password).map_err(cleanup_incoming)?;
     task(3, "Recording website pages before the switch");
@@ -427,7 +429,7 @@ pub fn run_switch(opts: SwitchOptions) -> Result<SwitchReport> {
     // A rolled-back switch that wasn't finalized: keep its record (and where
     // its failed copy is) instead of overwriting it.
     component_swap::archive_history(&work, &journal_path(&work)).map_err(cleanup_incoming)?;
-    journal.save(&work)?;
+    journal.save(&work).map_err(cleanup_incoming)?;
 
     let mut version_after = None;
     let mut regressions = Vec::new();
@@ -633,12 +635,55 @@ pub struct RollbackReport {
     /// Writes after this were lost.
     pub switched_at: Option<DateTime<Utc>>,
     pub dump: Option<PathBuf>,
+    /// The user databases only, rewritten so the old version can import
+    /// them. `None` when there was no dump or no user database.
     pub dump_for_old_version: Option<PathBuf>,
+    /// Why there's no dump, when there isn't one: a sentence to follow
+    /// "No dump was made."
+    pub no_dump_reason: Option<String>,
+}
+
+/// What a rollback does about the dump, decided before anything stops.
+#[derive(Debug, PartialEq, Eq)]
+enum DumpPlan {
+    Dump,
+    Skip(String),
+}
+
+/// With `dump_first`, a dump is made whenever the new server may have taken
+/// writes. If it may have but isn't running, the rollback is refused rather
+/// than going ahead without the dump that was asked for: rolling back loses
+/// those writes for good.
+fn plan_dump(dump_first: bool, step: SwitchStep, new_server_running: bool) -> Result<DumpPlan> {
+    if !dump_first {
+        return Ok(DumpPlan::Skip(
+            "You rolled back without one, so anything written to the new MariaDB since the switch is lost".into(),
+        ));
+    }
+    // Before the swap the server running is still the old one, on the
+    // original data: there's nothing of the new one's to keep.
+    if step < SwitchStep::NewInPlace {
+        return Ok(DumpPlan::Skip(
+            "It wasn't needed: the switch stopped before the new MariaDB was swapped in".into(),
+        ));
+    }
+    match (step >= SwitchStep::DbStarted, new_server_running) {
+        (_, true) => Ok(DumpPlan::Dump),
+        (false, false) => Ok(DumpPlan::Skip(
+            "It wasn't needed: the new MariaDB never started, so nothing was written to it".into(),
+        )),
+        (true, false) => Err(MigrateError::GateBlocked(
+            "you asked for a dump of the new MariaDB before rolling back, but it isn't running, so no dump \
+             can be made. Nothing was rolled back. Start MariaDB (the XAMPP Control Panel or `sc start`) and \
+             try again, or roll back without the dump; anything written since the switch is then lost"
+                .into(),
+        )),
+    }
 }
 
 /// `mariadb rollback`: put the previous MariaDB back after a switch (finished
-/// or not). Also how an interrupted switch is recovered. With `dump_first`
-/// and a running new server, every database is dumped to `reports\` first.
+/// or not). Also how an interrupted switch is recovered. With `dump_first`,
+/// every database is dumped to `reports\` first (see `plan_dump`).
 pub fn rollback(
     xampp_root: Option<&Path>,
     work_root: &Path,
@@ -652,14 +697,17 @@ pub fn rollback(
     let work = std::path::absolute(work_root)?;
     with_rollback_journal(&root, &work, |mut journal| {
         let control = db_control(&root, allow_production_writes, root_password)?;
-        let (mut dump, mut dump_for_old_version) = (None, None);
-        if dump_first && journal.step >= SwitchStep::DbStarted && control.is_running() {
-            crate::jobs::report_progress(
-                "Dumping every database from the new MariaDB before rolling back",
-            );
-            let (full, old) = dump_all(&root, &work, &journal, root_password)?;
-            dump = Some(full);
-            dump_for_old_version = Some(old);
+        let (mut dump, mut dump_for_old_version, mut no_dump_reason) = (None, None, None);
+        match plan_dump(dump_first, journal.step, control.is_running())? {
+            DumpPlan::Dump => {
+                crate::jobs::report_progress(
+                    "Dumping every database from the new MariaDB before rolling back",
+                );
+                let (full, old) = dump_all(&root, &work, &journal, root_password)?;
+                dump = Some(full);
+                dump_for_old_version = old;
+            }
+            DumpPlan::Skip(reason) => no_dump_reason = Some(reason),
         }
         rollback_journal(&mut journal, &work, control.as_ref())?;
         Ok(RollbackReport {
@@ -667,6 +715,7 @@ pub fn rollback(
             journal,
             dump,
             dump_for_old_version,
+            no_dump_reason,
         })
     })
 }
@@ -695,21 +744,60 @@ fn with_rollback_journal<T>(
     action(journal)
 }
 
-/// One dump of every database from the running new server, plus a copy the
-/// old server can import (M0: without the sandbox-mode first line and with
-/// `uca1400` collations rewritten). Best effort, said so in the report.
-fn dump_all(root: &Path, work: &Path, journal: &SwitchJournal, password: Option<&str>) -> Result<(PathBuf, PathBuf)> {
-    let dir = work.join("reports").join(format!("mariadb-rollback-{}", Utc::now().format("%Y%m%d-%H%M%S")));
-    std::fs::create_dir_all(&dir)?;
-    let full = dir.join(format!("all-databases-mariadb-{}.sql", journal.to_version));
+/// The databases a dump for the old version carries: the user databases,
+/// never `mysql`. The new version's system tables have other definitions,
+/// and importing them into the old server would replace its own.
+pub(crate) fn old_version_databases(listed: &str) -> Vec<String> {
+    user_database_names(listed)
+        .into_iter()
+        .filter(|d| !d.eq_ignore_ascii_case("mysql"))
+        .collect()
+}
+
+/// mysqldump from the install's `mysql\bin` into `file`, refusing a dump
+/// that didn't finish.
+fn dump_to(root: &Path, password: Option<&str>, selection: &[String], file: &Path) -> Result<()> {
     let mut command = crate::platform::command(root.join("mysql").join("bin").join("mysqldump.exe"));
     let _defaults = crate::production_endpoints::configure_client(&mut command, root, password)?;
     command
-        .args(["--all-databases", "--single-transaction", "--routines", "--triggers", "--events", "--hex-blob", "--default-character-set=utf8mb4", &format!("--result-file={}", full.display())]);
-    prepare::run(&mut command).map_err(|e| MigrateError::GateBlocked(format!("the dump before rolling back failed, so nothing was rolled back: {e}")))?;
-    let old = dir.join(format!("all-databases-for-mariadb-{}.sql", journal.from_version));
-    write_dump_for_old_version(&full, &old)?;
-    Ok((full, old))
+        .args(["--comments", "--single-transaction", "--routines", "--triggers", "--events", "--hex-blob", "--default-character-set=utf8mb4"])
+        .arg(format!("--result-file={}", file.display()))
+        .args(selection);
+    prepare::run(&mut command)?;
+    crate::jobs::require_complete_dump(file)
+}
+
+/// Two dumps from the running new server, before rolling back:
+/// - every database, `mysql` included, as the new version wrote it (the
+///   complete record, users and grants too);
+/// - the user databases only, rewritten for the old version (M0: without
+///   the sandbox-mode first line, `uca1400` collations rewritten), which is
+///   what to import into the restored server to keep later writes. `None`
+///   when there's no user database. Best effort, said so in the report.
+fn dump_all(root: &Path, work: &Path, journal: &SwitchJournal, password: Option<&str>) -> Result<(PathBuf, Option<PathBuf>)> {
+    let failed = |e: MigrateError| MigrateError::GateBlocked(format!("the dump before rolling back failed, so nothing was rolled back: {e}"));
+    let dir = work.join("reports").join(format!("mariadb-rollback-{}", Utc::now().format("%Y%m%d-%H%M%S")));
+    std::fs::create_dir_all(&dir)?;
+    let full = dir.join(format!("all-databases-mariadb-{}.sql", journal.to_version));
+    dump_to(root, password, &["--all-databases".into()], &full).map_err(failed)?;
+
+    let listed = sql(root, "mysql.exe", password, &["-N", "-e", "SHOW DATABASES"]).map_err(failed)?;
+    let databases = old_version_databases(&listed);
+    if databases.is_empty() {
+        return Ok((full, None));
+    }
+    // mysqldump would read such a name as an option, not a database.
+    if let Some(odd) = databases.iter().find(|d| d.starts_with('-')) {
+        return Err(failed(MigrateError::GateBlocked(format!("database name {odd:?} starts with '-'; dump it by hand"))));
+    }
+    let user = dir.join(format!("user-databases-mariadb-{}.sql", journal.to_version));
+    let mut selection = vec!["--databases".to_string()];
+    selection.extend(databases);
+    dump_to(root, password, &selection, &user).map_err(failed)?;
+    let old = dir.join(format!("user-databases-for-mariadb-{}.sql", journal.from_version));
+    write_dump_for_old_version(&user, &old)?;
+    let _ = std::fs::remove_file(&user);
+    Ok((full, Some(old)))
 }
 
 #[derive(Default)]

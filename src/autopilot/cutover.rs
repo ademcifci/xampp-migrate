@@ -617,11 +617,17 @@ pub fn finalize_with(
     crate::cutover_wizard::accept_promoted_install(&mut session)?;
     // Renamed out of the way first (one step, same folder), so a delete that
     // stops part-way leaves a folder that's plainly scrap, not a half XAMPP
-    // at the rollback path that a retry would refuse to touch.
+    // at the rollback path that a retry would refuse to touch. The name
+    // carries the shared set-aside prefix, so the next pre-flight reports
+    // it if the delete doesn't finish.
     let doomed = match delete_path {
         Some(old) => {
             let name = old.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            let doomed = old.with_file_name(format!("{name}.deleting-{:016x}", rand::random::<u64>()));
+            let doomed = old.with_file_name(format!(
+                "{}{name}-{:016x}",
+                crate::component_swap::DELETING_PREFIX,
+                rand::random::<u64>()
+            ));
             crate::component_swap::rename_with_retry(&old, &doomed, std::time::Duration::from_secs(30))?;
             Some(doomed)
         }
@@ -1314,6 +1320,7 @@ mod tests {
         finalize_with(&f.work(), true, Some(&prod)).unwrap();
         assert!(!old.exists());
         assert!(f.cutover().old_install_deleted);
+        assert!(crate::component_swap::leftover_dirs(old.parent().unwrap()).is_empty(), "the set-aside copy was deleted");
     }
 
     #[test]
