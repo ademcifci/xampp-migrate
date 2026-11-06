@@ -7,7 +7,7 @@ use std::cell::RefCell;
 fn finalize(root: Option<&Path>, work: &Path, delete: bool) -> Result<FinalizeReport> {
     let typed = root.map(|r| r.to_string_lossy().into_owned());
     let delete = delete.then_some((typed.as_deref(), true));
-    finalize_with_version(root, work, delete, &|root| std::fs::read_to_string(root.join("mysql/VERSION")).ok())
+    finalize_with_version(root, work, delete, true, &|root| std::fs::read_to_string(root.join("mysql/VERSION")).ok())
 }
 
 /// Records what rollback asks of the server.
@@ -107,6 +107,7 @@ impl Fixture {
             started_at: Utc::now(),
             switched_at: None,
             updated_at: Utc::now(),
+            new_server_ran: Some(false),
         }
     }
 
@@ -256,6 +257,38 @@ fn a_damaged_retained_copy_leaves_the_live_server_running_and_in_place() {
         assert_eq!(f.data(), "upgraded", "{damage}: the live folder was moved");
         assert!(journal.failed_dir.is_none());
     }
+}
+
+#[test]
+fn a_rolled_back_copy_the_new_server_ran_in_needs_an_explicit_discard_to_delete() {
+    let f = Fixture::new();
+    f.mysql_folder("mysql", "10.4.32", "original");
+    f.mysql_folder("mysql-failed-10.11.19", "10.11.19", "ran and took writes");
+    for dir in ["apache", "php", "htdocs"] {
+        std::fs::create_dir_all(f.root.join(dir)).unwrap();
+    }
+    let mut journal = f.journal(SwitchStep::RolledBack);
+    journal.failed_dir = Some(f.root.join("mysql-failed-10.11.19"));
+    journal.switched_at = Some(Utc::now());
+    journal.new_server_ran = Some(true);
+    journal.save(&f.work).unwrap();
+    let typed = f.root.to_string_lossy().into_owned();
+    let delete = Some((Some(typed.as_str()), true));
+    let version = |root: &Path| std::fs::read_to_string(root.join("mysql/VERSION")).ok();
+    let refused = finalize_with_version(Some(&f.root), &f.work, delete, false, &version).unwrap_err().to_string();
+    assert!(refused.contains("may hold writes") && refused.contains("nothing was deleted"), "{refused}");
+    assert!(f.root.join("mysql-failed-10.11.19").is_dir() && journal_path(&f.work).exists());
+    // Keeping it is always possible.
+    let kept = finalize_with_version(Some(&f.root), &f.work, None, false, &version).unwrap();
+    assert_eq!(kept.kept, [f.root.join("mysql-failed-10.11.19")]);
+    // An older journal (unknown) counts as possible; one where the new server
+    // never started doesn't.
+    journal.new_server_ran = None;
+    journal.save(&f.work).unwrap();
+    assert!(finalize_with_version(Some(&f.root), &f.work, delete, false, &version).is_err());
+    journal.new_server_ran = Some(false);
+    journal.save(&f.work).unwrap();
+    assert_eq!(finalize_with_version(Some(&f.root), &f.work, delete, false, &version).unwrap().deleted, [f.root.join("mysql-failed-10.11.19")]);
 }
 
 #[test]
@@ -462,7 +495,7 @@ fn unreadable_journal_is_reported_not_treated_as_no_update() {
     assert!(s.error.as_deref().is_some_and(|e| e.contains("unreadable")), "{:?}", s.error);
     let rolled = with_rollback_journal(&f.root, &f.work, |_| Ok(())).unwrap_err().to_string();
     assert!(rolled.contains("unreadable"), "{rolled}");
-    let finalized = finalize_with_version(Some(&f.root), &f.work, None, &|_| None).unwrap_err().to_string();
+    let finalized = finalize_with_version(Some(&f.root), &f.work, None, false, &|_| None).unwrap_err().to_string();
     assert!(finalized.contains("unreadable"), "{finalized}");
     assert_eq!(std::fs::read_to_string(journal_path(&f.work)).unwrap(), "invalid journal");
 }

@@ -119,11 +119,22 @@ pub struct SwitchJournal {
     /// When the new server took over; rolling back loses writes after this.
     pub switched_at: Option<DateTime<Utc>>,
     pub updated_at: DateTime<Utc>,
+    /// The new server was started, so sites may have written to it. `None`
+    /// in journals written before this was recorded: unknown, so treated as
+    /// possible once the swap happened.
+    #[serde(default)]
+    pub new_server_ran: Option<bool>,
 }
 
 impl SwitchJournal {
     pub fn is_open(&self) -> bool {
         self.step != SwitchStep::RolledBack
+    }
+
+    /// After a rollback, the failed copy may hold writes the restored server
+    /// doesn't have: the new server ran (or might have) before the rollback.
+    pub fn failed_copy_may_hold_newer_writes(&self) -> bool {
+        self.switched_at.is_some() && self.new_server_ran != Some(false)
     }
 
     fn set(&mut self, work: &Path, step: SwitchStep) -> Result<()> {
@@ -487,6 +498,7 @@ pub fn run_switch(opts: SwitchOptions) -> Result<SwitchReport> {
         started_at: Utc::now(),
         switched_at: None,
         updated_at: Utc::now(),
+        new_server_ran: Some(false),
     };
     // A rolled-back switch that wasn't finalized: keep its record (and where
     // its failed copy is) instead of overwriting it.
@@ -527,6 +539,7 @@ pub fn run_switch(opts: SwitchOptions) -> Result<SwitchReport> {
         // has errors about old system tables, M0).
         task(7, &format!("Starting MariaDB {}", journal.to_version));
         control.start()?;
+        journal.new_server_ran = Some(true);
         journal.set(&work, SwitchStep::DbStarted)?;
         task(7, "Running mariadb-upgrade");
         let mut upgrade = crate::platform::command(root.join("mysql").join("bin").join("mariadb-upgrade.exe"));
@@ -1004,15 +1017,21 @@ pub struct FinalizeReport {
 /// switch: this ends the rollback window) or the failed one (after a rollback).
 /// `typed_path` and `allow_production_writes` are only needed with
 /// `delete_old` (see `component_swap::authorize_retained_delete`).
+///
+/// After a rollback in which the new server ran, its folder may hold writes
+/// the restored server doesn't have; deleting it then also needs
+/// `discard_newer_writes`, the operator's statement that they reviewed or
+/// exported what they need from it.
 pub fn finalize(
     xampp_root: Option<&Path>,
     work_root: &Path,
     delete_old: bool,
     typed_path: Option<&str>,
     allow_production_writes: bool,
+    discard_newer_writes: bool,
 ) -> Result<FinalizeReport> {
     let delete = delete_old.then_some((typed_path, allow_production_writes));
-    finalize_with_version(xampp_root, work_root, delete, &|root| super::installed_version(root).map(|v| v.to_string()))
+    finalize_with_version(xampp_root, work_root, delete, discard_newer_writes, &|root| super::installed_version(root).map(|v| v.to_string()))
 }
 
 /// `delete`: the typed folder and production-write authorization, when the
@@ -1021,6 +1040,7 @@ fn finalize_with_version(
     xampp_root: Option<&Path>,
     work_root: &Path,
     delete: Option<(Option<&str>, bool)>,
+    discard_newer_writes: bool,
     version_of: &dyn Fn(&Path) -> Option<String>,
 ) -> Result<FinalizeReport> {
     let root = std::path::absolute(crate::php_update::inventory::resolve_xampp_root(xampp_root)?)?;
@@ -1053,6 +1073,17 @@ fn finalize_with_version(
         let inside = dir.parent().is_some_and(|p| crate::safety_io::normalized(p).ok() == crate::safety_io::normalized(&root).ok());
         let name = dir.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
         let ours = name.starts_with(PREVIOUS_PREFIX) || name.starts_with(FAILED_PREFIX);
+        if delete_old && inside && ours && journal.step == SwitchStep::RolledBack
+            && journal.failed_copy_may_hold_newer_writes() && !discard_newer_writes
+        {
+            return Err(MigrateError::GateBlocked(format!(
+                "the new MariaDB ran before the rollback, so {} may hold writes made after {} that the restored \
+                 server doesn't have. Export what you need from it first (start it as a recovery copy), then \
+                 finalize again confirming you're discarding them, or finalize without deleting it; nothing was deleted",
+                dir.display(),
+                journal.switched_at.map(|t| t.to_rfc3339()).unwrap_or_else(|| "the swap".into())
+            )));
+        }
         if delete_old && inside && ours {
             set_aside = Some(component_swap::set_aside_for_deletion(&dir)?);
             deleted.push(dir);

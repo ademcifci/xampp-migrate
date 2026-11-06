@@ -1,3 +1,4 @@
+import { ask } from "@tauri-apps/plugin-dialog";
 import { invoke } from "./diagnostics";
 import { endOperation, tryBeginOperation } from "./operation-lock";
 
@@ -629,11 +630,32 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
 
   $("mariadb-finalize-run").addEventListener("click", async () => {
     const deleteOld = input("mariadb-delete-old").checked;
-    try {
-      const report = await job("Finalizing the MariaDB update…", false, () => invoke<FinalizeReport>("mariadb_finalize", {
+    const finalize = (discardNewerWrites: boolean) =>
+      job("Finalizing the MariaDB update…", false, () => invoke<FinalizeReport>("mariadb_finalize", {
         deleteOld,
         typedPath: deleteOld ? input("mariadb-finalize-root").value : null,
+        discardNewerWrites,
       }));
+    try {
+      let report: FinalizeReport;
+      try {
+        report = await finalize(false);
+      } catch (err) {
+        // The rolled-back copy may hold writes the restored server lacks:
+        // deleting it needs the operator's explicit say-so.
+        if (!deleteOld || !String(err).includes("may hold writes")) throw err;
+        const discard = await ask(`${String(err)}\n\nDelete it anyway and discard those writes?`, {
+          title: "Discard newer writes?",
+          kind: "warning",
+          okLabel: "Delete and discard",
+          cancelLabel: "Keep it",
+        });
+        if (!discard) {
+          announce("Nothing was deleted.");
+          return;
+        }
+        report = await finalize(true);
+      }
       $("mariadb-lifecycle-title").textContent = "MariaDB update finalized";
       $("mariadb-lifecycle-text").textContent = report.deleted.length
         ? `Deleted ${report.deleted.join(", ")}. The SQL backup under backups\\ (including mysql) still holds users and grants.`

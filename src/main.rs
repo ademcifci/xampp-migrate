@@ -383,6 +383,10 @@ enum MariaDbCommands {
         confirm_root: Option<String>,
         #[arg(long)]
         approve: bool,
+        /// After a rollback in which the new MariaDB ran: delete its folder
+        /// even though it may hold writes the restored server lacks
+        #[arg(long)]
+        discard_newer_writes: bool,
     },
     /// Show the update journal, retained folders and prepared releases
     Status,
@@ -1465,7 +1469,7 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                     (None, _, None) => println!("No dump was made."),
                 }
             }
-            MariaDbCommands::Finalize { delete_old, confirm_root, approve } => {
+            MariaDbCommands::Finalize { delete_old, confirm_root, approve, discard_newer_writes } => {
                 let root = xampp_toolbox::mariadb_update::resolve_root(cli.xampp_root.as_deref())?;
                 if delete_old {
                     let typed = confirm_root.as_deref().ok_or_else(|| anyhow::anyhow!("deleting the previous MariaDB ends the rollback window; pass --confirm-root <folder>. Users and grants stay in the SQL backup under backups\\ (including mysql), not in the deleted folder"))?;
@@ -1477,6 +1481,7 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                     delete_old,
                     confirm_root.as_deref(),
                     production_writes_allowed(approve),
+                    discard_newer_writes,
                 )?;
                 println!("{}", serde_json::to_string_pretty(&report)?);
             }

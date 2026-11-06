@@ -224,6 +224,7 @@ pub async fn mariadb_finalize(
     state: State<'_, AppState>,
     delete_old: bool,
     typed_path: Option<String>,
+    discard_newer_writes: Option<bool>,
 ) -> Result<switch::FinalizeReport, String> {
     let work = state.work_root();
     let root = match switch::load_journal(&work).map_err(map_err)? {
@@ -233,7 +234,8 @@ pub async fn mariadb_finalize(
     let allowed = delete_old
         && component_allow_production_writes(&state, &work, typed_path.as_deref().unwrap_or(""), &root)?;
     run_job(app, &state, move || {
-        switch::finalize(Some(&root), &work, delete_old, typed_path.as_deref(), allowed).map_err(map_err)
+        switch::finalize(Some(&root), &work, delete_old, typed_path.as_deref(), allowed, discard_newer_writes.unwrap_or(false))
+            .map_err(map_err)
     })
     .await
 }
