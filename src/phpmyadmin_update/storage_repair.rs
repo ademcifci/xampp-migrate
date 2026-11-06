@@ -267,6 +267,21 @@ fn pending_for_repair(root: &Path, work: &Path, version: &str) -> Result<Option<
     Ok(pending)
 }
 
+/// MariaDB 10.4 on Windows reports its data folder in the ANSI code page, so
+/// the check that the server is this install's can't be made reliably for a
+/// non-ASCII install path; recovery's health check would then never pass.
+/// Until that is qualified, such paths refuse before anything is touched.
+fn ascii_install_path(root: &Path) -> Result<()> {
+    if root.to_string_lossy().is_ascii() {
+        return Ok(());
+    }
+    Err(blocked(&format!(
+        "storage repair supports only XAMPP folders whose path is plain ASCII, and {} isn't; nothing was changed. \
+         Repair the tables by hand, or move XAMPP to a path without accented or non-Latin characters",
+        root.display()
+    )))
+}
+
 pub fn repair(options: Options<'_>) -> Result<RepairReport> {
     let Options {
         root,
@@ -278,6 +293,7 @@ pub fn repair(options: Options<'_>) -> Result<RepairReport> {
         password,
     } = options;
     crate::safety_io::separate(root, work)?;
+    ascii_install_path(root)?;
     switch::authorize(root, typed_path, approved)?;
     let _root = crate::safety_io::operation_lock(root)?;
     let _work = crate::safety_io::operation_lock(work)?;

@@ -626,3 +626,10 @@ fn launch_discovers_repairs_without_saved_install_settings_and_reports_corrupt_e
     assert!(error.contains("MariaDB may be stopped"), "{error}");
     std::fs::remove_dir_all(work).unwrap();
 }
+
+#[test]
+fn a_non_ascii_install_path_is_refused_before_anything() {
+    ascii_install_path(Path::new(r"D:\xampp")).unwrap();
+    let refused = ascii_install_path(Path::new(r"D:\Développement\xampp")).unwrap_err().to_string();
+    assert!(refused.contains("ASCII") && refused.contains("nothing was changed"), "{refused}");
+}
