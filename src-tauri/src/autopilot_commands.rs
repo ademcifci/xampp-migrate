@@ -173,7 +173,7 @@ pub async fn autopilot_list_wordpress_sites(
         xampp_toolbox::wordpress_rollout::sync_catalog_from_htdocs(work, &htdocs)
             .map_err(map_err)?;
         let sites = xampp_toolbox::discover::scan_wordpress_sites(&htdocs);
-        let catalog = xampp_toolbox::wordpress_rollout::load_catalog(work);
+        let catalog = xampp_toolbox::wordpress_rollout::load_catalog(work).map_err(map_err)?;
         Ok(wordpress_folders(&htdocs, &sites)
             .into_iter()
             .map(|folder| WordPressSiteChoice {

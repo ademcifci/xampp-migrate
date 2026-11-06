@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-use crate::error::Result;
+use crate::error::{MigrateError, Result};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct XamppRelease {
@@ -52,10 +52,24 @@ pub fn known_releases_path(work_root: &Path) -> PathBuf {
 /// (e.g. the 8.2.12 seed) isn't silently shadowed by a stale copy of the
 /// old builtin value that got frozen into this file by an unrelated pin.
 fn load_pinned_only(work_root: &Path) -> Vec<XamppRelease> {
-    std::fs::read_to_string(known_releases_path(work_root))
-        .ok()
-        .and_then(|text| serde_json::from_str::<Vec<XamppRelease>>(&text).ok())
-        .unwrap_or_default()
+    checked_pinned(work_root).unwrap_or_default()
+}
+
+/// The pins; empty only when there is no file. A file that can't be read or
+/// parsed is an error, so writing a pin never replaces the operator's others.
+fn checked_pinned(work_root: &Path) -> Result<Vec<XamppRelease>> {
+    let path = known_releases_path(work_root);
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(MigrateError::GateBlocked(format!("{} can't be read ({e}); it was left as it is", path.display()))),
+    };
+    serde_json::from_str::<Vec<XamppRelease>>(&text).map_err(|e| {
+        MigrateError::GateBlocked(format!(
+            "{} is damaged ({e}); fix it or move it aside before pinning another release. It was left as it is",
+            path.display()
+        ))
+    })
 }
 
 pub fn load_known_releases(work_root: &Path) -> Vec<XamppRelease> {
@@ -91,7 +105,7 @@ pub fn suggest_staged_version(work_root: &Path) -> String {
 /// verification, it only persists what the caller already checked.
 pub fn pin_release(work_root: &Path, release: XamppRelease) -> Result<()> {
     let _operation = crate::work_root_guard::assert_independent_work_root_access(work_root, "record a pinned release")?;
-    let mut releases = load_pinned_only(work_root);
+    let mut releases = checked_pinned(work_root)?;
     releases.retain(|r| r.version != release.version);
     releases.push(release);
     releases.sort_by_key(|r| version_key(&r.version));
@@ -136,6 +150,25 @@ mod tests {
     fn version_key_orders_numerically_not_lexicographically() {
         assert!(version_key("8.2.4") < version_key("8.2.12"));
         assert!(version_key("8.1.25") < version_key("8.2.0"));
+    }
+
+    #[test]
+    fn a_damaged_pin_file_is_never_replaced_by_a_new_pin() {
+        let dir = std::env::temp_dir().join(format!("xampp-toolbox-test-{}", rand_suffix()));
+        fs::create_dir_all(&dir).unwrap();
+        let damaged = b"[{\"version\": \"8.2.4\", \"zip_name\":";
+        fs::write(known_releases_path(&dir), damaged).unwrap();
+        let pin = XamppRelease {
+            version: "8.3.1".to_string(),
+            zip_name: "xampp-windows-x64-8.3.1-0-VS16.zip".to_string(),
+            download_url: "https://example.invalid/xampp-windows-x64-8.3.1-0-VS16.zip".to_string(),
+            expected_sha256: "a".repeat(64),
+            zip_size_bytes: None,
+        };
+        let refused = pin_release(&dir, pin).unwrap_err().to_string();
+        assert!(refused.contains("damaged"), "{refused}");
+        assert_eq!(fs::read(known_releases_path(&dir)).unwrap(), damaged);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

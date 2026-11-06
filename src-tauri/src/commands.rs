@@ -895,7 +895,7 @@ pub async fn run_wordpress_init_catalog(
 ) -> Result<String, String> {
     let work = state.work_root();
     run_job(app, &state, move || {
-        let catalog = load_catalog(&work);
+        let catalog = load_catalog(&work).map_err(|e| e.to_string())?;
         let path = work.join("wordpress-rollout-catalog.json");
         xampp_toolbox::wordpress_rollout::save_catalog(&work, &catalog).map_err(|e| e.to_string())?;
         Ok(path.display().to_string())

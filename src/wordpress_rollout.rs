@@ -43,27 +43,37 @@ pub fn validate_site_folder_name(site: &str) -> Result<()> {
     }
 }
 
-pub fn load_catalog(work_root: &Path) -> RolloutCatalog {
+/// The rollout catalog; empty only when there is no file yet. A file that
+/// can't be read or parsed, or names an entry with characters this tool won't
+/// put into SQL or PHP, is an error: reading it as empty (or dropping the
+/// entry) and saving would replace the operator's own catalog.
+pub fn load_catalog(work_root: &Path) -> Result<RolloutCatalog> {
     let path = work_root.join("wordpress-rollout-catalog.json");
-    if path.is_file() {
-        if let Ok(raw) = std::fs::read_to_string(&path) {
-            if let Ok(c) = serde_json::from_str::<RolloutCatalog>(&raw) {
-                let sites = c
-                    .sites
-                    .into_iter()
-                    .filter(|(folder, spec)| {
-                        is_safe_identifier(folder)
-                            && is_safe_identifier(&spec.database)
-                            && is_safe_identifier(&spec.mysql_user)
-                    })
-                    .collect();
-                return RolloutCatalog { sites };
-            }
+    let raw = match std::fs::read_to_string(&path) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(RolloutCatalog { sites: BTreeMap::new() }),
+        Err(e) => {
+            return Err(MigrateError::GateBlocked(format!(
+                "{} can't be read ({e}); it was left as it is",
+                path.display()
+            )))
         }
+    };
+    let catalog = serde_json::from_str::<RolloutCatalog>(&raw).map_err(|e| {
+        MigrateError::GateBlocked(format!(
+            "{} is damaged ({e}); fix it or move it aside, then try again. It was left as it is",
+            path.display()
+        ))
+    })?;
+    if let Some((folder, _)) = catalog.sites.iter().find(|(folder, spec)| {
+        !(is_safe_identifier(folder) && is_safe_identifier(&spec.database) && is_safe_identifier(&spec.mysql_user))
+    }) {
+        return Err(MigrateError::GateBlocked(format!(
+            "{}: the entry for {folder:?} uses characters other than letters, digits, '_' and '-'; fix it, then try again",
+            path.display()
+        )));
     }
-    RolloutCatalog {
-        sites: BTreeMap::new(),
-    }
+    Ok(catalog)
 }
 
 pub fn save_catalog(work_root: &Path, catalog: &RolloutCatalog) -> Result<()> {
@@ -147,7 +157,7 @@ pub fn sync_catalog_from_htdocs(work_root: &Path, htdocs: &Path) -> Result<()> {
         }
     }
 
-    let mut catalog = load_catalog(work_root);
+    let mut catalog = load_catalog(work_root)?;
     let mut added = false;
     for (folder, (_, config_path)) in best_config {
         if catalog.sites.contains_key(&folder) {
@@ -207,7 +217,7 @@ pub fn rollout_readiness(
     site_filter: Option<&str>,
     root_password: Option<&str>,
 ) -> Result<Vec<ReadinessRow>> {
-    let catalog = load_catalog(work_root);
+    let catalog = load_catalog(work_root)?;
     // A new work folder's catalog is empty by design until `wordpress
     // init-catalog` is run and the result edited by hand. Sweeping an empty catalog with no --site filter used
     // to silently return zero rows — indistinguishable from "all sites
@@ -363,7 +373,7 @@ pub fn configure_site_db(
     root_password: Option<&str>,
 ) -> Result<ConfigureDbReport> {
     validate_site_folder_name(site)?;
-    let catalog = load_catalog(work_root);
+    let catalog = load_catalog(work_root)?;
     let spec = catalog
         .sites
         .get(site)
@@ -522,7 +532,7 @@ pub fn prepare_rollout_http(
     approve: bool,
 ) -> Result<PrepareHttpReport> {
     validate_site_folder_name(site)?;
-    let catalog = load_catalog(work_root);
+    let catalog = load_catalog(work_root)?;
     let spec = catalog
         .sites
         .get(site)
@@ -846,11 +856,28 @@ mod tests {
         )
         .unwrap();
         sync_catalog_from_htdocs(&work, &htdocs).unwrap();
-        let catalog = load_catalog(&work);
+        let catalog = load_catalog(&work).unwrap();
         assert_eq!(catalog.sites["kept"].database, "legacy");
         assert_eq!(catalog.sites["shop"].database, "shop_db");
         assert_eq!(catalog.sites["shop"].mysql_user, "wp_shop_db");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_damaged_catalog_is_refused_and_never_replaced() {
+        let work = std::env::temp_dir().join(format!("xampp-catalog-damaged-{:016x}", rand::random::<u64>()));
+        let htdocs = work.join("htdocs");
+        std::fs::create_dir_all(htdocs.join("shop")).unwrap();
+        std::fs::write(htdocs.join("shop/wp-config.php"), "<?php\ndefine('DB_NAME', 'shop_db');\n").unwrap();
+        assert!(load_catalog(&work).unwrap().sites.is_empty(), "no file yet");
+        let path = work.join("wordpress-rollout-catalog.json");
+        for damaged in [&b"{\"sites\": {\"kept\": {\"database\": \"legacy\""[..], br#"{"sites":{"bad name":{"database":"x","mysql_user":"y"}}}"#] {
+            std::fs::write(&path, damaged).unwrap();
+            assert!(load_catalog(&work).is_err());
+            assert!(sync_catalog_from_htdocs(&work, &htdocs).is_err());
+            assert_eq!(std::fs::read(&path).unwrap(), damaged, "left exactly as it was");
+        }
+        std::fs::remove_dir_all(work).unwrap();
     }
 
     #[test]

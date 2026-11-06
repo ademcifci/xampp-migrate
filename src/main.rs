@@ -1154,7 +1154,7 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                     }
                 }
                 WordpressCommands::InitCatalog => {
-                    let catalog = load_catalog(&work_root);
+                    let catalog = load_catalog(&work_root)?;
                     xampp_toolbox::wordpress_rollout::save_catalog(&work_root, &catalog)?;
                     println!(
                         "Wrote {}",
