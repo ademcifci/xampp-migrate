@@ -322,17 +322,37 @@ pub fn leftover_dirs(root: &Path) -> Vec<PathBuf> {
     previous_dirs(root, DELETING_PREFIX).unwrap_or_default()
 }
 
-/// The checks' warning about `leftover_dirs`, if there are any.
+/// Incoming copies (`php-incoming-*`, ...) an interrupted or failed
+/// switch left beside the live folders.
+pub fn incoming_leftovers(root: &Path) -> Vec<PathBuf> {
+    ["php-incoming-", "mysql-incoming-", "phpmyadmin-incoming-"]
+        .iter()
+        .flat_map(|prefix| previous_dirs(root, prefix).unwrap_or_default())
+        .collect()
+}
+
+/// The checks' warning about `leftover_dirs` and incoming copies, if any.
 pub fn leftover_warning(root: &Path) -> Option<String> {
+    let mut parts = Vec::new();
     let dirs = leftover_dirs(root);
-    (!dirs.is_empty()).then(|| {
+    if !dirs.is_empty() {
         let names: Vec<String> = dirs.iter().map(|d| d.display().to_string()).collect();
-        format!(
+        parts.push(format!(
             "An earlier finalize couldn't finish deleting {}. Nothing uses it and backups leave it out; \
              delete it by hand to free the space.",
             names.join(", ")
-        )
-    })
+        ));
+    }
+    let incoming = incoming_leftovers(root);
+    if !incoming.is_empty() {
+        let names: Vec<String> = incoming.iter().map(|d| d.display().to_string()).collect();
+        parts.push(format!(
+            "A switch that didn't finish left {}. Unless an update is in progress, nothing uses it; delete it by \
+             hand (the next switch of that component replaces it).",
+            names.join(", ")
+        ));
+    }
+    (!parts.is_empty()).then(|| parts.join(" "))
 }
 
 /// Deletes a folder `set_aside_for_deletion` moved, once the journal is closed.
@@ -405,6 +425,17 @@ pub fn copy_verified(from: &Path, to: &Path, inventory: &FileInventory) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn incoming_copies_left_by_a_failed_switch_are_reported() {
+        let root = std::env::temp_dir().join(format!("xampp-incoming-left-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir_all(root.join("php")).unwrap();
+        assert_eq!(leftover_warning(&root), None);
+        std::fs::create_dir_all(root.join("php-incoming-8.3.30")).unwrap();
+        let warning = leftover_warning(&root).unwrap();
+        assert!(warning.contains("php-incoming-8.3.30") && warning.contains("didn't finish"), "{warning}");
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn open_records_are_found_from_the_work_folder_alone() {

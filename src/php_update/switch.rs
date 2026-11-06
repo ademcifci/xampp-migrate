@@ -295,7 +295,17 @@ pub fn run_php_switch(opts: SwitchOptions) -> Result<SwitchReport> {
     let (mut journal, targets, baseline, website_php_before) = match before_stop {
         Ok(ready) => ready,
         Err(e) => {
-            let _ = std::fs::remove_dir_all(&incoming);
+            // Nothing else changed; a copy that can't be removed is said so,
+            // not hidden behind "your XAMPP wasn't changed".
+            if let Err(cleanup) = std::fs::remove_dir_all(&incoming) {
+                if incoming.exists() {
+                    return Err(MigrateError::GateBlocked(format!(
+                        "{e}. PHP wasn't switched, but the partial copy {} couldn't be removed ({cleanup}); nothing \
+                         uses it, delete it by hand",
+                        incoming.display()
+                    )));
+                }
+            }
             return Err(e);
         }
     };
