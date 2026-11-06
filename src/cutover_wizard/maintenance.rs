@@ -104,6 +104,15 @@ pub(crate) fn begin(session: &CutoverWizardSession, names: &(String, String), al
     save(session, &capture(session, names, all, false)?)
 }
 
+/// The services that were running when this window's stop began, from its
+/// record; `None` when there is no record (an older session), in which case
+/// callers start both as before.
+pub(crate) fn originally_running(session: &CutoverWizardSession) -> Result<Option<Vec<String>>> {
+    Ok(load(session)?.filter(|record| !record.legacy).map(|record| {
+        record.services.into_iter().filter(|service| service.was_running).map(|service| service.name).collect()
+    }))
+}
+
 /// Starts on a promoted/restored tree also discharge the original stop's duty.
 pub(crate) fn finish(session: &CutoverWizardSession) -> Result<()> {
     if let Some(mut record) = load(session)? {
@@ -184,6 +193,16 @@ mod tests {
             ServiceInfo { name: names.1.clone(), state: "running".into(), image_path: format!("\"{}\" --service", root.join("mysql/bin/mysqld.exe").display()) },
         ];
         (base, session, infos, names)
+    }
+
+    #[test]
+    fn the_services_running_before_the_stop_are_the_ones_to_start_again() {
+        let (base, session, mut infos, names) = fixture();
+        assert_eq!(originally_running(&session).unwrap(), None, "no record yet");
+        infos[0].state = "stopped".into(); // Apache was stopped on purpose.
+        begin(&session, &names, &infos).unwrap();
+        assert_eq!(originally_running(&session).unwrap(), Some(vec![names.1.clone()]));
+        std::fs::remove_dir_all(base).unwrap();
     }
 
     #[test]

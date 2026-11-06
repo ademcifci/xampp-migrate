@@ -751,6 +751,14 @@ impl CutoverExecutor for RealCutoverExecutor {
     }
 
     fn restart_production(&self, run: &AutopilotRun) -> Result<String> {
+        // The shared Stop step recorded which services were running before it
+        // stopped them; only those start again (a deliberately stopped or
+        // disabled service, or one whose port IIS holds, stays as it was).
+        if let Some(mut session) = load_session(&run.inputs.work_root).filter(|s| {
+            s.production_root == run.inputs.production_root && s.rollback_root == run.inputs.rollback_root
+        }) {
+            return crate::cutover_wizard::restart_original_production(&mut session);
+        }
         let (apache, mysql) = crate::services::resolve_production_services(&run.inputs.production_root)?;
         let mut problems = Vec::new();
         for name in [mysql.as_str(), apache.as_str()] {

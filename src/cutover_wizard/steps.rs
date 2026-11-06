@@ -1552,6 +1552,29 @@ fn run_validate_production(
     })
 }
 
+/// Before any swap: restarts the original install's services that were
+/// running when the maintenance window's stop began, as its durable record
+/// says. Services already stopped then (deliberately, or disabled) stay
+/// stopped. For the automatic upgrade's restart after an early failure.
+/// Nothing pending (production was never stopped) restarts nothing.
+pub(crate) fn restart_original_production(session: &mut CutoverWizardSession) -> Result<String> {
+    if !production_stop_pending(session)? {
+        return Ok("Production services weren't stopped, so nothing was restarted.".into());
+    }
+    let all = crate::discover::list_services_via_sc()?;
+    let names = crate::services::resolve_services_from_list(&all, &session.production_root)?;
+    let legacy = super::maintenance::restart_original_with(session, &names, &all, |name, timeout| {
+        crate::jobs::report_progress(&format!("Restarting original production service {name}"));
+        run_sc(&["start", name])?;
+        wait_for_service_state(name, true, timeout)
+    })?;
+    Ok(if legacy {
+        "Both original production services were started (this session didn't record which were running before the stop).".into()
+    } else {
+        "The production services that were running before the stop were restarted; any that were stopped before stay stopped.".into()
+    })
+}
+
 fn run_rollback_production(
     session: &mut CutoverWizardSession,
     dry_run: bool,
@@ -1674,7 +1697,13 @@ fn run_rollback_with(
         quiescent(prod, rollback)?;
     }
     let displaced = restore_rollback_files(session)?;
+    // The old install comes back as it was: services stopped before the
+    // window (deliberately, or disabled) stay stopped.
+    let running_before = super::maintenance::originally_running(session)?;
     for name in [mysql.as_str(), apache.as_str()] {
+        if running_before.as_ref().is_some_and(|running| !running.iter().any(|r| r == name)) {
+            continue;
+        }
         if let Err(e) = service("start", name, START_SERVICE_TIMEOUT) {
             service_warnings.push(e.to_string());
         }
