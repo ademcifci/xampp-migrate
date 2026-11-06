@@ -1209,6 +1209,39 @@ pub(crate) fn resolve_production_authorization(
     ProductionAuthorization::by_confirmation_for_install(typed_path, &prod, &rollback).map_err(map_err)
 }
 
+/// Component, HTTPS and domain flows act on the configured install. A wizard
+/// session in the work folder only supplies the authorization when it is for
+/// that same install; one for another install must not block the typed-path
+/// confirmation for this one (ENT F6).
+fn resolve_component_authorization(
+    state: &AppState,
+    work_root: &Path,
+    typed_path: &str,
+) -> Result<ProductionAuthorization, String> {
+    let prod = explicit_xampp_root_setting(state)?;
+    if let Some(session) = load_session(work_root) {
+        if session_is_for_install(&session.production_root, &prod) {
+            return ProductionAuthorization::by_confirmation(typed_path, &session).map_err(map_err);
+        }
+    }
+    let s = state.lock_settings().clone();
+    let rollback =
+        xampp_toolbox::resolve_rollback_root(Path::new(&s.rollback_root), &prod).map_err(map_err)?;
+    ProductionAuthorization::by_confirmation_for_install(typed_path, &prod, &rollback).map_err(map_err)
+}
+
+/// Unresolvable paths count as the same install, so the stricter session
+/// confirmation applies.
+fn session_is_for_install(session_root: &Path, install: &Path) -> bool {
+    match (
+        xampp_toolbox::safety_io::normalized(session_root),
+        xampp_toolbox::safety_io::normalized(install),
+    ) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => true,
+    }
+}
+
 /// Production writes for component / Local HTTPS / Local domains flows:
 /// settings + env, wizard authorization, or the same elevated typed-path
 /// confirmation as automatic upgrade (checked per command, not stored).
@@ -1223,7 +1256,7 @@ pub(crate) fn component_allow_production_writes(
     if component_production_writes_allowed(state) {
         return Ok(true);
     }
-    resolve_production_authorization(state, work_root, typed_path)?;
+    resolve_component_authorization(state, work_root, typed_path)?;
     Ok(true)
 }
 
@@ -1239,7 +1272,7 @@ pub(crate) fn component_allow_production_writes_typed(
     if component_production_writes_allowed(state) {
         return Ok(true);
     }
-    resolve_production_authorization(state, work_root, typed_path)?;
+    resolve_component_authorization(state, work_root, typed_path)?;
     Ok(true)
 }
 
@@ -1503,6 +1536,18 @@ pub fn break_work_root_lock_cmd(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_wizard_session_for_another_install_doesnt_decide_component_authorization() {
+        let base = std::env::temp_dir().join(format!("xampp-ent-f6-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        let (a, b) = (base.join("xampp-a"), base.join("xampp-b"));
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        assert!(!session_is_for_install(&a, &b));
+        assert!(session_is_for_install(&a, &base.join("xampp-a").join(".")));
+        assert!(session_is_for_install(Path::new(""), &b), "unresolvable keeps the stricter check");
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
     use super::*;
 
     #[test]
