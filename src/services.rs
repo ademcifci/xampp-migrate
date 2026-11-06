@@ -442,8 +442,21 @@ pub fn processes_under(root: &Path) -> Result<Vec<(u32, String)>> {
         .lines()
         .filter_map(|line| line.trim().split_once('\t'))
         .filter_map(|(pid, path)| Some((pid.trim().parse().ok()?, path.trim().to_owned())))
-        .filter(|(_, path)| !path.is_empty() && executable_under_root(path, root))
+        // A mangled path (an OEM code page in place of UTF-8) can't be ruled
+        // out; an empty one is a protected system process, as before.
+        .filter(|(_, path)| !path.is_empty() && (path_mangled(path) || executable_under_root(path, root)))
         .collect())
+}
+
+/// A path that came back through the wrong code page: `?` (and U+FFFD)
+/// never occur in a real Windows path.
+pub(crate) fn path_mangled(path: &str) -> bool {
+    path.contains('?') || path.contains('\u{FFFD}')
+}
+
+/// Can't be classified: Windows hid it, or it came back mangled.
+pub(crate) fn path_unreadable(path: &str) -> bool {
+    path.trim().is_empty() || path_mangled(path)
 }
 
 /// PIDs of `mysqld.exe` / `mariadbd.exe` processes that may belong to
@@ -466,7 +479,7 @@ pub fn database_processes_under(root: &Path) -> Result<Vec<u32>> {
         return Err(MigrateError::Other("could not list MariaDB processes (PowerShell failed)".into()));
     }
     let listing = String::from_utf8_lossy(&out.stdout).into_owned();
-    let hidden = listing.lines().any(|line| line.trim().split_once('\t').is_none_or(|(_, path)| path.trim().is_empty()));
+    let hidden = listing.lines().any(|line| line.trim().split_once('\t').is_none_or(|(_, path)| path_unreadable(path)));
     // Only needed when a path was hidden; failing to list services leaves
     // those processes counted.
     let services = if hidden {
@@ -510,7 +523,7 @@ fn database_pids_under(listing: &str, root: &Path, services: &str) -> Vec<u32> {
             let (pid, path) = line.split_once('\t').unwrap_or((line, ""));
             let pid = pid.trim().parse().ok()?;
             let path = path.trim();
-            if path.is_empty() {
+            if path_unreadable(path) {
                 return (!ruled_out(pid)).then_some(pid);
             }
             executable_under_root(path, root).then_some(pid)
@@ -633,7 +646,7 @@ fn cutover_block_from(processes: &[MysqldProcess], work_root: &Path, production_
         }
     }
     for p in processes {
-        if p.executable_path.is_empty() {
+        if path_unreadable(&p.executable_path) {
             return Some(format!(
                 "mysqld.exe is still running (PID {}) but its path could not be read; stop every \
                  mysqld.exe before continuing",
@@ -658,7 +671,7 @@ pub fn rollback_mysqld_block_reason(production_root: &Path, rollback_root: &Path
 
 fn rollback_block_from(processes: &[MysqldProcess], production_root: &Path, rollback_root: &Path) -> Option<String> {
     processes.iter().find_map(|p| {
-        if p.executable_path.is_empty() {
+        if path_unreadable(&p.executable_path) {
             Some(format!(
                 "mysqld.exe is still running (PID {}) but its path could not be read; stop it before \
                  rolling back",
@@ -873,6 +886,16 @@ mod tests {
     fn only_database_processes_of_this_install_or_of_unknown_path_count() {
         let listing = "10\tD:\\xampp\\mysql\\bin\\mysqld.exe\n11\tC:\\Program Files\\MySQL\\bin\\mysqld.exe\n12\t\n13\tD:\\xampp-work\\recovery\\bin\\mysqld.exe\n";
         assert_eq!(database_pids_under(listing, Path::new(r"D:\xampp"), ""), [10, 12]);
+    }
+
+    #[test]
+    fn a_path_mangled_by_the_wrong_code_page_is_never_counted_as_foreign() {
+        // D:\Développement\xampp read through an OEM code page.
+        let listing = "30\tD:\\D?veloppement\\xampp\\mysql\\bin\\mysqld.exe\n31\tC:\\Program Files\\MySQL\\bin\\mysqld.exe\n";
+        assert_eq!(database_pids_under(listing, Path::new(r"D:\D\u{e9}veloppement\xampp"), ""), [30]);
+        let mangled = MysqldProcess { pid: 30, executable_path: "D:\\D?veloppement\\xampp\\mysql\\bin\\mysqld.exe".into() };
+        assert!(cutover_block_from(&[mangled], Path::new(r"E:\work"), Path::new(r"E:\other")).is_some());
+        assert!(!path_unreadable(r"D:\xampp\mysql\bin\mysqld.exe"));
     }
 
     #[test]
