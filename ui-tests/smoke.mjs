@@ -2996,6 +2996,7 @@ async function recoveryMock(cmd, args, state) {
         recorded_from: state.recorded === false ? null : displaced,
         copy: state.copied ? { from: state.from ?? displaced, port: 3310, copied_at: "2026-11-02T11:00:00Z" } : null,
         running: !!state.running,
+        unusable: state.unusable ? "D:\\xampp-toolbox-work\\recovery-copy holds an unfinished recovery copy with no record of what it was copied from; remove it, then copy again" : null,
         exports: state.exported ? [{ dir: exportDir, files: state.exported.map((d, i) => `${exportDir}\\0${i + 1}-${d}.sql`) }] : [],
       };
     case "recovery_copy_start":
@@ -3019,6 +3020,7 @@ async function recoveryMock(cmd, args, state) {
     case "recovery_copy_remove":
       state.running = false;
       state.copied = false;
+      state.unusable = false;
       return null;
     default:
       return null;
@@ -3103,6 +3105,21 @@ async function testRecoveryCopy(browser) {
   check("without a rollback the mode chooser stays quiet", await quiet.isHidden("#mode-recovery-note"));
   check("and the wizard offers no data recovery", await quiet.isHidden("#btn-wizard-recovery"));
   await quiet.close();
+
+  const leftover = await browser.newPage({ viewport: { width: 1000, height: 900 } });
+  await withMockedTauri(leftover, recoveryMock, { unusable: true });
+  await leftover.goto(BASE_URL, { waitUntil: "networkidle" });
+  await leftover.waitForTimeout(300);
+  await leftover.click("#mode-recovery");
+  await leftover.waitForTimeout(300);
+  check("an unfinished copy is explained and only removal is offered",
+    (await leftover.textContent("#recovery-status")).includes("can't be used") && await leftover.isVisible("#recovery-remove")
+      && await leftover.isHidden("#recovery-stop") && await leftover.isHidden("#recovery-connect") && await leftover.isHidden("#recovery-source"));
+  await leftover.click("#recovery-remove");
+  await leftover.waitForTimeout(300);
+  check("after removing it a fresh copy can be made",
+    (await leftover.textContent("#recovery-start")) === "Copy and start" && await leftover.isVisible("#recovery-connect") && await leftover.isHidden("#recovery-manage"));
+  await leftover.close();
 }
 
 async function testHttps(browser) {

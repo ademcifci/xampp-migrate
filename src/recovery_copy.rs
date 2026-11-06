@@ -70,6 +70,10 @@ pub struct Overview {
     /// The copy in the work folder, if one exists.
     pub copy: Option<Source>,
     pub running: bool,
+    /// Why the copy folder in the work folder can't be used, when it exists
+    /// without a readable record (an interrupted copy from an older version,
+    /// or a damaged record). It can only be removed.
+    pub unusable: Option<String>,
     /// Earlier exports, newest first.
     pub exports: Vec<ExportReport>,
 }
@@ -85,7 +89,11 @@ pub struct StartOptions<'a> {
 
 /// Reads only; never connects.
 pub fn overview(work: &Path) -> Overview {
-    let copy = load_source(work);
+    let (copy, unusable) = match recorded_source(work) {
+        Ok(Some(source)) => (Some(source), None),
+        Ok(None) => (None, unrecorded_copy(work)),
+        Err(e) => (None, Some(e.to_string())),
+    };
     let running = copy.is_some()
         && crate::owned_process::OwnedProcess::load(&identity_path(work)).is_some_and(|owned| {
             owned.belongs_to(work, &ini(work), "mysqld.exe") && owned.matches()
@@ -94,8 +102,21 @@ pub fn overview(work: &Path) -> Overview {
         recorded_from: crate::cutover_wizard::rolled_back_displaced(work).map(|(from, _)| from),
         copy,
         running,
+        unusable,
         exports: earlier_exports(work),
     }
+}
+
+/// A copy folder with no record: copies are published whole, with their
+/// record, so this is one an older version didn't finish. Starting over
+/// needs it gone, and only `remove` deletes it.
+fn unrecorded_copy(work: &Path) -> Option<String> {
+    root(work).try_exists().unwrap_or(true).then(|| {
+        format!(
+            "{} holds an unfinished recovery copy with no record of what it was copied from; remove it, then copy again",
+            root(work).display()
+        )
+    })
 }
 
 /// Where exports go; nothing outside it is opened for the user.
@@ -133,6 +154,12 @@ fn root(work: &Path) -> PathBuf {
     work.join(DIR)
 }
 
+/// Where a copy is put together, complete with its my.ini and record, before
+/// one rename publishes it as `root`.
+fn building(work: &Path) -> PathBuf {
+    work.join(format!("{DIR}.partial"))
+}
+
 fn ini(work: &Path) -> PathBuf {
     root(work).join("mysql").join("bin").join("my.ini")
 }
@@ -147,12 +174,6 @@ fn identity_path(work: &Path) -> PathBuf {
 
 fn source_path(work: &Path) -> PathBuf {
     root(work).join("source.json")
-}
-
-/// The copy's record, for display only. Anything that connects uses
-/// [`recorded_source`], which refuses an unreadable record.
-fn load_source(work: &Path) -> Option<Source> {
-    recorded_source(work).ok().flatten()
 }
 
 /// `None` when there is no copy. A record that exists but can't be read or
@@ -246,6 +267,11 @@ pub fn start(opts: &StartOptions, password: Option<&str>) -> Result<Status> {
         }
         Some(_) => {}
         None => {
+            if let Some(problem) = unrecorded_copy(work) {
+                return Err(MigrateError::GateBlocked(format!(
+                    "{problem} (Remove the copy, or recovery-copy remove); nothing was copied or started"
+                )));
+            }
             check_source(&from, work, production.as_deref())?;
             copy(&from, work, opts.port)?;
         }
@@ -401,18 +427,20 @@ pub fn remove(work: &Path, password: Option<&str>) -> Result<()> {
         "remove the recovery copy",
     )?;
     stop_locked(work, password)?;
-    let dir = root(work);
-    if !dir.exists() {
-        return Ok(());
+    // An interrupted copy's construction folder goes too.
+    for dir in [root(work), building(work)] {
+        if !dir.exists() {
+            continue;
+        }
+        if crate::safety_io::normalized(&dir)?.parent()
+            != Some(crate::safety_io::normalized(work)?.as_path())
+        {
+            return Err(MigrateError::GateBlocked(
+                "the recovery copy isn't directly in the work folder; delete it by hand".into(),
+            ));
+        }
+        std::fs::remove_dir_all(dir)?;
     }
-    if crate::safety_io::normalized(&dir)?.parent()
-        != Some(crate::safety_io::normalized(work)?.as_path())
-    {
-        return Err(MigrateError::GateBlocked(
-            "the recovery copy isn't directly in the work folder; delete it by hand".into(),
-        ));
-    }
-    std::fs::remove_dir_all(dir)?;
     Ok(())
 }
 
@@ -619,33 +647,56 @@ fn copy(from: &Path, work: &Path, port: u16) -> Result<()> {
             free >> 20
         )));
     }
-    let dir = root(work);
-    let partial = dir.join("mysql.partial");
+    // Left over from an interrupted copy: never published, so ours to clear.
+    let partial = building(work);
     if partial.exists() {
         std::fs::remove_dir_all(&partial)?;
     }
-    std::fs::create_dir_all(&dir)?;
+    let result = build_copy(from, work, port, &carried, &partial)
+        .and_then(|()| Ok(std::fs::rename(&partial, root(work))?));
+    if result.is_err() {
+        let _ = std::fs::remove_dir_all(&partial);
+    }
+    result
+}
+
+/// The whole copy (mysql tree, tmp, generated my.ini, record) inside
+/// `partial`; its paths already name the published folder.
+fn build_copy(
+    from: &Path,
+    work: &Path,
+    port: u16,
+    carried: &[(&str, String)],
+    partial: &Path,
+) -> Result<()> {
+    let source_mysql = from.join("mysql");
+    std::fs::create_dir_all(partial)?;
     crate::jobs::report_progress(&format!(
         "Copying {} into the work folder",
         source_mysql.display()
     ));
-    crate::php_update::prepare::copy_tree(&source_mysql, &partial)?;
+    let mysql = partial.join("mysql");
+    crate::php_update::prepare::copy_tree(&source_mysql, &mysql)?;
     // Option files MariaDB looks for by default; the copy must not read the
     // source's (bin\my.ini is replaced below).
     for name in ["my.ini", "my.cnf", "data/my.ini", "data/my.cnf"] {
-        let _ = std::fs::remove_file(partial.join(name));
+        let _ = std::fs::remove_file(mysql.join(name));
     }
-    std::fs::rename(&partial, dir.join("mysql"))?;
-    std::fs::create_dir_all(dir.join("tmp"))?;
-    let text = generated_ini(&dir, port, &carried);
+    std::fs::create_dir_all(partial.join("tmp"))?;
+    let dir = root(work);
+    let text = generated_ini(&dir, port, carried);
     check_generated_ini(&text, &dir)?;
-    crate::safety_io::atomic_write(&ini(work), text.as_bytes())?;
+    std::fs::create_dir_all(mysql.join("bin"))?;
+    crate::safety_io::atomic_write(&mysql.join("bin").join("my.ini"), text.as_bytes())?;
     let source = Source {
         from: from.to_path_buf(),
         port,
         copied_at: Utc::now(),
     };
-    crate::safety_io::atomic_write(&source_path(work), &serde_json::to_vec_pretty(&source)?)?;
+    crate::safety_io::atomic_write(
+        &partial.join("source.json"),
+        &serde_json::to_vec_pretty(&source)?,
+    )?;
     Ok(())
 }
 
@@ -1069,9 +1120,10 @@ mod tests {
         assert!(recorded_source(&work).unwrap().is_none(), "no copy yet");
         std::fs::write(source_path(&work), b"{\"from\":\"C:/x\",\"po").unwrap();
         assert!(recorded_source(&work).is_err(), "truncated record");
+        let seen = overview(&work);
         assert!(
-            load_source(&work).is_none(),
-            "the overview just shows no copy"
+            seen.copy.is_none() && seen.unusable.is_some(),
+            "the overview shows no usable copy, only one to remove"
         );
         let refused = export(&work, &[], None).unwrap_err().to_string();
         assert!(
@@ -1136,6 +1188,86 @@ mod tests {
             expected
         ));
         assert!(!same_datadir("", expected));
+    }
+
+    fn fake_source(base: &Path) -> PathBuf {
+        let from = base.join("xampp-displaced-promoted-1");
+        std::fs::create_dir_all(from.join("mysql/bin")).unwrap();
+        std::fs::create_dir_all(from.join("mysql/data/shop")).unwrap();
+        std::fs::write(from.join("mysql/bin/mysqld.exe"), b"").unwrap();
+        std::fs::write(from.join("mysql/bin/my.ini"), "[mysqld]\nport=3306\n").unwrap();
+        std::fs::write(from.join("mysql/data/shop/orders.ibd"), b"rows").unwrap();
+        from
+    }
+
+    #[test]
+    fn a_copy_is_published_whole_with_its_record_or_not_at_all() {
+        let base = std::env::temp_dir().join(format!(
+            "xampp-recovery-publish-{:016x}",
+            rand::random::<u64>()
+        ));
+        let from = fake_source(&base);
+        let work = base.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+
+        // The final rename fails (something is in the way): nothing half-made stays.
+        std::fs::create_dir_all(root(&work).join("in-the-way")).unwrap();
+        assert!(copy(&from, &work, DEFAULT_PORT).is_err());
+        assert!(!building(&work).exists(), "the construction is cleared");
+        assert!(!source_path(&work).exists());
+        std::fs::remove_dir_all(root(&work)).unwrap();
+
+        copy(&from, &work, DEFAULT_PORT).unwrap();
+        assert!(!building(&work).exists());
+        assert_eq!(recorded_source(&work).unwrap().unwrap().port, DEFAULT_PORT);
+        check_generated_ini(&std::fs::read_to_string(ini(&work)).unwrap(), &root(&work)).unwrap();
+        assert_eq!(
+            std::fs::read(root(&work).join("mysql/data/shop/orders.ibd")).unwrap(),
+            b"rows"
+        );
+        assert!(root(&work).join("tmp").is_dir());
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn an_unfinished_copy_is_shown_as_removable_and_never_built_upon() {
+        let base = std::env::temp_dir().join(format!(
+            "xampp-recovery-unfinished-{:016x}",
+            rand::random::<u64>()
+        ));
+        let from = fake_source(&base);
+        let work = base.join("work");
+        // What an older version left when interrupted after publishing mysql.
+        std::fs::create_dir_all(root(&work).join("mysql/data")).unwrap();
+        std::fs::create_dir_all(building(&work).join("mysql")).unwrap();
+        let seen = overview(&work);
+        assert!(seen.copy.is_none());
+        let reason = seen.unusable.expect("the leftover is reported");
+        assert!(reason.contains("remove it"), "{reason}");
+
+        let refused = start(
+            &StartOptions {
+                work_root: &work,
+                from: Some(&from),
+                production_root: None,
+                port: DEFAULT_PORT,
+            },
+            None,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(refused.contains("Remove the copy"), "{refused}");
+        assert!(!source_path(&work).exists(), "nothing was copied over it");
+
+        // A damaged record is also offered for removal, with why.
+        std::fs::write(source_path(&work), b"{\"from\":").unwrap();
+        assert!(overview(&work).unusable.unwrap().contains("damaged"));
+
+        remove(&work, None).unwrap();
+        assert!(!root(&work).exists() && !building(&work).exists());
+        let seen = overview(&work);
+        assert!(seen.copy.is_none() && seen.unusable.is_none());
+        std::fs::remove_dir_all(base).unwrap();
     }
 
     #[test]
