@@ -614,6 +614,7 @@ pub fn apply(opts: ApplyOptions) -> Result<ApplyReport> {
         return Err(MigrateError::GateBlocked("certificate trust removal is pending; retry Remove before setting up HTTPS again".into()));
     }
 
+    ensure_names_cover_local_sites(&root, &names)?;
     let vhosts = all_vhosts(&root);
     let (chosen, left_alone) = select_vhosts(&vhosts, &names)?;
 
@@ -845,27 +846,67 @@ pub struct RemoveReport {
     pub state_archived_to: Option<PathBuf>,
 }
 
-/// Local domains owns a separate config file. Never delete certificates
-/// referenced by it, even if its work-folder state was lost or changed.
-fn ensure_no_local_site_certificate_dependencies(root: &Path) -> Result<()> {
+/// The host names of Local domains' HTTPS sites that use this tool's
+/// certificate, read from Apache's own sites file (not the work-folder
+/// state, which may be lost or changed). An unreadable file is an error.
+fn local_site_certificate_names(root: &Path) -> Result<Vec<String>> {
     let rel = crate::local_sites::conf::SITES_CONF;
     let path = root.join("apache/conf").join(rel);
-    let text = match std::fs::read_to_string(path) {
+    let text = match std::fs::read_to_string(&path) {
         Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(e.into()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => {
+            return Err(MigrateError::GateBlocked(format!(
+                "{} can't be read ({e}); nothing was changed",
+                path.display()
+            )))
+        }
     };
     let certificates = crate::safety_io::normalized(&cert_dir(root))?;
+    let mut names = Vec::new();
     for vhost in apache_conf::vhosts(rel, &text) {
+        let mut uses = false;
         for reference in [vhost.certificate.as_deref(), vhost.key.as_deref()].into_iter().flatten() {
-            if crate::safety_io::normalized(&resolve_config_path(root, reference))?.starts_with(&certificates) {
-                return Err(MigrateError::GateBlocked(
-                    "Local domains still uses this HTTPS certificate. Remove the HTTPS local domains before removing Local HTTPS; their folders will be kept.".into()
-                ));
+            uses |= crate::safety_io::normalized(&resolve_config_path(root, reference))?.starts_with(&certificates);
+        }
+        if uses {
+            for name in vhost.names() {
+                if !names.contains(&name) {
+                    names.push(name);
+                }
             }
         }
     }
+    Ok(names)
+}
+
+/// Local domains owns a separate config file. Never delete certificates
+/// referenced by it, even if its work-folder state was lost or changed.
+fn ensure_no_local_site_certificate_dependencies(root: &Path) -> Result<()> {
+    if !local_site_certificate_names(root)?.is_empty() {
+        return Err(MigrateError::GateBlocked(
+            "Local domains still uses this HTTPS certificate. Remove the HTTPS local domains before removing Local HTTPS; their folders will be kept.".into()
+        ));
+    }
     Ok(())
+}
+
+/// A new certificate replaces the one HTTPS local domains are served with,
+/// so it must keep covering their names.
+fn ensure_names_cover_local_sites(root: &Path, names: &[String]) -> Result<()> {
+    let missing: Vec<String> = local_site_certificate_names(root)?
+        .into_iter()
+        .filter(|site| !names.iter().any(|n| n.eq_ignore_ascii_case(site)))
+        .collect();
+    if missing.is_empty() {
+        return Ok(());
+    }
+    Err(MigrateError::GateBlocked(format!(
+        "the new certificate wouldn't cover {}, which HTTPS local domains serve with it; include {} or remove \
+         those local domains first. Nothing was changed",
+        missing.join(", "),
+        if missing.len() == 1 { "that name" } else { "those names" }
+    )))
 }
 
 /// Every `.conf` file under `apache\conf` (with `restored` texts standing in
@@ -1033,6 +1074,22 @@ mod tests {
         std::fs::remove_file(&copied).unwrap();
         std::fs::write(cert_dir(&root).join("openssl.conf"), format!("x={crt}\n")).unwrap();
         ensure_no_unmarked_certificate_references(&root, &restored).unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_renewal_must_keep_the_names_https_local_domains_use() {
+        use crate::local_sites::conf::{self, CertFiles, Ports, Site};
+        let root = std::env::temp_dir().join(format!("xampp-https-renew-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir_all(root.join("apache/conf/extra")).unwrap();
+        ensure_names_cover_local_sites(&root, &["localhost".into()]).unwrap();
+        let (crt, key) = certificate_files(&root);
+        let site = Site { domain: "shop.test".into(), folder: root.join("htdocs/shop"), https: true, added_at: Utc::now() };
+        let text = conf::sites_conf(&[site], &Ports { http: 80, https: Some(443) }, Some(&CertFiles { crt, key }), &root.join("htdocs"), false).unwrap();
+        std::fs::write(root.join("apache/conf").join(conf::SITES_CONF), text).unwrap();
+        let refused = ensure_names_cover_local_sites(&root, &["localhost".into()]).unwrap_err().to_string();
+        assert!(refused.contains("shop.test") && refused.contains("Nothing was changed"), "{refused}");
+        ensure_names_cover_local_sites(&root, &["localhost".into(), "SHOP.test".into()]).unwrap();
         std::fs::remove_dir_all(root).unwrap();
     }
 
