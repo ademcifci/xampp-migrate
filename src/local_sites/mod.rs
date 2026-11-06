@@ -247,6 +247,51 @@ pub struct SiteCheck {
 }
 
 /// What adding the site would mean, and what stands in its way. Reads only.
+/// XAMPP's own program, configuration and data folders (keys, passwords in
+/// `config.inc.php`, database files, sessions) and the work folder's
+/// backups. Serving one of them, or a folder holding one, would publish it.
+const PROTECTED_DIRS: &[&str] = &[
+    "apache",
+    "mysql",
+    "php",
+    "phpMyAdmin",
+    "tmp",
+    "sendmail",
+    "mailoutput",
+    "perl",
+    "FileZillaFTP",
+    "MercuryMail",
+    "tomcat",
+    "install",
+];
+
+/// Why `folder` (outside htdocs) can't be a site, if it can't. Any overlap
+/// counts: the folder itself, one inside it, or one that contains it. A
+/// folder whose overlap can't be decided is refused too.
+fn protected_folder_reason(root: &Path, work_root: &Path, folder: &Path) -> Option<String> {
+    let overlaps = |protected: &Path| crate::safety_io::paths_must_not_overlap(folder, protected).is_err();
+    let refuse = |what: String| {
+        Some(format!(
+            "{} can't be a site: it is or contains {what}, which Apache would publish (keys, passwords or database files). \
+             Pick a project folder of its own.",
+            folder.display()
+        ))
+    };
+    if crate::services::path_is_strictly_under_root(root, folder).unwrap_or(true) {
+        return refuse(format!("the XAMPP folder {}", root.display()));
+    }
+    for name in PROTECTED_DIRS {
+        let dir = root.join(name);
+        if overlaps(&dir) {
+            return refuse(format!("XAMPP's {name} folder"));
+        }
+    }
+    if overlaps(work_root) {
+        return refuse(format!("the work folder {}", work_root.display()));
+    }
+    None
+}
+
 pub fn check(
     xampp_root: Option<&Path>,
     work_root: &Path,
@@ -324,7 +369,9 @@ pub fn check(
         match folder_under_htdocs(&root, folder) {
             Ok(true) => {}
             Ok(false) if allow_outside_htdocs => {
-                if !crate::services::path_is_strictly_under_root(folder, &root)? {
+                if let Some(reason) = protected_folder_reason(&root, work_root, folder) {
+                    add(Level::Blocker, reason);
+                } else if !crate::services::path_is_strictly_under_root(folder, &root)? {
                     add(
                         Level::Blocker,
                         format!(
@@ -337,7 +384,7 @@ pub fn check(
                     add(
                         Level::Warning,
                         format!(
-                            "Apache will serve {} with read access on this computer. Prefer a folder under {} when you can.",
+                            "Apache will serve {} to this computer only. Prefer a folder under {} when you can.",
                             folder.display(),
                             root.join("htdocs").display()
                         ),
@@ -571,10 +618,11 @@ fn write_and_restart(
             }
         } else {
             let vhosts_text = local_https::read_conf(root, "extra/httpd-vhosts.conf").unwrap_or_default();
-            let default = (!conf::has_vhost_on(&vhosts_text, ports.http)).then(|| root.join("htdocs"));
+            let default = !conf::has_vhost_on(&vhosts_text, ports.http);
             let (crt, key) = local_https::certificate_files(root);
             let cert = conf::CertFiles { crt, key };
-            crate::safety_io::atomic_write(&sites_conf, conf::sites_conf(sites, &ports, Some(&cert), default.as_deref())?.as_bytes())?;
+            let text = conf::sites_conf(sites, &ports, Some(&cert), &root.join("htdocs"), default)?;
+            crate::safety_io::atomic_write(&sites_conf, text.as_bytes())?;
         }
         crate::safety_io::atomic_write(&httpd_conf, conf::with_include(&httpd_text, !sites.is_empty()).as_bytes())?;
         hosts::write_hosts(hosts_file, &new_hosts, hosts_encoding)?;
@@ -702,6 +750,35 @@ pub fn remove(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn xampps_own_folders_and_the_work_folder_are_never_sites() {
+        let base = std::env::temp_dir().join(format!("xampp-sites-protected-{:016x}", rand::random::<u64>()));
+        let root = base.join("xampp");
+        let work = root.join("toolbox-work");
+        for dir in ["apache/conf/local-https", "mysql/data", "phpMyAdmin", "projects/tools", "htdocs"] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        std::fs::create_dir_all(&work).unwrap();
+        for protected in [
+            root.clone(),
+            root.join("apache"),
+            root.join("apache/conf"),
+            root.join("apache/conf/local-https"),
+            root.join("mysql/data"),
+            root.join("phpMyAdmin"),
+            work.clone(),
+            base.clone(),
+        ] {
+            let reason = protected_folder_reason(&root, &work, &protected);
+            assert!(reason.as_deref().is_some_and(|r| r.contains("can't be a site")), "{}: {reason:?}", protected.display());
+        }
+        assert_eq!(protected_folder_reason(&root, &work, &root.join("projects/tools")), None);
+        // Same-prefix names aren't the protected folder.
+        std::fs::create_dir_all(root.join("php-projects")).unwrap();
+        assert_eq!(protected_folder_reason(&root, &work, &root.join("php-projects")), None);
+        std::fs::remove_dir_all(base).unwrap();
+    }
 
     #[test]
     fn recorded_sites_missing_from_apache_are_reported() {

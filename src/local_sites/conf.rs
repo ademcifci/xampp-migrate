@@ -43,24 +43,38 @@ pub fn apache_quoted_path(path: &str) -> Result<String> {
     Ok(path.to_string())
 }
 
-fn directory_block(folder: &str) -> Result<String> {
+/// `local_only`: a folder outside htdocs. Stock XAMPP listens on every
+/// interface, so such a folder is only served to this computer.
+fn directory_block(folder: &str, local_only: bool) -> Result<String> {
     let folder = apache_quoted_path(folder)?;
+    let require = if local_only { "Require local" } else { "Require all granted" };
     Ok(format!(
         "    <Directory \"{folder}\">\n        Options Indexes FollowSymLinks Includes ExecCGI\n        \
-         AllowOverride All\n        Require all granted\n    </Directory>\n"
+         AllowOverride All\n        {require}\n    </Directory>\n"
     ))
+}
+
+fn under(folder: &std::path::Path, htdocs: &std::path::Path) -> bool {
+    crate::services::path_is_strictly_under_root(folder, htdocs).unwrap_or(false)
 }
 
 /// The whole sites file. `default_htdocs`: when Apache has no other
 /// virtual host on the HTTP port, the first one listed becomes the default
 /// for every name, so `localhost` (serving `htdocs`) goes first to keep
-/// `http://localhost/` as it was.
-pub fn sites_conf(sites: &[Site], ports: &Ports, cert: Option<&CertFiles>, default_htdocs: Option<&std::path::Path>) -> Result<String> {
+/// `http://localhost/` as it was. Sites outside `htdocs` are served to this
+/// computer only.
+pub fn sites_conf(
+    sites: &[Site],
+    ports: &Ports,
+    cert: Option<&CertFiles>,
+    htdocs: &std::path::Path,
+    default_htdocs: bool,
+) -> Result<String> {
     let mut out = String::from(
         "# Managed by XAMPP Toolbox (Local domains). Changes made here are replaced\n\
          # the next time a site is added or removed in the app.\n\n",
     );
-    if let Some(htdocs) = default_htdocs {
+    if default_htdocs {
         let doc = apache_quoted_path(&fwd(htdocs))?;
         out.push_str(&format!(
             "# Default site, so http://localhost/ still serves htdocs.\n<VirtualHost *:{}>\n    \
@@ -70,7 +84,7 @@ pub fn sites_conf(sites: &[Site], ports: &Ports, cert: Option<&CertFiles>, defau
     }
     for site in sites {
         let folder = apache_quoted_path(&fwd(&site.folder))?;
-        let dir = directory_block(&folder)?;
+        let dir = directory_block(&folder, !under(&site.folder, htdocs))?;
         out.push_str(&format!(
             "<VirtualHost *:{}>\n    ServerName {}\n    DocumentRoot \"{folder}\"\n{dir}</VirtualHost>\n",
             ports.http,
@@ -147,7 +161,8 @@ mod tests {
             &[site("mysite.test", true), site("other.test", false)],
             &Ports { http: 80, https: Some(443) },
             Some(&cert),
-            Some(Path::new(r"D:\xampp\htdocs")),
+            Path::new(r"D:\xampp\htdocs"),
+            true,
         )
         .unwrap();
         let localhost = text.find("ServerName localhost").unwrap();
@@ -157,9 +172,21 @@ mod tests {
         assert!(!text.contains("<VirtualHost *:443>\n    ServerName other.test"), "HTTP only");
         assert_eq!(text.matches("SSLCertificateFile \"C:/x/server.crt\"").count(), 1);
         assert_eq!(text.matches("Require all granted").count(), 3);
-        let no_default = sites_conf(&[site("a.test", false)], &Ports { http: 8183, https: None }, None, None).unwrap();
+        let no_default = sites_conf(&[site("a.test", false)], &Ports { http: 8183, https: None }, None, Path::new(r"D:\xampp\htdocs"), false).unwrap();
         assert!(!no_default.contains("localhost"));
         assert!(no_default.contains("<VirtualHost *:8183>"));
+    }
+
+    #[test]
+    fn a_folder_outside_htdocs_is_served_to_this_computer_only() {
+        let mut outside = site("tools.test", false);
+        outside.folder = PathBuf::from(r"D:\xampp\projects\tools");
+        let ports = Ports { http: 80, https: None };
+        let text = sites_conf(&[site("shop.test", false), outside], &ports, None, Path::new(r"D:\xampp\htdocs"), false).unwrap();
+        let tools = &text[text.find("ServerName tools.test").unwrap()..];
+        assert!(tools.contains("Require local") && !tools.contains("Require all granted"), "{text}");
+        let shop = &text[text.find("ServerName shop.test").unwrap()..text.find("ServerName tools.test").unwrap()];
+        assert!(shop.contains("Require all granted"), "{text}");
     }
 
     #[test]
@@ -183,6 +210,6 @@ mod tests {
     fn rejects_paths_with_double_quotes() {
         let mut s = site("bad.test", false);
         s.folder = PathBuf::from(r#"D:\xampp\htdocs\bad"quote"#);
-        assert!(sites_conf(&[s], &Ports { http: 80, https: None }, None, None).is_err());
+        assert!(sites_conf(&[s], &Ports { http: 80, https: None }, None, Path::new(r"D:\xampp\htdocs"), false).is_err());
     }
 }

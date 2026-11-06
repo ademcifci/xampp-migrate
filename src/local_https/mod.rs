@@ -1053,7 +1053,7 @@ mod tests {
         std::fs::write(cert_dir(&root).join(SERVER_KEY), b"key").unwrap();
         let (crt, key) = certificate_files(&root);
         let site = Site { domain: "shop.test".into(), folder: root.join("htdocs/shop"), https: true, added_at: Utc::now() };
-        let generated = conf::sites_conf(&[site], &Ports { http: 80, https: Some(443) }, Some(&CertFiles { crt, key }), None).unwrap();
+        let generated = conf::sites_conf(&[site], &Ports { http: 80, https: Some(443) }, Some(&CertFiles { crt, key }), &root.join("htdocs"), false).unwrap();
         let config = root.join("apache/conf").join(conf::SITES_CONF);
         std::fs::write(&config, &generated).unwrap();
         assert!(ensure_no_local_site_certificate_dependencies(&root).unwrap_err().to_string().contains("Local domains still uses"));
