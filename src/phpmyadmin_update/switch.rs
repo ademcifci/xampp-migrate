@@ -378,7 +378,12 @@ fn execute(
                         } else { reason };
                         ("rolled_back", Some(reason))
                     },
-                    Err(_) => ("needs_recovery", Some(format!("{reason}; recovery could not complete. Run Recover before changing any folders."))),
+                    Err(restore_error) => {
+                        let reason = restore_failed_reason(&reason, &restore_error);
+                        journal.message = Some(reason.clone());
+                        let _ = journal.save(work);
+                        ("needs_recovery", Some(reason))
+                    }
                 }
             } else {
                 ("needs_recovery", Some(reason))
@@ -415,6 +420,20 @@ fn matches_inventory(expected: &FileInventory, path: &Path) -> Result<()> {
     }
     Ok(())
 }
+/// Keep why putting the old files back failed: it decides what the person
+/// does next (an access-denied error means relaunching as administrator).
+fn restore_failed_reason(reason: &str, restore_error: &MigrateError) -> String {
+    let denied = restore_error.to_string().to_ascii_lowercase();
+    let hint = if denied.contains("access is denied") || denied.contains("os error 5") || denied.contains("permission denied") {
+        " Relaunch XAMPP Toolbox as administrator, then"
+    } else {
+        " Close any program using the phpMyAdmin folder, then"
+    };
+    format!(
+        "{reason}; putting the old phpMyAdmin back failed: {restore_error}.{hint} run Recover before changing any folders"
+    )
+}
+
 fn restore(journal: &mut Journal, work: &Path) -> Result<()> {
     let root = journal.xampp_root.clone();
     journal.validate(&root)?;

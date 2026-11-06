@@ -304,3 +304,10 @@ fn an_unverifiable_endpoint_is_named_before_any_change() {
     assert!(message.contains("login form not found") && message.contains("Nothing was changed"), "{message}");
     assert!(message.contains("only on HTTPS") && message.contains("PmaAbsoluteUri"), "{message}");
 }
+#[test]
+fn a_failed_restore_keeps_its_cause_and_the_elevation_hint() {
+    let denied = restore_failed_reason("login failed", &MigrateError::Other("Access is denied. (os error 5)".into()));
+    assert!(denied.contains("login failed") && denied.contains("os error 5") && denied.contains("as administrator") && denied.contains("Recover"), "{denied}");
+    let other = restore_failed_reason("login failed", &MigrateError::GateBlocked("ambiguous live/failed phpMyAdmin folders".into()));
+    assert!(other.contains("ambiguous") && !other.contains("administrator"), "{other}");
+}
