@@ -140,6 +140,8 @@ impl Transaction {
         if !nested {
             ensure_no_pending(work)?;
             check_baseline(control)?;
+            // Leftovers from older releases or a failed cleanup.
+            prune_snapshots_logged(work);
         }
         let mut paths = paths(root, work, hosts);
         if !include_hosts { paths.retain(|path| path != hosts); }
@@ -169,6 +171,7 @@ impl Transaction {
     pub fn commit(&self) -> Result<()> {
         if self.owner {
             std::fs::remove_file(self.work.join(PENDING))?;
+            prune_snapshots_logged(&self.work);
         }
         Ok(())
     }
@@ -238,8 +241,60 @@ pub fn restore_pending(
         ));
     }
     let backup = ProductionBackup::load(&snapshot, &paths(root, work, hosts))?;
-    restore_and_close(&backup, root, work, hosts, control, || Ok(std::fs::remove_file(work.join(PENDING))?))?;
+    restore_and_close(&backup, root, work, hosts, control, || {
+        std::fs::remove_file(work.join(PENDING))?;
+        prune_snapshots_logged(work);
+        Ok(())
+    })?;
     Ok(true)
+}
+
+/// Snapshots hold copies of Apache's configs and the HTTPS private key, so
+/// none outlives the change it protects (HTTPS #14). Every snapshot no open
+/// recovery record refers to is deleted, and the deletion checked. With a
+/// record that can't be read, nothing is deleted.
+pub(crate) fn prune_snapshots(work: &Path) -> Result<()> {
+    let keep = match std::fs::read(work.join(PENDING)) {
+        Ok(bytes) => match serde_json::from_slice::<Intent>(&bytes) {
+            Ok(intent) => Some(crate::safety_io::normalized(&intent.snapshot)?),
+            Err(_) => return Ok(()),
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e.into()),
+    };
+    let dir = work.join("production-snapshots");
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.into()),
+    };
+    let mut left = Vec::new();
+    for entry in entries {
+        let path = entry?.path();
+        if keep.as_ref().is_some_and(|k| crate::safety_io::normalized(&path).is_ok_and(|p| &p == k)) {
+            continue;
+        }
+        let _ = std::fs::remove_dir_all(&path);
+        if path.exists() {
+            left.push(path.display().to_string());
+        }
+    }
+    if left.is_empty() {
+        Ok(())
+    } else {
+        Err(MigrateError::GateBlocked(format!(
+            "couldn't delete configuration snapshots that hold a copy of the HTTPS private key: {}; delete them by hand",
+            left.join(", ")
+        )))
+    }
+}
+
+/// The change itself is done; a snapshot that couldn't be deleted is
+/// logged and deleted again at the next change.
+fn prune_snapshots_logged(work: &Path) {
+    if let Err(e) = prune_snapshots(work) {
+        crate::diagnostics::record("snapshot_cleanup_failed", "local_config", &e.to_string());
+    }
 }
 
 #[cfg(test)]
@@ -309,6 +364,30 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.base);
         }
+    }
+
+    #[test]
+    fn snapshots_with_the_private_key_dont_outlive_their_change() {
+        let f = Fixture::new();
+        let snapshots = || std::fs::read_dir(f.work.join("production-snapshots")).map(|d| d.count()).unwrap_or(0);
+        let transaction = Transaction::begin(&f.root, &f.work, &f.hosts, &Apache::default()).unwrap();
+        assert_eq!(snapshots(), 1);
+        // An open change keeps its snapshot; an unrelated leftover goes.
+        std::fs::create_dir_all(f.work.join("production-snapshots/local-config-old")).unwrap();
+        prune_snapshots(&f.work).unwrap();
+        assert_eq!(snapshots(), 1);
+        assert!(transaction.backup.directory().is_dir());
+        transaction.commit().unwrap();
+        assert_eq!(snapshots(), 0, "committed: no copy of the key remains");
+        drop(transaction);
+        // A rolled-back change, and one restored by recovery, leave none either.
+        let transaction = Transaction::begin(&f.root, &f.work, &f.hosts, &Apache::default()).unwrap();
+        transaction.rollback(&Apache::default()).unwrap();
+        assert_eq!(snapshots(), 0);
+        drop(transaction);
+        drop(Transaction::begin(&f.root, &f.work, &f.hosts, &Apache::default()).unwrap());
+        assert!(restore_pending(&f.root, &f.work, &f.hosts, &Apache::default()).unwrap());
+        assert_eq!(snapshots(), 0);
     }
 
     #[test]
