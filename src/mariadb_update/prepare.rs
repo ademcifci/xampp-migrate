@@ -553,12 +553,43 @@ fn client(exe: &Path, port: u16, creds: Option<&MysqlClientDefaults>) -> Command
 /// what count: 11.4+ clients warn on stderr for a passwordless root (M0).
 pub(crate) fn run(command: &mut Command) -> Result<String> {
     let out = command.stdin(Stdio::null()).output().map_err(|e| MigrateError::ToolMissing(e.to_string()))?;
-    if out.status.success() {
-        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    outcome(out.status, &out.stdout, &out.stderr)
+}
+
+fn outcome(status: std::process::ExitStatus, stdout: &[u8], stderr: &[u8]) -> Result<String> {
+    if status.success() {
+        Ok(String::from_utf8_lossy(stdout).into_owned())
     } else {
-        let err = String::from_utf8_lossy(&out.stderr);
+        let err = String::from_utf8_lossy(stderr);
         Err(MigrateError::Other(err.lines().filter(|l| !l.starts_with("WARNING: option --ssl")).collect::<Vec<_>>().join(" ").trim().to_owned()))
     }
+}
+
+/// [`run`] for the rehearsal's tools on the disposable copy (mariabackup
+/// --prepare, mysqlcheck, mariadb-upgrade, mariadb-check), which can run for
+/// a long time on a large database: Cancel ends the tool (PREP F14). Only
+/// for the copy; tools acting on production use [`run`].
+pub(crate) fn run_cancellable(command: &mut Command) -> Result<String> {
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| MigrateError::ToolMissing(e.to_string()))?;
+    let drain = |pipe: Option<Box<dyn std::io::Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            if let Some(mut pipe) = pipe {
+                let _ = pipe.read_to_end(&mut bytes);
+            }
+            bytes
+        })
+    };
+    let stdout = drain(child.stdout.take().map(|p| Box::new(p) as Box<dyn std::io::Read + Send>));
+    let stderr = drain(child.stderr.take().map(|p| Box::new(p) as Box<dyn std::io::Read + Send>));
+    let status = crate::jobs::wait_cancellable(&mut child);
+    let (stdout, stderr) = (stdout.join().unwrap_or_default(), stderr.join().unwrap_or_default());
+    outcome(status?, &stdout, &stderr)
 }
 
 /// Bounds on the backup lock taken on live production. Before locking,
@@ -776,7 +807,7 @@ fn rehearse(root: &Path, work: &Path, prepared: &Path, prepared_ini: &str, optio
         drop(with_password);
         backup.map_err(|e| MigrateError::GateBlocked(format!("mariabackup couldn't copy the data: {e}")))?;
         progress("Preparing the copy");
-        run(crate::platform::command(old_bin.join("mariabackup.exe")).args(["--prepare", &format!("--target-dir={}", data.display())]))
+        run_cancellable(crate::platform::command(old_bin.join("mariabackup.exe")).args(["--prepare", &format!("--target-dir={}", data.display())]))
             .map_err(|e| MigrateError::GateBlocked(format!("mariabackup couldn't prepare the copy: {e}")))?;
         r.timings.backup_ms = started.elapsed().as_millis() as u64;
         r.data_bytes = crate::disk::dir_size(&data);
@@ -790,9 +821,9 @@ fn rehearse(root: &Path, work: &Path, prepared: &Path, prepared_ini: &str, optio
         let started = Instant::now();
         let old_log_from = log_checkpoint(&log)?;
         let (old_server, _) = RehearsalServer::start(&old_bin, &old_ini, port, &log)?;
-        let expected = table_inventory(&run(old_server.client("mysql.exe", creds.as_ref()).args(["-N", "-e", "SELECT table_schema, table_name FROM information_schema.tables"]))?)?;
+        let expected = table_inventory(&run_cancellable(old_server.client("mysql.exe", creds.as_ref()).args(["-N", "-e", "SELECT table_schema, table_name FROM information_schema.tables"]))?)?;
         r.schemas_checked = expected.len();
-        let check = run(old_server.client("mysqlcheck.exe", creds.as_ref()).args(["--all-databases", "--check"]));
+        let check = run_cancellable(old_server.client("mysqlcheck.exe", creds.as_ref()).args(["--all-databases", "--check"]));
         // Which site logins work before the upgrade; only those must work after.
         let (logins, unreadable) = site_logins(root);
         let (working_logins, mut already_failing) =
@@ -818,7 +849,7 @@ fn rehearse(root: &Path, work: &Path, prepared: &Path, prepared_ini: &str, optio
         r.timings.first_start_ms = ms;
         progress("Running mariadb-upgrade on the copy");
         let started = Instant::now();
-        let upgrade = run(&mut client(&new_bin.join("mariadb-upgrade.exe"), port, creds.as_ref()));
+        let upgrade = run_cancellable(&mut client(&new_bin.join("mariadb-upgrade.exe"), port, creds.as_ref()));
         r.timings.upgrade_ms = started.elapsed().as_millis() as u64;
         if let Err(e) = upgrade {
             let _ = server.stop(creds.as_ref());
@@ -836,12 +867,12 @@ fn rehearse(root: &Path, work: &Path, prepared: &Path, prepared_ini: &str, optio
         // d. Checks.
         progress("Checking the upgraded copy");
         let outcome = (|| -> Result<()> {
-            let version_now = run(server.client("mysql.exe", creds.as_ref()).args(["-N", "-e", "SELECT VERSION()"]))?;
+            let version_now = run_cancellable(server.client("mysql.exe", creds.as_ref()).args(["-N", "-e", "SELECT VERSION()"]))?;
             r.server_version = Some(version_now.trim().to_owned());
             if !super::version_reported_matches_target(version, &version_now) {
                 r.log_errors.push(format!("the copy reports version {}", version_now.trim()));
             }
-            let listed = run(server.client("mysql.exe", creds.as_ref()).args(["-N", "-e", "SELECT table_schema, table_name FROM information_schema.tables"]))?;
+            let listed = run_cancellable(server.client("mysql.exe", creds.as_ref()).args(["-N", "-e", "SELECT table_schema, table_name FROM information_schema.tables"]))?;
             let present: BTreeSet<(String, String)> = table_inventory(&listed)?
                 .into_iter()
                 .flat_map(|(schema, tables)| tables.into_iter().map(move |t| (schema.to_ascii_lowercase(), t.to_ascii_lowercase())))
@@ -854,7 +885,7 @@ fn rehearse(root: &Path, work: &Path, prepared: &Path, prepared_ini: &str, optio
                     }
                 }
             }
-            let check = run(server.client("mariadb-check.exe", creds.as_ref()).args(["--all-databases", "--check"]))?;
+            let check = run_cancellable(server.client("mariadb-check.exe", creds.as_ref()).args(["--all-databases", "--check"]))?;
             for table in table_errors(&check) {
                 if !baseline.contains(&table) {
                     r.new_table_errors.push(table);
@@ -1068,6 +1099,27 @@ pub(crate) fn baseline_logins(logins: Vec<SiteLogin>, mut try_login: impl FnMut(
 
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
+    #[test]
+    fn a_rehearsal_tool_ends_on_cancel_and_otherwise_returns_its_output() {
+        use std::sync::atomic::Ordering;
+        let out = run_cancellable(crate::platform::command("cmd.exe").args(["/c", "echo rehearsal"])).unwrap();
+        assert_eq!(out.trim(), "rehearsal");
+        let failed = run_cancellable(crate::platform::command("cmd.exe").args(["/c", "echo boom 1>&2 & exit 3"])).unwrap_err().to_string();
+        assert!(failed.contains("boom"), "{failed}");
+        let ctrl = crate::jobs::JobControl::new(None);
+        let flag = ctrl.cancel_flag();
+        let canceller = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            flag.store(true, Ordering::SeqCst);
+        });
+        let started = std::time::Instant::now();
+        let result = crate::jobs::with_job(ctrl, || run_cancellable(crate::platform::command("ping.exe").args(["-n", "30", "127.0.0.1"])));
+        canceller.join().unwrap();
+        assert!(matches!(result, Err(MigrateError::Cancelled)), "{result:?}");
+        assert!(started.elapsed() < std::time::Duration::from_secs(10), "the tool is ended, not waited out");
+    }
+
     use super::*;
 
     #[test]
