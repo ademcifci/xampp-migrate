@@ -267,7 +267,16 @@ fn validate_staged_version(work_root: &str, version: &str) -> Result<(), String>
 pub fn set_settings(state: State<AppState>, settings: AppSettings) -> Result<(), String> {
     require_no_background_job(&state)?;
     validate_staged_version(&settings.work_root, &settings.staged_version)?;
+    apply_settings(&state, settings)
+}
+
+/// The one way settings change (the settings page and the automatic mode's
+/// inputs): refuses to move away from a work folder with unfinished
+/// recovery, then saves, and on a folder change drops authorization and
+/// moves the diagnostic log with it.
+pub(crate) fn apply_settings(state: &AppState, settings: AppSettings) -> Result<(), String> {
     let previous = state.lock_settings().clone();
+    guard_folder_change(&previous, &settings)?;
     // Saved first: values the store rejects (overlapping folders) must not
     // go live or cost the session its authorization.
     settings_store::save(&settings.work_root, &settings)?;
@@ -287,6 +296,29 @@ pub fn set_settings(state: State<AppState>, settings: AppSettings) -> Result<(),
         );
     }
     Ok(())
+}
+
+/// While the current work folder holds an unfinished update, repair or
+/// configuration change, its XAMPP, work and rollback folders stay as they
+/// are: the open record belongs to them, and a later recovery, status or
+/// launch prompt must still find and act on the same install.
+fn guard_folder_change(previous: &AppSettings, next: &AppSettings) -> Result<(), String> {
+    if !(xampp_root_setting_changed(previous, next)
+        || work_root_setting_changed(previous, next)
+        || rollback_root_setting_changed(previous, next))
+    {
+        return Ok(());
+    }
+    let open = xampp_toolbox::component_swap::open_records(Path::new(&previous.work_root));
+    if open.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "{} has unfinished work: {}. Finish or recover it before changing the XAMPP, work or rollback folder; \
+         nothing was changed",
+        previous.work_root,
+        open.iter().map(|r| format!("{} ({})", r.what, r.detail)).collect::<Vec<_>>().join("; ")
+    ))
 }
 
 fn normalized_xampp_root_setting(value: &Option<String>) -> Option<String> {
@@ -1491,6 +1523,25 @@ mod tests {
     fn validate_staged_version_rejects_blank() {
         let err = super::validate_staged_version(r"D:\work", "  ").unwrap_err();
         assert!(err.contains("choose a staged"), "{err}");
+    }
+
+    #[test]
+    fn folders_stay_put_while_the_work_folder_has_unfinished_recovery() {
+        let work = std::env::temp_dir().join(format!("xampp-settings-guard-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir_all(&work).unwrap();
+        let current = AppSettings { work_root: work.display().to_string(), xampp_root: Some(r"D:\xampp".into()), ..AppSettings::default() };
+        let moved = AppSettings { work_root: r"D:\other-work".into(), ..current.clone() };
+        let other_install = AppSettings { xampp_root: Some(r"E:\xampp".into()), ..current.clone() };
+        guard_folder_change(&current, &moved).unwrap();
+        std::fs::write(work.join("mariadb-tablespace-repair.json"), br#"{"step":"files_out"}"#).unwrap();
+        for next in [&moved, &other_install] {
+            let refused = guard_folder_change(&current, next).unwrap_err();
+            assert!(refused.contains("MariaDB tablespace repair") && refused.contains("nothing was changed"), "{refused}");
+        }
+        // Other settings can still change.
+        let same_folders = AppSettings { staged_version: "9.9.9".into(), ..current.clone() };
+        guard_folder_change(&current, &same_folders).unwrap();
+        std::fs::remove_dir_all(work).unwrap();
     }
 
     #[test]

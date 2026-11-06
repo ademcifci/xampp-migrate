@@ -7,7 +7,6 @@ use tauri::{AppHandle, State};
 use xampp_toolbox::autopilot::{self, AutopilotInputs, AutopilotRun, Secrets};
 use xampp_toolbox::config_diff::ConfigDifferences;
 use crate::commands::{map_err, off_ui_thread, resolve_production_authorization, run_job};
-use crate::settings_store;
 use crate::state::AppState;
 
 fn normalized_path_key(path: &Path) -> Result<String, String> {
@@ -359,10 +358,9 @@ fn remember_inputs(state: &AppState, inputs: &AutopilotInputs) -> Result<(), Str
     s.backup_exclude_databases = inputs.exclude_databases.clone();
     s.allow_partial_backup = inputs.allow_partial_backup;
     s.preserve_promote_acls = inputs.preserve_acls;
-    settings_store::save(&s.work_root, &s)?;
-    settings_store::save_last_work_root(&s.work_root)?;
-    *state.lock_settings() = s;
-    Ok(())
+    // Same path as the settings page: guarded, and a folder change drops
+    // authorization and moves the diagnostic log.
+    crate::commands::apply_settings(state, s)
 }
 
 fn reload(work_root: &Path) -> Result<AutopilotRun, String> {
