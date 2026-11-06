@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use crate::discover::discover_with_password;
 use crate::hash::sha256_file;
-use crate::jobs::{mysqldump_database, robocopy_xampp_files_scoped};
+use crate::jobs::{mysqldump_database, robocopy_backup_files};
 use crate::manifest::{BackupManifest, DatabaseExportRecord, FileCopySummary, WorkspaceLayout};
 
 #[derive(Clone)]
@@ -381,9 +381,14 @@ fn copy_xampp_files(
     if let Some(reason) = crate::cutover::backup_link_blocker(xampp_root) {
         return Err(std::io::Error::other(reason));
     }
+    // Only mysql\data is left out (the exports cover it); a data folder
+    // elsewhere in the install would be copied file by file while live.
+    if let Some(reason) = live_datadir_inside_install(xampp_root)? {
+        return Err(std::io::Error::other(reason));
+    }
     let files_dest = backup_dir.join("files");
     let log_path = backup_dir.join("robocopy.log");
-    let copy = robocopy_xampp_files_scoped(xampp_root, &files_dest, &log_path, Some(work_root))
+    let copy = robocopy_backup_files(xampp_root, &files_dest, &log_path, Some(work_root))
         .map_err(|e| std::io::Error::other(e.to_string()))?;
     crate::jobs::require_robocopy_integrity(&copy, "backup file copy")
         .map_err(|e| std::io::Error::other(e.to_string()))?;
@@ -399,6 +404,56 @@ fn copy_xampp_files(
         files_skipped: copy.files_skipped,
         files_failed: copy.files_failed,
     })
+}
+
+/// A MariaDB data folder inside the install other than `mysql\data`: the
+/// file copy would copy it while the server writes it. One outside the
+/// install isn't copied at all (the exports cover the databases). An
+/// unreadable my.ini can't be checked, so it refuses.
+fn live_datadir_inside_install(root: &Path) -> std::io::Result<Option<String>> {
+    let ini = root.join("mysql").join("bin").join("my.ini");
+    let text = match std::fs::read_to_string(&ini) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(std::io::Error::other(format!("{} can't be read to find the data folder ({e})", ini.display()))),
+    };
+    let Some(datadir) = crate::mariadb_update::ini::server_option(&text, "datadir").filter(|d| !d.is_empty()) else {
+        return Ok(None);
+    };
+    let mysql = root.join("mysql");
+    let datadir = if Path::new(&datadir).is_absolute() { PathBuf::from(&datadir) } else { mysql.join(&datadir) };
+    // Lexical: the folder may be on a drive that isn't there.
+    let key = |p: &Path| -> std::io::Result<String> {
+        let mut out = String::new();
+        for part in std::path::absolute(p)?.components() {
+            match part {
+                std::path::Component::ParentDir => {
+                    if let Some(i) = out.rfind('\\') {
+                        out.truncate(i);
+                    }
+                }
+                std::path::Component::CurDir => {}
+                other => {
+                    if !out.is_empty() && !out.ends_with('\\') {
+                        out.push('\\');
+                    }
+                    out.push_str(&other.as_os_str().to_string_lossy().to_lowercase());
+                }
+            }
+        }
+        Ok(out)
+    };
+    let (data, root_key, default_key) = (key(&datadir)?, key(root)?, key(&mysql.join("data"))?);
+    let inside = data == root_key || data.starts_with(&format!("{root_key}\\"));
+    let default = data == default_key;
+    let datadir = PathBuf::from(&datadir);
+    Ok((inside && !default).then(|| {
+        format!(
+            "my.ini keeps MariaDB's data in {}, inside the install but not in mysql\\data; the file backup would copy \
+             it while MariaDB writes it. Move it into mysql\\data, or back up the databases only (--skip-file-copy)",
+            datadir.display()
+        )
+    }))
 }
 
 fn build_manifest(
@@ -417,6 +472,7 @@ fn build_manifest(
         file_copy,
         notes: vec![
             "mysql/data was excluded from file copy; use SQL exports for databases.".into(),
+            "tmp (live sessions and uploads) was excluded from the file copy.".into(),
             "The mysql export holds accounts and grants for this MariaDB version; see docs/OPERATOR.md before importing it into another version.".into(),
             "Production credentials are supplied in memory or through XAMPP_TOOLBOX_DB_PASSWORD; never recorded in this manifest.".into(),
         ],
@@ -576,6 +632,21 @@ mod tests {
         assert_eq!(backup_bytes_needed(&base, false).unwrap(), 3500 + BACKUP_MARGIN);
         assert_eq!(backup_bytes_needed(&base, true).unwrap(), 3000 + BACKUP_MARGIN);
         std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn a_live_data_folder_elsewhere_in_the_install_blocks_the_file_copy() {
+        let root = std::env::temp_dir().join(format!("xampp-backup-datadir-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir_all(root.join("mysql/bin")).unwrap();
+        assert_eq!(live_datadir_inside_install(&root).unwrap(), None, "no my.ini");
+        let ini = |datadir: &str| std::fs::write(root.join("mysql/bin/my.ini"), format!("[mysqld]\ndatadir=\"{datadir}\"\n")).unwrap();
+        ini(&root.join("mysql/data").display().to_string().replace('\\', "/"));
+        assert_eq!(live_datadir_inside_install(&root).unwrap(), None, "the default");
+        ini(&root.join("databases").display().to_string().replace('\\', "/"));
+        assert!(live_datadir_inside_install(&root).unwrap().is_some_and(|r| r.contains("inside the install")));
+        ini("E:/elsewhere/data");
+        assert_eq!(live_datadir_inside_install(&root).unwrap(), None, "outside the install isn't copied");
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

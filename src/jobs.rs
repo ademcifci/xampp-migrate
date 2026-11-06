@@ -457,6 +457,21 @@ pub fn robocopy_xampp_files(
     robocopy_xampp_files_scoped(xampp_root, destination, log_path, None)
 }
 
+/// The standalone backup's file copy: as [`robocopy_xampp_files_scoped`],
+/// and without `tmp`, whose live session and upload files come and go
+/// while Apache runs (a copy of them is no use, and a file vanishing or
+/// locked mid-copy would fail the backup at random).
+pub fn robocopy_backup_files(
+    xampp_root: &Path,
+    destination: &Path,
+    log_path: &Path,
+    work_root: Option<&Path>,
+) -> Result<RobocopyResult> {
+    let mut excluded = xampp_copy_exclusions(xampp_root)?;
+    excluded.push(xampp_root.join("tmp"));
+    run_robocopy(xampp_root, destination, log_path, &excluded, "DAT", work_root)
+}
+
 pub fn robocopy_xampp_files_scoped(
     xampp_root: &Path,
     destination: &Path,
