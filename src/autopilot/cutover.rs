@@ -817,7 +817,17 @@ impl CutoverExecutor for RealCutoverExecutor {
                 "the new install wouldn't include {} (only in the current install, outside htdocs). The automatic \
                  upgrade can't carry these; move them into htdocs or the new install by hand, or use Advanced mode \
                  to review them. Nothing was stopped",
-                left_behind.join(", ")
+                crate::config_diff::short_list(&left_behind)
+            )));
+        }
+        // Production's copy would be replaced by the new install's, so a
+        // customization (SMTP settings in sendmail.ini) would be dropped.
+        if !report.files_differing.is_empty() {
+            return Err(MigrateError::GateBlocked(format!(
+                "your copies of {} differ from the new install's, which would replace them. The automatic upgrade \
+                 can't tell your changes from the new version's; use Advanced mode to review them. Nothing was \
+                 stopped",
+                crate::config_diff::short_list(&report.files_differing)
             )));
         }
         // A promote marker on its own is stale after a rollback (the wizard
