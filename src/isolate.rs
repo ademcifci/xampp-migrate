@@ -124,7 +124,7 @@ pub fn run_isolate(
         http_listen: "127.0.0.1:8080".into(),
         mariadb_port: 3307,
     };
-    std::fs::write(&report_path, serde_json::to_string_pretty(&report)?)?;
+    crate::safety_io::atomic_write(&report_path, serde_json::to_string_pretty(&report)?.as_bytes())?;
     Ok(report)
 }
 
@@ -250,7 +250,7 @@ pub fn run_validate(
         apache_syntax_output,
         report_path,
     };
-    std::fs::write(&report.report_path, serde_json::to_string_pretty(&report)?)?;
+    crate::safety_io::atomic_write(&report.report_path, serde_json::to_string_pretty(&report)?.as_bytes())?;
     if !passed {
         return Err(MigrateError::GateBlocked(
             "validation failed; see validate report".into(),
@@ -264,7 +264,7 @@ pub(crate) fn rewrite_xampp_paths(path: &Path, old_root: &Path, new_root: &Path)
     let new_fwd = new_root.to_string_lossy().replace('\\', "/");
     let (out, _substitutions) =
         crate::path_rewrite::rewrite_known_roots(&content, Some(old_root), &new_fwd);
-    std::fs::write(path, out).map_err(MigrateError::from)?;
+    crate::safety_io::atomic_write(path, out.as_bytes()).map_err(MigrateError::from)?;
     Ok(())
 }
 
@@ -304,14 +304,14 @@ pub(crate) fn patch_httpd_conf(path: &Path, stage: &Path) -> Result<()> {
         )
         .to_string();
 
-    std::fs::write(path, out).map_err(MigrateError::from)?;
+    crate::safety_io::atomic_write(path, out.as_bytes()).map_err(MigrateError::from)?;
     Ok(())
 }
 
 pub(crate) fn patch_my_ini(path: &Path) -> Result<()> {
     let text = std::fs::read_to_string(path).map_err(MigrateError::from)?;
     let out = patch_my_ini_text(&text)?;
-    std::fs::write(path, out).map_err(MigrateError::from)?;
+    crate::safety_io::atomic_write(path, out.as_bytes()).map_err(MigrateError::from)?;
     Ok(())
 }
 
