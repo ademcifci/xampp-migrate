@@ -315,6 +315,11 @@ pub struct RepairJournal {
     pub restart_needed: bool,
     pub step: RepairStep,
     pub updated_at: DateTime<Utc>,
+    /// Re-imports started but not confirmed finished or cleanly undone (a
+    /// crash after DISCARD, or an undo that failed): the table may be
+    /// discarded with its data only in the copy. Recovery retries them.
+    #[serde(default)]
+    pub pending_reimports: Vec<String>,
 }
 
 impl RepairJournal {
@@ -440,6 +445,7 @@ pub fn repair(options: &RepairOptions) -> Result<RepairReport> {
         restart_needed: plan.restart_needed,
         step: RepairStep::Copied,
         updated_at: Utc::now(),
+        pending_reimports: Vec::new(),
     };
     crate::component_swap::archive_history(&work, &work.join(JOURNAL_FILE))?;
     journal.set(&work, RepairStep::Copied)?;
@@ -459,14 +465,21 @@ pub fn repair(options: &RepairOptions) -> Result<RepairReport> {
         return Err(e);
     }
 
-    // 3. Re-imports.
+    // 3. Re-imports, each journaled while under way.
     let mut outcomes = Vec::new();
     for f in &chosen {
         let outcome = match f.action {
             Action::Reimport => match quoted_table_of(&f.file) {
                 Some(sql_table) => {
                     progress(&format!("Importing {} again", f.table.as_deref().unwrap_or(&f.file)));
-                    reimport(&root, options.root_password, &sql_table, &data.join(&f.file), &backup_dir.join("files").join(&f.file))
+                    journal.pending_reimports.push(f.file.clone());
+                    journal.set(&work, RepairStep::Restarted)?;
+                    let (done, detail, resolved) = reimport(&root, options.root_password, &sql_table, &data.join(&f.file), &backup_dir.join("files").join(&f.file));
+                    if resolved {
+                        journal.pending_reimports.retain(|p| p != &f.file);
+                        journal.set(&work, RepairStep::Restarted)?;
+                    }
+                    (done, detail)
                 }
                 // `decide` only plans a re-import for a readable name.
                 None => (false, format!("{}'s table name can't be read safely, so it wasn't imported. The original file is kept at {}.", f.file, backup_dir.join("files").join(&f.file).display())),
@@ -479,6 +492,27 @@ pub fn repair(options: &RepairOptions) -> Result<RepairReport> {
     progress("Checking the data folder again");
     let report = RepairReport { restarted: plan.restart_needed, outcomes, remaining: clashes(&data), finished_at: Utc::now(), backup_dir: backup_dir.clone() };
     crate::safety_io::atomic_write(&backup_dir.join("report.json"), &serde_json::to_vec_pretty(&report)?)?;
+    // A re-import can take the server down (IMPORT of a mismatched file), and
+    // an undo can fail: then the repair stays open for `recover`.
+    let running = control.running_state();
+    if !journal.pending_reimports.is_empty() || !matches!(running, Ok(true)) {
+        return Err(MigrateError::GateBlocked(format!(
+            "the repair didn't finish cleanly: {}{}. It stays open; run recover (MariaDB → tablespace recovery) to \
+             retry. Copies of every file are in {}; see {}",
+            match running {
+                Ok(true) => "MariaDB is running".to_string(),
+                Ok(false) => "MariaDB stopped during the re-imports".to_string(),
+                Err(e) => format!("whether MariaDB runs can't be told ({e})"),
+            },
+            if journal.pending_reimports.is_empty() {
+                String::new()
+            } else {
+                format!("; these re-imports weren't finished or undone: {}", journal.pending_reimports.join(", "))
+            },
+            copies.display(),
+            backup_dir.join("report.json").display()
+        )));
+    }
     journal.set(&work, RepairStep::Complete)?;
     Ok(report)
 }
@@ -490,7 +524,8 @@ fn move_out_and_restart(work: &Path, journal: &mut RepairJournal, control: &dyn 
     if restart {
         progress("Stopping MariaDB");
         if let Err(e) = control.stop() {
-            let running = control.is_running() || control.start().is_ok();
+            // "Couldn't tell" isn't "running".
+            let running = matches!(control.running_state(), Ok(true)) || control.start().is_ok();
             return Err(MigrateError::GateBlocked(format!(
                 "MariaDB couldn't be stopped for the repair ({e}); no file was moved{}",
                 if running { " and MariaDB is running" } else { "; MariaDB may be stopped: start it from the XAMPP Control Panel or `sc start`" }
@@ -510,7 +545,17 @@ fn move_out_and_restart(work: &Path, journal: &mut RepairJournal, control: &dyn 
             )));
         }
     }
-    journal.set(work, RepairStep::FilesOut)?;
+    if let Err(e) = journal.set(work, RepairStep::FilesOut) {
+        // The record still says Copied, so a later recovery would treat the
+        // files as still in place: put them back now and restart.
+        let failed = put_back(&taken);
+        let running = !restart || (failed.is_empty() && control.start().is_ok());
+        return Err(MigrateError::GateBlocked(format!(
+            "the repair record couldn't be updated ({e}); {}{}",
+            put_back_note(&failed, copies),
+            if running { " and MariaDB is running" } else { ". MariaDB is stopped: start it from the XAMPP Control Panel or `sc start` once the files are back" }
+        )));
+    }
     if restart {
         progress("Starting MariaDB");
         if let Err(e) = control.start() {
@@ -549,10 +594,24 @@ pub fn recover(xampp_root: Option<&Path>, work_root: &Path, typed_root: &str, al
         return Err(MigrateError::GateBlocked(format!("the interrupted tablespace repair is for {}, not {}", journal.xampp_root.display(), root.display())));
     }
     let control = super::switch::db_control(&root, typed_root, allow_production_writes, root_password)?;
-    crate::jobs::uncancellable(|| recover_with(&work, &mut journal, control.as_ref()))
+    let data = root.join("mysql").join("data");
+    let copies = journal.backup_dir.join("files");
+    let retry = |file: &str| -> (bool, String, bool) {
+        match quoted_table_of(file) {
+            Some(table) => reimport(&root, root_password, &table, &data.join(file), &copies.join(file)),
+            None => (false, format!("{file}'s table name can't be read safely; import it by hand from {}", copies.join(file).display()), false),
+        }
+    };
+    crate::jobs::uncancellable(|| recover_with(&work, &mut journal, control.as_ref(), &retry))
 }
 
-fn recover_with(work: &Path, journal: &mut RepairJournal, control: &dyn super::control::DbControl) -> Result<RecoverReport> {
+/// `retry` re-imports one interrupted file: (done, what happened, resolved).
+fn recover_with(
+    work: &Path,
+    journal: &mut RepairJournal,
+    control: &dyn super::control::DbControl,
+    retry: &dyn Fn(&str) -> (bool, String, bool),
+) -> Result<RecoverReport> {
     let copies = journal.backup_dir.join("files");
     let mut put_back_files = Vec::new();
     if journal.step < RepairStep::Restarted {
@@ -573,13 +632,36 @@ fn recover_with(work: &Path, journal: &mut RepairJournal, control: &dyn super::c
         control.start()?;
     }
     let after_restart = journal.step >= RepairStep::Restarted;
+    // A re-import cut short (after DISCARD, before IMPORT) left its table
+    // discarded with the data only in the copy: finish it, or stay open.
+    let mut retried = Vec::new();
+    if after_restart {
+        for file in journal.pending_reimports.clone() {
+            progress(&format!("Finishing the interrupted re-import of {file}"));
+            let (_, detail, resolved) = retry(&file);
+            if resolved {
+                journal.pending_reimports.retain(|p| p != &file);
+                journal.set(work, RepairStep::Restarted)?;
+            }
+            retried.push(format!("{file}: {detail}"));
+        }
+        if !journal.pending_reimports.is_empty() {
+            return Err(MigrateError::GateBlocked(format!(
+                "MariaDB is running, but these re-imports still aren't finished or undone: {}. The repair stays open; \
+                 the original files are in {}. Retry recover, or import them by hand",
+                retried.join(" | "),
+                copies.display()
+            )));
+        }
+    }
     journal.set(work, RepairStep::Complete)?;
     Ok(RecoverReport {
         message: if after_restart {
             format!(
                 "MariaDB is running. The repair had already restarted it without the files, so they weren't put back; \
-                 copies of every file are in {}. Look at the files again to see what's left",
-                copies.display()
+                 copies of every file are in {}. Look at the files again to see what's left{}",
+                copies.display(),
+                if retried.is_empty() { String::new() } else { format!(". Interrupted re-imports: {}", retried.join(" | ")) }
             )
         } else {
             format!(
@@ -594,28 +676,43 @@ fn recover_with(work: &Path, journal: &mut RepairJournal, control: &dyn super::c
 
 /// DISCARD, the file back in place, IMPORT, CHECK TABLE. A failed import or
 /// check is undone with DISCARD, so the table is left as unusable as before
-/// rather than holding wrong data. (done, what happened)
+/// rather than holding wrong data. (done, what happened, resolved): not
+/// resolved when an undo failed, so the table's state is unknown.
+/// A retry after a crash between DISCARD and IMPORT finds DISCARD refused
+/// and the file gone (DISCARD deletes it); it carries on from there.
 /// `t` is the quoted SQL table (`quoted_table_of`).
-fn reimport(root: &Path, password: Option<&str>, t: &str, target: &Path, copy: &Path) -> (bool, String) {
+fn reimport(root: &Path, password: Option<&str>, t: &str, target: &Path, copy: &Path) -> (bool, String, bool) {
     let sql = |statement: &str| super::switch::sql(root, "mysql.exe", password, &["-N", "-B", "-e", &format!("SET SESSION foreign_key_checks = 0; {statement}")]);
     let kept = format!("The original file is kept at {}.", copy.display());
     if let Err(e) = sql(&format!("ALTER TABLE {t} DISCARD TABLESPACE")) {
-        return (false, format!("The server wouldn't release the table: {e}. {kept}"));
+        if target.exists() {
+            return (false, format!("The server wouldn't release the table: {e}. {kept}"), true);
+        }
     }
     if let Err(e) = std::fs::copy(copy, target) {
-        return (false, format!("The file couldn't be put back ({e}). The table is empty and unusable, as before. {kept}"));
+        return (false, format!("The file couldn't be put back ({e}). The table is empty and unusable, as before. {kept}"), true);
     }
     let checked = sql(&format!("ALTER TABLE {t} IMPORT TABLESPACE")).and_then(|_| sql(&format!("CHECK TABLE {t}")));
     match checked {
-        Ok(out) if check_passed(&out) => (true, "Imported under the server's ID; CHECK TABLE reports OK.".into()),
+        Ok(out) if check_passed(&out) => (true, "Imported under the server's ID; CHECK TABLE reports OK.".into(), true),
         failed => {
             let why = match failed {
                 Ok(out) => format!("CHECK TABLE reports: {}", out.lines().map(str::trim).collect::<Vec<_>>().join(" | ")),
                 Err(e) => e.to_string(),
             };
-            let _ = sql(&format!("ALTER TABLE {t} DISCARD TABLESPACE"));
-            let _ = std::fs::remove_file(target);
-            (false, format!("The file doesn't match the table ({why}), so it was taken out again. The table is empty and unusable, as before. {kept}"))
+            let undo = sql(&format!("ALTER TABLE {t} DISCARD TABLESPACE"));
+            let removed = match std::fs::remove_file(target) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+                _ => Ok(()),
+            };
+            match (undo, removed) {
+                (Ok(_), Ok(())) => (false, format!("The file doesn't match the table ({why}), so it was taken out again. The table is empty and unusable, as before. {kept}"), true),
+                (undo, removed) => (false, format!(
+                    "The file doesn't match the table ({why}), and taking it out again failed ({}{}). The table may hold the wrong data. {kept}",
+                    undo.err().map(|e| e.to_string()).unwrap_or_default(),
+                    removed.err().map(|e| format!(" {e}")).unwrap_or_default()
+                ), false),
+            }
         }
     }
 }
@@ -670,8 +767,44 @@ mod tests {
             restart_needed: true,
             step: RepairStep::Copied,
             updated_at: Utc::now(),
+            pending_reimports: Vec::new(),
         };
         (base, journal, FakeDb { running: true.into(), fail_start: 0.into(), events: Default::default() })
+    }
+
+    fn no_retry(_: &str) -> (bool, String, bool) {
+        panic!("no re-import is pending in this test")
+    }
+
+    #[test]
+    fn a_failed_record_update_after_the_stop_puts_the_files_back_and_restarts() {
+        let (base, mut journal, db) = repair_fixture();
+        let work = base.join("work");
+        // The journal can't be written: its path is a folder.
+        std::fs::create_dir_all(work.join(JOURNAL_FILE)).unwrap();
+        let error = move_out_and_restart(&work, &mut journal, &db, &base.join("work/repairs/files")).unwrap_err().to_string();
+        assert!(error.contains("couldn't be updated") && error.contains("MariaDB is running"), "{error}");
+        assert_eq!(std::fs::read(&journal.taken[0].0).unwrap(), b"ibd bytes", "the file is back");
+        assert!(db.running.get());
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn an_interrupted_reimport_keeps_the_repair_open_until_it_is_finished() {
+        let (base, mut journal, db) = repair_fixture();
+        let work = base.join("work");
+        std::fs::remove_file(&journal.taken[0].0).unwrap();
+        journal.pending_reimports = vec!["shop/orders.ibd".into()];
+        journal.set(&work, RepairStep::Restarted).unwrap();
+        let unresolved = |_: &str| (false, "taking it out again failed".to_string(), false);
+        let error = recover_with(&work, &mut journal, &db, &unresolved).err().unwrap().to_string();
+        assert!(error.contains("still aren't finished") && error.contains("shop/orders.ibd"), "{error}");
+        assert!(open_repair(&work).unwrap().is_some(), "the repair stays open");
+        let finished = |file: &str| { assert_eq!(file, "shop/orders.ibd"); (true, "Imported".to_string(), true) };
+        let report = recover_with(&work, &mut journal, &db, &finished).unwrap();
+        assert!(report.message.contains("Interrupted re-imports: shop/orders.ibd: Imported"), "{}", report.message);
+        assert!(open_repair(&work).unwrap().is_none());
+        std::fs::remove_dir_all(base).unwrap();
     }
 
     #[test]
@@ -695,7 +828,7 @@ mod tests {
         db.running.set(false);
         journal.set(&work, RepairStep::FilesOut).unwrap();
         assert!(crate::component_swap::ensure_no_other_update(&work, crate::component_swap::Component::Php).is_err(), "other updates wait");
-        let report = recover_with(&work, &mut journal, &db).unwrap();
+        let report = recover_with(&work, &mut journal, &db, &no_retry).unwrap();
         assert_eq!(report.put_back, [journal.taken[0].0.clone()]);
         assert_eq!(std::fs::read(&journal.taken[0].0).unwrap(), b"ibd bytes");
         assert!(db.running.get());
@@ -711,7 +844,7 @@ mod tests {
         std::fs::remove_file(&journal.taken[0].0).unwrap();
         db.running.set(false);
         journal.set(&work, RepairStep::Restarted).unwrap();
-        let report = recover_with(&work, &mut journal, &db).unwrap();
+        let report = recover_with(&work, &mut journal, &db, &no_retry).unwrap();
         assert!(report.put_back.is_empty() && !journal.taken[0].0.exists(), "re-imports may have used it");
         assert_eq!(*db.events.borrow(), ["start"]);
         std::fs::remove_dir_all(base).unwrap();
@@ -722,7 +855,7 @@ mod tests {
         let (base, mut journal, db) = repair_fixture();
         std::fs::write(&journal.taken[0].0, b"partial").unwrap();
         db.running.set(false);
-        let error = recover_with(&base.join("work"), &mut journal, &db).err().unwrap().to_string();
+        let error = recover_with(&base.join("work"), &mut journal, &db, &no_retry).err().unwrap().to_string();
         assert!(error.contains("differs from its backup"), "{error}");
         assert!(!db.running.get());
         assert_eq!(journal.step, RepairStep::Copied);
