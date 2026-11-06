@@ -282,6 +282,9 @@ pub fn import_backup_sql(
 ) -> Result<Vec<String>> {
     let _operation = crate::safety_io::operation_lock(work_root)?;
     let paths = isolated_paths(work_root, staged_version)?;
+    // Before anything changes, the completion record included: the server
+    // on 3307 must be this work folder's own.
+    require_owned_server(work_root, &paths, true)?;
     let manifest =
         crate::manifest::BackupManifest::load(backup_dir).map_err(MigrateError::InvalidManifest)?;
     if manifest.schema_version < 2 {
@@ -323,11 +326,10 @@ pub fn import_backup_sql(
         }
         // Own disposable schemas only. Remove a partial prior import before
         // replaying the self-contained --databases dump (charset included).
-        mysql_query(
+        run_sql(
             work_root,
-            staged_version,
-            format!("DROP DATABASE IF EXISTS `{}`;", rec.name.replace('`', "``")),
-            None,
+            &paths,
+            &format!("DROP DATABASE IF EXISTS `{}`;", rec.name.replace('`', "``")),
         )?;
         let path = backup_dir.join(&rec.sql_file);
         if !crate::safety_io::normalized(&path)?
@@ -440,13 +442,45 @@ pub fn mysql_query(
 ) -> Result<String> {
     let _operation = crate::safety_io::operation_lock(work_root)?;
     let paths = isolated_paths(work_root, staged_version)?;
+    require_owned_server(work_root, &paths, false)?;
+    run_sql(work_root, &paths, sql.as_ref())
+}
+
+fn run_sql(work_root: &Path, paths: &IsolatedDbPaths, sql: &str) -> Result<String> {
     let mut command = client_command(&paths.mysql_client);
     configure_admin(&mut command, work_root)?;
     command.args(["-N", "-B"]);
     crate::jobs::run_streaming(
         &mut command,
-        Box::new(std::io::Cursor::new(sql.as_ref().as_bytes().to_vec())),
+        Box::new(std::io::Cursor::new(sql.as_bytes().to_vec())),
     )
+}
+
+/// The client logs in with this work folder's admin secret, which a copied
+/// work folder shares: only a running server this work folder started (its
+/// record, its config, the same process) may be sent SQL. `check_port` also
+/// asks Windows who listens on 3307, which takes a moment: once per import.
+fn require_owned_server(work_root: &Path, paths: &IsolatedDbPaths, check_port: bool) -> Result<()> {
+    let refuse = |why: &str| {
+        Err(MigrateError::GateBlocked(format!(
+            "{why}; no SQL was sent. Start this work folder's test database first"
+        )))
+    };
+    let Some(owned) = crate::owned_process::OwnedProcess::load(&identity_path(work_root)) else {
+        return refuse("this work folder's test database isn't running (no record of starting it)");
+    };
+    if !owned.belongs_to(work_root, &paths.ini, "mysqld.exe") {
+        return refuse("the recorded test database belongs to a different work folder");
+    }
+    if !owned.matches() {
+        return refuse("this work folder's test database isn't running");
+    }
+    if check_port && !owned.owns_port(TEST_DB_PORT) {
+        return refuse(&format!(
+            "port {TEST_DB_PORT} isn't served by this work folder's test database"
+        ));
+    }
+    Ok(())
 }
 
 fn wait_for_port(port: u16, timeout: Duration) -> Result<()> {
@@ -500,5 +534,63 @@ mod tests {
         std::fs::write(dir.join("mysqld.pid"), std::process::id().to_string()).unwrap();
         assert!(!isolated_test_db_is_running(&work_root));
         let _ = std::fs::remove_dir_all(&work_root);
+    }
+
+    /// An initialized isolated database folder (no server, no client).
+    fn initialized(tag: &str) -> PathBuf {
+        let work = temp_work_root(tag);
+        let db = work.join("isolated-mariadb");
+        std::fs::create_dir_all(db.join("data").join("mysql")).unwrap();
+        std::fs::write(db.join("my-test.ini"), "[mysqld]\n").unwrap();
+        std::fs::write(db.join("import-complete.json"), "{}").unwrap();
+        work
+    }
+
+    fn assert_refused_before_sql(work: &Path) {
+        let import = import_backup_sql(work, "8.2.0", &work.join("no-backup"), None)
+            .unwrap_err()
+            .to_string();
+        assert!(import.contains("no SQL was sent"), "{import}");
+        assert!(
+            work.join("isolated-mariadb/import-complete.json").is_file(),
+            "the completion record is untouched"
+        );
+        let query = mysql_query(work, "8.2.0", "SELECT 1;", None)
+            .unwrap_err()
+            .to_string();
+        assert!(query.contains("no SQL was sent"), "{query}");
+    }
+
+    #[test]
+    fn sql_is_sent_only_to_a_test_database_this_work_folder_started() {
+        // Never started here.
+        let b = initialized("unstarted");
+        assert_refused_before_sql(&b);
+
+        // A copy of another work folder, record included.
+        let a = initialized("original");
+        let a_ini = a.join("isolated-mariadb/my-test.ini");
+        let a_exe = a.join("stage/mysql/bin/mysqld.exe");
+        let record = crate::owned_process::OwnedProcess {
+            pid: std::process::id(),
+            executable: crate::safety_io::normalized(&a_exe).unwrap(),
+            created: 0,
+            config: crate::safety_io::normalized(&a_ini).unwrap(),
+        };
+        record.save(&identity_path(&b)).unwrap();
+        assert_refused_before_sql(&b);
+
+        // Its own record, but that process isn't running any more.
+        let own = crate::owned_process::OwnedProcess {
+            executable: crate::safety_io::normalized(&b.join("stage/mysql/bin/mysqld.exe"))
+                .unwrap(),
+            config: crate::safety_io::normalized(&b.join("isolated-mariadb/my-test.ini")).unwrap(),
+            ..record
+        };
+        own.save(&identity_path(&b)).unwrap();
+        assert_refused_before_sql(&b);
+
+        let _ = std::fs::remove_dir_all(&a);
+        let _ = std::fs::remove_dir_all(&b);
     }
 }
