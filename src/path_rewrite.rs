@@ -93,7 +93,7 @@ fn forms(candidates: &[String], new_root: Option<&str>) -> Vec<Form> {
             out.push(Form { needle, drive_relative: false, replacement, is_new_root: true });
         }
     }
-    out.sort_by(|a, b| b.needle.len().cmp(&a.needle.len()));
+    out.sort_by_key(|f| std::cmp::Reverse(f.needle.len()));
     out
 }
 
