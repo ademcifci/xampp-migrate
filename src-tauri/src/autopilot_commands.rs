@@ -259,8 +259,10 @@ pub async fn autopilot_upgrade(
     auto_rollback: bool,
     rollback_on_http_regression: bool,
     db_password: Option<String>,
+    run_id: Option<String>,
 ) -> Result<AutopilotRun, String> {
     let work_root = state.work_root();
+    ensure_shown_run(&work_root, run_id.as_deref())?;
     let authorization = resolve_production_authorization(&state, &work_root, &typed_path)?;
     let secrets = secrets(db_password);
     run_job(app, &state, move || {
@@ -284,8 +286,10 @@ pub async fn autopilot_recover(
     app: AppHandle,
     state: State<'_, AppState>,
     typed_path: String,
+    run_id: Option<String>,
 ) -> Result<AutopilotRun, String> {
     let work_root = state.work_root();
+    ensure_shown_run(&work_root, run_id.as_deref())?;
     let authorization = resolve_production_authorization(&state, &work_root, &typed_path)?;
     run_job(app, &state, move || {
         autopilot::recover(&work_root, authorization).map_err(map_err)?;
@@ -300,8 +304,10 @@ pub async fn autopilot_recover(
 pub async fn autopilot_accept_site_regressions(
     app: AppHandle,
     state: State<'_, AppState>,
+    run_id: Option<String>,
 ) -> Result<AutopilotRun, String> {
     let work_root = state.work_root();
+    ensure_shown_run(&work_root, run_id.as_deref())?;
     run_job(app, &state, move || {
         autopilot::accept_site_regressions(&work_root).map_err(map_err)?;
         reload(&work_root)
@@ -315,8 +321,10 @@ pub async fn autopilot_finalize(
     state: State<'_, AppState>,
     delete_old_install: bool,
     typed_path: Option<String>,
+    run_id: Option<String>,
 ) -> Result<AutopilotRun, String> {
     let work_root = state.work_root();
+    ensure_shown_run(&work_root, run_id.as_deref())?;
     // Deleting the old install ends the rollback window: the same
     // confirmation as the upgrade (typed folder, elevated), as component
     // finalize asks for its retained copy.
@@ -361,6 +369,24 @@ fn remember_inputs(state: &AppState, inputs: &AutopilotInputs) -> Result<(), Str
     // Same path as the settings page: guarded, and a folder change drops
     // authorization and moves the diagnostic log.
     crate::commands::apply_settings(state, s)
+}
+
+/// The run the page shows must be the one in the current work folder: a
+/// second window, or settings changed since, would otherwise upgrade, roll
+/// back, keep or finalize a different run than the one confirmed.
+fn ensure_shown_run(work_root: &Path, shown: Option<&str>) -> Result<(), String> {
+    let shown = shown.filter(|id| !id.trim().is_empty()).ok_or_else(|| {
+        "this page doesn't say which automatic upgrade it shows; reload it and try again".to_string()
+    })?;
+    match autopilot::load_run(work_root).map_err(map_err)? {
+        Some(run) if run.id == shown => Ok(()),
+        Some(run) => Err(format!(
+            "the automatic upgrade in {} is a different run ({}) from the one shown; reload and check it before continuing. Nothing was changed",
+            work_root.display(),
+            run.id
+        )),
+        None => Err(format!("there's no automatic upgrade in {} any more; reload. Nothing was changed", work_root.display())),
+    }
 }
 
 fn reload(work_root: &Path) -> Result<AutopilotRun, String> {
@@ -456,6 +482,24 @@ fn config_differences(work_root: &Path) -> Result<Option<serde_json::Value>, Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn commands_act_only_on_the_run_the_page_shows() {
+        let work = std::env::temp_dir().join(format!("xampp-shown-run-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir_all(&work).unwrap();
+        assert!(ensure_shown_run(&work, Some("anything")).unwrap_err().contains("no automatic upgrade"));
+        let run = AutopilotRun::new(AutopilotInputs {
+            work_root: work.clone(), production_root: work.join("xampp"), rollback_root: work.join("xampp-old"),
+            staged_version: "9.9.9".into(), archive_path: None, databases: vec![], exclude_databases: vec![],
+            allow_partial_backup: false, wordpress_sites: vec![], preserve_acls: false, keep_test_stack_running: false,
+            rollback_on_http_regression: true, extra_health_urls: vec![],
+        });
+        std::fs::write(autopilot::run_path(&work), serde_json::to_string(&run).unwrap()).unwrap();
+        ensure_shown_run(&work, Some(&run.id)).unwrap();
+        assert!(ensure_shown_run(&work, Some("another-run")).unwrap_err().contains("different run"));
+        assert!(ensure_shown_run(&work, None).unwrap_err().contains("reload"));
+        std::fs::remove_dir_all(work).unwrap();
+    }
 
     #[test]
     fn wordpress_folders_are_top_level_htdocs_names_without_duplicates() {

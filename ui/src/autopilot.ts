@@ -1007,6 +1007,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
           autoRollback,
           rollbackOnHttpRegression: rollbackOnHttp,
           dbPassword: password(),
+          runId: run?.id ?? null,
         }),
       false,
     );
@@ -1130,7 +1131,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     $("ap-cutover-outcome").hidden = true;
     let error: string | null = null;
     try {
-      run = await invoke<AutopilotRun>("autopilot_recover", { typedPath: typed });
+      run = await invoke<AutopilotRun>("autopilot_recover", { typedPath: typed, runId: run?.id ?? null });
     } catch (e) {
       error = String(e);
       run = await invoke<AutopilotRun | null>("autopilot_get_run").catch(() => run);
@@ -1153,7 +1154,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     if (!ok) return;
     if (!setBusy(true, "Keeping the new version…", false)) return;
     try {
-      run = await invoke<AutopilotRun>("autopilot_accept_site_regressions");
+      run = await invoke<AutopilotRun>("autopilot_accept_site_regressions", { runId: run?.id ?? null });
     } catch (e) {
       setBusy(false);
       showError(`Couldn't keep the new version: ${String(e)}`);
@@ -1223,6 +1224,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
       run = await invoke<AutopilotRun>("autopilot_finalize", {
         deleteOldInstall: deleteOld,
         typedPath,
+        runId: run?.id ?? null,
       });
     } catch (e) {
       setBusy(false);
