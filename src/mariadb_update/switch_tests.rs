@@ -142,9 +142,10 @@ impl Fixture {
 #[test]
 fn a_requested_dump_that_cannot_be_made_refuses_the_rollback() {
     use SwitchStep::*;
-    // The new server may have taken writes and isn't running: refuse.
-    for step in [DbStarted, Upgraded, Switched] {
-        let refused = plan_dump(true, step, false).unwrap_err().to_string();
+    // The new server may have taken writes and isn't running: refuse. That
+    // includes a first start whose outcome was never recorded (NewInPlace).
+    for step in [NewInPlace, DbStarted, Upgraded, Switched] {
+        let refused = plan_dump(true, step, true, false).unwrap_err().to_string();
         assert!(
             refused.contains("Nothing was rolled back"),
             "{step:?}: {refused}"
@@ -153,30 +154,109 @@ fn a_requested_dump_that_cannot_be_made_refuses_the_rollback() {
     // Running new server: dump, including when it started but the journal
     // write recording that didn't happen.
     for step in [NewInPlace, DbStarted, Upgraded, Switched] {
-        assert_eq!(
-            plan_dump(true, step, true).unwrap(),
-            DumpPlan::Dump,
-            "{step:?}"
-        );
+        for may_have_run in [false, true] {
+            assert_eq!(
+                plan_dump(true, step, may_have_run, true).unwrap(),
+                DumpPlan::Dump,
+                "{step:?}"
+            );
+        }
     }
     // Nothing of the new server's to keep, and the report says why.
-    for (step, running) in [
-        (Started, true),
-        (DbStopped, false),
-        (DataCopied, true),
-        (OldMovedAside, false),
-        (NewInPlace, false),
+    for (step, may_have_run, running) in [
+        (Started, true, true),
+        (DbStopped, true, false),
+        (DataCopied, true, true),
+        (OldMovedAside, true, false),
+        (NewInPlace, false, false),
     ] {
         assert!(
-            matches!(plan_dump(true, step, running).unwrap(), DumpPlan::Skip(_)),
+            matches!(
+                plan_dump(true, step, may_have_run, running).unwrap(),
+                DumpPlan::Skip(_)
+            ),
             "{step:?}"
         );
     }
     // Not asked for: never refused, and still explained.
-    match plan_dump(false, Switched, false).unwrap() {
+    match plan_dump(false, Switched, true, false).unwrap() {
         DumpPlan::Skip(reason) => assert!(reason.contains("lost")),
         DumpPlan::Dump => panic!("dumped without being asked"),
     }
+}
+
+/// Starts "successfully", but the process dies right after: the journal on
+/// disk at that moment is all that survives, and no later save succeeds.
+struct CrashAfterStart {
+    work: PathBuf,
+    on_disk: RefCell<Option<SwitchJournal>>,
+}
+
+impl DbControl for CrashAfterStart {
+    fn start(&self) -> Result<()> {
+        *self.on_disk.borrow_mut() = load_journal(&self.work).unwrap();
+        // A directory at the journal path deterministically prevents saving.
+        std::fs::remove_file(journal_path(&self.work)).unwrap();
+        std::fs::create_dir_all(journal_path(&self.work)).unwrap();
+        Ok(())
+    }
+    fn stop(&self) -> Result<()> {
+        Ok(())
+    }
+    fn is_running(&self) -> bool {
+        false
+    }
+    fn describe(&self) -> String {
+        "fake".into()
+    }
+}
+
+#[test]
+fn a_first_start_that_was_never_recorded_still_counts_as_having_run() {
+    let f = Fixture::new();
+    f.mysql_folder("mysql", "10.11.19", "new writes");
+    f.mysql_folder("mysql-previous-10.4.32", "10.4.32", "original");
+    for dir in ["apache", "php", "htdocs"] {
+        std::fs::create_dir_all(f.root.join(dir)).unwrap();
+    }
+    let mut journal = f.journal(SwitchStep::NewInPlace);
+    journal.switched_at = Some(Utc::now());
+    journal.save(&f.work).unwrap();
+    let db = CrashAfterStart {
+        work: f.work.clone(),
+        on_disk: RefCell::new(None),
+    };
+    assert!(first_start(&mut journal, &f.work, &db).is_err());
+    let mut reloaded = db.on_disk.take().expect("journal on disk at the start");
+    std::fs::remove_dir(journal_path(&f.work)).unwrap();
+    reloaded.save(&f.work).unwrap();
+    assert_eq!(reloaded.step, SwitchStep::NewInPlace);
+    assert_ne!(reloaded.new_server_ran, Some(false));
+
+    // Stopped since (a shutdown, say): a requested dump refuses instead of
+    // calling the new data untouched.
+    assert!(rollback_dump_plan(true, &reloaded, false)
+        .unwrap_err()
+        .to_string()
+        .contains("Nothing was rolled back"));
+
+    // Rolled back without the dump: deleting the failed copy still needs
+    // the explicit discard.
+    f.rollback(&mut reloaded, &FakeDb::default()).unwrap();
+    assert_eq!(f.data(), "original");
+    assert!(reloaded.failed_copy_may_hold_newer_writes());
+    let typed = f.root.to_string_lossy().into_owned();
+    let delete = Some((Some(typed.as_str()), true));
+    let version = |root: &Path| std::fs::read_to_string(root.join("mysql/VERSION")).ok();
+    let refused = finalize_with_version(Some(&f.root), &f.work, delete, false, &version)
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("may hold writes"), "{refused}");
+    let failed = reloaded.failed_dir.clone().unwrap();
+    assert_eq!(
+        std::fs::read_to_string(failed.join("data/marker")).unwrap(),
+        "new writes"
+    );
 }
 
 #[test]

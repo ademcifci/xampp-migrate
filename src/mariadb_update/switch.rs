@@ -126,8 +126,9 @@ pub struct SwitchJournal {
     pub switched_at: Option<DateTime<Utc>>,
     pub updated_at: DateTime<Utc>,
     /// The new server was started, so sites may have written to it. `None`
-    /// in journals written before this was recorded: unknown, so treated as
-    /// possible once the swap happened.
+    /// is unknown, treated as possible once the swap happened: it is saved
+    /// before the first start (a crash after the start but before `true` is
+    /// saved must not read as "never ran"), and older journals lack it.
     #[serde(default)]
     pub new_server_ran: Option<bool>,
 }
@@ -135,6 +136,13 @@ pub struct SwitchJournal {
 impl SwitchJournal {
     pub fn is_open(&self) -> bool {
         self.step != SwitchStep::RolledBack
+    }
+
+    /// The new server is in place and ran, or might have: sites may have
+    /// written to it.
+    fn new_server_may_have_run(&self) -> bool {
+        self.step >= SwitchStep::DbStarted
+            || (self.step >= SwitchStep::NewInPlace && self.new_server_ran != Some(false))
     }
 
     /// After a rollback, the failed copy may hold writes the restored server
@@ -681,9 +689,7 @@ pub fn run_switch(opts: SwitchOptions) -> Result<SwitchReport> {
         // Steps 7-8: start, upgrade, restart (the first start's log always
         // has errors about old system tables, M0).
         task(7, &format!("Starting MariaDB {}", journal.to_version));
-        control.start()?;
-        journal.new_server_ran = Some(true);
-        journal.set(&work, SwitchStep::DbStarted)?;
+        first_start(&mut journal, &work, control.as_ref())?;
         task(7, "Running mariadb-upgrade");
         let mut upgrade =
             crate::platform::command(root.join("mysql").join("bin").join("mariadb-upgrade.exe"));
@@ -807,6 +813,18 @@ pub fn run_switch(opts: SwitchOptions) -> Result<SwitchReport> {
         regressions,
         journal,
     })
+}
+
+/// The new server's first start. "May have run" is on disk before the start
+/// is asked for: whatever happens after it (a crash, a failed save, a start
+/// that errors once the server is already up), recovery and finalization
+/// treat the new copy as possibly holding writes.
+fn first_start(journal: &mut SwitchJournal, work: &Path, control: &dyn DbControl) -> Result<()> {
+    journal.new_server_ran = None;
+    journal.save(work)?;
+    control.start()?;
+    journal.new_server_ran = Some(true);
+    journal.set(work, SwitchStep::DbStarted)
 }
 
 /// Puts the previous MariaDB, with its original data, back, whatever step the
@@ -968,14 +986,25 @@ fn rollback_dump_plan(
     {
         return Ok(DumpPlan::Skip("Rollback had already moved the new server aside; its database files are retained in the recorded failed folder. Preserve that folder to recover writes made since the switch".into()));
     }
-    plan_dump(dump_first, journal.step, running)
+    plan_dump(
+        dump_first,
+        journal.step,
+        journal.new_server_may_have_run(),
+        running,
+    )
 }
 
 /// With `dump_first`, a dump is made whenever the new server may have taken
 /// writes. If it may have but isn't running, the rollback is refused rather
 /// than going ahead without the dump that was asked for: rolling back loses
-/// those writes for good.
-fn plan_dump(dump_first: bool, step: SwitchStep, new_server_running: bool) -> Result<DumpPlan> {
+/// those writes for good. A first start whose outcome was never recorded
+/// counts as "may have".
+fn plan_dump(
+    dump_first: bool,
+    step: SwitchStep,
+    may_have_run: bool,
+    new_server_running: bool,
+) -> Result<DumpPlan> {
     if !dump_first {
         return Ok(DumpPlan::Skip(
             "You rolled back without one, so anything written to the new MariaDB since the switch is lost".into(),
@@ -988,7 +1017,7 @@ fn plan_dump(dump_first: bool, step: SwitchStep, new_server_running: bool) -> Re
             "It wasn't needed: the switch stopped before the new MariaDB was swapped in".into(),
         ));
     }
-    match (step >= SwitchStep::DbStarted, new_server_running) {
+    match (may_have_run, new_server_running) {
         (_, true) => Ok(DumpPlan::Dump),
         (false, false) => Ok(DumpPlan::Skip(
             "It wasn't needed: the new MariaDB never started, so nothing was written to it".into(),
@@ -1383,7 +1412,7 @@ fn finalize_with_version(
             && !discard_newer_writes
         {
             return Err(MigrateError::GateBlocked(format!(
-                "the new MariaDB ran before the rollback, so {} may hold writes made after {} that the restored \
+                "the new MariaDB ran (or may have) before the rollback, so {} may hold writes made after {} that the restored \
                  server doesn't have. Export what you need from it first (start it as a recovery copy), then \
                  finalize again confirming you're discarding them, or finalize without deleting it; nothing was deleted",
                 dir.display(),
