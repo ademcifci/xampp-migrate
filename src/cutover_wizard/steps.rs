@@ -2648,6 +2648,7 @@ mod tests {
             files_only_in_current: vec!["apache/conf/ssl.crt/site.crt".into()],
             files: vec![],
             content_only_in_current: vec!["projects/".into()],
+            files_not_compared: vec![],
         };
         crate::config_diff::save(&diff, &config_differences_path(&session)).unwrap();
         assert!(run_review_config_differences(&session).unwrap_err().to_string().contains("run Assembly preview again"),

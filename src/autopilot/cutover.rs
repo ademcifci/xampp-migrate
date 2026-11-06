@@ -697,11 +697,20 @@ impl CutoverExecutor for RealCutoverExecutor {
         // Nobody reviews the differences in this mode, so content the
         // promote would leave only in the rollback folder refuses.
         let differences = i.work_root.join("cutover-wizard").join("config-differences.json");
-        let left_behind = std::fs::read(&differences)
+        let report = std::fs::read(&differences)
             .ok()
             .and_then(|raw| serde_json::from_slice::<crate::config_diff::ConfigDifferences>(&raw).ok())
-            .ok_or_else(|| MigrateError::GateBlocked("the differences report is missing or damaged; run preparation again".into()))?
-            .content_only_in_current;
+            .ok_or_else(|| MigrateError::GateBlocked("the differences report is missing or damaged; run preparation again".into()))?;
+        // Configs that couldn't be compared may hold settings the new
+        // install drops; nobody reviews them in this mode.
+        if !report.files_not_compared.is_empty() {
+            return Err(MigrateError::GateBlocked(format!(
+                "these production configs couldn't be compared, so settings in them may not carry over: {}. Save \
+                 them as UTF-8 and run preparation again, or use Advanced mode to review them. Nothing was stopped",
+                report.files_not_compared.join(", ")
+            )));
+        }
+        let left_behind = report.content_only_in_current;
         if !left_behind.is_empty() {
             return Err(MigrateError::GateBlocked(format!(
                 "the new install wouldn't include {} (only in the current install, outside htdocs). The automatic \

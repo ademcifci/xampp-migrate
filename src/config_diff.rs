@@ -60,12 +60,18 @@ pub struct ConfigDifferences {
     /// Apache modules. Left behind in the rollback folder by the promote.
     #[serde(default)]
     pub content_only_in_current: Vec<String>,
+    /// Production configs that couldn't be compared (unreadable, or not
+    /// UTF-8): what they set is unknown, so it can't be said that nothing
+    /// in them is lost.
+    #[serde(default)]
+    pub files_not_compared: Vec<String>,
 }
 
 impl ConfigDifferences {
     pub fn not_carried_over_count(&self) -> usize {
         self.files_only_in_current.len()
             + self.content_only_in_current.len()
+            + self.files_not_compared.len()
             + self
                 .files
                 .iter()
@@ -77,11 +83,16 @@ impl ConfigDifferences {
         let changed: usize = self.files.iter().map(|f| f.changed.len()).sum();
         let lost: usize = self.files.iter().map(|f| f.only_in_current.len()).sum();
         let added: usize = self.files.iter().map(|f| f.only_in_new.len()).sum();
-        let content = if self.content_only_in_current.is_empty() {
+        let uncompared = if self.files_not_compared.is_empty() {
             String::new()
         } else {
+            format!("; COULDN'T COMPARE (check them by hand): {}", self.files_not_compared.join(", "))
+        };
+        let content = if self.content_only_in_current.is_empty() {
+            uncompared
+        } else {
             format!(
-                "; NOT carried over and left only in the rollback folder: {}",
+                "; NOT carried over and left only in the rollback folder: {}{uncompared}",
                 self.content_only_in_current.join(", ")
             )
         };
@@ -116,7 +127,18 @@ pub fn compare(production_root: &Path, preview_root: &Path) -> ConfigDifferences
     let normalize = |text: &str| {
         crate::path_rewrite::rewrite_known_roots(text, Some(production_root), "{XAMPP}").0
     };
-    let read = |root: &Path, rel: &str| std::fs::read_to_string(root.join(rel)).ok().map(|t| normalize(&t));
+    let not_compared = std::cell::RefCell::new(Vec::<String>::new());
+    // A production config that exists but can't be read as UTF-8 text is
+    // listed, never silently skipped.
+    let read = |root: &Path, rel: &str| match std::fs::read_to_string(root.join(rel)) {
+        Ok(text) => Some(normalize(&text)),
+        Err(e) => {
+            if root == production_root && e.kind() != std::io::ErrorKind::NotFound {
+                not_compared.borrow_mut().push(format!("{} ({e})", rel.replace('\\', "/")));
+            }
+            None
+        }
+    };
 
     let mut files = Vec::new();
     for rel in INI_FILES {
@@ -155,6 +177,7 @@ pub fn compare(production_root: &Path, preview_root: &Path) -> ConfigDifferences
         files_only_in_current,
         files,
         content_only_in_current: content_only_in(production_root, preview_root),
+        files_not_compared: not_compared.into_inner(),
     }
 }
 
@@ -453,6 +476,21 @@ mod tests {
         assert_eq!(diff.content_only_in_current, ["projects/", "php/ext/php_xdebug.dll", "apache/modules/mod_custom.so"]);
         assert!(diff.summary().contains("projects/"), "{}", diff.summary());
         assert!(diff.not_carried_over_count() >= 3);
+        let _ = std::fs::remove_dir_all(&prod);
+        let _ = std::fs::remove_dir_all(&preview);
+    }
+
+    #[test]
+    fn a_config_that_isnt_utf8_is_listed_not_skipped() {
+        let prod = temp_root("ansi-prod");
+        let preview = temp_root("ansi-preview");
+        std::fs::create_dir_all(prod.join("php")).unwrap();
+        std::fs::write(prod.join("php/php.ini"), b"; D\xe9veloppement\nextension=xdebug\n").unwrap();
+        write(&preview, "php/php.ini", "memory_limit=128M\n");
+        let diff = compare(&prod, &preview);
+        assert!(diff.files_not_compared.iter().any(|f| f.starts_with("php/php.ini")), "{:?}", diff.files_not_compared);
+        assert!(diff.summary().contains("COULDN'T COMPARE"), "{}", diff.summary());
+        assert!(diff.not_carried_over_count() >= 1);
         let _ = std::fs::remove_dir_all(&prod);
         let _ = std::fs::remove_dir_all(&preview);
     }
