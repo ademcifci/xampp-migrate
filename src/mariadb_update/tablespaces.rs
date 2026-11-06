@@ -786,14 +786,55 @@ pub fn recover(
             ),
         }
     };
-    crate::jobs::uncancellable(|| recover_with(&work, &mut journal, control.as_ref(), &retry))
+    let probe = |file: &str| -> TableState {
+        match quoted_table_of(file) {
+            Some(table) => table_state(super::switch::sql(
+                &root,
+                "mysql.exe",
+                root_password,
+                &["-N", "-B", "-e", &format!("CHECK TABLE {table}")],
+            )),
+            // `retry` says why it can't be imported.
+            None => TableState::Unusable,
+        }
+    };
+    crate::jobs::uncancellable(|| {
+        recover_with(&work, &mut journal, control.as_ref(), &probe, &retry)
+    })
 }
 
+/// What an interrupted re-import's table is like now, before anything is
+/// retried.
+#[derive(Debug)]
+enum TableState {
+    /// CHECK TABLE passes: the import had finished; sites may have written
+    /// to it since.
+    Usable,
+    /// Discarded or failing CHECK TABLE: nothing usable to lose.
+    Unusable,
+    /// Couldn't be told; a retry (which starts with DISCARD) might delete
+    /// good data.
+    Unknown(String),
+}
+
+/// Reads a `CHECK TABLE` run. A discarded tablespace is refused with an
+/// error by some versions, and reported in the result by others.
+fn table_state(checked: Result<String>) -> TableState {
+    match checked {
+        Ok(out) if check_passed(&out) => TableState::Usable,
+        Ok(_) => TableState::Unusable,
+        Err(e) if e.to_string().to_ascii_lowercase().contains("discarded") => TableState::Unusable,
+        Err(e) => TableState::Unknown(e.to_string()),
+    }
+}
+
+/// `probe` says whether an interrupted re-import's table is already usable;
 /// `retry` re-imports one interrupted file: (done, what happened, resolved).
 fn recover_with(
     work: &Path,
     journal: &mut RepairJournal,
     control: &dyn super::control::DbControl,
+    probe: &dyn Fn(&str) -> TableState,
     retry: &dyn Fn(&str) -> (bool, String, bool),
 ) -> Result<RecoverReport> {
     let copies = journal.backup_dir.join("files");
@@ -826,11 +867,31 @@ fn recover_with(
     let after_restart = journal.step >= RepairStep::Restarted;
     // A re-import cut short (after DISCARD, before IMPORT) left its table
     // discarded with the data only in the copy: finish it, or stay open.
+    // One that had finished before its record was updated is left alone:
+    // retrying starts with DISCARD, which deletes the live file and any
+    // writes made to it since.
     let mut retried = Vec::new();
     if after_restart {
         for file in journal.pending_reimports.clone() {
-            progress(&format!("Finishing the interrupted re-import of {file}"));
-            let (_, detail, resolved) = retry(&file);
+            progress(&format!("Checking the interrupted re-import of {file}"));
+            let (detail, resolved) = match probe(&file) {
+                TableState::Usable => (
+                    "it had already been imported (CHECK TABLE reports OK), so it was left as it is".to_string(),
+                    true,
+                ),
+                TableState::Unknown(why) => (
+                    format!(
+                        "whether it had already been imported can't be told ({why}), so nothing was changed; \
+                         retrying could delete data written to it since"
+                    ),
+                    false,
+                ),
+                TableState::Unusable => {
+                    progress(&format!("Finishing the interrupted re-import of {file}"));
+                    let (_, detail, resolved) = retry(&file);
+                    (detail, resolved)
+                }
+            };
             if resolved {
                 journal.pending_reimports.retain(|p| p != &file);
                 journal.set(work, RepairStep::Restarted)?;
@@ -1026,6 +1087,78 @@ mod tests {
         panic!("no re-import is pending in this test")
     }
 
+    fn discarded(_: &str) -> TableState {
+        TableState::Unusable
+    }
+
+    fn must_not_retry(file: &str) -> (bool, String, bool) {
+        panic!("{file} was retried: DISCARD would delete the live file")
+    }
+
+    #[test]
+    fn a_reimport_that_had_finished_is_never_discarded_again() {
+        let (base, mut journal, db) = repair_fixture();
+        let work = base.join("work");
+        let live = journal.taken[0].0.clone();
+        // IMPORT and CHECK succeeded, the record update after them didn't,
+        // and a site has written to the table since.
+        journal.pending_reimports = vec!["shop/orders.ibd".into()];
+        journal.set(&work, RepairStep::Restarted).unwrap();
+        std::fs::write(&live, b"ibd bytes + a newer row").unwrap();
+
+        // Can't tell: nothing is changed and the repair stays open.
+        let unknown = |_: &str| TableState::Unknown("Can't connect".into());
+        let error = recover_with(&work, &mut journal, &db, &unknown, &must_not_retry)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(
+            error.contains("can't be told") && error.contains("shop/orders.ibd"),
+            "{error}"
+        );
+        assert!(open_repair(&work).unwrap().is_some());
+
+        // Already usable: closed without touching it.
+        let usable = |file: &str| {
+            assert_eq!(file, "shop/orders.ibd");
+            TableState::Usable
+        };
+        let report = recover_with(&work, &mut journal, &db, &usable, &must_not_retry).unwrap();
+        assert!(
+            report.message.contains("already been imported"),
+            "{}",
+            report.message
+        );
+        assert_eq!(std::fs::read(&live).unwrap(), b"ibd bytes + a newer row");
+        assert!(open_repair(&work).unwrap().is_none());
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn only_a_passing_check_or_a_discarded_table_is_a_known_state() {
+        let ok = "shop.orders\tcheck\tstatus\tOK\n";
+        assert!(matches!(table_state(Ok(ok.into())), TableState::Usable));
+        let discarded_rows =
+            "shop.orders\tcheck\tError\tTablespace has been discarded for table `orders`\n\
+                              shop.orders\tcheck\terror\tCorrupt\n";
+        assert!(matches!(
+            table_state(Ok(discarded_rows.into())),
+            TableState::Unusable
+        ));
+        assert!(matches!(
+            table_state(Err(MigrateError::GateBlocked(
+                "ERROR 1814 (HY000): Tablespace has been discarded for table `orders`".into()
+            ))),
+            TableState::Unusable
+        ));
+        assert!(matches!(
+            table_state(Err(MigrateError::GateBlocked(
+                "ERROR 2002 (HY000): Can't connect to server".into()
+            ))),
+            TableState::Unknown(_)
+        ));
+    }
+
     #[test]
     fn a_failed_record_update_after_the_stop_puts_the_files_back_and_restarts() {
         let (base, mut journal, db) = repair_fixture();
@@ -1057,7 +1190,7 @@ mod tests {
         journal.pending_reimports = vec!["shop/orders.ibd".into()];
         journal.set(&work, RepairStep::Restarted).unwrap();
         let unresolved = |_: &str| (false, "taking it out again failed".to_string(), false);
-        let error = recover_with(&work, &mut journal, &db, &unresolved)
+        let error = recover_with(&work, &mut journal, &db, &discarded, &unresolved)
             .err()
             .unwrap()
             .to_string();
@@ -1073,7 +1206,7 @@ mod tests {
             assert_eq!(file, "shop/orders.ibd");
             (true, "Imported".to_string(), true)
         };
-        let report = recover_with(&work, &mut journal, &db, &finished).unwrap();
+        let report = recover_with(&work, &mut journal, &db, &discarded, &finished).unwrap();
         assert!(
             report
                 .message
@@ -1125,7 +1258,7 @@ mod tests {
             .is_err(),
             "other updates wait"
         );
-        let report = recover_with(&work, &mut journal, &db, &no_retry).unwrap();
+        let report = recover_with(&work, &mut journal, &db, &discarded, &no_retry).unwrap();
         assert_eq!(report.put_back, [journal.taken[0].0.clone()]);
         assert_eq!(std::fs::read(&journal.taken[0].0).unwrap(), b"ibd bytes");
         assert!(db.running.get());
@@ -1142,7 +1275,7 @@ mod tests {
         std::fs::remove_file(&journal.taken[0].0).unwrap();
         db.running.set(false);
         journal.set(&work, RepairStep::Restarted).unwrap();
-        let report = recover_with(&work, &mut journal, &db, &no_retry).unwrap();
+        let report = recover_with(&work, &mut journal, &db, &discarded, &no_retry).unwrap();
         assert!(
             report.put_back.is_empty() && !journal.taken[0].0.exists(),
             "re-imports may have used it"
@@ -1156,7 +1289,7 @@ mod tests {
         let (base, mut journal, db) = repair_fixture();
         std::fs::write(&journal.taken[0].0, b"partial").unwrap();
         db.running.set(false);
-        let error = recover_with(&base.join("work"), &mut journal, &db, &no_retry)
+        let error = recover_with(&base.join("work"), &mut journal, &db, &discarded, &no_retry)
             .err()
             .unwrap()
             .to_string();
