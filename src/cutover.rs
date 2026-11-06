@@ -591,7 +591,9 @@ pub fn htdocs_limit_blocker(production_root: &Path) -> Option<String> {
 fn htdocs_limit_blocker_with(production_root: &Path, depth: usize, files: usize) -> Option<String> {
     match crate::file_inventory::scan_htdocs_for_promote(&production_root.join("htdocs"), depth, files) {
         Ok(scan) if scan.risk_label() == "over_limit" => Some(format!(
-            "htdocs is larger than the full upgrade can check while your sites are stopped (limits: {files} files,              {depth} folder levels; {}). Move unused sites or dependency folders such as node_modules out of htdocs,              or raise XAMPP_TOOLBOX_HTDOCS_RECONCILE_MAX_FILES / XAMPP_TOOLBOX_HTDOCS_RECONCILE_DEPTH",
+            "htdocs is larger than the full upgrade can check while your sites are stopped (limits: {files} files, \
+             {depth} folder levels; {}). Move unused sites or dependency folders such as node_modules out of htdocs, \
+             or raise XAMPP_TOOLBOX_HTDOCS_RECONCILE_MAX_FILES / XAMPP_TOOLBOX_HTDOCS_RECONCILE_DEPTH",
             if scan.over_file_limit { format!("more than {files} files") } else { format!("deeper than {depth} levels") }
         )),
         Ok(_) => None,

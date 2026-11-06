@@ -313,7 +313,8 @@ fn require_readable_error_log(root: &Path) -> Result<()> {
     let log = error_log(root);
     std::fs::File::open(&log).map(drop).map_err(|e| {
         MigrateError::GateBlocked(format!(
-            "MariaDB's error log {} can't be read ({e}); the upgrade checks it after the switch. Set log_error in              my.ini's [mysqld] section to a readable file, restart MariaDB, and try again; nothing was stopped",
+            "MariaDB's error log {} can't be read ({e}); the upgrade checks it after the switch. Set log_error in \
+             my.ini's [mysqld] section to a readable file, restart MariaDB, and try again; nothing was stopped",
             log.display()
         ))
     })
