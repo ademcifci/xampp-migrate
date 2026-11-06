@@ -997,6 +997,8 @@ pub(crate) fn deprecated_settings(messages: &[String]) -> Vec<String> {
 /// Comments out the active lines setting any of `names`, saying why.
 /// Returns the new text and the names actually found.
 pub(crate) fn comment_out_settings(ini: &str, names: &[String], version: &str) -> (String, Vec<String>) {
+    // Keep the file's own line endings (XAMPP's php.ini uses CRLF).
+    let eol = if ini.contains("\r\n") { "\r\n" } else { "\n" };
     let mut out = String::new();
     let mut changed = Vec::new();
     for line in ini.lines() {
@@ -1008,7 +1010,7 @@ pub(crate) fn comment_out_settings(ini: &str, names: &[String], version: &str) -
         match key {
             Some(k) if names.contains(&k) => {
                 out.push_str(&format!(
-                    "; Deprecated in PHP {version}; commented out by xampp-toolbox's PHP update:\n;{line}\n"
+                    "; Deprecated in PHP {version}; commented out by xampp-toolbox's PHP update:{eol};{line}{eol}"
                 ));
                 if !changed.contains(&k) {
                     changed.push(k);
@@ -1016,9 +1018,12 @@ pub(crate) fn comment_out_settings(ini: &str, names: &[String], version: &str) -
             }
             _ => {
                 out.push_str(line);
-                out.push('\n');
+                out.push_str(eol);
             }
         }
+    }
+    if !ini.ends_with('\n') {
+        out.truncate(out.len() - eol.len().min(out.len()));
     }
     (out, changed)
 }
@@ -1458,6 +1463,17 @@ fn findings(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn commenting_out_settings_keeps_crlf_line_endings() {
+        let ini = "[PHP]\r\nmemory_limit=128M\r\nold_setting=1\r\n";
+        let (out, changed) = comment_out_settings(ini, &["old_setting".to_string()], "8.3");
+        assert_eq!(changed, ["old_setting"]);
+        assert!(!out.replace("\r\n", "").contains('\n'), "every line ends in CRLF: {out:?}");
+        assert!(out.ends_with(";old_setting=1\r\n"), "{out:?}");
+        let (lf, _) = comment_out_settings("a=1\nold_setting=1", &["old_setting".to_string()], "8.3");
+        assert!(!lf.contains('\r') && lf.ends_with(";old_setting=1"), "{lf:?}");
+    }
 
     #[test]
     fn an_untested_preparation_is_never_ready_for_a_real_install() {
