@@ -185,16 +185,38 @@ pub fn resolve_install_root(work_root: &Path, configured: Option<&Path>) -> Resu
     Ok(root)
 }
 
-pub(crate) fn read_conf(root: &Path, rel: &str) -> Option<String> {
-    std::fs::read_to_string(root.join("apache").join("conf").join(rel)).ok()
+/// An Apache config file under `apache\conf`. `None` only when it doesn't
+/// exist: one that can't be read or isn't UTF-8 is an error, never "nothing
+/// there" (which would hide its hosts, ports and certificate users).
+pub(crate) fn read_conf(root: &Path, rel: &str) -> Result<Option<String>> {
+    let path = root.join("apache").join("conf").join(rel);
+    match std::fs::read(&path) {
+        Ok(bytes) => String::from_utf8(bytes).map(Some).map_err(|_| {
+            MigrateError::GateBlocked(format!(
+                "{} isn't UTF-8 text, so its settings can't be checked; save it as UTF-8. Nothing was changed",
+                path.display()
+            ))
+        }),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(MigrateError::GateBlocked(format!(
+            "{} can't be read ({e}), so its settings can't be checked. Nothing was changed",
+            path.display()
+        ))),
+    }
 }
 
-fn all_vhosts(root: &Path) -> Vec<apache_conf::Vhost> {
-    apache_conf::SSL_CONFIGS
-        .iter()
-        .filter_map(|rel| read_conf(root, rel).map(|text| apache_conf::vhosts(rel, &text)))
-        .flatten()
-        .collect()
+fn all_vhosts(root: &Path) -> Result<Vec<apache_conf::Vhost>> {
+    let mut out = Vec::new();
+    for rel in apache_conf::SSL_CONFIGS {
+        if let Some(text) = read_conf(root, rel)? {
+            out.extend(apache_conf::vhosts(rel, &text));
+        }
+    }
+    Ok(out)
+}
+
+fn https_port_of(root: &Path) -> Result<Option<u16>> {
+    Ok(read_conf(root, "extra/httpd-ssl.conf")?.and_then(|t| apache_conf::https_port(&t)))
 }
 
 /// Reads only.
@@ -222,8 +244,16 @@ pub fn status(xampp_root: Option<&Path>, work_root: &Path) -> HttpsStatus {
     };
     status.test_instance = InstanceApache::for_root(&root).is_some();
     status.blockers = blockers(&root);
-    status.https_port = read_conf(&root, "extra/httpd-ssl.conf").and_then(|t| apache_conf::https_port(&t));
-    let vhosts = all_vhosts(&root);
+    let vhosts = match https_port_of(&root).and_then(|port| Ok((port, all_vhosts(&root)?))) {
+        Ok((port, vhosts)) => {
+            status.https_port = port;
+            vhosts
+        }
+        Err(e) => {
+            status.error = Some(e.to_string());
+            return status;
+        }
+    };
     let openssl = root.join("apache").join("bin").join("openssl.exe");
     status.vhosts = vhosts
         .iter()
@@ -279,15 +309,21 @@ fn certificate_in_use(root: &Path, vhosts: &[apache_conf::Vhost]) -> bool {
 /// Why HTTPS can't be set up on this install; empty when it can.
 pub fn blockers(root: &Path) -> Vec<String> {
     let mut out = Vec::new();
-    let (module, include) = read_conf(root, "httpd.conf").map(|t| apache_conf::ssl_enabled(&t)).unwrap_or_default();
+    let httpd = match read_conf(root, "httpd.conf") {
+        Ok(text) => text,
+        Err(e) => return vec![e.to_string()],
+    };
+    let (module, include) = httpd.map(|t| apache_conf::ssl_enabled(&t)).unwrap_or_default();
     if !module {
         out.push("Apache doesn't load mod_ssl (LoadModule ssl_module in httpd.conf is missing or commented out).".into());
     }
     if !include {
         out.push("httpd.conf doesn't include conf/extra/httpd-ssl.conf, so Apache has no HTTPS port.".into());
     }
-    if read_conf(root, "extra/httpd-ssl.conf").and_then(|t| apache_conf::https_port(&t)).is_none() {
-        out.push("httpd-ssl.conf has no active Listen line, so Apache has no HTTPS port.".into());
+    match https_port_of(root) {
+        Ok(Some(_)) => {}
+        Ok(None) => out.push("httpd-ssl.conf has no active Listen line, so Apache has no HTTPS port.".into()),
+        Err(e) => out.push(e.to_string()),
     }
     out
 }
@@ -471,7 +507,7 @@ pub fn production_apply_paths(root: &Path) -> Vec<PathBuf> {
 /// whole). The paths stay right: the preview becomes the production folder.
 /// Returns what was carried, relative to the install.
 pub fn carry_into_preview(production: &Path, preview: &Path) -> Result<Vec<String>> {
-    let vhosts = all_vhosts(production);
+    let vhosts = all_vhosts(production)?;
     if !certificate_in_use(production, &vhosts) {
         return Ok(Vec::new());
     }
@@ -500,7 +536,7 @@ pub fn carry_into_preview(production: &Path, preview: &Path) -> Result<Vec<Strin
         })
         .map(names_of)
         .collect();
-    if let (false, Some(text)) = (ours.is_empty(), read_conf(preview, ssl)) {
+    if let (false, Some(text)) = (ours.is_empty(), read_conf(preview, ssl)?) {
         let starts: Vec<usize> = apache_conf::vhosts(ssl, &text)
             .iter()
             .filter(|v| v.ssl && ours.contains(&names_of(v)))
@@ -582,7 +618,7 @@ pub struct HttpsPlan {
 pub fn plan(xampp_root: Option<&Path>, names: &[String]) -> Result<HttpsPlan> {
     let root = resolve_root(xampp_root)?;
     let names = clean_names(names)?;
-    let vhosts = all_vhosts(&root);
+    let vhosts = all_vhosts(&root)?;
     let (chosen, left_alone) = select_vhosts(&vhosts, &names)?;
     Ok(HttpsPlan { changed: chosen.iter().map(|v| describe_vhost(v)).collect(), left_alone, names })
 }
@@ -604,8 +640,7 @@ pub fn apply(opts: ApplyOptions) -> Result<ApplyReport> {
     if let Some(problem) = blockers(&root).first() {
         return Err(MigrateError::GateBlocked(problem.clone()));
     }
-    let port = read_conf(&root, "extra/httpd-ssl.conf")
-        .and_then(|t| apache_conf::https_port(&t))
+    let port = https_port_of(&root)?
         .ok_or_else(|| {
             MigrateError::GateBlocked(
                 "httpd-ssl.conf has no active Listen line for HTTPS (Local HTTPS blockers should have caught this)"
@@ -620,7 +655,7 @@ pub fn apply(opts: ApplyOptions) -> Result<ApplyReport> {
     }
 
     ensure_names_cover_local_sites(&root, &names)?;
-    let vhosts = all_vhosts(&root);
+    let vhosts = all_vhosts(&root)?;
     let (chosen, left_alone) = select_vhosts(&vhosts, &names)?;
 
     crate::jobs::report_progress("Making the certificate");
@@ -731,18 +766,17 @@ pub fn apply(opts: ApplyOptions) -> Result<ApplyReport> {
 /// checked.
 fn verify_routes(root: &Path, port: u16, names: &[String], crt: &str, authority_der: &[u8]) -> Result<Vec<String>> {
     let crt = crt.replace('\\', "/");
-    let ours: Vec<apache_conf::VhostLoc> = apache_conf::SSL_CONFIGS
-        .iter()
-        .flat_map(|rel| {
-            let path = root.join("apache").join("conf").join(rel);
-            let text = std::fs::read_to_string(&path).unwrap_or_default();
+    let mut ours: Vec<apache_conf::VhostLoc> = Vec::new();
+    for rel in apache_conf::SSL_CONFIGS {
+        let path = root.join("apache").join("conf").join(rel);
+        let Some(text) = read_conf(root, rel)? else { continue };
+        ours.extend(
             apache_conf::vhosts(rel, &text)
                 .into_iter()
                 .filter(|v| v.certificate.as_deref().is_some_and(|c| c.replace('\\', "/").eq_ignore_ascii_case(&crt)))
-                .map(move |v| apache_conf::VhostLoc::new(&path.display().to_string(), v.line))
-                .collect::<Vec<_>>()
-        })
-        .collect();
+                .map(|v| apache_conf::VhostLoc::new(&path.display().to_string(), v.line)),
+        );
+    }
     let httpd = root.join("apache").join("bin").join("httpd.exe");
     let path = InstanceApache::for_root(root).map(|i| i.path_env());
     let routes = apache_conf::parse_vhost_map(&crate::php_update::test_instance::vhost_map(&httpd, root, path)?);
@@ -1113,6 +1147,21 @@ mod tests {
     }
 
     #[test]
+    fn an_unreadable_or_undecodable_apache_config_is_never_read_as_empty() {
+        let root = std::env::temp_dir().join(format!("xampp-https-undecodable-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir_all(root.join("apache/conf/extra")).unwrap();
+        assert!(read_conf(&root, "extra/httpd-ssl.conf").unwrap().is_none(), "missing is just absent");
+        std::fs::write(root.join("apache/conf/httpd.conf"), "LoadModule ssl_module modules/mod_ssl.so\nInclude conf/extra/httpd-ssl.conf\n").unwrap();
+        std::fs::write(root.join("apache/conf/extra/httpd-ssl.conf"), b"Listen 443\n# caf\xe9\n<VirtualHost _default_:443>\n").unwrap();
+        assert!(read_conf(&root, "extra/httpd-ssl.conf").unwrap_err().to_string().contains("isn't UTF-8"));
+        assert!(all_vhosts(&root).is_err(), "its virtual hosts can't be listed as none");
+        assert!(blockers(&root).iter().any(|b| b.contains("isn't UTF-8")), "{:?}", blockers(&root));
+        std::fs::write(root.join("apache/conf/extra/httpd-ssl.conf"), "Listen 443\n").unwrap();
+        assert!(blockers(&root).is_empty(), "{:?}", blockers(&root));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn a_renewal_must_keep_the_names_https_local_domains_use() {
         use crate::local_sites::conf::{self, CertFiles, Ports, Site};
         let root = std::env::temp_dir().join(format!("xampp-https-renew-{:016x}", rand::random::<u64>()));
@@ -1340,7 +1389,7 @@ mod tests {
         for file in [SERVER_CRT, SERVER_KEY, CA_CRT] {
             assert_eq!(std::fs::read_to_string(cert_dir(&preview).join(file)).unwrap(), file);
         }
-        let text = read_conf(&preview, "extra/httpd-ssl.conf").unwrap();
+        let text = read_conf(&preview, "extra/httpd-ssl.conf").unwrap().unwrap();
         let hosts = apache_conf::vhosts("extra/httpd-ssl.conf", &text);
         assert_eq!(hosts[0].certificate.as_deref(), Some(crt.as_str()), "points at production's certificate path");
         assert_eq!(hosts[1].certificate.as_deref(), Some("conf/other.crt"), "a host that didn't use it is left alone");

@@ -79,7 +79,7 @@ fn conf_file(root: &Path, rel: &str) -> PathBuf {
 /// Returns what was carried, relative to the install.
 pub fn carry_into_preview(production: &Path, preview: &Path) -> Result<Vec<String>> {
     let from = conf_file(production, conf::SITES_CONF);
-    let included = local_https::read_conf(production, "httpd.conf")
+    let included = local_https::read_conf(production, "httpd.conf")?
         .is_some_and(|t| t.lines().any(|l| l.trim().eq_ignore_ascii_case(conf::INCLUDE_LINE)));
     if !included || !from.is_file() {
         return Ok(Vec::new());
@@ -96,10 +96,10 @@ pub fn carry_into_preview(production: &Path, preview: &Path) -> Result<Vec<Strin
 }
 
 fn ports(root: &Path) -> Result<conf::Ports> {
-    let http = local_https::read_conf(root, "httpd.conf")
+    let http = local_https::read_conf(root, "httpd.conf")?
         .and_then(|t| conf::http_port(&t))
         .ok_or_else(|| MigrateError::GateBlocked("httpd.conf has no active Listen line".into()))?;
-    let https = local_https::read_conf(root, "extra/httpd-ssl.conf").and_then(|t| apache_conf::https_port(&t));
+    let https = local_https::read_conf(root, "extra/httpd-ssl.conf")?.and_then(|t| apache_conf::https_port(&t));
     Ok(conf::Ports { http, https: if local_https::blockers(root).is_empty() { https } else { None } })
 }
 
@@ -326,7 +326,14 @@ pub fn check(
         }
     }
     for rel in apache_conf::SSL_CONFIGS {
-        if let Some(text) = local_https::read_conf(&root, rel) {
+        let text = match local_https::read_conf(&root, rel) {
+            Ok(text) => text,
+            Err(e) => {
+                add(Level::Blocker, e.to_string());
+                None
+            }
+        };
+        if let Some(text) = text {
             for v in apache_conf::vhosts(rel, &text) {
                 if v.names().iter().any(|n| apache_conf::covers(std::slice::from_ref(n), &domain)) {
                     add(Level::Blocker, format!("Apache already has a site for {domain} ({rel}, line {}).", v.line));
@@ -624,7 +631,7 @@ fn write_and_restart(
                 result => result?,
             }
         } else {
-            let vhosts_text = local_https::read_conf(root, "extra/httpd-vhosts.conf").unwrap_or_default();
+            let vhosts_text = local_https::read_conf(root, "extra/httpd-vhosts.conf")?.unwrap_or_default();
             let default = !conf::has_vhost_on(&vhosts_text, ports.http);
             let (crt, key) = local_https::certificate_files(root);
             let cert = conf::CertFiles { crt, key };
