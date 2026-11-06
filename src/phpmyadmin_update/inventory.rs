@@ -189,6 +189,8 @@ impl CheckReport {
             (true, "pmadb"),
             (true, "socket"),
             (false, "TempDir"),
+            (false, "SaveDir"),
+            (false, "UploadDir"),
         ] {
             if config.value(server, key).is_some() && config.text(server, key).is_none() {
                 self.add(
@@ -239,6 +241,25 @@ impl CheckReport {
         }
         if !matches!(host, "localhost" | "127.0.0.1" | "::1") {
             self.add(Level::Warning, "phpMyAdmin points to a remote or named database server. Local MariaDB checks cannot verify it.");
+        }
+        // The update replaces the phpMyAdmin folder (only config.inc.php is
+        // carried), so export/import files kept inside it would live on only
+        // in the retained copy, which finalize deletes.
+        let pma = root.join("phpMyAdmin");
+        for key in ["SaveDir", "UploadDir"] {
+            let Some(raw) = config.text(false, key).filter(|v| !v.trim().is_empty()) else { continue };
+            let dir = if Path::new(raw).is_absolute() { PathBuf::from(raw) } else { pma.join(raw) };
+            if crate::services::path_is_strictly_under_root(&dir, &pma).unwrap_or(true) {
+                self.add(
+                    Level::Blocker,
+                    format!(
+                        "{key} is inside the phpMyAdmin folder ({}). The update replaces that folder, so its files \
+                         would stay only in the retained copy. Move that folder outside phpMyAdmin and point {key} \
+                         at it, then prepare again.",
+                        dir.display()
+                    ),
+                );
+            }
         }
         let raw_temp = config.text(false, "TempDir").unwrap_or("tmp");
         let temp_dir = if Path::new(raw_temp).is_absolute() {
@@ -378,6 +399,33 @@ fn has_stock_alias(root: &Path) -> Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn save_and_upload_folders_inside_phpmyadmin_block_the_update() {
+        let root = std::env::temp_dir().join(format!("xampp-pma-savedir-{:016x}", rand::random::<u64>()));
+        let config = |extra: &str| {
+            format!("<?php $i=0; $i++; $cfg['Servers'][$i]['auth_type']='cookie'; $cfg['blowfish_secret']='0123456789abcdef0123456789abcdef';{extra}")
+        };
+        let blocked = |text: String| {
+            let parsed = super::super::config::Config::parse(&text).unwrap();
+            let mut inspection = CheckReport {
+                xampp_root: root.clone(), installed_version: None, website_php: None, latest_version: String::new(),
+                latest_php_range: String::new(), latest_compatible_version: None, metadata_recorded: String::new(),
+                configuration: None, configuration_supported: true, storage_checked: false, login_checked: false,
+                release_files_checked: false, findings: Vec::new(),
+            };
+            inspection.summarize_config(&root, &parsed);
+            inspection.findings.iter().filter(|f| matches!(f.level, Level::Blocker)).map(|f| f.message.clone()).collect::<Vec<_>>()
+        };
+        assert!(blocked(config("")).is_empty());
+        assert!(blocked(config(" $cfg['SaveDir']='';")).is_empty(), "empty means off");
+        let outside = std::env::temp_dir().join("pma-exports").display().to_string().replace('\\', "/");
+        assert!(blocked(config(&format!(" $cfg['SaveDir']='{outside}';"))).is_empty());
+        for value in ["tmp/save", "./upload", &format!("{}/phpMyAdmin/tmp", root.display().to_string().replace('\\', "/"))] {
+            let found = blocked(config(&format!(" $cfg['UploadDir']='{value}';")));
+            assert!(found.iter().any(|m| m.contains("UploadDir is inside the phpMyAdmin folder")), "{value}: {found:?}");
+        }
+    }
+
     #[test]
     fn inspection_redacts_secrets_and_accepts_the_default_empty_port() {
         let root =

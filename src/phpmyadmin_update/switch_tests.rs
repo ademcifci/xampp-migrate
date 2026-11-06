@@ -113,6 +113,26 @@ fn switch_keeps_config_and_previous_copy_rollback_preserves_new_copy_and_finaliz
     assert!(f.root.join("phpMyAdmin").exists());
 }
 #[test]
+fn finalize_never_deletes_a_retained_copy_whose_tmp_holds_the_operators_files() {
+    let f = Fixture::new();
+    let report = f.execute(false, true);
+    assert_eq!(report.outcome, "switched");
+    let previous = report.previous_dir.clone();
+    std::fs::create_dir_all(previous.join("tmp/twig/ab")).unwrap();
+    std::fs::write(previous.join("tmp/twig/ab/cache.php"), "cache").unwrap();
+    std::fs::create_dir_all(previous.join("tmp/save")).unwrap();
+    std::fs::write(previous.join("tmp/save/shop-export.sql"), "user export").unwrap();
+    let refused = finalize(&f.root, &f.work, &f.root.to_string_lossy(), true, true).err().unwrap().to_string();
+    assert!(refused.contains("shop-export.sql") && refused.contains("nothing was deleted"), "{refused}");
+    assert!(previous.join("tmp/save/shop-export.sql").is_file());
+    assert!(journal_path(&f.work).exists(), "the update stays open");
+    // Finalizing without deleting is still possible, and so is deleting once
+    // the file has been moved.
+    std::fs::remove_dir_all(previous.join("tmp/save")).unwrap();
+    let result = finalize(&f.root, &f.work, &f.root.to_string_lossy(), true, true).unwrap();
+    assert_eq!(result.deleted, [previous]);
+}
+#[test]
 fn failed_health_automatically_restores_old_files_or_leaves_recoverable_journal_when_disabled() {
     for auto in [true, false] {
         let f = Fixture::new();

@@ -545,6 +545,7 @@ pub fn finalize(
         if old.exists() {
             if delete_old {
                 check_owned_tree(root, &old)?;
+                ensure_tmp_holds_only_cache(&old)?;
                 set_aside = Some(crate::component_swap::set_aside_for_deletion(&old)?);
                 report.deleted.push(old);
             } else {
@@ -556,6 +557,41 @@ pub fn finalize(
         })
     })?;
     Ok(report)
+}
+
+/// The retained copy's `tmp` may hold only phpMyAdmin's own Twig cache. Any
+/// other file there (an export saved to a SaveDir under tmp, an upload) is
+/// the operator's, and deleting the copy would lose it. An unreadable
+/// folder refuses too.
+fn ensure_tmp_holds_only_cache(old: &Path) -> Result<()> {
+    let tmp = old.join("tmp");
+    if !tmp.is_dir() {
+        return Ok(());
+    }
+    let mut found = Vec::new();
+    let walker = walkdir::WalkDir::new(&tmp)
+        .min_depth(1)
+        .into_iter()
+        .filter_entry(|e| !(e.depth() == 1 && e.file_type().is_dir() && e.file_name().eq_ignore_ascii_case("twig")));
+    for entry in walker {
+        let entry = entry.map_err(|e| blocked(&format!("couldn't check {} for your files ({e}); nothing was deleted", tmp.display())))?;
+        if !entry.file_type().is_dir() && !matches!(entry.file_name().to_string_lossy().to_ascii_lowercase().as_str(), ".htaccess" | "index.html") {
+            found.push(entry.path().strip_prefix(old).unwrap_or(entry.path()).display().to_string());
+            if found.len() == 5 {
+                break;
+            }
+        }
+    }
+    if found.is_empty() {
+        return Ok(());
+    }
+    Err(blocked(&format!(
+        "the previous phpMyAdmin's tmp folder holds files that aren't its cache ({}{}). Move what you need out of {}, \
+         or finalize without deleting the previous copy; nothing was deleted",
+        found.join(", "),
+        if found.len() == 5 { ", ..." } else { "" },
+        tmp.display()
+    )))
 }
 
 pub fn status(root: Option<&Path>, work: &Path) -> Result<Status> {
