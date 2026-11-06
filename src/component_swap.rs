@@ -377,7 +377,28 @@ pub const JOURNAL_CLOSE_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 
 /// Folder renames can briefly fail while Apache holds a PHP file open.
 /// No cancellation here: the caller may already have moved the old tree.
 pub fn rename_with_retry(from: &Path, to: &Path, timeout: Duration) -> Result<()> {
-    retry_while_locked(timeout, || std::fs::rename(from, to))
+    retry_io(timeout, || std::fs::rename(from, to)).map_err(|e| still_in_use(from, timeout, e))
+}
+
+/// After the wait, a sharing violation or access denied on a folder rename
+/// almost always means a program still has something inside it open: name
+/// the usual holders instead of the bare OS text (PHP F1, MDB F5).
+fn still_in_use(path: &Path, timeout: Duration, e: std::io::Error) -> MigrateError {
+    if !is_lock_error(&e) {
+        return e.into();
+    }
+    MigrateError::Other(format!(
+        "{} is still in use after waiting {} s ({e}). A program has a file or folder inside it open: \
+         a command prompt or PowerShell whose current folder is inside it, a running php.exe, mysql.exe or mysqld.exe, \
+         an editor, Explorer, or antivirus. Close it and run the step or recovery again",
+        path.display(),
+        timeout.as_secs()
+    ))
+}
+
+fn is_lock_error(e: &std::io::Error) -> bool {
+    matches!(e.kind(), std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::WouldBlock)
+        || (cfg!(windows) && matches!(e.raw_os_error(), Some(32) | Some(33)))
 }
 
 /// `remove_file`, waiting out antivirus or the indexer holding the file.
@@ -393,21 +414,19 @@ pub fn copy_with_retry(from: &Path, to: &Path, timeout: Duration) -> Result<()> 
 /// How long a file step after a service stop waits for a scanner's handle.
 pub const FILE_LOCK_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 30 });
 
-fn retry_while_locked(timeout: Duration, mut op: impl FnMut() -> std::io::Result<()>) -> Result<()> {
+fn retry_while_locked(timeout: Duration, op: impl FnMut() -> std::io::Result<()>) -> Result<()> {
+    Ok(retry_io(timeout, op)?)
+}
+
+fn retry_io(timeout: Duration, mut op: impl FnMut() -> std::io::Result<()>) -> std::io::Result<()> {
     let start = Instant::now();
     loop {
         match op() {
             Ok(()) => return Ok(()),
-            Err(e)
-                if (matches!(
-                    e.kind(),
-                    std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::WouldBlock
-                ) || (cfg!(windows) && matches!(e.raw_os_error(), Some(32) | Some(33))))
-                    && start.elapsed() < timeout =>
-            {
+            Err(e) if is_lock_error(&e) && start.elapsed() < timeout => {
                 std::thread::sleep(Duration::from_millis(100))
             }
-            Err(e) => return Err(e.into()),
+            Err(e) => return Err(e),
         }
     }
 }
@@ -556,6 +575,16 @@ mod lock_retry_tests {
         remove_file_with_retry(&file, FILE_LOCK_TIMEOUT).unwrap();
         release.join().unwrap();
         assert!(!file.exists());
+
+        // A folder a program keeps something open in: the rename names the holders.
+        let folder = dir.join("php");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("php.exe"), b"x").unwrap();
+        let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(folder.join("php.exe")).unwrap();
+        let refused = rename_with_retry(&folder, &dir.join("php-old"), Duration::from_millis(300)).unwrap_err().to_string();
+        drop(held);
+        assert!(refused.contains("still in use") && refused.contains("command prompt"), "{refused}");
+        assert!(folder.exists());
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
