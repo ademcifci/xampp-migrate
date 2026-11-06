@@ -246,3 +246,16 @@ fn innodb_and_aria_folders_outside_the_data_folder_are_reported() {
     // Empty: innodb_data_file_path may name files anywhere.
     assert_eq!(ini("[mysqld]\ninnodb_data_home_dir=\n").len(), 1);
 }
+
+#[test]
+fn a_my_ini_that_isnt_utf8_is_named_as_such() {
+    let dir = std::env::temp_dir().join(format!("xampp-myini-enc-{:016x}", rand::random::<u64>()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let ini = dir.join("my.ini");
+    assert!(read_my_ini(&ini).unwrap_err().to_string().contains("missing"));
+    std::fs::write(&ini, b"[mysqld]\n# D\xe9veloppement\nport=3306\n").unwrap();
+    assert!(read_my_ini(&ini).unwrap_err().to_string().contains("isn't UTF-8"));
+    std::fs::write(&ini, "[mysqld]\nport=3306\n").unwrap();
+    assert!(read_my_ini(&ini).is_ok());
+    std::fs::remove_dir_all(dir).unwrap();
+}

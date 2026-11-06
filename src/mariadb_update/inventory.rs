@@ -217,9 +217,12 @@ impl CheckReport {
     }
 
     fn check_my_ini(&mut self, root: &Path) {
-        let Ok(text) = std::fs::read_to_string(&self.my_ini) else {
-            self.add(Level::Blocker, "mysql\\bin\\my.ini is missing or unreadable.");
-            return;
+        let text = match read_my_ini(&self.my_ini) {
+            Ok(text) => text,
+            Err(e) => {
+                self.add(Level::Blocker, e.to_string());
+                return;
+            }
         };
         let ini = parse_server_options(&text);
         if ini.includes {
@@ -529,6 +532,25 @@ fn human_bytes(bytes: u64) -> String {
     } else {
         format!("{mb:.0} MB")
     }
+}
+
+/// my.ini as UTF-8 text, with an error that says which of missing,
+/// unreadable or not UTF-8 it is (only UTF-8 is supported).
+pub(crate) fn read_my_ini(path: &Path) -> crate::Result<String> {
+    let bytes = std::fs::read(path).map_err(|e| {
+        crate::MigrateError::GateBlocked(if e.kind() == std::io::ErrorKind::NotFound {
+            "mysql\\bin\\my.ini is missing.".to_string()
+        } else {
+            format!("mysql\\bin\\my.ini can't be read ({e}).")
+        })
+    })?;
+    String::from_utf8(bytes).map_err(|_| {
+        crate::MigrateError::GateBlocked(
+            "mysql\\bin\\my.ini isn't UTF-8 text (it may be saved in a legacy ANSI code page); save it as UTF-8 \
+             (Notepad: Save as > Encoding: UTF-8) and check again."
+                .into(),
+        )
+    })
 }
 
 #[cfg(test)]

@@ -35,7 +35,7 @@ impl UpgradeShutdown {
                 "MariaDB didn't confirm innodb_fast_shutdown = 0; nothing was stopped".into(),
             ));
         }
-        let text = std::fs::read_to_string(root.join("mysql/bin/my.ini"))?;
+        let text = super::inventory::read_my_ini(&root.join("mysql/bin/my.ini"))?;
         let data = root.join("mysql/data");
         let log = match super::ini::server_option(&text, "log_error").filter(|s| !s.is_empty()) {
             Some(s) if Path::new(&s).is_absolute() => PathBuf::from(s),
