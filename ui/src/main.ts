@@ -732,8 +732,9 @@ function backupPath(): string | null {
   return v.length ? v : null;
 }
 
+/** Exactly as typed: spaces, even only spaces, can be part of a password. */
 function dbPassword(): string | null {
-  const v = input("db-password").value.trim();
+  const v = input("db-password").value;
   return v.length ? v : null;
 }
 

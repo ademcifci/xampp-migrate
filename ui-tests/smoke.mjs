@@ -1378,7 +1378,7 @@ async function testAdvancedLayoutAndResults(browser) {
   console.log("Advanced mode: labels, checkbox layout, results per step");
   const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
   page.on("pageerror", (err) => console.log("  [pageerror]", err.message));
-  await withMockedTauri(page, (cmd) => {
+  await withMockedTauri(page, (cmd, args, state) => {
     switch (cmd) {
       case "get_settings":
         return {
@@ -1392,6 +1392,7 @@ async function testAdvancedLayoutAndResults(browser) {
       case "cutover_wizard_list_steps":
         return [];
       case "run_discover_and_audit_cmd":
+        state.discoverPassword = args.dbPassword;
         return {
           install: { root: "D:\\xampp" },
           audit: {
@@ -1440,8 +1441,13 @@ async function testAdvancedLayoutAndResults(browser) {
   check("and available under More tools", await page.isVisible("#btn-detect"));
   check("and shows no output box", await page.isHidden("#output-details"));
   check("nothing is marked done just by visiting", (await page.$$eval("#guide-progress li.done", (l) => l.length)) === 0);
+  // The field sits on the settings step; set it as typed there.
+  const setPassword = (value) => page.$eval("#db-password", (el, v) => { el.value = v; }, value);
+  await setPassword("  spaced pw  ");
   await page.click("#btn-discover-bundle");
   await page.waitForTimeout(300);
+  check("the database password is sent exactly as typed", (await mockState(page)).discoverPassword === "  spaced pw  ");
+  await setPassword("");
   check("the result is summarised in words", (await page.textContent("#status")).startsWith("No blockers. 1 finding(s)"));
   check("findings are listed", (await page.textContent("#result-items")).includes("Warning: php: short_open_tag is on"));
   check("the full output sits behind a disclosure", await page.isVisible("#output-details summary"));
