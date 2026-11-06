@@ -101,8 +101,19 @@ pub(crate) async fn run_job<T: Send + 'static>(
     state: &AppState,
     f: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
+    run_job_after(app, state, || Ok(()), f).await
+}
+
+/// [`run_job`], with `prelude` run first on this thread under the same job
+/// reservation: a settings change it makes can't race another job starting
+/// between a "nothing is running" check and the job itself.
+pub(crate) async fn run_job_after<T: Send + 'static>(
+    app: AppHandle,
+    state: &AppState,
+    prelude: impl FnOnce() -> Result<(), String>,
+    f: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
     let operation = std::any::type_name_of_val(&f);
-    xampp_toolbox::diagnostics::record("job_started", operation, "");
     let emitter = app.clone();
     let ctrl = JobControl::new(Some(Arc::new(move |message: &str| {
         let _ = emitter.emit(JOB_PROGRESS_EVENT, message.to_string());
@@ -113,6 +124,11 @@ pub(crate) async fn run_job<T: Send + 'static>(
         if current.is_some() { return Err("another operation is already running".into()); }
         *current = Some(flag.clone());
     }
+    if let Err(e) = prelude() {
+        release_job(state, &flag);
+        return Err(e);
+    }
+    xampp_toolbox::diagnostics::record("job_started", operation, "");
     let result = tauri::async_runtime::spawn_blocking(move || with_job(ctrl, f))
         .await
         .map_err(|e| e.to_string());
@@ -146,6 +162,30 @@ pub(crate) fn require_no_background_job(state: &AppState) -> Result<(), String> 
         return Err("another operation is already running; wait for it to finish or cancel it".into());
     }
     Ok(())
+}
+
+/// Runs a short change on this thread with the job slot reserved, so no job
+/// can start while it checks and changes shared state (settings,
+/// authorization, lock files).
+pub(crate) fn with_job_reserved<T>(state: &AppState, f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    let flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    {
+        let mut current = state.lock_current_job();
+        if current.is_some() {
+            return Err("another operation is already running; wait for it to finish or cancel it".into());
+        }
+        *current = Some(flag.clone());
+    }
+    let result = f();
+    release_job(state, &flag);
+    result
+}
+
+fn release_job(state: &AppState, flag: &Arc<std::sync::atomic::AtomicBool>) {
+    let mut current = state.lock_current_job();
+    if current.as_ref().is_some_and(|c| Arc::ptr_eq(c, flag)) {
+        *current = None;
+    }
 }
 
 /// True if a running job was asked to stop. It stops at its next
@@ -265,9 +305,8 @@ fn validate_staged_version(work_root: &str, version: &str) -> Result<(), String>
 
 #[tauri::command]
 pub fn set_settings(state: State<AppState>, settings: AppSettings) -> Result<(), String> {
-    require_no_background_job(&state)?;
     validate_staged_version(&settings.work_root, &settings.staged_version)?;
-    apply_settings(&state, settings)
+    with_job_reserved(&state, || apply_settings(&state, settings))
 }
 
 /// The one way settings change (the settings page and the automatic mode's
@@ -1372,10 +1411,11 @@ pub fn cutover_wizard_authorize(
     state: State<AppState>,
     typed_path: String,
 ) -> Result<serde_json::Value, String> {
-    require_no_background_job(&state)?;
-    let auth = resolve_production_authorization(&state, &state.work_root(), &typed_path)?;
-    *state.lock_authorization() = Some(auth);
-    Ok(authorization_status(&state))
+    with_job_reserved(&state, || {
+        let auth = resolve_production_authorization(&state, &state.work_root(), &typed_path)?;
+        *state.lock_authorization() = Some(auth);
+        Ok(authorization_status(&state))
+    })
 }
 
 #[tauri::command]
@@ -1394,8 +1434,7 @@ pub fn cutover_wizard_set_health_probe_urls(
     state: State<AppState>,
     urls: Vec<String>,
 ) -> Result<(), String> {
-    require_no_background_job(&state)?;
-    xampp_toolbox::health::save_extra_health_urls(&state.work_root(), &urls).map_err(|e| e.to_string())
+    with_job_reserved(&state, || xampp_toolbox::health::save_extra_health_urls(&state.work_root(), &urls).map_err(|e| e.to_string()))
 }
 
 #[tauri::command]
@@ -1454,12 +1493,9 @@ pub fn break_work_root_lock_cmd(
     state: State<AppState>,
     lock_file: Option<String>,
 ) -> Result<serde_json::Value, String> {
-    require_no_background_job(&state)?;
-    let removed = xampp_toolbox::work_root_guard::break_work_root_lock(
-        &state.work_root(),
-        lock_file.as_deref(),
-    )
-    .map_err(map_err)?;
+    let removed = with_job_reserved(&state, || {
+        xampp_toolbox::work_root_guard::break_work_root_lock(&state.work_root(), lock_file.as_deref()).map_err(map_err)
+    })?;
     Ok(serde_json::json!({
         "removed": removed.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
     }))
@@ -1523,6 +1559,25 @@ mod tests {
     fn validate_staged_version_rejects_blank() {
         let err = super::validate_staged_version(r"D:\work", "  ").unwrap_err();
         assert!(err.contains("choose a staged"), "{err}");
+    }
+
+    #[test]
+    fn a_reserved_job_slot_blocks_other_work_and_is_released_after() {
+        let state = AppState {
+            settings: std::sync::Mutex::new(AppSettings::default()),
+            authorization: std::sync::Mutex::new(None),
+            validated_autopilot_production: std::sync::Mutex::new(None),
+            current_job: std::sync::Mutex::new(None),
+        };
+        let inner = with_job_reserved(&state, || {
+            // While reserved, another change is refused.
+            Ok(with_job_reserved(&state, || Ok(())).unwrap_err())
+        })
+        .unwrap();
+        assert!(inner.contains("already running"), "{inner}");
+        assert!(state.lock_current_job().is_none(), "released after");
+        assert!(with_job_reserved(&state, || Err::<(), _>("failed".to_string())).is_err());
+        assert!(state.lock_current_job().is_none(), "released after a failure too");
     }
 
     #[test]
