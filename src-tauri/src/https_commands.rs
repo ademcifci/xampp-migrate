@@ -100,6 +100,11 @@ pub async fn https_remove(
     typed_path: String,
 ) -> Result<RemoveReport, String> {
     let work_root = state.work_root();
+    // Pending trust cleanup changes no install file and works after the
+    // install was moved or removed.
+    if local_https::removal_pending(&work_root).map_err(map_err)? {
+        return run_job(app, &state, move || local_https::remove(None, &work_root, false).map_err(map_err)).await;
+    }
     let root = install_root(&state)?;
     let allow_writes = component_allow_production_writes(&state, &work_root, &typed_path, &root)?;
     run_job(app, &state, move || local_https::remove(Some(&root), &work_root, allow_writes).map_err(map_err)).await

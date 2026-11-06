@@ -2209,9 +2209,14 @@ fn run_https(command: HttpsCommands, xampp_root: Option<&std::path::Path>, work_
             if !approve {
                 anyhow::bail!("this changes Apache's HTTPS settings; re-run with --approve");
             }
-            let root = confirmed_root(xampp_root, &confirm_root)?;
-            let xampp_root = Some(root.as_path());
-            let r = local_https::remove(xampp_root, work_root, production_writes_allowed(approve))?;
+            // Only trust cleanup left: no install file changes, and the
+            // install may be gone.
+            let r = if local_https::removal_pending(work_root)? {
+                local_https::remove(None, work_root, false)?
+            } else {
+                let root = confirmed_root(xampp_root, &confirm_root)?;
+                local_https::remove(Some(root.as_path()), work_root, production_writes_allowed(approve))?
+            };
             println!("Apache's previous HTTPS settings are restored ({} line(s) changed in this call).", r.restored_lines);
             match &r.trust_error {
                 None if r.was_trusted => println!("Windows no longer trusts the certificate."),

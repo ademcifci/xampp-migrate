@@ -1010,6 +1010,34 @@ fn ensure_names_cover_local_sites(root: &Path, names: &[String]) -> Result<()> {
     )))
 }
 
+/// Only Windows' trust is left to clean up: no install file changes, so no
+/// install (or typed folder) is needed for it.
+pub fn removal_pending(work_root: &Path) -> Result<bool> {
+    Ok(checked_state(work_root)?.is_some_and(|s| s.removal_pending))
+}
+
+fn finish_pending_removal(work_root: &Path) -> Result<RemoveReport> {
+    finish_pending_removal_with(work_root, |scope, der| {
+        current_user_is_desktop_account(scope, "Removing the certificate from your Windows account")?;
+        if scope == TrustScope::AllUsers {
+            crate::elevation::require_elevated("Removing a certificate trusted for every account")?;
+        }
+        store::remove(scope, store::ROOT_STORE, der).map(|_| ())
+    })
+}
+
+fn finish_pending_removal_with(work_root: &Path, remove: impl FnMut(TrustScope, &[u8]) -> Result<()>) -> Result<RemoveReport> {
+    let _work = crate::safety_io::operation_lock(work_root)?;
+    let mut state = checked_state(work_root)?
+        .filter(|s| s.removal_pending)
+        .ok_or_else(|| MigrateError::GateBlocked("no certificate removal is pending".into()))?;
+    let (untrusted, trust_error, archived) = match finish_removal(work_root, &mut state, remove) {
+        Ok(archived) => (true, None, Some(archived)),
+        Err(e) => (false, Some(format!("{e}. Removal is still recorded; open Local HTTPS and retry Remove.")), None),
+    };
+    Ok(RemoveReport { restored_lines: 0, was_trusted: state.trusted, untrusted, trust_error, state_archived_to: archived })
+}
+
 /// Every `.conf` file under `apache\conf` (with `restored` texts standing in
 /// for the files about to be rewritten) must not reference the certificate
 /// folder. An unreadable file can't be checked, so it refuses too.
@@ -1071,6 +1099,12 @@ fn same_dir(a: &Path, b: &Path) -> bool {
 /// Windows and deletes the certificate files.
 pub fn remove(xampp_root: Option<&Path>, work_root: &Path, allow_production_writes: bool) -> Result<RemoveReport> {
     let previous = checked_state(work_root)?;
+    // Apache's side is already undone; only Windows' trust is left. That
+    // needs only the recorded authority, so it works after the install was
+    // moved or removed.
+    if previous.as_ref().is_some_and(|s| s.removal_pending) {
+        return finish_pending_removal(work_root);
+    }
     let root = resolve_root(xampp_root.or(previous.as_ref().map(|s| s.xampp_root.as_path())))?;
     let control = crate::php_update::switch::apache_control(&root, allow_production_writes)?;
     let _production = crate::safety_io::operation_lock(&root)?;
@@ -1239,6 +1273,25 @@ mod tests {
         assert!(saved.trusted && saved.retired_authorities.len() == 1, "the old one stays recorded for a retry");
         // A failure to trust the new one is still an error.
         assert!(trust_with(&work, TrustScope::CurrentUser, |_, _| Err(MigrateError::Other("denied".into())), |_, _| Ok(())).is_err());
+        std::fs::remove_dir_all(work).unwrap();
+    }
+
+    #[test]
+    fn pending_trust_cleanup_finishes_after_the_install_is_gone() {
+        let work = std::env::temp_dir().join(format!("https-gone-install-{:016x}", rand::random::<u64>()));
+        let state = HttpsState {
+            xampp_root: work.join("xampp-that-was-deleted"), names: vec!["localhost".into()],
+            scope: TrustScope::CurrentUser, trusted: true, https_port: 443,
+            authority_der: "0a0b".into(), authority_sha256: "fixture".into(),
+            server_sha256: "fixture".into(), not_after: Utc::now(), applied_at: Utc::now(),
+            removal_pending: true, retired_authorities: vec![],
+        };
+        save_state(&work, &state).unwrap();
+        let mut removed = Vec::new();
+        let report = finish_pending_removal_with(&work, |_, der| { removed.push(der.to_vec()); Ok(()) }).unwrap();
+        assert!(report.untrusted && report.state_archived_to.is_some());
+        assert_eq!(removed, vec![vec![0x0a, 0x0b]]);
+        assert!(load_state(&work).is_none());
         std::fs::remove_dir_all(work).unwrap();
     }
 
