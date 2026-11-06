@@ -277,7 +277,8 @@ function restoreStepResult() {
 // What actually happened on each step and each sequence button, so the
 // step list marks progress from results rather than from visits. Kept
 // per work root, and only as a convenience: it can be lost.
-type Outcome = "done" | "failed";
+// "rehearsed": a wizard dry run, which changed nothing and so isn't done.
+type Outcome = "done" | "failed" | "rehearsed";
 type Outcomes = { steps: Record<string, Outcome>; actions: Record<string, Outcome> };
 const OUTCOMES_KEY = "xampp-toolbox-outcomes";
 let lastActionId = "";
@@ -332,7 +333,8 @@ function renderActionMarks() {
       if (!state) return;
       const mark = document.createElement("span");
       mark.className = `seq-status seq-${state}`;
-      mark.textContent = state === "done" ? "Done" : state === "failed" ? "Failed" : "Next";
+      mark.textContent =
+        state === "done" ? "Done" : state === "failed" ? "Failed" : state === "rehearsed" ? "Dry run only" : "Next";
       li.appendChild(mark);
     });
   });
@@ -631,11 +633,10 @@ function wizardStepModeSuffix(s: WizardStepDesc): string {
 async function renderWizardSteps(session: WizardSession | null) {
   const steps = await invoke<WizardStepDesc[]>("cutover_wizard_list_steps");
   const list = document.getElementById("wizard-steps")!;
-  const completed = new Set(
-    (session?.history ?? [])
-      .filter((h) => h.outcome === "completed" || h.outcome === "dry_run")
-      .map((h) => h.step),
-  );
+  const history = session?.history ?? [];
+  const completed = new Set(history.filter((h) => h.outcome === "completed").map((h) => h.step));
+  // A dry run changed nothing: shown as such, never as completed.
+  const rehearsed = new Set(history.filter((h) => h.outcome === "dry_run").map((h) => h.step));
   const current = session?.current_step ?? "";
   const currentStep = steps.find((s) => s.id === current);
   $("btn-wizard-run").textContent = currentStep ? `Run: ${currentStep.title}` : "Run current step";
@@ -660,6 +661,11 @@ async function renderWizardSteps(session: WizardSession | null) {
       const marker = document.createElement("span");
       marker.className = "wizard-step-marker";
       marker.textContent = "Completed: ";
+      li.appendChild(marker);
+    } else if (rehearsed.has(s.id)) {
+      const marker = document.createElement("span");
+      marker.className = "wizard-step-marker";
+      marker.textContent = "Dry run only: ";
       li.appendChild(marker);
     }
     li.append(document.createTextNode(`${s.title}${mode}`));
@@ -788,7 +794,7 @@ async function runAction(label: string, fn: () => Promise<unknown>) {
     log(result);
     const summary = summarize(result);
     showSummary(summary);
-    recordOutcome(actionId, summary.kind === "error" ? "failed" : "done");
+    recordOutcome(actionId, summary.kind === "error" ? "failed" : summary.dryRun ? "rehearsed" : "done");
     return result;
   } catch (e) {
     const msg = appendProductionGateHelp(String(e));
@@ -909,6 +915,7 @@ function renderGuideProgress() {
     if (step.optional) parts.push("optional");
     if (outcome === "done") parts.push("completed");
     if (outcome === "failed") parts.push("last action failed");
+    if (outcome === "rehearsed") parts.push("dry run only, nothing changed");
     if (i === guideIndex) parts.push("current step");
     btn.setAttribute("aria-label", parts.join(", "));
 

@@ -377,7 +377,9 @@ async function testWizardConfirmDialog(browser) {
           case "list_known_releases":
             return [];
           case "cutover_wizard_get_session":
-            return { current_step: "stop_production_services", history: [] };
+            return state.ran && state.mode === "dry_run"
+              ? { current_step: "cold_db_snapshot", history: [{ step: "stop_production_services", outcome: "dry_run" }] }
+              : { current_step: "stop_production_services", history: [] };
           case "cutover_wizard_list_steps":
             return [{
               id: "stop_production_services",
@@ -388,7 +390,10 @@ async function testWizardConfirmDialog(browser) {
             }];
           case "cutover_wizard_run_current":
             window.__runCurrentCalled = true;
-            return { step: "stop_production_services", summary: "ok" };
+            state.ran = true;
+            return state.mode === "dry_run"
+              ? { step: "stop_production_services", summary: "ok", step_report: { dry_run: true, summary: "Would stop Apache and MySQL.", planned_commands: ["sc stop Apache2.4"] } }
+              : { step: "stop_production_services", summary: "ok" };
           case "plugin:dialog|message":
             window.__messageDialogShown = true;
             return args?.buttons?.OkCancelCustom?.[0] ?? "Yes";
@@ -418,6 +423,10 @@ async function testWizardConfirmDialog(browser) {
 
     if (mode === "dry_run") {
       check("dry_run: no confirm dialog shown", dialogShown === false);
+      check("dry_run: the result says nothing was changed", (await page.textContent("#status")).startsWith("Dry run only, nothing was changed."));
+      const stepsText = await page.textContent("#wizard-steps");
+      check("dry_run: the step is listed as a dry run, not completed",
+        stepsText.includes("Dry run only: Stop production Apache/MySQL") && !stepsText.includes("Completed:"));
     } else {
       check("live: confirm dialog shown", dialogShown === true);
     }

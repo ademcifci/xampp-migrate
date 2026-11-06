@@ -8,6 +8,8 @@ export type Summary = {
   headline: string;
   kind: "success" | "warning" | "error";
   items: SummaryItem[];
+  /** Only rehearsed (a wizard dry run): nothing was changed, so not done. */
+  dryRun?: boolean;
 };
 
 type Json = Record<string, unknown>;
@@ -127,11 +129,15 @@ export function summarize(result: unknown): Summary {
     const rep = r.step_report;
     const dry = rep.dry_run === true;
     const planned = ((rep.planned_commands as unknown[] | undefined) ?? []).map(str);
-    return {
-      headline: str(rep.summary) || "Step finished.",
-      kind: "success",
-      items: dry ? planned.map((c) => ({ text: `Would run: ${c}` })) : pathItems(rep),
-    };
+    if (dry) {
+      return {
+        headline: `Dry run only, nothing was changed. ${str(rep.summary)}`.trim(),
+        kind: "warning",
+        dryRun: true,
+        items: planned.map((c) => ({ text: `Would run: ${c}` })),
+      };
+    }
+    return { headline: str(rep.summary) || "Step finished.", kind: "success", items: pathItems(rep) };
   }
 
   // Backup verification.
