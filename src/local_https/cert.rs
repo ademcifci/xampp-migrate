@@ -77,6 +77,30 @@ pub fn issue(names: &[String], label: &str) -> Result<Issued> {
         }
     }
 
+    // Every kind of name gets a limit, chosen or not: a kind without one
+    // isn't limited at all (RFC 5280 applies limits per kind), and Windows'
+    // trust is only asked for authorities limited in every kind.
+    if !permitted
+        .iter()
+        .any(|s| matches!(s, GeneralSubtree::DnsName(_)))
+    {
+        permitted.push(GeneralSubtree::DnsName("localhost".into()));
+    }
+    for loopback in [
+        IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+        IpAddr::V6(std::net::Ipv6Addr::LOCALHOST),
+    ] {
+        if !permitted.iter().any(|s| {
+            matches!(
+                (s, loopback),
+                (GeneralSubtree::IpAddress(CidrSubnet::V4(..)), IpAddr::V4(_))
+                    | (GeneralSubtree::IpAddress(CidrSubnet::V6(..)), IpAddr::V6(_))
+            )
+        }) {
+            permitted.push(GeneralSubtree::IpAddress(ip_constraint(loopback)));
+        }
+    }
+
     let ca_key = KeyPair::generate().map_err(err)?;
     let mut ca = CertificateParams::default();
     let mut ca_name = DistinguishedName::new();
@@ -205,6 +229,8 @@ fn local_dns_limit(limit: &str, purpose: AuthorityUse) -> bool {
 /// Checks that `der` is an authority this tool could have made, before
 /// Windows is asked to trust it or remove it: self-signed with this tool's
 /// organization, a CA, and name-constrained (critically) to local names only.
+/// To be trusted, it must have limits for DNS names, IPv4 and IPv6 addresses
+/// alike: a kind of name without a limit isn't limited at all.
 /// The certificate comes from a file in the work folder, which programs
 /// running without elevation can rewrite: unchecked, they could get any root
 /// trusted for every account, or have a real one (a company's) removed.
@@ -252,6 +278,7 @@ pub fn check_tool_authority(der: &[u8], purpose: AuthorityUse) -> Result<()> {
     };
     let mut is_ca = false;
     let mut constrained = false;
+    let (mut dns, mut ipv4, mut ipv6) = (false, false, false);
     for (tag, extension) in extensions {
         let Some(parts) = children(extension).filter(|_| tag == SEQUENCE) else {
             return refuse("damaged extension");
@@ -267,6 +294,9 @@ pub fn check_tool_authority(der: &[u8], purpose: AuthorityUse) -> Result<()> {
             is_ca = matches!(tlv(value).and_then(|(t, v, _)| (t == SEQUENCE).then_some(v)).and_then(children).as_deref(),
                 Some([(0x01, flag), ..]) if flag.first().is_some_and(|b| *b != 0));
         } else if oid == OID_NAME_CONSTRAINTS {
+            if constrained {
+                return refuse("damaged name limits");
+            }
             if !critical {
                 return refuse("its name limits aren't enforced");
             }
@@ -286,14 +316,17 @@ pub fn check_tool_authority(der: &[u8], purpose: AuthorityUse) -> Result<()> {
                     .filter(|_| tag == SEQUENCE)
                     .and_then(|s| s.first().copied());
                 let local = match base {
-                    Some((0x82, dns)) => {
-                        std::str::from_utf8(dns).is_ok_and(|d| local_dns_limit(d, purpose))
+                    Some((0x82, name)) => {
+                        dns = true;
+                        std::str::from_utf8(name).is_ok_and(|d| local_dns_limit(d, purpose))
                     }
                     // Address then mask: a single loopback address.
                     Some((0x87, [a, b, c, d, 255, 255, 255, 255])) => {
+                        ipv4 = true;
                         std::net::Ipv4Addr::new(*a, *b, *c, *d).is_loopback()
                     }
                     Some((0x87, ip)) if ip.len() == 32 && ip[16..].iter().all(|b| *b == 255) => {
+                        ipv6 = true;
                         <[u8; 16]>::try_from(&ip[..16])
                             .is_ok_and(|a| std::net::Ipv6Addr::from(a).is_loopback())
                     }
@@ -311,6 +344,13 @@ pub fn check_tool_authority(der: &[u8], purpose: AuthorityUse) -> Result<()> {
     }
     if !constrained {
         return refuse("it isn't limited to local names");
+    }
+    // Removing an older authority that lacks a kind harms no one.
+    if purpose == AuthorityUse::Trust && !(dns && ipv4 && ipv6) {
+        return refuse(
+            "its name limits don't cover DNS names, IPv4 and IPv6 addresses alike, so it could sign for any name \
+             of a kind it doesn't limit",
+        );
     }
     Ok(())
 }
@@ -376,36 +416,50 @@ mod tests {
         assert!(refused(unconstrained.der()).contains("isn't limited to local names"));
     }
 
+    /// A self-signed CA with this tool's organization and these name limits.
+    fn by_tool_org(permitted: Vec<GeneralSubtree>) -> Vec<u8> {
+        let key = KeyPair::generate().unwrap();
+        let mut ca = CertificateParams::default();
+        let mut name = DistinguishedName::new();
+        name.push(
+            DnType::OrganizationName,
+            "XAMPP Toolbox (this computer only)",
+        );
+        ca.distinguished_name = name;
+        ca.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
+        ca.name_constraints = Some(NameConstraints {
+            permitted_subtrees: permitted,
+            excluded_subtrees: Vec::new(),
+        });
+        ca.self_signed(&key).unwrap().der().to_vec()
+    }
+
+    fn loopback_ips() -> Vec<GeneralSubtree> {
+        vec![
+            GeneralSubtree::IpAddress(ip_constraint("127.0.0.1".parse().unwrap())),
+            GeneralSubtree::IpAddress(ip_constraint("::1".parse().unwrap())),
+        ]
+    }
+
     /// Audit 2026-11-07: a name limit stands for every name under it, so a
     /// one-word limit (`com`) or an empty one made a planted authority pass
     /// as "local" while it could sign for whole public domains.
     #[test]
     fn a_planted_authority_limited_to_a_whole_domain_is_never_trusted() {
-        let by_tool_org = |limit: &str| {
-            let key = KeyPair::generate().unwrap();
-            let mut ca = CertificateParams::default();
-            let mut name = DistinguishedName::new();
-            name.push(
-                DnType::OrganizationName,
-                "XAMPP Toolbox (this computer only)",
-            );
-            ca.distinguished_name = name;
-            ca.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
-            ca.name_constraints = Some(NameConstraints {
-                permitted_subtrees: vec![GeneralSubtree::DnsName(limit.into())],
-                excluded_subtrees: Vec::new(),
-            });
-            ca.self_signed(&key).unwrap().der().to_vec()
+        let dns = |limit: &str| {
+            let mut permitted = vec![GeneralSubtree::DnsName(limit.into())];
+            permitted.extend(loopback_ips());
+            by_tool_org(permitted)
         };
         for limit in ["com", "", ".", ".com", "au", "nas"] {
-            let err = check_tool_authority(&by_tool_org(limit), AuthorityUse::Trust)
+            let err = check_tool_authority(&dns(limit), AuthorityUse::Trust)
                 .unwrap_err()
                 .to_string();
             assert!(err.contains("aren't local"), "{limit:?}: {err}");
         }
         for limit in ["", ".", "com.au"] {
             assert!(
-                check_tool_authority(&by_tool_org(limit), AuthorityUse::Identify).is_err(),
+                check_tool_authority(&dns(limit), AuthorityUse::Identify).is_err(),
                 "{limit:?}"
             );
         }
@@ -414,7 +468,50 @@ mod tests {
         let older = issue(&["localhost".to_string(), "nas".to_string()], "older").unwrap();
         check_tool_authority(&older.ca_der, AuthorityUse::Identify).unwrap();
         assert!(check_tool_authority(&older.ca_der, AuthorityUse::Trust).is_err());
-        check_tool_authority(&by_tool_org("lan"), AuthorityUse::Trust).unwrap();
+        check_tool_authority(&dns("lan"), AuthorityUse::Trust).unwrap();
+    }
+
+    /// Audit 2026-11-07 (HTTPS7-3): RFC 5280 applies name limits per kind of
+    /// name, so an authority limited only to loopback addresses may sign for
+    /// any DNS name (and one limited only to DNS names, for any address).
+    #[test]
+    fn an_authority_limited_in_only_some_kinds_of_name_is_never_trusted() {
+        let localhost = || GeneralSubtree::DnsName("localhost".into());
+        let [v4, v6] = <[GeneralSubtree; 2]>::try_from(loopback_ips()).unwrap();
+        for (what, permitted) in [
+            ("IP only", loopback_ips()),
+            ("IPv4 only", vec![v4.clone()]),
+            ("DNS only", vec![localhost()]),
+            ("DNS and IPv4", vec![localhost(), v4.clone()]),
+            ("DNS and IPv6", vec![localhost(), v6.clone()]),
+        ] {
+            let err = check_tool_authority(&by_tool_org(permitted.clone()), AuthorityUse::Trust)
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("alike"), "{what}: {err}");
+            // Still removable, should one be in Windows' trust already
+            // (earlier versions issued DNS-only or IP-only authorities).
+            check_tool_authority(&by_tool_org(permitted), AuthorityUse::Identify).unwrap();
+        }
+        check_tool_authority(&by_tool_org(vec![localhost(), v4, v6]), AuthorityUse::Trust).unwrap();
+    }
+
+    /// This tool's own authorities carry every kind of limit, whichever
+    /// names were chosen, so they can always be trusted.
+    #[test]
+    fn issued_authorities_are_limited_in_every_kind_of_name() {
+        for names in [
+            vec!["127.0.0.1"],
+            vec!["::1"],
+            vec!["shop.test"],
+            vec!["localhost", "127.0.0.1", "::1"],
+            vec!["*.site.test", "127.0.0.1"],
+        ] {
+            let names: Vec<String> = names.into_iter().map(String::from).collect();
+            let issued = issue(&names, "test").unwrap();
+            check_tool_authority(&issued.ca_der, AuthorityUse::Trust)
+                .unwrap_or_else(|e| panic!("{names:?}: {e}"));
+        }
     }
 
     #[test]
