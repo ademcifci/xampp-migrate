@@ -1889,6 +1889,15 @@ fn check_before_stop(session: &CutoverWizardSession, ctx: &WizardContext) -> Res
     if let Some(reason) = crate::cutover::htdocs_limit_blocker(&session.production_root) {
         return Err(MigrateError::GateBlocked(format!("{reason}. Nothing was stopped.")));
     }
+    // Checked at preparation too, but production may have changed since:
+    // the snapshot and promote copy only mysql\data and refuse links, after
+    // the stop.
+    let layout = crate::cutover::production_datadir_blocker(&session.production_root)
+        .or_else(|| crate::cutover::production_link_blocker(&session.production_root))
+        .or_else(|| crate::mariadb_update::inventory::external_tablespace_blocker(&session.production_root));
+    if let Some(reason) = layout {
+        return Err(MigrateError::GateBlocked(format!("{reason} Nothing was stopped.")));
+    }
     check_upgrade_login(session, ctx.db_password().as_deref())
 }
 
