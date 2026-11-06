@@ -619,19 +619,65 @@ pub fn add(opts: AddOptions) -> Result<AddReport> {
         }
     }
     let ports = ports(&root)?;
+    let mut warnings: Vec<String> = checked
+        .findings
+        .iter()
+        .filter(|f| matches!(f.level, Level::Warning))
+        .map(|f| f.message.clone())
+        .collect();
+    // Apache was checked with the name pinned to 127.0.0.1; whether the
+    // browser finds it depends on Windows reading the hosts file we wrote
+    // (HTTPS #9). Only for the system hosts file a real install uses.
+    if opts.hosts_file.is_none() {
+        crate::jobs::report_progress(&format!("Checking that Windows finds {}", site.domain));
+        flush_dns_cache();
+        warnings.extend(resolution_warning(&site.domain, &hosts_file, resolve(&site.domain)));
+    }
     Ok(AddReport {
         url: checked.https_url.clone().unwrap_or_else(|| checked.http_url.clone()),
         http_url: url("http", &site.domain, ports.http),
-        warnings: checked
-            .findings
-            .iter()
-            .filter(|f| matches!(f.level, Level::Warning))
-            .map(|f| f.message.clone())
-            .collect(),
+        warnings,
         site,
         certificate,
         hosts_file,
     })
+}
+
+/// Clears Windows' DNS cache so a negative answer cached before the hosts
+/// change doesn't hide the new name. Best effort.
+fn flush_dns_cache() {
+    let _ = crate::platform::command("ipconfig.exe")
+        .arg("/flushdns")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+}
+
+/// The addresses Windows' resolver (hosts file included) gives `domain`.
+fn resolve(domain: &str) -> std::io::Result<Vec<std::net::IpAddr>> {
+    use std::net::ToSocketAddrs;
+    Ok((domain, 80).to_socket_addrs()?.map(|a| a.ip()).collect())
+}
+
+/// A warning unless the name resolves only to this computer.
+fn resolution_warning(domain: &str, hosts_file: &Path, resolved: std::io::Result<Vec<std::net::IpAddr>>) -> Option<String> {
+    let fix = format!(
+        "Check that {} has the entry (security software can block hosts changes), that Windows reads that file \
+         (a changed DataBasePath registry setting, a VPN or a proxy can bypass it), then run `ipconfig /flushdns` \
+         and restart the browser",
+        hosts_file.display()
+    );
+    match resolved {
+        Err(e) => Some(format!("The site was added, but Windows doesn't find {domain} yet ({e}). {fix}.")),
+        Ok(ips) if ips.is_empty() => Some(format!("The site was added, but Windows doesn't find {domain} yet. {fix}.")),
+        Ok(ips) if ips.iter().all(|ip| ip.is_loopback()) => None,
+        Ok(ips) => Some(format!(
+            "The site was added, but Windows resolves {domain} to {}, not this computer, so the browser won't reach \
+             this site. {fix}.",
+            ips.iter().map(|ip| ip.to_string()).collect::<Vec<_>>().join(", ")
+        )),
+    }
 }
 
 /// Writes the sites file, the include and the hosts block for `sites`,
@@ -795,6 +841,19 @@ pub fn remove(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_added_name_windows_doesnt_resolve_here_is_a_warning() {
+        use std::net::IpAddr;
+        let hosts = Path::new(r"C:\Windows\System32\drivers\etc\hosts");
+        let local: Vec<IpAddr> = vec!["127.0.0.1".parse().unwrap(), "::1".parse().unwrap()];
+        assert!(resolution_warning("shop.test", hosts, Ok(local)).is_none());
+        let elsewhere = resolution_warning("shop.test", hosts, Ok(vec!["203.0.113.7".parse().unwrap()])).unwrap();
+        assert!(elsewhere.contains("203.0.113.7") && elsewhere.contains("flushdns"), "{elsewhere}");
+        let missing = resolution_warning("shop.test", hosts, Err(std::io::Error::other("No such host is known"))).unwrap();
+        assert!(missing.contains("doesn't find shop.test") && missing.contains("DataBasePath"), "{missing}");
+        assert!(resolve("localhost").is_ok_and(|ips| ips.iter().all(|ip| ip.is_loopback())));
+    }
+
     use super::*;
 
     #[test]
