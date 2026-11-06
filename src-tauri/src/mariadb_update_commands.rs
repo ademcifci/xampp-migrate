@@ -27,9 +27,15 @@ pub async fn mariadb_status(state: State<'_, AppState>) -> Result<switch::Update
     // An open update is shown even if the saved XAMPP folder changed since.
     // An unreadable journal is for the status to report (`error`), not a
     // reason to fail: the app must still offer recovery.
+    // A tablespace repair on its own names its install too (MDB F13): with
+    // no saved folder it must still be found and offered.
+    let open_repair = xampp_toolbox::mariadb_update::tablespaces::open_repair(&work).ok().flatten();
     let root = match switch::load_journal(&work) {
         Ok(Some(j)) if j.is_open() => j.xampp_root,
-        _ => explicit_xampp_root_setting(&state)?,
+        _ => match open_repair {
+            Some(repair) => repair.xampp_root,
+            None => explicit_xampp_root_setting(&state)?,
+        },
     };
     tauri::async_runtime::spawn_blocking(move || switch::status(Some(&root), &work))
         .await

@@ -94,6 +94,7 @@ pub fn run() {
             mariadb_update_commands::mariadb_rollback,
             mariadb_update_commands::mariadb_finalize,
             commands::get_settings,
+            commands::recovery_records,
             commands::set_settings,
             commands::pick_folder,
             commands::pick_zip_file,

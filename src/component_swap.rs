@@ -40,6 +40,63 @@ impl Component {
     }
 }
 
+/// One unfinished recovery record in a work folder.
+#[derive(Debug, Clone, serde::Serialize, PartialEq, Eq)]
+pub struct OpenRecord {
+    pub what: String,
+    pub file: String,
+    /// Its step, or why it can't be read.
+    pub detail: String,
+}
+
+/// Every unfinished recovery record in `work`, found from the work folder
+/// alone: no XAMPP folder is needed, so a cleared, unreadable or changed
+/// settings file can't hide an interrupted change at launch. An unreadable
+/// record is listed, never skipped. Reads only.
+pub fn open_records(work: &Path) -> Vec<OpenRecord> {
+    let mut out = Vec::new();
+    for component in Component::all() {
+        let what = match component {
+            Component::Php => "PHP update",
+            Component::PhpMyAdmin => "phpMyAdmin update",
+            Component::MariaDb => "MariaDB update",
+            Component::StorageRepair => "phpMyAdmin storage repair",
+            Component::TablespaceRepair => "MariaDB tablespace repair",
+        };
+        let file = component.journal_file();
+        let detail = match std::fs::read(work.join(file)) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => Some(format!("can't be read: {e}")),
+            Ok(bytes) => match serde_json::from_slice::<serde_json::Value>(&bytes)
+                .ok()
+                .and_then(|v| v.get("step").and_then(|s| s.as_str()).map(str::to_owned))
+            {
+                None => Some("damaged".into()),
+                Some(step) if component.is_closed(&step) => None,
+                Some(step) => Some(step),
+            },
+        };
+        if let Some(detail) = detail {
+            out.push(OpenRecord { what: what.into(), file: file.into(), detail });
+        }
+    }
+    if crate::local_config::pending(work) {
+        out.push(OpenRecord { what: "Local HTTPS or Local domains change".into(), file: "local-config-pending.json".into(), detail: "interrupted".into() });
+    }
+    match open_full_upgrade(work) {
+        Ok(None) => {}
+        Ok(Some(open)) => out.push(OpenRecord {
+            what: "full upgrade".into(),
+            file: "autopilot-run.json / cutover-wizard-session.json".into(),
+            detail: match open {
+                OpenUpgrade::Automatic(root) | OpenUpgrade::Wizard(root) => format!("open for {}", root.display()),
+            },
+        }),
+        Err(e) => out.push(OpenRecord { what: "full upgrade".into(), file: "autopilot-run.json / cutover-wizard-session.json".into(), detail: format!("can't be read: {e}") }),
+    }
+    out
+}
+
 /// Call while holding both operation locks. Invalid journals block rather
 /// than disappear; another mode must not overwrite recovery evidence.
 pub fn ensure_no_other_update(work: &Path, component: Component) -> Result<()> {
@@ -348,6 +405,20 @@ pub fn copy_verified(from: &Path, to: &Path, inventory: &FileInventory) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn open_records_are_found_from_the_work_folder_alone() {
+        let work = std::env::temp_dir().join(format!("xampp-open-records-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir_all(&work).unwrap();
+        assert!(open_records(&work).is_empty());
+        std::fs::write(work.join(Component::TablespaceRepair.journal_file()), br#"{"step":"files_out"}"#).unwrap();
+        std::fs::write(work.join(Component::Php.journal_file()), br#"{"step":"rolled_back"}"#).unwrap();
+        std::fs::write(work.join(Component::PhpMyAdmin.journal_file()), b"{truncated").unwrap();
+        let records = open_records(&work);
+        let shown: Vec<(&str, &str)> = records.iter().map(|r| (r.what.as_str(), r.detail.as_str())).collect();
+        assert_eq!(shown, [("phpMyAdmin update", "damaged"), ("MariaDB tablespace repair", "files_out")], "a closed PHP journal isn't listed");
+        std::fs::remove_dir_all(work).unwrap();
+    }
 
     #[test]
     fn another_component_or_corrupt_journal_blocks_the_switch() {

@@ -234,6 +234,16 @@ fn cutover_opts(state: &AppState) -> Result<CutoverOptions, String> {
     })
 }
 
+/// Unfinished recovery records in the work folder, found without the saved
+/// XAMPP folder. Reads only.
+#[tauri::command]
+pub async fn recovery_records(state: State<'_, AppState>) -> Result<Vec<xampp_toolbox::component_swap::OpenRecord>, String> {
+    let work = state.work_root();
+    tauri::async_runtime::spawn_blocking(move || xampp_toolbox::component_swap::open_records(&work))
+        .await
+        .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub fn get_settings(state: State<AppState>) -> AppSettings {
     state.lock_settings().clone()

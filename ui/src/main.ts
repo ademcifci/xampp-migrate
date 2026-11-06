@@ -1559,6 +1559,18 @@ async function offerResumeOnLaunch() {
   // set (first launch) their errors just mean there's nothing to resume.
   const settings = await invoke<AppSettings | null>("get_settings").catch(() => null);
   const hasXamppRoot = Boolean(settings?.xampp_root?.trim());
+  // Found from the work folder alone, so cleared or unreadable settings
+  // can't hide an interrupted change (a status error is then reported, not
+  // silenced, and the records are listed at the end).
+  const records = await invoke<{ what: string; file: string; detail: string }[]>("recovery_records").catch(() => []);
+  const canCheck = hasXamppRoot || records.length > 0;
+  const showRecordsIfUnopened = () => {
+    if (!records.length || !$("auto-app").hidden || !$("php-app").hidden || !$("mariadb-app").hidden || !$("phpmyadmin-app").hidden) return;
+    reportAppError(
+      `This work folder has unfinished recovery records: ${records.map((r) => `${r.what} (${r.detail})`).join("; ")}. ` +
+        "If no screen opened for them, check Settings: the XAMPP folder must be the install they belong to. Don't delete these files.",
+    );
+  };
 
   try {
     const run = await invoke<AutopilotRun | null>("autopilot_get_run");
@@ -1631,7 +1643,7 @@ async function offerResumeOnLaunch() {
       }
     }
   } catch (e) {
-    if (hasXamppRoot) reportRefreshError("Could not check for a PHP update to resume", e);
+    if (canCheck) reportRefreshError("Could not check for a PHP update to resume", e);
   }
 
   if (!$("auto-app").hidden || !$("php-app").hidden) return;
@@ -1654,7 +1666,7 @@ async function offerResumeOnLaunch() {
       }
     }
   } catch (e) {
-    if (hasXamppRoot) reportRefreshError("Could not check for a MariaDB update to resume", e);
+    if (canCheck) reportRefreshError("Could not check for a MariaDB update to resume", e);
   }
 
   if (!$("auto-app").hidden || !$("php-app").hidden || !$("mariadb-app").hidden) return;
@@ -1695,10 +1707,14 @@ async function offerResumeOnLaunch() {
       }
     }
   } catch (e) {
-    if (hasXamppRoot) reportRefreshError("Could not check for a phpMyAdmin update to resume", e);
+    if (canCheck) reportRefreshError("Could not check for a phpMyAdmin update to resume", e);
   }
 
-  if (!$("phpmyadmin-app").hidden || !hasXamppRoot) return;
+  if (!$("phpmyadmin-app").hidden) return;
+  if (!hasXamppRoot) {
+    showRecordsIfUnopened();
+    return;
+  }
 
   try {
     const status = await invoke<{ configuration_recovery_pending?: boolean } | null>("https_status");
@@ -1715,6 +1731,7 @@ async function offerResumeOnLaunch() {
   } catch (e) {
     reportRefreshError("Could not check for an interrupted Local HTTPS or Local domains change", e);
   }
+  showRecordsIfUnopened();
 }
 
 void offerResumeOnLaunch();
