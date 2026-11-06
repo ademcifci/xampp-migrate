@@ -26,3 +26,4 @@ pub use steps::{
     run_step_with_options,
 };
 pub(crate) use steps::run_step_locked;
+pub(crate) use steps::ensure_production_matches_preview;

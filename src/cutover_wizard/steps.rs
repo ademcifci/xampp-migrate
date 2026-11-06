@@ -475,6 +475,9 @@ fn run_assembly_preview(session: &CutoverWizardSession) -> Result<StepRunReport>
     let differences = crate::config_diff::compare(&session.production_root, &preview);
     let differences_path = config_differences_path(session);
     crate::config_diff::save(&differences, &differences_path)?;
+    // What the preview was built from; checked again before downtime.
+    let fingerprint = crate::config_diff::production_fingerprint(&session.production_root)?;
+    crate::safety_io::atomic_write(&preview_fingerprint_path(session), &serde_json::to_vec_pretty(&fingerprint)?)?;
     let manifest_path = session.work_root.join("cutover-wizard").join("promotion-preview-manifest.json");
     let (htdocs_max_depth, htdocs_max_files) = crate::file_inventory::htdocs_reconcile_limits();
     let prod_htdocs = session.production_root.join("htdocs");
@@ -536,6 +539,33 @@ fn config_differences_path(session: &CutoverWizardSession) -> PathBuf {
     session.work_root.join("cutover-wizard").join("config-differences.json")
 }
 
+fn preview_fingerprint_path(session: &CutoverWizardSession) -> PathBuf {
+    session.work_root.join("cutover-wizard").join("preview-production-fingerprint.json")
+}
+
+/// Production must still be what Assembly preview was built from: a config
+/// edit, a component update or a local-domain change made since would be
+/// silently replaced by the promote. A preview without a record (older
+/// session) must be rebuilt.
+pub(crate) fn ensure_production_matches_preview(session: &CutoverWizardSession) -> Result<()> {
+    let path = preview_fingerprint_path(session);
+    let raw = std::fs::read(&path).map_err(|_| {
+        MigrateError::GateBlocked("the preview doesn't record what it was built from; run Assembly preview again".into())
+    })?;
+    let recorded: std::collections::BTreeMap<String, String> = serde_json::from_slice(&raw).map_err(|_| {
+        MigrateError::GateBlocked(format!("{} is damaged; run Assembly preview again", path.display()))
+    })?;
+    let changed = crate::config_diff::production_drift(&session.production_root, &recorded)?;
+    if changed.is_empty() {
+        return Ok(());
+    }
+    Err(MigrateError::GateBlocked(format!(
+        "production changed after Assembly preview ({}); the upgrade would replace those changes. Run Assembly preview \
+         (and Review) again so the new install includes them",
+        changed.join(", ")
+    )))
+}
+
 /// Running this step is the operator's acknowledgement of the differences
 /// report written by Assembly preview. Promote requires it to be newer
 /// than the latest preview.
@@ -548,6 +578,7 @@ fn run_review_config_differences(session: &CutoverWizardSession) -> Result<StepR
     }
     let raw = std::fs::read_to_string(&path)?;
     let differences: crate::config_diff::ConfigDifferences = serde_json::from_str(&raw)?;
+    ensure_production_matches_preview(session)?;
     Ok(StepRunReport {
         step: WizardStepId::ReviewConfigDifferences,
         skipped: false,
@@ -1790,6 +1821,8 @@ fn check_before_stop(session: &CutoverWizardSession, ctx: &WizardContext) -> Res
     let (_, reads_ok) = ctx.resolve_access(session);
     check_before_stop_resources(session, reads_ok, crate::disk::free_space(&session.work_root))
         .map_err(|e| MigrateError::GateBlocked(format!("{e}; nothing was stopped")))?;
+    ensure_production_matches_preview(session)
+        .map_err(|e| MigrateError::GateBlocked(format!("{e}; nothing was stopped")))?;
     crate::disk::require_free_space(&session.production_root, promote_copy_bytes_before_stop(session)?, "the promoted install and database copy")?;
     if let Some(reason) = crate::services::production_tree_block_reason(&session.production_root, true) {
         return Err(MigrateError::GateBlocked(reason));
@@ -2491,10 +2524,23 @@ mod tests {
             carried_over: vec!["apache/conf/extra/httpd-vhosts.conf".into()],
             files_only_in_current: vec!["apache/conf/ssl.crt/site.crt".into()],
             files: vec![],
+            content_only_in_current: vec!["projects/".into()],
         };
         crate::config_diff::save(&diff, &config_differences_path(&session)).unwrap();
+        assert!(run_review_config_differences(&session).unwrap_err().to_string().contains("run Assembly preview again"),
+            "a preview without a production record must be rebuilt");
+        let fingerprint = crate::config_diff::production_fingerprint(&session.production_root).unwrap();
+        crate::safety_io::atomic_write(&preview_fingerprint_path(&session), &serde_json::to_vec(&fingerprint).unwrap()).unwrap();
         let report = run_review_config_differences(&session).unwrap();
-        assert!(report.summary.contains("1 item(s) from the current install will not be carried over"), "{}", report.summary);
+        assert!(report.summary.contains("2 item(s) from the current install will not be carried over"), "{}", report.summary);
+        assert!(report.summary.contains("left only in the rollback folder: projects/"), "{}", report.summary);
+        // Production changed after the preview: refused before review and stop.
+        let vhosts = session.production_root.join("apache/conf/extra/httpd-vhosts.conf");
+        std::fs::create_dir_all(vhosts.parent().unwrap()).unwrap();
+        std::fs::write(&vhosts, "ServerName added-after-preview.test\n").unwrap();
+        let refused = run_review_config_differences(&session).unwrap_err().to_string();
+        assert!(refused.contains("production changed after Assembly preview") && refused.contains("httpd-vhosts.conf"), "{refused}");
+        let _ = std::fs::remove_dir_all(&session.production_root);
         let _ = std::fs::remove_dir_all(&session.work_root);
     }
 

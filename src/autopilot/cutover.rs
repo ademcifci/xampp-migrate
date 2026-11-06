@@ -678,6 +678,27 @@ impl CutoverExecutor for RealCutoverExecutor {
                 "the new install hasn't been assembled in this session; run preparation again".into(),
             ));
         }
+        // Changes made to production since preparation (during the test
+        // pause, say) would be replaced by the upgrade.
+        crate::cutover_wizard::ensure_production_matches_preview(&session).map_err(|e| {
+            MigrateError::GateBlocked(format!("{e}. Nothing was stopped; run preparation again"))
+        })?;
+        // Nobody reviews the differences in this mode, so content the
+        // promote would leave only in the rollback folder refuses.
+        let differences = i.work_root.join("cutover-wizard").join("config-differences.json");
+        let left_behind = std::fs::read(&differences)
+            .ok()
+            .and_then(|raw| serde_json::from_slice::<crate::config_diff::ConfigDifferences>(&raw).ok())
+            .ok_or_else(|| MigrateError::GateBlocked("the differences report is missing or damaged; run preparation again".into()))?
+            .content_only_in_current;
+        if !left_behind.is_empty() {
+            return Err(MigrateError::GateBlocked(format!(
+                "the new install wouldn't include {} (only in the current install, outside htdocs). The automatic \
+                 upgrade can't carry these; move them into htdocs or the new install by hand, or use Advanced mode \
+                 to review them. Nothing was stopped",
+                left_behind.join(", ")
+            )));
+        }
         // A promote marker on its own is stale after a rollback (the wizard
         // clears it); production is changed only if one of these holds.
         if session.promote_live_completed || i.rollback_root.exists() {

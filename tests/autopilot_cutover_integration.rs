@@ -64,6 +64,13 @@ fn prepared(tag: &str) -> Fixture {
     save_session(&mut session).unwrap();
     let diff = xampp_toolbox::config_diff::ConfigDifferences::default();
     xampp_toolbox::config_diff::save(&diff, &work.join("cutover-wizard").join("config-differences.json")).unwrap();
+    // What Assembly preview records about production; unchanged since.
+    let fingerprint = xampp_toolbox::config_diff::production_fingerprint(&production).unwrap();
+    std::fs::write(
+        work.join("cutover-wizard").join("preview-production-fingerprint.json"),
+        serde_json::to_vec(&fingerprint).unwrap(),
+    )
+    .unwrap();
 
     let mut run = AutopilotRun::new(AutopilotInputs {
         work_root: work.clone(),
@@ -136,4 +143,16 @@ fn a_reset_session_is_refused_before_anything_runs() {
     assert!(err.to_string().contains("hasn't been assembled"), "{err}");
     let run = load_run(&f.work).unwrap().unwrap();
     assert!(run.cutover.is_none());
+}
+
+#[test]
+fn automatic_mode_refuses_content_it_would_leave_in_the_rollback_folder() {
+    let f = prepared("left-behind");
+    let diff = xampp_toolbox::config_diff::ConfigDifferences {
+        content_only_in_current: vec!["projects/".into(), "php/ext/php_xdebug.dll".into()],
+        ..Default::default()
+    };
+    xampp_toolbox::config_diff::save(&diff, &f.work.join("cutover-wizard").join("config-differences.json")).unwrap();
+    let error = start_cutover(&f.work, None, &Secrets::default(), false, true).unwrap_err().to_string();
+    assert!(error.contains("projects/") && error.contains("Nothing was stopped"), "{error}");
 }

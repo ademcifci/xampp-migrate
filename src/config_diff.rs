@@ -2,6 +2,13 @@
 //! live install. The preview gets the new version's vendor configs (rooted
 //! at production) plus production's vhosts and phpMyAdmin config; anything else production
 //! customized is not carried over, so it's reported for review instead.
+//! That includes content outside htdocs and `mysql\data`: top-level folders
+//! and files only production has, and extensions or modules only its PHP and
+//! Apache have. After the swap they exist only in the rollback folder.
+//!
+//! [`production_fingerprint`] records what the preview was built from, so a
+//! later change to production (a config edit, a PHP update, a local domain)
+//! is refused before downtime instead of silently dropped.
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -48,11 +55,17 @@ pub struct ConfigDifferences {
     /// certificates, extra confs): left behind by the promote.
     pub files_only_in_current: Vec<String>,
     pub files: Vec<FileDifferences>,
+    /// Content outside htdocs and the data folder that only the live install
+    /// has: top-level entries (`projects/`, `sendmail/`), PHP extensions and
+    /// Apache modules. Left behind in the rollback folder by the promote.
+    #[serde(default)]
+    pub content_only_in_current: Vec<String>,
 }
 
 impl ConfigDifferences {
     pub fn not_carried_over_count(&self) -> usize {
         self.files_only_in_current.len()
+            + self.content_only_in_current.len()
             + self
                 .files
                 .iter()
@@ -64,9 +77,17 @@ impl ConfigDifferences {
         let changed: usize = self.files.iter().map(|f| f.changed.len()).sum();
         let lost: usize = self.files.iter().map(|f| f.only_in_current.len()).sum();
         let added: usize = self.files.iter().map(|f| f.only_in_new.len()).sum();
+        let content = if self.content_only_in_current.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "; NOT carried over and left only in the rollback folder: {}",
+                self.content_only_in_current.join(", ")
+            )
+        };
         format!(
             "{} carried over; {lost} setting(s) only in the current install, {changed} changed, \
-             {added} new default(s); {} file(s) under apache/conf not carried over",
+             {added} new default(s); {} file(s) under apache/conf not carried over{content}",
             self.carried_over.join(", "),
             self.files_only_in_current.len()
         )
@@ -133,7 +154,99 @@ pub fn compare(production_root: &Path, preview_root: &Path) -> ConfigDifferences
         carried_over: CARRIED_OVER.iter().map(|c| c.replace('\\', "/")).collect(),
         files_only_in_current,
         files,
+        content_only_in_current: content_only_in(production_root, preview_root),
     }
+}
+
+/// Top-level entries the promote doesn't carry and the preview doesn't have,
+/// and files under `php\ext` / `apache\modules` only production has.
+/// `htdocs` (resynced) and the data folder (snapshot) are carried; this
+/// tool's own leftovers aren't content.
+fn content_only_in(production_root: &Path, preview_root: &Path) -> Vec<String> {
+    const OWN_PREFIXES: &[&str] = &[
+        "php-previous-", "php-failed-", "php-incoming-", "mysql-previous-", "mysql-failed-", "mysql-incoming-",
+        "phpmyadmin-previous-", "phpmyadmin-failed-", "phpmyadmin-incoming-", crate::component_swap::DELETING_PREFIX,
+    ];
+    let mut out = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(production_root) {
+        let mut names: Vec<String> = entries.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
+        for name in names {
+            let lower = name.to_ascii_lowercase();
+            if lower == "htdocs" || OWN_PREFIXES.iter().any(|p| lower.starts_with(p)) {
+                continue;
+            }
+            if !preview_root.join(&name).exists() {
+                let dir = production_root.join(&name).is_dir();
+                out.push(if dir { format!("{name}/") } else { name });
+            }
+        }
+    }
+    for dir in ["php\\ext", "apache\\modules"] {
+        let new = relative_files(&preview_root.join(dir));
+        for rel in relative_files(&production_root.join(dir)) {
+            if !new.iter().any(|n| n.eq_ignore_ascii_case(&rel)) {
+                out.push(format!("{}/{}", dir.replace('\\', "/"), rel.replace('\\', "/")));
+            }
+        }
+    }
+    out
+}
+
+/// What the preview took from production, by path relative to the install:
+/// a SHA-256 or `absent`. Covers the configs it rewrites or carries, this
+/// tool's HTTPS and local-domain files, and each component's program (a PHP,
+/// MariaDB or phpMyAdmin update changes it). An unreadable file is an error.
+pub fn production_fingerprint(production_root: &Path) -> Result<BTreeMap<String, String>> {
+    let mut paths: BTreeSet<String> = BTreeSet::new();
+    paths.extend(CARRIED_OVER.iter().map(|p| p.to_string()));
+    paths.extend(crate::isolate::CONFIG_FILES.iter().map(|p| p.to_string()));
+    paths.extend(INI_FILES.iter().map(|p| p.to_string()));
+    for rel in crate::local_https::apache_conf::SSL_CONFIGS {
+        paths.insert(format!("{APACHE_CONF_DIR}\\{}", rel.replace('/', "\\")));
+    }
+    paths.insert(format!("{APACHE_CONF_DIR}\\{}", crate::local_sites::conf::SITES_CONF.replace('/', "\\")));
+    for path in crate::local_https::production_apply_paths(production_root) {
+        if let Ok(rel) = path.strip_prefix(production_root) {
+            paths.insert(rel.to_string_lossy().replace('/', "\\"));
+        }
+    }
+    paths.extend(
+        [
+            "php\\php.exe",
+            "mysql\\bin\\mysqld.exe",
+            "phpMyAdmin\\libraries\\classes\\Version.php",
+            "phpMyAdmin\\src\\Version.php",
+        ]
+        .map(str::to_string),
+    );
+    let mut out = BTreeMap::new();
+    for rel in paths {
+        let path = production_root.join(&rel);
+        let value = match std::fs::metadata(&path) {
+            Ok(meta) if meta.is_file() => crate::hash::sha256_file(&path)?,
+            Ok(_) => "not a file".to_string(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => "absent".to_string(),
+            Err(e) => {
+                return Err(crate::error::MigrateError::GateBlocked(format!(
+                    "{} can't be read to check it against the preview ({e})",
+                    path.display()
+                )))
+            }
+        };
+        out.insert(rel.replace('\\', "/"), value);
+    }
+    Ok(out)
+}
+
+/// Paths whose content differs from `recorded` (or that `recorded` lacks).
+pub fn production_drift(production_root: &Path, recorded: &BTreeMap<String, String>) -> Result<Vec<String>> {
+    let now = production_fingerprint(production_root)?;
+    Ok(now
+        .iter()
+        .filter(|(rel, value)| recorded.get(*rel) != Some(value))
+        .map(|(rel, _)| rel.clone())
+        .collect())
 }
 
 fn relative_files(dir: &Path) -> BTreeSet<String> {
@@ -319,6 +432,42 @@ mod tests {
         assert_eq!(d.not_carried_over_count(), 2);
         let _ = std::fs::remove_dir_all(&prod);
         let _ = std::fs::remove_dir_all(&preview);
+    }
+
+    #[test]
+    fn content_only_production_has_is_reported_not_silently_left_behind() {
+        let prod = temp_root("content-prod");
+        let preview = temp_root("content-preview");
+        for root in [&prod, &preview] {
+            for dir in ["htdocs", "php/ext", "apache/modules", "mysql/bin", "tmp"] {
+                std::fs::create_dir_all(root.join(dir)).unwrap();
+            }
+            write(root, "php/ext/php_mysqli.dll", "x");
+        }
+        std::fs::create_dir_all(prod.join("projects/shop")).unwrap();
+        std::fs::create_dir_all(prod.join("php-previous-1a2b")).unwrap();
+        write(&prod, "php/ext/php_xdebug.dll", "x");
+        write(&prod, "apache/modules/mod_custom.so", "x");
+        write(&prod, "htdocs/only-in-prod.php", "x");
+        let diff = compare(&prod, &preview);
+        assert_eq!(diff.content_only_in_current, ["projects/", "php/ext/php_xdebug.dll", "apache/modules/mod_custom.so"]);
+        assert!(diff.summary().contains("projects/"), "{}", diff.summary());
+        assert!(diff.not_carried_over_count() >= 3);
+        let _ = std::fs::remove_dir_all(&prod);
+        let _ = std::fs::remove_dir_all(&preview);
+    }
+
+    #[test]
+    fn a_change_to_production_after_the_preview_is_detected() {
+        let prod = temp_root("drift-prod");
+        write(&prod, "apache/conf/extra/httpd-vhosts.conf", "<VirtualHost *:80>\n</VirtualHost>\n");
+        write(&prod, "php/php.ini", "memory_limit=128M\n");
+        let recorded = production_fingerprint(&prod).unwrap();
+        assert!(production_drift(&prod, &recorded).unwrap().is_empty());
+        write(&prod, "apache/conf/extra/httpd-vhosts.conf", "<VirtualHost *:80>\nServerName shop.test\n</VirtualHost>\n");
+        write(&prod, "php/php.exe", "updated PHP");
+        assert_eq!(production_drift(&prod, &recorded).unwrap(), ["apache/conf/extra/httpd-vhosts.conf", "php/php.exe"]);
+        let _ = std::fs::remove_dir_all(&prod);
     }
 
     #[test]
