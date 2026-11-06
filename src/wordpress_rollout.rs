@@ -377,7 +377,14 @@ pub fn configure_site_db(
 
     let config = staged_wp_config(work_root, staged_version, site)?;
     let bytes = std::fs::read(&config)?;
-    let content = String::from_utf8_lossy(&bytes).to_string();
+    // Rewriting a lossily decoded file would replace the site's own bytes.
+    let content = String::from_utf8(bytes.clone()).map_err(|_| {
+        MigrateError::GateBlocked(format!(
+            "{} isn't UTF-8; save it as UTF-8 (or configure this test site by hand)",
+            config.display()
+        ))
+    })?;
+    confined_path_defines(&content, &test_site_root(work_root, staged_version, site))?;
 
     let readiness = readiness_one(work_root, staged_version, &catalog, site, root_password)?;
     if readiness.state == ReadinessState::AlreadyIsolatedManualReview {
@@ -529,7 +536,10 @@ pub fn prepare_rollout_http(
 
     let site_dir = test_site_root(work_root, staged_version, site);
     let config = site_dir.join("wp-config.php");
-    let content = std::fs::read_to_string(&config)?;
+    let content = std::fs::read_to_string(&config).map_err(|e| {
+        MigrateError::GateBlocked(format!("{} can't be read as UTF-8 text ({e})", config.display()))
+    })?;
+    confined_path_defines(&content, &site_dir)?;
     if content.contains("XAMPP_ROLLOUT_GUARD_BEGIN") && site_dir.join("wp-content/mu-plugins/xampp-isolated-http-guard.php").is_file() {
         return Ok(PrepareHttpReport { site: site.into(), url: format!("http://127.0.0.1:8080/{site}"), approved: approve, config_updated: false, guard_created: true, report_dir: work_root.join("reports") });
     }
@@ -631,6 +641,52 @@ add_filter('pre_http_request', function ($pre) {
     };
     std::fs::write(report_dir.join("result.json"), serde_json::to_string_pretty(&report)?)?;
     Ok(report)
+}
+
+/// Constants that move where WordPress reads and writes files. In a test
+/// copy, an absolute value still names production's folders.
+const PATH_DEFINES: [&str; 7] = [
+    "WP_CONTENT_DIR",
+    "UPLOADS",
+    "WP_TEMP_DIR",
+    "WPCACHEHOME",
+    "WP_PLUGIN_DIR",
+    "WPMU_PLUGIN_DIR",
+    "WP_LANG_DIR",
+];
+
+/// Every path constant must stay inside the test site: an absolute path
+/// under `site_dir`, or (for `UPLOADS`, which WordPress reads relative to
+/// the site) a relative path without `..`. A value this can't read exactly
+/// (an expression) needs review by hand.
+fn confined_path_defines(content: &str, site_dir: &Path) -> Result<()> {
+    for key in PATH_DEFINES {
+        if !has_define(content, key) {
+            continue;
+        }
+        let Some(found) = wp_define(content, key) else {
+            return Err(MigrateError::GateBlocked(format!(
+                "wp-config.php sets {key} with an expression this can't check; the test site could write into \
+                 production's files. Review it by hand"
+            )));
+        };
+        let value = found.value.trim();
+        let rooted = value.starts_with(['/', '\\']) || value.as_bytes().get(1) == Some(&b':');
+        let escapes = value.split(['/', '\\']).any(|part| part == "..");
+        let inside = if rooted {
+            !escapes && crate::services::path_is_strictly_under_root(Path::new(value), site_dir).unwrap_or(false)
+        } else {
+            key == "UPLOADS" && !escapes && !value.is_empty()
+        };
+        if !inside {
+            return Err(MigrateError::GateBlocked(format!(
+                "wp-config.php sets {key} to {value:?}, outside the test site {}; the test site would use production's \
+                 files. Review it by hand",
+                site_dir.display()
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn staged_wp_config(work_root: &Path, staged_version: &str, site: &str) -> Result<PathBuf> {
@@ -795,6 +851,30 @@ mod tests {
         assert_eq!(catalog.sites["shop"].database, "shop_db");
         assert_eq!(catalog.sites["shop"].mysql_user, "wp_shop_db");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn path_constants_must_stay_inside_the_test_site() {
+        let site = Path::new(r"D:\work\staged\xampp-9.9.9\xampp\htdocs\shop");
+        let define = |key: &str, value: &str| format!("<?php\ndefine('{key}', '{value}');\n");
+        confined_path_defines("<?php\ndefine('DB_NAME', 'shop');\n", site).unwrap();
+        confined_path_defines(&define("WP_CONTENT_DIR", r"D:\work\staged\xampp-9.9.9\xampp\htdocs\shop\wp-content"), site).unwrap();
+        confined_path_defines(&define("WP_CONTENT_DIR", "D:/work/staged/xampp-9.9.9/xampp/htdocs/shop/content"), site).unwrap();
+        confined_path_defines(&define("UPLOADS", "wp-content/media"), site).unwrap();
+        for (key, value) in [
+            ("WP_CONTENT_DIR", r"D:\xampp\htdocs\shop\wp-content"),
+            ("UPLOADS", "../../../xampp/htdocs/shop/uploads"),
+            ("WP_TEMP_DIR", r"D:\xampp\tmp"),
+            ("WPCACHEHOME", "/xampp/htdocs/shop/wp-content/plugins/wp-super-cache/"),
+            ("WP_PLUGIN_DIR", "wp-content/plugins"),
+            ("WP_CONTENT_DIR", r"D:\work\staged\xampp-9.9.9\xampp\htdocs\shop\..\..\..\..\..\..\xampp"),
+        ] {
+            assert!(confined_path_defines(&define(key, value), site).is_err(), "{key} = {value}");
+        }
+        let expression = "<?php\ndefine('WP_CONTENT_DIR', dirname(__FILE__) . '/content');\n";
+        assert!(confined_path_defines(expression, site).unwrap_err().to_string().contains("expression"));
+        // A commented-out define doesn't count.
+        confined_path_defines("<?php\n// define('WP_TEMP_DIR', 'D:/xampp/tmp');\n", site).unwrap();
     }
 
     #[test]
