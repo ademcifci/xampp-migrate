@@ -282,19 +282,41 @@ fn log_len(log: &Path) -> u64 {
 }
 
 /// What the log gained since `from`, read from there (a long-lived log can
-/// be gigabytes) and capped: one restart writes far less than this.
-fn log_since(log: &Path, from: u64) -> String {
+/// be gigabytes) and capped: one restart writes far less than this. A log
+/// that can't be read, or that gained nothing (a restarted server always
+/// writes to it), is an error: an empty string would pass the log check
+/// without anything having been checked.
+fn log_since(log: &Path, from: u64) -> Result<String> {
     use std::io::{Read, Seek, SeekFrom};
     const LIMIT: u64 = 16 << 20;
     let mut bytes = Vec::new();
     let read = std::fs::File::open(log).and_then(|mut file| {
-        file.seek(SeekFrom::Start(from.min(file.metadata()?.len())))?;
+        let len = file.metadata()?.len();
+        if len <= from {
+            return Err(std::io::Error::other("it has no new server output since the restart (truncated or rotated?)"));
+        }
+        file.seek(SeekFrom::Start(from))?;
         file.take(LIMIT).read_to_end(&mut bytes)
     });
     match read {
-        Ok(_) => String::from_utf8_lossy(&bytes).into_owned(),
-        Err(_) => String::new(),
+        Ok(_) => Ok(String::from_utf8_lossy(&bytes).into_owned()),
+        Err(e) => Err(MigrateError::GateBlocked(format!(
+            "couldn't check MariaDB's error log {} after the upgrade ({e}), so the switch isn't accepted",
+            log.display()
+        ))),
     }
+}
+
+/// Before anything stops: the post-switch log check needs the log my.ini
+/// names (or XAMPP's default) to be there and readable.
+fn require_readable_error_log(root: &Path) -> Result<()> {
+    let log = error_log(root);
+    std::fs::File::open(&log).map(drop).map_err(|e| {
+        MigrateError::GateBlocked(format!(
+            "MariaDB's error log {} can't be read ({e}); the upgrade checks it after the switch. Set log_error in              my.ini's [mysqld] section to a readable file, restart MariaDB, and try again; nothing was stopped",
+            log.display()
+        ))
+    })
 }
 
 /// The prepared build must have passed prepare, be for this install, and have
@@ -446,6 +468,7 @@ pub fn run_switch(opts: SwitchOptions) -> Result<SwitchReport> {
     if !control.running_state()? {
         return Err(MigrateError::GateBlocked(format!("MariaDB isn't running ({}); start it so it can be backed up and shut down cleanly", control.describe())));
     }
+    require_readable_error_log(&root)?;
     // A rehearsal server left by a crash runs production's mysqld.exe and
     // would pass the check below.
     super::prepare::stop_leftover_rehearsals(&root, &work)
@@ -576,7 +599,7 @@ pub fn run_switch(opts: SwitchOptions) -> Result<SwitchReport> {
             return Err(MigrateError::GateBlocked(format!("tables missing after the upgrade: {}", missing.join(", "))));
         }
         let damaged: BTreeSet<String> = marker.rehearsal.baseline_table_errors.iter().cloned().collect();
-        let errors = prepare::new_log_errors(&log_since(&error_log(&root), log_from), &damaged, &marker.rehearsal.baseline_log_errors, &data);
+        let errors = prepare::new_log_errors(&log_since(&error_log(&root), log_from)?, &damaged, &marker.rehearsal.baseline_log_errors, &data);
         if !errors.is_empty() {
             return Err(MigrateError::GateBlocked(format!("errors in MariaDB's log after the upgrade: {}", errors.join(" | "))));
         }

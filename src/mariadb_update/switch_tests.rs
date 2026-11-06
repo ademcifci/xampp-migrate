@@ -506,9 +506,13 @@ fn the_log_is_read_from_the_restart_offset() {
     let log = f.work.join("mysql_error.log");
     std::fs::write(&log, "[ERROR] before the restart\n[Note] after\n").unwrap();
     let from = "[ERROR] before the restart\n".len() as u64;
-    assert_eq!(log_since(&log, from), "[Note] after\n");
-    assert_eq!(log_since(&log, 10_000), "", "an offset past the end (log rotated) reads nothing");
-    assert_eq!(log_since(&f.work.join("missing.log"), 0), "");
+    assert_eq!(log_since(&log, from).unwrap(), "[Note] after\n");
+    // Audit 2026-11-06: these used to read as "no errors".
+    assert!(log_since(&log, 10_000).is_err(), "an offset past the end (log rotated) checks nothing");
+    let all = std::fs::metadata(&log).unwrap().len();
+    assert!(log_since(&log, all).is_err(), "no new output after a restart checks nothing");
+    assert!(log_since(&f.work.join("missing.log"), 0).unwrap_err().to_string().contains("isn't accepted"));
+    assert!(require_readable_error_log(&f.work.join("no-install")).is_err(), "refused before anything stops");
 }
 
 #[test]
