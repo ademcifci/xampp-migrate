@@ -183,6 +183,8 @@ pub fn run() {
             autopilot_commands::autopilot_preflight,
             autopilot_commands::autopilot_list_tasks,
             autopilot_commands::autopilot_get_run,
+            autopilot_commands::autopilot_run_folder_mismatch,
+            autopilot_commands::autopilot_return_to_run_folder,
             autopilot_commands::autopilot_start_prepare,
             autopilot_commands::autopilot_resume,
             autopilot_commands::autopilot_continue_after_tests,

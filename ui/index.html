@@ -1473,6 +1473,17 @@
             </div>
           </div>
 
+          <!-- Shown instead of Resume when the run here was copied or moved
+               from another work folder: it can't be continued from here -->
+          <div class="auto-page" data-auto-page="moved" hidden>
+            <p id="ap-moved-text" class="lead"></p>
+            <p class="hint">Nothing was changed in either folder.</p>
+            <div class="action-row">
+              <button type="button" id="ap-moved-use-saved" class="primary-action">Use that work folder again</button>
+              <button type="button" id="ap-moved-start-here" class="secondary">Start a new preparation here</button>
+            </div>
+          </div>
+
           <div id="ap-job-row" class="job-row" hidden>
             <progress class="operation-progressbar" aria-label="Operation in progress"></progress>
             <!-- Not a live region: it updates twice a second. Task changes
