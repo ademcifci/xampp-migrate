@@ -213,24 +213,21 @@ pub fn start_test_apache(work_root: &Path, staged_version: &str) -> Result<u32> 
             "owned Apache is alive but its listener is not ready".into(),
         ));
     }
+    // The tracking folder exists before anything is started: a server this
+    // tool can't record is one it can't stop later.
+    let pid_file = test_apache_pid_file(work_root);
+    if let Some(parent) = pid_file.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
     let (httpd, apache_dir, conf) = staged_apache(work_root, staged_version)?;
     if !is_port_free(8080) {
         return Err(MigrateError::GateBlocked(
             "port 8080 is in use by something else; stop it so the test site can start".into(),
         ));
     }
-    let mut child = spawn_staged_apache(&httpd, &apache_dir, &conf)?;
-    if let Err(e) = wait_until_port_busy(8080, Duration::from_secs(30)) {
-        let _ = child.kill();
-        let _ = child.wait();
-        return Err(e);
-    }
-    let pid = child.id();
-    let pid_file = test_apache_pid_file(work_root);
-    if let Some(parent) = pid_file.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let setup = (|| -> Result<()> {
+    let child = spawn_staged_apache(&httpd, &apache_dir, &conf)?;
+    keep_child_only_if(child, |pid| {
+        wait_until_port_busy(8080, Duration::from_secs(30))?;
         let owned = crate::owned_process::OwnedProcess::capture(pid, &httpd, &conf)?;
         if !owned.owns_port(8080) {
             return Err(MigrateError::GateBlocked(
@@ -240,15 +237,24 @@ pub fn start_test_apache(work_root: &Path, staged_version: &str) -> Result<u32> 
         owned.save(&pid_file.with_extension("json"))?;
         crate::safety_io::atomic_write(&pid_file, pid.to_string().as_bytes())?;
         Ok(())
-    })();
-    if let Err(e) = setup {
-        let _ = child.kill();
-        let _ = child.wait();
-        return Err(e);
+    })
+}
+
+/// Runs `commit` (readiness checks, recording ownership) for a just-started
+/// `child`. Any failure kills and reaps the child, so no server outlives a
+/// start that reported failure. On success the child is dropped, which
+/// doesn't end the process: it keeps serving after this call (and after the
+/// app closes) until stop_test_apache.
+fn keep_child_only_if(mut child: Child, commit: impl FnOnce(u32) -> Result<()>) -> Result<u32> {
+    let pid = child.id();
+    match commit(pid) {
+        Ok(()) => Ok(pid),
+        Err(e) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            Err(e)
+        }
     }
-    // Dropping `child` doesn't end the process: it keeps serving after this
-    // call (and after the app closes) until stop_test_apache.
-    Ok(pid)
 }
 
 /// Stops the test site started by `start_test_apache`, if it's running.
@@ -371,6 +377,46 @@ mod tests {
         let work = temp_work("none");
         assert!(!test_apache_is_running(&work));
         stop_test_apache(&work).unwrap();
+    }
+
+    #[test]
+    fn a_start_that_fails_after_the_spawn_leaves_no_process_behind() {
+        // A harmless stand-in for httpd.exe that would otherwise run a minute.
+        let child = crate::platform::command("ping.exe")
+            .args(["-n", "60", "127.0.0.1"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        assert!(crate::test_db::pid_is_process(pid, "ping.exe"));
+        let err = keep_child_only_if(child, |_| {
+            Err(MigrateError::Other("tracking file not writable".into()))
+        })
+        .unwrap_err();
+        assert!(err.to_string().contains("tracking file"), "{err}");
+        assert!(
+            !crate::test_db::pid_is_process(pid, "ping.exe"),
+            "a failed start must not leave an untracked server running"
+        );
+    }
+
+    #[test]
+    fn an_unusable_tracking_folder_refuses_before_anything_starts() {
+        let work = temp_work("tracking-blocked");
+        std::fs::create_dir_all(&work).unwrap();
+        // A plain file where the tracking folder belongs.
+        std::fs::write(work.join("isolated-apache"), "").unwrap();
+        // An isolated stage config whose httpd.exe doesn't exist: if the
+        // start got as far as spawning it'd fail as a missing tool (or on
+        // a busy 8080), not on the tracking folder.
+        let conf = staged_xampp_root(&work, "9.9.9").join("apache\\conf\\httpd.conf");
+        std::fs::create_dir_all(conf.parent().unwrap()).unwrap();
+        std::fs::write(&conf, "Listen 127.0.0.1:8080\n").unwrap();
+        let err = start_test_apache(&work, "9.9.9").unwrap_err();
+        assert!(matches!(err, MigrateError::Other(_)), "{err}");
+        assert!(!test_apache_is_running(&work));
+        let _ = std::fs::remove_dir_all(&work);
     }
 
     #[test]
