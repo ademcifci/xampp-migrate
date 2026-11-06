@@ -2912,6 +2912,16 @@ async function httpsMock(cmd, args, state) {
     case "cutover_wizard_list_steps":
       return [];
     case "https_status":
+      if (state.installGone) {
+        // The command's answer when the install can't be read but trust
+        // cleanup is pending.
+        return {
+          configuration_recovery_pending: false, xampp_root: null,
+          error: "D:\\xampp doesn't look like an XAMPP folder (no Apache, MariaDB, or PHP in it)",
+          test_instance: false, https_port: null, blockers: [], vhosts: [], names: [],
+          state: state.state ?? null, trusted_now: !!state.state?.trusted,
+        };
+      }
       return {
         configuration_recovery_pending: !!state.configurationPending,
         xampp_root: "D:\\xampp", error: null, test_instance: false, https_port: 443, blockers: [],
@@ -2958,7 +2968,7 @@ async function httpsMock(cmd, args, state) {
       };
     case "https_trust":
       state.state.trusted = true;
-      return state.state;
+      return { state: state.state, old_authority_error: state.oldAuthorityError ?? null };
     case "https_remove":
       if (state.failRemovalOnce) {
         state.failRemovalOnce = false;
@@ -3202,10 +3212,13 @@ async function testHttps(browser) {
   check("open button names the URL", (await page.textContent("#https-open-site")) === "Open https://localhost/");
   check("authority file shown for other devices", (await page.textContent("#https-authority-file")).includes("local-authority.crt"));
 
+  await page.evaluate(() => (window.__mockState.oldAuthorityError = "an earlier certificate authority from this tool is still trusted: removal declined. Trust again (or Remove) to retry"));
   await page.click("#https-trust-again");
   await page.waitForTimeout(300);
   check("trust asked again for the same scope", (await last("https_trust"))?.args.scope === "current_user");
   check("now trusted", (await page.textContent("#https-done-lead")).includes("Windows trusts the certificate for your Windows account"));
+  check("an earlier authority still trusted is reported after trusting", (await page.textContent("#https-done-lead")).includes("Note: an earlier certificate authority"));
+  await page.evaluate(() => (window.__mockState.oldAuthorityError = null));
   check("trust notice gone", await page.isHidden("#https-done-trust"));
   check("stale not-trusted error cleared", await page.isHidden("#app-global-error"));
 
@@ -3280,7 +3293,10 @@ async function sitesMock(cmd, args, state) {
         folder_exists: true, http_url: `http://${args.domain}/`, https_url: args.https ? `https://${args.domain}/` : null }];
       return {
         url: args.https ? `https://${args.domain}/` : `http://${args.domain}/`, http_url: `http://${args.domain}/`,
-        warnings: [], certificate: args.https ? { names: ["localhost", args.domain], trusted: false, trust_error: "the answer was No" } : null,
+        warnings: [], certificate: args.https ? {
+          names: ["localhost", args.domain], trusted: false, trust_error: "the answer was No",
+          old_authority_error: "an earlier certificate authority from this tool is still trusted: removal declined. Trust again (or Remove) to retry",
+        } : null,
       };
     case "sites_remove":
       state.sites = [];
@@ -3345,11 +3361,48 @@ async function testLocalConfigurationRecovery(browser) {
   check("pending removal hides re-trust and new setup", await page.isHidden("#https-trust-current") && await page.isHidden("#https-to-confirm"));
   await page.click("#https-remove");
   await page.waitForTimeout(200);
-  await page.fill("#https-confirm-path", "D:\\xampp");
+  check("trust-only cleanup doesn't ask for the XAMPP folder", await page.isHidden("#https-confirm-path"));
   await page.click("#https-go");
   await page.waitForTimeout(300);
   check("cleanup retry completes removal", (await page.textContent("#https-done-lead")).includes("no longer trusts"));
   await page.close();
+
+  // The install was deleted after Apache's side was undone.
+  const pendingState = (scope) => ({
+    xampp_root: "D:\\xampp", names: ["localhost"], scope, trusted: true,
+    https_port: 443, not_after: "2027-12-01T00:00:00Z", applied_at: "2026-11-02T00:00:00Z",
+    removal_pending: true,
+  });
+  const gone = await browser.newPage({ viewport: { width: 1000, height: 900 } });
+  await withMockedTauri(gone, httpsMock, { installGone: true, state: pendingState("current_user") });
+  await gone.goto(BASE_URL, { waitUntil: "networkidle" });
+  await gone.waitForTimeout(300);
+  await gone.click("#mode-https");
+  await gone.waitForTimeout(300);
+  check("a deleted install still shows pending trust cleanup", await gone.isVisible("#https-remove") && await gone.isHidden("#https-error"));
+  check("a deleted install offers no new setup", await gone.isHidden("#https-details"));
+  await gone.click("#https-remove");
+  await gone.waitForTimeout(200);
+  check("trust-only cleanup for your account needs neither the folder nor administrator rights",
+    await gone.isVisible("#https-go") && await gone.isHidden("#https-confirm-path"));
+  await gone.click("#https-go");
+  await gone.waitForTimeout(300);
+  check("trust cleanup finishes without the install", (await gone.textContent("#https-done-lead")).includes("no longer trusts")
+    && await gone.evaluate(() => window.__mockState.calls.some((c) => c.cmd === "https_remove")));
+  await gone.close();
+
+  // Trusted for every account: removing it needs administrator rights.
+  const goneAll = await browser.newPage({ viewport: { width: 1000, height: 900 } });
+  await withMockedTauri(goneAll, httpsMock, { installGone: true, elevated: false, state: pendingState("all_users") });
+  await goneAll.goto(BASE_URL, { waitUntil: "networkidle" });
+  await goneAll.waitForTimeout(300);
+  await goneAll.click("#mode-https");
+  await goneAll.waitForTimeout(300);
+  await goneAll.click("#https-remove");
+  await goneAll.waitForTimeout(200);
+  check("trust-only cleanup for every account asks to restart as administrator",
+    await goneAll.isVisible("#https-admin-needed") && await goneAll.isHidden("#https-go"));
+  await goneAll.close();
 }
 
 async function testSites(browser) {
@@ -3420,6 +3473,7 @@ async function testSites(browser) {
   check("says what opens what", (await page.textContent("#sites-done-lead")) === "https://blog.test/ now opens D:\\xampp\\htdocs\\blog.");
   check("focus on the result", (await focusedId(page)) === "sites-done-lead");
   check("untrusted certificate explained", (await page.textContent("#sites-done-notes")).includes("Windows doesn't trust the new certificate yet"));
+  check("an earlier authority still trusted is reported", (await page.textContent("#sites-done-notes")).includes("An earlier certificate authority from this tool is still trusted"));
   await page.click("#sites-open");
   check("Open opens the address", (await page.evaluate(() => window.__mockState.opened)) === "https://blog.test/");
 

@@ -46,7 +46,13 @@ type AddReport = {
   url: string;
   http_url: string;
   warnings: string[];
-  certificate: { names: string[]; trusted: boolean; trust_error: string | null } | null;
+  certificate: {
+    names: string[];
+    trusted: boolean;
+    trust_error: string | null;
+    /** Why an earlier authority from this app is still trusted, if one is. */
+    old_authority_error?: string | null;
+  } | null;
 };
 
 export type SitesHost = {
@@ -468,6 +474,9 @@ export function initSites(host: SitesHost): Sites {
         `Windows doesn't trust the new certificate yet${report.certificate.trust_error ? ` (${report.certificate.trust_error})` : ""}. ` +
           "Open Local HTTPS and choose Ask Windows to trust it.",
       );
+    }
+    if (report.certificate?.old_authority_error) {
+      notes.push(`${report.certificate.old_authority_error.replace(/^an earlier/, "An earlier")}.`);
     }
     if (report.certificate) notes.push("Close and reopen your browser so it picks up the new certificate.");
     notes.push(...report.warnings);

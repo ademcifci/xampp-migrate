@@ -38,7 +38,13 @@ type HttpsState = {
   not_after: string;
   applied_at: string;
   removal_pending?: boolean;
-  retired_authorities?: unknown[];
+  retired_authorities?: { scope: TrustScope; der: string }[];
+};
+
+type TrustReport = {
+  state: HttpsState;
+  /** Why an earlier authority from this app is still trusted, if one is. */
+  old_authority_error: string | null;
 };
 
 export type HttpsStatus = {
@@ -381,8 +387,17 @@ export function initHttps(host: HttpsHost): Https {
     button("https-recheck").disabled = true;
     try {
       status = await invoke<HttpsStatus>("https_status");
-      if (status.error) throw status.error;
+      if (status.error && !trustCleanupOnly()) throw status.error;
       renderOverview(status);
+      if (status.error) {
+        // The install is gone or no longer selected, but Windows' trust
+        // cleanup needs only the work folder: Remove stays available.
+        $("https-details").hidden = true;
+        button("https-to-confirm").hidden = true;
+        $("https-status").textContent =
+          `The XAMPP install can't be read (${status.error}). Only removing the certificate from Windows' trust is left, and that doesn't need the install.`;
+        return;
+      }
       $("https-status").textContent =
         `XAMPP in ${status.xampp_root}${status.test_instance ? " (test instance)" : ""}; ` +
         (status.https_port ? `HTTPS on port ${status.https_port}.` : "no HTTPS port.");
@@ -429,6 +444,11 @@ export function initHttps(host: HttpsHost): Https {
 
   // ---- confirm -------------------------------------------------------------
 
+  /** Apache's side is already undone; only Windows' trust is left. */
+  function trustCleanupOnly(): boolean {
+    return !!status?.state?.removal_pending;
+  }
+
   async function openConfirm(next: Action) {
     action = next;
     if (next === "apply") {
@@ -469,6 +489,17 @@ export function initHttps(host: HttpsHost): Https {
       $("https-confirm-lead").textContent = "This restores the saved configuration and restarts Apache.";
       steps.push("Restore the configuration and management state saved before the interrupted change.", "Preserve other installations' hosts mappings, test Apache's configuration, and restart Apache.");
       button("https-go").textContent = "Restore interrupted changes";
+    } else if (trustCleanupOnly()) {
+      $("https-confirm-lead").textContent =
+        "Apache's previous HTTPS settings are already back. This finishes removing the certificate from Windows' trust; the XAMPP install isn't needed.";
+      summaryRow(dl, "Certificate for", s.state!.names.join(", "));
+      steps.push(
+        s.state!.scope === "current_user"
+          ? "Remove it from your account's trusted certificates. Windows shows its own confirmation: choose Yes."
+          : "Remove it from the computer's trusted certificates.",
+        "Remove any earlier certificate authority from this app that Windows still trusts.",
+      );
+      button("https-go").textContent = "Remove it from Windows' trust";
     } else {
       $("https-confirm-lead").textContent = "This puts Apache's previous HTTPS settings back and restarts Apache.";
       summaryRow(dl, "Certificate for", s.state!.names.join(", "));
@@ -489,11 +520,18 @@ export function initHttps(host: HttpsHost): Https {
     listItems($("https-confirm-steps"), steps);
     $("https-confirm-path-expected").textContent = s.state?.xampp_root ?? s.xampp_root ?? "";
     field("https-confirm-path").value = "";
+    const trustOnly = next === "remove" && trustCleanupOnly();
+    $("https-confirm-path-field").hidden = trustOnly;
 
-    const needsAdmin =
-      !s.test_instance || (next === "apply" ? scope() === "all_users" : s.state?.scope === "all_users");
+    const allUsersTrust =
+      s.state?.scope === "all_users" || !!s.state?.retired_authorities?.some((a) => a.scope === "all_users");
+    const needsAdmin = trustOnly
+      ? allUsersTrust
+      : !s.test_instance || (next === "apply" ? scope() === "all_users" : s.state?.scope === "all_users");
     const elevated = !needsAdmin || (await invoke<boolean>("get_elevation_status").catch(() => false));
-    $("https-admin-text").textContent = s.test_instance
+    $("https-admin-text").textContent = trustOnly
+      ? "Removing a certificate trusted for every account needs administrator rights. The app restarts as administrator; open Local HTTPS again."
+      : s.test_instance
       ? "Trusting it for every account needs administrator rights. The app restarts as administrator; open Local HTTPS again."
       : "Restarting the Apache service needs administrator rights. The app restarts as administrator; open Local HTTPS again.";
     $("https-admin-needed").hidden = !!elevated;
@@ -516,6 +554,11 @@ export function initHttps(host: HttpsHost): Https {
   async function go() {
     if (busy) return;
     clearErrors();
+    if (action === "remove" && trustCleanupOnly()) {
+      // Changes no install file, so there is no folder to confirm.
+      await remove("");
+      return;
+    }
     const expected = status!.state?.xampp_root ?? status!.xampp_root ?? "";
     const typed = field("https-confirm-path").value;
     if (!typed.trim()) {
@@ -612,8 +655,9 @@ export function initHttps(host: HttpsHost): Https {
   async function trustAgain(from: "overview" | "done") {
     const s = from === "overview" ? (status?.state?.scope ?? scope()) : scope();
     if (!setBusy(true, "Asking Windows to trust it…")) return;
+    let report: TrustReport;
     try {
-      await invoke("https_trust", { scope: s });
+      report = await invoke<TrustReport>("https_trust", { scope: s });
     } catch (e) {
       setBusy(false);
       showError(`Windows doesn't trust it: ${String(e)}`);
@@ -622,11 +666,16 @@ export function initHttps(host: HttpsHost): Https {
     setBusy(false);
     if (from === "done") {
       $("https-done-trust").hidden = true;
-      $("https-done-lead").textContent = `Done. Windows trusts the certificate for ${SCOPE_TEXT[s]}.`;
+      $("https-done-lead").textContent =
+        `Done. Windows trusts the certificate for ${SCOPE_TEXT[s]}.` +
+        (report.old_authority_error ? ` Note: ${report.old_authority_error}` : "");
       $("https-done-lead").focus();
     } else {
       await load();
       $("https-live").textContent = `Windows trusts the certificate for ${SCOPE_TEXT[s]}.`;
+      if (report.old_authority_error) {
+        showError(`Windows trusts the certificate for ${SCOPE_TEXT[s]}, but ${report.old_authority_error}`);
+      }
     }
   }
 

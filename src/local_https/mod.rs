@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 use crate::error::{MigrateError, Result};
-use crate::php_update::test_instance::InstanceApache;
+use crate::php_update::test_instance::{ApacheControl, InstanceApache};
 pub use store::TrustScope;
 
 /// Inside `apache\conf`, so it moves with the install's config.
@@ -288,6 +288,27 @@ fn https_port_of(root: &Path) -> Result<Option<u16>> {
 
 /// Reads only.
 pub fn status(xampp_root: Option<&Path>, work_root: &Path) -> HttpsStatus {
+    let mut status = work_status(work_root);
+    let root = match resolve_root(xampp_root) {
+        Ok(r) => r,
+        Err(e) => {
+            status.error = Some(e.to_string());
+            return status;
+        }
+    };
+    install_status(status, &root, work_root)
+}
+
+/// What the work folder alone says, when the install can't be used (moved,
+/// removed, or no longer selected): enough for a pending trust cleanup,
+/// which needs no install. `reason` says why the install is missing.
+pub fn status_without_install(work_root: &Path, reason: String) -> HttpsStatus {
+    let mut status = work_status(work_root);
+    status.error = Some(reason);
+    status
+}
+
+fn work_status(work_root: &Path) -> HttpsStatus {
     let state = load_state(work_root);
     let mut status = HttpsStatus {
         xampp_root: None,
@@ -318,13 +339,11 @@ pub fn status(xampp_root: Option<&Path>, work_root: &Path) -> HttpsStatus {
             Err(e) => status.trust_check_error = Some(e.to_string()),
         }
     }
-    let root = match resolve_root(xampp_root) {
-        Ok(r) => r,
-        Err(e) => {
-            status.error = Some(e.to_string());
-            return status;
-        }
-    };
+    status
+}
+
+fn install_status(mut status: HttpsStatus, root: &Path, work_root: &Path) -> HttpsStatus {
+    let root = root.to_path_buf();
     status.test_instance = InstanceApache::for_root(&root).is_some();
     status.blockers = blockers(&root);
     let vhosts = match https_port_of(&root).and_then(|port| Ok((port, all_vhosts(&root)?))) {
@@ -1103,12 +1122,23 @@ fn check_served(port: u16, authority_der: &[u8], name: &str) -> Result<()> {
         })
 }
 
+/// What [`trust`] did: the current authority is trusted.
+#[derive(Debug, Clone, Serialize)]
+pub struct TrustReport {
+    pub state: HttpsState,
+    /// Why an earlier authority from this tool is still trusted, if one is.
+    pub old_authority_error: Option<String>,
+}
+
 /// Asks Windows again to trust the current certificate (after the answer
 /// was No, or for another scope).
 /// Trusts the current authority. Removing earlier authorities is a separate
 /// result: Err only when the current one couldn't be trusted.
-pub fn trust(work_root: &Path, scope: TrustScope) -> Result<HttpsState> {
-    trust_reporting_cleanup(work_root, scope).map(|(state, _)| state)
+pub fn trust(work_root: &Path, scope: TrustScope) -> Result<TrustReport> {
+    trust_reporting_cleanup(work_root, scope).map(|(state, old_authority_error)| TrustReport {
+        state,
+        old_authority_error,
+    })
 }
 
 /// [`trust`], plus why an earlier authority is still trusted, if one is.
@@ -1419,6 +1449,114 @@ fn same_dir(a: &Path, b: &Path) -> bool {
     }
 }
 
+/// Where `remove` moves the certificate folder while it checks that Apache's
+/// restored configuration no longer needs it.
+fn cert_aside_dir(root: &Path) -> PathBuf {
+    root.join("apache")
+        .join("conf")
+        .join(format!("{CERT_DIR}-removing"))
+}
+
+/// Takes the certificate folder out of Apache's reach (same volume, so a
+/// rename) without deleting it yet.
+fn set_certificates_aside(root: &Path) -> Result<()> {
+    let aside = cert_aside_dir(root);
+    // A leftover from an earlier removal that was already completed.
+    match std::fs::remove_dir_all(&aside) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        result => result?,
+    }
+    match std::fs::rename(cert_dir(root), &aside) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        result => Ok(result?),
+    }
+}
+
+/// Undoes [`set_certificates_aside`] (a refused or failed removal, or one
+/// interrupted before it was committed). Files already back in the
+/// certificate folder are kept; the snapshot restore rewrites them anyway.
+pub(crate) fn put_certificates_back(root: &Path) -> Result<()> {
+    let aside = cert_aside_dir(root);
+    if !aside.try_exists()? {
+        return Ok(());
+    }
+    let dir = cert_dir(root);
+    if !dir.try_exists()? {
+        std::fs::rename(&aside, &dir)?;
+        return Ok(());
+    }
+    for entry in std::fs::read_dir(&aside)? {
+        let entry = entry?;
+        let target = dir.join(entry.file_name());
+        if !target.try_exists()? {
+            std::fs::rename(entry.path(), target)?;
+        }
+    }
+    std::fs::remove_dir_all(&aside)?;
+    Ok(())
+}
+
+/// The install side of `remove`, as one local-config transaction: restores
+/// the marked lines and sets the certificate folder aside, so Apache's own
+/// check covers every config it loads (Includes in any file or folder). The
+/// folder is deleted only once Apache has restarted without it; otherwise
+/// the rollback puts it and the lines back.
+fn remove_install_files(
+    root: &Path,
+    work_root: &Path,
+    hosts_file: &Path,
+    state: &mut HttpsState,
+    control: &dyn ApacheControl,
+) -> Result<usize> {
+    let crt = config_path(root, SERVER_CRT);
+    let key = config_path(root, SERVER_KEY);
+    let conf_files: Vec<PathBuf> = apache_conf::SSL_CONFIGS
+        .iter()
+        .map(|rel| root.join("apache").join("conf").join(rel))
+        .filter(|p| p.is_file())
+        .collect();
+    let transaction = crate::local_config::Transaction::begin_without_hosts(
+        root, work_root, hosts_file, control,
+    )?;
+    let mut restored_lines = 0;
+    let result = (|| -> Result<()> {
+        for path in &conf_files {
+            let (text, n) = apache_conf::restore(&std::fs::read_to_string(path)?, &crt, &key);
+            if n > 0 {
+                crate::safety_io::atomic_write(path, text.as_bytes())?;
+                restored_lines += n;
+            }
+        }
+        set_certificates_aside(root)?;
+        crate::jobs::report_progress("Checking Apache's configuration");
+        control.config_test().map_err(|e| {
+            MigrateError::GateBlocked(format!(
+                "Apache's configuration still uses the certificate in {} once this tool's lines are restored \
+                 (probably in an included file). Point those lines at another certificate or delete them, then \
+                 remove again. Apache's check: {e}",
+                cert_dir(root).display()
+            ))
+        })?;
+        crate::jobs::report_progress(&format!("Restarting {}", control.describe()));
+        control.stop()?;
+        control.start()?;
+        match std::fs::remove_dir_all(cert_aside_dir(root)) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            result => result?,
+        }
+        state.removal_pending = true;
+        save_state(work_root, state)?;
+        transaction.commit()
+    })();
+    if let Err(e) = result {
+        return Err(crate::local_config::failed_change(
+            e,
+            transaction.rollback(control),
+        ));
+    }
+    Ok(restored_lines)
+}
+
 /// Puts the config lines back, restarts Apache, removes the authority from
 /// Windows and deletes the certificate files.
 pub fn remove(
@@ -1473,8 +1611,9 @@ pub fn remove(
     let mut restored_lines = 0;
     if !state.removal_pending {
         // Before anything changes: once the marked lines are restored, nothing
-        // else in Apache's config may still name the files about to be deleted
-        // (httpd -t passes while they exist; the next restart wouldn't).
+        // else under apache\conf may still name the files about to be deleted.
+        // Configs elsewhere (any Include) are caught by Apache's own check
+        // with the folder set aside, in remove_install_files.
         let restored: Vec<(PathBuf, String)> = conf_files
             .iter()
             .map(|path| {
@@ -1485,39 +1624,8 @@ pub fn remove(
             })
             .collect::<Result<_>>()?;
         ensure_no_unmarked_certificate_references(&root, &restored)?;
-        let transaction = crate::local_config::Transaction::begin_without_hosts(
-            &root,
-            work_root,
-            &hosts_file,
-            control.as_ref(),
-        )?;
-        let result = (|| -> Result<()> {
-            for path in &conf_files {
-                let (text, n) = apache_conf::restore(&std::fs::read_to_string(path)?, &crt, &key);
-                if n > 0 {
-                    crate::safety_io::atomic_write(path, text.as_bytes())?;
-                    restored_lines += n;
-                }
-            }
-            crate::jobs::report_progress("Checking Apache's configuration");
-            control.config_test()?;
-            crate::jobs::report_progress(&format!("Restarting {}", control.describe()));
-            control.stop()?;
-            control.start()?;
-            match std::fs::remove_dir_all(cert_dir(&root)) {
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                result => result?,
-            }
-            state.removal_pending = true;
-            save_state(work_root, &state)?;
-            transaction.commit()
-        })();
-        if let Err(e) = result {
-            return Err(crate::local_config::failed_change(
-                e,
-                transaction.rollback(control.as_ref()),
-            ));
-        }
+        restored_lines =
+            remove_install_files(&root, work_root, &hosts_file, &mut state, control.as_ref())?;
     }
     let (untrusted, trust_error, archived) =
         match finish_removal(work_root, &mut state, |scope, der| {
@@ -1610,6 +1718,239 @@ mod tests {
         std::fs::write(cert_dir(&root).join("openssl.conf"), format!("x={crt}\n")).unwrap();
         ensure_no_unmarked_certificate_references(&root, &restored).unwrap();
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// `httpd -t` as far as certificates go: every loaded config's
+    /// SSLCertificate(Key)File must exist. Tracks stops and starts.
+    #[derive(Default)]
+    struct CertCheckingApache {
+        root: PathBuf,
+        loaded: Vec<PathBuf>,
+        stops: std::cell::Cell<usize>,
+        starts: std::cell::Cell<usize>,
+        fail_start: std::cell::Cell<bool>,
+    }
+    impl ApacheControl for CertCheckingApache {
+        fn stop(&self) -> Result<()> {
+            self.stops.set(self.stops.get() + 1);
+            Ok(())
+        }
+        fn start(&self) -> Result<()> {
+            if self.fail_start.get() {
+                return Err(MigrateError::Other("injected start failure".into()));
+            }
+            self.starts.set(self.starts.get() + 1);
+            Ok(())
+        }
+        fn running(&self) -> Result<bool> {
+            Ok(true)
+        }
+        fn config_test(&self) -> Result<()> {
+            for file in &self.loaded {
+                let Ok(text) = std::fs::read_to_string(file) else {
+                    continue;
+                };
+                for line in text.lines() {
+                    let mut words = line.split_whitespace();
+                    let directive = words.next().unwrap_or_default().to_ascii_lowercase();
+                    if directive != "sslcertificatefile" && directive != "sslcertificatekeyfile" {
+                        continue;
+                    }
+                    let value = words.next().unwrap_or_default().trim_matches('"');
+                    if !resolve_config_path(&self.root, value).is_file() {
+                        return Err(MigrateError::Other(format!(
+                            "{directive}: file '{value}' does not exist or is empty"
+                        )));
+                    }
+                }
+            }
+            Ok(())
+        }
+        fn describe(&self) -> String {
+            "fixture Apache".into()
+        }
+    }
+
+    struct RemovalFixture {
+        base: PathBuf,
+        root: PathBuf,
+        work: PathBuf,
+        hosts: PathBuf,
+        state: HttpsState,
+        /// An unmarked config Apache loads, which also uses the certificate.
+        user: PathBuf,
+    }
+    impl RemovalFixture {
+        /// An install whose httpd-ssl.conf this tool pointed at its
+        /// certificate, plus an unmarked user config that also uses it.
+        fn new(user_config: impl FnOnce(&Path, &Path) -> PathBuf) -> Self {
+            let base =
+                std::env::temp_dir().join(format!("https-remove-{:016x}", rand::random::<u64>()));
+            let root = base.join("xampp");
+            let user_config = &user_config(&base, &root);
+            let work = base.join("work");
+            let hosts = base.join("hosts");
+            std::fs::create_dir_all(root.join("apache/conf/extra")).unwrap();
+            std::fs::create_dir_all(cert_dir(&root)).unwrap();
+            std::fs::create_dir_all(&work).unwrap();
+            for file in [SERVER_CRT, SERVER_KEY, CA_CRT] {
+                std::fs::write(cert_dir(&root).join(file), file).unwrap();
+            }
+            let (crt, key) = certificate_files(&root);
+            use apache_conf::WAS_MARKER;
+            std::fs::create_dir_all(root.join("apache/conf/ssl.crt")).unwrap();
+            std::fs::create_dir_all(root.join("apache/conf/ssl.key")).unwrap();
+            std::fs::write(root.join("apache/conf/ssl.crt/server.crt"), "vendor").unwrap();
+            std::fs::write(root.join("apache/conf/ssl.key/server.key"), "vendor").unwrap();
+            std::fs::write(
+                root.join("apache/conf/extra/httpd-ssl.conf"),
+                format!(
+                    "{WAS_MARKER}SSLCertificateFile \"conf/ssl.crt/server.crt\"\nSSLCertificateFile \"{crt}\"\n\
+                     {WAS_MARKER}SSLCertificateKeyFile \"conf/ssl.key/server.key\"\nSSLCertificateKeyFile \"{key}\"\n"
+                ),
+            )
+            .unwrap();
+            std::fs::write(root.join("apache/conf/httpd.conf"), "Listen 80\n").unwrap();
+            std::fs::create_dir_all(user_config.parent().unwrap()).unwrap();
+            std::fs::write(
+                user_config,
+                format!("<VirtualHost *:443>\nSSLCertificateFile \"{crt}\"\nSSLCertificateKeyFile \"{key}\"\n</VirtualHost>\n"),
+            )
+            .unwrap();
+            let (authority_der, _) = fixture_authority();
+            let state = HttpsState {
+                xampp_root: root.clone(),
+                names: vec!["localhost".into()],
+                scope: TrustScope::CurrentUser,
+                trusted: true,
+                https_port: 443,
+                authority_der,
+                authority_sha256: "fixture".into(),
+                server_sha256: "fixture".into(),
+                not_after: Utc::now(),
+                applied_at: Utc::now(),
+                removal_pending: false,
+                retired_authorities: vec![],
+            };
+            save_state(&work, &state).unwrap();
+            Self {
+                base,
+                root,
+                work,
+                hosts,
+                state,
+                user: user_config.to_owned(),
+            }
+        }
+        fn apache(&self) -> CertCheckingApache {
+            CertCheckingApache {
+                root: self.root.clone(),
+                loaded: vec![
+                    self.root.join("apache/conf/httpd.conf"),
+                    self.root.join("apache/conf/extra/httpd-ssl.conf"),
+                    self.user.clone(),
+                ],
+                ..Default::default()
+            }
+        }
+        fn certificates_intact(&self) -> bool {
+            [SERVER_CRT, SERVER_KEY, CA_CRT].iter().all(|f| {
+                std::fs::read_to_string(cert_dir(&self.root).join(f)).is_ok_and(|t| t == *f)
+            }) && !cert_aside_dir(&self.root).exists()
+        }
+    }
+    impl Drop for RemovalFixture {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.base);
+        }
+    }
+
+    #[test]
+    fn removal_keeps_certificates_an_included_config_outside_the_scan_still_uses() {
+        let places: [fn(&Path, &Path) -> PathBuf; 2] = [
+            // Not `.conf`, under apache\conf: the file scan skips it.
+            |_, root| root.join("apache/conf/extra/custom-tls.inc"),
+            // Included from outside the install.
+            |base, _| base.join("project-config/tls.conf"),
+        ];
+        for place in places {
+            let f = RemovalFixture::new(place);
+            let ssl = f.root.join("apache/conf/extra/httpd-ssl.conf");
+            let ssl_before = std::fs::read_to_string(&ssl).unwrap();
+            let restored = vec![(
+                ssl.clone(),
+                apache_conf::restore(
+                    &ssl_before,
+                    &certificate_files(&f.root).0,
+                    &certificate_files(&f.root).1,
+                )
+                .0,
+            )];
+            // The file scan can't see it...
+            ensure_no_unmarked_certificate_references(&f.root, &restored).unwrap();
+            // ...but Apache's own check, with the folder set aside, does.
+            let apache = f.apache();
+            let mut state = f.state.clone();
+            let refused = remove_install_files(&f.root, &f.work, &f.hosts, &mut state, &apache)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                refused.contains("still uses the certificate") && refused.contains("were restored"),
+                "{refused}"
+            );
+            assert_eq!(apache.stops.get(), 1, "only the rollback's restart");
+            assert!(f.certificates_intact(), "{}", f.user.display());
+            assert_eq!(std::fs::read_to_string(&ssl).unwrap(), ssl_before);
+            assert!(!crate::local_config::pending(&f.work));
+            assert!(!checked_state(&f.work).unwrap().unwrap().removal_pending);
+        }
+    }
+
+    #[test]
+    fn removal_deletes_the_certificates_only_after_apache_restarts_without_them() {
+        let f = RemovalFixture::new(|_, root| root.join("apache/conf/extra/custom-tls.inc"));
+        // The user's config points at XAMPP's own certificate instead.
+        std::fs::write(&f.user, "SSLCertificateFile \"conf/ssl.crt/server.crt\"\n").unwrap();
+        // A start failure: rolled back, certificates and lines put back.
+        let apache = f.apache();
+        apache.fail_start.set(true);
+        let mut state = f.state.clone();
+        assert!(remove_install_files(&f.root, &f.work, &f.hosts, &mut state, &apache).is_err());
+        assert!(f.certificates_intact());
+        assert!(!crate::local_config::pending(&f.work));
+        // Success: lines restored, folder gone, trust removal recorded.
+        let apache = f.apache();
+        let mut state = f.state.clone();
+        let restored =
+            remove_install_files(&f.root, &f.work, &f.hosts, &mut state, &apache).unwrap();
+        assert_eq!(restored, 2);
+        assert!(!cert_dir(&f.root).exists() && !cert_aside_dir(&f.root).exists());
+        assert!(checked_state(&f.work).unwrap().unwrap().removal_pending);
+        assert!(!crate::local_config::pending(&f.work));
+        assert_eq!(apache.starts.get(), 1);
+    }
+
+    #[test]
+    fn an_interrupted_removal_gets_its_certificates_back_at_recovery() {
+        let f = RemovalFixture::new(|_, root| root.join("apache/conf/extra/custom-tls.inc"));
+        let apache = f.apache();
+        for partly_written_back in [false, true] {
+            let transaction = crate::local_config::Transaction::begin_without_hosts(
+                &f.root, &f.work, &f.hosts, &apache,
+            )
+            .unwrap();
+            set_certificates_aside(&f.root).unwrap();
+            assert!(!cert_dir(&f.root).exists() && cert_aside_dir(&f.root).is_dir());
+            if partly_written_back {
+                std::fs::create_dir_all(cert_dir(&f.root)).unwrap();
+                std::fs::write(cert_dir(&f.root).join(SERVER_CRT), SERVER_CRT).unwrap();
+            }
+            drop(transaction); // The process dies here.
+            assert!(
+                crate::local_config::restore_pending(&f.root, &f.work, &f.hosts, &apache).unwrap()
+            );
+            assert!(f.certificates_intact());
+        }
     }
 
     #[test]

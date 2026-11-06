@@ -171,7 +171,14 @@ impl ProductionBackup {
             let snapshot_name = format!("file-{i:04}");
             if let Some(ref b) = bytes {
                 let snap = snapshot_dir.join(&snapshot_name);
-                safety_io::atomic_write(&snap, b).map_err(MigrateError::from)?;
+                // A copy of a private key is as secret as the key: never
+                // with the work folder's inherited permissions.
+                if crate::local_https::is_private_key(path) {
+                    safety_io::atomic_write_private(&snap, b)
+                } else {
+                    safety_io::atomic_write(&snap, b)
+                }
+                .map_err(MigrateError::from)?;
             }
             manifest_files.push(SnapshotFile {
                 original: path.to_path_buf(),
@@ -268,6 +275,42 @@ mod tests {
         backup.restore().unwrap();
         assert_eq!(std::fs::read(&file).unwrap(), b"before");
         let _ = std::fs::remove_dir_all(&work);
+    }
+
+    /// Audit 2026-11-07 (HTTPS7-4): the snapshot of Local HTTPS's private
+    /// key was written with the work folder's inherited permissions.
+    #[cfg(windows)]
+    #[test]
+    fn a_private_key_snapshot_is_readable_only_by_admins_and_this_account() {
+        let base = std::env::temp_dir().join(format!(
+            "xampp-prod-backup-key-{:016x}",
+            rand::random::<u64>()
+        ));
+        let certs = base
+            .join("xampp/apache/conf")
+            .join(crate::local_https::CERT_DIR);
+        let key = certs.join("server.key");
+        let crt = certs.join("server.crt");
+        std::fs::create_dir_all(&certs).unwrap();
+        std::fs::write(&key, b"fake key").unwrap();
+        std::fs::write(&crt, b"fake certificate").unwrap();
+        let backup = ProductionBackup::take(&base.join("work"), "test", &[&key, &crt]).unwrap();
+        let sddl = |i: usize| {
+            crate::safety_io::tests::dacl_sddl(&backup.directory().join(format!("file-{i:04}")))
+        };
+        let key_copy = sddl(0);
+        assert!(
+            key_copy.starts_with("D:P"),
+            "inheritance removed: {key_copy}"
+        );
+        for broad in [";;;AU)", ";;;BU)", ";;;WD)", ";;;IU)"] {
+            assert!(!key_copy.contains(broad), "{broad} in {key_copy}");
+        }
+        assert!(!sddl(1).starts_with("D:P"), "the certificate is public");
+        std::fs::write(&key, b"changed").unwrap();
+        backup.restore().unwrap();
+        assert_eq!(std::fs::read(&key).unwrap(), b"fake key");
+        std::fs::remove_dir_all(base).unwrap();
     }
 
     #[test]

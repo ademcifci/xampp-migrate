@@ -20,6 +20,9 @@ struct Intent {
     schema_version: u32,
     root: PathBuf,
     snapshot: PathBuf,
+    /// The files are already restored; only Apache's restart is left.
+    #[serde(default)]
+    restart_pending: bool,
 }
 
 pub fn pending(work: &Path) -> bool {
@@ -81,24 +84,74 @@ fn check_baseline(control: &dyn ApacheControl) -> Result<()> {
 }
 
 /// Puts the saved files back (Apache and state first, hosts last, every
-/// file attempted), then closes the recovery record, then restarts Apache.
-/// A file that can't be restored keeps the record; a restart that fails
-/// after the files are back is reported on its own.
+/// file attempted), records that only the restart is left, restarts Apache,
+/// then closes the recovery record. A file that can't be restored keeps the
+/// record; a restart that fails after the files are back is reported on its
+/// own (the operator starts Apache) and closes it. A process that dies
+/// before either leaves the restart recorded for the next launch's recovery.
+/// `owner`: the record is this transaction's (not an enclosing one's).
 fn restore_and_close(
     backup: &ProductionBackup,
     root: &Path,
     work: &Path,
     hosts: &Path,
     control: &dyn ApacheControl,
-    close: impl FnOnce() -> Result<()>,
+    owner: bool,
 ) -> Result<()> {
+    // An HTTPS removal sets the certificate folder aside before its check.
+    crate::local_https::put_certificates_back(root).map_err(still_pending)?;
     backup
         .restore_configuration(hosts, root, work)
         .map_err(still_pending)?;
-    close().map_err(still_pending)?;
-    control.config_test().map_err(restored_but_not_restarted)?;
-    control.stop().map_err(restored_but_not_restarted)?;
-    control.start().map_err(restored_but_not_restarted)
+    if owner {
+        mark_restart_pending(work).map_err(still_pending)?;
+    }
+    let restarted = (|| {
+        control.config_test()?;
+        control.stop()?;
+        control.start()
+    })();
+    restarted_then_close(work, restarted, owner)
+}
+
+/// Recovery of a change whose files were restored but whose restart may not
+/// have happened: Apache is stopped if it runs, then started.
+fn restart_and_close(work: &Path, control: &dyn ApacheControl) -> Result<()> {
+    let restarted = (|| {
+        control.config_test()?;
+        if control.running()? {
+            control.stop()?;
+        }
+        control.start()
+    })();
+    restarted_then_close(work, restarted, true)
+}
+
+fn restarted_then_close(work: &Path, restarted: Result<()>, owner: bool) -> Result<()> {
+    let closed = if owner { close(work) } else { Ok(()) };
+    match (restarted, closed) {
+        (Ok(()), Ok(())) => Ok(()),
+        (Ok(()), Err(e)) => Err(still_pending(e)),
+        (Err(e), Ok(())) => Err(restored_but_not_restarted(e)),
+        (Err(e), Err(c)) => Err(MigrateError::GateBlocked(format!(
+            "{}; the recovery record couldn't be closed ({c}), so retrying restarts Apache again",
+            restored_but_not_restarted(e)
+        ))),
+    }
+}
+
+fn mark_restart_pending(work: &Path) -> Result<()> {
+    let mut intent: Intent = serde_json::from_slice(&std::fs::read(work.join(PENDING))?)?;
+    intent.restart_pending = true;
+    crate::safety_io::atomic_write(&work.join(PENDING), &serde_json::to_vec_pretty(&intent)?)?;
+    Ok(())
+}
+
+/// The change is over: its record and snapshots go.
+fn close(work: &Path) -> Result<()> {
+    std::fs::remove_file(work.join(PENDING))?;
+    prune_snapshots_logged(work);
+    Ok(())
 }
 
 pub fn paths(root: &Path, work: &Path, hosts: &Path) -> Vec<PathBuf> {
@@ -179,6 +232,7 @@ impl Transaction {
                 schema_version: 1,
                 root: crate::safety_io::normalized(root)?,
                 snapshot: backup.directory().to_owned(),
+                restart_pending: false,
             };
             crate::safety_io::atomic_write(
                 &work.join(PENDING),
@@ -197,8 +251,7 @@ impl Transaction {
 
     pub fn commit(&self) -> Result<()> {
         if self.owner {
-            std::fs::remove_file(self.work.join(PENDING))?;
-            prune_snapshots_logged(&self.work);
+            close(&self.work)?;
         }
         Ok(())
     }
@@ -210,7 +263,7 @@ impl Transaction {
             &self.work,
             &self.hosts,
             control,
-            || self.commit(),
+            self.owner,
         )
     }
 }
@@ -274,12 +327,12 @@ pub fn restore_pending(
                 .into(),
         ));
     }
+    if intent.restart_pending {
+        restart_and_close(work, control)?;
+        return Ok(true);
+    }
     let backup = ProductionBackup::load(&snapshot, &paths(root, work, hosts))?;
-    restore_and_close(&backup, root, work, hosts, control, || {
-        std::fs::remove_file(work.join(PENDING))?;
-        prune_snapshots_logged(work);
-        Ok(())
-    })?;
+    restore_and_close(&backup, root, work, hosts, control, true)?;
     Ok(true)
 }
 
@@ -345,6 +398,8 @@ mod tests {
         fail: Cell<bool>,
         stopped: Cell<bool>,
         broken_config: Cell<bool>,
+        /// The process dies once Apache is stopped, before it starts again.
+        die_before_start: Cell<bool>,
     }
     impl ApacheControl for Apache {
         fn running(&self) -> Result<bool> {
@@ -357,13 +412,18 @@ mod tests {
             Ok(())
         }
         fn stop(&self) -> Result<()> {
+            self.stopped.set(true);
             Ok(())
         }
         fn start(&self) -> Result<()> {
+            if self.die_before_start.get() {
+                panic!("simulated process death between stop and start");
+            }
             if self.fail.get() {
                 return Err(MigrateError::Other("injected restart failure".into()));
             }
             self.starts.set(self.starts.get() + 1);
+            self.stopped.set(false);
             Ok(())
         }
         fn describe(&self) -> String {
@@ -553,6 +613,68 @@ mod tests {
         assert!(!std::fs::read_to_string(&f.hosts)
             .unwrap()
             .contains("new.test"));
+    }
+
+    #[test]
+    fn a_process_dying_between_rollback_stop_and_start_leaves_the_restart_recorded() {
+        let f = Fixture::new();
+        let dying = Apache::default();
+        let transaction = Transaction::begin(&f.root, &f.work, &f.hosts, &dying).unwrap();
+        std::fs::write(f.root.join("apache/conf/httpd.conf"), "new Apache").unwrap();
+        dying.die_before_start.set(true);
+        let died = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = transaction.rollback(&dying);
+        }));
+        assert!(died.is_err());
+        drop(transaction);
+        assert!(dying.stopped.get(), "Apache was left stopped");
+        assert!(pending(&f.work), "the restart is still owed");
+        assert_eq!(
+            std::fs::read_to_string(f.root.join("apache/conf/httpd.conf")).unwrap(),
+            "old Apache"
+        );
+        // The next launch: files already restored, so only Apache restarts,
+        // whether or not it is running by then.
+        let apache = Apache::default();
+        apache.stopped.set(true);
+        std::fs::write(f.root.join("apache/conf/httpd.conf"), "edited since").unwrap();
+        assert!(restore_pending(&f.root, &f.work, &f.hosts, &apache).unwrap());
+        assert_eq!(apache.starts.get(), 1);
+        assert!(!apache.stopped.get());
+        assert!(!pending(&f.work));
+        assert_eq!(
+            std::fs::read_to_string(f.root.join("apache/conf/httpd.conf")).unwrap(),
+            "edited since",
+            "restored files aren't restored again"
+        );
+    }
+
+    #[test]
+    fn a_process_dying_during_launch_recovery_restart_is_recovered_again() {
+        let f = Fixture::new();
+        drop(Transaction::begin(&f.root, &f.work, &f.hosts, &Apache::default()).unwrap());
+        std::fs::write(f.root.join("apache/conf/httpd.conf"), "new Apache").unwrap();
+        let dying = Apache::default();
+        dying.die_before_start.set(true);
+        let died = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = restore_pending(&f.root, &f.work, &f.hosts, &dying);
+        }));
+        assert!(died.is_err());
+        assert!(pending(&f.work));
+        // A handled failure hands the restart to the operator and closes it.
+        let failing = Apache {
+            fail: Cell::new(true),
+            ..Apache::default()
+        };
+        let error = recover(&f.root, &f.work, &f.hosts, &failing)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("Apache didn't restart"), "{error}");
+        assert!(!pending(&f.work));
+        assert_eq!(
+            std::fs::read_to_string(f.root.join("apache/conf/httpd.conf")).unwrap(),
+            "old Apache"
+        );
     }
 
     #[test]
