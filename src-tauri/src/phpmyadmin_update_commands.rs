@@ -200,10 +200,27 @@ pub async fn phpmyadmin_rollback(app: AppHandle, state: State<'_, AppState>, typ
 pub async fn phpmyadmin_finalize(app: AppHandle, state: State<'_, AppState>, typed_path: String, delete_old: bool) -> Result<switch::FinalizeReport, String> {
     let root = parts_root(&state)?;
     let work = state.work_root();
-    let allow_writes = component_allow_production_writes_typed(&state, &work, &typed_path)?;
+    // Only deleting the retained copy needs the folder typed and writes
+    // authorized; finalizing and keeping it changes nothing in production.
+    let allow_writes = finalize_authorization(delete_old, || component_allow_production_writes_typed(&state, &work, &typed_path))?;
     run_job(app, &state, move || {
         switch::finalize(&root, &work, &typed_path, allow_writes, delete_old).map_err(|e| e.to_string())
     }).await
+}
+
+fn finalize_authorization(delete_old: bool, authorize: impl FnOnce() -> Result<bool, String>) -> Result<bool, String> {
+    if delete_old { authorize() } else { Ok(false) }
+}
+
+#[cfg(test)]
+mod finalize_tests {
+    #[test]
+    fn keeping_the_retained_copy_needs_no_typed_folder() {
+        let refused = || Err::<bool, String>("the typed folder doesn't match the XAMPP folder".into());
+        assert_eq!(super::finalize_authorization(false, refused), Ok(false), "keep: never asks");
+        assert!(super::finalize_authorization(true, refused).is_err(), "delete: still checked");
+        assert_eq!(super::finalize_authorization(true, || Ok(true)), Ok(true));
+    }
 }
 
 #[tauri::command]
