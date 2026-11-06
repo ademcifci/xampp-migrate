@@ -416,3 +416,41 @@ fn pins_go_under_mysqld_and_options_are_set_once() {
         Some("127.0.0.1")
     );
 }
+
+#[test]
+fn the_rehearsal_port_is_set_for_the_server_even_when_my_ini_names_none() {
+    for source in [
+        "[mysqld]\ndatadir=\"D:/xampp/mysql/data\"\n",
+        "[client]\nport=3306\n\n[mysqld]\ndatadir=\"D:/xampp/mysql/data\"\n",
+        "[client]\nport=3306\n",
+    ] {
+        let out = retarget(
+            source,
+            Path::new(r"D:\xampp"),
+            &Target {
+                mysql_dir: Path::new(r"D:\work\new"),
+                data_dir: Path::new(r"D:\work\rehearsal\data"),
+                tmp_dir: Path::new(r"D:\work\tmp"),
+                port: 3307,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            server_option(&out, "port").as_deref(),
+            Some("3307"),
+            "{source:?} -> {out}"
+        );
+        assert_eq!(
+            with_groups(&out)
+                .into_iter()
+                .filter(|(server, l)| *server && option_name(l).as_deref() == Some("port"))
+                .count(),
+            1,
+            "{out}"
+        );
+        assert!(
+            !out.contains("3306"),
+            "client tools reach the copy too: {out}"
+        );
+    }
+}

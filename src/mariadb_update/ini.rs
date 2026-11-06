@@ -96,7 +96,10 @@ pub fn retarget(text: &str, install_root: &Path, target: &Target) -> Result<Stri
     let mut out = lines.join("\n");
     out.push('\n');
     out = set_server_option(&out, "datadir", &format!("\"{}\"", fwd(target.data_dir)));
+    // Client groups follow the server; the server group always gets its own
+    // line, because a my.ini without one would leave the copy on 3306.
     out = set_option_everywhere(&out, "port", &target.port.to_string());
+    out = set_server_option(&out, "port", &target.port.to_string());
     out = set_server_option(&out, "bind-address", "127.0.0.1");
     out = set_server_option(&out, "skip-slave-start", "1");
     out = set_server_option(&out, "event-scheduler", "OFF");
