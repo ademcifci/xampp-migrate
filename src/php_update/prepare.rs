@@ -1216,6 +1216,20 @@ fn run_test_server(httpd: &Path, env: &inventory::ProbeEnv, conf: &Path) -> Test
     }
 }
 
+/// A preparation the test web server never tried: never ready for a real
+/// install (L contract), only a warning for a test instance.
+fn untested_preparation(test_instance: bool) -> (FindingLevel, &'static str) {
+    if test_instance {
+        (FindingLevel::Warning, "The test web server wasn't run, so PHP hasn't been tried under Apache.")
+    } else {
+        (
+            FindingLevel::Blocker,
+            "The test web server wasn't run, so PHP hasn't been tried under Apache; prepare again with the test \
+             server to switch a real install.",
+        )
+    }
+}
+
 fn findings(
     r: &PhpPrepareReport,
     release: &PhpRelease,
@@ -1326,10 +1340,10 @@ fn findings(
             ),
         ),
         None if ran_test_server => {}
-        None => add(
-            FindingLevel::Warning,
-            "The test web server wasn't run, so PHP hasn't been tried under Apache.".into(),
-        ),
+        None => {
+            let (level, message) = untested_preparation(crate::php_update::test_instance::load(root).is_some());
+            add(level, message.into());
+        }
     }
 
     if !r.apache_extensions_lost.is_empty() {
@@ -1444,6 +1458,12 @@ fn findings(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_untested_preparation_is_never_ready_for_a_real_install() {
+        assert!(matches!(untested_preparation(false).0, FindingLevel::Blocker));
+        assert!(matches!(untested_preparation(true).0, FindingLevel::Warning));
+    }
 
     #[test]
     fn carries_xampp_extras_and_leaves_old_build_files() {
