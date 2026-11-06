@@ -3138,8 +3138,17 @@ async function testHttps(browser) {
   await page.waitForTimeout(200);
   check("added name listed and ticked", await page.isChecked("#https-names input[value='app.localhost']"));
   check("preview asked again with it", (await last("https_plan")).args.names.includes("app.localhost"));
+  const hintFor = (name) => page.evaluate((n) => {
+    const input = document.querySelector(`#https-names input[value='${n}']`);
+    return document.getElementById(input.getAttribute("aria-describedby")).textContent;
+  }, name);
+  check("a typed local name gets no real-site warning", !(await hintFor("app.localhost")).includes("real website"));
+  await page.fill("#https-add-name", "shop.example.com");
+  await page.press("#https-add-name", "Enter");
+  await page.waitForTimeout(200);
+  check("a typed name that isn't proven local keeps the real-site warning", (await hintFor("shop.example.com")).includes("Could be a real website's name"));
 
-  for (const n of ["localhost", "127.0.0.1", "::1", "mysite.test", "app.localhost"]) await page.uncheck(`#https-names input[value='${n}']`);
+  for (const n of ["localhost", "127.0.0.1", "::1", "mysite.test", "app.localhost", "shop.example.com"]) await page.uncheck(`#https-names input[value='${n}']`);
   await page.waitForTimeout(200);
   check("no names: asks for one", (await page.textContent("#https-preview-status")) === "Tick at least one name.");
   check("no names: no Next", await page.isHidden("#https-to-confirm"));

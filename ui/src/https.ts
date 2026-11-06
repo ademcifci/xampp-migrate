@@ -104,6 +104,17 @@ const $ = (id: string) => document.getElementById(id)!;
 const button = (id: string) => $(id) as HTMLButtonElement;
 const field = (id: string) => $(id) as HTMLInputElement;
 
+/** Same rule as the backend's `is_local_name`: names that can only mean
+ *  this computer or a private network. A name typed here is only local if
+ *  it passes, so a real site's name keeps its warning (HTTPS #18). */
+export function isLocalName(name: string): boolean {
+  if (name === "::1" || /^127(\.\d{1,3}){3}$/.test(name)) return true;
+  const host = name.startsWith("*.") ? name.slice(2) : name;
+  if (!host.includes(".")) return /^[a-z0-9-]+$/i.test(host);
+  return ["localhost", "test", "local", "lan", "internal", "home.arpa", "invalid"]
+    .some((tld) => host === tld || host.endsWith(`.${tld}`));
+}
+
 /** Same comparison as the backend's confirm_typed_root. */
 function normalizePath(raw: string): string {
   return raw.trim().replace(/^"+|"+$/g, "").replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
@@ -344,7 +355,7 @@ export function initHttps(host: HttpsHost): Https {
       checked: kept.get(n.name) ?? (st ? previously.has(n.name) : n.local),
     }));
     for (const n of st?.names ?? []) {
-      if (!offered.some((o) => o.name === n)) offered.push({ name: n, local: true, source: "this app's certificate", checked: true });
+      if (!offered.some((o) => o.name === n)) offered.push({ name: n, local: isLocalName(n), source: "this app's certificate", checked: true });
     }
     for (const n of names) {
       if (!offered.some((o) => o.name === n.name)) offered.push(n);
@@ -392,7 +403,7 @@ export function initHttps(host: HttpsHost): Https {
     }
     const existing = names.find((n) => n.name === raw);
     if (existing) existing.checked = true;
-    else names.push({ name: raw, local: true, source: "added by you", checked: true });
+    else names.push({ name: raw, local: isLocalName(raw), source: "added by you", checked: true });
     field("https-add-name").value = "";
     renderNames();
     void refreshPlan();
