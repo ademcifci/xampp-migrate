@@ -938,22 +938,8 @@ fn run_promote_tree(
                 .into(),
         ));
     }
-    if session.health_baseline_weak {
-        if !session.health_baseline_db_ok {
-            return Err(MigrateError::GateBlocked(
-                "the health baseline had no working site URLs and MariaDB was not responding; \
-                 fix production or capture a new baseline before promoting"
-                    .into(),
-            ));
-        }
-        if !session.weak_baseline_acknowledged {
-            return Err(MigrateError::GateBlocked(
-                "the health baseline had no working site URLs; acknowledge the weak baseline \
-                 (GUI: Accept weak baseline, or cutover wizard acknowledge-weak-baseline) before \
-                 promoting — post-cutover checks require every URL in health-probes.json to answer 2xx/3xx"
-                    .into(),
-            ));
-        }
+    if let Some(reason) = weak_baseline_blocker(session) {
+        return Err(MigrateError::GateBlocked(format!("{reason} before promoting")));
     }
     let snapshot_attempt_failed = session
         .history
@@ -1874,6 +1860,9 @@ fn check_before_stop(session: &CutoverWizardSession, ctx: &WizardContext) -> Res
         .map_err(|e| MigrateError::GateBlocked(format!("{e}; nothing was stopped")))?;
     ensure_production_matches_preview(session)
         .map_err(|e| MigrateError::GateBlocked(format!("{e}; nothing was stopped")))?;
+    if let Some(reason) = weak_baseline_blocker(session) {
+        return Err(MigrateError::GateBlocked(format!("{reason}. Nothing was stopped")));
+    }
     crate::disk::require_free_space(&session.production_root, promote_copy_bytes_before_stop(session)?, "the promoted install and database copy")?;
     if let Some(reason) = crate::services::production_tree_block_reason(&session.production_root, true) {
         return Err(MigrateError::GateBlocked(reason));
@@ -1899,6 +1888,32 @@ fn check_before_stop(session: &CutoverWizardSession, ctx: &WizardContext) -> Res
         return Err(MigrateError::GateBlocked(format!("{reason} Nothing was stopped.")));
     }
     check_upgrade_login(session, ctx.db_password().as_deref())
+}
+
+/// A baseline that can't show a regression: no site URL answered (and
+/// not acknowledged), or MariaDB wasn't responding. Promote refuses it, so
+/// it is refused before the stop too, not after a stop and data copy.
+fn weak_baseline_blocker(session: &CutoverWizardSession) -> Option<String> {
+    if !session.health_baseline_weak {
+        return None;
+    }
+    if !session.health_baseline_db_ok {
+        return Some(
+            "the health baseline had no working site URLs and MariaDB was not responding; fix production or \
+             capture a new baseline"
+                .into(),
+        );
+    }
+    if !session.weak_baseline_acknowledged {
+        return Some(
+            "the health baseline had no working site URLs; acknowledge the weak baseline (GUI: Accept weak \
+             baseline, or cutover wizard acknowledge-weak-baseline; the automatic upgrade can't, so add site URLs \
+             that answer, or use Advanced mode) — post-cutover checks require every URL in health-probes.json to \
+             answer 2xx/3xx"
+                .into(),
+        );
+    }
+    None
 }
 
 fn promote_copy_bytes_before_stop(session: &CutoverWizardSession) -> Result<u64> {
@@ -2196,6 +2211,19 @@ mod tests {
         assert!(error.contains("production volume") && error.contains("nothing was stopped"), "{error}");
         std::fs::remove_dir_all(session.production_root).unwrap();
         std::fs::remove_dir_all(session.work_root).unwrap();
+    }
+
+    #[test]
+    fn a_weak_baseline_is_refused_before_the_stop_unless_acknowledged() {
+        let mut session = temp_session("weak-baseline");
+        assert_eq!(weak_baseline_blocker(&session), None);
+        session.health_baseline_weak = true;
+        session.health_baseline_db_ok = true;
+        assert!(weak_baseline_blocker(&session).is_some_and(|r| r.contains("acknowledge")));
+        session.weak_baseline_acknowledged = true;
+        assert_eq!(weak_baseline_blocker(&session), None);
+        session.health_baseline_db_ok = false;
+        assert!(weak_baseline_blocker(&session).is_some_and(|r| r.contains("MariaDB was not responding")), "even acknowledged");
     }
 
     #[test]
