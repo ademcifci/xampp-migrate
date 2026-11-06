@@ -94,14 +94,16 @@ impl BackupManifest {
     pub fn save(&self, backup_dir: &Path) -> std::io::Result<()> {
         std::fs::create_dir_all(backup_dir)?;
         let json = serde_json::to_string_pretty(self)?;
-        std::fs::write(Self::path_in(backup_dir), json)?;
+        // Atomic: a crash mid-write must not leave a truncated manifest that
+        // makes a good backup unusable.
+        crate::safety_io::atomic_write(&Self::path_in(backup_dir), json.as_bytes())?;
         let failures = self
             .databases
             .iter()
             .filter(|d| !d.success)
             .collect::<Vec<_>>();
         let fail_json = serde_json::to_string_pretty(&failures)?;
-        std::fs::write(Self::failures_path(backup_dir), fail_json)?;
+        crate::safety_io::atomic_write(&Self::failures_path(backup_dir), fail_json.as_bytes())?;
         Ok(())
     }
 

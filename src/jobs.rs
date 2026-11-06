@@ -727,9 +727,15 @@ fn mysqldump_database_from(
     ]);
     cmd.arg(database);
 
-    // Stream straight to the file (no whole-dump buffer in memory); stderr
+    // Stream straight to a file (no whole-dump buffer in memory); stderr
     // is drained on a thread so a chatty dump can't fill the pipe and stall.
-    let out_file = std::fs::File::create(output_sql)?;
+    // The dump goes to a `.partial` file that replaces `output_sql` only once
+    // it is complete: a retry over an earlier backup must not empty, or on
+    // failure delete, an export that was good.
+    let mut partial_name = output_sql.as_os_str().to_owned();
+    partial_name.push(".partial");
+    let partial = PathBuf::from(partial_name);
+    let out_file = std::fs::File::create(&partial)?;
     let mut child = cmd
         .stdout(std::process::Stdio::from(out_file))
         .stderr(std::process::Stdio::piped())
@@ -747,7 +753,7 @@ fn mysqldump_database_from(
     let status = match wait_cancellable(&mut child) {
         Ok(status) => status,
         Err(e) => {
-            let _ = std::fs::remove_file(output_sql);
+            let _ = std::fs::remove_file(&partial);
             return Err(e);
         }
     };
@@ -755,16 +761,26 @@ fn mysqldump_database_from(
     // A failed or truncated dump is removed: it isn't a usable export, and
     // left behind it keeps filling the drive (the live install's, perhaps).
     if !status.success() {
-        let _ = std::fs::remove_file(output_sql);
+        let _ = std::fs::remove_file(&partial);
         return Err(MigrateError::Other(format!(
             "mysqldump {} failed: {}",
             database,
             err.trim()
         )));
     }
-    require_complete_dump(output_sql).map_err(|e| {
-        let _ = std::fs::remove_file(output_sql);
-        MigrateError::Other(format!("mysqldump {database}: {e}"))
+    finish_dump(&partial, output_sql).map_err(|e| MigrateError::Other(format!("mysqldump {database}: {e}")))
+}
+
+/// Puts a finished dump in place: only a complete one replaces `output_sql`;
+/// an incomplete one is removed and whatever was at `output_sql` is kept.
+fn finish_dump(partial: &Path, output_sql: &Path) -> Result<()> {
+    if let Err(e) = require_complete_dump(partial) {
+        let _ = std::fs::remove_file(partial);
+        return Err(e);
+    }
+    crate::safety_io::replace_with_retry(partial, output_sql).map_err(|e| {
+        let _ = std::fs::remove_file(partial);
+        MigrateError::from(e)
     })
 }
 
@@ -810,6 +826,27 @@ mod tests {
         assert!(require_complete_dump(&file).unwrap_err().to_string().contains("truncated"));
         std::fs::write(&file, "").unwrap();
         assert!(require_complete_dump(&file).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Audit 2026-11-06: a retry over an earlier backup emptied a good
+    /// export before dumping, and deleted it when the new dump failed.
+    #[test]
+    fn a_failed_redump_keeps_the_earlier_good_export() {
+        let dir = std::env::temp_dir().join(format!("xampp-dump-retry-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (sql, partial) = (dir.join("database-0001.sql"), dir.join("database-0001.sql.partial"));
+        let good = "-- MariaDB dump\nINSERT INTO t VALUES (1);\n-- Dump completed on 2026-11-05 10:00:00\n";
+        std::fs::write(&sql, good).unwrap();
+        std::fs::write(&partial, "-- MariaDB dump\nINSERT INTO t VALU").unwrap();
+        assert!(finish_dump(&partial, &sql).is_err());
+        assert_eq!(std::fs::read_to_string(&sql).unwrap(), good, "the earlier export is untouched");
+        assert!(!partial.exists(), "the incomplete dump is removed");
+        let newer = good.replace("(1)", "(2)");
+        std::fs::write(&partial, &newer).unwrap();
+        finish_dump(&partial, &sql).unwrap();
+        assert_eq!(std::fs::read_to_string(&sql).unwrap(), newer, "a complete dump replaces it");
+        assert!(!partial.exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
