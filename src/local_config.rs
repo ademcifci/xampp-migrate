@@ -36,8 +36,60 @@ pub fn ensure_no_pending(work: &Path) -> Result<()> {
 pub fn failed_change(error: impl std::fmt::Display, restored: Result<()>) -> MigrateError {
     MigrateError::GateBlocked(match restored {
         Ok(()) => format!("{error}; the previous configuration and management state were restored and Apache restarted"),
-        Err(e) => format!("{error}; recovery remains pending: {e}. Retry the action to restore the saved configuration before making other changes"),
+        Err(e) => format!("{error}; {e}"),
     })
+}
+
+/// The files are back but Apache isn't: the change is closed, the service is
+/// the operator's to start.
+fn restored_but_not_restarted(e: MigrateError) -> MigrateError {
+    MigrateError::GateBlocked(format!(
+        "the previous configuration and management state were restored, but Apache didn't restart ({e}). \
+         Start Apache (XAMPP Control Panel or services.msc) once the cause is fixed"
+    ))
+}
+
+fn still_pending(e: MigrateError) -> MigrateError {
+    MigrateError::GateBlocked(format!(
+        "recovery remains pending: {e}. Retry the action to restore the saved configuration before making other changes"
+    ))
+}
+
+/// Before a change: the current config must already pass `httpd -t` and
+/// Apache must be running. Every change verifies itself by restarting and
+/// serving, and its rollback needs the same, so a broken baseline, a
+/// stopped service (it would be started) or an unknown state refuses with
+/// nothing changed.
+fn check_baseline(control: &dyn ApacheControl) -> Result<()> {
+    control.config_test().map_err(|e| {
+        MigrateError::GateBlocked(format!(
+            "Apache's current configuration already fails its check ({e}); fix that first. Nothing was changed"
+        ))
+    })?;
+    match control.running() {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(MigrateError::GateBlocked(format!(
+            "{} isn't running. Start it first: the change is checked by restarting Apache and serving it, and \
+             this tool won't start a server you stopped. Nothing was changed",
+            control.describe()
+        ))),
+        Err(e) => Err(MigrateError::GateBlocked(format!(
+            "can't tell whether {} is running ({e}). Nothing was changed",
+            control.describe()
+        ))),
+    }
+}
+
+/// Puts the saved files back (Apache and state first, hosts last, every
+/// file attempted), then closes the recovery record, then restarts Apache.
+/// A file that can't be restored keeps the record; a restart that fails
+/// after the files are back is reported on its own.
+fn restore_and_close(backup: &ProductionBackup, root: &Path, work: &Path, hosts: &Path, control: &dyn ApacheControl, close: impl FnOnce() -> Result<()>) -> Result<()> {
+    backup.restore_configuration(hosts, root, work).map_err(still_pending)?;
+    close().map_err(still_pending)?;
+    control.config_test().map_err(restored_but_not_restarted)?;
+    control.stop().map_err(restored_but_not_restarted)?;
+    control.start().map_err(restored_but_not_restarted)
 }
 
 pub fn paths(root: &Path, work: &Path, hosts: &Path) -> Vec<PathBuf> {
@@ -72,21 +124,22 @@ impl Transaction {
     pub fn is_outer(&self) -> bool {
         self.owner
     }
-    pub fn begin(root: &Path, work: &Path, hosts: &Path) -> Result<Self> {
-        Self::begin_scoped(root, work, hosts, true)
+    pub fn begin(root: &Path, work: &Path, hosts: &Path, control: &dyn ApacheControl) -> Result<Self> {
+        Self::begin_scoped(root, work, hosts, true, control)
     }
 
     /// HTTPS does not edit hosts. In particular its test-instance recovery
     /// must not acquire write responsibility for the system hosts file.
-    pub fn begin_without_hosts(root: &Path, work: &Path, hosts: &Path) -> Result<Self> {
-        Self::begin_scoped(root, work, hosts, false)
+    pub fn begin_without_hosts(root: &Path, work: &Path, hosts: &Path, control: &dyn ApacheControl) -> Result<Self> {
+        Self::begin_scoped(root, work, hosts, false, control)
     }
 
-    fn begin_scoped(root: &Path, work: &Path, hosts: &Path, include_hosts: bool) -> Result<Self> {
+    fn begin_scoped(root: &Path, work: &Path, hosts: &Path, include_hosts: bool, control: &dyn ApacheControl) -> Result<Self> {
         let key = crate::safety_io::normalized(work)?;
         let nested = ACTIVE.with(|a| a.borrow().contains(&key));
         if !nested {
             ensure_no_pending(work)?;
+            check_baseline(control)?;
         }
         let mut paths = paths(root, work, hosts);
         if !include_hosts { paths.retain(|path| path != hosts); }
@@ -121,12 +174,7 @@ impl Transaction {
     }
 
     pub fn rollback(&self, control: &dyn ApacheControl) -> Result<()> {
-        self.backup
-            .restore_configuration(&self.hosts, &self.root, &self.work)?;
-        control.config_test()?;
-        control.stop()?;
-        control.start()?;
-        self.commit()
+        restore_and_close(&self.backup, &self.root, &self.work, &self.hosts, control, || self.commit())
     }
 }
 
@@ -182,11 +230,7 @@ pub fn restore_pending(
         ));
     }
     let backup = ProductionBackup::load(&snapshot, &paths(root, work, hosts))?;
-    backup.restore_configuration(hosts, root, work)?;
-    control.config_test()?;
-    control.stop()?;
-    control.start()?;
-    std::fs::remove_file(work.join(PENDING))?;
+    restore_and_close(&backup, root, work, hosts, control, || Ok(std::fs::remove_file(work.join(PENDING))?))?;
     Ok(true)
 }
 
@@ -199,9 +243,17 @@ mod tests {
     struct Apache {
         starts: Cell<usize>,
         fail: Cell<bool>,
+        stopped: Cell<bool>,
+        broken_config: Cell<bool>,
     }
     impl ApacheControl for Apache {
+        fn running(&self) -> Result<bool> {
+            Ok(!self.stopped.get())
+        }
         fn config_test(&self) -> Result<()> {
+            if self.broken_config.get() {
+                return Err(MigrateError::Other("injected config error".into()));
+            }
             Ok(())
         }
         fn stop(&self) -> Result<()> {
@@ -254,7 +306,7 @@ mod tests {
     #[test]
     fn failed_metadata_commit_and_failed_restore_leave_recoverable_state() {
         let f = Fixture::new();
-        let transaction = Transaction::begin(&f.root, &f.work, &f.hosts).unwrap();
+        let transaction = Transaction::begin(&f.root, &f.work, &f.hosts, &Apache::default()).unwrap();
         std::fs::write(f.root.join("apache/conf/httpd.conf"), "new Apache").unwrap();
         let state = f.work.join(crate::local_sites::STATE_FILE);
         std::fs::remove_file(&state).unwrap();
@@ -278,9 +330,47 @@ mod tests {
     }
 
     #[test]
-    fn restart_failure_keeps_intent_and_recovery_preserves_another_hosts_owner() {
+    fn a_broken_baseline_or_a_stopped_apache_refuses_before_any_change() {
         let f = Fixture::new();
-        let transaction = Transaction::begin(&f.root, &f.work, &f.hosts).unwrap();
+        let broken = Apache::default();
+        broken.broken_config.set(true);
+        let refused = Transaction::begin(&f.root, &f.work, &f.hosts, &broken).err().unwrap().to_string();
+        assert!(refused.contains("already fails its check") && refused.contains("Nothing was changed"), "{refused}");
+        let stopped = Apache::default();
+        stopped.stopped.set(true);
+        let refused = Transaction::begin(&f.root, &f.work, &f.hosts, &stopped).err().unwrap().to_string();
+        assert!(refused.contains("isn't running"), "{refused}");
+        assert!(!pending(&f.work), "no recovery record was written");
+        assert_eq!(stopped.starts.get(), 0, "a stopped Apache is never started");
+    }
+
+    #[test]
+    fn a_read_only_hosts_file_never_stops_the_apache_files_being_restored() {
+        let f = Fixture::new();
+        let apache = Apache::default();
+        let transaction = Transaction::begin(&f.root, &f.work, &f.hosts, &apache).unwrap();
+        std::fs::write(f.root.join("apache/conf/httpd.conf"), "new Apache").unwrap();
+        let changed = crate::local_sites::hosts::with_owned_domains("127.0.0.1 localhost\n", &f.root, &["new.test".into()], &[]).unwrap();
+        std::fs::write(&f.hosts, &changed).unwrap();
+        let mut permissions = std::fs::metadata(&f.hosts).unwrap().permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(&f.hosts, permissions.clone()).unwrap();
+        assert!(transaction.rollback(&apache).is_err(), "hosts couldn't be restored");
+        assert_eq!(std::fs::read_to_string(f.root.join("apache/conf/httpd.conf")).unwrap(), "old Apache");
+        assert!(pending(&f.work), "hosts still needs restoring");
+        #[allow(clippy::permissions_set_readonly_false)]
+        permissions.set_readonly(false);
+        std::fs::set_permissions(&f.hosts, permissions).unwrap();
+        drop(transaction);
+        assert!(recover(&f.root, &f.work, &f.hosts, &apache).is_err(), "restored; retry the action");
+        assert!(!std::fs::read_to_string(&f.hosts).unwrap().contains("new.test"));
+        assert!(!pending(&f.work));
+    }
+
+    #[test]
+    fn a_failed_restart_after_restoring_closes_the_change_and_says_apache_is_down() {
+        let f = Fixture::new();
+        let transaction = Transaction::begin(&f.root, &f.work, &f.hosts, &Apache::default()).unwrap();
         let changed = crate::local_sites::hosts::with_owned_domains(
             "127.0.0.1 localhost\n",
             &f.root,
@@ -293,9 +383,19 @@ mod tests {
             fail: Cell::new(true),
             ..Apache::default()
         };
-        assert!(transaction.rollback(&apache).is_err());
-        assert!(pending(&f.work));
-        drop(transaction);
+        let error = transaction.rollback(&apache).unwrap_err().to_string();
+        assert!(error.contains("were restored, but Apache didn't restart"), "{error}");
+        assert!(!pending(&f.work), "the files are back; nothing is left to recover");
+        assert!(!std::fs::read_to_string(&f.hosts).unwrap().contains("new.test"));
+    }
+
+    #[test]
+    fn recovery_preserves_another_installs_hosts_entries() {
+        let f = Fixture::new();
+        let transaction = Transaction::begin(&f.root, &f.work, &f.hosts, &Apache::default()).unwrap();
+        let changed = crate::local_sites::hosts::with_owned_domains("127.0.0.1 localhost\n", &f.root, &["new.test".into()], &[]).unwrap();
+        std::fs::write(&f.hosts, &changed).unwrap();
+        drop(transaction); // Interrupted.
         let changed = crate::local_sites::hosts::with_owned_domains(
             &std::fs::read_to_string(&f.hosts).unwrap(),
             &f.base.join("other-install"),
@@ -304,8 +404,7 @@ mod tests {
         )
         .unwrap();
         std::fs::write(&f.hosts, changed).unwrap();
-        apache.fail.set(false);
-        assert!(recover(&f.root, &f.work, &f.hosts, &apache)
+        assert!(recover(&f.root, &f.work, &f.hosts, &Apache::default())
             .unwrap_err()
             .to_string()
             .contains("was restored"));
@@ -317,8 +416,8 @@ mod tests {
     #[test]
     fn nested_https_commit_cannot_clear_the_enclosing_site_intent() {
         let f = Fixture::new();
-        let outer = Transaction::begin(&f.root, &f.work, &f.hosts).unwrap();
-        let inner = Transaction::begin(&f.root, &f.work, &f.hosts).unwrap();
+        let outer = Transaction::begin(&f.root, &f.work, &f.hosts, &Apache::default()).unwrap();
+        let inner = Transaction::begin(&f.root, &f.work, &f.hosts, &Apache::default()).unwrap();
         assert!(!inner.is_outer());
         inner.commit().unwrap();
         drop(inner);
@@ -330,7 +429,7 @@ mod tests {
     #[test]
     fn corrupt_snapshot_or_different_install_never_mutates_production() {
         let f = Fixture::new();
-        let transaction = Transaction::begin(&f.root, &f.work, &f.hosts).unwrap();
+        let transaction = Transaction::begin(&f.root, &f.work, &f.hosts, &Apache::default()).unwrap();
         let snapshot = transaction.backup.directory().to_owned();
         drop(transaction);
         std::fs::write(f.root.join("apache/conf/httpd.conf"), "new Apache").unwrap();
@@ -363,7 +462,7 @@ mod tests {
         let f = Fixture::new();
         std::fs::remove_file(&f.hosts).unwrap();
         std::fs::create_dir(&f.hosts).unwrap(); // Neither readable nor writable as a hosts file.
-        let transaction = Transaction::begin_without_hosts(&f.root, &f.work, &f.hosts).unwrap();
+        let transaction = Transaction::begin_without_hosts(&f.root, &f.work, &f.hosts, &Apache::default()).unwrap();
         std::fs::write(f.root.join("apache/conf/httpd.conf"), "new Apache").unwrap();
         drop(transaction);
         assert!(restore_pending(&f.root, &f.work, &f.hosts, &Apache::default()).unwrap());

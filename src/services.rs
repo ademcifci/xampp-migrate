@@ -277,6 +277,29 @@ fn state_matches(sc_query_output: &str, want_running: bool) -> bool {
     sc_query_output.to_uppercase().contains(target)
 }
 
+/// RUNNING or STOPPED now. Anything else (pending, paused, unreadable) is
+/// an error: callers must not treat an unknown state as either.
+pub fn service_running(name: &str) -> Result<bool> {
+    let out = run_sc(&["query", name])?;
+    service_running_from(&out).ok_or_else(|| {
+        MigrateError::GateBlocked(format!(
+            "service {name} is neither running nor stopped right now; wait for it to settle, then try again"
+        ))
+    })
+}
+
+fn service_running_from(sc_query_output: &str) -> Option<bool> {
+    let upper = sc_query_output.to_uppercase();
+    if upper.contains("PENDING") || upper.contains("PAUSED") {
+        return None;
+    }
+    match (state_matches(sc_query_output, true), state_matches(sc_query_output, false)) {
+        (true, false) => Some(true),
+        (false, true) => Some(false),
+        _ => None,
+    }
+}
+
 /// The service is still on its way to the state `state_matches` waits for.
 fn state_pending(sc_query_output: &str, want_running: bool) -> bool {
     let pending = if want_running { "START_PENDING" } else { "STOP_PENDING" };
@@ -1037,6 +1060,16 @@ mod tests {
     fn state_matches_detects_running() {
         assert!(state_matches(RUNNING_OUTPUT, true));
         assert!(!state_matches(RUNNING_OUTPUT, false));
+    }
+
+    #[test]
+    fn only_a_settled_service_state_counts_as_running_or_stopped() {
+        assert_eq!(service_running_from(RUNNING_OUTPUT), Some(true));
+        assert_eq!(service_running_from(STOPPED_OUTPUT), Some(false));
+        assert_eq!(service_running_from("STATE : 3  STOP_PENDING"), None);
+        assert_eq!(service_running_from("STATE : 2  START_PENDING"), None);
+        assert_eq!(service_running_from("STATE : 7  PAUSED"), None);
+        assert_eq!(service_running_from("garbled"), None);
     }
 
     #[test]

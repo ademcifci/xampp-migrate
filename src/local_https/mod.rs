@@ -628,7 +628,7 @@ pub fn apply(opts: ApplyOptions) -> Result<ApplyReport> {
         .filter(|p| p.is_file())
         .collect();
     crate::jobs::check_cancelled()?;
-    let transaction = crate::local_config::Transaction::begin_without_hosts(&root, work_root, &hosts_file)?;
+    let transaction = crate::local_config::Transaction::begin_without_hosts(&root, work_root, &hosts_file, control.as_ref())?;
 
     let mut retired_authorities = previous.as_ref().map(|s| s.retired_authorities.clone()).unwrap_or_default();
     if let Some(prev) = previous.as_ref() {
@@ -970,7 +970,7 @@ pub fn remove(xampp_root: Option<&Path>, work_root: &Path, allow_production_writ
         .map(|path| Ok((path.clone(), apache_conf::restore(&std::fs::read_to_string(path)?, &crt, &key).0)))
         .collect::<Result<_>>()?;
     ensure_no_unmarked_certificate_references(&root, &restored)?;
-    let transaction = crate::local_config::Transaction::begin_without_hosts(&root, work_root, &hosts_file)?;
+    let transaction = crate::local_config::Transaction::begin_without_hosts(&root, work_root, &hosts_file, control.as_ref())?;
     let result = (|| -> Result<()> {
         for path in &conf_files {
             let (text, n) = apache_conf::restore(&std::fs::read_to_string(path)?, &crt, &key);

@@ -38,6 +38,21 @@ pub fn read_hosts(path: &Path) -> Result<(String, HostsEncoding)> {
     decode_hosts_bytes(&bytes)
 }
 
+/// A read-only hosts file (as "hosts protection" tools leave it) can't take
+/// the change; found before anything else is written.
+pub fn ensure_writable(path: &Path) -> Result<()> {
+    let metadata = std::fs::metadata(path)
+        .map_err(|e| MigrateError::GateBlocked(format!("couldn't check {}: {e}", path.display())))?;
+    if metadata.permissions().readonly() {
+        return Err(MigrateError::GateBlocked(format!(
+            "{} is read-only (a security or \"hosts protection\" tool may have set this). Clear its read-only \
+             attribute, or pause that protection, and try again; nothing was changed",
+            path.display()
+        )));
+    }
+    Ok(())
+}
+
 pub fn write_hosts(path: &Path, text: &str, encoding: HostsEncoding) -> Result<()> {
     let bytes = encode_hosts_text(text, encoding);
     crate::safety_io::atomic_write(path, &bytes).map_err(MigrateError::from)
@@ -368,6 +383,23 @@ mod tests {
         write_hosts(&path, &with_domains(&text, &["u.test".into()]).unwrap(), enc).unwrap();
         let (again, _) = read_hosts(&path).unwrap();
         assert!(again.contains("u.test"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_read_only_hosts_file_is_refused_up_front() {
+        let dir = std::env::temp_dir().join(format!("xampp-hosts-ro-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("hosts");
+        std::fs::write(&path, HOSTS).unwrap();
+        ensure_writable(&path).unwrap();
+        let mut permissions = std::fs::metadata(&path).unwrap().permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(&path, permissions.clone()).unwrap();
+        assert!(ensure_writable(&path).unwrap_err().to_string().contains("read-only"));
+        #[allow(clippy::permissions_set_readonly_false)]
+        permissions.set_readonly(false);
+        std::fs::set_permissions(&path, permissions).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
 

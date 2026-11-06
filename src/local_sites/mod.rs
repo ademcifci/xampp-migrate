@@ -351,6 +351,9 @@ pub fn check(
         );
     }
     let hosts_path = hosts_file.map(Path::to_path_buf).unwrap_or_else(hosts::system_path);
+    if let Err(e) = hosts::ensure_writable(&hosts_path) {
+        add(Level::Blocker, e.to_string());
+    }
     match hosts::read_hosts(&hosts_path) {
         Ok((text, _)) => {
             if let Some(line) = hosts::existing_entry(&text, &domain) {
@@ -531,7 +534,7 @@ pub fn add(opts: AddOptions) -> Result<AddReport> {
     sites.push(site.clone());
 
     let previous_https = local_https::load_state(work_root);
-    let transaction = crate::local_config::Transaction::begin(&root, work_root, &hosts_file)?;
+    let transaction = crate::local_config::Transaction::begin(&root, work_root, &hosts_file, control.as_ref())?;
     let result = (|| -> Result<Option<local_https::ApplyReport>> {
     let certificate = if opts.https {
         crate::jobs::report_progress("Adding the name to the HTTPS certificate");
@@ -729,7 +732,8 @@ pub fn remove(
     crate::component_swap::ensure_no_full_upgrade_open_for(work_root, "removing a local domain")?;
     // Removing only takes out what this work folder set up.
     crate::install_registry::claim(&root, work_root, crate::install_registry::Scope::Upgrade)?;
-    let transaction = crate::local_config::Transaction::begin(&root, work_root, &hosts_file)?;
+    hosts::ensure_writable(&hosts_file)?;
+    let transaction = crate::local_config::Transaction::begin(&root, work_root, &hosts_file, control.as_ref())?;
     let site = state.sites.remove(index);
     let result = (|| -> Result<()> {
     write_and_restart(work_root, &root, &state.sites, &hosts_file, control.as_ref(), None, None)?;

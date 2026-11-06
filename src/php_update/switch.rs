@@ -839,6 +839,7 @@ mod tests {
         fn stop(&self) -> Result<()> { Ok(()) }
         fn start(&self) -> Result<()> { self.starts.set(self.starts.get() + 1); Ok(()) }
         fn config_test(&self) -> Result<()> { Ok(()) }
+        fn running(&self) -> Result<bool> { Ok(true) }
         fn describe(&self) -> String { "fixture Apache".into() }
     }
 
@@ -849,6 +850,7 @@ mod tests {
             fn stop(&self) -> Result<()> { panic!("must not stop Apache") }
             fn start(&self) -> Result<()> { panic!("must not start Apache") }
             fn config_test(&self) -> Result<()> { Err(MigrateError::Other("syntax error in existing configuration".into())) }
+            fn running(&self) -> Result<bool> { Ok(true) }
             fn describe(&self) -> String { "broken fixture".into() }
         }
         let f = RecoveryFixture::new();

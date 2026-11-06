@@ -67,25 +67,38 @@ impl ProductionBackup {
             .and_then(|e| e.bytes.as_ref())
             .and_then(|b| serde_json::from_slice::<crate::local_sites::SitesState>(b).ok())
             .map(|s| s.sites.into_iter().map(|s| s.domain).collect::<Vec<_>>()).unwrap_or_default();
+        let mut hosts_before = None;
         for entry in &self.entries {
-            let bytes = if safety_io::normalized(&entry.path)? == hosts_id {
-                match &entry.bytes {
-                    Some(before) => {
-                        let (before, _) = crate::local_sites::hosts::decode_hosts_bytes(before)?;
-                        let (current, encoding) = crate::local_sites::hosts::read_hosts(hosts)?;
-                        let restored = crate::local_sites::hosts::restore_owned_domains(&current, &before, root, &legacy)?;
-                        // Unchanged: leave the file (and a read-only flag) alone.
-                        if restored != current {
-                            crate::local_sites::hosts::write_hosts(hosts, &restored, encoding)?;
-                        }
-                        continue;
-                    }
-                    None => continue, // No hosts file was modified by this transaction.
-                }
-            } else { entry.bytes.clone() };
-            entries.push(Entry { path: entry.path.clone(), bytes });
+            if safety_io::normalized(&entry.path)? == hosts_id {
+                // None: no hosts file was modified by this transaction.
+                hosts_before = entry.bytes.as_deref();
+                continue;
+            }
+            entries.push(Entry { path: entry.path.clone(), bytes: entry.bytes.clone() });
         }
-        Self { entries, _snapshot_dir: self._snapshot_dir.clone() }.restore()
+        // Apache's files and the state first, each attempted even if another
+        // fails; then hosts, which a protection tool may have made read-only.
+        let files = Self { entries, _snapshot_dir: self._snapshot_dir.clone() }.restore();
+        let hosts_result = match hosts_before {
+            None => Ok(()),
+            Some(before) => (|| {
+                let (before, _) = crate::local_sites::hosts::decode_hosts_bytes(before)?;
+                let (current, encoding) = crate::local_sites::hosts::read_hosts(hosts)?;
+                let restored = crate::local_sites::hosts::restore_owned_domains(&current, &before, root, &legacy)?;
+                // Unchanged: leave the file (and a read-only flag) alone.
+                if restored != current {
+                    crate::local_sites::hosts::write_hosts(hosts, &restored, encoding).map_err(|e| {
+                        MigrateError::GateBlocked(format!("couldn't restore {}: {e}", hosts.display()))
+                    })?;
+                }
+                Ok(())
+            })(),
+        };
+        match (files, hosts_result) {
+            (Ok(()), Ok(())) => Ok(()),
+            (Err(e), Ok(())) | (Ok(()), Err(e)) => Err(e),
+            (Err(a), Err(b)) => Err(MigrateError::GateBlocked(format!("{a}; {b}"))),
+        }
     }
 
     /// `paths`: each file is read once. Missing files are recorded as absent (restore deletes).

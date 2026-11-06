@@ -208,6 +208,9 @@ pub(crate) fn isolate_ssl_conf(text: &str, ssl_port: u16) -> String {
 pub trait ApacheControl {
     fn stop(&self) -> Result<()>;
     fn start(&self) -> Result<()>;
+    /// Whether it is running now. A state that can't be read, or is on its
+    /// way somewhere (pending), is an error rather than a guess.
+    fn running(&self) -> Result<bool>;
     /// `httpd -t` on the install's own config, as Apache will run it.
     fn config_test(&self) -> Result<()>;
     fn describe(&self) -> String;
@@ -372,6 +375,10 @@ impl ApacheControl for InstanceApache {
         config_test(&self.httpd(), &self.root, Some(self.path_env()))
     }
 
+    fn running(&self) -> Result<bool> {
+        Ok(self.is_running())
+    }
+
     fn describe(&self) -> String {
         format!(
             "test instance Apache on 127.0.0.1:{} ({})",
@@ -441,6 +448,10 @@ impl ApacheControl for ServiceApache {
 
     fn config_test(&self) -> Result<()> {
         config_test(&self.root.join("apache").join("bin").join("httpd.exe"), &self.root, None)
+    }
+
+    fn running(&self) -> Result<bool> {
+        crate::services::service_running(&self.name)
     }
 
     fn describe(&self) -> String {
