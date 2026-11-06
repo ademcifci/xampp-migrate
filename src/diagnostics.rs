@@ -45,7 +45,12 @@ fn install_panic_hook() {
     });
 }
 
+/// Once the logger exists: registering before that would record nothing,
+/// yet mark the environment as done for good.
 fn register_env_secrets() {
+    if LOGGER.get().is_none() {
+        return;
+    }
     ENV_SECRETS.get_or_init(|| {
         for key in ["XAMPP_TOOLBOX_DB_PASSWORD", "MYSQL_PWD"] {
             if let Ok(value) = std::env::var(key) {
@@ -84,6 +89,8 @@ fn open_session_log(work: &Path, application: &str, record_startup: bool) {
     }
 
     let _ = LOGGER.set(Mutex::new(Logger::open(new_path, LIMIT)));
+    // Before anything is written to the new log.
+    register_env_secrets();
     if record_startup {
         record(
             "startup",
@@ -206,7 +213,6 @@ impl Logger {
 
 pub fn init(work: &Path, application: &str) -> Status {
     install_panic_hook();
-    register_env_secrets();
     open_session_log(work, application, true);
     status().unwrap_or(Status {
         path: session_log_path(work),
@@ -221,8 +227,8 @@ pub fn set_work_root(work: &Path, application: &str) {
         return;
     }
     install_panic_hook();
-    register_env_secrets();
     open_session_log(work, application, false);
+    register_env_secrets();
 }
 
 // Only our regular session files older than 30 days. Never follow directory
@@ -285,6 +291,48 @@ pub fn status() -> Option<Status> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const CHILD_WORK: &str = "XAMPP_TOOLBOX_DIAGNOSTICS_TEST_CHILD_WORK";
+
+    /// The logger is a process-wide OnceLock, so the real startup order is
+    /// only seen in a fresh process: this test runs itself as one.
+    #[test]
+    fn environment_secrets_are_redacted_from_the_first_session_log() {
+        const SECRET: &str = "fixture-ENV-SECRET-61083";
+        if let Ok(work) = std::env::var(CHILD_WORK) {
+            let status = init(Path::new(&work), "fixture");
+            assert!(status.error.is_none(), "{:?}", status.error);
+            record("fixture", "fixture", &format!("server said {SECRET}"));
+            return;
+        }
+        let work = std::env::temp_dir().join(format!(
+            "xampp-toolbox-diag-env-{:016x}",
+            rand::random::<u64>()
+        ));
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "diagnostics::tests::environment_secrets_are_redacted_from_the_first_session_log",
+                "--test-threads=1",
+            ])
+            .env(CHILD_WORK, &work)
+            .env("XAMPP_TOOLBOX_DB_PASSWORD", SECRET)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        let logged: String = std::fs::read_dir(work.join("logs"))
+            .unwrap()
+            .flatten()
+            .map(|e| std::fs::read_to_string(e.path()).unwrap())
+            .collect();
+        assert!(logged.contains("server said [REDACTED]"), "{logged}");
+        assert!(!logged.contains(SECRET), "{logged}");
+        std::fs::remove_dir_all(work).unwrap();
+    }
     #[test]
     fn records_gate_failures_redacts_secrets_and_rotates_without_losing_latest_event() {
         let dir =
