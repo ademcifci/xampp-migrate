@@ -221,7 +221,11 @@ pub(crate) fn run_step_locked(
                 } else {
                     None
                 };
-                stop_with_shutdown_proof(session, shutdown, || {
+                let password = ctx.db_password();
+                let restore_mode = |shutdown: &crate::mariadb_update::shutdown::UpgradeShutdown| {
+                    shutdown.restore(&session.production_root, password.as_deref())
+                };
+                stop_with_shutdown_proof(session, shutdown, restore_mode, || {
                     run_stop_production(
                         session,
                         !writes_ok,
@@ -824,9 +828,20 @@ fn needs_upgrade_shutdown(session: &CutoverWizardSession) -> bool {
 fn stop_with_shutdown_proof(
     session: &CutoverWizardSession,
     shutdown: Option<crate::mariadb_update::shutdown::UpgradeShutdown>,
+    restore_mode: impl FnOnce(&crate::mariadb_update::shutdown::UpgradeShutdown),
     stop: impl FnOnce() -> Result<StepRunReport>,
 ) -> Result<StepRunReport> {
-    let mut report = stop()?;
+    // A failed stop may leave MariaDB running with the slow-shutdown mode
+    // set for the upgrade; put the server's own mode back (MDB F9).
+    let mut report = match stop() {
+        Ok(report) => report,
+        Err(e) => {
+            if let Some(shutdown) = &shutdown {
+                restore_mode(shutdown);
+            }
+            return Err(e);
+        }
+    };
     if let Some(shutdown) = shutdown {
         let proof = SessionShutdownProof {
             schema_version: 1,

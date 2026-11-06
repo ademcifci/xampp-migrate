@@ -519,8 +519,16 @@ pub fn run_switch(opts: SwitchOptions) -> Result<SwitchReport> {
             control.describe()
         ));
         let shutdown = super::shutdown::UpgradeShutdown::begin(&root, opts.root_password)?;
-        baseline_tables = tables(&root, opts.root_password)?;
-        control.stop()?;
+        let stopped = tables(&root, opts.root_password).and_then(|listed| {
+            baseline_tables = listed;
+            control.stop()
+        });
+        if let Err(e) = stopped {
+            if matches!(control.running_state(), Ok(true)) {
+                shutdown.restore(&root, opts.root_password);
+            }
+            return Err(e);
+        }
         journal.set(&work, SwitchStep::DbStopped)?;
         shutdown.verify()?;
 
