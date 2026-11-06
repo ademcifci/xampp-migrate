@@ -11,6 +11,34 @@ pub struct VerifyReport {
     pub file_copy_ok: Option<bool>,
     pub integrity_ok: bool,
     pub errors: Vec<String>,
+    /// The backup set out to hold the whole install (every database,
+    /// accounts and grants included, and the file copy).
+    #[serde(default)]
+    pub full_install: bool,
+}
+
+impl VerifyReport {
+    /// What staging and a full upgrade need: a full-install backup whose
+    /// contents check out, with failed exports only when the operator
+    /// accepted a partial backup. A database-only, selected-database or older
+    /// backup never qualifies, whatever its integrity.
+    pub fn usable_for_full_upgrade(&self, allow_partial: bool) -> bool {
+        self.integrity_ok && self.full_install && (self.errors.is_empty() || allow_partial)
+    }
+
+    /// Why [`usable_for_full_upgrade`](Self::usable_for_full_upgrade) is false.
+    pub fn full_upgrade_refusal(&self) -> String {
+        if !self.full_install {
+            format!(
+                "{} isn't a full-install backup ({}); run a full backup (all databases and the file copy) and verify it",
+                self.backup_dir, self.summary
+            )
+        } else if self.errors.is_empty() {
+            self.summary.clone()
+        } else {
+            self.errors.join("; ")
+        }
+    }
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -32,6 +60,7 @@ pub fn verify_backup(backup_dir: &Path) -> VerifyReport {
                 file_copy_ok: None,
                 integrity_ok: false,
                 errors: vec![e],
+                full_install: false,
             };
         }
     };
@@ -161,14 +190,18 @@ pub fn verify_backup(backup_dir: &Path) -> VerifyReport {
         );
     }
 
-    let summary = if errors.is_empty() {
-        if manifest.is_complete() {
-            "COMPLETE BACKUP VERIFIED"
-        } else {
-            "PARTIAL BACKUP VERIFIED"
-        }
-    } else {
+    let summary = if !errors.is_empty() {
         "VERIFICATION FAILED"
+    } else if !manifest.is_complete() {
+        "PARTIAL BACKUP VERIFIED"
+    } else if manifest.scope == crate::manifest::BackupScope::Unrecorded {
+        "OLDER BACKUP VERIFIED (accounts and grants not included)"
+    } else if manifest.scope == crate::manifest::BackupScope::SelectedDatabases {
+        "SELECTED DATABASES VERIFIED (not a full backup)"
+    } else if manifest.file_copy.is_none() {
+        "DATABASES-ONLY BACKUP VERIFIED (no file copy)"
+    } else {
+        "COMPLETE BACKUP VERIFIED"
     };
 
     let integrity_ok = file_copy_ok != Some(false) && manifest.install_snapshot.database_discovery_error.is_none() && manifest.databases.iter().filter(|r| r.success)
@@ -180,6 +213,7 @@ pub fn verify_backup(backup_dir: &Path) -> VerifyReport {
         file_copy_ok,
         integrity_ok,
         errors,
+        full_install: manifest.is_full_install_scope(),
     }
 }
 
@@ -265,6 +299,7 @@ mod tests {
                 files_failed: Some(2),
             }),
             notes: Vec::new(),
+            scope: crate::manifest::BackupScope::AllDatabases,
         };
         manifest.save(&dir).unwrap();
         std::fs::write(dir.join("robocopy.log"), "fixture").unwrap();

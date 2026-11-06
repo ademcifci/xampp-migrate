@@ -291,6 +291,14 @@ pub fn import_backup_sql(
     if !verified.integrity_ok {
         return Err(MigrateError::GateBlocked(verified.errors.join("; ")));
     }
+    // A rehearsal on a subset would pass without the missing data.
+    let failed: Vec<&str> = manifest.databases.iter().filter(|r| !r.success).map(|r| r.name.as_str()).collect();
+    if !failed.is_empty() {
+        return Err(MigrateError::GateBlocked(format!(
+            "this backup's export of {} failed, so the test server would be missing it; take a backup whose exports all succeed",
+            failed.join(", ")
+        )));
+    }
     let mut imported = Vec::new();
     let completion_marker = work_root.join("isolated-mariadb/import-complete.json");
     if completion_marker.exists() {
@@ -298,7 +306,9 @@ pub fn import_backup_sql(
     }
     for rec in &manifest.databases {
         crate::jobs::check_cancelled()?;
-        if !rec.success {
+        // The test server keeps its own accounts (the admin login this tool
+        // uses); production's `mysql` schema is never replayed into it.
+        if rec.name.eq_ignore_ascii_case("mysql") {
             continue;
         }
         if rec.name.is_empty() || rec.name.contains(['/', '\\', '\0']) {

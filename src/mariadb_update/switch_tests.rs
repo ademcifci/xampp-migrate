@@ -354,6 +354,7 @@ fn partial_backup_manifest_is_not_reused() {
         excluded_databases: vec![],
         file_copy: None,
         notes: vec![],
+        scope: crate::manifest::BackupScope::AllDatabases,
     };
     assert!(!backup_covers_install(&manifest, &expected));
 }
@@ -436,7 +437,7 @@ fn backup_reuse_checks_every_sql_file_not_just_the_manifest() {
             htdocs: f.root.join("htdocs"), services: vec![], detected_databases: vec!["shop".into()], database_discovery_error: None },
         databases: vec![DatabaseExportRecord { name: "shop".into(), sql_file: PathBuf::from("sql/db.sql"),
             bytes: contents.len() as u64, sha256: crate::hash::sha256_bytes(contents), success: true, error: None }],
-        excluded_databases: vec![], file_copy: None, notes: vec![],
+        excluded_databases: vec![], file_copy: None, notes: vec![], scope: crate::manifest::BackupScope::AllDatabases,
     };
     manifest.save(&backup).unwrap();
     let expected = ["shop".to_string()].into_iter().collect();

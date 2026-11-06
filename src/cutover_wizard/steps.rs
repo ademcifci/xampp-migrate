@@ -1057,11 +1057,11 @@ fn run_promote_tree(
         )
     })?;
     let v = crate::verify::verify_backup(&dir);
-    if !v.integrity_ok || !v.errors.is_empty() {
+    if !v.usable_for_full_upgrade(false) {
         return Err(MigrateError::GateBlocked(format!(
             "latest backup is not fully verified ({}); fix backup/verify before promoting. \
              Promote restores mysql/data from a cold file snapshot, not from SQL dumps alone",
-            if v.errors.is_empty() { v.summary.clone() } else { v.errors.join("; ") }
+            v.full_upgrade_refusal()
         )));
     }
     // Checked now, not just at preparation: the old install stays on this
@@ -1831,8 +1831,8 @@ fn check_before_stop_resources(session: &CutoverWizardSession, reads_ok: bool, f
     let backup = crate::backup::resolve_latest_backup(&session.work_root, crate::backup::LatestBackupPolicy::PointerOnly)?
         .ok_or_else(|| MigrateError::GateBlocked("a verified backup is required before stopping production; nothing was stopped".into()))?;
     let verified = crate::verify::verify_backup(&backup);
-    if !verified.integrity_ok || !verified.errors.is_empty() {
-        return Err(MigrateError::GateBlocked(format!("the backup would be refused by Promote ({}); nothing was stopped", verified.summary)));
+    if !verified.usable_for_full_upgrade(false) {
+        return Err(MigrateError::GateBlocked(format!("the backup would be refused by Promote ({}); nothing was stopped", verified.full_upgrade_refusal())));
     }
     Ok(())
 }
@@ -2037,6 +2037,9 @@ mod tests {
         }
         let backup = session.work_root.join("backups/fixture");
         std::fs::create_dir_all(backup.join("sql")).unwrap();
+        std::fs::create_dir_all(backup.join("files")).unwrap();
+        std::fs::write(backup.join("robocopy.log"), b"fixture").unwrap();
+        crate::file_inventory::FileInventory::capture(&backup.join("files")).unwrap().save(&backup.join("file-inventory.json")).unwrap();
         let sql = b"synthetic export";
         std::fs::write(backup.join("sql/shop.sql"), sql).unwrap();
         let mut manifest = serde_json::json!({
@@ -2044,11 +2047,21 @@ mod tests {
             "install_snapshot": { "root": session.production_root, "apache": null, "mysql": null, "php": null,
                 "htdocs": session.production_root.join("htdocs"), "services": [], "detected_databases": ["shop"], "database_discovery_error": null },
             "databases": [{ "name": "shop", "sql_file": "sql/shop.sql", "bytes": sql.len(), "sha256": crate::hash::sha256_bytes(sql), "success": true, "error": null }],
-            "excluded_databases": [], "file_copy": null, "notes": []
+            "excluded_databases": [], "notes": [], "scope": "all_databases",
+            "file_copy": { "tool": "robocopy", "exit_code": 1, "log_path": "robocopy.log", "dirs_copied": 0, "files_copied": 0, "files_skipped": 0, "files_failed": 0 }
         });
         let save_manifest = |value: &serde_json::Value| std::fs::write(backup.join("backup-manifest.json"), serde_json::to_vec(value).unwrap()).unwrap();
         save_manifest(&manifest);
         std::fs::write(session.work_root.join("latest-backup.json"), serde_json::to_vec(&serde_json::json!({ "path": backup, "created_at": Utc::now() })).unwrap()).unwrap();
+        check_before_stop_resources(&session, true, Some(u64::MAX)).unwrap();
+        // A verified database-only backup never stands behind a full upgrade.
+        let file_copy = manifest["file_copy"].take();
+        save_manifest(&manifest);
+        let verified = crate::verify::verify_backup(&backup);
+        assert!(verified.integrity_ok && verified.errors.is_empty() && !verified.full_install, "{verified:?}");
+        assert!(check_before_stop_resources(&session, true, Some(u64::MAX)).unwrap_err().to_string().contains("nothing was stopped"));
+        manifest["file_copy"] = file_copy;
+        save_manifest(&manifest);
         check_before_stop_resources(&session, true, Some(u64::MAX)).unwrap();
         manifest["install_snapshot"]["database_discovery_error"] = "fixture listing failed".into();
         save_manifest(&manifest);

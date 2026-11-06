@@ -349,17 +349,18 @@ fn ensure_backup(root: &Path, work: &Path, password: Option<&str>) -> Result<Pat
             )));
         }
     }
-    let databases: Vec<String> = expected.into_iter().collect();
+    // Empty: the backup lists every database itself (the same set), so it
+    // records the all-databases scope.
     let (backup_dir, manifest) = crate::backup::run_backup(crate::backup::BackupOptions {
         xampp_root: Some(root.to_owned()),
         work_root: work.to_owned(),
-        databases,
+        databases: Vec::new(),
         exclude_databases: Vec::new(),
         skip_file_copy: true,
         db_password: password.map(str::to_owned),
         allow_partial_exports: false,
     })?;
-    if !manifest.is_complete() {
+    if !manifest.is_complete() || !backup_covers_install(&manifest, &expected) {
         return Err(MigrateError::GateBlocked("the SQL backup before the switch didn't complete; nothing was stopped".into()));
     }
     let verified = crate::verify::verify_backup(&backup_dir);

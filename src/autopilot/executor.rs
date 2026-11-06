@@ -203,10 +203,10 @@ impl PrepareExecutor for RealExecutor {
             PrepareTask::VerifyBackup => {
                 let dir = backup_dir(run)?;
                 let report = crate::verify::verify_backup(&dir);
-                if !report.integrity_ok || (!report.errors.is_empty() && !i.allow_partial_backup) {
+                if !report.usable_for_full_upgrade(i.allow_partial_backup) {
                     return Err(MigrateError::GateBlocked(format!(
                         "backup verification failed: {}",
-                        report.errors.join("; ")
+                        report.full_upgrade_refusal()
                     )));
                 }
                 done(report.summary.clone(), serde_json::to_value(&report)?)
@@ -562,7 +562,7 @@ impl PrepareExecutor for RealExecutor {
             }),
             VerifyBackup => backup_dir(run).is_ok_and(|d| {
                 let report = crate::verify::verify_backup(&d);
-                report.integrity_ok && (report.errors.is_empty() || run.inputs.allow_partial_backup)
+                report.usable_for_full_upgrade(run.inputs.allow_partial_backup)
             }),
             InitTestDb => crate::test_db::initialization_valid(&run.inputs.work_root),
             StartTestDb => (crate::test_db::isolated_test_db_is_running(&run.inputs.work_root)

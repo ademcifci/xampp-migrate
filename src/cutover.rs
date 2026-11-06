@@ -217,12 +217,12 @@ pub fn run_gates_scoped(opts: &CutoverOptions, scope: GateScope) -> Result<Cutov
             push(
                 &mut checks,
                 "Backup verify",
-                if v.integrity_ok && v.errors.is_empty() {
+                if v.usable_for_full_upgrade(false) {
                     CheckStatus::Pass
                 } else {
                     CheckStatus::Blocker
                 },
-                v.summary,
+                if v.usable_for_full_upgrade(false) { v.summary.clone() } else { v.full_upgrade_refusal() },
             );
         }
         Ok(None) => {

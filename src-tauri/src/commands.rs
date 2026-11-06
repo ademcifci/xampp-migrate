@@ -1565,7 +1565,7 @@ mod tests {
         std::fs::create_dir_all(backup.join("sql")).unwrap();
         std::fs::write(
             backup.join("backup-manifest.json"),
-            r#"{"schema_version":1,"created_at":"2026-01-01T00:00:00Z","xampp_root":"C:\\xampp","install_snapshot":{"root":"C:\\xampp"},"databases":[],"excluded_databases":[],"notes":[]}"#,
+            r#"{"schema_version":2,"created_at":"2026-01-01T00:00:00Z","xampp_root":"C:\\xampp","install_snapshot":{"root":"C:\\xampp","apache":null,"mysql":null,"php":null,"htdocs":"C:\\xampp\\htdocs","services":[],"detected_databases":[]},"databases":[],"excluded_databases":[],"notes":[],"scope":"all_databases","file_copy":{"tool":"robocopy","exit_code":1,"log_path":"robocopy.log","dirs_copied":0,"files_copied":0,"files_skipped":0,"files_failed":0}}"#,
         )
         .unwrap();
         let resolved = resolve_backup_dir(&work_root, None).unwrap();

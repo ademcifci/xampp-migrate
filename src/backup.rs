@@ -98,9 +98,13 @@ fn backup_databases_in(
     backup_dir: &Path,
 ) -> std::io::Result<BackupManifest> {
     let records = export_databases(backup_dir, &session.install, opts)?;
-    let existing_file_copy = BackupManifest::load(backup_dir)
-        .ok()
-        .and_then(|m| m.file_copy);
+    // A manifest that exists but can't be read would drop the file-copy
+    // record, and verify would then skip every file check.
+    let existing_file_copy = if BackupManifest::path_in(backup_dir).exists() {
+        BackupManifest::load(backup_dir).map_err(std::io::Error::other)?.file_copy
+    } else {
+        None
+    };
     let manifest = build_manifest(session.install.clone(), opts, records, existing_file_copy);
     manifest.save(backup_dir)?;
     maybe_update_latest_backup_pointer(&opts.work_root, backup_dir, &manifest, opts.allow_partial_exports)?;
@@ -118,9 +122,10 @@ fn backup_files_in(
             backup_dir.display()
         )));
     }
-    let mut manifest = match BackupManifest::load(backup_dir) {
-        Ok(m) => m,
-        Err(_) => build_manifest(session.install.clone(), opts, vec![], None),
+    let mut manifest = if BackupManifest::path_in(backup_dir).exists() {
+        BackupManifest::load(backup_dir).map_err(std::io::Error::other)?
+    } else {
+        build_manifest(session.install.clone(), opts, vec![], None)
     };
     if manifest.file_copy.is_some() && backup_dir.join("files").is_dir() {
         return Ok(manifest);
@@ -182,12 +187,18 @@ fn write_latest_backup_pointer(work_root: &Path, backup_dir: &Path) -> std::io::
     Ok(())
 }
 
+/// Only a full-install backup (every database and the file copy) becomes
+/// latest: a database-only or selected-database backup must never stand in
+/// for one behind staging or a full upgrade.
 fn maybe_update_latest_backup_pointer(
     work_root: &Path,
     backup_dir: &Path,
     manifest: &BackupManifest,
     allow_partial_exports: bool,
 ) -> std::io::Result<()> {
+    if !manifest.is_full_install_scope() {
+        return Ok(());
+    }
     let failed = manifest.databases.iter().filter(|d| !d.success).count();
     if failed == 0 || allow_partial_exports {
         write_latest_backup_pointer(work_root, backup_dir)
@@ -218,7 +229,8 @@ fn backup_from_pointer(work_root: &Path) -> Option<PathBuf> {
     if !backup_dir_within_work_root(work_root, &dir).unwrap_or(false) {
         return None;
     }
-    if is_finished_backup_dir(&dir) {
+    let full = BackupManifest::load(&dir).is_ok_and(|m| m.is_full_install_scope());
+    if is_finished_backup_dir(&dir) && full {
         Some(dir)
     } else {
         None
@@ -251,8 +263,11 @@ fn export_databases(
         .clone()
         .or_else(|| std::env::var("XAMPP_TOOLBOX_DB_PASSWORD").ok());
 
+    // Everything the server has, not discovery's user-database view: a
+    // backup without `mysql` loses every account and grant.
     let db_list = if opts.databases.is_empty() {
-        install.detected_databases.clone()
+        crate::discover::list_backup_databases_with_password(&install.root, password.as_deref())
+            .map_err(|e| std::io::Error::other(format!("couldn't list the databases to back up: {e}")))?
     } else {
         opts.databases.clone()
     };
@@ -362,8 +377,14 @@ fn build_manifest(
         file_copy,
         notes: vec![
             "mysql/data was excluded from file copy; use SQL exports for databases.".into(),
+            "The mysql export holds accounts and grants for this MariaDB version; see docs/OPERATOR.md before importing it into another version.".into(),
             "Production credentials are supplied in memory or through XAMPP_TOOLBOX_DB_PASSWORD; never recorded in this manifest.".into(),
         ],
+        scope: if opts.databases.is_empty() && opts.exclude_databases.is_empty() {
+            crate::manifest::BackupScope::AllDatabases
+        } else {
+            crate::manifest::BackupScope::SelectedDatabases
+        },
     }
 }
 
@@ -408,10 +429,13 @@ fn resolve_unique_backup_under_backups(work_root: &Path) -> std::io::Result<Opti
     if !backups.is_dir() {
         return Ok(None);
     }
+    // Without the pointer, only a full-install backup whose exports all
+    // succeeded can be picked: a partial or database-only one never is.
     let dirs: Vec<PathBuf> = std::fs::read_dir(&backups)?
         .filter_map(|e| e.ok())
         .map(|e| e.path())
         .filter(|p| is_finished_backup_dir(p))
+        .filter(|p| BackupManifest::load(p).is_ok_and(|m| m.is_full_install_scope() && m.is_complete()))
         .collect();
     match dirs.len() {
         0 => Ok(None),
@@ -455,7 +479,58 @@ pub fn latest_backup_dir(work_root: &Path) -> std::io::Result<Option<PathBuf>> {
 mod tests {
     use super::*;
 
-    const EMPTY_MANIFEST: &str = r#"{"schema_version":1,"created_at":"2026-01-01T00:00:00Z","xampp_root":"C:\\xampp","install_snapshot":{"root":"C:\\xampp"},"databases":[],"excluded_databases":[],"notes":[]}"#;
+    /// A full-install backup's manifest (every database and the file copy).
+    const EMPTY_MANIFEST: &str = r#"{"schema_version":2,"created_at":"2026-01-01T00:00:00Z","xampp_root":"C:\\xampp","install_snapshot":{"root":"C:\\xampp","apache":null,"mysql":null,"php":null,"htdocs":"C:\\xampp\\htdocs","services":[],"detected_databases":[]},"databases":[],"excluded_databases":[],"notes":[],"scope":"all_databases","file_copy":{"tool":"robocopy","exit_code":1,"log_path":"robocopy.log","dirs_copied":0,"files_copied":0,"files_skipped":0,"files_failed":0}}"#;
+
+    #[test]
+    fn only_a_complete_full_install_backup_can_be_picked_without_the_pointer() {
+        let work = std::env::temp_dir().join(format!("xampp-toolbox-test-full-only-{:016x}", rand::random::<u64>()));
+        let full: serde_json::Value = serde_json::from_str(EMPTY_MANIFEST).unwrap();
+        let variant = |name: &str, edit: &dyn Fn(&mut serde_json::Value)| {
+            let dir = work.join("backups").join(name);
+            std::fs::create_dir_all(dir.join("sql")).unwrap();
+            let mut manifest = full.clone();
+            edit(&mut manifest);
+            std::fs::write(BackupManifest::path_in(&dir), serde_json::to_vec(&manifest).unwrap()).unwrap();
+            dir
+        };
+        let older = variant("1-older", &|m| { m.as_object_mut().unwrap().remove("scope"); });
+        let selected = variant("2-selected", &|m| m["scope"] = "selected_databases".into());
+        let database_only = variant("3-database-only", &|m| m["file_copy"] = serde_json::Value::Null);
+        let partial = variant("4-partial", &|m| {
+            m["databases"] = serde_json::json!([{"name":"shop","sql_file":"","bytes":0,"sha256":"","success":false,"error":"failed"}]);
+        });
+        assert_eq!(latest_backup_dir(&work).unwrap(), None, "none of these is a full, complete backup");
+        // Nor can the pointer name one.
+        for dir in [&older, &selected, &database_only] {
+            write_latest_backup_pointer(&work, dir).unwrap();
+            assert_eq!(resolve_latest_backup(&work, LatestBackupPolicy::PointerOnly).unwrap(), None, "{}", dir.display());
+        }
+        write_latest_backup_pointer(&work, &partial).unwrap();
+        assert_eq!(resolve_latest_backup(&work, LatestBackupPolicy::PointerOnly).unwrap().as_deref(), Some(partial.as_path()),
+            "an accepted partial (--allow-partial) full-install backup stays pointed at; verify reports it");
+        let good = variant("5-full", &|_| {});
+        std::fs::remove_file(work.join(LATEST_BACKUP_FILE)).unwrap();
+        assert_eq!(latest_backup_dir(&work).unwrap().as_deref(), Some(good.as_path()));
+        let _ = std::fs::remove_dir_all(&work);
+    }
+
+    #[test]
+    fn labels_say_what_a_backup_holds_without_claiming_verification() {
+        let mut manifest: BackupManifest = serde_json::from_str(EMPTY_MANIFEST).unwrap();
+        manifest.databases.push(crate::manifest::DatabaseExportRecord {
+            name: "mysql".into(), sql_file: "sql/database-0000.sql".into(), bytes: 1, sha256: "x".into(), success: true, error: None,
+        });
+        assert_eq!(manifest.summary_label(), "COMPLETE BACKUP (not verified yet; run verify)");
+        assert!(manifest.is_full_install_scope());
+        manifest.file_copy = None;
+        assert!(manifest.summary_label().starts_with("DATABASES ONLY"));
+        manifest.scope = crate::manifest::BackupScope::SelectedDatabases;
+        assert!(manifest.summary_label().starts_with("SELECTED DATABASES ONLY"));
+        manifest.scope = crate::manifest::BackupScope::Unrecorded;
+        assert!(manifest.summary_label().contains("accounts and grants were not included"));
+        assert!(!manifest.is_full_install_scope());
+    }
 
     /// A backup folder as the database step leaves it: manifest plus `sql/`.
     fn write_finished_backup(dir: &Path) {

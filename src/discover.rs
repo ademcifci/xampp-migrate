@@ -377,6 +377,23 @@ pub fn list_databases(root: &Path) -> Result<Vec<String>> {
 
 /// `list_databases` with an explicit root password (None = no password).
 pub fn list_databases_with_password(root: &Path, password: Option<&str>) -> Result<Vec<String>> {
+    Ok(list_server_databases_with_password(root, password)?
+        .into_iter()
+        .filter(|s| !is_system_database(s))
+        .collect())
+}
+
+/// Every database a backup must hold: all the server lists except the ones
+/// it rebuilds itself (`information_schema`, `performance_schema`, `sys`).
+/// `mysql` (accounts and grants), `phpmyadmin` and `test` are included.
+pub fn list_backup_databases_with_password(root: &Path, password: Option<&str>) -> Result<Vec<String>> {
+    Ok(list_server_databases_with_password(root, password)?
+        .into_iter()
+        .filter(|s| !["information_schema", "performance_schema", "sys"].contains(&s.to_ascii_lowercase().as_str()))
+        .collect())
+}
+
+fn list_server_databases_with_password(root: &Path, password: Option<&str>) -> Result<Vec<String>> {
     let mysql = root.join("mysql").join("bin").join("mysql.exe");
     if !mysql.is_file() {
         return Ok(Vec::new());
@@ -408,7 +425,7 @@ pub fn list_databases_with_password(root: &Path, password: Option<&str>) -> Resu
     let dbs = stdout
         .lines()
         .map(str::trim)
-        .filter(|s| !s.is_empty() && !is_system_database(s))
+        .filter(|s| !s.is_empty())
         .map(String::from)
         .collect();
     Ok(dbs)

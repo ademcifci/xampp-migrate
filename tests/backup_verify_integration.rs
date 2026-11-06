@@ -36,7 +36,7 @@ fn backup_then_verify_round_trips_with_no_databases_and_no_file_copy() {
     let xampp_root = fake_xampp_root("backup-no-copy-xampp");
     let work_root = temp_dir("backup-no-copy-work");
 
-    let manifest = run_backup(BackupOptions {
+    let (backup_dir, manifest) = run_backup(BackupOptions {
         xampp_root: Some(xampp_root.clone()),
         work_root: work_root.clone(),
         databases: vec![],
@@ -45,18 +45,18 @@ fn backup_then_verify_round_trips_with_no_databases_and_no_file_copy() {
         db_password: None,
         allow_partial_exports: false,
     })
-    .expect("backup against a fake install with no reachable DB should still succeed")
-    .1;
+    .expect("backup against a fake install with no reachable DB should still succeed");
 
     assert!(manifest.databases.is_empty());
     assert!(manifest.file_copy.is_none());
 
-    let backup_dir = latest_backup_dir(&work_root)
-        .expect("backup dir should exist")
-        .expect("backup dir should exist");
+    // A database-only backup is never "latest": staging and a full upgrade
+    // need the file copy too.
+    assert_eq!(latest_backup_dir(&work_root).expect("no ambiguity"), None);
     let report = verify_backup(&backup_dir);
-    assert_eq!(report.summary, "COMPLETE BACKUP VERIFIED", "{:?}", report.errors);
-    assert!(report.errors.is_empty());
+    assert_eq!(report.summary, "DATABASES-ONLY BACKUP VERIFIED (no file copy)", "{:?}", report.errors);
+    assert!(report.errors.is_empty() && report.integrity_ok);
+    assert!(!report.full_install && !report.usable_for_full_upgrade(false));
 
     let _ = std::fs::remove_dir_all(&xampp_root);
     let _ = std::fs::remove_dir_all(&work_root);
@@ -120,6 +120,7 @@ fn verify_flags_a_database_export_marked_failed_at_backup_time() {
         excluded_databases: vec![],
         file_copy: None,
         notes: vec![],
+        scope: xampp_toolbox::manifest::BackupScope::AllDatabases,
     };
     manifest.save(&backup_dir).unwrap();
 

@@ -51,6 +51,21 @@ pub struct FileCopySummary {
     pub files_failed: Option<u64>,
 }
 
+/// Which databases a backup set out to export.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BackupScope {
+    /// Written before the scope was recorded. Those backups left out
+    /// `mysql` (accounts and grants), `phpmyadmin` and `test`.
+    #[default]
+    Unrecorded,
+    /// Every database the server listed except `information_schema`,
+    /// `performance_schema` and `sys`, which the server rebuilds itself.
+    AllDatabases,
+    /// Only the databases named, or all but those excluded.
+    SelectedDatabases,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BackupManifest {
     pub schema_version: u32,
@@ -61,6 +76,8 @@ pub struct BackupManifest {
     pub excluded_databases: Vec<String>,
     pub file_copy: Option<FileCopySummary>,
     pub notes: Vec<String>,
+    #[serde(default)]
+    pub scope: BackupScope,
 }
 
 impl BackupManifest {
@@ -99,17 +116,32 @@ impl BackupManifest {
         Ok(manifest)
     }
 
+    /// Every export it attempted succeeded. Says nothing about scope.
     pub fn is_complete(&self) -> bool {
         self.databases.iter().all(|d| d.success)
     }
 
+    /// Set out to back up the whole install: every database (accounts and
+    /// grants included) and the file copy. Only such a backup can become
+    /// `latest-backup.json` or stand behind a full upgrade.
+    pub fn is_full_install_scope(&self) -> bool {
+        self.scope == BackupScope::AllDatabases && self.file_copy.is_some()
+    }
+
+    /// What the backup holds, before verification (run `verify` for that).
     pub fn summary_label(&self) -> &'static str {
         if self.databases.is_empty() {
             "NO DATABASE EXPORTS"
-        } else if self.is_complete() {
-            "COMPLETE BACKUP VERIFIED"
+        } else if !self.is_complete() {
+            "PARTIAL BACKUP (some database exports failed)"
+        } else if self.scope == BackupScope::Unrecorded {
+            "OLDER BACKUP (accounts and grants were not included)"
+        } else if self.scope == BackupScope::SelectedDatabases {
+            "SELECTED DATABASES ONLY (not a full backup)"
+        } else if self.file_copy.is_none() {
+            "DATABASES ONLY (no file copy)"
         } else {
-            "PARTIAL BACKUP"
+            "COMPLETE BACKUP (not verified yet; run verify)"
         }
     }
 }

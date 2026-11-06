@@ -82,10 +82,10 @@ pub fn run_stage(opts: StageOptions) -> Result<StageReport> {
         })?;
         let report = verify_backup(&dir);
         verify_summary = Some(report.summary.clone());
-        if !report.integrity_ok || (!report.errors.is_empty() && !opts.allow_partial_backup) {
+        if !report.usable_for_full_upgrade(opts.allow_partial_backup) {
             return Err(MigrateError::GateBlocked(format!(
                 "backup verification failed: {}",
-                report.errors.join("; ")
+                report.full_upgrade_refusal()
             )));
         }
         if report.summary.contains("PARTIAL") {
