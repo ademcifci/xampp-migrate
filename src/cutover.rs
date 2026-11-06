@@ -689,6 +689,27 @@ mod tests {
     }
 
     #[test]
+    fn a_junction_deeper_than_any_shallow_scan_still_blocks_the_file_backup() {
+        let root = fake_production("deep-links");
+        let target = root.with_file_name(format!("{}-target", root.file_name().unwrap().to_string_lossy()));
+        std::fs::create_dir_all(&target).unwrap();
+        // Outside htdocs and five levels down: robocopy /XJ would skip it.
+        let deep = ["php", "pear", "a", "b", "c"].iter().fold(root.clone(), |p, part| p.join(part));
+        std::fs::create_dir_all(&deep).unwrap();
+        let made = crate::platform::command("cmd.exe")
+            .args(["/C", "mklink", "/J"])
+            .arg(deep.join("vendor-link"))
+            .arg(&target)
+            .status()
+            .expect("mklink /J");
+        assert!(made.success(), "junction fixture");
+        let reason = backup_link_blocker(&root).unwrap();
+        assert!(reason.contains("vendor-link"), "{reason}");
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&target);
+    }
+
+    #[test]
     fn htdocs_over_the_promote_limits_blocks_before_anything_stops() {
         let root = fake_production("htdocs-limit");
         let site = root.join("htdocs").join("site");

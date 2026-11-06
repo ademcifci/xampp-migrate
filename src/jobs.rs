@@ -479,11 +479,12 @@ pub fn robocopy_xampp_files_scoped(
 /// `limit` are returned.
 pub fn production_links(root: &Path, limit: usize) -> Result<Vec<PathBuf>> {
     let excluded = xampp_copy_exclusions(root)?;
-    let (htdocs_depth, _) = crate::file_inventory::htdocs_reconcile_limits();
     let mut found = Vec::new();
-    let scans: [(PathBuf, usize, &[PathBuf]); 3] = [
-        (root.to_path_buf(), 3, &excluded),
-        (root.join("htdocs"), htdocs_depth, &[]),
+    // Every depth robocopy copies: /XJ skips a junction wherever it is,
+    // without counting it as failed, so a deeper one would silently leave
+    // its contents out of a backup reported complete. Links aren't followed.
+    let scans: [(PathBuf, usize, &[PathBuf]); 2] = [
+        (root.to_path_buf(), usize::MAX, &excluded),
         (root.join("mysql").join("data"), usize::MAX, &[]),
     ];
     for (dir, depth, skip) in scans {
@@ -736,15 +737,20 @@ fn mysqldump_database_from(
         }
     };
     let err = stderr_reader.join().unwrap_or_default();
+    // A failed or truncated dump is removed: it isn't a usable export, and
+    // left behind it keeps filling the drive (the live install's, perhaps).
     if !status.success() {
+        let _ = std::fs::remove_file(output_sql);
         return Err(MigrateError::Other(format!(
             "mysqldump {} failed: {}",
             database,
             err.trim()
         )));
     }
-    require_complete_dump(output_sql)
-        .map_err(|e| MigrateError::Other(format!("mysqldump {database}: {e}")))
+    require_complete_dump(output_sql).map_err(|e| {
+        let _ = std::fs::remove_file(output_sql);
+        MigrateError::Other(format!("mysqldump {database}: {e}"))
+    })
 }
 
 /// The closing comment mysqldump writes after the last statement. Its exit

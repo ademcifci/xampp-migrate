@@ -82,6 +82,8 @@ pub fn run_backup_databases(
     backup_dir: &Path,
 ) -> std::io::Result<BackupManifest> {
     let session = begin_backup_session(opts)?;
+    let needed = backup_bytes_needed(&session.install.root, true)?;
+    check_backup_capacity(&session.install.root, &opts.work_root, needed, crate::disk::free_space(&opts.work_root))?;
     backup_databases_in(&session, opts, backup_dir)
 }
 
@@ -89,6 +91,8 @@ pub fn run_backup_databases(
 /// the backup is not usable until `run_backup_databases` has run.
 pub fn run_backup_files(opts: &BackupOptions, backup_dir: &Path) -> std::io::Result<BackupManifest> {
     let session = begin_backup_session(opts)?;
+    let needed = backup_bytes_needed(&session.install.root, false)?;
+    check_backup_capacity(&session.install.root, &opts.work_root, needed, crate::disk::free_space(&opts.work_root))?;
     backup_files_in(&session, opts, backup_dir)
 }
 
@@ -139,8 +143,43 @@ fn backup_files_in(
     Ok(manifest)
 }
 
+/// Room the backup needs on the work folder's drive, beyond what is free:
+/// the file copy (the install minus its data folder) and the SQL exports
+/// (estimated by the data folder's size), plus a margin.
+const BACKUP_MARGIN: u64 = 1 << 30;
+
+fn backup_bytes_needed(root: &Path, skip_file_copy: bool) -> std::io::Result<u64> {
+    let data = root.join("mysql").join("data");
+    let data_size = if data.is_dir() { crate::disk::checked_dir_size(&data)? } else { 0 };
+    let files = if skip_file_copy { 0 } else { crate::disk::checked_dir_size(root)?.saturating_sub(data_size) };
+    Ok(files + data_size + BACKUP_MARGIN)
+}
+
+/// Refuses before anything is written when the work folder's drive can't
+/// hold the backup, or its free space can't be read. On the live install's
+/// drive a full disk would also stop the running server and sites.
+fn check_backup_capacity(root: &Path, work_root: &Path, needed: u64, free: Option<u64>) -> std::io::Result<()> {
+    let shared = if crate::disk::same_drive(root, work_root) { " (the same drive as the live install)" } else { "" };
+    let free = free.ok_or_else(|| {
+        std::io::Error::other(format!(
+            "the free space on the work folder's drive{shared} can't be read, so the backup could fill it; nothing was backed up"
+        ))
+    })?;
+    if free < needed {
+        return Err(std::io::Error::other(format!(
+            "not enough free space on the work folder's drive{shared} for the backup ({} MB needed, {} MB free); \
+             nothing was backed up",
+            needed >> 20,
+            free >> 20
+        )));
+    }
+    Ok(())
+}
+
 pub fn run_backup(opts: BackupOptions) -> std::io::Result<(PathBuf, BackupManifest)> {
     let session = begin_backup_session(&opts)?;
+    let needed = backup_bytes_needed(&session.install.root, opts.skip_file_copy)?;
+    check_backup_capacity(&session.install.root, &opts.work_root, needed, crate::disk::free_space(&opts.work_root))?;
     let work_root = opts.work_root.clone();
     let backup_dir = new_backup_dir(&work_root)?;
     let result = if opts.skip_file_copy {
@@ -149,9 +188,10 @@ pub fn run_backup(opts: BackupOptions) -> std::io::Result<(PathBuf, BackupManife
         backup_files_in(&session, &opts, &backup_dir)
             .and_then(|_| backup_databases_in(&session, &opts, &backup_dir))
     };
-    if result.is_err() && crate::jobs::cancel_requested() {
-        // A cancelled backup would otherwise become "latest" (it has the
-        // newest timestamp) and get picked up by verify/stage/overlay.
+    if result.is_err() {
+        // A failed or cancelled backup is no backup: removed so it can't
+        // become "latest" or keep its partial copy filling the drive. The
+        // error says why it failed.
         let _ = std::fs::remove_dir_all(&backup_dir);
         clear_latest_backup_pointer_if(&work_root, &backup_dir);
     }
@@ -513,6 +553,27 @@ mod tests {
         std::fs::remove_file(work.join(LATEST_BACKUP_FILE)).unwrap();
         assert_eq!(latest_backup_dir(&work).unwrap().as_deref(), Some(good.as_path()));
         let _ = std::fs::remove_dir_all(&work);
+    }
+
+    #[test]
+    fn a_backup_that_wont_fit_or_whose_free_space_is_unknown_refuses_first() {
+        let root = Path::new(r"D:\xampp");
+        let work = Path::new(r"D:\xampp-work");
+        check_backup_capacity(root, work, 10 << 30, Some(11 << 30)).unwrap();
+        let short = check_backup_capacity(root, work, 10 << 30, Some(9 << 30)).unwrap_err().to_string();
+        assert!(short.contains("same drive as the live install") && short.contains("nothing was backed up"), "{short}");
+        let unknown = check_backup_capacity(root, Path::new(r"E:\work"), 1, None).unwrap_err().to_string();
+        assert!(unknown.contains("can't be read") && !unknown.contains("same drive"), "{unknown}");
+        // Estimate: the install minus its data folder, plus the data again for
+        // the exports, plus the margin.
+        let base = std::env::temp_dir().join(format!("xampp-backup-size-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir_all(base.join("mysql/data")).unwrap();
+        std::fs::create_dir_all(base.join("htdocs")).unwrap();
+        std::fs::write(base.join("mysql/data/ibdata1"), vec![0u8; 3000]).unwrap();
+        std::fs::write(base.join("htdocs/index.php"), vec![0u8; 500]).unwrap();
+        assert_eq!(backup_bytes_needed(&base, false).unwrap(), 3500 + BACKUP_MARGIN);
+        assert_eq!(backup_bytes_needed(&base, true).unwrap(), 3000 + BACKUP_MARGIN);
+        std::fs::remove_dir_all(base).unwrap();
     }
 
     #[test]
