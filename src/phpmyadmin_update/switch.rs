@@ -206,6 +206,17 @@ impl Monitor for RealMonitor<'_> {
     }
 }
 
+/// Why the pre-switch check of the current phpMyAdmin failed, with the
+/// setups the update can't verify (L contract: refused before any change).
+fn unsupported_endpoint(e: &MigrateError) -> MigrateError {
+    blocked(&format!(
+        "the current phpMyAdmin couldn't be checked over Apache's local HTTP port before the switch ({e}). The \
+         update logs in at http://127.0.0.1:<Apache's HTTP port>/phpmyadmin/ and can't verify setups where Apache \
+         listens only on another address or only on HTTPS, HTTP redirects to HTTPS, PmaAbsoluteUri points \
+         elsewhere, or login needs two-factor authentication. Nothing was changed"
+    ))
+}
+
 pub fn switch(options: SwitchOptions<'_>) -> Result<SwitchReport> {
     let root = crate::php_update::inventory::resolve_xampp_root(options.xampp_root)?;
     crate::safety_io::separate(&root, options.work_root)?;
@@ -281,7 +292,9 @@ fn execute(
 ) -> Result<SwitchReport> {
     marker.verify_files_and_source()?;
     crate::jobs::report_progress("Checking phpMyAdmin and website health before switching");
-    let baseline = monitor.capture(root, work, &marker.from_version)?;
+    // The same check the new version must pass after the swap, run on the
+    // current one first: a setup it can't check refuses here, unchanged.
+    let baseline = monitor.capture(root, work, &marker.from_version).map_err(|e| unsupported_endpoint(&e))?;
     let mut journal = Journal {
         schema_version: 1,
         xampp_root: root.to_owned(),

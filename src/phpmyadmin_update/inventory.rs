@@ -242,6 +242,17 @@ impl CheckReport {
         if !matches!(host, "localhost" | "127.0.0.1" | "::1") {
             self.add(Level::Warning, "phpMyAdmin points to a remote or named database server. Local MariaDB checks cannot verify it.");
         }
+        // The update verifies phpMyAdmin at Apache's local address; one that
+        // sends its pages elsewhere can't be verified (L contract).
+        if config.text(false, "PmaAbsoluteUri").is_some_and(|u| !u.trim().is_empty())
+            || (config.value(false, "PmaAbsoluteUri").is_some() && config.text(false, "PmaAbsoluteUri").is_none())
+        {
+            self.add(
+                Level::Blocker,
+                "PmaAbsoluteUri is set, so phpMyAdmin may answer at another address than the local one the update \
+                 checks. Clear it (phpMyAdmin works it out itself), then prepare again.",
+            );
+        }
         // The update replaces the phpMyAdmin folder (only config.inc.php is
         // carried), so export/import files kept inside it would live on only
         // in the retained copy, which finalize deletes.
@@ -420,6 +431,8 @@ mod tests {
         assert!(blocked(config(" $cfg['SaveDir']='';")).is_empty(), "empty means off");
         let outside = std::env::temp_dir().join("pma-exports").display().to_string().replace('\\', "/");
         assert!(blocked(config(&format!(" $cfg['SaveDir']='{outside}';"))).is_empty());
+        assert!(blocked(config(" $cfg['PmaAbsoluteUri']='https://pma.example.com/';")).iter().any(|m| m.contains("PmaAbsoluteUri")));
+        assert!(blocked(config(" $cfg['PmaAbsoluteUri']='';")).is_empty(), "empty means unset");
         for value in ["tmp/save", "./upload", &format!("{}/phpMyAdmin/tmp", root.display().to_string().replace('\\', "/"))] {
             let found = blocked(config(&format!(" $cfg['UploadDir']='{value}';")));
             assert!(found.iter().any(|m| m.contains("UploadDir is inside the phpMyAdmin folder")), "{value}: {found:?}");

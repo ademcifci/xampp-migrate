@@ -297,3 +297,10 @@ fn a_real_windows_open_file_blocks_the_rename_until_retry_then_the_switch_succee
         Some("5.2.3")
     );
 }
+
+#[test]
+fn an_unverifiable_endpoint_is_named_before_any_change() {
+    let message = unsupported_endpoint(&MigrateError::Other("login form not found".into())).to_string();
+    assert!(message.contains("login form not found") && message.contains("Nothing was changed"), "{message}");
+    assert!(message.contains("only on HTTPS") && message.contains("PmaAbsoluteUri"), "{message}");
+}
