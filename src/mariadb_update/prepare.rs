@@ -223,6 +223,7 @@ pub fn prepare(options: &PrepareOptions) -> Result<PreparedMarker> {
             ini::ChangeKind::Removed => "option commented out",
             ini::ChangeKind::Renamed => "option renamed",
             ini::ChangeKind::Pinned => "previous default kept",
+            ini::ChangeKind::Deprecated => "deprecated option kept",
         }, change.option, change.detail) });
     }
     if !carried_over.is_empty() {

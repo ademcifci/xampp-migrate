@@ -123,6 +123,24 @@ fn complaints_are_read_from_mariadb_messages() {
     );
 }
 
+/// Audit 2026-11-06: a deprecated option still works; commenting it out
+/// quietly changed the upgraded server's settings.
+#[test]
+fn deprecated_options_are_reported_and_kept() {
+    let stderr = "2026-11-06 10:00:00 0 [Warning] 'innodb-flush-method' is deprecated and will be removed in a future release\n";
+    assert_eq!(parse_complaints(stderr), [Complaint::Deprecated("innodb-flush-method".into())]);
+    let mut changes = Vec::new();
+    let text = format!("{STOCK}[mysqld]\ninnodb_flush_method = O_DIRECT\n");
+    let complaint = Complaint::Deprecated("innodb-flush-method".into());
+    assert!(apply(&text, &complaint, "11.8.9", &mut changes).is_none(), "the text is left as it is");
+    assert!(apply(&text, &complaint, "11.8.9", &mut changes).is_none());
+    assert_eq!(changes.len(), 1, "reported once: {changes:?}");
+    assert_eq!(changes[0].kind, ChangeKind::Deprecated);
+    assert_eq!(server_option(&text, "innodb_flush_method").as_deref(), Some("O_DIRECT"));
+    assert!(apply(&text, &Complaint::Deprecated("not-set".into()), "11.8.9", &mut changes).is_none());
+    assert_eq!(changes.len(), 1, "nothing to report for an option my.ini doesn't set");
+}
+
 #[test]
 fn fixes_touch_only_server_groups() {
     let mut changes = Vec::new();

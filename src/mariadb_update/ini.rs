@@ -42,6 +42,8 @@ pub enum ChangeKind {
     Renamed,
     /// An old default written down because the new server's differs.
     Pinned,
+    /// Left as it is: deprecated in the new server but still in effect.
+    Deprecated,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -278,6 +280,9 @@ fn set_option_everywhere(text: &str, name: &str, value: &str) -> String {
 enum Complaint {
     Unknown(String),
     Removed(String),
+    /// Still honoured; only reported, never commented out (that would quietly
+    /// change the running server's settings).
+    Deprecated(String),
     Prefix { short: String, full: String },
 }
 
@@ -293,9 +298,13 @@ fn parse_complaints(stderr: &str) -> Vec<Complaint> {
             if let Some(name) = q.last() {
                 out.push(Complaint::Unknown(normalize(name.split('=').next().unwrap_or(name))));
             }
-        } else if line.contains("[Warning]") && (line.contains("was removed") || line.contains("is deprecated")) {
+        } else if line.contains("[Warning]") && line.contains("was removed") {
             if let Some(name) = q.first() {
                 out.push(Complaint::Removed(normalize(name)));
+            }
+        } else if line.contains("[Warning]") && line.contains("is deprecated") {
+            if let Some(name) = q.first() {
+                out.push(Complaint::Deprecated(normalize(name)));
             }
         } else if line.contains("unique option prefix") && q.len() >= 2 {
             out.push(Complaint::Prefix { short: normalize(q[0]), full: q[1].to_owned() });
@@ -311,6 +320,19 @@ fn apply(text: &str, complaint: &Complaint, version: &str, changes: &mut Vec<Ini
     let target = match complaint {
         Complaint::Unknown(n) | Complaint::Removed(n) => n,
         Complaint::Prefix { short, .. } => short,
+        Complaint::Deprecated(n) => {
+            // Reported once; the text is unchanged, so this is no progress
+            // and can't keep the fixing loop going.
+            let set = with_groups(text).into_iter().any(|(server, line)| server && option_name(line).as_deref() == Some(n.as_str()));
+            if set && !changes.iter().any(|c| c.kind == ChangeKind::Deprecated && &c.option == n) {
+                changes.push(IniChange {
+                    kind: ChangeKind::Deprecated,
+                    option: n.clone(),
+                    detail: format!("deprecated in MariaDB {version} but still in effect; left as it is. Review it before a later upgrade"),
+                });
+            }
+            return None;
+        }
     };
     let mut hit = false;
     let mut out = String::new();
