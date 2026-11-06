@@ -35,18 +35,31 @@ struct Entry {
     registered_at: chrono::DateTime<chrono::Utc>,
 }
 
-fn base_dir() -> PathBuf {
-    if let Some(dir) = std::env::var_os("XAMPP_TOOLBOX_INSTALL_REGISTRY") {
-        return PathBuf::from(dir);
+/// The machine-wide registry under %ProgramData%. A per-user fallback
+/// (%TEMP%) would give each account its own registry and hide another
+/// account's open work, so a missing %ProgramData% refuses. The override is
+/// for test builds only: a release build ignores it.
+fn base_dir() -> Result<PathBuf> {
+    if cfg!(any(test, debug_assertions)) {
+        if let Some(dir) = std::env::var_os("XAMPP_TOOLBOX_INSTALL_REGISTRY") {
+            return Ok(PathBuf::from(dir));
+        }
     }
     if cfg!(test) {
-        return std::env::temp_dir().join("xampp-toolbox-test-install-registry");
+        return Ok(std::env::temp_dir().join("xampp-toolbox-test-install-registry"));
     }
-    std::env::var_os("ProgramData")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir)
-        .join("XAMPP Toolbox")
-        .join("installs")
+    machine_base(std::env::var_os("ProgramData"))
+}
+
+fn machine_base(program_data: Option<std::ffi::OsString>) -> Result<PathBuf> {
+    let program_data = program_data.filter(|p| !p.is_empty()).ok_or_else(|| {
+        MigrateError::GateBlocked(
+            "%ProgramData% isn't set, so the machine-wide record of which work folders changed this install can't \
+             be found; nothing was changed"
+                .into(),
+        )
+    })?;
+    Ok(PathBuf::from(program_data).join("XAMPP Toolbox").join("installs"))
 }
 
 fn key(normalized: &Path) -> String {
@@ -68,7 +81,7 @@ fn same(a: &Path, b: &Path) -> bool {
 /// Refuses while another registered work folder has state for `install`
 /// (see `Scope`), then records `work` as one that has changed it.
 pub fn claim(install: &Path, work: &Path, scope: Scope) -> Result<()> {
-    claim_in(&base_dir(), install, work, scope)
+    claim_in(&base_dir()?, install, work, scope)
 }
 
 fn claim_in(base: &Path, install: &Path, work: &Path, scope: Scope) -> Result<()> {
@@ -100,7 +113,22 @@ fn claim_in(base: &Path, install: &Path, work: &Path, scope: Scope) -> Result<()
         if same(&other.work_root, &work_id) {
             continue;
         }
-        if !other.work_root.is_dir() {
+        // Gone only when Windows says it doesn't exist: access denied (another
+        // account's folder) can hide an open journal, so it counts as unknown.
+        let exists = match std::fs::metadata(&other.work_root) {
+            Ok(meta) => meta.is_dir(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+            Err(e) => {
+                conflicts.push(format!(
+                    "{} can't be checked ({e}), so it may hold an unfinished update; open it as the account that \
+                     owns it, or delete {} if that work folder is gone for good",
+                    other.work_root.display(),
+                    path.display()
+                ));
+                continue;
+            }
+        };
+        if !exists {
             // Deleted from a drive that's still here: nothing open there. An
             // unplugged drive or offline share may still hold an open journal.
             if !volume_root(&other.work_root).is_dir() {
@@ -211,6 +239,13 @@ fn open_state(work: &Path, install: &Path, scope: Scope) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_registry_is_machine_wide_or_nothing() {
+        assert!(machine_base(None).unwrap_err().to_string().contains("ProgramData"));
+        assert!(machine_base(Some("".into())).is_err());
+        assert!(machine_base(Some("C:/ProgramData".into())).unwrap().ends_with("XAMPP Toolbox/installs"));
+    }
 
     struct Fixture {
         base: PathBuf,
