@@ -860,9 +860,23 @@ pub fn trust_reporting_cleanup(work_root: &Path, scope: TrustScope) -> Result<(H
     trust_with(
         work_root,
         scope,
-        |scope, der| store::add(scope, store::ROOT_STORE, der),
-        |scope, der| store::remove(scope, store::ROOT_STORE, der).map(|_| ()),
+        |scope, der| {
+            current_user_is_desktop_account(scope, "Trusting the certificate for your Windows account")?;
+            store::add(scope, store::ROOT_STORE, der)
+        },
+        |scope, der| {
+            current_user_is_desktop_account(scope, "Removing the certificate from your Windows account")?;
+            store::remove(scope, store::ROOT_STORE, der).map(|_| ())
+        },
     )
+}
+
+/// CurrentUser store changes only for the account signed in to this desktop.
+fn current_user_is_desktop_account(scope: TrustScope, action: &str) -> Result<()> {
+    if scope == TrustScope::CurrentUser {
+        crate::elevation::require_desktop_account(action)?;
+    }
+    Ok(())
 }
 
 fn trust_with(
@@ -1125,7 +1139,10 @@ pub fn remove(xampp_root: Option<&Path>, work_root: &Path, allow_production_writ
     }
     }
     let (untrusted, trust_error, archived) = match finish_removal(work_root, &mut state,
-        |scope, der| store::remove(scope, store::ROOT_STORE, der).map(|_| ())) {
+        |scope, der| {
+            current_user_is_desktop_account(scope, "Removing the certificate from your Windows account")?;
+            store::remove(scope, store::ROOT_STORE, der).map(|_| ())
+        }) {
         Ok(archived) => (true, None, Some(archived)),
         Err(e) => (false, Some(format!("{e}. Removal is still recorded; open Local HTTPS and retry Remove.")), None),
     };

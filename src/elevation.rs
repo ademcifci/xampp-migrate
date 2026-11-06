@@ -35,6 +35,60 @@ pub fn process_is_elevated() -> bool {
     false
 }
 
+/// For changes to "your Windows account" (the CurrentUser certificate
+/// store): the account must be the one signed in to this desktop. Elevated
+/// with another administrator's password, this process runs as that other
+/// account, and the change would land in its store instead. The supported
+/// flow is ordinary UAC elevation of the same account; anything else, or an
+/// account that can't be compared, refuses.
+pub fn require_desktop_account(action: &str) -> Result<()> {
+    if !process_is_elevated() {
+        return Ok(()); // Not elevated: this is the account that started the app.
+    }
+    let out = crate::platform::powershell(
+        "$me=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value; \
+         $s=[Diagnostics.Process]::GetCurrentProcess().SessionId; \
+         $o=@(Get-CimInstance Win32_Process -Filter \"Name='explorer.exe' AND SessionId=$s\" | \
+         ForEach-Object { (Invoke-CimMethod -InputObject $_ -MethodName GetOwnerSid).Sid }) -join ','; \
+         Write-Output \"$me`t$o\"",
+    )
+    .output()
+    .map_err(|e| crate::MigrateError::GateBlocked(format!("{action}: couldn't check which account this is ({e}); nothing was changed")))?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let (me, desktop) = text.trim().split_once('\t').unwrap_or((text.trim(), ""));
+    let desktop: Vec<String> = desktop.split(',').map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned).collect();
+    same_desktop_account(action, me.trim(), &desktop)
+}
+
+fn same_desktop_account(action: &str, me: &str, desktop: &[String]) -> Result<()> {
+    if me.is_empty() || desktop.is_empty() {
+        return Err(crate::MigrateError::GateBlocked(format!(
+            "{action}: couldn't tell whether this app runs as the account signed in to this desktop; nothing was changed. \
+             Choose \"every account\" instead, or run the app as that account"
+        )));
+    }
+    if !desktop.iter().any(|d| d.eq_ignore_ascii_case(me)) {
+        return Err(crate::MigrateError::GateBlocked(format!(
+            "{action}: the app was elevated with a different account's password, so \"your Windows account\" would be \
+             that account, not the one signed in. Nothing was changed. Trust it for every account, or start the app \
+             as the signed-in account and approve the UAC prompt"
+        )));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod desktop_account_tests {
+    #[test]
+    fn current_user_changes_need_the_signed_in_account() {
+        let desktop = vec!["S-1-5-21-1-1001".to_string()];
+        super::same_desktop_account("Trusting", "S-1-5-21-1-1001", &desktop).unwrap();
+        let other = super::same_desktop_account("Trusting", "S-1-5-21-1-500", &desktop).unwrap_err().to_string();
+        assert!(other.contains("different account"), "{other}");
+        assert!(super::same_desktop_account("Trusting", "S-1-5-21-1-1001", &[]).is_err(), "unknown desktop owner");
+    }
+}
+
 pub fn require_elevated(action: &str) -> Result<()> {
     if process_is_elevated() {
         Ok(())
