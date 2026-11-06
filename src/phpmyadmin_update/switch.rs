@@ -161,7 +161,14 @@ trait Monitor {
     fn before_rename(&self, _: &Path) -> Result<()> {
         Ok(())
     }
+    /// Bytes free on the drive holding `path` (`None`: unknown).
+    fn free_space(&self, path: &Path) -> Option<u64> {
+        crate::disk::free_space(path)
+    }
 }
+/// Room the install's drive keeps beyond the incoming copy itself, so the
+/// copy can't fill a volume that Apache, MariaDB and the journal share.
+const INCOMING_SPACE_MARGIN: u64 = 256 << 20;
 struct RealMonitor<'a> {
     password: Option<&'a str>,
     runtime: Option<&'a std::collections::BTreeMap<PathBuf, String>>,
@@ -352,6 +359,13 @@ fn execute(
     let baseline = monitor
         .capture(root, work, &marker.from_version)
         .map_err(|e| unsupported_endpoint(&e))?;
+    let needed =
+        crate::disk::checked_dir_size(&marker.prepared_dir)?.saturating_add(INCOMING_SPACE_MARGIN);
+    crate::disk::check_free_space(
+        monitor.free_space(root),
+        needed,
+        "the incoming phpMyAdmin copy",
+    )?;
     let mut journal = Journal {
         schema_version: 1,
         xampp_root: root.to_owned(),
@@ -503,6 +517,16 @@ fn restore(journal: &mut Journal, work: &Path) -> Result<()> {
     let live = root.join("phpMyAdmin");
     let previous = journal.previous_dir();
     let failed = journal.failed_dir();
+    // An incoming copy that never replaced anything goes first: when the
+    // drive is full (the copy itself may have filled it), the journal write
+    // below can't succeed until that space is back.
+    if matches!(journal.step, Step::Copying | Step::IncomingReady)
+        && !previous.exists()
+        && !failed.exists()
+        && journal.incoming_dir().exists()
+    {
+        remove_owned_tree(&root, &journal.incoming_dir())?;
+    }
     journal.set(work, Step::RollingBack)?;
     if previous.exists() {
         matches_inventory(&journal.old_files, &previous)?;

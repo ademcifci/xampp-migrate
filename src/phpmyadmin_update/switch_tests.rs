@@ -295,6 +295,80 @@ fn cancelled_copy_and_incoming_corruption_never_rename_the_live_tree() {
     assert!(!report.journal.incoming_dir().exists());
 }
 
+#[test]
+fn unknown_or_insufficient_install_space_refuses_before_any_copy() {
+    struct Space(Option<u64>);
+    impl Monitor for Space {
+        fn capture(&self, _: &Path, _: &Path, _: &str) -> Result<Health> {
+            Ok(Health { http: vec![] })
+        }
+        fn free_space(&self, _: &Path) -> Option<u64> {
+            self.0
+        }
+    }
+    let f = Fixture::new();
+    let incoming = crate::disk::checked_dir_size(&f.marker.prepared_dir).unwrap();
+    for free in [None, Some(incoming + INCOMING_SPACE_MARGIN - 1)] {
+        let error = execute(&f.root, &f.work, &f.marker, true, &Space(free))
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(error.contains("free disk space"), "{error}");
+        assert!(!journal_path(&f.work).exists());
+        let leftovers: Vec<_> = std::fs::read_dir(&f.root)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n.starts_with("phpMyAdmin-"))
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
+        assert_eq!(
+            inventory::installed_version(&f.root).as_deref(),
+            Some("5.2.1")
+        );
+    }
+    let report = execute(
+        &f.root,
+        &f.work,
+        &f.marker,
+        true,
+        &Space(Some(incoming + INCOMING_SPACE_MARGIN)),
+    )
+    .unwrap();
+    assert_eq!(report.outcome, "switched");
+}
+
+#[test]
+fn a_never_promoted_incoming_copy_is_removed_even_when_the_journal_cannot_be_written() {
+    /// The copy filled the drive: every later journal write fails.
+    struct FullDrive<'a>(&'a Path);
+    impl Monitor for FullDrive<'_> {
+        fn capture(&self, _: &Path, _: &Path, _: &str) -> Result<Health> {
+            Ok(Health { http: vec![] })
+        }
+        fn before_rename(&self, _: &Path) -> Result<()> {
+            let journal = journal_path(self.0);
+            std::fs::remove_file(&journal).unwrap();
+            std::fs::create_dir(&journal).unwrap();
+            Err(blocked("forced failure after the copy"))
+        }
+    }
+    let f = Fixture::new();
+    let report = execute(&f.root, &f.work, &f.marker, true, &FullDrive(&f.work)).unwrap();
+    assert_eq!(report.outcome, "needs_recovery");
+    assert!(!report.journal.incoming_dir().exists());
+    assert_eq!(
+        inventory::installed_version(&f.root).as_deref(),
+        Some("5.2.1")
+    );
+    // Once the journal can be written again, Recover closes the record.
+    std::fs::remove_dir(journal_path(&f.work)).unwrap();
+    let mut journal = report.journal;
+    journal.step = Step::IncomingReady;
+    journal.save(&f.work).unwrap();
+    restore(&mut journal, &f.work).unwrap();
+    assert!(journal.step == Step::RolledBack);
+}
+
 #[cfg(windows)]
 #[test]
 fn a_real_windows_open_file_blocks_the_rename_until_retry_then_the_switch_succeeds() {
