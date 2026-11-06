@@ -311,3 +311,16 @@ fn a_failed_restore_keeps_its_cause_and_the_elevation_hint() {
     let other = restore_failed_reason("login failed", &MigrateError::GateBlocked("ambiguous live/failed phpMyAdmin folders".into()));
     assert!(other.contains("ambiguous") && !other.contains("administrator"), "{other}");
 }
+#[test]
+fn the_cookie_login_password_is_tried_before_any_change() {
+    let refused = cookie_login_ready(None, false, |_| panic!("no login without a password")).unwrap_err().to_string();
+    assert!(refused.contains("empty password") && refused.contains("nothing was changed"), "{refused}");
+    let refused = cookie_login_ready(Some(""), false, |_| panic!("an empty field is no password")).unwrap_err().to_string();
+    assert!(refused.contains("empty password"), "{refused}");
+    let wrong = cookie_login_ready(Some("typo"), false, |_| Err(MigrateError::Other("Access denied for user 'root'@'localhost'".into()))).unwrap_err().to_string();
+    assert!(wrong.contains("didn't accept root") && wrong.contains("Access denied"), "{wrong}");
+    let tried = std::cell::Cell::new(None);
+    cookie_login_ready(Some("right"), false, |p| { tried.set(p.map(str::to_owned)); Ok(()) }).unwrap();
+    assert_eq!(tried.take().as_deref(), Some("right"));
+    cookie_login_ready(None, true, |p| { assert!(p.is_none()); Ok(()) }).unwrap();
+}

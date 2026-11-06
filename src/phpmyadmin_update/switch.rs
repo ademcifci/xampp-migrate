@@ -217,6 +217,26 @@ fn unsupported_endpoint(e: &MigrateError) -> MigrateError {
     ))
 }
 
+/// Whether root can log in to the new cookie-login phpMyAdmin with the
+/// password given: phpMyAdmin refuses an empty one unless AllowNoPassword is
+/// set, and a wrong one would otherwise surface only as failed logins after
+/// the swap, then a rollback.
+fn cookie_login_ready(password: Option<&str>, allow_empty: bool, login: impl FnOnce(Option<&str>) -> Result<()>) -> Result<()> {
+    let password = password.filter(|p| !p.is_empty());
+    if password.is_none() && !allow_empty {
+        return Err(blocked(
+            "the new phpMyAdmin uses cookie login, which refuses an empty password. Enter MariaDB's root password \
+             (set one first if root has none); nothing was changed",
+        ));
+    }
+    login(password).map_err(|e| {
+        blocked(&format!(
+            "MariaDB didn't accept root with the password you entered ({e}). The new phpMyAdmin uses cookie login with \
+             that password, so check it and try again; nothing was changed"
+        ))
+    })
+}
+
 pub fn switch(options: SwitchOptions<'_>) -> Result<SwitchReport> {
     let root = crate::php_update::inventory::resolve_xampp_root(options.xampp_root)?;
     crate::safety_io::separate(&root, options.work_root)?;
@@ -253,6 +273,20 @@ pub fn switch(options: SwitchOptions<'_>) -> Result<SwitchReport> {
         return Err(blocked(
             "supply the password again so the switch can repeat the validated cookie-login probe",
         ));
+    }
+    // The current phpMyAdmin logs in by itself (config auth), so the
+    // pre-swap check never tries the password the new cookie login needs.
+    // Try it against MariaDB now, before anything changes (PMA F5).
+    let auth_type = |path: &Path| -> Result<(String, bool)> {
+        let config = super::config::Config::parse(&std::fs::read_to_string(path)?).map_err(|e| blocked(&e.to_string()))?;
+        Ok((config.text(true, "auth_type").unwrap_or("cookie").to_owned(), config.boolean(true, "AllowNoPassword").unwrap_or(false)))
+    };
+    let (live_auth, _) = auth_type(&root.join("phpMyAdmin/config.inc.php"))?;
+    let (new_auth, allow_empty) = auth_type(&marker.prepared_dir.join("config.inc.php"))?;
+    if live_auth == "config" && new_auth == "cookie" {
+        cookie_login_ready(options.password, allow_empty, |password| {
+            crate::mariadb_update::switch::sql(&root, "mysql.exe", password, &["-N", "-e", "SELECT 1"]).map(|_| ())
+        })?;
     }
     let storage = storage::check(storage::StorageOptions {
         xampp_root: Some(&root),
