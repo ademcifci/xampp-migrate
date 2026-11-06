@@ -1,6 +1,14 @@
 # Pick-up notes: PHP-only update, Local HTTPS, Local domains
 
-## Pickup 2026-11-07 (latest): release-readiness audits fixed
+## Pickup 2026-11-07 (latest): seventh audit (docs/results-2026-11-07) fixed
+
+All 34 findings in `docs/results-2026-11-07/` were valid and are fixed, one commit each with a regression test, merged into this branch (not pushed). Triaged for the actual audience (one admin upgrading their own dev XAMPP): normal-use breakage first (WIZ-N2 nested/customised vendor-folder files, AP-A02 Start over, PREP7-4 nested scan, PREP7-1 portless my.ini, PHP-A01 prepend/append, AP-A01 ABSPATH), then crash-window data loss, then UX/hardening. Full gate passed with `-IncludeUiSmoke` and the PHP protocol test: 762 lib tests + integration suites, Clippy, UI build, packaging, 709 UI smoke checks.
+
+Operator-visible changes worth knowing: automatic mode now refuses (sends you to Advanced) when shared non-program folders such as sendmail/MercuryMail hold production-only or changed files; staging needs extracted size + 512 MB free before replacing the old stage; phpMyAdmin switch needs incoming size + 256 MB; PHP prepare disables auto_prepend/append on its test server and warns; a fixed-path ABSPATH site is skipped in rehearsal; trusting an older Local HTTPS authority lacking DNS/IPv4/IPv6 limits is refused (set up HTTPS again); test DB import/query refuse unless this work folder's own server is running; copied work-folder runs refuse to resume.
+
+Known residuals: WIZ-N2 doesn't compare top-level files (xampp-control.ini) or differing settings inside vendor program folders; PMA-A01's read-only storage probe isn't identity-bound (creation is); AP-A01 checks only ABSPATH; AP-A03's GUI still offers Resume before refusing; BAK-N4 can't inspect dictionary/redo external paths. The audit's reproduction harnesses for INF-1/INF-2/ENT7-1/ENT7-2 now fail by design. VM additions: real CHECK TABLE after reimport, first-start crash, httpd -t with nested Include/${Define} and missing certs, aria_chk orphan locking, SMTP sendmail.ini promote, Root-store trust.
+
+## Pickup 2026-11-07: release-readiness audits fixed
 
 Two code audits after the backlog closed (2026-11-06: 2 High, 10 Medium; 2026-11-07: 2 Medium and Lows left by those fixes) are fully fixed with regression tests; the table is in "Release-readiness audits" in docs/PASS6-FIX-PROGRESS-2026-11-05.md. Operator-visible: Local HTTPS refuses one-word names such as `nas` (use `nas.lan`); authorities older versions issued for them can still be removed. Code is complete for launch scope. Before release: `cargo fmt` as its own commit, merge to `main`, rebuild the release artifacts (`target\release` predates these fixes), then the launch gate's VM qualification checklist.
 
