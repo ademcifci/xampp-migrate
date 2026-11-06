@@ -201,6 +201,14 @@ pub struct SwitchReport {
     pub regressions: Vec<String>,
     pub previous_dir: PathBuf,
     pub journal: SwitchJournal,
+    /// The website reported its PHP version before the switch, so the new
+    /// one was checked against it. False: the version wasn't verified.
+    #[serde(default)]
+    pub website_version_checked: bool,
+    /// Pages that loaded before the switch and were compared after it.
+    /// Zero: no page comparison was possible.
+    #[serde(default)]
+    pub pages_compared: usize,
 }
 
 pub fn run_php_switch(opts: SwitchOptions) -> Result<SwitchReport> {
@@ -389,6 +397,8 @@ pub fn run_php_switch(opts: SwitchOptions) -> Result<SwitchReport> {
         to_version: journal.to_version.clone(),
         apache: control.describe(),
         outcome,
+        website_version_checked: website_php_before.is_some(),
+        pages_compared: crate::health::passing_probe_count(&baseline),
         website_php_before,
         website_php_after,
         regressions,
@@ -655,8 +665,13 @@ fn rollback_steps(journal: &mut SwitchJournal, work_root: &Path, control: &dyn A
         config_to_restore(journal, path, backup)
     }).transpose()?;
     crate::jobs::report_progress("Rolling back: stopping Apache");
-    // Not running is fine: it may have failed to start.
-    let _ = control.stop();
+    // Not running is fine: it may have failed to start. Kept, so a rename
+    // that then fails says why Apache may still hold the folder.
+    let stop_error = control.stop().err();
+    let with_stop = |e: MigrateError| match &stop_error {
+        Some(stop) => MigrateError::GateBlocked(format!("{e} (stopping Apache first had failed: {stop}; Apache may still be running)")),
+        None => e,
+    };
     // The second rename may have completed before its journal write.
     if php.exists() && journal.previous_dir.exists() {
         let failed = root.join(format!(
@@ -666,10 +681,10 @@ fn rollback_steps(journal: &mut SwitchJournal, work_root: &Path, control: &dyn A
         ));
         journal.failed_dir = Some(failed.clone());
         journal.save(work_root)?;
-        crate::component_swap::rename_with_retry(&php, &failed, RENAME_TIMEOUT)?;
+        crate::component_swap::rename_with_retry(&php, &failed, RENAME_TIMEOUT).map_err(with_stop)?;
     }
     if !php.exists() && journal.previous_dir.exists() {
-        crate::component_swap::rename_with_retry(&journal.previous_dir, &php, RENAME_TIMEOUT)?;
+        crate::component_swap::rename_with_retry(&journal.previous_dir, &php, RENAME_TIMEOUT).map_err(with_stop)?;
     }
     verify_php_identity(&php, &journal.from_version, journal.from_php_exe_sha256.as_deref())?;
     if let Some(bytes) = config_bytes {

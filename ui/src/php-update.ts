@@ -108,6 +108,8 @@ type SwitchReport = {
   outcome: SwitchOutcome;
   website_php_before: string | null;
   website_php_after: string | null;
+  website_version_checked?: boolean;
+  pages_compared?: number;
 };
 
 type FinalizeReport = { deleted: string[]; kept: string[]; journal_archived_to: string };
@@ -863,7 +865,16 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
     const reason = outcome && outcome.outcome !== "switched" ? outcome.reason : (j.message ?? "");
     let lead: string;
     if (j.step === "switched") {
-      lead = `Your XAMPP now runs PHP ${j.to_version}. The website reported the new version and the same pages load.`;
+      // Say only what was actually checked.
+      const checks: string[] = [];
+      if (lastSwitch?.website_version_checked) checks.push("the website reported the new version");
+      const pages = lastSwitch?.pages_compared ?? 0;
+      if (pages > 0) checks.push(`the ${pages} page(s) that loaded before still load`);
+      lead = `Your XAMPP now runs PHP ${j.to_version}. ` +
+        (checks.length
+          ? `${checks.join(", and ").replace(/^./, (c) => c.toUpperCase())}.`
+          : "No page loaded before the switch, so the sites couldn't be compared; check them yourself.") +
+        (lastSwitch && !lastSwitch.website_version_checked ? " The website's PHP version couldn't be checked." : "");
       summaryRow(dl, "Previous PHP kept in", j.previous_dir);
     } else if (j.step === "rolled_back") {
       lead = reason
@@ -871,8 +882,12 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
         : `PHP ${j.from_version} was put back.`;
       if (j.failed_dir) summaryRow(dl, "The PHP that failed is in", j.failed_dir);
     } else {
+      // Between the stop and the restart, Apache (and so every site) is down.
+      const apacheDown = ["apache_stopped", "old_moved_aside", "new_in_place", "config_edited"].includes(j.step);
       lead = `The switch from PHP ${j.from_version} to ${j.to_version} stopped ${STEP_TEXT[j.step]}` +
-        `${reason ? `: ${reason}` : "."} Put your previous PHP back to return Apache to how it was.`;
+        `${reason ? `: ${reason}` : "."}` +
+        (apacheDown ? " Apache is stopped, so your sites are down until you put the previous PHP back." : "") +
+        " Put your previous PHP back to return Apache to how it was.";
     }
     $("php-finish-lead").textContent = lead;
 

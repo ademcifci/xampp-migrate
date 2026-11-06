@@ -600,6 +600,14 @@ mod bounded_tests {
     }
 
     #[test]
+    fn only_pages_that_loaded_count_as_compared() {
+        let mut failed = probe(500, None, None);
+        failed.url = "http://127.0.0.1/b/".into();
+        assert_eq!(passing_probe_count(&[probe(200, None, None), failed]), 1);
+        assert_eq!(passing_probe_count(&[]), 0);
+    }
+
+    #[test]
     fn redirect_targets_resolve_and_only_this_machine_is_followed() {
         let target = redirect_target("http://127.0.0.1/shop/", Some("/shop/wp-login.php")).unwrap();
         assert_eq!(target.as_str(), "http://127.0.0.1/shop/wp-login.php");
@@ -789,6 +797,11 @@ pub fn regressions_http(baseline: &HealthSnapshot, current: &HealthSnapshot) -> 
         return Vec::new();
     }
     regressions_http_probes(&baseline.http, &current.http)
+}
+
+/// How many probes in a baseline loaded: what a later comparison can check.
+pub(crate) fn passing_probe_count(baseline: &[HttpProbe]) -> usize {
+    baseline.iter().filter(|p| probe_passes(p)).count()
 }
 
 pub(crate) fn regressions_http_probes(baseline: &[HttpProbe], current: &[HttpProbe]) -> Vec<String> {
