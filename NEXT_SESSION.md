@@ -1,6 +1,10 @@
 # Pick-up notes: PHP-only update, Local HTTPS, Local domains
 
-## Pickup 2026-11-06 (latest): deferred improvements implemented
+## Pickup 2026-11-07 (latest): release-readiness audits fixed
+
+Two code audits after the backlog closed (2026-11-06: 2 High, 10 Medium; 2026-11-07: 2 Medium and Lows left by those fixes) are fully fixed with regression tests; the table is in "Release-readiness audits" in docs/PASS6-FIX-PROGRESS-2026-11-05.md. Operator-visible: Local HTTPS refuses one-word names such as `nas` (use `nas.lan`); authorities older versions issued for them can still be removed. Code is complete for launch scope. Before release: `cargo fmt` as its own commit, merge to `main`, rebuild the release artifacts (`target\release` predates these fixes), then the launch gate's VM qualification checklist.
+
+## Pickup 2026-11-06: deferred improvements implemented
 
 The 18 deferred (D) IDs are done as well, one commit each with a test (see the D table in docs/PASS6-FIX-PROGRESS-2026-11-05.md). Backlog: **141 implemented, 0 partial, 0 open**. Final local gate: passed. 780 workspace tests passed, 11 opt-in tests ignored; Clippy, UI build, packaging, protocol scenarios and all 690 UI smoke assertions passed. Next: the launch gate's VM qualification checklist. Cases the D work makes newly worth a VM look: locked renames and tablespace files under antivirus, the DNS check after adding a site, a junction project under htdocs, a lock held by an elevated window, and cancelling a long rehearsal.
 

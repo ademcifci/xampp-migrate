@@ -284,6 +284,42 @@ All 18 D report IDs are now implemented, each with a regression test (Rust or UI
 
 Final local gate after the D work (`scripts/check.ps1 -IncludeUiSmoke`): passed. 780 workspace tests passed, 11 opt-in tests ignored; Clippy, UI build, packaging, protocol scenarios and all 690 UI smoke assertions passed.
 
+## Release-readiness audits (2026-11-06 and 2026-11-07)
+
+Two code audits after the backlog closed, each by reviewers who hadn't seen the earlier reports. Neither found problems in the journals, process identity, password handling or the webview. Each fix has a regression test; tests are tagged "Audit 2026-11-06" or "Audit 2026-11-07".
+
+**2026-11-06 audit (2 High, 10 Medium, Lows): fixed in 13 commits, `e229a5b`..`faf99dc`.**
+
+| Severity | Fix | Commit |
+| --- | --- | --- |
+| High | A backup whose database list came back empty (mysql.exe missing, or no `mysql` schema listed) was "COMPLETE BACKUP VERIFIED"; it is now refused and fails verification | `e229a5b` |
+| High | Complete accepted a promoted install after dry-run/skipped Validate, Start or Health; it now needs a live health check since the latest promote, and Start needs a live Validate | `083e301` |
+| Medium | Local HTTPS Set up accepted public names and IPs (the GUI only warned) | `be127d0` |
+| Medium | The authority to trust or remove was taken from `local-https.json` unchecked | `346c6bd` |
+| Medium | `server.key` inherited the XAMPP folder's permissions; now SYSTEM, Administrators and the owner only, in snapshots and the preview too | `3e78604` |
+| Medium | An unreadable MariaDB error log passed the switch's log check | `ba5ec41` |
+| Medium | Deprecated (still honoured) my.ini options were commented out | `2a3d4b1` |
+| Medium | `.sym` database links and linked folders in the data folder weren't detected | `7c26fc0` |
+| Medium | A re-run backup emptied a good export first and deleted it on failure; manifests weren't written atomically | `7a95d11` |
+| Medium | The WordPress scan read commented-out `define`s | `d0de286` |
+| Medium | Downloads had no size limit; PHP pins' URLs/hash and an existing XAMPP archive were used as found | `f6372aa` |
+| Low | Config package folder names had a literal `fff` instead of milliseconds | `e7c434c` |
+| Low | Every UI build deleted the CLI release exe from `dist\` | `faf99dc` |
+
+**2026-11-07 audit: what the 2026-11-06 fixes left.**
+
+| Severity | Finding | Fix | Test |
+| --- | --- | --- | --- |
+| Medium | `346c6bd`'s authority check treated any one-word name limit as local, and an empty one too. A name limit stands for every name under it, so a planted authority limited to `com` (or to nothing) passed and could be trusted for every account | `is_local_name` accepts only loopback addresses and names that are, or end in, a local suffix (`.test`, `.lan`, …). Trusting (including re-trusting on rollback) uses that rule; removing still accepts the one-word limits earlier versions issued. Set up and the GUI refuse one-word names such as `nas` (use `nas.lan`). A rollback that can't re-trust the previous authority now records it as untrusted | `a_planted_authority_limited_to_a_whole_domain_is_never_trusted`, `a_planted_authority_never_reaches_windows_trust`, `only_local_names_can_be_certified`, `local_names`, UI smoke "a one-word name … is refused" |
+| Medium | `faf99dc` wrote a literal carriage return into `build-release.ps1`'s default output folder (`..<CR>elease`), so a run without `-OutDir` failed; the packaging test always passed `-OutDir` | Built with `Join-Path`; no other stray control characters in the repo | `tests/packaging_regression.ps1` now also publishes to the default folder (fails on the old script) |
+| Low | Two messages (MariaDB error log, htdocs size limit) had lost their line continuations and showed a run of spaces | Continuations restored | — |
+| Low | Windows' own tools (`powershell.exe`, `sc.exe`, `cmd.exe`, …) were named bare; Windows looks in the program's own folder before System32, so a copy next to a CLI in a writable folder would run with its rights | `platform::command` runs them from the system folder Windows reports | `windows_tools_run_from_the_system_folder` |
+| Low | The isolated preview's config rewrites and reports used plain writes | Atomic writes | Existing isolate tests |
+
+Not changed: XAMPP archives are trusted on first download (SourceForge's MD5 is a cross-check from the same host), and both PHP hashes come from windows.php.net. Neither project publishes an independent signed hash, so no code change can add one; the pin records the SHA-256 that later runs must match.
+
+Final local gate after the 2026-11-07 fixes (`scripts/check.ps1 -IncludeUiSmoke`): passed. 797 workspace tests passed, 11 opt-in tests ignored; Clippy, UI build, packaging (including the default release folder) and all 694 UI smoke assertions passed. `cargo audit` and `npm audit`: no vulnerabilities (the only warnings are Linux-only crates outside the Windows build).
+
 ## Remaining implementation queue
 
 All ten report scopes are present. The complete ID/status inventory is in the [reconciled ledger](PASS6-FINDINGS-2026-11-05.md); this queue groups related work without dropping the original report IDs.

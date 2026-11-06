@@ -46,6 +46,10 @@ All 32 L report IDs now have their launch contract enforced with a refusal befor
 
 All 18 D report IDs are now implemented with regression tests; see the D table in the [progress document](PASS6-FIX-PROGRESS-2026-11-05.md). PHP F1 and MDB F5 move from partial to implemented (the rename failure now names its holders; the pre-stop process checks were already in place). Counts become **141 implemented, 0 partial, 0 open**. Implemented means fixed and tested locally, not VM-qualified: the launch gate's qualification checklist still applies to every ID.
 
+## 2026-11-06 and 2026-11-07: release-readiness audits
+
+Two later code audits, outside this ledger's 141 IDs, found 2 High and 12 Medium issues plus Lows. All are fixed with regression tests; the findings and commits are in "Release-readiness audits" in the [progress document](PASS6-FIX-PROGRESS-2026-11-05.md). The 141 counts above are unchanged.
+
 ## Complete ID inventory
 
 Ranges are inclusive. Each numbered finding appears once in this table.
