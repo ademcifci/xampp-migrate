@@ -117,9 +117,18 @@ pub struct Status {
     pub journal: Option<Journal>,
     pub ready_versions: Vec<String>,
     pub ready_warnings: Vec<String>,
+    /// Validated versions that can no longer be switched to, and why (e.g.
+    /// Apache/PHP changed since validation). Never-validated pins aren't
+    /// listed: needing validation is their normal state.
+    pub not_ready: Vec<NotReady>,
     pub previous_dir: Option<PathBuf>,
     pub failed_dir: Option<PathBuf>,
     pub error: Option<String>,
+}
+#[derive(Serialize)]
+pub struct NotReady {
+    pub version: String,
+    pub reason: String,
 }
 #[derive(Serialize)]
 pub struct FinalizeReport {
@@ -772,6 +781,7 @@ pub fn status(root: Option<&Path>, work: &Path) -> Result<Status> {
         journal: None,
         ready_versions: vec![],
         ready_warnings: vec![],
+        not_ready: vec![],
         previous_dir: None,
         failed_dir: None,
         error: None,
@@ -788,9 +798,20 @@ pub fn status(root: Option<&Path>, work: &Path) -> Result<Status> {
     }
     if result.journal.is_none() && result.error.is_none() {
         for pin in super::artifact::load_pins(work)? {
-            if let Ok((_, evidence)) = validate::verify(&root, work, &pin.release.version) {
-                result.ready_warnings.extend(evidence.warnings);
-                result.ready_versions.push(pin.release.version);
+            let version = pin.release.version;
+            match validate::verify(&root, work, &version) {
+                Ok((_, evidence)) => {
+                    result.ready_warnings.extend(evidence.warnings);
+                    result.ready_versions.push(version);
+                }
+                Err(e) if validate::evidence_path(work, &version).is_ok_and(|p| p.exists()) => {
+                    let reason = match e {
+                        MigrateError::GateBlocked(reason) => reason,
+                        other => other.to_string(),
+                    };
+                    result.not_ready.push(NotReady { version, reason });
+                }
+                Err(_) => {}
             }
         }
     }
