@@ -54,11 +54,23 @@ pub fn build_config_package(opts: ConfigPackageOptions) -> Result<ConfigPackageR
 
     let mut files_written = Vec::new();
     let mut warnings = Vec::new();
+    // Isolation rewrites the staged configs for the preview (staged paths,
+    // test ports, bind-address=127.0.0.1). The package is for production,
+    // so it is built from the copies saved before isolation (BAK F14).
+    let backup = crate::isolate::isolation_backup_dir(&opts.work_root, &opts.staged_version);
+    let isolated = backup.is_dir();
     for rel in PACKAGE_FILES {
-        let pristine = crate::isolate::isolation_backup_dir(&opts.work_root, &opts.staged_version).join(rel);
-        let src = if *rel == crate::isolate::PHPMYADMIN_CONFIG && pristine.is_file() {
+        let pristine = backup.join(rel);
+        let src = if pristine.is_file() {
             pristine
-        } else { staged.join(rel) };
+        } else if isolated && staged.join(rel).is_file() {
+            return Err(MigrateError::GateBlocked(format!(
+                "the staged {rel} was changed for the isolated preview and its copy from before isolation is missing; \
+                 re-stage and isolate again before building a config package"
+            )));
+        } else {
+            staged.join(rel)
+        };
         if !src.is_file() {
             continue;
         }
@@ -170,6 +182,31 @@ fn adjust_ini_extensions(text: &str, rel: &str, target: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_package_after_isolation_carries_the_production_configs_not_the_preview_ones() {
+        let base = std::env::temp_dir().join(format!("config-pack-isolated-{:016x}", rand::random::<u64>()));
+        let work = base.join("work");
+        let staged = crate::stage::staged_xampp_root(&work, "8.2.12");
+        let backup = crate::isolate::isolation_backup_dir(&work, "8.2.12");
+        for dir in [staged.join("mysql/bin"), staged.join("php"), backup.join("mysql/bin")] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let isolated_ini = format!("[mysqld]\r\nbind-address = 127.0.0.1\r\nport=3307\r\ndatadir=\"{}/mysql/data\"\r\n", staged.display().to_string().replace('\\', "/"));
+        std::fs::write(staged.join("mysql/bin/my.ini"), isolated_ini).unwrap();
+        std::fs::write(backup.join("mysql/bin/my.ini"), "[mysqld]\r\nport=3306\r\ndatadir=\"C:/xampp/mysql/data\"\r\n").unwrap();
+        std::fs::write(staged.join("php/php.ini"), "extension_dir=\"x\"\r\n").unwrap();
+        let options = || ConfigPackageOptions { work_root: work.clone(), staged_version: "8.2.12".into(), target_xampp_root: base.join("xampp").display().to_string() };
+        // The php.ini has no copy from before isolation: refused, not guessed.
+        let refused = build_config_package(options()).unwrap_err().to_string();
+        assert!(refused.contains("php\\php.ini") && refused.contains("before isolation"), "{refused}");
+        std::fs::create_dir_all(backup.join("php")).unwrap();
+        std::fs::write(backup.join("php/php.ini"), "extension_dir=\"C:/xampp/php/ext\"\r\n").unwrap();
+        let report = build_config_package(options()).unwrap();
+        let my_ini = std::fs::read_to_string(report.package_dir.join("mysql\\bin\\my.ini")).unwrap();
+        assert!(!my_ini.contains("bind-address") && !my_ini.contains("staged") && my_ini.contains("port=3306"), "{my_ini}");
+        std::fs::remove_dir_all(base).unwrap();
+    }
 
     // Exact line formats from a real stock XAMPP my.ini: [client] uses
     // padded alignment, [mysqld] has no space before '='. A naive
