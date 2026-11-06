@@ -174,15 +174,14 @@ released):
 - **Tablespace repair**: table names with a `.` (`@002e`) were split wrongly,
   so DISCARD could hit another table; the SQL name now comes from the file.
 - **Cutover wizard** Stop test stack also stops the test site on 8080.
-- **Packaging**: `installer/sign.ps1` signs via `bundle.windows.signCommand`
-  (set `XAMPP_TOOLBOX_SIGN_THUMBPRINT`; `XAMPP_TOOLBOX_REQUIRE_SIGNING=1`
-  for release builds); NSIS installs per machine.
+- **Packaging**: NSIS installs per machine. (The `sign.ps1` signing hook
+  added here was removed on 2026-11-06: releases ship unsigned.)
 - **Check for updates** button in the footer (GitHub releases; only on
   request).
 - `LICENSE` added; yanked `async-executor` updated.
 
-Still to do before release: buy/configure a code-signing certificate, publish
-releases on GitHub so the update check finds them, `cargo fmt` as its own
+Still to do before release: publish
+releases (unsigned, with SHA-256 hashes) on GitHub so the update check finds them, `cargo fmt` as its own
 commit, merge to `main`, re-enable CI, then the VM end-to-end pass below.
 
 ---

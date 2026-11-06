@@ -18,11 +18,9 @@ if (-not (Test-Path $exe)) { throw "Build failed: $exe missing" }
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 $out = Join-Path $OutDir "xampp-toolbox.exe"
 Copy-Item -LiteralPath $exe -Destination $out -Force
-# Signed like the desktop app and installers: same script, same
-# XAMPP_TOOLBOX_SIGN_* / XAMPP_TOOLBOX_REQUIRE_SIGNING settings. Without a
-# thumbprint it warns and leaves the file unsigned.
-& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "sign.ps1") $out
-if ($LASTEXITCODE -ne 0) { throw "signing $out failed with exit code $LASTEXITCODE" }
+# Releases are not code-signed (decided 2026-11-06); publish the SHA-256
+# below with the release so downloads can be checked.
+Write-Host "SHA-256: $((Get-FileHash -Algorithm SHA256 -LiteralPath $out).Hash)"
 Write-Host "Built: $out"
 } finally {
     Pop-Location

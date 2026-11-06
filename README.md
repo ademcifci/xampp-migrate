@@ -64,17 +64,9 @@ The binaries this project builds aren't code-signed, and they do things that heu
 
 You don't need to restore the quarantined file; the next build recreates it.
 
-**Release builds** (`xampp-toolbox.exe`, the desktop app, and its MSI/NSIS installers) are unsigned unless a code-signing certificate is configured, so expect the same detection on other people's machines. Don't hand unsigned builds to anyone without warning them, and never ask anyone to turn their antivirus off to run one.
+**Release builds** (`xampp-toolbox.exe`, the desktop app, and its MSI/NSIS installers) are not code-signed, and won't be: that was decided on 2026-11-06, and no signing certificate will be bought. Expect the same antivirus detection on other people's machines, and a Windows SmartScreen "unknown publisher" prompt when the installer runs. Say so wherever a release is published, publish each file's SHA-256 hash with it so downloads can be checked (`Get-FileHash -Algorithm SHA256 <file>`; `installer\build-release.ps1` prints the CLI's), and never ask anyone to turn their antivirus off to run one.
 
-`npm run tauri:build` signs the app and both installers through [installer/sign.ps1](installer/sign.ps1) when these are set:
-
-```powershell
-$env:XAMPP_TOOLBOX_SIGN_THUMBPRINT = "<SHA-1 thumbprint of a code-signing certificate in your Personal store>"
-$env:XAMPP_TOOLBOX_REQUIRE_SIGNING = "1"   # fail instead of building unsigned; use for anything you hand out
-npm run tauri:build
-```
-
-Optional: `XAMPP_TOOLBOX_SIGN_TIMESTAMP` (timestamp server) and `XAMPP_TOOLBOX_SIGNTOOL` (path to `signtool.exe`). Without a thumbprint the build still works, prints an UNSIGNED warning for each file, and produces unsigned installers. The NSIS installer installs for all users (Program Files), so the app it relaunches as administrator can't be replaced by a standard user.
+`npm run tauri:build` builds the app and both installers. The NSIS installer installs for all users (Program Files), so the app it relaunches as administrator can't be replaced by a standard user.
 
 ## Install (local)
 
@@ -249,7 +241,7 @@ All five modes are implemented in the CLI and the desktop app. They have been qu
 Before the first release:
 
 - an end-to-end pass on a Windows VM with real services, for every mode: line changes, forced failures, a crash mid-switch, rollback and finalize
-- a code-signed build (see [Antivirus false positives](#antivirus-false-positives))
+- release notes that say the builds are unsigned, with each file's SHA-256 (see [Antivirus false positives](#antivirus-false-positives))
 - releases published where the app's **Check for updates** can see them; the button is hidden until then (`UPDATE_CHECK_ENABLED` in `ui/src/diagnostics.ts`)
 - CI back on for pushes and pull requests
 

@@ -43,7 +43,7 @@ stopping after completing phpMyAdmin; no subsequent feature work is implied.
 | Robocopy `files_failed` enforced on backup, assembly preview, promote (`require_robocopy_integrity`) | Done (v0.7.3) |
 | GitHub Actions CI (`windows-latest`, `scripts/check.ps1`) | Done (v0.7.3) |
 | Automatic upgrade: preparation-phase orchestrator (`src/autopilot/`) | Done |
-| Code signing of release binaries (CLI, desktop app, installers) | Not planned for now (decided 2026-10-16; AUTOMATED_MODE_PLAN.md Q8). Unsigned builds trigger antivirus false positives (ESET "ML/Augur"); see README, "Antivirus false positives" |
+| Code signing of release binaries (CLI, desktop app, installers) | Not planned: releases ship unsigned, with SHA-256 hashes (decided 2026-10-16, confirmed 2026-11-06 with the signing hook removed; AUTOMATED_MODE_PLAN.md Q8). Unsigned builds trigger antivirus false positives (ESET "ML/Augur"); see README, "Antivirus false positives" |
 | Automatic upgrade: installer-style GUI, pages 1–8 (mode chooser, folders, version, database, options, pre-flight checks, preparing, test results) + Resume page | Done |
 | Automatic upgrade: cutover (pages 9–10): typed confirmation + administrator, rehearsal, live run with services restarted on an early failure, point-of-no-return handling | Done, but not yet run live (M6) |
 | Automatic upgrade: auto-rollback after a failed swap (incl. health regressions), Put my old XAMPP back / Recover after a crash, Finished page with Finalize (optional delete of the old install) | Done, but not yet run live (M6) |
