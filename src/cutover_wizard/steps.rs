@@ -257,7 +257,7 @@ pub(crate) fn run_step_locked(
         WizardStepId::RollbackProduction => {
             crate::jobs::uncancellable(|| run_rollback_production(session, !writes_ok, writes_ok))
         }
-        WizardStepId::Complete => run_complete(session),
+        WizardStepId::Complete => run_complete(session, !writes_ok),
     };
     let report = match result {
         Ok(report) => report,
@@ -2052,7 +2052,28 @@ fn run_start_production(
     })
 }
 
-fn run_complete(session: &CutoverWizardSession) -> Result<StepRunReport> {
+fn run_complete(session: &CutoverWizardSession, dry_run: bool) -> Result<StepRunReport> {
+    // A rehearsal promotes nothing; it only shows the step.
+    if dry_run && !session.promote_live_completed {
+        return Ok(StepRunReport {
+            step: WizardStepId::Complete,
+            skipped: false,
+            summary: "Dry run: would mark the upgrade complete once the new install is in place".into(),
+            dry_run: true,
+            report_path: None,
+            planned_commands: vec![],
+        });
+    }
+    // Complete means the new install is the one running. After a rollback
+    // (or before a promote) it isn't, and "complete" would describe the old
+    // install as a successful upgrade.
+    if !session.promote_live_completed {
+        return Err(MigrateError::GateBlocked(
+            "the new install isn't in place (it was never promoted here, or production was rolled back), so the \
+             upgrade can't be marked complete. Start over from the preview to upgrade again"
+                .into(),
+        ));
+    }
     Ok(StepRunReport {
         step: WizardStepId::Complete,
         skipped: false,
@@ -2175,6 +2196,16 @@ mod tests {
         assert!(error.contains("production volume") && error.contains("nothing was stopped"), "{error}");
         std::fs::remove_dir_all(session.production_root).unwrap();
         std::fs::remove_dir_all(session.work_root).unwrap();
+    }
+
+    #[test]
+    fn complete_needs_the_new_install_in_place() {
+        let mut session = temp_session("complete-after-rollback");
+        let refused = run_complete(&session, false).unwrap_err().to_string();
+        assert!(refused.contains("can't be marked complete"), "{refused}");
+        assert!(run_complete(&session, true).unwrap().dry_run, "a rehearsal only shows it");
+        session.promote_live_completed = true;
+        assert!(!run_complete(&session, false).unwrap().dry_run);
     }
 
     #[test]

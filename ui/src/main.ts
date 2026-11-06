@@ -1403,6 +1403,12 @@ function wireActions() {
           "current install has will not be carried over to the new version.",
       );
       if (!ok) return;
+    } else if (current?.id === "complete") {
+      const ok = await confirmApply(
+        "Mark the upgrade complete? Do this only after checking your sites on the new version. " +
+          "Rollback stays possible until you finalize and delete the old install.",
+      );
+      if (!ok) return;
     } else if (current?.default_mode === "live") {
       const verb = current.touches_production ? "writes to" : "reads from";
       const ok = await confirmApply(
