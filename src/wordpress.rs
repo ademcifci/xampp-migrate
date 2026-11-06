@@ -1,5 +1,4 @@
 use chrono::Utc;
-use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -157,17 +156,30 @@ fn inspect_config(
     row
 }
 
+/// The live `define(...)` value: comments are masked and quotes/escapes are
+/// read as PHP does (a plain regex here read a commented-out older define,
+/// and mis-read values containing a quote).
 fn wp_setting(source: &str, name: &str) -> Option<String> {
-    let pattern = format!(
-        "(?im)^\\s*define\\s*\\(\\s*['\"]{name}['\"]\\s*,\\s*['\"]([^'\"]+)['\"]\\s*\\)\\s*;"
-    );
-    let re = Regex::new(&pattern).ok()?;
-    re.captures(source).map(|c| c[1].to_string())
+    crate::wp_config::wp_define(source, name).map(|m| m.value).filter(|v| !v.is_empty())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Audit 2026-11-06: a commented-out older define was read first, so a
+    /// site could be checked against the wrong database name.
+    #[test]
+    fn settings_come_from_the_live_define_not_a_comment() {
+        let source = "<?php\n/*\ndefine('DB_NAME', 'old_db');\n*/\n// define('DB_USER', 'old_user');\n\
+                      define('DB_NAME', 'shop');\ndefine('DB_USER', 'shop_user');\ndefine('DB_HOST', 'localhost:3306');\n";
+        assert_eq!(wp_setting(source, "DB_NAME").as_deref(), Some("shop"));
+        assert_eq!(wp_setting(source, "DB_USER").as_deref(), Some("shop_user"));
+        assert_eq!(wp_setting(source, "DB_HOST").as_deref(), Some("localhost:3306"));
+        assert_eq!(wp_setting("<?php\ndefine('DB_NAME', 'it\\'s');", "DB_NAME").as_deref(), Some("it's"));
+        assert_eq!(wp_setting("<?php\ndefine('DB_NAME', '');", "DB_NAME"), None);
+        assert_eq!(wp_setting("<?php", "DB_NAME"), None);
+    }
 
     /// Builds `root/htdocs/site/wp-config.php` plus a directory symlink
     /// `root/htdocs/site/loop` pointing back at `root/htdocs` itself, so a
