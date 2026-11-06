@@ -923,6 +923,21 @@ fn run_promote_tree(
         });
     }
     require_writes(writes_ok, "Promoting tree to production")?;
+    if promote_finished_unrecorded(session) {
+        // A crash between removing the marker and recording the step: both
+        // copies finished (the marker goes only after them), so record it
+        // instead of leaving Rollback as the only way on (WIZ F11).
+        return Ok(StepRunReport {
+            step: WizardStepId::PromoteTree,
+            skipped: false,
+            summary: "The promote had already finished (production swapped, both copies complete) before the wizard \
+                      could record it; recorded as completed now. Nothing was copied again"
+                .into(),
+            dry_run: false,
+            report_path: None,
+            planned_commands: planned,
+        });
+    }
     if session.preserve_promote_acls {
         // Checked before the rename: without it every ACL write fails and
         // the promote would stop half-done after the point of no return.
@@ -1158,7 +1173,9 @@ fn promote_after_rename(
         )));
     }
     session.promote_live_completed = true;
-    save_session(session)?;
+    save_session(session).map_err(|e| {
+        incomplete_error(session, "saving the wizard session after the production rename", e.to_string())
+    })?;
     let log = session
         .work_root
         .join("cutover-wizard")
@@ -1179,7 +1196,10 @@ fn promote_after_rename(
         robocopy_mirror_scoped(db_snapshot, &prod.join("mysql").join("data"), &db_log, Some(work)),
         "restore mysql/data from cold snapshot",
     )?;
-    std::fs::remove_file(promote_incomplete_marker_path(session))?;
+    crate::component_swap::remove_file_with_retry(
+        &promote_incomplete_marker_path(session),
+        crate::component_swap::FILE_LOCK_TIMEOUT,
+    )?;
     let snapshot_age = snapshot_newest_mtime(db_snapshot)
         .map(|t| format!("{}", chrono::DateTime::<Utc>::from(t).format("%Y-%m-%d %H:%M:%S UTC")))
         .unwrap_or_else(|| "unknown".into());
@@ -1193,6 +1213,16 @@ fn promote_after_rename(
         report_path: None,
         planned_commands: planned,
     })
+}
+
+/// Production was renamed away and repopulated (the marker is removed only
+/// after both copies), but the completed step never reached the history.
+fn promote_finished_unrecorded(session: &CutoverWizardSession) -> bool {
+    session.promote_live_completed
+        && !step_completed(session, WizardStepId::PromoteTree)
+        && !promote_incomplete_marker_path(session).exists()
+        && session.rollback_root.is_dir()
+        && session.production_root.is_dir()
 }
 
 fn promote_incomplete_marker_path(session: &CutoverWizardSession) -> PathBuf {
@@ -1314,6 +1344,17 @@ fn write_promote_incomplete_marker(
     Some(path)
 }
 
+fn incomplete_error(session: &CutoverWizardSession, what: &str, detail: String) -> MigrateError {
+    let marker = write_promote_incomplete_marker(session, what, &detail);
+    let marker_note = marker
+        .map(|p| format!(" Details recorded at {}.", p.display()))
+        .unwrap_or_default();
+    MigrateError::GateBlocked(format!(
+        "production is swapped but incomplete: {what} failed ({detail}). \
+         Do NOT start production services — run \"Rollback production\" now.{marker_note}"
+    ))
+}
+
 /// After the point of no return (`rename(prod, rollback)`), any failure
 /// copying the preview tree or mysql/data back into `prod` leaves production
 /// half-promoted. Wrap each post-rename copy so that failure here is
@@ -1325,21 +1366,6 @@ fn mirror_or_incomplete(
     result: Result<RobocopyResult>,
     what: &str,
 ) -> Result<RobocopyResult> {
-    fn incomplete_error(
-        session: &CutoverWizardSession,
-        what: &str,
-        detail: String,
-    ) -> MigrateError {
-        let marker = write_promote_incomplete_marker(session, what, &detail);
-        let marker_note = marker
-            .map(|p| format!(" Details recorded at {}.", p.display()))
-            .unwrap_or_default();
-        MigrateError::GateBlocked(format!(
-            "production is swapped but incomplete: {what} failed ({detail}). \
-             Do NOT start production services — run \"Rollback production\" now.{marker_note}"
-        ))
-    }
-
     let result = result.map_err(|e| incomplete_error(session, what, e.to_string()))?;
     crate::jobs::require_robocopy_integrity(&result, what)
         .map_err(|e| incomplete_error(session, what, e.to_string()))?;
@@ -2854,6 +2880,28 @@ mod tests {
         let mut session = temp_session("accept-nothing");
         accept_promoted_install(&mut session).unwrap();
         assert!(session.accepted_at.is_none());
+    }
+
+    #[test]
+    fn a_finished_promote_that_wasnt_recorded_is_recorded_not_wedged() {
+        let mut session = temp_session("promote-unrecorded");
+        session.production_root = session.work_root.join("prod");
+        session.rollback_root = session.work_root.join("rollback");
+        std::fs::create_dir_all(&session.production_root).unwrap();
+        std::fs::create_dir_all(&session.rollback_root).unwrap();
+        session.promote_live_completed = true;
+        // Copies still running or failed: the marker is there, so no.
+        write_marker(&session);
+        assert!(!promote_finished_unrecorded(&session));
+        std::fs::remove_file(marker_path(&session)).unwrap();
+        assert!(promote_finished_unrecorded(&session));
+        let report = run_promote_tree(&mut session, false, true).unwrap();
+        assert!(report.summary.contains("already finished") && !report.dry_run, "{}", report.summary);
+        assert!(session.production_root.is_dir() && session.rollback_root.is_dir(), "nothing moved");
+        // Never after a rollback (the flag is cleared) or without the rename.
+        session.promote_live_completed = false;
+        assert!(!promote_finished_unrecorded(&session));
+        let _ = std::fs::remove_dir_all(&session.work_root);
     }
 
     #[test]
