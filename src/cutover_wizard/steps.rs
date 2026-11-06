@@ -1389,9 +1389,12 @@ fn missing_htdocs_entries(prod_htdocs: &std::path::Path, preview_htdocs: &std::p
             })
             .unwrap_or_default()
     };
+    // Windows names don't differ by case: `Site` renamed from `site` after
+    // the backup is the same folder (robocopy /MIR keeps the old case).
     let prod_entries = list_entries(prod_htdocs);
-    let preview_entries = list_entries(preview_htdocs);
-    prod_entries.difference(&preview_entries).cloned().collect()
+    let preview_entries: std::collections::BTreeSet<String> =
+        list_entries(preview_htdocs).iter().map(|e| e.to_lowercase()).collect();
+    prod_entries.into_iter().filter(|e| !preview_entries.contains(&e.to_lowercase())).collect()
 }
 
 fn snapshot_newest_mtime(dir: &std::path::Path) -> Option<std::time::SystemTime> {

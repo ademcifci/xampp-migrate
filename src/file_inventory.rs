@@ -185,13 +185,17 @@ impl FileInventory {
     ) -> std::io::Result<Vec<PathBuf>> {
         let prod = Self::capture_limited(production_htdocs, max_depth, max_files)?;
         let preview = Self::capture_limited(preview_htdocs, max_depth, max_files)?;
-        // Both lists are sorted by path (`capture_limited`): one lookup each.
+        // Matched by path without regard to case, as Windows does: a folder
+        // renamed only in case after the backup is the same folder.
+        let key = |p: &Path| p.to_string_lossy().replace('/', "\\").to_lowercase();
+        let preview: std::collections::HashMap<String, &InventoryEntry> =
+            preview.files.iter().map(|p| (key(&p.path), p)).collect();
         let mut missing = Vec::new();
         for e in &prod.files {
-            match preview.files.binary_search_by(|p| p.path.cmp(&e.path)) {
-                Err(_) => missing.push(e.path.clone()),
-                Ok(i) if preview.files[i].bytes != e.bytes || preview.files[i].sha256 != e.sha256 => missing.push(e.path.clone()),
-                Ok(_) => {}
+            match preview.get(&key(&e.path)) {
+                None => missing.push(e.path.clone()),
+                Some(p) if p.bytes != e.bytes || p.sha256 != e.sha256 => missing.push(e.path.clone()),
+                Some(_) => {}
             }
         }
         Ok(missing)
@@ -432,6 +436,13 @@ mod tests {
         let missing =
             FileInventory::htdocs_missing_from_preview(&prod, &preview, 12, 100_000).unwrap();
         assert_eq!(missing, vec![PathBuf::from("same.txt")]);
+        // A folder renamed only in case is the same folder on Windows.
+        std::fs::write(preview.join("same.txt"), b"aaaa").unwrap();
+        std::fs::create_dir_all(prod.join("Site")).unwrap();
+        std::fs::create_dir_all(preview.join("site")).unwrap();
+        std::fs::write(prod.join("Site").join("a.php"), b"x").unwrap();
+        std::fs::write(preview.join("site").join("a.php"), b"x").unwrap();
+        assert!(FileInventory::htdocs_missing_from_preview(&prod, &preview, 12, 100_000).unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&base);
     }
 
