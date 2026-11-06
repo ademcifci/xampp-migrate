@@ -487,10 +487,10 @@ impl Drop for NativeLock {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     /// The file's DACL as SDDL, e.g. `D:P(A;;FA;;;SY)...`.
     #[cfg(windows)]
-    fn dacl_sddl(path: &Path) -> String {
+    pub(crate) fn dacl_sddl(path: &Path) -> String {
         use std::os::windows::ffi::OsStrExt;
         use windows_sys::Win32::Foundation::LocalFree;
         use windows_sys::Win32::Security::Authorization::{
