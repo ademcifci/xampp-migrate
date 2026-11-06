@@ -376,8 +376,9 @@ pub fn existing_entry(text: &str, domain: &str) -> Option<String> {
             inside = true;
         } else if t == END {
             inside = false;
-        } else if !inside && !t.starts_with('#') {
-            let mut words = t.split_whitespace();
+        } else if !inside {
+            // Windows ignores everything after `#`, a note included.
+            let mut words = t.split('#').next().unwrap_or("").split_whitespace();
             let _address = words.next();
             if words.any(|w| w.eq_ignore_ascii_case(domain)) {
                 return Some(t.to_string());
@@ -441,6 +442,19 @@ mod tests {
             "its own block doesn't count"
         );
         assert_eq!(existing_entry("# 127.0.0.1 c.test\n", "c.test"), None);
+        // Audit 2026-11-07 (HTTPS7-7): a note after a mapping isn't one.
+        assert_eq!(
+            existing_entry("127.0.0.1 localhost # shop.test\n", "shop.test"),
+            None
+        );
+        assert_eq!(
+            existing_entry("127.0.0.1 localhost #shop.test\n", "shop.test"),
+            None
+        );
+        assert_eq!(
+            existing_entry("127.0.0.1 shop.test # my shop\n", "shop.test").as_deref(),
+            Some("127.0.0.1 shop.test # my shop")
+        );
     }
 
     #[test]
