@@ -178,11 +178,13 @@ pub fn validate(options: ValidateOptions<'_>) -> Result<Validation> {
     let opcache_loaded = crate::php_update::prepare::enabled_extensions(&ini)
         .iter()
         .any(|e| e.to_lowercase().contains("opcache"));
-    if opcache_loaded
-        && !setting("opcache.enable").is_some_and(|s| matches!(s.as_str(), "0" | "off"))
-        && setting("opcache.validate_timestamps").is_some_and(|s| matches!(s.as_str(), "0" | "off"))
-    {
-        return Err(blocked("opcache timestamp validation is disabled; enable it and restart Apache before using automatic phpMyAdmin switching"));
+    if let Some(problem) = opcache_problem(
+        opcache_loaded,
+        setting("opcache.enable").as_deref(),
+        setting("opcache.validate_timestamps").as_deref(),
+        setting("opcache.revalidate_freq").as_deref(),
+    ) {
+        return Err(blocked(&problem));
     }
     let raw = artifact::download_with_mode(options.work_root, options.version, true)?;
     let baseline = artifact::baseline(options.work_root, &marker.from_version, true)?;
@@ -614,5 +616,43 @@ mod tests {
         )
         .unwrap();
         assert!(verify(&root, &work, "5.2.3").is_err());
+    }
+}
+
+/// The post-switch check retries for about four seconds; opcache must show
+/// the new files within that time, or the new version is judged on the old
+/// code and rolled back (L contract: unsupported opcache refuses first).
+/// Settings are lower-cased values from php.ini; PHP's default frequency is 2.
+fn opcache_problem(loaded: bool, enable: Option<&str>, validate: Option<&str>, frequency: Option<&str>) -> Option<String> {
+    let off = |v: Option<&str>| v.is_some_and(|s| matches!(s, "0" | "off" | "false"));
+    if !loaded || off(enable) {
+        return None;
+    }
+    if off(validate) {
+        return Some("opcache timestamp validation is disabled; enable it and restart Apache before using automatic phpMyAdmin switching".into());
+    }
+    match frequency.map(|f| f.parse::<u32>()) {
+        None => None,
+        Some(Ok(seconds)) if seconds <= 2 => None,
+        Some(Ok(seconds)) => Some(format!(
+            "opcache.revalidate_freq is {seconds} s, longer than the switch's check waits for the new files; set it to \
+             2 or less and restart Apache before switching phpMyAdmin"
+        )),
+        Some(Err(_)) => Some("opcache.revalidate_freq isn't a number of seconds; fix it in php.ini before switching phpMyAdmin".into()),
+    }
+}
+
+#[cfg(test)]
+mod opcache_tests {
+    #[test]
+    fn opcache_must_show_new_files_within_the_switch_check() {
+        use super::opcache_problem as p;
+        assert_eq!(p(false, None, Some("0"), Some("60")), None, "not loaded");
+        assert_eq!(p(true, Some("0"), Some("0"), Some("60")), None, "disabled");
+        assert_eq!(p(true, None, None, None), None, "PHP's defaults");
+        assert_eq!(p(true, None, Some("1"), Some("2")), None);
+        assert!(p(true, None, Some("0"), None).unwrap().contains("validation is disabled"));
+        assert!(p(true, None, Some("1"), Some("60")).unwrap().contains("60 s"));
+        assert!(p(true, None, Some("1"), Some("soon")).is_some());
     }
 }
