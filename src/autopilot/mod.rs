@@ -74,6 +74,13 @@ pub fn accept_site_regressions(work_root: &Path) -> Result<()> {
     accept_site_regressions_with(work_root, &RealCutoverExecutor)
 }
 
+/// Deleting the old install ends the rollback window for good: besides the
+/// typed folder (checked inside), it needs an elevated process here in the
+/// library, not only in the app's command layer. The feature is app-only;
+/// any new entry point gets the same checks by calling this.
 pub fn finalize(work_root: &Path, delete_old_install: bool, typed_production_path: Option<&str>) -> Result<()> {
+    if delete_old_install {
+        crate::elevation::require_elevated("Deleting the old install")?;
+    }
     finalize_with(work_root, delete_old_install, typed_production_path)
 }
