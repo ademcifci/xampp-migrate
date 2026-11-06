@@ -27,3 +27,4 @@ pub use steps::{
 };
 pub(crate) use steps::run_step_locked;
 pub(crate) use steps::ensure_production_matches_preview;
+pub use steps::production_rolled_back;

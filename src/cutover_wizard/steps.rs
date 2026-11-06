@@ -1752,6 +1752,28 @@ pub fn rollback_restart_pending(session: &CutoverWizardSession) -> Result<bool> 
 
 /// After a finished Rollback production: (the moved-aside new install, the
 /// production folder it was moved out of).
+/// The session's latest promote was put back and its services restarted:
+/// production is the old install again. Read from the wizard's own records,
+/// so a rollback run in Advanced mode (or one whose automatic run state was
+/// never saved) is seen by the automatic upgrade too.
+pub fn production_rolled_back(work_root: &std::path::Path, production_root: &std::path::Path, rollback_root: &std::path::Path) -> bool {
+    let Some(session) = super::session::load_session(work_root) else { return false };
+    if session.production_root != production_root || session.rollback_root != rollback_root {
+        return false;
+    }
+    let Some(journal) = std::fs::read(work_root.join("cutover-wizard/rollback-recovery.json"))
+        .ok()
+        .and_then(|raw| serde_json::from_slice::<RestoreJournal>(&raw).ok())
+    else {
+        return false;
+    };
+    journal.restored
+        && journal.session.created_at == session.created_at
+        && journal.services_restarted(&session)
+        && !session.promote_live_completed
+        && !session.rollback_root.exists()
+}
+
 pub fn rolled_back_displaced(work_root: &std::path::Path) -> Option<(PathBuf, PathBuf)> {
     let raw = std::fs::read(work_root.join("cutover-wizard/rollback-recovery.json")).ok()?;
     let journal: RestoreJournal = serde_json::from_slice(&raw).ok()?;

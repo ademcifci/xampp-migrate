@@ -440,7 +440,31 @@ pub fn load_run(work_root: &Path) -> Result<Option<AutopilotRun>> {
             c.state = CutoverState::Interrupted;
         }
     }
+    reconcile_with_wizard_rollback(&mut run);
     Ok(Some(run))
+}
+
+/// A live upgrade that the wizard has since rolled back (in Advanced mode,
+/// or automatically just before a crash that kept this file from saying so)
+/// is RolledBack, whatever this file last recorded. Otherwise it would stay
+/// "Completed" or "needs rollback", blocking every later change and offering
+/// to keep or finalize a version that isn't installed. A finalized run is
+/// left as it is.
+fn reconcile_with_wizard_rollback(run: &mut AutopilotRun) {
+    let i = &run.inputs;
+    let Some(c) = run.cutover.as_mut().filter(|c| !c.rehearsal && c.finalized_at.is_none()) else { return };
+    if !matches!(
+        c.state,
+        CutoverState::Completed | CutoverState::SiteRegressions | CutoverState::NeedsRollback | CutoverState::Interrupted
+    ) {
+        return;
+    }
+    if crate::cutover_wizard::production_rolled_back(&i.work_root, &i.production_root, &i.rollback_root) {
+        c.state = CutoverState::RolledBack;
+        if c.services_note.is_empty() {
+            c.services_note = "The old XAMPP was put back by the cutover wizard's rollback.".into();
+        }
+    }
 }
 
 pub fn save_run(run: &mut AutopilotRun) -> Result<()> {

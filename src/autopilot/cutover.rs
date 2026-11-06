@@ -458,10 +458,10 @@ pub fn recover_with(
         .as_ref()
         .is_some_and(|c| {
             !c.rehearsal
-                && matches!(
+                && (matches!(
                     c.state,
                     CutoverState::NeedsRollback | CutoverState::Interrupted | CutoverState::SiteRegressions
-                )
+                ) || (c.state == CutoverState::Completed && c.finalized_at.is_none()))
         });
     if !needs {
         return Err(MigrateError::GateBlocked("there's no stopped upgrade to recover from".into()));
@@ -473,6 +473,11 @@ pub fn recover_with(
         db_password: None,
     };
     exec.check_access(&run, &ctx)?;
+    // A completed upgrade is recovered only by rolling it back.
+    let completed = run.cutover.as_ref().is_some_and(|c| c.state == CutoverState::Completed);
+    if completed && !exec.point_of_no_return_passed(&run) {
+        return Err(MigrateError::GateBlocked("there's no stopped upgrade to recover from, and nothing to roll back".into()));
+    }
     if exec.point_of_no_return_passed(&run) {
         cutover(&mut run)?.point_of_no_return_passed = true;
         roll_back(&mut run, &ctx, exec, false)?;
@@ -515,6 +520,12 @@ pub fn accept_site_regressions_with(work_root: &Path, exec: &dyn CutoverExecutor
     if !waiting {
         return Err(MigrateError::GateBlocked(
             "there's no upgrade waiting for its site check problems to be accepted".into(),
+        ));
+    }
+    // Keeping it means the new version must actually still be in place.
+    if !exec.point_of_no_return_passed(&run) {
+        return Err(MigrateError::GateBlocked(
+            "the new version isn't in place any more (the old XAMPP was put back), so there's nothing to keep".into(),
         ));
     }
     let ctx = WizardContext {
@@ -1187,6 +1198,66 @@ mod tests {
         assert_eq!(c.record(CutoverTask::Complete).status, TaskStatus::Done);
         assert!(accept_site_regressions_with(&f.work(), &exec).is_err());
         finalize_with(&f.work(), false, None).unwrap();
+    }
+
+    /// What the wizard's RollbackProduction leaves behind once it finished.
+    fn record_wizard_rollback(f: &Fixture) {
+        let mut session = load_session(&f.work()).unwrap();
+        session.promote_live_completed = false;
+        crate::cutover_wizard::save_session(&mut session).unwrap();
+        let journal = serde_json::json!({
+            "schema_version": 1, "session": session, "displaced": f.root.join("xampp-displaced-promoted-1"),
+            "original_directory_id": "fixture", "restored": true, "services_restarted": true,
+        });
+        std::fs::create_dir_all(f.work().join("cutover-wizard")).unwrap();
+        std::fs::write(f.work().join("cutover-wizard/rollback-recovery.json"), serde_json::to_vec(&journal).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_rollback_done_in_advanced_mode_closes_the_automatic_run() {
+        let f = fixture("advanced-rollback");
+        let exec = FakeExecutor::default();
+        exec.promote_renames.set(true);
+        exec.health_failure.set(Some(true));
+        start_cutover_with(&f.work(), Some(f.auth.clone()), None, false, true, &exec).unwrap_err();
+        assert_eq!(f.cutover().state, CutoverState::SiteRegressions);
+        assert!(crate::component_swap::open_full_upgrade(&f.work()).unwrap().is_some());
+        // The operator rolls back in the cutover wizard instead.
+        record_wizard_rollback(&f);
+        exec.renamed.set(false);
+        assert_eq!(f.cutover().state, CutoverState::RolledBack);
+        assert!(crate::component_swap::open_full_upgrade(&f.work()).unwrap().is_none(), "nothing stays blocked");
+        assert!(accept_site_regressions_with(&f.work(), &exec).is_err(), "nothing to keep");
+        assert!(finalize_with(&f.work(), false, None).is_err(), "nothing to finalize");
+        // The same applies to an upgrade recorded as completed.
+        let mut run = f.run();
+        run.cutover.as_mut().unwrap().state = CutoverState::Completed;
+        save_run(&mut run).unwrap();
+        assert_eq!(f.cutover().state, CutoverState::RolledBack);
+    }
+
+    #[test]
+    fn keeping_site_regressions_needs_the_new_version_still_in_place() {
+        let f = fixture("keep-after-put-back");
+        let exec = FakeExecutor::default();
+        exec.promote_renames.set(true);
+        exec.health_failure.set(Some(true));
+        start_cutover_with(&f.work(), Some(f.auth.clone()), None, false, true, &exec).unwrap_err();
+        exec.renamed.set(false);
+        let refused = accept_site_regressions_with(&f.work(), &exec).unwrap_err().to_string();
+        assert!(refused.contains("isn't in place"), "{refused}");
+        assert_eq!(f.cutover().state, CutoverState::SiteRegressions);
+    }
+
+    #[test]
+    fn a_completed_unfinalized_upgrade_can_still_be_rolled_back() {
+        let f = fixture("roll-back-completed");
+        let exec = FakeExecutor::default();
+        exec.promote_renames.set(true);
+        start_cutover_with(&f.work(), Some(f.auth.clone()), None, true, true, &exec).unwrap();
+        assert_eq!(f.cutover().state, CutoverState::Completed);
+        assert_eq!(recover_with(&f.work(), f.auth.clone(), &exec).unwrap(), RecoverOutcome::RolledBack);
+        assert!(rolled_back(&exec));
     }
 
     #[test]
