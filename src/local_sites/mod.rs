@@ -516,8 +516,14 @@ pub struct AddReport {
     pub hosts_file: PathBuf,
 }
 
-fn hosts_path(given: Option<&Path>) -> Result<PathBuf> {
+/// Another hosts file only for a test instance: a real install's change
+/// must be recoverable by the app (and its launch recovery), which uses the
+/// system hosts file.
+fn hosts_path(root: &Path, given: Option<&Path>) -> Result<PathBuf> {
     match given {
+        Some(_) if InstanceApache::for_root(root).is_none() => Err(MigrateError::GateBlocked(
+            "a different hosts file can only be used with a test instance; a real install uses the system hosts file. Nothing was changed".into(),
+        )),
         Some(p) => Ok(p.to_path_buf()),
         None => {
             crate::elevation::require_elevated("Changing the hosts file")?;
@@ -530,7 +536,7 @@ pub fn add(opts: AddOptions) -> Result<AddReport> {
     let root = local_https::resolve_root(opts.xampp_root)?;
     let work_root = opts.work_root;
     crate::safety_io::separate(&root, work_root)?;
-    let hosts_file = hosts_path(opts.hosts_file.as_deref())?;
+    let hosts_file = hosts_path(&root, opts.hosts_file.as_deref())?;
     let control = crate::php_update::switch::apache_control(&root, opts.allow_production_writes)?;
     let _production = crate::safety_io::operation_lock(&root)?;
     let _work = crate::safety_io::operation_lock(work_root)?;
@@ -744,7 +750,7 @@ pub fn remove(
 ) -> Result<RemoveReport> {
     let previous = checked_state(work_root)?;
     let root = local_https::resolve_root(xampp_root.or(previous.as_ref().map(|s| s.xampp_root.as_path())))?;
-    let hosts_file = hosts_path(hosts_file)?;
+    let hosts_file = hosts_path(&root, hosts_file)?;
     let control = crate::php_update::switch::apache_control(&root, allow_production_writes)?;
     let _production = crate::safety_io::operation_lock(&root)?;
     let _work = crate::safety_io::operation_lock(work_root)?;
@@ -790,6 +796,15 @@ pub fn remove(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_test_instance_may_use_another_hosts_file() {
+        let base = std::env::temp_dir().join(format!("xampp-sites-hosts-path-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir_all(&base).unwrap();
+        let refused = hosts_path(&base, Some(&base.join("hosts"))).unwrap_err().to_string();
+        assert!(refused.contains("test instance"), "{refused}");
+        std::fs::remove_dir_all(base).unwrap();
+    }
 
     #[test]
     fn a_hosts_line_for_the_name_blocks_the_check_before_anything_changes() {
