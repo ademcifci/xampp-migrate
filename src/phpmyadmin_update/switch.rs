@@ -33,6 +33,10 @@ pub struct Journal {
     pub new_files: FileInventory,
     pub started_at: chrono::DateTime<chrono::Utc>,
     pub message: Option<String>,
+    /// After a rollback or recovery: whether the restored phpMyAdmin was
+    /// checked over HTTP. `Some(false)`: files are back, health unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restored_health_verified: Option<bool>,
 }
 impl Journal {
     pub fn previous_dir(&self) -> PathBuf {
@@ -289,6 +293,7 @@ fn execute(
         new_files: persistent_expected(&marker.prepared_files),
         started_at: chrono::Utc::now(),
         message: None,
+        restored_health_verified: None,
     };
     journal.validate(root)?;
     journal.save(work)?; // Intent owns the otherwise unrecognizable partial copy.
@@ -494,16 +499,17 @@ pub fn rollback(root: &Path, work: &Path, typed: &str, allow: bool) -> Result<Jo
         .ok_or_else(|| blocked("there is no phpMyAdmin update to recover/roll back"))?;
     journal.validate(root)?;
     crate::jobs::uncancellable(|| restore(&mut journal, work))?;
-    if (RealMonitor {
+    let verified = (RealMonitor {
         password: None,
         runtime: None,
     })
     .capture(root, work, &journal.from_version)
-    .is_err()
-    {
+    .is_ok();
+    journal.restored_health_verified = Some(verified);
+    if !verified {
         journal.message = Some("Previous files were restored, but HTTP health could not be verified. Check Apache and phpMyAdmin before use.".into());
-        journal.save(work)?;
     }
+    journal.save(work)?;
     Ok(journal)
 }
 

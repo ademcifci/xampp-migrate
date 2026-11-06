@@ -1633,13 +1633,21 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                     typed_path: &confirm_root, allow_production_writes: production_writes_allowed(approve), auto_rollback: !no_auto_rollback,
                 })?;
                 println!("{}", serde_json::to_string_pretty(&report)?);
-                if report.outcome != "switched" { diagnostic_exit(2, &report.journal.message.clone().unwrap_or_else(|| "phpMyAdmin switch did not complete".into())); }
+                // The switch's own reason, which the journal message may not carry.
+                if report.outcome != "switched" {
+                    let why = report.reason.clone().or_else(|| report.journal.message.clone()).unwrap_or_else(|| "phpMyAdmin switch did not complete".into());
+                    diagnostic_exit(2, &why);
+                }
             }
             PhpMyAdminCommands::Rollback { approve, confirm_root } | PhpMyAdminCommands::Recover { approve, confirm_root } => {
                 anyhow::ensure!(approve, "recovering/rolling back phpMyAdmin requires --approve");
                 let status = xampp_toolbox::phpmyadmin_update::switch::status(cli.xampp_root.as_deref(), &work_root)?;
                 let report = xampp_toolbox::phpmyadmin_update::switch::rollback(&status.xampp_root, &work_root, &confirm_root, production_writes_allowed(approve))?;
                 println!("{}", serde_json::to_string_pretty(&report)?);
+                // Files back but unverified isn't a clean success for scripts.
+                if report.restored_health_verified == Some(false) {
+                    diagnostic_exit(2, report.message.as_deref().unwrap_or("phpMyAdmin was restored, but its health couldn't be verified"));
+                }
             }
             PhpMyAdminCommands::Finalize { delete_old, approve, confirm_root } => {
                 anyhow::ensure!(!delete_old || approve, "deleting retained phpMyAdmin needs --approve and --confirm-root");
