@@ -149,11 +149,28 @@ On failure, the GUI message includes a **redacted command line** (password file 
 
 ## Latest backup
 
-After the database export step of a backup succeeds, `work-root/latest-backup.json` points at the folder. The file copy step alone never updates it, so a backup whose database export failed is never "latest".
+A backup exports **every database** the server lists except `information_schema`, `performance_schema` and `sys`, which the server rebuilds itself. That includes `mysql` (accounts and grants), `phpmyadmin` and `test`. Naming databases (`--database`) or excluding some (`--exclude-database`) makes a *selected-databases* backup, which is labelled as such and is not a full backup.
 
-- **Stage, rehearsal, cutover gates, and promote** use only that pointer. If it is missing or stale they stop and ask you to run backup again (or, for stage, pass `--backup-path`).
-- **Verify, test-database import, prepare, and the GUI's backup path field** fall back to the backup folder under `backups/` when there is exactly one. A folder counts only if it has a manifest and an `sql/` folder. More than one without a pointer is an error, not a guess.
+`work-root/latest-backup.json` points only at a **full-install backup**: every database and the file copy. A database-only backup (`--skip-file-copy`, or the MariaDB update's own SQL backup) or a selected-databases backup never becomes latest, so it can't stand behind staging or a full upgrade. The file copy step alone never updates it either, so a backup whose database export failed is never "latest" (unless you accepted a partial backup with `--allow-partial`).
+
+- **Stage, rehearsal, cutover gates, and promote** use only that pointer, and require a verified full-install backup. If it is missing or stale they stop and ask you to run backup again (or, for stage, pass `--backup-path`).
+- **Verify, test-database import, prepare, and the GUI's backup path field** fall back to the backup folder under `backups/` when there is exactly one complete full-install backup. More than one without a pointer is an error, not a guess.
 - An explicit `--backup-path` always wins and is used even when `backups/` is ambiguous.
+- Backups made before the scope was recorded didn't include `mysql`, `phpmyadmin` or `test`. They verify as "older backup" and no longer qualify for staging or a full upgrade; take a new backup.
+- The backup checks free space on the work folder's drive first (the file copy, plus the data folder's size for the exports, plus 1 GiB). Unknown free space refuses too. A failed backup run is removed.
+- The `backup` summary says what the backup holds; only `verify` says whether it checks out.
+
+### Restoring a standalone backup by hand
+
+The tool has no "restore production from backup" command. This is the qualified manual route. Practise it on a disposable copy first (see the launch gate's restore proof).
+
+1. **Restore into the same MariaDB version.** Each `sql\database-NNNN.sql` file is a complete `mysqldump --databases` export (it creates the database). The manifest (`backup-manifest.json`) maps each file to its database name. Stop Apache so sites don't write meanwhile.
+2. **User data:** for each database except `mysql`, run `mysql.exe -u root -p < sql\database-NNNN.sql` from the install's `mysql\bin`. The file drops and recreates that database's tables, so anything written since the backup is lost; take a fresh backup first if in doubt.
+3. **Accounts and grants (`mysql`):** import it only into the *same* MariaDB series it came from, then run `FLUSH PRIVILEGES;`. Importing it into a different version can damage the system tables: on another version, recreate the accounts instead (`SHOW GRANTS FOR ...` on the old server, or by hand).
+4. **Files:** `files\` is a copy of the install without `mysql\data`. Copy back only what you need (a site under `files\htdocs`, a config under `files\apache\conf`), not the whole tree over a live install.
+5. Start the services and check the sites and data.
+
+**Consistency limits.** Exports run against the live server with `--single-transaction`, which gives each InnoDB database a consistent view. MyISAM and Aria tables (including older `mysql` system tables) are not transactional: if they change during the export, the dump can mix older and newer rows, and different databases are exported at different moments. For a strictly consistent copy, back up while nothing writes (stop Apache and scheduled jobs), or use the full upgrade's cold data-folder snapshot, which copies `mysql\data` with MariaDB stopped.
 
 ## After code changes
 

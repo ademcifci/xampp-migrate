@@ -206,10 +206,16 @@ pub fn run_prepare(opts: PrepareOptions) -> Result<PrepareReport> {
         ));
     }
 
-    let services = list_services_via_sc().unwrap_or_default();
     let needle = opts.source_root.to_string_lossy().to_lowercase();
-    if services.iter().any(|s| s.image_path.to_lowercase().contains(&needle)) {
-        warnings.push("Windows services still reference the existing XAMPP path.".into());
+    match list_services_via_sc() {
+        Ok(services) => {
+            if services.iter().any(|s| s.image_path.to_lowercase().contains(&needle)) {
+                warnings.push("Windows services still reference the existing XAMPP path.".into());
+            }
+        }
+        Err(e) => warnings.push(format!(
+            "Windows services couldn't be listed ({e}), so services using the existing XAMPP path weren't checked."
+        )),
     }
 
     let ready_for_planning = file_checks.iter().all(|c| c.ok);

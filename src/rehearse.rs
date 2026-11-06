@@ -160,16 +160,25 @@ pub fn run_rehearsal(opts: RehearseOptions) -> Result<RehearsalReport> {
 
     if let Ok(_install) = discover(Some(&opts.production_root)) {
         let needle = opts.production_root.to_string_lossy().to_lowercase();
-        let svcs = list_services_via_sc().unwrap_or_default();
-        let count = svcs
-            .iter()
-            .filter(|s| s.image_path.to_lowercase().contains(&needle))
-            .count();
-        checks.push(check(
-            "Windows services",
-            CheckStatus::Review,
-            format!("{count} service(s) reference production path"),
-        ));
+        // A listing that failed isn't "0 services".
+        match list_services_via_sc() {
+            Ok(svcs) => {
+                let count = svcs
+                    .iter()
+                    .filter(|s| s.image_path.to_lowercase().contains(&needle))
+                    .count();
+                checks.push(check(
+                    "Windows services",
+                    CheckStatus::Review,
+                    format!("{count} service(s) reference production path"),
+                ));
+            }
+            Err(e) => checks.push(check(
+                "Windows services",
+                CheckStatus::Review,
+                format!("Windows services couldn't be listed ({e}); check which services use the production path by hand"),
+            )),
+        }
     }
 
     let blockers = checks

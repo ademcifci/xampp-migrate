@@ -209,6 +209,9 @@ pub struct ReadinessRow {
     pub base_tables: u32,
     pub target_user_exists: bool,
     pub state: ReadinessState,
+    /// Why the check couldn't run, for `ErrorRequiresReview`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 pub fn rollout_readiness(
@@ -241,7 +244,7 @@ pub fn rollout_readiness(
     for site in names {
         let row = match readiness_one(work_root, staged_version, &catalog, &site, root_password) {
             Ok(r) => r,
-            Err(_) => ReadinessRow {
+            Err(e) => ReadinessRow {
                 site,
                 database: String::new(),
                 new_user: String::new(),
@@ -249,6 +252,7 @@ pub fn rollout_readiness(
                 base_tables: 0,
                 target_user_exists: false,
                 state: ReadinessState::ErrorRequiresReview,
+                error: Some(e.to_string()),
             },
         };
         rows.push(row);
@@ -351,6 +355,7 @@ fn readiness_one(
         base_tables,
         target_user_exists,
         state,
+        error: None,
     })
 }
 
