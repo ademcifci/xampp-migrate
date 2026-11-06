@@ -41,6 +41,12 @@ type HttpsState = {
   retired_authorities?: { scope: TrustScope; der: string }[];
 };
 
+type TrustReport = {
+  state: HttpsState;
+  /** Why an earlier authority from this app is still trusted, if one is. */
+  old_authority_error: string | null;
+};
+
 export type HttpsStatus = {
   xampp_root: string | null;
   error: string | null;
@@ -649,8 +655,9 @@ export function initHttps(host: HttpsHost): Https {
   async function trustAgain(from: "overview" | "done") {
     const s = from === "overview" ? (status?.state?.scope ?? scope()) : scope();
     if (!setBusy(true, "Asking Windows to trust it…")) return;
+    let report: TrustReport;
     try {
-      await invoke("https_trust", { scope: s });
+      report = await invoke<TrustReport>("https_trust", { scope: s });
     } catch (e) {
       setBusy(false);
       showError(`Windows doesn't trust it: ${String(e)}`);
@@ -659,11 +666,16 @@ export function initHttps(host: HttpsHost): Https {
     setBusy(false);
     if (from === "done") {
       $("https-done-trust").hidden = true;
-      $("https-done-lead").textContent = `Done. Windows trusts the certificate for ${SCOPE_TEXT[s]}.`;
+      $("https-done-lead").textContent =
+        `Done. Windows trusts the certificate for ${SCOPE_TEXT[s]}.` +
+        (report.old_authority_error ? ` Note: ${report.old_authority_error}` : "");
       $("https-done-lead").focus();
     } else {
       await load();
       $("https-live").textContent = `Windows trusts the certificate for ${SCOPE_TEXT[s]}.`;
+      if (report.old_authority_error) {
+        showError(`Windows trusts the certificate for ${SCOPE_TEXT[s]}, but ${report.old_authority_error}`);
+      }
     }
   }
 

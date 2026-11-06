@@ -3,7 +3,7 @@
 
 use tauri::{AppHandle, State};
 use xampp_toolbox::local_https::{
-    self, ApplyReport, HttpsPlan, HttpsState, HttpsStatus, RemoveReport, TrustScope,
+    self, ApplyReport, HttpsPlan, HttpsStatus, RemoveReport, TrustReport, TrustScope,
 };
 
 use crate::commands::{
@@ -129,7 +129,7 @@ pub async fn https_trust(
     app: AppHandle,
     state: State<'_, AppState>,
     scope: TrustScope,
-) -> Result<HttpsState, String> {
+) -> Result<TrustReport, String> {
     let work_root = state.work_root();
     run_job(app, &state, move || {
         local_https::trust(&work_root, scope).map_err(map_err)

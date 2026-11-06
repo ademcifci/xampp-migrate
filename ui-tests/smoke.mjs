@@ -2968,7 +2968,7 @@ async function httpsMock(cmd, args, state) {
       };
     case "https_trust":
       state.state.trusted = true;
-      return state.state;
+      return { state: state.state, old_authority_error: state.oldAuthorityError ?? null };
     case "https_remove":
       if (state.failRemovalOnce) {
         state.failRemovalOnce = false;
@@ -3212,10 +3212,13 @@ async function testHttps(browser) {
   check("open button names the URL", (await page.textContent("#https-open-site")) === "Open https://localhost/");
   check("authority file shown for other devices", (await page.textContent("#https-authority-file")).includes("local-authority.crt"));
 
+  await page.evaluate(() => (window.__mockState.oldAuthorityError = "an earlier certificate authority from this tool is still trusted: removal declined. Trust again (or Remove) to retry"));
   await page.click("#https-trust-again");
   await page.waitForTimeout(300);
   check("trust asked again for the same scope", (await last("https_trust"))?.args.scope === "current_user");
   check("now trusted", (await page.textContent("#https-done-lead")).includes("Windows trusts the certificate for your Windows account"));
+  check("an earlier authority still trusted is reported after trusting", (await page.textContent("#https-done-lead")).includes("Note: an earlier certificate authority"));
+  await page.evaluate(() => (window.__mockState.oldAuthorityError = null));
   check("trust notice gone", await page.isHidden("#https-done-trust"));
   check("stale not-trusted error cleared", await page.isHidden("#app-global-error"));
 
@@ -3290,7 +3293,10 @@ async function sitesMock(cmd, args, state) {
         folder_exists: true, http_url: `http://${args.domain}/`, https_url: args.https ? `https://${args.domain}/` : null }];
       return {
         url: args.https ? `https://${args.domain}/` : `http://${args.domain}/`, http_url: `http://${args.domain}/`,
-        warnings: [], certificate: args.https ? { names: ["localhost", args.domain], trusted: false, trust_error: "the answer was No" } : null,
+        warnings: [], certificate: args.https ? {
+          names: ["localhost", args.domain], trusted: false, trust_error: "the answer was No",
+          old_authority_error: "an earlier certificate authority from this tool is still trusted: removal declined. Trust again (or Remove) to retry",
+        } : null,
       };
     case "sites_remove":
       state.sites = [];
@@ -3467,6 +3473,7 @@ async function testSites(browser) {
   check("says what opens what", (await page.textContent("#sites-done-lead")) === "https://blog.test/ now opens D:\\xampp\\htdocs\\blog.");
   check("focus on the result", (await focusedId(page)) === "sites-done-lead");
   check("untrusted certificate explained", (await page.textContent("#sites-done-notes")).includes("Windows doesn't trust the new certificate yet"));
+  check("an earlier authority still trusted is reported", (await page.textContent("#sites-done-notes")).includes("An earlier certificate authority from this tool is still trusted"));
   await page.click("#sites-open");
   check("Open opens the address", (await page.evaluate(() => window.__mockState.opened)) === "https://blog.test/");
 

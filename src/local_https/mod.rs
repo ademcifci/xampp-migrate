@@ -1122,12 +1122,23 @@ fn check_served(port: u16, authority_der: &[u8], name: &str) -> Result<()> {
         })
 }
 
+/// What [`trust`] did: the current authority is trusted.
+#[derive(Debug, Clone, Serialize)]
+pub struct TrustReport {
+    pub state: HttpsState,
+    /// Why an earlier authority from this tool is still trusted, if one is.
+    pub old_authority_error: Option<String>,
+}
+
 /// Asks Windows again to trust the current certificate (after the answer
 /// was No, or for another scope).
 /// Trusts the current authority. Removing earlier authorities is a separate
 /// result: Err only when the current one couldn't be trusted.
-pub fn trust(work_root: &Path, scope: TrustScope) -> Result<HttpsState> {
-    trust_reporting_cleanup(work_root, scope).map(|(state, _)| state)
+pub fn trust(work_root: &Path, scope: TrustScope) -> Result<TrustReport> {
+    trust_reporting_cleanup(work_root, scope).map(|(state, old_authority_error)| TrustReport {
+        state,
+        old_authority_error,
+    })
 }
 
 /// [`trust`], plus why an earlier authority is still trusted, if one is.

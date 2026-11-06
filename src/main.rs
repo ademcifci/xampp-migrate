@@ -2691,6 +2691,9 @@ fn run_https(
                     "Apache uses it; Windows wasn't asked to trust it (`https trust` does)."
                 ),
             }
+            if let Some(old) = &r.old_authority_error {
+                println!("Note: {old}");
+            }
             println!(
                 "The local authority's certificate (to trust on other devices): {}",
                 r.authority_file.display()
@@ -2901,6 +2904,12 @@ fn run_sites(
                         "no (run `https trust`)"
                     }
                 );
+                for note in [&c.trust_error, &c.old_authority_error]
+                    .into_iter()
+                    .flatten()
+                {
+                    println!("Note: {note}");
+                }
             }
             for w in &r.warnings {
                 println!("[WARNING] {w}");
