@@ -2186,8 +2186,11 @@ fn run_https(command: HttpsCommands, xampp_root: Option<&std::path::Path>, work_
             println!("The local authority's certificate (to trust on other devices): {}", r.authority_file.display());
         }
         HttpsCommands::Trust { all_users } => {
-            let st = local_https::trust(work_root, scope(all_users))?;
+            let (st, old) = local_https::trust_reporting_cleanup(work_root, scope(all_users))?;
             println!("Trusted for {}.", st.scope.describe());
+            if let Some(old) = old {
+                println!("Note: {old}");
+            }
         }
         HttpsCommands::Remove { approve, confirm_root } => {
             if !approve {

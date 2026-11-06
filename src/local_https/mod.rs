@@ -432,6 +432,11 @@ pub struct ApplyReport {
     pub trust_error: Option<String>,
     /// The authority from an earlier run was removed from the store.
     pub previous_removed: bool,
+    /// The new authority is trusted, but an earlier one is still in its
+    /// store: why its removal didn't happen (declined, denied). It stays
+    /// recorded, and the next Trust or Remove retries it.
+    #[serde(default)]
+    pub old_authority_error: Option<String>,
     pub authority_file: PathBuf,
     /// Names Apache was checked to serve it for.
     pub verified: Vec<String>,
@@ -688,10 +693,14 @@ pub fn apply(opts: ApplyOptions) -> Result<ApplyReport> {
 
     let mut state = state;
     let mut trust_error = None;
+    let mut old_authority_error = None;
     if !opts.skip_trust && transaction.is_outer() {
         crate::jobs::report_progress(&format!("Asking Windows to trust it for {}", opts.scope.describe()));
-        match trust(work_root, opts.scope) {
-            Ok(trusted) => state = trusted,
+        match trust_reporting_cleanup(work_root, opts.scope) {
+            Ok((trusted, cleanup)) => {
+                state = trusted;
+                old_authority_error = cleanup;
+            }
             Err(e) => { trust_error = Some(e.to_string()); if let Some(saved) = load_state(work_root) { state = saved; } }
         }
     }
@@ -708,6 +717,7 @@ pub fn apply(opts: ApplyOptions) -> Result<ApplyReport> {
         trusted: state.trusted,
         trust_error,
         previous_removed,
+        old_authority_error,
         authority_file: dir.join(CA_CRT),
     })
 }
@@ -787,7 +797,28 @@ fn check_served(port: u16, authority_der: &[u8], name: &str) -> Result<()> {
 
 /// Asks Windows again to trust the current certificate (after the answer
 /// was No, or for another scope).
+/// Trusts the current authority. Removing earlier authorities is a separate
+/// result: Err only when the current one couldn't be trusted.
 pub fn trust(work_root: &Path, scope: TrustScope) -> Result<HttpsState> {
+    trust_reporting_cleanup(work_root, scope).map(|(state, _)| state)
+}
+
+/// [`trust`], plus why an earlier authority is still trusted, if one is.
+pub fn trust_reporting_cleanup(work_root: &Path, scope: TrustScope) -> Result<(HttpsState, Option<String>)> {
+    trust_with(
+        work_root,
+        scope,
+        |scope, der| store::add(scope, store::ROOT_STORE, der),
+        |scope, der| store::remove(scope, store::ROOT_STORE, der).map(|_| ()),
+    )
+}
+
+fn trust_with(
+    work_root: &Path,
+    scope: TrustScope,
+    add: impl FnOnce(TrustScope, &[u8]) -> Result<()>,
+    remove: impl FnMut(TrustScope, &[u8]) -> Result<()>,
+) -> Result<(HttpsState, Option<String>)> {
     let _work = crate::safety_io::operation_lock(work_root)?;
     crate::local_config::ensure_no_pending(work_root)?;
     let mut state = checked_state(work_root)?
@@ -804,12 +835,16 @@ pub fn trust(work_root: &Path, scope: TrustScope) -> Result<HttpsState> {
         state.trusted = false;
         save_state(work_root, &state)?;
     }
-    store::add(scope, store::ROOT_STORE, &state.authority()?)?;
+    add(scope, &state.authority()?)?;
     state.scope = scope;
     state.trusted = true;
     save_state(work_root, &state)?;
-    cleanup_retired(work_root, &mut state, |scope, der| store::remove(scope, store::ROOT_STORE, der).map(|_| ()))?;
-    Ok(state)
+    // The new authority is trusted from here on, whatever happens to the old
+    // ones; a declined or denied removal keeps them recorded for a retry.
+    let cleanup = cleanup_retired(work_root, &mut state, remove)
+        .err()
+        .map(|e| format!("an earlier certificate authority from this tool is still trusted: {e}. Trust again (or Remove) to retry"));
+    Ok((state, cleanup))
 }
 
 fn cleanup_retired(work: &Path, state: &mut HttpsState, mut remove: impl FnMut(TrustScope, &[u8]) -> Result<()>) -> Result<()> {
@@ -1091,6 +1126,36 @@ mod tests {
         assert!(refused.contains("shop.test") && refused.contains("Nothing was changed"), "{refused}");
         ensure_names_cover_local_sites(&root, &["localhost".into(), "SHOP.test".into()]).unwrap();
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_declined_old_authority_removal_still_reports_the_new_one_as_trusted() {
+        let work = std::env::temp_dir().join(format!("https-declined-{:016x}", rand::random::<u64>()));
+        let state = HttpsState {
+            xampp_root: work.join("xampp"), names: vec!["localhost".into()],
+            scope: TrustScope::CurrentUser, trusted: false, https_port: 443,
+            authority_der: "0a0b".into(), authority_sha256: "fixture".into(),
+            server_sha256: "fixture".into(), not_after: Utc::now(), applied_at: Utc::now(),
+            removal_pending: false,
+            retired_authorities: vec![RetiredAuthority { scope: TrustScope::CurrentUser, der: "0102".into() }],
+        };
+        save_state(&work, &state).unwrap();
+        let mut added = Vec::new();
+        let (trusted, old) = trust_with(
+            &work,
+            TrustScope::CurrentUser,
+            |_, der| { added.push(der.to_vec()); Ok(()) },
+            |_, _| Err(MigrateError::GateBlocked("Windows asked whether to remove the certificate and the answer was No".into())),
+        )
+        .unwrap();
+        assert_eq!(added, vec![vec![0x0a, 0x0b]]);
+        assert!(trusted.trusted, "the new authority is trusted");
+        assert!(old.as_deref().is_some_and(|o| o.contains("still trusted") && o.contains("answer was No")), "{old:?}");
+        let saved = load_state(&work).unwrap();
+        assert!(saved.trusted && saved.retired_authorities.len() == 1, "the old one stays recorded for a retry");
+        // A failure to trust the new one is still an error.
+        assert!(trust_with(&work, TrustScope::CurrentUser, |_, _| Err(MigrateError::Other("denied".into())), |_, _| Ok(())).is_err());
+        std::fs::remove_dir_all(work).unwrap();
     }
 
     #[test]

@@ -571,8 +571,12 @@ pub fn add(opts: AddOptions) -> Result<AddReport> {
         Err(e) => return Err(crate::local_config::failed_change(e, transaction.rollback(control.as_ref()))),
     };
     if let Some(report) = certificate.as_mut().filter(|_| !opts.skip_trust) {
-        match local_https::trust(work_root, report.scope) {
-            Ok(state) => { report.trusted = state.trusted; report.previous_removed = state.retired_authorities.is_empty(); }
+        match local_https::trust_reporting_cleanup(work_root, report.scope) {
+            Ok((state, cleanup)) => {
+                report.trusted = state.trusted;
+                report.previous_removed = state.retired_authorities.is_empty();
+                report.old_authority_error = cleanup;
+            }
             Err(e) => { report.trust_error = Some(e.to_string()); report.trusted = local_https::load_state(work_root).is_some_and(|s| s.trusted); }
         }
     }

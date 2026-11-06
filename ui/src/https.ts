@@ -67,6 +67,7 @@ type ApplyReport = {
   trusted: boolean;
   trust_error: string | null;
   previous_removed: boolean;
+  old_authority_error?: string | null;
   authority_file: string;
 };
 
@@ -528,7 +529,8 @@ export function initHttps(host: HttpsHost): Https {
     summaryRow(dl, "HTTPS sites using it", report.changed.join("; "));
     if (report.left_alone.length) summaryRow(dl, "Left as they are", report.left_alone.join("; "));
     $("https-done-lead").textContent = report.trusted
-      ? `Done. Apache serves the new certificate, and Windows trusts it for ${SCOPE_TEXT[report.scope]}.`
+      ? `Done. Apache serves the new certificate, and Windows trusts it for ${SCOPE_TEXT[report.scope]}.` +
+        (report.old_authority_error ? ` Note: ${report.old_authority_error}` : "")
       : "Apache is serving the new certificate, but Windows doesn't trust it yet, so browsers will still show a security warning.";
     $("https-done-trust").hidden = report.trusted && !report.trust_error;
     const trustDetail = report.trust_error?.trim()
