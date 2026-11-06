@@ -85,7 +85,10 @@ impl<'a> Reader<'a> {
                 continue;
             }
             if rest.starts_with("//") || rest.starts_with('#') {
-                self.advance(rest.find('\n').unwrap_or(rest.len()));
+                // As in PHP, a line comment also ends at `?>`, which then
+                // closes the PHP block: `// x ?> <?php require ...` is code.
+                let end = [rest.find('\n'), rest.find("?>")].into_iter().flatten().min().unwrap_or(rest.len());
+                self.advance(end);
                 continue;
             }
             if rest.starts_with("/*") {
@@ -445,6 +448,18 @@ pub(crate) fn comment_retired(source: &str, defaults: &str) -> Result<(String, V
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_closing_tag_ends_a_line_comment_as_in_php() {
+        // Not literal-only: PHP leaves the block at `?>` and runs the require.
+        assert!(Config::parse("<?php // note ?> <?php require 'x.php'; $cfg['Lang']='en';").is_err());
+        assert!(Config::parse("<?php # note ?> <?php require 'x.php';").is_err());
+        // A comment without a closing tag is still only a comment.
+        let plain = Config::parse("<?php // closing tags look like ? > here\n$i=0; $i++; $cfg['Servers'][$i]['auth_type']='cookie';");
+        assert!(plain.is_ok(), "{:?}", plain.err());
+        let closed = Config::parse("<?php $i=0; $i++; $cfg['Servers'][$i]['auth_type']='cookie'; // done\n?>\n");
+        assert!(closed.is_ok(), "{:?}", closed.err());
+    }
+
     #[test]
     fn literal_edits_and_retired_comments_preserve_boundaries_and_cannot_emit_php_or_secrets() {
         let source = "\u{feff}<?php $i=0; $i++; $cfg['Servers'][$i]['host']='localhost'; /* keep */ $cfg['OldSetting']='secret */ ?> value'; ?>\n";
