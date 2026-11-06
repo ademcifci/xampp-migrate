@@ -216,6 +216,23 @@ Grants change only through the separately approved storage repair action.
 Unknown/retired-setting fixes are proposals based on the target's
 defaults, so review commented settings before accepting them.
 
+## Storage repair: supported limits and manual recovery
+
+These are the limited-launch contracts for offline storage repair. The app enforces the refusals; the manual steps cover what it deliberately doesn't do by itself.
+
+- **Install path must be plain ASCII.** MariaDB 10.4 reports its data folder in the ANSI code page, so the server-identity check can't be made for a path with accented or non-Latin characters. Repair refuses such a path before anything changes.
+- **Don't start MariaDB or Apache yourself while an offline repair or its recovery runs.** The tool checks that MariaDB is stopped before each restored file, but a server started by hand in between is outside the supported maintenance window.
+- **Unknown files in the data folder stop recovery before it copies anything** (for example `mysql\db.TMD` left by a killed `aria_chk`, `mysql.pid`, or `ibtmp1` after a crashed start). The tool never guesses from a file name. To continue:
+  1. Leave MariaDB stopped. Check in Task Manager or `sc query` that no `mysqld.exe` from this install runs.
+  2. Create a folder outside `mysql\data`, for example `<work>\phpmyadmin-storage-backups\<run>\set-aside`.
+  3. *Move* (don't delete) only the files the refusal names into it, keeping their relative paths. Only known temporary leftovers qualify: `*.TMD`, `mysql.pid` / `*.pid`, `ibtmp1`. Anything else needs review first.
+  4. Run recovery again. Delete the set-aside folder only after MariaDB starts and phpMyAdmin works.
+- **A stop that couldn't be confirmed** (a slow shutdown, a lost reply to SHUTDOWN, a service left in STOP_PENDING) leaves the repair record open instead of guessing. MariaDB may still be stopping. To recover:
+  1. Wait until `sc query <MariaDB service>` reports `STOPPED` (a large database can take minutes), or `RUNNING` if it restarted.
+  2. Open the phpMyAdmin screen (or `phpmyadmin storage-status`) and run recovery: it restores the backup if anything changed, then starts MariaDB.
+  3. If the service won't leave a pending state, restart Windows rather than ending `mysqld.exe` by force, then run recovery.
+- The verified backup of the data folder stays in `<work>\phpmyadmin-storage-backups\<run>\data` until you remove it. Never delete the repair record (`phpmyadmin-storage-repair.json`) by hand; recovery closes it.
+
 ## Disposable qualification
 
 Older comparison archives can contain Composer CLI symlinks. From 0.10.4,
