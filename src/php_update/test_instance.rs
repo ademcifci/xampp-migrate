@@ -6,7 +6,9 @@
 //! source folder in Apache's configs and `php.ini` (absolute or
 //! drive-relative) points at the copy, Apache listens on
 //! `127.0.0.1:<port>` only, and SSL is switched off (no port 443), or with
-//! `ssl_port` moved to `127.0.0.1:<ssl_port>` for trying local HTTPS. Its
+//! `ssl_port` moved to `127.0.0.1:<ssl_port>` for trying local HTTPS. A
+//! copy whose active configuration still has another `Listen`, or includes
+//! a file outside the copy, is refused (left without its marker). Its
 //! Apache runs as a process this app starts and stops, not as a Windows
 //! service, with `PATH` naming the copy's `php` folder instead of the
 //! source's. The marker file `xampp-toolbox-test-instance.json` is what
@@ -155,6 +157,21 @@ pub fn create(
             }
         }
     }
+    let mut allowed = vec![format!("127.0.0.1:{port}")];
+    allowed.extend(ssl_port.map(|p| format!("127.0.0.1:{p}")));
+    let problems = isolation_problems(&apache, dest, &allowed, &|line: &str| {
+        rewrite_dir_references(line, &forms, &dest_fwd)
+    })?;
+    if !problems.is_empty() {
+        return Err(MigrateError::GateBlocked(format!(
+            "the copy's Apache configuration still reaches outside the test instance: {}. A test instance \
+             can't keep these, so it wasn't finished: {} has no test-instance marker and can't be used; \
+             delete it. Nothing in {} was changed",
+            problems.join("; "),
+            dest.display(),
+            source.display()
+        )));
+    }
 
     let instance = TestInstance {
         source: source.to_path_buf(),
@@ -195,6 +212,180 @@ pub(crate) fn isolate_httpd_conf(text: &str, port: u16, keep_ssl: bool) -> Strin
         out.push_str(&format!("Listen 127.0.0.1:{port}\n"));
     }
     out
+}
+
+/// What in the copy's active Apache configuration would still act outside
+/// the copy, following `conf/httpd.conf` through every `Include` /
+/// `IncludeOptional` (directories and file-name wildcards included): a
+/// `Listen` other than the `allowed` isolated addresses, an include or
+/// `ServerRoot` outside `dest` (its listeners, logs and document roots
+/// would stay live), or an include that can't be resolved to check.
+/// `<IfModule>`/`<IfDefine>` sections count as active, to stay conservative.
+/// An included file without the `.conf` extension (not rewritten with the
+/// others) first gets the same `rewrite` of source-folder references.
+fn isolation_problems(
+    apache: &Path,
+    dest: &Path,
+    allowed: &[String],
+    rewrite: &dyn Fn(&str) -> String,
+) -> Result<Vec<String>> {
+    let inside = |p: &Path| crate::services::path_is_strictly_under_root(p, dest).unwrap_or(false);
+    let mut problems = Vec::new();
+    let mut defines: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    let mut server_root = apache.to_path_buf();
+    let mut queue = vec![apache.join("conf").join("httpd.conf")];
+    let mut seen = std::collections::HashSet::new();
+    while let Some(file) = queue.pop() {
+        if !seen.insert(crate::safety_io::normalized(&file)?) {
+            continue;
+        }
+        let mut text = std::fs::read_to_string(&file)?;
+        if !file
+            .extension()
+            .is_some_and(|x| x.eq_ignore_ascii_case("conf"))
+        {
+            text = text.lines().map(|l| rewrite(l) + "\n").collect();
+            std::fs::write(&file, &text)?;
+        }
+        let name = file
+            .strip_prefix(dest)
+            .unwrap_or(&file)
+            .display()
+            .to_string();
+        for (index, line) in text.lines().enumerate() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let (directive, args) = line
+                .split_once(char::is_whitespace)
+                .map_or((line, ""), |(d, a)| (d, a.trim()));
+            let at = format!("{name} line {}", index + 1);
+            let Some(args) = expand_defines(args, &defines) else {
+                problems.push(format!("{at} uses an undefined variable: {line}"));
+                continue;
+            };
+            let first = unquote(&args);
+            match directive.to_ascii_lowercase().as_str() {
+                "define" => {
+                    let mut parts = args.splitn(2, char::is_whitespace);
+                    if let Some(var) = parts.next() {
+                        defines.insert(var.to_string(), unquote(parts.next().unwrap_or("").trim()));
+                    }
+                }
+                "serverroot" => {
+                    server_root = apache.join(&first);
+                    if !inside(&server_root) {
+                        problems.push(format!("{at} sets ServerRoot outside the copy ({first})"));
+                    }
+                }
+                "listen" => {
+                    let address = args.split_whitespace().collect::<Vec<_>>().join(" ");
+                    if !allowed.iter().any(|a| a.eq_ignore_ascii_case(&address)) {
+                        problems.push(format!("{at} listens on {address}"));
+                    }
+                }
+                "include" | "includeoptional" => {
+                    if first.is_empty() {
+                        problems.push(format!("{at} has an include without a path"));
+                        continue;
+                    }
+                    let target = server_root.join(&first);
+                    let (parent, pattern) = match (target.parent(), target.file_name()) {
+                        (Some(parent), Some(pattern)) => (parent, pattern.to_string_lossy()),
+                        _ => {
+                            problems.push(format!("{at} includes {first}, which can't be checked"));
+                            continue;
+                        }
+                    };
+                    if parent.to_string_lossy().contains(['*', '?']) {
+                        problems.push(format!(
+                            "{at} includes {first}; a wildcard folder can't be checked"
+                        ));
+                        continue;
+                    }
+                    let wildcard = pattern.contains(['*', '?']);
+                    if !inside(if wildcard { parent } else { &target }) {
+                        problems.push(format!("{at} includes {first}, outside the copy"));
+                        continue;
+                    }
+                    let matches: Vec<PathBuf> = if wildcard {
+                        match std::fs::read_dir(parent) {
+                            Ok(entries) => entries
+                                .map(|e| e.map(|e| e.path()))
+                                .collect::<std::io::Result<Vec<_>>>()?
+                                .into_iter()
+                                .filter(|p| {
+                                    p.file_name().is_some_and(|n| {
+                                        wildcard_match(&pattern, &n.to_string_lossy())
+                                    })
+                                })
+                                .collect(),
+                            Err(e) if e.kind() == std::io::ErrorKind::NotFound => vec![],
+                            Err(e) => return Err(e.into()),
+                        }
+                    } else {
+                        vec![target]
+                    };
+                    for path in matches {
+                        if path.is_dir() {
+                            for entry in walkdir::WalkDir::new(&path) {
+                                let entry = entry.map_err(std::io::Error::other)?;
+                                if entry.file_type().is_file() {
+                                    queue.push(entry.into_path());
+                                }
+                            }
+                        } else if path.is_file() {
+                            queue.push(path);
+                        }
+                        // Missing: Apache itself refuses a missing Include;
+                        // IncludeOptional skips it.
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok(problems)
+}
+
+fn unquote(s: &str) -> String {
+    let s = s.trim();
+    match s.strip_prefix('"') {
+        Some(rest) => rest.split('"').next().unwrap_or_default().to_string(),
+        None => s.split_whitespace().next().unwrap_or_default().to_string(),
+    }
+}
+
+/// `${NAME}` replaced from `Define`s; `None` when one isn't defined.
+fn expand_defines(s: &str, defines: &std::collections::HashMap<String, String>) -> Option<String> {
+    let mut out = String::new();
+    let mut rest = s;
+    while let Some(start) = rest.find("${") {
+        out.push_str(&rest[..start]);
+        let end = rest[start..].find('}')? + start;
+        out.push_str(defines.get(&rest[start + 2..end])?);
+        rest = &rest[end + 1..];
+    }
+    out.push_str(rest);
+    Some(out)
+}
+
+/// Case-insensitive `*` / `?` match of a whole file name.
+fn wildcard_match(pattern: &str, name: &str) -> bool {
+    fn go(p: &[char], n: &[char]) -> bool {
+        match p.split_first() {
+            None => n.is_empty(),
+            Some(('*', rest)) => (0..=n.len()).any(|i| go(rest, &n[i..])),
+            Some(('?', rest)) => !n.is_empty() && go(rest, &n[1..]),
+            Some((c, rest)) => {
+                n.first().is_some_and(|f| f.eq_ignore_ascii_case(c)) && go(rest, &n[1..])
+            }
+        }
+    }
+    let p: Vec<char> = pattern.chars().collect();
+    let n: Vec<char> = name.chars().collect();
+    go(&p, &n)
 }
 
 /// For an instance that keeps HTTPS: the first active `Listen` becomes
@@ -523,6 +714,155 @@ mod tests {
         assert!(!dest.join(MARKER_FILE).exists());
         before.verify(&source).unwrap();
         std::fs::remove_dir_all(base).unwrap();
+    }
+
+    /// A source install whose httpd.conf is `main` plus the given files
+    /// under `apache/conf`; `{SRC}` in any text is the source folder.
+    fn isolation_fixture(main: &str, files: &[(&str, &str)]) -> (PathBuf, PathBuf) {
+        let base = std::env::temp_dir().join(format!(
+            "xampp-instance-isolation-{:016x}",
+            rand::random::<u64>()
+        ));
+        let source = base.join("source");
+        for dir in [
+            "apache/conf/extra",
+            "apache/conf/original",
+            "mysql",
+            "php",
+            "htdocs",
+        ] {
+            std::fs::create_dir_all(source.join(dir)).unwrap();
+        }
+        let src = source.display().to_string().replace('\\', "/");
+        std::fs::write(
+            source.join("apache/conf/httpd.conf"),
+            main.replace("{SRC}", &src),
+        )
+        .unwrap();
+        for (rel, text) in files {
+            std::fs::write(
+                source.join("apache/conf").join(rel),
+                text.replace("{SRC}", &src),
+            )
+            .unwrap();
+        }
+        std::fs::write(source.join("php/php.ini"), "extension_dir=ext\n").unwrap();
+        (base, source)
+    }
+
+    const MAIN: &str = "Define SRVROOT \"{SRC}/apache\"\nServerRoot \"${SRVROOT}\"\nListen 80\n\
+                        Include conf/extra/httpd-xampp.conf\nInclude \"conf/extra/httpd-ssl.conf\"\n\
+                        IncludeOptional conf/extra/site-*.conf\n";
+
+    #[test]
+    fn a_standard_layout_gets_a_usable_instance_with_or_without_ssl() {
+        let (base, source) = isolation_fixture(
+            MAIN,
+            &[
+                ("extra/httpd-xampp.conf", "Alias /x \"{SRC}/htdocs/x\"\n"),
+                (
+                    "extra/httpd-ssl.conf",
+                    "Listen 443\n<VirtualHost _default_:443>\n</VirtualHost>\n",
+                ),
+                ("extra/site-a.conf", "ErrorLog \"${SRVROOT}/logs/a.log\"\n"),
+                ("extra/site-a.vhosts", "Listen 0.0.0.0:9099\n"),
+                // Not included: Apache never reads it.
+                (
+                    "original/httpd.conf",
+                    "Listen 80\nInclude D:/elsewhere/live.conf\n",
+                ),
+            ],
+        );
+        let before = crate::file_inventory::FileInventory::capture(&source).unwrap();
+        for (name, ssl) in [("plain", None), ("ssl", Some(8443))] {
+            let dest = base.join(name);
+            create(&source, &dest, 8181, ssl).unwrap();
+            assert!(dest.join(MARKER_FILE).exists());
+        }
+        before.verify(&source).unwrap();
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn an_extra_listener_or_outside_include_refuses_the_instance() {
+        let outside = std::env::temp_dir().join(format!(
+            "xampp-instance-live-vhosts-{:016x}.conf",
+            rand::random::<u64>()
+        ));
+        std::fs::write(&outside, "ErrorLog D:/live/error.log\n").unwrap();
+        let outside_fwd = outside.display().to_string().replace('\\', "/");
+        /// httpd.conf, extra files under conf, and the expected refusal.
+        type Case<'a> = (String, Vec<(&'a str, String)>, &'a str);
+        let cases: Vec<Case> = vec![
+            (
+                format!("{MAIN}Include conf/extra/custom.conf\n"),
+                vec![("extra/custom.conf", "Listen 0.0.0.0:9099\n".into())],
+                "listens on 0.0.0.0:9099",
+            ),
+            (
+                MAIN.to_string(),
+                vec![(
+                    "extra/site-b.conf",
+                    "<IfModule x>\nListen 8443 https\n</IfModule>\n".into(),
+                )],
+                "listens on 8443 https",
+            ),
+            (
+                format!("{MAIN}Include \"{outside_fwd}\"\n"),
+                vec![],
+                "outside the copy",
+            ),
+            (
+                format!("{MAIN}Include conf/extra/custom.inc\n"),
+                vec![("extra/custom.inc", format!("Include {outside_fwd}\n"))],
+                "outside the copy",
+            ),
+            (
+                format!("{MAIN}Include ${{UNSET}}/x.conf\n"),
+                vec![],
+                "undefined variable",
+            ),
+        ];
+        for (main, files, expected) in cases {
+            let files: Vec<(&str, &str)> = files.iter().map(|(r, t)| (*r, t.as_str())).collect();
+            let (base, source) = isolation_fixture(&main, &files);
+            let before = crate::file_inventory::FileInventory::capture(&source).unwrap();
+            let dest = base.join("instance");
+            let error = create(&source, &dest, 8181, None).unwrap_err().to_string();
+            assert!(error.contains(expected), "{expected}: {error}");
+            assert!(!dest.join(MARKER_FILE).exists());
+            before.verify(&source).unwrap();
+            std::fs::remove_dir_all(base).unwrap();
+        }
+        std::fs::remove_file(outside).unwrap();
+    }
+
+    #[test]
+    fn an_included_non_conf_file_is_moved_to_the_copy_too() {
+        let (base, source) = isolation_fixture(
+            &format!("{MAIN}Include conf/extra/sites.vhosts\n"),
+            &[(
+                "extra/sites.vhosts",
+                "ErrorLog \"{SRC}/apache/logs/site.log\"\n",
+            )],
+        );
+        let dest = base.join("instance");
+        create(&source, &dest, 8181, None).unwrap();
+        let copied = std::fs::read_to_string(dest.join("apache/conf/extra/sites.vhosts")).unwrap();
+        let dest_fwd = dest.display().to_string().replace('\\', "/");
+        assert_eq!(
+            copied,
+            format!("ErrorLog \"{dest_fwd}/apache/logs/site.log\"\n")
+        );
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn wildcards_match_whole_names_without_case() {
+        assert!(wildcard_match("site-*.conf", "SITE-a.CONF"));
+        assert!(wildcard_match("?.conf", "a.conf"));
+        assert!(!wildcard_match("site-*.conf", "site-a.vhosts"));
+        assert!(!wildcard_match("*.conf", "a.conf.bak"));
     }
 
     #[test]
