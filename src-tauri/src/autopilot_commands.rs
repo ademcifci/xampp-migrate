@@ -169,10 +169,10 @@ pub async fn autopilot_list_wordpress_sites(
     tauri::async_runtime::spawn_blocking(move || {
         let htdocs = root.join("htdocs");
         let work = Path::new(&work);
-        xampp_toolbox::wordpress_rollout::sync_catalog_from_htdocs(work, &htdocs)
-            .map_err(map_err)?;
+        // Reads only: the catalog is written when preparation starts, inside
+        // its job and locks, for the folders it validated.
         let sites = xampp_toolbox::discover::scan_wordpress_sites(&htdocs);
-        let catalog = xampp_toolbox::wordpress_rollout::load_catalog(work).map_err(map_err)?;
+        let (catalog, _) = xampp_toolbox::wordpress_rollout::catalog_with_htdocs(work, &htdocs).map_err(map_err)?;
         Ok(wordpress_folders(&htdocs, &sites)
             .into_iter()
             .map(|folder| WordPressSiteChoice {

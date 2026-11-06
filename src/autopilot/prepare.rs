@@ -225,6 +225,9 @@ pub fn start_prepare_with(
     let work_root = inputs.work_root.clone();
     let _lock = lock(&work_root)?;
     crate::component_swap::ensure_no_full_upgrade_open_for(&work_root, "starting new preparation")?;
+    // The WordPress sites found in htdocs join the catalog here, under the
+    // run's locks and validated folders (the site list only previews it).
+    crate::wordpress_rollout::sync_catalog_from_htdocs(&work_root, &inputs.production_root.join("htdocs"))?;
     crate::component_swap::archive_history(&work_root, &super::run::run_path(&work_root))?;
     let mut run = AutopilotRun::new(inputs);
     save_run(&mut run)?;

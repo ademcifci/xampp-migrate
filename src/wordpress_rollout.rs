@@ -132,8 +132,18 @@ fn suggested_rollout_mysql_user(catalog: &RolloutCatalog, database: &str, folder
 /// already listed. Existing entries are never overwritten. Writes
 /// `wordpress-rollout-catalog.json` when anything new is added.
 pub fn sync_catalog_from_htdocs(work_root: &Path, htdocs: &Path) -> Result<()> {
+    let (catalog, added) = catalog_with_htdocs(work_root, htdocs)?;
+    if added {
+        save_catalog(work_root, &catalog)?;
+    }
+    Ok(())
+}
+
+/// The catalog as [`sync_catalog_from_htdocs`] would save it, and whether
+/// that adds anything. Reads only.
+pub fn catalog_with_htdocs(work_root: &Path, htdocs: &Path) -> Result<(RolloutCatalog, bool)> {
     if !htdocs.is_dir() {
-        return Ok(());
+        return Ok((load_catalog(work_root)?, false));
     }
     let (configs, _) = crate::discover::find_wp_config_paths(htdocs);
     let mut best_config: BTreeMap<String, (usize, PathBuf)> = BTreeMap::new();
@@ -181,10 +191,7 @@ pub fn sync_catalog_from_htdocs(work_root: &Path, htdocs: &Path) -> Result<()> {
         );
         added = true;
     }
-    if added {
-        save_catalog(work_root, &catalog)?;
-    }
-    Ok(())
+    Ok((catalog, added))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -866,6 +873,20 @@ mod tests {
         assert_eq!(catalog.sites["shop"].database, "shop_db");
         assert_eq!(catalog.sites["shop"].mysql_user, "wp_shop_db");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn previewing_the_catalog_writes_nothing() {
+        let work = std::env::temp_dir().join(format!("xampp-catalog-preview-{:016x}", rand::random::<u64>()));
+        let htdocs = work.join("htdocs");
+        std::fs::create_dir_all(htdocs.join("shop")).unwrap();
+        std::fs::write(htdocs.join("shop/wp-config.php"), "<?php\ndefine('DB_NAME', 'shop_db');\n").unwrap();
+        let (catalog, added) = catalog_with_htdocs(&work, &htdocs).unwrap();
+        assert!(added && catalog.sites.contains_key("shop"));
+        assert!(!work.join("wordpress-rollout-catalog.json").exists(), "a preview never writes");
+        sync_catalog_from_htdocs(&work, &htdocs).unwrap();
+        assert!(load_catalog(&work).unwrap().sites.contains_key("shop"));
+        std::fs::remove_dir_all(work).unwrap();
     }
 
     #[test]
