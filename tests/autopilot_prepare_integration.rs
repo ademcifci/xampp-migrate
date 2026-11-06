@@ -505,3 +505,64 @@ fn the_database_password_is_never_written_to_the_run_file() {
     let raw = std::fs::read_to_string(run_path(&f.inputs.work_root)).unwrap();
     assert!(!raw.contains("hunter2"));
 }
+
+/// AP-A02: a fresh preparation ("Start over") must not reuse a pending test
+/// site whose wp-config.php an earlier run rewrote for its (now reset) test
+/// database. Copying the selected sites again restores the backup's config
+/// and drops the earlier run's generated files.
+#[test]
+fn assembling_test_sites_again_replaces_an_earlier_runs_rewritten_copy() {
+    use xampp_toolbox::autopilot::RealExecutor;
+
+    let mut f = fixture("reassemble");
+    f.inputs.wordpress_sites = vec!["shop".into()];
+    let work = f.inputs.work_root.clone();
+    let backup = work.join("backups").join("fixture-backup");
+    let original = "<?php\ndefine('DB_NAME', 'shopdb');\ndefine('DB_USER', 'root');\ndefine('DB_HOST', 'localhost');\n";
+    let source = backup.join("files").join("htdocs").join("shop");
+    std::fs::create_dir_all(&source).unwrap();
+    std::fs::write(source.join("wp-config.php"), original).unwrap();
+    std::fs::write(source.join("index.php"), "<?php // site\n").unwrap();
+    std::fs::create_dir_all(work.join("reports")).unwrap();
+
+    // What an earlier run's rehearsal left behind.
+    let pending = work.join("test-sites-pending").join("shop");
+    std::fs::create_dir_all(pending.join("wp-content").join("mu-plugins")).unwrap();
+    std::fs::write(
+        pending.join("wp-config.php"),
+        "<?php\ndefine('DB_NAME', 'shopdb');\ndefine('DB_USER', 'wp_shop');\ndefine('DB_PASSWORD', 'old-generated');\ndefine('DB_HOST', '127.0.0.1:3307');\n",
+    )
+    .unwrap();
+    std::fs::write(
+        pending
+            .join("wp-content")
+            .join("mu-plugins")
+            .join("xampp-isolated-http-guard.php"),
+        "<?php // old guard\n",
+    )
+    .unwrap();
+
+    let mut run = AutopilotRun::new(f.inputs.clone());
+    for record in &mut run.tasks {
+        if record.task == PrepareTask::BackupFiles {
+            record.status = TaskStatus::Done;
+            record.output = serde_json::json!({ "backup_dir": backup });
+        }
+    }
+    let result = RealExecutor
+        .execute(PrepareTask::AssembleTestSites, &run, &Secrets::default())
+        .unwrap();
+    assert!(!result.blocked, "{}: {}", result.message, result.output);
+    assert_eq!(result.output["assembled"], serde_json::json!(["shop"]));
+    assert_eq!(
+        std::fs::read_to_string(pending.join("wp-config.php")).unwrap(),
+        original
+    );
+    assert!(pending.join("index.php").is_file());
+    assert!(
+        !pending
+            .join("wp-content/mu-plugins/xampp-isolated-http-guard.php")
+            .exists(),
+        "the earlier run's generated guard must not survive a fresh copy"
+    );
+}

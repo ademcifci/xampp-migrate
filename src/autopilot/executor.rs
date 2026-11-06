@@ -336,10 +336,14 @@ impl PrepareExecutor for RealExecutor {
                 for site in &i.wordpress_sites {
                     crate::jobs::check_cancelled()?;
                     let destination = pending.join(site);
-                    if destination.join("wp-config.php").is_file() {
-                        assembled.push(site.clone());
-                        continue;
-                    }
+                    // Always mirror from this run's backup, even when a
+                    // pending copy is already there. Whenever this task runs,
+                    // any existing copy predates it: a WordPress rehearsal
+                    // may have rewritten its wp-config.php for a test
+                    // database (and accounts) that a fresh run has since
+                    // reset, which would fail every rehearsal (AP-A02).
+                    // Within one run the rehearsal step still picks up its
+                    // own rewritten config when only that step is resumed.
                     if let Err(e) = crate::wordpress_rollout::validate_site_folder_name(site) {
                         skipped.push(json!({ "site": site, "reason": e.to_string() }));
                         continue;
