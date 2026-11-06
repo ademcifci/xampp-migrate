@@ -636,6 +636,18 @@ pub fn run_switch(opts: SwitchOptions) -> Result<SwitchReport> {
 /// cancellable: stopping between its renames is worse than finishing.
 fn rollback_journal(journal: &mut SwitchJournal, work: &Path, control: &dyn DbControl) -> Result<()> {
     crate::jobs::uncancellable(|| rollback_with(journal, work, control, &|mysql| super::folder_version(mysql).map(|v| v.to_string())))
+        .map_err(|e| with_server_state(e, control))
+}
+
+/// A failed rollback says whether MariaDB is running now: the operator has
+/// to know if the sites are down before doing anything by hand.
+fn with_server_state(e: MigrateError, control: &dyn DbControl) -> MigrateError {
+    let state = match control.running_state() {
+        Ok(true) => "MariaDB is running".to_string(),
+        Ok(false) => "MariaDB is stopped, so sites that use it are down; start it once its folder is back".to_string(),
+        Err(state) => format!("whether MariaDB is running can't be told ({state})"),
+    };
+    MigrateError::GateBlocked(format!("{e}. {state}"))
 }
 
 /// The folder a rollback will run: the retained copy, or (when it's already

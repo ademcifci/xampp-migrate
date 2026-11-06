@@ -624,3 +624,20 @@ fn a_real_install_needs_its_folder_typed_in_the_library_too() {
     };
     assert!(error.contains("doesn't match"), "{error}");
 }
+
+#[test]
+fn a_failed_rollback_says_whether_mariadb_is_running() {
+    struct State(Option<bool>);
+    impl DbControl for State {
+        fn start(&self) -> Result<()> { Ok(()) }
+        fn stop(&self) -> Result<()> { Ok(()) }
+        fn is_running(&self) -> bool { self.0.unwrap_or(false) }
+        fn running_state(&self) -> Result<bool> { self.0.ok_or_else(|| MigrateError::Other("service list unreadable".into())) }
+        fn describe(&self) -> String { "fixture".into() }
+    }
+    let error = || MigrateError::Other("rename refused".into());
+    assert!(with_server_state(error(), &State(Some(true))).to_string().ends_with("MariaDB is running"));
+    let stopped = with_server_state(error(), &State(Some(false))).to_string();
+    assert!(stopped.contains("rename refused") && stopped.contains("MariaDB is stopped"), "{stopped}");
+    assert!(with_server_state(error(), &State(None)).to_string().contains("can't be told"));
+}
