@@ -164,9 +164,13 @@ pub fn pin_version(
 
     std::fs::create_dir_all(work_root)?;
     let archive_path = work_root.join(&found.zip_name);
-    if !archive_path.is_file() {
-        crate::jobs::download_file(&found.download_url, &archive_path)?;
+    // Pinning makes this file the trusted one: always a fresh download,
+    // never a file that was already in the work folder (stale, or put there).
+    match std::fs::remove_file(&archive_path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        result => result?,
     }
+    crate::jobs::download_file(&found.download_url, &archive_path)?;
 
     let header = read_header(&archive_path, 8)?;
     if !release::is_zip_magic(&header) {

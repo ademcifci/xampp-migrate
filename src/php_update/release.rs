@@ -274,10 +274,7 @@ pub fn pin_php_release(work_root: &Path, requested: &str, approve: bool) -> Resu
         version: build.version.clone(),
         build: build.build.clone(),
         zip_name: build.zip_name.clone(),
-        download_urls: vec![
-            format!("{RELEASES_BASE_URL}{}", build.zip_name),
-            format!("{ARCHIVES_BASE_URL}{}", build.zip_name),
-        ],
+        download_urls: official_download_urls(&build.zip_name).to_vec(),
         expected_sha256: build.published_sha256.clone(),
         zip_size_bytes: None,
     };
@@ -376,12 +373,28 @@ pub fn ensure_archive(work_root: &Path, release: &PhpRelease) -> Result<PathBuf>
             release.zip_name
         )));
     }
+    // The pin file is in the work folder, which programs running without
+    // elevation can rewrite: its hash must be a real SHA-256, and downloads
+    // go only to windows.php.net's own locations for this exact file.
+    if release.expected_sha256.len() != 64 || !release.expected_sha256.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(MigrateError::GateBlocked(format!(
+            "the pinned SHA-256 for {} isn't a SHA-256; pin the release again",
+            release.zip_name
+        )));
+    }
     let path = archive_path(work_root, release);
     if path.is_file() {
         if archive_matches(&path, &release.expected_sha256)? {
             return Ok(path);
         }
         std::fs::remove_file(&path)?;
+    }
+    let official = official_download_urls(&release.zip_name);
+    if release.download_urls.is_empty() || release.download_urls.iter().any(|u| !official.contains(u)) {
+        return Err(MigrateError::GateBlocked(format!(
+            "the pinned download locations for {} aren't windows.php.net's own; pin the release again",
+            release.zip_name
+        )));
     }
     download_from_any(&release.download_urls, &path)?;
     if !archive_matches(&path, &release.expected_sha256)? {
@@ -392,6 +405,12 @@ pub fn ensure_archive(work_root: &Path, release: &PhpRelease) -> Result<PathBuf>
         )));
     }
     Ok(path)
+}
+
+/// Where windows.php.net serves `zip_name`: the current releases, then the
+/// archive once a newer build replaces it.
+fn official_download_urls(zip_name: &str) -> [String; 2] {
+    [format!("{RELEASES_BASE_URL}{zip_name}"), format!("{ARCHIVES_BASE_URL}{zip_name}")]
 }
 
 /// `php-8.2.35-1-Win32-vs16-x64.zip`: a plain file name, so it can't point
@@ -641,6 +660,19 @@ mod tests {
         let err = download_and_extract(&work, &r).unwrap_err().to_string();
         assert!(err.contains("php8apache2_4.dll"), "{err}");
         assert!(!extracted_dir(&work, &r).exists());
+        let _ = std::fs::remove_dir_all(&work);
+    }
+
+    /// Audit 2026-11-06: the pin file's URLs and hash were used as found.
+    #[test]
+    fn a_rewritten_pin_cant_redirect_the_download_or_drop_the_hash() {
+        let work = temp_work("rewritten-pin");
+        let r = release("8.2.35-1", &"0".repeat(64));
+        let err = ensure_archive(&work, &r).unwrap_err().to_string();
+        assert!(err.contains("aren't windows.php.net's own"), "{err}");
+        let mut no_hash = release("8.2.35-1", "");
+        no_hash.download_urls = official_download_urls(&no_hash.zip_name).to_vec();
+        assert!(ensure_archive(&work, &no_hash).unwrap_err().to_string().contains("isn't a SHA-256"));
         let _ = std::fs::remove_dir_all(&work);
     }
 

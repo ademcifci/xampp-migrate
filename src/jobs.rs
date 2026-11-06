@@ -229,6 +229,9 @@ pub fn download_file(url: &str, dest: &Path) -> Result<()> {
     download(url, dest, true)
 }
 
+/// Larger than any XAMPP (about 200 MB) or PHP (about 35 MB) archive.
+const MAX_DOWNLOAD_BYTES: u64 = 1 << 30;
+
 /// `download_file`, with plain HTTP allowed only for tests' local servers.
 fn download(url: &str, dest: &Path, https_only: bool) -> Result<()> {
     use std::io::{Read, Write};
@@ -256,6 +259,12 @@ fn download(url: &str, dest: &Path, https_only: bool) -> Result<()> {
     }
 
     let total = response.content_length();
+    if total.is_some_and(|t| t > MAX_DOWNLOAD_BYTES) {
+        return Err(MigrateError::GateBlocked(format!(
+            "the download is larger than this app accepts ({} MB); nothing was saved",
+            total.unwrap_or(0) / (1024 * 1024)
+        )));
+    }
     let mut part_name = dest.as_os_str().to_owned();
     part_name.push(".part");
     let part = PathBuf::from(part_name);
@@ -272,8 +281,16 @@ fn download(url: &str, dest: &Path, https_only: bool) -> Result<()> {
             if n == 0 {
                 break;
             }
-            file.write_all(&buf[..n])?;
             done += n as u64;
+            // A broken or hostile server can't fill the drive before the
+            // hash check gets a chance to reject the file.
+            if done > MAX_DOWNLOAD_BYTES {
+                return Err(MigrateError::GateBlocked(format!(
+                    "the download passed {} MB, more than any XAMPP or PHP archive; it was stopped and deleted",
+                    MAX_DOWNLOAD_BYTES / (1024 * 1024)
+                )));
+            }
+            file.write_all(&buf[..n])?;
             if last_report.elapsed() >= Duration::from_millis(500) {
                 last_report = std::time::Instant::now();
                 let mb = |b: u64| b as f64 / (1024.0 * 1024.0);
@@ -1091,6 +1108,26 @@ mod tests {
         download(&serve_once(b"PK\x03\x04payload"), &dest, false).unwrap();
         assert_eq!(std::fs::read(&dest).unwrap(), b"PK\x03\x04payload");
         assert!(!dest.with_extension("zip.part").exists());
+        let _ = std::fs::remove_dir_all(dest.parent().unwrap());
+    }
+
+    /// Audit 2026-11-06: a server could fill the drive before the hash check.
+    #[test]
+    fn an_oversized_download_is_refused_before_anything_is_saved() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buf = [0u8; 1024];
+                let _ = stream.read(&mut buf);
+                let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\nPK", MAX_DOWNLOAD_BYTES + 1);
+            }
+        });
+        let dest = temp_file_path("huge");
+        let err = download(&format!("http://127.0.0.1:{port}/file.zip"), &dest, false).unwrap_err().to_string();
+        assert!(err.contains("larger than this app accepts"), "{err}");
+        assert!(!dest.exists() && !dest.with_extension("zip.part").exists());
         let _ = std::fs::remove_dir_all(dest.parent().unwrap());
     }
 
