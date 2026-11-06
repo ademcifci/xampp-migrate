@@ -557,7 +557,7 @@ pub fn add(opts: AddOptions) -> Result<AddReport> {
         None
     };
 
-    let authority = local_https::load_state(work_root).map(|s| s.authority());
+    let authority = local_https::load_state(work_root).map(|s| s.authority()).transpose()?;
     write_and_restart(work_root, &root, &sites, &hosts_file, control.as_ref(), Some(&site), authority)?;
     save_state(work_root, &SitesState { xampp_root: root.clone(), sites })?;
     transaction.commit()?;

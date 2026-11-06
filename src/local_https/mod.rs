@@ -56,9 +56,18 @@ pub struct HttpsState {
 pub struct RetiredAuthority { pub scope: TrustScope, pub der: String }
 
 impl HttpsState {
-    /// The local authority's certificate, DER.
-    pub fn authority(&self) -> Vec<u8> {
-        hex::decode(&self.authority_der).unwrap_or_default()
+    /// The local authority's certificate, DER. A damaged or empty record is
+    /// an error: an empty certificate matches nothing in a store, so cleanup
+    /// would report an authority as removed while Windows still trusts it.
+    pub fn authority(&self) -> Result<Vec<u8>> {
+        match hex::decode(&self.authority_der) {
+            Ok(der) if !der.is_empty() => Ok(der),
+            _ => Err(MigrateError::GateBlocked(
+                "the recorded local authority certificate in local-https.json is damaged; the HTTPS state was kept. \
+                 Remove the authority from Windows' Trusted Root store by hand (certmgr.msc), then restore or delete the record"
+                    .into(),
+            )),
+        }
     }
 }
 
@@ -199,7 +208,7 @@ pub fn status(xampp_root: Option<&Path>, work_root: &Path) -> HttpsStatus {
         blockers: Vec::new(),
         vhosts: Vec::new(),
         names: Vec::new(),
-        trusted_now: state.as_ref().is_some_and(|s| store::contains(s.scope, store::ROOT_STORE, &s.authority())),
+        trusted_now: state.as_ref().is_some_and(|s| s.authority().is_ok_and(|der| store::contains(s.scope, store::ROOT_STORE, &der))),
         state,
         out_of_date: None,
         configuration_recovery_pending: crate::local_config::pending(work_root),
@@ -512,14 +521,18 @@ pub fn rollback_after_apply(
     backup.restore()?;
     if report.trusted {
         if let Some(s) = new_state.as_ref() {
-            let _ = store::remove(s.scope, store::ROOT_STORE, &s.authority());
+            if let Ok(der) = s.authority() {
+                let _ = store::remove(s.scope, store::ROOT_STORE, &der);
+            }
         }
     }
     match previous {
         Some(prev) => {
             save_state(work_root, &prev)?;
             if report.previous_removed && prev.trusted {
-                let _ = store::add(prev.scope, store::ROOT_STORE, &prev.authority());
+                if let Ok(der) = prev.authority() {
+                    let _ = store::add(prev.scope, store::ROOT_STORE, &der);
+                }
             }
         }
         None => {
@@ -790,7 +803,7 @@ pub fn trust(work_root: &Path, scope: TrustScope) -> Result<HttpsState> {
         state.trusted = false;
         save_state(work_root, &state)?;
     }
-    store::add(scope, store::ROOT_STORE, &state.authority())?;
+    store::add(scope, store::ROOT_STORE, &state.authority()?)?;
     state.scope = scope;
     state.trusted = true;
     save_state(work_root, &state)?;
@@ -813,7 +826,7 @@ fn cleanup_retired(work: &Path, state: &mut HttpsState, mut remove: impl FnMut(T
 fn finish_removal(work: &Path, state: &mut HttpsState, mut remove: impl FnMut(TrustScope, &[u8]) -> Result<()>) -> Result<PathBuf> {
     // Remove even if the saved trusted flag is false: a process could have
     // died after adding trust but before updating that flag.
-    remove(state.scope, &state.authority())?;
+    remove(state.scope, &state.authority()?)?;
     cleanup_retired(work, state, &mut remove)?;
     let archived = work.join("reports").join(format!("local-https-{:032x}.json", rand::random::<u128>()));
     crate::safety_io::atomic_write(&archived, &serde_json::to_vec_pretty(state)?)?;
@@ -855,6 +868,63 @@ fn ensure_no_local_site_certificate_dependencies(root: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Every `.conf` file under `apache\conf` (with `restored` texts standing in
+/// for the files about to be rewritten) must not reference the certificate
+/// folder. An unreadable file can't be checked, so it refuses too.
+fn ensure_no_unmarked_certificate_references(root: &Path, restored: &[(PathBuf, String)]) -> Result<()> {
+    let conf = root.join("apache").join("conf");
+    let certificates = cert_dir(root);
+    let relative = Path::new("conf").join(CERT_DIR);
+    let mut users = Vec::new();
+    let mut pending = vec![conf.clone()];
+    while let Some(dir) = pending.pop() {
+        for entry in std::fs::read_dir(&dir)? {
+            let entry = entry?;
+            let path = entry.path();
+            let kind = entry.file_type()?;
+            if kind.is_dir() {
+                if !same_dir(&path, &certificates) {
+                    pending.push(path);
+                }
+                continue;
+            }
+            if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("conf")) {
+                continue;
+            }
+            let text = match restored.iter().find(|(p, _)| same_dir(p, &path)) {
+                Some((_, text)) => text.clone(),
+                None => std::fs::read_to_string(&path).map_err(|e| {
+                    MigrateError::GateBlocked(format!(
+                        "{} can't be read to check whether it uses the certificate ({e}); nothing was changed",
+                        path.display()
+                    ))
+                })?,
+            };
+            // Absolute, or relative to ServerRoot (`conf/local-https/...`).
+            if crate::path_rewrite::contains_root(&text, &certificates) || crate::path_rewrite::contains_root(&text, &relative) {
+                users.push(path.strip_prefix(&conf).unwrap_or(&path).display().to_string());
+            }
+        }
+    }
+    if users.is_empty() {
+        return Ok(());
+    }
+    users.sort();
+    Err(MigrateError::GateBlocked(format!(
+        "{} still use the certificate in {} in lines this tool didn't mark. Removing it would stop Apache at its next \
+         restart. Point those lines at another certificate or delete them, then remove again; nothing was changed",
+        users.join(", "),
+        certificates.display()
+    )))
+}
+
+fn same_dir(a: &Path, b: &Path) -> bool {
+    match (crate::safety_io::normalized(a), crate::safety_io::normalized(b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
+}
+
 /// Puts the config lines back, restarts Apache, removes the authority from
 /// Windows and deletes the certificate files.
 pub fn remove(xampp_root: Option<&Path>, work_root: &Path, allow_production_writes: bool) -> Result<RemoveReport> {
@@ -892,6 +962,14 @@ pub fn remove(xampp_root: Option<&Path>, work_root: &Path, allow_production_writ
         .collect();
     let mut restored_lines = 0;
     if !state.removal_pending {
+    // Before anything changes: once the marked lines are restored, nothing
+    // else in Apache's config may still name the files about to be deleted
+    // (httpd -t passes while they exist; the next restart wouldn't).
+    let restored: Vec<(PathBuf, String)> = conf_files
+        .iter()
+        .map(|path| Ok((path.clone(), apache_conf::restore(&std::fs::read_to_string(path)?, &crt, &key).0)))
+        .collect::<Result<_>>()?;
+    ensure_no_unmarked_certificate_references(&root, &restored)?;
     let transaction = crate::local_config::Transaction::begin_without_hosts(&root, work_root, &hosts_file)?;
     let result = (|| -> Result<()> {
         for path in &conf_files {
@@ -929,6 +1007,54 @@ pub fn remove(xampp_root: Option<&Path>, work_root: &Path, allow_production_writ
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unmarked_lines_using_the_certificate_block_removal_before_any_change() {
+        let root = std::env::temp_dir().join(format!("xampp-https-unmarked-{:016x}", rand::random::<u64>()));
+        let extra = root.join("apache/conf/extra");
+        std::fs::create_dir_all(&extra).unwrap();
+        std::fs::create_dir_all(cert_dir(&root)).unwrap();
+        let (crt, key) = certificate_files(&root);
+        let marked = extra.join("httpd-ssl.conf");
+        std::fs::write(&marked, "SSLCertificateFile \"conf/ssl.crt/server.crt\"\n").unwrap();
+        std::fs::write(root.join("apache/conf/httpd.conf"), "Listen 80\n").unwrap();
+        // What remove restores the marked file to: no reference left.
+        let restored = vec![(marked.clone(), "SSLCertificateFile \"conf/ssl.crt/server.crt\"\n".to_string())];
+        ensure_no_unmarked_certificate_references(&root, &restored).unwrap();
+        // A copied vhost without the marker.
+        let copied = extra.join("my-shop-ssl.conf");
+        std::fs::write(&copied, format!("<VirtualHost *:443>\nSSLCertificateFile \"{crt}\"\nSSLCertificateKeyFile \"{}\"\n</VirtualHost>\n", key.replace('/', "\\"))).unwrap();
+        let refused = ensure_no_unmarked_certificate_references(&root, &restored).unwrap_err().to_string();
+        assert!(refused.contains("my-shop-ssl.conf") && refused.contains("nothing was changed"), "{refused}");
+        // Relative to ServerRoot counts too.
+        std::fs::write(&copied, format!("SSLCertificateFile \"conf/{CERT_DIR}/{SERVER_CRT}\"\n")).unwrap();
+        assert!(ensure_no_unmarked_certificate_references(&root, &restored).is_err());
+        // The certificate folder's own files aren't configs that use it.
+        std::fs::remove_file(&copied).unwrap();
+        std::fs::write(cert_dir(&root).join("openssl.conf"), format!("x={crt}\n")).unwrap();
+        ensure_no_unmarked_certificate_references(&root, &restored).unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_damaged_authority_record_never_counts_as_removed() {
+        let work = std::env::temp_dir().join(format!("https-bad-der-{:016x}", rand::random::<u64>()));
+        let mut state = HttpsState {
+            xampp_root: work.join("xampp"), names: vec!["localhost".into()],
+            scope: TrustScope::CurrentUser, trusted: true, https_port: 443,
+            authority_der: "not hex".into(), authority_sha256: "fixture".into(),
+            server_sha256: "fixture".into(), not_after: Utc::now(), applied_at: Utc::now(),
+            removal_pending: true, retired_authorities: vec![],
+        };
+        save_state(&work, &state).unwrap();
+        let mut calls = 0;
+        assert!(finish_removal(&work, &mut state, |_, _| { calls += 1; Ok(()) }).is_err());
+        assert_eq!(calls, 0, "nothing is 'removed' for an unreadable identity");
+        assert!(load_state(&work).is_some_and(|s| s.removal_pending), "state kept for manual cleanup");
+        state.authority_der = String::new();
+        assert!(state.authority().is_err(), "empty");
+        std::fs::remove_dir_all(work).unwrap();
+    }
 
     #[test]
     fn failed_trust_cleanup_survives_reload_and_can_be_retried_without_apache() {
