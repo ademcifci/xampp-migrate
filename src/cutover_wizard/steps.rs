@@ -610,13 +610,48 @@ pub(crate) fn ensure_production_matches_preview(session: &CutoverWizardSession) 
             ))
         })?;
     let changed = crate::config_diff::production_drift(&session.production_root, &recorded)?;
-    if changed.is_empty() {
+    if !changed.is_empty() {
+        return Err(MigrateError::GateBlocked(format!(
+            "production changed after Assembly preview ({}); the upgrade would replace those changes. Run Assembly \
+             preview (and Review) again so the new install includes them",
+            changed.join(", ")
+        )));
+    }
+    ensure_no_unreviewed_content(session)
+}
+
+/// Content production gained after the preview (new mail under a vendor
+/// folder, an edited `sendmail.ini`) isn't in the reviewed report, and the
+/// promote would leave it only in the rollback folder. A missing preview is
+/// refused by Promote and the pre-stop checks themselves.
+fn ensure_no_unreviewed_content(session: &CutoverWizardSession) -> Result<()> {
+    let preview = session
+        .work_root
+        .join("cutover-wizard")
+        .join("promotion-preview")
+        .join(&session.staged_version);
+    if !preview.is_dir() {
+        return Ok(());
+    }
+    let path = config_differences_path(session);
+    let recorded: crate::config_diff::ConfigDifferences = std::fs::read(&path)
+        .ok()
+        .and_then(|raw| serde_json::from_slice(&raw).ok())
+        .ok_or_else(|| {
+            MigrateError::GateBlocked(format!(
+                "{} is missing or damaged; run Assembly preview again",
+                path.display()
+            ))
+        })?;
+    let added =
+        crate::config_diff::content_added_since(&session.production_root, &preview, &recorded);
+    if added.is_empty() {
         return Ok(());
     }
     Err(MigrateError::GateBlocked(format!(
-        "production changed after Assembly preview ({}); the upgrade would replace those changes. Run Assembly preview \
-         (and Review) again so the new install includes them",
-        changed.join(", ")
+        "production gained files after Assembly preview that the new install wouldn't include ({}); they'd be left \
+         only in the rollback folder. Run Assembly preview (and Review) again so they're listed",
+        crate::config_diff::short_list(&added)
     )))
 }
 
@@ -3357,6 +3392,7 @@ mod tests {
             files_only_in_current: vec!["apache/conf/ssl.crt/site.crt".into()],
             files: vec![],
             content_only_in_current: vec!["projects/".into()],
+            files_differing: vec![],
             files_not_compared: vec![],
         };
         crate::config_diff::save(&diff, &config_differences_path(&session)).unwrap();
@@ -3401,6 +3437,55 @@ mod tests {
         assert!(
             refused.contains("production changed after Assembly preview")
                 && refused.contains("httpd-vhosts.conf"),
+            "{refused}"
+        );
+        let _ = std::fs::remove_dir_all(&session.production_root);
+        let _ = std::fs::remove_dir_all(&session.work_root);
+    }
+
+    /// Mail arriving in a folder both trees have after the preview was
+    /// built isn't in the reviewed report: refused before review and stop.
+    #[test]
+    fn content_production_gains_after_the_preview_is_refused() {
+        let mut session = temp_session("review-new-content");
+        session.history.push(completed(
+            WizardStepId::AssemblyPreview,
+            StepOutcome::Completed,
+        ));
+        let preview = session
+            .work_root
+            .join("cutover-wizard")
+            .join("promotion-preview")
+            .join(&session.staged_version);
+        for root in [&session.production_root, &preview] {
+            std::fs::create_dir_all(root.join("MercuryMail/MAIL/admin")).unwrap();
+            std::fs::write(root.join("MercuryMail/MAIL/admin/welcome.cnm"), "stock").unwrap();
+        }
+        let diff = crate::config_diff::compare(&session.production_root, &preview);
+        assert_eq!(diff.not_carried_over_count(), 0);
+        crate::config_diff::save(&diff, &config_differences_path(&session)).unwrap();
+        let fingerprint =
+            crate::config_diff::production_fingerprint(&session.production_root).unwrap();
+        crate::safety_io::atomic_write(
+            &preview_fingerprint_path(&session),
+            &serde_json::to_vec(&fingerprint).unwrap(),
+        )
+        .unwrap();
+        run_review_config_differences(&session).unwrap();
+
+        std::fs::write(
+            session
+                .production_root
+                .join("MercuryMail/MAIL/admin/new.cnm"),
+            "mail after the preview",
+        )
+        .unwrap();
+        let refused = run_review_config_differences(&session)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refused.contains("MercuryMail/MAIL/admin/new.cnm")
+                && refused.contains("Run Assembly preview"),
             "{refused}"
         );
         let _ = std::fs::remove_dir_all(&session.production_root);

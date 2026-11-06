@@ -56,10 +56,19 @@ pub struct ConfigDifferences {
     pub files_only_in_current: Vec<String>,
     pub files: Vec<FileDifferences>,
     /// Content outside htdocs and the data folder that only the live install
-    /// has: top-level entries (`projects/`, `sendmail/`), PHP extensions and
-    /// Apache modules. Left behind in the rollback folder by the promote.
+    /// has: top-level entries (`projects/`), files and folders nested in a
+    /// folder both trees have (`sendmail/custom-certs.pem`, new mail under
+    /// `MercuryMail/MAIL`), PHP extensions and Apache modules. Left behind in
+    /// the rollback folder by the promote.
     #[serde(default)]
     pub content_only_in_current: Vec<String>,
+    /// Files both trees have whose production copy differs from the new
+    /// install's (`sendmail/sendmail.ini` with SMTP settings): the promote
+    /// uses the new install's, so production's is left in the rollback
+    /// folder. A file the new XAMPP version changed is listed too; that's
+    /// for review, not necessarily a loss.
+    #[serde(default)]
+    pub files_differing: Vec<String>,
     /// Production configs that couldn't be compared (unreadable, or not
     /// UTF-8): what they set is unknown, so it can't be said that nothing
     /// in them is lost.
@@ -71,6 +80,7 @@ impl ConfigDifferences {
     pub fn not_carried_over_count(&self) -> usize {
         self.files_only_in_current.len()
             + self.content_only_in_current.len()
+            + self.files_differing.len()
             + self.files_not_compared.len()
             + self
                 .files
@@ -88,15 +98,24 @@ impl ConfigDifferences {
         } else {
             format!(
                 "; COULDN'T COMPARE (check them by hand): {}",
-                self.files_not_compared.join(", ")
+                short_list(&self.files_not_compared)
             )
         };
-        let content = if self.content_only_in_current.is_empty() {
+        let differing = if self.files_differing.is_empty() {
             uncompared
         } else {
             format!(
-                "; NOT carried over and left only in the rollback folder: {}{uncompared}",
-                self.content_only_in_current.join(", ")
+                "; DIFFERENT from the new install's copy, which replaces them (yours stay only in the rollback \
+                 folder): {}{uncompared}",
+                short_list(&self.files_differing)
+            )
+        };
+        let content = if self.content_only_in_current.is_empty() {
+            differing
+        } else {
+            format!(
+                "; NOT carried over and left only in the rollback folder: {}{differing}",
+                short_list(&self.content_only_in_current)
             )
         };
         format!(
@@ -106,6 +125,19 @@ impl ConfigDifferences {
             self.files_only_in_current.len()
         )
     }
+}
+
+/// At most 20 entries for a one-line summary; the saved report lists them all.
+pub(crate) fn short_list(items: &[String]) -> String {
+    const SHOWN: usize = 20;
+    if items.len() <= SHOWN {
+        return items.join(", ");
+    }
+    format!(
+        "{} and {} more (see the full report)",
+        items[..SHOWN].join(", "),
+        items.len() - SHOWN
+    )
 }
 
 /// Copies `CARRIED_OVER` files from production into the preview.
@@ -182,32 +214,308 @@ pub fn compare(production_root: &Path, preview_root: &Path) -> ConfigDifferences
         }
     }
 
+    let content = content_differences(production_root, preview_root);
+    let mut files_not_compared = not_compared.into_inner();
+    files_not_compared.extend(content.unreadable);
     ConfigDifferences {
         carried_over: CARRIED_OVER.iter().map(|c| c.replace('\\', "/")).collect(),
         files_only_in_current,
         files,
-        content_only_in_current: content_only_in(production_root, preview_root),
-        files_not_compared: not_compared.into_inner(),
+        content_only_in_current: content.only_in_current,
+        files_differing: content.differing,
+        files_not_compared,
     }
 }
 
-/// Top-level entries the promote doesn't carry and the preview doesn't have,
-/// and files under `php\ext` / `apache\modules` only production has.
-/// `htdocs` (resynced) and the data folder (snapshot) are carried; this
-/// tool's own leftovers aren't content.
-fn content_only_in(production_root: &Path, preview_root: &Path) -> Vec<String> {
-    const OWN_PREFIXES: &[&str] = &[
-        "php-previous-",
-        "php-failed-",
-        "php-incoming-",
-        "mysql-previous-",
-        "mysql-failed-",
-        "mysql-incoming-",
-        "phpmyadmin-previous-",
-        "phpmyadmin-failed-",
-        "phpmyadmin-incoming-",
-        crate::component_swap::DELETING_PREFIX,
-    ];
+/// Content entries a [`compare`] run now would list as left behind or
+/// differing that `recorded` (the reviewed report) doesn't: production gained
+/// them after the preview was built (new mail, a new certificate, an edited
+/// `sendmail.ini`), so nobody has reviewed losing them.
+pub fn content_added_since(
+    production_root: &Path,
+    preview_root: &Path,
+    recorded: &ConfigDifferences,
+) -> Vec<String> {
+    let now = content_differences(production_root, preview_root);
+    now.only_in_current
+        .into_iter()
+        .chain(now.differing)
+        .filter(|p| {
+            !recorded.content_only_in_current.contains(p) && !recorded.files_differing.contains(p)
+        })
+        .collect()
+}
+
+/// This tool's own set-aside folders at the top of an install: not content.
+const OWN_PREFIXES: &[&str] = &[
+    "php-previous-",
+    "php-failed-",
+    "php-incoming-",
+    "mysql-previous-",
+    "mysql-failed-",
+    "mysql-incoming-",
+    "phpmyadmin-previous-",
+    "phpmyadmin-failed-",
+    "phpmyadmin-incoming-",
+    crate::component_swap::DELETING_PREFIX,
+];
+
+/// Carried by the promote (htdocs is resynced, the data folder restored),
+/// compared setting by setting above (`apache\conf`), or checked by
+/// [`extensions_only_in`] (`php\ext`, `apache\modules`). `tmp` is scratch.
+const COVERED_FOLDERS: &[&str] = &[
+    "htdocs",
+    "tmp",
+    "mysql\\data",
+    "apache\\conf",
+    "php\\ext",
+    "apache\\modules",
+];
+
+/// Folders, at any depth, whose contents come and go while the servers run.
+const SCRATCH_FOLDERS: &[&str] = &["logs", "log", "tmp", "temp", "cache", "sessions"];
+
+/// Folders the new XAMPP's own program files replace wholesale. A file only
+/// production has there is normally an old vendor file the new version
+/// dropped (a DLL, a Perl module, a phpMyAdmin class), so only settings and
+/// certificates are listed; the main configs are compared setting by
+/// setting above, and phpMyAdmin's config is carried.
+const PROGRAM_FOLDERS: &[&str] = &[
+    "apache",
+    "php",
+    "mysql",
+    "perl",
+    "phpmyadmin",
+    "tomcat",
+    "install",
+    "licenses",
+    "locale",
+    "src",
+    "contrib",
+    "img",
+];
+
+/// The operator's own content inside a program folder.
+const CONTENT_IN_PROGRAM_FOLDERS: &[&str] = &["tomcat\\webapps"];
+
+/// Settings and certificates, listed even in program folders.
+const SETTINGS_EXTENSIONS: &[&str] = &[
+    "ini",
+    "conf",
+    "cnf",
+    "cfg",
+    "config",
+    "xml",
+    "properties",
+    "pem",
+    "crt",
+    "cer",
+    "der",
+    "key",
+    "p12",
+    "pfx",
+    "htpasswd",
+    "htaccess",
+];
+
+/// Program and documentation files a new vendor version is expected to
+/// change; a copy that differs from the new install's isn't listed.
+const VENDOR_FILE_EXTENSIONS: &[&str] = &[
+    "exe", "dll", "so", "ocx", "sys", "pdb", "lib", "chm", "hlp", "txt", "md", "htm", "html",
+    "pdf", "png", "gif", "jpg", "jpeg", "ico", "bmp",
+];
+
+#[derive(Default)]
+struct ContentDifferences {
+    only_in_current: Vec<String>,
+    differing: Vec<String>,
+    unreadable: Vec<String>,
+}
+
+fn extension_in(name: &str, list: &[&str]) -> bool {
+    let lower = name.to_ascii_lowercase();
+    // `.htaccess` / `.htpasswd` are all extension.
+    let ext = lower.rsplit_once('.').map(|(_, e)| e).unwrap_or("");
+    list.contains(&ext)
+}
+
+fn under(rel_lower: &str, folders: &[&str]) -> bool {
+    folders.iter().any(|f| {
+        rel_lower == *f
+            || rel_lower
+                .strip_prefix(f)
+                .is_some_and(|rest| rest.starts_with('\\'))
+    })
+}
+
+fn is_program_area(rel_lower: &str) -> bool {
+    under(rel_lower, PROGRAM_FOLDERS) && !under(rel_lower, CONTENT_IN_PROGRAM_FOLDERS)
+}
+
+/// [`top_level_only_in`] and [`extensions_only_in`], plus everything production has nested in folders
+/// both trees have: files (or whole folders) the preview lacks, and files
+/// whose content differs from the preview's. Program folders contribute only
+/// their settings files the preview lacks (see [`PROGRAM_FOLDERS`]).
+fn content_differences(production_root: &Path, preview_root: &Path) -> ContentDifferences {
+    let mut out = ContentDifferences {
+        only_in_current: top_level_only_in(production_root, preview_root),
+        ..Default::default()
+    };
+    let Ok(entries) = std::fs::read_dir(production_root) else {
+        return out;
+    };
+    let mut tops: Vec<String> = entries
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    tops.sort();
+    let mut nested = Vec::new();
+    for top in tops {
+        let lower = top.to_ascii_lowercase();
+        // A folder only production has is listed whole by top_level_only_in.
+        if OWN_PREFIXES.iter().any(|p| lower.starts_with(p))
+            || under(&lower, COVERED_FOLDERS)
+            || !preview_root.join(&top).is_dir()
+        {
+            continue;
+        }
+        scan_shared_folder(production_root, preview_root, &top, &mut nested, &mut out);
+    }
+    out.only_in_current.extend(nested);
+    out.only_in_current
+        .extend(extensions_only_in(production_root, preview_root));
+    out
+}
+
+fn scan_shared_folder(
+    production_root: &Path,
+    preview_root: &Path,
+    top: &str,
+    only_in_current: &mut Vec<String>,
+    out: &mut ContentDifferences,
+) {
+    let shown = |rel: &Path| rel.to_string_lossy().replace('\\', "/");
+    let mut walk = walkdir::WalkDir::new(production_root.join(top))
+        .min_depth(1)
+        .sort_by_file_name()
+        .into_iter();
+    while let Some(entry) = walk.next() {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(e) => {
+                // Unlisted content can't be said to carry over.
+                let at = e
+                    .path()
+                    .and_then(|p| p.strip_prefix(production_root).ok())
+                    .map(shown)
+                    .unwrap_or_else(|| format!("{top}/"));
+                out.unreadable.push(format!("{at} ({e})"));
+                continue;
+            }
+        };
+        let Ok(rel) = entry.path().strip_prefix(production_root) else {
+            continue;
+        };
+        let rel_lower = rel
+            .to_string_lossy()
+            .replace('/', "\\")
+            .to_ascii_lowercase();
+        let name = entry.file_name().to_string_lossy();
+        let program = is_program_area(&rel_lower);
+        if entry.file_type().is_dir() {
+            if under(&rel_lower, COVERED_FOLDERS)
+                || SCRATCH_FOLDERS.contains(&name.to_ascii_lowercase().as_str())
+            {
+                walk.skip_current_dir();
+            } else if !program && !preview_root.join(rel).is_dir() {
+                // A whole folder only production has: one entry, not every file.
+                if folder_has_files(entry.path()) {
+                    only_in_current.push(format!("{}/", shown(rel)));
+                }
+                walk.skip_current_dir();
+            }
+            continue;
+        }
+        if !entry.file_type().is_file()
+            || INI_FILES
+                .iter()
+                .chain(CARRIED_OVER)
+                .any(|c| c.eq_ignore_ascii_case(&rel_lower))
+        {
+            continue;
+        }
+        if program && !extension_in(&name, SETTINGS_EXTENSIONS) {
+            continue;
+        }
+        let new = preview_root.join(rel);
+        if !new.is_file() {
+            only_in_current.push(shown(rel));
+            continue;
+        }
+        if program || extension_in(&name, VENDOR_FILE_EXTENSIONS) {
+            continue;
+        }
+        match same_content(entry.path(), &new, production_root) {
+            Ok(true) => {}
+            Ok(false) => out.differing.push(shown(rel)),
+            Err(e) => out.unreadable.push(format!("{} ({e})", shown(rel))),
+        }
+    }
+}
+
+fn folder_has_files(dir: &Path) -> bool {
+    walkdir::WalkDir::new(dir)
+        .into_iter()
+        .filter_entry(|e| {
+            !(e.file_type().is_dir()
+                && SCRATCH_FOLDERS.contains(
+                    &e.file_name()
+                        .to_string_lossy()
+                        .to_ascii_lowercase()
+                        .as_str(),
+                ))
+        })
+        // An unreadable entry may hold content: count it.
+        .any(|e| e.map_or(true, |e| e.file_type().is_file()))
+}
+
+/// Same bytes, or (for small text) the same once install paths and line
+/// endings are normalized: a vendor file relocated to production's folder
+/// isn't a difference.
+fn same_content(current: &Path, new: &Path, production_root: &Path) -> std::io::Result<bool> {
+    const TEXT_LIMIT: u64 = 1024 * 1024;
+    let (cur_len, new_len) = (
+        std::fs::metadata(current)?.len(),
+        std::fs::metadata(new)?.len(),
+    );
+    if cur_len == new_len && crate::hash::sha256_file(current)? == crate::hash::sha256_file(new)? {
+        return Ok(true);
+    }
+    if cur_len > TEXT_LIMIT || new_len > TEXT_LIMIT {
+        return Ok(false);
+    }
+    let normalize = |bytes: Vec<u8>| {
+        String::from_utf8(bytes).ok().map(|text| {
+            crate::path_rewrite::rewrite_known_roots(&text, Some(production_root), "{XAMPP}")
+                .0
+                .replace("\r\n", "\n")
+        })
+    };
+    Ok(
+        match (
+            normalize(std::fs::read(current)?),
+            normalize(std::fs::read(new)?),
+        ) {
+            (Some(a), Some(b)) => a == b,
+            _ => false,
+        },
+    )
+}
+
+/// Top-level entries the promote doesn't carry and the preview doesn't have.
+/// `htdocs` (resynced) is carried; this tool's own leftovers aren't content.
+fn top_level_only_in(production_root: &Path, preview_root: &Path) -> Vec<String> {
     let mut out = Vec::new();
     if let Ok(entries) = std::fs::read_dir(production_root) {
         let mut names: Vec<String> = entries
@@ -226,6 +534,12 @@ fn content_only_in(production_root: &Path, preview_root: &Path) -> Vec<String> {
             }
         }
     }
+    out
+}
+
+/// Files under `php\ext` / `apache\modules` only production has.
+fn extensions_only_in(production_root: &Path, preview_root: &Path) -> Vec<String> {
+    let mut out = Vec::new();
     for dir in ["php\\ext", "apache\\modules"] {
         let new = relative_files(&preview_root.join(dir));
         for rel in relative_files(&production_root.join(dir)) {
@@ -569,6 +883,165 @@ mod tests {
         );
         assert!(diff.summary().contains("projects/"), "{}", diff.summary());
         assert!(diff.not_carried_over_count() >= 3);
+        let _ = std::fs::remove_dir_all(&prod);
+        let _ = std::fs::remove_dir_all(&preview);
+    }
+
+    /// Both trees have `sendmail/` and `MercuryMail/`; only production
+    /// customized `sendmail.ini`, added a certificate there and received
+    /// mail. All of it would be left only in the rollback folder.
+    #[test]
+    fn nested_content_in_a_shared_folder_is_reported() {
+        let prod = temp_root("nested-prod");
+        let preview = temp_root("nested-preview");
+        for root in [&prod, &preview] {
+            write(root, "sendmail/sendmail.exe", "vendor program");
+            write(root, "sendmail/README.txt", "vendor readme");
+            write(root, "MercuryMail/MAIL/admin/welcome.cnm", "stock message");
+            write(
+                root,
+                "MercuryMail/mercury.ini",
+                "[Mercury]\r\nhost=localhost\r\n",
+            );
+        }
+        write(
+            &preview,
+            "sendmail/sendmail.ini",
+            "[sendmail]\r\nsmtp_server=localhost\r\n",
+        );
+        write(
+            &prod,
+            "sendmail/sendmail.ini",
+            "[sendmail]\r\nsmtp_server=smtp.example.com\r\nauth_username=dev\r\n",
+        );
+        write(
+            &prod,
+            "sendmail/certs/custom-certs.pem",
+            "-----BEGIN CERTIFICATE-----",
+        );
+        write(
+            &prod,
+            "MercuryMail/MAIL/admin/new-message.cnm",
+            "mail after the backup",
+        );
+        write(&prod, "MercuryMail/MAIL/bob/first.cnm", "a new mailbox");
+
+        let d = compare(&prod, &preview);
+        assert_eq!(
+            d.content_only_in_current,
+            [
+                "MercuryMail/MAIL/admin/new-message.cnm",
+                "MercuryMail/MAIL/bob/",
+                "sendmail/certs/",
+            ],
+        );
+        assert_eq!(d.files_differing, ["sendmail/sendmail.ini"]);
+        assert_eq!(d.not_carried_over_count(), 4);
+        assert!(
+            d.summary().contains("sendmail/sendmail.ini"),
+            "{}",
+            d.summary()
+        );
+        assert!(d.summary().contains("sendmail/certs/"), "{}", d.summary());
+
+        // Reviewed as is: nothing new. Mail arriving later is.
+        assert!(content_added_since(&prod, &preview, &d).is_empty());
+        write(
+            &prod,
+            "MercuryMail/MAIL/admin/later.cnm",
+            "after the preview",
+        );
+        assert_eq!(
+            content_added_since(&prod, &preview, &d),
+            ["MercuryMail/MAIL/admin/later.cnm"]
+        );
+        let _ = std::fs::remove_dir_all(&prod);
+        let _ = std::fs::remove_dir_all(&preview);
+    }
+
+    /// Identical files, a vendor file relocated to production's folder, old
+    /// vendor program files, scratch folders and what the promote carries
+    /// aren't reported.
+    #[test]
+    fn identical_vendor_and_scratch_files_are_not_reported() {
+        let prod = temp_root("quiet-prod");
+        let preview = temp_root("quiet-preview");
+        let prod_fwd = prod.to_string_lossy().replace('\\', "/");
+        for root in [&prod, &preview] {
+            write(
+                root,
+                "sendmail/sendmail.ini",
+                "[sendmail]\r\nsmtp_server=localhost\r\n",
+            );
+            write(
+                root,
+                "FileZillaFTP/FileZilla Server.xml",
+                "<FileZillaServer/>",
+            );
+            for dir in [
+                "htdocs",
+                "apache/logs",
+                "tmp",
+                "php/extras",
+                "phpMyAdmin/libraries",
+                "perl/lib",
+                "mysql/data",
+            ] {
+                std::fs::create_dir_all(root.join(dir)).unwrap();
+            }
+        }
+        // Relocated by the installer: the same file once paths are normalized.
+        write(
+            &prod,
+            "MercuryMail/mercury.ini",
+            &format!("path={prod_fwd}/MercuryMail\r\n"),
+        );
+        write(
+            &preview,
+            "MercuryMail/mercury.ini",
+            "path=C:/xampp/MercuryMail\n",
+        );
+        // A new vendor sendmail.exe and docs: expected to change.
+        write(&prod, "sendmail/sendmail.exe", "old build");
+        write(&preview, "sendmail/sendmail.exe", "new build");
+        // Old vendor program files the new version dropped.
+        write(&prod, "phpMyAdmin/libraries/Old.php", "x");
+        write(&prod, "perl/lib/Old.pm", "x");
+        write(&prod, "apache/bin/libssl-1_1-x64.dll", "x");
+        // Scratch and carried content.
+        write(&prod, "apache/logs/error.log", "x");
+        write(&prod, "MercuryMail/LOGS/today.log", "x");
+        write(&prod, "tmp/sess_1", "x");
+        write(&prod, "htdocs/site/index.php", "x");
+        write(&prod, "mysql/data/ibdata1", "x");
+        write(&prod, "mysql/bin/my.ini", "[mysqld]\r\nport=3307\r\n");
+        write(&preview, "mysql/bin/my.ini", "[mysqld]\r\nport=3306\r\n");
+
+        let d = compare(&prod, &preview);
+        assert!(
+            d.content_only_in_current.is_empty(),
+            "{:?}",
+            d.content_only_in_current
+        );
+        assert!(d.files_differing.is_empty(), "{:?}", d.files_differing);
+        assert!(
+            d.files_not_compared.is_empty(),
+            "{:?}",
+            d.files_not_compared
+        );
+        // my.ini is compared setting by setting, not as a whole file.
+        assert!(d.files.iter().any(|f| f.file == "mysql/bin/my.ini"));
+
+        // A certificate only production has is listed, program folder or not.
+        write(
+            &prod,
+            "php/extras/ssl/cacert.pem",
+            "-----BEGIN CERTIFICATE-----",
+        );
+        assert_eq!(
+            compare(&prod, &preview).content_only_in_current,
+            ["php/extras/ssl/cacert.pem"]
+        );
         let _ = std::fs::remove_dir_all(&prod);
         let _ = std::fs::remove_dir_all(&preview);
     }

@@ -8,7 +8,7 @@ use crate::error::Result;
 use crate::manifest::WorkspaceLayout;
 use crate::ports::is_port_free;
 use crate::stage::staged_xampp_root;
-use crate::verify::verify_backup;
+use crate::verify::{verify_backup, VerifyReport};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "UPPERCASE")]
@@ -108,18 +108,7 @@ pub fn run_rehearsal(opts: RehearseOptions) -> Result<RehearsalReport> {
 
     // Same rule as promote: only the backup latest-backup.json points at.
     match resolve_latest_backup(&opts.work_root, LatestBackupPolicy::PointerOnly) {
-        Ok(Some(dir)) => {
-            let v = verify_backup(&dir);
-            checks.push(check(
-                "Latest backup verify",
-                if v.errors.is_empty() {
-                    CheckStatus::Pass
-                } else {
-                    CheckStatus::Blocker
-                },
-                v.summary,
-            ));
-        }
+        Ok(Some(dir)) => checks.push(backup_check(&verify_backup(&dir))),
         Ok(None) => checks.push(check(
             "Latest backup verify",
             CheckStatus::Blocker,
@@ -219,6 +208,21 @@ pub fn run_rehearsal(opts: RehearseOptions) -> Result<RehearsalReport> {
     Ok(report)
 }
 
+/// The rule the cutover gates and the wizard apply: a full-install backup
+/// whose integrity checks out (a failed database listing leaves no errors
+/// but no integrity either).
+fn backup_check(v: &VerifyReport) -> RehearsalCheck {
+    if v.usable_for_full_upgrade(false) {
+        check("Latest backup verify", CheckStatus::Pass, v.summary.clone())
+    } else {
+        check(
+            "Latest backup verify",
+            CheckStatus::Blocker,
+            v.full_upgrade_refusal(),
+        )
+    }
+}
+
 fn check(
     name: impl Into<String>,
     status: CheckStatus,
@@ -228,5 +232,42 @@ fn check(
         name: name.into(),
         status,
         detail: detail.into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A full-install backup whose database listing failed but whose
+    /// individual exports succeeded has no errors, yet the gates refuse it.
+    #[test]
+    fn a_backup_the_gates_refuse_is_a_blocker_here_too() {
+        let mut v = VerifyReport {
+            backup_dir: "backup".into(),
+            summary: "COMPLETE BACKUP VERIFIED".into(),
+            database_checks: Vec::new(),
+            file_copy_ok: Some(true),
+            integrity_ok: false,
+            errors: Vec::new(),
+            full_install: true,
+        };
+        assert!(!v.usable_for_full_upgrade(false));
+        let refused = backup_check(&v);
+        assert_eq!(refused.status, CheckStatus::Blocker);
+        assert_eq!(refused.detail, v.full_upgrade_refusal());
+
+        v.full_install = false;
+        v.integrity_ok = true;
+        let partial = backup_check(&v);
+        assert_eq!(partial.status, CheckStatus::Blocker);
+        assert!(
+            partial.detail.contains("isn't a full-install backup"),
+            "{}",
+            partial.detail
+        );
+
+        v.full_install = true;
+        assert_eq!(backup_check(&v).status, CheckStatus::Pass);
     }
 }

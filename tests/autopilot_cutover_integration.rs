@@ -194,3 +194,28 @@ fn automatic_mode_refuses_content_it_would_leave_in_the_rollback_folder() {
         "{error}"
     );
 }
+
+#[test]
+fn automatic_mode_refuses_files_whose_production_copy_would_be_replaced() {
+    let f = prepared("differing");
+    let diff = xampp_toolbox::config_diff::ConfigDifferences {
+        files_differing: vec!["sendmail/sendmail.ini".into()],
+        ..Default::default()
+    };
+    xampp_toolbox::config_diff::save(
+        &diff,
+        &f.work
+            .join("cutover-wizard")
+            .join("config-differences.json"),
+    )
+    .unwrap();
+    let error = start_cutover(&f.work, None, &Secrets::default(), false, true)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("sendmail/sendmail.ini")
+            && error.contains("Advanced mode")
+            && error.contains("Nothing was stopped"),
+        "{error}"
+    );
+}

@@ -90,6 +90,9 @@ type ConfigDifferencesResult = {
   report_path: string;
   differences: {
     files_only_in_current: string[];
+    content_only_in_current?: string[];
+    files_differing?: string[];
+    files_not_compared?: string[];
     files: {
       file: string;
       only_in_current: string[];
@@ -932,6 +935,11 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
         ul.appendChild(li);
       };
       for (const f of diff.differences.files_only_in_current) item(`${f} (file not copied)`);
+      for (const f of diff.differences.content_only_in_current ?? []) item(`${f} (not copied)`);
+      for (const f of diff.differences.files_differing ?? []) {
+        item(`${f} (your copy differs; the new install's replaces it)`);
+      }
+      for (const f of diff.differences.files_not_compared ?? []) item(`${f} (couldn't be compared)`);
       for (const f of diff.differences.files) {
         for (const s of f.only_in_current) item(`${f.file}: ${s} (setting not copied)`);
         for (const c of f.changed) item(`${f.file}: ${c.setting} changes from ${c.current} to ${c.new}`);
