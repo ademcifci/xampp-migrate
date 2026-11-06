@@ -38,6 +38,10 @@ All 61 must-address report IDs from the [launch gate](PRODUCTION-LAUNCH-GATE.md)
 
 Residual subparts deliberately left to the L/D contracts or VM work: HTTPS #4 refuses a stopped or pending Apache instead of preserving it through a change; AP #6 follows HTTP redirects to local HTTPS but doesn't probe HTTPS-only sites directly; PMA F9 a/b/d (GUI port picker, status reasons, forward resume) and AP #10 wording beyond (a)–(d) stay L/D; ENT F2's registry-wide launch discovery stays optional under the enforced fixed-folder flow; WIZ F2/F10, MDB F10 and PREP F10 needed no further code, only qualification. None of this is VM-qualified; the release qualification checklist still applies in full.
 
+## 2026-11-06: limited-support (L) contracts enforced
+
+All 32 L report IDs now have their launch contract enforced with a refusal before any change (or an existing refusal plus a documented manual procedure where the gate allows one); see the L table in the [progress document](PASS6-FIX-PROGRESS-2026-11-05.md). Counts become **123 implemented, 2 partial, 16 open**. The six L IDs that were partial (PHP F11, F12, STO S2, S3, S10, S11) moved to implemented. What remains are the 18 deferred (D) IDs: PHP F1 and MDB F5 (partial), and the 16 open D IDs. The broader compatibility work behind each L contract (ANSI configs, non-ASCII paths, custom ports, GUI port picker, HTTPS-only probing, alternate-account trust) is out of launch scope, not done.
+
 ## Complete ID inventory
 
 Ranges are inclusive. Each numbered finding appears once in this table.

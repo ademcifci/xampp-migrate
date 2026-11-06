@@ -1,5 +1,9 @@
 # Pick-up notes: PHP-only update, Local HTTPS, Local domains
 
+## Pickup 2026-11-06 (later): limited-support contracts enforced
+
+The 32 limited-support (L) IDs are done as well: each restriction is enforced with a refusal before any change and a test, or an existing refusal plus a documented manual procedure (storage repair, in PHPMYADMIN_UPDATE_GUIDE.md). Backlog: **123 implemented, 2 partial, 16 open**; only deferred (D) improvements remain. Final local gate passed (767 tests, 684 UI smoke assertions). Next: the launch gate's VM qualification checklist, including the scope-boundary proof for the L restrictions.
+
 ## Pickup 2026-11-06: must-address packages implemented
 
 All eight must-address work packages (M1–M8, 61 report IDs) of the [launch gate](docs/PRODUCTION-LAUNCH-GATE.md) are implemented, one commit per fix on `fix/independent-review-seven-issues` (not pushed). Backlog: **91 implemented, 8 partial, 42 open**; the open ones are the L/D dispositions. The final local gate passed (746 workspace tests, Clippy, UI build, packaging, protocol scenarios, 684 UI smoke assertions). Commits and tests: [progress](docs/PASS6-FIX-PROGRESS-2026-11-05.md), "Must-address work packages (2026-11-06)".

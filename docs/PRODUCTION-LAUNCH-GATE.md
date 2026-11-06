@@ -41,6 +41,8 @@ Each package is a release checklist item. A package can be closed by a tested re
 
 ## Supported-profile options instead of broad feature work
 
+**Status 2026-11-06:** all 32 L IDs now have their contract enforced (refusal before change and test, or existing refusal plus documented manual procedure); see the L table in the [progress document](PASS6-FIX-PROGRESS-2026-11-05.md). The table below records the contracts that were adopted. VM qualification of the restrictions is part of the scope-boundary proof below.
+
 These are proposed restrictions for the first release, not claims that the present code already enforces them. Adopt only a profile that is actually checked in the library/command path before dangerous changes. If a restriction cannot be enforced/qualified cheaply, disable that new mutation path for launch while retaining recovery for existing journals.
 
 | Area | Acceptable limited launch contract | What can wait / relevant L findings |
