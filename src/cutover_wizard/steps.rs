@@ -339,7 +339,7 @@ pub fn run_step_with_options(
     // Completing the wizard accepts the swapped-in install. The automatic
     // upgrade runs Complete itself and accepts only when it's finalized
     // (`accept_promoted_install`), so it isn't done here for it.
-    if step == WizardStepId::Complete && session.promote_live_completed && session.accepted_at.is_none() {
+    if step == WizardStepId::Complete && !report.dry_run && session.promote_live_completed && session.accepted_at.is_none() {
         session.accepted_at = Some(Utc::now());
         save_session(session)?;
     }
@@ -2146,6 +2146,15 @@ fn run_start_production(
     require_writes(writes_ok, "Starting production services")?;
     require_elevated("Starting production services")?;
     ensure_not_promote_incomplete(session)?;
+    // A dry-run Validate advances the wizard as well; never start services
+    // (or run mariadb-upgrade) on a promoted tree whose config checks didn't run.
+    if session.promote_live_completed && !completed_since_promote(session, WizardStepId::ValidateProduction) {
+        return Err(MigrateError::GateBlocked(
+            "Validate production hasn't run live since the new install was promoted, so its config checks \
+             haven't passed; run it live (with production access enabled) before starting services, or roll back"
+                .into(),
+        ));
+    }
     run_start_actions(actions, |action| match *action {
         StartAction::Start(name) => {
             run_sc(&["start", name])?;
@@ -2177,9 +2186,20 @@ fn run_start_production(
     })
 }
 
+/// `step`'s latest record completed live, after the most recent completed
+/// promote (or at all, if no promote record is in the history). A later
+/// failed, skipped or dry-run record of `step` cancels an earlier pass.
+fn completed_since_promote(session: &CutoverWizardSession, step: WizardStepId) -> bool {
+    let promoted = crate::cutover_wizard::session::last_completed_at(session, WizardStepId::PromoteTree);
+    step_completed(session, step)
+        && crate::cutover_wizard::session::last_completed_at(session, step)
+            .is_some_and(|at| promoted.is_none_or(|promoted| at >= promoted))
+}
+
 fn run_complete(session: &CutoverWizardSession, dry_run: bool) -> Result<StepRunReport> {
-    // A rehearsal promotes nothing; it only shows the step.
-    if dry_run && !session.promote_live_completed {
+    // A rehearsal promotes nothing; it only shows the step. Without write
+    // access nothing is accepted either: accepting closes the rollback window.
+    if dry_run {
         return Ok(StepRunReport {
             step: WizardStepId::Complete,
             skipped: false,
@@ -2196,6 +2216,17 @@ fn run_complete(session: &CutoverWizardSession, dry_run: bool) -> Result<StepRun
         return Err(MigrateError::GateBlocked(
             "the new install isn't in place (it was never promoted here, or production was rolled back), so the \
              upgrade can't be marked complete. Start over from the preview to upgrade again"
+                .into(),
+        ));
+    }
+    // Dry-run and skipped steps advance the wizard too, so reaching Complete
+    // proves nothing about the new install. Accepting it ends rollback: it
+    // must have been validated, started and health-checked live first.
+    if !completed_since_promote(session, WizardStepId::HealthCheck) {
+        return Err(MigrateError::GateBlocked(
+            "the post-cutover health check hasn't passed live since the new install was promoted, so the upgrade \
+             can't be accepted yet. Run Validate production, Start production services and Health check live \
+             (with production access enabled), or roll back"
                 .into(),
         ));
     }
@@ -2370,7 +2401,33 @@ mod tests {
         assert!(refused.contains("can't be marked complete"), "{refused}");
         assert!(run_complete(&session, true).unwrap().dry_run, "a rehearsal only shows it");
         session.promote_live_completed = true;
+        // Audit 2026-11-06: dry-run/skipped Validate, Start and Health still
+        // advance the wizard; reaching Complete must not accept an install
+        // that was never health-checked, nor accept anything in a dry run.
+        let refused = run_complete(&session, false).unwrap_err().to_string();
+        assert!(refused.contains("health check hasn't passed live"), "{refused}");
+        assert!(run_complete(&session, true).unwrap().dry_run, "no write access: nothing is accepted");
+        session.history.push(completed(WizardStepId::HealthCheck, StepOutcome::Completed));
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        session.history.push(completed(WizardStepId::PromoteTree, StepOutcome::Completed));
+        assert!(run_complete(&session, false).is_err(), "a health check from before the latest promote doesn't count");
+        session.history.push(completed(WizardStepId::HealthCheck, StepOutcome::Skipped));
+        assert!(run_complete(&session, false).is_err(), "a skipped health check doesn't count");
+        session.history.push(completed(WizardStepId::HealthCheck, StepOutcome::Completed));
         assert!(!run_complete(&session, false).unwrap().dry_run);
+        session.history.push(completed(WizardStepId::HealthCheck, StepOutcome::Failed));
+        assert!(run_complete(&session, false).is_err(), "a later failed health check cancels the pass");
+    }
+
+    #[test]
+    fn start_after_a_promote_needs_a_live_validate_since_it() {
+        let mut session = temp_session("start-needs-validate");
+        session.history.push(completed(WizardStepId::PromoteTree, StepOutcome::Completed));
+        session.history.push(completed(WizardStepId::ValidateProduction, StepOutcome::DryRun));
+        assert!(!completed_since_promote(&session, WizardStepId::ValidateProduction));
+        session.history.push(completed(WizardStepId::ValidateProduction, StepOutcome::Completed));
+        assert!(completed_since_promote(&session, WizardStepId::ValidateProduction));
+        let _ = std::fs::remove_dir_all(&session.work_root);
     }
 
     #[test]
