@@ -13,6 +13,9 @@ pub enum HostsEncoding {
     Utf8,
     Utf16Le,
     Utf16Be,
+    /// UTF-16LE without a byte order mark; written back the same way so the
+    /// file's other bytes stay exactly as they were.
+    Utf16LeNoBom,
 }
 
 /// `%SystemRoot%\System32\drivers\etc\hosts`.
@@ -47,17 +50,34 @@ pub(crate) fn decode_hosts_bytes(bytes: &[u8]) -> Result<(String, HostsEncoding)
     if bytes.starts_with(&[0xFE, 0xFF]) {
         return decode_utf16(&bytes[2..], HostsEncoding::Utf16Be);
     }
-    if std::str::from_utf8(bytes).is_ok() {
+    // Hosts text never contains NUL, but BOM-less UTF-16LE ASCII is all NULs
+    // at odd offsets (and still valid UTF-8), so NULs mean UTF-16 or nothing.
+    if !bytes.contains(&0) && std::str::from_utf8(bytes).is_ok() {
         return Ok((String::from_utf8(bytes.to_vec()).unwrap(), HostsEncoding::Utf8));
     }
-    if bytes.len().is_multiple_of(2) && !bytes.is_empty() {
-        if let Ok(text) = decode_utf16(bytes, HostsEncoding::Utf16Le) {
-            return Ok(text);
+    // Without a BOM, almost any even-length byte string decodes as UTF-16LE
+    // (an ANSI "Développement" comment does), so it's only taken as UTF-16LE
+    // when it looks like it: hosts text is mostly ASCII, whose high bytes
+    // (every odd offset) are zero. Anything else is refused, not guessed.
+    if looks_like_utf16le(bytes) {
+        if let Ok((text, _)) = decode_utf16(bytes, HostsEncoding::Utf16Le) {
+            return Ok((text, HostsEncoding::Utf16LeNoBom));
         }
     }
     Err(MigrateError::GateBlocked(
-        "the hosts file isn't UTF-8 or UTF-16; save it as UTF-8 (Notepad: Save as → UTF-8) before adding a local domain".into(),
+        "the hosts file isn't UTF-8 or UTF-16 (it may be saved in a legacy ANSI code page); save it as UTF-8 \
+         (Notepad: Save as → Encoding: UTF-8) before adding a local domain. Nothing was changed".into(),
     ))
+}
+
+fn looks_like_utf16le(bytes: &[u8]) -> bool {
+    if bytes.is_empty() || !bytes.len().is_multiple_of(2) {
+        return false;
+    }
+    let pairs = bytes.len() / 2;
+    let high_zero = bytes.iter().skip(1).step_by(2).filter(|b| **b == 0).count();
+    let low_zero = bytes.iter().step_by(2).filter(|b| **b == 0).count();
+    low_zero == 0 && high_zero * 10 >= pairs * 9
 }
 
 fn decode_utf16(bytes: &[u8], encoding: HostsEncoding) -> Result<(String, HostsEncoding)> {
@@ -71,7 +91,7 @@ fn decode_utf16(bytes: &[u8], encoding: HostsEncoding) -> Result<(String, HostsE
         .0
         .iter()
         .map(|c| match encoding {
-            HostsEncoding::Utf16Le => u16::from_le_bytes(*c),
+            HostsEncoding::Utf16Le | HostsEncoding::Utf16LeNoBom => u16::from_le_bytes(*c),
             HostsEncoding::Utf16Be => u16::from_be_bytes(*c),
             HostsEncoding::Utf8 => unreachable!(),
         })
@@ -99,6 +119,7 @@ fn encode_hosts_text(text: &str, encoding: HostsEncoding) -> Vec<u8> {
             }
             out
         }
+        HostsEncoding::Utf16LeNoBom => text.encode_utf16().flat_map(u16::to_le_bytes).collect(),
     }
 }
 
@@ -353,5 +374,25 @@ mod tests {
     #[test]
     fn invalid_bytes_are_refused() {
         assert!(decode_hosts_bytes(&[0xFF, 0x00, 0x01]).is_err());
+    }
+
+    #[test]
+    fn an_even_length_ansi_hosts_file_is_refused_not_read_as_utf16() {
+        // CP1252 "é", even length: decodes as UTF-16LE without error.
+        let ansi = b"# D\xe9veloppement local\r\n127.0.0.1 my.box2\r\n";
+        assert!(ansi.len().is_multiple_of(2));
+        let refused = decode_hosts_bytes(ansi).unwrap_err().to_string();
+        assert!(refused.contains("save it as UTF-8"), "{refused}");
+    }
+
+    #[test]
+    fn a_utf16le_file_without_a_bom_keeps_its_exact_bytes() {
+        let original: Vec<u8> = HOSTS.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let (text, encoding) = decode_hosts_bytes(&original).unwrap();
+        assert_eq!((text.as_str(), encoding), (HOSTS, HostsEncoding::Utf16LeNoBom));
+        assert_eq!(encode_hosts_text(&text, encoding), original, "no BOM added");
+        let added = with_domains(&text, &["u.test".into()]).unwrap();
+        let (back, _) = decode_hosts_bytes(&encode_hosts_text(&added, encoding)).unwrap();
+        assert_eq!(back, added);
     }
 }

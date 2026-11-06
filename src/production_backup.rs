@@ -74,7 +74,10 @@ impl ProductionBackup {
                         let (before, _) = crate::local_sites::hosts::decode_hosts_bytes(before)?;
                         let (current, encoding) = crate::local_sites::hosts::read_hosts(hosts)?;
                         let restored = crate::local_sites::hosts::restore_owned_domains(&current, &before, root, &legacy)?;
-                        crate::local_sites::hosts::write_hosts(hosts, &restored, encoding)?;
+                        // Unchanged: leave the file (and a read-only flag) alone.
+                        if restored != current {
+                            crate::local_sites::hosts::write_hosts(hosts, &restored, encoding)?;
+                        }
                         continue;
                     }
                     None => continue, // No hosts file was modified by this transaction.
