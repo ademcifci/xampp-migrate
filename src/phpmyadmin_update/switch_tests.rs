@@ -185,6 +185,27 @@ fn recovery_reconciles_a_crash_after_each_rename_before_its_journal_write() {
     }
 }
 #[test]
+fn an_edit_to_the_never_moved_live_folder_closes_recovery_instead_of_wedging_it() {
+    let f = Fixture::new();
+    let mut j = f.execute(false, true).journal;
+    // Back to the moment the new copy was ready and the live one not moved.
+    std::fs::rename(f.root.join("phpMyAdmin"), j.incoming_dir()).unwrap();
+    std::fs::rename(j.previous_dir(), f.root.join("phpMyAdmin")).unwrap();
+    j.step = Step::IncomingReady;
+    j.save(&f.work).unwrap();
+    std::fs::write(f.root.join("phpMyAdmin/themes-note.txt"), "edited meanwhile").unwrap();
+    restore(&mut j, &f.work).unwrap();
+    assert_eq!(j.step, Step::RolledBack);
+    assert!(j.message.as_deref().is_some_and(|m| m.contains("never replaced")), "{:?}", j.message);
+    assert_eq!(std::fs::read_to_string(f.root.join("phpMyAdmin/themes-note.txt")).unwrap(), "edited meanwhile");
+    assert!(!j.incoming_dir().exists(), "the prepared copy is cleaned up");
+    // A live folder that is the new version still needs a person.
+    let f = Fixture::new();
+    let mut j = f.execute(false, true).journal;
+    std::fs::remove_dir_all(j.previous_dir()).unwrap();
+    assert!(restore(&mut j, &f.work).is_err());
+}
+#[test]
 fn drift_corrupt_journals_wrong_root_and_unsafe_identifiers_fail_closed() {
     let f = Fixture::new();
     std::fs::write(f.marker.prepared_dir.join("index.php"), "tampered").unwrap();

@@ -420,7 +420,23 @@ fn restore(journal: &mut Journal, work: &Path) -> Result<()> {
     }
     // Handles crashes after either rename, including a completed restore whose
     // journal write never reached disk. Never infer recovery from the step alone.
-    matches_inventory(&journal.old_files, &live)?;
+    if let Err(e) = matches_inventory(&journal.old_files, &live) {
+        // With no previous or failed copy, the live folder was never moved:
+        // it is the operator's own old install, edited while the new one was
+        // being copied. Keep it as it is and say so, instead of wedging the
+        // journal on every Recover. Anything else still needs a person.
+        let never_moved = !previous.exists()
+            && !failed.exists()
+            && inventory::installed_version(&root).as_deref() == Some(journal.from_version.as_str());
+        if !never_moved {
+            return Err(e);
+        }
+        journal.message = Some(
+            "phpMyAdmin's live folder changed while the update was being prepared to switch; it was never replaced \
+             and was kept as it is now"
+                .into(),
+        );
+    }
     if journal.incoming_dir().exists() {
         remove_owned_tree(&root, &journal.incoming_dir())?;
     }
