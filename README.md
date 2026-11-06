@@ -28,7 +28,7 @@ Production qualification remains open. See the [recommended launch gate](docs/PR
 ```powershell
 cd D:\dev\XAMPP-Upgrade\xampp-migrate
 cargo build --release -p xampp-toolbox
-.\installer\build-release.ps1   # optional: copy to dist\
+.\installer\build-release.ps1   # optional: copy to release\
 ```
 
 Binary: `target\release\xampp-toolbox.exe`

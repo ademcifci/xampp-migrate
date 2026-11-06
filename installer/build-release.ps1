@@ -1,10 +1,12 @@
-# Builds and copies ONLY the CLI binary (xampp-toolbox.exe) to dist/.
+# Builds and copies ONLY the CLI binary (xampp-toolbox.exe) to release/.
+# Not dist/: Vite empties dist/ on every UI build (`emptyOutDir`), which
+# deleted a CLI binary published there.
 # This does not build the desktop GUI and does not regenerate the Vite
 # frontend bundle under dist/assets — for the GUI app, use
 # `npm run tauri:build` instead (its beforeBuildCommand reruns
 # `npm run build` to refresh dist/ before bundling).
 param(
-    [string]$OutDir = "$PSScriptRoot\..\dist"
+    [string]$OutDir = "$PSScriptRoot\..elease"
 )
 
 $ErrorActionPreference = "Stop"
