@@ -47,7 +47,7 @@ pub fn build_config_package(opts: ConfigPackageOptions) -> Result<ConfigPackageR
     let target = normalize_target_root(&opts.target_xampp_root)?;
     let layout = WorkspaceLayout::new(opts.work_root.clone());
     layout.ensure_dirs()?;
-    let stamp = Utc::now().format("%Y%m%d-%H%M%S-fff");
+    let stamp = Utc::now().format("%Y%m%d-%H%M%S-%3f");
     let package_dir = layout
         .reports
         .join(format!("ConfigPackage-{stamp}"));
