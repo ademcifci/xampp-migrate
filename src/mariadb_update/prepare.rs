@@ -1330,21 +1330,56 @@ fn classify_db_host(raw: &str, port: u16) -> DbHost {
 }
 
 /// Each local WordPress site's folder and its login, or why its login
-/// couldn't be read.
+/// couldn't be read. A `wp-config.php` that can't be read, and a folder that
+/// couldn't be searched, are reported too: either may hide a local site.
 fn local_site_configs(root: &Path) -> Vec<(String, std::result::Result<SiteLogin, String>)> {
     let htdocs = root.join("htdocs");
     let port = crate::production_endpoints::parse_mariadb_endpoint(root).port;
-    crate::discover::scan_wordpress_sites(&htdocs)
+    let (configs, scan_errors) = crate::discover::find_wp_config_paths(&htdocs);
+    site_configs(&htdocs, port, configs, scan_errors)
+}
+
+/// [`local_site_configs`] for the `wp-config.php` files and scan errors
+/// found under `htdocs`.
+fn site_configs(
+    htdocs: &Path,
+    port: u16,
+    configs: Vec<PathBuf>,
+    scan_errors: Vec<String>,
+) -> Vec<(String, std::result::Result<SiteLogin, String>)> {
+    let mut sites: Vec<_> = configs
         .into_iter()
-        .filter_map(|site| {
-            let text = std::fs::read_to_string(site.join("wp-config.php")).ok()?;
-            let get = |name: &str| crate::wp_config::wp_define(&text, name).map(|m| m.value);
-            let host = get("DB_HOST").unwrap_or_else(|| "localhost".into());
+        .filter_map(|config| {
+            let site = config.parent()?;
             let folder = site
-                .strip_prefix(&htdocs)
-                .unwrap_or(&site)
+                .strip_prefix(htdocs)
+                .unwrap_or(site)
                 .display()
                 .to_string();
+            let text = match std::fs::read(&config) {
+                Ok(bytes) => match String::from_utf8(bytes) {
+                    Ok(text) => text,
+                    Err(_) => {
+                        return Some((
+                            folder,
+                            Err(
+                                "wp-config.php isn't UTF-8 text, so its login wasn't checked"
+                                    .to_string(),
+                            ),
+                        ))
+                    }
+                },
+                Err(e) => {
+                    return Some((
+                        folder,
+                        Err(format!(
+                            "wp-config.php couldn't be read ({e}), so its login wasn't checked"
+                        )),
+                    ))
+                }
+            };
+            let get = |name: &str| crate::wp_config::wp_define(&text, name).map(|m| m.value);
+            let host = get("DB_HOST").unwrap_or_else(|| "localhost".into());
             match classify_db_host(&host, port) {
                 DbHost::Local => {}
                 DbHost::Elsewhere => return None,
@@ -1363,7 +1398,16 @@ fn local_site_configs(root: &Path) -> Vec<(String, std::result::Result<SiteLogin
             .ok_or_else(|| "DB_USER or DB_NAME couldn't be read from wp-config.php".to_string());
             Some((folder, login))
         })
-        .collect()
+        .collect();
+    sites.extend(scan_errors.into_iter().map(|e| {
+        (
+            "htdocs".to_string(),
+            Err(format!(
+                "a folder couldn't be searched for WordPress sites, so any site in it wasn't checked ({e})"
+            )),
+        )
+    }));
+    sites
 }
 
 /// A WordPress site's database login, as its `wp-config.php` gives it.
@@ -1619,6 +1663,88 @@ mod tests {
         assert!(logins.is_empty());
         assert_eq!(unreadable.len(), 1);
         assert!(unreadable[0].starts_with("env-site: "), "{unreadable:?}");
+    }
+
+    #[test]
+    fn unreadable_site_files_and_unsearched_folders_are_reported_not_left_out() {
+        let root =
+            std::env::temp_dir().join(format!("xampp-wp-unread-{:016x}", rand::random::<u64>()));
+        let htdocs = root.join("htdocs");
+        let config = |name: &str, body: &[u8]| {
+            let dir = htdocs.join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("wp-config.php"), body).unwrap();
+            dir.join("wp-config.php")
+        };
+        // ANSI, with a non-UTF-8 byte in a comment.
+        let ansi = config(
+            "ansi-site",
+            b"<?php\n// caf\xe9\ndefine('DB_NAME', 'a');\ndefine('DB_USER', 'u');\n",
+        );
+        let missing = htdocs.join("gone-site").join("wp-config.php");
+        let (logins, unreadable) = {
+            let configs = site_configs(
+                &htdocs,
+                3306,
+                vec![ansi, missing],
+                vec![format!(
+                    "{}: Access is denied.",
+                    htdocs.join("private").display()
+                )],
+            );
+            let _ = std::fs::remove_dir_all(&root);
+            configs
+                .into_iter()
+                .partition::<Vec<_>, _>(|(_, l)| l.is_ok())
+        };
+        assert!(logins.is_empty(), "{logins:?}");
+        let messages: Vec<String> = unreadable
+            .into_iter()
+            .map(|(folder, why)| format!("{folder}: {}", why.unwrap_err()))
+            .collect();
+        assert_eq!(messages.len(), 3, "{messages:?}");
+        assert!(
+            messages[0].starts_with("ansi-site: ") && messages[0].contains("UTF-8"),
+            "{messages:?}"
+        );
+        assert!(
+            messages[1].starts_with("gone-site: ") && messages[1].contains("couldn't be read"),
+            "{messages:?}"
+        );
+        assert!(
+            messages[2].contains("couldn't be searched") && messages[2].contains("private"),
+            "{messages:?}"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_wp_config_the_toolbox_cannot_open_is_reported() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let root =
+            std::env::temp_dir().join(format!("xampp-wp-locked-{:016x}", rand::random::<u64>()));
+        let dir = root.join("htdocs").join("locked-site");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("wp-config.php"),
+            "<?php\ndefine('DB_NAME', 'a');\ndefine('DB_USER', 'u');\n",
+        )
+        .unwrap();
+        // No sharing: every other open fails, as an ACL denial would.
+        let lock = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(dir.join("wp-config.php"))
+            .unwrap();
+        let (logins, unreadable) = site_logins(&root);
+        drop(lock);
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(logins.is_empty());
+        assert_eq!(unreadable.len(), 1, "{unreadable:?}");
+        assert!(
+            unreadable[0].starts_with("locked-site: ") && unreadable[0].contains("wasn't checked"),
+            "{unreadable:?}"
+        );
     }
 
     #[test]
