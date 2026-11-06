@@ -408,7 +408,16 @@ pub async fn autopilot_start_prepare(
     // The settings change happens under the same job reservation as the
     // preparation, so no other job can start between them.
     let remembered = inputs.clone();
-    crate::commands::run_job_after(app, &state, || remember_inputs(&state, &remembered), move || {
+    crate::commands::run_job_after(app, &state, || {
+        // Refused before the settings change, not after it.
+        xampp_toolbox::install_registry::ensure_no_other_open_work(
+            &remembered.production_root,
+            &remembered.work_root,
+            xampp_toolbox::install_registry::Scope::Upgrade,
+        )
+        .map_err(map_err)?;
+        remember_inputs(&state, &remembered)
+    }, move || {
         autopilot::start_prepare(inputs, &secrets).map_err(map_err)?;
         reload(&work_root)
     })

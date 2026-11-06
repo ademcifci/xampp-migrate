@@ -219,6 +219,9 @@ pub fn start_prepare_with(
     exec: &dyn PrepareExecutor,
 ) -> Result<PrepareOutcome> {
     validate_inputs(&inputs)?;
+    // An unfinished upgrade or component update of this install in another
+    // work folder: this preparation would build on what it's about to change.
+    crate::install_registry::ensure_no_other_open_work(&inputs.production_root, &inputs.work_root, crate::install_registry::Scope::Upgrade)?;
     let _production = crate::safety_io::operation_lock(&inputs.production_root)?;
     crate::phpmyadmin_update::storage_repair::ensure_no_pending(&inputs.work_root)?;
     crate::work_root_guard::assert_autopilot_may_start(&inputs.work_root)?;

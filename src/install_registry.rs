@@ -84,7 +84,18 @@ pub fn claim(install: &Path, work: &Path, scope: Scope) -> Result<()> {
     claim_in(&base_dir()?, install, work, scope)
 }
 
+/// [`claim`]'s refusal without recording anything: for checks that must
+/// come before any change (settings included).
+pub fn ensure_no_other_open_work(install: &Path, work: &Path, scope: Scope) -> Result<()> {
+    check_in(&base_dir()?, install, work, scope)
+}
+
 fn claim_in(base: &Path, install: &Path, work: &Path, scope: Scope) -> Result<()> {
+    check_in(base, install, work, scope)?;
+    record_in(base, install, work)
+}
+
+fn check_in(base: &Path, install: &Path, work: &Path, scope: Scope) -> Result<()> {
     let install_id = crate::safety_io::normalized(install)?;
     let work_id = crate::safety_io::normalized(work)?;
     let dir = base.join(key(&install_id));
@@ -155,6 +166,13 @@ fn claim_in(base: &Path, install: &Path, work: &Path, scope: Scope) -> Result<()
             work.display()
         )));
     }
+    Ok(())
+}
+
+fn record_in(base: &Path, install: &Path, work: &Path) -> Result<()> {
+    let install_id = crate::safety_io::normalized(install)?;
+    let work_id = crate::safety_io::normalized(work)?;
+    let dir = base.join(key(&install_id));
     let own = dir.join(format!("{}.json", key(&work_id)));
     if !own.is_file() {
         let entry = Entry {
@@ -289,6 +307,20 @@ mod tests {
         f.claim("work-a", Scope::Upgrade).unwrap();
         journal(&f.path("work-a"), Component::Php, "rolled_back", &f.path("xampp"));
         f.claim("work-b", Scope::Upgrade).unwrap();
+    }
+
+    #[test]
+    fn checking_before_preparation_refuses_like_a_claim_but_records_nothing() {
+        let f = Fixture::new();
+        f.claim("work-a", Scope::Upgrade).unwrap();
+        journal(&f.path("work-a"), Component::Php, "switched", &f.path("xampp"));
+        let registry = f.path("registry");
+        let entries = || walkdir::WalkDir::new(&registry).into_iter().filter_map(|e| e.ok()).filter(|e| e.file_type().is_file()).count();
+        let before = entries();
+        assert!(check_in(&registry, &f.path("xampp"), &f.path("work-b"), Scope::Upgrade).is_err());
+        journal(&f.path("work-a"), Component::Php, "rolled_back", &f.path("xampp"));
+        check_in(&registry, &f.path("xampp"), &f.path("work-b"), Scope::Upgrade).unwrap();
+        assert_eq!(entries(), before, "a check records nothing");
     }
 
     #[test]
