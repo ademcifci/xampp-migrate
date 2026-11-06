@@ -2155,7 +2155,11 @@ fn run_https(command: HttpsCommands, xampp_root: Option<&std::path::Path>, work_
                     st.names.join(", "),
                     st.not_after.format("%Y-%m-%d"),
                     st.scope.describe(),
-                    if s.trusted_now { "yes" } else { "no" }
+                    match (&s.trust_check_error, s.trusted_now) {
+                        (Some(e), _) => format!("unknown ({e})"),
+                        (None, true) => "yes".into(),
+                        (None, false) => "no".into(),
+                    }
                 ),
                 None => println!("Not set up by this tool."),
             }

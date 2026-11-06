@@ -51,6 +51,7 @@ export type HttpsStatus = {
   names: { name: string; local: boolean; source: string }[];
   state: HttpsState | null;
   trusted_now: boolean;
+  trust_check_error?: string | null;
   out_of_date?: string | null;
   configuration_recovery_pending?: boolean;
 };
@@ -311,9 +312,11 @@ export function initHttps(host: HttpsHost): Https {
         ? "Apache's previous HTTPS settings are back. Certificate trust cleanup is pending; choose Remove again to finish it."
         :
         `Set up by this app on ${day(st.applied_at)} for ${st.names.join(", ")}, valid until ${day(st.not_after)}. ` +
-        (s.trusted_now
-          ? `Trusted for ${SCOPE_TEXT[st.scope]}.`
-          : "Windows doesn't trust it yet, so browsers still warn.") +
+        (s.trust_check_error
+          ? `Whether Windows trusts it couldn't be checked (${s.trust_check_error}).`
+          : s.trusted_now
+            ? `Trusted for ${SCOPE_TEXT[st.scope]}.`
+            : "Windows doesn't trust it yet, so browsers still warn.") +
         " Setting it up again below makes a new certificate (renews it).";
       button("https-trust-current").hidden = !!st.removal_pending || (s.trusted_now && !st.retired_authorities?.length);
       $("https-out-of-date").textContent = s.out_of_date ?? "";

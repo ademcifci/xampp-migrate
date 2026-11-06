@@ -146,6 +146,10 @@ pub struct HttpsStatus {
     pub state: Option<HttpsState>,
     /// The authority in `state` is in its store now.
     pub trusted_now: bool,
+    /// Set when the store couldn't be inspected: whether Windows trusts it
+    /// is unknown (`trusted_now` is then false, but not a finding).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trust_check_error: Option<String>,
     /// Set when `state` records a certificate for this install that Apache no
     /// longer uses (a full upgrade or its rollback replaced the config).
     pub out_of_date: Option<String>,
@@ -230,11 +234,18 @@ pub fn status(xampp_root: Option<&Path>, work_root: &Path) -> HttpsStatus {
         blockers: Vec::new(),
         vhosts: Vec::new(),
         names: Vec::new(),
-        trusted_now: state.as_ref().is_some_and(|s| s.authority().is_ok_and(|der| store::contains(s.scope, store::ROOT_STORE, &der))),
+        trusted_now: false,
+        trust_check_error: None,
         state,
         out_of_date: None,
         configuration_recovery_pending: crate::local_config::pending(work_root),
     };
+    if let Some(st) = status.state.clone().as_ref() {
+        match st.authority().and_then(|der| store::contains(st.scope, store::ROOT_STORE, &der)) {
+            Ok(trusted) => status.trusted_now = trusted,
+            Err(e) => status.trust_check_error = Some(e.to_string()),
+        }
+    }
     let root = match resolve_root(xampp_root) {
         Ok(r) => r,
         Err(e) => {

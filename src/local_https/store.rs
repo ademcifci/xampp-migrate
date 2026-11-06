@@ -49,13 +49,24 @@ mod imp {
     }
 
     fn open(scope: TrustScope, name: &str) -> Result<Store> {
+        open_with(scope, name, 0)
+    }
+
+    /// For looking only: a read-only handle, which the computer-wide store
+    /// grants without administrator rights.
+    fn open_read_only(scope: TrustScope, name: &str) -> Result<Store> {
+        const CERT_STORE_READONLY_FLAG: u32 = 0x0000_8000;
+        open_with(scope, name, CERT_STORE_READONLY_FLAG)
+    }
+
+    fn open_with(scope: TrustScope, name: &str, flags: u32) -> Result<Store> {
         let location = match scope {
             TrustScope::CurrentUser => CERT_SYSTEM_STORE_CURRENT_USER,
             TrustScope::AllUsers => CERT_SYSTEM_STORE_LOCAL_MACHINE,
         };
         let wide: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
         // SAFETY: `wide` is NUL-terminated and outlives the call.
-        let handle = unsafe { CertOpenStore(CERT_STORE_PROV_SYSTEM_W, 0, 0, location, wide.as_ptr().cast()) };
+        let handle = unsafe { CertOpenStore(CERT_STORE_PROV_SYSTEM_W, 0, 0, location | flags, wide.as_ptr().cast()) };
         if handle.is_null() {
             let e = std::io::Error::last_os_error();
             return Err(MigrateError::Other(match scope {
@@ -120,18 +131,17 @@ mod imp {
         Ok(())
     }
 
-    pub fn contains(scope: TrustScope, name: &str, der: &[u8]) -> bool {
-        let Ok(store) = open(scope, name) else {
-            return false;
-        };
-        match find(&store, der) {
+    /// Err when the store can't be opened: unknown, never "not trusted".
+    pub fn contains(scope: TrustScope, name: &str, der: &[u8]) -> Result<bool> {
+        let store = open_read_only(scope, name)?;
+        Ok(match find(&store, der) {
             Some(ctx) => {
                 // SAFETY: a duplicated context from `find`.
                 unsafe { windows_sys::Win32::Security::Cryptography::CertFreeCertificateContext(ctx) };
                 true
             }
             None => false,
-        }
+        })
     }
 
     /// Deletes a whole current-user store (tests only: their private store).
@@ -176,8 +186,8 @@ mod imp {
     pub fn add(_: TrustScope, _: &str, _: &[u8]) -> Result<()> {
         Err(MigrateError::Other("certificate stores are Windows only".into()))
     }
-    pub fn contains(_: TrustScope, _: &str, _: &[u8]) -> bool {
-        false
+    pub fn contains(_: TrustScope, _: &str, _: &[u8]) -> Result<bool> {
+        Err(MigrateError::Other("certificate stores are Windows only".into()))
     }
     pub fn remove(_: TrustScope, _: &str, _: &[u8]) -> Result<bool> {
         Ok(false)
@@ -198,12 +208,12 @@ mod tests {
     fn adds_finds_and_removes_in_a_private_store() {
         let issued = super::super::cert::issue(&["localhost".to_string()], "store test").unwrap();
         let der = &issued.ca_der;
-        assert!(!contains(TrustScope::CurrentUser, TEST_STORE, der));
+        assert!(!contains(TrustScope::CurrentUser, TEST_STORE, der).unwrap());
         add(TrustScope::CurrentUser, TEST_STORE, der).unwrap();
-        assert!(contains(TrustScope::CurrentUser, TEST_STORE, der));
+        assert!(contains(TrustScope::CurrentUser, TEST_STORE, der).unwrap());
         add(TrustScope::CurrentUser, TEST_STORE, der).unwrap();
         assert!(remove(TrustScope::CurrentUser, TEST_STORE, der).unwrap());
-        assert!(!contains(TrustScope::CurrentUser, TEST_STORE, der));
+        assert!(!contains(TrustScope::CurrentUser, TEST_STORE, der).unwrap());
         assert!(!remove(TrustScope::CurrentUser, TEST_STORE, der).unwrap(), "already gone");
         imp::delete_current_user_store(TEST_STORE);
     }
