@@ -145,7 +145,7 @@ fn fixture(tag: &str) -> Fixture {
         work_root: root.join("work"),
         production_root,
         rollback_root: root.join("xampp-original"),
-        staged_version: "9.9.9".into(),
+        staged_version: "8.2.12".into(),
         archive_path: None,
         databases: vec![],
         exclude_databases: vec![],
@@ -386,6 +386,13 @@ fn unsafe_inputs_are_rejected_before_anything_runs() {
     let elsewhere = if here.starts_with('q') { r"R:\xampp-original" } else { r"Q:\xampp-original" };
     other_drive.rollback_root = PathBuf::from(elsewhere);
     assert!(validate_inputs(&other_drive).unwrap_err().to_string().contains("same drive"));
+
+    // The version names a folder that is deleted and recreated.
+    for version in [r"..\..\xampp", "9.9.9", "8.2.12/../x"] {
+        let mut bad = f.inputs.clone();
+        bad.staged_version = version.into();
+        assert!(validate_inputs(&bad).unwrap_err().to_string().contains("built-in or pinned"), "{version}");
+    }
 }
 
 #[test]

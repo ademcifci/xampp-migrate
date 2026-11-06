@@ -555,7 +555,8 @@ impl PrepareExecutor for RealExecutor {
             BackupFiles => backup_dir_from_run(run).is_ok_and(|d| {
                 let manifest = crate::manifest::BackupManifest::load(&d).ok();
                 manifest.as_ref().and_then(|m| m.file_copy.as_ref()).is_some_and(|fc| {
-                    fc.files_failed.unwrap_or(0) == 0
+                    // An unreadable count can't rule out failed files: redo.
+                    fc.files_failed == Some(0)
                         && d.join("file-inventory.json").is_file()
                         && d.join(&fc.log_path).is_file()
                 })

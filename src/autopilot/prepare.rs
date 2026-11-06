@@ -209,6 +209,14 @@ pub fn validate_inputs(inputs: &AutopilotInputs) -> Result<()> {
     if inputs.staged_version.trim().is_empty() {
         return block("no target version selected".into());
     }
+    // It becomes a folder name that is later deleted and recreated, so it
+    // must be a known release (built in or pinned), never a path.
+    if crate::release::by_version(&inputs.work_root, &inputs.staged_version).is_none() {
+        return block(format!(
+            "\"{}\" isn't a built-in or pinned XAMPP release; pin it first",
+            inputs.staged_version
+        ));
+    }
     Ok(())
 }
 
