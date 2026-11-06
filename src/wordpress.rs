@@ -61,10 +61,13 @@ pub fn scan_wordpress_sites(
             .unwrap_or(&config)
             .to_string_lossy()
             .replace('\\', "/");
-        let top = relative.split('/').next().unwrap_or("").to_string();
-        let nested = relative.contains('/');
+        let placement = site_placement(&relative);
+        let top = match placement {
+            SitePlacement::HtdocsRoot => ".".to_string(),
+            _ => relative.split('/').next().unwrap_or("").to_string(),
+        };
 
-        let row = inspect_config(&config, &top, &relative, nested, blocked_databases);
+        let row = inspect_config(&config, &top, &relative, placement, blocked_databases);
         sites.push(row);
     }
 
@@ -95,11 +98,37 @@ pub fn blocked_from_plan(work_root: &Path) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// Where a `wp-config.php` sits relative to htdocs, judged by the depth of
+/// its *site folder* (the config's parent), not of the config file itself —
+/// `shop/wp-config.php` is an ordinary top-level site.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SitePlacement {
+    /// `htdocs/wp-config.php`: WordPress installed directly in htdocs.
+    HtdocsRoot,
+    /// `htdocs/<site>/wp-config.php`.
+    TopLevel,
+    /// `htdocs/<a>/<b>/.../wp-config.php`.
+    Nested,
+}
+
+fn site_placement(config_relative: &str) -> SitePlacement {
+    let folder_depth = config_relative
+        .split('/')
+        .filter(|part| !part.is_empty())
+        .count()
+        .saturating_sub(1);
+    match folder_depth {
+        0 => SitePlacement::HtdocsRoot,
+        1 => SitePlacement::TopLevel,
+        _ => SitePlacement::Nested,
+    }
+}
+
 fn inspect_config(
     path: &Path,
     top: &str,
     relative: &str,
-    nested: bool,
+    placement: SitePlacement,
     blocked_databases: &[String],
 ) -> WordPressSiteRow {
     let meta = std::fs::metadata(path);
@@ -130,12 +159,6 @@ fn inspect_config(
         return row;
     }
 
-    if nested {
-        row.status = WordPressSiteStatus::Nested;
-        row.reason = "nested WordPress path; manual URL/script review".into();
-        return row;
-    }
-
     if blocked_databases
         .iter()
         .any(|b| b.eq_ignore_ascii_case(row.database.as_ref().unwrap()))
@@ -143,6 +166,20 @@ fn inspect_config(
         row.status = WordPressSiteStatus::Blocked;
         row.reason = "database is on block/exclude list".into();
         return row;
+    }
+
+    match placement {
+        SitePlacement::Nested => {
+            row.status = WordPressSiteStatus::Nested;
+            row.reason = "nested WordPress path; manual URL/script review".into();
+            return row;
+        }
+        SitePlacement::HtdocsRoot => {
+            row.reason =
+                "WordPress installed directly in htdocs (no site folder); manual review".into();
+            return row;
+        }
+        SitePlacement::TopLevel => {}
     }
 
     if row.db_host.as_deref().unwrap_or("").contains(":3307") {
@@ -221,6 +258,80 @@ mod tests {
             return None;
         }
         Some(htdocs)
+    }
+
+    fn write_config(dir: &Path, db: &str, host: &str) {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(
+            dir.join("wp-config.php"),
+            format!(
+                "<?php\ndefine('DB_NAME', '{db}');\ndefine('DB_USER', 'u');\ndefine('DB_HOST', '{host}');\n"
+            ),
+        )
+        .unwrap();
+    }
+
+    /// PREP7-4: depth is measured from the site folder, so an ordinary
+    /// `htdocs/shop/wp-config.php` is a Candidate (not Nested) and the
+    /// exclude list / test-port checks actually run for it.
+    #[test]
+    fn scan_reports_top_level_nested_root_and_excluded_sites_correctly() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("xampp-migrate-wp-scan-status-{nanos}"));
+        let htdocs = root.join("htdocs");
+        write_config(&htdocs.join("shop"), "shopdb", "localhost");
+        write_config(&htdocs.join("blog"), "secretdb", "localhost");
+        write_config(&htdocs.join("oldtest"), "olddb", "127.0.0.1:3307");
+        write_config(&htdocs.join("clients").join("acme"), "acmedb", "localhost");
+        write_config(&htdocs, "rootdb", "localhost");
+
+        let report =
+            scan_wordpress_sites(&htdocs, &root.join("work"), &["SECRETDB".to_string()]).unwrap();
+        let row = |cfg: &str| {
+            report
+                .sites
+                .iter()
+                .find(|s| s.config_relative == cfg)
+                .unwrap_or_else(|| panic!("{cfg} missing from {:?}", report.sites))
+                .clone()
+        };
+
+        let shop = row("shop/wp-config.php");
+        assert!(
+            matches!(shop.status, WordPressSiteStatus::Candidate),
+            "{shop:?}"
+        );
+        assert_eq!(shop.site_folder, "shop");
+
+        let blog = row("blog/wp-config.php");
+        assert!(
+            matches!(blog.status, WordPressSiteStatus::Blocked),
+            "{blog:?}"
+        );
+
+        let old = row("oldtest/wp-config.php");
+        assert!(matches!(old.status, WordPressSiteStatus::Review), "{old:?}");
+        assert!(old.reason.contains("3307"), "{old:?}");
+
+        let acme = row("clients/acme/wp-config.php");
+        assert!(
+            matches!(acme.status, WordPressSiteStatus::Nested),
+            "{acme:?}"
+        );
+        assert_eq!(acme.site_folder, "clients");
+
+        let at_root = row("wp-config.php");
+        assert!(
+            matches!(at_root.status, WordPressSiteStatus::Review),
+            "{at_root:?}"
+        );
+        assert!(at_root.reason.contains("directly in htdocs"), "{at_root:?}");
+        assert_eq!(at_root.site_folder, ".");
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
