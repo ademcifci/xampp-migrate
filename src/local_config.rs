@@ -219,13 +219,21 @@ pub fn restore_pending(
         )
     })?;
     let snapshot = crate::safety_io::normalized(&intent.snapshot)?;
+    if intent.schema_version == 1 && intent.root != crate::safety_io::normalized(root)? {
+        return Err(MigrateError::GateBlocked(format!(
+            "this work folder holds an unfinished configuration change for the XAMPP install at {}, not {}; \
+             nothing was changed. Select {} and open the HTTPS or domains screen to restore it",
+            intent.root.display(),
+            root.display(),
+            intent.root.display()
+        )));
+    }
     if intent.schema_version != 1
-        || intent.root != crate::safety_io::normalized(root)?
         || snapshot.parent()
             != Some(crate::safety_io::normalized(&work.join("production-snapshots"))?.as_path())
     {
         return Err(MigrateError::GateBlocked(
-            "configuration recovery belongs to another installation or has an unsafe snapshot"
+            "the configuration recovery record has an unsupported version or an unsafe snapshot path; nothing was changed"
                 .into(),
         ));
     }
@@ -433,9 +441,10 @@ mod tests {
         let snapshot = transaction.backup.directory().to_owned();
         drop(transaction);
         std::fs::write(f.root.join("apache/conf/httpd.conf"), "new Apache").unwrap();
-        assert!(
-            restore_pending(&f.base.join("other"), &f.work, &f.hosts, &Apache::default()).is_err()
-        );
+        std::fs::create_dir_all(f.base.join("other")).unwrap();
+        let other = restore_pending(&f.base.join("other"), &f.work, &f.hosts, &Apache::default()).unwrap_err().to_string();
+        let recorded = crate::safety_io::normalized(&f.root).unwrap();
+        assert!(other.contains(&recorded.display().to_string()), "names the recorded install: {other}");
         let file = std::fs::read_dir(&snapshot)
             .unwrap()
             .find(|e| {
