@@ -332,7 +332,7 @@ fn export_databases(
                 bytes: 0,
                 sha256: String::new(),
                 success: false,
-                error: Some("invalid database name (path separators not allowed)".into()),
+                error: Some("this tool can't export a database whose name has / or \\, starts with -, or holds control characters; export it by hand".into()),
             });
             continue;
         }
@@ -428,13 +428,15 @@ fn build_manifest(
     }
 }
 
-/// Rejects names that could escape `sql_dir` when joined into a file path
-/// (e.g. `--databases "../../elsewhere"`).
+/// Names this tool exports (files are named by index, so a name never
+/// becomes a path). MariaDB allows 64 characters, not bytes. `/` and `\`,
+/// a leading `-` (read as an option) and control characters stay
+/// unsupported: such a database is recorded as a failed export, so the
+/// backup is labelled partial rather than leaving it out.
 fn is_safe_db_name(name: &str) -> bool {
     !name.is_empty()
-        && name.len() <= 64
+        && name.chars().count() <= 64
         && !name.contains(['\\', '/'])
-        && !name.contains("..")
         && !name.starts_with('-')
         && !name.chars().any(|c| c.is_control())
 }
@@ -727,6 +729,12 @@ mod tests {
     fn accepts_ordinary_database_names() {
         assert!(is_safe_db_name("wp_clone_test"));
         assert!(is_safe_db_name("a11ybytes"));
+        // Legal names the old byte limit and ".." rule refused.
+        assert!(is_safe_db_name("a..b"));
+        assert!(is_safe_db_name("café"));
+        assert!(is_safe_db_name(&"ж".repeat(64)), "64 characters, 128 bytes");
+        assert!(!is_safe_db_name(&"ж".repeat(65)));
+        assert!(is_safe_db_name("my db"));
     }
 
     #[test]

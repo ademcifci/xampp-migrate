@@ -405,6 +405,8 @@ fn list_server_databases_with_password(root: &Path, password: Option<&str>) -> R
     cmd.args([
         "-N",
         "-B",
+        // Names come back as UTF-8, not in the console's code page.
+        "--default-character-set=utf8mb4",
         "-e",
         "SHOW DATABASES;",
     ]);
@@ -421,10 +423,14 @@ fn list_server_databases_with_password(root: &Path, password: Option<&str>) -> R
         )));
     }
 
-    let stdout = String::from_utf8_lossy(&output.stdout);
+    // Strict UTF-8 and untrimmed: a garbled or shortened name would be
+    // exported under the wrong name, or not at all.
+    let stdout = String::from_utf8(output.stdout).map_err(|_| {
+        MigrateError::Other("SHOW DATABASES returned names that aren't UTF-8; nothing was backed up".into())
+    })?;
     let dbs = stdout
         .lines()
-        .map(str::trim)
+        .map(|s| s.trim_end_matches('\r'))
         .filter(|s| !s.is_empty())
         .map(String::from)
         .collect();
