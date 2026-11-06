@@ -157,8 +157,8 @@ pub fn prepare(options: &PrepareOptions) -> Result<PreparedMarker> {
         )));
     }
     recover_rehearsal(&root, &work, &to.to_string())?;
-    if options.rehearsal_port < 1024 || options.rehearsal_port == check.port.unwrap_or(3306) || !crate::ports::is_port_free(options.rehearsal_port) {
-        return Err(MigrateError::GateBlocked(format!("rehearsal port {} isn't free; choose another with --rehearsal-port", options.rehearsal_port)));
+    if let Some(reason) = rehearsal_port_problem(options.rehearsal_port, check.port.unwrap_or(3306), crate::ports::is_port_free(options.rehearsal_port)) {
+        return Err(MigrateError::GateBlocked(reason));
     }
 
     require_prepare_space(&root, &work, pin.zip_size_bytes.unwrap_or(0))?;
@@ -459,6 +459,28 @@ impl RehearsalServer {
 
 /// A crash may leave a tracked rehearsal. Reconcile before reusing its port,
 /// binaries or data. Never send SQL to an endpoint based only on its port.
+/// The rehearsal needs a fixed, free loopback port of its own (the app uses
+/// 3307; the CLI can choose another). Refused before anything is copied,
+/// saying what usually holds it.
+fn rehearsal_port_problem(port: u16, production_port: u16, free: bool) -> Option<String> {
+    if port < 1024 {
+        return Some(format!("rehearsal port {port} is below 1024; choose another with --rehearsal-port"));
+    }
+    if port == production_port {
+        return Some(format!(
+            "this install's MariaDB uses port {port}, which the rehearsal needs; from the command line, prepare with \
+             --rehearsal-port and another free port. Nothing was copied"
+        ));
+    }
+    (!free).then(|| {
+        format!(
+            "port {port} is in use, so the rehearsal server can't start. It's often the app's own isolated test \
+             MariaDB (stop it on the staging page) or another MySQL/MariaDB; stop it, or from the command line \
+             prepare with --rehearsal-port and another free port. Nothing was copied"
+        )
+    })
+}
+
 /// Stops rehearsal servers left by any earlier preparation (a crash before
 /// they were stopped), by their recorded identity, for every version
 /// prepared in this work folder. Before anything stops production: an old
@@ -1007,6 +1029,14 @@ mod tests {
     fn the_live_backup_never_queues_its_lock_behind_long_queries_or_kills_them() {
         assert!(LIVE_BACKUP_LOCK_LIMITS.iter().any(|a| a.starts_with("--ftwrl-wait-timeout=") && !a.ends_with("=0")));
         assert!(!LIVE_BACKUP_LOCK_LIMITS.iter().any(|a| a.contains("kill-long-queries")), "production queries are never killed");
+    }
+
+    #[test]
+    fn the_rehearsal_port_must_be_free_and_not_productions() {
+        assert_eq!(rehearsal_port_problem(3307, 3306, true), None);
+        assert!(rehearsal_port_problem(3307, 3307, true).unwrap().contains("uses port 3307"));
+        assert!(rehearsal_port_problem(3307, 3306, false).unwrap().contains("isolated test"));
+        assert!(rehearsal_port_problem(80, 3306, true).is_some());
     }
 
     #[test]
