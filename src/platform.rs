@@ -18,7 +18,15 @@ pub fn ensure_windows() {
 /// goes to this tool's handler (`jobs::console_job`), which stops them at a
 /// safe point, instead of killing robocopy or `mariadb-upgrade` mid-swap.
 pub fn command(program: impl AsRef<OsStr>) -> Command {
-    let mut cmd = Command::new(program);
+    let program = program.as_ref();
+    #[cfg(windows)]
+    let resolved = system_tool(program);
+    #[cfg(not(windows))]
+    let resolved: Option<std::path::PathBuf> = None;
+    let mut cmd = match resolved {
+        Some(path) => Command::new(path),
+        None => Command::new(program),
+    };
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -44,6 +52,42 @@ pub fn powershell(script: &str) -> Command {
     cmd
 }
 
+/// Windows' own programs this tool runs by bare name, and where each sits
+/// under the system folder. Windows looks in the running program's own
+/// folder before System32, so a `powershell.exe` placed next to a CLI copy
+/// in a folder anyone can write to would otherwise run in its place, with
+/// this tool's (often elevated) rights.
+const SYSTEM_TOOLS: [(&str, &str); 7] = [
+    ("cmd.exe", "cmd.exe"),
+    ("ipconfig.exe", "ipconfig.exe"),
+    ("ping.exe", "PING.EXE"),
+    ("powershell.exe", r"WindowsPowerShell\v1.0\powershell.exe"),
+    ("robocopy.exe", "Robocopy.exe"),
+    ("sc.exe", "sc.exe"),
+    ("tasklist.exe", "tasklist.exe"),
+];
+
+/// The system-folder path for one of [`SYSTEM_TOOLS`] named bare; `None`
+/// for anything else (a path, or a program such as php.exe).
+#[cfg(windows)]
+fn system_tool(program: &OsStr) -> Option<std::path::PathBuf> {
+    let name = program.to_str()?;
+    let (_, relative) = SYSTEM_TOOLS.iter().find(|(bare, _)| bare.eq_ignore_ascii_case(name))?;
+    Some(system_directory()?.join(relative))
+}
+
+/// Windows' system folder (System32), as Windows reports it rather than
+/// from an environment variable.
+#[cfg(windows)]
+fn system_directory() -> Option<std::path::PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    let mut buf = [0u16; 260];
+    // SAFETY: the buffer and its length in UTF-16 units are passed together.
+    let len = unsafe { windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW(buf.as_mut_ptr(), buf.len() as u32) }
+        as usize;
+    (len > 0 && len < buf.len()).then(|| std::ffi::OsString::from_wide(&buf[..len]).into())
+}
+
 #[cfg(windows)]
 fn has_console() -> bool {
     static HAS_CONSOLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -53,6 +97,22 @@ fn has_console() -> bool {
 
 #[cfg(test)]
 mod tests {
+    /// Audit 2026-11-07: Windows' tools named bare could be picked up from
+    /// the running program's folder before System32.
+    #[cfg(windows)]
+    #[test]
+    fn windows_tools_run_from_the_system_folder() {
+        let system = super::system_directory().expect("system folder");
+        for (bare, _) in super::SYSTEM_TOOLS {
+            let program = std::path::PathBuf::from(super::command(bare).get_program());
+            assert!(program.is_absolute() && program.starts_with(&system), "{bare}: {}", program.display());
+            assert!(program.is_file(), "{bare}: {} exists", program.display());
+        }
+        assert!(std::path::PathBuf::from(super::command("PowerShell.EXE").get_program()).is_absolute(), "any case");
+        assert_eq!(super::command("php.exe").get_program(), "php.exe", "other programs are left alone");
+        assert_eq!(super::command(r"D:\x\sc.exe").get_program(), r"D:\x\sc.exe", "paths are left alone");
+    }
+
     #[cfg(windows)]
     #[test]
     fn powershell_output_keeps_non_ascii_folder_names() {
