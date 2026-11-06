@@ -8,7 +8,10 @@ use std::path::{Component, Path, PathBuf};
 pub fn read_optional_json<T: serde::de::DeserializeOwned>(path: &Path) -> io::Result<Option<T>> {
     match std::fs::read(path) {
         Ok(bytes) => serde_json::from_slice(&bytes).map(Some).map_err(|e| {
-            io::Error::new(io::ErrorKind::InvalidData, format!("{}: {e}", path.display()))
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("{}: {e}", path.display()),
+            )
         }),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(io::Error::new(e.kind(), format!("{}: {e}", path.display()))),
@@ -131,7 +134,8 @@ pub fn final_path(path: &Path) -> io::Result<PathBuf> {
     let mut size = 256u32;
     loop {
         let mut buf = vec![0u16; size as usize];
-        let len = unsafe { GetFinalPathNameByHandleW(handle, buf.as_mut_ptr(), size, VOLUME_NAME_DOS) };
+        let len =
+            unsafe { GetFinalPathNameByHandleW(handle, buf.as_mut_ptr(), size, VOLUME_NAME_DOS) };
         if len == 0 {
             return Err(io::Error::last_os_error());
         }
@@ -202,8 +206,8 @@ pub fn restrict_to_owner_and_admins(path: &Path) -> io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Foundation::{CloseHandle, LocalFree, HANDLE};
     use windows_sys::Win32::Security::Authorization::{
-        ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SetNamedSecurityInfoW,
-        SDDL_REVISION_1, SE_FILE_OBJECT,
+        ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
+        SetNamedSecurityInfoW, SDDL_REVISION_1, SE_FILE_OBJECT,
     };
     use windows_sys::Win32::Security::{
         GetSecurityDescriptorDacl, GetTokenInformation, TokenUser, ACL, DACL_SECURITY_INFORMATION,
@@ -222,7 +226,13 @@ pub fn restrict_to_owner_and_admins(path: &Path) -> io::Result<()> {
         let mut needed = 0u32;
         GetTokenInformation(token, TokenUser, std::ptr::null_mut(), 0, &mut needed);
         let mut buf = vec![0u64; (needed as usize).div_ceil(8).max(1)];
-        let ok = GetTokenInformation(token, TokenUser, buf.as_mut_ptr().cast(), (buf.len() * 8) as u32, &mut needed);
+        let ok = GetTokenInformation(
+            token,
+            TokenUser,
+            buf.as_mut_ptr().cast(),
+            (buf.len() * 8) as u32,
+            &mut needed,
+        );
         let error = io::Error::last_os_error();
         CloseHandle(token);
         if ok == 0 {
@@ -238,32 +248,44 @@ pub fn restrict_to_owner_and_admins(path: &Path) -> io::Result<()> {
         LocalFree(text.cast());
         sid
     };
-    let sddl: Vec<u16> = format!("D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;{user_sid})").encode_utf16().chain([0]).collect();
+    let sddl: Vec<u16> = format!("D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;{user_sid})")
+        .encode_utf16()
+        .chain([0])
+        .collect();
     let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
     // SAFETY: as above; `descriptor` is freed after the DACL inside it is used.
     unsafe {
         let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
-        if ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.as_ptr(), SDDL_REVISION_1, &mut descriptor, std::ptr::null_mut()) == 0 {
+        if ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            sddl.as_ptr(),
+            SDDL_REVISION_1,
+            &mut descriptor,
+            std::ptr::null_mut(),
+        ) == 0
+        {
             return Err(io::Error::last_os_error());
         }
         let (mut present, mut defaulted) = (0, 0);
         let mut dacl: *mut ACL = std::ptr::null_mut();
-        let result = if GetSecurityDescriptorDacl(descriptor, &mut present, &mut dacl, &mut defaulted) == 0 || present == 0 {
-            Err(io::Error::last_os_error())
-        } else {
-            match SetNamedSecurityInfoW(
-                wide.as_ptr(),
-                SE_FILE_OBJECT,
-                DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                dacl,
-                std::ptr::null(),
-            ) {
-                0 => Ok(()),
-                code => Err(io::Error::from_raw_os_error(code as i32)),
-            }
-        };
+        let result =
+            if GetSecurityDescriptorDacl(descriptor, &mut present, &mut dacl, &mut defaulted) == 0
+                || present == 0
+            {
+                Err(io::Error::last_os_error())
+            } else {
+                match SetNamedSecurityInfoW(
+                    wide.as_ptr(),
+                    SE_FILE_OBJECT,
+                    DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    dacl,
+                    std::ptr::null(),
+                ) {
+                    0 => Ok(()),
+                    code => Err(io::Error::from_raw_os_error(code as i32)),
+                }
+            };
         LocalFree(descriptor);
         result
     }
@@ -333,7 +355,8 @@ pub(crate) fn replace_with_retry(from: &Path, to: &Path) -> io::Result<()> {
 fn is_transient_lock(e: &io::Error, target: &Path) -> bool {
     (cfg!(windows) && matches!(e.raw_os_error(), Some(32) | Some(33)))
         || (e.kind() == io::ErrorKind::PermissionDenied
-            && std::fs::symlink_metadata(target).is_ok_and(|m| m.is_file() && !m.permissions().readonly()))
+            && std::fs::symlink_metadata(target)
+                .is_ok_and(|m| m.is_file() && !m.permissions().readonly()))
 }
 
 thread_local! {
@@ -471,7 +494,8 @@ mod tests {
         use std::os::windows::ffi::OsStrExt;
         use windows_sys::Win32::Foundation::LocalFree;
         use windows_sys::Win32::Security::Authorization::{
-            ConvertSecurityDescriptorToStringSecurityDescriptorW, GetNamedSecurityInfoW, SDDL_REVISION_1, SE_FILE_OBJECT,
+            ConvertSecurityDescriptorToStringSecurityDescriptorW, GetNamedSecurityInfoW,
+            SDDL_REVISION_1, SE_FILE_OBJECT,
         };
         use windows_sys::Win32::Security::{DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR};
         let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
@@ -479,9 +503,30 @@ mod tests {
         unsafe {
             let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
             let (n, o) = (std::ptr::null_mut(), std::ptr::null_mut());
-            assert_eq!(GetNamedSecurityInfoW(wide.as_ptr(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, n, o, std::ptr::null_mut(), std::ptr::null_mut(), &mut sd), 0);
+            assert_eq!(
+                GetNamedSecurityInfoW(
+                    wide.as_ptr(),
+                    SE_FILE_OBJECT,
+                    DACL_SECURITY_INFORMATION,
+                    n,
+                    o,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    &mut sd
+                ),
+                0
+            );
             let mut text: *mut u16 = std::ptr::null_mut();
-            assert_ne!(ConvertSecurityDescriptorToStringSecurityDescriptorW(sd, SDDL_REVISION_1, DACL_SECURITY_INFORMATION, &mut text, std::ptr::null_mut()), 0);
+            assert_ne!(
+                ConvertSecurityDescriptorToStringSecurityDescriptorW(
+                    sd,
+                    SDDL_REVISION_1,
+                    DACL_SECURITY_INFORMATION,
+                    &mut text,
+                    std::ptr::null_mut()
+                ),
+                0
+            );
             let len = (0..).take_while(|i| *text.add(*i) != 0).count();
             let sddl = String::from_utf16_lossy(std::slice::from_raw_parts(text, len));
             LocalFree(text.cast());
@@ -495,27 +540,41 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn a_private_write_is_readable_only_by_system_admins_and_this_account() {
-        let dir = std::env::temp_dir().join(format!("xampp-private-{:016x}", rand::random::<u64>()));
+        let dir =
+            std::env::temp_dir().join(format!("xampp-private-{:016x}", rand::random::<u64>()));
         let key = dir.join("server.key");
         atomic_write(&key, b"old").unwrap();
-        assert!(!dacl_sddl(&key).starts_with("D:P"), "ordinary writes keep inherited permissions");
+        assert!(
+            !dacl_sddl(&key).starts_with("D:P"),
+            "ordinary writes keep inherited permissions"
+        );
         atomic_write_private(&key, b"secret").unwrap();
         assert_eq!(std::fs::read(&key).unwrap(), b"secret");
         let sddl = dacl_sddl(&key);
         assert!(sddl.starts_with("D:P"), "inheritance removed: {sddl}");
         assert_eq!(sddl.matches("(A;").count(), 3, "{sddl}");
-        assert!(sddl.contains(";;;SY)") && sddl.contains(";;;BA)") && sddl.contains(";;;S-1-5-"), "{sddl}");
+        assert!(
+            sddl.contains(";;;SY)") && sddl.contains(";;;BA)") && sddl.contains(";;;S-1-5-"),
+            "{sddl}"
+        );
         for broad in [";;;AU)", ";;;BU)", ";;;WD)", ";;;IU)"] {
             assert!(!sddl.contains(broad), "{broad} in {sddl}");
         }
-        assert!(std::fs::read_dir(&dir).unwrap().count() == 1, "no temp file left behind");
+        assert!(
+            std::fs::read_dir(&dir).unwrap().count() == 1,
+            "no temp file left behind"
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn a_lock_held_by_an_elevated_process_is_named_not_raw() {
-        let named = lock_open_error(Path::new(r"D:\xampp"), io::Error::from_raw_os_error(5)).to_string();
-        assert!(named.contains("running as administrator") && named.contains(r"D:\xampp"), "{named}");
+        let named =
+            lock_open_error(Path::new(r"D:\xampp"), io::Error::from_raw_os_error(5)).to_string();
+        assert!(
+            named.contains("running as administrator") && named.contains(r"D:\xampp"),
+            "{named}"
+        );
         let other = lock_open_error(Path::new(r"D:\xampp"), io::Error::from_raw_os_error(2));
         assert_eq!(other.raw_os_error(), Some(2));
     }
@@ -559,12 +618,19 @@ mod tests {
     #[test]
     fn atomic_write_waits_for_a_briefly_locked_target() {
         use std::os::windows::fs::OpenOptionsExt;
-        let dir = std::env::temp_dir().join(format!("xampp-toolbox-locked-{:016x}", rand::random::<u64>()));
+        let dir = std::env::temp_dir().join(format!(
+            "xampp-toolbox-locked-{:016x}",
+            rand::random::<u64>()
+        ));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("journal.json");
         std::fs::write(&path, "old").unwrap();
         // As a scanner opens it: no delete sharing, so it can't be replaced.
-        let held = std::fs::OpenOptions::new().read(true).share_mode(1).open(&path).unwrap();
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(&path)
+            .unwrap();
         let release = std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(300));
             drop(held);

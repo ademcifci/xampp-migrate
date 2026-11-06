@@ -8,9 +8,9 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 
 use xampp_toolbox::autopilot::{
-    continue_after_tests_with, load_run, resume_prepare_with, run_path, start_prepare_with, start_test_site_with,
-    validate_inputs, AutopilotInputs, AutopilotRun, PrepareExecutor, PrepareOutcome, PrepareTask,
-    RunState, Secrets, TaskResult, TaskStatus,
+    continue_after_tests_with, load_run, resume_prepare_with, run_path, start_prepare_with,
+    start_test_site_with, validate_inputs, AutopilotInputs, AutopilotRun, PrepareExecutor,
+    PrepareOutcome, PrepareTask, RunState, Secrets, TaskResult, TaskStatus,
 };
 use xampp_toolbox::jobs::{with_job, JobControl};
 use xampp_toolbox::MigrateError;
@@ -28,7 +28,12 @@ struct FakeExecutor {
 }
 
 impl PrepareExecutor for FakeExecutor {
-    fn execute(&self, task: PrepareTask, _run: &AutopilotRun, _secrets: &Secrets) -> Result<TaskResult, MigrateError> {
+    fn execute(
+        &self,
+        task: PrepareTask,
+        _run: &AutopilotRun,
+        _secrets: &Secrets,
+    ) -> Result<TaskResult, MigrateError> {
         self.calls.borrow_mut().push(task);
         if *self.fail_once.borrow() == Some(task) {
             *self.fail_once.borrow_mut() = None;
@@ -61,7 +66,9 @@ impl PrepareExecutor for FakeExecutor {
     fn start_manual_testing(&self, _run: &AutopilotRun) -> Result<String, MigrateError> {
         *self.site_starts.borrow_mut() += 1;
         if *self.site_fails.borrow() {
-            return Err(MigrateError::Other("port 8080 is in use by something else".into()));
+            return Err(MigrateError::Other(
+                "port 8080 is in use by something else".into(),
+            ));
         }
         Ok("test site running".into())
     }
@@ -81,12 +88,23 @@ impl FakeExecutor {
 #[test]
 fn live_recovery_state_cannot_be_replaced_or_resumed_as_preparation() {
     use xampp_toolbox::autopilot::{CutoverRun, CutoverState};
-    use xampp_toolbox::cutover_wizard::{start_session, session_path};
-    for state in [CutoverState::Running, CutoverState::NeedsRollback,
-        CutoverState::Interrupted, CutoverState::SiteRegressions, CutoverState::Completed] {
+    use xampp_toolbox::cutover_wizard::{session_path, start_session};
+    for state in [
+        CutoverState::Running,
+        CutoverState::NeedsRollback,
+        CutoverState::Interrupted,
+        CutoverState::SiteRegressions,
+        CutoverState::Completed,
+    ] {
         let f = fixture("preserve-live-recovery");
-        start_session(f.inputs.work_root.clone(), f.inputs.production_root.clone(),
-            f.inputs.staged_version.clone(), f.inputs.rollback_root.clone(), false).unwrap();
+        start_session(
+            f.inputs.work_root.clone(),
+            f.inputs.production_root.clone(),
+            f.inputs.staged_version.clone(),
+            f.inputs.rollback_root.clone(),
+            false,
+        )
+        .unwrap();
         let mut run = AutopilotRun::new(f.inputs.clone());
         let mut cutover = CutoverRun::new(false, true, true);
         cutover.state = state;
@@ -101,11 +119,20 @@ fn live_recovery_state_cannot_be_replaced_or_resumed_as_preparation() {
         assert!(start_prepare_with(changed.clone(), &Secrets::default(), &exec).is_err());
         assert!(resume_prepare_with(&changed.work_root, &Secrets::default(), &exec).is_err());
         assert!(continue_after_tests_with(&changed.work_root, &Secrets::default(), &exec).is_err());
-        assert!(start_session(changed.work_root.clone(), changed.production_root,
-            changed.staged_version, changed.rollback_root, false).is_err());
+        assert!(start_session(
+            changed.work_root.clone(),
+            changed.production_root,
+            changed.staged_version,
+            changed.rollback_root,
+            false
+        )
+        .is_err());
         assert!(exec.take_calls().is_empty());
         assert_eq!(std::fs::read(path).unwrap(), before);
-        assert_eq!(std::fs::read(session_path(&changed.work_root)).unwrap(), wizard_before);
+        assert_eq!(
+            std::fs::read(session_path(&changed.work_root)).unwrap(),
+            wizard_before
+        );
     }
 }
 
@@ -113,13 +140,29 @@ fn live_recovery_state_cannot_be_replaced_or_resumed_as_preparation() {
 fn wizard_reset_preserves_an_unaccepted_promotion() {
     use xampp_toolbox::cutover_wizard::*;
     let f = fixture("preserve-wizard");
-    let mut session = start_session(f.inputs.work_root.clone(), f.inputs.production_root.clone(),
-        f.inputs.staged_version.clone(), f.inputs.rollback_root.clone(), false).unwrap();
+    let mut session = start_session(
+        f.inputs.work_root.clone(),
+        f.inputs.production_root.clone(),
+        f.inputs.staged_version.clone(),
+        f.inputs.rollback_root.clone(),
+        false,
+    )
+    .unwrap();
     session.promote_live_completed = true;
     save_session(&mut session).unwrap();
-    assert!(start_session(f.inputs.work_root.clone(), f.inputs.production_root.clone(),
-        f.inputs.staged_version.clone(), f.root.join("other-rollback"), false).is_err());
-    assert!(load_session(&f.inputs.work_root).unwrap().promote_live_completed);
+    assert!(start_session(
+        f.inputs.work_root.clone(),
+        f.inputs.production_root.clone(),
+        f.inputs.staged_version.clone(),
+        f.root.join("other-rollback"),
+        false
+    )
+    .is_err());
+    assert!(
+        load_session(&f.inputs.work_root)
+            .unwrap()
+            .promote_live_completed
+    );
 }
 
 struct Fixture {
@@ -194,12 +237,18 @@ fn full_run_executes_every_task_in_order_and_is_ready_for_review() {
 
     let r = run(&f);
     assert_eq!(r.state, RunState::ReadyForReview);
-    assert_eq!(r.record(PrepareTask::PauseForManualTesting).status, TaskStatus::Skipped);
+    assert_eq!(
+        r.record(PrepareTask::PauseForManualTesting).status,
+        TaskStatus::Skipped
+    );
     assert!(r
         .tasks
         .iter()
         .all(|t| matches!(t.status, TaskStatus::Done | TaskStatus::Skipped)));
-    assert_eq!(r.downtime_estimate.as_ref().map(|e| e.estimated_seconds), Some(190));
+    assert_eq!(
+        r.downtime_estimate.as_ref().map(|e| e.estimated_seconds),
+        Some(190)
+    );
 }
 
 #[test]
@@ -213,12 +262,19 @@ fn failure_stops_the_run_and_resume_picks_up_at_the_failed_task() {
     let r = run(&f);
     assert_eq!(r.state, RunState::Failed);
     assert_eq!(r.record(PrepareTask::Stage).status, TaskStatus::Failed);
-    assert_eq!(r.record(PrepareTask::CompareInstalls).status, TaskStatus::Pending);
+    assert_eq!(
+        r.record(PrepareTask::CompareInstalls).status,
+        TaskStatus::Pending
+    );
     exec.take_calls();
 
     let outcome = resume_prepare_with(&f.inputs.work_root, &secrets(), &exec).unwrap();
     assert_eq!(outcome, PrepareOutcome::ReadyForReview);
-    assert_eq!(exec.take_calls(), tasks_from(PrepareTask::Stage), "earlier tasks must not re-run");
+    assert_eq!(
+        exec.take_calls(),
+        tasks_from(PrepareTask::Stage),
+        "earlier tasks must not re-run"
+    );
 }
 
 #[test]
@@ -230,12 +286,18 @@ fn pause_waits_for_the_operator_then_continues_without_redoing_work() {
 
     let outcome = start_prepare_with(inputs, &secrets(), &exec).unwrap();
     assert_eq!(outcome, PrepareOutcome::PausedForTests);
-    assert_eq!(exec.take_calls().last(), Some(&PrepareTask::WordPressRehearsal));
+    assert_eq!(
+        exec.take_calls().last(),
+        Some(&PrepareTask::WordPressRehearsal)
+    );
     assert_eq!(run(&f).state, RunState::PausedForTests);
     // The site to try is started for the pause, and still running.
     assert_eq!(*exec.site_starts.borrow(), 1);
     assert_eq!(*exec.site_stops.borrow(), 0);
-    assert!(run(&f).record(PrepareTask::PauseForManualTesting).message.contains("test site running"));
+    assert!(run(&f)
+        .record(PrepareTask::PauseForManualTesting)
+        .message
+        .contains("test site running"));
 
     // A plain resume (e.g. app restarted) stays paused and redoes nothing.
     let outcome = resume_prepare_with(&f.inputs.work_root, &secrets(), &exec).unwrap();
@@ -249,7 +311,10 @@ fn pause_waits_for_the_operator_then_continues_without_redoing_work() {
     let outcome = continue_after_tests_with(&f.inputs.work_root, &secrets(), &exec).unwrap();
     assert_eq!(outcome, PrepareOutcome::ReadyForReview);
     assert_eq!(exec.take_calls(), tasks_from(PrepareTask::Rehearse));
-    assert_eq!(run(&f).record(PrepareTask::PauseForManualTesting).status, TaskStatus::Done);
+    assert_eq!(
+        run(&f).record(PrepareTask::PauseForManualTesting).status,
+        TaskStatus::Done
+    );
     assert_eq!(*exec.site_stops.borrow(), 1);
     // Not paused any more: nothing to start.
     assert!(start_test_site_with(&f.inputs.work_root, &exec).is_err());
@@ -269,13 +334,20 @@ fn a_test_site_that_wont_start_fails_the_pause_and_can_be_retried() {
     assert_eq!(r.state, RunState::Failed);
     let rec = r.record(PrepareTask::PauseForManualTesting);
     assert_eq!(rec.status, TaskStatus::Failed);
-    assert!(rec.message.contains("couldn't start the test site"), "{}", rec.message);
+    assert!(
+        rec.message.contains("couldn't start the test site"),
+        "{}",
+        rec.message
+    );
 
     *exec.site_fails.borrow_mut() = false;
     exec.take_calls();
     let outcome = resume_prepare_with(&f.inputs.work_root, &secrets(), &exec).unwrap();
     assert_eq!(outcome, PrepareOutcome::PausedForTests);
-    assert!(exec.take_calls().is_empty(), "nothing before the pause runs again");
+    assert!(
+        exec.take_calls().is_empty(),
+        "nothing before the pause runs again"
+    );
 }
 
 #[test]
@@ -300,7 +372,10 @@ fn cancel_is_recorded_and_resume_reruns_the_cancelled_task() {
     assert!(matches!(err, MigrateError::Cancelled), "{err}");
     let r = run(&f);
     assert_eq!(r.state, RunState::Cancelled);
-    assert_eq!(r.record(PrepareTask::BackupDatabases).status, TaskStatus::Cancelled);
+    assert_eq!(
+        r.record(PrepareTask::BackupDatabases).status,
+        TaskStatus::Cancelled
+    );
     exec.take_calls();
 
     resume_prepare_with(&f.inputs.work_root, &secrets(), &exec).unwrap();
@@ -315,10 +390,17 @@ fn error_while_the_job_is_cancelled_counts_as_a_cancel() {
     let exec = FakeExecutor::default();
     *exec.fail_once.borrow_mut() = Some(PrepareTask::Audit);
     let ctrl = JobControl::new(None);
-    ctrl.cancel_flag().store(true, std::sync::atomic::Ordering::SeqCst);
-    let err = with_job(ctrl, || start_prepare_with(f.inputs.clone(), &secrets(), &exec)).unwrap_err();
+    ctrl.cancel_flag()
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let err = with_job(ctrl, || {
+        start_prepare_with(f.inputs.clone(), &secrets(), &exec)
+    })
+    .unwrap_err();
     assert!(matches!(err, MigrateError::Cancelled), "{err}");
-    assert_eq!(run(&f).record(PrepareTask::Audit).status, TaskStatus::Cancelled);
+    assert_eq!(
+        run(&f).record(PrepareTask::Audit).status,
+        TaskStatus::Cancelled
+    );
 }
 
 #[test]
@@ -330,7 +412,8 @@ fn a_task_left_running_by_a_crash_is_reported_failed_and_rerun() {
 
     // Simulate dying mid-Stage: rewrite the run file with Stage running.
     let path = run_path(&f.inputs.work_root);
-    let mut json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let mut json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
     json["state"] = "preparing".into();
     for t in json["tasks"].as_array_mut().unwrap() {
         if t["task"] == "stage" {
@@ -369,11 +452,17 @@ fn unsafe_inputs_are_rejected_before_anything_runs() {
     let f = fixture("inputs");
     let mut inside = f.inputs.clone();
     inside.work_root = f.inputs.production_root.join("work");
-    assert!(validate_inputs(&inside).unwrap_err().to_string().contains("inside the XAMPP folder"));
+    assert!(validate_inputs(&inside)
+        .unwrap_err()
+        .to_string()
+        .contains("inside the XAMPP folder"));
 
     let existing_rollback = f.inputs.clone();
     std::fs::create_dir_all(&existing_rollback.rollback_root).unwrap();
-    assert!(validate_inputs(&existing_rollback).unwrap_err().to_string().contains("already exists"));
+    assert!(validate_inputs(&existing_rollback)
+        .unwrap_err()
+        .to_string()
+        .contains("already exists"));
 
     let mut missing = f.inputs.clone();
     missing.production_root = f.root.join("no-such-xampp");
@@ -383,16 +472,29 @@ fn unsafe_inputs_are_rejected_before_anything_runs() {
     // cross drives. Pick a drive letter that isn't the fixture's.
     let mut other_drive = f.inputs.clone();
     let here = xampp_toolbox::disk::drive_of(&f.root).unwrap_or_default();
-    let elsewhere = if here.starts_with('q') { r"R:\xampp-original" } else { r"Q:\xampp-original" };
+    let elsewhere = if here.starts_with('q') {
+        r"R:\xampp-original"
+    } else {
+        r"Q:\xampp-original"
+    };
     other_drive.rollback_root = PathBuf::from(elsewhere);
-    assert!(validate_inputs(&other_drive).unwrap_err().to_string().contains("same drive"));
+    assert!(validate_inputs(&other_drive)
+        .unwrap_err()
+        .to_string()
+        .contains("same drive"));
 
     // The version names a folder that is deleted and recreated.
     std::fs::remove_dir_all(&f.inputs.rollback_root).unwrap();
     for version in [r"..\..\xampp", "9.9.9", "8.2.12/../x"] {
         let mut bad = f.inputs.clone();
         bad.staged_version = version.into();
-        assert!(validate_inputs(&bad).unwrap_err().to_string().contains("built-in or pinned"), "{version}");
+        assert!(
+            validate_inputs(&bad)
+                .unwrap_err()
+                .to_string()
+                .contains("built-in or pinned"),
+            "{version}"
+        );
     }
 }
 

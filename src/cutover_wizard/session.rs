@@ -63,18 +63,28 @@ impl WizardStepId {
             WizardStepId::RunGates => "Run cutover gates (read-only)",
             WizardStepId::WriteCutoverPlan => "Write cutover plan JSON",
             WizardStepId::BackupServices => "Backup Windows service configs (work root only)",
-            WizardStepId::ColdDbSnapshot => "Cold copy MariaDB datadir to work root (reads production; no writes there)",
+            WizardStepId::ColdDbSnapshot => {
+                "Cold copy MariaDB datadir to work root (reads production; no writes there)"
+            }
             WizardStepId::StopTestStack => "Stop isolated test MariaDB (work root only)",
             WizardStepId::AssemblyPreview => "Build promotion preview under work root",
-            WizardStepId::ReviewConfigDifferences => "Confirm the configuration differences have been reviewed",
-            WizardStepId::CaptureHealthBaseline => "Capture production health baseline (HTTP + MariaDB, read-only)",
+            WizardStepId::ReviewConfigDifferences => {
+                "Confirm the configuration differences have been reviewed"
+            }
+            WizardStepId::CaptureHealthBaseline => {
+                "Capture production health baseline (HTTP + MariaDB, read-only)"
+            }
             WizardStepId::HealthCheck => "Post-cutover health check against the baseline",
             WizardStepId::StopProductionServices => "Stop production Apache/MySQL",
             WizardStepId::PromoteTree => "Swap production and rollback trees",
             WizardStepId::ValidateProduction => "Validate production config (read-only)",
             WizardStepId::StartProductionServices => "Start production Apache/MySQL",
-            WizardStepId::RollbackProduction => "Rollback: restore previous tree from rollback path",
-            WizardStepId::Complete => "Mark wizard complete (accepts the upgrade: no rollback afterwards)",
+            WizardStepId::RollbackProduction => {
+                "Rollback: restore previous tree from rollback path"
+            }
+            WizardStepId::Complete => {
+                "Mark wizard complete (accepts the upgrade: no rollback afterwards)"
+            }
         }
     }
 
@@ -90,12 +100,18 @@ impl WizardStepId {
     }
 
     pub fn reads_production_files(self) -> bool {
-        matches!(self, WizardStepId::ColdDbSnapshot | WizardStepId::ValidateProduction)
+        matches!(
+            self,
+            WizardStepId::ColdDbSnapshot | WizardStepId::ValidateProduction
+        )
     }
 
     /// HTTP/TCP probes against production (no filesystem writes).
     pub fn reads_production_network(self) -> bool {
-        matches!(self, WizardStepId::CaptureHealthBaseline | WizardStepId::HealthCheck)
+        matches!(
+            self,
+            WizardStepId::CaptureHealthBaseline | WizardStepId::HealthCheck
+        )
     }
 
     pub fn reads_production(self) -> bool {
@@ -175,24 +191,48 @@ pub fn session_path(work_root: &Path) -> PathBuf {
 
 pub fn load_session(work_root: &Path) -> Option<CutoverWizardSession> {
     let path = session_path(work_root);
-    let read = |p: &Path| -> Option<serde_json::Value> { serde_json::from_slice(&std::fs::read(p).ok()?).ok() };
+    let read = |p: &Path| -> Option<serde_json::Value> {
+        serde_json::from_slice(&std::fs::read(p).ok()?).ok()
+    };
     let parse = |raw: serde_json::Value| -> Option<CutoverWizardSession> {
-        if !(1..=2).contains(&raw.get("schema_version").and_then(|v| v.as_u64()).unwrap_or(1)) { return None; }
+        if !(1..=2).contains(
+            &raw.get("schema_version")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(1),
+        ) {
+            return None;
+        }
         let session: CutoverWizardSession = serde_json::from_value(raw).ok()?;
-        (crate::safety_io::normalized(&session.work_root).ok()? == crate::safety_io::normalized(work_root).ok()?).then_some(session)
+        (crate::safety_io::normalized(&session.work_root).ok()?
+            == crate::safety_io::normalized(work_root).ok()?)
+        .then_some(session)
     };
     if let Some(raw) = read(&path) {
-        if raw.get("schema_version").and_then(|v| v.as_u64()).is_some_and(|v| v > 2) { return None; }
-        if let Some(session) = parse(raw) { return Some(session); }
-    }
-    let mut candidates = Vec::new();
-    if let Some(session) = read(&path.with_extension("json.previous")).and_then(parse) { candidates.push(session); }
-    for journal in ["promote-incomplete.json", "rollback-recovery.json"] {
-        if let Some(raw) = read(&work_root.join("cutover-wizard").join(journal)) {
-            if let Some(session) = raw.get("session").cloned().and_then(parse) { candidates.push(session); }
+        if raw
+            .get("schema_version")
+            .and_then(|v| v.as_u64())
+            .is_some_and(|v| v > 2)
+        {
+            return None;
+        }
+        if let Some(session) = parse(raw) {
+            return Some(session);
         }
     }
-    candidates.into_iter().max_by_key(|session| (session.created_at, session.updated_at))
+    let mut candidates = Vec::new();
+    if let Some(session) = read(&path.with_extension("json.previous")).and_then(parse) {
+        candidates.push(session);
+    }
+    for journal in ["promote-incomplete.json", "rollback-recovery.json"] {
+        if let Some(raw) = read(&work_root.join("cutover-wizard").join(journal)) {
+            if let Some(session) = raw.get("session").cloned().and_then(parse) {
+                candidates.push(session);
+            }
+        }
+    }
+    candidates
+        .into_iter()
+        .max_by_key(|session| (session.created_at, session.updated_at))
 }
 
 pub fn save_session(session: &mut CutoverWizardSession) -> Result<()> {
@@ -218,11 +258,19 @@ pub fn save_session(session: &mut CutoverWizardSession) -> Result<()> {
 /// previous copy/journal remains a valid recovery source, as in load_session.
 pub fn checked_session(work: &Path) -> Result<Option<CutoverWizardSession>> {
     let session = load_session(work);
-    let evidence = [session_path(work), session_path(work).with_extension("json.previous"),
+    let evidence = [
+        session_path(work),
+        session_path(work).with_extension("json.previous"),
         work.join("cutover-wizard/promote-incomplete.json"),
-        work.join("cutover-wizard/rollback-recovery.json")];
+        work.join("cutover-wizard/rollback-recovery.json"),
+    ];
     let stop_evidence = work.join("cutover-wizard/stopped-production.json");
-    if session.is_none() && evidence.iter().chain(std::iter::once(&stop_evidence)).any(|p| p.try_exists().unwrap_or(true)) {
+    if session.is_none()
+        && evidence
+            .iter()
+            .chain(std::iter::once(&stop_evidence))
+            .any(|p| p.try_exists().unwrap_or(true))
+    {
         return Err(MigrateError::GateBlocked("cutover recovery state is unreadable or unsupported; preserve it and recover the upgrade before changing this installation".into()));
     }
     Ok(session)
@@ -230,13 +278,17 @@ pub fn checked_session(work: &Path) -> Result<Option<CutoverWizardSession>> {
 
 /// Read-only CLI/desktop status includes recovery that outlives the file swap.
 pub fn session_status(work: &Path) -> Result<Option<serde_json::Value>> {
-    checked_session(work)?.map(|session| {
-        let mut value = serde_json::to_value(&session)?;
-        value["rollback_restart_pending"] = serde_json::json!(super::rollback_restart_pending(&session)?);
-        value["recovery_pending"] = serde_json::json!(super::recovery_pending(&session)?);
-        value["production_stop_pending"] = serde_json::json!(super::steps::production_stop_pending(&session)?);
-        Ok(value)
-    }).transpose()
+    checked_session(work)?
+        .map(|session| {
+            let mut value = serde_json::to_value(&session)?;
+            value["rollback_restart_pending"] =
+                serde_json::json!(super::rollback_restart_pending(&session)?);
+            value["recovery_pending"] = serde_json::json!(super::recovery_pending(&session)?);
+            value["production_stop_pending"] =
+                serde_json::json!(super::steps::production_stop_pending(&session)?);
+            Ok(value)
+        })
+        .transpose()
 }
 
 pub fn start_session(
@@ -251,12 +303,21 @@ pub fn start_session(
     crate::safety_io::separate(&work_root, &rollback_root)?;
     let _production = crate::safety_io::operation_lock(&production_root)?;
     let _work = crate::safety_io::operation_lock(&work_root)?;
-    crate::component_swap::ensure_no_full_upgrade_open_for(&work_root, "resetting the cutover session")?;
+    crate::component_swap::ensure_no_full_upgrade_open_for(
+        &work_root,
+        "resetting the cutover session",
+    )?;
     if let Some(previous) = checked_session(&work_root)? {
         crate::cutover_wizard::clear_stale_promote_marker(&previous)?;
     }
-    if work_root.join("cutover-wizard").join("promote-incomplete.json").exists() {
-        return Err(MigrateError::GateBlocked("recover the unfinished promotion before resetting its session".into()));
+    if work_root
+        .join("cutover-wizard")
+        .join("promote-incomplete.json")
+        .exists()
+    {
+        return Err(MigrateError::GateBlocked(
+            "recover the unfinished promotion before resetting its session".into(),
+        ));
     }
     let _operation = crate::work_root_guard::assert_independent_work_root_access(
         &work_root,
@@ -326,7 +387,9 @@ pub fn acknowledge_weak_health_baseline(session: &mut CutoverWizardSession) -> R
     let _lock = super::lock::acquire_session_lock(&session.work_root)?;
     if let Some(current) = checked_session(&session.work_root)? {
         if current.created_at != session.created_at || current.revision != session.revision {
-            return Err(MigrateError::GateBlocked("session changed; reload it before acknowledging the baseline".into()));
+            return Err(MigrateError::GateBlocked(
+                "session changed; reload it before acknowledging the baseline".into(),
+            ));
         }
     }
     crate::health::require_readable_probe_file(&session.work_root)?;
@@ -356,9 +419,7 @@ pub fn acknowledge_weak_health_baseline(session: &mut CutoverWizardSession) -> R
 
 pub fn ensure_session(work_root: &Path) -> Result<CutoverWizardSession> {
     checked_session(work_root)?.ok_or_else(|| {
-        MigrateError::GateBlocked(
-            "no cutover wizard session; run Initialize first".into(),
-        )
+        MigrateError::GateBlocked("no cutover wizard session; run Initialize first".into())
     })
 }
 
@@ -380,7 +441,10 @@ pub fn step_completed(session: &CutoverWizardSession, step: WizardStepId) -> boo
 /// dry run, not skipped, not failed). Used to detect production having been
 /// stopped again more recently than a dependent step (e.g. the cold DB
 /// snapshot) last completed, which signals that step needs to be re-run.
-pub fn last_completed_at(session: &CutoverWizardSession, step: WizardStepId) -> Option<DateTime<Utc>> {
+pub fn last_completed_at(
+    session: &CutoverWizardSession,
+    step: WizardStepId,
+) -> Option<DateTime<Utc>> {
     session
         .history
         .iter()
@@ -426,7 +490,10 @@ mod tests {
 
     #[test]
     fn ensure_session_reports_unreadable_state_not_missing() {
-        let work = std::env::temp_dir().join(format!("xampp-wizard-session-{:016x}", rand::random::<u64>()));
+        let work = std::env::temp_dir().join(format!(
+            "xampp-wizard-session-{:016x}",
+            rand::random::<u64>()
+        ));
         std::fs::create_dir_all(&work).unwrap();
         let missing = ensure_session(&work).unwrap_err().to_string();
         assert!(missing.contains("run Initialize first"), "{missing}");
@@ -439,17 +506,25 @@ mod tests {
     #[test]
     fn step_never_run_is_not_completed() {
         let session = session_with_history(vec![]);
-        assert!(!step_completed(&session, WizardStepId::StopProductionServices));
+        assert!(!step_completed(
+            &session,
+            WizardStepId::StopProductionServices
+        ));
     }
 
     #[test]
     fn dry_run_skipped_or_failed_is_not_completed() {
-        for outcome in [StepOutcome::DryRun, StepOutcome::Skipped, StepOutcome::Failed] {
-            let session = session_with_history(vec![record(
-                WizardStepId::StopProductionServices,
-                outcome,
-            )]);
-            assert!(!step_completed(&session, WizardStepId::StopProductionServices));
+        for outcome in [
+            StepOutcome::DryRun,
+            StepOutcome::Skipped,
+            StepOutcome::Failed,
+        ] {
+            let session =
+                session_with_history(vec![record(WizardStepId::StopProductionServices, outcome)]);
+            assert!(!step_completed(
+                &session,
+                WizardStepId::StopProductionServices
+            ));
         }
     }
 
@@ -459,7 +534,10 @@ mod tests {
             WizardStepId::StopProductionServices,
             StepOutcome::Completed,
         )]);
-        assert!(step_completed(&session, WizardStepId::StopProductionServices));
+        assert!(step_completed(
+            &session,
+            WizardStepId::StopProductionServices
+        ));
     }
 
     #[test]
@@ -468,7 +546,10 @@ mod tests {
             record(WizardStepId::StopProductionServices, StepOutcome::Completed),
             record(WizardStepId::StopProductionServices, StepOutcome::Failed),
         ]);
-        assert!(!step_completed(&session, WizardStepId::StopProductionServices));
+        assert!(!step_completed(
+            &session,
+            WizardStepId::StopProductionServices
+        ));
     }
 
     fn record_at(step: WizardStepId, outcome: StepOutcome, at: DateTime<Utc>) -> StepRecord {
@@ -501,7 +582,10 @@ mod tests {
             record_at(WizardStepId::ColdDbSnapshot, StepOutcome::Completed, t1),
             record_at(WizardStepId::ColdDbSnapshot, StepOutcome::Completed, t2),
         ]);
-        assert_eq!(last_completed_at(&session, WizardStepId::ColdDbSnapshot), Some(t2));
+        assert_eq!(
+            last_completed_at(&session, WizardStepId::ColdDbSnapshot),
+            Some(t2)
+        );
     }
 
     /// Session with a unique scratch `work_root` under the OS temp dir, so
@@ -513,7 +597,8 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let work_root = std::env::temp_dir().join(format!("xampp-toolbox-test-session-{tag}-{nanos}"));
+        let work_root =
+            std::env::temp_dir().join(format!("xampp-toolbox-test-session-{tag}-{nanos}"));
         CutoverWizardSession {
             created_at: Utc::now(),
             updated_at: Utc::now(),
@@ -542,11 +627,8 @@ mod tests {
         std::fs::create_dir_all(session.work_root.join("cutover-wizard")).unwrap();
         let err = acknowledge_weak_health_baseline(&mut session).unwrap_err();
         assert!(err.to_string().contains("health-probes.json"), "{err}");
-        crate::health::save_extra_health_urls(
-            &session.work_root,
-            &["http://127.0.0.1/".into()],
-        )
-        .unwrap();
+        crate::health::save_extra_health_urls(&session.work_root, &["http://127.0.0.1/".into()])
+            .unwrap();
         acknowledge_weak_health_baseline(&mut session).unwrap();
         assert!(session.weak_baseline_acknowledged);
         let _ = std::fs::remove_dir_all(&session.work_root);
@@ -570,7 +652,9 @@ mod tests {
         let mut stale = session.clone();
         session.promote_live_completed = true;
         save_session(&mut session).unwrap();
-        let error = acknowledge_weak_health_baseline(&mut stale).unwrap_err().to_string();
+        let error = acknowledge_weak_health_baseline(&mut stale)
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("session changed"), "{error}");
         let saved = checked_session(&session.work_root).unwrap().unwrap();
         assert!(saved.promote_live_completed);

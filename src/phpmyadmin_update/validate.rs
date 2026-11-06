@@ -623,7 +623,12 @@ mod tests {
 /// the new files within that time, or the new version is judged on the old
 /// code and rolled back (L contract: unsupported opcache refuses first).
 /// Settings are lower-cased values from php.ini; PHP's default frequency is 2.
-fn opcache_problem(loaded: bool, enable: Option<&str>, validate: Option<&str>, frequency: Option<&str>) -> Option<String> {
+fn opcache_problem(
+    loaded: bool,
+    enable: Option<&str>,
+    validate: Option<&str>,
+    frequency: Option<&str>,
+) -> Option<String> {
     let off = |v: Option<&str>| v.is_some_and(|s| matches!(s, "0" | "off" | "false"));
     if !loaded || off(enable) {
         return None;
@@ -651,8 +656,12 @@ mod opcache_tests {
         assert_eq!(p(true, Some("0"), Some("0"), Some("60")), None, "disabled");
         assert_eq!(p(true, None, None, None), None, "PHP's defaults");
         assert_eq!(p(true, None, Some("1"), Some("2")), None);
-        assert!(p(true, None, Some("0"), None).unwrap().contains("validation is disabled"));
-        assert!(p(true, None, Some("1"), Some("60")).unwrap().contains("60 s"));
+        assert!(p(true, None, Some("0"), None)
+            .unwrap()
+            .contains("validation is disabled"));
+        assert!(p(true, None, Some("1"), Some("60"))
+            .unwrap()
+            .contains("60 s"));
         assert!(p(true, None, Some("1"), Some("soon")).is_some());
     }
 }

@@ -27,7 +27,13 @@ impl Component {
     }
 
     pub fn all() -> [Component; 5] {
-        [Component::Php, Component::PhpMyAdmin, Component::MariaDb, Component::StorageRepair, Component::TablespaceRepair]
+        [
+            Component::Php,
+            Component::PhpMyAdmin,
+            Component::MariaDb,
+            Component::StorageRepair,
+            Component::TablespaceRepair,
+        ]
     }
 
     /// Whether a journal at `step` no longer needs finalizing or recovery.
@@ -77,11 +83,19 @@ pub fn open_records(work: &Path) -> Vec<OpenRecord> {
             },
         };
         if let Some(detail) = detail {
-            out.push(OpenRecord { what: what.into(), file: file.into(), detail });
+            out.push(OpenRecord {
+                what: what.into(),
+                file: file.into(),
+                detail,
+            });
         }
     }
     if crate::local_config::pending(work) {
-        out.push(OpenRecord { what: "Local HTTPS or Local domains change".into(), file: "local-config-pending.json".into(), detail: "interrupted".into() });
+        out.push(OpenRecord {
+            what: "Local HTTPS or Local domains change".into(),
+            file: "local-config-pending.json".into(),
+            detail: "interrupted".into(),
+        });
     }
     match open_full_upgrade(work) {
         Ok(None) => {}
@@ -89,10 +103,16 @@ pub fn open_records(work: &Path) -> Vec<OpenRecord> {
             what: "full upgrade".into(),
             file: "autopilot-run.json / cutover-wizard-session.json".into(),
             detail: match open {
-                OpenUpgrade::Automatic(root) | OpenUpgrade::Wizard(root) => format!("open for {}", root.display()),
+                OpenUpgrade::Automatic(root) | OpenUpgrade::Wizard(root) => {
+                    format!("open for {}", root.display())
+                }
             },
         }),
-        Err(e) => out.push(OpenRecord { what: "full upgrade".into(), file: "autopilot-run.json / cutover-wizard-session.json".into(), detail: format!("can't be read: {e}") }),
+        Err(e) => out.push(OpenRecord {
+            what: "full upgrade".into(),
+            file: "autopilot-run.json / cutover-wizard-session.json".into(),
+            detail: format!("can't be read: {e}"),
+        }),
     }
     out
 }
@@ -179,22 +199,25 @@ pub fn open_full_upgrade(work: &Path) -> Result<Option<OpenUpgrade>> {
                 | CutoverState::NeedsRollback
                 | CutoverState::Interrupted
                 | CutoverState::SiteRegressions => true,
-                CutoverState::Completed => c.finalized_at.is_none()
-                    || !crate::cutover_wizard::load_session(work).is_some_and(|s| {
-                        s.production_root == run.inputs.production_root
-                            && s.rollback_root == run.inputs.rollback_root
-                            && s.accepted_at.is_some()
-                    }),
+                CutoverState::Completed => {
+                    c.finalized_at.is_none()
+                        || !crate::cutover_wizard::load_session(work).is_some_and(|s| {
+                            s.production_root == run.inputs.production_root
+                                && s.rollback_root == run.inputs.rollback_root
+                                && s.accepted_at.is_some()
+                        })
+                }
                 CutoverState::Failed | CutoverState::Cancelled | CutoverState::RolledBack => false,
             };
             if open {
-                return Ok(Some(OpenUpgrade::Automatic(run.inputs.production_root.clone())));
+                return Ok(Some(OpenUpgrade::Automatic(
+                    run.inputs.production_root.clone(),
+                )));
             }
         }
     }
     if let Some(session) = crate::cutover_wizard::checked_session(work)? {
-        if crate::cutover_wizard::recovery_pending(&session)?
-        {
+        if crate::cutover_wizard::recovery_pending(&session)? {
             return Ok(Some(OpenUpgrade::Wizard(session.production_root)));
         }
     }
@@ -207,7 +230,9 @@ pub(crate) fn archive_history(work: &Path, path: &Path) -> Result<()> {
     match std::fs::read(path) {
         Ok(bytes) => {
             let name = path.file_name().unwrap_or_default().to_string_lossy();
-            let archive = work.join("reports").join(format!("{name}-{:032x}.json", rand::random::<u128>()));
+            let archive = work
+                .join("reports")
+                .join(format!("{name}-{:032x}.json", rand::random::<u128>()));
             crate::safety_io::atomic_write(&archive, &bytes)?;
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -250,7 +275,12 @@ pub fn confirm_typed_root(typed: &str, root: &Path) -> Result<()> {
 /// Deleting a retained copy at finalize ends the rollback window: the
 /// folder typed again and, on a real install, the same production-write
 /// authorization as the switch. A genuine test instance needs none.
-pub fn authorize_retained_delete(root: &Path, typed: Option<&str>, allow: bool, what: &str) -> Result<()> {
+pub fn authorize_retained_delete(
+    root: &Path,
+    typed: Option<&str>,
+    allow: bool,
+    what: &str,
+) -> Result<()> {
     let typed = typed.ok_or_else(|| {
         MigrateError::GateBlocked(format!(
             "deleting the previous {what} ends the rollback window; type the XAMPP folder again to confirm"
@@ -286,17 +316,29 @@ pub struct SetAside {
 /// finalize closes its journal, so a delete that stops part-way leaves a
 /// folder that's plainly scrap, not a half copy a rollback would use.
 pub fn set_aside_for_deletion(dir: &Path) -> Result<SetAside> {
-    let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let doomed = dir.with_file_name(format!("{DELETING_PREFIX}{name}-{:016x}", rand::random::<u64>()));
+    let name = dir
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let doomed = dir.with_file_name(format!(
+        "{DELETING_PREFIX}{name}-{:016x}",
+        rand::random::<u64>()
+    ));
     rename_with_retry(dir, &doomed, SET_ASIDE_TIMEOUT)?;
-    Ok(SetAside { original: dir.to_owned(), doomed })
+    Ok(SetAside {
+        original: dir.to_owned(),
+        doomed,
+    })
 }
 
 /// Finalize's last step: `close` archives or removes the journal, then the
 /// set-aside folder is deleted. If `close` fails the folder goes back under
 /// its own name first, so the journal that's still open points at a whole
 /// copy again and a rollback can use it.
-pub fn close_then_delete(set_aside: Option<SetAside>, close: impl FnOnce() -> Result<()>) -> Result<()> {
+pub fn close_then_delete(
+    set_aside: Option<SetAside>,
+    close: impl FnOnce() -> Result<()>,
+) -> Result<()> {
     if let Err(e) = close() {
         if let Some(s) = set_aside {
             if let Err(back) = rename_with_retry(&s.doomed, &s.original, SET_ASIDE_TIMEOUT) {
@@ -397,8 +439,10 @@ fn still_in_use(path: &Path, timeout: Duration, e: std::io::Error) -> MigrateErr
 }
 
 fn is_lock_error(e: &std::io::Error) -> bool {
-    matches!(e.kind(), std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::WouldBlock)
-        || (cfg!(windows) && matches!(e.raw_os_error(), Some(32) | Some(33)))
+    matches!(
+        e.kind(),
+        std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::WouldBlock
+    ) || (cfg!(windows) && matches!(e.raw_os_error(), Some(32) | Some(33)))
 }
 
 /// `remove_file`, waiting out antivirus or the indexer holding the file.
@@ -455,26 +499,55 @@ mod tests {
 
     #[test]
     fn incoming_copies_left_by_a_failed_switch_are_reported() {
-        let root = std::env::temp_dir().join(format!("xampp-incoming-left-{:016x}", rand::random::<u64>()));
+        let root = std::env::temp_dir().join(format!(
+            "xampp-incoming-left-{:016x}",
+            rand::random::<u64>()
+        ));
         std::fs::create_dir_all(root.join("php")).unwrap();
         assert_eq!(leftover_warning(&root), None);
         std::fs::create_dir_all(root.join("php-incoming-8.3.30")).unwrap();
         let warning = leftover_warning(&root).unwrap();
-        assert!(warning.contains("php-incoming-8.3.30") && warning.contains("didn't finish"), "{warning}");
+        assert!(
+            warning.contains("php-incoming-8.3.30") && warning.contains("didn't finish"),
+            "{warning}"
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
     fn open_records_are_found_from_the_work_folder_alone() {
-        let work = std::env::temp_dir().join(format!("xampp-open-records-{:016x}", rand::random::<u64>()));
+        let work =
+            std::env::temp_dir().join(format!("xampp-open-records-{:016x}", rand::random::<u64>()));
         std::fs::create_dir_all(&work).unwrap();
         assert!(open_records(&work).is_empty());
-        std::fs::write(work.join(Component::TablespaceRepair.journal_file()), br#"{"step":"files_out"}"#).unwrap();
-        std::fs::write(work.join(Component::Php.journal_file()), br#"{"step":"rolled_back"}"#).unwrap();
-        std::fs::write(work.join(Component::PhpMyAdmin.journal_file()), b"{truncated").unwrap();
+        std::fs::write(
+            work.join(Component::TablespaceRepair.journal_file()),
+            br#"{"step":"files_out"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            work.join(Component::Php.journal_file()),
+            br#"{"step":"rolled_back"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            work.join(Component::PhpMyAdmin.journal_file()),
+            b"{truncated",
+        )
+        .unwrap();
         let records = open_records(&work);
-        let shown: Vec<(&str, &str)> = records.iter().map(|r| (r.what.as_str(), r.detail.as_str())).collect();
-        assert_eq!(shown, [("phpMyAdmin update", "damaged"), ("MariaDB tablespace repair", "files_out")], "a closed PHP journal isn't listed");
+        let shown: Vec<(&str, &str)> = records
+            .iter()
+            .map(|r| (r.what.as_str(), r.detail.as_str()))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("phpMyAdmin update", "damaged"),
+                ("MariaDB tablespace repair", "files_out")
+            ],
+            "a closed PHP journal isn't listed"
+        );
         std::fs::remove_dir_all(work).unwrap();
     }
 
@@ -497,10 +570,17 @@ mod tests {
 
     #[test]
     fn deleting_a_real_installs_retained_copy_needs_the_folder_and_authorization() {
-        let root = std::env::temp_dir().join(format!("xampp-retained-delete-{:016x}", rand::random::<u64>()));
+        let root = std::env::temp_dir().join(format!(
+            "xampp-retained-delete-{:016x}",
+            rand::random::<u64>()
+        ));
         std::fs::create_dir_all(&root).unwrap();
         let typed = root.to_string_lossy().into_owned();
-        let refused = |typed: Option<&str>, allow| authorize_retained_delete(&root, typed, allow, "PHP").unwrap_err().to_string();
+        let refused = |typed: Option<&str>, allow| {
+            authorize_retained_delete(&root, typed, allow, "PHP")
+                .unwrap_err()
+                .to_string()
+        };
         assert!(refused(None, true).contains("type the XAMPP folder"));
         assert!(refused(Some("C:\\elsewhere"), true).contains("doesn't match"));
         assert!(refused(Some(&typed), false).contains("production-write authorization"));
@@ -510,7 +590,8 @@ mod tests {
 
     #[test]
     fn a_journal_that_wont_close_gets_its_previous_folder_back() {
-        let root = std::env::temp_dir().join(format!("xampp-set-aside-{:016x}", rand::random::<u64>()));
+        let root =
+            std::env::temp_dir().join(format!("xampp-set-aside-{:016x}", rand::random::<u64>()));
         let previous = root.join("php-previous-8.2.12");
         std::fs::create_dir_all(&previous).unwrap();
         std::fs::write(previous.join("php.exe"), "old PHP").unwrap();
@@ -518,15 +599,23 @@ mod tests {
         let set_aside = set_aside_for_deletion(&previous).unwrap();
         assert!(!previous.exists());
         assert_eq!(leftover_dirs(&root).len(), 1);
-        let failed = close_then_delete(Some(set_aside), || Err(MigrateError::Other("journal held".into())));
+        let failed = close_then_delete(Some(set_aside), || {
+            Err(MigrateError::Other("journal held".into()))
+        });
         assert!(failed.unwrap_err().to_string().contains("journal held"));
-        assert_eq!(std::fs::read_to_string(previous.join("php.exe")).unwrap(), "old PHP");
+        assert_eq!(
+            std::fs::read_to_string(previous.join("php.exe")).unwrap(),
+            "old PHP"
+        );
         assert!(leftover_dirs(&root).is_empty());
 
         let set_aside = set_aside_for_deletion(&previous).unwrap();
         close_then_delete(Some(set_aside), || Ok(())).unwrap();
         assert!(!previous.exists());
-        assert!(leftover_dirs(&root).is_empty(), "the set-aside folder was deleted");
+        assert!(
+            leftover_dirs(&root).is_empty(),
+            "the set-aside folder was deleted"
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -554,11 +643,16 @@ mod lock_retry_tests {
 
     #[test]
     fn copy_and_remove_wait_out_a_scanner_holding_the_file() {
-        let dir = std::env::temp_dir().join(format!("xampp-lock-retry-{:016x}", rand::random::<u64>()));
+        let dir =
+            std::env::temp_dir().join(format!("xampp-lock-retry-{:016x}", rand::random::<u64>()));
         std::fs::create_dir_all(&dir).unwrap();
         let (file, copy) = (dir.join("t.ibd"), dir.join("t.copy"));
         std::fs::write(&file, b"tablespace").unwrap();
-        let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(&file).unwrap();
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&file)
+            .unwrap();
         let release = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(300));
             drop(held);
@@ -567,7 +661,11 @@ mod lock_retry_tests {
         release.join().unwrap();
         assert_eq!(std::fs::read(&copy).unwrap(), b"tablespace");
 
-        let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(&file).unwrap();
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&file)
+            .unwrap();
         let release = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(300));
             drop(held);
@@ -580,10 +678,19 @@ mod lock_retry_tests {
         let folder = dir.join("php");
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join("php.exe"), b"x").unwrap();
-        let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(folder.join("php.exe")).unwrap();
-        let refused = rename_with_retry(&folder, &dir.join("php-old"), Duration::from_millis(300)).unwrap_err().to_string();
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(folder.join("php.exe"))
+            .unwrap();
+        let refused = rename_with_retry(&folder, &dir.join("php-old"), Duration::from_millis(300))
+            .unwrap_err()
+            .to_string();
         drop(held);
-        assert!(refused.contains("still in use") && refused.contains("command prompt"), "{refused}");
+        assert!(
+            refused.contains("still in use") && refused.contains("command prompt"),
+            "{refused}"
+        );
         assert!(folder.exists());
         std::fs::remove_dir_all(dir).unwrap();
     }

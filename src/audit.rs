@@ -18,18 +18,34 @@ pub fn run_audit_with_password(
 ) -> std::io::Result<AuditReport> {
     let layout = WorkspaceLayout::new(work_root.to_path_buf());
 
-    let install = discover_with_password(xampp_root, db_password).map_err(|e| std::io::Error::new(std::io::ErrorKind::NotFound, e.to_string()))?;
+    let install = discover_with_password(xampp_root, db_password)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::NotFound, e.to_string()))?;
     crate::safety_io::separate(&install.root, work_root)?;
     let mut findings = Vec::new();
     let mut workflow = WorkflowStatus::new();
     if let Ok(staged) = std::fs::read_dir(&layout.staged) {
         for entry in staged.flatten().filter(|e| e.path().is_dir()) {
-            if let Some(message) = crate::phpmyadmin_update::inventory::downgrade_warning(&install.root, &entry.path().join("xampp")) {
-                findings.push(Finding { severity: FindingSeverity::Warn, area: "phpmyadmin".into(), message });
+            if let Some(message) = crate::phpmyadmin_update::inventory::downgrade_warning(
+                &install.root,
+                &entry.path().join("xampp"),
+            ) {
+                findings.push(Finding {
+                    severity: FindingSeverity::Warn,
+                    area: "phpmyadmin".into(),
+                    message,
+                });
             }
-            if let Some(message) = crate::mariadb_update::downgrade_blocker(&install.root, &entry.path().join("xampp")) {
-                findings.push(Finding { severity: FindingSeverity::Blocker, area: "mysql".into(), message });
-                workflow.blockers.push("Staged MariaDB is older than the installed one".into());
+            if let Some(message) =
+                crate::mariadb_update::downgrade_blocker(&install.root, &entry.path().join("xampp"))
+            {
+                findings.push(Finding {
+                    severity: FindingSeverity::Blocker,
+                    area: "mysql".into(),
+                    message,
+                });
+                workflow
+                    .blockers
+                    .push("Staged MariaDB is older than the installed one".into());
             }
         }
     }
@@ -75,7 +91,9 @@ pub fn run_audit_with_password(
             area: "mysql".into(),
             message: "mysqld.exe not found".into(),
         });
-        workflow.blockers.push("MariaDB/MySQL binary missing".into());
+        workflow
+            .blockers
+            .push("MariaDB/MySQL binary missing".into());
     }
 
     // A warning only: someone moving to a new server may not care, and the
@@ -85,13 +103,19 @@ pub fn run_audit_with_password(
         .as_ref()
         .and_then(|p| crate::php_update::PhpVersion::from_php_v(&p.version_hint))
         .and_then(|v| {
-            crate::php_update::support::security_note(&v, work_root, chrono::Local::now().date_naive())
+            crate::php_update::support::security_note(
+                &v,
+                work_root,
+                chrono::Local::now().date_naive(),
+            )
         })
     {
         findings.push(Finding {
             severity: FindingSeverity::Warn,
             area: "php".into(),
-            message: format!("{note} Use Update PHP only to install a fixed PHP without a full upgrade."),
+            message: format!(
+                "{note} Use Update PHP only to install a fixed PHP without a full upgrade."
+            ),
         });
     }
 
@@ -100,12 +124,18 @@ pub fn run_audit_with_password(
     if let Some(note) = install
         .mysql
         .as_ref()
-        .and_then(|m| match crate::mariadb_update::parse_banner(&m.version_hint)? {
-            crate::mariadb_update::ServerBanner::MariaDb { version } => Some(version),
-            crate::mariadb_update::ServerBanner::MySql { .. } => None,
-        })
+        .and_then(
+            |m| match crate::mariadb_update::parse_banner(&m.version_hint)? {
+                crate::mariadb_update::ServerBanner::MariaDb { version } => Some(version),
+                crate::mariadb_update::ServerBanner::MySql { .. } => None,
+            },
+        )
         .and_then(|v| {
-            crate::mariadb_update::support::support_note(&v, work_root, chrono::Local::now().date_naive())
+            crate::mariadb_update::support::support_note(
+                &v,
+                work_root,
+                chrono::Local::now().date_naive(),
+            )
         })
     {
         findings.push(Finding {
@@ -153,7 +183,9 @@ pub fn run_audit_with_password(
         findings.push(Finding {
             severity: FindingSeverity::Warn,
             area: "database".into(),
-            message: "No user databases listed (server down or set XAMPP_TOOLBOX_DB_PASSWORD for root)".into(),
+            message:
+                "No user databases listed (server down or set XAMPP_TOOLBOX_DB_PASSWORD for root)"
+                    .into(),
         });
     } else {
         findings.push(Finding {

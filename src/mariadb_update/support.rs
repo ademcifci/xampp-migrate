@@ -86,10 +86,19 @@ pub fn load_support(work_root: &Path) -> Vec<LineSupport> {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum SupportStatus {
-    EndOfLife { line: String, ended: NaiveDate },
-    Supported { line: String, end_of_life: NaiveDate, recorded: NaiveDate },
+    EndOfLife {
+        line: String,
+        ended: NaiveDate,
+    },
+    Supported {
+        line: String,
+        end_of_life: NaiveDate,
+        recorded: NaiveDate,
+    },
     /// Not in the table: a rolling/preview line, or newer than this build.
-    UnknownLine { line: String },
+    UnknownLine {
+        line: String,
+    },
 }
 
 impl SupportStatus {
@@ -109,14 +118,25 @@ pub fn assess(version: &MariaDbVersion, table: &[LineSupport], today: NaiveDate)
     let line = version.line();
     match table.iter().find(|e| e.line == line) {
         None => SupportStatus::UnknownLine { line },
-        Some(entry) if today > entry.end_of_life => SupportStatus::EndOfLife { line, ended: entry.end_of_life },
-        Some(entry) => SupportStatus::Supported { line, end_of_life: entry.end_of_life, recorded: entry.recorded },
+        Some(entry) if today > entry.end_of_life => SupportStatus::EndOfLife {
+            line,
+            ended: entry.end_of_life,
+        },
+        Some(entry) => SupportStatus::Supported {
+            line,
+            end_of_life: entry.end_of_life,
+            recorded: entry.recorded,
+        },
     }
 }
 
 /// One sentence for places that only flag the problem (the audit): `None` when
 /// the line is supported and not near its end.
-pub fn support_note(version: &MariaDbVersion, work_root: &Path, today: NaiveDate) -> Option<String> {
+pub fn support_note(
+    version: &MariaDbVersion,
+    work_root: &Path,
+    today: NaiveDate,
+) -> Option<String> {
     match assess(version, &load_support(work_root), today) {
         SupportStatus::EndOfLife { line, ended } => Some(format!(
             "MariaDB {version} is end of life: MariaDB {line} stopped getting security fixes on {ended}."
@@ -140,7 +160,11 @@ pub struct TargetLine {
 
 /// Supported lines newer than the installed one, oldest first. Downgrades and
 /// sideways moves to an older line are never offered.
-pub fn target_lines(installed: &MariaDbVersion, table: &[LineSupport], today: NaiveDate) -> Vec<TargetLine> {
+pub fn target_lines(
+    installed: &MariaDbVersion,
+    table: &[LineSupport],
+    today: NaiveDate,
+) -> Vec<TargetLine> {
     let key = |line: &str| -> Option<(u32, u32)> {
         let (major, minor) = line.split_once('.')?;
         Some((major.parse().ok()?, minor.parse().ok()?))
@@ -159,7 +183,11 @@ pub fn target_lines(installed: &MariaDbVersion, table: &[LineSupport], today: Na
         .map(|(i, (_, e))| TargetLine {
             line: e.line.clone(),
             end_of_life: e.end_of_life,
-            default: if has_default { e.line == DEFAULT_TARGET_LINE } else { i == 0 },
+            default: if has_default {
+                e.line == DEFAULT_TARGET_LINE
+            } else {
+                i == 0
+            },
             skips_lines: i > 0,
         })
         .collect()
@@ -180,18 +208,40 @@ mod tests {
     #[test]
     fn xampp_10_4_is_end_of_life() {
         let status = assess(&v("10.4.32"), &builtin_support(), today());
-        assert_eq!(status, SupportStatus::EndOfLife { line: "10.4".into(), ended: date(2024, 6, 18) });
-        assert!(support_note(&v("10.4.32"), Path::new("no-such-work-folder"), today()).unwrap().contains("end of life"));
+        assert_eq!(
+            status,
+            SupportStatus::EndOfLife {
+                line: "10.4".into(),
+                ended: date(2024, 6, 18)
+            }
+        );
+        assert!(
+            support_note(&v("10.4.32"), Path::new("no-such-work-folder"), today())
+                .unwrap()
+                .contains("end of life")
+        );
     }
 
     #[test]
     fn supported_unknown_and_ending_soon() {
         let table = builtin_support();
-        assert!(matches!(assess(&v("11.8.9"), &table, today()), SupportStatus::Supported { .. }));
-        assert!(matches!(assess(&v("13.0.1"), &table, today()), SupportStatus::UnknownLine { .. }));
+        assert!(matches!(
+            assess(&v("11.8.9"), &table, today()),
+            SupportStatus::Supported { .. }
+        ));
+        assert!(matches!(
+            assess(&v("13.0.1"), &table, today()),
+            SupportStatus::UnknownLine { .. }
+        ));
         let status = assess(&v("10.11.19"), &table, date(2027, 12, 1));
-        assert_eq!(status.end_of_life_soon(date(2027, 12, 1)), Some(date(2028, 2, 16)));
-        assert_eq!(assess(&v("10.11.19"), &table, today()).end_of_life_soon(today()), None);
+        assert_eq!(
+            status.end_of_life_soon(date(2027, 12, 1)),
+            Some(date(2028, 2, 16))
+        );
+        assert_eq!(
+            assess(&v("10.11.19"), &table, today()).end_of_life_soon(today()),
+            None
+        );
         assert!(support_note(&v("12.3.3"), Path::new("no-such-work-folder"), today()).is_none());
     }
 
@@ -199,18 +249,34 @@ mod tests {
     fn targets_are_newer_supported_lines_with_10_11_first_choice() {
         let targets = target_lines(&v("10.4.32"), &builtin_support(), today());
         let lines: Vec<_> = targets.iter().map(|t| t.line.as_str()).collect();
-        assert_eq!(lines, ["10.11", "11.4", "11.8", "12.3"], "10.6 ended in July 2026");
+        assert_eq!(
+            lines,
+            ["10.11", "11.4", "11.8", "12.3"],
+            "10.6 ended in July 2026"
+        );
         assert!(targets[0].default && !targets[0].skips_lines);
         assert!(targets[1..].iter().all(|t| !t.default && t.skips_lines));
         let from_11_4 = target_lines(&v("11.4.13"), &builtin_support(), today());
-        assert_eq!(from_11_4.iter().map(|t| t.line.as_str()).collect::<Vec<_>>(), ["11.8", "12.3"]);
-        assert!(from_11_4[0].default, "without 10.11 the nearest line is the default");
+        assert_eq!(
+            from_11_4
+                .iter()
+                .map(|t| t.line.as_str())
+                .collect::<Vec<_>>(),
+            ["11.8", "12.3"]
+        );
+        assert!(
+            from_11_4[0].default,
+            "without 10.11 the nearest line is the default"
+        );
         assert!(target_lines(&v("12.3.3"), &builtin_support(), today()).is_empty());
     }
 
     #[test]
     fn work_folder_override_replaces_a_line() {
-        let work = std::env::temp_dir().join(format!("xampp-toolbox-test-mariadb-support-{:016x}", rand::random::<u64>()));
+        let work = std::env::temp_dir().join(format!(
+            "xampp-toolbox-test-mariadb-support-{:016x}",
+            rand::random::<u64>()
+        ));
         std::fs::create_dir_all(&work).unwrap();
         std::fs::write(
             support_override_path(&work),
@@ -218,7 +284,14 @@ mod tests {
         )
         .unwrap();
         let table = load_support(&work);
-        assert_eq!(table.iter().find(|e| e.line == "10.11").unwrap().end_of_life, date(2028, 6, 1));
+        assert_eq!(
+            table
+                .iter()
+                .find(|e| e.line == "10.11")
+                .unwrap()
+                .end_of_life,
+            date(2028, 6, 1)
+        );
         assert_eq!(table.len(), builtin_support().len() + 1);
         assert_eq!(target_lines(&v("12.3.3"), &table, today()).len(), 1);
         let _ = std::fs::remove_dir_all(&work);

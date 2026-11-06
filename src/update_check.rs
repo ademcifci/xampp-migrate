@@ -8,7 +8,8 @@ use std::time::Duration;
 use crate::component_version::ComponentVersion;
 use crate::error::{MigrateError, Result};
 
-const LATEST_RELEASE_API: &str = "https://api.github.com/repos/ademcifci/xampp-migrate/releases/latest";
+const LATEST_RELEASE_API: &str =
+    "https://api.github.com/repos/ademcifci/xampp-migrate/releases/latest";
 /// Release pages the app will open; anything else in the reply is ignored.
 const RELEASE_PAGE_PREFIX: &str = "https://github.com/ademcifci/xampp-migrate/releases/";
 
@@ -33,18 +34,32 @@ fn version_of(tag: &str) -> Option<ComponentVersion> {
 }
 
 fn compare(current: &str, body: &[u8]) -> Result<UpdateCheck> {
-    let release: LatestRelease = serde_json::from_slice(body)
-        .map_err(|_| MigrateError::Other("GitHub's reply about the latest release couldn't be read".into()))?;
-    let latest = version_of(&release.tag_name).ok_or_else(|| {
-        MigrateError::Other(format!("the latest release is tagged {:?}, which isn't a version number", release.tag_name))
+    let release: LatestRelease = serde_json::from_slice(body).map_err(|_| {
+        MigrateError::Other("GitHub's reply about the latest release couldn't be read".into())
     })?;
-    let running = version_of(current)
-        .ok_or_else(|| MigrateError::Other(format!("this build's version {current:?} isn't a version number")))?;
+    let latest = version_of(&release.tag_name).ok_or_else(|| {
+        MigrateError::Other(format!(
+            "the latest release is tagged {:?}, which isn't a version number",
+            release.tag_name
+        ))
+    })?;
+    let running = version_of(current).ok_or_else(|| {
+        MigrateError::Other(format!(
+            "this build's version {current:?} isn't a version number"
+        ))
+    })?;
     Ok(UpdateCheck {
         current: current.to_owned(),
-        latest: release.tag_name.trim().trim_start_matches(['v', 'V']).to_owned(),
+        latest: release
+            .tag_name
+            .trim()
+            .trim_start_matches(['v', 'V'])
+            .to_owned(),
         newer_available: latest > running,
-        release_url: release.html_url.starts_with(RELEASE_PAGE_PREFIX).then_some(release.html_url),
+        release_url: release
+            .html_url
+            .starts_with(RELEASE_PAGE_PREFIX)
+            .then_some(release.html_url),
     })
 }
 
@@ -60,14 +75,26 @@ pub fn check(current: &str) -> Result<UpdateCheck> {
         .get(LATEST_RELEASE_API)
         .header("Accept", "application/vnd.github+json")
         .send()
-        .map_err(|e| MigrateError::Other(format!("couldn't reach GitHub to check for updates: {e}")))?;
+        .map_err(|e| {
+            MigrateError::Other(format!("couldn't reach GitHub to check for updates: {e}"))
+        })?;
     if response.status() == reqwest::StatusCode::NOT_FOUND {
-        return Err(MigrateError::Other("no published XAMPP Toolbox release was found on GitHub".into()));
+        return Err(MigrateError::Other(
+            "no published XAMPP Toolbox release was found on GitHub".into(),
+        ));
     }
     if !response.status().is_success() {
-        return Err(MigrateError::Other(format!("GitHub answered HTTP {} to the update check", response.status().as_u16())));
+        return Err(MigrateError::Other(format!(
+            "GitHub answered HTTP {} to the update check",
+            response.status().as_u16()
+        )));
     }
-    compare(current, &response.bytes().map_err(|e| MigrateError::Other(e.to_string()))?)
+    compare(
+        current,
+        &response
+            .bytes()
+            .map_err(|e| MigrateError::Other(e.to_string()))?,
+    )
 }
 
 #[cfg(test)]
@@ -85,11 +112,28 @@ mod tests {
         assert!(newer.newer_available);
         assert_eq!(newer.latest, "0.12.0");
         assert_eq!(newer.release_url.as_deref(), Some(page.as_str()));
-        assert!(!compare("0.11.0", &reply("0.11.0", &page)).unwrap().newer_available);
-        assert!(!compare("0.12.1", &reply("v0.12.0", &page)).unwrap().newer_available);
+        assert!(
+            !compare("0.11.0", &reply("0.11.0", &page))
+                .unwrap()
+                .newer_available
+        );
+        assert!(
+            !compare("0.12.1", &reply("v0.12.0", &page))
+                .unwrap()
+                .newer_available
+        );
         // Numeric, not text, order.
-        assert!(compare("0.9.0", &reply("v0.10.0", &page)).unwrap().newer_available);
-        assert_eq!(compare("0.11.0", &reply("v0.12.0", "https://evil.example/x")).unwrap().release_url, None);
+        assert!(
+            compare("0.9.0", &reply("v0.10.0", &page))
+                .unwrap()
+                .newer_available
+        );
+        assert_eq!(
+            compare("0.11.0", &reply("v0.12.0", "https://evil.example/x"))
+                .unwrap()
+                .release_url,
+            None
+        );
     }
 
     #[test]

@@ -6,18 +6,42 @@ struct Fixture(PathBuf);
 
 #[test]
 fn phpmyadmin_new_storage_mutations_refuse_pending_full_upgrades_before_preparation_or_sql() {
-    use xampp_toolbox::{autopilot::*, cutover_wizard::*, phpmyadmin_update::{schema, storage_repair}};
-    for state in ["wizard", "marker", "running", "needs_rollback", "interrupted", "site_regressions", "completed"] {
+    use xampp_toolbox::{
+        autopilot::*,
+        cutover_wizard::*,
+        phpmyadmin_update::{schema, storage_repair},
+    };
+    for state in [
+        "wizard",
+        "marker",
+        "running",
+        "needs_rollback",
+        "interrupted",
+        "site_regressions",
+        "completed",
+    ] {
         let f = Fixture::new();
         let root = f.0.join("xampp");
         let work = f.0.join("work");
         let old = f.0.join("old");
         std::fs::create_dir_all(&root).unwrap();
-        let mut session = start_session(work.clone(), root.clone(), "8.2.12".into(), old.clone(), false).unwrap();
+        let mut session = start_session(
+            work.clone(),
+            root.clone(),
+            "8.2.12".into(),
+            old.clone(),
+            false,
+        )
+        .unwrap();
         if state == "marker" {
             std::fs::rename(&root, &old).unwrap();
             std::fs::create_dir(&root).unwrap();
-            safety_io::atomic_write(&work.join("cutover-wizard/promote-incomplete.json"), &serde_json::to_vec(&serde_json::json!({"schema_version":1,"session":session})).unwrap()).unwrap();
+            safety_io::atomic_write(
+                &work.join("cutover-wizard/promote-incomplete.json"),
+                &serde_json::to_vec(&serde_json::json!({"schema_version":1,"session":session}))
+                    .unwrap(),
+            )
+            .unwrap();
         } else {
             session.promote_live_completed = true;
             save_session(&mut session).unwrap();
@@ -34,10 +58,30 @@ fn phpmyadmin_new_storage_mutations_refuse_pending_full_upgrades_before_preparat
             safety_io::atomic_write(&run_path(&work), &serde_json::to_vec(&run).unwrap()).unwrap();
         }
         let typed = root.to_string_lossy();
-        let error = schema::create_missing(&root, &work, "5.2.3", &typed, true, None).err().unwrap().to_string();
-        assert!(error.contains("full upgrade") || error.contains("cutover wizard"), "{state}: {error}");
-        let error = storage_repair::repair(storage_repair::Options { root: &root, work: &work, version: "5.2.3", typed_path: &typed, approved: true, allow_offline_repair: true, password: "fixture" }).err().unwrap().to_string();
-        assert!(error.contains("full upgrade") || error.contains("cutover wizard"), "{state}: {error}");
+        let error = schema::create_missing(&root, &work, "5.2.3", &typed, true, None)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(
+            error.contains("full upgrade") || error.contains("cutover wizard"),
+            "{state}: {error}"
+        );
+        let error = storage_repair::repair(storage_repair::Options {
+            root: &root,
+            work: &work,
+            version: "5.2.3",
+            typed_path: &typed,
+            approved: true,
+            allow_offline_repair: true,
+            password: "fixture",
+        })
+        .err()
+        .unwrap()
+        .to_string();
+        assert!(
+            error.contains("full upgrade") || error.contains("cutover wizard"),
+            "{state}: {error}"
+        );
         assert!(!work.join(storage_repair::JOURNAL).exists());
     }
 }
@@ -67,20 +111,37 @@ fn independent_changes_refuse_disk_recovery_evidence_and_unreadable_sessions() {
         let work = f.0.join("work");
         let rollback = f.0.join("old");
         std::fs::create_dir_all(&root).unwrap();
-        let session = start_session(work.clone(), root.clone(), "8.2.12".into(), rollback.clone(), false).unwrap();
+        let session = start_session(
+            work.clone(),
+            root.clone(),
+            "8.2.12".into(),
+            rollback.clone(),
+            false,
+        )
+        .unwrap();
         let journal_dir = work.join("cutover-wizard");
         std::fs::create_dir_all(&journal_dir).unwrap();
         match kind {
             "promotion" | "stale" => {
-                if kind == "promotion" { std::fs::rename(&root, &rollback).unwrap(); }
-                std::fs::write(journal_dir.join("promote-incomplete.json"), serde_json::to_vec(&serde_json::json!({"schema_version":1,"session":session})).unwrap()).unwrap();
+                if kind == "promotion" {
+                    std::fs::rename(&root, &rollback).unwrap();
+                }
+                std::fs::write(
+                    journal_dir.join("promote-incomplete.json"),
+                    serde_json::to_vec(&serde_json::json!({"schema_version":1,"session":session}))
+                        .unwrap(),
+                )
+                .unwrap();
             }
             "rollback" => {
                 std::fs::write(journal_dir.join("rollback-recovery.json"), serde_json::to_vec(&serde_json::json!({"schema_version":1,"session":session,"displaced":f.0.join("displaced"),"original_directory_id":"fixture","restored":false})).unwrap()).unwrap();
             }
-            "corrupt" => { std::fs::write(session_path(&work), b"broken").unwrap(); }
+            "corrupt" => {
+                std::fs::write(session_path(&work), b"broken").unwrap();
+            }
             _ => {
-                let mut value = serde_json::to_value(session).unwrap(); value["schema_version"] = serde_json::json!(99);
+                let mut value = serde_json::to_value(session).unwrap();
+                value["schema_version"] = serde_json::json!(99);
                 std::fs::write(session_path(&work), serde_json::to_vec(&value).unwrap()).unwrap();
             }
         }
@@ -88,9 +149,17 @@ fn independent_changes_refuse_disk_recovery_evidence_and_unreadable_sessions() {
             assert!(ensure_no_full_upgrade_open(&work).is_ok());
             start_session(work.clone(), root, "8.2.12".into(), rollback, false).unwrap();
             assert!(!journal_dir.join("promote-incomplete.json").exists());
-            assert!(std::fs::read_dir(work.join("reports")).unwrap().any(|e| e.unwrap().file_name().to_string_lossy().starts_with("cutover-wizard-session.json-")));
+            assert!(std::fs::read_dir(work.join("reports")).unwrap().any(|e| e
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with("cutover-wizard-session.json-")));
+        } else {
+            assert!(
+                ensure_no_full_upgrade_open(&work).is_err(),
+                "{kind} was ignored"
+            );
         }
-        else { assert!(ensure_no_full_upgrade_open(&work).is_err(), "{kind} was ignored"); }
     }
 }
 
@@ -224,9 +293,19 @@ fn ambiguous_endpoint_config_fails_closed_and_ipv6_stays_ipv6() {
     let f = Fixture::new();
     let path = f.0.join("mysql/bin/my.ini");
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    for config in ["!include other.ini\n", "[mysqld]\nport=not-a-port\n", "[mysqld]\nbind-address=database.example\n", "[mysqld]\nport=3306\n[mariadb-10.4]\nport=3399\n"] {
+    for config in [
+        "!include other.ini\n",
+        "[mysqld]\nport=not-a-port\n",
+        "[mysqld]\nbind-address=database.example\n",
+        "[mysqld]\nport=3306\n[mariadb-10.4]\nport=3399\n",
+    ] {
         std::fs::write(&path, config).unwrap();
-        assert!(xampp_toolbox::production_endpoints::configure_client(&mut std::process::Command::new("mysql.exe"), &f.0, None).is_err());
+        assert!(xampp_toolbox::production_endpoints::configure_client(
+            &mut std::process::Command::new("mysql.exe"),
+            &f.0,
+            None
+        )
+        .is_err());
     }
     std::fs::write(path, "[mysqld]\nport=3399\nbind-address=::\n").unwrap();
     let mut command = std::process::Command::new("mysql.exe");

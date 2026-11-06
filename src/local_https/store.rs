@@ -66,7 +66,15 @@ mod imp {
         };
         let wide: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
         // SAFETY: `wide` is NUL-terminated and outlives the call.
-        let handle = unsafe { CertOpenStore(CERT_STORE_PROV_SYSTEM_W, 0, 0, location | flags, wide.as_ptr().cast()) };
+        let handle = unsafe {
+            CertOpenStore(
+                CERT_STORE_PROV_SYSTEM_W,
+                0,
+                0,
+                location | flags,
+                wide.as_ptr().cast(),
+            )
+        };
         if handle.is_null() {
             let e = std::io::Error::last_os_error();
             return Err(MigrateError::Other(match scope {
@@ -100,7 +108,9 @@ mod imp {
                 // SAFETY: duplicate before the enumeration would free it;
                 // freeing `ctx` ends the enumeration.
                 let dup = unsafe { CertDuplicateCertificateContext(ctx) };
-                unsafe { windows_sys::Win32::Security::Cryptography::CertFreeCertificateContext(ctx) };
+                unsafe {
+                    windows_sys::Win32::Security::Cryptography::CertFreeCertificateContext(ctx)
+                };
                 return Some(dup);
             }
         }
@@ -122,11 +132,13 @@ mod imp {
         if ok == 0 {
             let e = std::io::Error::last_os_error();
             // ERROR_CANCELLED: the person said No in Windows' dialog.
-            return Err(MigrateError::GateBlocked(if e.raw_os_error() == Some(1223) {
-                "Windows asked whether to trust the certificate and the answer was No".into()
-            } else {
-                format!("couldn't add the certificate to the {name} store: {e}")
-            }));
+            return Err(MigrateError::GateBlocked(
+                if e.raw_os_error() == Some(1223) {
+                    "Windows asked whether to trust the certificate and the answer was No".into()
+                } else {
+                    format!("couldn't add the certificate to the {name} store: {e}")
+                },
+            ));
         }
         Ok(())
     }
@@ -137,7 +149,9 @@ mod imp {
         Ok(match find(&store, der) {
             Some(ctx) => {
                 // SAFETY: a duplicated context from `find`.
-                unsafe { windows_sys::Win32::Security::Cryptography::CertFreeCertificateContext(ctx) };
+                unsafe {
+                    windows_sys::Win32::Security::Cryptography::CertFreeCertificateContext(ctx)
+                };
                 true
             }
             None => false,
@@ -170,11 +184,13 @@ mod imp {
         // SAFETY: a context from `find`; the call frees it either way.
         if unsafe { CertDeleteCertificateFromStore(ctx) } == 0 {
             let e = std::io::Error::last_os_error();
-            return Err(MigrateError::GateBlocked(if e.raw_os_error() == Some(1223) {
-                "Windows asked whether to remove the certificate and the answer was No".into()
-            } else {
-                format!("couldn't remove the certificate from the {name} store: {e}")
-            }));
+            return Err(MigrateError::GateBlocked(
+                if e.raw_os_error() == Some(1223) {
+                    "Windows asked whether to remove the certificate and the answer was No".into()
+                } else {
+                    format!("couldn't remove the certificate from the {name} store: {e}")
+                },
+            ));
         }
         Ok(true)
     }
@@ -184,10 +200,14 @@ mod imp {
 mod imp {
     use super::*;
     pub fn add(_: TrustScope, _: &str, _: &[u8]) -> Result<()> {
-        Err(MigrateError::Other("certificate stores are Windows only".into()))
+        Err(MigrateError::Other(
+            "certificate stores are Windows only".into(),
+        ))
     }
     pub fn contains(_: TrustScope, _: &str, _: &[u8]) -> Result<bool> {
-        Err(MigrateError::Other("certificate stores are Windows only".into()))
+        Err(MigrateError::Other(
+            "certificate stores are Windows only".into(),
+        ))
     }
     pub fn remove(_: TrustScope, _: &str, _: &[u8]) -> Result<bool> {
         Ok(false)
@@ -214,7 +234,10 @@ mod tests {
         add(TrustScope::CurrentUser, TEST_STORE, der).unwrap();
         assert!(remove(TrustScope::CurrentUser, TEST_STORE, der).unwrap());
         assert!(!contains(TrustScope::CurrentUser, TEST_STORE, der).unwrap());
-        assert!(!remove(TrustScope::CurrentUser, TEST_STORE, der).unwrap(), "already gone");
+        assert!(
+            !remove(TrustScope::CurrentUser, TEST_STORE, der).unwrap(),
+            "already gone"
+        );
         imp::delete_current_user_store(TEST_STORE);
     }
 }

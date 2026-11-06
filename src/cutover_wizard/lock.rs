@@ -37,7 +37,13 @@ fn acquire_session_lock_with_timeout(
     timeout: Duration,
     poll_interval: Duration,
 ) -> Result<SessionLock> {
-    acquire_lock_file(work_root, LOCK_FILE, "a wizard step", timeout, poll_interval)
+    acquire_lock_file(
+        work_root,
+        LOCK_FILE,
+        "a wizard step",
+        timeout,
+        poll_interval,
+    )
 }
 
 /// Same lock mechanics (create-new file holding our PID, stale-PID
@@ -58,7 +64,10 @@ pub(crate) fn acquire_lock_file(
         match OpenOptions::new().write(true).create_new(true).open(&path) {
             Ok(mut f) => {
                 write!(f, "{}", std::process::id())?;
-                return Ok(SessionLock { path, _operation: operation });
+                return Ok(SessionLock {
+                    path,
+                    _operation: operation,
+                });
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                 // A lock left behind by a crashed process (its Drop never
@@ -134,8 +143,12 @@ fn lock_is_stale(path: &Path) -> bool {
 /// process counts as not running; anything else may still be the holder.
 #[cfg(windows)]
 pub(crate) fn pid_is_running(pid: u32) -> bool {
-    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_INVALID_PARAMETER, STILL_ACTIVE};
-    use windows_sys::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, GetLastError, ERROR_INVALID_PARAMETER, STILL_ACTIVE,
+    };
+    use windows_sys::Win32::System::Threading::{
+        GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
     // SAFETY: query-only access; the handle is closed on every path and
     // `code` outlives the call.
     unsafe {
@@ -197,7 +210,10 @@ mod tests {
             Duration::from_millis(30),
         )
         .expect_err("should time out while the first lock is held");
-        assert!(err.to_string().contains("another xampp-toolbox process"), "{err}");
+        assert!(
+            err.to_string().contains("another xampp-toolbox process"),
+            "{err}"
+        );
         let _ = std::fs::remove_dir_all(&work_root);
     }
 

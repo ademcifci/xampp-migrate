@@ -154,13 +154,28 @@ pub(crate) fn managed_preloads(text: &str, root: &Path) -> Result<Vec<String>> {
     let (mut explicit, mut legacy) = (false, false);
     for line in text.lines() {
         let trimmed = line.trim();
-        if trimmed == BEGIN { explicit = true; continue; }
-        if trimmed == END { explicit = false; continue; }
-        if trimmed == LEGACY { legacy = true; continue; }
+        if trimmed == BEGIN {
+            explicit = true;
+            continue;
+        }
+        if trimmed == END {
+            explicit = false;
+            continue;
+        }
+        if trimmed == LEGACY {
+            legacy = true;
+            continue;
+        }
         let dll = php_dll(line, root);
         let managed = explicit
-            || (legacy && dll.as_ref().is_some_and(|d| !CORE.contains(&d.to_ascii_lowercase().as_str())));
-        if !managed { legacy = false; continue; }
+            || (legacy
+                && dll
+                    .as_ref()
+                    .is_some_and(|d| !CORE.contains(&d.to_ascii_lowercase().as_str())));
+        if !managed {
+            legacy = false;
+            continue;
+        }
         if let Some(dll) = dll.filter(|d| !out.iter().any(|o| o.eq_ignore_ascii_case(d))) {
             out.push(dll);
         }
@@ -258,13 +273,25 @@ mod tests {
         let root = Path::new("C:/fixture");
         let before = format!("{LEGACY}\r\nLoadFile \"C:/fixture/php/icudt71.dll\"\r\n{STOCK}");
         let switched = reconcile(&before, root, &["icudt74.dll".into()]).unwrap();
-        assert_eq!(managed_preloads(&before, root).unwrap(), vec!["icudt71.dll"]);
-        assert_eq!(managed_preloads(&switched, root).unwrap(), vec!["icudt74.dll"]);
+        assert_eq!(
+            managed_preloads(&before, root).unwrap(),
+            vec!["icudt71.dll"]
+        );
+        assert_eq!(
+            managed_preloads(&switched, root).unwrap(),
+            vec!["icudt74.dll"]
+        );
         let edited = format!("Alias /extra \"C:/extra\"\r\n{switched}");
         let restored = restore_managed(&edited, &before, root).unwrap();
         assert!(restored.starts_with("Alias /extra"), "{restored}");
-        assert!(restored.contains("icudt71.dll") && !restored.contains("icudt74.dll"), "{restored}");
-        assert_eq!(restore_managed(&edited, STOCK, root).unwrap(), format!("Alias /extra \"C:/extra\"\r\n{STOCK}"));
+        assert!(
+            restored.contains("icudt71.dll") && !restored.contains("icudt74.dll"),
+            "{restored}"
+        );
+        assert_eq!(
+            restore_managed(&edited, STOCK, root).unwrap(),
+            format!("Alias /extra \"C:/extra\"\r\n{STOCK}")
+        );
         let damaged = format!("{BEGIN}\r\nInclude custom.conf\r\n{END}\r\n{STOCK}");
         assert!(restore_managed(&damaged, &before, root).is_err());
     }

@@ -28,10 +28,22 @@ fn shutdown_proof_requires_new_output_and_the_current_session_stop() {
         report_path: None,
         planned_commands: vec![],
     };
-    assert!(stop_with_shutdown_proof(&session, Some(begin()), |_| panic!("stopped: nothing to restore"), || Ok(report())).is_err());
+    assert!(stop_with_shutdown_proof(
+        &session,
+        Some(begin()),
+        |_| panic!("stopped: nothing to restore"),
+        || Ok(report())
+    )
+    .is_err());
     events.borrow_mut().clear();
     let restored = std::cell::Cell::new(false);
-    assert!(stop_with_shutdown_proof(&session, Some(begin()), |_| restored.set(true), || Err(MigrateError::Other("stop failed".into()))).is_err());
+    assert!(stop_with_shutdown_proof(
+        &session,
+        Some(begin()),
+        |_| restored.set(true),
+        || Err(MigrateError::Other("stop failed".into()))
+    )
+    .is_err());
     assert!(restored.get(), "a failed stop puts the shutdown mode back");
     assert!(!session
         .work_root
@@ -39,11 +51,16 @@ fn shutdown_proof_requires_new_output_and_the_current_session_stop() {
         .exists());
     events.borrow_mut().clear();
     let shutdown = begin();
-    let stopped = stop_with_shutdown_proof(&session, Some(shutdown), |_| panic!("stopped: nothing to restore"), || {
-        events.borrow_mut().push("stop");
-        std::fs::write(&log, "older Shutdown complete\nnew Shutdown complete\n")?;
-        Ok(report())
-    })
+    let stopped = stop_with_shutdown_proof(
+        &session,
+        Some(shutdown),
+        |_| panic!("stopped: nothing to restore"),
+        || {
+            events.borrow_mut().push("stop");
+            std::fs::write(&log, "older Shutdown complete\nnew Shutdown complete\n")?;
+            Ok(report())
+        },
+    )
     .unwrap();
     assert_eq!(*events.borrow(), ["verify", "set", "verify", "stop"]);
     assert!(require_shutdown_proof(&session).is_err());

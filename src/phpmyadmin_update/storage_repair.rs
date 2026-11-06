@@ -68,7 +68,10 @@ pub struct Journal {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum OfflineOutcome { Repaired, NoDamage }
+enum OfflineOutcome {
+    Repaired,
+    NoDamage,
+}
 
 #[derive(Serialize)]
 pub struct RepairReport {
@@ -228,7 +231,12 @@ pub fn status(root: &Path, work: &Path) -> Result<Option<Journal>> {
         ));
     }
     let parent = super::artifact::work_path(work, "phpmyadmin-storage-backups")?;
-    if journal.backup_dir.parent().map(crate::safety_io::normalized).transpose()? != Some(crate::safety_io::normalized(&parent)?)
+    if journal
+        .backup_dir
+        .parent()
+        .map(crate::safety_io::normalized)
+        .transpose()?
+        != Some(crate::safety_io::normalized(&parent)?)
         || !journal
             .backup_dir
             .file_name()
@@ -259,10 +267,15 @@ fn pending_for_repair(root: &Path, work: &Path, version: &str) -> Result<Option<
     let pending = status(root, work)?.filter(|j| !j.step.is_closed());
     if let Some(journal) = &pending {
         if journal.version != version {
-            return Err(blocked("resume storage repair for its recorded release before preparing another version"));
+            return Err(blocked(
+                "resume storage repair for its recorded release before preparing another version",
+            ));
         }
     } else {
-        crate::component_swap::ensure_no_full_upgrade_open_for(work, "repairing phpMyAdmin storage")?;
+        crate::component_swap::ensure_no_full_upgrade_open_for(
+            work,
+            "repairing phpMyAdmin storage",
+        )?;
     }
     Ok(pending)
 }
@@ -405,7 +418,10 @@ pub fn repair(options: Options<'_>) -> Result<RepairReport> {
                 require_backup_space(&root.join("mysql/data"), work)?;
             }
             if !continuing {
-                crate::component_swap::archive_history(work, &super::artifact::work_path(work, JOURNAL)?)?;
+                crate::component_swap::archive_history(
+                    work,
+                    &super::artifact::work_path(work, JOURNAL)?,
+                )?;
             }
             let outcome = offline_repair(work, &mut journal, &mut runtime)?;
             if outcome == OfflineOutcome::NoDamage {
@@ -473,7 +489,13 @@ pub struct RecoverReport {
 /// phpMyAdmin preparation nor a working repair tool, so it's always the way
 /// back to the database as it was.
 pub fn recover_stopped(options: RecoverOptions<'_>) -> Result<RecoverReport> {
-    let RecoverOptions { root, work, typed_path, approved, password } = options;
+    let RecoverOptions {
+        root,
+        work,
+        typed_path,
+        approved,
+        password,
+    } = options;
     crate::safety_io::separate(root, work)?;
     switch::authorize(root, typed_path, approved)?;
     let _root = crate::safety_io::operation_lock(root)?;
@@ -483,7 +505,11 @@ pub fn recover_stopped(options: RecoverOptions<'_>) -> Result<RecoverReport> {
         .ok_or_else(|| blocked("there's no interrupted storage repair to recover"))?;
     crate::elevation::require_elevated("Recovering the storage repair")?;
     let endpoint = crate::production_endpoints::parse_mariadb_endpoint(root);
-    let host = if endpoint.host == std::net::IpAddr::V6(std::net::Ipv6Addr::LOCALHOST) { "::1" } else { "127.0.0.1" };
+    let host = if endpoint.host == std::net::IpAddr::V6(std::net::Ipv6Addr::LOCALHOST) {
+        "::1"
+    } else {
+        "127.0.0.1"
+    };
     let request = Request {
         action: "health",
         host,
@@ -508,25 +534,39 @@ pub fn recover_stopped(options: RecoverOptions<'_>) -> Result<RecoverReport> {
 fn require_unchanged_unrepaired_data(inventory: &FileInventory, data: &Path) -> Result<()> {
     let live = FileInventory::capture(data)?;
     let repair_target = |path: &Path| {
-        let key = path.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
+        let key = path
+            .to_string_lossy()
+            .replace('\\', "/")
+            .to_ascii_lowercase();
         matches!(key.as_str(), "mysql/db.mad" | "mysql/db.mai")
             || (!key.contains('/') && key.starts_with("aria_log"))
     };
     let stable = |files: &[crate::file_inventory::InventoryEntry]| {
-        files.iter().filter(|e| !repair_target(&e.path))
+        files
+            .iter()
+            .filter(|e| !repair_target(&e.path))
             .map(|e| (e.path.clone(), (e.bytes, e.sha256.clone())))
             .collect::<std::collections::BTreeMap<_, _>>()
     };
     let known: std::collections::BTreeSet<_> = inventory.files.iter().map(|e| &e.path).collect();
-    if inventory.schema_version != 1 || stable(&inventory.files) != stable(&live.files)
-        || live.files.iter().any(|e| !known.contains(&e.path)) {
+    if inventory.schema_version != 1
+        || stable(&inventory.files) != stable(&live.files)
+        || live.files.iter().any(|e| !known.contains(&e.path))
+    {
         return Err(blocked("database files outside the mysql.db repair changed or appeared since the backup; MariaDB may have run again. Nothing was restored or repaired. Preserve the live data and backup for manual recovery; restoring this backup could lose newer writes"));
     }
     Ok(())
 }
 
-fn recover_with(work: &Path, journal: &mut Journal, runtime: &mut impl Runtime, data: &Path) -> Result<RecoverReport> {
-    let save = |j: &Journal| crate::component_swap::save_journal(&super::artifact::work_path(work, JOURNAL)?, j);
+fn recover_with(
+    work: &Path,
+    journal: &mut Journal,
+    runtime: &mut impl Runtime,
+    data: &Path,
+) -> Result<RecoverReport> {
+    let save = |j: &Journal| {
+        crate::component_swap::save_journal(&super::artifact::work_path(work, JOURNAL)?, j)
+    };
     let mut restored_files = Vec::new();
     if !runtime.stopped()? {
         // Running (started by hand, or the repair's own start went through):
@@ -552,9 +592,15 @@ fn recover_with(work: &Path, journal: &mut Journal, runtime: &mut impl Runtime, 
         ));
     }
     if journal.step >= Step::BackedUp {
-        let inventory = journal.inventory.as_ref().ok_or_else(|| blocked("the repair's backup inventory is missing; nothing was changed"))?;
+        let inventory = journal.inventory.as_ref().ok_or_else(|| {
+            blocked("the repair's backup inventory is missing; nothing was changed")
+        })?;
         let backup = journal.backup_dir.join("data");
-        inventory.verify(&backup).map_err(|e| blocked(&format!("the repair's backup doesn't match its inventory ({e}); nothing was changed")))?;
+        inventory.verify(&backup).map_err(|e| {
+            blocked(&format!(
+                "the repair's backup doesn't match its inventory ({e}); nothing was changed"
+            ))
+        })?;
         require_unchanged_unrepaired_data(inventory, data)?;
         for entry in &inventory.files {
             let live = data.join(&entry.path);
@@ -569,15 +615,26 @@ fn recover_with(work: &Path, journal: &mut Journal, runtime: &mut impl Runtime, 
                 }
                 // Preserve the first live version, including a partial repair,
                 // before overwriting. Retries never replace that evidence.
-                let displaced = journal.backup_dir.join("recovery-displaced").join(&entry.path);
+                let displaced = journal
+                    .backup_dir
+                    .join("recovery-displaced")
+                    .join(&entry.path);
                 if live.exists() && !displaced.exists() {
-                    std::fs::create_dir_all(displaced.parent().ok_or_else(|| blocked("invalid recovery path"))?)?;
-                    let temporary = displaced.with_extension(format!("preserve-{:016x}.tmp", rand::random::<u64>()));
+                    std::fs::create_dir_all(
+                        displaced
+                            .parent()
+                            .ok_or_else(|| blocked("invalid recovery path"))?,
+                    )?;
+                    let temporary = displaced
+                        .with_extension(format!("preserve-{:016x}.tmp", rand::random::<u64>()));
                     std::fs::copy(&live, &temporary)?;
                     if crate::hash::sha256_file(&temporary)? != crate::hash::sha256_file(&live)? {
                         return Err(blocked("couldn't preserve the live repair file; MariaDB is still stopped and nothing was restored"));
                     }
-                    std::fs::OpenOptions::new().write(true).open(&temporary)?.sync_all()?;
+                    std::fs::OpenOptions::new()
+                        .write(true)
+                        .open(&temporary)?
+                        .sync_all()?;
                     crate::safety_io::replace_with_retry(&temporary, &displaced)?;
                 }
                 if let Some(parent) = live.parent() {
@@ -606,7 +663,9 @@ fn recover_with(work: &Path, journal: &mut Journal, runtime: &mut impl Runtime, 
 }
 
 trait Runtime {
-    fn data_dir(&self) -> Option<PathBuf> { None }
+    fn data_dir(&self) -> Option<PathBuf> {
+        None
+    }
     fn binding(&self) -> Result<String>;
     fn stopped(&mut self) -> Result<bool>;
     /// The install's MariaDB service reports STOPPED. Used after a stop that
@@ -630,7 +689,11 @@ fn require_running_for_new_repair(pending: bool, runtime: &mut impl Runtime) -> 
 }
 
 #[derive(Clone, Copy)]
-enum ShutdownState { Stopped, Pending, Running }
+enum ShutdownState {
+    Stopped,
+    Pending,
+    Running,
+}
 
 fn wait_shutdown_resolution(
     timeout: Duration,
@@ -642,13 +705,21 @@ fn wait_shutdown_resolution(
         match sample()? {
             ShutdownState::Stopped => return Ok(true),
             ShutdownState::Running => return Ok(false),
-            ShutdownState::Pending if started.elapsed() >= timeout => return Err(blocked("the MariaDB service is still in a pending transition")),
+            ShutdownState::Pending if started.elapsed() >= timeout => {
+                return Err(blocked(
+                    "the MariaDB service is still in a pending transition",
+                ))
+            }
             ShutdownState::Pending => pause(),
         }
     }
 }
 
-fn offline_repair(work: &Path, journal: &mut Journal, runtime: &mut impl Runtime) -> Result<OfflineOutcome> {
+fn offline_repair(
+    work: &Path,
+    journal: &mut Journal,
+    runtime: &mut impl Runtime,
+) -> Result<OfflineOutcome> {
     if journal.step.is_closed() {
         return Err(blocked("this storage repair record is already closed; check storage again before starting a new repair"));
     }
@@ -684,7 +755,11 @@ fn offline_repair(work: &Path, journal: &mut Journal, runtime: &mut impl Runtime
     }
     runtime.health()?;
     let outcome = journal.offline_outcome.unwrap_or(OfflineOutcome::Repaired);
-    journal.step = if outcome == OfflineOutcome::NoDamage { Step::Abandoned } else { Step::Complete };
+    journal.step = if outcome == OfflineOutcome::NoDamage {
+        Step::Abandoned
+    } else {
+        Step::Complete
+    };
     save(journal)?;
     Ok(outcome)
 }
@@ -696,7 +771,10 @@ const BACKUP_SPACE_MARGIN: u64 = 256 << 20;
 /// hold a full copy of `data`: a backup that fails part-way would otherwise
 /// be found only after the sites are down.
 pub(crate) fn require_backup_space(data: &Path, work: &Path) -> Result<()> {
-    match backup_space_problem(crate::disk::checked_dir_size(data)?, crate::disk::free_space(work)) {
+    match backup_space_problem(
+        crate::disk::checked_dir_size(data)?,
+        crate::disk::free_space(work),
+    ) {
         Some(problem) => Err(MigrateError::GateBlocked(problem)),
         None => Ok(()),
     }
@@ -729,7 +807,10 @@ fn stop_and_back_up(work: &Path, journal: &mut Journal, runtime: &mut impl Runti
             if !runtime.stopped()? {
                 return Err(blocked("MariaDB ran again after the repair backup; resume refused without stopping it. Use storage recovery to close the record while it is running, or preserve the live data for manual recovery"));
             }
-            let inventory = journal.inventory.as_ref().ok_or_else(|| blocked("verified backup is missing"))?;
+            let inventory = journal
+                .inventory
+                .as_ref()
+                .ok_or_else(|| blocked("verified backup is missing"))?;
             // The production runtime supplies the live datadir. Fake runtimes
             // can omit it when they never write database files.
             if let Some(data) = runtime.data_dir() {
@@ -793,7 +874,12 @@ fn stop_and_back_up(work: &Path, journal: &mut Journal, runtime: &mut impl Runti
 /// a partial backup folder is kept, never reused). From `Repairing` on, or
 /// when the MariaDB tools, config or service changed, it stays stopped for
 /// recovery, as before.
-fn restart_if_untouched(work: &Path, journal: &mut Journal, runtime: &mut impl Runtime, error: MigrateError) -> MigrateError {
+fn restart_if_untouched(
+    work: &Path,
+    journal: &mut Journal,
+    runtime: &mut impl Runtime,
+    error: MigrateError,
+) -> MigrateError {
     if journal.step >= Step::Repairing {
         return error;
     }
@@ -815,7 +901,10 @@ fn restart_if_untouched(work: &Path, journal: &mut Journal, runtime: &mut impl R
             error
         };
     }
-    if !runtime.binding().is_ok_and(|b| b == journal.runtime_binding) {
+    if !runtime
+        .binding()
+        .is_ok_and(|b| b == journal.runtime_binding)
+    {
         return blocked(&format!(
             "{error}. Nothing was repaired, but MariaDB is stopped and its tools, configuration or service \
              changed since the repair began, so it wasn't started automatically; check them, then start \
@@ -936,7 +1025,9 @@ impl<'a, 'b> RealRuntime<'a, 'b> {
 }
 
 impl Runtime for RealRuntime<'_, '_> {
-    fn data_dir(&self) -> Option<PathBuf> { Some(self.root.join("mysql/data")) }
+    fn data_dir(&self) -> Option<PathBuf> {
+        Some(self.root.join("mysql/data"))
+    }
     fn binding(&self) -> Result<String> {
         let mut hashes = vec![];
         for path in [
@@ -968,35 +1059,58 @@ impl Runtime for RealRuntime<'_, '_> {
         // database look running (it would never be started again). A process
         // whose path can't be read still counts, to stay conservative.
         let ours = crate::services::database_processes_under(self.root).map_err(|e| {
-            blocked(&format!("could not verify MariaDB process state ({e}); offline repair refused"))
+            blocked(&format!(
+                "could not verify MariaDB process state ({e}); offline repair refused"
+            ))
         })?;
-        Ok(ours.is_empty() && std::net::TcpListener::bind((self.request.host, self.request.port)).is_ok())
+        Ok(ours.is_empty()
+            && std::net::TcpListener::bind((self.request.host, self.request.port)).is_ok())
     }
     fn service_stopped(&mut self) -> Result<bool> {
         #[cfg(test)]
         if self.tracked_fixture.is_some() {
             return self.stopped();
         }
-        let Some(name) = &self.service else { return Ok(false) };
+        let Some(name) = &self.service else {
+            return Ok(false);
+        };
         let services = crate::discover::list_services_via_sc()?;
-        Ok(services.iter().any(|s| &s.name == name && s.state.eq_ignore_ascii_case("stopped")))
+        Ok(services
+            .iter()
+            .any(|s| &s.name == name && s.state.eq_ignore_ascii_case("stopped")))
     }
     fn wait_after_stop_failure(&mut self) -> Result<bool> {
-        wait_shutdown_resolution(Duration::from_secs(60), || {
-            if matches!(self.stopped(), Ok(true)) || matches!(self.service_stopped(), Ok(true)) {
-                return Ok(ShutdownState::Stopped);
-            }
-            let Some(name) = &self.service else { return Ok(ShutdownState::Running) };
-            let services = crate::discover::list_services_via_sc()?;
-            let service = services.iter().find(|service| &service.name == name)
-                .ok_or_else(|| blocked("the MariaDB service disappeared during shutdown"))?;
-            match service.state.to_ascii_lowercase().replace([' ', '_'], "").as_str() {
-                "stopped" => Ok(ShutdownState::Stopped),
-                "running" => Ok(ShutdownState::Running),
-                "stoppending" | "startpending" => Ok(ShutdownState::Pending),
-                _ => Err(blocked("the MariaDB service state could not be confirmed after shutdown")),
-            }
-        }, || std::thread::sleep(Duration::from_millis(200)))
+        wait_shutdown_resolution(
+            Duration::from_secs(60),
+            || {
+                if matches!(self.stopped(), Ok(true)) || matches!(self.service_stopped(), Ok(true))
+                {
+                    return Ok(ShutdownState::Stopped);
+                }
+                let Some(name) = &self.service else {
+                    return Ok(ShutdownState::Running);
+                };
+                let services = crate::discover::list_services_via_sc()?;
+                let service = services
+                    .iter()
+                    .find(|service| &service.name == name)
+                    .ok_or_else(|| blocked("the MariaDB service disappeared during shutdown"))?;
+                match service
+                    .state
+                    .to_ascii_lowercase()
+                    .replace([' ', '_'], "")
+                    .as_str()
+                {
+                    "stopped" => Ok(ShutdownState::Stopped),
+                    "running" => Ok(ShutdownState::Running),
+                    "stoppending" | "startpending" => Ok(ShutdownState::Pending),
+                    _ => Err(blocked(
+                        "the MariaDB service state could not be confirmed after shutdown",
+                    )),
+                }
+            },
+            || std::thread::sleep(Duration::from_millis(200)),
+        )
     }
     fn stop(&mut self) -> Result<()> {
         let result = self.request("shutdown")?;

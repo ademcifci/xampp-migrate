@@ -59,7 +59,9 @@ fn machine_base(program_data: Option<std::ffi::OsString>) -> Result<PathBuf> {
                 .into(),
         )
     })?;
-    Ok(PathBuf::from(program_data).join("XAMPP Toolbox").join("installs"))
+    Ok(PathBuf::from(program_data)
+        .join("XAMPP Toolbox")
+        .join("installs"))
 }
 
 fn key(normalized: &Path) -> String {
@@ -154,7 +156,11 @@ fn check_in(base: &Path, install: &Path, work: &Path, scope: Scope) -> Result<()
         }
         let reasons = open_state(&other.work_root, &install_id, scope);
         if !reasons.is_empty() {
-            conflicts.push(format!("{} has {}", other.work_root.display(), reasons.join(", ")));
+            conflicts.push(format!(
+                "{} has {}",
+                other.work_root.display(),
+                reasons.join(", ")
+            ));
         }
     }
     if !conflicts.is_empty() {
@@ -260,9 +266,14 @@ mod tests {
 
     #[test]
     fn the_registry_is_machine_wide_or_nothing() {
-        assert!(machine_base(None).unwrap_err().to_string().contains("ProgramData"));
+        assert!(machine_base(None)
+            .unwrap_err()
+            .to_string()
+            .contains("ProgramData"));
         assert!(machine_base(Some("".into())).is_err());
-        assert!(machine_base(Some("C:/ProgramData".into())).unwrap().ends_with("XAMPP Toolbox/installs"));
+        assert!(machine_base(Some("C:/ProgramData".into()))
+            .unwrap()
+            .ends_with("XAMPP Toolbox/installs"));
     }
 
     struct Fixture {
@@ -271,7 +282,10 @@ mod tests {
 
     impl Fixture {
         fn new() -> Self {
-            let base = std::env::temp_dir().join(format!("xampp-install-registry-{:016x}", rand::random::<u64>()));
+            let base = std::env::temp_dir().join(format!(
+                "xampp-install-registry-{:016x}",
+                rand::random::<u64>()
+            ));
             for dir in ["registry", "xampp", "work-a", "work-b"] {
                 std::fs::create_dir_all(base.join(dir)).unwrap();
             }
@@ -281,7 +295,12 @@ mod tests {
             self.base.join(name)
         }
         fn claim(&self, work: &str, scope: Scope) -> Result<()> {
-            claim_in(&self.path("registry"), &self.path("xampp"), &self.path(work), scope)
+            claim_in(
+                &self.path("registry"),
+                &self.path("xampp"),
+                &self.path(work),
+                scope,
+            )
         }
     }
 
@@ -293,19 +312,36 @@ mod tests {
 
     fn journal(work: &Path, component: Component, step: &str, root: &Path) {
         let body = serde_json::json!({ "step": step, "xampp_root": root });
-        std::fs::write(work.join(component.journal_file()), serde_json::to_vec(&body).unwrap()).unwrap();
+        std::fs::write(
+            work.join(component.journal_file()),
+            serde_json::to_vec(&body).unwrap(),
+        )
+        .unwrap();
     }
 
     #[test]
     fn an_open_journal_in_another_work_folder_blocks_until_it_is_closed() {
         let f = Fixture::new();
         f.claim("work-a", Scope::Upgrade).unwrap();
-        journal(&f.path("work-a"), Component::Php, "switched", &f.path("xampp"));
+        journal(
+            &f.path("work-a"),
+            Component::Php,
+            "switched",
+            &f.path("xampp"),
+        );
         let err = f.claim("work-b", Scope::Upgrade).unwrap_err().to_string();
-        assert!(err.contains("php-update-journal.json") && err.contains("work-a"), "{err}");
+        assert!(
+            err.contains("php-update-journal.json") && err.contains("work-a"),
+            "{err}"
+        );
         // Its own work folder isn't blocked by itself.
         f.claim("work-a", Scope::Upgrade).unwrap();
-        journal(&f.path("work-a"), Component::Php, "rolled_back", &f.path("xampp"));
+        journal(
+            &f.path("work-a"),
+            Component::Php,
+            "rolled_back",
+            &f.path("xampp"),
+        );
         f.claim("work-b", Scope::Upgrade).unwrap();
     }
 
@@ -313,13 +349,41 @@ mod tests {
     fn checking_before_preparation_refuses_like_a_claim_but_records_nothing() {
         let f = Fixture::new();
         f.claim("work-a", Scope::Upgrade).unwrap();
-        journal(&f.path("work-a"), Component::Php, "switched", &f.path("xampp"));
+        journal(
+            &f.path("work-a"),
+            Component::Php,
+            "switched",
+            &f.path("xampp"),
+        );
         let registry = f.path("registry");
-        let entries = || walkdir::WalkDir::new(&registry).into_iter().filter_map(|e| e.ok()).filter(|e| e.file_type().is_file()).count();
+        let entries = || {
+            walkdir::WalkDir::new(&registry)
+                .into_iter()
+                .filter_map(|e| e.ok())
+                .filter(|e| e.file_type().is_file())
+                .count()
+        };
         let before = entries();
-        assert!(check_in(&registry, &f.path("xampp"), &f.path("work-b"), Scope::Upgrade).is_err());
-        journal(&f.path("work-a"), Component::Php, "rolled_back", &f.path("xampp"));
-        check_in(&registry, &f.path("xampp"), &f.path("work-b"), Scope::Upgrade).unwrap();
+        assert!(check_in(
+            &registry,
+            &f.path("xampp"),
+            &f.path("work-b"),
+            Scope::Upgrade
+        )
+        .is_err());
+        journal(
+            &f.path("work-a"),
+            Component::Php,
+            "rolled_back",
+            &f.path("xampp"),
+        );
+        check_in(
+            &registry,
+            &f.path("xampp"),
+            &f.path("work-b"),
+            Scope::Upgrade,
+        )
+        .unwrap();
         assert_eq!(entries(), before, "a check records nothing");
     }
 
@@ -327,10 +391,19 @@ mod tests {
     fn a_journal_for_another_install_does_not_block() {
         let f = Fixture::new();
         f.claim("work-a", Scope::Upgrade).unwrap();
-        journal(&f.path("work-a"), Component::MariaDb, "switched", &f.path("elsewhere"));
+        journal(
+            &f.path("work-a"),
+            Component::MariaDb,
+            "switched",
+            &f.path("elsewhere"),
+        );
         f.claim("work-b", Scope::Upgrade).unwrap();
         // An unreadable journal can't be attributed, so it blocks.
-        std::fs::write(f.path("work-a").join(Component::MariaDb.journal_file()), "broken").unwrap();
+        std::fs::write(
+            f.path("work-a").join(Component::MariaDb.journal_file()),
+            "broken",
+        )
+        .unwrap();
         assert!(f.claim("work-b", Scope::Upgrade).is_err());
     }
 
@@ -342,9 +415,19 @@ mod tests {
             "xampp_root": f.path("xampp"),
             "sites": [{ "domain": "a.test", "folder": f.path("xampp"), "https": false, "added_at": chrono::Utc::now() }],
         });
-        std::fs::write(f.path("work-a").join(crate::local_sites::STATE_FILE), serde_json::to_vec(&state).unwrap()).unwrap();
-        assert!(crate::local_sites::load_state(&f.path("work-a")).is_some(), "fixture must parse");
-        let err = f.claim("work-b", Scope::LocalConfig).unwrap_err().to_string();
+        std::fs::write(
+            f.path("work-a").join(crate::local_sites::STATE_FILE),
+            serde_json::to_vec(&state).unwrap(),
+        )
+        .unwrap();
+        assert!(
+            crate::local_sites::load_state(&f.path("work-a")).is_some(),
+            "fixture must parse"
+        );
+        let err = f
+            .claim("work-b", Scope::LocalConfig)
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("local domains"), "{err}");
         f.claim("work-b", Scope::Upgrade).unwrap();
     }
@@ -353,7 +436,12 @@ mod tests {
     fn a_deleted_work_folder_no_longer_blocks() {
         let f = Fixture::new();
         f.claim("work-a", Scope::Upgrade).unwrap();
-        journal(&f.path("work-a"), Component::PhpMyAdmin, "switched", &f.path("xampp"));
+        journal(
+            &f.path("work-a"),
+            Component::PhpMyAdmin,
+            "switched",
+            &f.path("xampp"),
+        );
         std::fs::remove_dir_all(f.path("work-a")).unwrap();
         f.claim("work-b", Scope::Upgrade).unwrap();
     }
@@ -369,7 +457,11 @@ mod tests {
             .find(|p| !p.exists())
             .expect("a free drive letter");
         let install = crate::safety_io::normalized(&f.path("xampp")).unwrap();
-        let entry = Entry { xampp_root: install.clone(), work_root: missing.join("work"), registered_at: chrono::Utc::now() };
+        let entry = Entry {
+            xampp_root: install.clone(),
+            work_root: missing.join("work"),
+            registered_at: chrono::Utc::now(),
+        };
         let file = f.path("registry").join(key(&install)).join("offline.json");
         std::fs::write(&file, serde_json::to_vec(&entry).unwrap()).unwrap();
         let err = f.claim("work-b", Scope::Upgrade).unwrap_err().to_string();
@@ -385,10 +477,17 @@ mod tests {
         for component in Component::all() {
             let path = f.path("work-a").join(component.journal_file());
             std::fs::create_dir(&path).unwrap(); // Deterministic read error, no ACL changes.
-            assert!(f.claim("work-b", Scope::Upgrade).unwrap_err().to_string().contains(component.journal_file()));
+            assert!(f
+                .claim("work-b", Scope::Upgrade)
+                .unwrap_err()
+                .to_string()
+                .contains(component.journal_file()));
             std::fs::remove_dir(path).unwrap();
         }
-        for file in [crate::local_sites::STATE_FILE, crate::local_https::STATE_FILE] {
+        for file in [
+            crate::local_sites::STATE_FILE,
+            crate::local_https::STATE_FILE,
+        ] {
             let path = f.path("work-a").join(file);
             std::fs::create_dir(&path).unwrap();
             assert!(f.claim("work-b", Scope::LocalConfig).is_err());

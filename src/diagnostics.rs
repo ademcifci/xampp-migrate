@@ -22,11 +22,9 @@ fn session_log_path(work: &Path) -> PathBuf {
 }
 
 fn work_logs_key(work: &Path) -> Option<String> {
-    crate::safety_io::normalized(work).ok().map(|p| {
-        p.join("logs")
-            .to_string_lossy()
-            .to_ascii_lowercase()
-    })
+    crate::safety_io::normalized(work)
+        .ok()
+        .map(|p| p.join("logs").to_string_lossy().to_ascii_lowercase())
 }
 
 fn logger_work_logs_key(logger: &Logger) -> Option<String> {

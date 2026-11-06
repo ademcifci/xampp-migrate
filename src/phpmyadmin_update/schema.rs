@@ -19,7 +19,10 @@ pub fn create_missing(
     switch::authorize(root, typed, allow)?;
     let _root = crate::safety_io::operation_lock(root)?;
     let _work = crate::safety_io::operation_lock(work)?;
-    crate::component_swap::ensure_no_full_upgrade_open_for(work, "creating phpMyAdmin storage tables")?;
+    crate::component_swap::ensure_no_full_upgrade_open_for(
+        work,
+        "creating phpMyAdmin storage tables",
+    )?;
     crate::component_swap::ensure_no_other_update(
         work,
         crate::component_swap::Component::PhpMyAdmin,

@@ -566,7 +566,9 @@ fn check_zip_layout(
             .map_err(|_| MigrateError::GateBlocked("could not read phpMyAdmin ZIP entry".into()))?;
         let name = entry
             .name()
-            .map_err(|_| MigrateError::GateBlocked("phpMyAdmin ZIP entry has an unreadable name".into()))?
+            .map_err(|_| {
+                MigrateError::GateBlocked("phpMyAdmin ZIP entry has an unreadable name".into())
+            })?
             .trim_end_matches('/')
             .to_owned();
         size = size.saturating_add(entry.size());

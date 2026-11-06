@@ -44,10 +44,16 @@ impl Vhost {
 
 fn host_only(name: &str) -> String {
     let n = name.trim().trim_matches('"').to_ascii_lowercase();
-    let n = n.strip_prefix("https://").or_else(|| n.strip_prefix("http://")).unwrap_or(&n).to_string();
+    let n = n
+        .strip_prefix("https://")
+        .or_else(|| n.strip_prefix("http://"))
+        .unwrap_or(&n)
+        .to_string();
     // `name:port`, but not an IPv6 address.
     match n.rsplit_once(':') {
-        Some((host, port)) if !host.contains(':') && port.chars().all(|c| c.is_ascii_digit()) => host.to_string(),
+        Some((host, port)) if !host.contains(':') && port.chars().all(|c| c.is_ascii_digit()) => {
+            host.to_string()
+        }
         _ => n,
     }
 }
@@ -63,11 +69,20 @@ fn is_placeholder(name: &str) -> bool {
 /// wildcard directly under a one-word name, such as `*.localhost` or
 /// `*.test`; `*.site.test` is fine.
 pub fn is_certifiable(name: &str) -> bool {
-    name.strip_prefix("*.").is_none_or(|parent| parent.contains('.'))
+    name.strip_prefix("*.")
+        .is_none_or(|parent| parent.contains('.'))
 }
 
 /// The suffixes that only ever mean this computer or a private network.
-pub const LOCAL_SUFFIXES: [&str; 7] = ["localhost", "test", "local", "lan", "internal", "home.arpa", "invalid"];
+pub const LOCAL_SUFFIXES: [&str; 7] = [
+    "localhost",
+    "test",
+    "local",
+    "lan",
+    "internal",
+    "home.arpa",
+    "invalid",
+];
 
 /// Names that can only mean this computer or a private network, so a
 /// locally trusted certificate for them can't stand in for a real site:
@@ -76,11 +91,16 @@ pub const LOCAL_SUFFIXES: [&str; 7] = ["localhost", "test", "local", "lan", "int
 /// name stands for every name under it, so `nas` (or `com`) would let the
 /// authority sign for a whole top-level domain, which may be a public one.
 pub fn is_local_name(name: &str) -> bool {
-    if name.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback()) {
+    if name
+        .parse::<std::net::IpAddr>()
+        .is_ok_and(|ip| ip.is_loopback())
+    {
         return true;
     }
     let host = name.strip_prefix("*.").unwrap_or(name);
-    LOCAL_SUFFIXES.iter().any(|tld| host == *tld || host.ends_with(&format!(".{tld}")))
+    LOCAL_SUFFIXES
+        .iter()
+        .any(|tld| host == *tld || host.ends_with(&format!(".{tld}")))
 }
 
 fn unquote(value: &str) -> String {
@@ -148,8 +168,14 @@ pub fn covers(chosen: &[String], name: &str) -> bool {
 /// wildcard no certificate can carry (`ServerAlias *.localhost`) doesn't
 /// stop it: no certificate covers those names now either.
 pub fn should_change(v: &Vhost, chosen: &[String]) -> bool {
-    let names: Vec<String> = v.names().into_iter().filter(|n| is_certifiable(n)).collect();
-    v.ssl && names.iter().all(|n| covers(chosen, n)) && (!names.is_empty() || covers(chosen, "localhost"))
+    let names: Vec<String> = v
+        .names()
+        .into_iter()
+        .filter(|n| is_certifiable(n))
+        .collect();
+    v.ssl
+        && names.iter().all(|n| covers(chosen, n))
+        && (!names.is_empty() || covers(chosen, "localhost"))
 }
 
 fn same_path(a: &str, b: &str) -> bool {
@@ -174,7 +200,11 @@ pub fn point_at(text: &str, starts: &[usize], crt: &str, key: &str) -> String {
     for (i, (raw, eol)) in split_lines(text).into_iter().enumerate() {
         // Lines this adds end like the line they go with (a file can mix
         // CRLF and LF); the original lines keep their own endings.
-        let new_eol = if eol.is_empty() { default_eol(text) } else { eol };
+        let new_eol = if eol.is_empty() {
+            default_eol(text)
+        } else {
+            eol
+        };
         let line = raw.trim();
         let lower = line.to_ascii_lowercase();
         let active = !line.starts_with('#');
@@ -185,7 +215,10 @@ pub fn point_at(text: &str, starts: &[usize], crt: &str, key: &str) -> String {
         }
         if inside && active && lower.starts_with("</virtualhost") {
             // Hosts that relied on the server-wide certificate get their own.
-            for (missing, directive, path) in [(!has_crt, "SSLCertificateFile", crt), (!has_key, "SSLCertificateKeyFile", key)] {
+            for (missing, directive, path) in [
+                (!has_crt, "SSLCertificateFile", crt),
+                (!has_key, "SSLCertificateKeyFile", key),
+            ] {
                 if missing {
                     out.push_str(&format!(
                         "{engine_indent}{ADDED_MARKER}{new_eol}{engine_indent}{directive} \"{path}\"{new_eol}"
@@ -216,7 +249,9 @@ pub fn point_at(text: &str, starts: &[usize], crt: &str, key: &str) -> String {
                 if same_path(line[directive.len()..].trim(), path) {
                     out.push_str(raw);
                 } else {
-                    out.push_str(&format!("{indent}{WAS_MARKER}{kept}{new_eol}{indent}{name} \"{path}\""));
+                    out.push_str(&format!(
+                        "{indent}{WAS_MARKER}{kept}{new_eol}{indent}{name} \"{path}\""
+                    ));
                 }
             }
             Some(None) => out.push_str(&format!("{indent}{WAS_MARKER}{kept}")),
@@ -256,7 +291,11 @@ pub fn restore(text: &str, crt: &str, key: &str) -> (String, usize) {
     let lines = split_lines(text);
     let ours = |l: &str| {
         let t = l.trim();
-        let directive = t.split_whitespace().next().unwrap_or_default().to_ascii_lowercase();
+        let directive = t
+            .split_whitespace()
+            .next()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
         let value = t[directive.len().min(t.len())..].trim();
         (directive == "sslcertificatefile" && same_path(value, crt))
             || (directive == "sslcertificatekeyfile" && same_path(value, key))
@@ -300,7 +339,10 @@ pub struct VhostLoc {
 
 impl VhostLoc {
     pub fn new(file: &str, line: usize) -> Self {
-        VhostLoc { file: file.replace('\\', "/").to_ascii_lowercase(), line }
+        VhostLoc {
+            file: file.replace('\\', "/").to_ascii_lowercase(),
+            line,
+        }
     }
 }
 
@@ -337,24 +379,46 @@ pub fn parse_vhost_map(text: &str) -> Vec<PortRoutes> {
         let indented = line.starts_with(' ') || line.starts_with('\t');
         let t = line.trim();
         if !indented {
-            let Some((addr, rest)) = t.split_once(char::is_whitespace) else { continue };
-            let Some(port) = addr.rsplit(':').next().and_then(|p| p.parse::<u16>().ok()) else { continue };
+            let Some((addr, rest)) = t.split_once(char::is_whitespace) else {
+                continue;
+            };
+            let Some(port) = addr.rsplit(':').next().and_then(|p| p.parse::<u16>().ok()) else {
+                continue;
+            };
             let rest = rest.trim();
             if rest.starts_with("is a NameVirtualHost") {
-                out.push(PortRoutes { port, default: None, names: Vec::new() });
+                out.push(PortRoutes {
+                    port,
+                    default: None,
+                    names: Vec::new(),
+                });
             } else if let Some(loc) = loc_of(rest) {
                 // One host on this address: it answers every name.
-                let name = rest.split_whitespace().next().unwrap_or_default().to_ascii_lowercase();
-                out.push(PortRoutes { port, default: Some(loc.clone()), names: vec![(name, loc)] });
+                let name = rest
+                    .split_whitespace()
+                    .next()
+                    .unwrap_or_default()
+                    .to_ascii_lowercase();
+                out.push(PortRoutes {
+                    port,
+                    default: Some(loc.clone()),
+                    names: vec![(name, loc)],
+                });
             }
             continue;
         }
-        let Some(routes) = out.last_mut() else { continue };
+        let Some(routes) = out.last_mut() else {
+            continue;
+        };
         if let Some(rest) = t.strip_prefix("default server ") {
             routes.default = loc_of(rest);
         } else if let Some(rest) = t.strip_prefix(&format!("port {} namevhost ", routes.port)) {
             if let Some(loc) = loc_of(rest) {
-                let name = rest.split_whitespace().next().unwrap_or_default().to_ascii_lowercase();
+                let name = rest
+                    .split_whitespace()
+                    .next()
+                    .unwrap_or_default()
+                    .to_ascii_lowercase();
                 routes.names.push((name, loc));
             }
         } else if let Some(alias) = t.strip_prefix("alias ") {
@@ -371,7 +435,11 @@ pub fn parse_vhost_map(text: &str) -> Vec<PortRoutes> {
 pub fn route(routes: &[PortRoutes], port: u16, name: &str) -> Option<VhostLoc> {
     let on_port: Vec<&PortRoutes> = routes.iter().filter(|r| r.port == port).collect();
     for r in &on_port {
-        if let Some((_, loc)) = r.names.iter().find(|(n, _)| covers(std::slice::from_ref(n), name)) {
+        if let Some((_, loc)) = r
+            .names
+            .iter()
+            .find(|(n, _)| covers(std::slice::from_ref(n), name))
+        {
             return Some(loc.clone());
         }
     }
@@ -380,18 +448,28 @@ pub fn route(routes: &[PortRoutes], port: u16, name: &str) -> Option<VhostLoc> {
 
 /// The HTTPS port from `httpd-ssl.conf`'s first active `Listen`.
 pub fn https_port(ssl_conf: &str) -> Option<u16> {
-    ssl_conf.lines().map(str::trim).filter(|l| !l.starts_with('#')).find_map(|l| {
-        let mut words = l.split_whitespace();
-        if !words.next()?.eq_ignore_ascii_case("listen") {
-            return None;
-        }
-        words.next()?.rsplit(':').next()?.parse().ok()
-    })
+    ssl_conf
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.starts_with('#'))
+        .find_map(|l| {
+            let mut words = l.split_whitespace();
+            if !words.next()?.eq_ignore_ascii_case("listen") {
+                return None;
+            }
+            words.next()?.rsplit(':').next()?.parse().ok()
+        })
 }
 
 /// Whether `httpd.conf` loads mod_ssl and includes `httpd-ssl.conf`.
 pub fn ssl_enabled(httpd_conf: &str) -> (bool, bool) {
-    let active = || httpd_conf.lines().map(str::trim).filter(|l| !l.starts_with('#')).map(str::to_ascii_lowercase);
+    let active = || {
+        httpd_conf
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.starts_with('#'))
+            .map(str::to_ascii_lowercase)
+    };
     let module = active().any(|l| l.starts_with("loadmodule") && l.contains("ssl_module"));
     let include = active().any(|l| l.starts_with("include") && l.contains("httpd-ssl.conf"));
     (module, include)
@@ -426,7 +504,10 @@ mod tests {
         </VirtualHost>\n";
 
     fn chosen() -> Vec<String> {
-        ["localhost", "*.localhost", "127.0.0.1"].into_iter().map(String::from).collect()
+        ["localhost", "*.localhost", "127.0.0.1"]
+            .into_iter()
+            .map(String::from)
+            .collect()
     }
 
     #[test]
@@ -435,7 +516,10 @@ mod tests {
         assert_eq!(v.len(), 3);
         assert_eq!(v[0].line, 2);
         assert_eq!(v[0].address, "_default_:443");
-        assert!(v[0].names().is_empty(), "the example.com placeholder doesn't count");
+        assert!(
+            v[0].names().is_empty(),
+            "the example.com placeholder doesn't count"
+        );
         assert_eq!(v[0].certificate.as_deref(), Some("conf/ssl.crt/server.crt"));
         assert_eq!(v[1].names(), ["localhost", "*.localhost"]);
         assert!(v.iter().all(|h| h.ssl));
@@ -446,12 +530,18 @@ mod tests {
         let v = vhosts("extra/httpd-ssl.conf", SSL_CONF);
         assert!(should_change(&v[0], &chosen()), "default host is localhost");
         assert!(should_change(&v[1], &chosen()));
-        assert!(!should_change(&v[2], &chosen()), "a real site's certificate is left alone");
+        assert!(
+            !should_change(&v[2], &chosen()),
+            "a real site's certificate is left alone"
+        );
         assert!(
             should_change(&v[1], &["localhost".to_string()]),
             "ServerAlias *.localhost can't be certified, so it doesn't block"
         );
-        assert!(!should_change(&v[1], &["127.0.0.1".to_string()]), "localhost not chosen");
+        assert!(
+            !should_change(&v[1], &["127.0.0.1".to_string()]),
+            "localhost not chosen"
+        );
     }
 
     #[test]
@@ -483,17 +573,32 @@ mod tests {
         assert_eq!(v[0].certificate.as_deref(), Some(crt));
         assert_eq!(v[0].key.as_deref(), Some(key));
         assert_eq!(v[1].certificate.as_deref(), Some(crt));
-        assert_eq!(v[2].certificate.as_deref(), Some("C:/certs/shop.crt"), "not chosen, not changed");
+        assert_eq!(
+            v[2].certificate.as_deref(),
+            Some("C:/certs/shop.crt"),
+            "not chosen, not changed"
+        );
         assert!(changed.contains("# xampp-toolbox-https was: SSLCertificateChainFile"));
-        assert!(!changed.lines().any(|l| l.trim_start().starts_with("SSLCertificateChainFile")));
-        let indented = point_at("<VirtualHost *:443>\n    SSLEngine on\n    SSLCertificateFile x\n</VirtualHost>\n", &[1], crt, key);
+        assert!(!changed
+            .lines()
+            .any(|l| l.trim_start().starts_with("SSLCertificateChainFile")));
+        let indented = point_at(
+            "<VirtualHost *:443>\n    SSLEngine on\n    SSLCertificateFile x\n</VirtualHost>\n",
+            &[1],
+            crt,
+            key,
+        );
         assert!(
             indented.contains(&format!("    # xampp-toolbox-https was: SSLCertificateFile x\n    SSLCertificateFile \"{crt}\"\n")),
             "keeps indentation: {indented}"
         );
         // The second host now starts 2 lines later (two `was:` lines above it).
         assert_eq!(vhosts("x", &changed)[1].line, 13);
-        assert_eq!(point_at(&changed, &[2, 13], crt, key), changed, "running again changes nothing");
+        assert_eq!(
+            point_at(&changed, &[2, 13], crt, key),
+            changed,
+            "running again changes nothing"
+        );
 
         let (restored, n) = restore(&changed, crt, key);
         assert_eq!(restored, SSL_CONF);
@@ -502,19 +607,36 @@ mod tests {
 
         let crlf = SSL_CONF.replace('\n', "\r\n");
         let changed = point_at(&crlf, &[2, 11], crt, key);
-        assert!(!changed.replace("\r\n", "").contains('\n'), "keeps CRLF line endings");
+        assert!(
+            !changed.replace("\r\n", "").contains('\n'),
+            "keeps CRLF line endings"
+        );
         assert_eq!(restore(&changed, crt, key).0, crlf, "back byte for byte");
         // XAMPP's lines with LF, a hand-added host with CRLF.
         let mixed = format!(
             "{SSL_CONF}<VirtualHost *:443>\r\n  ServerName site.test\r\n  SSLEngine on\r\n  \
              SSLCertificateFile \"x.crt\"  \r\n</VirtualHost>\r\n"
         );
-        let site = vhosts("x", &mixed).iter().find(|v| v.server_name.as_deref() == Some("site.test")).unwrap().line;
+        let site = vhosts("x", &mixed)
+            .iter()
+            .find(|v| v.server_name.as_deref() == Some("site.test"))
+            .unwrap()
+            .line;
         let changed = point_at(&mixed, &[2, site], crt, key);
-        assert!(changed.contains(&format!("  SSLCertificateFile \"{crt}\"\r\n")), "new line ends like its neighbours");
-        assert_eq!(restore(&changed, crt, key).0, mixed, "mixed endings and trailing spaces come back");
+        assert!(
+            changed.contains(&format!("  SSLCertificateFile \"{crt}\"\r\n")),
+            "new line ends like its neighbours"
+        );
+        assert_eq!(
+            restore(&changed, crt, key).0,
+            mixed,
+            "mixed endings and trailing spaces come back"
+        );
         let no_final_newline = SSL_CONF.trim_end();
-        assert_eq!(restore(&point_at(no_final_newline, &[2], crt, key), crt, key).0, no_final_newline);
+        assert_eq!(
+            restore(&point_at(no_final_newline, &[2], crt, key), crt, key).0,
+            no_final_newline
+        );
     }
 
     #[test]
@@ -532,13 +654,21 @@ mod tests {
     #[test]
     fn reads_the_port_and_whether_ssl_is_on() {
         assert_eq!(https_port(SSL_CONF), Some(443));
-        assert_eq!(https_port("#Listen 1\nListen 127.0.0.1:8443 https\n"), Some(8443));
+        assert_eq!(
+            https_port("#Listen 1\nListen 127.0.0.1:8443 https\n"),
+            Some(8443)
+        );
         assert_eq!(https_port("nothing"), None);
         assert_eq!(
-            ssl_enabled("LoadModule ssl_module modules/mod_ssl.so\nInclude conf/extra/httpd-ssl.conf\n"),
+            ssl_enabled(
+                "LoadModule ssl_module modules/mod_ssl.so\nInclude conf/extra/httpd-ssl.conf\n"
+            ),
             (true, true)
         );
-        assert_eq!(ssl_enabled("#LoadModule ssl_module x\n# Include conf/extra/httpd-ssl.conf\n"), (false, false));
+        assert_eq!(
+            ssl_enabled("#LoadModule ssl_module x\n# Include conf/extra/httpd-ssl.conf\n"),
+            (false, false)
+        );
     }
 
     #[test]
@@ -556,9 +686,20 @@ mod tests {
         assert_eq!(routes.len(), 2);
         let ssl = |line| VhostLoc::new("c:/x/conf/extra/httpd-ssl.conf", line);
         assert_eq!(route(&routes, 8443, "localhost"), Some(ssl(130)));
-        assert_eq!(route(&routes, 8443, "blog.localhost"), Some(ssl(130)), "through the alias");
-        assert_eq!(route(&routes, 8443, "unknown.test"), Some(VhostLoc::new("C:/x/conf/extra/httpd-vhosts.conf", 47)));
-        assert_eq!(route(&routes, 8443, "www.example.com"), Some(ssl(122)), "case-insensitive file");
+        assert_eq!(
+            route(&routes, 8443, "blog.localhost"),
+            Some(ssl(130)),
+            "through the alias"
+        );
+        assert_eq!(
+            route(&routes, 8443, "unknown.test"),
+            Some(VhostLoc::new("C:/x/conf/extra/httpd-vhosts.conf", 47))
+        );
+        assert_eq!(
+            route(&routes, 8443, "www.example.com"),
+            Some(ssl(122)),
+            "case-insensitive file"
+        );
         assert_eq!(route(&routes, 8183, "anything").unwrap().line, 5);
         assert_eq!(route(&routes, 9999, "localhost"), None);
         assert_eq!(ssl(130).to_string(), "httpd-ssl.conf:130");
@@ -566,11 +707,30 @@ mod tests {
 
     #[test]
     fn local_names() {
-        for n in ["localhost", "*.localhost", "a.localhost", "site.test", "nas.lan", "lan", "127.0.0.1", "::1"] {
+        for n in [
+            "localhost",
+            "*.localhost",
+            "a.localhost",
+            "site.test",
+            "nas.lan",
+            "lan",
+            "127.0.0.1",
+            "::1",
+        ] {
             assert!(is_local_name(n), "{n}");
         }
         // One-word names stand for a whole top-level domain in name limits.
-        for n in ["shop.com.au", "example.dev", "8.8.8.8", "site.app", "box", "com", "", "*.com", "notlocalhost"] {
+        for n in [
+            "shop.com.au",
+            "example.dev",
+            "8.8.8.8",
+            "site.app",
+            "box",
+            "com",
+            "",
+            "*.com",
+            "notlocalhost",
+        ] {
             assert!(!is_local_name(n), "{n}");
         }
         assert_eq!(host_only("Site.Test:8443"), "site.test");

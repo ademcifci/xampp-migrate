@@ -11,10 +11,16 @@ pub(crate) struct StartupChild {
 
 impl StartupChild {
     pub fn new(child: std::process::Child, tracking: PathBuf) -> Self {
-        Self { child, tracking: Some(tracking), committed: false }
+        Self {
+            child,
+            tracking: Some(tracking),
+            committed: false,
+        }
     }
 
-    pub fn commit(mut self) { self.committed = true; }
+    pub fn commit(mut self) {
+        self.committed = true;
+    }
 
     /// Confirm exit through the original child handle before releasing tracking.
     pub fn terminate(&mut self) -> std::io::Result<()> {
@@ -42,8 +48,9 @@ pub(crate) fn end_with_this_process(child: &std::process::Child) -> std::io::Res
         use std::os::windows::io::AsRawHandle;
         use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
         use windows_sys::Win32::System::JobObjects::{
-            AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
-            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+            AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+            SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
         };
         static JOB: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
         // One job for the process lifetime; its handle is never closed, so
@@ -68,10 +75,13 @@ pub(crate) fn end_with_this_process(child: &std::process::Child) -> std::io::Res
             job as usize
         });
         if job == 0 {
-            return Err(std::io::Error::other("couldn't create a job object to end helper servers with this app"));
+            return Err(std::io::Error::other(
+                "couldn't create a job object to end helper servers with this app",
+            ));
         }
         // SAFETY: both handles are valid for the call; the child's is owned by `child`.
-        if unsafe { AssignProcessToJobObject(job as HANDLE, child.as_raw_handle() as HANDLE) } == 0 {
+        if unsafe { AssignProcessToJobObject(job as HANDLE, child.as_raw_handle() as HANDLE) } == 0
+        {
             return Err(std::io::Error::last_os_error());
         }
         Ok(())
@@ -114,13 +124,30 @@ mod startup_tests {
 
     #[test]
     fn identity_query_errors_cannot_be_treated_as_a_stopped_rehearsal() {
-        let process = OwnedProcess { pid: 1, executable: PathBuf::from("fixture.exe"), created: 42, config: PathBuf::from("fixture.ini") };
-        assert!(process.check_identity_result(Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))).is_err());
-        assert!(process.check_identity_result(Err(std::io::Error::from(std::io::ErrorKind::Other))).is_err());
-        assert!(process.check_identity_result(Ok((process.executable.clone(), 42))).unwrap());
-        assert!(!process.check_identity_result(Ok((process.executable.clone(), 43))).unwrap());
+        let process = OwnedProcess {
+            pid: 1,
+            executable: PathBuf::from("fixture.exe"),
+            created: 42,
+            config: PathBuf::from("fixture.ini"),
+        };
+        assert!(process
+            .check_identity_result(Err(std::io::Error::from(
+                std::io::ErrorKind::PermissionDenied
+            )))
+            .is_err());
+        assert!(process
+            .check_identity_result(Err(std::io::Error::from(std::io::ErrorKind::Other)))
+            .is_err());
+        assert!(process
+            .check_identity_result(Ok((process.executable.clone(), 42)))
+            .unwrap());
+        assert!(!process
+            .check_identity_result(Ok((process.executable.clone(), 43)))
+            .unwrap());
         #[cfg(windows)]
-        assert!(!process.check_identity_result(Err(std::io::Error::from_raw_os_error(87))).unwrap());
+        assert!(!process
+            .check_identity_result(Err(std::io::Error::from_raw_os_error(87)))
+            .unwrap());
     }
 
     #[test]
@@ -135,28 +162,48 @@ mod startup_tests {
     #[test]
     fn capture_save_and_readiness_errors_kill_the_actual_child() {
         for phase in ["capture", "save", "readiness"] {
-            let root = std::env::temp_dir().join(format!("startup-cleanup-{:016x}", rand::random::<u64>()));
+            let root = std::env::temp_dir()
+                .join(format!("startup-cleanup-{:016x}", rand::random::<u64>()));
             std::fs::create_dir_all(&root).unwrap();
             let ready = root.join("ready");
             let exe = std::env::current_exe().unwrap();
             let child = std::process::Command::new(&exe)
-                .args(["--exact", "owned_process::startup_tests::child_helper", "--nocapture"])
+                .args([
+                    "--exact",
+                    "owned_process::startup_tests::child_helper",
+                    "--nocapture",
+                ])
                 .env("XAMPP_STARTUP_GUARD_CHILD", &ready)
-                .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null())
-                .spawn().unwrap();
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .unwrap();
             let tracking = root.join("process.json");
             let guard = StartupChild::new(child, tracking.clone());
             let owned = OwnedProcess::capture(guard.child.id(), &exe, &ready).unwrap();
             for _ in 0..250 {
-                if ready.exists() { break; }
+                if ready.exists() {
+                    break;
+                }
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
             let port: u16 = std::fs::read_to_string(&ready).unwrap().parse().unwrap();
             assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_ok());
             match phase {
-                "capture" => assert!(OwnedProcess::capture(guard.child.id(), &root.join("wrong.exe"), &ready).is_err()),
-                "save" => { std::fs::create_dir(&tracking).unwrap(); assert!(owned.save(&tracking).is_err()); }
-                _ => { owned.save(&tracking).unwrap(); }
+                "capture" => assert!(OwnedProcess::capture(
+                    guard.child.id(),
+                    &root.join("wrong.exe"),
+                    &ready
+                )
+                .is_err()),
+                "save" => {
+                    std::fs::create_dir(&tracking).unwrap();
+                    assert!(owned.save(&tracking).is_err());
+                }
+                _ => {
+                    owned.save(&tracking).unwrap();
+                }
             }
             drop(guard); // The same unwind path used by each startup failure.
             assert!(!owned.matches(), "{phase} left the child running");
@@ -217,7 +264,10 @@ impl OwnedProcess {
         self.check_identity_result(identity(self.pid))
     }
 
-    fn check_identity_result(&self, result: std::io::Result<(PathBuf, u64)>) -> crate::Result<bool> {
+    fn check_identity_result(
+        &self,
+        result: std::io::Result<(PathBuf, u64)>,
+    ) -> crate::Result<bool> {
         match result {
             Ok((exe, created)) => Ok(exe == self.executable && created == self.created),
             // OpenProcess reports ERROR_INVALID_PARAMETER for an exited PID.
@@ -324,5 +374,7 @@ fn identity(pid: u32) -> std::io::Result<(PathBuf, u64)> {
 
 #[cfg(not(windows))]
 fn identity(_pid: u32) -> std::io::Result<(PathBuf, u64)> {
-    Err(std::io::Error::other("Windows process identity unavailable"))
+    Err(std::io::Error::other(
+        "Windows process identity unavailable",
+    ))
 }

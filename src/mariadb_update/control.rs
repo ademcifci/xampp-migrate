@@ -46,13 +46,20 @@ pub fn load(root: &Path) -> Option<DbInstance> {
 pub fn add_to_test_instance(root: &Path, port: u16) -> Result<DbInstance> {
     let root = &std::path::absolute(root)?;
     let instance = crate::php_update::test_instance::load(root).ok_or_else(|| {
-        MigrateError::GateBlocked(format!("{} isn't a test instance; create one with `php test-instance create` first", root.display()))
+        MigrateError::GateBlocked(format!(
+            "{} isn't a test instance; create one with `php test-instance create` first",
+            root.display()
+        ))
     })?;
     if load(root).is_some() {
-        return Err(MigrateError::GateBlocked("this test instance already has a MariaDB".into()));
+        return Err(MigrateError::GateBlocked(
+            "this test instance already has a MariaDB".into(),
+        ));
     }
     if port < 1024 || port == 3306 || port == instance.port || Some(port) == instance.ssl_port {
-        return Err(MigrateError::GateBlocked(format!("choose a free port from 1024 up for the test MariaDB, not {port}")));
+        return Err(MigrateError::GateBlocked(format!(
+            "choose a free port from 1024 up for the test MariaDB, not {port}"
+        )));
     }
     let source = instance.source.join("mysql");
     let template = source.join("backup");
@@ -64,7 +71,10 @@ pub fn add_to_test_instance(root: &Path, port: u16) -> Result<DbInstance> {
     }
     let dest = root.join("mysql");
     if dest.join("bin").exists() || dest.join("data").exists() {
-        return Err(MigrateError::GateBlocked(format!("{} already has MariaDB files", dest.display())));
+        return Err(MigrateError::GateBlocked(format!(
+            "{} already has MariaDB files",
+            dest.display()
+        )));
     }
     std::fs::create_dir_all(&dest)?;
     for entry in std::fs::read_dir(&source)? {
@@ -86,7 +96,10 @@ pub fn add_to_test_instance(root: &Path, port: u16) -> Result<DbInstance> {
     let isolated = isolate_my_ini(&text, &instance.source, root, port)?;
     std::fs::write(&ini, isolated)?;
 
-    let db = DbInstance { port, created_at: Utc::now() };
+    let db = DbInstance {
+        port,
+        created_at: Utc::now(),
+    };
     crate::safety_io::atomic_write(&root.join(MARKER_FILE), &serde_json::to_vec_pretty(&db)?)?;
     Ok(db)
 }
@@ -103,8 +116,17 @@ pub(crate) fn isolate_my_ini(text: &str, source: &Path, dest: &Path, port: u16) 
         let line = rewrite_dir_references(line, &forms, &dest_fwd);
         let trimmed = line.trim_start();
         let lower = trimmed.to_ascii_lowercase();
-        let key = lower.split('=').next().unwrap_or("").trim().replace('_', "-");
-        if !lower.starts_with('#') && !lower.starts_with(';') && lower.contains('=') && key == "port" {
+        let key = lower
+            .split('=')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .replace('_', "-");
+        if !lower.starts_with('#')
+            && !lower.starts_with(';')
+            && lower.contains('=')
+            && key == "port"
+        {
             out.push_str(&format!("port = {port}\n"));
         } else if key.trim_start_matches(['#', ';', ' ', '\t']) == "bind-address" {
             // Dropped, commented or not; exactly one is added under [mysqld].
@@ -118,10 +140,15 @@ pub(crate) fn isolate_my_ini(text: &str, source: &Path, dest: &Path, port: u16) 
         }
     }
     if !saw_mysqld {
-        return Err(MigrateError::GateBlocked("my.ini has no [mysqld] section; the test MariaDB can't be isolated".into()));
+        return Err(MigrateError::GateBlocked(
+            "my.ini has no [mysqld] section; the test MariaDB can't be isolated".into(),
+        ));
     }
     if out.lines().any(|l| super::ini::names_dir(l, source)) {
-        return Err(MigrateError::GateBlocked("the test MariaDB's my.ini would still name the source install; refusing to create it".into()));
+        return Err(MigrateError::GateBlocked(
+            "the test MariaDB's my.ini would still name the source install; refusing to create it"
+                .into(),
+        ));
     }
     Ok(out)
 }
@@ -153,7 +180,11 @@ impl InstanceMariaDb {
         // Absolute: the server runs from mysql\bin, so a relative
         // --defaults-file would name the wrong file.
         let root = std::path::absolute(root).ok()?;
-        Some(Self { port: load(&root)?.port, root, root_password: None })
+        Some(Self {
+            port: load(&root)?.port,
+            root,
+            root_password: None,
+        })
     }
 
     fn mysqld(&self) -> PathBuf {
@@ -179,7 +210,10 @@ impl DbControl for InstanceMariaDb {
             return Ok(());
         }
         if !crate::ports::is_port_free(self.port) {
-            return Err(MigrateError::GateBlocked(format!("port {} is in use, so the test MariaDB can't start", self.port)));
+            return Err(MigrateError::GateBlocked(format!(
+                "port {} is in use, so the test MariaDB can't start",
+                self.port
+            )));
         }
         let child = crate::platform::command(self.mysqld())
             .arg(format!("--defaults-file={}", self.ini().display()))
@@ -192,24 +226,38 @@ impl DbControl for InstanceMariaDb {
             .spawn()
             .map_err(|e| MigrateError::ToolMissing(format!("{}: {e}", self.mysqld().display())))?;
         let startup = crate::owned_process::StartupChild::new(child, self.process_file());
-        let process = crate::owned_process::OwnedProcess::capture(startup.child.id(), &self.mysqld(), &self.ini())?;
+        let process = crate::owned_process::OwnedProcess::capture(
+            startup.child.id(),
+            &self.mysqld(),
+            &self.ini(),
+        )?;
         process.save(&self.process_file())?;
         let log = self.root.join("mysql").join("data").join("mysql_error.log");
         let deadline = Instant::now() + START_TIMEOUT;
         while crate::ports::is_port_free(self.port) {
             if !process.matches() {
                 let _ = std::fs::remove_file(self.process_file());
-                return Err(MigrateError::GateBlocked(format!("the test MariaDB exited while starting; see {}", log.display())));
+                return Err(MigrateError::GateBlocked(format!(
+                    "the test MariaDB exited while starting; see {}",
+                    log.display()
+                )));
             }
             if Instant::now() > deadline {
                 let _ = process.stop();
-                return Err(MigrateError::GateBlocked(format!("the test MariaDB didn't open port {} in time; see {}", self.port, log.display())));
+                return Err(MigrateError::GateBlocked(format!(
+                    "the test MariaDB didn't open port {} in time; see {}",
+                    self.port,
+                    log.display()
+                )));
             }
             std::thread::sleep(Duration::from_millis(200));
         }
         if !process.owns_port(self.port) {
             let _ = process.stop();
-            return Err(MigrateError::GateBlocked(format!("something else answered on port {}, not the test MariaDB", self.port)));
+            return Err(MigrateError::GateBlocked(format!(
+                "something else answered on port {}, not the test MariaDB",
+                self.port
+            )));
         }
         startup.commit();
         Ok(())
@@ -220,9 +268,18 @@ impl DbControl for InstanceMariaDb {
             let _ = std::fs::remove_file(self.process_file());
             return Ok(());
         };
-        let mut admin = crate::platform::command(self.root.join("mysql").join("bin").join("mysqladmin.exe"));
-        let _defaults = crate::production_endpoints::configure_client(&mut admin, &self.root, self.root_password.as_deref())?;
-        admin.arg("shutdown").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        let mut admin =
+            crate::platform::command(self.root.join("mysql").join("bin").join("mysqladmin.exe"));
+        let _defaults = crate::production_endpoints::configure_client(
+            &mut admin,
+            &self.root,
+            self.root_password.as_deref(),
+        )?;
+        admin
+            .arg("shutdown")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
         let asked = admin.status().is_ok_and(|s| s.success());
         let deadline = Instant::now() + if asked { STOP_TIMEOUT } else { Duration::ZERO };
         while process.matches() && Instant::now() < deadline {
@@ -248,7 +305,11 @@ impl DbControl for InstanceMariaDb {
     }
 
     fn describe(&self) -> String {
-        format!("test instance MariaDB on 127.0.0.1:{} ({})", self.port, self.root.display())
+        format!(
+            "test instance MariaDB on 127.0.0.1:{} ({})",
+            self.port,
+            self.root.display()
+        )
     }
 }
 
@@ -261,13 +322,23 @@ impl DbControl for ServiceMariaDb {
     fn start(&self) -> Result<()> {
         crate::elevation::require_elevated("Starting MariaDB")?;
         crate::services::request_service_state(&self.name, true)?;
-        crate::services::wait_for_service_state_patiently(&self.name, true, SERVICE_TIMEOUT, SERVICE_PENDING_LIMIT)
+        crate::services::wait_for_service_state_patiently(
+            &self.name,
+            true,
+            SERVICE_TIMEOUT,
+            SERVICE_PENDING_LIMIT,
+        )
     }
 
     fn stop(&self) -> Result<()> {
         crate::elevation::require_elevated("Stopping MariaDB")?;
         crate::services::request_service_state(&self.name, false)?;
-        crate::services::wait_for_service_state_patiently(&self.name, false, SERVICE_TIMEOUT, SERVICE_PENDING_LIMIT)
+        crate::services::wait_for_service_state_patiently(
+            &self.name,
+            false,
+            SERVICE_TIMEOUT,
+            SERVICE_PENDING_LIMIT,
+        )
     }
 
     fn is_running(&self) -> bool {
@@ -276,7 +347,10 @@ impl DbControl for ServiceMariaDb {
 
     fn running_state(&self) -> Result<bool> {
         let all = crate::discover::list_services_via_sc().map_err(|e| {
-            MigrateError::GateBlocked(format!("couldn't read the state of the {} service ({e}); nothing was changed", self.name))
+            MigrateError::GateBlocked(format!(
+                "couldn't read the state of the {} service ({e}); nothing was changed",
+                self.name
+            ))
         })?;
         checked_service_running(&all, &self.name)
     }
@@ -287,12 +361,17 @@ impl DbControl for ServiceMariaDb {
 }
 
 fn checked_service_running(services: &[crate::discover::ServiceInfo], name: &str) -> Result<bool> {
-    let service = services.iter().find(|s| s.name == name)
-        .ok_or_else(|| MigrateError::GateBlocked(format!("MariaDB service {name} disappeared; its stopped state could not be confirmed")))?;
+    let service = services.iter().find(|s| s.name == name).ok_or_else(|| {
+        MigrateError::GateBlocked(format!(
+            "MariaDB service {name} disappeared; its stopped state could not be confirmed"
+        ))
+    })?;
     match service.state.to_ascii_lowercase().as_str() {
         "running" => Ok(true),
         "stopped" => Ok(false),
-        state => Err(MigrateError::GateBlocked(format!("MariaDB service {name} is {state}; wait for RUNNING or STOPPED before retrying"))),
+        state => Err(MigrateError::GateBlocked(format!(
+            "MariaDB service {name} is {state}; wait for RUNNING or STOPPED before retrying"
+        ))),
     }
 }
 
@@ -313,14 +392,34 @@ mod tests {
 
     #[test]
     fn a_pending_missing_or_unknown_service_is_never_treated_as_stopped() {
-        for state in ["start pending", "stop pending", "paused", "unknown", "START_PENDING"] {
-            let services = [crate::discover::ServiceInfo { name: "mysql".into(), state: state.into(), image_path: String::new() }];
-            assert!(checked_service_running(&services, "mysql").is_err(), "{state}");
+        for state in [
+            "start pending",
+            "stop pending",
+            "paused",
+            "unknown",
+            "START_PENDING",
+        ] {
+            let services = [crate::discover::ServiceInfo {
+                name: "mysql".into(),
+                state: state.into(),
+                image_path: String::new(),
+            }];
+            assert!(
+                checked_service_running(&services, "mysql").is_err(),
+                "{state}"
+            );
         }
         assert!(checked_service_running(&[], "mysql").is_err());
         for (state, running) in [("running", true), ("stopped", false)] {
-            let services = [crate::discover::ServiceInfo { name: "mysql".into(), state: state.into(), image_path: String::new() }];
-            assert_eq!(checked_service_running(&services, "mysql").unwrap(), running);
+            let services = [crate::discover::ServiceInfo {
+                name: "mysql".into(),
+                state: state.into(),
+                image_path: String::new(),
+            }];
+            assert_eq!(
+                checked_service_running(&services, "mysql").unwrap(),
+                running
+            );
         }
     }
 
@@ -331,15 +430,23 @@ mod tests {
 
     #[test]
     fn instance_my_ini_names_only_the_copy_and_loopback() {
-        let out = isolate_my_ini(STOCK, Path::new(r"D:\xampp"), Path::new(r"C:\t\inst"), 3308).unwrap();
+        let out =
+            isolate_my_ini(STOCK, Path::new(r"D:\xampp"), Path::new(r"C:\t\inst"), 3308).unwrap();
         assert!(!out.to_ascii_lowercase().contains("d:/xampp"), "{out}");
         assert!(out.contains("datadir=\"C:/t/inst/mysql/data\""), "{out}");
         assert!(out.contains("tmpdir=\"C:/t/inst/tmp\""), "{out}");
-        assert_eq!(out.matches("port = 3308").count(), 2, "client and server: {out}");
+        assert_eq!(
+            out.matches("port = 3308").count(),
+            2,
+            "client and server: {out}"
+        );
         assert!(!out.contains("3306"));
         assert_eq!(out.matches("bind-address").count(), 1);
         assert!(out.contains("[mysqld]\nbind-address = 127.0.0.1\n"));
-        assert!(out.contains("# password = your_password"), "other comments stay");
+        assert!(
+            out.contains("# password = your_password"),
+            "other comments stay"
+        );
     }
 
     #[test]
@@ -347,16 +454,31 @@ mod tests {
         // A drive-relative path on another drive is deliberately left alone by
         // the rewrite, so it must be caught here.
         let odd = "[mysqld]\ndatadir = \"D:/xampp/mysql/data\"\nlog_error = \"\\xampp\\mysql\\data\\err.log\"\n";
-        assert!(isolate_my_ini(odd, Path::new(r"D:\xampp"), Path::new(r"C:\t\inst"), 3308).is_ok(), "drive-relative on the same name is rewritten");
-        assert!(isolate_my_ini("[client]\nport=3306\n", Path::new(r"D:\xampp"), Path::new(r"C:\t\inst"), 3308).is_err());
+        assert!(
+            isolate_my_ini(odd, Path::new(r"D:\xampp"), Path::new(r"C:\t\inst"), 3308).is_ok(),
+            "drive-relative on the same name is rewritten"
+        );
+        assert!(isolate_my_ini(
+            "[client]\nport=3306\n",
+            Path::new(r"D:\xampp"),
+            Path::new(r"C:\t\inst"),
+            3308
+        )
+        .is_err());
     }
 
     #[test]
     fn adding_needs_a_test_instance_and_a_template() {
-        let base = std::env::temp_dir().join(format!("xampp-mariadb-instance-{:016x}", rand::random::<u64>()));
+        let base = std::env::temp_dir().join(format!(
+            "xampp-mariadb-instance-{:016x}",
+            rand::random::<u64>()
+        ));
         let plain = base.join("plain");
         std::fs::create_dir_all(&plain).unwrap();
-        assert!(add_to_test_instance(&plain, 3308).unwrap_err().to_string().contains("isn't a test instance"));
+        assert!(add_to_test_instance(&plain, 3308)
+            .unwrap_err()
+            .to_string()
+            .contains("isn't a test instance"));
         let _ = std::fs::remove_dir_all(&base);
     }
 }

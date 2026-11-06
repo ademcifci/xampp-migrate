@@ -1,11 +1,7 @@
 use std::sync::{Mutex, MutexGuard};
 
 fn record_mutex_poison(label: &str) {
-    xampp_toolbox::diagnostics::record(
-        "mutex_poison_recovered",
-        "desktop",
-        label,
-    );
+    xampp_toolbox::diagnostics::record("mutex_poison_recovered", "desktop", label);
 }
 
 /// Resets the guarded value after poison (volatile grants/jobs).

@@ -7,13 +7,13 @@
 //! (`switch`), plus an isolated test Apache instance (`test_instance`).
 
 pub mod inventory;
-pub mod prepare;
+mod phpmyadmin_compat;
 mod preload;
+pub mod prepare;
 pub mod release;
+pub mod support;
 pub mod switch;
 pub mod test_instance;
-pub mod support;
-mod phpmyadmin_compat;
 
 /// Preserve the PHP API while sharing version ordering with other components.
 pub use crate::component_version::ComponentVersion as PhpVersion;
@@ -33,7 +33,10 @@ mod tests {
         let v = PhpVersion::parse("8.3.0RC1").unwrap();
         assert_eq!((v.major, v.minor, v.patch), (8, 3, 0));
         assert!(PhpVersion::parse("8.2").is_none());
-        let v = PhpVersion::from_php_v("PHP 8.2.12 (cli) (built: Oct 24 2023) (ZTS Visual C++ 2019 x64)").unwrap();
+        let v = PhpVersion::from_php_v(
+            "PHP 8.2.12 (cli) (built: Oct 24 2023) (ZTS Visual C++ 2019 x64)",
+        )
+        .unwrap();
         assert_eq!(v.to_string(), "8.2.12");
         assert!(PhpVersion::from_php_v("not php").is_none());
         assert!(PhpVersion::parse("PHP").is_none());

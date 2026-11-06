@@ -135,7 +135,10 @@ pub(crate) fn verified_preparation(
 
 pub(crate) fn review_path(work: &Path, version: &str) -> Result<PathBuf> {
     artifact::archive_name(version)?;
-    artifact::work_path(work, &format!("phpmyadmin-prepared/phpMyAdmin-{version}.review.json"))
+    artifact::work_path(
+        work,
+        &format!("phpmyadmin-prepared/phpMyAdmin-{version}.review.json"),
+    )
 }
 
 pub fn prepare(options: PrepareOptions<'_>) -> Result<PrepareReport> {
@@ -152,7 +155,9 @@ pub fn prepare(options: PrepareOptions<'_>) -> Result<PrepareReport> {
         crate::component_swap::Component::PhpMyAdmin,
     )?;
     if super::switch::journal_path(options.work_root).exists() {
-        return Err(MigrateError::GateBlocked("finalize or recover the current phpMyAdmin update before preparing another".into()));
+        return Err(MigrateError::GateBlocked(
+            "finalize or recover the current phpMyAdmin update before preparing another".into(),
+        ));
     }
     let php = crate::php_update::inventory::run_php_check(Some(&root), options.work_root)?;
     let website_php = php.website_php.ok_or_else(|| {
@@ -500,16 +505,31 @@ fn build(
             original_config.clone()
         };
         if options.fix_cookie_auth {
-            config = config::rewrite(&config, &[(true, "auth_type", config::Literal::Text("cookie".into())), (true, "user", config::Literal::Text(String::new())), (true, "password", config::Literal::Text(String::new()))]).map_err(|e| MigrateError::GateBlocked(e.to_string()))?;
+            config = config::rewrite(
+                &config,
+                &[
+                    (true, "auth_type", config::Literal::Text("cookie".into())),
+                    (true, "user", config::Literal::Text(String::new())),
+                    (true, "password", config::Literal::Text(String::new())),
+                ],
+            )
+            .map_err(|e| MigrateError::GateBlocked(e.to_string()))?;
             report.applied_fixes.push("cookie-auth".into());
-            report.findings.retain(|f| !f.message.starts_with("phpMyAdmin logs in automatically"));
+            report
+                .findings
+                .retain(|f| !f.message.starts_with("phpMyAdmin logs in automatically"));
             report.findings.push(finding(inventory::Level::Warning, "The prepared copy now requires cookie login. Its configured user/password were cleared; you will need a database password to log in."));
         }
         if options.fix_retired_settings {
-            let defaults = std::fs::read_to_string(raw.extracted_dir.join("libraries/config.default.php"))?;
-            let (fixed, keys) = config::comment_retired(&config, &defaults).map_err(|e| MigrateError::GateBlocked(e.to_string()))?;
+            let defaults =
+                std::fs::read_to_string(raw.extracted_dir.join("libraries/config.default.php"))?;
+            let (fixed, keys) = config::comment_retired(&config, &defaults)
+                .map_err(|e| MigrateError::GateBlocked(e.to_string()))?;
             config = fixed;
-            if !keys.is_empty() { report.applied_fixes.push("retired-settings".into()); report.findings.push(finding(inventory::Level::Warning, &format!("Settings absent from the target's defaults were commented out: {}. Review these changes before installing.", keys.join(", ")))); }
+            if !keys.is_empty() {
+                report.applied_fixes.push("retired-settings".into());
+                report.findings.push(finding(inventory::Level::Warning, &format!("Settings absent from the target's defaults were commented out: {}. Review these changes before installing.", keys.join(", "))));
+            }
         }
         let parsed_config =
             config::Config::parse(&config).map_err(|e| MigrateError::GateBlocked(e.to_string()))?;
@@ -545,9 +565,15 @@ fn build(
                 "installed phpMyAdmin changed while preparing; try again".into(),
             ));
         }
-        let validation_eligible = !report.findings.iter().any(|f| matches!(f.level, inventory::Level::Blocker));
+        let validation_eligible = !report
+            .findings
+            .iter()
+            .any(|f| matches!(f.level, inventory::Level::Blocker));
         report.validation_eligible = validation_eligible;
-        report.findings.push(finding(inventory::Level::Info, "Files are prepared for review only. Run validation before switching."));
+        report.findings.push(finding(
+            inventory::Level::Info,
+            "Files are prepared for review only. Run validation before switching.",
+        ));
         let marker = PreparedMarker {
             schema_version: 1,
             xampp_root: root.to_owned(),
@@ -585,7 +611,10 @@ fn build(
             std::fs::remove_dir_all(old)?;
         }
         report.files_prepared = true;
-        crate::safety_io::atomic_write(&review_path(options.work_root, version)?, &serde_json::to_vec_pretty(&report)?)?;
+        crate::safety_io::atomic_write(
+            &review_path(options.work_root, version)?,
+            &serde_json::to_vec_pretty(&report)?,
+        )?;
         crate::safety_io::atomic_write(&report_path, &serde_json::to_vec_pretty(&report)?)?;
         Ok(())
     })();

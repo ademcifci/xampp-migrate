@@ -34,8 +34,14 @@ pub struct ConfigPackageOptions {
 }
 
 pub fn build_config_package(opts: ConfigPackageOptions) -> Result<ConfigPackageReport> {
-    crate::safety_io::separate(std::path::Path::new(&opts.target_xampp_root), &opts.work_root)?;
-    let _operation = crate::work_root_guard::assert_independent_work_root_access(&opts.work_root, "build a config package")?;
+    crate::safety_io::separate(
+        std::path::Path::new(&opts.target_xampp_root),
+        &opts.work_root,
+    )?;
+    let _operation = crate::work_root_guard::assert_independent_work_root_access(
+        &opts.work_root,
+        "build a config package",
+    )?;
     let staged = crate::stage::staged_xampp_root(&opts.work_root, &opts.staged_version);
     if !staged.is_dir() {
         return Err(MigrateError::Other(format!(
@@ -48,9 +54,7 @@ pub fn build_config_package(opts: ConfigPackageOptions) -> Result<ConfigPackageR
     let layout = WorkspaceLayout::new(opts.work_root.clone());
     layout.ensure_dirs()?;
     let stamp = Utc::now().format("%Y%m%d-%H%M%S-%3f");
-    let package_dir = layout
-        .reports
-        .join(format!("ConfigPackage-{stamp}"));
+    let package_dir = layout.reports.join(format!("ConfigPackage-{stamp}"));
 
     let mut files_written = Vec::new();
     let mut warnings = Vec::new();
@@ -75,10 +79,15 @@ pub fn build_config_package(opts: ConfigPackageOptions) -> Result<ConfigPackageR
             continue;
         }
         let text = std::fs::read_to_string(&src).map_err(MigrateError::from)?;
-        if *rel == crate::isolate::PHPMYADMIN_CONFIG && text.contains(crate::isolate::PHPMYADMIN_ISOLATED_NOTE) {
-            return Err(MigrateError::GateBlocked("phpMyAdmin's pristine config is missing; re-stage and isolate again".into()));
+        if *rel == crate::isolate::PHPMYADMIN_CONFIG
+            && text.contains(crate::isolate::PHPMYADMIN_ISOLATED_NOTE)
+        {
+            return Err(MigrateError::GateBlocked(
+                "phpMyAdmin's pristine config is missing; re-stage and isolate again".into(),
+            ));
         }
-        let (rewritten, substitutions) = crate::path_rewrite::rewrite_known_roots(&text, None, &target);
+        let (rewritten, substitutions) =
+            crate::path_rewrite::rewrite_known_roots(&text, None, &target);
         let rewritten = rewrite_staging_ports(&rewritten);
         let adjusted = adjust_ini_extensions(&rewritten, rel, &target);
         let dest = package_dir.join(rel);
@@ -185,33 +194,65 @@ mod tests {
 
     #[test]
     fn a_package_after_isolation_carries_the_production_configs_not_the_preview_ones() {
-        let base = std::env::temp_dir().join(format!("config-pack-isolated-{:016x}", rand::random::<u64>()));
+        let base = std::env::temp_dir().join(format!(
+            "config-pack-isolated-{:016x}",
+            rand::random::<u64>()
+        ));
         let work = base.join("work");
         let staged = crate::stage::staged_xampp_root(&work, "8.2.12");
         let backup = crate::isolate::isolation_backup_dir(&work, "8.2.12");
-        for dir in [staged.join("mysql/bin"), staged.join("php"), backup.join("mysql/bin")] {
+        for dir in [
+            staged.join("mysql/bin"),
+            staged.join("php"),
+            backup.join("mysql/bin"),
+        ] {
             std::fs::create_dir_all(dir).unwrap();
         }
-        let isolated_ini = format!("[mysqld]\r\nbind-address = 127.0.0.1\r\nport=3307\r\ndatadir=\"{}/mysql/data\"\r\n", staged.display().to_string().replace('\\', "/"));
+        let isolated_ini = format!(
+            "[mysqld]\r\nbind-address = 127.0.0.1\r\nport=3307\r\ndatadir=\"{}/mysql/data\"\r\n",
+            staged.display().to_string().replace('\\', "/")
+        );
         std::fs::write(staged.join("mysql/bin/my.ini"), isolated_ini).unwrap();
-        std::fs::write(backup.join("mysql/bin/my.ini"), "[mysqld]\r\nport=3306\r\ndatadir=\"C:/xampp/mysql/data\"\r\n").unwrap();
+        std::fs::write(
+            backup.join("mysql/bin/my.ini"),
+            "[mysqld]\r\nport=3306\r\ndatadir=\"C:/xampp/mysql/data\"\r\n",
+        )
+        .unwrap();
         std::fs::write(staged.join("php/php.ini"), "extension_dir=\"x\"\r\n").unwrap();
-        let options = || ConfigPackageOptions { work_root: work.clone(), staged_version: "8.2.12".into(), target_xampp_root: base.join("xampp").display().to_string() };
+        let options = || ConfigPackageOptions {
+            work_root: work.clone(),
+            staged_version: "8.2.12".into(),
+            target_xampp_root: base.join("xampp").display().to_string(),
+        };
         // The php.ini has no copy from before isolation: refused, not guessed.
         let refused = build_config_package(options()).unwrap_err().to_string();
-        assert!(refused.contains("php\\php.ini") && refused.contains("before isolation"), "{refused}");
+        assert!(
+            refused.contains("php\\php.ini") && refused.contains("before isolation"),
+            "{refused}"
+        );
         std::fs::create_dir_all(backup.join("php")).unwrap();
-        std::fs::write(backup.join("php/php.ini"), "extension_dir=\"C:/xampp/php/ext\"\r\n").unwrap();
+        std::fs::write(
+            backup.join("php/php.ini"),
+            "extension_dir=\"C:/xampp/php/ext\"\r\n",
+        )
+        .unwrap();
         let report = build_config_package(options()).unwrap();
-        let my_ini = std::fs::read_to_string(report.package_dir.join("mysql\\bin\\my.ini")).unwrap();
-        assert!(!my_ini.contains("bind-address") && !my_ini.contains("staged") && my_ini.contains("port=3306"), "{my_ini}");
+        let my_ini =
+            std::fs::read_to_string(report.package_dir.join("mysql\\bin\\my.ini")).unwrap();
+        assert!(
+            !my_ini.contains("bind-address")
+                && !my_ini.contains("staged")
+                && my_ini.contains("port=3306"),
+            "{my_ini}"
+        );
         std::fs::remove_dir_all(base).unwrap();
     }
 
     // Exact line formats from a real stock XAMPP my.ini: [client] uses
     // padded alignment, [mysqld] has no space before '='. A naive
     // `.replace("port=3307", "port=3306")` matches neither.
-    const ISOLATED_MY_INI: &str = "[client]\r\nport            = 3307\r\n[mysqld]\r\nport= 3307\r\n";
+    const ISOLATED_MY_INI: &str =
+        "[client]\r\nport            = 3307\r\n[mysqld]\r\nport= 3307\r\n";
 
     #[test]
     fn reverts_test_port_regardless_of_surrounding_whitespace() {
@@ -224,7 +265,9 @@ mod tests {
     #[test]
     fn detects_leftover_test_port_reference() {
         assert!(still_references_test_port(ISOLATED_MY_INI));
-        assert!(!still_references_test_port(&rewrite_staging_ports(ISOLATED_MY_INI)));
+        assert!(!still_references_test_port(&rewrite_staging_ports(
+            ISOLATED_MY_INI
+        )));
     }
 
     #[test]

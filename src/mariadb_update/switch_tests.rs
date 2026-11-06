@@ -7,7 +7,9 @@ use std::cell::RefCell;
 fn finalize(root: Option<&Path>, work: &Path, delete: bool) -> Result<FinalizeReport> {
     let typed = root.map(|r| r.to_string_lossy().into_owned());
     let delete = delete.then_some((typed.as_deref(), true));
-    finalize_with_version(root, work, delete, true, &|root| std::fs::read_to_string(root.join("mysql/VERSION")).ok())
+    finalize_with_version(root, work, delete, true, &|root| {
+        std::fs::read_to_string(root.join("mysql/VERSION")).ok()
+    })
 }
 
 /// Records what rollback asks of the server.
@@ -31,13 +33,25 @@ fn rollback_locks_cover_controller_resolution_and_observe_finalization() {
             let work = f.work.clone();
             // This models another process finalizing while db_control resolves.
             // It must not acquire the locks, even though no service action ran yet.
-            let error = std::thread::spawn(move || finalize(Some(&root), &work, delete)).join().unwrap().unwrap_err().to_string();
-            assert!(error.contains("owns this folder"), "unexpected concurrent finalization error: {error}");
+            let error = std::thread::spawn(move || finalize(Some(&root), &work, delete))
+                .join()
+                .unwrap()
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.contains("owns this folder"),
+                "unexpected concurrent finalization error: {error}"
+            );
             Ok(())
-        }).unwrap();
+        })
+        .unwrap();
         finalize(Some(&f.root), &f.work, delete).unwrap();
         let called = std::cell::Cell::new(false);
-        assert!(with_rollback_journal(&f.root, &f.work, |_| { called.set(true); Ok(()) }).is_err());
+        assert!(with_rollback_journal(&f.root, &f.work, |_| {
+            called.set(true);
+            Ok(())
+        })
+        .is_err());
         assert!(!called.get(), "a finalized journal reached service control");
         assert_eq!(f.data(), "new");
         assert!(!journal_path(&f.work).exists());
@@ -75,7 +89,10 @@ impl Drop for Fixture {
 
 impl Fixture {
     fn new() -> Self {
-        let base = std::env::temp_dir().join(format!("xampp-mariadb-switch-{:016x}", rand::random::<u64>()));
+        let base = std::env::temp_dir().join(format!(
+            "xampp-mariadb-switch-{:016x}",
+            rand::random::<u64>()
+        ));
         let root = base.join("instance");
         let work = base.join("work");
         std::fs::create_dir_all(&work).unwrap();
@@ -112,7 +129,9 @@ impl Fixture {
     }
 
     fn rollback(&self, journal: &mut SwitchJournal, db: &dyn DbControl) -> Result<()> {
-        rollback_with(journal, &self.work, db, &|mysql| std::fs::read_to_string(mysql.join("VERSION")).ok())
+        rollback_with(journal, &self.work, db, &|mysql| {
+            std::fs::read_to_string(mysql.join("VERSION")).ok()
+        })
     }
 
     fn data(&self) -> String {
@@ -126,16 +145,32 @@ fn a_requested_dump_that_cannot_be_made_refuses_the_rollback() {
     // The new server may have taken writes and isn't running: refuse.
     for step in [DbStarted, Upgraded, Switched] {
         let refused = plan_dump(true, step, false).unwrap_err().to_string();
-        assert!(refused.contains("Nothing was rolled back"), "{step:?}: {refused}");
+        assert!(
+            refused.contains("Nothing was rolled back"),
+            "{step:?}: {refused}"
+        );
     }
     // Running new server: dump, including when it started but the journal
     // write recording that didn't happen.
     for step in [NewInPlace, DbStarted, Upgraded, Switched] {
-        assert_eq!(plan_dump(true, step, true).unwrap(), DumpPlan::Dump, "{step:?}");
+        assert_eq!(
+            plan_dump(true, step, true).unwrap(),
+            DumpPlan::Dump,
+            "{step:?}"
+        );
     }
     // Nothing of the new server's to keep, and the report says why.
-    for (step, running) in [(Started, true), (DbStopped, false), (DataCopied, true), (OldMovedAside, false), (NewInPlace, false)] {
-        assert!(matches!(plan_dump(true, step, running).unwrap(), DumpPlan::Skip(_)), "{step:?}");
+    for (step, running) in [
+        (Started, true),
+        (DbStopped, false),
+        (DataCopied, true),
+        (OldMovedAside, false),
+        (NewInPlace, false),
+    ] {
+        assert!(
+            matches!(plan_dump(true, step, running).unwrap(), DumpPlan::Skip(_)),
+            "{step:?}"
+        );
     }
     // Not asked for: never refused, and still explained.
     match plan_dump(false, Switched, false).unwrap() {
@@ -146,8 +181,12 @@ fn a_requested_dump_that_cannot_be_made_refuses_the_rollback() {
 
 #[test]
 fn the_dump_for_the_old_version_leaves_out_every_system_database() {
-    let listed = "information_schema\nmysql\nMySQL\nperformance_schema\nsys\nphpmyadmin\nshop\nwp_site\n\n";
-    assert_eq!(old_version_databases(listed), ["phpmyadmin", "shop", "wp_site"]);
+    let listed =
+        "information_schema\nmysql\nMySQL\nperformance_schema\nsys\nphpmyadmin\nshop\nwp_site\n\n";
+    assert_eq!(
+        old_version_databases(listed),
+        ["phpmyadmin", "shop", "wp_site"]
+    );
     assert!(old_version_databases("mysql\nsys\n").is_empty());
 }
 
@@ -164,7 +203,11 @@ fn interrupted_between_the_renames_puts_the_old_folder_back() {
     assert!(journal.failed_dir.is_none());
     assert_eq!(journal.step, SwitchStep::RolledBack);
     assert_eq!(*db.calls.borrow(), ["stop", "start"]);
-    assert_eq!(load_journal(&f.work).unwrap().unwrap().step, SwitchStep::RolledBack, "journaled");
+    assert_eq!(
+        load_journal(&f.work).unwrap().unwrap().step,
+        SwitchStep::RolledBack,
+        "journaled"
+    );
 }
 
 #[test]
@@ -175,10 +218,22 @@ fn after_the_swap_the_new_folder_is_kept_as_failed_and_the_original_data_returns
     f.mysql_folder("mysql-previous-10.4.32", "10.4.32", "original");
     let mut journal = f.journal(SwitchStep::OldMovedAside);
     f.rollback(&mut journal, &FakeDb::default()).unwrap();
-    assert_eq!(f.data(), "original", "the old server never sees upgraded data");
+    assert_eq!(
+        f.data(),
+        "original",
+        "the old server never sees upgraded data"
+    );
     let failed = journal.failed_dir.clone().unwrap();
-    assert!(failed.file_name().unwrap().to_string_lossy().starts_with("mysql-failed-10.11.19-"));
-    assert_eq!(std::fs::read_to_string(failed.join("data").join("marker")).unwrap(), "upgraded", "kept, not deleted");
+    assert!(failed
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .starts_with("mysql-failed-10.11.19-"));
+    assert_eq!(
+        std::fs::read_to_string(failed.join("data").join("marker")).unwrap(),
+        "upgraded",
+        "kept, not deleted"
+    );
 }
 
 #[test]
@@ -217,10 +272,16 @@ fn rollback_after_displacing_the_new_server_does_not_require_starting_it_for_a_d
     f.mysql_folder("mysql-failed-10.11.19", "10.11.19", "new writes");
     let mut journal = f.journal(SwitchStep::Switched);
     journal.failed_dir = Some(f.root.join("mysql-failed-10.11.19"));
-    assert!(matches!(rollback_dump_plan(true, &journal, false).unwrap(), DumpPlan::Skip(_)));
+    assert!(matches!(
+        rollback_dump_plan(true, &journal, false).unwrap(),
+        DumpPlan::Skip(_)
+    ));
     f.rollback(&mut journal, &FakeDb::default()).unwrap();
     assert_eq!(f.data(), "original");
-    assert_eq!(std::fs::read_to_string(journal.failed_dir.unwrap().join("data/marker")).unwrap(), "new writes");
+    assert_eq!(
+        std::fs::read_to_string(journal.failed_dir.unwrap().join("data/marker")).unwrap(),
+        "new writes"
+    );
 }
 
 #[test]
@@ -228,7 +289,11 @@ fn rollback_refuses_to_start_anything_it_cannot_verify() {
     let f = Fixture::new();
     let mut journal = f.journal(SwitchStep::NewInPlace);
     let db = FakeDb::default();
-    assert!(f.rollback(&mut journal, &db).unwrap_err().to_string().contains("Put the previous MariaDB back by hand"));
+    assert!(f
+        .rollback(&mut journal, &db)
+        .unwrap_err()
+        .to_string()
+        .contains("Put the previous MariaDB back by hand"));
     assert!(db.calls.borrow().is_empty(), "nothing stopped or started");
 
     // A healthy new server with no retained copy keeps running.
@@ -236,7 +301,11 @@ fn rollback_refuses_to_start_anything_it_cannot_verify() {
     let db = FakeDb::default();
     let mut journal = f.journal(SwitchStep::Switched);
     journal.previous_dir = f.root.join("mysql-previous-missing");
-    assert!(f.rollback(&mut journal, &db).unwrap_err().to_string().contains("not 10.4.32"));
+    assert!(f
+        .rollback(&mut journal, &db)
+        .unwrap_err()
+        .to_string()
+        .contains("not 10.4.32"));
     assert!(db.calls.borrow().is_empty(), "the live server was stopped");
     assert_eq!(f.data(), "upgraded");
 }
@@ -249,11 +318,18 @@ fn a_damaged_retained_copy_leaves_the_live_server_running_and_in_place() {
         f.mysql_folder("mysql", "10.11.19", "upgraded");
         f.mysql_folder("mysql-previous-10.4.32", "10.4.32", "original");
         let damaged = f.root.join("mysql-previous-10.4.32").join(damage);
-        if damaged.is_dir() { std::fs::remove_dir_all(&damaged).unwrap() } else { std::fs::remove_file(&damaged).unwrap() }
+        if damaged.is_dir() {
+            std::fs::remove_dir_all(&damaged).unwrap()
+        } else {
+            std::fs::remove_file(&damaged).unwrap()
+        }
         let db = FakeDb::default();
         let mut journal = f.journal(SwitchStep::Switched);
         assert!(f.rollback(&mut journal, &db).is_err(), "{damage}");
-        assert!(db.calls.borrow().is_empty(), "{damage}: the live server was stopped");
+        assert!(
+            db.calls.borrow().is_empty(),
+            "{damage}: the live server was stopped"
+        );
         assert_eq!(f.data(), "upgraded", "{damage}: the live folder was moved");
         assert!(journal.failed_dir.is_none());
     }
@@ -275,8 +351,13 @@ fn a_rolled_back_copy_the_new_server_ran_in_needs_an_explicit_discard_to_delete(
     let typed = f.root.to_string_lossy().into_owned();
     let delete = Some((Some(typed.as_str()), true));
     let version = |root: &Path| std::fs::read_to_string(root.join("mysql/VERSION")).ok();
-    let refused = finalize_with_version(Some(&f.root), &f.work, delete, false, &version).unwrap_err().to_string();
-    assert!(refused.contains("may hold writes") && refused.contains("nothing was deleted"), "{refused}");
+    let refused = finalize_with_version(Some(&f.root), &f.work, delete, false, &version)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        refused.contains("may hold writes") && refused.contains("nothing was deleted"),
+        "{refused}"
+    );
     assert!(f.root.join("mysql-failed-10.11.19").is_dir() && journal_path(&f.work).exists());
     // Keeping it is always possible.
     let kept = finalize_with_version(Some(&f.root), &f.work, None, false, &version).unwrap();
@@ -288,7 +369,12 @@ fn a_rolled_back_copy_the_new_server_ran_in_needs_an_explicit_discard_to_delete(
     assert!(finalize_with_version(Some(&f.root), &f.work, delete, false, &version).is_err());
     journal.new_server_ran = Some(false);
     journal.save(&f.work).unwrap();
-    assert_eq!(finalize_with_version(Some(&f.root), &f.work, delete, false, &version).unwrap().deleted, [f.root.join("mysql-failed-10.11.19")]);
+    assert_eq!(
+        finalize_with_version(Some(&f.root), &f.work, delete, false, &version)
+            .unwrap()
+            .deleted,
+        [f.root.join("mysql-failed-10.11.19")]
+    );
 }
 
 #[test]
@@ -301,7 +387,10 @@ fn finalize_deletes_only_this_updates_folders_inside_the_install() {
     }
     let mut journal = f.journal(SwitchStep::NewInPlace);
     journal.save(&f.work).unwrap();
-    assert!(finalize(Some(&f.root), &f.work, true).is_err(), "an unfinished switch can't be finalized");
+    assert!(
+        finalize(Some(&f.root), &f.work, true).is_err(),
+        "an unfinished switch can't be finalized"
+    );
     journal.set(&f.work, SwitchStep::Switched).unwrap();
     // Without --delete-old the previous folder (the rollback) stays.
     let report = finalize(Some(&f.root), &f.work, false).unwrap();
@@ -311,14 +400,20 @@ fn finalize_deletes_only_this_updates_folders_inside_the_install() {
     journal.save(&f.work).unwrap();
     let report = finalize(Some(&f.root), &f.work, true).unwrap();
     assert_eq!(report.deleted, [journal.previous_dir.clone()]);
-    assert!(f.root.join("mysql").exists(), "the live folder is never touched");
+    assert!(
+        f.root.join("mysql").exists(),
+        "the live folder is never touched"
+    );
 
     // A previous folder outside the install, or not named by this mode, is kept.
     let outside = f.base.join("mysql-previous-10.4.32");
     std::fs::create_dir_all(&outside).unwrap();
     journal.previous_dir = outside.clone();
     journal.save(&f.work).unwrap();
-    assert_eq!(finalize(Some(&f.root), &f.work, true).unwrap().kept, [outside]);
+    assert_eq!(
+        finalize(Some(&f.root), &f.work, true).unwrap().kept,
+        [outside]
+    );
 }
 
 #[test]
@@ -352,15 +447,25 @@ fn the_old_version_copy_of_a_dump_drops_the_sandbox_line_and_new_collations() {
     write_dump_for_old_version(&full, &old).unwrap();
     let text = std::fs::read_to_string(&old).unwrap();
     assert!(text.starts_with("-- MariaDB dump"), "{text}");
-    assert!(!text.contains("utf8mb4_uca1400") && !text.contains("utf8mb3_uca1400"), "{text}");
-    assert!(text.contains("COLLATE=utf8mb4_unicode_520_ci") && text.contains("COLLATE=utf8mb3_unicode_520_ci"));
+    assert!(
+        !text.contains("utf8mb4_uca1400") && !text.contains("utf8mb3_uca1400"),
+        "{text}"
+    );
+    assert!(
+        text.contains("COLLATE=utf8mb4_unicode_520_ci")
+            && text.contains("COLLATE=utf8mb3_unicode_520_ci")
+    );
 }
 
 #[test]
 fn partial_backup_manifest_is_not_reused() {
     use crate::discover::XamppInstall;
     use crate::manifest::{BackupManifest, DatabaseExportRecord};
-    let expected: BTreeSet<String> = ["mysql", "wp"].into_iter().map(str::to_owned).map(|s| s.to_ascii_lowercase()).collect();
+    let expected: BTreeSet<String> = ["mysql", "wp"]
+        .into_iter()
+        .map(str::to_owned)
+        .map(|s| s.to_ascii_lowercase())
+        .collect();
     let root = PathBuf::from(r"C:\xampp");
     let manifest = BackupManifest {
         schema_version: BackupManifest::SCHEMA_VERSION,
@@ -411,13 +516,29 @@ fn compatibility_dump_changes_only_collation_syntax_and_preserves_raw_data() {
         INSERT INTO `t` VALUES ('no final newline');";
     std::fs::write(&full, original).unwrap();
     write_dump_for_old_version(&full, &old).unwrap();
-    let expected = original.windows(b"UTF8MB4_UCA1400_AI_CI".len()).position(|w| w == b"UTF8MB4_UCA1400_AI_CI").unwrap();
+    let expected = original
+        .windows(b"UTF8MB4_UCA1400_AI_CI".len())
+        .position(|w| w == b"UTF8MB4_UCA1400_AI_CI")
+        .unwrap();
     let mut bytes = original.to_vec();
-    bytes.splice(expected..expected + b"UTF8MB4_UCA1400_AI_CI".len(), b"UTF8MB4_unicode_520_ci".iter().copied());
-    let second = bytes.windows(b"utf8mb3_uca1400_as_cs".len()).position(|w| w == b"utf8mb3_uca1400_as_cs").unwrap();
-    bytes.splice(second..second + b"utf8mb3_uca1400_as_cs".len(), b"utf8mb3_unicode_520_ci".iter().copied());
+    bytes.splice(
+        expected..expected + b"UTF8MB4_UCA1400_AI_CI".len(),
+        b"UTF8MB4_unicode_520_ci".iter().copied(),
+    );
+    let second = bytes
+        .windows(b"utf8mb3_uca1400_as_cs".len())
+        .position(|w| w == b"utf8mb3_uca1400_as_cs")
+        .unwrap();
+    bytes.splice(
+        second..second + b"utf8mb3_uca1400_as_cs".len(),
+        b"utf8mb3_unicode_520_ci".iter().copied(),
+    );
     assert_eq!(std::fs::read(old).unwrap(), bytes);
-    assert_eq!(std::fs::read(full).unwrap(), original, "the original recovery dump is never modified");
+    assert_eq!(
+        std::fs::read(full).unwrap(),
+        original,
+        "the original recovery dump is never modified"
+    );
 }
 
 #[test]
@@ -441,15 +562,25 @@ fn finalization_refuses_other_installs_and_changed_live_mariadb_without_archivin
     let f = Fixture::new();
     f.mysql_folder("mysql", "10.11.19", "upgraded");
     f.mysql_folder("mysql-previous-10.4.32", "10.4.32", "original");
-    for dir in ["apache", "php", "htdocs"] { std::fs::create_dir_all(f.root.join(dir)).unwrap(); }
+    for dir in ["apache", "php", "htdocs"] {
+        std::fs::create_dir_all(f.root.join(dir)).unwrap();
+    }
     let other = f.base.join("other-install");
-    for dir in ["apache", "mysql", "php", "htdocs"] { std::fs::create_dir_all(other.join(dir)).unwrap(); }
+    for dir in ["apache", "mysql", "php", "htdocs"] {
+        std::fs::create_dir_all(other.join(dir)).unwrap();
+    }
     let mut journal = f.journal(SwitchStep::Switched);
     journal.save(&f.work).unwrap();
-    assert!(finalize(Some(&other), &f.work, true).unwrap_err().to_string().contains("different XAMPP"));
+    assert!(finalize(Some(&other), &f.work, true)
+        .unwrap_err()
+        .to_string()
+        .contains("different XAMPP"));
     assert!(journal_path(&f.work).exists() && journal.previous_dir.exists());
     std::fs::write(f.root.join("mysql/VERSION"), "11.8.9").unwrap();
-    assert!(finalize(Some(&f.root), &f.work, true).unwrap_err().to_string().contains("does not match"));
+    assert!(finalize(Some(&f.root), &f.work, true)
+        .unwrap_err()
+        .to_string()
+        .contains("does not match"));
     assert!(journal_path(&f.work).exists() && journal.previous_dir.exists());
 }
 
@@ -465,12 +596,31 @@ fn backup_reuse_checks_every_sql_file_not_just_the_manifest() {
     let contents = b"CREATE DATABASE `shop`;\n";
     std::fs::write(&sql, contents).unwrap();
     let manifest = BackupManifest {
-        schema_version: BackupManifest::SCHEMA_VERSION, created_at: Utc::now(), xampp_root: f.root.clone(),
-        install_snapshot: XamppInstall { root: f.root.clone(), apache: None, mysql: None, php: None,
-            htdocs: f.root.join("htdocs"), services: vec![], detected_databases: vec!["shop".into()], database_discovery_error: None },
-        databases: vec![DatabaseExportRecord { name: "shop".into(), sql_file: PathBuf::from("sql/db.sql"),
-            bytes: contents.len() as u64, sha256: crate::hash::sha256_bytes(contents), success: true, error: None }],
-        excluded_databases: vec![], file_copy: None, notes: vec![], scope: crate::manifest::BackupScope::AllDatabases,
+        schema_version: BackupManifest::SCHEMA_VERSION,
+        created_at: Utc::now(),
+        xampp_root: f.root.clone(),
+        install_snapshot: XamppInstall {
+            root: f.root.clone(),
+            apache: None,
+            mysql: None,
+            php: None,
+            htdocs: f.root.join("htdocs"),
+            services: vec![],
+            detected_databases: vec!["shop".into()],
+            database_discovery_error: None,
+        },
+        databases: vec![DatabaseExportRecord {
+            name: "shop".into(),
+            sql_file: PathBuf::from("sql/db.sql"),
+            bytes: contents.len() as u64,
+            sha256: crate::hash::sha256_bytes(contents),
+            success: true,
+            error: None,
+        }],
+        excluded_databases: vec![],
+        file_copy: None,
+        notes: vec![],
+        scope: crate::manifest::BackupScope::AllDatabases,
     };
     manifest.save(&backup).unwrap();
     let expected = ["shop".to_string()].into_iter().collect();
@@ -492,12 +642,23 @@ fn unreadable_journal_is_reported_not_treated_as_no_update() {
     std::fs::write(journal_path(&f.work), "invalid journal").unwrap();
     let s = status(Some(&f.root), &f.work);
     assert!(s.journal.is_none());
-    assert!(s.error.as_deref().is_some_and(|e| e.contains("unreadable")), "{:?}", s.error);
-    let rolled = with_rollback_journal(&f.root, &f.work, |_| Ok(())).unwrap_err().to_string();
+    assert!(
+        s.error.as_deref().is_some_and(|e| e.contains("unreadable")),
+        "{:?}",
+        s.error
+    );
+    let rolled = with_rollback_journal(&f.root, &f.work, |_| Ok(()))
+        .unwrap_err()
+        .to_string();
     assert!(rolled.contains("unreadable"), "{rolled}");
-    let finalized = finalize_with_version(Some(&f.root), &f.work, None, false, &|_| None).unwrap_err().to_string();
+    let finalized = finalize_with_version(Some(&f.root), &f.work, None, false, &|_| None)
+        .unwrap_err()
+        .to_string();
     assert!(finalized.contains("unreadable"), "{finalized}");
-    assert_eq!(std::fs::read_to_string(journal_path(&f.work)).unwrap(), "invalid journal");
+    assert_eq!(
+        std::fs::read_to_string(journal_path(&f.work)).unwrap(),
+        "invalid journal"
+    );
 }
 
 #[test]
@@ -508,11 +669,23 @@ fn the_log_is_read_from_the_restart_offset() {
     let from = "[ERROR] before the restart\n".len() as u64;
     assert_eq!(log_since(&log, from).unwrap(), "[Note] after\n");
     // Audit 2026-11-06: these used to read as "no errors".
-    assert!(log_since(&log, 10_000).is_err(), "an offset past the end (log rotated) checks nothing");
+    assert!(
+        log_since(&log, 10_000).is_err(),
+        "an offset past the end (log rotated) checks nothing"
+    );
     let all = std::fs::metadata(&log).unwrap().len();
-    assert!(log_since(&log, all).is_err(), "no new output after a restart checks nothing");
-    assert!(log_since(&f.work.join("missing.log"), 0).unwrap_err().to_string().contains("isn't accepted"));
-    assert!(require_readable_error_log(&f.work.join("no-install")).is_err(), "refused before anything stops");
+    assert!(
+        log_since(&log, all).is_err(),
+        "no new output after a restart checks nothing"
+    );
+    assert!(log_since(&f.work.join("missing.log"), 0)
+        .unwrap_err()
+        .to_string()
+        .contains("isn't accepted"));
+    assert!(
+        require_readable_error_log(&f.work.join("no-install")).is_err(),
+        "refused before anything stops"
+    );
 }
 
 #[test]
@@ -521,10 +694,18 @@ fn status_offers_only_preparations_the_switch_would_accept() {
     for dir in ["apache", "mysql", "php", "htdocs"] {
         std::fs::create_dir_all(f.root.join(dir)).unwrap();
     }
-    super::super::release::save_pin(&f.work, super::super::release::MariaDbRelease {
-        version: "10.11.19".into(), zip_name: "fixture.zip".into(), download_urls: Vec::new(),
-        expected_sha256: String::new(), zip_size_bytes: None, release_date: None,
-    }).unwrap();
+    super::super::release::save_pin(
+        &f.work,
+        super::super::release::MariaDbRelease {
+            version: "10.11.19".into(),
+            zip_name: "fixture.zip".into(),
+            download_urls: Vec::new(),
+            expected_sha256: String::new(),
+            zip_size_bytes: None,
+            release_date: None,
+        },
+    )
+    .unwrap();
     let mut marker = serde_json::json!({
         "rehearsal_safety_version": prepare::REHEARSAL_SAFETY_VERSION,
         "version": "10.11.19", "from_version": "10.4.32", "install_root": f.base.join("another-install"),
@@ -538,12 +719,21 @@ fn status_offers_only_preparations_the_switch_would_accept() {
     let path = prepare::marker_path(&f.work, "10.11.19");
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(&path, serde_json::to_vec(&marker).unwrap()).unwrap();
-    assert!(prepare::load_marker(&f.work, "10.11.19").is_some_and(|m| m.ready), "fixture must parse");
+    assert!(
+        prepare::load_marker(&f.work, "10.11.19").is_some_and(|m| m.ready),
+        "fixture must parse"
+    );
     // Ready, but for another install: the switch would refuse it, so it's not offered.
     assert!(status(Some(&f.root), &f.work).ready_versions.is_empty());
-    marker.as_object_mut().unwrap().remove("rehearsal_safety_version");
+    marker
+        .as_object_mut()
+        .unwrap()
+        .remove("rehearsal_safety_version");
     std::fs::write(&path, serde_json::to_vec(&marker).unwrap()).unwrap();
-    let error = check_prepared_for_install(&f.work, &f.root, "10.11.19").err().unwrap().to_string();
+    let error = check_prepared_for_install(&f.work, &f.root, "10.11.19")
+        .err()
+        .unwrap()
+        .to_string();
     assert!(error.contains("predates rehearsal isolation"), "{error}");
 }
 
@@ -592,10 +782,17 @@ fn a_switch_that_failed_before_the_stop_never_stops_mariadb_to_roll_back() {
     let f = Fixture::new();
     f.mysql_folder("mysql", "10.4.32", "original");
     f.mysql_folder("mysql-incoming-10.11.19", "10.11.19", "copy");
-    let db = StateDb { running: true.into(), calls: RefCell::new(vec![]) };
+    let db = StateDb {
+        running: true.into(),
+        calls: RefCell::new(vec![]),
+    };
     let mut journal = f.journal(SwitchStep::Started);
     f.rollback(&mut journal, &db).unwrap();
-    assert!(db.calls.borrow().is_empty(), "no stop and start: {:?}", db.calls.borrow());
+    assert!(
+        db.calls.borrow().is_empty(),
+        "no stop and start: {:?}",
+        db.calls.borrow()
+    );
     assert!(!journal.incoming_dir.exists());
     assert_eq!(journal.step, SwitchStep::RolledBack);
     assert_eq!(f.data(), "original");
@@ -605,7 +802,10 @@ fn a_switch_that_failed_before_the_stop_never_stops_mariadb_to_roll_back() {
 fn a_crash_between_the_stop_and_its_journal_write_starts_mariadb_again() {
     let f = Fixture::new();
     f.mysql_folder("mysql", "10.4.32", "original");
-    let db = StateDb { running: false.into(), calls: RefCell::new(vec![]) };
+    let db = StateDb {
+        running: false.into(),
+        calls: RefCell::new(vec![]),
+    };
     let mut journal = f.journal(SwitchStep::Started);
     f.rollback(&mut journal, &db).unwrap();
     assert_eq!(*db.calls.borrow(), ["start"]);
@@ -613,7 +813,9 @@ fn a_crash_between_the_stop_and_its_journal_write_starts_mariadb_again() {
 
 #[test]
 fn free_space_is_needed_and_must_be_readable() {
-    assert!(space_problem(100, Some(50)).unwrap().contains("not enough free space"));
+    assert!(space_problem(100, Some(50))
+        .unwrap()
+        .contains("not enough free space"));
     assert!(space_problem(100, None).unwrap().contains("couldn't read"));
     assert_eq!(space_problem(100, Some(100)), None);
 }
@@ -633,15 +835,33 @@ fn a_real_install_needs_its_folder_typed_in_the_library_too() {
 fn a_failed_rollback_says_whether_mariadb_is_running() {
     struct State(Option<bool>);
     impl DbControl for State {
-        fn start(&self) -> Result<()> { Ok(()) }
-        fn stop(&self) -> Result<()> { Ok(()) }
-        fn is_running(&self) -> bool { self.0.unwrap_or(false) }
-        fn running_state(&self) -> Result<bool> { self.0.ok_or_else(|| MigrateError::Other("service list unreadable".into())) }
-        fn describe(&self) -> String { "fixture".into() }
+        fn start(&self) -> Result<()> {
+            Ok(())
+        }
+        fn stop(&self) -> Result<()> {
+            Ok(())
+        }
+        fn is_running(&self) -> bool {
+            self.0.unwrap_or(false)
+        }
+        fn running_state(&self) -> Result<bool> {
+            self.0
+                .ok_or_else(|| MigrateError::Other("service list unreadable".into()))
+        }
+        fn describe(&self) -> String {
+            "fixture".into()
+        }
     }
     let error = || MigrateError::Other("rename refused".into());
-    assert!(with_server_state(error(), &State(Some(true))).to_string().ends_with("MariaDB is running"));
+    assert!(with_server_state(error(), &State(Some(true)))
+        .to_string()
+        .ends_with("MariaDB is running"));
     let stopped = with_server_state(error(), &State(Some(false))).to_string();
-    assert!(stopped.contains("rename refused") && stopped.contains("MariaDB is stopped"), "{stopped}");
-    assert!(with_server_state(error(), &State(None)).to_string().contains("can't be told"));
+    assert!(
+        stopped.contains("rename refused") && stopped.contains("MariaDB is stopped"),
+        "{stopped}"
+    );
+    assert!(with_server_state(error(), &State(None))
+        .to_string()
+        .contains("can't be told"));
 }

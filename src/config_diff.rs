@@ -86,7 +86,10 @@ impl ConfigDifferences {
         let uncompared = if self.files_not_compared.is_empty() {
             String::new()
         } else {
-            format!("; COULDN'T COMPARE (check them by hand): {}", self.files_not_compared.join(", "))
+            format!(
+                "; COULDN'T COMPARE (check them by hand): {}",
+                self.files_not_compared.join(", ")
+            )
         };
         let content = if self.content_only_in_current.is_empty() {
             uncompared
@@ -134,7 +137,9 @@ pub fn compare(production_root: &Path, preview_root: &Path) -> ConfigDifferences
         Ok(text) => Some(normalize(&text)),
         Err(e) => {
             if root == production_root && e.kind() != std::io::ErrorKind::NotFound {
-                not_compared.borrow_mut().push(format!("{} ({e})", rel.replace('\\', "/")));
+                not_compared
+                    .borrow_mut()
+                    .push(format!("{} ({e})", rel.replace('\\', "/")));
             }
             None
         }
@@ -160,11 +165,16 @@ pub fn compare(production_root: &Path, preview_root: &Path) -> ConfigDifferences
             continue;
         }
         let is_conf = rel.to_ascii_lowercase().ends_with(".conf");
-        let carried = CARRIED_OVER.iter().any(|c| c.eq_ignore_ascii_case(&full_rel));
+        let carried = CARRIED_OVER
+            .iter()
+            .any(|c| c.eq_ignore_ascii_case(&full_rel));
         if !is_conf || carried {
             continue;
         }
-        if let (Some(cur), Some(new)) = (read(production_root, &full_rel), read(preview_root, &full_rel)) {
+        if let (Some(cur), Some(new)) = (
+            read(production_root, &full_rel),
+            read(preview_root, &full_rel),
+        ) {
             let diff = diff_directives(&full_rel, &cur, &new);
             if !diff.is_empty() {
                 files.push(diff);
@@ -187,12 +197,23 @@ pub fn compare(production_root: &Path, preview_root: &Path) -> ConfigDifferences
 /// tool's own leftovers aren't content.
 fn content_only_in(production_root: &Path, preview_root: &Path) -> Vec<String> {
     const OWN_PREFIXES: &[&str] = &[
-        "php-previous-", "php-failed-", "php-incoming-", "mysql-previous-", "mysql-failed-", "mysql-incoming-",
-        "phpmyadmin-previous-", "phpmyadmin-failed-", "phpmyadmin-incoming-", crate::component_swap::DELETING_PREFIX,
+        "php-previous-",
+        "php-failed-",
+        "php-incoming-",
+        "mysql-previous-",
+        "mysql-failed-",
+        "mysql-incoming-",
+        "phpmyadmin-previous-",
+        "phpmyadmin-failed-",
+        "phpmyadmin-incoming-",
+        crate::component_swap::DELETING_PREFIX,
     ];
     let mut out = Vec::new();
     if let Ok(entries) = std::fs::read_dir(production_root) {
-        let mut names: Vec<String> = entries.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        let mut names: Vec<String> = entries
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
         names.sort();
         for name in names {
             let lower = name.to_ascii_lowercase();
@@ -209,7 +230,11 @@ fn content_only_in(production_root: &Path, preview_root: &Path) -> Vec<String> {
         let new = relative_files(&preview_root.join(dir));
         for rel in relative_files(&production_root.join(dir)) {
             if !new.iter().any(|n| n.eq_ignore_ascii_case(&rel)) {
-                out.push(format!("{}/{}", dir.replace('\\', "/"), rel.replace('\\', "/")));
+                out.push(format!(
+                    "{}/{}",
+                    dir.replace('\\', "/"),
+                    rel.replace('\\', "/")
+                ));
             }
         }
     }
@@ -228,7 +253,10 @@ pub fn production_fingerprint(production_root: &Path) -> Result<BTreeMap<String,
     for rel in crate::local_https::apache_conf::SSL_CONFIGS {
         paths.insert(format!("{APACHE_CONF_DIR}\\{}", rel.replace('/', "\\")));
     }
-    paths.insert(format!("{APACHE_CONF_DIR}\\{}", crate::local_sites::conf::SITES_CONF.replace('/', "\\")));
+    paths.insert(format!(
+        "{APACHE_CONF_DIR}\\{}",
+        crate::local_sites::conf::SITES_CONF.replace('/', "\\")
+    ));
     for path in crate::local_https::production_apply_paths(production_root) {
         if let Ok(rel) = path.strip_prefix(production_root) {
             paths.insert(rel.to_string_lossy().replace('/', "\\"));
@@ -263,7 +291,10 @@ pub fn production_fingerprint(production_root: &Path) -> Result<BTreeMap<String,
 }
 
 /// Paths whose content differs from `recorded` (or that `recorded` lacks).
-pub fn production_drift(production_root: &Path, recorded: &BTreeMap<String, String>) -> Result<Vec<String>> {
+pub fn production_drift(
+    production_root: &Path,
+    recorded: &BTreeMap<String, String>,
+) -> Result<Vec<String>> {
     let now = production_fingerprint(production_root)?;
     Ok(now
         .iter()
@@ -322,7 +353,9 @@ fn diff_ini(rel: &str, current: &str, new: &str) -> FileDifferences {
     };
     for (key, cur_vals) in &cur {
         match new.get(key) {
-            None => diff.only_in_current.push(format!("{key} = {}", show(cur_vals))),
+            None => diff
+                .only_in_current
+                .push(format!("{key} = {}", show(cur_vals))),
             Some(new_vals) if new_vals != cur_vals => {
                 if cur_vals.len() > 1 || new_vals.len() > 1 {
                     // Multi-valued (e.g. extension=): report entries, not one blob.
@@ -412,10 +445,16 @@ mod tests {
                 new: "128M".into()
             }]
         );
-        assert!(d.only_in_current.contains(&"[php] upload_max_filesize = 64M".to_string()));
-        assert!(d.only_in_current.contains(&"[php] extension = intl".to_string()));
+        assert!(d
+            .only_in_current
+            .contains(&"[php] upload_max_filesize = 64M".to_string()));
+        assert!(d
+            .only_in_current
+            .contains(&"[php] extension = intl".to_string()));
         assert!(d.only_in_new.contains(&"[php] extension = zip".to_string()));
-        assert!(d.only_in_new.contains(&"[php] zend.exception_ignore_args = On".to_string()));
+        assert!(d
+            .only_in_new
+            .contains(&"[php] zend.exception_ignore_args = On".to_string()));
         assert!(!d.only_in_current.iter().any(|s| s.contains("comment")));
     }
 
@@ -426,10 +465,26 @@ mod tests {
         let prod_fwd = prod.to_string_lossy().replace('\\', "/");
         // Production references its own root; the preview was rewritten to
         // the same root (see production_config), so both normalize equally.
-        write(&prod, "mysql\\bin\\my.ini", &format!("[mysqld]\r\ndatadir = \"{prod_fwd}/mysql/data\"\r\n"));
-        write(&preview, "mysql\\bin\\my.ini", &format!("[mysqld]\r\ndatadir=\"{prod_fwd}/mysql/data\"\r\n"));
-        write(&prod, "apache\\conf\\httpd.conf", "Listen 80\r\nServerName   localhost:80\r\n");
-        write(&preview, "apache\\conf\\httpd.conf", "Listen 80\r\nServerName localhost:80\r\n");
+        write(
+            &prod,
+            "mysql\\bin\\my.ini",
+            &format!("[mysqld]\r\ndatadir = \"{prod_fwd}/mysql/data\"\r\n"),
+        );
+        write(
+            &preview,
+            "mysql\\bin\\my.ini",
+            &format!("[mysqld]\r\ndatadir=\"{prod_fwd}/mysql/data\"\r\n"),
+        );
+        write(
+            &prod,
+            "apache\\conf\\httpd.conf",
+            "Listen 80\r\nServerName   localhost:80\r\n",
+        );
+        write(
+            &preview,
+            "apache\\conf\\httpd.conf",
+            "Listen 80\r\nServerName localhost:80\r\n",
+        );
         let d = compare(&prod, &preview);
         assert!(d.files.is_empty(), "{:?}", d.files);
         assert!(d.files_only_in_current.is_empty());
@@ -441,17 +496,48 @@ mod tests {
     fn reports_custom_apache_files_and_directives_but_not_carried_vhosts() {
         let prod = temp_root("apache");
         let preview = temp_root("apache-preview");
-        write(&prod, "apache\\conf\\httpd.conf", "Listen 80\r\nLoadModule rewrite_module modules/mod_rewrite.so\r\n");
-        write(&preview, "apache\\conf\\httpd.conf", "Listen 80\r\n#LoadModule rewrite_module modules/mod_rewrite.so\r\n");
+        write(
+            &prod,
+            "apache\\conf\\httpd.conf",
+            "Listen 80\r\nLoadModule rewrite_module modules/mod_rewrite.so\r\n",
+        );
+        write(
+            &preview,
+            "apache\\conf\\httpd.conf",
+            "Listen 80\r\n#LoadModule rewrite_module modules/mod_rewrite.so\r\n",
+        );
         write(&prod, "apache\\conf\\ssl.crt\\mysite.crt", "cert");
-        write(&prod, "apache\\conf\\extra\\httpd-vhosts.conf", "<VirtualHost *:80>\r\n</VirtualHost>\r\n");
-        write(&preview, "apache\\conf\\extra\\httpd-vhosts.conf", "# stock\r\n");
+        write(
+            &prod,
+            "apache\\conf\\extra\\httpd-vhosts.conf",
+            "<VirtualHost *:80>\r\n</VirtualHost>\r\n",
+        );
+        write(
+            &preview,
+            "apache\\conf\\extra\\httpd-vhosts.conf",
+            "# stock\r\n",
+        );
 
         let d = compare(&prod, &preview);
-        assert_eq!(d.files_only_in_current, vec!["apache/conf/ssl.crt/mysite.crt".to_string()]);
-        let httpd = d.files.iter().find(|f| f.file == "apache/conf/httpd.conf").unwrap();
-        assert_eq!(httpd.only_in_current, vec!["LoadModule rewrite_module modules/mod_rewrite.so".to_string()]);
-        assert!(!d.files.iter().any(|f| f.file.ends_with("httpd-vhosts.conf")), "carried over, so not reported");
+        assert_eq!(
+            d.files_only_in_current,
+            vec!["apache/conf/ssl.crt/mysite.crt".to_string()]
+        );
+        let httpd = d
+            .files
+            .iter()
+            .find(|f| f.file == "apache/conf/httpd.conf")
+            .unwrap();
+        assert_eq!(
+            httpd.only_in_current,
+            vec!["LoadModule rewrite_module modules/mod_rewrite.so".to_string()]
+        );
+        assert!(
+            !d.files
+                .iter()
+                .any(|f| f.file.ends_with("httpd-vhosts.conf")),
+            "carried over, so not reported"
+        );
         assert_eq!(d.not_carried_over_count(), 2);
         let _ = std::fs::remove_dir_all(&prod);
         let _ = std::fs::remove_dir_all(&preview);
@@ -473,7 +559,14 @@ mod tests {
         write(&prod, "apache/modules/mod_custom.so", "x");
         write(&prod, "htdocs/only-in-prod.php", "x");
         let diff = compare(&prod, &preview);
-        assert_eq!(diff.content_only_in_current, ["projects/", "php/ext/php_xdebug.dll", "apache/modules/mod_custom.so"]);
+        assert_eq!(
+            diff.content_only_in_current,
+            [
+                "projects/",
+                "php/ext/php_xdebug.dll",
+                "apache/modules/mod_custom.so"
+            ]
+        );
         assert!(diff.summary().contains("projects/"), "{}", diff.summary());
         assert!(diff.not_carried_over_count() >= 3);
         let _ = std::fs::remove_dir_all(&prod);
@@ -485,11 +578,25 @@ mod tests {
         let prod = temp_root("ansi-prod");
         let preview = temp_root("ansi-preview");
         std::fs::create_dir_all(prod.join("php")).unwrap();
-        std::fs::write(prod.join("php/php.ini"), b"; D\xe9veloppement\nextension=xdebug\n").unwrap();
+        std::fs::write(
+            prod.join("php/php.ini"),
+            b"; D\xe9veloppement\nextension=xdebug\n",
+        )
+        .unwrap();
         write(&preview, "php/php.ini", "memory_limit=128M\n");
         let diff = compare(&prod, &preview);
-        assert!(diff.files_not_compared.iter().any(|f| f.starts_with("php/php.ini")), "{:?}", diff.files_not_compared);
-        assert!(diff.summary().contains("COULDN'T COMPARE"), "{}", diff.summary());
+        assert!(
+            diff.files_not_compared
+                .iter()
+                .any(|f| f.starts_with("php/php.ini")),
+            "{:?}",
+            diff.files_not_compared
+        );
+        assert!(
+            diff.summary().contains("COULDN'T COMPARE"),
+            "{}",
+            diff.summary()
+        );
         assert!(diff.not_carried_over_count() >= 1);
         let _ = std::fs::remove_dir_all(&prod);
         let _ = std::fs::remove_dir_all(&preview);
@@ -498,13 +605,24 @@ mod tests {
     #[test]
     fn a_change_to_production_after_the_preview_is_detected() {
         let prod = temp_root("drift-prod");
-        write(&prod, "apache/conf/extra/httpd-vhosts.conf", "<VirtualHost *:80>\n</VirtualHost>\n");
+        write(
+            &prod,
+            "apache/conf/extra/httpd-vhosts.conf",
+            "<VirtualHost *:80>\n</VirtualHost>\n",
+        );
         write(&prod, "php/php.ini", "memory_limit=128M\n");
         let recorded = production_fingerprint(&prod).unwrap();
         assert!(production_drift(&prod, &recorded).unwrap().is_empty());
-        write(&prod, "apache/conf/extra/httpd-vhosts.conf", "<VirtualHost *:80>\nServerName shop.test\n</VirtualHost>\n");
+        write(
+            &prod,
+            "apache/conf/extra/httpd-vhosts.conf",
+            "<VirtualHost *:80>\nServerName shop.test\n</VirtualHost>\n",
+        );
         write(&prod, "php/php.exe", "updated PHP");
-        assert_eq!(production_drift(&prod, &recorded).unwrap(), ["apache/conf/extra/httpd-vhosts.conf", "php/php.exe"]);
+        assert_eq!(
+            production_drift(&prod, &recorded).unwrap(),
+            ["apache/conf/extra/httpd-vhosts.conf", "php/php.exe"]
+        );
         let _ = std::fs::remove_dir_all(&prod);
     }
 
@@ -512,11 +630,23 @@ mod tests {
     fn carry_over_copies_production_vhosts_into_the_preview() {
         let prod = temp_root("carry");
         let preview = temp_root("carry-preview");
-        write(&prod, "apache\\conf\\extra\\httpd-vhosts.conf", "<VirtualHost *:80>\r\nServerName shop.test\r\n</VirtualHost>\r\n");
-        write(&preview, "apache\\conf\\extra\\httpd-vhosts.conf", "# stock\r\n");
+        write(
+            &prod,
+            "apache\\conf\\extra\\httpd-vhosts.conf",
+            "<VirtualHost *:80>\r\nServerName shop.test\r\n</VirtualHost>\r\n",
+        );
+        write(
+            &preview,
+            "apache\\conf\\extra\\httpd-vhosts.conf",
+            "# stock\r\n",
+        );
         let copied = carry_over(&prod, &preview).unwrap();
-        assert_eq!(copied, vec!["apache/conf/extra/httpd-vhosts.conf".to_string()]);
-        let text = std::fs::read_to_string(preview.join("apache\\conf\\extra\\httpd-vhosts.conf")).unwrap();
+        assert_eq!(
+            copied,
+            vec!["apache/conf/extra/httpd-vhosts.conf".to_string()]
+        );
+        let text = std::fs::read_to_string(preview.join("apache\\conf\\extra\\httpd-vhosts.conf"))
+            .unwrap();
         assert!(text.contains("shop.test"));
         let _ = std::fs::remove_dir_all(&prod);
         let _ = std::fs::remove_dir_all(&preview);

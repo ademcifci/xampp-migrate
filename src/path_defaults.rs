@@ -74,7 +74,9 @@ mod tests {
         std::fs::create_dir_all(&prod).unwrap();
         let rb = default_rollback_root(&prod);
         assert!(
-            !rb.to_string_lossy().to_ascii_lowercase().starts_with(r"d:\xampp-original"),
+            !rb.to_string_lossy()
+                .to_ascii_lowercase()
+                .starts_with(r"d:\xampp-original"),
             "should not hard-code D:; got {}",
             rb.display()
         );
@@ -91,7 +93,10 @@ mod tests {
             .as_nanos();
         let prod = std::env::temp_dir().join(format!("xampp-toolbox-pathdef-cfg-{nanos}"));
         std::fs::create_dir_all(&prod).unwrap();
-        let free = prod.parent().unwrap().join(format!("rollback-free-{nanos}"));
+        let free = prod
+            .parent()
+            .unwrap()
+            .join(format!("rollback-free-{nanos}"));
         assert_eq!(resolve_rollback_root(&free, &prod).unwrap(), free);
         let _ = std::fs::remove_dir_all(&prod);
     }

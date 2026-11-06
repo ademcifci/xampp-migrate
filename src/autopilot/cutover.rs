@@ -25,7 +25,9 @@ use crate::cutover_wizard::{
 use crate::error::{MigrateError, Result};
 
 use super::prepare::{existing_run, lock};
-use super::run::{save_run, AutopilotRun, CutoverRun, CutoverState, RollbackRecord, RunState, TaskStatus};
+use super::run::{
+    save_run, AutopilotRun, CutoverRun, CutoverState, RollbackRecord, RunState, TaskStatus,
+};
 
 const SERVICE_START_TIMEOUT: Duration = Duration::from_secs(45);
 /// Services report "running" before every site answers.
@@ -112,7 +114,12 @@ pub trait CutoverExecutor {
     /// Live runs only: the authorization must cover the wizard session and
     /// the process must be elevated.
     fn check_access(&self, run: &AutopilotRun, ctx: &WizardContext) -> Result<()>;
-    fn run_step(&self, step: WizardStepId, run: &AutopilotRun, ctx: &WizardContext) -> Result<StepRunReport>;
+    fn run_step(
+        &self,
+        step: WizardStepId,
+        run: &AutopilotRun,
+        ctx: &WizardContext,
+    ) -> Result<StepRunReport>;
     /// Production has been renamed away (Promote got past its rename).
     fn point_of_no_return_passed(&self, run: &AutopilotRun) -> bool;
     /// Starts the original services again after a failure before the point
@@ -203,7 +210,11 @@ pub fn start_cutover_with(
     ));
     save_run(&mut run)?;
     drive(&mut run, &ctx, exec)?;
-    Ok(if rehearsal { CutoverOutcome::Rehearsed } else { CutoverOutcome::Upgraded })
+    Ok(if rehearsal {
+        CutoverOutcome::Rehearsed
+    } else {
+        CutoverOutcome::Upgraded
+    })
 }
 
 fn cutover(run: &mut AutopilotRun) -> Result<&mut CutoverRun> {
@@ -257,7 +268,11 @@ fn drive(run: &mut AutopilotRun, ctx: &WizardContext, exec: &dyn CutoverExecutor
         match result {
             Ok(report) => {
                 let rec = cutover(run)?.record_mut(task);
-                rec.status = if report.skipped { TaskStatus::Skipped } else { TaskStatus::Done };
+                rec.status = if report.skipped {
+                    TaskStatus::Skipped
+                } else {
+                    TaskStatus::Done
+                };
                 rec.finished_at = Some(Utc::now());
                 rec.message = report.summary;
                 if let Err(e) = save_run(run) {
@@ -277,7 +292,13 @@ fn drive(run: &mut AutopilotRun, ctx: &WizardContext, exec: &dyn CutoverExecutor
 }
 
 fn health_failure_is_http_only(error: &MigrateError) -> bool {
-    matches!(error, MigrateError::HealthCheckFailed { http_only: true, .. })
+    matches!(
+        error,
+        MigrateError::HealthCheckFailed {
+            http_only: true,
+            ..
+        }
+    )
 }
 
 fn fail(
@@ -289,15 +310,23 @@ fn fail(
 ) -> Result<()> {
     let mut recovery_errors = Vec::new();
     let passed = cutover(run)?.point_of_no_return_passed;
-    let cancelled = !passed && (matches!(error, MigrateError::Cancelled) || crate::jobs::cancel_requested());
+    let cancelled =
+        !passed && (matches!(error, MigrateError::Cancelled) || crate::jobs::cancel_requested());
     let rehearsal = cutover(run)?.rehearsal;
     // Only the site check failed: the new version runs and MariaDB is as it
     // was, so the operator may keep it unless the run rolls back by itself.
-    let site_only = passed && !rehearsal && task == CutoverTask::HealthCheck && health_failure_is_http_only(&error);
+    let site_only = passed
+        && !rehearsal
+        && task == CutoverTask::HealthCheck
+        && health_failure_is_http_only(&error);
     {
         let c = cutover(run)?;
         let rec = c.record_mut(task);
-        rec.status = if cancelled { TaskStatus::Cancelled } else { TaskStatus::Failed };
+        rec.status = if cancelled {
+            TaskStatus::Cancelled
+        } else {
+            TaskStatus::Failed
+        };
         rec.finished_at = Some(Utc::now());
         rec.message = error.to_string();
         c.finished_at = Some(Utc::now());
@@ -313,7 +342,10 @@ fn fail(
     }
     // Production is intact but may be stopped: bring it back before
     // reporting, so the failure costs as little downtime as possible.
-    let stop_attempted = cutover(run)?.record(CutoverTask::StopProductionServices).status != TaskStatus::Pending;
+    let stop_attempted = cutover(run)?
+        .record(CutoverTask::StopProductionServices)
+        .status
+        != TaskStatus::Pending;
     if !passed && !rehearsal && stop_attempted {
         let recovered_state = cutover(run)?.state;
         // A crash during the restart must still offer recovery on launch.
@@ -352,20 +384,32 @@ fn fail(
             }
         }
     }
-    Err(with_recovery_errors(if cancelled { MigrateError::Cancelled } else { error }, recovery_errors))
+    Err(with_recovery_errors(
+        if cancelled {
+            MigrateError::Cancelled
+        } else {
+            error
+        },
+        recovery_errors,
+    ))
 }
 
 /// Status persistence must never prevent restoring a stopped installation.
 fn persist_recovery(run: &mut AutopilotRun, errors: &mut Vec<String>) {
     if let Err(e) = save_run(run) {
         let message = format!("couldn't save recovery status: {e}");
-        if !errors.contains(&message) { errors.push(message); }
+        if !errors.contains(&message) {
+            errors.push(message);
+        }
     }
 }
 
 fn with_recovery_errors(error: MigrateError, errors: Vec<String>) -> MigrateError {
-    if errors.is_empty() { error }
-    else { MigrateError::Other(format!("{error}; {}", errors.join("; "))) }
+    if errors.is_empty() {
+        error
+    } else {
+        MigrateError::Other(format!("{error}; {}", errors.join("; ")))
+    }
 }
 
 fn restart_production(run: &AutopilotRun, exec: &dyn CutoverExecutor) -> Result<String> {
@@ -379,7 +423,12 @@ fn restart_production(run: &AutopilotRun, exec: &dyn CutoverExecutor) -> Result<
 
 /// Puts the old install back (wizard Rollback production), then checks the
 /// sites against the pre-cutover baseline. Never cancellable.
-fn roll_back(run: &mut AutopilotRun, ctx: &WizardContext, exec: &dyn CutoverExecutor, automatic: bool) -> Result<()> {
+fn roll_back(
+    run: &mut AutopilotRun,
+    ctx: &WizardContext,
+    exec: &dyn CutoverExecutor,
+    automatic: bool,
+) -> Result<()> {
     cutover(run)?.rollback = Some(RollbackRecord {
         automatic,
         status: TaskStatus::Running,
@@ -393,14 +442,19 @@ fn roll_back(run: &mut AutopilotRun, ctx: &WizardContext, exec: &dyn CutoverExec
     persist_recovery(run, &mut persistence_errors);
     crate::jobs::report_progress(ROLLBACK_TITLE);
     let snapshot = run.clone();
-    let result = crate::jobs::uncancellable(|| exec.run_step(WizardStepId::RollbackProduction, &snapshot, ctx))
-        .and_then(|report| {
-            if report.dry_run || report.skipped {
-                Err(MigrateError::GateBlocked(format!("the rollback didn't run: {}", report.summary)))
-            } else {
-                Ok(report)
-            }
-        });
+    let result = crate::jobs::uncancellable(|| {
+        exec.run_step(WizardStepId::RollbackProduction, &snapshot, ctx)
+    })
+    .and_then(|report| {
+        if report.dry_run || report.skipped {
+            Err(MigrateError::GateBlocked(format!(
+                "the rollback didn't run: {}",
+                report.summary
+            )))
+        } else {
+            Ok(report)
+        }
+    });
     match result {
         Ok(report) => {
             crate::jobs::report_progress(ROLLBACK_HEALTH_TITLE);
@@ -419,8 +473,14 @@ fn roll_back(run: &mut AutopilotRun, ctx: &WizardContext, exec: &dyn CutoverExec
             rb.health = health;
             rb.displaced = report.report_path;
             persist_recovery(run, &mut persistence_errors);
-            if persistence_errors.is_empty() { Ok(()) }
-            else { Err(MigrateError::Other(format!("production was restored; {}", persistence_errors.join("; ")))) }
+            if persistence_errors.is_empty() {
+                Ok(())
+            } else {
+                Err(MigrateError::Other(format!(
+                    "production was restored; {}",
+                    persistence_errors.join("; ")
+                )))
+            }
         }
         Err(e) => {
             let c = cutover(run)?;
@@ -453,18 +513,19 @@ pub fn recover_with(
     let _lock = lock(work_root)?;
     let mut run = existing_run(work_root)?;
     let _production = crate::safety_io::operation_lock(&run.inputs.production_root)?;
-    let needs = run
-        .cutover
-        .as_ref()
-        .is_some_and(|c| {
-            !c.rehearsal
-                && (matches!(
-                    c.state,
-                    CutoverState::NeedsRollback | CutoverState::Interrupted | CutoverState::SiteRegressions
-                ) || (c.state == CutoverState::Completed && c.finalized_at.is_none()))
-        });
+    let needs = run.cutover.as_ref().is_some_and(|c| {
+        !c.rehearsal
+            && (matches!(
+                c.state,
+                CutoverState::NeedsRollback
+                    | CutoverState::Interrupted
+                    | CutoverState::SiteRegressions
+            ) || (c.state == CutoverState::Completed && c.finalized_at.is_none()))
+    });
     if !needs {
-        return Err(MigrateError::GateBlocked("there's no stopped upgrade to recover from".into()));
+        return Err(MigrateError::GateBlocked(
+            "there's no stopped upgrade to recover from".into(),
+        ));
     }
     let ctx = WizardContext {
         allow_production_writes: false,
@@ -474,9 +535,14 @@ pub fn recover_with(
     };
     exec.check_access(&run, &ctx)?;
     // A completed upgrade is recovered only by rolling it back.
-    let completed = run.cutover.as_ref().is_some_and(|c| c.state == CutoverState::Completed);
+    let completed = run
+        .cutover
+        .as_ref()
+        .is_some_and(|c| c.state == CutoverState::Completed);
     if completed && !exec.point_of_no_return_passed(&run) {
-        return Err(MigrateError::GateBlocked("there's no stopped upgrade to recover from, and nothing to roll back".into()));
+        return Err(MigrateError::GateBlocked(
+            "there's no stopped upgrade to recover from, and nothing to roll back".into(),
+        ));
     }
     if exec.point_of_no_return_passed(&run) {
         cutover(&mut run)?.point_of_no_return_passed = true;
@@ -565,7 +631,9 @@ pub fn finalize_with(
         .as_ref()
         .is_some_and(|c| !c.rehearsal && c.state == CutoverState::Completed);
     if !done {
-        return Err(MigrateError::GateBlocked("only a finished upgrade can be finalized".into()));
+        return Err(MigrateError::GateBlocked(
+            "only a finished upgrade can be finalized".into(),
+        ));
     }
     let mut session = load_session(work_root).filter(|s| {
         s.production_root == run.inputs.production_root
@@ -592,11 +660,19 @@ pub fn finalize_with(
             reasons.push("same path as production".into());
         }
         for (label, relation) in [
-            ("rollback vs production", crate::cutover_wizard::production_path_relation(prod, &old)),
-            ("production vs rollback", crate::cutover_wizard::production_path_relation(&old, prod)),
+            (
+                "rollback vs production",
+                crate::cutover_wizard::production_path_relation(prod, &old),
+            ),
+            (
+                "production vs rollback",
+                crate::cutover_wizard::production_path_relation(&old, prod),
+            ),
         ] {
             match relation {
-                ProductionPathRelation::Under => reasons.push(format!("{label}: nested inside the other")),
+                ProductionPathRelation::Under => {
+                    reasons.push(format!("{label}: nested inside the other"))
+                }
                 ProductionPathRelation::Unknown => reasons.push(format!(
                     "{label}: could not verify paths are separate — fix paths or delete manually"
                 )),
@@ -633,18 +709,27 @@ pub fn finalize_with(
     // it if the delete doesn't finish.
     let doomed = match delete_path {
         Some(old) => {
-            let name = old.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let name = old
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
             let doomed = old.with_file_name(format!(
                 "{}{name}-{:016x}",
                 crate::component_swap::DELETING_PREFIX,
                 rand::random::<u64>()
             ));
-            crate::component_swap::rename_with_retry(&old, &doomed, std::time::Duration::from_secs(30))?;
+            crate::component_swap::rename_with_retry(
+                &old,
+                &doomed,
+                std::time::Duration::from_secs(30),
+            )?;
             Some(doomed)
         }
         None => None,
     };
-    if delete_old_install { cutover(&mut run)?.old_install_deleted = true; }
+    if delete_old_install {
+        cutover(&mut run)?.old_install_deleted = true;
+    }
     cutover(&mut run)?.finalized_at = Some(Utc::now());
     save_run(&mut run)?;
     if let Some(doomed) = doomed {
@@ -665,7 +750,9 @@ pub fn finalize_with(
 pub struct RealCutoverExecutor;
 
 fn promote_marker(work_root: &Path) -> std::path::PathBuf {
-    work_root.join("cutover-wizard").join("promote-incomplete.json")
+    work_root
+        .join("cutover-wizard")
+        .join("promote-incomplete.json")
 }
 
 impl CutoverExecutor for RealCutoverExecutor {
@@ -674,7 +761,8 @@ impl CutoverExecutor for RealCutoverExecutor {
         let session = load_session(&i.work_root).ok_or_else(|| {
             MigrateError::GateBlocked("no cutover session; run preparation again".into())
         })?;
-        if session.production_root != i.production_root || session.rollback_root != i.rollback_root {
+        if session.production_root != i.production_root || session.rollback_root != i.rollback_root
+        {
             return Err(MigrateError::GateBlocked(
                 "the cutover session is for different folders (it was reset in Advanced mode); \
                  run preparation again"
@@ -683,10 +771,14 @@ impl CutoverExecutor for RealCutoverExecutor {
         }
         // Checked up front so a missing preview fails before anything is
         // stopped; Promote checks it again.
-        let preview = i.work_root.join("cutover-wizard/promotion-preview").join(&i.staged_version);
+        let preview = i
+            .work_root
+            .join("cutover-wizard/promotion-preview")
+            .join(&i.staged_version);
         if !step_completed(&session, WizardStepId::AssemblyPreview) || !preview.is_dir() {
             return Err(MigrateError::GateBlocked(
-                "the new install hasn't been assembled in this session; run preparation again".into(),
+                "the new install hasn't been assembled in this session; run preparation again"
+                    .into(),
             ));
         }
         // Changes made to production since preparation (during the test
@@ -696,11 +788,20 @@ impl CutoverExecutor for RealCutoverExecutor {
         })?;
         // Nobody reviews the differences in this mode, so content the
         // promote would leave only in the rollback folder refuses.
-        let differences = i.work_root.join("cutover-wizard").join("config-differences.json");
+        let differences = i
+            .work_root
+            .join("cutover-wizard")
+            .join("config-differences.json");
         let report = std::fs::read(&differences)
             .ok()
-            .and_then(|raw| serde_json::from_slice::<crate::config_diff::ConfigDifferences>(&raw).ok())
-            .ok_or_else(|| MigrateError::GateBlocked("the differences report is missing or damaged; run preparation again".into()))?;
+            .and_then(|raw| {
+                serde_json::from_slice::<crate::config_diff::ConfigDifferences>(&raw).ok()
+            })
+            .ok_or_else(|| {
+                MigrateError::GateBlocked(
+                    "the differences report is missing or damaged; run preparation again".into(),
+                )
+            })?;
         // Configs that couldn't be compared may hold settings the new
         // install drops; nobody reviews them in this mode.
         if !report.files_not_compared.is_empty() {
@@ -742,7 +843,12 @@ impl CutoverExecutor for RealCutoverExecutor {
         Ok(())
     }
 
-    fn run_step(&self, step: WizardStepId, run: &AutopilotRun, ctx: &WizardContext) -> Result<StepRunReport> {
+    fn run_step(
+        &self,
+        step: WizardStepId,
+        run: &AutopilotRun,
+        ctx: &WizardContext,
+    ) -> Result<StepRunReport> {
         let mut session = ensure_session(&run.inputs.work_root)?;
         crate::cutover_wizard::run_step_locked(&mut session, step, ctx)
     }
@@ -753,8 +859,10 @@ impl CutoverExecutor for RealCutoverExecutor {
         // into a rollback that only reports "skipped".
         let work = &run.inputs.work_root;
         match load_session(work) {
-            Some(session) => crate::cutover_wizard::promote_changed_production(&session)
-                || crate::cutover_wizard::rollback_restart_pending(&session).unwrap_or(true),
+            Some(session) => {
+                crate::cutover_wizard::promote_changed_production(&session)
+                    || crate::cutover_wizard::rollback_restart_pending(&session).unwrap_or(true)
+            }
             None => promote_marker(work).is_file(),
         }
     }
@@ -764,27 +872,39 @@ impl CutoverExecutor for RealCutoverExecutor {
         // stopped them; only those start again (a deliberately stopped or
         // disabled service, or one whose port IIS holds, stays as it was).
         if let Some(mut session) = load_session(&run.inputs.work_root).filter(|s| {
-            s.production_root == run.inputs.production_root && s.rollback_root == run.inputs.rollback_root
+            s.production_root == run.inputs.production_root
+                && s.rollback_root == run.inputs.rollback_root
         }) {
             return crate::cutover_wizard::restart_original_production(&mut session);
         }
-        let (apache, mysql) = crate::services::resolve_production_services(&run.inputs.production_root)?;
+        let (apache, mysql) =
+            crate::services::resolve_production_services(&run.inputs.production_root)?;
         let mut problems = Vec::new();
         for name in [mysql.as_str(), apache.as_str()] {
-            let _ = crate::platform::command("sc.exe").args(["start", name]).status();
-            if let Err(e) = crate::services::wait_for_service_state(name, true, SERVICE_START_TIMEOUT) {
+            let _ = crate::platform::command("sc.exe")
+                .args(["start", name])
+                .status();
+            if let Err(e) =
+                crate::services::wait_for_service_state(name, true, SERVICE_START_TIMEOUT)
+            {
                 problems.push(format!("{name}: {e}"));
             }
         }
         if problems.is_empty() {
-            Ok(format!("{mysql} and {apache} were started again; production wasn't changed"))
+            Ok(format!(
+                "{mysql} and {apache} were started again; production wasn't changed"
+            ))
         } else {
             Err(MigrateError::Other(problems.join("; ")))
         }
     }
 
     fn health_after_rollback(&self, run: &AutopilotRun) -> Result<String> {
-        let path = run.inputs.work_root.join("cutover-wizard").join("health-baseline.json");
+        let path = run
+            .inputs
+            .work_root
+            .join("cutover-wizard")
+            .join("health-baseline.json");
         let baseline = crate::health::load(&path)?;
         let mut attempt = 1;
         loop {
@@ -795,11 +915,18 @@ impl CutoverExecutor for RealCutoverExecutor {
                     "Back to how it was before: {} of {} URL(s) answering, MariaDB {}",
                     current.responding_urls(),
                     current.http.len(),
-                    if current.db.responding { "responding" } else { "not responding (it wasn't before either)" }
+                    if current.db.responding {
+                        "responding"
+                    } else {
+                        "not responding (it wasn't before either)"
+                    }
                 ));
             }
             if attempt == HEALTH_ATTEMPTS {
-                return Ok(format!("Still not right after the rollback: {}", regressions.join("; ")));
+                return Ok(format!(
+                    "Still not right after the rollback: {}",
+                    regressions.join("; ")
+                ));
             }
             std::thread::sleep(HEALTH_RETRY_DELAY);
             attempt += 1;
@@ -851,16 +978,30 @@ mod tests {
             assert!(ctx.authorization.is_some());
             Ok(())
         }
-        fn run_step(&self, step: WizardStepId, _run: &AutopilotRun, ctx: &WizardContext) -> Result<StepRunReport> {
+        fn run_step(
+            &self,
+            step: WizardStepId,
+            _run: &AutopilotRun,
+            ctx: &WizardContext,
+        ) -> Result<StepRunReport> {
             self.calls.borrow_mut().push(step);
             #[cfg(windows)]
             if self.fail_persist_at.get() == Some(step) {
                 use std::os::windows::fs::OpenOptionsExt;
-                *self.persistence_lock.borrow_mut() = Some(std::fs::OpenOptions::new()
-                    .read(true).share_mode(1).open(crate::autopilot::run_path(&_run.inputs.work_root)).unwrap());
+                *self.persistence_lock.borrow_mut() = Some(
+                    std::fs::OpenOptions::new()
+                        .read(true)
+                        .share_mode(1)
+                        .open(crate::autopilot::run_path(&_run.inputs.work_root))
+                        .unwrap(),
+                );
             }
             if self.cancel_at.get() == Some(step) {
-                self.cancel_flag.borrow().as_ref().unwrap().store(true, Ordering::SeqCst);
+                self.cancel_flag
+                    .borrow()
+                    .as_ref()
+                    .unwrap()
+                    .store(true, Ordering::SeqCst);
             }
             if step == WizardStepId::PromoteTree && self.promote_renames.get() {
                 self.renamed.set(true);
@@ -868,10 +1009,18 @@ mod tests {
                 session.promote_live_completed = true;
                 crate::cutover_wizard::save_session(&mut session)?;
             }
-            if let Some(http_only) = self.health_failure.get().filter(|_| step == WizardStepId::HealthCheck) {
-                return Err(MigrateError::HealthCheckFailed { http_only, message: "sites got worse".into() });
+            if let Some(http_only) = self
+                .health_failure
+                .get()
+                .filter(|_| step == WizardStepId::HealthCheck)
+            {
+                return Err(MigrateError::HealthCheckFailed {
+                    http_only,
+                    message: "sites got worse".into(),
+                });
             }
-            let failing_rollback = step == WizardStepId::RollbackProduction && self.fail_rollback.get();
+            let failing_rollback =
+                step == WizardStepId::RollbackProduction && self.fail_rollback.get();
             if self.fail_at.get() == Some(step) || failing_rollback {
                 return Err(MigrateError::Other(format!("{step:?} broke")));
             }
@@ -896,7 +1045,9 @@ mod tests {
         }
         fn restart_production(&self, _run: &AutopilotRun) -> Result<String> {
             self.restarts.set(self.restarts.get() + 1);
-            if self.fail_restart.get() { return Err(MigrateError::Other("service start failed".into())); }
+            if self.fail_restart.get() {
+                return Err(MigrateError::Other("service start failed".into()));
+            }
             Ok("restarted".into())
         }
         fn health_after_rollback(&self, _run: &AutopilotRun) -> Result<String> {
@@ -906,7 +1057,9 @@ mod tests {
     }
 
     fn rolled_back(exec: &FakeExecutor) -> bool {
-        exec.calls.borrow().contains(&WizardStepId::RollbackProduction)
+        exec.calls
+            .borrow()
+            .contains(&WizardStepId::RollbackProduction)
     }
 
     struct Fixture {
@@ -982,7 +1135,10 @@ mod tests {
         let exec = FakeExecutor::default();
         let outcome = start_cutover_with(&f.work(), None, None, false, true, &exec).unwrap();
         assert_eq!(outcome, CutoverOutcome::Rehearsed);
-        let expected: Vec<WizardStepId> = CutoverTask::all_in_order().iter().map(|t| t.wizard_step()).collect();
+        let expected: Vec<WizardStepId> = CutoverTask::all_in_order()
+            .iter()
+            .map(|t| t.wizard_step())
+            .collect();
         assert_eq!(*exec.calls.borrow(), expected);
         let c = f.cutover();
         assert!(c.rehearsal);
@@ -995,7 +1151,8 @@ mod tests {
         let f = fixture("live");
         let exec = FakeExecutor::default();
         exec.promote_renames.set(true);
-        let outcome = start_cutover_with(&f.work(), Some(f.auth.clone()), None, false, true, &exec).unwrap();
+        let outcome =
+            start_cutover_with(&f.work(), Some(f.auth.clone()), None, false, true, &exec).unwrap();
         assert_eq!(outcome, CutoverOutcome::Upgraded);
         let c = f.cutover();
         assert!(!c.rehearsal);
@@ -1009,12 +1166,19 @@ mod tests {
         let f = fixture("dry-live");
         let exec = FakeExecutor::default();
         exec.dry_run_live.set(true);
-        let err = start_cutover_with(&f.work(), Some(f.auth.clone()), None, false, true, &exec).unwrap_err();
+        let err = start_cutover_with(&f.work(), Some(f.auth.clone()), None, false, true, &exec)
+            .unwrap_err();
         assert!(err.to_string().contains("ran as a dry run"), "{err}");
         let c = f.cutover();
         assert_eq!(c.state, CutoverState::Failed);
-        assert_eq!(c.record(CutoverTask::CaptureHealthBaseline).status, TaskStatus::Failed);
-        assert_eq!(c.record(CutoverTask::StopProductionServices).status, TaskStatus::Pending);
+        assert_eq!(
+            c.record(CutoverTask::CaptureHealthBaseline).status,
+            TaskStatus::Failed
+        );
+        assert_eq!(
+            c.record(CutoverTask::StopProductionServices).status,
+            TaskStatus::Pending
+        );
         // Failure is before production services are stopped.
         assert_eq!(exec.restarts.get(), 0);
     }
@@ -1043,7 +1207,10 @@ mod tests {
         assert_eq!(exec.restarts.get(), 1);
         assert_eq!(c.services_note, "restarted");
         // Nothing after the failed step ran.
-        assert_eq!(c.record(CutoverTask::ValidateProduction).status, TaskStatus::Pending);
+        assert_eq!(
+            c.record(CutoverTask::ValidateProduction).status,
+            TaskStatus::Pending
+        );
     }
 
     #[test]
@@ -1058,7 +1225,15 @@ mod tests {
         assert!(c.point_of_no_return_passed);
         assert_eq!(exec.restarts.get(), 0);
         // And a new live attempt is refused until it's rolled back.
-        let again = start_cutover_with(&f.work(), Some(f.auth.clone()), None, false, true, &FakeExecutor::default()).unwrap_err();
+        let again = start_cutover_with(
+            &f.work(),
+            Some(f.auth.clone()),
+            None,
+            false,
+            true,
+            &FakeExecutor::default(),
+        )
+        .unwrap_err();
         assert!(again.to_string().contains("roll back"), "{again}");
     }
 
@@ -1080,11 +1255,17 @@ mod tests {
         exec.cancel_at.set(Some(WizardStepId::ColdDbSnapshot));
         let ctrl = JobControl::new(None);
         *exec.cancel_flag.borrow_mut() = Some(ctrl.cancel_flag());
-        let err = with_job(ctrl, || start_cutover_with(&f.work(), Some(f.auth.clone()), None, false, true, &exec)).unwrap_err();
+        let err = with_job(ctrl, || {
+            start_cutover_with(&f.work(), Some(f.auth.clone()), None, false, true, &exec)
+        })
+        .unwrap_err();
         assert!(matches!(err, MigrateError::Cancelled), "{err}");
         let c = f.cutover();
         assert_eq!(c.state, CutoverState::Cancelled);
-        assert_eq!(c.record(CutoverTask::PromoteTree).status, TaskStatus::Cancelled);
+        assert_eq!(
+            c.record(CutoverTask::PromoteTree).status,
+            TaskStatus::Cancelled
+        );
         assert_eq!(exec.restarts.get(), 1);
         assert!(!exec.calls.borrow().contains(&WizardStepId::PromoteTree));
     }
@@ -1097,7 +1278,10 @@ mod tests {
         exec.cancel_at.set(Some(WizardStepId::ValidateProduction));
         let ctrl = JobControl::new(None);
         *exec.cancel_flag.borrow_mut() = Some(ctrl.cancel_flag());
-        with_job(ctrl, || start_cutover_with(&f.work(), Some(f.auth.clone()), None, false, true, &exec)).unwrap();
+        with_job(ctrl, || {
+            start_cutover_with(&f.work(), Some(f.auth.clone()), None, false, true, &exec)
+        })
+        .unwrap();
         assert_eq!(f.cutover().state, CutoverState::Completed);
         assert_eq!(exec.restarts.get(), 0);
     }
@@ -1108,8 +1292,12 @@ mod tests {
         let mut run = f.run();
         run.state = RunState::Failed;
         save_run(&mut run).unwrap();
-        let err = start_cutover_with(&f.work(), None, None, false, true, &FakeExecutor::default()).unwrap_err();
-        assert!(err.to_string().contains("preparation hasn't finished"), "{err}");
+        let err = start_cutover_with(&f.work(), None, None, false, true, &FakeExecutor::default())
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("preparation hasn't finished"),
+            "{err}"
+        );
     }
 
     #[test]
@@ -1118,17 +1306,42 @@ mod tests {
         start_cutover_with(&f.work(), None, None, false, true, &FakeExecutor::default()).unwrap();
         let failing = FakeExecutor::default();
         failing.fail_at.set(Some(WizardStepId::ColdDbSnapshot));
-        start_cutover_with(&f.work(), Some(f.auth.clone()), None, false, true, &failing).unwrap_err();
-        start_cutover_with(&f.work(), Some(f.auth.clone()), None, false, true, &FakeExecutor::default()).unwrap();
+        start_cutover_with(&f.work(), Some(f.auth.clone()), None, false, true, &failing)
+            .unwrap_err();
+        start_cutover_with(
+            &f.work(),
+            Some(f.auth.clone()),
+            None,
+            false,
+            true,
+            &FakeExecutor::default(),
+        )
+        .unwrap();
         assert_eq!(f.cutover().state, CutoverState::Completed);
-        let done = start_cutover_with(&f.work(), Some(f.auth.clone()), None, false, true, &FakeExecutor::default()).unwrap_err();
+        let done = start_cutover_with(
+            &f.work(),
+            Some(f.auth.clone()),
+            None,
+            false,
+            true,
+            &FakeExecutor::default(),
+        )
+        .unwrap_err();
         assert!(done.to_string().contains("already been done"), "{done}");
     }
 
     #[test]
     fn the_authorization_is_never_written_to_the_run_file() {
         let f = fixture("no-auth-on-disk");
-        start_cutover_with(&f.work(), Some(f.auth.clone()), None, false, true, &FakeExecutor::default()).unwrap();
+        start_cutover_with(
+            &f.work(),
+            Some(f.auth.clone()),
+            None,
+            false,
+            true,
+            &FakeExecutor::default(),
+        )
+        .unwrap();
         let raw = std::fs::read_to_string(crate::autopilot::run_path(&f.work())).unwrap();
         assert!(!raw.contains("granted_at"), "{raw}");
         assert!(!raw.contains("authorization"), "{raw}");
@@ -1144,8 +1357,19 @@ mod tests {
         save_run(&mut run).unwrap();
         let c = f.cutover();
         assert_eq!(c.state, CutoverState::Interrupted);
-        assert_eq!(c.record(CutoverTask::PromoteTree).status, TaskStatus::Failed);
-        let err = start_cutover_with(&f.work(), Some(f.auth.clone()), None, false, true, &FakeExecutor::default()).unwrap_err();
+        assert_eq!(
+            c.record(CutoverTask::PromoteTree).status,
+            TaskStatus::Failed
+        );
+        let err = start_cutover_with(
+            &f.work(),
+            Some(f.auth.clone()),
+            None,
+            false,
+            true,
+            &FakeExecutor::default(),
+        )
+        .unwrap_err();
         assert!(err.to_string().contains("roll back"), "{err}");
     }
 
@@ -1155,9 +1379,13 @@ mod tests {
         let exec = FakeExecutor::default();
         exec.promote_renames.set(true);
         exec.fail_at.set(Some(WizardStepId::ValidateProduction));
-        let err = start_cutover_with(&f.work(), Some(f.auth.clone()), None, true, true, &exec).unwrap_err();
+        let err = start_cutover_with(&f.work(), Some(f.auth.clone()), None, true, true, &exec)
+            .unwrap_err();
         // The upgrade's own error is what's reported.
-        assert!(err.to_string().contains("ValidateProduction broke"), "{err}");
+        assert!(
+            err.to_string().contains("ValidateProduction broke"),
+            "{err}"
+        );
         assert!(rolled_back(&exec));
         let c = f.cutover();
         assert_eq!(c.state, CutoverState::RolledBack);
@@ -1165,7 +1393,10 @@ mod tests {
         assert!(rb.automatic);
         assert_eq!(rb.status, TaskStatus::Done);
         assert_eq!(rb.health, "back to how it was");
-        assert_eq!(rb.displaced.as_deref(), Some(std::path::Path::new("displaced")));
+        assert_eq!(
+            rb.displaced.as_deref(),
+            Some(std::path::Path::new("displaced"))
+        );
         assert_eq!(exec.restarts.get(), 0);
     }
 
@@ -1182,13 +1413,22 @@ mod tests {
     #[test]
     fn only_site_check_failures_can_skip_the_automatic_rollback() {
         for (http_only, rolled) in [(true, false), (false, true)] {
-            let f = fixture(if http_only { "http-only-kept" } else { "db-failure-rolled" });
+            let f = fixture(if http_only {
+                "http-only-kept"
+            } else {
+                "db-failure-rolled"
+            });
             let exec = FakeExecutor::default();
             exec.promote_renames.set(true);
             exec.health_failure.set(Some(http_only));
-            start_cutover_with(&f.work(), Some(f.auth.clone()), None, true, false, &exec).unwrap_err();
+            start_cutover_with(&f.work(), Some(f.auth.clone()), None, true, false, &exec)
+                .unwrap_err();
             assert_eq!(rolled_back(&exec), rolled, "http_only = {http_only}");
-            let expected = if rolled { CutoverState::RolledBack } else { CutoverState::SiteRegressions };
+            let expected = if rolled {
+                CutoverState::RolledBack
+            } else {
+                CutoverState::SiteRegressions
+            };
             assert_eq!(f.cutover().state, expected);
         }
     }
@@ -1202,8 +1442,12 @@ mod tests {
         start_cutover_with(&f.work(), Some(f.auth.clone()), None, false, true, &exec).unwrap_err();
         assert_eq!(f.cutover().state, CutoverState::SiteRegressions);
         assert!(!rolled_back(&exec));
-        assert!(finalize_with(&f.work(), false, None).is_err(), "not finalizable before it's kept");
-        let again = start_cutover_with(&f.work(), Some(f.auth.clone()), None, false, true, &exec).unwrap_err();
+        assert!(
+            finalize_with(&f.work(), false, None).is_err(),
+            "not finalizable before it's kept"
+        );
+        let again = start_cutover_with(&f.work(), Some(f.auth.clone()), None, false, true, &exec)
+            .unwrap_err();
         assert!(again.to_string().contains("keep it or put"), "{again}");
 
         accept_site_regressions_with(&f.work(), &exec).unwrap();
@@ -1211,7 +1455,10 @@ mod tests {
         let c = f.cutover();
         assert_eq!(c.state, CutoverState::Completed);
         assert!(c.site_regressions_accepted_at.is_some());
-        assert_eq!(c.record(CutoverTask::HealthCheck).status, TaskStatus::Failed);
+        assert_eq!(
+            c.record(CutoverTask::HealthCheck).status,
+            TaskStatus::Failed
+        );
         assert_eq!(c.record(CutoverTask::Complete).status, TaskStatus::Done);
         assert!(accept_site_regressions_with(&f.work(), &exec).is_err());
         finalize_with(&f.work(), false, None).unwrap();
@@ -1227,7 +1474,11 @@ mod tests {
             "original_directory_id": "fixture", "restored": true, "services_restarted": true,
         });
         std::fs::create_dir_all(f.work().join("cutover-wizard")).unwrap();
-        std::fs::write(f.work().join("cutover-wizard/rollback-recovery.json"), serde_json::to_vec(&journal).unwrap()).unwrap();
+        std::fs::write(
+            f.work().join("cutover-wizard/rollback-recovery.json"),
+            serde_json::to_vec(&journal).unwrap(),
+        )
+        .unwrap();
     }
 
     #[test]
@@ -1238,14 +1489,27 @@ mod tests {
         exec.health_failure.set(Some(true));
         start_cutover_with(&f.work(), Some(f.auth.clone()), None, false, true, &exec).unwrap_err();
         assert_eq!(f.cutover().state, CutoverState::SiteRegressions);
-        assert!(crate::component_swap::open_full_upgrade(&f.work()).unwrap().is_some());
+        assert!(crate::component_swap::open_full_upgrade(&f.work())
+            .unwrap()
+            .is_some());
         // The operator rolls back in the cutover wizard instead.
         record_wizard_rollback(&f);
         exec.renamed.set(false);
         assert_eq!(f.cutover().state, CutoverState::RolledBack);
-        assert!(crate::component_swap::open_full_upgrade(&f.work()).unwrap().is_none(), "nothing stays blocked");
-        assert!(accept_site_regressions_with(&f.work(), &exec).is_err(), "nothing to keep");
-        assert!(finalize_with(&f.work(), false, None).is_err(), "nothing to finalize");
+        assert!(
+            crate::component_swap::open_full_upgrade(&f.work())
+                .unwrap()
+                .is_none(),
+            "nothing stays blocked"
+        );
+        assert!(
+            accept_site_regressions_with(&f.work(), &exec).is_err(),
+            "nothing to keep"
+        );
+        assert!(
+            finalize_with(&f.work(), false, None).is_err(),
+            "nothing to finalize"
+        );
         // The same applies to an upgrade recorded as completed.
         let mut run = f.run();
         run.cutover.as_mut().unwrap().state = CutoverState::Completed;
@@ -1261,7 +1525,9 @@ mod tests {
         exec.health_failure.set(Some(true));
         start_cutover_with(&f.work(), Some(f.auth.clone()), None, false, true, &exec).unwrap_err();
         exec.renamed.set(false);
-        let refused = accept_site_regressions_with(&f.work(), &exec).unwrap_err().to_string();
+        let refused = accept_site_regressions_with(&f.work(), &exec)
+            .unwrap_err()
+            .to_string();
         assert!(refused.contains("isn't in place"), "{refused}");
         assert_eq!(f.cutover().state, CutoverState::SiteRegressions);
     }
@@ -1273,7 +1539,10 @@ mod tests {
         exec.promote_renames.set(true);
         start_cutover_with(&f.work(), Some(f.auth.clone()), None, true, true, &exec).unwrap();
         assert_eq!(f.cutover().state, CutoverState::Completed);
-        assert_eq!(recover_with(&f.work(), f.auth.clone(), &exec).unwrap(), RecoverOutcome::RolledBack);
+        assert_eq!(
+            recover_with(&f.work(), f.auth.clone(), &exec).unwrap(),
+            RecoverOutcome::RolledBack
+        );
         assert!(rolled_back(&exec));
     }
 
@@ -1285,7 +1554,10 @@ mod tests {
         exec.health_failure.set(Some(true));
         start_cutover_with(&f.work(), Some(f.auth.clone()), None, true, false, &exec).unwrap_err();
         assert_eq!(f.cutover().state, CutoverState::SiteRegressions);
-        assert_eq!(recover_with(&f.work(), f.auth.clone(), &exec).unwrap(), RecoverOutcome::RolledBack);
+        assert_eq!(
+            recover_with(&f.work(), f.auth.clone(), &exec).unwrap(),
+            RecoverOutcome::RolledBack
+        );
         assert_eq!(f.cutover().state, CutoverState::RolledBack);
     }
 
@@ -1299,7 +1571,9 @@ mod tests {
         assert_eq!(f.cutover().state, CutoverState::Failed);
 
         let rehearsal = FakeExecutor::default();
-        rehearsal.fail_at.set(Some(WizardStepId::ValidateProduction));
+        rehearsal
+            .fail_at
+            .set(Some(WizardStepId::ValidateProduction));
         start_cutover_with(&f.work(), None, None, true, true, &rehearsal).unwrap_err();
         assert!(!rolled_back(&rehearsal));
         assert!(!f.cutover().auto_rollback);
@@ -1310,16 +1584,25 @@ mod tests {
         let f = fixture("auto-rollback-fails");
         let exec = FakeExecutor::default();
         exec.promote_renames.set(true);
-        exec.fail_at.set(Some(WizardStepId::StartProductionServices));
+        exec.fail_at
+            .set(Some(WizardStepId::StartProductionServices));
         exec.fail_rollback.set(true);
-        let err = start_cutover_with(&f.work(), Some(f.auth.clone()), None, true, true, &exec).unwrap_err();
-        assert!(err.to_string().contains("StartProductionServices broke"), "{err}");
+        let err = start_cutover_with(&f.work(), Some(f.auth.clone()), None, true, true, &exec)
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("StartProductionServices broke"),
+            "{err}"
+        );
         let c = f.cutover();
         assert_eq!(c.state, CutoverState::NeedsRollback);
         let rb = c.rollback.unwrap();
         assert!(rb.automatic);
         assert_eq!(rb.status, TaskStatus::Failed);
-        assert!(rb.message.contains("RollbackProduction broke"), "{}", rb.message);
+        assert!(
+            rb.message.contains("RollbackProduction broke"),
+            "{}",
+            rb.message
+        );
     }
 
     #[test]
@@ -1327,7 +1610,9 @@ mod tests {
         let f = fixture("manual-rollback-fails");
         let first = FakeExecutor::default();
         first.promote_renames.set(true);
-        first.fail_at.set(Some(WizardStepId::StartProductionServices));
+        first
+            .fail_at
+            .set(Some(WizardStepId::StartProductionServices));
         start_cutover_with(&f.work(), Some(f.auth.clone()), None, false, true, &first).unwrap_err();
         assert_eq!(f.cutover().state, CutoverState::NeedsRollback);
 
@@ -1341,7 +1626,10 @@ mod tests {
 
         let working = FakeExecutor::default();
         working.renamed.set(true);
-        assert_eq!(recover_with(&f.work(), f.auth.clone(), &working).unwrap(), RecoverOutcome::RolledBack);
+        assert_eq!(
+            recover_with(&f.work(), f.auth.clone(), &working).unwrap(),
+            RecoverOutcome::RolledBack
+        );
         assert_eq!(f.cutover().state, CutoverState::RolledBack);
     }
 
@@ -1355,11 +1643,22 @@ mod tests {
 
         let exec = FakeExecutor::default();
         exec.renamed.set(true);
-        assert_eq!(recover_with(&f.work(), f.auth.clone(), &exec).unwrap(), RecoverOutcome::RolledBack);
+        assert_eq!(
+            recover_with(&f.work(), f.auth.clone(), &exec).unwrap(),
+            RecoverOutcome::RolledBack
+        );
         assert_eq!(f.cutover().state, CutoverState::RolledBack);
         assert!(!f.cutover().rollback.unwrap().automatic);
         // And then a fresh attempt is allowed.
-        start_cutover_with(&f.work(), Some(f.auth.clone()), None, true, true, &FakeExecutor::default()).unwrap();
+        start_cutover_with(
+            &f.work(),
+            Some(f.auth.clone()),
+            None,
+            true,
+            true,
+            &FakeExecutor::default(),
+        )
+        .unwrap();
     }
 
     #[test]
@@ -1373,7 +1672,10 @@ mod tests {
         assert_eq!(f.cutover().state, CutoverState::Interrupted);
 
         let exec = FakeExecutor::default();
-        assert_eq!(recover_with(&f.work(), f.auth.clone(), &exec).unwrap(), RecoverOutcome::Restarted);
+        assert_eq!(
+            recover_with(&f.work(), f.auth.clone(), &exec).unwrap(),
+            RecoverOutcome::Restarted
+        );
         assert!(!rolled_back(&exec));
         assert_eq!(exec.restarts.get(), 1);
         let c = f.cutover();
@@ -1384,9 +1686,20 @@ mod tests {
     #[test]
     fn recover_is_refused_when_nothing_stopped_part_way() {
         let f = fixture("recover-nothing");
-        start_cutover_with(&f.work(), Some(f.auth.clone()), None, true, true, &FakeExecutor::default()).unwrap();
+        start_cutover_with(
+            &f.work(),
+            Some(f.auth.clone()),
+            None,
+            true,
+            true,
+            &FakeExecutor::default(),
+        )
+        .unwrap();
         let err = recover_with(&f.work(), f.auth.clone(), &FakeExecutor::default()).unwrap_err();
-        assert!(err.to_string().contains("nothing") || err.to_string().contains("no stopped"), "{err}");
+        assert!(
+            err.to_string().contains("nothing") || err.to_string().contains("no stopped"),
+            "{err}"
+        );
     }
 
     fn fake_xampp(dir: &Path) {
@@ -1399,7 +1712,15 @@ mod tests {
     fn finalize_marks_a_finished_upgrade_and_keeps_the_old_install_by_default() {
         let f = fixture("finalize-keep");
         let old = f.run().inputs.rollback_root;
-        start_cutover_with(&f.work(), Some(f.auth.clone()), None, true, true, &FakeExecutor::default()).unwrap();
+        start_cutover_with(
+            &f.work(),
+            Some(f.auth.clone()),
+            None,
+            true,
+            true,
+            &FakeExecutor::default(),
+        )
+        .unwrap();
         fake_xampp(&old);
         finalize_with(&f.work(), false, None).unwrap();
         let c = f.cutover();
@@ -1412,16 +1733,36 @@ mod tests {
     fn finalize_can_delete_the_old_install_but_only_if_it_looks_like_xampp() {
         let f = fixture("finalize-delete");
         let old = f.run().inputs.rollback_root;
-        start_cutover_with(&f.work(), Some(f.auth.clone()), None, true, true, &FakeExecutor::default()).unwrap();
+        start_cutover_with(
+            &f.work(),
+            Some(f.auth.clone()),
+            None,
+            true,
+            true,
+            &FakeExecutor::default(),
+        )
+        .unwrap();
         std::fs::create_dir_all(&old).unwrap();
         std::fs::write(old.join("precious.txt"), "not xampp").unwrap();
-        let prod = f.run().inputs.production_root.to_string_lossy().into_owned();
+        let prod = f
+            .run()
+            .inputs
+            .production_root
+            .to_string_lossy()
+            .into_owned();
         let err = finalize_with(&f.work(), true, Some(&prod)).unwrap_err();
-        assert!(err.to_string().contains("doesn't look like an XAMPP install"), "{err}");
+        assert!(
+            err.to_string()
+                .contains("doesn't look like an XAMPP install"),
+            "{err}"
+        );
         assert!(old.join("precious.txt").is_file());
 
         let err = finalize_with(&f.work(), true, None).unwrap_err();
-        assert!(err.to_string().contains("type the production XAMPP folder"), "{err}");
+        assert!(
+            err.to_string().contains("type the production XAMPP folder"),
+            "{err}"
+        );
         let err = finalize_with(&f.work(), true, Some("D:\\wrong")).unwrap_err();
         assert!(err.to_string().contains("doesn't match"), "{err}");
 
@@ -1429,7 +1770,10 @@ mod tests {
         finalize_with(&f.work(), true, Some(&prod)).unwrap();
         assert!(!old.exists());
         assert!(f.cutover().old_install_deleted);
-        assert!(crate::component_swap::leftover_dirs(old.parent().unwrap()).is_empty(), "the set-aside copy was deleted");
+        assert!(
+            crate::component_swap::leftover_dirs(old.parent().unwrap()).is_empty(),
+            "the set-aside copy was deleted"
+        );
     }
 
     #[test]
@@ -1438,7 +1782,10 @@ mod tests {
         let err = finalize_with(&f.work(), false, None).unwrap_err();
         assert!(err.to_string().contains("only a finished upgrade"), "{err}");
         start_cutover_with(&f.work(), None, None, false, true, &FakeExecutor::default()).unwrap();
-        assert!(finalize_with(&f.work(), false, None).is_err(), "a rehearsal isn't an upgrade");
+        assert!(
+            finalize_with(&f.work(), false, None).is_err(),
+            "a rehearsal isn't an upgrade"
+        );
     }
 
     #[cfg(windows)]
@@ -1452,13 +1799,24 @@ mod tests {
             let f = fixture("unwritable-run");
             let exec = FakeExecutor::default();
             exec.fail_persist_at.set(Some(step));
-            if fail_step { exec.fail_at.set(Some(step)); }
-            let error = start_cutover_with(&f.work(), Some(f.auth.clone()), None, true, true, &exec).unwrap_err();
-            assert!(error.to_string().contains("save recovery status"), "{error}");
+            if fail_step {
+                exec.fail_at.set(Some(step));
+            }
+            let error =
+                start_cutover_with(&f.work(), Some(f.auth.clone()), None, true, true, &exec)
+                    .unwrap_err();
+            assert!(
+                error.to_string().contains("save recovery status"),
+                "{error}"
+            );
             assert_eq!(rolled_back(&exec), rollback, "{step:?}");
             assert_eq!(exec.restarts.get(), u32::from(!rollback), "{step:?}");
             exec.persistence_lock.borrow_mut().take();
-            assert_eq!(f.cutover().state, CutoverState::Interrupted, "last durable state stays recoverable");
+            assert_eq!(
+                f.cutover().state,
+                CutoverState::Interrupted,
+                "last durable state stays recoverable"
+            );
         }
     }
 
@@ -1468,20 +1826,35 @@ mod tests {
         let exec = FakeExecutor::default();
         exec.fail_at.set(Some(WizardStepId::ColdDbSnapshot));
         exec.fail_restart.set(true);
-        let error = start_cutover_with(&f.work(), Some(f.auth.clone()), None, true, true, &exec).unwrap_err();
+        let error = start_cutover_with(&f.work(), Some(f.auth.clone()), None, true, true, &exec)
+            .unwrap_err();
         assert!(error.to_string().contains("service start failed"));
         assert_eq!(f.cutover().state, CutoverState::Interrupted);
-        assert!(recover_with(&f.work(), f.auth.clone(), &exec).unwrap_err().to_string().contains("service start failed"));
+        assert!(recover_with(&f.work(), f.auth.clone(), &exec)
+            .unwrap_err()
+            .to_string()
+            .contains("service start failed"));
         assert_eq!(f.cutover().state, CutoverState::Interrupted);
         exec.fail_restart.set(false);
-        assert_eq!(recover_with(&f.work(), f.auth.clone(), &exec).unwrap(), RecoverOutcome::Restarted);
+        assert_eq!(
+            recover_with(&f.work(), f.auth.clone(), &exec).unwrap(),
+            RecoverOutcome::Restarted
+        );
         assert_eq!(f.cutover().state, CutoverState::Failed);
     }
 
     #[test]
     fn finalization_requires_matching_session_and_repairs_legacy_acceptance_gap() {
         let f = fixture("finalize-session");
-        start_cutover_with(&f.work(), Some(f.auth.clone()), None, true, true, &FakeExecutor::default()).unwrap();
+        start_cutover_with(
+            &f.work(),
+            Some(f.auth.clone()),
+            None,
+            true,
+            true,
+            &FakeExecutor::default(),
+        )
+        .unwrap();
         let mut session = load_session(&f.work()).unwrap();
         let production = session.production_root.clone();
         session.production_root = f.root.join("other-install");
@@ -1498,8 +1871,11 @@ mod tests {
         assert!(load_session(&f.work()).unwrap().accepted_at.is_some());
         assert!(crate::component_swap::ensure_no_full_upgrade_open(&f.work()).is_ok());
         std::fs::remove_file(crate::cutover_wizard::session_path(&f.work())).unwrap();
-        let previous = crate::cutover_wizard::session_path(&f.work()).with_extension("json.previous");
-        if previous.exists() { std::fs::remove_file(previous).unwrap(); }
+        let previous =
+            crate::cutover_wizard::session_path(&f.work()).with_extension("json.previous");
+        if previous.exists() {
+            std::fs::remove_file(previous).unwrap();
+        }
         assert!(finalize_with(&f.work(), false, None).is_err());
         assert!(crate::component_swap::ensure_no_full_upgrade_open(&f.work()).is_err());
     }
@@ -1509,15 +1885,29 @@ mod tests {
     fn acceptance_is_durable_before_finalization_unlocks_components() {
         use std::os::windows::fs::OpenOptionsExt;
         let f = fixture("acceptance-order");
-        start_cutover_with(&f.work(), Some(f.auth.clone()), None, true, true, &FakeExecutor::default()).unwrap();
-        let session_lock = std::fs::OpenOptions::new().read(true).share_mode(1)
-            .open(crate::cutover_wizard::session_path(&f.work())).unwrap();
+        start_cutover_with(
+            &f.work(),
+            Some(f.auth.clone()),
+            None,
+            true,
+            true,
+            &FakeExecutor::default(),
+        )
+        .unwrap();
+        let session_lock = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(crate::cutover_wizard::session_path(&f.work()))
+            .unwrap();
         assert!(finalize_with(&f.work(), false, None).is_err());
         assert!(f.cutover().finalized_at.is_none());
         assert!(crate::component_swap::ensure_no_full_upgrade_open(&f.work()).is_err());
         drop(session_lock);
-        let run_lock = std::fs::OpenOptions::new().read(true).share_mode(1)
-            .open(crate::autopilot::run_path(&f.work())).unwrap();
+        let run_lock = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(crate::autopilot::run_path(&f.work()))
+            .unwrap();
         assert!(finalize_with(&f.work(), false, None).is_err());
         assert!(load_session(&f.work()).unwrap().accepted_at.is_some());
         assert!(crate::component_swap::ensure_no_full_upgrade_open(&f.work()).is_err());

@@ -1,13 +1,13 @@
 //! IPC for the automatic (installer-style) upgrade. Thin on purpose: the
 //! work is in `xampp_toolbox::autopilot`. See docs/AUTOMATED_MODE_PLAN.md.
 
+use crate::commands::{map_err, off_ui_thread, resolve_production_authorization, run_job};
+use crate::state::AppState;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, State};
 use xampp_toolbox::autopilot::{self, AutopilotInputs, AutopilotRun, Secrets};
 use xampp_toolbox::config_diff::ConfigDifferences;
-use crate::commands::{map_err, off_ui_thread, resolve_production_authorization, run_job};
-use crate::state::AppState;
 
 fn normalized_path_key(path: &Path) -> Result<String, String> {
     xampp_toolbox::safety_io::normalized(path)
@@ -60,7 +60,6 @@ fn secrets(db_password: Option<String>) -> Secrets {
     }
 }
 
-
 /// Starting values for the input pages, from the saved settings and
 /// auto-detection.
 #[tauri::command]
@@ -71,11 +70,7 @@ pub async fn autopilot_suggest_inputs(app: AppHandle) -> Result<AutopilotInputs,
 
 fn suggest_inputs(state: &AppState) -> AutopilotInputs {
     let s = state.lock_settings().clone();
-    let production_root = s
-        .xampp_root
-        .clone()
-        .map(PathBuf::from)
-        .unwrap_or_default();
+    let production_root = s.xampp_root.clone().map(PathBuf::from).unwrap_or_default();
     let rollback_root = if s.rollback_root.trim().is_empty() {
         xampp_toolbox::suggest_rollback_root(&production_root)
     } else {
@@ -103,7 +98,10 @@ fn suggest_inputs(state: &AppState) -> AutopilotInputs {
 
 /// Err if the folders can't work at all; Ok carries warnings.
 #[tauri::command]
-pub fn autopilot_validate_inputs(state: State<AppState>, inputs: AutopilotInputs) -> Result<Vec<String>, String> {
+pub fn autopilot_validate_inputs(
+    state: State<AppState>,
+    inputs: AutopilotInputs,
+) -> Result<Vec<String>, String> {
     autopilot::validate_inputs(&inputs).map_err(map_err)?;
     if !xampp_toolbox::discover::is_probable_xampp(&inputs.production_root) {
         return Err(format!(
@@ -132,7 +130,8 @@ pub async fn autopilot_list_databases(
     let root = resolve_list_databases_root(&state, &production_root)?;
     tauri::async_runtime::spawn_blocking(move || {
         let password = secrets(db_password).db_password;
-        xampp_toolbox::discover::list_databases_with_password(&root, password.as_deref()).map_err(map_err)
+        xampp_toolbox::discover::list_databases_with_password(&root, password.as_deref())
+            .map_err(map_err)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -172,7 +171,8 @@ pub async fn autopilot_list_wordpress_sites(
         // Reads only: the catalog is written when preparation starts, inside
         // its job and locks, for the folders it validated.
         let sites = xampp_toolbox::discover::scan_wordpress_sites(&htdocs);
-        let (catalog, _) = xampp_toolbox::wordpress_rollout::catalog_with_htdocs(work, &htdocs).map_err(map_err)?;
+        let (catalog, _) = xampp_toolbox::wordpress_rollout::catalog_with_htdocs(work, &htdocs)
+            .map_err(map_err)?;
         Ok(wordpress_folders(&htdocs, &sites)
             .into_iter()
             .map(|folder| WordPressSiteChoice {
@@ -215,7 +215,10 @@ pub struct TaskTitle {
 pub fn autopilot_list_tasks() -> Vec<TaskTitle> {
     autopilot::PrepareTask::all_in_order()
         .iter()
-        .map(|t| TaskTitle { id: *t, title: t.title() })
+        .map(|t| TaskTitle {
+            id: *t,
+            title: t.title(),
+        })
         .collect()
 }
 
@@ -230,7 +233,10 @@ pub struct CutoverTaskTitle {
 pub fn autopilot_list_cutover_tasks() -> Vec<CutoverTaskTitle> {
     autopilot::CutoverTask::all_in_order()
         .iter()
-        .map(|t| CutoverTaskTitle { id: *t, title: t.title() })
+        .map(|t| CutoverTaskTitle {
+            id: *t,
+            title: t.title(),
+        })
         .collect()
 }
 
@@ -242,7 +248,8 @@ pub async fn autopilot_rehearse_cutover(
 ) -> Result<AutopilotRun, String> {
     let work_root = state.work_root();
     run_job(app, &state, move || {
-        autopilot::start_cutover(&work_root, None, &Secrets::default(), false, true).map_err(map_err)?;
+        autopilot::start_cutover(&work_root, None, &Secrets::default(), false, true)
+            .map_err(map_err)?;
         reload(&work_root)
     })
     .await
@@ -346,7 +353,10 @@ pub async fn autopilot_finalize(
 /// The run in the current work folder, if any: drives the Resume page.
 #[tauri::command]
 pub async fn autopilot_get_run(app: AppHandle) -> Result<Option<AutopilotRun>, String> {
-    off_ui_thread(&app, |state| autopilot::load_run(&state.work_root()).map_err(map_err)).await?
+    off_ui_thread(&app, |state| {
+        autopilot::load_run(&state.work_root()).map_err(map_err)
+    })
+    .await?
 }
 
 /// Saves the run's folders and version as the app settings, so the next
@@ -376,7 +386,8 @@ fn remember_inputs(state: &AppState, inputs: &AutopilotInputs) -> Result<(), Str
 /// back, keep or finalize a different run than the one confirmed.
 fn ensure_shown_run(work_root: &Path, shown: Option<&str>) -> Result<(), String> {
     let shown = shown.filter(|id| !id.trim().is_empty()).ok_or_else(|| {
-        "this page doesn't say which automatic upgrade it shows; reload it and try again".to_string()
+        "this page doesn't say which automatic upgrade it shows; reload it and try again"
+            .to_string()
     })?;
     match autopilot::load_run(work_root).map_err(map_err)? {
         Some(run) if run.id == shown => Ok(()),
@@ -408,19 +419,24 @@ pub async fn autopilot_start_prepare(
     // The settings change happens under the same job reservation as the
     // preparation, so no other job can start between them.
     let remembered = inputs.clone();
-    crate::commands::run_job_after(app, &state, || {
-        // Refused before the settings change, not after it.
-        xampp_toolbox::install_registry::ensure_no_other_open_work(
-            &remembered.production_root,
-            &remembered.work_root,
-            xampp_toolbox::install_registry::Scope::Upgrade,
-        )
-        .map_err(map_err)?;
-        remember_inputs(&state, &remembered)
-    }, move || {
-        autopilot::start_prepare(inputs, &secrets).map_err(map_err)?;
-        reload(&work_root)
-    })
+    crate::commands::run_job_after(
+        app,
+        &state,
+        || {
+            // Refused before the settings change, not after it.
+            xampp_toolbox::install_registry::ensure_no_other_open_work(
+                &remembered.production_root,
+                &remembered.work_root,
+                xampp_toolbox::install_registry::Scope::Upgrade,
+            )
+            .map_err(map_err)?;
+            remember_inputs(&state, &remembered)
+        },
+        move || {
+            autopilot::start_prepare(inputs, &secrets).map_err(map_err)?;
+            reload(&work_root)
+        },
+    )
     .await
 }
 
@@ -447,7 +463,10 @@ pub async fn autopilot_start_test_site(
     state: State<'_, AppState>,
 ) -> Result<String, String> {
     let work_root = state.work_root();
-    run_job(app, &state, move || autopilot::start_test_site(&work_root).map_err(map_err)).await
+    run_job(app, &state, move || {
+        autopilot::start_test_site(&work_root).map_err(map_err)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -468,12 +487,16 @@ pub async fn autopilot_continue_after_tests(
 /// The report Assembly preview writes: what the new install won't carry
 /// over from the current one.
 #[tauri::command]
-pub async fn autopilot_config_differences(app: AppHandle) -> Result<Option<serde_json::Value>, String> {
+pub async fn autopilot_config_differences(
+    app: AppHandle,
+) -> Result<Option<serde_json::Value>, String> {
     off_ui_thread(&app, |state| config_differences(&state.work_root())).await?
 }
 
 fn config_differences(work_root: &Path) -> Result<Option<serde_json::Value>, String> {
-    let path = work_root.join("cutover-wizard").join("config-differences.json");
+    let path = work_root
+        .join("cutover-wizard")
+        .join("config-differences.json");
     if !path.is_file() {
         return Ok(None);
     }
@@ -493,19 +516,44 @@ mod tests {
 
     #[test]
     fn commands_act_only_on_the_run_the_page_shows() {
-        let work = std::env::temp_dir().join(format!("xampp-shown-run-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        let work = std::env::temp_dir().join(format!(
+            "xampp-shown-run-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
         std::fs::create_dir_all(&work).unwrap();
-        assert!(ensure_shown_run(&work, Some("anything")).unwrap_err().contains("no automatic upgrade"));
+        assert!(ensure_shown_run(&work, Some("anything"))
+            .unwrap_err()
+            .contains("no automatic upgrade"));
         let run = AutopilotRun::new(AutopilotInputs {
-            work_root: work.clone(), production_root: work.join("xampp"), rollback_root: work.join("xampp-old"),
-            staged_version: "9.9.9".into(), archive_path: None, databases: vec![], exclude_databases: vec![],
-            allow_partial_backup: false, wordpress_sites: vec![], preserve_acls: false, keep_test_stack_running: false,
-            rollback_on_http_regression: true, extra_health_urls: vec![],
+            work_root: work.clone(),
+            production_root: work.join("xampp"),
+            rollback_root: work.join("xampp-old"),
+            staged_version: "9.9.9".into(),
+            archive_path: None,
+            databases: vec![],
+            exclude_databases: vec![],
+            allow_partial_backup: false,
+            wordpress_sites: vec![],
+            preserve_acls: false,
+            keep_test_stack_running: false,
+            rollback_on_http_regression: true,
+            extra_health_urls: vec![],
         });
-        std::fs::write(autopilot::run_path(&work), serde_json::to_string(&run).unwrap()).unwrap();
+        std::fs::write(
+            autopilot::run_path(&work),
+            serde_json::to_string(&run).unwrap(),
+        )
+        .unwrap();
         ensure_shown_run(&work, Some(&run.id)).unwrap();
-        assert!(ensure_shown_run(&work, Some("another-run")).unwrap_err().contains("different run"));
-        assert!(ensure_shown_run(&work, None).unwrap_err().contains("reload"));
+        assert!(ensure_shown_run(&work, Some("another-run"))
+            .unwrap_err()
+            .contains("different run"));
+        assert!(ensure_shown_run(&work, None)
+            .unwrap_err()
+            .contains("reload"));
         std::fs::remove_dir_all(work).unwrap();
     }
 
@@ -524,7 +572,10 @@ mod tests {
     #[test]
     fn blank_password_means_none() {
         assert!(secrets(Some(String::new())).db_password.is_none());
-        assert_eq!(secrets(Some("pw".into())).db_password.as_deref(), Some("pw"));
+        assert_eq!(
+            secrets(Some("pw".into())).db_password.as_deref(),
+            Some("pw")
+        );
     }
 
     #[test]

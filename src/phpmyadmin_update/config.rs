@@ -87,7 +87,11 @@ impl<'a> Reader<'a> {
             if rest.starts_with("//") || rest.starts_with('#') {
                 // As in PHP, a line comment also ends at `?>`, which then
                 // closes the PHP block: `// x ?> <?php require ...` is code.
-                let end = [rest.find('\n'), rest.find("?>")].into_iter().flatten().min().unwrap_or(rest.len());
+                let end = [rest.find('\n'), rest.find("?>")]
+                    .into_iter()
+                    .flatten()
+                    .min()
+                    .unwrap_or(rest.len());
                 self.advance(end);
                 continue;
             }
@@ -240,14 +244,25 @@ impl<'a> Reader<'a> {
 
 impl Config {
     pub(crate) fn flat_keys_only(&self) -> bool {
-        self.values.keys().all(|p| if p[0] == "Servers" { p.len() == 3 } else { p.len() == 1 })
+        self.values.keys().all(|p| {
+            if p[0] == "Servers" {
+                p.len() == 3
+            } else {
+                p.len() == 1
+            }
+        })
     }
     pub(crate) fn keys(&self) -> Vec<(bool, String)> {
-        self.values.keys().filter_map(|p| match p.as_slice() {
-            [key] => Some((false, key.clone())),
-            [servers, index, key] if servers == "Servers" && index == "1" => Some((true, key.clone())),
-            _ => None,
-        }).collect()
+        self.values
+            .keys()
+            .filter_map(|p| match p.as_slice() {
+                [key] => Some((false, key.clone())),
+                [servers, index, key] if servers == "Servers" && index == "1" => {
+                    Some((true, key.clone()))
+                }
+                _ => None,
+            })
+            .collect()
     }
     pub fn parse(source: &str) -> Result<Self, ConfigError> {
         if source.len() > 1_048_576 {
@@ -403,23 +418,39 @@ pub fn regenerate_cookie_secret(source: &str) -> Result<String, ConfigError> {
 
 /// Deterministic literal edits for the disposable runtime copy and explicit
 /// user-selected fixes. Each edit reparses; values are never evaluated.
-pub(crate) fn rewrite(source: &str, changes: &[(bool, &str, Literal)]) -> Result<String, ConfigError> {
+pub(crate) fn rewrite(
+    source: &str,
+    changes: &[(bool, &str, Literal)],
+) -> Result<String, ConfigError> {
     let mut result = source.to_owned();
     for (server, key, value) in changes {
         if !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
-            return Err(ConfigError { line: 1, message: "invalid configuration key" });
+            return Err(ConfigError {
+                line: 1,
+                message: "invalid configuration key",
+            });
         }
         let parsed = Config::parse(&result)?;
-        let path = if *server { vec!["Servers".into(), "1".into(), (*key).into()] } else { vec![(*key).into()] };
+        let path = if *server {
+            vec!["Servers".into(), "1".into(), (*key).into()]
+        } else {
+            vec![(*key).into()]
+        };
         let literal = match value {
             Literal::Text(s) => format!("'{}'", s.replace('\\', "\\\\").replace('\'', "\\'")),
-            Literal::Number(n) => n.to_string(), Literal::Bool(b) => b.to_string(), Literal::Null => "null".into(),
+            Literal::Number(n) => n.to_string(),
+            Literal::Bool(b) => b.to_string(),
+            Literal::Null => "null".into(),
             Literal::Bytes(b) => format!("sodium_hex2bin('{}')", hex::encode(b)),
         };
         if let Some(span) = parsed.spans.get(&path) {
             result.replace_range(span.clone(), &format!(" {literal}"));
         } else {
-            let left = if *server { format!("$cfg['Servers'][1]['{key}']") } else { format!("$cfg['{key}']") };
+            let left = if *server {
+                format!("$cfg['Servers'][1]['{key}']")
+            } else {
+                format!("$cfg['{key}']")
+            };
             result.insert_str(parsed.insert_at, &format!("\n{left} = {literal};\n"));
         }
         Config::parse(&result)?;
@@ -427,20 +458,37 @@ pub(crate) fn rewrite(source: &str, changes: &[(bool, &str, Literal)]) -> Result
     Ok(result)
 }
 
-pub(crate) fn comment_retired(source: &str, defaults: &str) -> Result<(String, Vec<String>), ConfigError> {
+pub(crate) fn comment_retired(
+    source: &str,
+    defaults: &str,
+) -> Result<(String, Vec<String>), ConfigError> {
     let config = Config::parse(source)?;
-    let mut edits = Vec::new(); let mut keys = Vec::new();
+    let mut edits = Vec::new();
+    let mut keys = Vec::new();
     for (server, key) in config.keys() {
-        let needle = if server { format!("['Servers'][$i]['{key}']") } else { format!("$cfg['{key}']") };
-        if defaults.contains(&needle) { continue; }
-        let path = if server { vec!["Servers".into(), "1".into(), key.clone()] } else { vec![key.clone()] };
+        let needle = if server {
+            format!("['Servers'][$i]['{key}']")
+        } else {
+            format!("$cfg['{key}']")
+        };
+        if defaults.contains(&needle) {
+            continue;
+        }
+        let path = if server {
+            vec!["Servers".into(), "1".into(), key.clone()]
+        } else {
+            vec![key.clone()]
+        };
         let span = config.statements[&path].clone();
         let original = source[span.clone()].replace("*/", "* /");
         edits.push((span, format!("\n/* xampp-toolbox: unknown/retired setting {key}; review before re-enabling.\n{original}\n*/\n")));
         keys.push(key);
     }
     edits.sort_by_key(|(span, _)| std::cmp::Reverse(span.start));
-    let mut result = source.to_owned(); for (span, replacement) in edits { result.replace_range(span, &replacement); }
+    let mut result = source.to_owned();
+    for (span, replacement) in edits {
+        result.replace_range(span, &replacement);
+    }
     Config::parse(&result)?;
     Ok((result, keys))
 }
@@ -451,23 +499,43 @@ mod tests {
     #[test]
     fn a_closing_tag_ends_a_line_comment_as_in_php() {
         // Not literal-only: PHP leaves the block at `?>` and runs the require.
-        assert!(Config::parse("<?php // note ?> <?php require 'x.php'; $cfg['Lang']='en';").is_err());
+        assert!(
+            Config::parse("<?php // note ?> <?php require 'x.php'; $cfg['Lang']='en';").is_err()
+        );
         assert!(Config::parse("<?php # note ?> <?php require 'x.php';").is_err());
         // A comment without a closing tag is still only a comment.
         let plain = Config::parse("<?php // closing tags look like ? > here\n$i=0; $i++; $cfg['Servers'][$i]['auth_type']='cookie';");
         assert!(plain.is_ok(), "{:?}", plain.err());
-        let closed = Config::parse("<?php $i=0; $i++; $cfg['Servers'][$i]['auth_type']='cookie'; // done\n?>\n");
+        let closed = Config::parse(
+            "<?php $i=0; $i++; $cfg['Servers'][$i]['auth_type']='cookie'; // done\n?>\n",
+        );
         assert!(closed.is_ok(), "{:?}", closed.err());
     }
 
     #[test]
     fn literal_edits_and_retired_comments_preserve_boundaries_and_cannot_emit_php_or_secrets() {
         let source = "\u{feff}<?php $i=0; $i++; $cfg['Servers'][$i]['host']='localhost'; /* keep */ $cfg['OldSetting']='secret */ ?> value'; ?>\n";
-        let rewritten = rewrite(source, &[(true, "auth_type", Literal::Text("cookie".into())), (false, "ZeroConf", Literal::Bool(false))]).unwrap();
-        assert_eq!(Config::parse(&rewritten).unwrap().text(true, "auth_type"), Some("cookie"));
-        let (fixed, keys) = comment_retired(&rewritten, "$cfg['Servers'][$i]['host']; $cfg['Servers'][$i]['auth_type']; $cfg['ZeroConf'];").unwrap();
+        let rewritten = rewrite(
+            source,
+            &[
+                (true, "auth_type", Literal::Text("cookie".into())),
+                (false, "ZeroConf", Literal::Bool(false)),
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            Config::parse(&rewritten).unwrap().text(true, "auth_type"),
+            Some("cookie")
+        );
+        let (fixed, keys) = comment_retired(
+            &rewritten,
+            "$cfg['Servers'][$i]['host']; $cfg['Servers'][$i]['auth_type']; $cfg['ZeroConf'];",
+        )
+        .unwrap();
         assert_eq!(keys, ["OldSetting"]);
-        let parsed = Config::parse(&fixed).unwrap(); assert!(parsed.value(false, "OldSetting").is_none()); assert_eq!(parsed.text(true, "host"), Some("localhost"));
+        let parsed = Config::parse(&fixed).unwrap();
+        assert!(parsed.value(false, "OldSetting").is_none());
+        assert_eq!(parsed.text(true, "host"), Some("localhost"));
         assert!(fixed.starts_with('\u{feff}') && fixed.ends_with("?>\n"));
     }
 

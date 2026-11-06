@@ -81,7 +81,13 @@ pub fn check(xampp_root: Option<&Path>, work_root: &Path) -> Result<CheckReport>
     crate::safety_io::separate(&root, work_root)?;
     let banner = super::read_banner(&root);
     let services = crate::discover::list_services_via_sc().ok();
-    Ok(inspect(&root, work_root, banner.as_deref(), services.as_deref(), chrono::Local::now().date_naive()))
+    Ok(inspect(
+        &root,
+        work_root,
+        banner.as_deref(),
+        services.as_deref(),
+        chrono::Local::now().date_naive(),
+    ))
 }
 
 /// The check from already gathered inputs. `services` is `None` when they
@@ -130,18 +136,32 @@ pub fn inspect(
         None => report.add(Level::Info, "No backup in the work folder yet. The switch takes an SQL backup of every database before it stops MariaDB."),
     }
     report.add(Level::Info, "This check reads files and the server's version only. It doesn't connect to MariaDB, so logins and table health are checked when preparing.");
-    report.update_supported = !report.findings.iter().any(|f| matches!(f.level, Level::Blocker));
+    report.update_supported = !report
+        .findings
+        .iter()
+        .any(|f| matches!(f.level, Level::Blocker));
     report
 }
 
 impl CheckReport {
     fn add(&mut self, level: Level, message: impl Into<String>) {
-        self.findings.push(Finding { level, message: message.into() });
+        self.findings.push(Finding {
+            level,
+            message: message.into(),
+        });
     }
 
-    fn check_version(&mut self, banner: Option<&str>, table: &[support::LineSupport], today: NaiveDate) {
+    fn check_version(
+        &mut self,
+        banner: Option<&str>,
+        table: &[support::LineSupport],
+        today: NaiveDate,
+    ) {
         let Some(banner) = banner else {
-            self.add(Level::Blocker, "Could not run mysql\\bin\\mysqld.exe --version in this XAMPP folder.");
+            self.add(
+                Level::Blocker,
+                "Could not run mysql\\bin\\mysqld.exe --version in this XAMPP folder.",
+            );
             return;
         };
         let version = match parse_banner(banner) {
@@ -151,7 +171,10 @@ impl CheckReport {
                 return;
             }
             None => {
-                self.add(Level::Blocker, "Could not read a MariaDB version from mysqld.exe --version.");
+                self.add(
+                    Level::Blocker,
+                    "Could not read a MariaDB version from mysqld.exe --version.",
+                );
                 return;
             }
         };
@@ -180,13 +203,21 @@ impl CheckReport {
             use super::control::DbControl;
             self.service = Some(ServiceSummary {
                 name: format!("test instance process on port {}", db.port),
-                state: if db.is_running() { "Running" } else { "Stopped" }.into(),
+                state: if db.is_running() {
+                    "Running"
+                } else {
+                    "Stopped"
+                }
+                .into(),
                 uses_install_my_ini: true,
             });
             return;
         }
         let Some(services) = services else {
-            self.add(Level::Blocker, "Could not list Windows services to find this install's MariaDB service.");
+            self.add(
+                Level::Blocker,
+                "Could not list Windows services to find this install's MariaDB service.",
+            );
             return;
         };
         let name = match crate::services::find_owned_service(services, root, MYSQLD_EXE) {
@@ -204,7 +235,9 @@ impl CheckReport {
             return;
         };
         let defaults = defaults_file(&service.image_path);
-        let uses_install_my_ini = defaults.as_deref().is_some_and(|p| same_path(p, &self.my_ini));
+        let uses_install_my_ini = defaults
+            .as_deref()
+            .is_some_and(|p| same_path(p, &self.my_ini));
         match defaults {
             // Preparing pins settings in mysql\bin\my.ini, which such a
             // server never reads (its default is mysql\my.ini), so the
@@ -213,7 +246,11 @@ impl CheckReport {
             Some(_) if !uses_install_my_ini => self.add(Level::Blocker, "The MariaDB service reads a my.ini outside this install's mysql\\bin folder. Custom service wiring needs manual review."),
             Some(_) => {}
         }
-        self.service = Some(ServiceSummary { name, state: service.state.clone(), uses_install_my_ini });
+        self.service = Some(ServiceSummary {
+            name,
+            state: service.state.clone(),
+            uses_install_my_ini,
+        });
     }
 
     fn check_my_ini(&mut self, root: &Path) {
@@ -226,17 +263,30 @@ impl CheckReport {
         };
         let ini = parse_server_options(&text);
         if ini.includes {
-            self.add(Level::Blocker, "my.ini uses !include or !includedir. Included settings need manual review.");
+            self.add(
+                Level::Blocker,
+                "my.ini uses !include or !includedir. Included settings need manual review.",
+            );
         }
         if ini.version_groups {
             self.add(Level::Blocker, "my.ini has version-specific groups such as [mysqld-10.4]. They need manual review before a version change.");
         }
-        let option = |names: &[&str]| ini.options.iter().rev().find(|(k, _)| names.contains(&k.as_str())).map(|(_, v)| v.as_str());
+        let option = |names: &[&str]| {
+            ini.options
+                .iter()
+                .rev()
+                .find(|(k, _)| names.contains(&k.as_str()))
+                .map(|(_, v)| v.as_str())
+        };
         let has = |prefix: &str| ini.options.iter().any(|(k, _)| k.starts_with(prefix));
         if has("plugin-load") {
             self.add(Level::Blocker, "my.ini loads server plugins (plugin-load). Plugins differ between versions and need manual review.");
         }
-        if has("file-key-management") || has("innodb-encrypt") || has("aria-encrypt") || has("encrypt-") {
+        if has("file-key-management")
+            || has("innodb-encrypt")
+            || has("aria-encrypt")
+            || has("encrypt-")
+        {
             self.add(Level::Blocker, "my.ini enables data encryption. Encrypted data folders aren't supported by this mode.");
         }
         if has("wsrep") {
@@ -254,7 +304,10 @@ impl CheckReport {
         match option(&["port"]).map(|p| p.parse::<u16>()) {
             None => self.port = Some(3306),
             Some(Ok(port)) if port > 0 => self.port = Some(port),
-            Some(_) => self.add(Level::Blocker, "my.ini's port must be a number between 1 and 65535."),
+            Some(_) => self.add(
+                Level::Blocker,
+                "my.ini's port must be a number between 1 and 65535.",
+            ),
         }
         let mysql = root.join("mysql");
         if let Some(basedir) = option(&["basedir"]) {
@@ -263,7 +316,11 @@ impl CheckReport {
             }
         }
         if let Some(datadir) = option(&["datadir"]) {
-            let datadir = if Path::new(datadir).is_absolute() { PathBuf::from(datadir) } else { mysql.join(datadir) };
+            let datadir = if Path::new(datadir).is_absolute() {
+                PathBuf::from(datadir)
+            } else {
+                mysql.join(datadir)
+            };
             if !same_path(&datadir, &mysql.join("data")) {
                 self.add(Level::Blocker, "my.ini's data folder isn't mysql\\data in this install. A data folder elsewhere needs manual review.");
             }
@@ -289,27 +346,49 @@ impl CheckReport {
             self.add(Level::Blocker, "mysql\\data is missing.");
             return;
         }
-        let mut data = DataSummary { path: path.clone(), free_bytes: crate::disk::free_space(root), ..Default::default() };
+        let mut data = DataSummary {
+            path: path.clone(),
+            free_bytes: crate::disk::free_space(root),
+            ..Default::default()
+        };
         if let Ok(entries) = std::fs::read_dir(&path) {
             data.databases = entries
                 .flatten()
                 .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
                 .filter(|e| {
                     let name = e.file_name().to_string_lossy().to_ascii_lowercase();
-                    !name.starts_with('#') && !matches!(name.as_str(), "mysql" | "performance_schema" | "sys" | "information_schema")
+                    !name.starts_with('#')
+                        && !matches!(
+                            name.as_str(),
+                            "mysql" | "performance_schema" | "sys" | "information_schema"
+                        )
                 })
                 .count();
         }
         let mut space_ids: std::collections::BTreeMap<u32, Vec<String>> = Default::default();
-        for entry in walkdir::WalkDir::new(&path).into_iter().flatten().filter(|e| e.file_type().is_file()) {
+        for entry in walkdir::WalkDir::new(&path)
+            .into_iter()
+            .flatten()
+            .filter(|e| e.file_type().is_file())
+        {
             let bytes = entry.metadata().map(|m| m.len()).unwrap_or(0);
             data.bytes += bytes;
-            let ext = entry.path().extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+            let ext = entry
+                .path()
+                .extension()
+                .map(|e| e.to_string_lossy().to_ascii_lowercase())
+                .unwrap_or_default();
             match ext.as_str() {
                 "ibd" => {
                     data.innodb_tables += 1;
-                    if let (Some(id), Ok(rel)) = (super::tablespaces::ibd_space_id(entry.path()), entry.path().strip_prefix(&path)) {
-                        space_ids.entry(id).or_default().push(rel.display().to_string());
+                    if let (Some(id), Ok(rel)) = (
+                        super::tablespaces::ibd_space_id(entry.path()),
+                        entry.path().strip_prefix(&path),
+                    ) {
+                        space_ids
+                            .entry(id)
+                            .or_default()
+                            .push(rel.display().to_string());
                     }
                 }
                 "myd" => data.myisam_tables += 1,
@@ -351,7 +430,9 @@ impl CheckReport {
                 .map(|e| e.file_name().to_string_lossy().into_owned())
                 .filter(|n| {
                     let n = n.to_ascii_lowercase();
-                    ["mysql-previous-", "mysql-incoming-", "mysql-failed-"].iter().any(|p| n.starts_with(p))
+                    ["mysql-previous-", "mysql-incoming-", "mysql-failed-"]
+                        .iter()
+                        .any(|p| n.starts_with(p))
                 })
                 .collect();
             leftovers.sort();
@@ -366,19 +447,34 @@ impl CheckReport {
         if let Some(message) = crate::component_swap::leftover_warning(root) {
             self.add(Level::Warning, message);
         }
-        let Ok(entries) = std::fs::read_dir(root.join("mysql")) else { return };
+        let Ok(entries) = std::fs::read_dir(root.join("mysql")) else {
+            return;
+        };
         let mut extra: Vec<ExtraItem> = entries
             .flatten()
             .filter(|e| !is_release_item(&e.file_name().to_string_lossy()))
             .map(|e| ExtraItem {
                 name: e.file_name().to_string_lossy().into_owned(),
-                bytes: if e.file_type().is_ok_and(|t| t.is_dir()) { crate::disk::dir_size(&e.path()) } else { e.metadata().map(|m| m.len()).unwrap_or(0) },
+                bytes: if e.file_type().is_ok_and(|t| t.is_dir()) {
+                    crate::disk::dir_size(&e.path())
+                } else {
+                    e.metadata().map(|m| m.len()).unwrap_or(0)
+                },
             })
             .collect();
         extra.sort_by(|a, b| a.name.cmp(&b.name));
         if !extra.is_empty() {
-            let names: Vec<_> = extra.iter().map(|i| format!("{} ({})", i.name, human_bytes(i.bytes))).collect();
-            self.add(Level::Info, format!("Carried over to the new MariaDB folder unchanged: {}.", names.join(", ")));
+            let names: Vec<_> = extra
+                .iter()
+                .map(|i| format!("{} ({})", i.name, human_bytes(i.bytes)))
+                .collect();
+            self.add(
+                Level::Info,
+                format!(
+                    "Carried over to the new MariaDB folder unchanged: {}.",
+                    names.join(", ")
+                ),
+            );
         }
         self.extra_items = extra;
     }
@@ -388,8 +484,21 @@ impl CheckReport {
 /// XAMPP MariaDB folder has. Everything else is listed as carried over.
 fn is_release_item(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
-    matches!(name.as_str(), "bin" | "data" | "share" | "lib" | "include" | "docs" | "copying" | "credits" | "thirdparty" | "readme.md" | "readme" | "backup")
-        || name.ends_with(".bat")
+    matches!(
+        name.as_str(),
+        "bin"
+            | "data"
+            | "share"
+            | "lib"
+            | "include"
+            | "docs"
+            | "copying"
+            | "credits"
+            | "thirdparty"
+            | "readme.md"
+            | "readme"
+            | "backup"
+    ) || name.ends_with(".bat")
 }
 
 struct ServerOptions {
@@ -401,7 +510,11 @@ struct ServerOptions {
 }
 
 fn parse_server_options(text: &str) -> ServerOptions {
-    let mut parsed = ServerOptions { includes: false, version_groups: false, options: Vec::new() };
+    let mut parsed = ServerOptions {
+        includes: false,
+        version_groups: false,
+        options: Vec::new(),
+    };
     let mut server = false;
     for line in text.lines().map(str::trim) {
         if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
@@ -412,8 +525,12 @@ fn parse_server_options(text: &str) -> ServerOptions {
             continue;
         }
         if line.starts_with('[') {
-            let group = super::ini::option_group(line).unwrap_or("").to_ascii_lowercase();
-            parsed.version_groups |= ["mysqld-", "server-", "mariadb-", "mariadbd-"].iter().any(|p| group.starts_with(p));
+            let group = super::ini::option_group(line)
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            parsed.version_groups |= ["mysqld-", "server-", "mariadb-", "mariadbd-"]
+                .iter()
+                .any(|p| group.starts_with(p));
             server = super::ini::is_server_group(&group);
             continue;
         }
@@ -427,7 +544,13 @@ fn parse_server_options(text: &str) -> ServerOptions {
                 key = rest.to_owned();
             }
         }
-        let value = value.split(['#', ';']).next().unwrap_or("").trim().trim_matches(['\'', '"']).to_owned();
+        let value = value
+            .split(['#', ';'])
+            .next()
+            .unwrap_or("")
+            .trim()
+            .trim_matches(['\'', '"'])
+            .to_owned();
         parsed.options.push((key, value));
     }
     parsed
@@ -456,26 +579,38 @@ pub fn data_outside_datadir(root: &Path) -> Vec<String> {
     let mut outside = std::fs::read_to_string(root.join("mysql").join("bin").join("my.ini"))
         .map(|text| data_dirs_outside(&parse_server_options(&text).options, root))
         .unwrap_or_default();
-    if let Some(problem) = external_tablespace_blocker(root) { outside.push(problem); }
+    if let Some(problem) = external_tablespace_blocker(root) {
+        outside.push(problem);
+    }
     outside
 }
 
 pub(crate) fn external_tablespace_blocker(root: &Path) -> Option<String> {
     let data = root.join("mysql/data");
-    if !data.exists() { return None; }
+    if !data.exists() {
+        return None;
+    }
     for entry in walkdir::WalkDir::new(&data).min_depth(1) {
         let entry = match entry {
             Ok(entry) => entry,
             Err(e) => return Some(format!("couldn't inspect database files for external tablespaces ({e}); nothing was changed")),
         };
-        if entry.path().extension().is_some_and(|ext| ext.eq_ignore_ascii_case("isl")) {
+        if entry
+            .path()
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("isl"))
+        {
             return Some(format!("{} references an external InnoDB tablespace (DATA DIRECTORY). A data-folder copy cannot preserve it for rollback; upgrade this layout manually", entry.path().display()));
         }
         // Windows' symbolic database links (`<db>.sym` holding a folder
         // path) and linked folders keep a database's files elsewhere: the
         // copy carries only the pointer, so the new server would upgrade the
         // only copy of that data in place and rollback couldn't restore it.
-        if entry.path().extension().is_some_and(|ext| ext.eq_ignore_ascii_case("sym")) {
+        if entry
+            .path()
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("sym"))
+        {
             return Some(format!("{} links a database to a folder outside the data folder. A data-folder copy cannot preserve it for rollback; upgrade this layout manually", entry.path().display()));
         }
         if entry.path_is_symlink() {
@@ -488,8 +623,18 @@ pub(crate) fn external_tablespace_blocker(root: &Path) -> Option<String> {
 fn data_dirs_outside(options: &[(String, String)], root: &Path) -> Vec<String> {
     let data = root.join("mysql").join("data");
     let mut found = Vec::new();
-    for name in ["innodb-data-home-dir", "innodb-log-group-home-dir", "innodb-undo-directory", "aria-log-dir-path"] {
-        let Some(value) = options.iter().rev().find(|(k, _)| k == name).map(|(_, v)| v.as_str()) else {
+    for name in [
+        "innodb-data-home-dir",
+        "innodb-log-group-home-dir",
+        "innodb-undo-directory",
+        "aria-log-dir-path",
+    ] {
+        let Some(value) = options
+            .iter()
+            .rev()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.as_str())
+        else {
             continue;
         };
         let outside = if value.is_empty() {
@@ -497,7 +642,11 @@ fn data_dirs_outside(options: &[(String, String)], root: &Path) -> Vec<String> {
             name == "innodb-data-home-dir"
         } else {
             let path = PathBuf::from(value.replace('/', "\\"));
-            let resolved = if path.is_absolute() { path } else { data.join(path) };
+            let resolved = if path.is_absolute() {
+                path
+            } else {
+                data.join(path)
+            };
             !crate::services::path_is_strictly_under_root(&resolved, &data).unwrap_or(false)
         };
         if outside {
@@ -511,7 +660,11 @@ fn same_path(a: &Path, b: &Path) -> bool {
     let key = |p: &Path| {
         let text = p.to_string_lossy().replace('/', "\\");
         crate::safety_io::normalized(Path::new(&text))
-            .map(|p| p.to_string_lossy().trim_end_matches('\\').to_ascii_lowercase())
+            .map(|p| {
+                p.to_string_lossy()
+                    .trim_end_matches('\\')
+                    .to_ascii_lowercase()
+            })
             .ok()
     };
     matches!((key(a), key(b)), (Some(a), Some(b)) if a == b)

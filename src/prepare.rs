@@ -82,7 +82,10 @@ pub struct PrepareOptions {
 
 pub fn run_prepare(opts: PrepareOptions) -> Result<PrepareReport> {
     crate::safety_io::separate(&opts.source_root, &opts.work_root)?;
-    let _operation = crate::work_root_guard::assert_independent_work_root_access(&opts.work_root, "run prepare")?;
+    let _operation = crate::work_root_guard::assert_independent_work_root_access(
+        &opts.work_root,
+        "run prepare",
+    )?;
     let staged_root = crate::stage::staged_xampp_root(&opts.work_root, &opts.staged_version);
     if !is_probable_xampp(&staged_root) {
         return Err(MigrateError::Other(format!(
@@ -101,7 +104,11 @@ pub fn run_prepare(opts: PrepareOptions) -> Result<PrepareReport> {
         file_checks.push(CheckRow {
             item: format!("staged: {}", rel),
             ok,
-            detail: if ok { "present".into() } else { "missing".into() },
+            detail: if ok {
+                "present".into()
+            } else {
+                "missing".into()
+            },
         });
     }
 
@@ -191,10 +198,7 @@ pub fn run_prepare(opts: PrepareOptions) -> Result<PrepareReport> {
         warnings.push("No backup folder found under work root.".into());
     }
 
-    let cold = opts
-        .work_root
-        .join("mysql-data-recovery")
-        .join("ibdata1");
+    let cold = opts.work_root.join("mysql-data-recovery").join("ibdata1");
     if !cold.is_file() {
         warnings.push("Cold MariaDB ibdata1 snapshot not detected.".into());
     }

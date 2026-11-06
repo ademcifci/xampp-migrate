@@ -62,7 +62,12 @@ pub fn require_genuine(root: &Path) -> Result<()> {
 /// Copies `source`'s `apache` and `php` folders (Apache's logs left out) to
 /// `dest`, which must not exist yet, plus XAMPP's start page and dashboard,
 /// and adjusts the copy as described above. Reads `source` only.
-pub fn create(source: &Path, dest: &Path, port: u16, ssl_port: Option<u16>) -> Result<TestInstance> {
+pub fn create(
+    source: &Path,
+    dest: &Path,
+    port: u16,
+    ssl_port: Option<u16>,
+) -> Result<TestInstance> {
     if !crate::discover::is_probable_xampp(source) {
         return Err(MigrateError::InstallNotFound(source.display().to_string()));
     }
@@ -75,11 +80,15 @@ pub fn create(source: &Path, dest: &Path, port: u16, ssl_port: Option<u16>) -> R
     crate::safety_io::separate(source, dest)?;
     for p in std::iter::once(port).chain(ssl_port) {
         if p < 1024 || p == 3306 {
-            return Err(MigrateError::GateBlocked(format!("choose a port from 1024 up, not {p}")));
+            return Err(MigrateError::GateBlocked(format!(
+                "choose a port from 1024 up, not {p}"
+            )));
         }
     }
     if ssl_port == Some(port) {
-        return Err(MigrateError::GateBlocked("the HTTP and HTTPS ports must differ".into()));
+        return Err(MigrateError::GateBlocked(
+            "the HTTP and HTTPS ports must differ".into(),
+        ));
     }
 
     let apache = dest.join("apache");
@@ -111,11 +120,15 @@ pub fn create(source: &Path, dest: &Path, port: u16, ssl_port: Option<u16>) -> R
     let dest_fwd = dest.display().to_string().replace('\\', "/");
     let mut configs: Vec<PathBuf> = walkdir::WalkDir::new(apache.join("conf"))
         .into_iter()
-        .collect::<std::result::Result<Vec<_>, _>>().map_err(std::io::Error::other)?
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .map_err(std::io::Error::other)?
         .into_iter()
         .filter(|e| e.file_type().is_file())
         .map(|e| e.into_path())
-        .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("conf")))
+        .filter(|p| {
+            p.extension()
+                .is_some_and(|x| x.eq_ignore_ascii_case("conf"))
+        })
         .collect();
     configs.push(dest.join("php").join("php.ini"));
     for path in &configs {
@@ -128,13 +141,16 @@ pub fn create(source: &Path, dest: &Path, port: u16, ssl_port: Option<u16>) -> R
     }
     let httpd_conf = apache.join("conf").join("httpd.conf");
     let text = std::fs::read_to_string(&httpd_conf)?;
-    std::fs::write(&httpd_conf, isolate_httpd_conf(&text, port, ssl_port.is_some()))?;
+    std::fs::write(
+        &httpd_conf,
+        isolate_httpd_conf(&text, port, ssl_port.is_some()),
+    )?;
     if let Some(ssl_port) = ssl_port {
         for rel in ["extra/httpd-ssl.conf", "extra/httpd-vhosts.conf"] {
             let path = apache.join("conf").join(rel);
             match std::fs::read_to_string(&path) {
                 Ok(text) => std::fs::write(&path, isolate_ssl_conf(&text, ssl_port))?,
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {},
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                 Err(e) => return Err(e.into()),
             }
         }
@@ -146,7 +162,10 @@ pub fn create(source: &Path, dest: &Path, port: u16, ssl_port: Option<u16>) -> R
         ssl_port,
         created_at: Utc::now(),
     };
-    crate::safety_io::atomic_write(&dest.join(MARKER_FILE), &serde_json::to_vec_pretty(&instance)?)?;
+    crate::safety_io::atomic_write(
+        &dest.join(MARKER_FILE),
+        &serde_json::to_vec_pretty(&instance)?,
+    )?;
     Ok(instance)
 }
 
@@ -257,13 +276,17 @@ impl InstanceApache {
         )
         .0
     }
-
 }
 
 /// `httpd -t` for an install's own config. `path` overrides `PATH` (test
 /// instances).
 /// Runs `httpd <flag>` on the install's own config; success and the output.
-fn run_httpd(httpd: &Path, root: &Path, path: Option<std::ffi::OsString>, flag: &str) -> Result<(bool, String)> {
+fn run_httpd(
+    httpd: &Path,
+    root: &Path,
+    path: Option<std::ffi::OsString>,
+    flag: &str,
+) -> Result<(bool, String)> {
     let apache = root.join("apache");
     let mut cmd = crate::platform::command(httpd);
     cmd.args([
@@ -282,7 +305,11 @@ fn run_httpd(httpd: &Path, root: &Path, path: Option<std::ffi::OsString>, flag: 
         .map_err(|e| MigrateError::ToolMissing(format!("{}: {e}", httpd.display())))?;
     Ok((
         out.status.success(),
-        format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)),
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        ),
     ))
 }
 
@@ -293,7 +320,10 @@ pub fn vhost_map(httpd: &Path, root: &Path, path: Option<std::ffi::OsString>) ->
     if ok {
         Ok(text)
     } else {
-        Err(MigrateError::GateBlocked(format!("httpd -S failed: {}", text.trim())))
+        Err(MigrateError::GateBlocked(format!(
+            "httpd -S failed: {}",
+            text.trim()
+        )))
     }
 }
 
@@ -353,7 +383,11 @@ impl ApacheControl for InstanceApache {
             .spawn()
             .map_err(|e| MigrateError::ToolMissing(format!("{}: {e}", self.httpd().display())))?;
         let startup = crate::owned_process::StartupChild::new(child, self.process_file());
-        let process = crate::owned_process::OwnedProcess::capture(startup.child.id(), &self.httpd(), &self.conf())?;
+        let process = crate::owned_process::OwnedProcess::capture(
+            startup.child.id(),
+            &self.httpd(),
+            &self.conf(),
+        )?;
         process.save(&self.process_file())?;
         wait_for_port(port, false, Duration::from_secs(30)).map_err(|_| {
             MigrateError::GateBlocked(format!(
@@ -393,8 +427,12 @@ impl ApacheControl for InstanceApache {
 /// duplicates the handle as inheritable for that child only.
 #[cfg(windows)]
 fn stop_std_handles_being_inherited() {
-    use windows_sys::Win32::Foundation::{SetHandleInformation, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE};
-    use windows_sys::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE};
+    use windows_sys::Win32::Foundation::{
+        SetHandleInformation, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE,
+    };
+    use windows_sys::Win32::System::Console::{
+        GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+    };
     for id in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
         // SAFETY: GetStdHandle returns a handle owned by this process (or
         // null/invalid, skipped); SetHandleInformation only changes a flag.
@@ -447,7 +485,11 @@ impl ApacheControl for ServiceApache {
     }
 
     fn config_test(&self) -> Result<()> {
-        config_test(&self.root.join("apache").join("bin").join("httpd.exe"), &self.root, None)
+        config_test(
+            &self.root.join("apache").join("bin").join("httpd.exe"),
+            &self.root,
+            None,
+        )
     }
 
     fn running(&self) -> Result<bool> {
@@ -465,7 +507,10 @@ mod tests {
 
     #[test]
     fn an_undecodable_config_cannot_produce_a_usable_test_instance() {
-        let base = std::env::temp_dir().join(format!("xampp-instance-encoding-{:016x}", rand::random::<u64>()));
+        let base = std::env::temp_dir().join(format!(
+            "xampp-instance-encoding-{:016x}",
+            rand::random::<u64>()
+        ));
         let source = base.join("source");
         for dir in ["apache/conf", "mysql", "php", "htdocs"] {
             std::fs::create_dir_all(source.join(dir)).unwrap();
@@ -485,14 +530,24 @@ mod tests {
         let conf = "ServerRoot \"C:/t/apache\"\nListen 80\n#Listen 12.34.56.78:80\nListen 443\n\
                     Include conf/extra/httpd-xampp.conf\nInclude conf/extra/httpd-ssl.conf\n";
         let kept = isolate_httpd_conf(conf, 8181, true);
-        assert!(kept.lines().any(|l| l == "Include conf/extra/httpd-ssl.conf"), "{kept}");
-        let ssl = isolate_ssl_conf("Listen 443\n#Listen 8443\n<VirtualHost _default_:443>\n</VirtualHost>\n", 8443);
+        assert!(
+            kept.lines()
+                .any(|l| l == "Include conf/extra/httpd-ssl.conf"),
+            "{kept}"
+        );
+        let ssl = isolate_ssl_conf(
+            "Listen 443\n#Listen 8443\n<VirtualHost _default_:443>\n</VirtualHost>\n",
+            8443,
+        );
         assert_eq!(
             ssl,
             "Listen 127.0.0.1:8443\n# test instance: Listen 443\n#Listen 8443\n<VirtualHost _default_:8443>\n</VirtualHost>\n"
         );
         let out = isolate_httpd_conf(conf, 8181, false);
-        let active: Vec<&str> = out.lines().filter(|l| !l.trim_start().starts_with('#')).collect();
+        let active: Vec<&str> = out
+            .lines()
+            .filter(|l| !l.trim_start().starts_with('#'))
+            .collect();
         assert_eq!(
             active,
             [
@@ -520,7 +575,10 @@ mod tests {
         std::fs::create_dir_all(&taken).unwrap();
         assert!(create(&source, &taken, 8181, None).is_err());
         assert!(create(&source, &root.join("fresh"), 80, None).is_err());
-        assert!(create(&source, &source.join("inside"), 8181, None).is_err(), "can't be inside the source");
+        assert!(
+            create(&source, &source.join("inside"), 8181, None).is_err(),
+            "can't be inside the source"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 }

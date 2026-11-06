@@ -130,7 +130,8 @@ pub fn run_php_prepare(opts: PrepareOptions) -> Result<PhpPrepareReport> {
         ))
     })?;
 
-    let source_apache_sha256 = crate::hash::sha256_file(&root.join("apache/conf/extra/httpd-xampp.conf"))?;
+    let source_apache_sha256 =
+        crate::hash::sha256_file(&root.join("apache/conf/extra/httpd-xampp.conf"))?;
     crate::jobs::report_progress("Checking the current PHP");
     let current = inventory::run_php_check(Some(&root), work_root)?;
     if !current.update_supported {
@@ -155,8 +156,12 @@ pub fn run_php_prepare(opts: PrepareOptions) -> Result<PhpPrepareReport> {
     crate::jobs::report_progress("Copying XAMPP's extra files into the new PHP");
     let source_carry_over = capture_carry_over_source(&old_php)?;
     let (carried_over, left_behind) = carry_over(&old_php, &prepared)?;
-    let production_ini = std::fs::read_to_string(old_php.join("php.ini"))
-        .map_err(|e| MigrateError::Other(format!("couldn't read {}: {e}", old_php.join("php.ini").display())))?;
+    let production_ini = std::fs::read_to_string(old_php.join("php.ini")).map_err(|e| {
+        MigrateError::Other(format!(
+            "couldn't read {}: {e}",
+            old_php.join("php.ini").display()
+        ))
+    })?;
     std::fs::write(prepared.join("php.ini"), &production_ini)?;
 
     let test_dir = work_root.join(TEST_DIR);
@@ -165,7 +170,10 @@ pub fn run_php_prepare(opts: PrepareOptions) -> Result<PhpPrepareReport> {
         std::fs::create_dir_all(test_dir.join(sub))?;
     }
     let test_ini_path = test_dir.join("php.ini");
-    std::fs::write(&test_ini_path, test_ini(&production_ini, &old_php, &prepared, &test_dir))?;
+    std::fs::write(
+        &test_ini_path,
+        test_ini(&production_ini, &old_php, &prepared, &test_dir),
+    )?;
 
     let enabled = enabled_extensions(&production_ini);
     let ext_dir = prepared.join("ext");
@@ -189,10 +197,11 @@ pub fn run_php_prepare(opts: PrepareOptions) -> Result<PhpPrepareReport> {
         path: test_path,
         cwd: &test_dir,
     };
-    let probe = || match inventory::probe_php(&prepared.join("php.exe"), &["-c", &ini_arg], Some(&env)) {
-        Ok(c) => (Some(c), None),
-        Err(e) => (None, Some(e.to_string())),
-    };
+    let probe =
+        || match inventory::probe_php(&prepared.join("php.exe"), &["-c", &ini_arg], Some(&env)) {
+            Ok(c) => (Some(c), None),
+            Err(e) => (None, Some(e.to_string())),
+        };
     let (mut cli, mut cli_error) = probe();
     // A new release line deprecates settings XAMPP's php.ini sets (PHP 8.4:
     // session.sid_length, session.sid_bits_per_character). Comment those out
@@ -207,7 +216,10 @@ pub fn run_php_prepare(opts: PrepareOptions) -> Result<PhpPrepareReport> {
         let (ini, changed) = comment_out_settings(&production_ini, &deprecated, &release.version);
         if !changed.is_empty() {
             std::fs::write(prepared.join("php.ini"), &ini)?;
-            std::fs::write(&test_ini_path, test_ini(&ini, &old_php, &prepared, &test_dir))?;
+            std::fs::write(
+                &test_ini_path,
+                test_ini(&ini, &old_php, &prepared, &test_dir),
+            )?;
             commented_out_settings = changed;
             (cli, cli_error) = probe();
         }
@@ -225,12 +237,26 @@ pub fn run_php_prepare(opts: PrepareOptions) -> Result<PhpPrepareReport> {
     let httpd = root.join("apache").join("bin").join("httpd.exe");
     let conf_path = test_dir.join("httpd-test.conf");
     let extension_files: Vec<String> = enabled.iter().map(|e| extension_file_name(e)).collect();
-    let shared_dlls = shared_dlls(&root.join("apache").join("bin"), &prepared, &extension_files);
-    let preload: Vec<String> = shared_dlls.iter().filter(|d| d.preload).map(|d| d.name.clone()).collect();
+    let shared_dlls = shared_dlls(
+        &root.join("apache").join("bin"),
+        &prepared,
+        &extension_files,
+    );
+    let preload: Vec<String> = shared_dlls
+        .iter()
+        .filter(|d| d.preload)
+        .map(|d| d.name.clone())
+        .collect();
     let apache_plan = super::preload::plan(&root, &prepared, &preload)?;
     std::fs::write(
         &conf_path,
-        test_httpd_conf(&root.join("apache"), &prepared, &test_dir, TEST_PORT, &apache_plan.test_preloads),
+        test_httpd_conf(
+            &root.join("apache"),
+            &prepared,
+            &test_dir,
+            TEST_PORT,
+            &apache_plan.test_preloads,
+        ),
     )?;
     std::fs::write(test_dir.join("htdocs").join(TEST_PAGE), TEST_PAGE_SOURCE)?;
     let apache_config_test = Some(apache_config_test(&httpd, &env, &conf_path));
@@ -286,7 +312,10 @@ pub fn run_php_prepare(opts: PrepareOptions) -> Result<PhpPrepareReport> {
         ready: false,
     };
     report.findings = findings(&report, &release, &current, &root, opts.run_test_server);
-    report.ready = !report.findings.iter().any(|f| f.level == FindingLevel::Blocker);
+    report.ready = !report
+        .findings
+        .iter()
+        .any(|f| f.level == FindingLevel::Blocker);
     let marker = PreparedMarker {
         version: release.version.clone(),
         xampp_root: root.clone(),
@@ -294,7 +323,9 @@ pub fn run_php_prepare(opts: PrepareOptions) -> Result<PhpPrepareReport> {
         ready: report.ready,
         preload: preload.clone(),
         prepared_at: report.created_at,
-        files: Some(crate::file_inventory::FileInventory::capture(&report.prepared_dir)?),
+        files: Some(crate::file_inventory::FileInventory::capture(
+            &report.prepared_dir,
+        )?),
         source_ini_sha256: Some(crate::hash::sha256_bytes(production_ini.as_bytes())),
         source_apache_sha256: Some(source_apache_sha256),
         apache_config_sha256: Some(crate::hash::sha256_bytes(apache_plan.after.as_bytes())),
@@ -338,18 +369,29 @@ pub struct PreparedMarker {
 
 impl PreparedMarker {
     pub(crate) fn verify_files(&self, dir: &Path) -> Result<()> {
-        let files = self.files.as_ref().filter(|f| f.schema_version == 1 && !f.files.is_empty())
-            .ok_or_else(|| MigrateError::GateBlocked("PHP was prepared without file hashes; prepare it again".into()))?;
-        files.verify(dir).map_err(|_| MigrateError::GateBlocked(
-            "prepared PHP files changed or are incomplete; prepare it again".into()
-        ))?;
+        let files = self
+            .files
+            .as_ref()
+            .filter(|f| f.schema_version == 1 && !f.files.is_empty())
+            .ok_or_else(|| {
+                MigrateError::GateBlocked(
+                    "PHP was prepared without file hashes; prepare it again".into(),
+                )
+            })?;
+        files.verify(dir).map_err(|_| {
+            MigrateError::GateBlocked(
+                "prepared PHP files changed or are incomplete; prepare it again".into(),
+            )
+        })?;
         Ok(())
     }
 
     pub(crate) fn verify_source(&self, root: &Path) -> Result<()> {
-        let expected = self.source_carry_over.as_ref().ok_or_else(|| MigrateError::GateBlocked(
-            "PHP preparation has no source extras inventory; prepare PHP again".into()
-        ))?;
+        let expected = self.source_carry_over.as_ref().ok_or_else(|| {
+            MigrateError::GateBlocked(
+                "PHP preparation has no source extras inventory; prepare PHP again".into(),
+            )
+        })?;
         if &capture_carry_over_source(&root.join("php"))? != expected {
             return Err(MigrateError::GateBlocked(
                 "PHP packages, extras or other non-build files changed since preparation; prepare PHP again before switching so those changes are preserved".into()
@@ -357,7 +399,10 @@ impl PreparedMarker {
         }
         for (rel, expected) in [
             ("php/php.ini", &self.source_ini_sha256),
-            ("apache/conf/extra/httpd-xampp.conf", &self.source_apache_sha256),
+            (
+                "apache/conf/extra/httpd-xampp.conf",
+                &self.source_apache_sha256,
+            ),
         ] {
             let actual = crate::hash::sha256_file(&root.join(rel))?;
             if expected.as_deref() != Some(actual.as_str()) {
@@ -413,7 +458,9 @@ pub(crate) fn carry_over_plan(
             continue;
         }
         let build_file = !is_dir
-            && [".dll", ".exe", ".lib"].iter().any(|ext| lower.ends_with(ext));
+            && [".dll", ".exe", ".lib"]
+                .iter()
+                .any(|ext| lower.ends_with(ext));
         if build_file {
             leave.push(name.clone());
         } else {
@@ -427,11 +474,13 @@ pub(crate) fn carry_over_plan(
 
 fn carry_over(old_php: &Path, new_php: &Path) -> Result<(Vec<String>, Vec<String>)> {
     let new_names: BTreeSet<String> = std::fs::read_dir(new_php)?
-        .collect::<std::io::Result<Vec<_>>>()?.into_iter()
+        .collect::<std::io::Result<Vec<_>>>()?
+        .into_iter()
         .map(|e| e.file_name().to_string_lossy().to_ascii_lowercase())
         .collect();
     let old_entries: Vec<(String, bool)> = std::fs::read_dir(old_php)?
-        .collect::<std::io::Result<Vec<_>>>()?.into_iter()
+        .collect::<std::io::Result<Vec<_>>>()?
+        .into_iter()
         .map(|e| {
             let is_dir = e.file_type()?.is_dir();
             Ok((e.file_name().to_string_lossy().into_owned(), is_dir))
@@ -449,7 +498,9 @@ fn carry_over(old_php: &Path, new_php: &Path) -> Result<(Vec<String>, Vec<String
         if *is_dir && new_names.contains(&lower) && !BUILD_DIRS.contains(&lower.as_str()) {
             let added = fill_missing(&old_php.join(name), &new_php.join(name))?;
             if added > 0 {
-                carry.push(format!("{name} ({added} file(s) the new build doesn't have)"));
+                carry.push(format!(
+                    "{name} ({added} file(s) the new build doesn't have)"
+                ));
             }
         }
     }
@@ -463,25 +514,60 @@ const BUILD_DIRS: &[&str] = &["ext", "lib", "dev"];
 /// Protect all non-build source data, including shared directories whose
 /// vendor files win during merging. This deliberately requires a fresh
 /// preparation after any edit in those directories, even a vendor collision.
-pub(crate) fn capture_carry_over_source(php: &Path) -> Result<std::collections::BTreeMap<PathBuf, (u64, String)>> {
+pub(crate) fn capture_carry_over_source(
+    php: &Path,
+) -> Result<std::collections::BTreeMap<PathBuf, (u64, String)>> {
     let mut files = std::collections::BTreeMap::new();
-    let walk = walkdir::WalkDir::new(php).min_depth(1).into_iter().filter_entry(|entry| {
-        !(entry.depth() == 1 && entry.file_type().is_dir()
-            && BUILD_DIRS.contains(&entry.file_name().to_string_lossy().to_ascii_lowercase().as_str()))
-    });
+    let walk = walkdir::WalkDir::new(php)
+        .min_depth(1)
+        .into_iter()
+        .filter_entry(|entry| {
+            !(entry.depth() == 1
+                && entry.file_type().is_dir()
+                && BUILD_DIRS.contains(
+                    &entry
+                        .file_name()
+                        .to_string_lossy()
+                        .to_ascii_lowercase()
+                        .as_str(),
+                ))
+        });
     for entry in walk {
         crate::jobs::check_cancelled()?;
         let entry = entry.map_err(|e| MigrateError::Other(e.to_string()))?;
         if entry.path_is_symlink() {
-            return Err(MigrateError::GateBlocked(format!("PHP source extras contain a link: {}; review it before preparing PHP", entry.path().display())));
+            return Err(MigrateError::GateBlocked(format!(
+                "PHP source extras contain a link: {}; review it before preparing PHP",
+                entry.path().display()
+            )));
         }
-        if !entry.file_type().is_file() { continue; }
-        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
-        if entry.depth() == 1 && (name == "php.ini" || [".dll", ".exe", ".lib"].iter().any(|ext| name.ends_with(ext))) {
+        if !entry.file_type().is_file() {
             continue;
         }
-        let path = entry.path().strip_prefix(php).map_err(|e| MigrateError::Other(e.to_string()))?.to_owned();
-        files.insert(path, (entry.metadata().map_err(|e| MigrateError::Other(e.to_string()))?.len(), crate::hash::sha256_file(entry.path())?));
+        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        if entry.depth() == 1
+            && (name == "php.ini"
+                || [".dll", ".exe", ".lib"]
+                    .iter()
+                    .any(|ext| name.ends_with(ext)))
+        {
+            continue;
+        }
+        let path = entry
+            .path()
+            .strip_prefix(php)
+            .map_err(|e| MigrateError::Other(e.to_string()))?
+            .to_owned();
+        files.insert(
+            path,
+            (
+                entry
+                    .metadata()
+                    .map_err(|e| MigrateError::Other(e.to_string()))?
+                    .len(),
+                crate::hash::sha256_file(entry.path())?,
+            ),
+        );
     }
     Ok(files)
 }
@@ -498,7 +584,10 @@ fn fill_missing(from: &Path, to: &Path) -> Result<usize> {
                 entry.path().display()
             )));
         }
-        let rel = entry.path().strip_prefix(from).map_err(|e| MigrateError::Other(e.to_string()))?;
+        let rel = entry
+            .path()
+            .strip_prefix(from)
+            .map_err(|e| MigrateError::Other(e.to_string()))?;
         let dest = to.join(rel);
         if entry.file_type().is_dir() {
             std::fs::create_dir_all(&dest)?;
@@ -533,7 +622,10 @@ pub(crate) fn copy_tree(from: &Path, to: &Path) -> Result<()> {
                 entry.path().display()
             )));
         }
-        let rel = entry.path().strip_prefix(from).map_err(|e| MigrateError::Other(e.to_string()))?;
+        let rel = entry
+            .path()
+            .strip_prefix(from)
+            .map_err(|e| MigrateError::Other(e.to_string()))?;
         let dest = to.join(rel);
         if entry.file_type().is_dir() {
             std::fs::create_dir_all(&dest)?;
@@ -587,13 +679,21 @@ pub(crate) fn extension_file_name(value: &str) -> String {
 /// - the directives in `TEST_PATH_DIRECTIVES` are commented out and set
 ///   again at the top of `[PHP]`, so logs, sessions and uploads go to the
 ///   test folder.
-pub(crate) fn test_ini(production: &str, old_php: &Path, prepared: &Path, test_dir: &Path) -> String {
+pub(crate) fn test_ini(
+    production: &str,
+    old_php: &Path,
+    prepared: &Path,
+    test_dir: &Path,
+) -> String {
     let fwd = |p: &Path| p.display().to_string().replace('\\', "/");
     let old_forms = dir_reference_forms(old_php);
     let prepared_fwd = fwd(prepared);
     let overrides = [
         ("extension_dir", fwd(&prepared.join("ext"))),
-        ("error_log", fwd(&test_dir.join("logs").join("php_error_log"))),
+        (
+            "error_log",
+            fwd(&test_dir.join("logs").join("php_error_log")),
+        ),
         ("session.save_path", fwd(&test_dir.join("tmp"))),
         ("upload_tmp_dir", fwd(&test_dir.join("tmp"))),
         ("sys_temp_dir", fwd(&test_dir.join("tmp"))),
@@ -642,7 +742,11 @@ pub(crate) fn test_ini(production: &str, old_php: &Path, prepared: &Path, test_d
 /// Lower-case ways an ini file can name `dir`: with its drive and either
 /// slash, and drive-relative (`\xampp\php`) with either slash. Longest first.
 pub(crate) fn dir_reference_forms(dir: &Path) -> Vec<String> {
-    let back = dir.display().to_string().replace('/', "\\").to_ascii_lowercase();
+    let back = dir
+        .display()
+        .to_string()
+        .replace('/', "\\")
+        .to_ascii_lowercase();
     let back = back.trim_end_matches('\\').to_string();
     let mut forms = vec![back.clone(), back.replace('\\', "/")];
     if let Some((drive, rest)) = back.split_once(':') {
@@ -670,12 +774,18 @@ pub(crate) fn rewrite_dir_references(line: &str, forms: &[String], replacement: 
             if lower[i..].starts_with(form.as_str()) {
                 let end = i + form.len();
                 let at_boundary = end == line.len()
-                    || matches!(bytes[end], b'\\' | b'/' | b'"' | b'\'' | b';' | b' ' | b'\t');
+                    || matches!(
+                        bytes[end],
+                        b'\\' | b'/' | b'"' | b'\'' | b';' | b' ' | b'\t'
+                    );
                 // A path starts after a quote, space, `=`, `;`, `,` or `(`,
                 // not inside another path (`.../staged/xampp-8.2.12/xampp/...`)
                 // or after a drive letter (`C:\xampp` when the install is on D:).
                 let starts_path = i == 0
-                    || matches!(bytes[i - 1], b'"' | b'\'' | b' ' | b'\t' | b'=' | b';' | b',' | b'(');
+                    || matches!(
+                        bytes[i - 1],
+                        b'"' | b'\'' | b' ' | b'\t' | b'=' | b';' | b',' | b'('
+                    );
                 if at_boundary && starts_path {
                     out.push_str(replacement);
                     i = end;
@@ -696,7 +806,11 @@ pub(crate) fn rewrite_dir_references(line: &str, forms: &[String], replacement: 
 /// so testing with the old entry would load the old build's DLLs. If
 /// `PATH` doesn't name the `php` folder, it's left as is: production won't
 /// find them there either, and the test should fail the same way.
-pub(crate) fn test_path_env(path: &std::ffi::OsStr, old_php: &Path, prepared: &Path) -> (std::ffi::OsString, bool) {
+pub(crate) fn test_path_env(
+    path: &std::ffi::OsStr,
+    old_php: &Path,
+    prepared: &Path,
+) -> (std::ffi::OsString, bool) {
     let old = normalize_path_entry(&old_php.display().to_string());
     let mut replaced = false;
     let entries: Vec<PathBuf> = std::env::split_paths(path)
@@ -749,13 +863,23 @@ pub(crate) type FileVersion = (u16, u16, u16, u16);
 
 /// PHP's own modules, and the DLLs XAMPP's `httpd-xampp.conf` already loads
 /// with `LoadFile`: never preloaded again.
-const PHP_CORE_DLLS: &[&str] = &["php8ts.dll", "php8apache2_4.dll", "php8phpdbg.dll", "libpq.dll", "libsqlite3.dll"];
+const PHP_CORE_DLLS: &[&str] = &[
+    "php8ts.dll",
+    "php8apache2_4.dll",
+    "php8phpdbg.dll",
+    "libpq.dll",
+    "libsqlite3.dll",
+];
 
 /// The DLLs in `prepared` (and Apache's copies) that matter for loading
 /// this PHP under Apache, with what to preload. `extension_files` are the
 /// enabled extensions' DLLs in `prepared\ext`. Preloads are in dependency
 /// order: a DLL comes after the ones it imports.
-pub(crate) fn shared_dlls(apache_bin: &Path, prepared: &Path, extension_files: &[String]) -> Vec<SharedDll> {
+pub(crate) fn shared_dlls(
+    apache_bin: &Path,
+    prepared: &Path,
+    extension_files: &[String],
+) -> Vec<SharedDll> {
     // Lower-case name → name as the file is spelt, for PHP's root folder.
     let in_prepared: std::collections::BTreeMap<String, String> = std::fs::read_dir(prepared)
         .map(|entries| {
@@ -795,7 +919,9 @@ pub(crate) fn shared_dlls(apache_bin: &Path, prepared: &Path, extension_files: &
         .filter(|(lower, name)| needed.contains(*lower) || apache_bin.join(name).is_file())
         .map(|(lower, name)| {
             let in_apache = apache_bin.join(name).is_file();
-            let apache = in_apache.then(|| file_version(&apache_bin.join(name))).flatten();
+            let apache = in_apache
+                .then(|| file_version(&apache_bin.join(name)))
+                .flatten();
             let php = file_version(&prepared.join(name));
             let needed = needed.contains(lower);
             SharedDll {
@@ -836,8 +962,10 @@ pub(crate) fn order_by_dependencies(
     while !remaining.is_empty() {
         let placed: std::collections::BTreeSet<String> =
             dlls.iter().map(|d| d.name.to_ascii_lowercase()).collect();
-        let pending: std::collections::BTreeSet<String> =
-            remaining.iter().map(|d| d.name.to_ascii_lowercase()).collect();
+        let pending: std::collections::BTreeSet<String> = remaining
+            .iter()
+            .map(|d| d.name.to_ascii_lowercase())
+            .collect();
         // The first DLL none of whose imports are still waiting; a cycle
         // (shouldn't happen) falls back to name order.
         let next = remaining
@@ -845,7 +973,11 @@ pub(crate) fn order_by_dependencies(
             .position(|d| {
                 imports_of
                     .get(&d.name.to_ascii_lowercase())
-                    .is_none_or(|imports| imports.iter().all(|i| placed.contains(i) || !pending.contains(i)))
+                    .is_none_or(|imports| {
+                        imports
+                            .iter()
+                            .all(|i| placed.contains(i) || !pending.contains(i))
+                    })
             })
             .unwrap_or(0);
         dlls.push(remaining.remove(next));
@@ -855,12 +987,17 @@ pub(crate) fn order_by_dependencies(
 /// The DLL names (lower case) a PE file imports through its import table.
 /// Empty if the file is missing or isn't a PE file this can read.
 pub(crate) fn pe_imports(path: &Path) -> Vec<String> {
-    std::fs::read(path).map(|data| pe_imports_from(&data)).unwrap_or_default()
+    std::fs::read(path)
+        .map(|data| pe_imports_from(&data))
+        .unwrap_or_default()
 }
 
 pub(crate) fn pe_imports_from(data: &[u8]) -> Vec<String> {
     let u16_at = |o: usize| data.get(o..o + 2).map(|b| u16::from_le_bytes([b[0], b[1]]));
-    let u32_at = |o: usize| data.get(o..o + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+    let u32_at = |o: usize| {
+        data.get(o..o + 4)
+            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    };
     let parse = || -> Option<Vec<String>> {
         if data.get(0..2)? != b"MZ" {
             return None;
@@ -987,7 +1124,11 @@ pub(crate) fn deprecated_settings(messages: &[String]) -> Vec<String> {
     let re = regex::Regex::new(r"(?i)\b([a-z0-9_.]+) INI setting is deprecated").unwrap();
     let mut out: Vec<String> = messages
         .iter()
-        .flat_map(|m| re.captures_iter(m).map(|c| c[1].to_ascii_lowercase()).collect::<Vec<_>>())
+        .flat_map(|m| {
+            re.captures_iter(m)
+                .map(|c| c[1].to_ascii_lowercase())
+                .collect::<Vec<_>>()
+        })
         .collect();
     out.sort();
     out.dedup();
@@ -996,7 +1137,11 @@ pub(crate) fn deprecated_settings(messages: &[String]) -> Vec<String> {
 
 /// Comments out the active lines setting any of `names`, saying why.
 /// Returns the new text and the names actually found.
-pub(crate) fn comment_out_settings(ini: &str, names: &[String], version: &str) -> (String, Vec<String>) {
+pub(crate) fn comment_out_settings(
+    ini: &str,
+    names: &[String],
+    version: &str,
+) -> (String, Vec<String>) {
     // Keep the file's own line endings (XAMPP's php.ini uses CRLF).
     let eol = if ini.contains("\r\n") { "\r\n" } else { "\n" };
     let mut out = String::new();
@@ -1096,7 +1241,12 @@ pub(crate) fn test_httpd_conf(
     }
     // PHP's copies of DLLs Apache has older or lacks, loaded first so PHP's
     // extensions bind to them (see `SharedDll`).
-    for dll in preload.iter().map(String::as_str).chain(["php8ts.dll", "libpq.dll", "libsqlite3.dll"]) {
+    for dll in
+        preload
+            .iter()
+            .map(String::as_str)
+            .chain(["php8ts.dll", "libpq.dll", "libsqlite3.dll"])
+    {
         conf.push_str(&format!("LoadFile \"{}\"\n", fwd(&prepared.join(dll))));
     }
     conf.push_str(&format!(
@@ -1104,21 +1254,40 @@ pub(crate) fn test_httpd_conf(
         fwd(&prepared.join("php8apache2_4.dll"))
     ));
     conf.push_str(&format!("PHPINIDir \"{}\"\n", fwd(test_dir)));
-    conf.push_str(&format!("TypesConfig \"{}\"\n", fwd(&apache_dir.join("conf").join("mime.types"))));
-    conf.push_str(&format!("ErrorLog \"{}\"\n", fwd(&test_dir.join("logs").join("error.log"))));
-    conf.push_str(&format!("PidFile \"{}\"\n", fwd(&test_dir.join("logs").join("httpd.pid"))));
+    conf.push_str(&format!(
+        "TypesConfig \"{}\"\n",
+        fwd(&apache_dir.join("conf").join("mime.types"))
+    ));
+    conf.push_str(&format!(
+        "ErrorLog \"{}\"\n",
+        fwd(&test_dir.join("logs").join("error.log"))
+    ));
+    conf.push_str(&format!(
+        "PidFile \"{}\"\n",
+        fwd(&test_dir.join("logs").join("httpd.pid"))
+    ));
     let htdocs = fwd(&test_dir.join("htdocs"));
     conf.push_str(&format!("DocumentRoot \"{htdocs}\"\n"));
-    conf.push_str(&format!("<Directory \"{htdocs}\">\n    Require all granted\n</Directory>\n"));
+    conf.push_str(&format!(
+        "<Directory \"{htdocs}\">\n    Require all granted\n</Directory>\n"
+    ));
     conf.push_str("DirectoryIndex index.php index.html\n");
-    conf.push_str("<FilesMatch \"\\.php$\">\n    SetHandler application/x-httpd-php\n</FilesMatch>\n");
+    conf.push_str(
+        "<FilesMatch \"\\.php$\">\n    SetHandler application/x-httpd-php\n</FilesMatch>\n",
+    );
     conf
 }
 
 fn apache_config_test(httpd: &Path, env: &inventory::ProbeEnv, conf: &Path) -> CommandOutcome {
     let test_dir = env.cwd;
     match crate::platform::command(httpd)
-        .args(["-t", "-d", &test_dir.to_string_lossy(), "-f", &conf.to_string_lossy()])
+        .args([
+            "-t",
+            "-d",
+            &test_dir.to_string_lossy(),
+            "-f",
+            &conf.to_string_lossy(),
+        ])
         .current_dir(test_dir)
         .env("PATH", &env.path)
         .output()
@@ -1167,7 +1336,13 @@ fn run_test_server(httpd: &Path, env: &inventory::ProbeEnv, conf: &Path) -> Test
         ));
     }
     let mut child = match crate::platform::command(httpd)
-        .args(["-X", "-d", &test_dir.to_string_lossy(), "-f", &conf.to_string_lossy()])
+        .args([
+            "-X",
+            "-d",
+            &test_dir.to_string_lossy(),
+            "-f",
+            &conf.to_string_lossy(),
+        ])
         .current_dir(test_dir)
         .env("PATH", &env.path)
         .stdout(Stdio::null())
@@ -1178,12 +1353,20 @@ fn run_test_server(httpd: &Path, env: &inventory::ProbeEnv, conf: &Path) -> Test
         Err(e) => return failed(format!("couldn't start {}: {e}", httpd.display())),
     };
     let result = (|| -> std::result::Result<TestPage, String> {
-        crate::apache_smoke::wait_until_port_busy(TEST_PORT, Duration::from_secs(30))
-            .map_err(|_| format!("the test web server didn't start; see {}", test_dir.join("logs").join("error.log").display()))?;
+        crate::apache_smoke::wait_until_port_busy(TEST_PORT, Duration::from_secs(30)).map_err(
+            |_| {
+                format!(
+                    "the test web server didn't start; see {}",
+                    test_dir.join("logs").join("error.log").display()
+                )
+            },
+        )?;
         let owned = crate::owned_process::OwnedProcess::capture(child.id(), httpd, conf)
             .map_err(|e| e.to_string())?;
         if !owned.owns_port(TEST_PORT) {
-            return Err(format!("something else is listening on {TEST_PORT}, not the test web server"));
+            return Err(format!(
+                "something else is listening on {TEST_PORT}, not the test web server"
+            ));
         }
         let client = reqwest::blocking::Client::builder()
             .timeout(Duration::from_secs(15))
@@ -1197,7 +1380,12 @@ fn run_test_server(httpd: &Path, env: &inventory::ProbeEnv, conf: &Path) -> Test
                     let body = resp.text().unwrap_or_default();
                     match serde_json::from_str::<TestPage>(&body) {
                         Ok(page) if status.is_success() => return Ok(page),
-                        _ => last = format!("HTTP {status}: {}", body.chars().take(300).collect::<String>()),
+                        _ => {
+                            last = format!(
+                                "HTTP {status}: {}",
+                                body.chars().take(300).collect::<String>()
+                            )
+                        }
                     }
                 }
                 Err(e) => last = e.to_string(),
@@ -1213,7 +1401,8 @@ fn run_test_server(httpd: &Path, env: &inventory::ProbeEnv, conf: &Path) -> Test
             url,
             ok: page.sapi == "apache2handler",
             php_version: Some(page.version),
-            detail: (page.sapi != "apache2handler").then(|| format!("PHP ran as {} instead of an Apache module", page.sapi)),
+            detail: (page.sapi != "apache2handler")
+                .then(|| format!("PHP ran as {} instead of an Apache module", page.sapi)),
             sapi: Some(page.sapi),
             extensions: page.extensions,
         },
@@ -1225,7 +1414,10 @@ fn run_test_server(httpd: &Path, env: &inventory::ProbeEnv, conf: &Path) -> Test
 /// install (L contract), only a warning for a test instance.
 fn untested_preparation(test_instance: bool) -> (FindingLevel, &'static str) {
     if test_instance {
-        (FindingLevel::Warning, "The test web server wasn't run, so PHP hasn't been tried under Apache.")
+        (
+            FindingLevel::Warning,
+            "The test web server wasn't run, so PHP hasn't been tried under Apache.",
+        )
     } else {
         (
             FindingLevel::Blocker,
@@ -1274,11 +1466,17 @@ fn findings(
             if !matches {
                 add(
                     FindingLevel::Blocker,
-                    format!("The prepared php.exe reports PHP {}, not {}.", cli.version, release.version),
+                    format!(
+                        "The prepared php.exe reports PHP {}, not {}.",
+                        cli.version, release.version
+                    ),
                 );
             }
         }
-        (None, Some(e)) => add(FindingLevel::Blocker, format!("The new php.exe didn't run: {e}")),
+        (None, Some(e)) => add(
+            FindingLevel::Blocker,
+            format!("The new php.exe didn't run: {e}"),
+        ),
         (None, None) => {}
     }
     if !r.commented_out_settings.is_empty() {
@@ -1346,7 +1544,8 @@ fn findings(
         ),
         None if ran_test_server => {}
         None => {
-            let (level, message) = untested_preparation(crate::php_update::test_instance::load(root).is_some());
+            let (level, message) =
+                untested_preparation(crate::php_update::test_instance::load(root).is_some());
             add(level, message.into());
         }
     }
@@ -1454,7 +1653,10 @@ fn findings(
     if !r.carried_over.is_empty() {
         add(
             FindingLevel::Info,
-            format!("Copied from XAMPP's php folder: {}.", r.carried_over.join(", ")),
+            format!(
+                "Copied from XAMPP's php folder: {}.",
+                r.carried_over.join(", ")
+            ),
         );
     }
     out
@@ -1469,16 +1671,29 @@ mod tests {
         let ini = "[PHP]\r\nmemory_limit=128M\r\nold_setting=1\r\n";
         let (out, changed) = comment_out_settings(ini, &["old_setting".to_string()], "8.3");
         assert_eq!(changed, ["old_setting"]);
-        assert!(!out.replace("\r\n", "").contains('\n'), "every line ends in CRLF: {out:?}");
+        assert!(
+            !out.replace("\r\n", "").contains('\n'),
+            "every line ends in CRLF: {out:?}"
+        );
         assert!(out.ends_with(";old_setting=1\r\n"), "{out:?}");
-        let (lf, _) = comment_out_settings("a=1\nold_setting=1", &["old_setting".to_string()], "8.3");
-        assert!(!lf.contains('\r') && lf.ends_with(";old_setting=1"), "{lf:?}");
+        let (lf, _) =
+            comment_out_settings("a=1\nold_setting=1", &["old_setting".to_string()], "8.3");
+        assert!(
+            !lf.contains('\r') && lf.ends_with(";old_setting=1"),
+            "{lf:?}"
+        );
     }
 
     #[test]
     fn an_untested_preparation_is_never_ready_for_a_real_install() {
-        assert!(matches!(untested_preparation(false).0, FindingLevel::Blocker));
-        assert!(matches!(untested_preparation(true).0, FindingLevel::Warning));
+        assert!(matches!(
+            untested_preparation(false).0,
+            FindingLevel::Blocker
+        ));
+        assert!(matches!(
+            untested_preparation(true).0,
+            FindingLevel::Warning
+        ));
     }
 
     #[test]
@@ -1498,9 +1713,15 @@ mod tests {
         .iter()
         .map(|(n, d)| (n.to_string(), *d))
         .collect();
-        let new: BTreeSet<String> = ["php8ts.dll", "ext", "icudt77.dll"].iter().map(|s| s.to_string()).collect();
+        let new: BTreeSet<String> = ["php8ts.dll", "ext", "icudt77.dll"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
         let (carry, leave) = carry_over_plan(&old, &new);
-        assert_eq!(carry, ["CompatInfo.php", "PEAR.bat", "pear", "phpunit", "tmp"]);
+        assert_eq!(
+            carry,
+            ["CompatInfo.php", "PEAR.bat", "pear", "phpunit", "tmp"]
+        );
         assert_eq!(leave, ["icudt71.dll", "php8embed.lib"]);
     }
 
@@ -1509,7 +1730,14 @@ mod tests {
         let ini = "[PHP]\n;extension=ldap\nextension=curl\nextension = php_openssl.dll ; comment\n\
                    zend_extension=\"D:\\xampp\\php\\ext\\php_xdebug.dll\"\nextension_dir=\"ext\"\n";
         let enabled = enabled_extensions(ini);
-        assert_eq!(enabled, ["curl", "php_openssl.dll", "D:\\xampp\\php\\ext\\php_xdebug.dll"]);
+        assert_eq!(
+            enabled,
+            [
+                "curl",
+                "php_openssl.dll",
+                "D:\\xampp\\php\\ext\\php_xdebug.dll"
+            ]
+        );
         let files: Vec<_> = enabled.iter().map(|e| extension_file_name(e)).collect();
         assert_eq!(files, ["php_curl.dll", "php_openssl.dll", "php_xdebug.dll"]);
         assert_eq!(extension_file_name("opcache"), "php_opcache.dll");
@@ -1537,14 +1765,32 @@ session.save_path = "\xampp\tmp"
             Path::new(r"C:\work\php-staged\php-8.2.35-1"),
             Path::new(r"C:\work\php-test"),
         );
-        assert!(ini.contains("extension_dir = \"C:/work/php-staged/php-8.2.35-1/ext\""), "{ini}");
-        assert!(ini.contains("session.save_path = \"C:/work/php-test/tmp\""), "{ini}");
-        assert!(ini.contains(r#"zend_extension="C:/work/php-staged/php-8.2.35-1\ext\php_xdebug.dll""#), "{ini}");
-        assert!(ini.contains(r#"browscap = "C:/work/php-staged/php-8.2.35-1\extras\browscap.ini""#), "{ini}");
-        assert!(ini.contains(r#"include_path = ".;C:/work/php-staged/php-8.2.35-1\PEAR""#), "{ini}");
+        assert!(
+            ini.contains("extension_dir = \"C:/work/php-staged/php-8.2.35-1/ext\""),
+            "{ini}"
+        );
+        assert!(
+            ini.contains("session.save_path = \"C:/work/php-test/tmp\""),
+            "{ini}"
+        );
+        assert!(
+            ini.contains(r#"zend_extension="C:/work/php-staged/php-8.2.35-1\ext\php_xdebug.dll""#),
+            "{ini}"
+        );
+        assert!(
+            ini.contains(r#"browscap = "C:/work/php-staged/php-8.2.35-1\extras\browscap.ini""#),
+            "{ini}"
+        );
+        assert!(
+            ini.contains(r#"include_path = ".;C:/work/php-staged/php-8.2.35-1\PEAR""#),
+            "{ini}"
+        );
         // Nothing active still points at the XAMPP folder.
         for line in ini.lines().filter(|l| !l.trim_start().starts_with(';')) {
-            assert!(!line.to_ascii_lowercase().contains("xampp"), "still points at XAMPP: {line}");
+            assert!(
+                !line.to_ascii_lowercase().contains("xampp"),
+                "still points at XAMPP: {line}"
+            );
         }
         // The overrides sit in [PHP], before [Session].
         assert!(ini.find("sys_temp_dir").unwrap() < ini.find("[Session]").unwrap());
@@ -1565,13 +1811,18 @@ session.save_path = "\xampp\tmp"
         let r = |line: &str| rewrite_dir_references(line, &forms, "NEW");
         let alias = r#"Alias /icons/ "D:/xampp-upgrade/staged/xampp-8.2.12/xampp/apache/icons/""#;
         assert_eq!(r(alias), alias);
-        assert_eq!(r(r#"Alias /icons/ "D:/xampp/apache/icons/""#), r#"Alias /icons/ "NEW/apache/icons/""#);
+        assert_eq!(
+            r(r#"Alias /icons/ "D:/xampp/apache/icons/""#),
+            r#"Alias /icons/ "NEW/apache/icons/""#
+        );
     }
 
     #[test]
     fn test_path_swaps_the_php_folder_entry() {
-        let path = std::env::join_paths([r"C:\Windows\system32", r"D:\xampp\php\", r"C:\tools"]).unwrap();
-        let (swapped, replaced) = test_path_env(&path, Path::new(r"D:\xampp\php"), Path::new(r"C:\work\new"));
+        let path =
+            std::env::join_paths([r"C:\Windows\system32", r"D:\xampp\php\", r"C:\tools"]).unwrap();
+        let (swapped, replaced) =
+            test_path_env(&path, Path::new(r"D:\xampp\php"), Path::new(r"C:\work\new"));
         assert!(replaced);
         let entries: Vec<_> = std::env::split_paths(&swapped).collect();
         assert_eq!(entries[1], PathBuf::from(r"C:\work\new"));
@@ -1595,7 +1846,12 @@ session.save_path = "\xampp\tmp"
         ));
         let old = root.join("old");
         let new = root.join("new");
-        for dir in [old.join("extras").join("mibs"), new.join("extras"), old.join("ext"), new.join("ext")] {
+        for dir in [
+            old.join("extras").join("mibs"),
+            new.join("extras"),
+            old.join("ext"),
+            new.join("ext"),
+        ] {
             std::fs::create_dir_all(dir).unwrap();
         }
         std::fs::write(old.join("extras").join("browscap.ini"), "old").unwrap();
@@ -1609,11 +1865,23 @@ session.save_path = "\xampp\tmp"
         let (carried, _) = carry_over(&old, &new).unwrap();
         assert!(new.join("extras").join("browscap.ini").is_file());
         assert!(new.join("extras").join("mibs").join("A.txt").is_file());
-        assert_eq!(std::fs::read_to_string(new.join("extras").join("shared.txt")).unwrap(), "new");
-        assert!(!new.join("ext").join("php_old_only.dll").exists(), "old extension builds are never mixed in");
-        assert!(!new.join("php.ini").exists(), "php.ini is copied separately");
+        assert_eq!(
+            std::fs::read_to_string(new.join("extras").join("shared.txt")).unwrap(),
+            "new"
+        );
+        assert!(
+            !new.join("ext").join("php_old_only.dll").exists(),
+            "old extension builds are never mixed in"
+        );
+        assert!(
+            !new.join("php.ini").exists(),
+            "php.ini is copied separately"
+        );
         assert!(new.join("pear").is_dir());
-        assert!(carried.iter().any(|c| c.starts_with("extras (2 file(s)")), "{carried:?}");
+        assert!(
+            carried.iter().any(|c| c.starts_with("extras (2 file(s)")),
+            "{carried:?}"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1621,12 +1889,19 @@ session.save_path = "\xampp\tmp"
     #[test]
     fn a_locked_source_extra_cannot_be_skipped_during_preparation() {
         use std::os::windows::fs::OpenOptionsExt;
-        let root = std::env::temp_dir().join(format!("xampp-php-extra-lock-{:016x}", rand::random::<u64>()));
+        let root = std::env::temp_dir().join(format!(
+            "xampp-php-extra-lock-{:016x}",
+            rand::random::<u64>()
+        ));
         std::fs::create_dir_all(root.join("pear")).unwrap();
         let source = root.join("pear/Package.php");
         std::fs::write(&source, "package bytes").unwrap();
         let expected = capture_carry_over_source(&root).unwrap();
-        let locked = std::fs::OpenOptions::new().read(true).share_mode(0).open(&source).unwrap();
+        let locked = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&source)
+            .unwrap();
         assert!(capture_carry_over_source(&root).is_err());
         drop(locked);
         assert_eq!(capture_carry_over_source(&root).unwrap(), expected);
@@ -1636,7 +1911,12 @@ session.save_path = "\xampp\tmp"
 
     #[test]
     fn test_ini_without_a_php_section_puts_overrides_first() {
-        let ini = test_ini("extension=curl\n", Path::new(r"D:\xampp\php"), Path::new(r"C:\p"), Path::new(r"C:\t"));
+        let ini = test_ini(
+            "extension=curl\n",
+            Path::new(r"D:\xampp\php"),
+            Path::new(r"C:\p"),
+            Path::new(r"C:\t"),
+        );
         assert!(ini.starts_with("; xampp-toolbox test settings"), "{ini}");
     }
 
@@ -1650,14 +1930,27 @@ session.save_path = "\xampp\tmp"
             &["libssh2.dll".to_string()],
         );
         assert!(conf.contains("Listen 127.0.0.1:8080"));
-        let preload = conf.find("LoadFile \"C:/work/php-staged/php-8.2.35-1/libssh2.dll\"").unwrap();
-        assert!(preload < conf.find("php8ts.dll").unwrap(), "preloads come before PHP");
+        let preload = conf
+            .find("LoadFile \"C:/work/php-staged/php-8.2.35-1/libssh2.dll\"")
+            .unwrap();
+        assert!(
+            preload < conf.find("php8ts.dll").unwrap(),
+            "preloads come before PHP"
+        );
         assert!(!conf.contains("Listen 80\n") && !conf.contains("443"));
-        for directive in ["ServerRoot", "ErrorLog", "PidFile", "DocumentRoot", "PHPINIDir"] {
+        for directive in [
+            "ServerRoot",
+            "ErrorLog",
+            "PidFile",
+            "DocumentRoot",
+            "PHPINIDir",
+        ] {
             let line = conf.lines().find(|l| l.starts_with(directive)).unwrap();
             assert!(line.contains("C:/work/php-test"), "{line}");
         }
-        assert!(conf.contains("LoadModule php_module \"C:/work/php-staged/php-8.2.35-1/php8apache2_4.dll\""));
+        assert!(conf.contains(
+            "LoadModule php_module \"C:/work/php-staged/php-8.2.35-1/php8apache2_4.dll\""
+        ));
         assert!(conf.contains("LoadModule mime_module \"D:/xampp/apache/modules/mod_mime.so\""));
         assert!(!conf.contains("CustomLog"), "no access log is configured");
     }
@@ -1665,12 +1958,27 @@ session.save_path = "\xampp\tmp"
     #[test]
     fn preloads_when_php_has_the_newer_copy_or_apache_has_none() {
         let v = |a, b, c| Some((a, b, c, 0u16));
-        assert!(should_preload(true, v(1, 10, 0), v(1, 11, 1), true), "libssh2 1.10.0 vs 1.11.1");
-        assert!(!should_preload(true, v(3, 1, 3), v(3, 0, 22), true), "never downgrade Apache's OpenSSL");
+        assert!(
+            should_preload(true, v(1, 10, 0), v(1, 11, 1), true),
+            "libssh2 1.10.0 vs 1.11.1"
+        );
+        assert!(
+            !should_preload(true, v(3, 1, 3), v(3, 0, 22), true),
+            "never downgrade Apache's OpenSSL"
+        );
         assert!(!should_preload(true, v(71, 1, 0), v(71, 1, 0), true));
-        assert!(!should_preload(true, None, v(1, 0, 0), true), "unversioned DLLs Apache has are left alone");
-        assert!(should_preload(false, None, None, true), "brotlidec.dll: curl needs it, Apache has none");
-        assert!(!should_preload(false, None, v(1, 0, 0), false), "not needed, not loaded");
+        assert!(
+            !should_preload(true, None, v(1, 0, 0), true),
+            "unversioned DLLs Apache has are left alone"
+        );
+        assert!(
+            should_preload(false, None, None, true),
+            "brotlidec.dll: curl needs it, Apache has none"
+        );
+        assert!(
+            !should_preload(false, None, v(1, 0, 0), false),
+            "not needed, not loaded"
+        );
     }
 
     fn dll(name: &str) -> SharedDll {
@@ -1697,8 +2005,14 @@ session.save_path = "\xampp\tmp"
         .map(|(k, v)| (k.to_string(), v.into_iter().map(String::from).collect()))
         .collect();
         let mut dlls: Vec<SharedDll> = [
-            "brotlicommon.dll", "brotlidec.dll", "icudt71.dll", "icuin71.dll", "icuio71.dll", "icuuc71.dll",
-            "libssh2.dll", "nghttp2.dll",
+            "brotlicommon.dll",
+            "brotlidec.dll",
+            "icudt71.dll",
+            "icuin71.dll",
+            "icuio71.dll",
+            "icuuc71.dll",
+            "libssh2.dll",
+            "nghttp2.dll",
         ]
         .into_iter()
         .map(dll)
@@ -1712,7 +2026,10 @@ session.save_path = "\xampp\tmp"
         assert!(at("icuin71.dll") < at("icuio71.dll"), "{order:?}");
         assert_eq!(order.len(), 8);
         // libcrypto isn't in the list (Apache's is newer): no constraint.
-        assert!(at("libssh2.dll") < at("nghttp2.dll"), "otherwise name order: {order:?}");
+        assert!(
+            at("libssh2.dll") < at("nghttp2.dll"),
+            "otherwise name order: {order:?}"
+        );
     }
 
     #[cfg(windows)]
@@ -1723,7 +2040,12 @@ session.save_path = "\xampp\tmp"
         let kernel32 = std::path::PathBuf::from(std::env::var("SystemRoot").unwrap())
             .join("System32")
             .join("kernel32.dll");
-        assert!(pe_imports(&kernel32).iter().any(|i| i.starts_with("api-ms-win-")), "kernel32 forwards to API sets");
+        assert!(
+            pe_imports(&kernel32)
+                .iter()
+                .any(|i| i.starts_with("api-ms-win-")),
+            "kernel32 forwards to API sets"
+        );
     }
 
     #[test]
@@ -1758,10 +2080,16 @@ session.save_path = "\xampp\tmp"
             "Warning: something else".to_string(),
         ];
         let names = deprecated_settings(&messages);
-        assert_eq!(names, ["session.sid_bits_per_character", "session.sid_length"]);
+        assert_eq!(
+            names,
+            ["session.sid_bits_per_character", "session.sid_length"]
+        );
         let ini = "[Session]\nsession.sid_length = 26\n;session.sid_length = 32\nsession.sid_bits_per_character = 5\nsession.name = PHPSESSID\n";
         let (out, changed) = comment_out_settings(ini, &names, "8.4.27-1");
-        assert_eq!(changed, ["session.sid_length", "session.sid_bits_per_character"]);
+        assert_eq!(
+            changed,
+            ["session.sid_length", "session.sid_bits_per_character"]
+        );
         let active: Vec<&str> = out.lines().filter(|l| !l.starts_with(';')).collect();
         assert_eq!(active, ["[Session]", "session.name = PHPSESSID"]);
         assert!(out.contains("; Deprecated in PHP 8.4.27-1"));

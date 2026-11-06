@@ -12,10 +12,10 @@
 
 use std::path::PathBuf;
 
+use chrono::Utc;
 use xampp_toolbox::cutover_wizard::{
     run_step, start_session, StepOutcome, StepRecord, WizardContext, WizardStepId,
 };
-use chrono::Utc;
 
 fn temp_dir(tag: &str) -> PathBuf {
     let nanos = std::time::SystemTime::now()
@@ -81,7 +81,11 @@ fn dry_run_sequence_through_production_steps_succeeds_and_records_history() {
     // — only StepOutcome::Failed holds it in place) and are recorded in
     // history, but the recorded outcome must say DryRun, not Completed:
     // nothing here was for real.
-    assert_eq!(session.history.len(), steps.len() + 1, "includes prefilled RunGates");
+    assert_eq!(
+        session.history.len(),
+        steps.len() + 1,
+        "includes prefilled RunGates"
+    );
     for step in steps {
         if step.touches_production() || step.reads_production_files() {
             let record = session.history.iter().find(|r| r.step == step).unwrap();
@@ -95,7 +99,8 @@ fn dry_run_sequence_through_production_steps_succeeds_and_records_history() {
 
     // The session file on disk should reflect the same history (run_step
     // saves via record_step after every call).
-    let session_json = std::fs::read_to_string(work_root.join("cutover-wizard-session.json")).unwrap();
+    let session_json =
+        std::fs::read_to_string(work_root.join("cutover-wizard-session.json")).unwrap();
     let reloaded: xampp_toolbox::cutover_wizard::CutoverWizardSession =
         serde_json::from_str(&session_json).unwrap();
     assert_eq!(reloaded.history.len(), steps.len() + 1);

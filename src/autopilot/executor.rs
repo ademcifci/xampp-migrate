@@ -2,8 +2,8 @@ use serde_json::json;
 use std::path::PathBuf;
 
 use crate::cutover_wizard::{
-    ensure_session, load_session, run_step_locked, start_session, write_default_profile, WizardContext,
-    WizardStepId,
+    ensure_session, load_session, run_step_locked, start_session, write_default_profile,
+    WizardContext, WizardStepId,
 };
 use crate::error::{MigrateError, Result};
 use crate::stage::staged_xampp_root;
@@ -45,7 +45,11 @@ fn backup_dir(run: &AutopilotRun) -> Result<PathBuf> {
 
 fn backup_dir_from_run(run: &AutopilotRun) -> Result<PathBuf> {
     for task in [PrepareTask::BackupFiles, PrepareTask::BackupDatabases] {
-        if let Some(path) = run.output_of(task).get("backup_dir").and_then(|v| v.as_str()) {
+        if let Some(path) = run
+            .output_of(task)
+            .get("backup_dir")
+            .and_then(|v| v.as_str())
+        {
             return Ok(PathBuf::from(path));
         }
     }
@@ -94,7 +98,12 @@ fn wizard_step(run: &AutopilotRun, step: WizardStepId) -> Result<TaskResult> {
 }
 
 impl PrepareExecutor for RealExecutor {
-    fn execute(&self, task: PrepareTask, run: &AutopilotRun, secrets: &Secrets) -> Result<TaskResult> {
+    fn execute(
+        &self,
+        task: PrepareTask,
+        run: &AutopilotRun,
+        secrets: &Secrets,
+    ) -> Result<TaskResult> {
         let i = &run.inputs;
         let work = &i.work_root;
         let prod = &i.production_root;
@@ -119,18 +128,28 @@ impl PrepareExecutor for RealExecutor {
                 let data = work.join("isolated-mariadb").join("data");
                 let cleared = data.exists();
                 if cleared {
-                    if !crate::safety_io::normalized(&data)?.starts_with(crate::safety_io::normalized(work)?) {
-                        return Err(MigrateError::GateBlocked("scratch database leaves work folder".into()));
+                    if !crate::safety_io::normalized(&data)?
+                        .starts_with(crate::safety_io::normalized(work)?)
+                    {
+                        return Err(MigrateError::GateBlocked(
+                            "scratch database leaves work folder".into(),
+                        ));
                     }
                     std::fs::remove_dir_all(&data)?;
                 }
                 done(
-                    if cleared { "Cleared the previous test database" } else { "Nothing to clear" },
+                    if cleared {
+                        "Cleared the previous test database"
+                    } else {
+                        "Nothing to clear"
+                    },
                     json!({ "cleared": cleared }),
                 )
             }
             PrepareTask::Audit => {
-                let report = crate::audit::run_audit_with_password(Some(prod), work, password.as_deref()).map_err(io)?;
+                let report =
+                    crate::audit::run_audit_with_password(Some(prod), work, password.as_deref())
+                        .map_err(io)?;
                 let path = crate::audit::write_audit_report(&report, work).map_err(io)?;
                 if !report.workflow.blockers.is_empty() {
                     return Err(MigrateError::GateBlocked(format!(
@@ -145,7 +164,8 @@ impl PrepareExecutor for RealExecutor {
                 )
             }
             PrepareTask::MigrationPlan => {
-                let install = crate::discover::discover_with_password(Some(prod), password.as_deref())?;
+                let install =
+                    crate::discover::discover_with_password(Some(prod), password.as_deref())?;
                 let plan = crate::plan::MigrationPlan::from_install(&install, work);
                 let path = plan.save(work).map_err(io)?;
                 done("Plan written", json!({ "plan_path": path }))
@@ -223,7 +243,10 @@ impl PrepareExecutor for RealExecutor {
                     // resumed run skips this task if it already finished.
                     force: true,
                 })?;
-                done(format!("Staged XAMPP {}", report.version), serde_json::to_value(&report)?)
+                done(
+                    format!("Staged XAMPP {}", report.version),
+                    serde_json::to_value(&report)?,
+                )
             }
             PrepareTask::CompareInstalls => {
                 let report = crate::prepare::run_prepare(crate::prepare::PrepareOptions {
@@ -235,21 +258,29 @@ impl PrepareExecutor for RealExecutor {
                 done("Comparison report written", serde_json::to_value(&report)?)
             }
             PrepareTask::ConfigPackage => {
-                let report = crate::config_pack::build_config_package(crate::config_pack::ConfigPackageOptions {
-                    work_root: work.clone(),
-                    staged_version: version.clone(),
-                    target_xampp_root: prod.to_string_lossy().replace('\\', "/"),
-                })?;
+                let report = crate::config_pack::build_config_package(
+                    crate::config_pack::ConfigPackageOptions {
+                        work_root: work.clone(),
+                        staged_version: version.clone(),
+                        target_xampp_root: prod.to_string_lossy().replace('\\', "/"),
+                    },
+                )?;
                 let message = if report.warnings.is_empty() {
                     "Config package written".to_string()
                 } else {
-                    format!("Config package written with warnings: {}", report.warnings.join("; "))
+                    format!(
+                        "Config package written with warnings: {}",
+                        report.warnings.join("; ")
+                    )
                 };
                 done(message, serde_json::to_value(&report)?)
             }
             PrepareTask::IsolateTestStack => {
                 let report = crate::isolate::run_isolate(work, version, prod)?;
-                done("Test stack set up on 8080/3307", serde_json::to_value(&report)?)
+                done(
+                    "Test stack set up on 8080/3307",
+                    serde_json::to_value(&report)?,
+                )
             }
             PrepareTask::ValidateTestStack => {
                 let report = crate::isolate::run_validate(work, version, prod)?;
@@ -259,7 +290,10 @@ impl PrepareExecutor for RealExecutor {
                         report.problems.join("; ")
                     )));
                 }
-                done("Test stack configuration valid", serde_json::to_value(&report)?)
+                done(
+                    "Test stack configuration valid",
+                    serde_json::to_value(&report)?,
+                )
             }
             PrepareTask::InitTestDb => {
                 crate::test_db::stop_test_database(work, version)?;
@@ -268,11 +302,22 @@ impl PrepareExecutor for RealExecutor {
             }
             PrepareTask::StartTestDb => {
                 let pid = crate::test_db::start_test_database(work, version)?;
-                done(format!("Test database running (PID {pid})"), json!({ "pid": pid }))
+                done(
+                    format!("Test database running (PID {pid})"),
+                    json!({ "pid": pid }),
+                )
             }
             PrepareTask::ImportTestDb => {
-                let names = crate::test_db::import_backup_sql(work, version, &backup_dir(run)?, password.as_deref())?;
-                done(format!("Imported {} database(s)", names.len()), json!({ "imported": names }))
+                let names = crate::test_db::import_backup_sql(
+                    work,
+                    version,
+                    &backup_dir(run)?,
+                    password.as_deref(),
+                )?;
+                done(
+                    format!("Imported {} database(s)", names.len()),
+                    json!({ "imported": names }),
+                )
             }
             PrepareTask::AssembleTestSites => {
                 crate::apache_smoke::stop_test_apache(work)?;
@@ -299,7 +344,8 @@ impl PrepareExecutor for RealExecutor {
                         skipped.push(json!({ "site": site, "reason": e.to_string() }));
                         continue;
                     }
-                    let source = match crate::discover::wp_site_root_relative(&htdocs_backup, site) {
+                    let source = match crate::discover::wp_site_root_relative(&htdocs_backup, site)
+                    {
                         Some(rel) => htdocs_backup.join(rel),
                         None => {
                             let expected = htdocs_backup.join(site).join("wp-config.php");
@@ -332,7 +378,12 @@ impl PrepareExecutor for RealExecutor {
                         continue;
                     }
                     let log = work.join("reports").join(format!("test-site-{site}.log"));
-                    match crate::jobs::robocopy_mirror_scoped(&source, &destination, &log, Some(work)) {
+                    match crate::jobs::robocopy_mirror_scoped(
+                        &source,
+                        &destination,
+                        &log,
+                        Some(work),
+                    ) {
                         Ok(_) => assembled.push(site.clone()),
                         Err(e) => skipped.push(json!({ "site": site, "reason": e.to_string() })),
                     }
@@ -371,10 +422,12 @@ impl PrepareExecutor for RealExecutor {
                         serde_json::to_value(&result)?,
                     );
                 }
-                let detail = result
-                    .detail
-                    .clone()
-                    .unwrap_or_else(|| format!("the test web server at {} didn't return the expected page", result.url));
+                let detail = result.detail.clone().unwrap_or_else(|| {
+                    format!(
+                        "the test web server at {} didn't return the expected page",
+                        result.url
+                    )
+                });
                 if !assembled_wordpress_sites(run).is_empty() {
                     return done(
                         format!(
@@ -408,7 +461,10 @@ impl PrepareExecutor for RealExecutor {
                         continue;
                     }
                     let pending = work.join("test-sites-pending").join(&site);
-                    let outcome: std::result::Result<(serde_json::Value, serde_json::Value), MigrateError> = (|| {
+                    let outcome: std::result::Result<
+                        (serde_json::Value, serde_json::Value),
+                        MigrateError,
+                    > = (|| {
                         let db = crate::wordpress_rollout::configure_site_db(
                             work,
                             version,
@@ -416,12 +472,15 @@ impl PrepareExecutor for RealExecutor {
                             true,
                             password.as_deref(),
                         )?;
-                        let http =
-                            crate::wordpress_rollout::prepare_rollout_http(work, version, &site, true)?;
+                        let http = crate::wordpress_rollout::prepare_rollout_http(
+                            work, version, &site, true,
+                        )?;
                         crate::jobs::robocopy_mirror_scoped(
                             &pending,
                             &site_root,
-                            &work.join("reports").join(format!("publish-test-{site}.log")),
+                            &work
+                                .join("reports")
+                                .join(format!("publish-test-{site}.log")),
                             Some(work),
                         )?;
                         Ok((serde_json::to_value(db)?, serde_json::to_value(http)?))
@@ -429,14 +488,19 @@ impl PrepareExecutor for RealExecutor {
                     match outcome {
                         Ok((db, http)) => {
                             rehearsed.push(site.clone());
-                            sites.push(json!({ "site": site, "configure_db": db, "prepare_http": http }));
+                            sites.push(
+                                json!({ "site": site, "configure_db": db, "prepare_http": http }),
+                            );
                         }
                         Err(e) => skipped.push(json!({ "site": site, "reason": e.to_string() })),
                     }
                 }
                 let output = json!({ "rehearsed": rehearsed, "skipped": skipped, "sites": sites });
                 if rehearsed.is_empty() {
-                    return blocked("could not rehearse any WordPress site on the test stack", output);
+                    return blocked(
+                        "could not rehearse any WordPress site on the test stack",
+                        output,
+                    );
                 }
                 let message = if skipped.is_empty() {
                     format!("Rehearsed {} site(s)", rehearsed.len())
@@ -466,7 +530,10 @@ impl PrepareExecutor for RealExecutor {
                     rollback_root: i.rollback_root.clone(),
                 })?;
                 // Informational: the blocking checks are the pre-flight gates.
-                done(format!("Checklist decision: {}", report.decision), serde_json::to_value(&report)?)
+                done(
+                    format!("Checklist decision: {}", report.decision),
+                    serde_json::to_value(&report)?,
+                )
             }
             PrepareTask::StartWizardSession => {
                 let session = start_session(
@@ -501,7 +568,11 @@ impl PrepareExecutor for RealExecutor {
                 let rec = run.record(PrepareTask::WizardAssemblyPreview);
                 let elapsed = match (rec.started_at, rec.finished_at) {
                     (Some(s), Some(f)) => (f - s).num_milliseconds().max(1) as f64 / 1000.0,
-                    _ => return Err(MigrateError::Other("no timing recorded for the preview copy".into())),
+                    _ => {
+                        return Err(MigrateError::Other(
+                            "no timing recorded for the preview copy".into(),
+                        ))
+                    }
                 };
                 let preview_bytes = crate::disk::dir_size(&preview_dir(run));
                 let datadir_bytes = crate::disk::dir_size(&prod.join("mysql").join("data"));
@@ -509,17 +580,22 @@ impl PrepareExecutor for RealExecutor {
                 // Cutover copies the preview into production once, and the
                 // datadir twice (cold snapshot, then restore).
                 let bytes_to_copy = preview_bytes + 2 * datadir_bytes;
-                let estimated_seconds = SERVICE_STOP_START_SECS + (bytes_to_copy as f64 / rate).ceil() as u64;
+                let estimated_seconds =
+                    SERVICE_STOP_START_SECS + (bytes_to_copy as f64 / rate).ceil() as u64;
                 let estimate = DowntimeEstimate {
                     bytes_to_copy,
                     measured_bytes_per_sec: rate,
                     estimated_seconds,
-                    note: "Rough: based on how fast the preview copy ran, plus a fixed allowance for \
+                    note:
+                        "Rough: based on how fast the preview copy ran, plus a fixed allowance for \
                            stopping and starting services. Copying to another drive can be slower."
-                        .into(),
+                            .into(),
                 };
                 done(
-                    format!("About {} minute(s) of downtime", estimated_seconds.div_ceil(60)),
+                    format!(
+                        "About {} minute(s) of downtime",
+                        estimated_seconds.div_ceil(60)
+                    ),
                     serde_json::to_value(&estimate)?,
                 )
             }
@@ -528,11 +604,19 @@ impl PrepareExecutor for RealExecutor {
 
     fn start_manual_testing(&self, run: &AutopilotRun) -> Result<String> {
         if !backup_dir(run).is_ok_and(|d| crate::test_db::import_valid(&run.inputs.work_root, &d)) {
-            return Err(MigrateError::GateBlocked("test database contents are missing or changed; resume preparation to rebuild them".into()));
+            return Err(MigrateError::GateBlocked(
+                "test database contents are missing or changed; resume preparation to rebuild them"
+                    .into(),
+            ));
         }
         crate::test_db::start_test_database(&run.inputs.work_root, &run.inputs.staged_version)?;
-        let pid = crate::apache_smoke::start_test_apache(&run.inputs.work_root, &run.inputs.staged_version)?;
-        Ok(format!("test site running at http://127.0.0.1:8080/ (PID {pid})"))
+        let pid = crate::apache_smoke::start_test_apache(
+            &run.inputs.work_root,
+            &run.inputs.staged_version,
+        )?;
+        Ok(format!(
+            "test site running at http://127.0.0.1:8080/ (PID {pid})"
+        ))
     }
 
     fn stop_manual_testing(&self, run: &AutopilotRun) -> Result<()> {
@@ -554,22 +638,32 @@ impl PrepareExecutor for RealExecutor {
             }),
             BackupFiles => backup_dir_from_run(run).is_ok_and(|d| {
                 let manifest = crate::manifest::BackupManifest::load(&d).ok();
-                manifest.as_ref().and_then(|m| m.file_copy.as_ref()).is_some_and(|fc| {
-                    // An unreadable count can't rule out failed files: redo.
-                    fc.files_failed == Some(0)
-                        && d.join("file-inventory.json").is_file()
-                        && d.join(&fc.log_path).is_file()
-                })
+                manifest
+                    .as_ref()
+                    .and_then(|m| m.file_copy.as_ref())
+                    .is_some_and(|fc| {
+                        // An unreadable count can't rule out failed files: redo.
+                        fc.files_failed == Some(0)
+                            && d.join("file-inventory.json").is_file()
+                            && d.join(&fc.log_path).is_file()
+                    })
             }),
             VerifyBackup => backup_dir(run).is_ok_and(|d| {
                 let report = crate::verify::verify_backup(&d);
                 report.usable_for_full_upgrade(run.inputs.allow_partial_backup)
             }),
             InitTestDb => crate::test_db::initialization_valid(&run.inputs.work_root),
-            StartTestDb => (crate::test_db::isolated_test_db_is_running(&run.inputs.work_root)
-                && !run.inputs.work_root.join("isolated-mariadb/admin-pending").exists())
-                || run.record(WizardStopTestStack).status == super::run::TaskStatus::Done,
-            ImportTestDb => backup_dir(run).is_ok_and(|d| crate::test_db::import_valid(&run.inputs.work_root, &d)),
+            StartTestDb => {
+                (crate::test_db::isolated_test_db_is_running(&run.inputs.work_root)
+                    && !run
+                        .inputs
+                        .work_root
+                        .join("isolated-mariadb/admin-pending")
+                        .exists())
+                    || run.record(WizardStopTestStack).status == super::run::TaskStatus::Done
+            }
+            ImportTestDb => backup_dir(run)
+                .is_ok_and(|d| crate::test_db::import_valid(&run.inputs.work_root, &d)),
             AssembleTestSites => {
                 let selected = &run.inputs.wordpress_sites;
                 if selected.is_empty() {
@@ -586,9 +680,13 @@ impl PrepareExecutor for RealExecutor {
                             .is_file()
                     })
             }
-            Stage | CompareInstalls | ConfigPackage | IsolateTestStack | ValidateTestStack => staged.is_dir(),
+            Stage | CompareInstalls | ConfigPackage | IsolateTestStack | ValidateTestStack => {
+                staged.is_dir()
+            }
             StartWizardSession | WizardInitialize | WizardPreflightGates | WizardCutoverPlan
-            | WizardServiceBackup | WizardStopTestStack => load_session(&run.inputs.work_root).is_some(),
+            | WizardServiceBackup | WizardStopTestStack => {
+                load_session(&run.inputs.work_root).is_some()
+            }
             WizardAssemblyPreview | EstimateDowntime => preview_dir(run).is_dir(),
             _ => true,
         }

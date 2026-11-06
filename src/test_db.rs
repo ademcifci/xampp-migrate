@@ -292,7 +292,12 @@ pub fn import_backup_sql(
         return Err(MigrateError::GateBlocked(verified.errors.join("; ")));
     }
     // A rehearsal on a subset would pass without the missing data.
-    let failed: Vec<&str> = manifest.databases.iter().filter(|r| !r.success).map(|r| r.name.as_str()).collect();
+    let failed: Vec<&str> = manifest
+        .databases
+        .iter()
+        .filter(|r| !r.success)
+        .map(|r| r.name.as_str())
+        .collect();
     if !failed.is_empty() {
         return Err(MigrateError::GateBlocked(format!(
             "this backup's export of {} failed, so the test server would be missing it; take a backup whose exports all succeed",

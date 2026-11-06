@@ -14,14 +14,15 @@ use std::path::Path;
 use crate::cutover_wizard::ProductionAuthorization;
 
 pub use cutover::{
-    accept_site_regressions_with, finalize_with, recover_with, start_cutover_with, CutoverExecutor, CutoverOutcome, CutoverTask,
-    RealCutoverExecutor, RecoverOutcome, ROLLBACK_HEALTH_TITLE, ROLLBACK_TITLE,
+    accept_site_regressions_with, finalize_with, recover_with, start_cutover_with, CutoverExecutor,
+    CutoverOutcome, CutoverTask, RealCutoverExecutor, RecoverOutcome, ROLLBACK_HEALTH_TITLE,
+    ROLLBACK_TITLE,
 };
 pub use executor::RealExecutor;
 pub use preflight::{run_preflight, CheckStatus, PreflightCheck, PreflightReport};
 pub use prepare::{
-    continue_after_tests_with, resume_prepare_with, start_prepare_with, start_test_site_with, validate_inputs,
-    PrepareExecutor, PrepareOutcome, PrepareTask, TaskResult,
+    continue_after_tests_with, resume_prepare_with, start_prepare_with, start_test_site_with,
+    validate_inputs, PrepareExecutor, PrepareOutcome, PrepareTask, TaskResult,
 };
 pub use run::{
     assembled_wordpress_sites, load_run, run_path, AutopilotInputs, AutopilotRun, CutoverRecord,
@@ -78,7 +79,11 @@ pub fn accept_site_regressions(work_root: &Path) -> Result<()> {
 /// typed folder (checked inside), it needs an elevated process here in the
 /// library, not only in the app's command layer. The feature is app-only;
 /// any new entry point gets the same checks by calling this.
-pub fn finalize(work_root: &Path, delete_old_install: bool, typed_production_path: Option<&str>) -> Result<()> {
+pub fn finalize(
+    work_root: &Path,
+    delete_old_install: bool,
+    typed_production_path: Option<&str>,
+) -> Result<()> {
     if delete_old_install {
         crate::elevation::require_elevated("Deleting the old install")?;
     }

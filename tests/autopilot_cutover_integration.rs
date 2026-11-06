@@ -12,8 +12,8 @@ use std::path::PathBuf;
 
 use chrono::Utc;
 use xampp_toolbox::autopilot::{
-    load_run, start_cutover, AutopilotInputs, AutopilotRun, CutoverOutcome, CutoverState, CutoverTask,
-    RunState, Secrets, TaskStatus,
+    load_run, start_cutover, AutopilotInputs, AutopilotRun, CutoverOutcome, CutoverState,
+    CutoverTask, RunState, Secrets, TaskStatus,
 };
 use xampp_toolbox::cutover_wizard::{
     load_session, save_session, start_session, StepOutcome, StepRecord, WizardStepId,
@@ -45,8 +45,14 @@ fn prepared(tag: &str) -> Fixture {
     std::fs::create_dir_all(&work).unwrap();
     std::fs::create_dir_all(work.join("cutover-wizard/promotion-preview/9.9.9")).unwrap();
 
-    let mut session =
-        start_session(work.clone(), production.clone(), "9.9.9".into(), rollback.clone(), false).unwrap();
+    let mut session = start_session(
+        work.clone(),
+        production.clone(),
+        "9.9.9".into(),
+        rollback.clone(),
+        false,
+    )
+    .unwrap();
     session.history.push(StepRecord {
         step: WizardStepId::RunGates,
         outcome: StepOutcome::Completed,
@@ -63,11 +69,16 @@ fn prepared(tag: &str) -> Fixture {
     });
     save_session(&mut session).unwrap();
     let diff = xampp_toolbox::config_diff::ConfigDifferences::default();
-    xampp_toolbox::config_diff::save(&diff, &work.join("cutover-wizard").join("config-differences.json")).unwrap();
+    xampp_toolbox::config_diff::save(
+        &diff,
+        &work.join("cutover-wizard").join("config-differences.json"),
+    )
+    .unwrap();
     // What Assembly preview records about production; unchanged since.
     let fingerprint = xampp_toolbox::config_diff::production_fingerprint(&production).unwrap();
     std::fs::write(
-        work.join("cutover-wizard").join("preview-production-fingerprint.json"),
+        work.join("cutover-wizard")
+            .join("preview-production-fingerprint.json"),
         serde_json::to_vec(&fingerprint).unwrap(),
     )
     .unwrap();
@@ -93,7 +104,11 @@ fn prepared(tag: &str) -> Fixture {
         serde_json::to_string_pretty(&run).unwrap(),
     )
     .unwrap();
-    Fixture { root, work, production }
+    Fixture {
+        root,
+        work,
+        production,
+    }
 }
 
 #[test]
@@ -107,7 +122,10 @@ fn rehearsal_runs_the_real_steps_as_dry_runs_and_changes_nothing() {
     assert_eq!(c.state, CutoverState::Completed);
     assert!(!c.point_of_no_return_passed);
     // Production was never started live, so there's nothing to check after.
-    assert_eq!(c.record(CutoverTask::HealthCheck).status, TaskStatus::Skipped);
+    assert_eq!(
+        c.record(CutoverTask::HealthCheck).status,
+        TaskStatus::Skipped
+    );
 
     let session = load_session(&f.work).unwrap();
     for step in [
@@ -117,8 +135,17 @@ fn rehearsal_runs_the_real_steps_as_dry_runs_and_changes_nothing() {
         WizardStepId::ValidateProduction,
         WizardStepId::StartProductionServices,
     ] {
-        let rec = session.history.iter().rev().find(|r| r.step == step).unwrap();
-        assert!(matches!(rec.outcome, StepOutcome::DryRun), "{step:?}: {:?}", rec.outcome);
+        let rec = session
+            .history
+            .iter()
+            .rev()
+            .find(|r| r.step == step)
+            .unwrap();
+        assert!(
+            matches!(rec.outcome, StepOutcome::DryRun),
+            "{step:?}: {:?}",
+            rec.outcome
+        );
     }
     assert!(!session.promote_live_completed);
     assert!(!f.production.exists());
@@ -152,7 +179,18 @@ fn automatic_mode_refuses_content_it_would_leave_in_the_rollback_folder() {
         content_only_in_current: vec!["projects/".into(), "php/ext/php_xdebug.dll".into()],
         ..Default::default()
     };
-    xampp_toolbox::config_diff::save(&diff, &f.work.join("cutover-wizard").join("config-differences.json")).unwrap();
-    let error = start_cutover(&f.work, None, &Secrets::default(), false, true).unwrap_err().to_string();
-    assert!(error.contains("projects/") && error.contains("Nothing was stopped"), "{error}");
+    xampp_toolbox::config_diff::save(
+        &diff,
+        &f.work
+            .join("cutover-wizard")
+            .join("config-differences.json"),
+    )
+    .unwrap();
+    let error = start_cutover(&f.work, None, &Secrets::default(), false, true)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("projects/") && error.contains("Nothing was stopped"),
+        "{error}"
+    );
 }

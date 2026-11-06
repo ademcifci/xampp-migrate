@@ -48,7 +48,10 @@ pub fn discover(xampp_root: Option<&Path>) -> Result<XamppInstall> {
 
 /// `discover` with an explicit root password for the database listing,
 /// for callers holding one in memory (the GUI) rather than in the env.
-pub fn discover_with_password(xampp_root: Option<&Path>, db_password: Option<&str>) -> Result<XamppInstall> {
+pub fn discover_with_password(
+    xampp_root: Option<&Path>,
+    db_password: Option<&str>,
+) -> Result<XamppInstall> {
     let root = match xampp_root {
         Some(p) => {
             if !is_probable_xampp(p) {
@@ -60,19 +63,15 @@ pub fn discover_with_password(xampp_root: Option<&Path>, db_password: Option<&st
     };
 
     let apache = component_version(&root.join("apache").join("bin").join("httpd.exe"));
-    let mysql = component_version(
-        &root
-            .join("mysql")
-            .join("bin")
-            .join("mysqld.exe"),
-    );
+    let mysql = component_version(&root.join("mysql").join("bin").join("mysqld.exe"));
     let php = component_version(&root.join("php").join("php.exe"));
 
     let services = list_xampp_services(&root);
-    let (databases, database_discovery_error) = match list_databases_with_password(&root, db_password) {
-        Ok(dbs) => (dbs, None),
-        Err(e) => (Vec::new(), Some(e.to_string())),
-    };
+    let (databases, database_discovery_error) =
+        match list_databases_with_password(&root, db_password) {
+            Ok(dbs) => (dbs, None),
+            Err(e) => (Vec::new(), Some(e.to_string())),
+        };
 
     let htdocs = root.join("htdocs");
     Ok(XamppInstall {
@@ -130,7 +129,15 @@ fn component_version(exe: &Path) -> Option<ComponentInfo> {
 }
 
 fn run_version_cmd(exe: &Path) -> String {
-    let flag = if exe.file_stem().is_some_and(|s| s.to_string_lossy().to_ascii_lowercase().starts_with("mysql")) { "--version" } else { "-v" };
+    let flag = if exe.file_stem().is_some_and(|s| {
+        s.to_string_lossy()
+            .to_ascii_lowercase()
+            .starts_with("mysql")
+    }) {
+        "--version"
+    } else {
+        "-v"
+    };
     let output = crate::platform::command(exe).arg(flag).output();
     match output {
         Ok(out) => {
@@ -186,7 +193,9 @@ fn list_services_via_cim() -> std::io::Result<Vec<ServiceInfo>> {
     )
     .output()?;
     if !output.status.success() {
-        return Err(std::io::Error::other("powershell Get-CimInstance Win32_Service failed"));
+        return Err(std::io::Error::other(
+            "powershell Get-CimInstance Win32_Service failed",
+        ));
     }
     parse_cim_services_json(&String::from_utf8_lossy(&output.stdout))
 }
@@ -209,8 +218,7 @@ fn parse_cim_services_json(text: &str) -> std::io::Result<Vec<ServiceInfo>> {
     if trimmed.is_empty() {
         return Err(std::io::Error::other("empty CIM service list output"));
     }
-    let raw: serde_json::Value =
-        serde_json::from_str(trimmed).map_err(std::io::Error::other)?;
+    let raw: serde_json::Value = serde_json::from_str(trimmed).map_err(std::io::Error::other)?;
     let items: Vec<CimService> = match raw {
         serde_json::Value::Array(_) => {
             serde_json::from_value(raw).map_err(std::io::Error::other)?
@@ -262,7 +270,13 @@ fn list_services_via_scm() -> std::io::Result<Vec<ServiceInfo>> {
         }
     }
     // SAFETY: null machine and database names mean the local active database.
-    let scm = unsafe { OpenSCManagerW(std::ptr::null(), std::ptr::null(), SC_MANAGER_CONNECT | SC_MANAGER_ENUMERATE_SERVICE) };
+    let scm = unsafe {
+        OpenSCManagerW(
+            std::ptr::null(),
+            std::ptr::null(),
+            SC_MANAGER_CONNECT | SC_MANAGER_ENUMERATE_SERVICE,
+        )
+    };
     if scm.is_null() {
         return Err(std::io::Error::last_os_error());
     }
@@ -297,7 +311,10 @@ fn list_services_via_scm() -> std::io::Result<Vec<ServiceInfo>> {
         // `count` records whose strings point into the same buffer, which
         // isn't touched again until they've been copied out.
         let records = unsafe {
-            std::slice::from_raw_parts(buffer.as_ptr().cast::<ENUM_SERVICE_STATUS_PROCESSW>(), count as usize)
+            std::slice::from_raw_parts(
+                buffer.as_ptr().cast::<ENUM_SERVICE_STATUS_PROCESSW>(),
+                count as usize,
+            )
         };
         for record in records {
             services.push(ServiceInfo {
@@ -322,9 +339,13 @@ fn list_services_via_scm() -> std::io::Result<Vec<ServiceInfo>> {
 /// # Safety
 /// `scm` is an open manager handle and `name` a NUL-terminated string.
 #[cfg(windows)]
-unsafe fn service_binary_path(scm: windows_sys::Win32::System::Services::SC_HANDLE, name: *const u16) -> String {
+unsafe fn service_binary_path(
+    scm: windows_sys::Win32::System::Services::SC_HANDLE,
+    name: *const u16,
+) -> String {
     use windows_sys::Win32::System::Services::{
-        CloseServiceHandle, OpenServiceW, QueryServiceConfigW, QUERY_SERVICE_CONFIGW, SERVICE_QUERY_CONFIG,
+        CloseServiceHandle, OpenServiceW, QueryServiceConfigW, QUERY_SERVICE_CONFIGW,
+        SERVICE_QUERY_CONFIG,
     };
     let service = OpenServiceW(scm, name, SERVICE_QUERY_CONFIG);
     if service.is_null() {
@@ -334,7 +355,9 @@ unsafe fn service_binary_path(scm: windows_sys::Win32::System::Services::SC_HAND
     QueryServiceConfigW(service, std::ptr::null_mut(), 0, &mut needed);
     let mut buffer: Vec<u64> = vec![0; (needed as usize).div_ceil(8) + 1];
     let config = buffer.as_mut_ptr().cast::<QUERY_SERVICE_CONFIGW>();
-    let path = if needed > 0 && QueryServiceConfigW(service, config, (buffer.len() * 8) as u32, &mut needed) != 0 {
+    let path = if needed > 0
+        && QueryServiceConfigW(service, config, (buffer.len() * 8) as u32, &mut needed) != 0
+    {
         wide_string((*config).lpBinaryPathName)
     } else {
         String::new()
@@ -356,7 +379,9 @@ unsafe fn wide_string(p: *const u16) -> String {
 
 #[cfg(not(windows))]
 fn list_services_via_scm() -> std::io::Result<Vec<ServiceInfo>> {
-    Err(std::io::Error::other("Windows services are only available on Windows"))
+    Err(std::io::Error::other(
+        "Windows services are only available on Windows",
+    ))
 }
 
 fn xampp_root_from_image_path(image_path: &str) -> Option<PathBuf> {
@@ -365,8 +390,7 @@ fn xampp_root_from_image_path(image_path: &str) -> Option<PathBuf> {
         return None;
     }
     let re = Regex::new(r"(?i)([a-z]:\\[^\\]+\\xampp)").ok()?;
-    re.find(image_path)
-        .map(|m| PathBuf::from(m.as_str()))
+    re.find(image_path).map(|m| PathBuf::from(m.as_str()))
 }
 
 /// Lists user databases via local mysql client. Requires reachable server and credentials.
@@ -386,7 +410,10 @@ pub fn list_databases_with_password(root: &Path, password: Option<&str>) -> Resu
 /// Every database a backup must hold: all the server lists except the ones
 /// it rebuilds itself (`information_schema`, `performance_schema`, `sys`).
 /// `mysql` (accounts and grants), `phpmyadmin` and `test` are included.
-pub fn list_backup_databases_with_password(root: &Path, password: Option<&str>) -> Result<Vec<String>> {
+pub fn list_backup_databases_with_password(
+    root: &Path,
+    password: Option<&str>,
+) -> Result<Vec<String>> {
     backup_databases_from(list_server_databases_with_password(root, password)?)
 }
 
@@ -403,7 +430,10 @@ fn backup_databases_from(listed: Vec<String>) -> Result<Vec<String>> {
     }
     Ok(listed
         .into_iter()
-        .filter(|s| !["information_schema", "performance_schema", "sys"].contains(&s.to_ascii_lowercase().as_str()))
+        .filter(|s| {
+            !["information_schema", "performance_schema", "sys"]
+                .contains(&s.to_ascii_lowercase().as_str())
+        })
         .collect())
 }
 
@@ -423,8 +453,7 @@ fn list_server_databases_with_password(root: &Path, password: Option<&str>) -> R
     }
 
     let mut cmd = crate::platform::command(&mysql);
-    let _client_defaults =
-        crate::production_endpoints::configure_client(&mut cmd, root, password)?;
+    let _client_defaults = crate::production_endpoints::configure_client(&mut cmd, root, password)?;
     cmd.args([
         "-N",
         "-B",
@@ -434,13 +463,14 @@ fn list_server_databases_with_password(root: &Path, password: Option<&str>) -> R
         "SHOW DATABASES;",
     ]);
 
-    let output = cmd.output().map_err(|e| MigrateError::ToolMissing(e.to_string()))?;
+    let output = cmd
+        .output()
+        .map_err(|e| MigrateError::ToolMissing(e.to_string()))?;
     if !output.status.success() {
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
         crate::production_endpoints::maybe_log_mysql_client_failure(&cmd, &stdout, &stderr);
-        let invocation =
-            crate::production_endpoints::mysql_client_invocation_redacted(&cmd);
+        let invocation = crate::production_endpoints::mysql_client_invocation_redacted(&cmd);
         return Err(MigrateError::Other(format!(
             "SHOW DATABASES failed: {stderr} (command: {invocation}; set XAMPP_TOOLBOX_MYSQL_DEBUG=1 and retry to append details to %TEMP%\\xampp-toolbox-mysql-client.log)"
         )));
@@ -449,7 +479,9 @@ fn list_server_databases_with_password(root: &Path, password: Option<&str>) -> R
     // Strict UTF-8 and untrimmed: a garbled or shortened name would be
     // exported under the wrong name, or not at all.
     let stdout = String::from_utf8(output.stdout).map_err(|_| {
-        MigrateError::Other("SHOW DATABASES returned names that aren't UTF-8; nothing was backed up".into())
+        MigrateError::Other(
+            "SHOW DATABASES returned names that aren't UTF-8; nothing was backed up".into(),
+        )
     })?;
     let dbs = stdout
         .lines()
@@ -583,29 +615,55 @@ mod tests {
         assert!(backup_databases_from(Vec::new()).is_err());
         assert!(backup_databases_from(vec!["shop".into()]).is_err());
         assert_eq!(
-            backup_databases_from(vec!["information_schema".into(), "MySQL".into(), "shop".into(), "sys".into()]).unwrap(),
+            backup_databases_from(vec![
+                "information_schema".into(),
+                "MySQL".into(),
+                "shop".into(),
+                "sys".into()
+            ])
+            .unwrap(),
             ["MySQL", "shop"]
         );
     }
 
     #[test]
     fn a_mariadb_folder_without_its_client_is_an_error_not_an_empty_list() {
-        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
         let root = std::env::temp_dir().join(format!("xampp-toolbox-no-client-{nanos}"));
         std::fs::create_dir_all(&root).unwrap();
-        assert!(list_server_databases_with_password(&root, None).unwrap().is_empty(), "no MariaDB at all: no databases");
+        assert!(
+            list_server_databases_with_password(&root, None)
+                .unwrap()
+                .is_empty(),
+            "no MariaDB at all: no databases"
+        );
         std::fs::create_dir_all(root.join("mysql").join("data").join("shop")).unwrap();
-        let err = list_server_databases_with_password(&root, None).unwrap_err().to_string();
+        let err = list_server_databases_with_password(&root, None)
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("mysql.exe"), "{err}");
         let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
     fn system_database_filter_excludes_sys_case_insensitively() {
-        for name in ["sys", "SYS", "mysql", "information_schema", "performance_schema", "phpmyadmin", "test"] {
+        for name in [
+            "sys",
+            "SYS",
+            "mysql",
+            "information_schema",
+            "performance_schema",
+            "phpmyadmin",
+            "test",
+        ] {
             assert!(is_system_database(name));
         }
-        for name in ["wordpress", "system", "my_sys"] { assert!(!is_system_database(name)); }
+        for name in ["wordpress", "system", "my_sys"] {
+            assert!(!is_system_database(name));
+        }
     }
 
     fn temp_dir(tag: &str) -> PathBuf {
@@ -695,7 +753,18 @@ mod tests {
     #[test]
     fn service_manager_states_use_the_cim_names() {
         let names: Vec<_> = (1..=7).map(service_state_name).collect();
-        assert_eq!(names, ["Stopped", "Start Pending", "Stop Pending", "Running", "Continue Pending", "Pause Pending", "Paused"]);
+        assert_eq!(
+            names,
+            [
+                "Stopped",
+                "Start Pending",
+                "Stop Pending",
+                "Running",
+                "Continue Pending",
+                "Pause Pending",
+                "Paused"
+            ]
+        );
         assert_eq!(service_state_name(0), "Unknown");
     }
 
@@ -708,13 +777,18 @@ mod tests {
     fn the_service_manager_fallback_agrees_with_cim() {
         let native = list_services_via_scm().unwrap();
         let cim = list_services_via_cim().unwrap();
-        let by_name: std::collections::HashMap<_, _> =
-            native.iter().map(|s| (s.name.to_ascii_lowercase(), s)).collect();
+        let by_name: std::collections::HashMap<_, _> = native
+            .iter()
+            .map(|s| (s.name.to_ascii_lowercase(), s))
+            .collect();
         let mut compared = 0;
         for c in &cim {
             // CIM hides some protected services' command lines from a
             // non-administrator (LSM, for one); the manager still gives them.
-            if let Some(n) = by_name.get(&c.name.to_ascii_lowercase()).filter(|_| !c.image_path.is_empty()) {
+            if let Some(n) = by_name
+                .get(&c.name.to_ascii_lowercase())
+                .filter(|_| !c.image_path.is_empty())
+            {
                 assert_eq!(n.image_path, c.image_path, "command line of {}", c.name);
                 compared += 1;
             }

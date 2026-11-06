@@ -4,10 +4,10 @@ use std::path::PathBuf;
 
 use crate::backup::{resolve_latest_backup, LatestBackupPolicy};
 use crate::discover::{discover, list_services_via_sc};
+use crate::error::Result;
 use crate::manifest::WorkspaceLayout;
 use crate::ports::is_port_free;
 use crate::stage::staged_xampp_root;
-use crate::error::Result;
 use crate::verify::verify_backup;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -52,17 +52,21 @@ pub fn run_rehearsal(opts: RehearseOptions) -> Result<RehearsalReport> {
             opts.production_root.display().to_string(),
         ));
     } else {
-        checks.push(check(
-            "Production XAMPP",
-            CheckStatus::Blocker,
-            "missing",
-        ));
+        checks.push(check("Production XAMPP", CheckStatus::Blocker, "missing"));
     }
 
     if staged.is_dir() {
-        checks.push(check("Staged XAMPP", CheckStatus::Pass, staged.display().to_string()));
+        checks.push(check(
+            "Staged XAMPP",
+            CheckStatus::Pass,
+            staged.display().to_string(),
+        ));
     } else {
-        checks.push(check("Staged XAMPP", CheckStatus::Blocker, "run stage first"));
+        checks.push(check(
+            "Staged XAMPP",
+            CheckStatus::Blocker,
+            "run stage first",
+        ));
     }
 
     if opts.rollback_root.exists() {
@@ -128,7 +132,11 @@ pub fn run_rehearsal(opts: RehearseOptions) -> Result<RehearsalReport> {
         )),
     }
 
-    let isolated = opts.work_root.join("isolated-mariadb").join("data").join("mysql");
+    let isolated = opts
+        .work_root
+        .join("isolated-mariadb")
+        .join("data")
+        .join("mysql");
     checks.push(check(
         "Isolated MariaDB data",
         CheckStatus::Review,
@@ -211,7 +219,11 @@ pub fn run_rehearsal(opts: RehearseOptions) -> Result<RehearsalReport> {
     Ok(report)
 }
 
-fn check(name: impl Into<String>, status: CheckStatus, detail: impl Into<String>) -> RehearsalCheck {
+fn check(
+    name: impl Into<String>,
+    status: CheckStatus,
+    detail: impl Into<String>,
+) -> RehearsalCheck {
     RehearsalCheck {
         name: name.into(),
         status,

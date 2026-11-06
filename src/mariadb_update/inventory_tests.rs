@@ -2,22 +2,39 @@ use super::*;
 
 #[test]
 fn shared_server_groups_are_checked_for_external_data_and_cluster_settings() {
-    for group in ["[mysqld] # comment", "[client-server]", "[galera] ; comment"] {
+    for group in [
+        "[mysqld] # comment",
+        "[client-server]",
+        "[galera] ; comment",
+    ] {
         let f = Fixture::new();
-        f.write_ini(&format!("{group}\ninnodb_data_home_dir=E:/external/data\nwsrep_on=ON\n"));
+        f.write_ini(&format!(
+            "{group}\ninnodb_data_home_dir=E:/external/data\nwsrep_on=ON\n"
+        ));
         assert!(!data_outside_datadir(&f.root).is_empty(), "{group}");
         let text = std::fs::read_to_string(f.root.join("mysql/bin/my.ini")).unwrap();
         let parsed = parse_server_options(&text);
-        assert!(parsed.options.iter().any(|(name, _)| name == "wsrep-on"), "{group}");
+        assert!(
+            parsed.options.iter().any(|(name, _)| name == "wsrep-on"),
+            "{group}"
+        );
     }
 }
 
 #[test]
 fn external_innodb_tablespace_links_block_both_upgrade_modes() {
     let f = Fixture::new();
-    std::fs::write(f.root.join("mysql/data/wp/orders.ISL"), b"E:/external/orders.ibd").unwrap();
-    assert!(external_tablespace_blocker(&f.root).unwrap().contains("DATA DIRECTORY"));
-    assert!(data_outside_datadir(&f.root).iter().any(|p| p.contains("orders.ISL")));
+    std::fs::write(
+        f.root.join("mysql/data/wp/orders.ISL"),
+        b"E:/external/orders.ibd",
+    )
+    .unwrap();
+    assert!(external_tablespace_blocker(&f.root)
+        .unwrap()
+        .contains("DATA DIRECTORY"));
+    assert!(data_outside_datadir(&f.root)
+        .iter()
+        .any(|p| p.contains("orders.ISL")));
 }
 
 /// Audit 2026-11-06: a `.sym` database link was copied as a plain file, so
@@ -27,8 +44,12 @@ fn symbolic_database_links_block_both_upgrade_modes() {
     let f = Fixture::new();
     assert!(external_tablespace_blocker(&f.root).is_none());
     std::fs::write(f.root.join("mysql/data/shop.SYM"), b"E:\\dbs\\shop\\").unwrap();
-    assert!(external_tablespace_blocker(&f.root).unwrap().contains("outside the data folder"));
-    assert!(data_outside_datadir(&f.root).iter().any(|p| p.contains("shop.SYM")));
+    assert!(external_tablespace_blocker(&f.root)
+        .unwrap()
+        .contains("outside the data folder"));
+    assert!(data_outside_datadir(&f.root)
+        .iter()
+        .any(|p| p.contains("shop.SYM")));
 }
 
 #[cfg(windows)]
@@ -39,12 +60,17 @@ fn a_junctioned_database_folder_blocks_the_upgrade() {
     std::fs::create_dir_all(&outside).unwrap();
     let link = f.root.join("mysql/data/shop");
     let made = std::process::Command::new("cmd.exe")
-        .args(["/c", "mklink", "/J"]).arg(&link).arg(&outside)
-        .output().is_ok_and(|o| o.status.success());
+        .args(["/c", "mklink", "/J"])
+        .arg(&link)
+        .arg(&outside)
+        .output()
+        .is_ok_and(|o| o.status.success());
     if !made {
         return; // This sandbox can't make junctions.
     }
-    assert!(external_tablespace_blocker(&f.root).unwrap().contains("is a link"));
+    assert!(external_tablespace_blocker(&f.root)
+        .unwrap()
+        .contains("is a link"));
     let _ = std::fs::remove_dir(&link);
 }
 
@@ -65,14 +91,36 @@ impl Fixture {
     /// A stock-shaped XAMPP MariaDB folder: XAMPP's my.ini, one InnoDB and
     /// one MyISAM site database, and the extras XAMPP's mysql folder has.
     fn new() -> Self {
-        let base = std::env::temp_dir().join(format!("xampp-mariadb-check-{:016x}", rand::random::<u64>()));
+        let base = std::env::temp_dir().join(format!(
+            "xampp-mariadb-check-{:016x}",
+            rand::random::<u64>()
+        ));
         let root = base.join("xampp");
         let work = base.join("work");
-        for dir in ["mysql/bin", "mysql/data/mysql", "mysql/data/performance_schema", "mysql/data/wp", "mysql/data/legacy", "mysql/backup", "mysql/share", "mysql/data-staging-backup", "work"] {
+        for dir in [
+            "mysql/bin",
+            "mysql/data/mysql",
+            "mysql/data/performance_schema",
+            "mysql/data/wp",
+            "mysql/data/legacy",
+            "mysql/backup",
+            "mysql/share",
+            "mysql/data-staging-backup",
+            "work",
+        ] {
             std::fs::create_dir_all(root.join(dir)).unwrap();
         }
         std::fs::create_dir_all(&work).unwrap();
-        for (file, bytes) in [("mysql/data/wp/wp_posts.ibd", 4096), ("mysql/data/legacy/c.MYD", 2048), ("mysql/data/legacy/c.MYI", 1024), ("mysql/data/legacy/c.frm", 100), ("mysql/data/mysql/db.MAD", 512), ("mysql/data-staging-backup/x", 10), ("mysql/resetroot.bat", 1), ("mysql/README.md", 1)] {
+        for (file, bytes) in [
+            ("mysql/data/wp/wp_posts.ibd", 4096),
+            ("mysql/data/legacy/c.MYD", 2048),
+            ("mysql/data/legacy/c.MYI", 1024),
+            ("mysql/data/legacy/c.frm", 100),
+            ("mysql/data/mysql/db.MAD", 512),
+            ("mysql/data-staging-backup/x", 10),
+            ("mysql/resetroot.bat", 1),
+            ("mysql/README.md", 1),
+        ] {
             std::fs::write(root.join(file), vec![0u8; bytes]).unwrap();
         }
         let fixture = Self { root, work };
@@ -96,18 +144,41 @@ impl Fixture {
 
     fn service(&self, args: &str) -> Vec<ServiceInfo> {
         vec![
-            ServiceInfo { name: "Apache2.4".into(), state: "RUNNING".into(), image_path: format!("\"{}\\apache\\bin\\httpd.exe\" -k runservice", self.root.display()) },
-            ServiceInfo { name: "mysql".into(), state: "RUNNING".into(), image_path: format!("{}\\mysql\\bin\\mysqld.exe {args} mysql", self.root.display()) },
+            ServiceInfo {
+                name: "Apache2.4".into(),
+                state: "RUNNING".into(),
+                image_path: format!(
+                    "\"{}\\apache\\bin\\httpd.exe\" -k runservice",
+                    self.root.display()
+                ),
+            },
+            ServiceInfo {
+                name: "mysql".into(),
+                state: "RUNNING".into(),
+                image_path: format!(
+                    "{}\\mysql\\bin\\mysqld.exe {args} mysql",
+                    self.root.display()
+                ),
+            },
         ]
     }
 
     fn stock_service(&self) -> Vec<ServiceInfo> {
         // XAMPP's installer writes a lower-case, back-slashed defaults path.
-        self.service(&format!("--defaults-file={}\\mysql\\bin\\my.ini", self.root.display().to_string().to_lowercase()))
+        self.service(&format!(
+            "--defaults-file={}\\mysql\\bin\\my.ini",
+            self.root.display().to_string().to_lowercase()
+        ))
     }
 
     fn inspect_with(&self, banner: Option<&str>, services: Option<&[ServiceInfo]>) -> CheckReport {
-        inspect(&self.root, &self.work, banner, services, NaiveDate::from_ymd_opt(2026, 10, 31).unwrap())
+        inspect(
+            &self.root,
+            &self.work,
+            banner,
+            services,
+            NaiveDate::from_ymd_opt(2026, 10, 31).unwrap(),
+        )
     }
 
     fn inspect(&self) -> CheckReport {
@@ -116,7 +187,12 @@ impl Fixture {
 }
 
 fn messages(report: &CheckReport, level: fn(&Level) -> bool) -> Vec<&str> {
-    report.findings.iter().filter(|f| level(&f.level)).map(|f| f.message.as_str()).collect()
+    report
+        .findings
+        .iter()
+        .filter(|f| level(&f.level))
+        .map(|f| f.message.as_str())
+        .collect()
 }
 fn blockers(report: &CheckReport) -> Vec<&str> {
     messages(report, |l| matches!(l, Level::Blocker))
@@ -131,20 +207,52 @@ fn stock_xampp_is_supported_and_end_of_life() {
     let report = f.inspect();
     assert!(report.update_supported, "{:?}", blockers(&report));
     assert_eq!(report.installed_version.as_deref(), Some("10.4.32"));
-    assert!(matches!(report.support, Some(SupportStatus::EndOfLife { .. })));
-    assert!(warnings(&report).iter().any(|m| m.contains("stopped getting security fixes on 2024-06-18")));
-    assert_eq!(report.targets.iter().map(|t| t.line.as_str()).collect::<Vec<_>>(), ["10.11", "11.4", "11.8", "12.3"]);
+    assert!(matches!(
+        report.support,
+        Some(SupportStatus::EndOfLife { .. })
+    ));
+    assert!(warnings(&report)
+        .iter()
+        .any(|m| m.contains("stopped getting security fixes on 2024-06-18")));
+    assert_eq!(
+        report
+            .targets
+            .iter()
+            .map(|t| t.line.as_str())
+            .collect::<Vec<_>>(),
+        ["10.11", "11.4", "11.8", "12.3"]
+    );
     let service = report.service.as_ref().unwrap();
     assert_eq!(service.name, "mysql");
     assert!(service.uses_install_my_ini);
     assert_eq!(report.port, Some(3306));
     let data = report.data.as_ref().unwrap();
-    assert_eq!((data.databases, data.innodb_tables, data.myisam_tables, data.aria_tables), (2, 1, 1, 1));
+    assert_eq!(
+        (
+            data.databases,
+            data.innodb_tables,
+            data.myisam_tables,
+            data.aria_tables
+        ),
+        (2, 1, 1, 1)
+    );
     assert_eq!(data.non_innodb_bytes, 2048 + 1024 + 512);
-    assert_eq!(report.extra_items.iter().map(|i| i.name.as_str()).collect::<Vec<_>>(), ["data-staging-backup"]);
+    assert_eq!(
+        report
+            .extra_items
+            .iter()
+            .map(|i| i.name.as_str())
+            .collect::<Vec<_>>(),
+        ["data-staging-backup"]
+    );
     assert!(report.leftovers.is_empty());
     assert!(report.latest_backup.is_none());
-    assert!(!warnings(&report).iter().any(|m| m.contains("binary logging")), "log_bin_trust_function_creators is not binary logging");
+    assert!(
+        !warnings(&report)
+            .iter()
+            .any(|m| m.contains("binary logging")),
+        "log_bin_trust_function_creators is not binary logging"
+    );
 }
 
 #[test]
@@ -164,17 +272,38 @@ fn mysql_and_unreadable_servers_are_refused() {
 #[test]
 fn service_wiring_must_belong_to_this_install() {
     let f = Fixture::new();
-    assert!(!f.inspect_with(Some(BANNER), None).update_supported, "services could not be listed");
+    assert!(
+        !f.inspect_with(Some(BANNER), None).update_supported,
+        "services could not be listed"
+    );
     let portable = f.inspect_with(Some(BANNER), Some(&[]));
-    assert!(blockers(&portable).iter().any(|m| m.contains("Portable XAMPP")));
+    assert!(blockers(&portable)
+        .iter()
+        .any(|m| m.contains("Portable XAMPP")));
     let elsewhere = f.service("--defaults-file=\"C:\\Other\\my.ini\"");
-    assert!(!f.inspect_with(Some(BANNER), Some(&elsewhere)).update_supported);
+    assert!(
+        !f.inspect_with(Some(BANNER), Some(&elsewhere))
+            .update_supported
+    );
     let none = f.service("");
     let report = f.inspect_with(Some(BANNER), Some(&none));
-    assert!(!report.update_supported, "without --defaults-file the server never reads mysql\\bin\\my.ini");
-    assert!(blockers(&report).iter().any(|m| m.contains("--defaults-file")));
-    let quoted = f.service(&format!("\"--defaults-file={}/mysql/bin/my.ini\"", f.slash()));
-    assert!(f.inspect_with(Some(BANNER), Some(&quoted)).service.unwrap().uses_install_my_ini);
+    assert!(
+        !report.update_supported,
+        "without --defaults-file the server never reads mysql\\bin\\my.ini"
+    );
+    assert!(blockers(&report)
+        .iter()
+        .any(|m| m.contains("--defaults-file")));
+    let quoted = f.service(&format!(
+        "\"--defaults-file={}/mysql/bin/my.ini\"",
+        f.slash()
+    ));
+    assert!(
+        f.inspect_with(Some(BANNER), Some(&quoted))
+            .service
+            .unwrap()
+            .uses_install_my_ini
+    );
 }
 
 #[test]
@@ -200,11 +329,16 @@ fn unsupported_my_ini_setups_are_blocked() {
     f.write_ini("log-bin = mysql-bin");
     let report = f.inspect();
     assert!(report.update_supported);
-    assert!(warnings(&report).iter().any(|m| m.contains("binary logging")));
+    assert!(warnings(&report)
+        .iter()
+        .any(|m| m.contains("binary logging")));
     f.write_ini("bind-address = 127.0.0.1\nport = 3307");
     assert_eq!(f.inspect().port, Some(3307));
     f.write_ini("datadir = data");
-    assert!(f.inspect().update_supported, "a relative datadir resolves inside mysql");
+    assert!(
+        f.inspect().update_supported,
+        "a relative datadir resolves inside mysql"
+    );
     std::fs::remove_file(f.root.join("mysql/bin/my.ini")).unwrap();
     assert!(!f.inspect().update_supported);
 }
@@ -215,18 +349,34 @@ fn earlier_update_folders_and_missing_data_are_reported() {
     std::fs::create_dir_all(f.root.join("mysql-previous-10.4.32")).unwrap();
     let report = f.inspect();
     assert_eq!(report.leftovers, ["mysql-previous-10.4.32"]);
-    assert!(warnings(&report).iter().any(|m| m.contains("mysql-previous-10.4.32")));
+    assert!(warnings(&report)
+        .iter()
+        .any(|m| m.contains("mysql-previous-10.4.32")));
     std::fs::remove_dir_all(f.root.join("mysql/data")).unwrap();
     assert!(!f.inspect().update_supported);
 }
 
 #[test]
 fn defaults_file_parsing() {
-    assert_eq!(defaults_file(r"D:\xampp\mysql\bin\mysqld.exe --defaults-file=d:\xampp\mysql\bin\my.ini mysql"), Some(PathBuf::from(r"d:\xampp\mysql\bin\my.ini")));
-    assert_eq!(defaults_file(r#""C:\X Y\mysqld.exe" "--defaults-file=C:\X Y\my.ini" mysql"#), Some(PathBuf::from(r"C:\X Y\my.ini")));
+    assert_eq!(
+        defaults_file(
+            r"D:\xampp\mysql\bin\mysqld.exe --defaults-file=d:\xampp\mysql\bin\my.ini mysql"
+        ),
+        Some(PathBuf::from(r"d:\xampp\mysql\bin\my.ini"))
+    );
+    assert_eq!(
+        defaults_file(r#""C:\X Y\mysqld.exe" "--defaults-file=C:\X Y\my.ini" mysql"#),
+        Some(PathBuf::from(r"C:\X Y\my.ini"))
+    );
     assert_eq!(defaults_file(r"C:\x\mysqld.exe mysql"), None);
-    assert!(same_path(Path::new("d:/xampp/mysql/bin/my.ini"), Path::new(r"D:\XAMPP\mysql\bin\my.ini")));
-    assert!(!same_path(Path::new(r"D:\xampp\mysql"), Path::new(r"D:\xampp\mysql2")));
+    assert!(same_path(
+        Path::new("d:/xampp/mysql/bin/my.ini"),
+        Path::new(r"D:\XAMPP\mysql\bin\my.ini")
+    ));
+    assert!(!same_path(
+        Path::new(r"D:\xampp\mysql"),
+        Path::new(r"D:\xampp\mysql2")
+    ));
 }
 
 /// An `.ibd` whose first page names tablespace `id` in both header fields.
@@ -240,24 +390,49 @@ fn ibd_with_space_id(id: u32) -> Vec<u8> {
 #[test]
 fn ibd_files_sharing_a_tablespace_id_block_preparing() {
     let f = Fixture::new();
-    assert!(blockers(&f.inspect()).is_empty(), "zero-filled files carry no ID");
+    assert!(
+        blockers(&f.inspect()).is_empty(),
+        "zero-filled files carry no ID"
+    );
     for dir in ["a11ybytes2017", "amm"] {
         std::fs::create_dir_all(f.root.join("mysql/data").join(dir)).unwrap();
     }
-    std::fs::write(f.root.join("mysql/data/a11ybytes2017/bytes_options.ibd"), ibd_with_space_id(475)).unwrap();
-    std::fs::write(f.root.join("mysql/data/wp/wp_posts.ibd"), ibd_with_space_id(30)).unwrap();
+    std::fs::write(
+        f.root.join("mysql/data/a11ybytes2017/bytes_options.ibd"),
+        ibd_with_space_id(475),
+    )
+    .unwrap();
+    std::fs::write(
+        f.root.join("mysql/data/wp/wp_posts.ibd"),
+        ibd_with_space_id(30),
+    )
+    .unwrap();
     assert!(blockers(&f.inspect()).is_empty(), "distinct IDs are fine");
 
-    std::fs::write(f.root.join("mysql/data/amm/assessments.ibd"), ibd_with_space_id(475)).unwrap();
+    std::fs::write(
+        f.root.join("mysql/data/amm/assessments.ibd"),
+        ibd_with_space_id(475),
+    )
+    .unwrap();
     let report = f.inspect();
     let b = blockers(&report);
     assert_eq!(b.len(), 1, "{b:?}");
-    assert!(b[0].contains(r"a11ybytes2017\bytes_options.ibd and amm\assessments.ibd (ID 475)"), "{}", b[0]);
+    assert!(
+        b[0].contains(r"a11ybytes2017\bytes_options.ibd and amm\assessments.ibd (ID 475)"),
+        "{}",
+        b[0]
+    );
     assert!(b[0].contains("repair-tablespaces"), "{}", b[0]);
-    assert_eq!(report.tablespace_clashes, [super::super::tablespaces::Clash {
-        space_id: 475,
-        files: vec![r"a11ybytes2017\bytes_options.ibd".into(), r"amm\assessments.ibd".into()],
-    }]);
+    assert_eq!(
+        report.tablespace_clashes,
+        [super::super::tablespaces::Clash {
+            space_id: 475,
+            files: vec![
+                r"a11ybytes2017\bytes_options.ibd".into(),
+                r"amm\assessments.ibd".into()
+            ],
+        }]
+    );
     assert!(!report.update_supported);
 }
 
@@ -268,9 +443,20 @@ fn innodb_and_aria_folders_outside_the_data_folder_are_reported() {
     // XAMPP's own layout, relative paths and subfolders of mysql\data are fine.
     assert!(ini("[mysqld]\ninnodb_data_home_dir=\"D:/xampp/mysql/data\"\ninnodb_log_group_home_dir=\"D:/xampp/mysql/data\"\n").is_empty());
     assert!(ini("[mysqld]\ninnodb_undo_directory=.\naria_log_dir_path=logs\n").is_empty());
-    assert!(ini("[client]\ninnodb_data_home_dir=E:/ibdata\n").is_empty(), "not a server group");
-    let found = ini("[mysqld]\ninnodb_data_home_dir=E:/ibdata\nloose-innodb_undo_directory=\"D:/xampp-undo\"\n");
-    assert_eq!(found, ["innodb_data_home_dir = \"E:/ibdata\"", "innodb_undo_directory = \"D:/xampp-undo\""]);
+    assert!(
+        ini("[client]\ninnodb_data_home_dir=E:/ibdata\n").is_empty(),
+        "not a server group"
+    );
+    let found = ini(
+        "[mysqld]\ninnodb_data_home_dir=E:/ibdata\nloose-innodb_undo_directory=\"D:/xampp-undo\"\n",
+    );
+    assert_eq!(
+        found,
+        [
+            "innodb_data_home_dir = \"E:/ibdata\"",
+            "innodb_undo_directory = \"D:/xampp-undo\""
+        ]
+    );
     // Empty: innodb_data_file_path may name files anywhere.
     assert_eq!(ini("[mysqld]\ninnodb_data_home_dir=\n").len(), 1);
 }
@@ -280,9 +466,15 @@ fn a_my_ini_that_isnt_utf8_is_named_as_such() {
     let dir = std::env::temp_dir().join(format!("xampp-myini-enc-{:016x}", rand::random::<u64>()));
     std::fs::create_dir_all(&dir).unwrap();
     let ini = dir.join("my.ini");
-    assert!(read_my_ini(&ini).unwrap_err().to_string().contains("missing"));
+    assert!(read_my_ini(&ini)
+        .unwrap_err()
+        .to_string()
+        .contains("missing"));
     std::fs::write(&ini, b"[mysqld]\n# D\xe9veloppement\nport=3306\n").unwrap();
-    assert!(read_my_ini(&ini).unwrap_err().to_string().contains("isn't UTF-8"));
+    assert!(read_my_ini(&ini)
+        .unwrap_err()
+        .to_string()
+        .contains("isn't UTF-8"));
     std::fs::write(&ini, "[mysqld]\nport=3306\n").unwrap();
     assert!(read_my_ini(&ini).is_ok());
     std::fs::remove_dir_all(dir).unwrap();

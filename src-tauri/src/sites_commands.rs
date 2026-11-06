@@ -6,7 +6,9 @@ use tauri::{AppHandle, State};
 use xampp_toolbox::local_https::TrustScope;
 use xampp_toolbox::local_sites::{self, AddReport, RemoveReport, SiteCheck, SitesStatus};
 
-use crate::commands::{component_allow_production_writes, explicit_xampp_root_setting, map_err, run_job};
+use crate::commands::{
+    component_allow_production_writes, explicit_xampp_root_setting, map_err, run_job,
+};
 use crate::state::AppState;
 
 /// The local domains set up, `htdocs`'s folders, and the ports. Reads only.

@@ -26,7 +26,21 @@ use std::path::Path;
 use crate::discover::COMMON_ROOTS;
 
 fn is_right_boundary(b: u8) -> bool {
-    matches!(b, b'/' | b'\\' | b'"' | b'\'' | b' ' | b'\t' | b'\r' | b'\n' | b';' | b'>' | b',' | b')' | b'|')
+    matches!(
+        b,
+        b'/' | b'\\'
+            | b'"'
+            | b'\''
+            | b' '
+            | b'\t'
+            | b'\r'
+            | b'\n'
+            | b';'
+            | b'>'
+            | b','
+            | b')'
+            | b'|'
+    )
 }
 
 /// What may come right before a drive-relative path (`\xampp`): never a
@@ -35,7 +49,21 @@ fn is_right_boundary(b: u8) -> bool {
 fn starts_drive_relative_path(before: Option<u8>) -> bool {
     match before {
         None => true,
-        Some(b) => matches!(b, b'"' | b'\'' | b' ' | b'\t' | b'\r' | b'\n' | b'=' | b';' | b',' | b'(' | b'<' | b'>' | b'|'),
+        Some(b) => matches!(
+            b,
+            b'"' | b'\''
+                | b' '
+                | b'\t'
+                | b'\r'
+                | b'\n'
+                | b'='
+                | b';'
+                | b','
+                | b'('
+                | b'<'
+                | b'>'
+                | b'|'
+        ),
     }
 }
 
@@ -56,7 +84,10 @@ struct Form {
 
 /// `new_root` is `None` when only searching.
 fn forms(candidates: &[String], new_root: Option<&str>) -> Vec<Form> {
-    let new_fwd = new_root.unwrap_or_default().trim_end_matches(['/', '\\']).replace('\\', "/");
+    let new_fwd = new_root
+        .unwrap_or_default()
+        .trim_end_matches(['/', '\\'])
+        .replace('\\', "/");
     let new_bck = new_fwd.replace('/', "\\");
     let new_key = new_fwd.to_ascii_lowercase();
     let mut out: Vec<Form> = Vec::new();
@@ -73,12 +104,18 @@ fn forms(candidates: &[String], new_root: Option<&str>) -> Vec<Form> {
                 // A drive-relative form of the new root is still a reference
                 // to fix: it doesn't say which drive.
                 let is_new_root = is_new_root && !drive_relative;
-                out.push(Form { needle, drive_relative, replacement: replacement.to_string(), is_new_root });
+                out.push(Form {
+                    needle,
+                    drive_relative,
+                    replacement: replacement.to_string(),
+                    is_new_root,
+                });
             }
         };
         push(fwd.clone(), false, &new_fwd);
         push(bck.clone(), false, &new_bck);
-        let drive_qualified = fwd.len() > 2 && fwd.as_bytes()[1] == b':' && fwd.as_bytes()[0].is_ascii_alphabetic();
+        let drive_qualified =
+            fwd.len() > 2 && fwd.as_bytes()[1] == b':' && fwd.as_bytes()[0].is_ascii_alphabetic();
         // Backslash only: `/xampp` is also how Apache writes URL paths
         // (`Alias /xampp`, `<Location /xampp>`), which must not become
         // folders. XAMPP's drive-relative config paths use backslashes.
@@ -89,8 +126,16 @@ fn forms(candidates: &[String], new_root: Option<&str>) -> Vec<Form> {
     // The new root must block shorter matches inside it even when it isn't
     // a candidate itself (a staged root under `D:\xampp`).
     if new_root.is_some() && !new_key.is_empty() && !out.iter().any(|f| f.needle == new_key) {
-        for (needle, replacement) in [(new_key.clone(), new_fwd.clone()), (new_bck.to_ascii_lowercase(), new_bck.clone())] {
-            out.push(Form { needle, drive_relative: false, replacement, is_new_root: true });
+        for (needle, replacement) in [
+            (new_key.clone(), new_fwd.clone()),
+            (new_bck.to_ascii_lowercase(), new_bck.clone()),
+        ] {
+            out.push(Form {
+                needle,
+                drive_relative: false,
+                replacement,
+                is_new_root: true,
+            });
         }
     }
     out.sort_by_key(|f| std::cmp::Reverse(f.needle.len()));
@@ -98,7 +143,11 @@ fn forms(candidates: &[String], new_root: Option<&str>) -> Vec<Form> {
 }
 
 /// One pass over `text`; `on_match` decides each match's output.
-fn scan(text: &str, forms: &[Form], mut on_match: impl FnMut(&Form, &str) -> Option<String>) -> String {
+fn scan(
+    text: &str,
+    forms: &[Form],
+    mut on_match: impl FnMut(&Form, &str) -> Option<String>,
+) -> String {
     let lower = text.to_ascii_lowercase();
     let bytes = text.as_bytes();
     let mut out = String::with_capacity(text.len());
@@ -111,7 +160,11 @@ fn scan(text: &str, forms: &[Form], mut on_match: impl FnMut(&Form, &str) -> Opt
             }
             let end = i + form.needle.len();
             let right_ok = bytes.get(end).is_none_or(|&b| is_right_boundary(b));
-            let left_ok = if form.drive_relative { starts_drive_relative_path(before) } else { starts_qualified_path(before) };
+            let left_ok = if form.drive_relative {
+                starts_drive_relative_path(before)
+            } else {
+                starts_qualified_path(before)
+            };
             if right_ok && left_ok {
                 match on_match(form, &text[i..end]) {
                     Some(replacement) => out.push_str(&replacement),
@@ -186,7 +239,11 @@ pub fn rewrite_known_roots(
 /// changed: any known root (or `extra_old_root`) other than `new_root`, in
 /// either slash style, drive-qualified or drive-relative. Empty means the
 /// text points only at `new_root`.
-pub fn foreign_root_references(text: &str, extra_old_root: Option<&Path>, new_root: &str) -> Vec<String> {
+pub fn foreign_root_references(
+    text: &str,
+    extra_old_root: Option<&Path>,
+    new_root: &str,
+) -> Vec<String> {
     let forms = forms(&candidates(extra_old_root), Some(new_root));
     let mut found: Vec<String> = Vec::new();
     scan(text, &forms, |form, matched| {
@@ -202,7 +259,10 @@ pub fn foreign_root_references(text: &str, extra_old_root: Option<&Path>, new_ro
 /// resolves them on whatever drive is current, so in a promoted or staged
 /// tree they can name a different install than the one being configured.
 pub fn drive_relative_root_references(text: &str) -> Vec<String> {
-    let forms: Vec<Form> = forms(&candidates(None), None).into_iter().filter(|f| f.drive_relative).collect();
+    let forms: Vec<Form> = forms(&candidates(None), None)
+        .into_iter()
+        .filter(|f| f.drive_relative)
+        .collect();
     let mut found: Vec<String> = Vec::new();
     scan(text, &forms, |_, matched| {
         if !found.iter().any(|f| f.eq_ignore_ascii_case(matched)) {
@@ -268,9 +328,18 @@ mod tests {
                     session.save_path=\"\\xampp\\tmp\"\nbrowscap=\"\\xampp\\php\\extras\\browscap.ini\"\n";
         let (out, count) = rewrite_known_roots(text, None, "D:/dev/xampp");
         assert_eq!(count, 4, "{out}");
-        assert!(out.contains(r#"extension_dir="D:\dev\xampp\php\ext""#), "{out}");
-        assert!(out.contains(r#"include_path=".;D:\dev\xampp\php\PEAR""#), "{out}");
-        assert!(out.contains(r#"session.save_path="D:\dev\xampp\tmp""#), "{out}");
+        assert!(
+            out.contains(r#"extension_dir="D:\dev\xampp\php\ext""#),
+            "{out}"
+        );
+        assert!(
+            out.contains(r#"include_path=".;D:\dev\xampp\php\PEAR""#),
+            "{out}"
+        );
+        assert!(
+            out.contains(r#"session.save_path="D:\dev\xampp\tmp""#),
+            "{out}"
+        );
         assert!(foreign_root_references(&out, None, "D:/dev/xampp").is_empty());
         // Another drive's root, a path that merely contains \xampp and an
         // Apache URL path stay as they are.
@@ -294,7 +363,10 @@ mod tests {
         );
         // Promoting back: the staged root (longer) wins over D:\xampp.
         let (back, _) = rewrite_known_roots(&out, Some(Path::new(staged)), "C:/xampp");
-        assert_eq!(back, "ServerRoot \"C:/xampp/apache\"\nDocumentRoot \"C:/xampp/htdocs\"\n");
+        assert_eq!(
+            back,
+            "ServerRoot \"C:/xampp/apache\"\nDocumentRoot \"C:/xampp/htdocs\"\n"
+        );
     }
 
     #[test]
@@ -311,6 +383,9 @@ mod tests {
         let found = foreign_root_references(text, Some(Path::new(r"E:\work\xampp")), "D:/xampp");
         assert_eq!(found, [r"\xampp", "E:/work/xampp"]);
         assert!(contains_root(text, Path::new(r"D:\xampp")));
-        assert!(!contains_root("x=\\xampp\\php", Path::new(r"D:\xampp")), "drive-relative doesn't name D:");
+        assert!(
+            !contains_root("x=\\xampp\\php", Path::new(r"D:\xampp")),
+            "drive-relative doesn't name D:"
+        );
     }
 }

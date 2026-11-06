@@ -27,10 +27,7 @@ const MYSQL_MARKERS: &[&str] = &["mysqld.exe", "\\mysql\\"];
 
 pub fn backup_services(work_root: &Path, service_names: &[String]) -> Result<ServiceBackupReport> {
     let names: Vec<String> = if service_names.is_empty() {
-        DEFAULT_SERVICES
-            .iter()
-            .map(|s| s.to_string())
-            .collect()
+        DEFAULT_SERVICES.iter().map(|s| s.to_string()).collect()
     } else {
         service_names.to_vec()
     };
@@ -43,7 +40,9 @@ pub fn backup_services(work_root: &Path, service_names: &[String]) -> Result<Ser
         }
     }
 
-    let backup_dir = WorkspaceLayout::new(work_root.to_path_buf()).work_root.join("service-backup");
+    let backup_dir = WorkspaceLayout::new(work_root.to_path_buf())
+        .work_root
+        .join("service-backup");
     std::fs::create_dir_all(&backup_dir)?;
 
     let mut entries = Vec::new();
@@ -167,7 +166,10 @@ pub(crate) fn find_owned_service(
 /// Windows services whose program is inside `root`. A real install has
 /// them; a test instance never does.
 pub fn services_running_from(root: &Path) -> Result<Vec<String>> {
-    Ok(services_from_list(&crate::discover::list_services_via_sc()?, root))
+    Ok(services_from_list(
+        &crate::discover::list_services_via_sc()?,
+        root,
+    ))
 }
 
 fn services_from_list(services: &[crate::discover::ServiceInfo], root: &Path) -> Vec<String> {
@@ -200,7 +202,9 @@ fn service_executable(command: &str) -> Option<PathBuf> {
         quoted.split_once('"')?.0
     } else {
         let end = command.to_ascii_lowercase().find(".exe")? + 4;
-        if command[..end].chars().any(char::is_whitespace) { return None; }
+        if command[..end].chars().any(char::is_whitespace) {
+            return None;
+        }
         &command[..end]
     };
     Some(PathBuf::from(executable))
@@ -250,7 +254,12 @@ pub(crate) fn request_service_state(name: &str, start: bool) -> Result<()> {
         .args([action, name])
         .output()
         .map_err(|e| MigrateError::ToolMissing(e.to_string()))?;
-    service_request_result(name, start, output.status.code(), &String::from_utf8_lossy(&output.stdout))
+    service_request_result(
+        name,
+        start,
+        output.status.code(),
+        &String::from_utf8_lossy(&output.stdout),
+    )
 }
 
 fn service_request_result(name: &str, start: bool, code: Option<i32>, text: &str) -> Result<()> {
@@ -325,7 +334,10 @@ fn service_running_from(sc_query_output: &str) -> Option<bool> {
     if upper.contains("PENDING") || upper.contains("PAUSED") {
         return None;
     }
-    match (state_matches(sc_query_output, true), state_matches(sc_query_output, false)) {
+    match (
+        state_matches(sc_query_output, true),
+        state_matches(sc_query_output, false),
+    ) {
         (true, false) => Some(true),
         (false, true) => Some(false),
         _ => None,
@@ -334,7 +346,11 @@ fn service_running_from(sc_query_output: &str) -> Option<bool> {
 
 /// The service is still on its way to the state `state_matches` waits for.
 fn state_pending(sc_query_output: &str, want_running: bool) -> bool {
-    let pending = if want_running { "START_PENDING" } else { "STOP_PENDING" };
+    let pending = if want_running {
+        "START_PENDING"
+    } else {
+        "STOP_PENDING"
+    };
     sc_query_output.to_uppercase().contains(pending)
 }
 
@@ -436,7 +452,9 @@ pub fn processes_under(root: &Path) -> Result<Vec<(u32, String)>> {
     .output()
         .map_err(|e| MigrateError::Other(format!("could not list running processes (failed to run PowerShell: {e})")))?;
     if !out.status.success() {
-        return Err(MigrateError::Other("could not list running processes (PowerShell failed)".into()));
+        return Err(MigrateError::Other(
+            "could not list running processes (PowerShell failed)".into(),
+        ));
     }
     Ok(String::from_utf8_lossy(&out.stdout)
         .lines()
@@ -444,7 +462,9 @@ pub fn processes_under(root: &Path) -> Result<Vec<(u32, String)>> {
         .filter_map(|(pid, path)| Some((pid.trim().parse().ok()?, path.trim().to_owned())))
         // A mangled path (an OEM code page in place of UTF-8) can't be ruled
         // out; an empty one is a protected system process, as before.
-        .filter(|(_, path)| !path.is_empty() && (path_mangled(path) || executable_under_root(path, root)))
+        .filter(|(_, path)| {
+            !path.is_empty() && (path_mangled(path) || executable_under_root(path, root))
+        })
         .collect())
 }
 
@@ -476,10 +496,16 @@ pub fn database_processes_under(root: &Path) -> Result<Vec<u32>> {
     .output()
     .map_err(|e| MigrateError::Other(format!("could not list MariaDB processes (failed to run PowerShell: {e})")))?;
     if !out.status.success() {
-        return Err(MigrateError::Other("could not list MariaDB processes (PowerShell failed)".into()));
+        return Err(MigrateError::Other(
+            "could not list MariaDB processes (PowerShell failed)".into(),
+        ));
     }
     let listing = String::from_utf8_lossy(&out.stdout).into_owned();
-    let hidden = listing.lines().any(|line| line.trim().split_once('\t').is_none_or(|(_, path)| path_unreadable(path)));
+    let hidden = listing.lines().any(|line| {
+        line.trim()
+            .split_once('\t')
+            .is_none_or(|(_, path)| path_unreadable(path))
+    });
     // Only needed when a path was hidden; failing to list services leaves
     // those processes counted.
     let services = if hidden {
@@ -500,15 +526,21 @@ pub fn database_processes_under(root: &Path) -> Result<Vec<u32>> {
 /// `listing` and `services` are `PID<TAB>path` lines: processes, and the
 /// configured command line of each running service.
 fn database_pids_under(listing: &str, root: &Path, services: &str) -> Vec<u32> {
-    let mut service_commands: std::collections::HashMap<u32, Vec<&str>> = std::collections::HashMap::new();
+    let mut service_commands: std::collections::HashMap<u32, Vec<&str>> =
+        std::collections::HashMap::new();
     for (pid, command) in services.lines().filter_map(|l| l.trim().split_once('\t')) {
         if let Ok(pid) = pid.trim().parse::<u32>() {
-            service_commands.entry(pid).or_default().push(command.trim());
+            service_commands
+                .entry(pid)
+                .or_default()
+                .push(command.trim());
         }
     }
     // A shared service host lists several commands under one PID; only one
     // unambiguous program outside `root` rules the process out.
-    let outside = |exe: Option<PathBuf>| exe.is_some_and(|exe| !path_is_strictly_under_root(&exe, root).unwrap_or(true));
+    let outside = |exe: Option<PathBuf>| {
+        exe.is_some_and(|exe| !path_is_strictly_under_root(&exe, root).unwrap_or(true))
+    };
     let ruled_out = |pid: u32| {
         service_commands.get(&pid).is_some_and(|commands| {
             commands.len() == 1
@@ -538,7 +570,10 @@ fn tree_block_message(production_root: &Path, processes: &[(u32, String)]) -> Op
     let listed: Vec<String> = processes
         .iter()
         .map(|(pid, path)| {
-            let name = Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.clone());
+            let name = Path::new(path)
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| path.clone());
             format!("{name} (PID {pid})")
         })
         .collect();
@@ -554,7 +589,10 @@ fn tree_block_message(production_root: &Path, processes: &[(u32, String)]) -> Op
 /// promote's rename. `services_running` leaves out only the programs owned
 /// by verified RUNNING services. Standalone or pending servers block. Fails closed
 /// when processes can't be listed.
-pub fn production_tree_block_reason(production_root: &Path, services_running: bool) -> Option<String> {
+pub fn production_tree_block_reason(
+    production_root: &Path,
+    services_running: bool,
+) -> Option<String> {
     let processes = match processes_under(production_root) {
         Ok(p) => p,
         Err(e) => return Some(e.to_string()),
@@ -568,52 +606,94 @@ pub fn production_tree_block_reason(production_root: &Path, services_running: bo
             Ok(blocking) => blocking,
             Err(e) => return Some(e.to_string()),
         }
-    } else { processes };
+    } else {
+        processes
+    };
     tree_block_message(production_root, &blocking)
 }
 
-fn programs_not_stopped_by_services(root: &Path, processes: &[(u32, String)], services: &[crate::discover::ServiceInfo]) -> Result<Vec<(u32, String)>> {
+fn programs_not_stopped_by_services(
+    root: &Path,
+    processes: &[(u32, String)],
+    services: &[crate::discover::ServiceInfo],
+) -> Result<Vec<(u32, String)>> {
     let names = resolve_services_from_list(services, root)?;
     let mut allowed = Vec::new();
     for (name, executable) in [(&names.0, APACHE_EXE), (&names.1, MYSQLD_EXE)] {
-        let service = services.iter().find(|service| &service.name == name)
-            .ok_or_else(|| MigrateError::GateBlocked("a verified production service disappeared; nothing was stopped".into()))?;
+        let service = services
+            .iter()
+            .find(|service| &service.name == name)
+            .ok_or_else(|| {
+                MigrateError::GateBlocked(
+                    "a verified production service disappeared; nothing was stopped".into(),
+                )
+            })?;
         match service.state.to_ascii_lowercase().as_str() {
             "running" => allowed.push(crate::safety_io::normalized(&root.join(executable))?),
             "stopped" => {},
             state => return Err(MigrateError::GateBlocked(format!("production service {} is {state}; wait for RUNNING or STOPPED before upgrading; nothing was stopped", service.name))),
         }
     }
-    Ok(processes.iter().filter(|(_, executable)| {
-        crate::safety_io::normalized(Path::new(executable.trim_matches('"'))).map_or(true, |path| !allowed.contains(&path))
-    }).cloned().collect())
+    Ok(processes
+        .iter()
+        .filter(|(_, executable)| {
+            crate::safety_io::normalized(Path::new(executable.trim_matches('"')))
+                .map_or(true, |path| !allowed.contains(&path))
+        })
+        .cloned()
+        .collect())
 }
 
 pub(crate) fn require_apache_running(root: &Path) -> Result<()> {
     let services = crate::discover::list_services_via_sc()?;
     let name = find_owned_service(&services, root, APACHE_EXE)?;
-    if !services.iter().any(|service| service.name == name && service.state.eq_ignore_ascii_case("running")) {
+    if !services
+        .iter()
+        .any(|service| service.name == name && service.state.eq_ignore_ascii_case("running"))
+    {
         return Err(MigrateError::GateBlocked(format!("the registered Apache service {name} is not RUNNING. Stop any Apache started outside that service, then start the registered service before switching PHP; nothing was stopped")));
     }
     Ok(())
 }
 
-pub(crate) fn component_program_block_reason(directory: &Path, allowed: &[PathBuf]) -> Option<String> {
+pub(crate) fn component_program_block_reason(
+    directory: &Path,
+    allowed: &[PathBuf],
+) -> Option<String> {
     let programs = match processes_under(directory) {
         Ok(programs) => programs,
         Err(e) => return Some(e.to_string()),
     };
-    let allowed: Result<Vec<_>> = allowed.iter().map(|path| crate::safety_io::normalized(path).map_err(Into::into)).collect();
-    let allowed = match allowed { Ok(paths) => paths, Err(e) => return Some(e.to_string()) };
-    let blocking: Vec<_> = programs.into_iter().filter(|(_, executable)| {
-        crate::safety_io::normalized(Path::new(executable.trim_matches('"'))).map_or(true, |path| !allowed.contains(&path))
-    }).collect();
+    let allowed: Result<Vec<_>> = allowed
+        .iter()
+        .map(|path| crate::safety_io::normalized(path).map_err(Into::into))
+        .collect();
+    let allowed = match allowed {
+        Ok(paths) => paths,
+        Err(e) => return Some(e.to_string()),
+    };
+    let blocking: Vec<_> = programs
+        .into_iter()
+        .filter(|(_, executable)| {
+            crate::safety_io::normalized(Path::new(executable.trim_matches('"')))
+                .map_or(true, |path| !allowed.contains(&path))
+        })
+        .collect();
     tree_block_message(directory, &blocking)
 }
 
-pub(crate) fn cutover_pre_stop_database_block_reason(work: &Path, production: &Path) -> Option<String> {
-    let processes = match list_mysqld_processes() { Ok(processes) => processes, Err(e) => return Some(e.to_string()) };
-    let other: Vec<_> = processes.into_iter().filter(|process| !executable_under_root(&process.executable_path, production)).collect();
+pub(crate) fn cutover_pre_stop_database_block_reason(
+    work: &Path,
+    production: &Path,
+) -> Option<String> {
+    let processes = match list_mysqld_processes() {
+        Ok(processes) => processes,
+        Err(e) => return Some(e.to_string()),
+    };
+    let other: Vec<_> = processes
+        .into_iter()
+        .filter(|process| !executable_under_root(&process.executable_path, production))
+        .collect();
     cutover_block_from(&other, work, production)
 }
 
@@ -627,13 +707,16 @@ pub fn cutover_mysqld_block_reason(work_root: &Path, production_root: &Path) -> 
     cutover_block_from(&processes, work_root, production_root)
 }
 
-fn cutover_block_from(processes: &[MysqldProcess], work_root: &Path, production_root: &Path) -> Option<String> {
+fn cutover_block_from(
+    processes: &[MysqldProcess],
+    work_root: &Path,
+    production_root: &Path,
+) -> Option<String> {
     for p in processes {
         if executable_under_root(&p.executable_path, production_root) {
             return Some(format!(
                 "production MariaDB is still running (PID {}, {})",
-                p.pid,
-                p.executable_path
+                p.pid, p.executable_path
             ));
         }
     }
@@ -662,14 +745,21 @@ fn cutover_block_from(processes: &[MysqldProcess], work_root: &Path, production_
 /// unlike the cold copy and the promote, an unrelated MariaDB elsewhere (or
 /// the work folder's test copy) doesn't stop an emergency rollback. Fails
 /// closed when processes can't be listed or a path can't be read.
-pub fn rollback_mysqld_block_reason(production_root: &Path, rollback_root: &Path) -> Option<String> {
+pub fn rollback_mysqld_block_reason(
+    production_root: &Path,
+    rollback_root: &Path,
+) -> Option<String> {
     match list_mysqld_processes() {
         Ok(processes) => rollback_block_from(&processes, production_root, rollback_root),
         Err(e) => Some(e.to_string()),
     }
 }
 
-fn rollback_block_from(processes: &[MysqldProcess], production_root: &Path, rollback_root: &Path) -> Option<String> {
+fn rollback_block_from(
+    processes: &[MysqldProcess],
+    production_root: &Path,
+    rollback_root: &Path,
+) -> Option<String> {
     processes.iter().find_map(|p| {
         if path_unreadable(&p.executable_path) {
             Some(format!(
@@ -775,15 +865,25 @@ pub fn wait_for_service_state(name: &str, want_running: bool, timeout: Duration)
 /// MariaDB slow shutdown, or crash recovery on start, can take far longer
 /// than `timeout` on a large database. Any other state still fails at
 /// `timeout`.
-pub fn wait_for_service_state_patiently(name: &str, want_running: bool, timeout: Duration, pending_limit: Duration) -> Result<()> {
+pub fn wait_for_service_state_patiently(
+    name: &str,
+    want_running: bool,
+    timeout: Duration,
+    pending_limit: Duration,
+) -> Result<()> {
     let start = Instant::now();
     let mut reported = start;
     loop {
         let out = run_sc(&["query", name]).ok();
-        if out.as_deref().is_some_and(|o| state_matches(o, want_running)) {
+        if out
+            .as_deref()
+            .is_some_and(|o| state_matches(o, want_running))
+        {
             return Ok(());
         }
-        let pending = out.as_deref().is_some_and(|o| state_pending(o, want_running));
+        let pending = out
+            .as_deref()
+            .is_some_and(|o| state_pending(o, want_running));
         if pending && reported.elapsed() >= Duration::from_secs(30) {
             reported = Instant::now();
             crate::jobs::report_progress(&format!(
@@ -792,7 +892,11 @@ pub fn wait_for_service_state_patiently(name: &str, want_running: bool, timeout:
                 start.elapsed().as_secs()
             ));
         }
-        let timeout = if pending { pending_limit.max(timeout) } else { timeout };
+        let timeout = if pending {
+            pending_limit.max(timeout)
+        } else {
+            timeout
+        };
         if start.elapsed() >= timeout {
             let target = if want_running { "RUNNING" } else { "STOPPED" };
             return Err(MigrateError::Other(format!(
@@ -812,27 +916,63 @@ mod tests {
     fn cutover_ignores_foreign_servers_but_blocks_ours_and_unreadable_paths() {
         let root = Path::new(r"D:\fixture-xampp");
         let work = Path::new(r"D:\fixture-work");
-        let process = |path: &str| MysqldProcess { pid: 42, executable_path: path.into() };
-        assert!(cutover_block_from(&[process(r"C:\Program Files\MySQL\bin\mysqld.exe")], work, root).is_none());
-        for path in [r"D:\fixture-xampp\mysql\bin\mysqld.exe", r"D:\fixture-work\test\bin\mysqld.exe", ""] {
-            assert!(cutover_block_from(&[process(path)], work, root).is_some(), "{path}");
+        let process = |path: &str| MysqldProcess {
+            pid: 42,
+            executable_path: path.into(),
+        };
+        assert!(cutover_block_from(
+            &[process(r"C:\Program Files\MySQL\bin\mysqld.exe")],
+            work,
+            root
+        )
+        .is_none());
+        for path in [
+            r"D:\fixture-xampp\mysql\bin\mysqld.exe",
+            r"D:\fixture-work\test\bin\mysqld.exe",
+            "",
+        ] {
+            assert!(
+                cutover_block_from(&[process(path)], work, root).is_some(),
+                "{path}"
+            );
         }
-        assert!(path_is_strictly_under_root(Path::new(r"D:\fixture-xampp\php\php.exe"), Path::new(r"D:\")).unwrap());
-        assert!(!path_is_strictly_under_root(Path::new(r"D:\fixture-xampp-other\php.exe"), root).unwrap());
+        assert!(path_is_strictly_under_root(
+            Path::new(r"D:\fixture-xampp\php\php.exe"),
+            Path::new(r"D:\")
+        )
+        .unwrap());
+        assert!(
+            !path_is_strictly_under_root(Path::new(r"D:\fixture-xampp-other\php.exe"), root)
+                .unwrap()
+        );
     }
 
     #[test]
     fn only_programs_the_services_stop_are_left_out_before_the_stop() {
         let root = Path::new(r"D:\xampp");
-        let mut services = vec![svc("Apache", r#""D:\xampp\apache\bin\httpd.exe""#), svc("MariaDB", r#""D:\xampp\mysql\bin\mysqld.exe""#)];
-        let programs = vec![(1, r"D:\xampp\apache\bin\httpd.exe".into()), (2, r"D:\xampp\mysql\bin\mysqld.exe".into()), (3, r"D:\xampp\php\php.exe".into())];
-        assert_eq!(programs_not_stopped_by_services(root, &programs, &services).unwrap(), vec![programs[2].clone()]);
+        let mut services = vec![
+            svc("Apache", r#""D:\xampp\apache\bin\httpd.exe""#),
+            svc("MariaDB", r#""D:\xampp\mysql\bin\mysqld.exe""#),
+        ];
+        let programs = vec![
+            (1, r"D:\xampp\apache\bin\httpd.exe".into()),
+            (2, r"D:\xampp\mysql\bin\mysqld.exe".into()),
+            (3, r"D:\xampp\php\php.exe".into()),
+        ];
+        assert_eq!(
+            programs_not_stopped_by_services(root, &programs, &services).unwrap(),
+            vec![programs[2].clone()]
+        );
         services[0].state = "STOPPED".into();
-        assert_eq!(programs_not_stopped_by_services(root, &programs, &services).unwrap(), vec![programs[0].clone(), programs[2].clone()]);
+        assert_eq!(
+            programs_not_stopped_by_services(root, &programs, &services).unwrap(),
+            vec![programs[0].clone(), programs[2].clone()]
+        );
         services[1].state = "START_PENDING".into();
         assert!(programs_not_stopped_by_services(root, &programs, &services).is_err());
         assert_eq!(tree_block_message(root, &[]), None);
-        let message = tree_block_message(root, &[(42, r"D:\xampp\xampp-control.exe".into())]).unwrap();
+        let message =
+            tree_block_message(root, &[(42, r"D:\xampp\xampp-control.exe".into())]).unwrap();
         assert!(message.contains("xampp-control.exe (PID 42)"), "{message}");
     }
 
@@ -847,11 +987,21 @@ mod tests {
     #[test]
     fn resolves_renamed_services_by_image_path() {
         let services = vec![
-            svc("XamppApache", r#""D:\xampp\apache\bin\httpd.exe" -k runservice"#),
-            svc("XamppMariaDB", r#""D:\xampp\mysql\bin\mysqld.exe" --defaults-file=..."#),
-            svc("UnrelatedService", r#"C:\Windows\System32\svchost.exe -k netsvcs"#),
+            svc(
+                "XamppApache",
+                r#""D:\xampp\apache\bin\httpd.exe" -k runservice"#,
+            ),
+            svc(
+                "XamppMariaDB",
+                r#""D:\xampp\mysql\bin\mysqld.exe" --defaults-file=..."#,
+            ),
+            svc(
+                "UnrelatedService",
+                r#"C:\Windows\System32\svchost.exe -k netsvcs"#,
+            ),
         ];
-        let (apache, mysql) = resolve_services_from_list(&services, Path::new(r"D:\xampp")).unwrap();
+        let (apache, mysql) =
+            resolve_services_from_list(&services, Path::new(r"D:\xampp")).unwrap();
         assert_eq!(apache, "XamppApache");
         assert_eq!(mysql, "XamppMariaDB");
     }
@@ -867,17 +1017,32 @@ mod tests {
     #[test]
     fn services_running_from_a_folder_are_matched_by_path_not_prefix() {
         let services = vec![
-            svc("Apache2.4", r#""D:\xampp\apache\bin\httpd.exe" -k runservice"#),
-            svc("Other", r#""D:\xampp-test\apache\bin\httpd.exe" -k runservice"#),
+            svc(
+                "Apache2.4",
+                r#""D:\xampp\apache\bin\httpd.exe" -k runservice"#,
+            ),
+            svc(
+                "Other",
+                r#""D:\xampp-test\apache\bin\httpd.exe" -k runservice"#,
+            ),
         ];
-        assert_eq!(services_from_list(&services, Path::new(r"D:\xampp")), ["Apache2.4"]);
+        assert_eq!(
+            services_from_list(&services, Path::new(r"D:\xampp")),
+            ["Apache2.4"]
+        );
         assert!(services_from_list(&services, Path::new(r"D:\xampp-copy")).is_empty());
     }
 
     #[test]
     fn an_unquoted_service_path_with_spaces_still_counts_as_running_from_the_folder() {
-        let services = [svc("mysql", r"D:\My Dev\xampp\mysql\bin\mysqld.exe --defaults-file=D:\My Dev\xampp\mysql\bin\my.ini mysql")];
-        assert_eq!(services_from_list(&services, Path::new(r"D:\My Dev\xampp")), ["mysql"]);
+        let services = [svc(
+            "mysql",
+            r"D:\My Dev\xampp\mysql\bin\mysqld.exe --defaults-file=D:\My Dev\xampp\mysql\bin\my.ini mysql",
+        )];
+        assert_eq!(
+            services_from_list(&services, Path::new(r"D:\My Dev\xampp")),
+            ["mysql"]
+        );
         // Choosing a service to stop stays strict: Windows itself could run D:\My.exe.
         assert!(find_owned_service(&services, Path::new(r"D:\My Dev\xampp"), MYSQLD_EXE).is_err());
     }
@@ -885,16 +1050,27 @@ mod tests {
     #[test]
     fn only_database_processes_of_this_install_or_of_unknown_path_count() {
         let listing = "10\tD:\\xampp\\mysql\\bin\\mysqld.exe\n11\tC:\\Program Files\\MySQL\\bin\\mysqld.exe\n12\t\n13\tD:\\xampp-work\\recovery\\bin\\mysqld.exe\n";
-        assert_eq!(database_pids_under(listing, Path::new(r"D:\xampp"), ""), [10, 12]);
+        assert_eq!(
+            database_pids_under(listing, Path::new(r"D:\xampp"), ""),
+            [10, 12]
+        );
     }
 
     #[test]
     fn a_path_mangled_by_the_wrong_code_page_is_never_counted_as_foreign() {
         // D:\Développement\xampp read through an OEM code page.
         let listing = "30\tD:\\D?veloppement\\xampp\\mysql\\bin\\mysqld.exe\n31\tC:\\Program Files\\MySQL\\bin\\mysqld.exe\n";
-        assert_eq!(database_pids_under(listing, Path::new(r"D:\D\u{e9}veloppement\xampp"), ""), [30]);
-        let mangled = MysqldProcess { pid: 30, executable_path: "D:\\D?veloppement\\xampp\\mysql\\bin\\mysqld.exe".into() };
-        assert!(cutover_block_from(&[mangled], Path::new(r"E:\work"), Path::new(r"E:\other")).is_some());
+        assert_eq!(
+            database_pids_under(listing, Path::new(r"D:\D\u{e9}veloppement\xampp"), ""),
+            [30]
+        );
+        let mangled = MysqldProcess {
+            pid: 30,
+            executable_path: "D:\\D?veloppement\\xampp\\mysql\\bin\\mysqld.exe".into(),
+        };
+        assert!(
+            cutover_block_from(&[mangled], Path::new(r"E:\work"), Path::new(r"E:\other")).is_some()
+        );
         assert!(!path_unreadable(r"D:\xampp\mysql\bin\mysqld.exe"));
     }
 
@@ -909,9 +1085,19 @@ mod tests {
         // 20 is production's service, readable without elevation: not the
         // source. 21 is the source's own service, 22 an ambiguous unquoted
         // path, 23 a shared host and 24 no service at all: none ruled out.
-        assert_eq!(database_pids_under(listing, from, services), [21, 22, 23, 24]);
-        assert_eq!(database_pids_under(listing, from, ""), [20, 21, 22, 23, 24], "no service listing");
-        assert_eq!(database_pids_under("22\t\n", Path::new(r"C:\old\My Dev"), services), [22]);
+        assert_eq!(
+            database_pids_under(listing, from, services),
+            [21, 22, 23, 24]
+        );
+        assert_eq!(
+            database_pids_under(listing, from, ""),
+            [20, 21, 22, 23, 24],
+            "no service listing"
+        );
+        assert_eq!(
+            database_pids_under("22\t\n", Path::new(r"C:\old\My Dev"), services),
+            [22]
+        );
     }
 
     #[test]
@@ -943,10 +1129,30 @@ mod tests {
     fn rollback_is_blocked_only_by_mysqld_from_either_install_or_an_unreadable_path() {
         let prod = Path::new(r"D:\xampp");
         let rollback = Path::new(r"D:\xampp-rollback");
-        let p = |path: &str| MysqldProcess { pid: 7, executable_path: path.into() };
-        assert_eq!(rollback_block_from(&[p(r"C:\Program Files\MariaDB 11\bin\mysqld.exe"), p(r"D:\work\isolated\mysql\bin\mysqld.exe")], prod, rollback), None);
-        assert!(rollback_block_from(&[p(r"D:\xampp\mysql\bin\mysqld.exe")], prod, rollback).is_some());
-        assert!(rollback_block_from(&[p(r"D:\xampp-rollback\mysql\bin\mysqld.exe")], prod, rollback).is_some());
+        let p = |path: &str| MysqldProcess {
+            pid: 7,
+            executable_path: path.into(),
+        };
+        assert_eq!(
+            rollback_block_from(
+                &[
+                    p(r"C:\Program Files\MariaDB 11\bin\mysqld.exe"),
+                    p(r"D:\work\isolated\mysql\bin\mysqld.exe")
+                ],
+                prod,
+                rollback
+            ),
+            None
+        );
+        assert!(
+            rollback_block_from(&[p(r"D:\xampp\mysql\bin\mysqld.exe")], prod, rollback).is_some()
+        );
+        assert!(rollback_block_from(
+            &[p(r"D:\xampp-rollback\mysql\bin\mysqld.exe")],
+            prod,
+            rollback
+        )
+        .is_some());
         assert!(rollback_block_from(&[p("")], prod, rollback).is_some());
     }
 
@@ -961,7 +1167,10 @@ mod tests {
 
     #[test]
     fn matches_case_insensitively() {
-        let services = vec![svc("MyApache", r#""D:\XAMPP\APACHE\BIN\HTTPD.EXE""#), svc("MyDB", r#""D:\XAMPP\MYSQL\BIN\MYSQLD.EXE""#)];
+        let services = vec![
+            svc("MyApache", r#""D:\XAMPP\APACHE\BIN\HTTPD.EXE""#),
+            svc("MyDB", r#""D:\XAMPP\MYSQL\BIN\MYSQLD.EXE""#),
+        ];
         let (apache, _) = resolve_services_from_list(&services, Path::new(r"d:\xampp")).unwrap();
         assert_eq!(apache, "MyApache");
     }
@@ -1004,8 +1213,14 @@ mod tests {
         write_manifest(
             &work_root,
             vec![
-                entry("XamppApache", r#""D:\xampp\apache\bin\httpd.exe" -k runservice"#),
-                entry("XamppMariaDB", r#""D:\xampp\mysql\bin\mysqld.exe" --defaults-file=..."#),
+                entry(
+                    "XamppApache",
+                    r#""D:\xampp\apache\bin\httpd.exe" -k runservice"#,
+                ),
+                entry(
+                    "XamppMariaDB",
+                    r#""D:\xampp\mysql\bin\mysqld.exe" --defaults-file=..."#,
+                ),
             ],
         );
         assert!(
@@ -1049,8 +1264,14 @@ mod tests {
         write_manifest(
             &work_root,
             vec![
-                entry("Apache2.4", r#""D:\xampp\apache\bin\httpd.exe" -k runservice"#),
-                entry("mysql", r#"D:\xampp\mysql\bin\mysqld.exe --defaults-file=..."#),
+                entry(
+                    "Apache2.4",
+                    r#""D:\xampp\apache\bin\httpd.exe" -k runservice"#,
+                ),
+                entry(
+                    "mysql",
+                    r#"D:\xampp\mysql\bin\mysqld.exe --defaults-file=..."#,
+                ),
             ],
         );
         assert!(service_backup_exists(&work_root));
@@ -1107,7 +1328,10 @@ mod tests {
         let starting = "SERVICE_NAME: mysql\r\n        STATE              : 2  START_PENDING\r\n";
         assert!(state_pending(stopping, false) && !state_pending(stopping, true));
         assert!(state_pending(starting, true) && !state_pending(starting, false));
-        assert!(!state_matches(stopping, false), "stop pending isn't stopped");
+        assert!(
+            !state_matches(stopping, false),
+            "stop pending isn't stopped"
+        );
         assert!(!state_pending(RUNNING_OUTPUT, false) && !state_pending(STOPPED_OUTPUT, true));
     }
 
@@ -1122,12 +1346,29 @@ mod tests {
         service_request_result("mysql", true, Some(0), "").unwrap();
         service_request_result("mysql", true, Some(1056), "already running").unwrap();
         service_request_result("mysql", false, Some(1062), "not started").unwrap();
-        let disabled = service_request_result("mysql", true, Some(1058), "[SC] StartService FAILED 1058").unwrap_err().to_string();
+        let disabled =
+            service_request_result("mysql", true, Some(1058), "[SC] StartService FAILED 1058")
+                .unwrap_err()
+                .to_string();
         assert!(disabled.contains("disabled"), "{disabled}");
-        let other = service_request_result("mysql", false, Some(1051), "[SC] ControlService FAILED 1051:\r\n dependent services").unwrap_err().to_string();
-        assert!(other.contains("1051") && other.contains("dependent services"), "{other}");
-        assert!(service_request_result("mysql", false, Some(1056), "").is_err(), "1056 is only fine for a start");
-        service_request_result("mysql", false, Some(1061), "cannot accept control messages").unwrap();
+        let other = service_request_result(
+            "mysql",
+            false,
+            Some(1051),
+            "[SC] ControlService FAILED 1051:\r\n dependent services",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            other.contains("1051") && other.contains("dependent services"),
+            "{other}"
+        );
+        assert!(
+            service_request_result("mysql", false, Some(1056), "").is_err(),
+            "1056 is only fine for a start"
+        );
+        service_request_result("mysql", false, Some(1061), "cannot accept control messages")
+            .unwrap();
     }
 
     #[test]

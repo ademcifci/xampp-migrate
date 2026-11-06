@@ -19,7 +19,6 @@ struct Release {
     php_versions: String,
 }
 
-
 pub(crate) fn warning(installed: &str, php: &PhpVersion) -> Option<String> {
     let metadata: Metadata = serde_json::from_str(include_str!("phpmyadmin-version.json")).ok()?;
     let parsed = PhpVersion::parse(installed);

@@ -9,16 +9,15 @@ use std::time::Duration;
 use crate::cutover::{
     build_plan, run_backup_services, run_gates_scoped, CutoverOptions, GateScope, DECISION_NO_GO,
 };
-use crate::rehearse::CheckStatus;
 use crate::cutover_wizard::assembly::{apply_htdocs_overlay, load_profile};
 use crate::cutover_wizard::lock::acquire_session_lock;
 use crate::cutover_wizard::safety::{
-    production_reads_allowed, production_writes_allowed, reads_blocked_error,
-    writes_blocked_error, ProductionAuthorization,
+    production_reads_allowed, production_writes_allowed, reads_blocked_error, writes_blocked_error,
+    ProductionAuthorization,
 };
 use crate::cutover_wizard::session::{
-    last_completed_at, CutoverWizardSession, StepOutcome, WizardStepId, record_step, save_session,
-    step_completed,
+    last_completed_at, record_step, save_session, step_completed, CutoverWizardSession,
+    StepOutcome, WizardStepId,
 };
 use crate::elevation::require_elevated;
 use crate::error::{MigrateError, Result};
@@ -29,6 +28,7 @@ use crate::jobs::{
 use crate::production_config::{
     ensure_production_configs, production_root_config_problems, write_production_configs,
 };
+use crate::rehearse::CheckStatus;
 use crate::services::wait_for_service_state;
 use crate::stage::staged_xampp_root;
 use crate::test_db::stop_test_database;
@@ -124,8 +124,11 @@ impl WizardContext {
 }
 
 fn services_for_step(root: &std::path::Path, live: bool) -> Result<(String, String)> {
-    if live { crate::services::resolve_production_services(root) }
-    else { Ok(("Apache2.4 (preview)".into(), "mysql (preview)".into())) }
+    if live {
+        crate::services::resolve_production_services(root)
+    } else {
+        Ok(("Apache2.4 (preview)".into(), "mysql (preview)".into()))
+    }
 }
 
 fn require_writes(writes_ok: bool, action: &str) -> Result<()> {
@@ -174,7 +177,12 @@ pub(crate) fn run_step_locked(
     step: WizardStepId,
     ctx: &WizardContext,
 ) -> Result<StepRunReport> {
-    if session.accepted_at.is_some() && matches!(step, WizardStepId::StopProductionServices | WizardStepId::PromoteTree) {
+    if session.accepted_at.is_some()
+        && matches!(
+            step,
+            WizardStepId::StopProductionServices | WizardStepId::PromoteTree
+        )
+    {
         return Err(MigrateError::GateBlocked("this wizard session was already accepted; initialize a fresh session before another maintenance window; nothing was stopped".into()));
     }
     require_preflight_gates(session, step)?;
@@ -266,10 +274,19 @@ pub(crate) fn run_step_locked(
     let report = match result {
         Ok(report) => report,
         Err(e) => {
-            let e = if matches!(step, WizardStepId::StopProductionServices | WizardStepId::ColdDbSnapshot | WizardStepId::PromoteTree | WizardStepId::ValidateProduction | WizardStepId::StartProductionServices)
-                && super::maintenance::pending(session).unwrap_or(true) {
+            let e = if matches!(
+                step,
+                WizardStepId::StopProductionServices
+                    | WizardStepId::ColdDbSnapshot
+                    | WizardStepId::PromoteTree
+                    | WizardStepId::ValidateProduction
+                    | WizardStepId::StartProductionServices
+            ) && super::maintenance::pending(session).unwrap_or(true)
+            {
                 MigrateError::GateBlocked(format!("{e}. Production services may be stopped. Use Start production again / Rollback production to restart the original install before promotion, or restore the previous tree after promotion; recovery remains pending until startup is confirmed"))
-            } else { e };
+            } else {
+                e
+            };
             // Best-effort: a failure to persist this record must not mask
             // the original error, and a failed step must not advance
             // current_step past itself (see record_step) so it can be
@@ -327,9 +344,7 @@ pub fn run_step_with_options(
     // just two writes landing at the same instant.
     let _lock = acquire_session_lock(&session.work_root)?;
     if let Some(current) = crate::cutover_wizard::session::load_session(&session.work_root) {
-        if current.created_at != session.created_at
-            || current.revision != session.revision
-        {
+        if current.created_at != session.created_at || current.revision != session.revision {
             return Err(MigrateError::GateBlocked(
                 "session changed while waiting; reload it before running a step".into(),
             ));
@@ -339,7 +354,11 @@ pub fn run_step_with_options(
     // Completing the wizard accepts the swapped-in install. The automatic
     // upgrade runs Complete itself and accepts only when it's finalized
     // (`accept_promoted_install`), so it isn't done here for it.
-    if step == WizardStepId::Complete && !report.dry_run && session.promote_live_completed && session.accepted_at.is_none() {
+    if step == WizardStepId::Complete
+        && !report.dry_run
+        && session.promote_live_completed
+        && session.accepted_at.is_none()
+    {
         session.accepted_at = Some(Utc::now());
         save_session(session)?;
     }
@@ -370,7 +389,9 @@ fn run_initialize(session: &mut CutoverWizardSession, writes_ok: bool) -> Result
         skipped: false,
         summary: format!("Session ready. {mode}."),
         dry_run: !session.production_writes_enabled,
-        report_path: Some(crate::cutover_wizard::session::session_path(&session.work_root)),
+        report_path: Some(crate::cutover_wizard::session::session_path(
+            &session.work_root,
+        )),
         planned_commands: vec![],
     })
 }
@@ -420,7 +441,10 @@ fn run_backup_services_step(session: &CutoverWizardSession) -> Result<StepRunRep
     Ok(StepRunReport {
         step: WizardStepId::BackupServices,
         skipped: false,
-        summary: format!("Backed up {} service(s) under work root", report.services.len()),
+        summary: format!(
+            "Backed up {} service(s) under work root",
+            report.services.len()
+        ),
         dry_run: false,
         report_path: Some(report.backup_dir),
         planned_commands: vec![],
@@ -435,7 +459,8 @@ fn run_stop_test_stack(session: &CutoverWizardSession) -> Result<StepRunReport> 
     Ok(StepRunReport {
         step: WizardStepId::StopTestStack,
         skipped: false,
-        summary: "Stopped the test site and the isolated test MariaDB (if they were running)".into(),
+        summary: "Stopped the test site and the isolated test MariaDB (if they were running)"
+            .into(),
         dry_run: false,
         report_path: None,
         planned_commands: vec![],
@@ -445,7 +470,9 @@ fn run_stop_test_stack(session: &CutoverWizardSession) -> Result<StepRunReport> 
 fn run_assembly_preview(session: &CutoverWizardSession) -> Result<StepRunReport> {
     let staged = staged_xampp_root(&session.work_root, &session.staged_version);
     if !staged.is_dir() {
-        return Err(MigrateError::Other("staged XAMPP not found; run stage first".into()));
+        return Err(MigrateError::Other(
+            "staged XAMPP not found; run stage first".into(),
+        ));
     }
     let preview = session
         .work_root
@@ -471,8 +498,14 @@ fn run_assembly_preview(session: &CutoverWizardSession) -> Result<StepRunReport>
     let mut carried_over = crate::config_diff::carry_over(&session.production_root, &preview)?;
     // This app's own Local HTTPS and Local domains setup, which the new
     // XAMPP's configs don't have.
-    carried_over.extend(crate::local_https::carry_into_preview(&session.production_root, &preview)?);
-    carried_over.extend(crate::local_sites::carry_into_preview(&session.production_root, &preview)?);
+    carried_over.extend(crate::local_https::carry_into_preview(
+        &session.production_root,
+        &preview,
+    )?);
+    carried_over.extend(crate::local_sites::carry_into_preview(
+        &session.production_root,
+        &preview,
+    )?);
     let profile = load_profile(&session.work_root)?;
     let overlay_log = apply_htdocs_overlay(&session.work_root, &preview)?;
     ensure_production_configs(&preview, &session.work_root)?;
@@ -481,8 +514,14 @@ fn run_assembly_preview(session: &CutoverWizardSession) -> Result<StepRunReport>
     crate::config_diff::save(&differences, &differences_path)?;
     // What the preview was built from; checked again before downtime.
     let fingerprint = crate::config_diff::production_fingerprint(&session.production_root)?;
-    crate::safety_io::atomic_write(&preview_fingerprint_path(session), &serde_json::to_vec_pretty(&fingerprint)?)?;
-    let manifest_path = session.work_root.join("cutover-wizard").join("promotion-preview-manifest.json");
+    crate::safety_io::atomic_write(
+        &preview_fingerprint_path(session),
+        &serde_json::to_vec_pretty(&fingerprint)?,
+    )?;
+    let manifest_path = session
+        .work_root
+        .join("cutover-wizard")
+        .join("promotion-preview-manifest.json");
     let (htdocs_max_depth, htdocs_max_files) = crate::file_inventory::htdocs_reconcile_limits();
     let prod_htdocs = session.production_root.join("htdocs");
     let htdocs_scan = crate::file_inventory::scan_htdocs_for_promote(
@@ -518,8 +557,7 @@ fn run_assembly_preview(session: &CutoverWizardSession) -> Result<StepRunReport>
         ),
         "near_limit" => format!(
             " Note: htdocs is near promote reconcile limits ({} files, depth {}).",
-            htdocs_scan.file_count,
-            htdocs_scan.max_depth_seen
+            htdocs_scan.file_count, htdocs_scan.max_depth_seen
         ),
         _ => String::new(),
     };
@@ -540,11 +578,17 @@ fn run_assembly_preview(session: &CutoverWizardSession) -> Result<StepRunReport>
 }
 
 fn config_differences_path(session: &CutoverWizardSession) -> PathBuf {
-    session.work_root.join("cutover-wizard").join("config-differences.json")
+    session
+        .work_root
+        .join("cutover-wizard")
+        .join("config-differences.json")
 }
 
 fn preview_fingerprint_path(session: &CutoverWizardSession) -> PathBuf {
-    session.work_root.join("cutover-wizard").join("preview-production-fingerprint.json")
+    session
+        .work_root
+        .join("cutover-wizard")
+        .join("preview-production-fingerprint.json")
 }
 
 /// Production must still be what Assembly preview was built from: a config
@@ -554,11 +598,17 @@ fn preview_fingerprint_path(session: &CutoverWizardSession) -> PathBuf {
 pub(crate) fn ensure_production_matches_preview(session: &CutoverWizardSession) -> Result<()> {
     let path = preview_fingerprint_path(session);
     let raw = std::fs::read(&path).map_err(|_| {
-        MigrateError::GateBlocked("the preview doesn't record what it was built from; run Assembly preview again".into())
+        MigrateError::GateBlocked(
+            "the preview doesn't record what it was built from; run Assembly preview again".into(),
+        )
     })?;
-    let recorded: std::collections::BTreeMap<String, String> = serde_json::from_slice(&raw).map_err(|_| {
-        MigrateError::GateBlocked(format!("{} is damaged; run Assembly preview again", path.display()))
-    })?;
+    let recorded: std::collections::BTreeMap<String, String> = serde_json::from_slice(&raw)
+        .map_err(|_| {
+            MigrateError::GateBlocked(format!(
+                "{} is damaged; run Assembly preview again",
+                path.display()
+            ))
+        })?;
     let changed = crate::config_diff::production_drift(&session.production_root, &recorded)?;
     if changed.is_empty() {
         return Ok(());
@@ -608,7 +658,10 @@ fn config_review_is_current(session: &CutoverWizardSession) -> bool {
 }
 
 fn health_baseline_path(session: &CutoverWizardSession) -> PathBuf {
-    session.work_root.join("cutover-wizard").join("health-baseline.json")
+    session
+        .work_root
+        .join("cutover-wizard")
+        .join("health-baseline.json")
 }
 
 fn run_capture_health_baseline(
@@ -644,13 +697,20 @@ fn run_capture_health_baseline(
     let mut summary = format!(
         "Baseline: {ok} of {} URL(s) answering 2xx/3xx; MariaDB {}",
         snapshot.http.len(),
-        if snapshot.db.responding { "responding" } else { "not responding" }
+        if snapshot.db.responding {
+            "responding"
+        } else {
+            "not responding"
+        }
     );
     if !snapshot.apache_listen_endpoints.is_empty() {
         summary.push_str(&format!(
             "; Apache Listen: {}; MariaDB probe: {}",
             snapshot.apache_listen_endpoints.join(", "),
-            snapshot.mariadb_endpoint_note.as_deref().unwrap_or("unknown")
+            snapshot
+                .mariadb_endpoint_note
+                .as_deref()
+                .unwrap_or("unknown")
         ));
     }
     if snapshot.weak_http_baseline {
@@ -690,7 +750,9 @@ fn run_health_check(
             summary: "Skipped: Start production services did not run live in this session".into(),
             dry_run: true,
             report_path: None,
-            planned_commands: vec!["compare production HTTP/MariaDB against health-baseline.json".into()],
+            planned_commands: vec![
+                "compare production HTTP/MariaDB against health-baseline.json".into(),
+            ],
         });
     }
     if dry_run_reads {
@@ -727,7 +789,10 @@ fn run_health_check(
         std::thread::sleep(HEALTH_CHECK_RETRY_DELAY);
         attempt += 1;
     };
-    let path = session.work_root.join("cutover-wizard").join("health-check.json");
+    let path = session
+        .work_root
+        .join("cutover-wizard")
+        .join("health-check.json");
     crate::health::save(&current, &path)?;
     let http_only = crate::health::regressions_db(&baseline, &current).is_empty();
     if !regressions.is_empty() {
@@ -741,7 +806,9 @@ fn run_health_check(
             ),
         });
     }
-    if let Some(message) = crate::health::weak_baseline_post_cutover_failures(&baseline, &current, &session.work_root) {
+    if let Some(message) =
+        crate::health::weak_baseline_post_cutover_failures(&baseline, &current, &session.work_root)
+    {
         return Err(MigrateError::HealthCheckFailed { http_only, message });
     }
     Ok(StepRunReport {
@@ -751,7 +818,11 @@ fn run_health_check(
             "No regressions: {} of {} URL(s) answering, MariaDB {}",
             current.responding_urls(),
             current.http.len(),
-            if current.db.responding { "responding" } else { "not responding (was not responding before either)" }
+            if current.db.responding {
+                "responding"
+            } else {
+                "not responding (was not responding before either)"
+            }
         ),
         dry_run: false,
         report_path: Some(path),
@@ -796,7 +867,9 @@ fn run_stop_production(
         Duration::from_secs(5),
         Duration::from_secs(45),
     )?;
-    if let Some(reason) = crate::services::production_tree_block_reason(&session.production_root, false) {
+    if let Some(reason) =
+        crate::services::production_tree_block_reason(&session.production_root, false)
+    {
         return Err(MigrateError::GateBlocked(reason));
     }
     Ok(StepRunReport {
@@ -969,7 +1042,9 @@ fn run_promote_tree(
         ));
     }
     if let Some(reason) = weak_baseline_blocker(session) {
-        return Err(MigrateError::GateBlocked(format!("{reason} before promoting")));
+        return Err(MigrateError::GateBlocked(format!(
+            "{reason} before promoting"
+        )));
     }
     let snapshot_attempt_failed = session
         .history
@@ -1080,7 +1155,9 @@ fn run_promote_tree(
         &session.work_root,
         &session.production_root,
     )?;
-    if let Some(reason) = crate::services::production_tree_block_reason(&session.production_root, false) {
+    if let Some(reason) =
+        crate::services::production_tree_block_reason(&session.production_root, false)
+    {
         return Err(MigrateError::GateBlocked(reason));
     }
     let last_stop = last_completed_at(session, WizardStepId::StopProductionServices);
@@ -1089,7 +1166,8 @@ fn run_promote_tree(
         return Err(MigrateError::GateBlocked(
             "production was stopped again after the cold DB snapshot was taken in this \
              session; re-run Cold DB snapshot so it reflects the current maintenance \
-             window".into(),
+             window"
+                .into(),
         ));
     }
     let dir = crate::backup::resolve_latest_backup_migrate(
@@ -1114,7 +1192,9 @@ fn run_promote_tree(
     // Checked now, not just at preparation: the old install stays on this
     // drive as the rollback copy while the new tree and data are copied in.
     crate::jobs::report_progress("Checking free space for the new install");
-    let needed = crate::disk::dir_size(&preview) + crate::disk::dir_size(&db_snapshot) + PROMOTE_FREE_SPACE_MARGIN;
+    let needed = crate::disk::dir_size(&preview)
+        + crate::disk::dir_size(&db_snapshot)
+        + PROMOTE_FREE_SPACE_MARGIN;
     // Free space that can't be read refuses too: running out after the
     // rename leaves production half-copied.
     match crate::disk::free_space(prod) {
@@ -1163,7 +1243,9 @@ fn promote_after_rename(
     })?;
     // Retried while antivirus or the indexer briefly holds a handle, as the
     // rollback renames are; each attempt is all-or-nothing.
-    if let Err(e) = crate::component_swap::rename_with_retry(&prod, &session.rollback_root, RENAME_TIMEOUT) {
+    if let Err(e) =
+        crate::component_swap::rename_with_retry(&prod, &session.rollback_root, RENAME_TIMEOUT)
+    {
         // rename is all-or-nothing: production is untouched.
         let _ = std::fs::remove_file(promote_incomplete_marker_path(session));
         return Err(MigrateError::GateBlocked(format!(
@@ -1174,7 +1256,11 @@ fn promote_after_rename(
     }
     session.promote_live_completed = true;
     save_session(session).map_err(|e| {
-        incomplete_error(session, "saving the wizard session after the production rename", e.to_string())
+        incomplete_error(
+            session,
+            "saving the wizard session after the production rename",
+            e.to_string(),
+        )
     })?;
     let log = session
         .work_root
@@ -1193,7 +1279,12 @@ fn promote_after_rename(
         .join("promote-to-production-db-robocopy.log");
     mirror_or_incomplete(
         session,
-        robocopy_mirror_scoped(db_snapshot, &prod.join("mysql").join("data"), &db_log, Some(work)),
+        robocopy_mirror_scoped(
+            db_snapshot,
+            &prod.join("mysql").join("data"),
+            &db_log,
+            Some(work),
+        ),
         "restore mysql/data from cold snapshot",
     )?;
     crate::component_swap::remove_file_with_retry(
@@ -1201,7 +1292,12 @@ fn promote_after_rename(
         crate::component_swap::FILE_LOCK_TIMEOUT,
     )?;
     let snapshot_age = snapshot_newest_mtime(db_snapshot)
-        .map(|t| format!("{}", chrono::DateTime::<Utc>::from(t).format("%Y-%m-%d %H:%M:%S UTC")))
+        .map(|t| {
+            format!(
+                "{}",
+                chrono::DateTime::<Utc>::from(t).format("%Y-%m-%d %H:%M:%S UTC")
+            )
+        })
         .unwrap_or_else(|| "unknown".into());
     Ok(StepRunReport {
         step: WizardStepId::PromoteTree,
@@ -1258,32 +1354,48 @@ pub fn recovery_pending(session: &CutoverWizardSession) -> Result<bool> {
     match std::fs::read(&marker) {
         Ok(bytes) => {
             let value: serde_json::Value = serde_json::from_slice(&bytes)?;
-            let recorded: CutoverWizardSession = serde_json::from_value(value.get("session").cloned().unwrap_or_default())?;
+            let recorded: CutoverWizardSession =
+                serde_json::from_value(value.get("session").cloned().unwrap_or_default())?;
             if value.get("schema_version").and_then(|v| v.as_u64()) != Some(1)
                 || recorded.created_at != session.created_at
-                || recorded.production_root != session.production_root {
-                return Err(MigrateError::GateBlocked("promotion recovery marker does not match this session".into()));
+                || recorded.production_root != session.production_root
+            {
+                return Err(MigrateError::GateBlocked(
+                    "promotion recovery marker does not match this session".into(),
+                ));
             }
-            if !marker_is_stale(session) { return Ok(true); }
+            if !marker_is_stale(session) {
+                return Ok(true);
+            }
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(e.into()),
     }
-    let path = session.work_root.join("cutover-wizard/rollback-recovery.json");
+    let path = session
+        .work_root
+        .join("cutover-wizard/rollback-recovery.json");
     match std::fs::read(&path) {
         Ok(bytes) => {
             let journal: RestoreJournal = serde_json::from_slice(&bytes).map_err(|_| {
                 MigrateError::GateBlocked("rollback recovery journal is unreadable; recover it before changing this installation".into())
             })?;
             if journal.schema_version != 1 {
-                return Err(MigrateError::GateBlocked("unsupported rollback recovery journal".into()));
+                return Err(MigrateError::GateBlocked(
+                    "unsupported rollback recovery journal".into(),
+                ));
             }
-            if !journal.restored || (journal.session.created_at == session.created_at && !journal.services_restarted(session)) { return Ok(true); }
+            if !journal.restored
+                || (journal.session.created_at == session.created_at
+                    && !journal.services_restarted(session))
+            {
+                return Ok(true);
+            }
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(e.into()),
     }
-    Ok(super::maintenance::pending(session)? || (session.accepted_at.is_none() && promote_changed_production(session)))
+    Ok(super::maintenance::pending(session)?
+        || (session.accepted_at.is_none() && promote_changed_production(session)))
 }
 
 pub fn production_stop_pending(session: &CutoverWizardSession) -> Result<bool> {
@@ -1340,7 +1452,11 @@ fn write_promote_incomplete_marker(
         "action_required": "Production has been renamed to the rollback path but not fully \
             repopulated. Do not start production services. Run RollbackProduction now.",
     });
-    crate::safety_io::atomic_write(&path, serde_json::to_string_pretty(&marker).ok()?.as_bytes()).ok()?;
+    crate::safety_io::atomic_write(
+        &path,
+        serde_json::to_string_pretty(&marker).ok()?.as_bytes(),
+    )
+    .ok()?;
     Some(path)
 }
 
@@ -1395,32 +1511,53 @@ struct SnapshotCompletion {
 }
 
 fn snapshot_completion_path(session: &CutoverWizardSession) -> PathBuf {
-    session.work_root.join("cutover-wizard").join("snapshot-complete.json")
+    session
+        .work_root
+        .join("cutover-wizard")
+        .join("snapshot-complete.json")
 }
 
 fn require_current_snapshot(session: &CutoverWizardSession) -> Result<()> {
-    if needs_upgrade_shutdown(session) { require_shutdown_proof(session)?; }
-    if !step_completed(session, WizardStepId::ColdDbSnapshot) {
-        return Err(MigrateError::GateBlocked("Cold DB snapshot must complete live in this session before promote".into()));
+    if needs_upgrade_shutdown(session) {
+        require_shutdown_proof(session)?;
     }
-    let raw = std::fs::read(snapshot_completion_path(session)).map_err(|_| MigrateError::GateBlocked("snapshot has no completion record; take a fresh Cold DB snapshot".into()))?;
+    if !step_completed(session, WizardStepId::ColdDbSnapshot) {
+        return Err(MigrateError::GateBlocked(
+            "Cold DB snapshot must complete live in this session before promote".into(),
+        ));
+    }
+    let raw = std::fs::read(snapshot_completion_path(session)).map_err(|_| {
+        MigrateError::GateBlocked(
+            "snapshot has no completion record; take a fresh Cold DB snapshot".into(),
+        )
+    })?;
     let completion: SnapshotCompletion = serde_json::from_slice(&raw)?;
     if completion.inventory.schema_version != 1 {
         return Err(MigrateError::GateBlocked("this cold snapshot has no complete content inventory; take a fresh Cold DB snapshot before promoting".into()));
     }
-    if completion.schema_version != 1 || completion.session_created_at != session.created_at
-        || Some(completion.stopped_at) != last_completed_at(session, WizardStepId::StopProductionServices)
-        || completion.production_root != crate::safety_io::normalized(&session.production_root)? {
-        return Err(MigrateError::GateBlocked("cold snapshot belongs to another session, source, or maintenance window".into()));
+    if completion.schema_version != 1
+        || completion.session_created_at != session.created_at
+        || Some(completion.stopped_at)
+            != last_completed_at(session, WizardStepId::StopProductionServices)
+        || completion.production_root != crate::safety_io::normalized(&session.production_root)?
+    {
+        return Err(MigrateError::GateBlocked(
+            "cold snapshot belongs to another session, source, or maintenance window".into(),
+        ));
     }
-    completion.inventory.verify(&session.work_root.join("mysql-data-recovery"))?;
+    completion
+        .inventory
+        .verify(&session.work_root.join("mysql-data-recovery"))?;
     completion.inventory.verify(&session.production_root.join("mysql/data")).map_err(|e| {
         MigrateError::GateBlocked(format!("production data changed since the cold snapshot ({e}); promote refused to preserve newer writes. Start a new maintenance window and take a fresh Cold DB snapshot"))
     })?;
     Ok(())
 }
 
-fn missing_htdocs_entries(prod_htdocs: &std::path::Path, preview_htdocs: &std::path::Path) -> Vec<String> {
+fn missing_htdocs_entries(
+    prod_htdocs: &std::path::Path,
+    preview_htdocs: &std::path::Path,
+) -> Vec<String> {
     let list_entries = |p: &std::path::Path| -> std::collections::BTreeSet<String> {
         std::fs::read_dir(p)
             .map(|it| {
@@ -1433,9 +1570,14 @@ fn missing_htdocs_entries(prod_htdocs: &std::path::Path, preview_htdocs: &std::p
     // Windows names don't differ by case: `Site` renamed from `site` after
     // the backup is the same folder (robocopy /MIR keeps the old case).
     let prod_entries = list_entries(prod_htdocs);
-    let preview_entries: std::collections::BTreeSet<String> =
-        list_entries(preview_htdocs).iter().map(|e| e.to_lowercase()).collect();
-    prod_entries.into_iter().filter(|e| !preview_entries.contains(&e.to_lowercase())).collect()
+    let preview_entries: std::collections::BTreeSet<String> = list_entries(preview_htdocs)
+        .iter()
+        .map(|e| e.to_lowercase())
+        .collect();
+    prod_entries
+        .into_iter()
+        .filter(|e| !preview_entries.contains(&e.to_lowercase()))
+        .collect()
 }
 
 fn snapshot_newest_mtime(dir: &std::path::Path) -> Option<std::time::SystemTime> {
@@ -1455,13 +1597,11 @@ fn run_cold_db_snapshot(
 ) -> Result<StepRunReport> {
     let source = session.production_root.join("mysql").join("data");
     let dest = session.work_root.join("mysql-data-recovery");
-    let planned = vec![
-        format!(
-            "robocopy {} {} (requires MariaDB stopped)",
-            source.display(),
-            dest.display()
-        ),
-    ];
+    let planned = vec![format!(
+        "robocopy {} {} (requires MariaDB stopped)",
+        source.display(),
+        dest.display()
+    )];
     if dry_run_reads {
         return Ok(StepRunReport {
             step: WizardStepId::ColdDbSnapshot,
@@ -1473,12 +1613,18 @@ fn run_cold_db_snapshot(
         });
     }
     require_reads(reads_ok, "Cold DB snapshot")?;
-    if let Some(problem) = crate::mariadb_update::inventory::external_tablespace_blocker(&session.production_root) {
+    if let Some(problem) =
+        crate::mariadb_update::inventory::external_tablespace_blocker(&session.production_root)
+    {
         return Err(MigrateError::GateBlocked(problem));
     }
-    if needs_upgrade_shutdown(session) { require_shutdown_proof(session)?; }
+    if needs_upgrade_shutdown(session) {
+        require_shutdown_proof(session)?;
+    }
     let completion_path = snapshot_completion_path(session);
-    if completion_path.exists() { std::fs::remove_file(&completion_path)?; }
+    if completion_path.exists() {
+        std::fs::remove_file(&completion_path)?;
+    }
     if !step_completed(session, WizardStepId::StopProductionServices) {
         return Err(MigrateError::GateBlocked(
             "StopProductionServices has not completed in this session; run it (live, not dry-run) before Cold DB snapshot".into(),
@@ -1509,8 +1655,16 @@ fn run_cold_db_snapshot(
         production_root: crate::safety_io::normalized(&session.production_root)?,
         inventory: crate::file_inventory::FileInventory::capture(&dest)?,
     };
-    if completion.inventory.files.is_empty() && completion.inventory.total_file_count == 0 { return Err(MigrateError::GateBlocked("cold snapshot contains no files".into())); }
-    completion.inventory.verify(&source).map_err(|e| MigrateError::GateBlocked(format!("production changed during the cold snapshot ({e}); no completion record was saved")))?;
+    if completion.inventory.files.is_empty() && completion.inventory.total_file_count == 0 {
+        return Err(MigrateError::GateBlocked(
+            "cold snapshot contains no files".into(),
+        ));
+    }
+    completion.inventory.verify(&source).map_err(|e| {
+        MigrateError::GateBlocked(format!(
+            "production changed during the cold snapshot ({e}); no completion record was saved"
+        ))
+    })?;
     crate::safety_io::atomic_write(&completion_path, &serde_json::to_vec_pretty(&completion)?)?;
     Ok(StepRunReport {
         step: WizardStepId::ColdDbSnapshot,
@@ -1531,15 +1685,15 @@ fn run_validate_production(
     reads_ok: bool,
 ) -> Result<StepRunReport> {
     let httpd = session.production_root.join("apache\\bin\\httpd.exe");
-    let conf = session
-        .production_root
-        .join("apache\\conf\\httpd.conf");
+    let conf = session.production_root.join("apache\\conf\\httpd.conf");
     let cmd = format!("{} -t -f {}", httpd.display(), conf.display());
     if dry_run_reads {
         return Ok(StepRunReport {
             step: WizardStepId::ValidateProduction,
             skipped: false,
-            summary: "Dry run: would run httpd -t on production (enable readonly access to execute)".into(),
+            summary:
+                "Dry run: would run httpd -t on production (enable readonly access to execute)"
+                    .into(),
             dry_run: true,
             report_path: None,
             planned_commands: vec![cmd],
@@ -1547,7 +1701,9 @@ fn run_validate_production(
     }
     require_reads(reads_ok, "Production httpd -t validation")?;
     if !httpd.is_file() {
-        return Err(MigrateError::Other("httpd.exe not found under production root".into()));
+        return Err(MigrateError::Other(
+            "httpd.exe not found under production root".into(),
+        ));
     }
     let output = crate::platform::command(&httpd)
         .args(["-t", "-f", &conf.to_string_lossy()])
@@ -1559,8 +1715,7 @@ fn run_validate_production(
     if !ok {
         return Err(MigrateError::GateBlocked(format!(
             "httpd -t failed: {}{}",
-            stdout,
-            stderr
+            stdout, stderr
         )));
     }
     // httpd -t only proves the syntax is valid; a config still pointed at
@@ -1575,7 +1730,9 @@ fn run_validate_production(
     Ok(StepRunReport {
         step: WizardStepId::ValidateProduction,
         skipped: false,
-        summary: "httpd -t passed and configs point at the production root and ports (read-only check)".into(),
+        summary:
+            "httpd -t passed and configs point at the production root and ports (read-only check)"
+                .into(),
         dry_run: false,
         report_path: None,
         planned_commands: vec![cmd],
@@ -1593,11 +1750,12 @@ pub(crate) fn restart_original_production(session: &mut CutoverWizardSession) ->
     }
     let all = crate::discover::list_services_via_sc()?;
     let names = crate::services::resolve_services_from_list(&all, &session.production_root)?;
-    let legacy = super::maintenance::restart_original_with(session, &names, &all, |name, timeout| {
-        crate::jobs::report_progress(&format!("Restarting original production service {name}"));
-        run_sc(&["start", name])?;
-        wait_for_service_state(name, true, timeout)
-    })?;
+    let legacy =
+        super::maintenance::restart_original_with(session, &names, &all, |name, timeout| {
+            crate::jobs::report_progress(&format!("Restarting original production service {name}"));
+            run_sc(&["start", name])?;
+            wait_for_service_state(name, true, timeout)
+        })?;
     Ok(if legacy {
         "Both original production services were started (this session didn't record which were running before the stop).".into()
     } else {
@@ -1620,11 +1778,14 @@ fn run_rollback_production(
         require_elevated("Restarting original production services")?;
         let all = crate::discover::list_services_via_sc()?;
         let names = crate::services::resolve_services_from_list(&all, &session.production_root)?;
-        let legacy = super::maintenance::restart_original_with(session, &names, &all, |name, timeout| {
-            crate::jobs::report_progress(&format!("Restarting original production service {name}"));
-            run_sc(&["start", name])?;
-            wait_for_service_state(name, true, timeout)
-        })?;
+        let legacy =
+            super::maintenance::restart_original_with(session, &names, &all, |name, timeout| {
+                crate::jobs::report_progress(&format!(
+                    "Restarting original production service {name}"
+                ));
+                run_sc(&["start", name])?;
+                wait_for_service_state(name, true, timeout)
+            })?;
         let restored = if legacy {
             "Both original production services were started. This older session did not record which services were running before its stop."
         } else {
@@ -1731,7 +1892,10 @@ fn run_rollback_with(
     // window (deliberately, or disabled) stay stopped.
     let running_before = super::maintenance::originally_running(session)?;
     for name in [mysql.as_str(), apache.as_str()] {
-        if running_before.as_ref().is_some_and(|running| !running.iter().any(|r| r == name)) {
+        if running_before
+            .as_ref()
+            .is_some_and(|running| !running.iter().any(|r| r == name))
+        {
             continue;
         }
         if let Err(e) = service("start", name, START_SERVICE_TIMEOUT) {
@@ -1756,14 +1920,19 @@ fn run_rollback_with(
     crate::safety_io::atomic_write(&path, &serde_json::to_vec_pretty(&journal)?)?;
     // A promote that never finished never served the displaced tree: it
     // holds no newer site data and is only a (possibly partial) copy.
-    let never_served = !session.promote_live_completed || promote_incomplete_marker_path(session).exists();
+    let never_served =
+        !session.promote_live_completed || promote_incomplete_marker_path(session).exists();
     session.promote_live_completed = false;
     super::maintenance::finish(session)?;
     super::maintenance::invalidate_window(session)?;
     if promote_incomplete_marker_path(session).exists() {
         std::fs::remove_file(promote_incomplete_marker_path(session))?;
     }
-    let notes = rollback_notes(never_served, &displaced, crate::disk::free_space(&session.production_root));
+    let notes = rollback_notes(
+        never_served,
+        &displaced,
+        crate::disk::free_space(&session.production_root),
+    );
     Ok(StepRunReport {
         step: WizardStepId::RollbackProduction,
         skipped: false,
@@ -1819,8 +1988,14 @@ pub fn rollback_restart_pending(session: &CutoverWizardSession) -> Result<bool> 
 /// production is the old install again. Read from the wizard's own records,
 /// so a rollback run in Advanced mode (or one whose automatic run state was
 /// never saved) is seen by the automatic upgrade too.
-pub fn production_rolled_back(work_root: &std::path::Path, production_root: &std::path::Path, rollback_root: &std::path::Path) -> bool {
-    let Some(session) = super::session::load_session(work_root) else { return false };
+pub fn production_rolled_back(
+    work_root: &std::path::Path,
+    production_root: &std::path::Path,
+    rollback_root: &std::path::Path,
+) -> bool {
+    let Some(session) = super::session::load_session(work_root) else {
+        return false;
+    };
     if session.production_root != production_root || session.rollback_root != rollback_root {
         return false;
     }
@@ -1840,11 +2015,15 @@ pub fn production_rolled_back(work_root: &std::path::Path, production_root: &std
 pub fn rolled_back_displaced(work_root: &std::path::Path) -> Option<(PathBuf, PathBuf)> {
     let raw = std::fs::read(work_root.join("cutover-wizard/rollback-recovery.json")).ok()?;
     let journal: RestoreJournal = serde_json::from_slice(&raw).ok()?;
-    journal.restored.then_some((journal.displaced, journal.session.production_root))
+    journal
+        .restored
+        .then_some((journal.displaced, journal.session.production_root))
 }
 
 fn restore_rollback_files(session: &CutoverWizardSession) -> Result<PathBuf> {
-    let path = session.work_root.join("cutover-wizard/rollback-recovery.json");
+    let path = session
+        .work_root
+        .join("cutover-wizard/rollback-recovery.json");
     let previous = std::fs::read(&path)
         .ok()
         .and_then(|raw| serde_json::from_slice::<RestoreJournal>(&raw).ok())
@@ -1854,22 +2033,36 @@ fn restore_rollback_files(session: &CutoverWizardSession) -> Result<PathBuf> {
         // was saved). Otherwise the journal is from an earlier promote in this
         // session, whose displaced tree is kept: start a new one.
         if !session.rollback_root.exists()
-            && crate::safety_io::directory_id(&session.production_root).ok().as_ref() == Some(&done.original_directory_id)
+            && crate::safety_io::directory_id(&session.production_root)
+                .ok()
+                .as_ref()
+                == Some(&done.original_directory_id)
         {
             return Ok(done.displaced.clone());
         }
     }
     let mut journal = if let Some(journal) = previous.filter(|j| !j.restored) {
-        if journal.schema_version != 1 || journal.session.production_root != session.production_root || journal.session.rollback_root != session.rollback_root {
-            return Err(MigrateError::GateBlocked("rollback journal does not match this session".into()));
+        if journal.schema_version != 1
+            || journal.session.production_root != session.production_root
+            || journal.session.rollback_root != session.rollback_root
+        {
+            return Err(MigrateError::GateBlocked(
+                "rollback journal does not match this session".into(),
+            ));
         }
         journal
     } else {
         RestoreJournal {
             schema_version: 1,
             session: session.clone(),
-            displaced: session.production_root.parent().ok_or_else(|| MigrateError::GateBlocked("production has no parent".into()))?
-                .join(format!("xampp-displaced-promoted-{:016x}", rand::random::<u64>())),
+            displaced: session
+                .production_root
+                .parent()
+                .ok_or_else(|| MigrateError::GateBlocked("production has no parent".into()))?
+                .join(format!(
+                    "xampp-displaced-promoted-{:016x}",
+                    rand::random::<u64>()
+                )),
             original_directory_id: crate::safety_io::directory_id(&session.rollback_root)?,
             restored: false,
             services_restarted: Some(false),
@@ -1877,22 +2070,41 @@ fn restore_rollback_files(session: &CutoverWizardSession) -> Result<PathBuf> {
     };
     if !crate::disk::same_drive(&journal.displaced, &session.production_root)
         || journal.displaced.parent() != session.production_root.parent()
-        || journal.displaced == session.production_root || journal.displaced == session.rollback_root {
-        return Err(MigrateError::GateBlocked("unsafe rollback displacement destination".into()));
+        || journal.displaced == session.production_root
+        || journal.displaced == session.rollback_root
+    {
+        return Err(MigrateError::GateBlocked(
+            "unsafe rollback displacement destination".into(),
+        ));
     }
     crate::safety_io::atomic_write(&path, &serde_json::to_vec_pretty(&journal)?)?;
     if session.rollback_root.exists() {
-        if crate::safety_io::directory_id(&session.rollback_root)? != journal.original_directory_id {
-            return Err(MigrateError::GateBlocked("rollback source identity changed".into()));
+        if crate::safety_io::directory_id(&session.rollback_root)? != journal.original_directory_id
+        {
+            return Err(MigrateError::GateBlocked(
+                "rollback source identity changed".into(),
+            ));
         }
         if session.production_root.exists() {
-            if journal.displaced.exists() { return Err(MigrateError::GateBlocked("both production and displaced trees exist; inspect rollback journal before retrying".into())); }
-            crate::component_swap::rename_with_retry(&session.production_root, &journal.displaced, RENAME_TIMEOUT)?;
+            if journal.displaced.exists() {
+                return Err(MigrateError::GateBlocked("both production and displaced trees exist; inspect rollback journal before retrying".into()));
+            }
+            crate::component_swap::rename_with_retry(
+                &session.production_root,
+                &journal.displaced,
+                RENAME_TIMEOUT,
+            )?;
         }
-        crate::component_swap::rename_with_retry(&session.rollback_root, &session.production_root, RENAME_TIMEOUT)?;
+        crate::component_swap::rename_with_retry(
+            &session.rollback_root,
+            &session.production_root,
+            RENAME_TIMEOUT,
+        )?;
     }
     if crate::safety_io::directory_id(&session.production_root)? != journal.original_directory_id {
-        return Err(MigrateError::GateBlocked("restored production identity could not be established".into()));
+        return Err(MigrateError::GateBlocked(
+            "restored production identity could not be established".into(),
+        ));
     }
     journal.restored = true;
     crate::safety_io::atomic_write(&path, &serde_json::to_vec_pretty(&journal)?)?;
@@ -1902,42 +2114,75 @@ fn restore_rollback_files(session: &CutoverWizardSession) -> Result<PathBuf> {
 /// What would fail later in the window, checked before anything stops so
 /// the downtime isn't wasted.
 fn check_before_stop(session: &CutoverWizardSession, ctx: &WizardContext) -> Result<()> {
-    crate::jobs::report_progress("Checking read access, disk space, rollback volume and backup before stopping production");
+    crate::jobs::report_progress(
+        "Checking read access, disk space, rollback volume and backup before stopping production",
+    );
     let (_, reads_ok) = ctx.resolve_access(session);
-    check_before_stop_resources(session, reads_ok, crate::disk::free_space(&session.work_root))
-        .map_err(|e| MigrateError::GateBlocked(format!("{e}; nothing was stopped")))?;
+    check_before_stop_resources(
+        session,
+        reads_ok,
+        crate::disk::free_space(&session.work_root),
+    )
+    .map_err(|e| MigrateError::GateBlocked(format!("{e}; nothing was stopped")))?;
     ensure_production_matches_preview(session)
         .map_err(|e| MigrateError::GateBlocked(format!("{e}; nothing was stopped")))?;
     if let Some(reason) = weak_baseline_blocker(session) {
-        return Err(MigrateError::GateBlocked(format!("{reason}. Nothing was stopped")));
+        return Err(MigrateError::GateBlocked(format!(
+            "{reason}. Nothing was stopped"
+        )));
     }
-    let preview = session.work_root.join("cutover-wizard/promotion-preview").join(&session.staged_version);
+    let preview = session
+        .work_root
+        .join("cutover-wizard/promotion-preview")
+        .join(&session.staged_version);
     if let Some(reason) = port_mismatch(&session.production_root, &preview) {
-        return Err(MigrateError::GateBlocked(format!("{reason}. Nothing was stopped")));
+        return Err(MigrateError::GateBlocked(format!(
+            "{reason}. Nothing was stopped"
+        )));
     }
-    crate::disk::require_free_space(&session.production_root, promote_copy_bytes_before_stop(session)?, "the promoted install and database copy")?;
-    if let Some(reason) = crate::services::production_tree_block_reason(&session.production_root, true) {
+    crate::disk::require_free_space(
+        &session.production_root,
+        promote_copy_bytes_before_stop(session)?,
+        "the promoted install and database copy",
+    )?;
+    if let Some(reason) =
+        crate::services::production_tree_block_reason(&session.production_root, true)
+    {
         return Err(MigrateError::GateBlocked(reason));
     }
     // A rehearsal server left by a crashed MariaDB preparation runs
     // production's mysqld.exe, which the check below allows.
-    crate::mariadb_update::prepare::stop_leftover_rehearsals(&session.production_root, &session.work_root)
-        .map_err(|e| MigrateError::GateBlocked(format!("{e}; nothing was stopped")))?;
-    if let Some(reason) = crate::services::cutover_pre_stop_database_block_reason(&session.work_root, &session.production_root) {
-        return Err(MigrateError::GateBlocked(format!("{reason}; nothing was stopped")));
+    crate::mariadb_update::prepare::stop_leftover_rehearsals(
+        &session.production_root,
+        &session.work_root,
+    )
+    .map_err(|e| MigrateError::GateBlocked(format!("{e}; nothing was stopped")))?;
+    if let Some(reason) = crate::services::cutover_pre_stop_database_block_reason(
+        &session.work_root,
+        &session.production_root,
+    ) {
+        return Err(MigrateError::GateBlocked(format!(
+            "{reason}; nothing was stopped"
+        )));
     }
     // Promote would refuse this with the sites already down.
     if let Some(reason) = crate::cutover::htdocs_limit_blocker(&session.production_root) {
-        return Err(MigrateError::GateBlocked(format!("{reason}. Nothing was stopped.")));
+        return Err(MigrateError::GateBlocked(format!(
+            "{reason}. Nothing was stopped."
+        )));
     }
     // Checked at preparation too, but production may have changed since:
     // the snapshot and promote copy only mysql\data and refuse links, after
     // the stop.
     let layout = crate::cutover::production_datadir_blocker(&session.production_root)
         .or_else(|| crate::cutover::production_link_blocker(&session.production_root))
-        .or_else(|| crate::mariadb_update::inventory::external_tablespace_blocker(&session.production_root));
+        .or_else(|| {
+            crate::mariadb_update::inventory::external_tablespace_blocker(&session.production_root)
+        });
     if let Some(reason) = layout {
-        return Err(MigrateError::GateBlocked(format!("{reason} Nothing was stopped.")));
+        return Err(MigrateError::GateBlocked(format!(
+            "{reason} Nothing was stopped."
+        )));
     }
     check_upgrade_login(session, ctx.db_password().as_deref())
 }
@@ -1972,9 +2217,15 @@ fn rollback_notes(never_served: bool, displaced: &std::path::Path, free: Option<
 /// (Apache on 8080 because IIS has 80, MariaDB on 3307) isn't supported by
 /// this mode, so it's refused before downtime rather than discovered as a
 /// failed start or a site-check regression after the swap.
-pub(crate) fn port_mismatch(production: &std::path::Path, preview: &std::path::Path) -> Option<String> {
+pub(crate) fn port_mismatch(
+    production: &std::path::Path,
+    preview: &std::path::Path,
+) -> Option<String> {
     let ports = |root: &std::path::Path| {
-        let mut ports: Vec<u16> = crate::production_endpoints::parse_apache_listen_endpoints(root).iter().map(|e| e.port).collect();
+        let mut ports: Vec<u16> = crate::production_endpoints::parse_apache_listen_endpoints(root)
+            .iter()
+            .map(|e| e.port)
+            .collect();
         ports.sort_unstable();
         ports.dedup();
         ports
@@ -1982,14 +2233,18 @@ pub(crate) fn port_mismatch(production: &std::path::Path, preview: &std::path::P
     let (now, new) = (ports(production), ports(preview));
     let mut problems = Vec::new();
     if now != new {
-        problems.push(format!("Apache listens on {now:?} now but would listen on {new:?} after the upgrade"));
+        problems.push(format!(
+            "Apache listens on {now:?} now but would listen on {new:?} after the upgrade"
+        ));
     }
     let (db_now, db_new) = (
         crate::production_endpoints::parse_mariadb_endpoint(production).port,
         crate::production_endpoints::parse_mariadb_endpoint(preview).port,
     );
     if db_now != db_new {
-        problems.push(format!("MariaDB uses port {db_now} now but would use {db_new} after the upgrade"));
+        problems.push(format!(
+            "MariaDB uses port {db_now} now but would use {db_new} after the upgrade"
+        ));
     }
     (!problems.is_empty()).then(|| {
         format!(
@@ -2027,34 +2282,61 @@ fn weak_baseline_blocker(session: &CutoverWizardSession) -> Option<String> {
 }
 
 fn promote_copy_bytes_before_stop(session: &CutoverWizardSession) -> Result<u64> {
-    let preview = session.work_root.join("cutover-wizard/promotion-preview").join(&session.staged_version);
+    let preview = session
+        .work_root
+        .join("cutover-wizard/promotion-preview")
+        .join(&session.staged_version);
     let programs = crate::disk::checked_dir_size(&preview)?
         .saturating_sub(crate::disk::checked_dir_size(&preview.join("htdocs"))?);
-    Ok(programs.saturating_add(crate::disk::checked_dir_size(&session.production_root.join("htdocs"))?)
-        .saturating_add(crate::disk::checked_dir_size(&session.production_root.join("mysql/data"))?)
+    Ok(programs
+        .saturating_add(crate::disk::checked_dir_size(
+            &session.production_root.join("htdocs"),
+        )?)
+        .saturating_add(crate::disk::checked_dir_size(
+            &session.production_root.join("mysql/data"),
+        )?)
         .saturating_add(PROMOTE_FREE_SPACE_MARGIN))
 }
 
-fn check_before_stop_resources(session: &CutoverWizardSession, reads_ok: bool, free: Option<u64>) -> Result<()> {
+fn check_before_stop_resources(
+    session: &CutoverWizardSession,
+    reads_ok: bool,
+    free: Option<u64>,
+) -> Result<()> {
     if !reads_ok {
         return Err(MigrateError::GateBlocked("production read access is required for the cold snapshot and health checks; nothing was stopped".into()));
     }
-    if !crate::disk::same_drive(&crate::safety_io::normalized(&session.production_root)?, &crate::safety_io::normalized(&session.rollback_root)?) {
+    if !crate::disk::same_drive(
+        &crate::safety_io::normalized(&session.production_root)?,
+        &crate::safety_io::normalized(&session.rollback_root)?,
+    ) {
         return Err(MigrateError::GateBlocked("the rollback folder must be on the production volume for the rename; nothing was stopped".into()));
     }
     let bytes = crate::disk::checked_dir_size(&session.production_root.join("mysql/data"))?
-        .saturating_add(crate::disk::checked_dir_size(&session.production_root.join("htdocs"))?)
+        .saturating_add(crate::disk::checked_dir_size(
+            &session.production_root.join("htdocs"),
+        )?)
         .saturating_add(PROMOTE_FREE_SPACE_MARGIN);
     match free {
         None => return Err(MigrateError::GateBlocked("couldn't read free space for the cold snapshot and htdocs resync; nothing was stopped".into())),
         Some(free) if free < bytes => return Err(MigrateError::GateBlocked(format!("not enough work-drive space for the cold snapshot and htdocs resync ({} MB needed, {} MB free); nothing was stopped", bytes >> 20, free >> 20))),
         _ => {},
     }
-    let backup = crate::backup::resolve_latest_backup(&session.work_root, crate::backup::LatestBackupPolicy::PointerOnly)?
-        .ok_or_else(|| MigrateError::GateBlocked("a verified backup is required before stopping production; nothing was stopped".into()))?;
+    let backup = crate::backup::resolve_latest_backup(
+        &session.work_root,
+        crate::backup::LatestBackupPolicy::PointerOnly,
+    )?
+    .ok_or_else(|| {
+        MigrateError::GateBlocked(
+            "a verified backup is required before stopping production; nothing was stopped".into(),
+        )
+    })?;
     let verified = crate::verify::verify_backup(&backup);
     if !verified.usable_for_full_upgrade(false) {
-        return Err(MigrateError::GateBlocked(format!("the backup would be refused by Promote ({}); nothing was stopped", verified.full_upgrade_refusal())));
+        return Err(MigrateError::GateBlocked(format!(
+            "the backup would be refused by Promote ({}); nothing was stopped",
+            verified.full_upgrade_refusal()
+        )));
     }
     Ok(())
 }
@@ -2064,7 +2346,8 @@ fn check_before_stop_resources(session: &CutoverWizardSession, reads_ok: bool, f
 /// production still runs, not after the swap.
 fn check_upgrade_login(session: &CutoverWizardSession, password: Option<&str>) -> Result<()> {
     let staged = staged_xampp_root(&session.work_root, &session.staged_version);
-    let Some((from, to)) = crate::mariadb_update::series_upgrade(&session.production_root, &staged) else {
+    let Some((from, to)) = crate::mariadb_update::series_upgrade(&session.production_root, &staged)
+    else {
         return Ok(());
     };
     crate::mariadb_update::switch::sql(&session.production_root, "mysql.exe", password, &["-N", "-e", "SELECT 1"])
@@ -2091,7 +2374,9 @@ impl StartAction<'_> {
         match self {
             StartAction::Start(name) => format!("sc.exe start {name}"),
             StartAction::Stop(name) => format!("sc.exe stop {name}"),
-            StartAction::UpgradeSystemTables => "mariadb-upgrade (system tables, then restart MariaDB)".into(),
+            StartAction::UpgradeSystemTables => {
+                "mariadb-upgrade (system tables, then restart MariaDB)".into()
+            }
         }
     }
 }
@@ -2102,7 +2387,11 @@ impl StartAction<'_> {
 fn start_sequence<'a>(mysql: &'a str, apache: &'a str, upgrade: bool) -> Vec<StartAction<'a>> {
     let mut actions = vec![StartAction::Start(mysql)];
     if upgrade {
-        actions.extend([StartAction::UpgradeSystemTables, StartAction::Stop(mysql), StartAction::Start(mysql)]);
+        actions.extend([
+            StartAction::UpgradeSystemTables,
+            StartAction::Stop(mysql),
+            StartAction::Start(mysql),
+        ]);
     }
     actions.push(StartAction::Start(apache));
     actions
@@ -2148,7 +2437,9 @@ fn run_start_production(
     ensure_not_promote_incomplete(session)?;
     // A dry-run Validate advances the wizard as well; never start services
     // (or run mariadb-upgrade) on a promoted tree whose config checks didn't run.
-    if session.promote_live_completed && !completed_since_promote(session, WizardStepId::ValidateProduction) {
+    if session.promote_live_completed
+        && !completed_since_promote(session, WizardStepId::ValidateProduction)
+    {
         return Err(MigrateError::GateBlocked(
             "Validate production hasn't run live since the new install was promoted, so its config checks \
              haven't passed; run it live (with production access enabled) before starting services, or roll back"
@@ -2168,7 +2459,9 @@ fn run_start_production(
                 MigrateError::GateBlocked(format!("failed to confirm {name} stopped: {e}"))
             })
         }
-        StartAction::UpgradeSystemTables => upgrade_system_tables(&session.production_root, db_password),
+        StartAction::UpgradeSystemTables => {
+            upgrade_system_tables(&session.production_root, db_password)
+        }
     })?;
     super::maintenance::finish(session)?;
     let upgraded = actions.contains(&StartAction::UpgradeSystemTables);
@@ -2190,7 +2483,8 @@ fn run_start_production(
 /// promote (or at all, if no promote record is in the history). A later
 /// failed, skipped or dry-run record of `step` cancels an earlier pass.
 fn completed_since_promote(session: &CutoverWizardSession, step: WizardStepId) -> bool {
-    let promoted = crate::cutover_wizard::session::last_completed_at(session, WizardStepId::PromoteTree);
+    let promoted =
+        crate::cutover_wizard::session::last_completed_at(session, WizardStepId::PromoteTree);
     step_completed(session, step)
         && crate::cutover_wizard::session::last_completed_at(session, step)
             .is_some_and(|at| promoted.is_none_or(|promoted| at >= promoted))
@@ -2203,7 +2497,8 @@ fn run_complete(session: &CutoverWizardSession, dry_run: bool) -> Result<StepRun
         return Ok(StepRunReport {
             step: WizardStepId::Complete,
             skipped: false,
-            summary: "Dry run: would mark the upgrade complete once the new install is in place".into(),
+            summary: "Dry run: would mark the upgrade complete once the new install is in place"
+                .into(),
             dry_run: true,
             report_path: None,
             planned_commands: vec![],
@@ -2235,7 +2530,9 @@ fn run_complete(session: &CutoverWizardSession, dry_run: bool) -> Result<StepRun
         skipped: false,
         summary: "Wizard marked complete (review history and reports)".into(),
         dry_run: false,
-        report_path: Some(crate::cutover_wizard::session::session_path(&session.work_root)),
+        report_path: Some(crate::cutover_wizard::session::session_path(
+            &session.work_root,
+        )),
         planned_commands: vec![],
     })
 }
@@ -2286,9 +2583,19 @@ mod tests {
     fn an_accepted_session_cannot_stop_production_for_another_window() {
         let mut session = temp_session("accepted-stop");
         session.accepted_at = Some(Utc::now());
-        let ctx = WizardContext { allow_production_writes: true, allow_production_reads: true, authorization: None, db_password: None };
-        let error = run_step_locked(&mut session, WizardStepId::StopProductionServices, &ctx).unwrap_err().to_string();
-        assert!(error.contains("fresh session") && error.contains("nothing was stopped"), "{error}");
+        let ctx = WizardContext {
+            allow_production_writes: true,
+            allow_production_reads: true,
+            authorization: None,
+            db_password: None,
+        };
+        let error = run_step_locked(&mut session, WizardStepId::StopProductionServices, &ctx)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("fresh session") && error.contains("nothing was stopped"),
+            "{error}"
+        );
         assert!(!session.work_root.exists());
     }
 
@@ -2296,24 +2603,48 @@ mod tests {
     fn predictable_stop_refusals_are_checked_before_the_maintenance_window() {
         let mut session = temp_session("before-stop-resources");
         session.rollback_root = session.production_root.with_extension("rollback");
-        for dir in ["mysql/data", "htdocs"] { std::fs::create_dir_all(session.production_root.join(dir)).unwrap(); }
+        for dir in ["mysql/data", "htdocs"] {
+            std::fs::create_dir_all(session.production_root.join(dir)).unwrap();
+        }
         std::fs::create_dir_all(&session.work_root).unwrap();
         std::fs::write(session.production_root.join("mysql/data/ibdata1"), b"rows").unwrap();
-        let preview = session.work_root.join("cutover-wizard/promotion-preview").join(&session.staged_version);
+        let preview = session
+            .work_root
+            .join("cutover-wizard/promotion-preview")
+            .join(&session.staged_version);
         std::fs::create_dir_all(preview.join("htdocs")).unwrap();
         std::fs::write(preview.join("program"), b"binary").unwrap();
         std::fs::write(preview.join("htdocs/site.php"), b"stale").unwrap();
-        std::fs::write(session.production_root.join("htdocs/site.php"), b"latest bytes").unwrap();
-        assert_eq!(promote_copy_bytes_before_stop(&session).unwrap(), 22 + PROMOTE_FREE_SPACE_MARGIN);
-        for (reads, free, expected) in [(false, Some(u64::MAX), "read access"), (true, None, "couldn't read free space"), (true, Some(0), "not enough work-drive space")] {
-            let error = check_before_stop_resources(&session, reads, free).unwrap_err().to_string();
-            assert!(error.contains(expected) && error.contains("nothing was stopped"), "{error}");
+        std::fs::write(
+            session.production_root.join("htdocs/site.php"),
+            b"latest bytes",
+        )
+        .unwrap();
+        assert_eq!(
+            promote_copy_bytes_before_stop(&session).unwrap(),
+            22 + PROMOTE_FREE_SPACE_MARGIN
+        );
+        for (reads, free, expected) in [
+            (false, Some(u64::MAX), "read access"),
+            (true, None, "couldn't read free space"),
+            (true, Some(0), "not enough work-drive space"),
+        ] {
+            let error = check_before_stop_resources(&session, reads, free)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.contains(expected) && error.contains("nothing was stopped"),
+                "{error}"
+            );
         }
         let backup = session.work_root.join("backups/fixture");
         std::fs::create_dir_all(backup.join("sql")).unwrap();
         std::fs::create_dir_all(backup.join("files")).unwrap();
         std::fs::write(backup.join("robocopy.log"), b"fixture").unwrap();
-        crate::file_inventory::FileInventory::capture(&backup.join("files")).unwrap().save(&backup.join("file-inventory.json")).unwrap();
+        crate::file_inventory::FileInventory::capture(&backup.join("files"))
+            .unwrap()
+            .save(&backup.join("file-inventory.json"))
+            .unwrap();
         let sql = b"synthetic export";
         std::fs::write(backup.join("sql/shop.sql"), sql).unwrap();
         let mut manifest = serde_json::json!({
@@ -2324,32 +2655,73 @@ mod tests {
             "excluded_databases": [], "notes": [], "scope": "all_databases",
             "file_copy": { "tool": "robocopy", "exit_code": 1, "log_path": "robocopy.log", "dirs_copied": 0, "files_copied": 0, "files_skipped": 0, "files_failed": 0 }
         });
-        let save_manifest = |value: &serde_json::Value| std::fs::write(backup.join("backup-manifest.json"), serde_json::to_vec(value).unwrap()).unwrap();
+        let save_manifest = |value: &serde_json::Value| {
+            std::fs::write(
+                backup.join("backup-manifest.json"),
+                serde_json::to_vec(value).unwrap(),
+            )
+            .unwrap()
+        };
         save_manifest(&manifest);
-        std::fs::write(session.work_root.join("latest-backup.json"), serde_json::to_vec(&serde_json::json!({ "path": backup, "created_at": Utc::now() })).unwrap()).unwrap();
+        std::fs::write(
+            session.work_root.join("latest-backup.json"),
+            serde_json::to_vec(&serde_json::json!({ "path": backup, "created_at": Utc::now() }))
+                .unwrap(),
+        )
+        .unwrap();
         check_before_stop_resources(&session, true, Some(u64::MAX)).unwrap();
         // A verified database-only backup never stands behind a full upgrade.
         let file_copy = manifest["file_copy"].take();
         save_manifest(&manifest);
         let verified = crate::verify::verify_backup(&backup);
-        assert!(verified.integrity_ok && verified.errors.is_empty() && !verified.full_install, "{verified:?}");
-        assert!(check_before_stop_resources(&session, true, Some(u64::MAX)).unwrap_err().to_string().contains("nothing was stopped"));
+        assert!(
+            verified.integrity_ok && verified.errors.is_empty() && !verified.full_install,
+            "{verified:?}"
+        );
+        assert!(check_before_stop_resources(&session, true, Some(u64::MAX))
+            .unwrap_err()
+            .to_string()
+            .contains("nothing was stopped"));
         manifest["file_copy"] = file_copy;
         save_manifest(&manifest);
         check_before_stop_resources(&session, true, Some(u64::MAX)).unwrap();
         manifest["install_snapshot"]["database_discovery_error"] = "fixture listing failed".into();
         save_manifest(&manifest);
         let verified = crate::verify::verify_backup(&backup);
-        assert!(verified.errors.is_empty() && !verified.integrity_ok, "the exact gate/promote mismatch from the audit");
-        assert!(check_before_stop_resources(&session, true, Some(u64::MAX)).unwrap_err().to_string().contains("nothing was stopped"));
+        assert!(
+            verified.errors.is_empty() && !verified.integrity_ok,
+            "the exact gate/promote mismatch from the audit"
+        );
+        assert!(check_before_stop_resources(&session, true, Some(u64::MAX))
+            .unwrap_err()
+            .to_string()
+            .contains("nothing was stopped"));
         manifest["install_snapshot"]["database_discovery_error"] = serde_json::Value::Null;
         manifest["databases"][0]["success"] = false.into();
         save_manifest(&manifest);
-        assert!(check_before_stop_resources(&session, true, Some(u64::MAX)).is_err(), "failed exports are still refused");
-        let other = if crate::disk::drive_of(&session.production_root).unwrap().starts_with('c') { 'D' } else { 'C' };
-        session.rollback_root = PathBuf::from(format!("{other}:\\xampp-toolbox-fixture-rollback-{:016x}", rand::random::<u64>()));
-        let error = check_before_stop_resources(&session, true, Some(u64::MAX)).unwrap_err().to_string();
-        assert!(error.contains("production volume") && error.contains("nothing was stopped"), "{error}");
+        assert!(
+            check_before_stop_resources(&session, true, Some(u64::MAX)).is_err(),
+            "failed exports are still refused"
+        );
+        let other = if crate::disk::drive_of(&session.production_root)
+            .unwrap()
+            .starts_with('c')
+        {
+            'D'
+        } else {
+            'C'
+        };
+        session.rollback_root = PathBuf::from(format!(
+            "{other}:\\xampp-toolbox-fixture-rollback-{:016x}",
+            rand::random::<u64>()
+        ));
+        let error = check_before_stop_resources(&session, true, Some(u64::MAX))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("production volume") && error.contains("nothing was stopped"),
+            "{error}"
+        );
         std::fs::remove_dir_all(session.production_root).unwrap();
         std::fs::remove_dir_all(session.work_root).unwrap();
     }
@@ -2359,7 +2731,10 @@ mod tests {
         let displaced = std::path::Path::new(r"D:\xampp-displaced-promoted-1");
         assert_eq!(rollback_notes(false, displaced, Some(10 << 30)), "");
         let full = rollback_notes(true, displaced, Some(5 << 20));
-        assert!(full.contains("never served") && full.contains("only 5 MB free"), "{full}");
+        assert!(
+            full.contains("never served") && full.contains("only 5 MB free"),
+            "{full}"
+        );
         assert!(rollback_notes(false, displaced, None).contains("couldn't be read"));
     }
 
@@ -2377,7 +2752,10 @@ mod tests {
         std::fs::write(prod.join("apache/conf/httpd.conf"), "Listen 8080\n").unwrap();
         std::fs::write(prod.join("mysql/bin/my.ini"), "[mysqld]\nport=3307\n").unwrap();
         let refused = port_mismatch(&prod, &preview).unwrap();
-        assert!(refused.contains("8080") && refused.contains("3307"), "{refused}");
+        assert!(
+            refused.contains("8080") && refused.contains("3307"),
+            "{refused}"
+        );
         std::fs::remove_dir_all(base).unwrap();
     }
 
@@ -2391,7 +2769,11 @@ mod tests {
         session.weak_baseline_acknowledged = true;
         assert_eq!(weak_baseline_blocker(&session), None);
         session.health_baseline_db_ok = false;
-        assert!(weak_baseline_blocker(&session).is_some_and(|r| r.contains("MariaDB was not responding")), "even acknowledged");
+        assert!(
+            weak_baseline_blocker(&session)
+                .is_some_and(|r| r.contains("MariaDB was not responding")),
+            "even acknowledged"
+        );
     }
 
     #[test]
@@ -2399,41 +2781,86 @@ mod tests {
         let mut session = temp_session("complete-after-rollback");
         let refused = run_complete(&session, false).unwrap_err().to_string();
         assert!(refused.contains("can't be marked complete"), "{refused}");
-        assert!(run_complete(&session, true).unwrap().dry_run, "a rehearsal only shows it");
+        assert!(
+            run_complete(&session, true).unwrap().dry_run,
+            "a rehearsal only shows it"
+        );
         session.promote_live_completed = true;
         // Audit 2026-11-06: dry-run/skipped Validate, Start and Health still
         // advance the wizard; reaching Complete must not accept an install
         // that was never health-checked, nor accept anything in a dry run.
         let refused = run_complete(&session, false).unwrap_err().to_string();
-        assert!(refused.contains("health check hasn't passed live"), "{refused}");
-        assert!(run_complete(&session, true).unwrap().dry_run, "no write access: nothing is accepted");
-        session.history.push(completed(WizardStepId::HealthCheck, StepOutcome::Completed));
+        assert!(
+            refused.contains("health check hasn't passed live"),
+            "{refused}"
+        );
+        assert!(
+            run_complete(&session, true).unwrap().dry_run,
+            "no write access: nothing is accepted"
+        );
+        session
+            .history
+            .push(completed(WizardStepId::HealthCheck, StepOutcome::Completed));
         std::thread::sleep(std::time::Duration::from_millis(5));
-        session.history.push(completed(WizardStepId::PromoteTree, StepOutcome::Completed));
-        assert!(run_complete(&session, false).is_err(), "a health check from before the latest promote doesn't count");
-        session.history.push(completed(WizardStepId::HealthCheck, StepOutcome::Skipped));
-        assert!(run_complete(&session, false).is_err(), "a skipped health check doesn't count");
-        session.history.push(completed(WizardStepId::HealthCheck, StepOutcome::Completed));
+        session
+            .history
+            .push(completed(WizardStepId::PromoteTree, StepOutcome::Completed));
+        assert!(
+            run_complete(&session, false).is_err(),
+            "a health check from before the latest promote doesn't count"
+        );
+        session
+            .history
+            .push(completed(WizardStepId::HealthCheck, StepOutcome::Skipped));
+        assert!(
+            run_complete(&session, false).is_err(),
+            "a skipped health check doesn't count"
+        );
+        session
+            .history
+            .push(completed(WizardStepId::HealthCheck, StepOutcome::Completed));
         assert!(!run_complete(&session, false).unwrap().dry_run);
-        session.history.push(completed(WizardStepId::HealthCheck, StepOutcome::Failed));
-        assert!(run_complete(&session, false).is_err(), "a later failed health check cancels the pass");
+        session
+            .history
+            .push(completed(WizardStepId::HealthCheck, StepOutcome::Failed));
+        assert!(
+            run_complete(&session, false).is_err(),
+            "a later failed health check cancels the pass"
+        );
     }
 
     #[test]
     fn start_after_a_promote_needs_a_live_validate_since_it() {
         let mut session = temp_session("start-needs-validate");
-        session.history.push(completed(WizardStepId::PromoteTree, StepOutcome::Completed));
-        session.history.push(completed(WizardStepId::ValidateProduction, StepOutcome::DryRun));
-        assert!(!completed_since_promote(&session, WizardStepId::ValidateProduction));
-        session.history.push(completed(WizardStepId::ValidateProduction, StepOutcome::Completed));
-        assert!(completed_since_promote(&session, WizardStepId::ValidateProduction));
+        session
+            .history
+            .push(completed(WizardStepId::PromoteTree, StepOutcome::Completed));
+        session.history.push(completed(
+            WizardStepId::ValidateProduction,
+            StepOutcome::DryRun,
+        ));
+        assert!(!completed_since_promote(
+            &session,
+            WizardStepId::ValidateProduction
+        ));
+        session.history.push(completed(
+            WizardStepId::ValidateProduction,
+            StepOutcome::Completed,
+        ));
+        assert!(completed_since_promote(
+            &session,
+            WizardStepId::ValidateProduction
+        ));
         let _ = std::fs::remove_dir_all(&session.work_root);
     }
 
     #[test]
     fn start_upgrades_system_tables_before_apache_after_a_series_change() {
         use StartAction::*;
-        assert_eq!(start_sequence("mysql", "Apache2.4", false), vec![Start("mysql"), Start("Apache2.4")]);
+        assert_eq!(
+            start_sequence("mysql", "Apache2.4", false),
+            vec![Start("mysql"), Start("Apache2.4")]
+        );
         let actions = start_sequence("mysql", "Apache2.4", true);
         let mut ran = Vec::new();
         run_start_actions(&actions, |a| {
@@ -2443,7 +2870,13 @@ mod tests {
         .unwrap();
         assert_eq!(
             ran,
-            vec![Start("mysql"), UpgradeSystemTables, Stop("mysql"), Start("mysql"), Start("Apache2.4")]
+            vec![
+                Start("mysql"),
+                UpgradeSystemTables,
+                Stop("mysql"),
+                Start("mysql"),
+                Start("Apache2.4")
+            ]
         );
     }
 
@@ -2454,7 +2887,9 @@ mod tests {
         let err = run_start_actions(&actions, |a| {
             ran.push(*a);
             match a {
-                StartAction::UpgradeSystemTables => Err(MigrateError::GateBlocked("mariadb-upgrade failed".into())),
+                StartAction::UpgradeSystemTables => {
+                    Err(MigrateError::GateBlocked("mariadb-upgrade failed".into()))
+                }
                 _ => Ok(()),
             }
         })
@@ -2483,15 +2918,32 @@ mod tests {
         std::fs::create_dir_all(data.join("shop")).unwrap();
         std::fs::write(data.join("shop/orders.ibd"), "synthetic database").unwrap();
         let stopped = Utc::now();
-        for step in [WizardStepId::StopProductionServices, WizardStepId::ColdDbSnapshot] {
-            session.history.push(crate::cutover_wizard::session::StepRecord { step, outcome: StepOutcome::Completed, at: stopped, summary: String::new(), report_path: None });
+        for step in [
+            WizardStepId::StopProductionServices,
+            WizardStepId::ColdDbSnapshot,
+        ] {
+            session
+                .history
+                .push(crate::cutover_wizard::session::StepRecord {
+                    step,
+                    outcome: StepOutcome::Completed,
+                    at: stopped,
+                    summary: String::new(),
+                    report_path: None,
+                });
         }
         let completion = SnapshotCompletion {
-            schema_version: 1, session_created_at: session.created_at, stopped_at: stopped,
+            schema_version: 1,
+            session_created_at: session.created_at,
+            stopped_at: stopped,
             production_root: crate::safety_io::normalized(&session.production_root).unwrap(),
             inventory: crate::file_inventory::FileInventory::capture(&data).unwrap(),
         };
-        crate::safety_io::atomic_write(&snapshot_completion_path(&session), &serde_json::to_vec(&completion).unwrap()).unwrap();
+        crate::safety_io::atomic_write(
+            &snapshot_completion_path(&session),
+            &serde_json::to_vec(&completion).unwrap(),
+        )
+        .unwrap();
         let live = session.production_root.join("mysql/data");
         std::fs::create_dir_all(&live).unwrap();
         std::fs::copy(data.join("ibdata1"), live.join("ibdata1")).unwrap();
@@ -2507,7 +2959,9 @@ mod tests {
         session.created_at += chrono::Duration::seconds(1);
         assert!(require_current_snapshot(&session).is_err());
         session.created_at -= chrono::Duration::seconds(1);
-        session.history.retain(|r| r.step != WizardStepId::ColdDbSnapshot);
+        session
+            .history
+            .retain(|r| r.step != WizardStepId::ColdDbSnapshot);
         assert!(require_current_snapshot(&session).is_err());
         std::fs::remove_dir_all(&session.production_root).unwrap();
         std::fs::remove_dir_all(&session.work_root).unwrap();
@@ -2516,7 +2970,9 @@ mod tests {
     #[test]
     fn rollback_recovers_after_displacement_and_is_idempotent() {
         let mut session = temp_session("rollback-crash");
-        let base = session.work_root.with_file_name(format!("rollback-files-{:016x}", rand::random::<u64>()));
+        let base = session
+            .work_root
+            .with_file_name(format!("rollback-files-{:016x}", rand::random::<u64>()));
         session.production_root = base.join("production");
         session.rollback_root = base.join("rollback");
         let displaced = base.join("displaced");
@@ -2524,8 +2980,21 @@ mod tests {
         std::fs::create_dir_all(&session.rollback_root).unwrap();
         std::fs::write(session.production_root.join("new-data"), "preserved").unwrap();
         std::fs::write(session.rollback_root.join("old-data"), "original").unwrap();
-        let journal = RestoreJournal { schema_version: 1, session: session.clone(), displaced: displaced.clone(), original_directory_id: crate::safety_io::directory_id(&session.rollback_root).unwrap(), restored: false, services_restarted: Some(false) };
-        crate::safety_io::atomic_write(&session.work_root.join("cutover-wizard/rollback-recovery.json"), &serde_json::to_vec(&journal).unwrap()).unwrap();
+        let journal = RestoreJournal {
+            schema_version: 1,
+            session: session.clone(),
+            displaced: displaced.clone(),
+            original_directory_id: crate::safety_io::directory_id(&session.rollback_root).unwrap(),
+            restored: false,
+            services_restarted: Some(false),
+        };
+        crate::safety_io::atomic_write(
+            &session
+                .work_root
+                .join("cutover-wizard/rollback-recovery.json"),
+            &serde_json::to_vec(&journal).unwrap(),
+        )
+        .unwrap();
         // Simulated crash after first rename, before restoration/checkpoint.
         std::fs::rename(&session.production_root, &displaced).unwrap();
         assert_eq!(restore_rollback_files(&session).unwrap(), displaced);
@@ -2539,7 +3008,10 @@ mod tests {
     #[test]
     fn a_second_rollback_in_the_session_keeps_the_first_displaced_tree() {
         let mut session = temp_session("rollback-twice");
-        let base = session.work_root.with_file_name(format!("rollback-twice-files-{:016x}", rand::random::<u64>()));
+        let base = session.work_root.with_file_name(format!(
+            "rollback-twice-files-{:016x}",
+            rand::random::<u64>()
+        ));
         session.production_root = base.join("production");
         session.rollback_root = base.join("rollback");
         std::fs::create_dir_all(&session.production_root).unwrap();
@@ -2554,8 +3026,14 @@ mod tests {
         promote("second attempt");
         let second = restore_rollback_files(&session).unwrap();
         assert_ne!(first, second);
-        assert_eq!(std::fs::read_to_string(first.join("new-data")).unwrap(), "first attempt");
-        assert_eq!(std::fs::read_to_string(second.join("new-data")).unwrap(), "second attempt");
+        assert_eq!(
+            std::fs::read_to_string(first.join("new-data")).unwrap(),
+            "first attempt"
+        );
+        assert_eq!(
+            std::fs::read_to_string(second.join("new-data")).unwrap(),
+            "second attempt"
+        );
         assert!(session.production_root.join("old-data").is_file());
         assert!(!session.rollback_root.exists());
         assert_eq!(rolled_back_displaced(&session.work_root).unwrap().0, second);
@@ -2568,13 +3046,18 @@ mod tests {
         let mut session = temp_session("different-work-volume");
         // Production fixture is in the workspace volume; the work fixture
         // is in OS temp (C: versus D: on the development machine).
-        let base = std::env::current_dir().unwrap().join(".local-work").join(format!("rollback-volume-{:016x}", rand::random::<u64>()));
+        let base = std::env::current_dir()
+            .unwrap()
+            .join(".local-work")
+            .join(format!("rollback-volume-{:016x}", rand::random::<u64>()));
         session.production_root = base.join("production");
         session.rollback_root = base.join("rollback");
         std::fs::create_dir_all(&session.production_root).unwrap();
         std::fs::create_dir_all(&session.rollback_root).unwrap();
         let result = restore_rollback_files(&session);
-        let correct = result.as_ref().is_ok_and(|p| p.parent() == session.production_root.parent() && p.exists());
+        let correct = result
+            .as_ref()
+            .is_ok_and(|p| p.parent() == session.production_root.parent() && p.exists());
         std::fs::remove_dir_all(&base).unwrap();
         let _ = std::fs::remove_dir_all(&session.work_root);
         assert!(correct, "rollback failed: {result:?}");
@@ -2600,7 +3083,8 @@ mod tests {
             .unwrap()
             .as_nanos();
         let work_root = std::env::temp_dir().join(format!("xampp-toolbox-test-{tag}-{nanos}"));
-        let production_root = work_root.with_file_name(format!("xampp-toolbox-test-production-{tag}-{nanos}"));
+        let production_root =
+            work_root.with_file_name(format!("xampp-toolbox-test-production-{tag}-{nanos}"));
         CutoverWizardSession {
             created_at: Utc::now(),
             updated_at: Utc::now(),
@@ -2706,7 +3190,9 @@ mod tests {
     }
 
     fn gates_completed(session: &mut CutoverWizardSession) {
-        session.history.push(completed(WizardStepId::RunGates, StepOutcome::Completed));
+        session
+            .history
+            .push(completed(WizardStepId::RunGates, StepOutcome::Completed));
     }
 
     #[test]
@@ -2717,7 +3203,11 @@ mod tests {
         assert_eq!(ctx.resolve_access(&session), (true, true));
         let err = run_step(&mut session, WizardStepId::ColdDbSnapshot, &ctx)
             .expect_err("live path should hit the ordering gate");
-        assert!(err.to_string().contains("StopProductionServices has not completed"), "{err}");
+        assert!(
+            err.to_string()
+                .contains("StopProductionServices has not completed"),
+            "{err}"
+        );
         let _ = std::fs::remove_dir_all(&session.work_root);
     }
 
@@ -2734,7 +3224,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&session.work_root);
     }
 
-    fn completed(step: WizardStepId, outcome: StepOutcome) -> crate::cutover_wizard::session::StepRecord {
+    fn completed(
+        step: WizardStepId,
+        outcome: StepOutcome,
+    ) -> crate::cutover_wizard::session::StepRecord {
         crate::cutover_wizard::session::StepRecord {
             step,
             outcome,
@@ -2751,7 +3244,9 @@ mod tests {
         session.promote_live_completed = true;
         save_session(&mut session).unwrap();
         assert!(crate::component_swap::ensure_no_full_upgrade_open(&session.work_root).is_err());
-        session.history.push(completed(WizardStepId::Complete, StepOutcome::Completed));
+        session
+            .history
+            .push(completed(WizardStepId::Complete, StepOutcome::Completed));
         save_session(&mut session).unwrap();
         assert!(crate::component_swap::ensure_no_full_upgrade_open(&session.work_root).is_err());
         accept_promoted_install(&mut session).unwrap();
@@ -2764,20 +3259,26 @@ mod tests {
     #[test]
     fn promote_refuses_a_preview_that_did_not_complete() {
         let mut session = temp_session("promote-preview-incomplete");
-        session
-            .history
-            .push(completed(WizardStepId::StopProductionServices, StepOutcome::Completed));
+        session.history.push(completed(
+            WizardStepId::StopProductionServices,
+            StepOutcome::Completed,
+        ));
         let preview = session
             .work_root
             .join("cutover-wizard")
             .join("promotion-preview")
             .join(&session.staged_version);
         std::fs::create_dir_all(&preview).unwrap();
-        session
-            .history
-            .push(completed(WizardStepId::AssemblyPreview, StepOutcome::Failed));
+        session.history.push(completed(
+            WizardStepId::AssemblyPreview,
+            StepOutcome::Failed,
+        ));
         let err = run_promote_tree(&mut session, false, true).unwrap_err();
-        assert!(err.to_string().contains("Assembly preview has not completed"), "{err}");
+        assert!(
+            err.to_string()
+                .contains("Assembly preview has not completed"),
+            "{err}"
+        );
         let _ = std::fs::remove_dir_all(&session.work_root);
     }
 
@@ -2793,12 +3294,19 @@ mod tests {
         session.history.extend([
             completed(WizardStepId::StopProductionServices, StepOutcome::Completed),
             completed(WizardStepId::AssemblyPreview, StepOutcome::Completed),
-            completed(WizardStepId::ReviewConfigDifferences, StepOutcome::Completed),
+            completed(
+                WizardStepId::ReviewConfigDifferences,
+                StepOutcome::Completed,
+            ),
             completed(WizardStepId::ColdDbSnapshot, StepOutcome::Completed),
             completed(WizardStepId::ColdDbSnapshot, StepOutcome::Failed),
         ]);
         let err = run_promote_tree(&mut session, false, true).unwrap_err();
-        assert!(err.to_string().contains("last Cold DB snapshot attempt failed"), "{err}");
+        assert!(
+            err.to_string()
+                .contains("last Cold DB snapshot attempt failed"),
+            "{err}"
+        );
         let _ = std::fs::remove_dir_all(&session.work_root);
     }
 
@@ -2811,7 +3319,10 @@ mod tests {
             .join("promotion-preview")
             .join(&session.staged_version);
         std::fs::create_dir_all(&preview).unwrap();
-        let mut review = completed(WizardStepId::ReviewConfigDifferences, StepOutcome::Completed);
+        let mut review = completed(
+            WizardStepId::ReviewConfigDifferences,
+            StepOutcome::Completed,
+        );
         review.at = Utc::now() - chrono::Duration::minutes(5);
         session.history.extend([
             completed(WizardStepId::StopProductionServices, StepOutcome::Completed),
@@ -2828,15 +3339,19 @@ mod tests {
     fn review_step_needs_a_differences_report() {
         let session = temp_session("review-no-report");
         let err = run_review_config_differences(&session).unwrap_err();
-        assert!(err.to_string().contains("run Assembly preview first"), "{err}");
+        assert!(
+            err.to_string().contains("run Assembly preview first"),
+            "{err}"
+        );
     }
 
     #[test]
     fn review_step_summarizes_the_report() {
         let mut session = temp_session("review-ok");
-        session
-            .history
-            .push(completed(WizardStepId::AssemblyPreview, StepOutcome::Completed));
+        session.history.push(completed(
+            WizardStepId::AssemblyPreview,
+            StepOutcome::Completed,
+        ));
         let diff = crate::config_diff::ConfigDifferences {
             carried_over: vec!["apache/conf/extra/httpd-vhosts.conf".into()],
             files_only_in_current: vec!["apache/conf/ssl.crt/site.crt".into()],
@@ -2845,19 +3360,49 @@ mod tests {
             files_not_compared: vec![],
         };
         crate::config_diff::save(&diff, &config_differences_path(&session)).unwrap();
-        assert!(run_review_config_differences(&session).unwrap_err().to_string().contains("run Assembly preview again"),
-            "a preview without a production record must be rebuilt");
-        let fingerprint = crate::config_diff::production_fingerprint(&session.production_root).unwrap();
-        crate::safety_io::atomic_write(&preview_fingerprint_path(&session), &serde_json::to_vec(&fingerprint).unwrap()).unwrap();
+        assert!(
+            run_review_config_differences(&session)
+                .unwrap_err()
+                .to_string()
+                .contains("run Assembly preview again"),
+            "a preview without a production record must be rebuilt"
+        );
+        let fingerprint =
+            crate::config_diff::production_fingerprint(&session.production_root).unwrap();
+        crate::safety_io::atomic_write(
+            &preview_fingerprint_path(&session),
+            &serde_json::to_vec(&fingerprint).unwrap(),
+        )
+        .unwrap();
         let report = run_review_config_differences(&session).unwrap();
-        assert!(report.summary.contains("2 item(s) from the current install will not be carried over"), "{}", report.summary);
-        assert!(report.summary.contains("left only in the rollback folder: projects/"), "{}", report.summary);
+        assert!(
+            report
+                .summary
+                .contains("2 item(s) from the current install will not be carried over"),
+            "{}",
+            report.summary
+        );
+        assert!(
+            report
+                .summary
+                .contains("left only in the rollback folder: projects/"),
+            "{}",
+            report.summary
+        );
         // Production changed after the preview: refused before review and stop.
-        let vhosts = session.production_root.join("apache/conf/extra/httpd-vhosts.conf");
+        let vhosts = session
+            .production_root
+            .join("apache/conf/extra/httpd-vhosts.conf");
         std::fs::create_dir_all(vhosts.parent().unwrap()).unwrap();
         std::fs::write(&vhosts, "ServerName added-after-preview.test\n").unwrap();
-        let refused = run_review_config_differences(&session).unwrap_err().to_string();
-        assert!(refused.contains("production changed after Assembly preview") && refused.contains("httpd-vhosts.conf"), "{refused}");
+        let refused = run_review_config_differences(&session)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refused.contains("production changed after Assembly preview")
+                && refused.contains("httpd-vhosts.conf"),
+            "{refused}"
+        );
         let _ = std::fs::remove_dir_all(&session.production_root);
         let _ = std::fs::remove_dir_all(&session.work_root);
     }
@@ -2889,7 +3434,10 @@ mod tests {
         session.rollback_root = session.work_root.join("rollback");
         std::fs::create_dir_all(&session.rollback_root).unwrap();
         write_marker(&session);
-        assert!(ensure_not_promote_incomplete(&session).is_err(), "must still block Start");
+        assert!(
+            ensure_not_promote_incomplete(&session).is_err(),
+            "must still block Start"
+        );
         let report = run_rollback_production(&mut session, true, false).unwrap();
         assert!(!report.skipped, "rollback must be offered, not skipped");
         let _ = std::fs::remove_dir_all(&session.work_root);
@@ -2902,7 +3450,10 @@ mod tests {
         stale.rollback_root = stale.work_root.join("rollback-absent");
         std::fs::create_dir_all(&stale.production_root).unwrap();
         write_marker(&stale);
-        assert!(!promote_changed_production(&stale), "the promote never reached its rename");
+        assert!(
+            !promote_changed_production(&stale),
+            "the promote never reached its rename"
+        );
         clear_stale_promote_marker(&stale).unwrap();
         assert!(!marker_path(&stale).exists());
         let _ = std::fs::remove_dir_all(&stale.work_root);
@@ -2924,7 +3475,9 @@ mod tests {
         session.promote_live_completed = true;
         accept_promoted_install(&mut session).unwrap();
         let accepted = session.accepted_at.expect("accepted");
-        let err = run_rollback_production(&mut session, true, false).unwrap_err().to_string();
+        let err = run_rollback_production(&mut session, true, false)
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("accepted"), "{err}");
         // Accepting again keeps the first time.
         accept_promoted_install(&mut session).unwrap();
@@ -2953,8 +3506,15 @@ mod tests {
         std::fs::remove_file(marker_path(&session)).unwrap();
         assert!(promote_finished_unrecorded(&session));
         let report = run_promote_tree(&mut session, false, true).unwrap();
-        assert!(report.summary.contains("already finished") && !report.dry_run, "{}", report.summary);
-        assert!(session.production_root.is_dir() && session.rollback_root.is_dir(), "nothing moved");
+        assert!(
+            report.summary.contains("already finished") && !report.dry_run,
+            "{}",
+            report.summary
+        );
+        assert!(
+            session.production_root.is_dir() && session.rollback_root.is_dir(),
+            "nothing moved"
+        );
         // Never after a rollback (the flag is cleared) or without the rename.
         session.promote_live_completed = false;
         assert!(!promote_finished_unrecorded(&session));
@@ -2992,9 +3552,10 @@ mod tests {
     #[test]
     fn health_check_blocks_without_a_baseline() {
         let mut session = temp_session("health-no-baseline");
-        session
-            .history
-            .push(completed(WizardStepId::StartProductionServices, StepOutcome::Completed));
+        session.history.push(completed(
+            WizardStepId::StartProductionServices,
+            StepOutcome::Completed,
+        ));
         let err = run_health_check(&session, false, true).unwrap_err();
         assert!(err.to_string().contains("no health baseline"), "{err}");
         let _ = std::fs::remove_dir_all(&session.work_root);
@@ -3006,9 +3567,10 @@ mod tests {
         use std::net::TcpListener;
 
         let mut session = temp_session("health-pass");
-        session
-            .history
-            .push(completed(WizardStepId::StartProductionServices, StepOutcome::Completed));
+        session.history.push(completed(
+            WizardStepId::StartProductionServices,
+            StepOutcome::Completed,
+        ));
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         std::thread::spawn(move || {
@@ -3050,7 +3612,11 @@ mod tests {
         crate::health::save(&baseline, &health_baseline_path(&session)).unwrap();
         let report = run_health_check(&session, false, true).unwrap();
         assert!(!report.skipped && !report.dry_run);
-        assert!(report.summary.contains("No regressions"), "{}", report.summary);
+        assert!(
+            report.summary.contains("No regressions"),
+            "{}",
+            report.summary
+        );
         let _ = std::fs::remove_dir_all(&session.work_root);
     }
 
@@ -3058,7 +3624,9 @@ mod tests {
     fn health_steps_sit_around_the_maintenance_window() {
         let order = WizardStepId::all_in_order();
         let pos = |s| order.iter().position(|x| *x == s).unwrap();
-        assert!(pos(WizardStepId::CaptureHealthBaseline) < pos(WizardStepId::StopProductionServices));
+        assert!(
+            pos(WizardStepId::CaptureHealthBaseline) < pos(WizardStepId::StopProductionServices)
+        );
         assert!(pos(WizardStepId::HealthCheck) > pos(WizardStepId::StartProductionServices));
         assert!(pos(WizardStepId::HealthCheck) < pos(WizardStepId::Complete));
     }

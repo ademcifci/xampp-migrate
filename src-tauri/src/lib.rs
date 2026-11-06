@@ -3,12 +3,12 @@ mod commands;
 mod diagnostic_commands;
 mod elevated_launch;
 mod https_commands;
-mod recovery_copy_commands;
-mod sites_commands;
 mod mariadb_update_commands;
 mod php_update_commands;
 mod phpmyadmin_update_commands;
+mod recovery_copy_commands;
 mod settings_store;
+mod sites_commands;
 mod state;
 mod sync_util;
 
@@ -18,7 +18,8 @@ use state::{AppSettings, AppState};
 pub fn run() {
     xampp_toolbox::platform::ensure_windows();
     commands::note_elevated_relaunch_arg();
-    let boot_work_root = elevated_launch::work_root_argument(std::env::args()).or_else(settings_store::load_last_work_root)
+    let boot_work_root = elevated_launch::work_root_argument(std::env::args())
+        .or_else(settings_store::load_last_work_root)
         .unwrap_or_else(|| AppSettings::default().work_root);
     let initial = settings_store::load_or_create(&boot_work_root);
     xampp_toolbox::diagnostics::init(std::path::Path::new(&initial.work_root), "desktop");

@@ -115,7 +115,10 @@ pub fn parse_supported_lines(text: &str, recorded: NaiveDate) -> Result<Vec<Line
     Ok(parsed
         .major_releases
         .into_iter()
-        .filter(|r| r.release_status == "Stable" && r.release_support_type.as_deref() == Some("Long Term Support"))
+        .filter(|r| {
+            r.release_status == "Stable"
+                && r.release_support_type.as_deref() == Some("Long Term Support")
+        })
         .filter_map(|r| {
             Some(LineSupport {
                 line: r.release_id,
@@ -137,19 +140,28 @@ pub fn parse_line_releases(text: &str) -> Result<Vec<AvailableRelease>> {
         .into_iter()
         .filter(|(_, r)| {
             let name = r.release_name.to_ascii_lowercase();
-            !["rc", "preview", "alpha", "beta"].iter().any(|tag| name.split_whitespace().any(|w| w == *tag))
+            !["rc", "preview", "alpha", "beta"]
+                .iter()
+                .any(|tag| name.split_whitespace().any(|w| w == *tag))
         })
         .filter_map(|(version, r)| {
             MariaDbVersion::parse_release(&version)?;
             let zip_name = format!("mariadb-{version}-winx64.zip");
             let file = r.files.iter().find(|f| f.file_name == zip_name)?;
-            let sha = file.checksum.as_ref()?.get("sha256sum")?.as_deref()?.to_ascii_lowercase();
-            (sha.len() == 64 && sha.bytes().all(|b| b.is_ascii_hexdigit())).then_some(AvailableRelease {
-                version,
-                release_date: r.date_of_release,
-                zip_name,
-                published_sha256: sha,
-            })
+            let sha = file
+                .checksum
+                .as_ref()?
+                .get("sha256sum")?
+                .as_deref()?
+                .to_ascii_lowercase();
+            (sha.len() == 64 && sha.bytes().all(|b| b.is_ascii_hexdigit())).then_some(
+                AvailableRelease {
+                    version,
+                    release_date: r.date_of_release,
+                    zip_name,
+                    published_sha256: sha,
+                },
+            )
         })
         .collect();
     out.sort_by_key(|r| std::cmp::Reverse(MariaDbVersion::parse_release(&r.version)));
@@ -175,11 +187,19 @@ fn http_get_text(url: &str) -> Result<String> {
         .timeout(std::time::Duration::from_secs(30))
         .build()
         .map_err(|e| MigrateError::Other(e.to_string()))?;
-    let response = client.get(url).send().map_err(|e| MigrateError::Other(format!("couldn't reach {url}: {e}")))?;
+    let response = client
+        .get(url)
+        .send()
+        .map_err(|e| MigrateError::Other(format!("couldn't reach {url}: {e}")))?;
     if !response.status().is_success() {
-        return Err(MigrateError::Other(format!("{url} returned HTTP {}", response.status())));
+        return Err(MigrateError::Other(format!(
+            "{url} returned HTTP {}",
+            response.status()
+        )));
     }
-    response.text().map_err(|e| MigrateError::Other(format!("couldn't read {url}: {e}")))
+    response
+        .text()
+        .map_err(|e| MigrateError::Other(format!("couldn't read {url}: {e}")))
 }
 
 fn fetch_line_releases(line: &str) -> Result<Vec<AvailableRelease>> {
@@ -219,7 +239,9 @@ pub fn choices(work_root: &Path, online: bool) -> Result<ReleaseChoices> {
     if online {
         let lines = parse_supported_lines(&http_get_text(REST_API_URL)?, today)?;
         if lines.is_empty() {
-            return Err(MigrateError::Other("mariadb.org listed no stable long-term lines".into()));
+            return Err(MigrateError::Other(
+                "mariadb.org listed no stable long-term lines".into(),
+            ));
         }
         save_support_override(work_root, lines)?;
         support_refreshed = true;
@@ -234,7 +256,11 @@ pub fn choices(work_root: &Path, online: bool) -> Result<ReleaseChoices> {
             .map(|p| p.version.clone())
             .collect();
         pinned.sort_by_key(|v| std::cmp::Reverse(MariaDbVersion::parse_release(v)));
-        let newest = if online { fetch_line_releases(&entry.line)?.into_iter().next() } else { None };
+        let newest = if online {
+            fetch_line_releases(&entry.line)?.into_iter().next()
+        } else {
+            None
+        };
         lines.push(LineChoice {
             line: entry.line.clone(),
             end_of_life: entry.end_of_life,
@@ -277,11 +303,16 @@ fn line_key(line: &str) -> (u32, u32) {
 
 /// A line (`10.11`) means its newest general-availability release; a version
 /// (`10.11.18`) must be a general-availability release of that line.
-pub fn select_release<'a>(available: &'a [AvailableRelease], requested: &str) -> Result<&'a AvailableRelease> {
+pub fn select_release<'a>(
+    available: &'a [AvailableRelease],
+    requested: &str,
+) -> Result<&'a AvailableRelease> {
     let requested = requested.trim();
     if MariaDbVersion::parse_release(requested).is_none() {
         return available.first().ok_or_else(|| {
-            MigrateError::GateBlocked(format!("mariadb.org lists no general-availability Windows zip for MariaDB {requested}"))
+            MigrateError::GateBlocked(format!(
+                "mariadb.org lists no general-availability Windows zip for MariaDB {requested}"
+            ))
         });
     }
     available.iter().find(|r| r.version == requested).ok_or_else(|| {
@@ -298,10 +329,17 @@ fn requested_line(requested: &str) -> Result<String> {
         return Ok(v.line());
     }
     let (major, minor) = requested.split_once('.').unwrap_or(("", ""));
-    if !major.is_empty() && !minor.is_empty() && format!("{major}{minor}").bytes().all(|b| b.is_ascii_digit()) {
+    if !major.is_empty()
+        && !minor.is_empty()
+        && format!("{major}{minor}")
+            .bytes()
+            .all(|b| b.is_ascii_digit())
+    {
         return Ok(requested.to_owned());
     }
-    Err(MigrateError::Other(format!("'{requested}' is neither a MariaDB line (e.g. 10.11) nor a version (e.g. 10.11.19)")))
+    Err(MigrateError::Other(format!(
+        "'{requested}' is neither a MariaDB line (e.g. 10.11) nor a version (e.g. 10.11.19)"
+    )))
 }
 
 /// Only supported long-term lines are installed: an ended line gets no
@@ -320,7 +358,10 @@ fn refuse_unsupported_line(line: &str, table: &[LineSupport], today: NaiveDate) 
     }
 }
 
-fn check_published_hashes_agree(release: &AvailableRelease, sums: &BTreeMap<String, String>) -> Result<()> {
+fn check_published_hashes_agree(
+    release: &AvailableRelease,
+    sums: &BTreeMap<String, String>,
+) -> Result<()> {
     match sums.get(&release.zip_name) {
         Some(h) if *h == release.published_sha256 => Ok(()),
         Some(h) => Err(MigrateError::GateBlocked(format!(
@@ -352,7 +393,10 @@ pub fn save_pin(work_root: &Path, release: MariaDbRelease) -> Result<()> {
     pins.push(release);
     pins.sort_by_key(|p| std::cmp::Reverse(p.mariadb_version()));
     std::fs::create_dir_all(work_root)?;
-    crate::safety_io::atomic_write(&known_releases_path(work_root), &serde_json::to_vec_pretty(&pins)?)?;
+    crate::safety_io::atomic_write(
+        &known_releases_path(work_root),
+        &serde_json::to_vec_pretty(&pins)?,
+    )?;
     Ok(())
 }
 
@@ -379,7 +423,10 @@ pub struct PinReport {
 }
 
 fn release_for(available: &AvailableRelease) -> MariaDbRelease {
-    let dir = format!("mariadb-{}/winx64-packages/{}", available.version, available.zip_name);
+    let dir = format!(
+        "mariadb-{}/winx64-packages/{}",
+        available.version, available.zip_name
+    );
     MariaDbRelease {
         version: available.version.clone(),
         zip_name: available.zip_name.clone(),
@@ -394,9 +441,16 @@ fn release_for(available: &AvailableRelease) -> MariaDbRelease {
 /// SHA-256 sources, and records the pin when `approve` is set. The download
 /// is kept, so `download_and_extract` doesn't fetch it again.
 pub fn pin(work_root: &Path, requested: &str, approve: bool) -> Result<PinReport> {
-    let _operation = crate::work_root_guard::assert_independent_work_root_access(work_root, "pin a MariaDB release")?;
+    let _operation = crate::work_root_guard::assert_independent_work_root_access(
+        work_root,
+        "pin a MariaDB release",
+    )?;
     let line = requested_line(requested)?;
-    refuse_unsupported_line(&line, &support::load_support(work_root), chrono::Local::now().date_naive())?;
+    refuse_unsupported_line(
+        &line,
+        &support::load_support(work_root),
+        chrono::Local::now().date_naive(),
+    )?;
     let available = fetch_line_releases(&line)?;
     let chosen = select_release(&available, requested)?.clone();
     let sums = parse_sha256sums(&http_get_text(&format!(
@@ -408,7 +462,13 @@ pub fn pin(work_root: &Path, requested: &str, approve: bool) -> Result<PinReport
     let archive_path = ensure_archive(work_root, &release)?;
     let archive_bytes = std::fs::metadata(&archive_path)?.len();
     if approve {
-        save_pin(work_root, MariaDbRelease { zip_size_bytes: Some(archive_bytes), ..release.clone() })?;
+        save_pin(
+            work_root,
+            MariaDbRelease {
+                zip_size_bytes: Some(archive_bytes),
+                ..release.clone()
+            },
+        )?;
     }
     Ok(PinReport {
         version: release.version,
@@ -432,7 +492,10 @@ pub fn archive_path(work_root: &Path, release: &MariaDbRelease) -> PathBuf {
 /// and refused.
 pub fn ensure_archive(work_root: &Path, release: &MariaDbRelease) -> Result<PathBuf> {
     if !is_safe_zip_name(&release.zip_name, &release.version) {
-        return Err(MigrateError::GateBlocked(format!("unexpected MariaDB archive name: {}", release.zip_name)));
+        return Err(MigrateError::GateBlocked(format!(
+            "unexpected MariaDB archive name: {}",
+            release.zip_name
+        )));
     }
     let path = archive_path(work_root, release);
     if path.is_file() {
@@ -455,7 +518,8 @@ pub fn ensure_archive(work_root: &Path, release: &MariaDbRelease) -> Result<Path
 /// Exactly `mariadb-<version>-winx64.zip`, so it can't point outside the
 /// downloads folder or name another package.
 fn is_safe_zip_name(name: &str, version: &str) -> bool {
-    MariaDbVersion::parse_release(version).is_some() && name == format!("mariadb-{version}-winx64.zip")
+    MariaDbVersion::parse_release(version).is_some()
+        && name == format!("mariadb-{version}-winx64.zip")
 }
 
 fn archive_matches(path: &Path, expected_sha256: &str) -> Result<bool> {
@@ -478,13 +542,20 @@ fn download_from_any(urls: &[String], dest: &Path) -> Result<()> {
         }
     }
     if errors.is_empty() {
-        return Err(MigrateError::GateBlocked("no HTTPS download address is recorded for this release".into()));
+        return Err(MigrateError::GateBlocked(
+            "no HTTPS download address is recorded for this release".into(),
+        ));
     }
-    Err(MigrateError::Other(format!("download failed: {}", errors.join("; "))))
+    Err(MigrateError::Other(format!(
+        "download failed: {}",
+        errors.join("; ")
+    )))
 }
 
 pub fn extracted_dir(work_root: &Path, release: &MariaDbRelease) -> PathBuf {
-    work_root.join(EXTRACTED_DIR).join(format!("mariadb-{}", release.version))
+    work_root
+        .join(EXTRACTED_DIR)
+        .join(format!("mariadb-{}", release.version))
 }
 
 /// Downloads (if needed), verifies, and extracts a pinned release to
@@ -496,14 +567,23 @@ pub fn extracted_dir(work_root: &Path, release: &MariaDbRelease) -> PathBuf {
 pub fn download_and_extract(work_root: &Path, release: &MariaDbRelease) -> Result<PathBuf> {
     let _work = crate::safety_io::operation_lock(work_root)?;
     let archive = ensure_archive(work_root, release)?;
-    let mut zip = zip::ZipArchive::new(std::fs::File::open(&archive)?).map_err(|e| MigrateError::Other(e.to_string()))?;
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(&archive)?)
+        .map_err(|e| MigrateError::Other(e.to_string()))?;
     let mut unpacked = 0u64;
     for i in 0..zip.len() {
         crate::jobs::check_cancelled()?;
-        unpacked = unpacked.saturating_add(zip.by_index(i).map_err(|e| MigrateError::Other(e.to_string()))?.size());
+        unpacked = unpacked.saturating_add(
+            zip.by_index(i)
+                .map_err(|e| MigrateError::Other(e.to_string()))?
+                .size(),
+        );
     }
     drop(zip);
-    crate::disk::require_free_space(work_root, unpacked.saturating_add(256 << 20), "extracting MariaDB")?;
+    crate::disk::require_free_space(
+        work_root,
+        unpacked.saturating_add(256 << 20),
+        "extracting MariaDB",
+    )?;
     let dest = extracted_dir(work_root, release);
     let mut tmp_name = dest.as_os_str().to_owned();
     tmp_name.push(".partial");
@@ -545,7 +625,11 @@ fn top_folder(dir: &Path, version: &str) -> Result<PathBuf> {
 }
 
 fn check_required_files(dir: &Path) -> Result<()> {
-    let mut missing: Vec<&str> = REQUIRED_FILES.iter().copied().filter(|f| !dir.join(f).is_file()).collect();
+    let mut missing: Vec<&str> = REQUIRED_FILES
+        .iter()
+        .copied()
+        .filter(|f| !dir.join(f).is_file())
+        .collect();
     if !dir.join("lib").join("plugin").is_dir() {
         missing.push("lib/plugin/");
     }

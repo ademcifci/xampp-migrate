@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-use crate::backup::{LatestBackupPolicy, resolve_latest_backup_migrate};
+use crate::backup::{resolve_latest_backup_migrate, LatestBackupPolicy};
 use crate::error::{MigrateError, Result};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AssemblyProfile {
@@ -19,7 +19,9 @@ impl Default for AssemblyProfile {
 }
 
 pub fn profile_path(work_root: &Path) -> PathBuf {
-    work_root.join("cutover-wizard").join("assembly-profile.json")
+    work_root
+        .join("cutover-wizard")
+        .join("assembly-profile.json")
 }
 
 pub fn load_profile(work_root: &Path) -> Result<AssemblyProfile> {

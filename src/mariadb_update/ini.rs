@@ -20,7 +20,14 @@ use std::path::{Path, PathBuf};
 use crate::error::{MigrateError, Result};
 use crate::php_update::prepare::{dir_reference_forms, rewrite_dir_references};
 
-const SERVER_GROUPS: &[&str] = &["mysqld", "server", "mariadb", "mariadbd", "client-server", "galera"];
+const SERVER_GROUPS: &[&str] = &[
+    "mysqld",
+    "server",
+    "mariadb",
+    "mariadbd",
+    "client-server",
+    "galera",
+];
 
 pub(crate) fn option_group(line: &str) -> Option<&str> {
     let (name, rest) = line.trim().strip_prefix('[')?.split_once(']')?;
@@ -29,7 +36,9 @@ pub(crate) fn option_group(line: &str) -> Option<&str> {
 }
 
 pub(crate) fn is_server_group(name: &str) -> bool {
-    SERVER_GROUPS.iter().any(|group| name.eq_ignore_ascii_case(group))
+    SERVER_GROUPS
+        .iter()
+        .any(|group| name.eq_ignore_ascii_case(group))
 }
 const MAX_PASSES: usize = 25;
 
@@ -70,7 +79,10 @@ pub struct Target<'a> {
 pub fn retarget(text: &str, install_root: &Path, target: &Target) -> Result<String> {
     let fwd = |p: &Path| p.display().to_string().replace('\\', "/");
     let mappings = [
-        (install_root.join("mysql").join("data"), fwd(target.data_dir)),
+        (
+            install_root.join("mysql").join("data"),
+            fwd(target.data_dir),
+        ),
         (install_root.join("tmp"), fwd(target.tmp_dir)),
         (install_root.join("mysql"), fwd(target.mysql_dir)),
     ];
@@ -92,7 +104,9 @@ pub fn retarget(text: &str, install_root: &Path, target: &Target) -> Result<Stri
     // References inside a target are fine even when the target is under the
     // install (the current server's own programs, for its baseline run).
     let masked = |line: &str| {
-        mappings.iter().fold(line.to_owned(), |l, (_, to)| rewrite_dir_references(&l, &dir_reference_forms(Path::new(to)), "\u{1}"))
+        mappings.iter().fold(line.to_owned(), |l, (_, to)| {
+            rewrite_dir_references(&l, &dir_reference_forms(Path::new(to)), "\u{1}")
+        })
     };
     if let Some(line) = out.lines().find(|l| names_dir(&masked(l), install_root)) {
         return Err(MigrateError::GateBlocked(format!(
@@ -106,40 +120,69 @@ pub fn retarget(text: &str, install_root: &Path, target: &Target) -> Result<Stri
 /// Both rehearsal servers must write a known log, even when production
 /// leaves log_error unset or uses a bare flag.
 pub fn pin_rehearsal_log_error(text: &str, data_dir: &Path) -> String {
-    let path = data_dir.join("mysql_error.log").to_string_lossy().replace('\\', "/");
+    let path = data_dir
+        .join("mysql_error.log")
+        .to_string_lossy()
+        .replace('\\', "/");
     set_server_option(text, "log_error", &format!("\"{path}\""))
 }
 
 fn isolate_writable_paths(text: &str, target: &Target) -> Result<String> {
-    let options: Vec<_> = with_groups(text).into_iter().filter(|(server, _)| *server)
-        .filter_map(|(_, line)| option_name(line)).collect();
+    let options: Vec<_> = with_groups(text)
+        .into_iter()
+        .filter(|(server, _)| *server)
+        .filter_map(|(_, line)| option_name(line))
+        .collect();
     // Includes/version-specific groups could override the forced paths.
     for line in text.lines().filter(|l| is_active(l)) {
         let group = line.trim().to_ascii_lowercase();
-        if group.starts_with('!') || ["[mysqld-", "[mariadb-", "[server-", "[mariadbd-"].iter().any(|p| group.starts_with(p)) {
+        if group.starts_with('!')
+            || ["[mysqld-", "[mariadb-", "[server-", "[mariadbd-"]
+                .iter()
+                .any(|p| group.starts_with(p))
+        {
             return Err(MigrateError::GateBlocked("my.ini includes or version-specific server groups cannot be isolated safely for a rehearsal".into()));
         }
     }
-    if options.iter().any(|n| matches!(n.as_str(), "init-file" | "wsrep-provider" | "wsrep-provider-options" | "log-basename")) {
+    if options.iter().any(|n| {
+        matches!(
+            n.as_str(),
+            "init-file" | "wsrep-provider" | "wsrep-provider-options" | "log-basename"
+        )
+    }) {
         return Err(MigrateError::GateBlocked("my.ini startup SQL, log-basename or wsrep provider settings need manual rehearsal isolation".into()));
     }
     let mut out = pin_rehearsal_log_error(text, target.data_dir);
     // Set optional outputs only when configured, so a rehearsal does not
     // enable binary/relay/general logging that production leaves disabled.
     for (name, file) in [
-        ("general-log-file", "general.log"), ("slow-query-log-file", "slow.log"),
-        ("log-bin", "binlog"), ("log-bin-index", "binlog.index"),
-        ("relay-log", "relaylog"), ("relay-log-index", "relaylog.index"),
-        ("relay-log-info-file", "relay-log.info"), ("master-info-file", "master.info"),
-        ("pid-file", "rehearsal.pid"), ("tc-log-file", "tc.log"),
+        ("general-log-file", "general.log"),
+        ("slow-query-log-file", "slow.log"),
+        ("log-bin", "binlog"),
+        ("log-bin-index", "binlog.index"),
+        ("relay-log", "relaylog"),
+        ("relay-log-index", "relaylog.index"),
+        ("relay-log-info-file", "relay-log.info"),
+        ("master-info-file", "master.info"),
+        ("pid-file", "rehearsal.pid"),
+        ("tc-log-file", "tc.log"),
         ("innodb-buffer-pool-filename", "ib_buffer_pool"),
     ] {
         if options.iter().any(|n| n == name) {
-            let path = target.data_dir.join(file).to_string_lossy().replace('\\', "/");
+            let path = target
+                .data_dir
+                .join(file)
+                .to_string_lossy()
+                .replace('\\', "/");
             out = set_server_option(&out, name, &format!("\"{path}\""));
         }
     }
-    for name in ["innodb-data-home-dir", "innodb-log-group-home-dir", "innodb-undo-directory", "aria-log-dir-path"] {
+    for name in [
+        "innodb-data-home-dir",
+        "innodb-log-group-home-dir",
+        "innodb-undo-directory",
+        "aria-log-dir-path",
+    ] {
         if options.iter().any(|n| n == name) {
             let path = target.data_dir.to_string_lossy().replace('\\', "/");
             out = set_server_option(&out, name, &format!("\"{path}\""));
@@ -150,11 +193,16 @@ fn isolate_writable_paths(text: &str, target: &Target) -> Result<String> {
     for name in ["innodb-data-file-path", "innodb-temp-data-file-path"] {
         for (server, line) in with_groups(&out) {
             if server && option_name(line).as_deref() == Some(name) {
-                let value = line.split_once('=').map(|(_, value)| value.trim().trim_matches(['\'', '"'])).unwrap_or("");
-                if value.contains(['/', '\\']) || value.split(';').any(|part| {
-                    let file = part.split(':').next().unwrap_or("").trim();
-                    file.is_empty() || file == "." || file == ".." || file.len() == 1
-                }) {
+                let value = line
+                    .split_once('=')
+                    .map(|(_, value)| value.trim().trim_matches(['\'', '"']))
+                    .unwrap_or("");
+                if value.contains(['/', '\\'])
+                    || value.split(';').any(|part| {
+                        let file = part.split(':').next().unwrap_or("").trim();
+                        file.is_empty() || file == "." || file == ".." || file.len() == 1
+                    })
+                {
                     return Err(MigrateError::GateBlocked(format!("my.ini {name} names an unsupported data path; isolate it manually before rehearsing")));
                 }
             }
@@ -165,18 +213,64 @@ fn isolate_writable_paths(text: &str, target: &Target) -> Result<String> {
     if options.iter().any(|n| n == "slave-load-tmpdir") {
         out = set_server_option(&out, "slave-load-tmpdir", &format!("\"{tmp}\""));
     }
-    let socket = target.data_dir.join("mysql.sock").to_string_lossy().replace('\\', "/");
+    let socket = target
+        .data_dir
+        .join("mysql.sock")
+        .to_string_lossy()
+        .replace('\\', "/");
     out = set_option_everywhere(&out, "socket", &format!("\"{socket}\""));
     for (server, line) in with_groups(&out) {
-        if !server || !is_active(line) { continue; }
-        let Some((name, value)) = line.split_once('=') else { continue; };
+        if !server || !is_active(line) {
+            continue;
+        }
+        let Some((name, value)) = line.split_once('=') else {
+            continue;
+        };
         let name = normalize(name);
         let value = value.trim().trim_matches(['\'', '"']);
-        let path_value = value.contains(['/', '\\']) || (value.as_bytes().get(1) == Some(&b':') && value.as_bytes()[0].is_ascii_alphabetic());
-        let read_only = matches!(name.as_str(), "basedir" | "plugin-dir" | "language" | "lc-messages-dir" | "character-sets-dir" | "ssl-ca" | "ssl-capath" | "ssl-cert" | "ssl-key" | "ssl-crl" | "ssl-crlpath");
+        let path_value = value.contains(['/', '\\'])
+            || (value.as_bytes().get(1) == Some(&b':')
+                && value.as_bytes()[0].is_ascii_alphabetic());
+        let read_only = matches!(
+            name.as_str(),
+            "basedir"
+                | "plugin-dir"
+                | "language"
+                | "lc-messages-dir"
+                | "character-sets-dir"
+                | "ssl-ca"
+                | "ssl-capath"
+                | "ssl-cert"
+                | "ssl-key"
+                | "ssl-crl"
+                | "ssl-crlpath"
+        );
         if path_value && !read_only {
-            let isolated = matches!(name.as_str(), "datadir" | "tmpdir" | "socket" | "log-error" | "general-log-file" | "slow-query-log-file" | "log-bin" | "log-bin-index" | "relay-log" | "relay-log-index" | "relay-log-info-file" | "master-info-file" | "pid-file" | "tc-log-file" | "innodb-buffer-pool-filename" | "innodb-data-home-dir" | "innodb-log-group-home-dir" | "innodb-undo-directory" | "aria-log-dir-path" | "slave-load-tmpdir");
-            let safe = isolated && (names_dir(line, target.data_dir) || names_dir(line, target.tmp_dir));
+            let isolated = matches!(
+                name.as_str(),
+                "datadir"
+                    | "tmpdir"
+                    | "socket"
+                    | "log-error"
+                    | "general-log-file"
+                    | "slow-query-log-file"
+                    | "log-bin"
+                    | "log-bin-index"
+                    | "relay-log"
+                    | "relay-log-index"
+                    | "relay-log-info-file"
+                    | "master-info-file"
+                    | "pid-file"
+                    | "tc-log-file"
+                    | "innodb-buffer-pool-filename"
+                    | "innodb-data-home-dir"
+                    | "innodb-log-group-home-dir"
+                    | "innodb-undo-directory"
+                    | "aria-log-dir-path"
+                    | "slave-load-tmpdir"
+            );
+            let safe =
+                isolated && (names_dir(line, target.data_dir) || names_dir(line, target.tmp_dir));
             if !safe {
                 return Err(MigrateError::GateBlocked(format!("my.ini {name} has a path that cannot be isolated safely for rehearsal; nothing was started")));
             }
@@ -198,7 +292,11 @@ fn is_active(line: &str) -> bool {
 
 /// `innodb_log_file_size` → `innodb-log-file-size`; `loose-` dropped.
 fn normalize(name: &str) -> String {
-    let n = name.trim().trim_start_matches('-').to_ascii_lowercase().replace('_', "-");
+    let n = name
+        .trim()
+        .trim_start_matches('-')
+        .to_ascii_lowercase()
+        .replace('_', "-");
     let n = n.strip_prefix("loose-").unwrap_or(&n);
     n.strip_prefix("enable-").unwrap_or(n).to_owned()
 }
@@ -227,7 +325,16 @@ pub fn server_option(text: &str, name: &str) -> Option<String> {
     with_groups(text)
         .into_iter()
         .filter(|(server, line)| *server && option_name(line).as_deref() == Some(name.as_str()))
-        .filter_map(|(_, line)| line.split_once('=').map(|(_, v)| v.split(['#', ';']).next().unwrap_or("").trim().trim_matches(['"', '\'']).to_owned()))
+        .filter_map(|(_, line)| {
+            line.split_once('=').map(|(_, v)| {
+                v.split(['#', ';'])
+                    .next()
+                    .unwrap_or("")
+                    .trim()
+                    .trim_matches(['"', '\''])
+                    .to_owned()
+            })
+        })
         .next_back()
 }
 
@@ -283,7 +390,10 @@ enum Complaint {
     /// Still honoured; only reported, never commented out (that would quietly
     /// change the running server's settings).
     Deprecated(String),
-    Prefix { short: String, full: String },
+    Prefix {
+        short: String,
+        full: String,
+    },
 }
 
 fn quoted(text: &str) -> Vec<&str> {
@@ -296,7 +406,9 @@ fn parse_complaints(stderr: &str) -> Vec<Complaint> {
         let q = quoted(line);
         if line.contains("unknown variable") || line.contains("unknown option") {
             if let Some(name) = q.last() {
-                out.push(Complaint::Unknown(normalize(name.split('=').next().unwrap_or(name))));
+                out.push(Complaint::Unknown(normalize(
+                    name.split('=').next().unwrap_or(name),
+                )));
             }
         } else if line.contains("[Warning]") && line.contains("was removed") {
             if let Some(name) = q.first() {
@@ -307,7 +419,10 @@ fn parse_complaints(stderr: &str) -> Vec<Complaint> {
                 out.push(Complaint::Deprecated(normalize(name)));
             }
         } else if line.contains("unique option prefix") && q.len() >= 2 {
-            out.push(Complaint::Prefix { short: normalize(q[0]), full: q[1].to_owned() });
+            out.push(Complaint::Prefix {
+                short: normalize(q[0]),
+                full: q[1].to_owned(),
+            });
         }
     }
     out
@@ -316,15 +431,26 @@ fn parse_complaints(stderr: &str) -> Vec<Complaint> {
 /// Comments out (or renames) the server-group lines a complaint names.
 /// Returns `None` when no such line exists, so a complaint about something
 /// `my.ini` doesn't set can't loop forever.
-fn apply(text: &str, complaint: &Complaint, version: &str, changes: &mut Vec<IniChange>) -> Option<String> {
+fn apply(
+    text: &str,
+    complaint: &Complaint,
+    version: &str,
+    changes: &mut Vec<IniChange>,
+) -> Option<String> {
     let target = match complaint {
         Complaint::Unknown(n) | Complaint::Removed(n) => n,
         Complaint::Prefix { short, .. } => short,
         Complaint::Deprecated(n) => {
             // Reported once; the text is unchanged, so this is no progress
             // and can't keep the fixing loop going.
-            let set = with_groups(text).into_iter().any(|(server, line)| server && option_name(line).as_deref() == Some(n.as_str()));
-            if set && !changes.iter().any(|c| c.kind == ChangeKind::Deprecated && &c.option == n) {
+            let set = with_groups(text)
+                .into_iter()
+                .any(|(server, line)| server && option_name(line).as_deref() == Some(n.as_str()));
+            if set
+                && !changes
+                    .iter()
+                    .any(|c| c.kind == ChangeKind::Deprecated && &c.option == n)
+            {
                 changes.push(IniChange {
                     kind: ChangeKind::Deprecated,
                     option: n.clone(),
@@ -343,17 +469,35 @@ fn apply(text: &str, complaint: &Complaint, version: &str, changes: &mut Vec<Ini
                 Complaint::Prefix { full, .. } => {
                     let key = line.split('=').next().unwrap_or(line);
                     let indent = &key[..key.len() - key.trim_start().len()];
-                    out.push_str(&format!("# xampp-toolbox: renamed from {} for MariaDB {version}\n", key.trim()));
+                    out.push_str(&format!(
+                        "# xampp-toolbox: renamed from {} for MariaDB {version}\n",
+                        key.trim()
+                    ));
                     match line.split_once('=') {
                         Some((_, rest)) => out.push_str(&format!("{indent}{full} ={rest}\n")),
                         None => out.push_str(&format!("{indent}{full}\n")),
                     }
-                    changes.push(IniChange { kind: ChangeKind::Renamed, option: target.clone(), detail: format!("now {full}") });
+                    changes.push(IniChange {
+                        kind: ChangeKind::Renamed,
+                        option: target.clone(),
+                        detail: format!("now {full}"),
+                    });
                 }
                 _ => {
-                    let why = if matches!(complaint, Complaint::Unknown(_)) { "not accepted by" } else { "removed in" };
-                    out.push_str(&format!("# xampp-toolbox: {why} MariaDB {version} (was: {})\n", line.trim()));
-                    changes.push(IniChange { kind: ChangeKind::Removed, option: target.clone(), detail: format!("{why} MariaDB {version}: {}", line.trim()) });
+                    let why = if matches!(complaint, Complaint::Unknown(_)) {
+                        "not accepted by"
+                    } else {
+                        "removed in"
+                    };
+                    out.push_str(&format!(
+                        "# xampp-toolbox: {why} MariaDB {version} (was: {})\n",
+                        line.trim()
+                    ));
+                    changes.push(IniChange {
+                        kind: ChangeKind::Removed,
+                        option: target.clone(),
+                        detail: format!("{why} MariaDB {version}: {}", line.trim()),
+                    });
                 }
             }
         } else {
@@ -367,13 +511,28 @@ fn apply(text: &str, complaint: &Complaint, version: &str, changes: &mut Vec<Ini
 /// `mysqld --defaults-file=<scratch>\my.ini --help --verbose` on a copy of
 /// `text` retargeted at an empty scratch data folder. Returns the exit code,
 /// stdout and stderr.
-pub fn help_run(mysqld: &Path, mysql_dir: &Path, text: &str, install_root: &Path, scratch: &Path) -> Result<(i32, String, String)> {
+pub fn help_run(
+    mysqld: &Path,
+    mysql_dir: &Path,
+    text: &str,
+    install_root: &Path,
+    scratch: &Path,
+) -> Result<(i32, String, String)> {
     let data = scratch.join("data");
     let tmp = scratch.join("tmp");
     std::fs::create_dir_all(&data)?;
     std::fs::create_dir_all(&tmp)?;
     let ini = scratch.join("my.ini");
-    let copy = retarget(text, install_root, &Target { mysql_dir, data_dir: &data, tmp_dir: &tmp, port: 1 })?;
+    let copy = retarget(
+        text,
+        install_root,
+        &Target {
+            mysql_dir,
+            data_dir: &data,
+            tmp_dir: &tmp,
+            port: 1,
+        },
+    )?;
     std::fs::write(&ini, copy)?;
     let out = crate::platform::command(mysqld)
         .arg(format!("--defaults-file={}", ini.display()))
@@ -437,11 +596,22 @@ pub fn prepare(
     scratch: &Path,
 ) -> Result<Prepared> {
     let mut changes = Vec::new();
-    let mut text = clean(text, install_root, new, version, &scratch.join("new"), &mut changes)?;
+    let mut text = clean(
+        text,
+        install_root,
+        new,
+        version,
+        &scratch.join("new"),
+        &mut changes,
+    )?;
 
-    let (code, old_help, old_err) = help_run(old.0, old.1, &text, install_root, &scratch.join("old"))?;
+    let (code, old_help, old_err) =
+        help_run(old.0, old.1, &text, install_root, &scratch.join("old"))?;
     if code != 0 {
-        return Err(MigrateError::GateBlocked(format!("the current MariaDB rejects its own my.ini: {}", last_lines(&old_err))));
+        return Err(MigrateError::GateBlocked(format!(
+            "the current MariaDB rejects its own my.ini: {}",
+            last_lines(&old_err)
+        )));
     }
     let old_values = effective_values(&old_help);
     let (_, new_help, _) = help_run(new.0, new.1, &text, install_root, &scratch.join("new"))?;
@@ -450,23 +620,55 @@ pub fn prepare(
         if server_option(&text, name).is_some() {
             continue;
         }
-        let Some(new_value) = new_values.get(*name) else { continue };
-        let old_value = old_values.get(*name).map(String::as_str).or(*pinned_if_absent);
-        let Some(old_value) = old_value.filter(|o| !o.eq_ignore_ascii_case(new_value) && !(o.eq_ignore_ascii_case("off") && new_value.eq_ignore_ascii_case("false"))) else { continue };
+        let Some(new_value) = new_values.get(*name) else {
+            continue;
+        };
+        let old_value = old_values
+            .get(*name)
+            .map(String::as_str)
+            .or(*pinned_if_absent);
+        let Some(old_value) = old_value.filter(|o| {
+            !o.eq_ignore_ascii_case(new_value)
+                && !(o.eq_ignore_ascii_case("off") && new_value.eq_ignore_ascii_case("false"))
+        }) else {
+            continue;
+        };
         let setting = name.replace('-', "_");
-        let value = if old_value.contains(',') || old_value.is_empty() { format!("\"{old_value}\"") } else { old_value.to_owned() };
+        let value = if old_value.contains(',') || old_value.is_empty() {
+            format!("\"{old_value}\"")
+        } else {
+            old_value.to_owned()
+        };
         text = insert_after_mysqld(
             &text,
             &format!("# xampp-toolbox: kept the previous default; MariaDB {version} defaults to {new_value}\n{setting} = {value}\n"),
         );
-        changes.push(IniChange { kind: ChangeKind::Pinned, option: setting, detail: format!("{old_value} (MariaDB {version} default: {new_value})") });
+        changes.push(IniChange {
+            kind: ChangeKind::Pinned,
+            option: setting,
+            detail: format!("{old_value} (MariaDB {version} default: {new_value})"),
+        });
     }
     // The pins must pass too.
-    let text = clean(&text, install_root, new, version, &scratch.join("new"), &mut changes)?;
+    let text = clean(
+        &text,
+        install_root,
+        new,
+        version,
+        &scratch.join("new"),
+        &mut changes,
+    )?;
     Ok(Prepared { text, changes })
 }
 
-fn clean(text: &str, install_root: &Path, new: (&Path, &Path), version: &str, scratch: &Path, changes: &mut Vec<IniChange>) -> Result<String> {
+fn clean(
+    text: &str,
+    install_root: &Path,
+    new: (&Path, &Path),
+    version: &str,
+    scratch: &Path,
+    changes: &mut Vec<IniChange>,
+) -> Result<String> {
     let mut text = text.to_owned();
     for _ in 0..MAX_PASSES {
         let (code, _, stderr) = help_run(new.0, new.1, &text, install_root, scratch)?;
@@ -475,7 +677,10 @@ fn clean(text: &str, install_root: &Path, new: (&Path, &Path), version: &str, sc
             if code == 0 {
                 return Ok(text);
             }
-            return Err(MigrateError::GateBlocked(format!("MariaDB {version} rejects this my.ini: {}", last_lines(&stderr))));
+            return Err(MigrateError::GateBlocked(format!(
+                "MariaDB {version} rejects this my.ini: {}",
+                last_lines(&stderr)
+            )));
         }
         let mut progressed = false;
         for complaint in &complaints {
@@ -488,10 +693,15 @@ fn clean(text: &str, install_root: &Path, new: (&Path, &Path), version: &str, sc
             if code == 0 {
                 return Ok(text);
             }
-            return Err(MigrateError::GateBlocked(format!("MariaDB {version} rejects this my.ini: {}", last_lines(&stderr))));
+            return Err(MigrateError::GateBlocked(format!(
+                "MariaDB {version} rejects this my.ini: {}",
+                last_lines(&stderr)
+            )));
         }
     }
-    Err(MigrateError::GateBlocked(format!("my.ini still had complaints from MariaDB {version} after {MAX_PASSES} passes")))
+    Err(MigrateError::GateBlocked(format!(
+        "my.ini still had complaints from MariaDB {version} after {MAX_PASSES} passes"
+    )))
 }
 
 fn last_lines(text: &str) -> String {

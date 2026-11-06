@@ -87,8 +87,9 @@ pub struct StartOptions<'a> {
 pub fn overview(work: &Path) -> Overview {
     let copy = load_source(work);
     let running = copy.is_some()
-        && crate::owned_process::OwnedProcess::load(&identity_path(work))
-            .is_some_and(|owned| owned.belongs_to(work, &ini(work), "mysqld.exe") && owned.matches());
+        && crate::owned_process::OwnedProcess::load(&identity_path(work)).is_some_and(|owned| {
+            owned.belongs_to(work, &ini(work), "mysqld.exe") && owned.matches()
+        });
     Overview {
         recorded_from: crate::cutover_wizard::rolled_back_displaced(work).map(|(from, _)| from),
         copy,
@@ -118,7 +119,10 @@ fn earlier_exports(work: &Path) -> Vec<ExportReport> {
                 .filter(|f| f.extension().is_some_and(|x| x.eq_ignore_ascii_case("sql")))
                 .collect();
             files.sort();
-            ExportReport { dir: e.path(), files }
+            ExportReport {
+                dir: e.path(),
+                files,
+            }
         })
         .collect();
     out.sort_by(|a, b| b.dir.cmp(&a.dir));
@@ -190,7 +194,13 @@ fn client_endpoint(source: &Source) -> crate::production_endpoints::Endpoint {
 }
 
 fn copy_sql(work: &Path, source: &Source, password: Option<&str>, args: &[&str]) -> Result<String> {
-    crate::mariadb_update::switch::sql_at(&root(work), "mysql.exe", &client_endpoint(source), password, args)
+    crate::mariadb_update::switch::sql_at(
+        &root(work),
+        "mysql.exe",
+        &client_endpoint(source),
+        password,
+        args,
+    )
 }
 
 /// The server on the recorded port must be serving the copy's own data
@@ -210,7 +220,11 @@ fn confirm_copy_server(work: &Path, source: &Source, password: Option<&str>) -> 
 }
 
 fn same_datadir(reported: &str, expected: &Path) -> bool {
-    let clean = |s: &str| s.replace('/', "\\").trim_end_matches('\\').to_ascii_lowercase();
+    let clean = |s: &str| {
+        s.replace('/', "\\")
+            .trim_end_matches('\\')
+            .to_ascii_lowercase()
+    };
     !reported.is_empty() && clean(reported) == clean(&expected.to_string_lossy())
 }
 
@@ -218,7 +232,10 @@ fn same_datadir(reported: &str, expected: &Path) -> bool {
 /// checks the root login. A copy that is already running is reported as is.
 pub fn start(opts: &StartOptions, password: Option<&str>) -> Result<Status> {
     let work = opts.work_root;
-    let _operation = crate::work_root_guard::assert_independent_work_root_access(work, "start the recovery copy")?;
+    let _operation = crate::work_root_guard::assert_independent_work_root_access(
+        work,
+        "start the recovery copy",
+    )?;
     let (from, production) = resolve_source(opts)?;
     match recorded_source(work)? {
         Some(existing) if !same_path(&existing.from, &from) => {
@@ -233,7 +250,9 @@ pub fn start(opts: &StartOptions, password: Option<&str>) -> Result<Status> {
             copy(&from, work, opts.port)?;
         }
     }
-    let source = recorded_source(work)?.ok_or_else(|| MigrateError::Other("the recovery copy's source record is missing".into()))?;
+    let source = recorded_source(work)?.ok_or_else(|| {
+        MigrateError::Other("the recovery copy's source record is missing".into())
+    })?;
     let pid = match running(work, source.port)? {
         Some(pid) => pid,
         None => launch(work, source.port)?,
@@ -244,10 +263,17 @@ pub fn start(opts: &StartOptions, password: Option<&str>) -> Result<Status> {
 /// Exports `databases` (default: every non-system database) to one SQL file
 /// each, under `recovery-copy-exports\<time>` so removing the copy keeps them.
 pub fn export(work: &Path, databases: &[String], password: Option<&str>) -> Result<ExportReport> {
-    let _operation = crate::work_root_guard::assert_independent_work_root_access(work, "export from the recovery copy")?;
-    let source = recorded_source(work)?.ok_or_else(|| MigrateError::GateBlocked("there's no recovery copy; run recovery-copy start first".into()))?;
+    let _operation = crate::work_root_guard::assert_independent_work_root_access(
+        work,
+        "export from the recovery copy",
+    )?;
+    let source = recorded_source(work)?.ok_or_else(|| {
+        MigrateError::GateBlocked("there's no recovery copy; run recovery-copy start first".into())
+    })?;
     if running(work, source.port)?.is_none() {
-        return Err(MigrateError::GateBlocked("the recovery copy isn't running; run recovery-copy start first".into()));
+        return Err(MigrateError::GateBlocked(
+            "the recovery copy isn't running; run recovery-copy start first".into(),
+        ));
     }
     confirm_copy_server(work, &source, password)?;
     let available = list_databases(work, &source, password)?;
@@ -271,7 +297,13 @@ pub fn export(work: &Path, databases: &[String], password: Option<&str>) -> Resu
         crate::jobs::check_cancelled()?;
         crate::jobs::report_progress(&format!("Exporting {name} from the recovery copy"));
         let file = dir.join(format!("{:02}-{}.sql", i + 1, file_stem(name)));
-        crate::jobs::mysqldump_database_at(&root(work), &client_endpoint(&source), name, &file, password)?;
+        crate::jobs::mysqldump_database_at(
+            &root(work),
+            &client_endpoint(&source),
+            name,
+            &file,
+            password,
+        )?;
         files.push(file);
     }
     Ok(ExportReport { dir, files })
@@ -280,20 +312,30 @@ pub fn export(work: &Path, databases: &[String], password: Option<&str>) -> Resu
 /// Stops the copy's server. The copy stays for another start. Without the
 /// right password the server is ended instead of shut down; it's a scratch copy.
 pub fn stop(work: &Path, password: Option<&str>) -> Result<()> {
-    let _operation = crate::work_root_guard::assert_independent_work_root_access(work, "stop the recovery copy")?;
+    let _operation = crate::work_root_guard::assert_independent_work_root_access(
+        work,
+        "stop the recovery copy",
+    )?;
     stop_locked(work, password)
 }
 
 /// Stops the server and deletes the copy. Exports are kept.
 pub fn remove(work: &Path, password: Option<&str>) -> Result<()> {
-    let _operation = crate::work_root_guard::assert_independent_work_root_access(work, "remove the recovery copy")?;
+    let _operation = crate::work_root_guard::assert_independent_work_root_access(
+        work,
+        "remove the recovery copy",
+    )?;
     stop_locked(work, password)?;
     let dir = root(work);
     if !dir.exists() {
         return Ok(());
     }
-    if crate::safety_io::normalized(&dir)?.parent() != Some(crate::safety_io::normalized(work)?.as_path()) {
-        return Err(MigrateError::GateBlocked("the recovery copy isn't directly in the work folder; delete it by hand".into()));
+    if crate::safety_io::normalized(&dir)?.parent()
+        != Some(crate::safety_io::normalized(work)?.as_path())
+    {
+        return Err(MigrateError::GateBlocked(
+            "the recovery copy isn't directly in the work folder; delete it by hand".into(),
+        ));
     }
     std::fs::remove_dir_all(dir)?;
     Ok(())
@@ -308,17 +350,19 @@ fn resolve_source(opts: &StartOptions) -> Result<(PathBuf, Option<PathBuf>)> {
     let from = match (opts.from, recorded) {
         (Some(from), _) => from.to_path_buf(),
         (None, Some((displaced, _))) => displaced,
-        (None, None) => {
-            return Err(MigrateError::GateBlocked(
-                "no rollback is recorded in this work folder; name the moved-aside folder with --from".into(),
-            ))
-        }
+        (None, None) => return Err(MigrateError::GateBlocked(
+            "no rollback is recorded in this work folder; name the moved-aside folder with --from"
+                .into(),
+        )),
     };
     Ok((std::path::absolute(&from)?, production))
 }
 
 fn same_path(a: &Path, b: &Path) -> bool {
-    match (crate::safety_io::normalized(a), crate::safety_io::normalized(b)) {
+    match (
+        crate::safety_io::normalized(a),
+        crate::safety_io::normalized(b),
+    ) {
         (Ok(a), Ok(b)) => a == b,
         _ => false,
     }
@@ -340,8 +384,9 @@ fn check_source_layout(from: &Path, work: &Path, production: Option<&Path>) -> R
             from.display()
         )));
     }
-    crate::safety_io::paths_must_not_overlap(from, work)
-        .map_err(|e| MigrateError::GateBlocked(format!("the source and the work folder overlap: {e}")))?;
+    crate::safety_io::paths_must_not_overlap(from, work).map_err(|e| {
+        MigrateError::GateBlocked(format!("the source and the work folder overlap: {e}"))
+    })?;
     if let Some(production) = production {
         crate::safety_io::paths_must_not_overlap(from, production).map_err(|_| {
             MigrateError::GateBlocked(format!(
@@ -358,7 +403,15 @@ fn check_source_stopped(from: &Path) -> Result<()> {
     if !running.is_empty() {
         let names: Vec<String> = running
             .iter()
-            .map(|(pid, path)| format!("{} (PID {pid})", Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()))
+            .map(|(pid, path)| {
+                format!(
+                    "{} (PID {pid})",
+                    Path::new(path)
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default()
+                )
+            })
             .collect();
         return Err(MigrateError::GateBlocked(format!(
             "programs are running from {}: {}. It may be a live install; the recovery copy only reads a stopped one",
@@ -387,10 +440,16 @@ fn source_ini_text(from: &Path) -> Result<String> {
     let path = from.join("mysql").join("bin").join("my.ini");
     match std::fs::read(&path) {
         Ok(bytes) => String::from_utf8(bytes).map_err(|_| {
-            MigrateError::GateBlocked(format!("{} isn't UTF-8 text; recover by hand (docs/OPERATOR.md)", path.display()))
+            MigrateError::GateBlocked(format!(
+                "{} isn't UTF-8 text; recover by hand (docs/OPERATOR.md)",
+                path.display()
+            ))
         }),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
-        Err(e) => Err(MigrateError::GateBlocked(format!("{} can't be read ({e}); nothing was copied", path.display()))),
+        Err(e) => Err(MigrateError::GateBlocked(format!(
+            "{} can't be read ({e}); nothing was copied",
+            path.display()
+        ))),
     }
 }
 
@@ -399,12 +458,23 @@ fn source_ini_text(from: &Path) -> Result<String> {
 /// install was promoted to (the live root), which stands for its own
 /// `mysql\data`. Anything else is data the copy would silently miss.
 fn check_source_datadir(ini_text: &str, from: &Path, production: Option<&Path>) -> Result<()> {
-    let Some(datadir) = crate::mariadb_update::ini::server_option(ini_text, "datadir").filter(|d| !d.is_empty()) else {
+    let Some(datadir) =
+        crate::mariadb_update::ini::server_option(ini_text, "datadir").filter(|d| !d.is_empty())
+    else {
         return Ok(());
     };
     let named = Path::new(&datadir);
-    let resolved = if named.is_absolute() { named.to_path_buf() } else { from.join("mysql").join(named) };
-    let standard = |root: &Path| same_datadir(&fwd(&lexically_clean(&resolved)), &root.join("mysql").join("data"));
+    let resolved = if named.is_absolute() {
+        named.to_path_buf()
+    } else {
+        from.join("mysql").join(named)
+    };
+    let standard = |root: &Path| {
+        same_datadir(
+            &fwd(&lexically_clean(&resolved)),
+            &root.join("mysql").join("data"),
+        )
+    };
     if standard(from) || production.is_some_and(standard) {
         return Ok(());
     }
@@ -435,11 +505,16 @@ fn copy(from: &Path, work: &Path, port: u16) -> Result<()> {
     let original = source_ini_text(from)?;
     let carried = data_format_options(&original)?;
     let source_mysql = from.join("mysql");
-    let needed = crate::disk::checked_dir_size(&source_mysql)
-        .map_err(|e| MigrateError::GateBlocked(format!("{} can't be measured ({e}); nothing was copied", source_mysql.display())))?
-        + COPY_MARGIN;
+    let needed = crate::disk::checked_dir_size(&source_mysql).map_err(|e| {
+        MigrateError::GateBlocked(format!(
+            "{} can't be measured ({e}); nothing was copied",
+            source_mysql.display()
+        ))
+    })? + COPY_MARGIN;
     let free = crate::disk::free_space(work).ok_or_else(|| {
-        MigrateError::GateBlocked("the work folder's free space can't be read; nothing was copied".into())
+        MigrateError::GateBlocked(
+            "the work folder's free space can't be read; nothing was copied".into(),
+        )
     })?;
     if free < needed {
         return Err(MigrateError::GateBlocked(format!(
@@ -454,7 +529,10 @@ fn copy(from: &Path, work: &Path, port: u16) -> Result<()> {
         std::fs::remove_dir_all(&partial)?;
     }
     std::fs::create_dir_all(&dir)?;
-    crate::jobs::report_progress(&format!("Copying {} into the work folder", source_mysql.display()));
+    crate::jobs::report_progress(&format!(
+        "Copying {} into the work folder",
+        source_mysql.display()
+    ));
     crate::php_update::prepare::copy_tree(&source_mysql, &partial)?;
     // Option files MariaDB looks for by default; the copy must not read the
     // source's (bin\my.ini is replaced below).
@@ -466,7 +544,11 @@ fn copy(from: &Path, work: &Path, port: u16) -> Result<()> {
     let text = generated_ini(&dir, port, &carried);
     check_generated_ini(&text, &dir)?;
     crate::safety_io::atomic_write(&ini(work), text.as_bytes())?;
-    let source = Source { from: from.to_path_buf(), port, copied_at: Utc::now() };
+    let source = Source {
+        from: from.to_path_buf(),
+        port,
+        copied_at: Utc::now(),
+    };
     crate::safety_io::atomic_write(&source_path(work), &serde_json::to_vec_pretty(&source)?)?;
     Ok(())
 }
@@ -476,10 +558,16 @@ fn copy(from: &Path, work: &Path, port: u16) -> Result<()> {
 fn data_format_options(text: &str) -> Result<Vec<(&'static str, String)>> {
     let mut out = Vec::new();
     for name in DATA_FORMAT_OPTIONS {
-        let Some(value) = crate::mariadb_update::ini::server_option(text, name).filter(|v| !v.is_empty()) else {
+        let Some(value) =
+            crate::mariadb_update::ini::server_option(text, name).filter(|v| !v.is_empty())
+        else {
             continue;
         };
-        if !value.chars().all(|c| c.is_ascii_alphanumeric() || "_:;.+-".contains(c)) || value.contains(":/") {
+        if !value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_:;.+-".contains(c))
+            || value.contains(":/")
+        {
             return Err(MigrateError::GateBlocked(format!(
                 "the moved-aside my.ini sets {name} = {value}, which the recovery copy can't carry over; recover by hand (docs/OPERATOR.md)"
             )));
@@ -490,7 +578,10 @@ fn data_format_options(text: &str) -> Result<Vec<(&'static str, String)>> {
 }
 
 fn fwd(path: &Path) -> String {
-    path.to_string_lossy().replace('\\', "/").trim_end_matches('/').to_owned()
+    path.to_string_lossy()
+        .replace('\\', "/")
+        .trim_end_matches('/')
+        .to_owned()
 }
 
 fn generated_ini(dir: &Path, port: u16, carried: &[(&str, String)]) -> String {
@@ -531,7 +622,11 @@ fn check_generated_ini(text: &str, dir: &Path) -> Result<()> {
             continue;
         }
         let (key, value) = line.split_once('=').unwrap_or((line, ""));
-        let value = value.trim().trim_matches('"').replace('\\', "/").to_ascii_lowercase();
+        let value = value
+            .trim()
+            .trim_matches('"')
+            .replace('\\', "/")
+            .to_ascii_lowercase();
         if key.trim().eq_ignore_ascii_case("bind-address") {
             bind_ok = value == "127.0.0.1";
         }
@@ -542,7 +637,9 @@ fn check_generated_ini(text: &str, dir: &Path) -> Result<()> {
         }
     }
     if !bind_ok {
-        return Err(MigrateError::GateBlocked("the recovery copy's my.ini doesn't bind to 127.0.0.1; not starting it".into()));
+        return Err(MigrateError::GateBlocked(
+            "the recovery copy's my.ini doesn't bind to 127.0.0.1; not starting it".into(),
+        ));
     }
     Ok(())
 }
@@ -572,12 +669,18 @@ fn launch(work: &Path, port: u16) -> Result<u32> {
     crate::ports::assert_ports_free(&[port]).map_err(MigrateError::GateBlocked)?;
     crate::jobs::report_progress(&format!("Starting the recovery copy on 127.0.0.1:{port}"));
     let exe = mysqld(work);
-    let log = root(work).join("mysql").join("data").join("recovery-copy.err");
+    let log = root(work)
+        .join("mysql")
+        .join("data")
+        .join("recovery-copy.err");
     let log_from = std::fs::metadata(&log).map(|m| m.len()).unwrap_or(0);
     keep_console_handles_from_children();
     // --defaults-file must come first, and makes it the only option file read.
     let mut child = crate::platform::command(&exe)
-        .args([&format!("--defaults-file={}", ini(work).display()), "--standalone"])
+        .args([
+            &format!("--defaults-file={}", ini(work).display()),
+            "--standalone",
+        ])
         .current_dir(exe.parent().unwrap_or(work))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -625,7 +728,9 @@ fn keep_console_handles_from_children() {
     #[cfg(windows)]
     {
         use windows_sys::Win32::Foundation::{SetHandleInformation, HANDLE_FLAG_INHERIT};
-        use windows_sys::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE};
+        use windows_sys::Win32::System::Console::{
+            GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+        };
         for which in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
             unsafe {
                 let handle = GetStdHandle(which);
@@ -638,8 +743,15 @@ fn keep_console_handles_from_children() {
 }
 
 fn log_errors(log: &Path, from: u64) -> String {
-    let text = std::fs::read(log).ok().map(|b| String::from_utf8_lossy(&b[(from as usize).min(b.len())..]).into_owned()).unwrap_or_default();
-    let errors: Vec<&str> = text.lines().filter(|l| l.contains("[ERROR]")).map(str::trim).collect();
+    let text = std::fs::read(log)
+        .ok()
+        .map(|b| String::from_utf8_lossy(&b[(from as usize).min(b.len())..]).into_owned())
+        .unwrap_or_default();
+    let errors: Vec<&str> = text
+        .lines()
+        .filter(|l| l.contains("[ERROR]"))
+        .map(str::trim)
+        .collect();
     if errors.is_empty() {
         format!("see {}", log.display())
     } else {
@@ -656,7 +768,8 @@ fn status_of(work: &Path, source: &Source, pid: u32, password: Option<&str>) -> 
             source.port
         ))
     };
-    let version = copy_sql(work, source, password, &["-N", "-e", "SELECT VERSION()"]).map_err(login)?;
+    let version =
+        copy_sql(work, source, password, &["-N", "-e", "SELECT VERSION()"]).map_err(login)?;
     confirm_copy_server(work, source, password)?;
     Ok(Status {
         from: source.from.clone(),
@@ -690,7 +803,11 @@ fn stop_locked(work: &Path, password: Option<&str>) -> Result<()> {
         // only sent to the recorded port, once the tracked process owns it and
         // the server there reports the copy's data folder; otherwise the
         // tracked process is ended by its checked identity instead.
-        if let Some(source) = recorded_source(work).ok().flatten().filter(|s| owned.owns_port(s.port)) {
+        if let Some(source) = recorded_source(work)
+            .ok()
+            .flatten()
+            .filter(|s| owned.owns_port(s.port))
+        {
             if confirm_copy_server(work, &source, password).is_ok() {
                 crate::jobs::report_progress("Stopping the recovery copy's MariaDB");
                 let _ = copy_sql(work, &source, password, &["-e", "SHUTDOWN"]);
@@ -705,7 +822,9 @@ fn stop_locked(work: &Path, password: Option<&str>) -> Result<()> {
             std::thread::sleep(Duration::from_millis(500));
         }
         if owned.matches() {
-            return Err(MigrateError::GateBlocked("the recovery copy's MariaDB didn't stop; tracking kept".into()));
+            return Err(MigrateError::GateBlocked(
+                "the recovery copy's MariaDB didn't stop; tracking kept".into(),
+            ));
         }
     }
     let _ = std::fs::remove_file(identity_path(work));
@@ -716,10 +835,20 @@ fn stop_locked(work: &Path, password: Option<&str>) -> Result<()> {
 fn file_stem(name: &str) -> String {
     let stem: String = name
         .chars()
-        .map(|c| if c.is_control() || "\\/:*?\"<>|".contains(c) { '_' } else { c })
+        .map(|c| {
+            if c.is_control() || "\\/:*?\"<>|".contains(c) {
+                '_'
+            } else {
+                c
+            }
+        })
         .collect();
     let stem = stem.trim_end_matches(['.', ' ']).to_owned();
-    if stem.is_empty() { "database".into() } else { stem }
+    if stem.is_empty() {
+        "database".into()
+    } else {
+        stem
+    }
 }
 
 #[cfg(test)]
@@ -739,10 +868,16 @@ mod tests {
             vec![
                 ("innodb_page_size", "16k".to_string()),
                 ("innodb_log_file_size", "5M".to_string()),
-                ("innodb_data_file_path", "ibdata1:10M:autoextend".to_string()),
+                (
+                    "innodb_data_file_path",
+                    "ibdata1:10M:autoextend".to_string()
+                ),
             ]
         );
-        assert!(data_format_options("[mysqld]\ninnodb_data_file_path=D:/xampp/mysql/data/ibdata1:10M\n").is_err());
+        assert!(data_format_options(
+            "[mysqld]\ninnodb_data_file_path=D:/xampp/mysql/data/ibdata1:10M\n"
+        )
+        .is_err());
         assert!(data_format_options("[mysqld]\ninnodb_data_file_path=..\\ibdata1:10M\n").is_err());
     }
 
@@ -760,34 +895,60 @@ mod tests {
     fn a_path_outside_the_copy_or_an_open_bind_is_refused() {
         let dir = Path::new(r"C:\work\recovery-copy");
         let good = generated_ini(dir, 3310, &[]);
-        let outside = good.replace("tmpdir=\"C:/work/recovery-copy/tmp\"", "tmpdir=\"D:/xampp/tmp\"");
+        let outside = good.replace(
+            "tmpdir=\"C:/work/recovery-copy/tmp\"",
+            "tmpdir=\"D:/xampp/tmp\"",
+        );
         assert!(check_generated_ini(&outside, dir).is_err());
-        let sibling = good.replace("tmpdir=\"C:/work/recovery-copy/tmp\"", "tmpdir=\"C:/work/recovery-copy-other\"");
+        let sibling = good.replace(
+            "tmpdir=\"C:/work/recovery-copy/tmp\"",
+            "tmpdir=\"C:/work/recovery-copy-other\"",
+        );
         assert!(check_generated_ini(&sibling, dir).is_err());
         let open = good.replace("bind-address=127.0.0.1", "bind-address=0.0.0.0");
         assert!(check_generated_ini(&open, dir).is_err());
     }
 
     fn scratch_work(tag: &str) -> PathBuf {
-        let work = std::env::temp_dir().join(format!("xampp-recovery-{tag}-{:016x}", rand::random::<u64>()));
+        let work = std::env::temp_dir().join(format!(
+            "xampp-recovery-{tag}-{:016x}",
+            rand::random::<u64>()
+        ));
         std::fs::create_dir_all(root(&work).join("mysql").join("bin")).unwrap();
         work
     }
 
     fn client_args(work: &Path, source: &Source) -> Vec<String> {
-        let (command, _defaults) =
-            crate::mariadb_update::switch::client_at(&root(work), "mysql.exe", &client_endpoint(source), Some("pw")).unwrap();
-        command.get_args().map(|a| a.to_string_lossy().into_owned()).collect()
+        let (command, _defaults) = crate::mariadb_update::switch::client_at(
+            &root(work),
+            "mysql.exe",
+            &client_endpoint(source),
+            Some("pw"),
+        )
+        .unwrap();
+        command
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect()
     }
 
     #[test]
     fn copy_clients_use_the_recorded_port_whatever_the_copys_my_ini_says() {
         let work = scratch_work("bound");
-        let source = Source { from: work.join("displaced"), port: 3310, copied_at: Utc::now() };
-        crate::safety_io::atomic_write(&source_path(&work), &serde_json::to_vec(&source).unwrap()).unwrap();
+        let source = Source {
+            from: work.join("displaced"),
+            port: 3310,
+            copied_at: Utc::now(),
+        };
+        crate::safety_io::atomic_write(&source_path(&work), &serde_json::to_vec(&source).unwrap())
+            .unwrap();
         let recorded = recorded_source(&work).unwrap().unwrap();
         // Edited to production's port, then deleted: neither moves the client.
-        std::fs::write(ini(&work), "[client]\nport=3306\nhost=192.0.2.1\n[mysqld]\nport=3306\n").unwrap();
+        std::fs::write(
+            ini(&work),
+            "[client]\nport=3306\nhost=192.0.2.1\n[mysqld]\nport=3306\n",
+        )
+        .unwrap();
         for args in [client_args(&work, &recorded), {
             std::fs::remove_file(ini(&work)).unwrap();
             client_args(&work, &recorded)
@@ -795,7 +956,12 @@ mod tests {
             assert!(args.contains(&"--port=3310".to_string()), "{args:?}");
             assert!(args.contains(&"--host=127.0.0.1".to_string()), "{args:?}");
             assert!(args.contains(&"--protocol=tcp".to_string()), "{args:?}");
-            assert!(!args.iter().any(|a| a.contains("3306") || a.contains("192.0.2.1")), "{args:?}");
+            assert!(
+                !args
+                    .iter()
+                    .any(|a| a.contains("3306") || a.contains("192.0.2.1")),
+                "{args:?}"
+            );
         }
         std::fs::remove_dir_all(work).unwrap();
     }
@@ -806,11 +972,24 @@ mod tests {
         assert!(recorded_source(&work).unwrap().is_none(), "no copy yet");
         std::fs::write(source_path(&work), b"{\"from\":\"C:/x\",\"po").unwrap();
         assert!(recorded_source(&work).is_err(), "truncated record");
-        assert!(load_source(&work).is_none(), "the overview just shows no copy");
+        assert!(
+            load_source(&work).is_none(),
+            "the overview just shows no copy"
+        );
         let refused = export(&work, &[], None).unwrap_err().to_string();
-        assert!(refused.contains("damaged") && refused.contains("nothing was sent"), "{refused}");
-        std::fs::write(source_path(&work), br#"{"from":"C:/x","port":0,"copied_at":"2026-11-06T00:00:00Z"}"#).unwrap();
-        assert!(recorded_source(&work).unwrap_err().to_string().contains("no port"));
+        assert!(
+            refused.contains("damaged") && refused.contains("nothing was sent"),
+            "{refused}"
+        );
+        std::fs::write(
+            source_path(&work),
+            br#"{"from":"C:/x","port":0,"copied_at":"2026-11-06T00:00:00Z"}"#,
+        )
+        .unwrap();
+        assert!(recorded_source(&work)
+            .unwrap_err()
+            .to_string()
+            .contains("no port"));
         assert!(export(&work, &[], None).is_err());
         std::fs::remove_dir_all(work).unwrap();
     }
@@ -822,16 +1001,28 @@ mod tests {
         let ini = |datadir: &str| format!("[mysqld]\ndatadir=\"{datadir}\"\n");
         check_source_datadir("", from, None).unwrap();
         check_source_datadir("[mysqld]\nport=3306\n", from, None).unwrap();
-        check_source_datadir(&ini("C:/old/xampp-displaced-promoted-1/mysql/data"), from, None).unwrap();
+        check_source_datadir(
+            &ini("C:/old/xampp-displaced-promoted-1/mysql/data"),
+            from,
+            None,
+        )
+        .unwrap();
         check_source_datadir(&ini("data"), from, None).unwrap();
         check_source_datadir(&ini("bin/../data/"), from, None).unwrap();
         // Promoted to the live root and moved aside: the ini still names it.
         check_source_datadir(&ini("D:/xampp/mysql/data"), from, Some(live)).unwrap();
-        let refused = check_source_datadir(&ini("D:/xampp/mysql/data"), from, None).unwrap_err().to_string();
+        let refused = check_source_datadir(&ini("D:/xampp/mysql/data"), from, None)
+            .unwrap_err()
+            .to_string();
         assert!(refused.contains("--xampp-root"), "{refused}");
         assert!(check_source_datadir(&ini("E:/databases/shop"), from, Some(live)).is_err());
         assert!(check_source_datadir(&ini("../data2"), from, Some(live)).is_err());
-        assert!(check_source_datadir(&ini("D:/xampp/mysql/data/../../other/mysql/data"), from, Some(live)).is_err());
+        assert!(check_source_datadir(
+            &ini("D:/xampp/mysql/data/../../other/mysql/data"),
+            from,
+            Some(live)
+        )
+        .is_err());
     }
 
     #[test]
@@ -839,8 +1030,14 @@ mod tests {
         let expected = Path::new(r"C:\work\recovery-copy\mysql\data");
         assert!(same_datadir(r"C:\work\recovery-copy\mysql\data\", expected));
         assert!(same_datadir("c:/work/recovery-copy/mysql/data/", expected));
-        assert!(!same_datadir(r"D:\xampp\mysql\data\", expected), "production");
-        assert!(!same_datadir(r"C:\work\recovery-copy\mysql\data-other\", expected));
+        assert!(
+            !same_datadir(r"D:\xampp\mysql\data\", expected),
+            "production"
+        );
+        assert!(!same_datadir(
+            r"C:\work\recovery-copy\mysql\data-other\",
+            expected
+        ));
         assert!(!same_datadir("", expected));
     }
 
@@ -853,17 +1050,27 @@ mod tests {
 
     #[test]
     fn the_source_must_be_a_stopped_xampp_tree_apart_from_production_and_work() {
-        let base = std::env::temp_dir().join(format!("xampp-recovery-src-{:016x}", rand::random::<u64>()));
+        let base =
+            std::env::temp_dir().join(format!("xampp-recovery-src-{:016x}", rand::random::<u64>()));
         let from = base.join("xampp-displaced-promoted-1");
         let work = base.join("work");
         std::fs::create_dir_all(from.join("mysql/bin")).unwrap();
         std::fs::create_dir_all(&work).unwrap();
-        assert!(check_source_layout(&from, &work, None).is_err(), "no mysqld.exe or data yet");
+        assert!(
+            check_source_layout(&from, &work, None).is_err(),
+            "no mysqld.exe or data yet"
+        );
         std::fs::write(from.join("mysql/bin/mysqld.exe"), b"").unwrap();
         std::fs::create_dir_all(from.join("mysql/data")).unwrap();
         check_source_layout(&from, &work, Some(&base.join("xampp"))).unwrap();
-        assert!(check_source_layout(&from, &work, Some(&from)).is_err(), "the live install itself");
-        assert!(check_source_layout(&from, &from.join("work"), None).is_err(), "work inside the source");
+        assert!(
+            check_source_layout(&from, &work, Some(&from)).is_err(),
+            "the live install itself"
+        );
+        assert!(
+            check_source_layout(&from, &from.join("work"), None).is_err(),
+            "work inside the source"
+        );
         std::fs::remove_dir_all(base).unwrap();
     }
 }

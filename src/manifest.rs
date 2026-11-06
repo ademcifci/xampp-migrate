@@ -111,7 +111,8 @@ impl BackupManifest {
         let path = Self::path_in(backup_dir);
         let raw = std::fs::read_to_string(&path)
             .map_err(|e| format!("read {}: {}", path.display(), e))?;
-        let manifest: Self = serde_json::from_str(&raw).map_err(|e| format!("parse manifest: {e}"))?;
+        let manifest: Self =
+            serde_json::from_str(&raw).map_err(|e| format!("parse manifest: {e}"))?;
         if !(1..=Self::SCHEMA_VERSION).contains(&manifest.schema_version) {
             return Err("unsupported backup manifest version".into());
         }

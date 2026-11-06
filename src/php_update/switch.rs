@@ -132,18 +132,29 @@ pub fn load_journal(work_root: &Path) -> Result<Option<SwitchJournal>> {
 
 /// The install's Apache: a test instance's process, or (with the explicit
 /// production opt-in and administrator rights) the Windows service.
-pub fn apache_control(root: &Path, allow_production_writes: bool) -> Result<Box<dyn ApacheControl>> {
+pub fn apache_control(
+    root: &Path,
+    allow_production_writes: bool,
+) -> Result<Box<dyn ApacheControl>> {
     apache_control_checked(root, None, allow_production_writes)
 }
 
 /// `apache_control` for the PHP switch and rollback: `typed_root` is the
 /// install folder typed again by the person, and a real install needs it to
 /// match, whichever caller (app or CLI) asked.
-fn apache_control_confirmed(root: &Path, typed_root: &str, allow_production_writes: bool) -> Result<Box<dyn ApacheControl>> {
+fn apache_control_confirmed(
+    root: &Path,
+    typed_root: &str,
+    allow_production_writes: bool,
+) -> Result<Box<dyn ApacheControl>> {
     apache_control_checked(root, Some(typed_root), allow_production_writes)
 }
 
-fn apache_control_checked(root: &Path, typed_root: Option<&str>, allow_production_writes: bool) -> Result<Box<dyn ApacheControl>> {
+fn apache_control_checked(
+    root: &Path,
+    typed_root: Option<&str>,
+    allow_production_writes: bool,
+) -> Result<Box<dyn ApacheControl>> {
     if let Some(instance) = InstanceApache::for_root(root) {
         super::test_instance::require_genuine(root)?;
         return Ok(Box::new(instance));
@@ -184,10 +195,14 @@ pub struct SwitchOptions<'a> {
 pub enum SwitchOutcome {
     Switched,
     /// Failed, and the previous PHP is back.
-    RolledBack { reason: String },
+    RolledBack {
+        reason: String,
+    },
     /// Failed and not rolled back (auto-rollback off, or the rollback
     /// failed too): run `php rollback`.
-    NeedsRollback { reason: String },
+    NeedsRollback {
+        reason: String,
+    },
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -221,7 +236,10 @@ pub fn run_php_switch(opts: SwitchOptions) -> Result<SwitchReport> {
     let control = apache_control_confirmed(&root, opts.typed_root, opts.allow_production_writes)?;
     let _production = crate::safety_io::operation_lock(&root)?;
     let _work = crate::safety_io::operation_lock(work_root)?;
-    crate::component_swap::ensure_no_other_update(work_root, crate::component_swap::Component::Php)?;
+    crate::component_swap::ensure_no_other_update(
+        work_root,
+        crate::component_swap::Component::Php,
+    )?;
     crate::component_swap::ensure_no_full_upgrade_open(work_root)?;
     crate::install_registry::claim(&root, work_root, crate::install_registry::Scope::Upgrade)?;
     if let Some(j) = load_journal(work_root)?.filter(SwitchJournal::is_open) {
@@ -229,7 +247,11 @@ pub fn run_php_switch(opts: SwitchOptions) -> Result<SwitchReport> {
             "a PHP switch from {} to {} is {} ; finalize, roll back or recover it first",
             j.from_version,
             j.to_version,
-            if j.step == SwitchStep::Switched { "waiting to be finalized" } else { "unfinished" }
+            if j.step == SwitchStep::Switched {
+                "waiting to be finalized"
+            } else {
+                "unfinished"
+            }
         )));
     }
     let current = inventory::installed_php_version(&root)
@@ -248,7 +270,9 @@ pub fn run_php_switch(opts: SwitchOptions) -> Result<SwitchReport> {
     // Until the journal is saved, the incoming copy is the only change to
     // the install; any failure up to there removes it again.
     let before_stop = (|| -> Result<_> {
-        crate::jobs::report_progress("Copying the new PHP next to the current one (Apache keeps running)");
+        crate::jobs::report_progress(
+            "Copying the new PHP next to the current one (Apache keeps running)",
+        );
         copy_tree(&prepared.dir, &incoming)?;
         prepared.marker.verify_files(&incoming)?;
 
@@ -310,7 +334,10 @@ pub fn run_php_switch(opts: SwitchOptions) -> Result<SwitchReport> {
         }
     };
 
-    crate::jobs::report_progress(&format!("Retaining the current PHP in {}", journal.previous_dir.display()));
+    crate::jobs::report_progress(&format!(
+        "Retaining the current PHP in {}",
+        journal.previous_dir.display()
+    ));
     let mut website_php_after = None;
     let mut regressions = Vec::new();
     // Past the last cancellation point: from the stop on, the switch runs to
@@ -324,7 +351,11 @@ pub fn run_php_switch(opts: SwitchOptions) -> Result<SwitchReport> {
         prepared.marker.verify_source(&root)?;
 
         crate::jobs::report_progress("Swapping in the new PHP");
-        crate::component_swap::rename_with_retry(&root.join("php"), &journal.previous_dir, RENAME_TIMEOUT)?;
+        crate::component_swap::rename_with_retry(
+            &root.join("php"),
+            &journal.previous_dir,
+            RENAME_TIMEOUT,
+        )?;
         journal.set(work_root, SwitchStep::OldMovedAside)?;
         crate::component_swap::rename_with_retry(&incoming, &root.join("php"), RENAME_TIMEOUT)?;
         journal.set(work_root, SwitchStep::NewInPlace)?;
@@ -417,12 +448,20 @@ pub fn run_php_switch(opts: SwitchOptions) -> Result<SwitchReport> {
     })
 }
 
-fn check_before_incoming_copy(root: &Path, prepared: &Path, control: &dyn ApacheControl) -> Result<()> {
+fn check_before_incoming_copy(
+    root: &Path,
+    prepared: &Path,
+    control: &dyn ApacheControl,
+) -> Result<()> {
     control.config_test().map_err(|e| MigrateError::GateBlocked(format!("the current Apache configuration failed its check ({e}); nothing was stopped or copied")))?;
     inventory::require_production_paths(root)?;
-    if !super::test_instance::is_test_instance(root) { crate::services::require_apache_running(root)?; }
+    if !super::test_instance::is_test_instance(root) {
+        crate::services::require_apache_running(root)?;
+    }
     if let Some(reason) = crate::services::component_program_block_reason(&root.join("php"), &[]) {
-        return Err(MigrateError::GateBlocked(format!("{reason}; nothing was stopped or copied")));
+        return Err(MigrateError::GateBlocked(format!(
+            "{reason}; nothing was stopped or copied"
+        )));
     }
     let needed = crate::disk::checked_dir_size(prepared)?.saturating_add(256 << 20);
     crate::disk::require_free_space(root, needed, "the incoming PHP copy")
@@ -436,7 +475,12 @@ struct Prepared {
 
 /// The prepared build must exist, have passed prepare, be for this install,
 /// and have been prepared from the PHP the install has now.
-fn check_prepared(work_root: &Path, release: &PhpRelease, root: &Path, current: &PhpVersion) -> Result<Prepared> {
+fn check_prepared(
+    work_root: &Path,
+    release: &PhpRelease,
+    root: &Path,
+    current: &PhpVersion,
+) -> Result<Prepared> {
     let marker = load_prepared_marker(work_root, release).ok_or_else(|| {
         MigrateError::GateBlocked(format!(
             "PHP {} hasn't been prepared; run `php prepare {}` first",
@@ -465,7 +509,9 @@ fn check_prepared(work_root: &Path, release: &PhpRelease, root: &Path, current: 
     }
     let dir = release::extracted_dir(work_root, release);
     if marker.version != release.version {
-        return Err(MigrateError::GateBlocked("prepared PHP version does not match the release; prepare it again".into()));
+        return Err(MigrateError::GateBlocked(
+            "prepared PHP version does not match the release; prepare it again".into(),
+        ));
     }
     marker.verify_source(root)?;
     marker.verify_files(&dir)?;
@@ -476,10 +522,16 @@ fn check_prepared(work_root: &Path, release: &PhpRelease, root: &Path, current: 
         )));
     }
     let apache_config = super::preload::plan(root, &dir, &marker.preload)?;
-    if marker.apache_config_sha256.as_deref() != Some(crate::hash::sha256_bytes(apache_config.after.as_bytes()).as_str()) {
+    if marker.apache_config_sha256.as_deref()
+        != Some(crate::hash::sha256_bytes(apache_config.after.as_bytes()).as_str())
+    {
         return Err(MigrateError::GateBlocked("PHP preparation predates DLL preload reconciliation or its Apache plan changed; prepare it again".into()));
     }
-    Ok(Prepared { dir, marker, apache_config })
+    Ok(Prepared {
+        dir,
+        marker,
+        apache_config,
+    })
 }
 
 /// `php-previous-*` folders in the install.
@@ -491,7 +543,11 @@ pub fn previous_dirs(root: &Path) -> Result<Vec<PathBuf>> {
 /// Status is a preview; the switch chooses again while holding its root lock.
 fn next_previous_dir(root: &Path, current: &PhpVersion) -> Result<PathBuf> {
     for number in 1..=10_000 {
-        let suffix = if number == 1 { String::new() } else { format!("-{number}") };
+        let suffix = if number == 1 {
+            String::new()
+        } else {
+            format!("-{number}")
+        };
         let candidate = root.join(format!("{PREVIOUS_PREFIX}{current}{suffix}"));
         match std::fs::symlink_metadata(&candidate) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(candidate),
@@ -572,7 +628,10 @@ pub fn confirm_typed_root(typed: &str, root: &Path) -> Result<()> {
 }
 
 fn httpd_xampp_conf(root: &Path) -> PathBuf {
-    root.join("apache").join("conf").join("extra").join("httpd-xampp.conf")
+    root.join("apache")
+        .join("conf")
+        .join("extra")
+        .join("httpd-xampp.conf")
 }
 
 fn website_php(targets: &[crate::health::HttpProbeTarget]) -> Option<String> {
@@ -587,13 +646,19 @@ pub(crate) fn add_preload_lines(text: &str, root: &Path, preload: &[String]) -> 
 }
 
 /// Compare the same status and body requirements as full-upgrade health.
-pub(crate) fn http_regressions(before: &[crate::health::HttpProbe], after: &[crate::health::HttpProbe]) -> Vec<String> {
+pub(crate) fn http_regressions(
+    before: &[crate::health::HttpProbe],
+    after: &[crate::health::HttpProbe],
+) -> Vec<String> {
     crate::health::regressions_http_probes(before, after)
 }
 
 fn backup_config(journal: &mut SwitchJournal, work_root: &Path) -> Result<()> {
     let backup = work_root.join(BACKUP_DIR).join("httpd-xampp.conf");
-    crate::safety_io::atomic_write(&backup, &std::fs::read(httpd_xampp_conf(&journal.xampp_root))?)?;
+    crate::safety_io::atomic_write(
+        &backup,
+        &std::fs::read(httpd_xampp_conf(&journal.xampp_root))?,
+    )?;
     journal.config_backup = Some(backup);
     journal.save(work_root)
 }
@@ -601,10 +666,14 @@ fn backup_config(journal: &mut SwitchJournal, work_root: &Path) -> Result<()> {
 /// Verify binary identity, falling back to the version for legacy journals.
 fn verify_php_identity(dir: &Path, version: &str, expected_hash: Option<&str>) -> Result<()> {
     let verified = match expected_hash {
-        Some(expected) => crate::hash::sha256_file(&dir.join("php.exe"))
-            .is_ok_and(|actual| actual == expected),
-        None => dir.parent().and_then(inventory::installed_php_version)
-            .zip(PhpVersion::parse(version)).is_some_and(|(actual, expected)| actual.same_release(&expected)),
+        Some(expected) => {
+            crate::hash::sha256_file(&dir.join("php.exe")).is_ok_and(|actual| actual == expected)
+        }
+        None => dir
+            .parent()
+            .and_then(inventory::installed_php_version)
+            .zip(PhpVersion::parse(version))
+            .is_some_and(|(actual, expected)| actual.same_release(&expected)),
     };
     if !verified {
         return Err(MigrateError::GateBlocked(format!(
@@ -619,8 +688,14 @@ fn verify_php_identity(dir: &Path, version: &str, expected_hash: Option<&str>) -
 /// stops. The backup as it was when the file is still what the switch wrote
 /// (or a legacy journal can't tell); otherwise the file was edited since, so
 /// only the updater's preload lines go back to how they were.
-fn config_to_restore(journal: &SwitchJournal, backup_path: &Path, backup: Vec<u8>) -> Result<Vec<u8>> {
-    let Some(after) = journal.config_after_sha256.as_deref() else { return Ok(backup) };
+fn config_to_restore(
+    journal: &SwitchJournal,
+    backup_path: &Path,
+    backup: Vec<u8>,
+) -> Result<Vec<u8>> {
+    let Some(after) = journal.config_after_sha256.as_deref() else {
+        return Ok(backup);
+    };
     let current = match std::fs::read(httpd_xampp_conf(&journal.xampp_root)) {
         Ok(current) => current,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(backup),
@@ -629,12 +704,14 @@ fn config_to_restore(journal: &SwitchJournal, backup_path: &Path, backup: Vec<u8
     if current == backup || crate::hash::sha256_bytes(&current) == after {
         return Ok(backup);
     }
-    let refused = || MigrateError::GateBlocked(format!(
+    let refused = || {
+        MigrateError::GateBlocked(format!(
         "httpd-xampp.conf was changed after the PHP switch and its updater-managed preload lines can't be \
          identified, so rolling back would lose those changes; nothing was stopped. Compare it with {} and \
          fix it by hand, then retry",
         backup_path.display()
-    ));
+    ))
+    };
     let current = String::from_utf8(current).map_err(|_| refused())?;
     let before = String::from_utf8(backup).map_err(|_| refused())?;
     super::preload::restore_managed(&current, &before, &journal.xampp_root)
@@ -644,22 +721,38 @@ fn config_to_restore(journal: &SwitchJournal, backup_path: &Path, backup: Vec<u8
 
 /// Puts the previous PHP back, whatever step the journal reached. Never
 /// cancellable: stopping between its renames is worse than finishing.
-fn rollback_journal(journal: &mut SwitchJournal, work_root: &Path, control: &dyn ApacheControl) -> Result<()> {
+fn rollback_journal(
+    journal: &mut SwitchJournal,
+    work_root: &Path,
+    control: &dyn ApacheControl,
+) -> Result<()> {
     crate::jobs::uncancellable(|| rollback_steps(journal, work_root, control))
 }
 
-fn rollback_steps(journal: &mut SwitchJournal, work_root: &Path, control: &dyn ApacheControl) -> Result<()> {
+fn rollback_steps(
+    journal: &mut SwitchJournal,
+    work_root: &Path,
+    control: &dyn ApacheControl,
+) -> Result<()> {
     let root = journal.xampp_root.clone();
     let php = root.join("php");
     if journal.previous_dir.exists() {
         // Legacy journals have no hash; the retained folder is checked after
         // it returns to its normal path, where php -v uses its own files.
         if journal.from_php_exe_sha256.is_some() {
-            verify_php_identity(&journal.previous_dir, &journal.from_version, journal.from_php_exe_sha256.as_deref())?;
+            verify_php_identity(
+                &journal.previous_dir,
+                &journal.from_version,
+                journal.from_php_exe_sha256.as_deref(),
+            )?;
         }
     } else {
         // A missing backup is only safe if the original is already restored.
-        verify_php_identity(&php, &journal.from_version, journal.from_php_exe_sha256.as_deref())?;
+        verify_php_identity(
+            &php,
+            &journal.from_version,
+            journal.from_php_exe_sha256.as_deref(),
+        )?;
     }
     // Older journals saved the reference only after editing the config.
     // Recover their existing backup too, and fail if it cannot be read.
@@ -679,7 +772,9 @@ fn rollback_steps(journal: &mut SwitchJournal, work_root: &Path, control: &dyn A
     // that then fails says why Apache may still hold the folder.
     let stop_error = control.stop().err();
     let with_stop = |e: MigrateError| match &stop_error {
-        Some(stop) => MigrateError::GateBlocked(format!("{e} (stopping Apache first had failed: {stop}; Apache may still be running)")),
+        Some(stop) => MigrateError::GateBlocked(format!(
+            "{e} (stopping Apache first had failed: {stop}; Apache may still be running)"
+        )),
         None => e,
     };
     // The second rename may have completed before its journal write.
@@ -691,12 +786,18 @@ fn rollback_steps(journal: &mut SwitchJournal, work_root: &Path, control: &dyn A
         ));
         journal.failed_dir = Some(failed.clone());
         journal.save(work_root)?;
-        crate::component_swap::rename_with_retry(&php, &failed, RENAME_TIMEOUT).map_err(with_stop)?;
+        crate::component_swap::rename_with_retry(&php, &failed, RENAME_TIMEOUT)
+            .map_err(with_stop)?;
     }
     if !php.exists() && journal.previous_dir.exists() {
-        crate::component_swap::rename_with_retry(&journal.previous_dir, &php, RENAME_TIMEOUT).map_err(with_stop)?;
+        crate::component_swap::rename_with_retry(&journal.previous_dir, &php, RENAME_TIMEOUT)
+            .map_err(with_stop)?;
     }
-    verify_php_identity(&php, &journal.from_version, journal.from_php_exe_sha256.as_deref())?;
+    verify_php_identity(
+        &php,
+        &journal.from_version,
+        journal.from_php_exe_sha256.as_deref(),
+    )?;
     if let Some(bytes) = config_bytes {
         crate::safety_io::atomic_write(&httpd_xampp_conf(&root), &bytes)?;
     }
@@ -716,7 +817,12 @@ fn rollback_steps(journal: &mut SwitchJournal, work_root: &Path, control: &dyn A
 
 /// `php rollback`: put the previous PHP back after a switch (finished or
 /// not). Also how an interrupted switch is recovered.
-pub fn rollback(xampp_root: Option<&Path>, work_root: &Path, typed_root: &str, allow_production_writes: bool) -> Result<SwitchJournal> {
+pub fn rollback(
+    xampp_root: Option<&Path>,
+    work_root: &Path,
+    typed_root: &str,
+    allow_production_writes: bool,
+) -> Result<SwitchJournal> {
     let root = std::path::absolute(inventory::resolve_xampp_root(xampp_root)?)?;
     let _production = crate::safety_io::operation_lock(&root)?;
     let _work = crate::safety_io::operation_lock(work_root)?;
@@ -757,12 +863,20 @@ pub fn finalize(
     let _production = crate::safety_io::operation_lock(&root)?;
     let _work = crate::safety_io::operation_lock(work_root)?;
     if delete_old {
-        crate::component_swap::authorize_retained_delete(&root, typed_path, allow_production_writes, "PHP")?;
+        crate::component_swap::authorize_retained_delete(
+            &root,
+            typed_path,
+            allow_production_writes,
+            "PHP",
+        )?;
     }
     let journal = load_journal(work_root)?
         .ok_or_else(|| MigrateError::GateBlocked("there's no PHP update to finalize".into()))?;
     if crate::safety_io::normalized(&journal.xampp_root)? != crate::safety_io::normalized(&root)? {
-        return Err(MigrateError::GateBlocked("the PHP journal belongs to a different XAMPP installation; nothing was finalized".into()));
+        return Err(MigrateError::GateBlocked(
+            "the PHP journal belongs to a different XAMPP installation; nothing was finalized"
+                .into(),
+        ));
     }
     if !matches!(journal.step, SwitchStep::Switched | SwitchStep::RolledBack) {
         return Err(MigrateError::GateBlocked(
@@ -771,7 +885,12 @@ pub fn finalize(
     }
     let (version, hash) = if journal.step == SwitchStep::Switched {
         (&journal.to_version, journal.to_php_exe_sha256.as_deref())
-    } else { (&journal.from_version, journal.from_php_exe_sha256.as_deref()) };
+    } else {
+        (
+            &journal.from_version,
+            journal.from_php_exe_sha256.as_deref(),
+        )
+    };
     verify_php_identity(&root.join("php"), version, hash)?;
     let old = match journal.step {
         SwitchStep::Switched => Some(journal.previous_dir.clone()),
@@ -784,7 +903,10 @@ pub fn finalize(
         let inside = dir.parent().is_some_and(|p| {
             crate::safety_io::normalized(p).ok() == crate::safety_io::normalized(&root).ok()
         });
-        let name = dir.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+        let name = dir
+            .file_name()
+            .map(|n| n.to_string_lossy().to_ascii_lowercase())
+            .unwrap_or_default();
         let ours = name.starts_with(PREVIOUS_PREFIX) || name.starts_with("php-failed-");
         if delete_old && inside && ours {
             set_aside = Some(crate::component_swap::set_aside_for_deletion(&dir)?);
@@ -794,10 +916,18 @@ pub fn finalize(
         }
     }
     let reports = work_root.join("reports");
-    let archived = reports.join(format!("php-update-journal-{}-{:016x}.json", Utc::now().format("%Y%m%d-%H%M%S%.9f"), rand::random::<u64>()));
+    let archived = reports.join(format!(
+        "php-update-journal-{}-{:016x}.json",
+        Utc::now().format("%Y%m%d-%H%M%S%.9f"),
+        rand::random::<u64>()
+    ));
     crate::component_swap::close_then_delete(set_aside, || {
         std::fs::create_dir_all(&reports)?;
-        crate::component_swap::rename_with_retry(&journal_path(work_root), &archived, crate::component_swap::JOURNAL_CLOSE_TIMEOUT)?;
+        crate::component_swap::rename_with_retry(
+            &journal_path(work_root),
+            &archived,
+            crate::component_swap::JOURNAL_CLOSE_TIMEOUT,
+        )?;
         let _ = std::fs::remove_dir_all(work_root.join(BACKUP_DIR));
         Ok(())
     })?;
@@ -820,7 +950,8 @@ mod tests {
 
     impl RecoveryFixture {
         fn new() -> Self {
-            let base = std::env::temp_dir().join(format!("xampp-php-recovery-{:016x}", rand::random::<u64>()));
+            let base = std::env::temp_dir()
+                .join(format!("xampp-php-recovery-{:016x}", rand::random::<u64>()));
             let root = base.join("instance");
             let work = base.join("work");
             std::fs::create_dir_all(root.join("php")).unwrap();
@@ -835,15 +966,25 @@ mod tests {
 
         fn journal(&self, step: SwitchStep) -> SwitchJournal {
             SwitchJournal {
-                xampp_root: self.root.clone(), test_instance: true,
-                from_version: "8.2.12".into(), to_version: "8.3.30".into(),
-                from_php_exe_sha256: Some(crate::hash::sha256_file(&self.root.join("php/php.exe"))
-                    .unwrap_or_else(|_| crate::hash::sha256_bytes(b"old PHP"))),
+                xampp_root: self.root.clone(),
+                test_instance: true,
+                from_version: "8.2.12".into(),
+                to_version: "8.3.30".into(),
+                from_php_exe_sha256: Some(
+                    crate::hash::sha256_file(&self.root.join("php/php.exe"))
+                        .unwrap_or_else(|_| crate::hash::sha256_bytes(b"old PHP")),
+                ),
                 to_php_exe_sha256: Some(crate::hash::sha256_bytes(b"new PHP")),
                 previous_dir: self.root.join("php-previous-8.2.12"),
-                incoming_dir: self.root.join("php-incoming-8.3.30"), failed_dir: None,
-                config_backup: None, config_after_sha256: None, preload: Vec::new(), step, message: None,
-                started_at: Utc::now(), updated_at: Utc::now(),
+                incoming_dir: self.root.join("php-incoming-8.3.30"),
+                failed_dir: None,
+                config_backup: None,
+                config_after_sha256: None,
+                preload: Vec::new(),
+                step,
+                message: None,
+                started_at: Utc::now(),
+                updated_at: Utc::now(),
             }
         }
 
@@ -855,33 +996,66 @@ mod tests {
     }
 
     impl Drop for RecoveryFixture {
-        fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.base); }
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.base);
+        }
     }
 
     #[derive(Default)]
-    struct FakeApache { starts: std::cell::Cell<usize> }
+    struct FakeApache {
+        starts: std::cell::Cell<usize>,
+    }
     impl ApacheControl for FakeApache {
-        fn stop(&self) -> Result<()> { Ok(()) }
-        fn start(&self) -> Result<()> { self.starts.set(self.starts.get() + 1); Ok(()) }
-        fn config_test(&self) -> Result<()> { Ok(()) }
-        fn running(&self) -> Result<bool> { Ok(true) }
-        fn describe(&self) -> String { "fixture Apache".into() }
+        fn stop(&self) -> Result<()> {
+            Ok(())
+        }
+        fn start(&self) -> Result<()> {
+            self.starts.set(self.starts.get() + 1);
+            Ok(())
+        }
+        fn config_test(&self) -> Result<()> {
+            Ok(())
+        }
+        fn running(&self) -> Result<bool> {
+            Ok(true)
+        }
+        fn describe(&self) -> String {
+            "fixture Apache".into()
+        }
     }
 
     #[test]
     fn invalid_current_apache_configuration_refuses_before_copying_or_stopping() {
         struct BrokenApache;
         impl ApacheControl for BrokenApache {
-            fn stop(&self) -> Result<()> { panic!("must not stop Apache") }
-            fn start(&self) -> Result<()> { panic!("must not start Apache") }
-            fn config_test(&self) -> Result<()> { Err(MigrateError::Other("syntax error in existing configuration".into())) }
-            fn running(&self) -> Result<bool> { Ok(true) }
-            fn describe(&self) -> String { "broken fixture".into() }
+            fn stop(&self) -> Result<()> {
+                panic!("must not stop Apache")
+            }
+            fn start(&self) -> Result<()> {
+                panic!("must not start Apache")
+            }
+            fn config_test(&self) -> Result<()> {
+                Err(MigrateError::Other(
+                    "syntax error in existing configuration".into(),
+                ))
+            }
+            fn running(&self) -> Result<bool> {
+                Ok(true)
+            }
+            fn describe(&self) -> String {
+                "broken fixture".into()
+            }
         }
         let f = RecoveryFixture::new();
         let before = crate::file_inventory::FileInventory::capture(&f.root).unwrap();
-        let error = check_before_incoming_copy(&f.root, &f.base.join("no-prepared-copy"), &BrokenApache).unwrap_err().to_string();
-        assert!(error.contains("syntax error") && error.contains("nothing was stopped or copied"), "{error}");
+        let error =
+            check_before_incoming_copy(&f.root, &f.base.join("no-prepared-copy"), &BrokenApache)
+                .unwrap_err()
+                .to_string();
+        assert!(
+            error.contains("syntax error") && error.contains("nothing was stopped or copied"),
+            "{error}"
+        );
         before.verify(&f.root).unwrap();
         assert!(!journal_path(&f.work).exists());
     }
@@ -890,37 +1064,79 @@ mod tests {
     fn retained_php_copies_get_unused_names_and_do_not_replace_journal_gates() {
         let f = RecoveryFixture::new();
         let current = PhpVersion::parse("8.2.12").unwrap();
-        assert_eq!(next_previous_dir(&f.root, &current).unwrap(), f.root.join("php-previous-8.2.12"));
-        for name in ["php-previous-8.2.12", "php-previous-8.2.12-2", "php-previous-8.1.0"] {
+        assert_eq!(
+            next_previous_dir(&f.root, &current).unwrap(),
+            f.root.join("php-previous-8.2.12")
+        );
+        for name in [
+            "php-previous-8.2.12",
+            "php-previous-8.2.12-2",
+            "php-previous-8.1.0",
+        ] {
             std::fs::create_dir_all(f.root.join(name)).unwrap();
             std::fs::write(f.root.join(name).join("keep.txt"), name).unwrap();
         }
         // Occupied files also reserve their names; never overwrite/remove them.
         std::fs::write(f.root.join("php-previous-8.2.12-3"), "keep file").unwrap();
-        assert_eq!(next_previous_dir(&f.root, &current).unwrap(), f.root.join("php-previous-8.2.12-4"));
-        assert_eq!(std::fs::read_to_string(f.root.join("php-previous-8.2.12-3")).unwrap(), "keep file");
+        assert_eq!(
+            next_previous_dir(&f.root, &current).unwrap(),
+            f.root.join("php-previous-8.2.12-4")
+        );
+        assert_eq!(
+            std::fs::read_to_string(f.root.join("php-previous-8.2.12-3")).unwrap(),
+            "keep file"
+        );
         let instance = super::super::test_instance::TestInstance {
-            source: f.base.join("unused-source"), port: 18189, ssl_port: None, created_at: Utc::now(),
+            source: f.base.join("unused-source"),
+            port: 18189,
+            ssl_port: None,
+            created_at: Utc::now(),
         };
-        std::fs::write(f.root.join(super::super::test_instance::MARKER_FILE), serde_json::to_vec(&instance).unwrap()).unwrap();
-        release::save_pin(&f.work, PhpRelease {
-            version: "8.3.30".into(), build: "fixture".into(), zip_name: "fixture.zip".into(),
-            download_urls: Vec::new(), expected_sha256: String::new(), zip_size_bytes: None,
-        }).unwrap();
+        std::fs::write(
+            f.root.join(super::super::test_instance::MARKER_FILE),
+            serde_json::to_vec(&instance).unwrap(),
+        )
+        .unwrap();
+        release::save_pin(
+            &f.work,
+            PhpRelease {
+                version: "8.3.30".into(),
+                build: "fixture".into(),
+                zip_name: "fixture.zip".into(),
+                download_urls: Vec::new(),
+                expected_sha256: String::new(),
+                zip_size_bytes: None,
+            },
+        )
+        .unwrap();
         // Stop at a later read-only validation: no executable, HTTP, service or database.
         std::fs::remove_file(f.root.join("php/php.exe")).unwrap();
-        let run = || run_php_switch(SwitchOptions {
-            xampp_root: Some(&f.root), work_root: &f.work, version: "8.3.30",
-            auto_rollback: true, typed_root: "", allow_production_writes: false,
-        }).unwrap_err().to_string();
+        let run = || {
+            run_php_switch(SwitchOptions {
+                xampp_root: Some(&f.root),
+                work_root: &f.work,
+                version: "8.3.30",
+                auto_rollback: true,
+                typed_root: "",
+                allow_production_writes: false,
+            })
+            .unwrap_err()
+            .to_string()
+        };
         assert!(run().contains("couldn't read this install's PHP version"));
-        for (step, reason) in [(SwitchStep::Started, "unfinished"), (SwitchStep::Switched, "waiting to be finalized")] {
+        for (step, reason) in [
+            (SwitchStep::Started, "unfinished"),
+            (SwitchStep::Switched, "waiting to be finalized"),
+        ] {
             f.journal(step).save(&f.work).unwrap();
             assert!(run().contains(reason));
         }
         std::fs::write(journal_path(&f.work), "invalid journal").unwrap();
         assert!(run().contains("unreadable"));
-        assert_eq!(std::fs::read_to_string(f.root.join("php-previous-8.2.12/keep.txt")).unwrap(), "php-previous-8.2.12");
+        assert_eq!(
+            std::fs::read_to_string(f.root.join("php-previous-8.2.12/keep.txt")).unwrap(),
+            "php-previous-8.2.12"
+        );
     }
 
     #[test]
@@ -929,12 +1145,26 @@ mod tests {
         std::fs::write(journal_path(&f.work), "invalid journal").unwrap();
         let status = update_status(Some(&f.root), &f.work);
         assert!(status.journal_unreadable && status.journal.is_none());
-        assert!(status.error.as_deref().is_some_and(|e| e.contains("unreadable")), "{:?}", status.error);
-        let rolled = rollback(Some(&f.root), &f.work, "", false).unwrap_err().to_string();
+        assert!(
+            status
+                .error
+                .as_deref()
+                .is_some_and(|e| e.contains("unreadable")),
+            "{:?}",
+            status.error
+        );
+        let rolled = rollback(Some(&f.root), &f.work, "", false)
+            .unwrap_err()
+            .to_string();
         assert!(rolled.contains("unreadable"), "{rolled}");
-        let finalized = finalize(Some(&f.root), &f.work, None, false, false).unwrap_err().to_string();
+        let finalized = finalize(Some(&f.root), &f.work, None, false, false)
+            .unwrap_err()
+            .to_string();
         assert!(finalized.contains("unreadable"), "{finalized}");
-        assert_eq!(std::fs::read_to_string(journal_path(&f.work)).unwrap(), "invalid journal");
+        assert_eq!(
+            std::fs::read_to_string(journal_path(&f.work)).unwrap(),
+            "invalid journal"
+        );
         let _ = std::fs::remove_dir_all(&f.base);
     }
 
@@ -946,16 +1176,37 @@ mod tests {
             std::fs::create_dir_all(&retained).unwrap();
             std::fs::write(retained.join("php.exe"), "older retained PHP").unwrap();
             let mut journal = f.journal(step);
-            journal.previous_dir = next_previous_dir(&f.root, &PhpVersion::parse("8.2.12").unwrap()).unwrap();
+            journal.previous_dir =
+                next_previous_dir(&f.root, &PhpVersion::parse("8.2.12").unwrap()).unwrap();
             assert_eq!(journal.previous_dir, f.root.join("php-previous-8.2.12-2"));
             journal.save(&f.work).unwrap();
             if step == SwitchStep::ApacheStopped {
                 std::fs::rename(f.root.join("php"), &journal.previous_dir).unwrap();
-            } else { f.swap_without_recording(&journal); }
-            rollback_journal(&mut load_journal(&f.work).unwrap().unwrap(), &f.work, &FakeApache::default()).unwrap();
-            assert_eq!(std::fs::read_to_string(f.root.join("php/php.exe")).unwrap(), "old PHP");
-            assert_eq!(std::fs::read_to_string(retained.join("php.exe")).unwrap(), "older retained PHP");
-            let report = finalize(Some(&f.root), &f.work, Some(&f.root.to_string_lossy()), true, true).unwrap();
+            } else {
+                f.swap_without_recording(&journal);
+            }
+            rollback_journal(
+                &mut load_journal(&f.work).unwrap().unwrap(),
+                &f.work,
+                &FakeApache::default(),
+            )
+            .unwrap();
+            assert_eq!(
+                std::fs::read_to_string(f.root.join("php/php.exe")).unwrap(),
+                "old PHP"
+            );
+            assert_eq!(
+                std::fs::read_to_string(retained.join("php.exe")).unwrap(),
+                "older retained PHP"
+            );
+            let report = finalize(
+                Some(&f.root),
+                &f.work,
+                Some(&f.root.to_string_lossy()),
+                true,
+                true,
+            )
+            .unwrap();
             assert!(retained.exists());
             assert!(!report.deleted.contains(&retained));
             assert!(report.journal_archived_to.exists());
@@ -969,7 +1220,8 @@ mod tests {
         std::fs::create_dir_all(&retained).unwrap();
         std::fs::write(retained.join("php.exe"), "older retained PHP").unwrap();
         let mut first = f.journal(SwitchStep::Switched);
-        first.previous_dir = next_previous_dir(&f.root, &PhpVersion::parse("8.2.12").unwrap()).unwrap();
+        first.previous_dir =
+            next_previous_dir(&f.root, &PhpVersion::parse("8.2.12").unwrap()).unwrap();
         f.swap_without_recording(&first);
         first.save(&f.work).unwrap();
         let kept = finalize(Some(&f.root), &f.work, None, false, false).unwrap();
@@ -979,19 +1231,40 @@ mod tests {
         let mut second = f.journal(SwitchStep::Switched);
         second.from_version = "8.3.30".into();
         second.to_version = "8.4.0".into();
-        second.previous_dir = next_previous_dir(&f.root, &PhpVersion::parse("8.3.30").unwrap()).unwrap();
+        second.previous_dir =
+            next_previous_dir(&f.root, &PhpVersion::parse("8.3.30").unwrap()).unwrap();
         f.swap_without_recording(&second);
         second.save(&f.work).unwrap();
-        let deleted = finalize(Some(&f.root), &f.work, Some(&f.root.to_string_lossy()), true, true).unwrap();
+        let deleted = finalize(
+            Some(&f.root),
+            &f.work,
+            Some(&f.root.to_string_lossy()),
+            true,
+            true,
+        )
+        .unwrap();
         assert_eq!(deleted.deleted, vec![second.previous_dir.clone()]);
         assert_ne!(kept.journal_archived_to, deleted.journal_archived_to);
-        for (path, expected) in [(&kept.journal_archived_to, &first.previous_dir), (&deleted.journal_archived_to, &second.previous_dir)] {
-            let journal: SwitchJournal = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        for (path, expected) in [
+            (&kept.journal_archived_to, &first.previous_dir),
+            (&deleted.journal_archived_to, &second.previous_dir),
+        ] {
+            let journal: SwitchJournal =
+                serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
             assert_eq!(&journal.previous_dir, expected);
         }
-        assert_eq!(std::fs::read_to_string(retained.join("php.exe")).unwrap(), "older retained PHP");
-        assert_eq!(std::fs::read_to_string(first.previous_dir.join("php.exe")).unwrap(), "old PHP");
-        assert_eq!(std::fs::read_to_string(f.root.join("php/php.exe")).unwrap(), "new PHP");
+        assert_eq!(
+            std::fs::read_to_string(retained.join("php.exe")).unwrap(),
+            "older retained PHP"
+        );
+        assert_eq!(
+            std::fs::read_to_string(first.previous_dir.join("php.exe")).unwrap(),
+            "old PHP"
+        );
+        assert_eq!(
+            std::fs::read_to_string(f.root.join("php/php.exe")).unwrap(),
+            "new PHP"
+        );
     }
 
     #[cfg(windows)]
@@ -1005,15 +1278,25 @@ mod tests {
         let typed = f.root.to_string_lossy().into_owned();
         // A scanner holding a file: the folder can't be set aside, so the
         // journal stays open and the retained copy stays whole.
-        let held = std::fs::OpenOptions::new().read(true).share_mode(1).open(journal.previous_dir.join("php.exe")).unwrap();
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(journal.previous_dir.join("php.exe"))
+            .unwrap();
         assert!(finalize(Some(&f.root), &f.work, Some(&typed), true, true).is_err());
         assert!(journal_path(&f.work).exists());
-        assert_eq!(std::fs::read_to_string(journal.previous_dir.join("php.exe")).unwrap(), "old PHP");
+        assert_eq!(
+            std::fs::read_to_string(journal.previous_dir.join("php.exe")).unwrap(),
+            "old PHP"
+        );
         drop(held);
         let report = finalize(Some(&f.root), &f.work, Some(&typed), true, true).unwrap();
         assert_eq!(report.deleted, vec![journal.previous_dir.clone()]);
         assert!(!journal.previous_dir.exists() && !journal_path(&f.work).exists());
-        assert!(crate::component_swap::leftover_dirs(&f.root).is_empty(), "set-aside folder left behind");
+        assert!(
+            crate::component_swap::leftover_dirs(&f.root).is_empty(),
+            "set-aside folder left behind"
+        );
     }
 
     #[cfg(windows)]
@@ -1027,12 +1310,24 @@ mod tests {
         let typed = f.root.to_string_lossy().into_owned();
         // A scanner holding the journal: it can't be archived, so finalize
         // fails and the retained copy must be back where the journal says.
-        let held = std::fs::OpenOptions::new().read(true).share_mode(1).open(journal_path(&f.work)).unwrap();
-        let error = finalize(Some(&f.root), &f.work, Some(&typed), true, true).unwrap_err().to_string();
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(journal_path(&f.work))
+            .unwrap();
+        let error = finalize(Some(&f.root), &f.work, Some(&typed), true, true)
+            .unwrap_err()
+            .to_string();
         drop(held);
         assert!(!error.contains("by hand"), "{error}");
-        assert_eq!(load_journal(&f.work).unwrap().unwrap().step, SwitchStep::Switched);
-        assert_eq!(std::fs::read_to_string(journal.previous_dir.join("php.exe")).unwrap(), "old PHP");
+        assert_eq!(
+            load_journal(&f.work).unwrap().unwrap().step,
+            SwitchStep::Switched
+        );
+        assert_eq!(
+            std::fs::read_to_string(journal.previous_dir.join("php.exe")).unwrap(),
+            "old PHP"
+        );
         assert!(crate::component_swap::leftover_dirs(&f.root).is_empty());
         let report = finalize(Some(&f.root), &f.work, Some(&typed), true, true).unwrap();
         assert_eq!(report.deleted, vec![journal.previous_dir.clone()]);
@@ -1046,11 +1341,19 @@ mod tests {
             j.save(&f.work).unwrap();
             if step == SwitchStep::ApacheStopped {
                 std::fs::rename(f.root.join("php"), &j.previous_dir).unwrap();
-            } else { f.swap_without_recording(&j); }
+            } else {
+                f.swap_without_recording(&j);
+            }
             let mut recovered = load_journal(&f.work).unwrap().unwrap();
             rollback_journal(&mut recovered, &f.work, &FakeApache::default()).unwrap();
-            assert_eq!(std::fs::read_to_string(f.root.join("php/php.exe")).unwrap(), "old PHP");
-            assert_eq!(load_journal(&f.work).unwrap().unwrap().step, SwitchStep::RolledBack);
+            assert_eq!(
+                std::fs::read_to_string(f.root.join("php/php.exe")).unwrap(),
+                "old PHP"
+            );
+            assert_eq!(
+                load_journal(&f.work).unwrap().unwrap().step,
+                SwitchStep::RolledBack
+            );
             assert!(!j.previous_dir.exists());
         }
     }
@@ -1058,17 +1361,23 @@ mod tests {
     #[test]
     fn config_backup_is_durable_before_the_edit_and_recovery_restores_it() {
         for preload in [Vec::new(), vec!["new.dll".into()]] {
-        let f = RecoveryFixture::new();
-        let mut j = f.journal(SwitchStep::NewInPlace);
-        j.preload = preload;
-        backup_config(&mut j, &f.work).unwrap();
-        f.swap_without_recording(&j);
-        std::fs::write(httpd_xampp_conf(&f.root), "new LoadFile config").unwrap();
-        let mut recovered = load_journal(&f.work).unwrap().unwrap();
-        assert!(recovered.config_backup.is_some());
-        rollback_journal(&mut recovered, &f.work, &FakeApache::default()).unwrap();
-        assert_eq!(std::fs::read_to_string(httpd_xampp_conf(&f.root)).unwrap(), "old config");
-        assert_eq!(std::fs::read_to_string(f.root.join("php/php.exe")).unwrap(), "old PHP");
+            let f = RecoveryFixture::new();
+            let mut j = f.journal(SwitchStep::NewInPlace);
+            j.preload = preload;
+            backup_config(&mut j, &f.work).unwrap();
+            f.swap_without_recording(&j);
+            std::fs::write(httpd_xampp_conf(&f.root), "new LoadFile config").unwrap();
+            let mut recovered = load_journal(&f.work).unwrap().unwrap();
+            assert!(recovered.config_backup.is_some());
+            rollback_journal(&mut recovered, &f.work, &FakeApache::default()).unwrap();
+            assert_eq!(
+                std::fs::read_to_string(httpd_xampp_conf(&f.root)).unwrap(),
+                "old config"
+            );
+            assert_eq!(
+                std::fs::read_to_string(f.root.join("php/php.exe")).unwrap(),
+                "old PHP"
+            );
         }
     }
 
@@ -1078,7 +1387,8 @@ mod tests {
         let fwd = f.root.to_string_lossy().replace('\\', "/");
         let before = format!("LoadFile \"{fwd}/php/php8ts.dll\"\n");
         std::fs::write(httpd_xampp_conf(&f.root), &before).unwrap();
-        let after = super::super::preload::reconcile(&before, &f.root, &["libssh2.dll".into()]).unwrap();
+        let after =
+            super::super::preload::reconcile(&before, &f.root, &["libssh2.dll".into()]).unwrap();
         let mut j = f.journal(SwitchStep::Switched);
         j.preload = vec!["libssh2.dll".into()];
         j.config_after_sha256 = Some(crate::hash::sha256_bytes(after.as_bytes()));
@@ -1086,13 +1396,22 @@ mod tests {
         f.swap_without_recording(&j);
         // Untouched since the switch: the backup goes back byte for byte.
         std::fs::write(httpd_xampp_conf(&f.root), &after).unwrap();
-        assert_eq!(config_to_restore(&j, Path::new("backup"), before.clone().into_bytes()).unwrap(), before.as_bytes());
+        assert_eq!(
+            config_to_restore(&j, Path::new("backup"), before.clone().into_bytes()).unwrap(),
+            before.as_bytes()
+        );
         // Edited since: the edit stays, the updater's preload goes.
         let edited = format!("Alias /extra \"C:/extra\"\n{after}");
         std::fs::write(httpd_xampp_conf(&f.root), &edited).unwrap();
         rollback_journal(&mut j, &f.work, &FakeApache::default()).unwrap();
-        assert_eq!(std::fs::read_to_string(httpd_xampp_conf(&f.root)).unwrap(), format!("Alias /extra \"C:/extra\"\n{before}"));
-        assert_eq!(std::fs::read_to_string(f.root.join("php/php.exe")).unwrap(), "old PHP");
+        assert_eq!(
+            std::fs::read_to_string(httpd_xampp_conf(&f.root)).unwrap(),
+            format!("Alias /extra \"C:/extra\"\n{before}")
+        );
+        assert_eq!(
+            std::fs::read_to_string(f.root.join("php/php.exe")).unwrap(),
+            "old PHP"
+        );
     }
 
     #[test]
@@ -1107,11 +1426,19 @@ mod tests {
         let damaged = "# BEGIN xampp-toolbox PHP DLL preloads\nhand-edited\n";
         std::fs::write(httpd_xampp_conf(&f.root), damaged).unwrap();
         let control = FakeApache::default();
-        let error = rollback_journal(&mut j, &f.work, &control).unwrap_err().to_string();
+        let error = rollback_journal(&mut j, &f.work, &control)
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("changed after the PHP switch"), "{error}");
         assert_eq!(control.starts.get(), 0);
-        assert_eq!(std::fs::read_to_string(httpd_xampp_conf(&f.root)).unwrap(), damaged);
-        assert_eq!(std::fs::read_to_string(f.root.join("php/php.exe")).unwrap(), "new PHP");
+        assert_eq!(
+            std::fs::read_to_string(httpd_xampp_conf(&f.root)).unwrap(),
+            damaged
+        );
+        assert_eq!(
+            std::fs::read_to_string(f.root.join("php/php.exe")).unwrap(),
+            "new PHP"
+        );
     }
 
     #[test]
@@ -1129,7 +1456,10 @@ mod tests {
         crate::safety_io::atomic_write(&backup, b"old config").unwrap();
         std::fs::write(httpd_xampp_conf(&f.root), "new config").unwrap();
         rollback_journal(&mut j, &f.work, &control).unwrap();
-        assert_eq!(std::fs::read_to_string(httpd_xampp_conf(&f.root)).unwrap(), "old config");
+        assert_eq!(
+            std::fs::read_to_string(httpd_xampp_conf(&f.root)).unwrap(),
+            "old config"
+        );
     }
 
     #[test]
@@ -1139,10 +1469,19 @@ mod tests {
         body.body_contains_match = Some(true);
         let mut lost_body = body.clone();
         lost_body.body_contains_match = Some(false);
-        let before = vec![probe("/404", Some(200)), probe("/403", Some(200)), body,
-            probe("/missing", Some(200)), probe("/already-broken", Some(404))];
-        let after = vec![lost_body, probe("/403", Some(403)), probe("/404", Some(404)),
-            probe("/already-broken", Some(500))];
+        let before = vec![
+            probe("/404", Some(200)),
+            probe("/403", Some(200)),
+            body,
+            probe("/missing", Some(200)),
+            probe("/already-broken", Some(404)),
+        ];
+        let after = vec![
+            lost_body,
+            probe("/403", Some(403)),
+            probe("/404", Some(404)),
+            probe("/already-broken", Some(500)),
+        ];
         let failures = http_regressions(&before, &after);
         assert_eq!(failures.len(), 4, "{failures:?}");
         assert!(failures.iter().any(|f| f.contains("body no longer")));
@@ -1153,26 +1492,44 @@ mod tests {
     fn prepared_integrity_rejects_changed_files_source_configs_and_legacy_markers() {
         let f = RecoveryFixture::new();
         std::fs::write(f.root.join("php/php.ini"), "old ini").unwrap();
-        let extra_paths = ["pear/Package.php", "extras/browscap.ini", "logs/current.log"];
+        let extra_paths = [
+            "pear/Package.php",
+            "extras/browscap.ini",
+            "logs/current.log",
+        ];
         for relative in extra_paths {
             let source = f.root.join("php").join(relative);
             std::fs::create_dir_all(source.parent().unwrap()).unwrap();
             std::fs::write(source, "old data").unwrap();
         }
-        let release = PhpRelease { version: "8.3.30".into(), build: "fixture".into(), zip_name: "fixture.zip".into(),
-            download_urls: Vec::new(), expected_sha256: String::new(), zip_size_bytes: None };
+        let release = PhpRelease {
+            version: "8.3.30".into(),
+            build: "fixture".into(),
+            zip_name: "fixture.zip".into(),
+            download_urls: Vec::new(),
+            expected_sha256: String::new(),
+            zip_size_bytes: None,
+        };
         let dir = release::extracted_dir(&f.work, &release);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join(PREPARED_FILE_CHECK), "good DLL").unwrap();
         std::fs::write(dir.join("php.ini"), "prepared ini").unwrap();
         let marker = super::super::prepare::PreparedMarker {
-            version: release.version.clone(), xampp_root: f.root.clone(), from_version: "8.2.12".into(),
-            ready: true, preload: Vec::new(), prepared_at: Utc::now(),
+            version: release.version.clone(),
+            xampp_root: f.root.clone(),
+            from_version: "8.2.12".into(),
+            ready: true,
+            preload: Vec::new(),
+            prepared_at: Utc::now(),
             files: Some(crate::file_inventory::FileInventory::capture(&dir).unwrap()),
             source_ini_sha256: Some(crate::hash::sha256_file(&f.root.join("php/php.ini")).unwrap()),
-            source_apache_sha256: Some(crate::hash::sha256_file(&httpd_xampp_conf(&f.root)).unwrap()),
+            source_apache_sha256: Some(
+                crate::hash::sha256_file(&httpd_xampp_conf(&f.root)).unwrap(),
+            ),
             apache_config_sha256: Some(crate::hash::sha256_bytes(b"old config")),
-            source_carry_over: Some(super::super::prepare::capture_carry_over_source(&f.root.join("php")).unwrap()),
+            source_carry_over: Some(
+                super::super::prepare::capture_carry_over_source(&f.root.join("php")).unwrap(),
+            ),
         };
         let path = super::super::prepare::prepared_marker_path(&f.work, &release);
         std::fs::write(&path, serde_json::to_vec(&marker).unwrap()).unwrap();
@@ -1182,7 +1539,10 @@ mod tests {
             let source = f.root.join("php").join(relative);
             // Same length: counts and sizes cannot protect changed packages.
             std::fs::write(&source, "new data").unwrap();
-            let error = check_prepared(&f.work, &release, &f.root, &current).err().unwrap().to_string();
+            let error = check_prepared(&f.work, &release, &f.root, &current)
+                .err()
+                .unwrap()
+                .to_string();
             assert!(error.contains("changed since preparation"), "{error}");
             assert_eq!(std::fs::read(&source).unwrap(), b"new data");
             std::fs::remove_file(&source).unwrap();
@@ -1197,12 +1557,23 @@ mod tests {
             std::fs::remove_file(source).unwrap();
         }
         std::fs::create_dir_all(f.root.join("php/ext")).unwrap();
-        std::fs::write(f.root.join("php/ext/old-build.dll"), "runtime files are not carried over").unwrap();
+        std::fs::write(
+            f.root.join("php/ext/old-build.dll"),
+            "runtime files are not carried over",
+        )
+        .unwrap();
         assert!(check_prepared(&f.work, &release, &f.root, &current).is_ok());
         let mut missing_extras = serde_json::to_value(&marker).unwrap();
-        missing_extras.as_object_mut().unwrap().remove("source_carry_over");
+        missing_extras
+            .as_object_mut()
+            .unwrap()
+            .remove("source_carry_over");
         std::fs::write(&path, serde_json::to_vec(&missing_extras).unwrap()).unwrap();
-        assert!(check_prepared(&f.work, &release, &f.root, &current).err().unwrap().to_string().contains("source extras inventory"));
+        assert!(check_prepared(&f.work, &release, &f.root, &current)
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("source extras inventory"));
         std::fs::write(&path, serde_json::to_vec(&marker).unwrap()).unwrap();
         std::fs::write(dir.join(PREPARED_FILE_CHECK), "evil DLL").unwrap();
         assert!(check_prepared(&f.work, &release, &f.root, &current).is_err());
@@ -1220,16 +1591,24 @@ mod tests {
             std::fs::write(source, original).unwrap();
         }
         let mut old_plan = serde_json::to_value(&marker).unwrap();
-        old_plan.as_object_mut().unwrap().remove("apache_config_sha256");
+        old_plan
+            .as_object_mut()
+            .unwrap()
+            .remove("apache_config_sha256");
         std::fs::write(&path, serde_json::to_vec(&old_plan).unwrap()).unwrap();
-        assert!(check_prepared(&f.work, &release, &f.root, &current).err().unwrap().to_string().contains("prepare it again"));
+        assert!(check_prepared(&f.work, &release, &f.root, &current)
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("prepare it again"));
         let mut legacy = serde_json::to_value(marker).unwrap();
         legacy.as_object_mut().unwrap().remove("files");
         std::fs::write(path, serde_json::to_vec(&legacy).unwrap()).unwrap();
         assert!(check_prepared(&f.work, &release, &f.root, &current).is_err());
     }
 
-    const XAMPP_CONF: &str = "LoadFile \"D:/xampp/php/php8ts.dll\"\nLoadFile \"D:/xampp/php/libpq.dll\"\n\
+    const XAMPP_CONF: &str =
+        "LoadFile \"D:/xampp/php/php8ts.dll\"\nLoadFile \"D:/xampp/php/libpq.dll\"\n\
                               LoadModule php_module \"D:/xampp/php/php8apache2_4.dll\"\n";
 
     #[test]
@@ -1248,7 +1627,9 @@ mod tests {
         );
         let twice = add_preload_lines(&once, root, &preload).unwrap();
         assert_eq!(once, twice, "running it again adds nothing");
-        assert!(add_preload_lines("# LoadFile \"D:/xampp/php/php8ts.dll\"\n", root, &preload).is_err());
+        assert!(
+            add_preload_lines("# LoadFile \"D:/xampp/php/php8ts.dll\"\n", root, &preload).is_err()
+        );
     }
 
     fn probe(url: &str, status: Option<u16>) -> crate::health::HttpProbe {
@@ -1266,8 +1647,18 @@ mod tests {
 
     #[test]
     fn regressions_are_pages_that_stopped_working() {
-        let before = vec![probe("/a", Some(200)), probe("/b", Some(302)), probe("/c", Some(500)), probe("/d", None)];
-        let after = vec![probe("/a", Some(500)), probe("/b", Some(302)), probe("/c", None), probe("/d", None)];
+        let before = vec![
+            probe("/a", Some(200)),
+            probe("/b", Some(302)),
+            probe("/c", Some(500)),
+            probe("/d", None),
+        ];
+        let after = vec![
+            probe("/a", Some(500)),
+            probe("/b", Some(302)),
+            probe("/c", None),
+            probe("/d", None),
+        ];
         let r = http_regressions(&before, &after);
         assert_eq!(r.len(), 1, "{r:?}");
         assert!(r[0].contains("/a: was HTTP 200, now HTTP 500"), "{r:?}");
@@ -1275,7 +1666,8 @@ mod tests {
 
     #[test]
     fn the_php_switch_checks_the_typed_folder_itself_for_a_real_install() {
-        let root = std::env::temp_dir().join(format!("xampp-php-typed-{:016x}", rand::random::<u64>()));
+        let root =
+            std::env::temp_dir().join(format!("xampp-php-typed-{:016x}", rand::random::<u64>()));
         std::fs::create_dir_all(&root).unwrap();
         let error = match apache_control_confirmed(&root, "C:/somewhere-else", true) {
             Ok(_) => panic!("a mismatched typed folder must refuse"),
@@ -1325,27 +1717,48 @@ mod tests {
         std::fs::write(f.root.join("php/php.exe"), "new PHP").unwrap();
         journal.save(&f.work).unwrap();
         let control = FakeApache::default();
-        assert!(rollback_journal(&mut journal, &f.work, &control).unwrap_err().to_string().contains("could not verify PHP 8.2.12"));
+        assert!(rollback_journal(&mut journal, &f.work, &control)
+            .unwrap_err()
+            .to_string()
+            .contains("could not verify PHP 8.2.12"));
         assert_eq!(control.starts.get(), 0);
-        assert_eq!(load_journal(&f.work).unwrap().unwrap().step, SwitchStep::Switched);
+        assert_eq!(
+            load_journal(&f.work).unwrap().unwrap().step,
+            SwitchStep::Switched
+        );
         // The original may already have been restored before a crash.
         std::fs::write(f.root.join("php/php.exe"), "old PHP").unwrap();
         rollback_journal(&mut journal, &f.work, &control).unwrap();
-        assert_eq!(load_journal(&f.work).unwrap().unwrap().step, SwitchStep::RolledBack);
+        assert_eq!(
+            load_journal(&f.work).unwrap().unwrap().step,
+            SwitchStep::RolledBack
+        );
     }
 
     #[test]
     fn finalization_refuses_other_installs_and_changed_live_php_without_archiving() {
         let f = RecoveryFixture::new();
         let other = f.base.join("other-install");
-        for dir in ["apache", "mysql", "php", "htdocs"] { std::fs::create_dir_all(other.join(dir)).unwrap(); }
+        for dir in ["apache", "mysql", "php", "htdocs"] {
+            std::fs::create_dir_all(other.join(dir)).unwrap();
+        }
         let mut journal = f.journal(SwitchStep::Switched);
         f.swap_without_recording(&journal);
         journal.save(&f.work).unwrap();
-        assert!(finalize(Some(&other), &f.work, None, false, false).unwrap_err().to_string().contains("different XAMPP"));
+        assert!(finalize(Some(&other), &f.work, None, false, false)
+            .unwrap_err()
+            .to_string()
+            .contains("different XAMPP"));
         assert!(journal_path(&f.work).exists() && journal.previous_dir.exists());
         std::fs::write(f.root.join("php/php.exe"), "unrelated PHP").unwrap();
-        assert!(finalize(Some(&f.root), &f.work, Some(&f.root.to_string_lossy()), true, true).is_err());
+        assert!(finalize(
+            Some(&f.root),
+            &f.work,
+            Some(&f.root.to_string_lossy()),
+            true,
+            true
+        )
+        .is_err());
         assert!(journal_path(&f.work).exists() && journal.previous_dir.exists());
         std::fs::write(f.root.join("php/php.exe"), "new PHP").unwrap();
         assert!(finalize(Some(&f.root), &f.work, None, false, false).is_ok());

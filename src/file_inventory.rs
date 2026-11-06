@@ -128,7 +128,11 @@ fn is_zero(n: &u64) -> bool {
 
 impl FileInventory {
     /// Bounded walk for large trees (e.g. `htdocs` reconcile before promote).
-    pub fn capture_limited(root: &Path, max_depth: usize, max_files: usize) -> std::io::Result<Self> {
+    pub fn capture_limited(
+        root: &Path,
+        max_depth: usize,
+        max_files: usize,
+    ) -> std::io::Result<Self> {
         let mut files = Vec::new();
         for entry in walkdir::WalkDir::new(root).min_depth(1) {
             crate::jobs::check_cancelled().map_err(std::io::Error::other)?;
@@ -194,7 +198,9 @@ impl FileInventory {
         for e in &prod.files {
             match preview.get(&key(&e.path)) {
                 None => missing.push(e.path.clone()),
-                Some(p) if p.bytes != e.bytes || p.sha256 != e.sha256 => missing.push(e.path.clone()),
+                Some(p) if p.bytes != e.bytes || p.sha256 != e.sha256 => {
+                    missing.push(e.path.clone())
+                }
                 Some(_) => {}
             }
         }
@@ -327,9 +333,7 @@ fn verify_entry(root: &Path, entry: &InventoryEntry) -> std::io::Result<()> {
         return Err(std::io::Error::other("unsafe relative inventory path"));
     }
     let path = root.join(&entry.path);
-    if !crate::safety_io::normalized(&path)?
-        .starts_with(crate::safety_io::normalized(root)?)
-    {
+    if !crate::safety_io::normalized(&path)?.starts_with(crate::safety_io::normalized(root)?) {
         return Err(std::io::Error::other("inventory path leaves backup root"));
     }
     if std::fs::metadata(&path)?.len() != entry.bytes
@@ -362,9 +366,7 @@ fn count_files_and_bytes(root: &Path) -> std::io::Result<(u64, u64)> {
 fn is_critical_mariadb_snapshot_path(rel: &Path) -> bool {
     let name = rel.file_name().and_then(|s| s.to_str()).unwrap_or("");
     if rel.components().count() == 1 {
-        return name == "ibdata1"
-            || name.starts_with("ib_logfile")
-            || name == "aria_log_control";
+        return name == "ibdata1" || name.starts_with("ib_logfile") || name == "aria_log_control";
     }
     if name == "db.opt" {
         return true;
@@ -442,7 +444,11 @@ mod tests {
         std::fs::create_dir_all(preview.join("site")).unwrap();
         std::fs::write(prod.join("Site").join("a.php"), b"x").unwrap();
         std::fs::write(preview.join("site").join("a.php"), b"x").unwrap();
-        assert!(FileInventory::htdocs_missing_from_preview(&prod, &preview, 12, 100_000).unwrap().is_empty());
+        assert!(
+            FileInventory::htdocs_missing_from_preview(&prod, &preview, 12, 100_000)
+                .unwrap()
+                .is_empty()
+        );
         let _ = std::fs::remove_dir_all(&base);
     }
 

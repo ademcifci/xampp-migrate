@@ -50,11 +50,15 @@ pub fn run_isolate(
     production_root: &Path,
 ) -> Result<IsolateReport> {
     crate::safety_io::separate(production_root, work_root)?;
-    let _operation = crate::work_root_guard::assert_independent_work_root_access(work_root, "isolate the staged XAMPP tree")?;
+    let _operation = crate::work_root_guard::assert_independent_work_root_access(
+        work_root,
+        "isolate the staged XAMPP tree",
+    )?;
     let stage = staged_xampp_root(work_root, staged_version);
-    let stage_canon = std::fs::canonicalize(&stage).map_err(|e| MigrateError::Other(e.to_string()))?;
-    let prod_canon = std::fs::canonicalize(production_root)
-        .map_err(|e| MigrateError::Other(e.to_string()))?;
+    let stage_canon =
+        std::fs::canonicalize(&stage).map_err(|e| MigrateError::Other(e.to_string()))?;
+    let prod_canon =
+        std::fs::canonicalize(production_root).map_err(|e| MigrateError::Other(e.to_string()))?;
     if stage_canon == prod_canon {
         return Err(MigrateError::GateBlocked(
             "refusing to modify live installation (staged path equals production)".into(),
@@ -124,7 +128,10 @@ pub fn run_isolate(
         http_listen: "127.0.0.1:8080".into(),
         mariadb_port: 3307,
     };
-    crate::safety_io::atomic_write(&report_path, serde_json::to_string_pretty(&report)?.as_bytes())?;
+    crate::safety_io::atomic_write(
+        &report_path,
+        serde_json::to_string_pretty(&report)?.as_bytes(),
+    )?;
     Ok(report)
 }
 
@@ -133,9 +140,15 @@ pub fn run_isolate(
 /// editing PHP expressions or accidentally emitting source/secret values.
 pub(crate) fn isolate_phpmyadmin(stage: &Path, backup_dir: &Path) -> Result<()> {
     let original = backup_dir.join(PHPMYADMIN_CONFIG);
-    if !original.is_file() { return Ok(()); }
-    let path = std::path::absolute(&original)?.to_string_lossy().replace('\\', "/").replace('\'', "\\'");
-    let wrapper = format!(r#"<?php
+    if !original.is_file() {
+        return Ok(());
+    }
+    let path = std::path::absolute(&original)?
+        .to_string_lossy()
+        .replace('\\', "/")
+        .replace('\'', "\\'");
+    let wrapper = format!(
+        r#"<?php
 // {PHPMYADMIN_ISOLATED_NOTE}; never promote this wrapper.
 require '{path}';
 $cfg['AllowArbitraryServer'] = false;
@@ -148,7 +161,8 @@ foreach (array_keys($cfg['Servers'] ?? []) as $serverId) {{
     $cfg['Servers'][$serverId]['controlport'] = '3307';
 }}
 unset($serverId);
-"#);
+"#
+    );
     crate::safety_io::atomic_write(&stage.join(PHPMYADMIN_CONFIG), wrapper.as_bytes())?;
     Ok(())
 }
@@ -166,7 +180,10 @@ pub fn run_validate(
     staged_version: &str,
     production_root: &Path,
 ) -> Result<ValidateReport> {
-    let _operation = crate::work_root_guard::assert_independent_work_root_access(work_root, "validate the staged XAMPP tree")?;
+    let _operation = crate::work_root_guard::assert_independent_work_root_access(
+        work_root,
+        "validate the staged XAMPP tree",
+    )?;
     let stage = staged_xampp_root(work_root, staged_version);
     let httpd_conf = stage.join("apache\\conf\\httpd.conf");
     let my_conf = stage.join("mysql\\bin\\my.ini");
@@ -181,13 +198,17 @@ pub fn run_validate(
         let text = match std::fs::read_to_string(&file) {
             Ok(text) => text,
             Err(e) => {
-                problems.push(format!("{} can't be read to check its paths: {e}", file.display()));
+                problems.push(format!(
+                    "{} can't be read to check its paths: {e}",
+                    file.display()
+                ));
                 continue;
             }
         };
         // Production (either slash style), any other known install root, or
         // a drive-relative `\xampp\...` that resolves on the current drive.
-        let foreign = crate::path_rewrite::foreign_root_references(&text, Some(production_root), &stage_fwd);
+        let foreign =
+            crate::path_rewrite::foreign_root_references(&text, Some(production_root), &stage_fwd);
         if !foreign.is_empty() {
             problems.push(format!(
                 "{} still references paths outside the staged tree: {}",
@@ -213,7 +234,9 @@ pub fn run_validate(
         .unwrap()
         .is_match(&mysql_text)
     {
-        problems.push("MariaDB bind-address=127.0.0.1 not found (active, uncommented) in my.ini".into());
+        problems.push(
+            "MariaDB bind-address=127.0.0.1 not found (active, uncommented) in my.ini".into(),
+        );
     }
 
     let expected_root = stage.join("apache").to_string_lossy().replace('\\', "/");
@@ -250,7 +273,10 @@ pub fn run_validate(
         apache_syntax_output,
         report_path,
     };
-    crate::safety_io::atomic_write(&report.report_path, serde_json::to_string_pretty(&report)?.as_bytes())?;
+    crate::safety_io::atomic_write(
+        &report.report_path,
+        serde_json::to_string_pretty(&report)?.as_bytes(),
+    )?;
     if !passed {
         return Err(MigrateError::GateBlocked(
             "validation failed; see validate report".into(),
@@ -278,8 +304,7 @@ pub(crate) fn patch_httpd_conf(path: &Path, stage: &Path) -> Result<()> {
     let listen = Regex::new(r"(?m)^\s*Listen\s+80\s*$").unwrap();
     let server_name = Regex::new(r"(?m)^\s*ServerName\s+localhost:80\s*$").unwrap();
     let ssl_inc = Regex::new(r"(?m)^\s*Include\s+conf/extra/httpd-ssl\.conf\s*$").unwrap();
-    let vhost_inc =
-        Regex::new(r"(?m)^\s*Include\s+conf/extra/httpd-vhosts\.conf\s*$").unwrap();
+    let vhost_inc = Regex::new(r"(?m)^\s*Include\s+conf/extra/httpd-vhosts\.conf\s*$").unwrap();
 
     out = srv
         .replace_all(&out, format!("Define SRVROOT \"{}\"", apache_root))
@@ -287,7 +312,9 @@ pub(crate) fn patch_httpd_conf(path: &Path, stage: &Path) -> Result<()> {
     out = root
         .replace_all(&out, format!("ServerRoot \"{}\"", apache_root))
         .to_string();
-    out = listen.replace_all(&out, "Listen 127.0.0.1:8080").to_string();
+    out = listen
+        .replace_all(&out, "Listen 127.0.0.1:8080")
+        .to_string();
     out = server_name
         .replace_all(&out, "ServerName localhost:8080")
         .to_string();
@@ -372,7 +399,7 @@ fn processes_under_tree(root: &Path) -> Result<bool> {
         "Get-CimInstance Win32_Process | Select-Object -ExpandProperty ExecutablePath",
     )
     .output()
-        .map_err(|e| MigrateError::ToolMissing(e.to_string()))?;
+    .map_err(|e| MigrateError::ToolMissing(e.to_string()))?;
     if !output.status.success() {
         return Err(MigrateError::Other(
             "failed to enumerate running processes".into(),
@@ -392,42 +419,72 @@ mod tests {
     #[test]
     #[ignore = "requires XAMPP_TOOLBOX_TEST_PHP_EXE; runs PHP -n on synthetic config only, no web server or DB"]
     fn phpmyadmin_wrapper_evaluates_all_server_and_control_endpoints_in_php() {
-        let php = std::env::var_os("XAMPP_TOOLBOX_TEST_PHP_EXE").expect("set XAMPP_TOOLBOX_TEST_PHP_EXE");
-        let base = std::env::temp_dir().join(format!("xampp-pma-runtime-{:016x}", rand::random::<u64>()));
+        let php =
+            std::env::var_os("XAMPP_TOOLBOX_TEST_PHP_EXE").expect("set XAMPP_TOOLBOX_TEST_PHP_EXE");
+        let base =
+            std::env::temp_dir().join(format!("xampp-pma-runtime-{:016x}", rand::random::<u64>()));
         let stage = base.join("stage");
         // Include a quote in the backup path to exercise PHP literal escaping.
         let backup = base.join("original's configs");
         std::fs::create_dir_all(stage.join("phpMyAdmin")).unwrap();
         std::fs::create_dir_all(backup.join("phpMyAdmin")).unwrap();
         for ending in ["\n?>", "\nreturn;\n"] {
-            let original = format!(r#"<?php
+            let original = format!(
+                r#"<?php
 $cfg['AllowArbitraryServer'] = true;
 $cfg['Servers'][1] = ['host' => 'production.invalid', 'port' => '3306', 'socket' => 'production.sock', 'controlhost' => 'other.invalid', 'controlport' => '3306'];
 $cfg['Servers'][2] = $cfg['Servers'][1];
-{ending}"#);
+{ending}"#
+            );
             std::fs::write(backup.join(PHPMYADMIN_CONFIG), &original).unwrap();
             isolate_phpmyadmin(&stage, &backup).unwrap();
             let probe = stage.join("phpMyAdmin/probe.php");
-            std::fs::write(&probe, "<?php require __DIR__ . '/config.inc.php'; echo json_encode($cfg);").unwrap();
-            let out = crate::platform::command(&php).arg("-n").arg("-f").arg(&probe)
-                .current_dir(&base).output().unwrap();
-            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-            let cfg: serde_json::Value = serde_json::from_slice(&out.stdout).expect("PHP must emit only JSON, without source text or notices");
+            std::fs::write(
+                &probe,
+                "<?php require __DIR__ . '/config.inc.php'; echo json_encode($cfg);",
+            )
+            .unwrap();
+            let out = crate::platform::command(&php)
+                .arg("-n")
+                .arg("-f")
+                .arg(&probe)
+                .current_dir(&base)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let cfg: serde_json::Value = serde_json::from_slice(&out.stdout)
+                .expect("PHP must emit only JSON, without source text or notices");
             assert_eq!(cfg["AllowArbitraryServer"], false);
             for id in ["1", "2"] {
-                for (key, expected) in [("host", "127.0.0.1"), ("port", "3307"),
-                    ("controlhost", "127.0.0.1"), ("controlport", "3307"), ("socket", ""), ("connect_type", "tcp")] {
+                for (key, expected) in [
+                    ("host", "127.0.0.1"),
+                    ("port", "3307"),
+                    ("controlhost", "127.0.0.1"),
+                    ("controlport", "3307"),
+                    ("socket", ""),
+                    ("connect_type", "tcp"),
+                ] {
                     assert_eq!(cfg["Servers"][id][key], expected);
                 }
             }
-            assert_eq!(std::fs::read_to_string(backup.join(PHPMYADMIN_CONFIG)).unwrap(), original);
+            assert_eq!(
+                std::fs::read_to_string(backup.join(PHPMYADMIN_CONFIG)).unwrap(),
+                original
+            );
         }
         std::fs::remove_dir_all(base).unwrap();
     }
 
     #[test]
     fn phpmyadmin_isolation_stays_out_of_promotion_and_config_packages() {
-        let base = std::env::temp_dir().join(format!("xampp-pma-isolation-{:016x}", rand::random::<u64>()));
+        let base = std::env::temp_dir().join(format!(
+            "xampp-pma-isolation-{:016x}",
+            rand::random::<u64>()
+        ));
         let work = base.join("work");
         let production = base.join("production");
         let stage = staged_xampp_root(&work, "fixture");
@@ -445,29 +502,59 @@ $cfg['Servers'][2] = $cfg['Servers'][1];
         assert!(isolated.contains("['host'] = '127.0.0.1'"));
         assert!(isolated.contains("['port'] = '3307'"));
         assert!(isolated.contains("['controlport'] = '3307'"));
-        crate::production_config::write_production_configs(&work, "fixture", &preview, &production).unwrap();
-        assert_eq!(std::fs::read_to_string(preview.join(PHPMYADMIN_CONFIG)).unwrap(), stock);
-        let package = crate::config_pack::build_config_package(crate::config_pack::ConfigPackageOptions {
-            work_root: work.clone(), staged_version: "fixture".into(),
-            target_xampp_root: production.to_string_lossy().into_owned(),
-        }).unwrap();
-        assert_eq!(std::fs::read_to_string(package.package_dir.join(PHPMYADMIN_CONFIG)).unwrap(), stock);
+        crate::production_config::write_production_configs(&work, "fixture", &preview, &production)
+            .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(preview.join(PHPMYADMIN_CONFIG)).unwrap(),
+            stock
+        );
+        let package =
+            crate::config_pack::build_config_package(crate::config_pack::ConfigPackageOptions {
+                work_root: work.clone(),
+                staged_version: "fixture".into(),
+                target_xampp_root: production.to_string_lossy().into_owned(),
+            })
+            .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(package.package_dir.join(PHPMYADMIN_CONFIG)).unwrap(),
+            stock
+        );
         let copied = crate::config_diff::carry_over(&production, &preview).unwrap();
         assert!(copied.iter().any(|p| p == "phpMyAdmin/config.inc.php"));
-        assert_eq!(std::fs::read_to_string(preview.join(PHPMYADMIN_CONFIG)).unwrap(), custom);
-        let report = serde_json::to_string(&crate::config_diff::compare(&production, &preview)).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(preview.join(PHPMYADMIN_CONFIG)).unwrap(),
+            custom
+        );
+        let report =
+            serde_json::to_string(&crate::config_diff::compare(&production, &preview)).unwrap();
         assert!(!report.contains("synthetic secret"));
         assert!(!report.contains("synthetic password"));
         // Re-isolating is deterministic and leaves the saved vendor file intact.
         isolate_phpmyadmin(&stage, &backup).unwrap();
-        assert_eq!(std::fs::read_to_string(stage.join(PHPMYADMIN_CONFIG)).unwrap(), isolated);
-        assert_eq!(std::fs::read_to_string(backup.join(PHPMYADMIN_CONFIG)).unwrap(), stock);
+        assert_eq!(
+            std::fs::read_to_string(stage.join(PHPMYADMIN_CONFIG)).unwrap(),
+            isolated
+        );
+        assert_eq!(
+            std::fs::read_to_string(backup.join(PHPMYADMIN_CONFIG)).unwrap(),
+            stock
+        );
         std::fs::remove_file(backup.join(PHPMYADMIN_CONFIG)).unwrap();
-        assert!(crate::production_config::write_production_configs(&work, "fixture", &preview, &production).is_err());
-        assert!(crate::config_pack::build_config_package(crate::config_pack::ConfigPackageOptions {
-            work_root: work, staged_version: "fixture".into(),
-            target_xampp_root: production.to_string_lossy().into_owned(),
-        }).is_err());
+        assert!(crate::production_config::write_production_configs(
+            &work,
+            "fixture",
+            &preview,
+            &production
+        )
+        .is_err());
+        assert!(crate::config_pack::build_config_package(
+            crate::config_pack::ConfigPackageOptions {
+                work_root: work,
+                staged_version: "fixture".into(),
+                target_xampp_root: production.to_string_lossy().into_owned(),
+            }
+        )
+        .is_err());
         std::fs::remove_dir_all(base).unwrap();
     }
 

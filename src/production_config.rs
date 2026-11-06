@@ -43,11 +43,14 @@ pub fn write_production_configs(
         if !src.is_file() {
             continue;
         }
-        let text = std::fs::read_to_string(&src).map_err(|e| {
-            MigrateError::Other(format!("failed to read {}: {e}", src.display()))
-        })?;
-        if *rel == crate::isolate::PHPMYADMIN_CONFIG && text.contains(crate::isolate::PHPMYADMIN_ISOLATED_NOTE) {
-            return Err(MigrateError::GateBlocked("phpMyAdmin's pristine config is missing; re-stage and isolate again".into()));
+        let text = std::fs::read_to_string(&src)
+            .map_err(|e| MigrateError::Other(format!("failed to read {}: {e}", src.display())))?;
+        if *rel == crate::isolate::PHPMYADMIN_CONFIG
+            && text.contains(crate::isolate::PHPMYADMIN_ISOLATED_NOTE)
+        {
+            return Err(MigrateError::GateBlocked(
+                "phpMyAdmin's pristine config is missing; re-stage and isolate again".into(),
+            ));
         }
         let out = to_production_config(rel, &text, &staged, production_root);
         let dest = preview_root.join(rel);
@@ -60,15 +63,23 @@ pub fn write_production_configs(
     Ok(written)
 }
 
-fn to_production_config(rel: &str, text: &str, staged_root: &Path, production_root: &Path) -> String {
+fn to_production_config(
+    rel: &str,
+    text: &str,
+    staged_root: &Path,
+    production_root: &Path,
+) -> String {
     let prod_fwd = production_root.to_string_lossy().replace('\\', "/");
     let (mut out, _) = crate::path_rewrite::rewrite_known_roots(text, Some(staged_root), &prod_fwd);
 
     if rel.ends_with("httpd.conf") {
         let listen = Regex::new(r"(?m)^[ \t]*Listen[ \t]+127\.0\.0\.1:8080[ \t]*(\r?)$").unwrap();
         out = listen.replace_all(&out, "Listen 80${1}").to_string();
-        let server_name = Regex::new(r"(?m)^[ \t]*ServerName[ \t]+localhost:8080[ \t]*(\r?)$").unwrap();
-        out = server_name.replace_all(&out, "ServerName localhost:80${1}").to_string();
+        let server_name =
+            Regex::new(r"(?m)^[ \t]*ServerName[ \t]+localhost:8080[ \t]*(\r?)$").unwrap();
+        out = server_name
+            .replace_all(&out, "ServerName localhost:80${1}")
+            .to_string();
         for (include, note) in [
             ("conf/extra/httpd-ssl.conf", SSL_INCLUDE_DISABLED_NOTE),
             ("conf/extra/httpd-vhosts.conf", VHOSTS_INCLUDE_DISABLED_NOTE),
@@ -79,14 +90,17 @@ fn to_production_config(rel: &str, text: &str, staged_root: &Path, production_ro
                 regex::escape(note)
             ))
             .unwrap();
-            out = re.replace_all(&out, format!("Include {include}${{1}}")).to_string();
+            out = re
+                .replace_all(&out, format!("Include {include}${{1}}"))
+                .to_string();
         }
     }
 
     if rel.ends_with("my.ini") {
         out = rewrite_staging_ports(&out);
         // isolate inserts exactly this line directly under [mysqld].
-        let bind = Regex::new(r"(?m)^\[mysqld\]\r?\nbind-address = 127\.0\.0\.1[ \t]*(\r?\n)").unwrap();
+        let bind =
+            Regex::new(r"(?m)^\[mysqld\]\r?\nbind-address = 127\.0\.0\.1[ \t]*(\r?\n)").unwrap();
         out = bind.replace(&out, "[mysqld]${1}").to_string();
     }
 
@@ -100,7 +114,10 @@ pub fn production_config_problems(preview_root: &Path, work_root: &Path) -> Vec<
     let mut problems = Vec::new();
     for required in ["apache\\conf\\httpd.conf", "mysql\\bin\\my.ini"] {
         if !preview_root.join(required).is_file() {
-            problems.push(format!("{} is missing from the preview", required.replace('\\', "/")));
+            problems.push(format!(
+                "{} is missing from the preview",
+                required.replace('\\', "/")
+            ));
         }
     }
 
@@ -115,7 +132,9 @@ pub fn production_config_problems(preview_root: &Path, work_root: &Path) -> Vec<
         };
         let text = String::from_utf8_lossy(&bytes);
         let shown = rel.replace('\\', "/");
-        if *rel == crate::isolate::PHPMYADMIN_CONFIG && text.contains(crate::isolate::PHPMYADMIN_ISOLATED_NOTE) {
+        if *rel == crate::isolate::PHPMYADMIN_CONFIG
+            && text.contains(crate::isolate::PHPMYADMIN_ISOLATED_NOTE)
+        {
             problems.push("phpMyAdmin still uses the isolation wrapper".into());
         }
         if crate::path_rewrite::contains_root(&text, work_root) {
@@ -129,13 +148,19 @@ pub fn production_config_problems(preview_root: &Path, work_root: &Path) -> Vec<
             ));
         }
         if isolated_listen.is_match(&text) {
-            problems.push(format!("{shown} still listens on the isolated test address 127.0.0.1:8080"));
+            problems.push(format!(
+                "{shown} still listens on the isolated test address 127.0.0.1:8080"
+            ));
         }
         if isolated_server_name.is_match(&text) {
-            problems.push(format!("{shown} still has the isolated ServerName localhost:8080"));
+            problems.push(format!(
+                "{shown} still has the isolated ServerName localhost:8080"
+            ));
         }
         if text.contains(SSL_INCLUDE_DISABLED_NOTE) || text.contains(VHOSTS_INCLUDE_DISABLED_NOTE) {
-            problems.push(format!("{shown} still has Includes commented out by test isolate"));
+            problems.push(format!(
+                "{shown} still has Includes commented out by test isolate"
+            ));
         }
         if rel.ends_with("my.ini") && still_references_test_port(&text) {
             problems.push(format!("{shown} still uses the isolated test MariaDB port"));
@@ -148,7 +173,11 @@ pub fn production_config_problems(preview_root: &Path, work_root: &Path) -> Vec<
 /// that its core configs actually reference that tree.
 pub fn production_root_config_problems(production_root: &Path, work_root: &Path) -> Vec<String> {
     let mut problems = production_config_problems(production_root, work_root);
-    for rel in ["apache\\conf\\httpd.conf", "mysql\\bin\\my.ini", "php\\php.ini"] {
+    for rel in [
+        "apache\\conf\\httpd.conf",
+        "mysql\\bin\\my.ini",
+        "php\\php.ini",
+    ] {
         if let Ok(text) = std::fs::read_to_string(production_root.join(rel)) {
             if !crate::path_rewrite::contains_root(&text, production_root) {
                 problems.push(format!(
@@ -259,24 +288,44 @@ datadir = \"C:/xampp/mysql/data\"\r\n";
     #[test]
     fn a_vendor_php_ini_with_drive_relative_paths_points_at_production() {
         // XAMPP's php.ini; production isn't at a common root.
-        let vendor = "extension_dir=\"\\xampp\\php\\ext\"\r\ninclude_path=\".;\\xampp\\php\\PEAR\"\r\n\
+        let vendor =
+            "extension_dir=\"\\xampp\\php\\ext\"\r\ninclude_path=\".;\\xampp\\php\\PEAR\"\r\n\
                       session.save_path=\"\\xampp\\tmp\"\r\n";
         let staged = Path::new(r"D:\dev\work\staged\xampp-9.9.9\xampp");
         let out = to_production_config("php\\php.ini", vendor, staged, Path::new(r"D:\dev\xampp"));
-        assert!(out.contains(r#"extension_dir="D:\dev\xampp\php\ext""#), "{out}");
-        assert!(out.contains(r#"include_path=".;D:\dev\xampp\php\PEAR""#), "{out}");
-        assert!(out.contains(r#"session.save_path="D:\dev\xampp\tmp""#), "{out}");
-        assert!(crate::path_rewrite::drive_relative_root_references(&out).is_empty(), "{out}");
+        assert!(
+            out.contains(r#"extension_dir="D:\dev\xampp\php\ext""#),
+            "{out}"
+        );
+        assert!(
+            out.contains(r#"include_path=".;D:\dev\xampp\php\PEAR""#),
+            "{out}"
+        );
+        assert!(
+            out.contains(r#"session.save_path="D:\dev\xampp\tmp""#),
+            "{out}"
+        );
+        assert!(
+            crate::path_rewrite::drive_relative_root_references(&out).is_empty(),
+            "{out}"
+        );
 
         let f = isolated_fixture("drive-relative");
         std::fs::create_dir_all(f.preview.join("php")).unwrap();
         std::fs::create_dir_all(f.preview.join("apache\\conf")).unwrap();
         std::fs::create_dir_all(f.preview.join("mysql\\bin")).unwrap();
         std::fs::write(f.preview.join("apache\\conf\\httpd.conf"), "Listen 80\n").unwrap();
-        std::fs::write(f.preview.join("mysql\\bin\\my.ini"), "[mysqld]\nport=3306\n").unwrap();
+        std::fs::write(
+            f.preview.join("mysql\\bin\\my.ini"),
+            "[mysqld]\nport=3306\n",
+        )
+        .unwrap();
         std::fs::write(f.preview.join("php\\php.ini"), vendor).unwrap();
         let problems = production_config_problems(&f.preview, &f.work_root).join("\n");
-        assert!(problems.contains("php/php.ini has paths without a drive letter"), "{problems}");
+        assert!(
+            problems.contains("php/php.ini has paths without a drive letter"),
+            "{problems}"
+        );
     }
 
     #[test]
@@ -299,7 +348,8 @@ datadir = \"C:/xampp/mysql/data\"\r\n";
     #[test]
     fn reverses_isolate_edits_from_staged_files_when_no_pristine_backup() {
         let f = isolated_fixture("no-pristine");
-        let written = write_production_configs(&f.work_root, "9.9.9", &f.preview, &f.production).unwrap();
+        let written =
+            write_production_configs(&f.work_root, "9.9.9", &f.preview, &f.production).unwrap();
         assert!(written.contains(&"apache/conf/httpd.conf".to_string()));
         assert!(written.contains(&"mysql/bin/my.ini".to_string()));
 
@@ -311,7 +361,10 @@ datadir = \"C:/xampp/mysql/data\"\r\n";
         assert!(!my_ini.contains("3307"), "{my_ini}");
         assert!(my_ini.contains("port= 3306"), "{my_ini}");
         assert!(!my_ini.contains("bind-address = 127.0.0.1"), "{my_ini}");
-        assert!(my_ini.contains("datadir = \"E:/prod-xampp-test-does-not-exist/mysql/data\""), "{my_ini}");
+        assert!(
+            my_ini.contains("datadir = \"E:/prod-xampp-test-does-not-exist/mysql/data\""),
+            "{my_ini}"
+        );
 
         assert!(production_config_problems(&f.preview, &f.work_root).is_empty());
     }
@@ -347,8 +400,14 @@ datadir = \"C:/xampp/mysql/data\"\r\n";
         let f = isolated_fixture("missing");
         std::fs::create_dir_all(&f.preview).unwrap();
         let problems = production_config_problems(&f.preview, &f.work_root).join("\n");
-        assert!(problems.contains("apache/conf/httpd.conf is missing"), "{problems}");
-        assert!(problems.contains("mysql/bin/my.ini is missing"), "{problems}");
+        assert!(
+            problems.contains("apache/conf/httpd.conf is missing"),
+            "{problems}"
+        );
+        assert!(
+            problems.contains("mysql/bin/my.ini is missing"),
+            "{problems}"
+        );
     }
 
     #[test]
@@ -388,8 +447,14 @@ datadir = \"C:/xampp/mysql/data\"\r\n";
         let prod = Path::new(r"D:\xampp");
         let staged = Path::new(r"D:\work\staged\xampp-9.9.9\xampp");
         let httpd = STOCK_HTTPD_CONF.replace("C:/xampp", "D:/xampp");
-        assert_eq!(to_production_config("apache\\conf\\httpd.conf", &httpd, staged, prod), httpd);
+        assert_eq!(
+            to_production_config("apache\\conf\\httpd.conf", &httpd, staged, prod),
+            httpd
+        );
         let my_ini = STOCK_MY_INI.replace("C:/xampp", "D:/xampp");
-        assert_eq!(to_production_config("mysql\\bin\\my.ini", &my_ini, staged, prod), my_ini);
+        assert_eq!(
+            to_production_config("mysql\\bin\\my.ini", &my_ini, staged, prod),
+            my_ini
+        );
     }
 }

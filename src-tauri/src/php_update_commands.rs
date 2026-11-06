@@ -5,14 +5,18 @@ use serde::Serialize;
 use std::path::PathBuf;
 use tauri::{AppHandle, State};
 use xampp_toolbox::php_update::inventory::{run_php_check, write_php_check_report, PhpCheckReport};
-use xampp_toolbox::php_update::prepare::{run_php_prepare, write_php_prepare_report, PhpPrepareReport, PrepareOptions};
+use xampp_toolbox::php_update::prepare::{
+    run_php_prepare, write_php_prepare_report, PhpPrepareReport, PrepareOptions,
+};
 use xampp_toolbox::php_update::release::{self, PhpPinReport};
 use xampp_toolbox::php_update::switch::{
     self, FinalizeReport, PhpUpdateStatus, SwitchJournal, SwitchOptions, SwitchReport,
 };
 use xampp_toolbox::php_update::PhpVersion;
 
-use crate::commands::{component_allow_production_writes, explicit_xampp_root_setting, map_err, run_job};
+use crate::commands::{
+    component_allow_production_writes, explicit_xampp_root_setting, map_err, run_job,
+};
 use crate::state::AppState;
 
 /// The read-only check (plan §4.1 page 1). Runs php.exe and asks the local
@@ -96,7 +100,10 @@ pub struct PhpVersionChoices {
 /// The builds to choose from (plan §4.1 page 2): windows.php.net's current
 /// build of each line (when `online`), plus any pinned build.
 #[tauri::command]
-pub async fn php_list_versions(state: State<'_, AppState>, online: bool) -> Result<PhpVersionChoices, String> {
+pub async fn php_list_versions(
+    state: State<'_, AppState>,
+    online: bool,
+) -> Result<PhpVersionChoices, String> {
     let work_root = state.work_root();
     tauri::async_runtime::spawn_blocking(move || {
         let today = chrono::Local::now().date_naive();
@@ -128,11 +135,16 @@ pub async fn php_list_versions(state: State<'_, AppState>, online: bool) -> Resu
                 pinned: true,
                 current_build: false,
                 end_of_life: release::version_end_of_life_label(&p.version, &work_root, today),
-                size_label: p.zip_size_bytes.map(|b| format!("{:.1}MB", b as f64 / 1_000_000.0)),
+                size_label: p
+                    .zip_size_bytes
+                    .map(|b| format!("{:.1}MB", b as f64 / 1_000_000.0)),
             });
         }
         choices.sort_by_key(|c| std::cmp::Reverse(PhpVersion::parse(&c.version)));
-        PhpVersionChoices { choices, online_error }
+        PhpVersionChoices {
+            choices,
+            online_error,
+        }
     })
     .await
     .map_err(|e| e.to_string())
@@ -180,7 +192,10 @@ pub async fn php_prepare(
 /// The folder a typed confirmation has to match: the open update's install,
 /// else the saved XAMPP folder.
 fn install_root(state: &AppState, work_root: &std::path::Path) -> Result<PathBuf, String> {
-    if let Some(j) = switch::load_journal(work_root).map_err(map_err)?.filter(SwitchJournal::is_open) {
+    if let Some(j) = switch::load_journal(work_root)
+        .map_err(map_err)?
+        .filter(SwitchJournal::is_open)
+    {
         return Ok(j.xampp_root);
     }
     explicit_xampp_root_setting(state)
@@ -247,7 +262,12 @@ pub async fn php_finalize(
         None => return Err("there's no PHP update to finalize".into()),
     };
     let allowed = delete_old
-        && component_allow_production_writes(&state, &work_root, typed_path.as_deref().unwrap_or(""), &root)?;
+        && component_allow_production_writes(
+            &state,
+            &work_root,
+            typed_path.as_deref().unwrap_or(""),
+            &root,
+        )?;
     let typed = typed_path;
     run_job(app, &state, move || {
         switch::finalize(

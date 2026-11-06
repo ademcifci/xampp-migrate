@@ -7,7 +7,8 @@ use crate::cutover_wizard::lock::acquire_lock_file;
 use crate::error::{MigrateError, Result};
 
 use super::run::{
-    load_run, save_run, AutopilotInputs, AutopilotRun, DowntimeEstimate, RunState, Secrets, TaskStatus,
+    load_run, save_run, AutopilotInputs, AutopilotRun, DowntimeEstimate, RunState, Secrets,
+    TaskStatus,
 };
 
 const LOCK_FILE: &str = crate::work_root_guard::AUTOPILOT_LOCK_FILE;
@@ -129,7 +130,12 @@ pub struct TaskResult {
 /// Runs individual tasks. The orchestrator owns ordering, persistence,
 /// resume, pause, and cancel; this owns what each task does.
 pub trait PrepareExecutor {
-    fn execute(&self, task: PrepareTask, run: &AutopilotRun, secrets: &Secrets) -> Result<TaskResult>;
+    fn execute(
+        &self,
+        task: PrepareTask,
+        run: &AutopilotRun,
+        secrets: &Secrets,
+    ) -> Result<TaskResult>;
 
     /// Whether a task that already finished in this run still has its
     /// outputs on disk. False forces it, and everything after it, to re-run.
@@ -162,7 +168,10 @@ pub fn validate_inputs(inputs: &AutopilotInputs) -> Result<()> {
         return block("the rollback folder must be on the same drive as the XAMPP folder".into());
     }
     if !inputs.production_root.is_dir() {
-        return block(format!("XAMPP folder not found: {}", inputs.production_root.display()));
+        return block(format!(
+            "XAMPP folder not found: {}",
+            inputs.production_root.display()
+        ));
     }
     if inputs.rollback_root.exists() {
         return block(format!(
@@ -173,7 +182,10 @@ pub fn validate_inputs(inputs: &AutopilotInputs) -> Result<()> {
     if crate::safety_io::path_is_strictly_nested(&inputs.work_root, &inputs.production_root)
         .map_err(|e| MigrateError::GateBlocked(e.to_string()))?
     {
-        return block("the work folder can't be inside the XAMPP folder (the backup would copy itself)".into());
+        return block(
+            "the work folder can't be inside the XAMPP folder (the backup would copy itself)"
+                .into(),
+        );
     }
     if crate::safety_io::path_is_strictly_nested(&inputs.production_root, &inputs.work_root)
         .map_err(|e| MigrateError::GateBlocked(e.to_string()))?
@@ -202,9 +214,8 @@ pub fn validate_inputs(inputs: &AutopilotInputs) -> Result<()> {
             "the work folder and rollback folder must not overlap",
         ),
     ] {
-        crate::safety_io::paths_must_not_overlap(a, b).map_err(|e| {
-            MigrateError::GateBlocked(format!("{msg}: {}", e))
-        })?;
+        crate::safety_io::paths_must_not_overlap(a, b)
+            .map_err(|e| MigrateError::GateBlocked(format!("{msg}: {}", e)))?;
     }
     if inputs.staged_version.trim().is_empty() {
         return block("no target version selected".into());
@@ -229,7 +240,11 @@ pub fn start_prepare_with(
     validate_inputs(&inputs)?;
     // An unfinished upgrade or component update of this install in another
     // work folder: this preparation would build on what it's about to change.
-    crate::install_registry::ensure_no_other_open_work(&inputs.production_root, &inputs.work_root, crate::install_registry::Scope::Upgrade)?;
+    crate::install_registry::ensure_no_other_open_work(
+        &inputs.production_root,
+        &inputs.work_root,
+        crate::install_registry::Scope::Upgrade,
+    )?;
     let _production = crate::safety_io::operation_lock(&inputs.production_root)?;
     crate::phpmyadmin_update::storage_repair::ensure_no_pending(&inputs.work_root)?;
     crate::work_root_guard::assert_autopilot_may_start(&inputs.work_root)?;
@@ -238,7 +253,10 @@ pub fn start_prepare_with(
     crate::component_swap::ensure_no_full_upgrade_open_for(&work_root, "starting new preparation")?;
     // The WordPress sites found in htdocs join the catalog here, under the
     // run's locks and validated folders (the site list only previews it).
-    crate::wordpress_rollout::sync_catalog_from_htdocs(&work_root, &inputs.production_root.join("htdocs"))?;
+    crate::wordpress_rollout::sync_catalog_from_htdocs(
+        &work_root,
+        &inputs.production_root.join("htdocs"),
+    )?;
     crate::component_swap::archive_history(&work_root, &super::run::run_path(&work_root))?;
     let mut run = AutopilotRun::new(inputs);
     save_run(&mut run)?;
@@ -256,8 +274,14 @@ pub fn resume_prepare_with(
     let mut run = existing_run(work_root)?;
     let _production = crate::safety_io::operation_lock(&run.inputs.production_root)?;
     crate::component_swap::ensure_no_full_upgrade_open_for(work_root, "resuming preparation")?;
-    if run.cutover.as_ref().is_some_and(|c| !c.rehearsal && c.state == super::run::CutoverState::Completed) {
-        return Err(MigrateError::GateBlocked("this upgrade is complete; start a new preparation instead of resuming it".into()));
+    if run
+        .cutover
+        .as_ref()
+        .is_some_and(|c| !c.rehearsal && c.state == super::run::CutoverState::Completed)
+    {
+        return Err(MigrateError::GateBlocked(
+            "this upgrade is complete; start a new preparation instead of resuming it".into(),
+        ));
     }
     crate::phpmyadmin_update::storage_repair::ensure_no_pending(work_root)?;
     drive(&mut run, secrets, exec)
@@ -269,7 +293,9 @@ pub fn start_test_site_with(work_root: &Path, exec: &dyn PrepareExecutor) -> Res
     let _lock = lock(work_root)?;
     let run = existing_run(work_root)?;
     if run.state != RunState::PausedForTests {
-        return Err(MigrateError::GateBlocked("the run isn't paused for testing".into()));
+        return Err(MigrateError::GateBlocked(
+            "the run isn't paused for testing".into(),
+        ));
     }
     exec.start_manual_testing(&run)
 }
@@ -303,12 +329,22 @@ pub(super) fn lock(work_root: &Path) -> Result<crate::cutover_wizard::lock::Sess
 
 pub(super) fn existing_run(work_root: &Path) -> Result<AutopilotRun> {
     load_run(work_root)?.ok_or_else(|| {
-        MigrateError::GateBlocked(format!("no automatic upgrade run in {}", work_root.display()))
+        MigrateError::GateBlocked(format!(
+            "no automatic upgrade run in {}",
+            work_root.display()
+        ))
     })
 }
 
-fn drive(run: &mut AutopilotRun, secrets: &Secrets, exec: &dyn PrepareExecutor) -> Result<PrepareOutcome> {
-    crate::component_swap::ensure_no_full_upgrade_open_for(&run.inputs.work_root, "preparing an upgrade")?;
+fn drive(
+    run: &mut AutopilotRun,
+    secrets: &Secrets,
+    exec: &dyn PrepareExecutor,
+) -> Result<PrepareOutcome> {
+    crate::component_swap::ensure_no_full_upgrade_open_for(
+        &run.inputs.work_root,
+        "preparing an upgrade",
+    )?;
     run.state = RunState::Preparing;
     save_run(run)?;
     // Once any task runs again, everything after it runs again too: its
@@ -328,7 +364,12 @@ fn drive(run: &mut AutopilotRun, secrets: &Secrets, exec: &dyn PrepareExecutor) 
                 continue;
             }
             if run.tests_reviewed {
-                set_finished(run, task, TaskStatus::Done, "you confirmed the test stack checks".into());
+                set_finished(
+                    run,
+                    task,
+                    TaskStatus::Done,
+                    "you confirmed the test stack checks".into(),
+                );
                 continue;
             }
             crate::jobs::report_progress("Starting the test site");
@@ -347,7 +388,12 @@ fn drive(run: &mut AutopilotRun, secrets: &Secrets, exec: &dyn PrepareExecutor) 
                 }
                 Err(e) => {
                     // Pausing without a site to try would be pointless.
-                    set_finished(run, task, TaskStatus::Failed, format!("couldn't start the test site: {e}"));
+                    set_finished(
+                        run,
+                        task,
+                        TaskStatus::Failed,
+                        format!("couldn't start the test site: {e}"),
+                    );
                     run.state = RunState::Failed;
                     save_run(run)?;
                     return Err(e);
@@ -357,7 +403,10 @@ fn drive(run: &mut AutopilotRun, secrets: &Secrets, exec: &dyn PrepareExecutor) 
 
         rerun_rest = true;
         if PrepareTask::all_in_order().iter().position(|t| *t == task)
-            < PrepareTask::all_in_order().iter().position(|t| *t == PrepareTask::PauseForManualTesting) {
+            < PrepareTask::all_in_order()
+                .iter()
+                .position(|t| *t == PrepareTask::PauseForManualTesting)
+        {
             run.tests_reviewed = false;
         }
         {
@@ -380,7 +429,8 @@ fn drive(run: &mut AutopilotRun, secrets: &Secrets, exec: &dyn PrepareExecutor) 
                     TaskStatus::Done
                 };
                 if task == PrepareTask::EstimateDowntime {
-                    run.downtime_estimate = serde_json::from_value::<DowntimeEstimate>(result.output.clone()).ok();
+                    run.downtime_estimate =
+                        serde_json::from_value::<DowntimeEstimate>(result.output.clone()).ok();
                 }
                 run.record_mut(task).output = result.output;
                 let blocked_message = result.message.clone();
@@ -395,7 +445,8 @@ fn drive(run: &mut AutopilotRun, secrets: &Secrets, exec: &dyn PrepareExecutor) 
             Err(e) => {
                 // Some tasks surface cancellation as their own error type
                 // (backup returns io::Error); the job flag is authoritative.
-                let cancelled = matches!(e, MigrateError::Cancelled) || crate::jobs::cancel_requested();
+                let cancelled =
+                    matches!(e, MigrateError::Cancelled) || crate::jobs::cancel_requested();
                 let (status, state) = if cancelled {
                     (TaskStatus::Cancelled, RunState::Cancelled)
                 } else {
@@ -404,7 +455,11 @@ fn drive(run: &mut AutopilotRun, secrets: &Secrets, exec: &dyn PrepareExecutor) 
                 set_finished(run, task, status, e.to_string());
                 run.state = state;
                 save_run(run)?;
-                return Err(if cancelled { MigrateError::Cancelled } else { e });
+                return Err(if cancelled {
+                    MigrateError::Cancelled
+                } else {
+                    e
+                });
             }
         }
     }

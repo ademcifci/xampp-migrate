@@ -34,39 +34,73 @@ struct SnapshotFile {
 }
 
 impl ProductionBackup {
-    pub(crate) fn directory(&self) -> &Path { &self._snapshot_dir }
+    pub(crate) fn directory(&self) -> &Path {
+        &self._snapshot_dir
+    }
 
     pub(crate) fn load(directory: &Path, allowed: &[PathBuf]) -> Result<Self> {
-        let manifest: SnapshotManifest = serde_json::from_slice(&std::fs::read(directory.join("manifest.json"))?)?;
+        let manifest: SnapshotManifest =
+            serde_json::from_slice(&std::fs::read(directory.join("manifest.json"))?)?;
         let mut entries = Vec::new();
         for file in manifest.files {
             let original = safety_io::normalized(&file.original)?;
-            if !allowed.iter().any(|p| safety_io::normalized(p).is_ok_and(|p| p == original))
+            if !allowed
+                .iter()
+                .any(|p| safety_io::normalized(p).is_ok_and(|p| p == original))
                 || Path::new(&file.snapshot).components().count() != 1
-                || !matches!(Path::new(&file.snapshot).components().next(), Some(std::path::Component::Normal(_))) {
-                return Err(MigrateError::GateBlocked("configuration recovery snapshot has an unsafe target".into()));
+                || !matches!(
+                    Path::new(&file.snapshot).components().next(),
+                    Some(std::path::Component::Normal(_))
+                )
+            {
+                return Err(MigrateError::GateBlocked(
+                    "configuration recovery snapshot has an unsafe target".into(),
+                ));
             }
-            let bytes = if file.missing { None } else {
+            let bytes = if file.missing {
+                None
+            } else {
                 let bytes = std::fs::read(directory.join(&file.snapshot))?;
                 if file.sha256.as_deref() != Some(crate::hash::sha256_bytes(&bytes).as_str()) {
-                    return Err(MigrateError::GateBlocked("configuration recovery snapshot failed verification".into()));
+                    return Err(MigrateError::GateBlocked(
+                        "configuration recovery snapshot failed verification".into(),
+                    ));
                 }
                 Some(bytes)
             };
-            entries.push(Entry { path: file.original, bytes });
+            entries.push(Entry {
+                path: file.original,
+                bytes,
+            });
         }
-        if entries.is_empty() { return Err(MigrateError::GateBlocked("empty configuration recovery snapshot".into())); }
-        Ok(Self { entries, _snapshot_dir: directory.to_owned() })
+        if entries.is_empty() {
+            return Err(MigrateError::GateBlocked(
+                "empty configuration recovery snapshot".into(),
+            ));
+        }
+        Ok(Self {
+            entries,
+            _snapshot_dir: directory.to_owned(),
+        })
     }
 
-    pub(crate) fn restore_configuration(&self, hosts: &Path, root: &Path, work: &Path) -> Result<()> {
+    pub(crate) fn restore_configuration(
+        &self,
+        hosts: &Path,
+        root: &Path,
+        work: &Path,
+    ) -> Result<()> {
         let hosts_id = safety_io::normalized(hosts)?;
         let mut entries = Vec::new();
         let state_path = work.join(crate::local_sites::STATE_FILE);
-        let legacy = self.entries.iter().find(|e| e.path == state_path)
+        let legacy = self
+            .entries
+            .iter()
+            .find(|e| e.path == state_path)
             .and_then(|e| e.bytes.as_ref())
             .and_then(|b| serde_json::from_slice::<crate::local_sites::SitesState>(b).ok())
-            .map(|s| s.sites.into_iter().map(|s| s.domain).collect::<Vec<_>>()).unwrap_or_default();
+            .map(|s| s.sites.into_iter().map(|s| s.domain).collect::<Vec<_>>())
+            .unwrap_or_default();
         let mut hosts_before = None;
         for entry in &self.entries {
             if safety_io::normalized(&entry.path)? == hosts_id {
@@ -74,22 +108,36 @@ impl ProductionBackup {
                 hosts_before = entry.bytes.as_deref();
                 continue;
             }
-            entries.push(Entry { path: entry.path.clone(), bytes: entry.bytes.clone() });
+            entries.push(Entry {
+                path: entry.path.clone(),
+                bytes: entry.bytes.clone(),
+            });
         }
         // Apache's files and the state first, each attempted even if another
         // fails; then hosts, which a protection tool may have made read-only.
-        let files = Self { entries, _snapshot_dir: self._snapshot_dir.clone() }.restore();
+        let files = Self {
+            entries,
+            _snapshot_dir: self._snapshot_dir.clone(),
+        }
+        .restore();
         let hosts_result = match hosts_before {
             None => Ok(()),
             Some(before) => (|| {
                 let (before, _) = crate::local_sites::hosts::decode_hosts_bytes(before)?;
                 let (current, encoding) = crate::local_sites::hosts::read_hosts(hosts)?;
-                let restored = crate::local_sites::hosts::restore_owned_domains(&current, &before, root, &legacy)?;
+                let restored = crate::local_sites::hosts::restore_owned_domains(
+                    &current, &before, root, &legacy,
+                )?;
                 // Unchanged: leave the file (and a read-only flag) alone.
                 if restored != current {
-                    crate::local_sites::hosts::write_hosts(hosts, &restored, encoding).map_err(|e| {
-                        MigrateError::GateBlocked(format!("couldn't restore {}: {e}", hosts.display()))
-                    })?;
+                    crate::local_sites::hosts::write_hosts(hosts, &restored, encoding).map_err(
+                        |e| {
+                            MigrateError::GateBlocked(format!(
+                                "couldn't restore {}: {e}",
+                                hosts.display()
+                            ))
+                        },
+                    )?;
                 }
                 Ok(())
             })(),
@@ -131,15 +179,25 @@ impl ProductionBackup {
                 missing: bytes.is_none(),
                 sha256: bytes.as_ref().map(|b| crate::hash::sha256_bytes(b)),
             });
-            entries.push(Entry { path: path.to_path_buf(), bytes });
+            entries.push(Entry {
+                path: path.to_path_buf(),
+                bytes,
+            });
         }
-        let manifest = SnapshotManifest { label: label.to_string(), files: manifest_files };
+        let manifest = SnapshotManifest {
+            label: label.to_string(),
+            files: manifest_files,
+        };
         safety_io::atomic_write(
             &snapshot_dir.join("manifest.json"),
-            &serde_json::to_vec_pretty(&manifest).map_err(|e| MigrateError::Other(e.to_string()))?,
+            &serde_json::to_vec_pretty(&manifest)
+                .map_err(|e| MigrateError::Other(e.to_string()))?,
         )
         .map_err(MigrateError::from)?;
-        Ok(Self { entries, _snapshot_dir: snapshot_dir })
+        Ok(Self {
+            entries,
+            _snapshot_dir: snapshot_dir,
+        })
     }
 
     /// Puts every captured path back; removes files that were absent at take time.
@@ -148,7 +206,9 @@ impl ProductionBackup {
         for entry in &self.entries {
             let path = &entry.path;
             let result = match &entry.bytes {
-                Some(bytes) if crate::local_https::is_private_key(path) => safety_io::atomic_write_private(path, bytes),
+                Some(bytes) if crate::local_https::is_private_key(path) => {
+                    safety_io::atomic_write_private(path, bytes)
+                }
                 Some(bytes) => safety_io::atomic_write(path, bytes),
                 None => match std::fs::remove_file(path) {
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -198,7 +258,8 @@ mod tests {
 
     #[test]
     fn take_refuses_unreadable_and_restore_puts_bytes_back() {
-        let work = std::env::temp_dir().join(format!("xampp-prod-backup-{:016x}", rand::random::<u64>()));
+        let work =
+            std::env::temp_dir().join(format!("xampp-prod-backup-{:016x}", rand::random::<u64>()));
         let file = work.join("target.txt");
         std::fs::create_dir_all(&work).unwrap();
         std::fs::write(&file, b"before").unwrap();
@@ -211,7 +272,10 @@ mod tests {
 
     #[test]
     fn missing_file_restore_deletes() {
-        let work = std::env::temp_dir().join(format!("xampp-prod-backup-missing-{:016x}", rand::random::<u64>()));
+        let work = std::env::temp_dir().join(format!(
+            "xampp-prod-backup-missing-{:016x}",
+            rand::random::<u64>()
+        ));
         let present = work.join("present.txt");
         let absent = work.join("absent.txt");
         std::fs::create_dir_all(&work).unwrap();

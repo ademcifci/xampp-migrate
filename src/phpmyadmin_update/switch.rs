@@ -221,7 +221,11 @@ fn unsupported_endpoint(e: &MigrateError) -> MigrateError {
 /// password given: phpMyAdmin refuses an empty one unless AllowNoPassword is
 /// set, and a wrong one would otherwise surface only as failed logins after
 /// the swap, then a rollback.
-fn cookie_login_ready(password: Option<&str>, allow_empty: bool, login: impl FnOnce(Option<&str>) -> Result<()>) -> Result<()> {
+fn cookie_login_ready(
+    password: Option<&str>,
+    allow_empty: bool,
+    login: impl FnOnce(Option<&str>) -> Result<()>,
+) -> Result<()> {
     let password = password.filter(|p| !p.is_empty());
     if password.is_none() && !allow_empty {
         return Err(blocked(
@@ -248,7 +252,11 @@ pub fn switch(options: SwitchOptions<'_>) -> Result<SwitchReport> {
         crate::component_swap::Component::PhpMyAdmin,
     )?;
     crate::component_swap::ensure_no_full_upgrade_open(options.work_root)?;
-    crate::install_registry::claim(&root, options.work_root, crate::install_registry::Scope::Upgrade)?;
+    crate::install_registry::claim(
+        &root,
+        options.work_root,
+        crate::install_registry::Scope::Upgrade,
+    )?;
     if load_journal(options.work_root)?.is_some() {
         return Err(blocked(
             "finalize or recover the existing phpMyAdmin update first",
@@ -278,14 +286,27 @@ pub fn switch(options: SwitchOptions<'_>) -> Result<SwitchReport> {
     // pre-swap check never tries the password the new cookie login needs.
     // Try it against MariaDB now, before anything changes (PMA F5).
     let auth_type = |path: &Path| -> Result<(String, bool)> {
-        let config = super::config::Config::parse(&std::fs::read_to_string(path)?).map_err(|e| blocked(&e.to_string()))?;
-        Ok((config.text(true, "auth_type").unwrap_or("cookie").to_owned(), config.boolean(true, "AllowNoPassword").unwrap_or(false)))
+        let config = super::config::Config::parse(&std::fs::read_to_string(path)?)
+            .map_err(|e| blocked(&e.to_string()))?;
+        Ok((
+            config
+                .text(true, "auth_type")
+                .unwrap_or("cookie")
+                .to_owned(),
+            config.boolean(true, "AllowNoPassword").unwrap_or(false),
+        ))
     };
     let (live_auth, _) = auth_type(&root.join("phpMyAdmin/config.inc.php"))?;
     let (new_auth, allow_empty) = auth_type(&marker.prepared_dir.join("config.inc.php"))?;
     if live_auth == "config" && new_auth == "cookie" {
         cookie_login_ready(options.password, allow_empty, |password| {
-            crate::mariadb_update::switch::sql(&root, "mysql.exe", password, &["-N", "-e", "SELECT 1"]).map(|_| ())
+            crate::mariadb_update::switch::sql(
+                &root,
+                "mysql.exe",
+                password,
+                &["-N", "-e", "SELECT 1"],
+            )
+            .map(|_| ())
         })?;
     }
     let storage = storage::check(storage::StorageOptions {
@@ -328,7 +349,9 @@ fn execute(
     crate::jobs::report_progress("Checking phpMyAdmin and website health before switching");
     // The same check the new version must pass after the swap, run on the
     // current one first: a setup it can't check refuses here, unchanged.
-    let baseline = monitor.capture(root, work, &marker.from_version).map_err(|e| unsupported_endpoint(&e))?;
+    let baseline = monitor
+        .capture(root, work, &marker.from_version)
+        .map_err(|e| unsupported_endpoint(&e))?;
     let mut journal = Journal {
         schema_version: 1,
         xampp_root: root.to_owned(),
@@ -407,11 +430,14 @@ fn execute(
             {
                 match crate::jobs::uncancellable(|| restore(&mut journal, work)) {
                     Ok(()) => {
-                        let reason = if monitor.capture(root, work, &journal.from_version).is_err() {
+                        let reason = if monitor.capture(root, work, &journal.from_version).is_err()
+                        {
                             format!("{reason}; old files were restored, but their HTTP/login health could not be verified. Check Apache before using phpMyAdmin.")
-                        } else { reason };
+                        } else {
+                            reason
+                        };
                         ("rolled_back", Some(reason))
-                    },
+                    }
                     Err(restore_error) => {
                         let reason = restore_failed_reason(&reason, &restore_error);
                         journal.message = Some(reason.clone());
@@ -458,7 +484,10 @@ fn matches_inventory(expected: &FileInventory, path: &Path) -> Result<()> {
 /// does next (an access-denied error means relaunching as administrator).
 fn restore_failed_reason(reason: &str, restore_error: &MigrateError) -> String {
     let denied = restore_error.to_string().to_ascii_lowercase();
-    let hint = if denied.contains("access is denied") || denied.contains("os error 5") || denied.contains("permission denied") {
+    let hint = if denied.contains("access is denied")
+        || denied.contains("os error 5")
+        || denied.contains("permission denied")
+    {
         " Relaunch XAMPP Toolbox as administrator, then"
     } else {
         " Close any program using the phpMyAdmin folder, then"
@@ -498,7 +527,8 @@ fn restore(journal: &mut Journal, work: &Path) -> Result<()> {
         // journal on every Recover. Anything else still needs a person.
         let never_moved = !previous.exists()
             && !failed.exists()
-            && inventory::installed_version(&root).as_deref() == Some(journal.from_version.as_str());
+            && inventory::installed_version(&root).as_deref()
+                == Some(journal.from_version.as_str());
         if !never_moved {
             return Err(e);
         }
@@ -641,7 +671,10 @@ pub fn finalize(
             }
         }
         crate::component_swap::close_then_delete(set_aside, || {
-            crate::component_swap::remove_file_with_retry(&journal_path(work), crate::component_swap::JOURNAL_CLOSE_TIMEOUT)
+            crate::component_swap::remove_file_with_retry(
+                &journal_path(work),
+                crate::component_swap::JOURNAL_CLOSE_TIMEOUT,
+            )
         })
     })?;
     Ok(report)
@@ -660,11 +693,36 @@ fn ensure_tmp_holds_only_cache(old: &Path) -> Result<()> {
     let walker = walkdir::WalkDir::new(&tmp)
         .min_depth(1)
         .into_iter()
-        .filter_entry(|e| !(e.depth() == 1 && e.file_type().is_dir() && e.file_name().eq_ignore_ascii_case("twig")));
+        .filter_entry(|e| {
+            !(e.depth() == 1
+                && e.file_type().is_dir()
+                && e.file_name().eq_ignore_ascii_case("twig"))
+        });
     for entry in walker {
-        let entry = entry.map_err(|e| blocked(&format!("couldn't check {} for your files ({e}); nothing was deleted", tmp.display())))?;
-        if !entry.file_type().is_dir() && !matches!(entry.file_name().to_string_lossy().to_ascii_lowercase().as_str(), ".htaccess" | "index.html") {
-            found.push(entry.path().strip_prefix(old).unwrap_or(entry.path()).display().to_string());
+        let entry = entry.map_err(|e| {
+            blocked(&format!(
+                "couldn't check {} for your files ({e}); nothing was deleted",
+                tmp.display()
+            ))
+        })?;
+        if !entry.file_type().is_dir()
+            && !matches!(
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .to_ascii_lowercase()
+                    .as_str(),
+                ".htaccess" | "index.html"
+            )
+        {
+            found.push(
+                entry
+                    .path()
+                    .strip_prefix(old)
+                    .unwrap_or(entry.path())
+                    .display()
+                    .to_string(),
+            );
             if found.len() == 5 {
                 break;
             }

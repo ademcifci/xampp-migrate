@@ -32,7 +32,11 @@ pub fn command(program: impl AsRef<OsStr>) -> Command {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-        cmd.creation_flags(if has_console() { CREATE_NEW_PROCESS_GROUP } else { CREATE_NO_WINDOW });
+        cmd.creation_flags(if has_console() {
+            CREATE_NEW_PROCESS_GROUP
+        } else {
+            CREATE_NO_WINDOW
+        });
     }
     cmd
 }
@@ -47,7 +51,9 @@ pub fn powershell(script: &str) -> Command {
         "-NoProfile",
         "-NonInteractive",
         "-Command",
-        &format!("[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false; {script}"),
+        &format!(
+            "[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false; {script}"
+        ),
     ]);
     cmd
 }
@@ -72,7 +78,9 @@ const SYSTEM_TOOLS: [(&str, &str); 7] = [
 #[cfg(windows)]
 fn system_tool(program: &OsStr) -> Option<std::path::PathBuf> {
     let name = program.to_str()?;
-    let (_, relative) = SYSTEM_TOOLS.iter().find(|(bare, _)| bare.eq_ignore_ascii_case(name))?;
+    let (_, relative) = SYSTEM_TOOLS
+        .iter()
+        .find(|(bare, _)| bare.eq_ignore_ascii_case(name))?;
     Some(system_directory()?.join(relative))
 }
 
@@ -83,8 +91,12 @@ fn system_directory() -> Option<std::path::PathBuf> {
     use std::os::windows::ffi::OsStringExt;
     let mut buf = [0u16; 260];
     // SAFETY: the buffer and its length in UTF-16 units are passed together.
-    let len = unsafe { windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW(buf.as_mut_ptr(), buf.len() as u32) }
-        as usize;
+    let len = unsafe {
+        windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW(
+            buf.as_mut_ptr(),
+            buf.len() as u32,
+        )
+    } as usize;
     (len > 0 && len < buf.len()).then(|| std::ffi::OsString::from_wide(&buf[..len]).into())
 }
 
@@ -92,7 +104,9 @@ fn system_directory() -> Option<std::path::PathBuf> {
 fn has_console() -> bool {
     static HAS_CONSOLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     // SAFETY: no arguments; returns the console window handle or null.
-    *HAS_CONSOLE.get_or_init(|| !unsafe { windows_sys::Win32::System::Console::GetConsoleWindow() }.is_null())
+    *HAS_CONSOLE.get_or_init(|| {
+        !unsafe { windows_sys::Win32::System::Console::GetConsoleWindow() }.is_null()
+    })
 }
 
 #[cfg(test)]
@@ -105,12 +119,27 @@ mod tests {
         let system = super::system_directory().expect("system folder");
         for (bare, _) in super::SYSTEM_TOOLS {
             let program = std::path::PathBuf::from(super::command(bare).get_program());
-            assert!(program.is_absolute() && program.starts_with(&system), "{bare}: {}", program.display());
+            assert!(
+                program.is_absolute() && program.starts_with(&system),
+                "{bare}: {}",
+                program.display()
+            );
             assert!(program.is_file(), "{bare}: {} exists", program.display());
         }
-        assert!(std::path::PathBuf::from(super::command("PowerShell.EXE").get_program()).is_absolute(), "any case");
-        assert_eq!(super::command("php.exe").get_program(), "php.exe", "other programs are left alone");
-        assert_eq!(super::command(r"D:\x\sc.exe").get_program(), r"D:\x\sc.exe", "paths are left alone");
+        assert!(
+            std::path::PathBuf::from(super::command("PowerShell.EXE").get_program()).is_absolute(),
+            "any case"
+        );
+        assert_eq!(
+            super::command("php.exe").get_program(),
+            "php.exe",
+            "other programs are left alone"
+        );
+        assert_eq!(
+            super::command(r"D:\x\sc.exe").get_program(),
+            r"D:\x\sc.exe",
+            "paths are left alone"
+        );
     }
 
     #[cfg(windows)]

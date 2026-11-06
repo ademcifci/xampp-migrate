@@ -47,9 +47,8 @@ fn begin_backup_session(opts: &BackupOptions) -> std::io::Result<BackupSession> 
         .db_password
         .clone()
         .or_else(|| std::env::var("XAMPP_TOOLBOX_DB_PASSWORD").ok());
-    let install = discover_with_password(Some(&source), password.as_deref()).map_err(|e| {
-        std::io::Error::new(std::io::ErrorKind::NotFound, e.to_string())
-    })?;
+    let install = discover_with_password(Some(&source), password.as_deref())
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::NotFound, e.to_string()))?;
     if opts.databases.is_empty() {
         if let Some(error) = &install.database_discovery_error {
             return Err(std::io::Error::other(format!(
@@ -83,16 +82,29 @@ pub fn run_backup_databases(
 ) -> std::io::Result<BackupManifest> {
     let session = begin_backup_session(opts)?;
     let needed = backup_bytes_needed(&session.install.root, true)?;
-    check_backup_capacity(&session.install.root, &opts.work_root, needed, crate::disk::free_space(&opts.work_root))?;
+    check_backup_capacity(
+        &session.install.root,
+        &opts.work_root,
+        needed,
+        crate::disk::free_space(&opts.work_root),
+    )?;
     backup_databases_in(&session, opts, backup_dir)
 }
 
 /// Copies XAMPP files into `backup_dir`. Does not touch `latest-backup.json`:
 /// the backup is not usable until `run_backup_databases` has run.
-pub fn run_backup_files(opts: &BackupOptions, backup_dir: &Path) -> std::io::Result<BackupManifest> {
+pub fn run_backup_files(
+    opts: &BackupOptions,
+    backup_dir: &Path,
+) -> std::io::Result<BackupManifest> {
     let session = begin_backup_session(opts)?;
     let needed = backup_bytes_needed(&session.install.root, false)?;
-    check_backup_capacity(&session.install.root, &opts.work_root, needed, crate::disk::free_space(&opts.work_root))?;
+    check_backup_capacity(
+        &session.install.root,
+        &opts.work_root,
+        needed,
+        crate::disk::free_space(&opts.work_root),
+    )?;
     backup_files_in(&session, opts, backup_dir)
 }
 
@@ -105,13 +117,20 @@ fn backup_databases_in(
     // A manifest that exists but can't be read would drop the file-copy
     // record, and verify would then skip every file check.
     let existing_file_copy = if BackupManifest::path_in(backup_dir).exists() {
-        BackupManifest::load(backup_dir).map_err(std::io::Error::other)?.file_copy
+        BackupManifest::load(backup_dir)
+            .map_err(std::io::Error::other)?
+            .file_copy
     } else {
         None
     };
     let manifest = build_manifest(session.install.clone(), opts, records, existing_file_copy);
     manifest.save(backup_dir)?;
-    maybe_update_latest_backup_pointer(&opts.work_root, backup_dir, &manifest, opts.allow_partial_exports)?;
+    maybe_update_latest_backup_pointer(
+        &opts.work_root,
+        backup_dir,
+        &manifest,
+        opts.allow_partial_exports,
+    )?;
     Ok(manifest)
 }
 
@@ -150,16 +169,33 @@ const BACKUP_MARGIN: u64 = 1 << 30;
 
 fn backup_bytes_needed(root: &Path, skip_file_copy: bool) -> std::io::Result<u64> {
     let data = root.join("mysql").join("data");
-    let data_size = if data.is_dir() { crate::disk::checked_dir_size(&data)? } else { 0 };
-    let files = if skip_file_copy { 0 } else { crate::disk::checked_dir_size(root)?.saturating_sub(data_size) };
+    let data_size = if data.is_dir() {
+        crate::disk::checked_dir_size(&data)?
+    } else {
+        0
+    };
+    let files = if skip_file_copy {
+        0
+    } else {
+        crate::disk::checked_dir_size(root)?.saturating_sub(data_size)
+    };
     Ok(files + data_size + BACKUP_MARGIN)
 }
 
 /// Refuses before anything is written when the work folder's drive can't
 /// hold the backup, or its free space can't be read. On the live install's
 /// drive a full disk would also stop the running server and sites.
-fn check_backup_capacity(root: &Path, work_root: &Path, needed: u64, free: Option<u64>) -> std::io::Result<()> {
-    let shared = if crate::disk::same_drive(root, work_root) { " (the same drive as the live install)" } else { "" };
+fn check_backup_capacity(
+    root: &Path,
+    work_root: &Path,
+    needed: u64,
+    free: Option<u64>,
+) -> std::io::Result<()> {
+    let shared = if crate::disk::same_drive(root, work_root) {
+        " (the same drive as the live install)"
+    } else {
+        ""
+    };
     let free = free.ok_or_else(|| {
         std::io::Error::other(format!(
             "the free space on the work folder's drive{shared} can't be read, so the backup could fill it; nothing was backed up"
@@ -179,7 +215,12 @@ fn check_backup_capacity(root: &Path, work_root: &Path, needed: u64, free: Optio
 pub fn run_backup(opts: BackupOptions) -> std::io::Result<(PathBuf, BackupManifest)> {
     let session = begin_backup_session(&opts)?;
     let needed = backup_bytes_needed(&session.install.root, opts.skip_file_copy)?;
-    check_backup_capacity(&session.install.root, &opts.work_root, needed, crate::disk::free_space(&opts.work_root))?;
+    check_backup_capacity(
+        &session.install.root,
+        &opts.work_root,
+        needed,
+        crate::disk::free_space(&opts.work_root),
+    )?;
     let work_root = opts.work_root.clone();
     let backup_dir = new_backup_dir(&work_root)?;
     let result = if opts.skip_file_copy {
@@ -307,7 +348,9 @@ fn export_databases(
     // backup without `mysql` loses every account and grant.
     let db_list = if opts.databases.is_empty() {
         crate::discover::list_backup_databases_with_password(&install.root, password.as_deref())
-            .map_err(|e| std::io::Error::other(format!("couldn't list the databases to back up: {e}")))?
+            .map_err(|e| {
+                std::io::Error::other(format!("couldn't list the databases to back up: {e}"))
+            })?
     } else {
         opts.databases.clone()
     };
@@ -415,13 +458,24 @@ fn live_datadir_inside_install(root: &Path) -> std::io::Result<Option<String>> {
     let text = match std::fs::read_to_string(&ini) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(std::io::Error::other(format!("{} can't be read to find the data folder ({e})", ini.display()))),
+        Err(e) => {
+            return Err(std::io::Error::other(format!(
+                "{} can't be read to find the data folder ({e})",
+                ini.display()
+            )))
+        }
     };
-    let Some(datadir) = crate::mariadb_update::ini::server_option(&text, "datadir").filter(|d| !d.is_empty()) else {
+    let Some(datadir) =
+        crate::mariadb_update::ini::server_option(&text, "datadir").filter(|d| !d.is_empty())
+    else {
         return Ok(None);
     };
     let mysql = root.join("mysql");
-    let datadir = if Path::new(&datadir).is_absolute() { PathBuf::from(&datadir) } else { mysql.join(&datadir) };
+    let datadir = if Path::new(&datadir).is_absolute() {
+        PathBuf::from(&datadir)
+    } else {
+        mysql.join(&datadir)
+    };
     // Lexical: the folder may be on a drive that isn't there.
     let key = |p: &Path| -> std::io::Result<String> {
         let mut out = String::new();
@@ -533,7 +587,9 @@ fn resolve_unique_backup_under_backups(work_root: &Path) -> std::io::Result<Opti
         .filter_map(|e| e.ok())
         .map(|e| e.path())
         .filter(|p| is_finished_backup_dir(p))
-        .filter(|p| BackupManifest::load(p).is_ok_and(|m| m.is_full_install_scope() && m.is_complete()))
+        .filter(|p| {
+            BackupManifest::load(p).is_ok_and(|m| m.is_full_install_scope() && m.is_complete())
+        })
         .collect();
     match dirs.len() {
         0 => Ok(None),
@@ -551,7 +607,8 @@ pub fn resolve_latest_backup_migrate(
     work_root: &Path,
     policy: LatestBackupPolicy,
 ) -> crate::Result<Option<PathBuf>> {
-    resolve_latest_backup(work_root, policy).map_err(|e| crate::error::MigrateError::GateBlocked(e.to_string()))
+    resolve_latest_backup(work_root, policy)
+        .map_err(|e| crate::error::MigrateError::GateBlocked(e.to_string()))
 }
 
 /// `explicit` when given (resolution is not attempted, so an ambiguous
@@ -582,34 +639,57 @@ mod tests {
 
     #[test]
     fn only_a_complete_full_install_backup_can_be_picked_without_the_pointer() {
-        let work = std::env::temp_dir().join(format!("xampp-toolbox-test-full-only-{:016x}", rand::random::<u64>()));
+        let work = std::env::temp_dir().join(format!(
+            "xampp-toolbox-test-full-only-{:016x}",
+            rand::random::<u64>()
+        ));
         let full: serde_json::Value = serde_json::from_str(EMPTY_MANIFEST).unwrap();
         let variant = |name: &str, edit: &dyn Fn(&mut serde_json::Value)| {
             let dir = work.join("backups").join(name);
             std::fs::create_dir_all(dir.join("sql")).unwrap();
             let mut manifest = full.clone();
             edit(&mut manifest);
-            std::fs::write(BackupManifest::path_in(&dir), serde_json::to_vec(&manifest).unwrap()).unwrap();
+            std::fs::write(
+                BackupManifest::path_in(&dir),
+                serde_json::to_vec(&manifest).unwrap(),
+            )
+            .unwrap();
             dir
         };
-        let older = variant("1-older", &|m| { m.as_object_mut().unwrap().remove("scope"); });
+        let older = variant("1-older", &|m| {
+            m.as_object_mut().unwrap().remove("scope");
+        });
         let selected = variant("2-selected", &|m| m["scope"] = "selected_databases".into());
-        let database_only = variant("3-database-only", &|m| m["file_copy"] = serde_json::Value::Null);
+        let database_only = variant("3-database-only", &|m| {
+            m["file_copy"] = serde_json::Value::Null
+        });
         let partial = variant("4-partial", &|m| {
             m["databases"] = serde_json::json!([{"name":"shop","sql_file":"","bytes":0,"sha256":"","success":false,"error":"failed"}]);
         });
-        assert_eq!(latest_backup_dir(&work).unwrap(), None, "none of these is a full, complete backup");
+        assert_eq!(
+            latest_backup_dir(&work).unwrap(),
+            None,
+            "none of these is a full, complete backup"
+        );
         // Nor can the pointer name one.
         for dir in [&older, &selected, &database_only] {
             write_latest_backup_pointer(&work, dir).unwrap();
-            assert_eq!(resolve_latest_backup(&work, LatestBackupPolicy::PointerOnly).unwrap(), None, "{}", dir.display());
+            assert_eq!(
+                resolve_latest_backup(&work, LatestBackupPolicy::PointerOnly).unwrap(),
+                None,
+                "{}",
+                dir.display()
+            );
         }
         write_latest_backup_pointer(&work, &partial).unwrap();
         assert_eq!(resolve_latest_backup(&work, LatestBackupPolicy::PointerOnly).unwrap().as_deref(), Some(partial.as_path()),
             "an accepted partial (--allow-partial) full-install backup stays pointed at; verify reports it");
         let good = variant("5-full", &|_| {});
         std::fs::remove_file(work.join(LATEST_BACKUP_FILE)).unwrap();
-        assert_eq!(latest_backup_dir(&work).unwrap().as_deref(), Some(good.as_path()));
+        assert_eq!(
+            latest_backup_dir(&work).unwrap().as_deref(),
+            Some(good.as_path())
+        );
         let _ = std::fs::remove_dir_all(&work);
     }
 
@@ -618,51 +698,114 @@ mod tests {
         let root = Path::new(r"D:\xampp");
         let work = Path::new(r"D:\xampp-work");
         check_backup_capacity(root, work, 10 << 30, Some(11 << 30)).unwrap();
-        let short = check_backup_capacity(root, work, 10 << 30, Some(9 << 30)).unwrap_err().to_string();
-        assert!(short.contains("same drive as the live install") && short.contains("nothing was backed up"), "{short}");
-        let unknown = check_backup_capacity(root, Path::new(r"E:\work"), 1, None).unwrap_err().to_string();
-        assert!(unknown.contains("can't be read") && !unknown.contains("same drive"), "{unknown}");
+        let short = check_backup_capacity(root, work, 10 << 30, Some(9 << 30))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            short.contains("same drive as the live install")
+                && short.contains("nothing was backed up"),
+            "{short}"
+        );
+        let unknown = check_backup_capacity(root, Path::new(r"E:\work"), 1, None)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            unknown.contains("can't be read") && !unknown.contains("same drive"),
+            "{unknown}"
+        );
         // Estimate: the install minus its data folder, plus the data again for
         // the exports, plus the margin.
-        let base = std::env::temp_dir().join(format!("xampp-backup-size-{:016x}", rand::random::<u64>()));
+        let base =
+            std::env::temp_dir().join(format!("xampp-backup-size-{:016x}", rand::random::<u64>()));
         std::fs::create_dir_all(base.join("mysql/data")).unwrap();
         std::fs::create_dir_all(base.join("htdocs")).unwrap();
         std::fs::write(base.join("mysql/data/ibdata1"), vec![0u8; 3000]).unwrap();
         std::fs::write(base.join("htdocs/index.php"), vec![0u8; 500]).unwrap();
-        assert_eq!(backup_bytes_needed(&base, false).unwrap(), 3500 + BACKUP_MARGIN);
-        assert_eq!(backup_bytes_needed(&base, true).unwrap(), 3000 + BACKUP_MARGIN);
+        assert_eq!(
+            backup_bytes_needed(&base, false).unwrap(),
+            3500 + BACKUP_MARGIN
+        );
+        assert_eq!(
+            backup_bytes_needed(&base, true).unwrap(),
+            3000 + BACKUP_MARGIN
+        );
         std::fs::remove_dir_all(base).unwrap();
     }
 
     #[test]
     fn a_live_data_folder_elsewhere_in_the_install_blocks_the_file_copy() {
-        let root = std::env::temp_dir().join(format!("xampp-backup-datadir-{:016x}", rand::random::<u64>()));
+        let root = std::env::temp_dir().join(format!(
+            "xampp-backup-datadir-{:016x}",
+            rand::random::<u64>()
+        ));
         std::fs::create_dir_all(root.join("mysql/bin")).unwrap();
-        assert_eq!(live_datadir_inside_install(&root).unwrap(), None, "no my.ini");
-        let ini = |datadir: &str| std::fs::write(root.join("mysql/bin/my.ini"), format!("[mysqld]\ndatadir=\"{datadir}\"\n")).unwrap();
-        ini(&root.join("mysql/data").display().to_string().replace('\\', "/"));
-        assert_eq!(live_datadir_inside_install(&root).unwrap(), None, "the default");
-        ini(&root.join("databases").display().to_string().replace('\\', "/"));
-        assert!(live_datadir_inside_install(&root).unwrap().is_some_and(|r| r.contains("inside the install")));
+        assert_eq!(
+            live_datadir_inside_install(&root).unwrap(),
+            None,
+            "no my.ini"
+        );
+        let ini = |datadir: &str| {
+            std::fs::write(
+                root.join("mysql/bin/my.ini"),
+                format!("[mysqld]\ndatadir=\"{datadir}\"\n"),
+            )
+            .unwrap()
+        };
+        ini(&root
+            .join("mysql/data")
+            .display()
+            .to_string()
+            .replace('\\', "/"));
+        assert_eq!(
+            live_datadir_inside_install(&root).unwrap(),
+            None,
+            "the default"
+        );
+        ini(&root
+            .join("databases")
+            .display()
+            .to_string()
+            .replace('\\', "/"));
+        assert!(live_datadir_inside_install(&root)
+            .unwrap()
+            .is_some_and(|r| r.contains("inside the install")));
         ini("E:/elsewhere/data");
-        assert_eq!(live_datadir_inside_install(&root).unwrap(), None, "outside the install isn't copied");
+        assert_eq!(
+            live_datadir_inside_install(&root).unwrap(),
+            None,
+            "outside the install isn't copied"
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
     fn labels_say_what_a_backup_holds_without_claiming_verification() {
         let mut manifest: BackupManifest = serde_json::from_str(EMPTY_MANIFEST).unwrap();
-        manifest.databases.push(crate::manifest::DatabaseExportRecord {
-            name: "mysql".into(), sql_file: "sql/database-0000.sql".into(), bytes: 1, sha256: "x".into(), success: true, error: None,
-        });
-        assert_eq!(manifest.summary_label(), "COMPLETE BACKUP (not verified yet; run verify)");
+        manifest
+            .databases
+            .push(crate::manifest::DatabaseExportRecord {
+                name: "mysql".into(),
+                sql_file: "sql/database-0000.sql".into(),
+                bytes: 1,
+                sha256: "x".into(),
+                success: true,
+                error: None,
+            });
+        assert_eq!(
+            manifest.summary_label(),
+            "COMPLETE BACKUP (not verified yet; run verify)"
+        );
         assert!(manifest.is_full_install_scope());
         manifest.file_copy = None;
         assert!(manifest.summary_label().starts_with("DATABASES ONLY"));
         manifest.scope = crate::manifest::BackupScope::SelectedDatabases;
-        assert!(manifest.summary_label().starts_with("SELECTED DATABASES ONLY"));
+        assert!(manifest
+            .summary_label()
+            .starts_with("SELECTED DATABASES ONLY"));
         manifest.scope = crate::manifest::BackupScope::Unrecorded;
-        assert!(manifest.summary_label().contains("accounts and grants were not included"));
+        assert!(manifest
+            .summary_label()
+            .contains("accounts and grants were not included"));
         assert!(!manifest.is_full_install_scope());
     }
 
@@ -754,7 +897,10 @@ mod tests {
         let named = work.join("backups").join("20260101-000000");
         write_finished_backup(&named);
         write_finished_backup(&work.join("backups").join("20260102-000000"));
-        for policy in [LatestBackupPolicy::PointerOnly, LatestBackupPolicy::PreferPointer] {
+        for policy in [
+            LatestBackupPolicy::PointerOnly,
+            LatestBackupPolicy::PreferPointer,
+        ] {
             assert_eq!(
                 explicit_or_latest_backup(Some(named.clone()), &work, policy).unwrap(),
                 Some(named.clone())
@@ -776,7 +922,10 @@ mod tests {
         let dir = work.join("backups").join("20260101-000000");
         std::fs::create_dir_all(&dir).unwrap();
         write_finished_backup(&dir);
-        assert_eq!(latest_backup_dir(&work).ok().flatten().as_deref(), Some(dir.as_path()));
+        assert_eq!(
+            latest_backup_dir(&work).ok().flatten().as_deref(),
+            Some(dir.as_path())
+        );
         let _ = std::fs::remove_dir_all(&work);
     }
 
@@ -816,7 +965,8 @@ mod tests {
             .as_nanos();
         let work = std::env::temp_dir().join(format!("xampp-toolbox-test-pointer-outside-{nanos}"));
         let inside = work.join("backups").join("20260101-000000");
-        let outside = std::env::temp_dir().join(format!("xampp-toolbox-test-pointer-foreign-{nanos}"));
+        let outside =
+            std::env::temp_dir().join(format!("xampp-toolbox-test-pointer-foreign-{nanos}"));
         std::fs::create_dir_all(&inside).unwrap();
         std::fs::create_dir_all(&outside).unwrap();
         for dir in [&inside, &outside] {
@@ -858,14 +1008,12 @@ mod tests {
             .unwrap()
             .as_nanos();
         let work = std::env::temp_dir().join(format!("xampp-toolbox-test-write-pointer-{nanos}"));
-        let outside = std::env::temp_dir().join(format!("xampp-toolbox-test-write-foreign-{nanos}"));
+        let outside =
+            std::env::temp_dir().join(format!("xampp-toolbox-test-write-foreign-{nanos}"));
         std::fs::create_dir_all(&work).unwrap();
         std::fs::create_dir_all(&outside).unwrap();
         let err = write_latest_backup_pointer(&work, &outside).unwrap_err();
-        assert!(
-            err.to_string().contains("inside the work folder"),
-            "{err}"
-        );
+        assert!(err.to_string().contains("inside the work folder"), "{err}");
         let _ = std::fs::remove_dir_all(&work);
         let _ = std::fs::remove_dir_all(&outside);
     }

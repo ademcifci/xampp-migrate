@@ -29,7 +29,9 @@ pub struct RolloutCatalog {
 /// hand-edited `wordpress-rollout-catalog.json` from introducing values
 /// that would otherwise rely solely on string escaping being correct.
 fn is_safe_identifier(s: &str) -> bool {
-    !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    !s.is_empty()
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
 /// Top-level `htdocs` folder names (catalog keys, CLI/GUI site arguments).
@@ -51,7 +53,11 @@ pub fn load_catalog(work_root: &Path) -> Result<RolloutCatalog> {
     let path = work_root.join("wordpress-rollout-catalog.json");
     let raw = match std::fs::read_to_string(&path) {
         Ok(raw) => raw,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(RolloutCatalog { sites: BTreeMap::new() }),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(RolloutCatalog {
+                sites: BTreeMap::new(),
+            })
+        }
         Err(e) => {
             return Err(MigrateError::GateBlocked(format!(
                 "{} can't be read ({e}); it was left as it is",
@@ -66,7 +72,9 @@ pub fn load_catalog(work_root: &Path) -> Result<RolloutCatalog> {
         ))
     })?;
     if let Some((folder, _)) = catalog.sites.iter().find(|(folder, spec)| {
-        !(is_safe_identifier(folder) && is_safe_identifier(&spec.database) && is_safe_identifier(&spec.mysql_user))
+        !(is_safe_identifier(folder)
+            && is_safe_identifier(&spec.database)
+            && is_safe_identifier(&spec.mysql_user))
     }) {
         return Err(MigrateError::GateBlocked(format!(
             "{}: the entry for {folder:?} uses characters other than letters, digits, '_' and '-'; fix it, then try again",
@@ -270,7 +278,10 @@ pub fn rollout_readiness(
         .reports
         .join(format!("WordPressRollout-{stamp}"));
     std::fs::create_dir_all(&dir)?;
-    std::fs::write(dir.join("readiness.json"), serde_json::to_string_pretty(&rows)?)?;
+    std::fs::write(
+        dir.join("readiness.json"),
+        serde_json::to_string_pretty(&rows)?,
+    )?;
     Ok(rows)
 }
 
@@ -281,16 +292,13 @@ fn readiness_one(
     site: &str,
     root_password: Option<&str>,
 ) -> Result<ReadinessRow> {
-    let spec = catalog
-        .sites
-        .get(site)
-        .ok_or_else(|| {
-            MigrateError::Other(
-                "site not in rollout catalog; run `wordpress init-catalog` and add it to \
+    let spec = catalog.sites.get(site).ok_or_else(|| {
+        MigrateError::Other(
+            "site not in rollout catalog; run `wordpress init-catalog` and add it to \
                  wordpress-rollout-catalog.json"
-                    .into(),
-            )
-        })?;
+                .into(),
+        )
+    })?;
 
     let config = staged_wp_config(work_root, staged_version, site)?;
     let text = std::fs::read_to_string(&config)?;
@@ -310,7 +318,7 @@ fn readiness_one(
         root_password,
     )?
     .trim()
-    == "1";
+        == "1";
 
     let base_tables = if exists {
         mysql_query(
@@ -332,13 +340,11 @@ fn readiness_one(
     let target_user_exists = mysql_query(
         work_root,
         staged_version,
-        format!(
-            "SELECT COUNT(*) FROM mysql.user WHERE User={user_lit} AND Host='127.0.0.1';"
-        ),
+        format!("SELECT COUNT(*) FROM mysql.user WHERE User={user_lit} AND Host='127.0.0.1';"),
         root_password,
     )?
     .trim()
-    == "1";
+        == "1";
 
     let state = if !exists {
         ReadinessState::MissingDatabase
@@ -386,16 +392,13 @@ pub fn configure_site_db(
 ) -> Result<ConfigureDbReport> {
     validate_site_folder_name(site)?;
     let catalog = load_catalog(work_root)?;
-    let spec = catalog
-        .sites
-        .get(site)
-        .ok_or_else(|| {
-            MigrateError::GateBlocked(
-                "site not in rollout catalog; run `wordpress init-catalog` and add it to \
+    let spec = catalog.sites.get(site).ok_or_else(|| {
+        MigrateError::GateBlocked(
+            "site not in rollout catalog; run `wordpress init-catalog` and add it to \
                  wordpress-rollout-catalog.json"
-                    .into(),
-            )
-        })?;
+                .into(),
+        )
+    })?;
 
     let config = staged_wp_config(work_root, staged_version, site)?;
     let bytes = std::fs::read(&config)?;
@@ -410,17 +413,44 @@ pub fn configure_site_db(
 
     let readiness = readiness_one(work_root, staged_version, &catalog, site, root_password)?;
     if readiness.state == ReadinessState::AlreadyIsolatedManualReview {
-        let password = wp_define(&content, "DB_PASSWORD").ok_or_else(|| MigrateError::GateBlocked("isolated site password missing".into()))?;
+        let password = wp_define(&content, "DB_PASSWORD")
+            .ok_or_else(|| MigrateError::GateBlocked("isolated site password missing".into()))?;
         if wp_define(&content, "DB_USER").is_some_and(|u| u.value == spec.mysql_user)
-            && mysql_query_as_user(work_root, staged_version, &spec.mysql_user, &password.value, &spec.database, "SELECT 1;").is_ok() {
-            return Ok(ConfigureDbReport { site: site.into(), approved: approve, preview: !approve, created_user: false, config_updated: false, authentication_passed: true, report_dir: work_root.join("reports") });
+            && mysql_query_as_user(
+                work_root,
+                staged_version,
+                &spec.mysql_user,
+                &password.value,
+                &spec.database,
+                "SELECT 1;",
+            )
+            .is_ok()
+        {
+            return Ok(ConfigureDbReport {
+                site: site.into(),
+                approved: approve,
+                preview: !approve,
+                created_user: false,
+                config_updated: false,
+                authentication_passed: true,
+                report_dir: work_root.join("reports"),
+            });
         }
     }
-    let ownership_path = work_root.join("isolated-mariadb").join(format!("account-{site}.json"));
-    let expected_owner = serde_json::json!({"site": site, "database": spec.database, "user": spec.mysql_user});
-    let owned = std::fs::read(&ownership_path).ok().and_then(|raw| serde_json::from_slice::<serde_json::Value>(&raw).ok()).is_some_and(|v| v == expected_owner);
-    if !matches!(readiness.state, ReadinessState::Ready | ReadinessState::ExistingNamedAccountManualReview)
-        && !(owned && readiness.state == ReadinessState::TargetUserAlreadyExists) {
+    let ownership_path = work_root
+        .join("isolated-mariadb")
+        .join(format!("account-{site}.json"));
+    let expected_owner =
+        serde_json::json!({"site": site, "database": spec.database, "user": spec.mysql_user});
+    let owned = std::fs::read(&ownership_path)
+        .ok()
+        .and_then(|raw| serde_json::from_slice::<serde_json::Value>(&raw).ok())
+        .is_some_and(|v| v == expected_owner);
+    if !matches!(
+        readiness.state,
+        ReadinessState::Ready | ReadinessState::ExistingNamedAccountManualReview
+    ) && !(owned && readiness.state == ReadinessState::TargetUserAlreadyExists)
+    {
         return Err(MigrateError::GateBlocked(format!(
             "rollout blocked: {:?}",
             readiness.state
@@ -443,7 +473,10 @@ pub fn configure_site_db(
             authentication_passed: false,
             report_dir: report_dir.clone(),
         };
-        std::fs::write(report_dir.join("result.json"), serde_json::to_string_pretty(&report)?)?;
+        std::fs::write(
+            report_dir.join("result.json"),
+            serde_json::to_string_pretty(&report)?,
+        )?;
         return Ok(report);
     }
 
@@ -491,7 +524,10 @@ pub fn configure_site_db(
             authentication_passed: false,
             report_dir: report_dir.clone(),
         };
-        std::fs::write(report_dir.join("result.json"), serde_json::to_string_pretty(&report)?)?;
+        std::fs::write(
+            report_dir.join("result.json"),
+            serde_json::to_string_pretty(&report)?,
+        )?;
         return Err(MigrateError::GateBlocked(format!(
             "created MySQL user {new_user} but authentication check failed; wp-config.php left untouched (see {})",
             report_dir.display()
@@ -523,7 +559,10 @@ pub fn configure_site_db(
         authentication_passed: auth_ok,
         report_dir: report_dir.clone(),
     };
-    std::fs::write(report_dir.join("result.json"), serde_json::to_string_pretty(&report)?)?;
+    std::fs::write(
+        report_dir.join("result.json"),
+        serde_json::to_string_pretty(&report)?,
+    )?;
     Ok(report)
 }
 
@@ -545,25 +584,36 @@ pub fn prepare_rollout_http(
 ) -> Result<PrepareHttpReport> {
     validate_site_folder_name(site)?;
     let catalog = load_catalog(work_root)?;
-    let spec = catalog
-        .sites
-        .get(site)
-        .ok_or_else(|| {
-            MigrateError::GateBlocked(
-                "site not in rollout catalog; run `wordpress init-catalog` and add it to \
+    let spec = catalog.sites.get(site).ok_or_else(|| {
+        MigrateError::GateBlocked(
+            "site not in rollout catalog; run `wordpress init-catalog` and add it to \
                  wordpress-rollout-catalog.json"
-                    .into(),
-            )
-        })?;
+                .into(),
+        )
+    })?;
 
     let site_dir = test_site_root(work_root, staged_version, site);
     let config = site_dir.join("wp-config.php");
     let content = std::fs::read_to_string(&config).map_err(|e| {
-        MigrateError::GateBlocked(format!("{} can't be read as UTF-8 text ({e})", config.display()))
+        MigrateError::GateBlocked(format!(
+            "{} can't be read as UTF-8 text ({e})",
+            config.display()
+        ))
     })?;
     confined_path_defines(&content, &site_dir)?;
-    if content.contains("XAMPP_ROLLOUT_GUARD_BEGIN") && site_dir.join("wp-content/mu-plugins/xampp-isolated-http-guard.php").is_file() {
-        return Ok(PrepareHttpReport { site: site.into(), url: format!("http://127.0.0.1:8080/{site}"), approved: approve, config_updated: false, guard_created: true, report_dir: work_root.join("reports") });
+    if content.contains("XAMPP_ROLLOUT_GUARD_BEGIN")
+        && site_dir
+            .join("wp-content/mu-plugins/xampp-isolated-http-guard.php")
+            .is_file()
+    {
+        return Ok(PrepareHttpReport {
+            site: site.into(),
+            url: format!("http://127.0.0.1:8080/{site}"),
+            approved: approve,
+            config_updated: false,
+            guard_created: true,
+            report_dir: work_root.join("reports"),
+        });
     }
 
     let db = wp_define(&content, "DB_NAME").map(|d| d.value);
@@ -593,7 +643,9 @@ pub fn prepare_rollout_http(
         }
     }
     if content.contains("XAMPP_ROLLOUT_GUARD_BEGIN") {
-        return Err(MigrateError::GateBlocked("rollout guard already present".into()));
+        return Err(MigrateError::GateBlocked(
+            "rollout guard already present".into(),
+        ));
     }
 
     let url = format!("http://127.0.0.1:8080/{}", site);
@@ -612,7 +664,10 @@ pub fn prepare_rollout_http(
             guard_created: false,
             report_dir: report_dir.clone(),
         };
-        std::fs::write(report_dir.join("result.json"), serde_json::to_string_pretty(&report)?)?;
+        std::fs::write(
+            report_dir.join("result.json"),
+            serde_json::to_string_pretty(&report)?,
+        )?;
         return Ok(report);
     }
 
@@ -661,7 +716,10 @@ add_filter('pre_http_request', function ($pre) {
         guard_created: true,
         report_dir: report_dir.clone(),
     };
-    std::fs::write(report_dir.join("result.json"), serde_json::to_string_pretty(&report)?)?;
+    std::fs::write(
+        report_dir.join("result.json"),
+        serde_json::to_string_pretty(&report)?,
+    )?;
     Ok(report)
 }
 
@@ -696,7 +754,9 @@ fn confined_path_defines(content: &str, site_dir: &Path) -> Result<()> {
         let rooted = value.starts_with(['/', '\\']) || value.as_bytes().get(1) == Some(&b':');
         let escapes = value.split(['/', '\\']).any(|part| part == "..");
         let inside = if rooted {
-            !escapes && crate::services::path_is_strictly_under_root(Path::new(value), site_dir).unwrap_or(false)
+            !escapes
+                && crate::services::path_is_strictly_under_root(Path::new(value), site_dir)
+                    .unwrap_or(false)
         } else {
             key == "UPLOADS" && !escapes && !value.is_empty()
         };
@@ -721,13 +781,15 @@ fn staged_wp_config(work_root: &Path, staged_version: &str, site: &str) -> Resul
 
 fn test_site_root(work: &Path, version: &str, site: &str) -> PathBuf {
     let pending = work.join("test-sites-pending").join(site);
-    if pending.join("wp-config.php").is_file() { pending }
-    else { staged_xampp_root(work, version).join("htdocs").join(site) }
+    if pending.join("wp-config.php").is_file() {
+        pending
+    } else {
+        staged_xampp_root(work, version).join("htdocs").join(site)
+    }
 }
 
 fn generate_password() -> String {
-    const CHARSET: &[u8] =
-        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    const CHARSET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
     let mut rng = rand::thread_rng();
     (0..32)
         .map(|_| CHARSET[rng.gen_range(0..CHARSET.len())] as char)
@@ -741,7 +803,10 @@ fn php_lint(stage: &Path, source: &str) -> Result<()> {
         Utc::now().timestamp_nanos_opt().unwrap_or(0)
     ));
     std::fs::write(&tmp, source)?;
-    let output = crate::platform::command(&php).args(["-l"]).arg(&tmp).output();
+    let output = crate::platform::command(&php)
+        .args(["-l"])
+        .arg(&tmp)
+        .output();
     std::fs::remove_file(&tmp).ok();
     let out = output.map_err(|e| MigrateError::ToolMissing(e.to_string()))?;
     if !out.status.success() {
@@ -783,7 +848,9 @@ fn mysql_query_as_user(
         "-e",
         sql,
     ]);
-    let out = cmd.output().map_err(|e| MigrateError::Other(e.to_string()))?;
+    let out = cmd
+        .output()
+        .map_err(|e| MigrateError::Other(e.to_string()))?;
     drop(defaults);
     if !out.status.success() {
         return Err(MigrateError::Other(
@@ -877,13 +944,23 @@ mod tests {
 
     #[test]
     fn previewing_the_catalog_writes_nothing() {
-        let work = std::env::temp_dir().join(format!("xampp-catalog-preview-{:016x}", rand::random::<u64>()));
+        let work = std::env::temp_dir().join(format!(
+            "xampp-catalog-preview-{:016x}",
+            rand::random::<u64>()
+        ));
         let htdocs = work.join("htdocs");
         std::fs::create_dir_all(htdocs.join("shop")).unwrap();
-        std::fs::write(htdocs.join("shop/wp-config.php"), "<?php\ndefine('DB_NAME', 'shop_db');\n").unwrap();
+        std::fs::write(
+            htdocs.join("shop/wp-config.php"),
+            "<?php\ndefine('DB_NAME', 'shop_db');\n",
+        )
+        .unwrap();
         let (catalog, added) = catalog_with_htdocs(&work, &htdocs).unwrap();
         assert!(added && catalog.sites.contains_key("shop"));
-        assert!(!work.join("wordpress-rollout-catalog.json").exists(), "a preview never writes");
+        assert!(
+            !work.join("wordpress-rollout-catalog.json").exists(),
+            "a preview never writes"
+        );
         sync_catalog_from_htdocs(&work, &htdocs).unwrap();
         assert!(load_catalog(&work).unwrap().sites.contains_key("shop"));
         std::fs::remove_dir_all(work).unwrap();
@@ -891,17 +968,31 @@ mod tests {
 
     #[test]
     fn a_damaged_catalog_is_refused_and_never_replaced() {
-        let work = std::env::temp_dir().join(format!("xampp-catalog-damaged-{:016x}", rand::random::<u64>()));
+        let work = std::env::temp_dir().join(format!(
+            "xampp-catalog-damaged-{:016x}",
+            rand::random::<u64>()
+        ));
         let htdocs = work.join("htdocs");
         std::fs::create_dir_all(htdocs.join("shop")).unwrap();
-        std::fs::write(htdocs.join("shop/wp-config.php"), "<?php\ndefine('DB_NAME', 'shop_db');\n").unwrap();
+        std::fs::write(
+            htdocs.join("shop/wp-config.php"),
+            "<?php\ndefine('DB_NAME', 'shop_db');\n",
+        )
+        .unwrap();
         assert!(load_catalog(&work).unwrap().sites.is_empty(), "no file yet");
         let path = work.join("wordpress-rollout-catalog.json");
-        for damaged in [&b"{\"sites\": {\"kept\": {\"database\": \"legacy\""[..], br#"{"sites":{"bad name":{"database":"x","mysql_user":"y"}}}"#] {
+        for damaged in [
+            &b"{\"sites\": {\"kept\": {\"database\": \"legacy\""[..],
+            br#"{"sites":{"bad name":{"database":"x","mysql_user":"y"}}}"#,
+        ] {
             std::fs::write(&path, damaged).unwrap();
             assert!(load_catalog(&work).is_err());
             assert!(sync_catalog_from_htdocs(&work, &htdocs).is_err());
-            assert_eq!(std::fs::read(&path).unwrap(), damaged, "left exactly as it was");
+            assert_eq!(
+                std::fs::read(&path).unwrap(),
+                damaged,
+                "left exactly as it was"
+            );
         }
         std::fs::remove_dir_all(work).unwrap();
     }
@@ -911,21 +1002,47 @@ mod tests {
         let site = Path::new(r"D:\work\staged\xampp-9.9.9\xampp\htdocs\shop");
         let define = |key: &str, value: &str| format!("<?php\ndefine('{key}', '{value}');\n");
         confined_path_defines("<?php\ndefine('DB_NAME', 'shop');\n", site).unwrap();
-        confined_path_defines(&define("WP_CONTENT_DIR", r"D:\work\staged\xampp-9.9.9\xampp\htdocs\shop\wp-content"), site).unwrap();
-        confined_path_defines(&define("WP_CONTENT_DIR", "D:/work/staged/xampp-9.9.9/xampp/htdocs/shop/content"), site).unwrap();
+        confined_path_defines(
+            &define(
+                "WP_CONTENT_DIR",
+                r"D:\work\staged\xampp-9.9.9\xampp\htdocs\shop\wp-content",
+            ),
+            site,
+        )
+        .unwrap();
+        confined_path_defines(
+            &define(
+                "WP_CONTENT_DIR",
+                "D:/work/staged/xampp-9.9.9/xampp/htdocs/shop/content",
+            ),
+            site,
+        )
+        .unwrap();
         confined_path_defines(&define("UPLOADS", "wp-content/media"), site).unwrap();
         for (key, value) in [
             ("WP_CONTENT_DIR", r"D:\xampp\htdocs\shop\wp-content"),
             ("UPLOADS", "../../../xampp/htdocs/shop/uploads"),
             ("WP_TEMP_DIR", r"D:\xampp\tmp"),
-            ("WPCACHEHOME", "/xampp/htdocs/shop/wp-content/plugins/wp-super-cache/"),
+            (
+                "WPCACHEHOME",
+                "/xampp/htdocs/shop/wp-content/plugins/wp-super-cache/",
+            ),
             ("WP_PLUGIN_DIR", "wp-content/plugins"),
-            ("WP_CONTENT_DIR", r"D:\work\staged\xampp-9.9.9\xampp\htdocs\shop\..\..\..\..\..\..\xampp"),
+            (
+                "WP_CONTENT_DIR",
+                r"D:\work\staged\xampp-9.9.9\xampp\htdocs\shop\..\..\..\..\..\..\xampp",
+            ),
         ] {
-            assert!(confined_path_defines(&define(key, value), site).is_err(), "{key} = {value}");
+            assert!(
+                confined_path_defines(&define(key, value), site).is_err(),
+                "{key} = {value}"
+            );
         }
         let expression = "<?php\ndefine('WP_CONTENT_DIR', dirname(__FILE__) . '/content');\n";
-        assert!(confined_path_defines(expression, site).unwrap_err().to_string().contains("expression"));
+        assert!(confined_path_defines(expression, site)
+            .unwrap_err()
+            .to_string()
+            .contains("expression"));
         // A commented-out define doesn't count.
         confined_path_defines("<?php\n// define('WP_TEMP_DIR', 'D:/xampp/tmp');\n", site).unwrap();
     }

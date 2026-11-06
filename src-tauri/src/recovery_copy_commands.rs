@@ -39,7 +39,10 @@ pub async fn recovery_copy_start(
     let work_root = state.work_root();
     // Only used to refuse a source that is (or overlaps) the live install.
     let production = explicit_xampp_root_setting(&state).ok();
-    let from = from.map(|f| f.trim().to_owned()).filter(|f| !f.is_empty()).map(PathBuf::from);
+    let from = from
+        .map(|f| f.trim().to_owned())
+        .filter(|f| !f.is_empty())
+        .map(PathBuf::from);
     let db_password = password(db_password);
     run_job(app, &state, move || {
         recovery_copy::start(
@@ -79,7 +82,10 @@ pub async fn recovery_copy_stop(
 ) -> Result<(), String> {
     let work_root = state.work_root();
     let db_password = password(db_password);
-    run_job(app, &state, move || recovery_copy::stop(&work_root, db_password.as_deref()).map_err(map_err)).await
+    run_job(app, &state, move || {
+        recovery_copy::stop(&work_root, db_password.as_deref()).map_err(map_err)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -90,13 +96,20 @@ pub async fn recovery_copy_remove(
 ) -> Result<(), String> {
     let work_root = state.work_root();
     let db_password = password(db_password);
-    run_job(app, &state, move || recovery_copy::remove(&work_root, db_password.as_deref()).map_err(map_err)).await
+    run_job(app, &state, move || {
+        recovery_copy::remove(&work_root, db_password.as_deref()).map_err(map_err)
+    })
+    .await
 }
 
 /// Opens an export folder in Explorer. Only folders under the work folder's
 /// exports are opened.
 #[tauri::command]
-pub fn recovery_copy_open_export(app: AppHandle, state: State<'_, AppState>, dir: String) -> Result<(), String> {
+pub fn recovery_copy_open_export(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    dir: String,
+) -> Result<(), String> {
     let exports = recovery_copy::exports_root(&state.work_root());
     let normalized = |p: &Path| xampp_toolbox::safety_io::normalized(p).map_err(|e| e.to_string());
     let dir = normalized(Path::new(&dir))?;

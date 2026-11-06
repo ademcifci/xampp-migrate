@@ -62,7 +62,12 @@ fn checked_pinned(work_root: &Path) -> Result<Vec<XamppRelease>> {
     let text = match std::fs::read_to_string(&path) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(MigrateError::GateBlocked(format!("{} can't be read ({e}); it was left as it is", path.display()))),
+        Err(e) => {
+            return Err(MigrateError::GateBlocked(format!(
+                "{} can't be read ({e}); it was left as it is",
+                path.display()
+            )))
+        }
     };
     serde_json::from_str::<Vec<XamppRelease>>(&text).map_err(|e| {
         MigrateError::GateBlocked(format!(
@@ -104,7 +109,10 @@ pub fn suggest_staged_version(work_root: &Path) -> String {
 /// downloaded the file and verified its hash — this function itself does no
 /// verification, it only persists what the caller already checked.
 pub fn pin_release(work_root: &Path, release: XamppRelease) -> Result<()> {
-    let _operation = crate::work_root_guard::assert_independent_work_root_access(work_root, "record a pinned release")?;
+    let _operation = crate::work_root_guard::assert_independent_work_root_access(
+        work_root,
+        "record a pinned release",
+    )?;
     let mut releases = checked_pinned(work_root)?;
     releases.retain(|r| r.version != release.version);
     releases.push(release);
@@ -130,9 +138,7 @@ pub fn is_zip_magic(header: &[u8]) -> bool {
     if header.len() < 4 {
         return false;
     }
-    header[0] == 0x50
-        && header[1] == 0x4B
-        && matches!(header[2], 0x03 | 0x05 | 0x07)
+    header[0] == 0x50 && header[1] == 0x4B && matches!(header[2], 0x03 | 0x05 | 0x07)
 }
 
 #[cfg(test)]
@@ -236,8 +242,7 @@ mod tests {
         let make = |sha: &str| XamppRelease {
             version: "8.3.2".to_string(),
             zip_name: "xampp-windows-x64-8.3.2-0-VS16.zip".to_string(),
-            download_url: "https://example.invalid/xampp-windows-x64-8.3.2-0-VS16.zip"
-                .to_string(),
+            download_url: "https://example.invalid/xampp-windows-x64-8.3.2-0-VS16.zip".to_string(),
             expected_sha256: sha.to_string(),
             zip_size_bytes: None,
         };
@@ -247,7 +252,11 @@ mod tests {
 
         let releases = load_known_releases(&dir);
         let matching: Vec<_> = releases.iter().filter(|r| r.version == "8.3.2").collect();
-        assert_eq!(matching.len(), 1, "must not duplicate pins for the same version");
+        assert_eq!(
+            matching.len(),
+            1,
+            "must not duplicate pins for the same version"
+        );
         assert_eq!(matching[0].expected_sha256, "2".repeat(64));
 
         fs::remove_dir_all(&dir).ok();

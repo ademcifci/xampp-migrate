@@ -37,15 +37,25 @@ pub struct StageOptions {
 }
 
 pub fn run_stage(opts: StageOptions) -> Result<StageReport> {
-    let _operation = crate::work_root_guard::assert_independent_work_root_access(&opts.work_root, "stage a XAMPP build")?;
+    let _operation = crate::work_root_guard::assert_independent_work_root_access(
+        &opts.work_root,
+        "stage a XAMPP build",
+    )?;
     let release = by_version(&opts.work_root, &opts.version).ok_or_else(|| {
         MigrateError::Other(format!(
             "unsupported XAMPP version {}; run `release list` to see pinned versions, or `release pin {}` to pin a new one",
             opts.version, opts.version
         ))
     })?;
-    if release.version.split('.').count() != 3 || !release.version.split('.').all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())) {
-        return Err(MigrateError::GateBlocked("invalid pinned release version".into()));
+    if release.version.split('.').count() != 3
+        || !release
+            .version
+            .split('.')
+            .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return Err(MigrateError::GateBlocked(
+            "invalid pinned release version".into(),
+        ));
     }
 
     let layout = WorkspaceLayout::new(opts.work_root.clone());
@@ -53,10 +63,10 @@ pub fn run_stage(opts: StageOptions) -> Result<StageReport> {
 
     let stage_parent = layout.staged.join(format!("xampp-{}", release.version));
     if stage_parent.exists() && !opts.force {
-            return Err(MigrateError::Other(format!(
-                "staging directory already exists: {} (pass --force to remove and re-extract)",
-                stage_parent.display()
-            )));
+        return Err(MigrateError::Other(format!(
+            "staging directory already exists: {} (pass --force to remove and re-extract)",
+            stage_parent.display()
+        )));
     }
     // Any isolate backup for this version belongs to a tree that no longer
     // exists; isolate would otherwise restore it over the fresh extraction.
@@ -89,9 +99,8 @@ pub fn run_stage(opts: StageOptions) -> Result<StageReport> {
             )));
         }
         if report.summary.contains("PARTIAL") {
-            warnings.push(
-                "Backup is partial; staging does not fix missing database exports.".into(),
-            );
+            warnings
+                .push("Backup is partial; staging does not fix missing database exports.".into());
         }
         Some(dir)
     };
@@ -135,18 +144,23 @@ pub fn run_stage(opts: StageOptions) -> Result<StageReport> {
     if !archive_sha256.eq_ignore_ascii_case(&release.expected_sha256) {
         return Err(MigrateError::Other(format!(
             "ZIP SHA256 mismatch. Expected {} but got {}. Do not extract.",
-            release.expected_sha256,
-            archive_sha256
+            release.expected_sha256, archive_sha256
         )));
     }
 
     // Do not discard usable staged output until its replacement archive
     // and prerequisite backup have both been verified.
     for path in [&stage_parent, &iso_backup] {
-        if !crate::safety_io::normalized(path)?.starts_with(crate::safety_io::normalized(&opts.work_root)?) {
-            return Err(MigrateError::GateBlocked("staging destination leaves work folder".into()));
+        if !crate::safety_io::normalized(path)?
+            .starts_with(crate::safety_io::normalized(&opts.work_root)?)
+        {
+            return Err(MigrateError::GateBlocked(
+                "staging destination leaves work folder".into(),
+            ));
         }
-        if path.exists() { std::fs::remove_dir_all(path)?; }
+        if path.exists() {
+            std::fs::remove_dir_all(path)?;
+        }
     }
     std::fs::create_dir_all(&stage_parent)?;
     if let Err(e) = extract_zip(&archive, &stage_parent) {
@@ -221,7 +235,9 @@ pub(crate) fn extract_zip(archive: &Path, dest: &Path) -> Result<()> {
 
     let mut total_uncompressed: u64 = 0;
     for i in 0..zip.len() {
-        let entry = zip.by_index(i).map_err(|e| MigrateError::Other(e.to_string()))?;
+        let entry = zip
+            .by_index(i)
+            .map_err(|e| MigrateError::Other(e.to_string()))?;
         total_uncompressed = total_uncompressed.saturating_add(entry.size());
     }
     check_zip_safety_limits(zip.len(), total_uncompressed)?;
@@ -232,19 +248,26 @@ pub(crate) fn extract_zip(archive: &Path, dest: &Path) -> Result<()> {
             crate::jobs::check_cancelled()?;
             crate::jobs::report_progress(&format!("Extracting {i} of {count} files"));
         }
-        let mut entry = zip.by_index(i).map_err(|e| MigrateError::Other(e.to_string()))?;
-        let raw_name = entry.name().map_err(|e| MigrateError::Other(e.to_string()))?.into_owned();
+        let mut entry = zip
+            .by_index(i)
+            .map_err(|e| MigrateError::Other(e.to_string()))?;
+        let raw_name = entry
+            .name()
+            .map_err(|e| MigrateError::Other(e.to_string()))?
+            .into_owned();
         let name = raw_name.replace('/', std::path::MAIN_SEPARATOR_STR);
         let rel = Path::new(&name);
-        if rel.is_absolute() || rel.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+        if rel.is_absolute()
+            || rel
+                .components()
+                .any(|c| matches!(c, std::path::Component::ParentDir))
+        {
             return Err(MigrateError::Other(format!(
                 "unsafe ZIP entry path: {raw_name}"
             )));
         }
         let out = dest.join(rel);
-        if !crate::safety_io::normalized(&out)?
-            .starts_with(crate::safety_io::normalized(dest)?)
-        {
+        if !crate::safety_io::normalized(&out)?.starts_with(crate::safety_io::normalized(dest)?) {
             return Err(MigrateError::Other(format!(
                 "unsafe ZIP entry path: {raw_name}"
             )));
@@ -283,7 +306,11 @@ pub fn staged_xampp_root(work_root: &Path, version: &str) -> PathBuf {
 }
 
 /// Bytes to reserve for one staged XAMPP tree in disk estimates.
-pub fn estimated_staged_tree_bytes(work_root: &Path, version: &str, archive_path: Option<&Path>) -> u64 {
+pub fn estimated_staged_tree_bytes(
+    work_root: &Path,
+    version: &str,
+    archive_path: Option<&Path>,
+) -> u64 {
     const FALLBACK: u64 = 1024 * 1024 * 1024;
     let stage_parent = WorkspaceLayout::new(work_root.to_path_buf())
         .staged

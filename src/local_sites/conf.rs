@@ -47,7 +47,11 @@ pub fn apache_quoted_path(path: &str) -> Result<String> {
 /// interface, so such a folder is only served to this computer.
 fn directory_block(folder: &str, local_only: bool) -> Result<String> {
     let folder = apache_quoted_path(folder)?;
-    let require = if local_only { "Require local" } else { "Require all granted" };
+    let require = if local_only {
+        "Require local"
+    } else {
+        "Require all granted"
+    };
     Ok(format!(
         "    <Directory \"{folder}\">\n        Options Indexes FollowSymLinks Includes ExecCGI\n        \
          AllowOverride All\n        {require}\n    </Directory>\n"
@@ -106,7 +110,11 @@ pub fn sites_conf(
 
 /// `httpd.conf` with the include added at the end (once), or removed.
 pub fn with_include(httpd_conf: &str, present: bool) -> String {
-    let eol = if httpd_conf.contains("\r\n") { "\r\n" } else { "\n" };
+    let eol = if httpd_conf.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
     let mut out: String = httpd_conf
         .split_inclusive('\n')
         .filter(|l| {
@@ -131,13 +139,19 @@ pub fn http_port(httpd_conf: &str) -> Option<u16> {
 /// Whether some active `<VirtualHost>` in `text` answers on `port` (so it,
 /// not ours, is the default there).
 pub fn has_vhost_on(text: &str, port: u16) -> bool {
-    text.lines().map(str::trim).filter(|l| !l.starts_with('#')).any(|l| {
-        let lower = l.to_ascii_lowercase();
-        lower.starts_with("<virtualhost")
-            && lower[12..].trim_end_matches('>').split_whitespace().any(|addr| {
-                addr.rsplit(':').next().and_then(|p| p.parse::<u16>().ok()) == Some(port)
-            })
-    })
+    text.lines()
+        .map(str::trim)
+        .filter(|l| !l.starts_with('#'))
+        .any(|l| {
+            let lower = l.to_ascii_lowercase();
+            lower.starts_with("<virtualhost")
+                && lower[12..]
+                    .trim_end_matches('>')
+                    .split_whitespace()
+                    .any(|addr| {
+                        addr.rsplit(':').next().and_then(|p| p.parse::<u16>().ok()) == Some(port)
+                    })
+        })
 }
 
 #[cfg(test)]
@@ -148,7 +162,10 @@ mod tests {
     fn site(domain: &str, https: bool) -> Site {
         Site {
             domain: domain.into(),
-            folder: PathBuf::from(format!(r"D:\xampp\htdocs\{}", domain.split('.').next().unwrap())),
+            folder: PathBuf::from(format!(
+                r"D:\xampp\htdocs\{}",
+                domain.split('.').next().unwrap()
+            )),
             https,
             added_at: chrono::Utc::now(),
         }
@@ -156,23 +173,49 @@ mod tests {
 
     #[test]
     fn writes_localhost_first_then_each_site() {
-        let cert = CertFiles { crt: "C:/x/server.crt".into(), key: "C:/x/server.key".into() };
+        let cert = CertFiles {
+            crt: "C:/x/server.crt".into(),
+            key: "C:/x/server.key".into(),
+        };
         let text = sites_conf(
             &[site("mysite.test", true), site("other.test", false)],
-            &Ports { http: 80, https: Some(443) },
+            &Ports {
+                http: 80,
+                https: Some(443),
+            },
             Some(&cert),
             Path::new(r"D:\xampp\htdocs"),
             true,
         )
         .unwrap();
         let localhost = text.find("ServerName localhost").unwrap();
-        assert!(localhost < text.find("ServerName mysite.test").unwrap(), "default first");
+        assert!(
+            localhost < text.find("ServerName mysite.test").unwrap(),
+            "default first"
+        );
         assert!(text.contains("DocumentRoot \"D:/xampp/htdocs/mysite\""));
         assert!(text.contains("<VirtualHost *:443>\n    ServerName mysite.test"));
-        assert!(!text.contains("<VirtualHost *:443>\n    ServerName other.test"), "HTTP only");
-        assert_eq!(text.matches("SSLCertificateFile \"C:/x/server.crt\"").count(), 1);
+        assert!(
+            !text.contains("<VirtualHost *:443>\n    ServerName other.test"),
+            "HTTP only"
+        );
+        assert_eq!(
+            text.matches("SSLCertificateFile \"C:/x/server.crt\"")
+                .count(),
+            1
+        );
         assert_eq!(text.matches("Require all granted").count(), 3);
-        let no_default = sites_conf(&[site("a.test", false)], &Ports { http: 8183, https: None }, None, Path::new(r"D:\xampp\htdocs"), false).unwrap();
+        let no_default = sites_conf(
+            &[site("a.test", false)],
+            &Ports {
+                http: 8183,
+                https: None,
+            },
+            None,
+            Path::new(r"D:\xampp\htdocs"),
+            false,
+        )
+        .unwrap();
         assert!(!no_default.contains("localhost"));
         assert!(no_default.contains("<VirtualHost *:8183>"));
     }
@@ -181,11 +224,25 @@ mod tests {
     fn a_folder_outside_htdocs_is_served_to_this_computer_only() {
         let mut outside = site("tools.test", false);
         outside.folder = PathBuf::from(r"D:\xampp\projects\tools");
-        let ports = Ports { http: 80, https: None };
-        let text = sites_conf(&[site("shop.test", false), outside], &ports, None, Path::new(r"D:\xampp\htdocs"), false).unwrap();
+        let ports = Ports {
+            http: 80,
+            https: None,
+        };
+        let text = sites_conf(
+            &[site("shop.test", false), outside],
+            &ports,
+            None,
+            Path::new(r"D:\xampp\htdocs"),
+            false,
+        )
+        .unwrap();
         let tools = &text[text.find("ServerName tools.test").unwrap()..];
-        assert!(tools.contains("Require local") && !tools.contains("Require all granted"), "{text}");
-        let shop = &text[text.find("ServerName shop.test").unwrap()..text.find("ServerName tools.test").unwrap()];
+        assert!(
+            tools.contains("Require local") && !tools.contains("Require all granted"),
+            "{text}"
+        );
+        let shop = &text[text.find("ServerName shop.test").unwrap()
+            ..text.find("ServerName tools.test").unwrap()];
         assert!(shop.contains("Require all granted"), "{text}");
     }
 
@@ -203,13 +260,26 @@ mod tests {
         assert_eq!(http_port("#Listen 1\nListen 127.0.0.1:8183\n"), Some(8183));
         assert!(has_vhost_on("<VirtualHost *:80>\n</VirtualHost>\n", 80));
         assert!(has_vhost_on("<VirtualHost 127.0.0.1:80 [::1]:80>\n", 80));
-        assert!(!has_vhost_on("##<VirtualHost *:80>\n<VirtualHost *:443>\n", 80));
+        assert!(!has_vhost_on(
+            "##<VirtualHost *:80>\n<VirtualHost *:443>\n",
+            80
+        ));
     }
 
     #[test]
     fn rejects_paths_with_double_quotes() {
         let mut s = site("bad.test", false);
         s.folder = PathBuf::from(r#"D:\xampp\htdocs\bad"quote"#);
-        assert!(sites_conf(&[s], &Ports { http: 80, https: None }, None, Path::new(r"D:\xampp\htdocs"), false).is_err());
+        assert!(sites_conf(
+            &[s],
+            &Ports {
+                http: 80,
+                https: None
+            },
+            None,
+            Path::new(r"D:\xampp\htdocs"),
+            false
+        )
+        .is_err());
     }
 }

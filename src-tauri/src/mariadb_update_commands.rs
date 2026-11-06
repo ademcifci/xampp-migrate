@@ -6,7 +6,9 @@ use std::path::PathBuf;
 use tauri::{AppHandle, State};
 use xampp_toolbox::mariadb_update::{inventory, prepare, release, switch, tablespaces};
 
-use crate::commands::{component_allow_production_writes, explicit_xampp_root_setting, map_err, run_job};
+use crate::commands::{
+    component_allow_production_writes, explicit_xampp_root_setting, map_err, run_job,
+};
 use crate::state::AppState;
 
 /// The read-only check; never connects to the database.
@@ -14,9 +16,11 @@ use crate::state::AppState;
 pub async fn mariadb_check(state: State<'_, AppState>) -> Result<inventory::CheckReport, String> {
     let root = explicit_xampp_root_setting(&state)?;
     let work = state.work_root();
-    tauri::async_runtime::spawn_blocking(move || inventory::check(Some(&root), &work).map_err(|e| e.to_string()))
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        inventory::check(Some(&root), &work).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Which page to open on: an update in progress or waiting to be finalized,
@@ -29,7 +33,9 @@ pub async fn mariadb_status(state: State<'_, AppState>) -> Result<switch::Update
     // reason to fail: the app must still offer recovery.
     // A tablespace repair on its own names its install too (MDB F13): with
     // no saved folder it must still be found and offered.
-    let open_repair = xampp_toolbox::mariadb_update::tablespaces::open_repair(&work).ok().flatten();
+    let open_repair = xampp_toolbox::mariadb_update::tablespaces::open_repair(&work)
+        .ok()
+        .flatten();
     let root = match switch::load_journal(&work) {
         Ok(Some(j)) if j.is_open() => j.xampp_root,
         _ => match open_repair {
@@ -45,7 +51,10 @@ pub async fn mariadb_status(state: State<'_, AppState>) -> Result<switch::Update
 /// Supported long-term lines with their pins; online also asks mariadb.org
 /// for each line's newest release and refreshes the support dates.
 #[tauri::command]
-pub async fn mariadb_list_releases(state: State<'_, AppState>, online: bool) -> Result<release::ReleaseChoices, String> {
+pub async fn mariadb_list_releases(
+    state: State<'_, AppState>,
+    online: bool,
+) -> Result<release::ReleaseChoices, String> {
     let work = state.work_root();
     tauri::async_runtime::spawn_blocking(move || release::choices(&work, online).map_err(map_err))
         .await
@@ -55,7 +64,11 @@ pub async fn mariadb_list_releases(state: State<'_, AppState>, online: bool) -> 
 /// Downloads a release, checks both published SHA-256 values and pins it. The
 /// person confirmed in the app, so this always approves.
 #[tauri::command]
-pub async fn mariadb_pin_release(app: AppHandle, state: State<'_, AppState>, version: String) -> Result<release::PinReport, String> {
+pub async fn mariadb_pin_release(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    version: String,
+) -> Result<release::PinReport, String> {
     let work = state.work_root();
     let root = explicit_xampp_root_setting(&state)?;
     run_job(app, &state, move || {
@@ -69,7 +82,12 @@ pub async fn mariadb_pin_release(app: AppHandle, state: State<'_, AppState>, ver
 /// rehearses on a mariabackup copy. The install's files aren't changed.
 /// Cancellable.
 #[tauri::command]
-pub async fn mariadb_prepare(app: AppHandle, state: State<'_, AppState>, version: String, password: Option<String>) -> Result<prepare::PreparedMarker, String> {
+pub async fn mariadb_prepare(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    version: String,
+    password: Option<String>,
+) -> Result<prepare::PreparedMarker, String> {
     crate::commands::register_password(password.as_deref());
     let root = explicit_xampp_root_setting(&state)?;
     let work = state.work_root();
@@ -89,7 +107,10 @@ pub async fn mariadb_prepare(app: AppHandle, state: State<'_, AppState>, version
 
 /// A preparation's saved result, for the review after a restart.
 #[tauri::command]
-pub async fn mariadb_prepared(state: State<'_, AppState>, version: String) -> Result<Option<prepare::PreparedMarker>, String> {
+pub async fn mariadb_prepared(
+    state: State<'_, AppState>,
+    version: String,
+) -> Result<Option<prepare::PreparedMarker>, String> {
     let work = state.work_root();
     tauri::async_runtime::spawn_blocking(move || prepare::load_marker(&work, &version))
         .await
@@ -99,7 +120,10 @@ pub async fn mariadb_prepared(state: State<'_, AppState>, version: String) -> Re
 /// The folder a typed confirmation has to match: the open update's install,
 /// else the saved XAMPP folder.
 fn install_root(state: &AppState, work: &std::path::Path) -> Result<PathBuf, String> {
-    if let Some(j) = switch::load_journal(work).map_err(map_err)?.filter(switch::SwitchJournal::is_open) {
+    if let Some(j) = switch::load_journal(work)
+        .map_err(map_err)?
+        .filter(switch::SwitchJournal::is_open)
+    {
         return Ok(j.xampp_root);
     }
     explicit_xampp_root_setting(state)
@@ -147,7 +171,8 @@ pub async fn mariadb_tablespace_plan(
     crate::commands::register_password(password.as_deref());
     let root = explicit_xampp_root_setting(&state)?;
     run_job(app, &state, move || {
-        tablespaces::plan(Some(&root), password.as_deref().filter(|p| !p.is_empty())).map_err(map_err)
+        tablespaces::plan(Some(&root), password.as_deref().filter(|p| !p.is_empty()))
+            .map_err(map_err)
     })
     .await
 }
@@ -197,7 +222,14 @@ pub async fn mariadb_tablespace_recover(
     };
     let allow_writes = component_allow_production_writes(&state, &work, &typed_path, &root)?;
     run_job(app, &state, move || {
-        tablespaces::recover(Some(&root), &work, &typed_path, allow_writes, password.as_deref().filter(|p| !p.is_empty())).map_err(map_err)
+        tablespaces::recover(
+            Some(&root),
+            &work,
+            &typed_path,
+            allow_writes,
+            password.as_deref().filter(|p| !p.is_empty()),
+        )
+        .map_err(map_err)
     })
     .await
 }
@@ -217,7 +249,15 @@ pub async fn mariadb_rollback(
     let root = install_root(&state, &work)?;
     let allow_writes = component_allow_production_writes(&state, &work, &typed_path, &root)?;
     run_job(app, &state, move || {
-        switch::rollback(Some(&root), &work, &typed_path, allow_writes, dump_first, password.as_deref().filter(|p| !p.is_empty())).map_err(map_err)
+        switch::rollback(
+            Some(&root),
+            &work,
+            &typed_path,
+            allow_writes,
+            dump_first,
+            password.as_deref().filter(|p| !p.is_empty()),
+        )
+        .map_err(map_err)
     })
     .await
 }
@@ -238,10 +278,22 @@ pub async fn mariadb_finalize(
         None => return Err("there's no MariaDB update to finalize".into()),
     };
     let allowed = delete_old
-        && component_allow_production_writes(&state, &work, typed_path.as_deref().unwrap_or(""), &root)?;
+        && component_allow_production_writes(
+            &state,
+            &work,
+            typed_path.as_deref().unwrap_or(""),
+            &root,
+        )?;
     run_job(app, &state, move || {
-        switch::finalize(Some(&root), &work, delete_old, typed_path.as_deref(), allowed, discard_newer_writes.unwrap_or(false))
-            .map_err(map_err)
+        switch::finalize(
+            Some(&root),
+            &work,
+            delete_old,
+            typed_path.as_deref(),
+            allowed,
+            discard_newer_writes.unwrap_or(false),
+        )
+        .map_err(map_err)
     })
     .await
 }

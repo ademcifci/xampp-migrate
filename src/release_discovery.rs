@@ -151,7 +151,10 @@ pub fn pin_version(
     approve: bool,
     allow_without_feed_md5: bool,
 ) -> Result<PinReport> {
-    let _operation = crate::work_root_guard::assert_independent_work_root_access(work_root, "pin a XAMPP release")?;
+    let _operation = crate::work_root_guard::assert_independent_work_root_access(
+        work_root,
+        "pin a XAMPP release",
+    )?;
     let candidates = fetch_available_versions()?;
     let found = candidates
         .into_iter()
@@ -266,7 +269,11 @@ mod tests {
         let releases = parse_feed(SAMPLE_FEED).unwrap();
         let versions: Vec<_> = releases.iter().map(|r| r.version.as_str()).collect();
         // installer.exe and portable .7z entries must be filtered out.
-        assert_eq!(versions, vec!["8.2.12", "8.0.30"], "newest first, exe/7z excluded");
+        assert_eq!(
+            versions,
+            vec!["8.2.12", "8.0.30"],
+            "newest first, exe/7z excluded"
+        );
     }
 
     #[test]
@@ -278,13 +285,18 @@ mod tests {
             r.download_url,
             "https://downloads.sourceforge.net/project/xampp/XAMPP%20Windows/8.2.12/xampp-windows-x64-8.2.12-0-VS16.zip"
         );
-        assert_eq!(r.sourceforge_md5.as_deref(), Some("1ff00bb5ee8466b4bbb8cb1c4ca51dfa"));
+        assert_eq!(
+            r.sourceforge_md5.as_deref(),
+            Some("1ff00bb5ee8466b4bbb8cb1c4ca51dfa")
+        );
         assert_eq!(r.size_bytes, Some(255789365));
     }
 
     #[test]
     fn empty_feed_yields_empty_list() {
-        assert!(parse_feed("<rss><channel></channel></rss>").unwrap().is_empty());
+        assert!(parse_feed("<rss><channel></channel></rss>")
+            .unwrap()
+            .is_empty());
     }
 
     #[test]

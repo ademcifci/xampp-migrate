@@ -4,22 +4,12 @@ compile_error!("xampp-toolbox supports Windows only");
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use std::path::{Path, PathBuf};
 
+use xampp_toolbox::apache_smoke::apache_smoke_test;
 use xampp_toolbox::audit::{run_audit, write_audit_report};
 use xampp_toolbox::backup::{
     explicit_or_latest_backup, run_backup, BackupOptions, LatestBackupPolicy,
 };
-use xampp_toolbox::discover::{discover, is_probable_xampp, COMMON_ROOTS};
-use xampp_toolbox::phase::Phase;
-use xampp_toolbox::plan::MigrationPlan;
-use xampp_toolbox::apache_smoke::apache_smoke_test;
 use xampp_toolbox::config_pack::{build_config_package, ConfigPackageOptions};
-use xampp_toolbox::isolate::{run_isolate, run_validate};
-use xampp_toolbox::prepare::{run_prepare, PrepareOptions};
-use xampp_toolbox::stage::{staged_xampp_root, run_stage, StageOptions};
-use xampp_toolbox::test_db::{
-    import_backup_sql, init_test_database, start_test_database, stop_test_database,
-};
-use xampp_toolbox::verify::verify_backup;
 use xampp_toolbox::cutover::{
     build_plan, execute_cutover, run_backup_services, run_gates, CutoverOptions,
 };
@@ -28,9 +18,19 @@ use xampp_toolbox::cutover_wizard::{
     production_writes_allowed, run_step_with_options, start_session, write_default_profile,
     RunStepOptions, WizardContext,
 };
+use xampp_toolbox::discover::{discover, is_probable_xampp, COMMON_ROOTS};
+use xampp_toolbox::isolate::{run_isolate, run_validate};
+use xampp_toolbox::phase::Phase;
+use xampp_toolbox::plan::MigrationPlan;
+use xampp_toolbox::prepare::{run_prepare, PrepareOptions};
 use xampp_toolbox::rehearse::{run_rehearsal, RehearseOptions};
 use xampp_toolbox::release::load_known_releases;
 use xampp_toolbox::release_discovery::{fetch_available_versions, pin_version};
+use xampp_toolbox::stage::{run_stage, staged_xampp_root, StageOptions};
+use xampp_toolbox::test_db::{
+    import_backup_sql, init_test_database, start_test_database, stop_test_database,
+};
+use xampp_toolbox::verify::verify_backup;
 use xampp_toolbox::wordpress::{blocked_from_plan, scan_wordpress_sites};
 use xampp_toolbox::wordpress_rollout::{
     configure_site_db, load_catalog, prepare_rollout_http, rollout_readiness,
@@ -460,69 +460,117 @@ enum PhpMyAdminCommands {
     /// Verify an archived release as a comparison baseline, never an update pin
     Baseline {
         version: String,
-        #[arg(long)] offline: bool,
+        #[arg(long)]
+        offline: bool,
     },
     /// Render a prepared release's login page/assets on isolated Apache (no database credentials)
     WebCheck {
         version: String,
-        #[arg(long, default_value_t = 8189)] port: u16,
+        #[arg(long, default_value_t = 8189)]
+        port: u16,
     },
     /// Check configuration-storage SELECT access (optional root password via XAMPP_TOOLBOX_DB_PASSWORD)
     StorageCheck { version: String },
     /// Grant storage access or resume its pending repair (root password via XAMPP_TOOLBOX_DB_PASSWORD)
     StorageRepair {
         version: String,
-        #[arg(long)] approve: bool,
-        #[arg(long)] confirm_root: String,
+        #[arg(long)]
+        approve: bool,
+        #[arg(long)]
+        confirm_root: String,
         /// Also approve stopping MariaDB, backing up data and repairing mysql.db offline
-        #[arg(long)] allow_offline_repair: bool,
+        #[arg(long)]
+        allow_offline_repair: bool,
     },
     /// Read the storage repair record without connecting to MariaDB; uses its recorded install when --xampp-root is absent
     StorageStatus,
     /// Create only missing storage tables from the pinned release (never ALTER or GRANT)
-    CreateMissingTables { version: String, #[arg(long)] approve: bool, #[arg(long)] confirm_root: String },
+    CreateMissingTables {
+        version: String,
+        #[arg(long)]
+        approve: bool,
+        #[arg(long)]
+        confirm_root: String,
+    },
     /// End an interrupted or failed storage repair without repairing: put the
     /// verified backup back, start MariaDB (root password via XAMPP_TOOLBOX_DB_PASSWORD)
-    StorageRecover { #[arg(long)] approve: bool, #[arg(long)] confirm_root: String },
+    StorageRecover {
+        #[arg(long)]
+        approve: bool,
+        #[arg(long)]
+        confirm_root: String,
+    },
     /// Validate preserved configuration, storage and login before switching
     Validate {
         version: String,
-        #[arg(long, default_value_t = 8189)] port: u16,
-        #[arg(long)] allow_skipped_login: bool,
-        #[arg(long)] acknowledge_schema_change: bool,
+        #[arg(long, default_value_t = 8189)]
+        port: u16,
+        #[arg(long)]
+        allow_skipped_login: bool,
+        #[arg(long)]
+        acknowledge_schema_change: bool,
     },
     /// Install an exactly validated preparation (no service restart)
     Switch {
         version: String,
-        #[arg(long)] approve: bool,
-        #[arg(long)] confirm_root: String,
-        #[arg(long)] no_auto_rollback: bool,
+        #[arg(long)]
+        approve: bool,
+        #[arg(long)]
+        confirm_root: String,
+        #[arg(long)]
+        no_auto_rollback: bool,
     },
     /// Restore the previous copy, including recovery after an interrupted rename
-    Rollback { #[arg(long)] approve: bool, #[arg(long)] confirm_root: String },
+    Rollback {
+        #[arg(long)]
+        approve: bool,
+        #[arg(long)]
+        confirm_root: String,
+    },
     /// Recover an interrupted update by restoring the previous copy
-    Recover { #[arg(long)] approve: bool, #[arg(long)] confirm_root: String },
+    Recover {
+        #[arg(long)]
+        approve: bool,
+        #[arg(long)]
+        confirm_root: String,
+    },
     /// Archive a finished update; deleting the retained copy requires write approval
-    Finalize { #[arg(long)] delete_old: bool, #[arg(long)] approve: bool, #[arg(long)] confirm_root: Option<String> },
+    Finalize {
+        #[arg(long)]
+        delete_old: bool,
+        #[arg(long)]
+        approve: bool,
+        #[arg(long)]
+        confirm_root: Option<String>,
+    },
     /// Show recovery state and preparations whose validation is still current
     Status,
     /// Create a credential-free test instance from copied programs and verified original phpMyAdmin
     TestInstanceCreate {
         destination: PathBuf,
-        #[arg(long, default_value_t = 8088)] port: u16,
-        #[arg(long, default_value_t = 3307)] db_port: u16,
+        #[arg(long, default_value_t = 8088)]
+        port: u16,
+        #[arg(long, default_value_t = 3307)]
+        db_port: u16,
     },
     /// Prepare files for review in the work folder; runtime validation is still required
     Prepare {
         version: String,
-        #[arg(long)] offline: bool,
-        #[arg(long, value_enum)] fix: Vec<PhpMyAdminFix>,
-        #[arg(long)] allow_unsupported_php: bool,
+        #[arg(long)]
+        offline: bool,
+        #[arg(long, value_enum)]
+        fix: Vec<PhpMyAdminFix>,
+        #[arg(long)]
+        allow_unsupported_php: bool,
     },
 }
 
 #[derive(Clone, clap::ValueEnum)]
-enum PhpMyAdminFix { CookieSecret, CookieAuth, RetiredSettings }
+enum PhpMyAdminFix {
+    CookieSecret,
+    CookieAuth,
+    RetiredSettings,
+}
 
 #[derive(Subcommand)]
 enum PhpMyAdminReleaseCommands {
@@ -533,7 +581,8 @@ enum PhpMyAdminReleaseCommands {
     /// Verify the archive against both published hashes; --approve records trust
     Pin {
         version: String,
-        #[arg(long)] approve: bool,
+        #[arg(long)]
+        approve: bool,
     },
 }
 
@@ -856,13 +905,20 @@ fn main() -> anyhow::Result<()> {
     let cli = Cli::from_arg_matches(&matches)?;
     let work_root = cli.resolved_work_root();
     let log = xampp_toolbox::diagnostics::init(&work_root, "cli");
-    if let Some(error) = log.error { eprintln!("Diagnostic logging unavailable: {error}"); }
+    if let Some(error) = log.error {
+        eprintln!("Diagnostic logging unavailable: {error}");
+    }
     let mut command = matches.subcommand();
     let mut names = Vec::new();
-    while let Some((name, args)) = command { names.push(name); command = args.subcommand(); }
+    while let Some((name, args)) = command {
+        names.push(name);
+        command = args.subcommand();
+    }
     let operation = names.last().map(|s| s.as_ref()).unwrap_or("cli");
     xampp_toolbox::diagnostics::record("command_started", "cli", operation);
-    let result = xampp_toolbox::jobs::with_job(xampp_toolbox::jobs::console_job(), || run_cli(cli, work_root));
+    let result = xampp_toolbox::jobs::with_job(xampp_toolbox::jobs::console_job(), || {
+        run_cli(cli, work_root)
+    });
     match &result {
         Ok(_) => xampp_toolbox::diagnostics::record("completed", "cli", "Command completed"),
         Err(error) => xampp_toolbox::diagnostics::record("failed", "cli", &format!("{error:#}")),
@@ -876,7 +932,11 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
     match cli.command {
         Commands::Phases => {
             for phase in Phase::all() {
-                let flag = if phase.is_destructive() { "destructive" } else { "safe" };
+                let flag = if phase.is_destructive() {
+                    "destructive"
+                } else {
+                    "safe"
+                };
                 println!("{:<16} {}", phase.label(), flag);
             }
         }
@@ -892,7 +952,12 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
             let path = write_audit_report(&report, &work_root)?;
             println!("Audit report: {}", path.display());
             for f in &report.findings {
-                println!("[{}] {} — {}", severity_label(&f.severity), f.area, f.message);
+                println!(
+                    "[{}] {} — {}",
+                    severity_label(&f.severity),
+                    f.area,
+                    f.message
+                );
             }
             if !report.workflow.blockers.is_empty() {
                 eprintln!("Blockers: {}", report.workflow.blockers.join("; "));
@@ -904,7 +969,10 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
             let plan = MigrationPlan::from_install(&install, &work_root);
             let path = plan.save(&work_root)?;
             println!("Migration plan: {}", path.display());
-            println!("Next recommended phase: {}", plan.next_recommended_phase().label());
+            println!(
+                "Next recommended phase: {}",
+                plan.next_recommended_phase().label()
+            );
         }
         Commands::Backup {
             skip_file_copy,
@@ -929,7 +997,10 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
             println!("Summary: {}", manifest.summary_label());
             let failed = manifest.databases.iter().filter(|d| !d.success).count();
             if failed > 0 {
-                eprintln!("{} database export(s) failed — see database-failures.json", failed);
+                eprintln!(
+                    "{} database export(s) failed — see database-failures.json",
+                    failed
+                );
                 if !allow_partial {
                     eprintln!(
                         "latest-backup.json was not updated; fix the failed exports or pass --allow-partial"
@@ -939,8 +1010,12 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
             }
         }
         Commands::Verify { backup_path } => {
-            let dir = explicit_or_latest_backup(backup_path, &work_root, LatestBackupPolicy::PreferPointer)?
-                .ok_or_else(|| anyhow::anyhow!("no backup folder; pass --backup-path"))?;
+            let dir = explicit_or_latest_backup(
+                backup_path,
+                &work_root,
+                LatestBackupPolicy::PreferPointer,
+            )?
+            .ok_or_else(|| anyhow::anyhow!("no backup folder; pass --backup-path"))?;
             let report = verify_backup(&dir);
             println!("{}", serde_json::to_string_pretty(&report)?);
             if !report.errors.is_empty() {
@@ -990,14 +1065,16 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
             println!("Prepare report: {}", report.report_path.display());
             println!(
                 "Ready for planning: {}; ready for cutover: {}",
-                report.ready_for_planning,
-                report.ready_for_cutover
+                report.ready_for_planning, report.ready_for_cutover
             );
             for w in &report.warnings {
                 eprintln!("warning: {}", w);
             }
             if !report.ready_for_planning {
-                diagnostic_exit(2, "Preparation is not ready for planning; inspect its report");
+                diagnostic_exit(
+                    2,
+                    "Preparation is not ready for planning; inspect its report",
+                );
             }
         }
         Commands::ConfigPackage {
@@ -1055,15 +1132,15 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                     staged_version,
                     backup_path,
                 } => {
-                    let dir = explicit_or_latest_backup(backup_path, &work_root, LatestBackupPolicy::PreferPointer)?
-                        .ok_or_else(|| anyhow::anyhow!("no backup folder; pass --backup-path"))?;
-                    let pw = std::env::var("XAMPP_TOOLBOX_DB_PASSWORD").ok();
-                    let names = import_backup_sql(
+                    let dir = explicit_or_latest_backup(
+                        backup_path,
                         &work_root,
-                        &staged_version,
-                        &dir,
-                        pw.as_deref(),
-                    )?;
+                        LatestBackupPolicy::PreferPointer,
+                    )?
+                    .ok_or_else(|| anyhow::anyhow!("no backup folder; pass --backup-path"))?;
+                    let pw = std::env::var("XAMPP_TOOLBOX_DB_PASSWORD").ok();
+                    let names =
+                        import_backup_sql(&work_root, &staged_version, &dir, pw.as_deref())?;
                     println!("Imported {} database(s): {}", names.len(), names.join(", "));
                 }
                 TestCommands::ApacheSmoke { staged_version } => {
@@ -1076,104 +1153,86 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                 }
             }
         }
-        Commands::Wordpress { command } => {
-            match command {
-                WordpressCommands::Scan {
-                    staged_version,
-                    live,
-                    blocked_database,
-                } => {
-                    let htdocs = if live {
-                        discover(cli.xampp_root.as_deref())?.htdocs
-                    } else {
-                        staged_xampp_root(&work_root, &staged_version).join("htdocs")
-                    };
-                    let blocked = if blocked_database.is_empty() {
-                        blocked_from_plan(&work_root)
-                    } else {
-                        blocked_database
-                    };
-                    let report = scan_wordpress_sites(&htdocs, &work_root, &blocked)?;
-                    println!("WordPress scan: {}", report.report_path.display());
-                    println!("{} site(s) found", report.sites.len());
-                    for site in &report.sites {
-                        println!(
-                            "{} — {:?} — {}",
-                            site.site_folder,
-                            site.status,
-                            site.reason
-                        );
-                    }
+        Commands::Wordpress { command } => match command {
+            WordpressCommands::Scan {
+                staged_version,
+                live,
+                blocked_database,
+            } => {
+                let htdocs = if live {
+                    discover(cli.xampp_root.as_deref())?.htdocs
+                } else {
+                    staged_xampp_root(&work_root, &staged_version).join("htdocs")
+                };
+                let blocked = if blocked_database.is_empty() {
+                    blocked_from_plan(&work_root)
+                } else {
+                    blocked_database
+                };
+                let report = scan_wordpress_sites(&htdocs, &work_root, &blocked)?;
+                println!("WordPress scan: {}", report.report_path.display());
+                println!("{} site(s) found", report.sites.len());
+                for site in &report.sites {
+                    println!("{} — {:?} — {}", site.site_folder, site.status, site.reason);
                 }
-                WordpressCommands::Readiness {
-                    staged_version,
-                    site,
-                } => {
-                    let pw = std::env::var("XAMPP_TOOLBOX_DB_PASSWORD").ok();
-                    let rows = rollout_readiness(
-                        &work_root,
-                        &staged_version,
-                        site.as_deref(),
-                        pw.as_deref(),
-                    )?;
-                    for row in &rows {
-                        println!(
-                            "{} — {:?} — db={} tables={}",
-                            row.site,
-                            row.state,
-                            row.db_exists,
-                            row.base_tables
-                        );
-                    }
-                }
-                WordpressCommands::ConfigureDb {
-                    site,
-                    staged_version,
-                    approve,
-                } => {
-                    let pw = std::env::var("XAMPP_TOOLBOX_DB_PASSWORD").ok();
-                    let report = configure_site_db(
-                        &work_root,
-                        &staged_version,
-                        &site,
-                        approve,
-                        pw.as_deref(),
-                    )?;
-                    println!("Report: {}", report.report_dir.display());
-                    if report.preview {
-                        println!("PREVIEW only — rerun with --approve to apply");
-                    }
-                }
-                WordpressCommands::PrepareHttp {
-                    site,
-                    staged_version,
-                    approve,
-                } => {
-                    let report =
-                        prepare_rollout_http(&work_root, &staged_version, &site, approve)?;
-                    println!("URL: {}", report.url);
-                    println!("Report: {}", report.report_dir.display());
-                    if !approve {
-                        println!("PREVIEW only — rerun with --approve to apply");
-                    }
-                }
-                WordpressCommands::InitCatalog => {
-                    let catalog = load_catalog(&work_root)?;
-                    xampp_toolbox::wordpress_rollout::save_catalog(&work_root, &catalog)?;
+            }
+            WordpressCommands::Readiness {
+                staged_version,
+                site,
+            } => {
+                let pw = std::env::var("XAMPP_TOOLBOX_DB_PASSWORD").ok();
+                let rows =
+                    rollout_readiness(&work_root, &staged_version, site.as_deref(), pw.as_deref())?;
+                for row in &rows {
                     println!(
-                        "Wrote {}",
-                        work_root.join("wordpress-rollout-catalog.json").display()
+                        "{} — {:?} — db={} tables={}",
+                        row.site, row.state, row.db_exists, row.base_tables
                     );
                 }
             }
-        }
+            WordpressCommands::ConfigureDb {
+                site,
+                staged_version,
+                approve,
+            } => {
+                let pw = std::env::var("XAMPP_TOOLBOX_DB_PASSWORD").ok();
+                let report =
+                    configure_site_db(&work_root, &staged_version, &site, approve, pw.as_deref())?;
+                println!("Report: {}", report.report_dir.display());
+                if report.preview {
+                    println!("PREVIEW only — rerun with --approve to apply");
+                }
+            }
+            WordpressCommands::PrepareHttp {
+                site,
+                staged_version,
+                approve,
+            } => {
+                let report = prepare_rollout_http(&work_root, &staged_version, &site, approve)?;
+                println!("URL: {}", report.url);
+                println!("Report: {}", report.report_dir.display());
+                if !approve {
+                    println!("PREVIEW only — rerun with --approve to apply");
+                }
+            }
+            WordpressCommands::InitCatalog => {
+                let catalog = load_catalog(&work_root)?;
+                xampp_toolbox::wordpress_rollout::save_catalog(&work_root, &catalog)?;
+                println!(
+                    "Wrote {}",
+                    work_root.join("wordpress-rollout-catalog.json").display()
+                );
+            }
+        },
         Commands::Cutover { command } => {
             let explicit_root = cli.xampp_root.clone();
             let production = cli
                 .xampp_root
                 .or_else(|| discover(None).ok().map(|i| i.root))
                 .ok_or_else(|| anyhow::anyhow!("pass --xampp-root"))?;
-            let opts = |staged_version: String, rollback_root: Option<PathBuf>| -> anyhow::Result<CutoverOptions> {
+            let opts = |staged_version: String,
+                        rollback_root: Option<PathBuf>|
+             -> anyhow::Result<CutoverOptions> {
                 Ok(CutoverOptions {
                     work_root: work_root.clone(),
                     production_root: production.clone(),
@@ -1271,8 +1330,11 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                             }
                         }
                         WizardCommands::Status => {
-                            let session = xampp_toolbox::cutover_wizard::session_status(&work_root)?
-                                .ok_or_else(|| anyhow::anyhow!("no session; run cutover wizard start"))?;
+                            let session =
+                                xampp_toolbox::cutover_wizard::session_status(&work_root)?
+                                    .ok_or_else(|| {
+                                        anyhow::anyhow!("no session; run cutover wizard start")
+                                    })?;
                             println!("{}", serde_json::to_string_pretty(&session)?);
                         }
                         WizardCommands::WriteProfile => {
@@ -1327,7 +1389,8 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                             println!("{}", serde_json::to_string_pretty(&session)?);
                         }
                         WizardCommands::LockStatus => {
-                            let rows = xampp_toolbox::work_root_guard::work_root_lock_status(&work_root);
+                            let rows =
+                                xampp_toolbox::work_root_guard::work_root_lock_status(&work_root);
                             println!("{}", serde_json::to_string_pretty(&rows)?);
                         }
                         WizardCommands::BreakLock { lock_file } => {
@@ -1364,7 +1427,8 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                     println!("{}", serde_json::to_string_pretty(&status)?);
                 }
                 RecoveryCopyCommands::Export { databases } => {
-                    let report = recovery_copy::export(&work_root, &databases, password.as_deref())?;
+                    let report =
+                        recovery_copy::export(&work_root, &databases, password.as_deref())?;
                     println!("{}", serde_json::to_string_pretty(&report)?);
                 }
                 RecoveryCopyCommands::Stop => {
@@ -1379,19 +1443,35 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
         }
         Commands::MariaDb { command } => match command {
             MariaDbCommands::Check => {
-                let report = xampp_toolbox::mariadb_update::inventory::check(cli.xampp_root.as_deref(), &work_root)?;
+                let report = xampp_toolbox::mariadb_update::inventory::check(
+                    cli.xampp_root.as_deref(),
+                    &work_root,
+                )?;
                 println!("{}", serde_json::to_string_pretty(&report)?);
-                if !report.update_supported { diagnostic_exit(2, "MariaDB check has blockers; inspect its findings"); }
+                if !report.update_supported {
+                    diagnostic_exit(2, "MariaDB check has blockers; inspect its findings");
+                }
             }
-            MariaDbCommands::Release { command: MariaDbReleaseCommands::List { online } } => {
+            MariaDbCommands::Release {
+                command: MariaDbReleaseCommands::List { online },
+            } => {
                 let choices = xampp_toolbox::mariadb_update::release::choices(&work_root, online)?;
                 println!("{}", serde_json::to_string_pretty(&choices)?);
             }
-            MariaDbCommands::Release { command: MariaDbReleaseCommands::Pin { version, approve } } => {
-                if let Some(root) = cli.xampp_root.as_deref() { xampp_toolbox::safety_io::separate(root, &work_root)?; }
-                let report = xampp_toolbox::mariadb_update::release::pin(&work_root, &version, approve)?;
+            MariaDbCommands::Release {
+                command: MariaDbReleaseCommands::Pin { version, approve },
+            } => {
+                if let Some(root) = cli.xampp_root.as_deref() {
+                    xampp_toolbox::safety_io::separate(root, &work_root)?;
+                }
+                let report =
+                    xampp_toolbox::mariadb_update::release::pin(&work_root, &version, approve)?;
                 println!("MariaDB {}: {}", report.version, report.zip_name);
-                println!("Download: {} ({} bytes)", report.archive_path.display(), report.archive_bytes);
+                println!(
+                    "Download: {} ({} bytes)",
+                    report.archive_path.display(),
+                    report.archive_bytes
+                );
                 println!("SHA-256 {} matches both published hashes", report.sha256);
                 if report.pinned {
                     println!("Pinned in known-mariadb-releases.json");
@@ -1400,27 +1480,44 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                 }
             }
             MariaDbCommands::Download { version } => {
-                if let Some(root) = cli.xampp_root.as_deref() { xampp_toolbox::safety_io::separate(root, &work_root)?; }
+                if let Some(root) = cli.xampp_root.as_deref() {
+                    xampp_toolbox::safety_io::separate(root, &work_root)?;
+                }
                 let release = xampp_toolbox::mariadb_update::release::find_pinned(&work_root, &version).ok_or_else(|| {
                     anyhow::anyhow!("no pinned MariaDB release matches {version}; pin one first with `mariadb release pin {version} --approve`")
                 })?;
-                let dir = xampp_toolbox::mariadb_update::release::download_and_extract(&work_root, &release)?;
+                let dir = xampp_toolbox::mariadb_update::release::download_and_extract(
+                    &work_root, &release,
+                )?;
                 println!("MariaDB {} extracted to {}", release.version, dir.display());
             }
-            MariaDbCommands::Prepare { version, rehearsal_port, keep_rehearsal } => {
+            MariaDbCommands::Prepare {
+                version,
+                rehearsal_port,
+                keep_rehearsal,
+            } => {
                 let password = std::env::var("XAMPP_TOOLBOX_DB_PASSWORD").ok();
-                let marker = xampp_toolbox::mariadb_update::prepare::prepare(&xampp_toolbox::mariadb_update::prepare::PrepareOptions {
-                    xampp_root: cli.xampp_root.as_deref(),
-                    work_root: &work_root,
-                    version: &version,
-                    rehearsal_port,
-                    keep_rehearsal,
-                    root_password: password.as_deref(),
-                })?;
+                let marker = xampp_toolbox::mariadb_update::prepare::prepare(
+                    &xampp_toolbox::mariadb_update::prepare::PrepareOptions {
+                        xampp_root: cli.xampp_root.as_deref(),
+                        work_root: &work_root,
+                        version: &version,
+                        rehearsal_port,
+                        keep_rehearsal,
+                        root_password: password.as_deref(),
+                    },
+                )?;
                 println!("{}", serde_json::to_string_pretty(&marker)?);
-                if !marker.ready { diagnostic_exit(2, "MariaDB preparation has blockers; inspect its findings"); }
+                if !marker.ready {
+                    diagnostic_exit(2, "MariaDB preparation has blockers; inspect its findings");
+                }
             }
-            MariaDbCommands::Switch { version, approve, confirm_root, no_auto_rollback } => {
+            MariaDbCommands::Switch {
+                version,
+                approve,
+                confirm_root,
+                no_auto_rollback,
+            } => {
                 use xampp_toolbox::mariadb_update::switch;
                 if !approve {
                     anyhow::bail!("switching MariaDB stops the database and changes the install; re-run with --approve");
@@ -1450,14 +1547,25 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                     }
                 }
             }
-            MariaDbCommands::Rollback { approve, confirm_root, dump_first } => {
+            MariaDbCommands::Rollback {
+                approve,
+                confirm_root,
+                dump_first,
+            } => {
                 if !approve {
                     anyhow::bail!("rolling back loses everything written since the switch; re-run with --approve");
                 }
                 let root = xampp_toolbox::mariadb_update::resolve_root(cli.xampp_root.as_deref())?;
                 xampp_toolbox::component_swap::confirm_typed_root(&confirm_root, &root)?;
                 let password = std::env::var("XAMPP_TOOLBOX_DB_PASSWORD").ok();
-                let report = xampp_toolbox::mariadb_update::switch::rollback(Some(&root), &work_root, &confirm_root, production_writes_allowed(approve), dump_first, password.as_deref())?;
+                let report = xampp_toolbox::mariadb_update::switch::rollback(
+                    Some(&root),
+                    &work_root,
+                    &confirm_root,
+                    production_writes_allowed(approve),
+                    dump_first,
+                    password.as_deref(),
+                )?;
                 println!("{}", serde_json::to_string_pretty(&report)?);
                 match (&report.dump, &report.dump_for_old_version, &report.no_dump_reason) {
                     (Some(full), Some(old), _) => println!(
@@ -1469,7 +1577,12 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                     (None, _, None) => println!("No dump was made."),
                 }
             }
-            MariaDbCommands::Finalize { delete_old, confirm_root, approve, discard_newer_writes } => {
+            MariaDbCommands::Finalize {
+                delete_old,
+                confirm_root,
+                approve,
+                discard_newer_writes,
+            } => {
                 let root = xampp_toolbox::mariadb_update::resolve_root(cli.xampp_root.as_deref())?;
                 if delete_old {
                     let typed = confirm_root.as_deref().ok_or_else(|| anyhow::anyhow!("deleting the previous MariaDB ends the rollback window; pass --confirm-root <folder>. Users and grants stay in the SQL backup under backups\\ (including mysql), not in the deleted folder"))?;
@@ -1486,28 +1599,49 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                 println!("{}", serde_json::to_string_pretty(&report)?);
             }
             MariaDbCommands::Status => {
-                let status = xampp_toolbox::mariadb_update::switch::status(cli.xampp_root.as_deref(), &work_root);
+                let status = xampp_toolbox::mariadb_update::switch::status(
+                    cli.xampp_root.as_deref(),
+                    &work_root,
+                );
                 println!("{}", serde_json::to_string_pretty(&status)?);
             }
-            MariaDbCommands::RecoverTablespaces { approve, confirm_root } => {
+            MariaDbCommands::RecoverTablespaces {
+                approve,
+                confirm_root,
+            } => {
                 anyhow::ensure!(approve, "recovering the tablespace repair may stop and start MariaDB; re-run with --approve");
                 let root = xampp_toolbox::mariadb_update::resolve_root(cli.xampp_root.as_deref())?;
                 xampp_toolbox::component_swap::confirm_typed_root(&confirm_root, &root)?;
                 let password = std::env::var("XAMPP_TOOLBOX_DB_PASSWORD").ok();
-                let report = xampp_toolbox::mariadb_update::tablespaces::recover(Some(&root), &work_root, &confirm_root, production_writes_allowed(approve), password.as_deref())?;
+                let report = xampp_toolbox::mariadb_update::tablespaces::recover(
+                    Some(&root),
+                    &work_root,
+                    &confirm_root,
+                    production_writes_allowed(approve),
+                    password.as_deref(),
+                )?;
                 println!("{}", serde_json::to_string_pretty(&report)?);
                 println!("{}", report.message);
             }
-            MariaDbCommands::RepairTablespaces { approve, confirm_root } => {
+            MariaDbCommands::RepairTablespaces {
+                approve,
+                confirm_root,
+            } => {
                 use xampp_toolbox::mariadb_update::tablespaces;
                 let password = std::env::var("XAMPP_TOOLBOX_DB_PASSWORD").ok();
                 let plan = tablespaces::plan(cli.xampp_root.as_deref(), password.as_deref())?;
                 if plan.files.is_empty() {
-                    println!("No InnoDB files share a tablespace ID in {}.", plan.xampp_root.join("mysql").join("data").display());
+                    println!(
+                        "No InnoDB files share a tablespace ID in {}.",
+                        plan.xampp_root.join("mysql").join("data").display()
+                    );
                     return Ok(());
                 }
                 for f in &plan.files {
-                    println!("{} (ID {}): {:?}. {}", f.file, f.space_id, f.action, f.reason);
+                    println!(
+                        "{} (ID {}): {:?}. {}",
+                        f.file, f.space_id, f.action, f.reason
+                    );
                 }
                 if !approve {
                     if plan.has_work() {
@@ -1532,144 +1666,350 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
             }
             MariaDbCommands::TestInstance { command } => {
                 use xampp_toolbox::mariadb_update::control::{DbControl, InstanceMariaDb};
-                let root = cli.xampp_root.clone().ok_or_else(|| anyhow::anyhow!("pass --xampp-root <test instance folder>"))?;
-                let mut db = InstanceMariaDb::for_root(&root)
-                    .ok_or_else(|| anyhow::anyhow!("{} isn't a test instance with a MariaDB", root.display()))?;
+                let root = cli
+                    .xampp_root
+                    .clone()
+                    .ok_or_else(|| anyhow::anyhow!("pass --xampp-root <test instance folder>"))?;
+                let mut db = InstanceMariaDb::for_root(&root).ok_or_else(|| {
+                    anyhow::anyhow!("{} isn't a test instance with a MariaDB", root.display())
+                })?;
                 db.root_password = std::env::var("XAMPP_TOOLBOX_DB_PASSWORD").ok();
                 match command {
                     MariaDbTestInstanceCommands::Start => db.start()?,
                     MariaDbTestInstanceCommands::Stop => db.stop()?,
                 }
-                println!("{}: {}", if matches!(command, MariaDbTestInstanceCommands::Start) { "Started" } else { "Stopped" }, db.describe());
+                println!(
+                    "{}: {}",
+                    if matches!(command, MariaDbTestInstanceCommands::Start) {
+                        "Started"
+                    } else {
+                        "Stopped"
+                    },
+                    db.describe()
+                );
             }
         },
         Commands::PhpMyAdmin { command } => match command {
             PhpMyAdminCommands::Check => {
-                let report = xampp_toolbox::phpmyadmin_update::inventory::check(cli.xampp_root.as_deref(), &work_root)?;
+                let report = xampp_toolbox::phpmyadmin_update::inventory::check(
+                    cli.xampp_root.as_deref(),
+                    &work_root,
+                )?;
                 println!("{}", serde_json::to_string_pretty(&report)?);
-                if !report.configuration_supported { diagnostic_exit(2, "phpMyAdmin configuration has blockers; inspect its findings"); }
+                if !report.configuration_supported {
+                    diagnostic_exit(
+                        2,
+                        "phpMyAdmin configuration has blockers; inspect its findings",
+                    );
+                }
             }
-            PhpMyAdminCommands::Release { command: PhpMyAdminReleaseCommands::List { online } } => {
-                let releases = xampp_toolbox::phpmyadmin_update::release::choices(&work_root, online)?;
+            PhpMyAdminCommands::Release {
+                command: PhpMyAdminReleaseCommands::List { online },
+            } => {
+                let releases =
+                    xampp_toolbox::phpmyadmin_update::release::choices(&work_root, online)?;
                 println!("{}", serde_json::to_string_pretty(&releases)?);
             }
-            PhpMyAdminCommands::Release { command: PhpMyAdminReleaseCommands::Pin { version, approve } } => {
-                if let Some(root) = cli.xampp_root.as_deref() { xampp_toolbox::safety_io::separate(root, &work_root)?; }
-                let report = xampp_toolbox::phpmyadmin_update::artifact::pin(&work_root, &version, approve)?;
+            PhpMyAdminCommands::Release {
+                command: PhpMyAdminReleaseCommands::Pin { version, approve },
+            } => {
+                if let Some(root) = cli.xampp_root.as_deref() {
+                    xampp_toolbox::safety_io::separate(root, &work_root)?;
+                }
+                let report =
+                    xampp_toolbox::phpmyadmin_update::artifact::pin(&work_root, &version, approve)?;
                 println!("{}", serde_json::to_string_pretty(&report)?);
             }
             PhpMyAdminCommands::Download { version } => {
-                if let Some(root) = cli.xampp_root.as_deref() { xampp_toolbox::safety_io::separate(root, &work_root)?; }
-                let report = xampp_toolbox::phpmyadmin_update::artifact::download(&work_root, &version)?;
+                if let Some(root) = cli.xampp_root.as_deref() {
+                    xampp_toolbox::safety_io::separate(root, &work_root)?;
+                }
+                let report =
+                    xampp_toolbox::phpmyadmin_update::artifact::download(&work_root, &version)?;
                 println!("{}", serde_json::to_string_pretty(&report)?);
             }
             PhpMyAdminCommands::Baseline { version, offline } => {
-                if let Some(root) = cli.xampp_root.as_deref() { xampp_toolbox::safety_io::separate(root, &work_root)?; }
-                let report = xampp_toolbox::phpmyadmin_update::artifact::baseline(&work_root, &version, offline)?;
+                if let Some(root) = cli.xampp_root.as_deref() {
+                    xampp_toolbox::safety_io::separate(root, &work_root)?;
+                }
+                let report = xampp_toolbox::phpmyadmin_update::artifact::baseline(
+                    &work_root, &version, offline,
+                )?;
                 println!("{}", serde_json::to_string_pretty(&report)?);
             }
             PhpMyAdminCommands::WebCheck { version, port } => {
-                let report = xampp_toolbox::phpmyadmin_update::web_check::check(xampp_toolbox::phpmyadmin_update::web_check::WebCheckOptions {
-                    xampp_root: cli.xampp_root.as_deref(), work_root: &work_root, version: &version, port,
-                })?;
+                let report = xampp_toolbox::phpmyadmin_update::web_check::check(
+                    xampp_toolbox::phpmyadmin_update::web_check::WebCheckOptions {
+                        xampp_root: cli.xampp_root.as_deref(),
+                        work_root: &work_root,
+                        version: &version,
+                        port,
+                    },
+                )?;
                 println!("{}", serde_json::to_string_pretty(&report)?);
             }
             PhpMyAdminCommands::StorageCheck { version } => {
                 let password = std::env::var("XAMPP_TOOLBOX_DB_PASSWORD").ok();
-                let report = xampp_toolbox::phpmyadmin_update::storage::check(xampp_toolbox::phpmyadmin_update::storage::StorageOptions {
-                    xampp_root: cli.xampp_root.as_deref(), work_root: &work_root, version: &version, root_password: password.as_deref(),
-                })?;
+                let report = xampp_toolbox::phpmyadmin_update::storage::check(
+                    xampp_toolbox::phpmyadmin_update::storage::StorageOptions {
+                        xampp_root: cli.xampp_root.as_deref(),
+                        work_root: &work_root,
+                        version: &version,
+                        root_password: password.as_deref(),
+                    },
+                )?;
                 println!("{}", serde_json::to_string_pretty(&report)?);
-                if !report.storage_passed { diagnostic_exit(2, "phpMyAdmin storage check failed; see reports/phpmyadmin-storage-check.json"); }
+                if !report.storage_passed {
+                    diagnostic_exit(2, "phpMyAdmin storage check failed; see reports/phpmyadmin-storage-check.json");
+                }
             }
-            PhpMyAdminCommands::StorageRecover { approve, confirm_root } => {
+            PhpMyAdminCommands::StorageRecover {
+                approve,
+                confirm_root,
+            } => {
                 anyhow::ensure!(approve, "recovering the storage repair starts MariaDB and may put back database files; re-run with --approve");
-                let root = cli.xampp_root.clone().map(Ok).unwrap_or_else(xampp_toolbox::discover::auto_detect_root)?;
+                let root = cli
+                    .xampp_root
+                    .clone()
+                    .map(Ok)
+                    .unwrap_or_else(xampp_toolbox::discover::auto_detect_root)?;
                 let password = std::env::var("XAMPP_TOOLBOX_DB_PASSWORD").unwrap_or_default();
-                let report = xampp_toolbox::phpmyadmin_update::storage_repair::recover_stopped(xampp_toolbox::phpmyadmin_update::storage_repair::RecoverOptions {
-                    root: &root, work: &work_root, typed_path: &confirm_root, approved: production_writes_allowed(approve), password: &password,
-                })?;
+                let report = xampp_toolbox::phpmyadmin_update::storage_repair::recover_stopped(
+                    xampp_toolbox::phpmyadmin_update::storage_repair::RecoverOptions {
+                        root: &root,
+                        work: &work_root,
+                        typed_path: &confirm_root,
+                        approved: production_writes_allowed(approve),
+                        password: &password,
+                    },
+                )?;
                 println!("{}", serde_json::to_string_pretty(&report)?);
                 println!("{}", report.message);
             }
-            PhpMyAdminCommands::StorageRepair { version, approve, confirm_root, allow_offline_repair } => {
+            PhpMyAdminCommands::StorageRepair {
+                version,
+                approve,
+                confirm_root,
+                allow_offline_repair,
+            } => {
                 anyhow::ensure!(approve, "repairing storage changes database permissions and may stop MariaDB; re-run with --approve");
-                let root = cli.xampp_root.clone().map(Ok).unwrap_or_else(xampp_toolbox::discover::auto_detect_root)?;
+                let root = cli
+                    .xampp_root
+                    .clone()
+                    .map(Ok)
+                    .unwrap_or_else(xampp_toolbox::discover::auto_detect_root)?;
                 let password = std::env::var("XAMPP_TOOLBOX_DB_PASSWORD").unwrap_or_default();
-                let report = xampp_toolbox::phpmyadmin_update::storage_repair::repair(xampp_toolbox::phpmyadmin_update::storage_repair::Options {
-                    root: &root, work: &work_root, version: &version, typed_path: &confirm_root,
-                    approved: production_writes_allowed(approve), allow_offline_repair, password: &password,
-                })?;
+                let report = xampp_toolbox::phpmyadmin_update::storage_repair::repair(
+                    xampp_toolbox::phpmyadmin_update::storage_repair::Options {
+                        root: &root,
+                        work: &work_root,
+                        version: &version,
+                        typed_path: &confirm_root,
+                        approved: production_writes_allowed(approve),
+                        allow_offline_repair,
+                        password: &password,
+                    },
+                )?;
                 println!("{}", serde_json::to_string_pretty(&report)?);
-                if !report.storage_passed { diagnostic_exit(2, &report.message); }
+                if !report.storage_passed {
+                    diagnostic_exit(2, &report.message);
+                }
             }
             PhpMyAdminCommands::StorageStatus => {
                 let status = match cli.xampp_root.as_deref() {
-                    Some(root) => xampp_toolbox::phpmyadmin_update::storage_repair::recovery_status(root, &work_root)?,
-                    None => xampp_toolbox::phpmyadmin_update::storage_repair::recovery_status_in(&work_root)?,
+                    Some(root) => {
+                        xampp_toolbox::phpmyadmin_update::storage_repair::recovery_status(
+                            root, &work_root,
+                        )?
+                    }
+                    None => xampp_toolbox::phpmyadmin_update::storage_repair::recovery_status_in(
+                        &work_root,
+                    )?,
                 };
                 println!("{}", serde_json::to_string_pretty(&status)?);
             }
-            PhpMyAdminCommands::CreateMissingTables { version, approve, confirm_root } => {
+            PhpMyAdminCommands::CreateMissingTables {
+                version,
+                approve,
+                confirm_root,
+            } => {
                 anyhow::ensure!(approve, "creating storage tables requires --approve");
-                let root = cli.xampp_root.clone().map(Ok).unwrap_or_else(xampp_toolbox::discover::auto_detect_root)?;
+                let root = cli
+                    .xampp_root
+                    .clone()
+                    .map(Ok)
+                    .unwrap_or_else(xampp_toolbox::discover::auto_detect_root)?;
                 let password = std::env::var("XAMPP_TOOLBOX_DB_PASSWORD").ok();
-                let report = xampp_toolbox::phpmyadmin_update::schema::create_missing(&root, &work_root, &version, &confirm_root, production_writes_allowed(approve), password.as_deref())?;
+                let report = xampp_toolbox::phpmyadmin_update::schema::create_missing(
+                    &root,
+                    &work_root,
+                    &version,
+                    &confirm_root,
+                    production_writes_allowed(approve),
+                    password.as_deref(),
+                )?;
                 println!("{}", serde_json::to_string_pretty(&report)?);
-                if !report.storage_passed { diagnostic_exit(2, "phpMyAdmin storage repair did not pass recheck; see reports/phpmyadmin-storage-check.json"); }
+                if !report.storage_passed {
+                    diagnostic_exit(2, "phpMyAdmin storage repair did not pass recheck; see reports/phpmyadmin-storage-check.json");
+                }
             }
-            PhpMyAdminCommands::Validate { version, port, allow_skipped_login, acknowledge_schema_change } => {
+            PhpMyAdminCommands::Validate {
+                version,
+                port,
+                allow_skipped_login,
+                acknowledge_schema_change,
+            } => {
                 let password = std::env::var("XAMPP_TOOLBOX_DB_PASSWORD").ok();
-                let report = xampp_toolbox::phpmyadmin_update::validate::validate(xampp_toolbox::phpmyadmin_update::validate::ValidateOptions {
-                    xampp_root: cli.xampp_root.as_deref(), work_root: &work_root, version: &version, password: password.as_deref(), port, allow_skipped_login, acknowledge_schema_change,
-                })?;
+                let report = xampp_toolbox::phpmyadmin_update::validate::validate(
+                    xampp_toolbox::phpmyadmin_update::validate::ValidateOptions {
+                        xampp_root: cli.xampp_root.as_deref(),
+                        work_root: &work_root,
+                        version: &version,
+                        password: password.as_deref(),
+                        port,
+                        allow_skipped_login,
+                        acknowledge_schema_change,
+                    },
+                )?;
                 println!("{}", serde_json::to_string_pretty(&report)?);
             }
-            PhpMyAdminCommands::Switch { version, approve, confirm_root, no_auto_rollback } => {
+            PhpMyAdminCommands::Switch {
+                version,
+                approve,
+                confirm_root,
+                no_auto_rollback,
+            } => {
                 anyhow::ensure!(approve, "switching phpMyAdmin requires --approve");
                 let password = std::env::var("XAMPP_TOOLBOX_DB_PASSWORD").ok();
-                let report = xampp_toolbox::phpmyadmin_update::switch::switch(xampp_toolbox::phpmyadmin_update::switch::SwitchOptions {
-                    xampp_root: cli.xampp_root.as_deref(), work_root: &work_root, version: &version, password: password.as_deref(),
-                    typed_path: &confirm_root, allow_production_writes: production_writes_allowed(approve), auto_rollback: !no_auto_rollback,
-                })?;
+                let report = xampp_toolbox::phpmyadmin_update::switch::switch(
+                    xampp_toolbox::phpmyadmin_update::switch::SwitchOptions {
+                        xampp_root: cli.xampp_root.as_deref(),
+                        work_root: &work_root,
+                        version: &version,
+                        password: password.as_deref(),
+                        typed_path: &confirm_root,
+                        allow_production_writes: production_writes_allowed(approve),
+                        auto_rollback: !no_auto_rollback,
+                    },
+                )?;
                 println!("{}", serde_json::to_string_pretty(&report)?);
                 // The switch's own reason, which the journal message may not carry.
                 if report.outcome != "switched" {
-                    let why = report.reason.clone().or_else(|| report.journal.message.clone()).unwrap_or_else(|| "phpMyAdmin switch did not complete".into());
+                    let why = report
+                        .reason
+                        .clone()
+                        .or_else(|| report.journal.message.clone())
+                        .unwrap_or_else(|| "phpMyAdmin switch did not complete".into());
                     diagnostic_exit(2, &why);
                 }
             }
-            PhpMyAdminCommands::Rollback { approve, confirm_root } | PhpMyAdminCommands::Recover { approve, confirm_root } => {
-                anyhow::ensure!(approve, "recovering/rolling back phpMyAdmin requires --approve");
-                let status = xampp_toolbox::phpmyadmin_update::switch::status(cli.xampp_root.as_deref(), &work_root)?;
-                let report = xampp_toolbox::phpmyadmin_update::switch::rollback(&status.xampp_root, &work_root, &confirm_root, production_writes_allowed(approve))?;
+            PhpMyAdminCommands::Rollback {
+                approve,
+                confirm_root,
+            }
+            | PhpMyAdminCommands::Recover {
+                approve,
+                confirm_root,
+            } => {
+                anyhow::ensure!(
+                    approve,
+                    "recovering/rolling back phpMyAdmin requires --approve"
+                );
+                let status = xampp_toolbox::phpmyadmin_update::switch::status(
+                    cli.xampp_root.as_deref(),
+                    &work_root,
+                )?;
+                let report = xampp_toolbox::phpmyadmin_update::switch::rollback(
+                    &status.xampp_root,
+                    &work_root,
+                    &confirm_root,
+                    production_writes_allowed(approve),
+                )?;
                 println!("{}", serde_json::to_string_pretty(&report)?);
                 // Files back but unverified isn't a clean success for scripts.
                 if report.restored_health_verified == Some(false) {
-                    diagnostic_exit(2, report.message.as_deref().unwrap_or("phpMyAdmin was restored, but its health couldn't be verified"));
+                    diagnostic_exit(
+                        2,
+                        report.message.as_deref().unwrap_or(
+                            "phpMyAdmin was restored, but its health couldn't be verified",
+                        ),
+                    );
                 }
             }
-            PhpMyAdminCommands::Finalize { delete_old, approve, confirm_root } => {
-                anyhow::ensure!(!delete_old || approve, "deleting retained phpMyAdmin needs --approve and --confirm-root");
-                let status = xampp_toolbox::phpmyadmin_update::switch::status(cli.xampp_root.as_deref(), &work_root)?;
-                let report = xampp_toolbox::phpmyadmin_update::switch::finalize(&status.xampp_root, &work_root, confirm_root.as_deref().unwrap_or(""), production_writes_allowed(approve), delete_old)?;
+            PhpMyAdminCommands::Finalize {
+                delete_old,
+                approve,
+                confirm_root,
+            } => {
+                anyhow::ensure!(
+                    !delete_old || approve,
+                    "deleting retained phpMyAdmin needs --approve and --confirm-root"
+                );
+                let status = xampp_toolbox::phpmyadmin_update::switch::status(
+                    cli.xampp_root.as_deref(),
+                    &work_root,
+                )?;
+                let report = xampp_toolbox::phpmyadmin_update::switch::finalize(
+                    &status.xampp_root,
+                    &work_root,
+                    confirm_root.as_deref().unwrap_or(""),
+                    production_writes_allowed(approve),
+                    delete_old,
+                )?;
                 println!("{}", serde_json::to_string_pretty(&report)?);
             }
-            PhpMyAdminCommands::Status => println!("{}", serde_json::to_string_pretty(&xampp_toolbox::phpmyadmin_update::switch::status(cli.xampp_root.as_deref(), &work_root)?)?),
-            PhpMyAdminCommands::TestInstanceCreate { destination, port, db_port } => {
-                let source = cli.xampp_root.clone().map(Ok).unwrap_or_else(xampp_toolbox::discover::auto_detect_root)?;
-                let report = xampp_toolbox::phpmyadmin_update::test_instance::create(&source, &destination, &work_root, port, db_port)?;
+            PhpMyAdminCommands::Status => println!(
+                "{}",
+                serde_json::to_string_pretty(&xampp_toolbox::phpmyadmin_update::switch::status(
+                    cli.xampp_root.as_deref(),
+                    &work_root
+                )?)?
+            ),
+            PhpMyAdminCommands::TestInstanceCreate {
+                destination,
+                port,
+                db_port,
+            } => {
+                let source = cli
+                    .xampp_root
+                    .clone()
+                    .map(Ok)
+                    .unwrap_or_else(xampp_toolbox::discover::auto_detect_root)?;
+                let report = xampp_toolbox::phpmyadmin_update::test_instance::create(
+                    &source,
+                    &destination,
+                    &work_root,
+                    port,
+                    db_port,
+                )?;
                 println!("{}", serde_json::to_string_pretty(&report)?);
             }
-            PhpMyAdminCommands::Prepare { version, offline, fix, allow_unsupported_php } => {
-                let report = xampp_toolbox::phpmyadmin_update::prepare::prepare(xampp_toolbox::phpmyadmin_update::prepare::PrepareOptions {
-                    xampp_root: cli.xampp_root.as_deref(), work_root: &work_root, version: &version, offline,
-                    fix_cookie_secret: fix.iter().any(|f| matches!(f, PhpMyAdminFix::CookieSecret)), allow_unsupported_php,
-                    fix_cookie_auth: fix.iter().any(|f| matches!(f, PhpMyAdminFix::CookieAuth)),
-                    fix_retired_settings: fix.iter().any(|f| matches!(f, PhpMyAdminFix::RetiredSettings)),
-                })?;
+            PhpMyAdminCommands::Prepare {
+                version,
+                offline,
+                fix,
+                allow_unsupported_php,
+            } => {
+                let report = xampp_toolbox::phpmyadmin_update::prepare::prepare(
+                    xampp_toolbox::phpmyadmin_update::prepare::PrepareOptions {
+                        xampp_root: cli.xampp_root.as_deref(),
+                        work_root: &work_root,
+                        version: &version,
+                        offline,
+                        fix_cookie_secret: fix
+                            .iter()
+                            .any(|f| matches!(f, PhpMyAdminFix::CookieSecret)),
+                        allow_unsupported_php,
+                        fix_cookie_auth: fix.iter().any(|f| matches!(f, PhpMyAdminFix::CookieAuth)),
+                        fix_retired_settings: fix
+                            .iter()
+                            .any(|f| matches!(f, PhpMyAdminFix::RetiredSettings)),
+                    },
+                )?;
                 println!("{}", serde_json::to_string_pretty(&report)?);
-                if !report.ready_to_switch { diagnostic_exit(2, "phpMyAdmin files prepared; runtime validation is still required; see reports/phpmyadmin-prepare.json"); }
+                if !report.ready_to_switch {
+                    diagnostic_exit(2, "phpMyAdmin files prepared; runtime validation is still required; see reports/phpmyadmin-prepare.json");
+                }
             }
         },
         Commands::Php { command } => match command {
@@ -1678,8 +2018,9 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                     cli.xampp_root.as_deref(),
                     &work_root,
                 )?;
-                let path =
-                    xampp_toolbox::php_update::inventory::write_php_check_report(&report, &work_root)?;
+                let path = xampp_toolbox::php_update::inventory::write_php_check_report(
+                    &report, &work_root,
+                )?;
                 print_php_check(&report);
                 println!("Report: {}", path.display());
                 if !report.update_supported {
@@ -1709,14 +2050,23 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                             println!("No PHP builds pinned. Pin one with `php release pin <line>`, e.g. `php release pin 8.3 --approve`.");
                         }
                         for p in pins {
-                            println!("PHP {} ({}) sha256 {}", p.version, p.build, p.expected_sha256);
+                            println!(
+                                "PHP {} ({}) sha256 {}",
+                                p.version, p.build, p.expected_sha256
+                            );
                         }
                     }
                 }
                 PhpReleaseCommands::Pin { version, approve } => {
-                    let report = xampp_toolbox::php_update::release::pin_php_release(&work_root, &version, approve)?;
+                    let report = xampp_toolbox::php_update::release::pin_php_release(
+                        &work_root, &version, approve,
+                    )?;
                     println!("PHP {}: {}", report.version, report.zip_name);
-                    println!("Download: {} ({} bytes)", report.archive_path.display(), report.archive_bytes);
+                    println!(
+                        "Download: {} ({} bytes)",
+                        report.archive_path.display(),
+                        report.archive_bytes
+                    );
                     println!("SHA-256 {} matches both published hashes", report.sha256);
                     if report.pinned {
                         println!("Pinned in known-php-releases.json");
@@ -1732,10 +2082,14 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                             "no pinned PHP build matches {version}; pin one first with `php release pin {version} --approve`"
                         )
                     })?;
-                let dir = xampp_toolbox::php_update::release::download_and_extract(&work_root, &release)?;
+                let dir =
+                    xampp_toolbox::php_update::release::download_and_extract(&work_root, &release)?;
                 println!("PHP {} extracted to {}", release.version, dir.display());
             }
-            PhpCommands::Prepare { version, no_test_server } => {
+            PhpCommands::Prepare {
+                version,
+                no_test_server,
+            } => {
                 use xampp_toolbox::php_update::inventory::FindingLevel;
                 use xampp_toolbox::php_update::prepare;
                 let report = prepare::run_php_prepare(prepare::PrepareOptions {
@@ -1755,7 +2109,10 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                     println!(
                         "Test web server: {}",
                         if t.ok {
-                            format!("PHP {} as an Apache module", t.php_version.as_deref().unwrap_or("?"))
+                            format!(
+                                "PHP {} as an Apache module",
+                                t.php_version.as_deref().unwrap_or("?")
+                            )
                         } else {
                             t.detail.clone().unwrap_or_default()
                         }
@@ -1769,13 +2126,21 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                     };
                     println!("[{label}] {}", f.message);
                 }
-                println!("Ready to switch: {}", if report.ready { "yes" } else { "no" });
+                println!(
+                    "Ready to switch: {}",
+                    if report.ready { "yes" } else { "no" }
+                );
                 println!("Report: {}", path.display());
                 if !report.ready {
                     diagnostic_exit(2, "PHP preparation is not ready; inspect its report");
                 }
             }
-            PhpCommands::Switch { version, approve, confirm_root, no_auto_rollback } => {
+            PhpCommands::Switch {
+                version,
+                approve,
+                confirm_root,
+                no_auto_rollback,
+            } => {
                 use xampp_toolbox::php_update::switch;
                 if !approve {
                     anyhow::bail!("switching PHP changes the install; re-run with --approve");
@@ -1790,15 +2155,27 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                     typed_root: &confirm_root,
                     allow_production_writes: production_writes_allowed(approve),
                 })?;
-                println!("PHP {} -> {} ({})", report.from_version, report.to_version, report.apache);
+                println!(
+                    "PHP {} -> {} ({})",
+                    report.from_version, report.to_version, report.apache
+                );
                 println!(
                     "Website PHP before: {}, after: {}",
-                    report.website_php_before.as_deref().unwrap_or("not reported"),
-                    report.website_php_after.as_deref().unwrap_or("not reported")
+                    report
+                        .website_php_before
+                        .as_deref()
+                        .unwrap_or("not reported"),
+                    report
+                        .website_php_after
+                        .as_deref()
+                        .unwrap_or("not reported")
                 );
                 match &report.outcome {
                     switch::SwitchOutcome::Switched => {
-                        println!("Switched. The previous PHP is kept in {}.", report.previous_dir.display());
+                        println!(
+                            "Switched. The previous PHP is kept in {}.",
+                            report.previous_dir.display()
+                        );
                         println!("Run `php finalize --delete-old --confirm-root <folder>` once you're happy, or `php rollback --approve --confirm-root <folder>` to go back.");
                     }
                     switch::SwitchOutcome::RolledBack { reason } => {
@@ -1812,7 +2189,10 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                     }
                 }
             }
-            PhpCommands::Rollback { approve, confirm_root } => {
+            PhpCommands::Rollback {
+                approve,
+                confirm_root,
+            } => {
                 if !approve {
                     anyhow::bail!("rolling back changes the install; re-run with --approve");
                 }
@@ -1824,12 +2204,22 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                     &confirm_root,
                     production_writes_allowed(approve),
                 )?;
-                println!("PHP {} is back; {} was moved aside.", journal.from_version, journal.to_version);
+                println!(
+                    "PHP {} is back; {} was moved aside.",
+                    journal.from_version, journal.to_version
+                );
                 if let Some(failed) = &journal.failed_dir {
-                    println!("The new PHP is in {} until `php finalize --delete-old`.", failed.display());
+                    println!(
+                        "The new PHP is in {} until `php finalize --delete-old`.",
+                        failed.display()
+                    );
                 }
             }
-            PhpCommands::Finalize { delete_old, confirm_root, approve } => {
+            PhpCommands::Finalize {
+                delete_old,
+                confirm_root,
+                approve,
+            } => {
                 let root = xampp_toolbox::mariadb_update::resolve_root(cli.xampp_root.as_deref())?;
                 if delete_old {
                     let typed = confirm_root.as_deref().ok_or_else(|| anyhow::anyhow!(
@@ -1850,21 +2240,39 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                 for k in &report.kept {
                     println!("Kept {}", k.display());
                 }
-                println!("Journal archived to {}", report.journal_archived_to.display());
+                println!(
+                    "Journal archived to {}",
+                    report.journal_archived_to.display()
+                );
             }
-            PhpCommands::Status => match xampp_toolbox::php_update::switch::load_journal(&work_root)? {
-                Some(j) => {
-                    println!("PHP {} -> {} in {}: {:?}", j.from_version, j.to_version, j.xampp_root.display(), j.step);
-                    if let Some(m) = &j.message {
-                        println!("Last error: {m}");
+            PhpCommands::Status => {
+                match xampp_toolbox::php_update::switch::load_journal(&work_root)? {
+                    Some(j) => {
+                        println!(
+                            "PHP {} -> {} in {}: {:?}",
+                            j.from_version,
+                            j.to_version,
+                            j.xampp_root.display(),
+                            j.step
+                        );
+                        if let Some(m) = &j.message {
+                            println!("Last error: {m}");
+                        }
                     }
+                    None => println!("No PHP update in progress."),
                 }
-                None => println!("No PHP update in progress."),
-            },
+            }
             PhpCommands::TestInstance { command } => {
-                use xampp_toolbox::php_update::test_instance::{self, ApacheControl, InstanceApache};
+                use xampp_toolbox::php_update::test_instance::{
+                    self, ApacheControl, InstanceApache,
+                };
                 match command {
-                    TestInstanceCommands::Create { to, port, ssl_port, db_port } => {
+                    TestInstanceCommands::Create {
+                        to,
+                        port,
+                        ssl_port,
+                        db_port,
+                    } => {
                         let source = match cli.xampp_root.clone() {
                             Some(p) => p,
                             None => xampp_toolbox::discover::auto_detect_root()?,
@@ -1875,22 +2283,27 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                             instance.source.display(),
                             to.display(),
                             instance.port,
-                            instance.ssl_port.map(|p| format!(", HTTPS {p}")).unwrap_or_default()
+                            instance
+                                .ssl_port
+                                .map(|p| format!(", HTTPS {p}"))
+                                .unwrap_or_default()
                         );
                         if let Some(db_port) = db_port {
-                            xampp_toolbox::mariadb_update::control::add_to_test_instance(&to, db_port)?;
+                            xampp_toolbox::mariadb_update::control::add_to_test_instance(
+                                &to, db_port,
+                            )?;
                             println!("Test MariaDB on 127.0.0.1:{db_port}, data from XAMPP's empty template. Start it with `mariadb test-instance start`.");
                         }
                         println!("Use it with --xampp-root {}", to.display());
                     }
                     TestInstanceCommands::Start | TestInstanceCommands::Stop => {
-                        let root = cli
-                            .xampp_root
-                            .clone()
-                            .ok_or_else(|| anyhow::anyhow!("pass --xampp-root <test instance folder>"))?;
+                        let root = cli.xampp_root.clone().ok_or_else(|| {
+                            anyhow::anyhow!("pass --xampp-root <test instance folder>")
+                        })?;
                         xampp_toolbox::php_update::test_instance::require_genuine(&root)?;
-                        let apache = InstanceApache::for_root(&root)
-                            .ok_or_else(|| anyhow::anyhow!("{} isn't a test instance", root.display()))?;
+                        let apache = InstanceApache::for_root(&root).ok_or_else(|| {
+                            anyhow::anyhow!("{} isn't a test instance", root.display())
+                        })?;
                         if matches!(command, TestInstanceCommands::Start) {
                             apache.start()?;
                             println!("Started: {}", apache.describe());
@@ -1939,13 +2352,16 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                 approve,
                 without_feed_md5,
             } => {
-                let report =
-                    pin_version(&work_root, &version, approve, without_feed_md5)?;
+                let report = pin_version(&work_root, &version, approve, without_feed_md5)?;
                 println!("Archive: {}", report.archive_path.display());
                 println!("SHA256:  {}", report.sha256);
                 println!(
                     "SourceForge MD5 cross-check: {}",
-                    if report.sourceforge_md5_matched { "matched" } else { "unavailable" }
+                    if report.sourceforge_md5_matched {
+                        "matched"
+                    } else {
+                        "unavailable"
+                    }
                 );
                 // SHA256 (computed locally from the actual download) is still
                 // the real trust anchor either way — this is weaker than a
@@ -1984,7 +2400,12 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
             println!("Decision: {}", report.decision);
             println!("Report: {}", report.report_path.display());
             for c in &report.checks {
-                println!("[{}] {} — {}", status_label_rehearse(&c.status), c.name, c.detail);
+                println!(
+                    "[{}] {} — {}",
+                    status_label_rehearse(&c.status),
+                    c.name,
+                    c.detail
+                );
             }
             if report.decision == "NO_GO" {
                 diagnostic_exit(2, "Cutover decision is NO_GO; inspect its report");
@@ -2017,9 +2438,16 @@ fn print_php_check(r: &xampp_toolbox::php_update::inventory::PhpCheckReport) {
         Some(c) => println!(
             "php.exe: PHP {} ({}, {}{})",
             c.version,
-            if c.thread_safe { "thread safe" } else { "not thread safe" },
+            if c.thread_safe {
+                "thread safe"
+            } else {
+                "not thread safe"
+            },
             if c.x64 { "64-bit" } else { "32-bit" },
-            c.compiler.as_deref().map(|v| format!(", {v}")).unwrap_or_default()
+            c.compiler
+                .as_deref()
+                .map(|v| format!(", {v}"))
+                .unwrap_or_default()
         ),
         None => println!("php.exe: not readable"),
     }
@@ -2043,7 +2471,11 @@ fn print_php_check(r: &xampp_toolbox::php_update::inventory::PhpCheckReport) {
     }
     println!(
         "PHP-only update: {}",
-        if r.update_supported { "possible" } else { "not possible until the blockers are fixed" }
+        if r.update_supported {
+            "possible"
+        } else {
+            "not possible until the blockers are fixed"
+        }
     );
 }
 
@@ -2066,15 +2498,17 @@ fn severity_label(s: &xampp_toolbox::manifest::FindingSeverity) -> &'static str 
 /// of a surprise days later when the backup folder isn't where expected.
 fn resolve_rollback_cli(production: &Path, rollback: Option<PathBuf>) -> anyhow::Result<PathBuf> {
     let configured = rollback.unwrap_or_default();
-    xampp_toolbox::resolve_rollback_root(&configured, production).map_err(|e| anyhow::anyhow!(e.to_string()))
+    xampp_toolbox::resolve_rollback_root(&configured, production)
+        .map_err(|e| anyhow::anyhow!(e.to_string()))
 }
 
 fn warn_on_drive_mismatch(cli: &Cli, work_root: &Path) {
-    let xampp_root = cli
-        .xampp_root
-        .clone()
-        .filter(|p| p.is_dir())
-        .or_else(|| COMMON_ROOTS.iter().map(PathBuf::from).find(|p| is_probable_xampp(p)));
+    let xampp_root = cli.xampp_root.clone().filter(|p| p.is_dir()).or_else(|| {
+        COMMON_ROOTS
+            .iter()
+            .map(PathBuf::from)
+            .find(|p| is_probable_xampp(p))
+    });
 
     let (Some(xampp_root), Some(xampp_drive), Some(work_drive)) = (
         xampp_root.clone(),
@@ -2096,16 +2530,30 @@ fn warn_on_drive_mismatch(cli: &Cli, work_root: &Path) {
 
 fn drive_letter(p: &Path) -> Option<String> {
     p.components().find_map(|c| match c {
-        std::path::Component::Prefix(prefix) => {
-            Some(prefix.as_os_str().to_string_lossy().trim_end_matches(':').to_string())
-        }
+        std::path::Component::Prefix(prefix) => Some(
+            prefix
+                .as_os_str()
+                .to_string_lossy()
+                .trim_end_matches(':')
+                .to_string(),
+        ),
         _ => None,
     })
 }
 
-fn run_https(command: HttpsCommands, xampp_root: Option<&std::path::Path>, work_root: &std::path::Path) -> anyhow::Result<()> {
+fn run_https(
+    command: HttpsCommands,
+    xampp_root: Option<&std::path::Path>,
+    work_root: &std::path::Path,
+) -> anyhow::Result<()> {
     use xampp_toolbox::local_https::{self, TrustScope};
-    let scope = |all_users: bool| if all_users { TrustScope::AllUsers } else { TrustScope::CurrentUser };
+    let scope = |all_users: bool| {
+        if all_users {
+            TrustScope::AllUsers
+        } else {
+            TrustScope::CurrentUser
+        }
+    };
     match command {
         HttpsCommands::Status => {
             let s = local_https::status(xampp_root, work_root);
@@ -2114,10 +2562,22 @@ fn run_https(command: HttpsCommands, xampp_root: Option<&std::path::Path>, work_
             }
             println!(
                 "XAMPP: {}{}",
-                s.xampp_root.as_ref().map(|p| p.display().to_string()).unwrap_or_default(),
-                if s.test_instance { " (test instance)" } else { "" }
+                s.xampp_root
+                    .as_ref()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_default(),
+                if s.test_instance {
+                    " (test instance)"
+                } else {
+                    ""
+                }
             );
-            println!("HTTPS port: {}", s.https_port.map(|p| p.to_string()).unwrap_or_else(|| "none".into()));
+            println!(
+                "HTTPS port: {}",
+                s.https_port
+                    .map(|p| p.to_string())
+                    .unwrap_or_else(|| "none".into())
+            );
             for b in &s.blockers {
                 println!("[BLOCKER] {b}");
             }
@@ -2128,7 +2588,11 @@ fn run_https(command: HttpsCommands, xampp_root: Option<&std::path::Path>, work_
                     v.vhost.file,
                     v.vhost.line,
                     v.vhost.address,
-                    if names.is_empty() { "(default)".to_string() } else { names.join(", ") }
+                    if names.is_empty() {
+                        "(default)".to_string()
+                    } else {
+                        names.join(", ")
+                    }
                 );
                 match (&v.certificate_info, &v.certificate_error) {
                     (Some(c), _) => println!(
@@ -2146,7 +2610,12 @@ fn run_https(command: HttpsCommands, xampp_root: Option<&std::path::Path>, work_
             }
             println!("Names a certificate could cover:");
             for n in &s.names {
-                println!("    {} {} ({})", if n.local { "[local]" } else { "[NOT local]" }, n.name, n.source);
+                println!(
+                    "    {} {} ({})",
+                    if n.local { "[local]" } else { "[NOT local]" },
+                    n.name,
+                    n.source
+                );
             }
             match &s.state {
                 Some(st) => println!(
@@ -2164,7 +2633,13 @@ fn run_https(command: HttpsCommands, xampp_root: Option<&std::path::Path>, work_
                 None => println!("Not set up by this tool."),
             }
         }
-        HttpsCommands::Apply { names, all_users, no_trust, approve, confirm_root } => {
+        HttpsCommands::Apply {
+            names,
+            all_users,
+            no_trust,
+            approve,
+            confirm_root,
+        } => {
             if !approve {
                 anyhow::bail!("this changes Apache's HTTPS settings; re-run with --approve");
             }
@@ -2172,7 +2647,11 @@ fn run_https(command: HttpsCommands, xampp_root: Option<&std::path::Path>, work_
             let xampp_root = Some(root.as_path());
             let names = if names.is_empty() {
                 let s = local_https::status(xampp_root, work_root);
-                s.names.into_iter().filter(|n| n.local).map(|n| n.name).collect()
+                s.names
+                    .into_iter()
+                    .filter(|n| n.local)
+                    .map(|n| n.name)
+                    .collect()
             } else {
                 names
             };
@@ -2185,7 +2664,11 @@ fn run_https(command: HttpsCommands, xampp_root: Option<&std::path::Path>, work_
                 skip_trust: no_trust,
                 verify_served: true,
             })?;
-            println!("Certificate for {} (until {}).", r.names.join(", "), r.not_after.format("%Y-%m-%d"));
+            println!(
+                "Certificate for {} (until {}).",
+                r.names.join(", "),
+                r.not_after.format("%Y-%m-%d")
+            );
             if !r.verified.is_empty() {
                 println!("Checked: Apache serves it for {}.", r.verified.join(", "));
             }
@@ -2196,11 +2679,22 @@ fn run_https(command: HttpsCommands, xampp_root: Option<&std::path::Path>, work_
                 println!("Left alone: {l}");
             }
             match (&r.trusted, &r.trust_error) {
-                (true, _) => println!("Trusted for {}. Open {} (restart your browser first).", r.scope.describe(), r.url),
-                (false, Some(e)) => println!("Apache uses it, but Windows doesn't trust it yet: {e}. Run `https trust`."),
-                (false, None) => println!("Apache uses it; Windows wasn't asked to trust it (`https trust` does)."),
+                (true, _) => println!(
+                    "Trusted for {}. Open {} (restart your browser first).",
+                    r.scope.describe(),
+                    r.url
+                ),
+                (false, Some(e)) => println!(
+                    "Apache uses it, but Windows doesn't trust it yet: {e}. Run `https trust`."
+                ),
+                (false, None) => println!(
+                    "Apache uses it; Windows wasn't asked to trust it (`https trust` does)."
+                ),
             }
-            println!("The local authority's certificate (to trust on other devices): {}", r.authority_file.display());
+            println!(
+                "The local authority's certificate (to trust on other devices): {}",
+                r.authority_file.display()
+            );
         }
         HttpsCommands::Trust { all_users } => {
             let (st, old) = local_https::trust_reporting_cleanup(work_root, scope(all_users))?;
@@ -2209,7 +2703,10 @@ fn run_https(command: HttpsCommands, xampp_root: Option<&std::path::Path>, work_
                 println!("Note: {old}");
             }
         }
-        HttpsCommands::Remove { approve, confirm_root } => {
+        HttpsCommands::Remove {
+            approve,
+            confirm_root,
+        } => {
             if !approve {
                 anyhow::bail!("this changes Apache's HTTPS settings; re-run with --approve");
             }
@@ -2219,9 +2716,16 @@ fn run_https(command: HttpsCommands, xampp_root: Option<&std::path::Path>, work_
                 local_https::remove(None, work_root, false)?
             } else {
                 let root = confirmed_root(xampp_root, &confirm_root)?;
-                local_https::remove(Some(root.as_path()), work_root, production_writes_allowed(approve))?
+                local_https::remove(
+                    Some(root.as_path()),
+                    work_root,
+                    production_writes_allowed(approve),
+                )?
             };
-            println!("Apache's previous HTTPS settings are restored ({} line(s) changed in this call).", r.restored_lines);
+            println!(
+                "Apache's previous HTTPS settings are restored ({} line(s) changed in this call).",
+                r.restored_lines
+            );
             match &r.trust_error {
                 None if r.was_trusted => println!("Windows no longer trusts the certificate."),
                 None => println!("Certificate trust cleanup is complete."),
@@ -2247,7 +2751,12 @@ fn wizard_live_root_confirmed(
     allow_production_cutover: bool,
 ) -> anyhow::Result<()> {
     if let Some(explicit) = explicit_root {
-        if xampp_toolbox::component_swap::confirm_typed_root(&explicit.to_string_lossy(), session_root).is_err() {
+        if xampp_toolbox::component_swap::confirm_typed_root(
+            &explicit.to_string_lossy(),
+            session_root,
+        )
+        .is_err()
+        {
             anyhow::bail!(
                 "this wizard session is for {}, not {}; finish or roll back that session first",
                 session_root.display(),
@@ -2275,7 +2784,11 @@ fn confirmed_root(xampp_root: Option<&std::path::Path>, typed: &str) -> anyhow::
     Ok(root)
 }
 
-fn run_sites(command: SitesCommands, xampp_root: Option<&std::path::Path>, work_root: &std::path::Path) -> anyhow::Result<()> {
+fn run_sites(
+    command: SitesCommands,
+    xampp_root: Option<&std::path::Path>,
+    work_root: &std::path::Path,
+) -> anyhow::Result<()> {
     use xampp_toolbox::local_https::TrustScope;
     use xampp_toolbox::local_sites::{self, Level};
     match command {
@@ -2286,8 +2799,15 @@ fn run_sites(command: SitesCommands, xampp_root: Option<&std::path::Path>, work_
             }
             println!(
                 "XAMPP: {}{}",
-                s.xampp_root.as_ref().map(|p| p.display().to_string()).unwrap_or_default(),
-                if s.test_instance { " (test instance)" } else { "" }
+                s.xampp_root
+                    .as_ref()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_default(),
+                if s.test_instance {
+                    " (test instance)"
+                } else {
+                    ""
+                }
             );
             if s.sites.is_empty() {
                 println!("No local domains set up by this app.");
@@ -2297,11 +2817,21 @@ fn run_sites(command: SitesCommands, xampp_root: Option<&std::path::Path>, work_
                     "{} -> {}{}",
                     site.https_url.as_deref().unwrap_or(&site.http_url),
                     site.site.folder.display(),
-                    if site.folder_exists { "" } else { " (folder missing)" }
+                    if site.folder_exists {
+                        ""
+                    } else {
+                        " (folder missing)"
+                    }
                 );
             }
         }
-        SitesCommands::Check { domain, folder, https, hosts_file, allow_outside_htdocs } => {
+        SitesCommands::Check {
+            domain,
+            folder,
+            https,
+            hosts_file,
+            allow_outside_htdocs,
+        } => {
             let c = local_sites::check(
                 xampp_root,
                 work_root,
@@ -2311,7 +2841,11 @@ fn run_sites(command: SitesCommands, xampp_root: Option<&std::path::Path>, work_
                 hosts_file.as_deref(),
                 allow_outside_htdocs,
             )?;
-            println!("{} -> {}", c.https_url.as_deref().unwrap_or(&c.http_url), c.folder.display());
+            println!(
+                "{} -> {}",
+                c.https_url.as_deref().unwrap_or(&c.http_url),
+                c.folder.display()
+            );
             for f in &c.findings {
                 let label = match f.level {
                     Level::Blocker => "BLOCKER",
@@ -2322,9 +2856,21 @@ fn run_sites(command: SitesCommands, xampp_root: Option<&std::path::Path>, work_
             }
             println!("Can be added: {}", if c.ok { "yes" } else { "no" });
         }
-        SitesCommands::Add { domain, folder, https, all_users, no_trust, hosts_file, approve, confirm_root, allow_outside_htdocs } => {
+        SitesCommands::Add {
+            domain,
+            folder,
+            https,
+            all_users,
+            no_trust,
+            hosts_file,
+            approve,
+            confirm_root,
+            allow_outside_htdocs,
+        } => {
             if !approve {
-                anyhow::bail!("this changes Apache's settings and the hosts file; re-run with --approve");
+                anyhow::bail!(
+                    "this changes Apache's settings and the hosts file; re-run with --approve"
+                );
             }
             let root = confirmed_root(xampp_root, &confirm_root)?;
             let xampp_root = Some(root.as_path());
@@ -2334,7 +2880,11 @@ fn run_sites(command: SitesCommands, xampp_root: Option<&std::path::Path>, work_
                 domain,
                 folder,
                 https,
-                scope: if all_users { TrustScope::AllUsers } else { TrustScope::CurrentUser },
+                scope: if all_users {
+                    TrustScope::AllUsers
+                } else {
+                    TrustScope::CurrentUser
+                },
                 allow_production_writes: production_writes_allowed(approve),
                 allow_outside_htdocs,
                 hosts_file,
@@ -2345,7 +2895,11 @@ fn run_sites(command: SitesCommands, xampp_root: Option<&std::path::Path>, work_
                 println!(
                     "Certificate renewed for {}; Windows trusts it: {}",
                     c.names.join(", "),
-                    if c.trusted { "yes" } else { "no (run `https trust`)" }
+                    if c.trusted {
+                        "yes"
+                    } else {
+                        "no (run `https trust`)"
+                    }
                 );
             }
             for w in &r.warnings {
@@ -2353,14 +2907,31 @@ fn run_sites(command: SitesCommands, xampp_root: Option<&std::path::Path>, work_
             }
             println!("Hosts file: {}", r.hosts_file.display());
         }
-        SitesCommands::Remove { domain, hosts_file, approve, confirm_root } => {
+        SitesCommands::Remove {
+            domain,
+            hosts_file,
+            approve,
+            confirm_root,
+        } => {
             if !approve {
-                anyhow::bail!("this changes Apache's settings and the hosts file; re-run with --approve");
+                anyhow::bail!(
+                    "this changes Apache's settings and the hosts file; re-run with --approve"
+                );
             }
             let root = confirmed_root(xampp_root, &confirm_root)?;
             let xampp_root = Some(root.as_path());
-            let r = local_sites::remove(xampp_root, work_root, &domain, production_writes_allowed(approve), hosts_file.as_deref())?;
-            println!("{} removed; {} wasn't touched.", r.site.domain, r.site.folder.display());
+            let r = local_sites::remove(
+                xampp_root,
+                work_root,
+                &domain,
+                production_writes_allowed(approve),
+                hosts_file.as_deref(),
+            )?;
+            println!(
+                "{} removed; {} wasn't touched.",
+                r.site.domain,
+                r.site.folder.display()
+            );
             if r.all_removed {
                 println!("No local domains left: the sites file and its Include are gone too.");
             }
@@ -2375,42 +2946,199 @@ mod component_cli_tests {
 
     #[test]
     fn storage_repair_requires_a_release_and_confirmation_and_defaults_to_online_only() {
-        assert!(Cli::try_parse_from(["xampp-toolbox", "phpmyadmin", "storage-repair", "5.2.3", "--approve"]).is_err());
-        assert!(Cli::try_parse_from(["xampp-toolbox", "phpmyadmin", "storage-repair", "--confirm-root", r"D:\fixture"]).is_err());
-        assert!(matches!(Cli::try_parse_from(["xampp-toolbox", "phpmyadmin", "storage-repair", "5.2.3", "--confirm-root", r"D:\fixture"]).unwrap().command,
-            Commands::PhpMyAdmin { command: PhpMyAdminCommands::StorageRepair { approve: false, allow_offline_repair: false, .. } }));
-        assert!(matches!(Cli::try_parse_from(["xampp-toolbox", "phpmyadmin", "storage-repair", "5.2.3", "--approve", "--allow-offline-repair", "--confirm-root", r"D:\fixture"]).unwrap().command,
-            Commands::PhpMyAdmin { command: PhpMyAdminCommands::StorageRepair { approve: true, allow_offline_repair: true, .. } }));
-        assert!(Cli::try_parse_from(["xampp-toolbox", "phpmyadmin", "storage-repair", "5.2.3", "--confirm-root", r"D:\fixture", "--password", "secret"]).is_err());
+        assert!(Cli::try_parse_from([
+            "xampp-toolbox",
+            "phpmyadmin",
+            "storage-repair",
+            "5.2.3",
+            "--approve"
+        ])
+        .is_err());
+        assert!(Cli::try_parse_from([
+            "xampp-toolbox",
+            "phpmyadmin",
+            "storage-repair",
+            "--confirm-root",
+            r"D:\fixture"
+        ])
+        .is_err());
+        assert!(matches!(
+            Cli::try_parse_from([
+                "xampp-toolbox",
+                "phpmyadmin",
+                "storage-repair",
+                "5.2.3",
+                "--confirm-root",
+                r"D:\fixture"
+            ])
+            .unwrap()
+            .command,
+            Commands::PhpMyAdmin {
+                command: PhpMyAdminCommands::StorageRepair {
+                    approve: false,
+                    allow_offline_repair: false,
+                    ..
+                }
+            }
+        ));
+        assert!(matches!(
+            Cli::try_parse_from([
+                "xampp-toolbox",
+                "phpmyadmin",
+                "storage-repair",
+                "5.2.3",
+                "--approve",
+                "--allow-offline-repair",
+                "--confirm-root",
+                r"D:\fixture"
+            ])
+            .unwrap()
+            .command,
+            Commands::PhpMyAdmin {
+                command: PhpMyAdminCommands::StorageRepair {
+                    approve: true,
+                    allow_offline_repair: true,
+                    ..
+                }
+            }
+        ));
+        assert!(Cli::try_parse_from([
+            "xampp-toolbox",
+            "phpmyadmin",
+            "storage-repair",
+            "5.2.3",
+            "--confirm-root",
+            r"D:\fixture",
+            "--password",
+            "secret"
+        ])
+        .is_err());
     }
 
     #[test]
     fn phpmyadmin_preparation_only_accepts_implemented_explicit_fixes() {
-        assert!(Cli::try_parse_from(["xampp-toolbox", "phpmyadmin", "switch", "5.2.3", "--approve"]).is_err());
-        assert!(Cli::try_parse_from(["xampp-toolbox", "phpmyadmin", "recover", "--approve"]).is_err());
-        assert!(matches!(Cli::try_parse_from(["xampp-toolbox", "phpmyadmin", "validate", "5.2.3"]).unwrap().command,
-            Commands::PhpMyAdmin { command: PhpMyAdminCommands::Validate { allow_skipped_login: false, acknowledge_schema_change: false, port: 8189, .. } }));
-        assert!(matches!(Cli::try_parse_from(["xampp-toolbox", "phpmyadmin", "storage-check", "5.2.3"]).unwrap().command,
-            Commands::PhpMyAdmin { command: PhpMyAdminCommands::StorageCheck { .. } }));
-        assert!(Cli::try_parse_from(["xampp-toolbox", "phpmyadmin", "storage-check", "5.2.3", "--password", "secret"]).is_err());
-        assert!(matches!(Cli::try_parse_from(["xampp-toolbox", "phpmyadmin", "web-check", "5.2.3"]).unwrap().command,
-            Commands::PhpMyAdmin { command: PhpMyAdminCommands::WebCheck { port: 8189, .. } }));
-        assert!(matches!(Cli::try_parse_from(["xampp-toolbox", "phpmyadmin", "web-check", "5.2.3", "--port", "8190"]).unwrap().command,
-            Commands::PhpMyAdmin { command: PhpMyAdminCommands::WebCheck { port: 8190, .. } }));
-        let parsed = Cli::try_parse_from(["xampp-toolbox", "phpmyadmin", "prepare", "5.2.3", "--offline", "--fix", "cookie-secret"]).unwrap();
-        assert!(matches!(parsed.command, Commands::PhpMyAdmin { command: PhpMyAdminCommands::Prepare {
+        assert!(Cli::try_parse_from([
+            "xampp-toolbox",
+            "phpmyadmin",
+            "switch",
+            "5.2.3",
+            "--approve"
+        ])
+        .is_err());
+        assert!(
+            Cli::try_parse_from(["xampp-toolbox", "phpmyadmin", "recover", "--approve"]).is_err()
+        );
+        assert!(matches!(
+            Cli::try_parse_from(["xampp-toolbox", "phpmyadmin", "validate", "5.2.3"])
+                .unwrap()
+                .command,
+            Commands::PhpMyAdmin {
+                command: PhpMyAdminCommands::Validate {
+                    allow_skipped_login: false,
+                    acknowledge_schema_change: false,
+                    port: 8189,
+                    ..
+                }
+            }
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["xampp-toolbox", "phpmyadmin", "storage-check", "5.2.3"])
+                .unwrap()
+                .command,
+            Commands::PhpMyAdmin {
+                command: PhpMyAdminCommands::StorageCheck { .. }
+            }
+        ));
+        assert!(Cli::try_parse_from([
+            "xampp-toolbox",
+            "phpmyadmin",
+            "storage-check",
+            "5.2.3",
+            "--password",
+            "secret"
+        ])
+        .is_err());
+        assert!(matches!(
+            Cli::try_parse_from(["xampp-toolbox", "phpmyadmin", "web-check", "5.2.3"])
+                .unwrap()
+                .command,
+            Commands::PhpMyAdmin {
+                command: PhpMyAdminCommands::WebCheck { port: 8189, .. }
+            }
+        ));
+        assert!(matches!(
+            Cli::try_parse_from([
+                "xampp-toolbox",
+                "phpmyadmin",
+                "web-check",
+                "5.2.3",
+                "--port",
+                "8190"
+            ])
+            .unwrap()
+            .command,
+            Commands::PhpMyAdmin {
+                command: PhpMyAdminCommands::WebCheck { port: 8190, .. }
+            }
+        ));
+        let parsed = Cli::try_parse_from([
+            "xampp-toolbox",
+            "phpmyadmin",
+            "prepare",
+            "5.2.3",
+            "--offline",
+            "--fix",
+            "cookie-secret",
+        ])
+        .unwrap();
+        assert!(
+            matches!(parsed.command, Commands::PhpMyAdmin { command: PhpMyAdminCommands::Prepare {
             version, offline: true, fix, allow_unsupported_php: false,
-        }} if version == "5.2.3" && matches!(fix.as_slice(), [PhpMyAdminFix::CookieSecret])));
-        assert!(Cli::try_parse_from(["xampp-toolbox", "phpmyadmin", "prepare", "5.2.3", "--fix", "unknown-fix"]).is_err());
-        assert!(matches!(Cli::try_parse_from(["xampp-toolbox", "phpmyadmin", "baseline", "5.2.1", "--offline"]).unwrap().command,
-            Commands::PhpMyAdmin { command: PhpMyAdminCommands::Baseline { offline: true, .. } }));
+        }} if version == "5.2.3" && matches!(fix.as_slice(), [PhpMyAdminFix::CookieSecret]))
+        );
+        assert!(Cli::try_parse_from([
+            "xampp-toolbox",
+            "phpmyadmin",
+            "prepare",
+            "5.2.3",
+            "--fix",
+            "unknown-fix"
+        ])
+        .is_err());
+        assert!(matches!(
+            Cli::try_parse_from([
+                "xampp-toolbox",
+                "phpmyadmin",
+                "baseline",
+                "5.2.1",
+                "--offline"
+            ])
+            .unwrap()
+            .command,
+            Commands::PhpMyAdmin {
+                command: PhpMyAdminCommands::Baseline { offline: true, .. }
+            }
+        ));
     }
 
     #[test]
     fn phpmyadmin_pin_approval_is_explicit_and_download_uses_an_exact_version_argument() {
         for (arguments, approved) in [
-            (vec!["xampp-toolbox", "phpmyadmin", "release", "pin", "5.2.3"], false),
-            (vec!["xampp-toolbox", "phpmyadmin", "release", "pin", "5.2.3", "--approve"], true),
+            (
+                vec!["xampp-toolbox", "phpmyadmin", "release", "pin", "5.2.3"],
+                false,
+            ),
+            (
+                vec![
+                    "xampp-toolbox",
+                    "phpmyadmin",
+                    "release",
+                    "pin",
+                    "5.2.3",
+                    "--approve",
+                ],
+                true,
+            ),
         ] {
             let parsed = Cli::try_parse_from(arguments).unwrap();
             assert!(matches!(parsed.command, Commands::PhpMyAdmin {
@@ -2419,7 +3147,8 @@ mod component_cli_tests {
                 }
             } if version == "5.2.3" && approve == approved));
         }
-        let parsed = Cli::try_parse_from(["xampp-toolbox", "phpmyadmin", "download", "5.2.3"]).unwrap();
+        let parsed =
+            Cli::try_parse_from(["xampp-toolbox", "phpmyadmin", "download", "5.2.3"]).unwrap();
         assert!(matches!(parsed.command, Commands::PhpMyAdmin {
             command: PhpMyAdminCommands::Download { version }
         } if version == "5.2.3"));
@@ -2434,7 +3163,10 @@ mod drive_mismatch_tests {
 
     #[test]
     fn extracts_drive_letter_from_windows_path() {
-        assert_eq!(drive_letter(Path::new(r"D:\xampp-toolbox-work")), Some("D".to_string()));
+        assert_eq!(
+            drive_letter(Path::new(r"D:\xampp-toolbox-work")),
+            Some("D".to_string())
+        );
         assert_eq!(drive_letter(Path::new(r"C:\xampp")), Some("C".to_string()));
     }
 
@@ -2451,14 +3183,25 @@ mod tests {
     #[test]
     fn live_wizard_steps_need_the_sessions_folder_typed_again() {
         let session = std::path::Path::new(r"E:\sites\xampp");
-        wizard_live_root_confirmed(session, None, None, false).expect("dry-run steps need nothing typed");
-        let missing = wizard_live_root_confirmed(session, None, None, true).unwrap_err().to_string();
-        assert!(missing.contains("--confirm-root"), "{missing}");
-        assert!(wizard_live_root_confirmed(session, None, Some(r"D:\xampp"), true).is_err(), "another install");
-        wizard_live_root_confirmed(session, None, Some(r"e:/sites/xampp/"), true).unwrap();
-        let other = wizard_live_root_confirmed(session, Some(std::path::Path::new(r"D:\xampp")), Some(r"E:\sites\xampp"), true)
+        wizard_live_root_confirmed(session, None, None, false)
+            .expect("dry-run steps need nothing typed");
+        let missing = wizard_live_root_confirmed(session, None, None, true)
             .unwrap_err()
             .to_string();
+        assert!(missing.contains("--confirm-root"), "{missing}");
+        assert!(
+            wizard_live_root_confirmed(session, None, Some(r"D:\xampp"), true).is_err(),
+            "another install"
+        );
+        wizard_live_root_confirmed(session, None, Some(r"e:/sites/xampp/"), true).unwrap();
+        let other = wizard_live_root_confirmed(
+            session,
+            Some(std::path::Path::new(r"D:\xampp")),
+            Some(r"E:\sites\xampp"),
+            true,
+        )
+        .unwrap_err()
+        .to_string();
         assert!(other.contains("this wizard session is for"), "{other}");
     }
 }

@@ -32,7 +32,9 @@ pub fn load_state(work_root: &Path) -> Option<SitesState> {
 }
 
 pub fn checked_state(work_root: &Path) -> Result<Option<SitesState>> {
-    Ok(crate::safety_io::read_optional_json(&work_root.join(STATE_FILE))?)
+    Ok(crate::safety_io::read_optional_json(
+        &work_root.join(STATE_FILE),
+    )?)
 }
 
 /// The XAMPP folder local domains apply to: settings/discovery, checked against
@@ -57,13 +59,19 @@ pub fn resolve_install_root(work_root: &Path, configured: Option<&Path>) -> Resu
 
 fn save_state(work_root: &Path, state: &SitesState) -> Result<()> {
     std::fs::create_dir_all(work_root)?;
-    crate::safety_io::atomic_write(&work_root.join(STATE_FILE), &serde_json::to_vec_pretty(state)?)?;
+    crate::safety_io::atomic_write(
+        &work_root.join(STATE_FILE),
+        &serde_json::to_vec_pretty(state)?,
+    )?;
     Ok(())
 }
 
 fn sites_for(work_root: &Path, root: &Path) -> Vec<Site> {
     load_state(work_root)
-        .filter(|s| crate::safety_io::normalized(&s.xampp_root).ok() == crate::safety_io::normalized(root).ok())
+        .filter(|s| {
+            crate::safety_io::normalized(&s.xampp_root).ok()
+                == crate::safety_io::normalized(root).ok()
+        })
         .map(|s| s.sites)
         .unwrap_or_default()
 }
@@ -79,8 +87,10 @@ fn conf_file(root: &Path, rel: &str) -> PathBuf {
 /// Returns what was carried, relative to the install.
 pub fn carry_into_preview(production: &Path, preview: &Path) -> Result<Vec<String>> {
     let from = conf_file(production, conf::SITES_CONF);
-    let included = local_https::read_conf(production, "httpd.conf")?
-        .is_some_and(|t| t.lines().any(|l| l.trim().eq_ignore_ascii_case(conf::INCLUDE_LINE)));
+    let included = local_https::read_conf(production, "httpd.conf")?.is_some_and(|t| {
+        t.lines()
+            .any(|l| l.trim().eq_ignore_ascii_case(conf::INCLUDE_LINE))
+    });
     if !included || !from.is_file() {
         return Ok(Vec::new());
     }
@@ -92,15 +102,26 @@ pub fn carry_into_preview(production: &Path, preview: &Path) -> Result<Vec<Strin
     }
     std::fs::copy(&from, &to)?;
     crate::safety_io::atomic_write(&httpd_conf, conf::with_include(&text, true).as_bytes())?;
-    Ok(vec![format!("apache/conf/{}", conf::SITES_CONF), "apache/conf/httpd.conf (include)".into()])
+    Ok(vec![
+        format!("apache/conf/{}", conf::SITES_CONF),
+        "apache/conf/httpd.conf (include)".into(),
+    ])
 }
 
 fn ports(root: &Path) -> Result<conf::Ports> {
     let http = local_https::read_conf(root, "httpd.conf")?
         .and_then(|t| conf::http_port(&t))
         .ok_or_else(|| MigrateError::GateBlocked("httpd.conf has no active Listen line".into()))?;
-    let https = local_https::read_conf(root, "extra/httpd-ssl.conf")?.and_then(|t| apache_conf::https_port(&t));
-    Ok(conf::Ports { http, https: if local_https::blockers(root).is_empty() { https } else { None } })
+    let https = local_https::read_conf(root, "extra/httpd-ssl.conf")?
+        .and_then(|t| apache_conf::https_port(&t));
+    Ok(conf::Ports {
+        http,
+        https: if local_https::blockers(root).is_empty() {
+            https
+        } else {
+            None
+        },
+    })
 }
 
 fn url(scheme: &str, domain: &str, port: u16) -> String {
@@ -199,7 +220,9 @@ pub fn status(xampp_root: Option<&Path>, work_root: &Path) -> SitesStatus {
         .map(|site| SiteStatus {
             folder_exists: site.folder.is_dir(),
             http_url: url("http", &site.domain, s.http_port.unwrap_or(80)),
-            https_url: site.https.then(|| url("https", &site.domain, s.https_port.unwrap_or(443))),
+            https_url: site
+                .https
+                .then(|| url("https", &site.domain, s.https_port.unwrap_or(443))),
             site,
         })
         .collect();
@@ -213,8 +236,14 @@ pub fn status(xampp_root: Option<&Path>, work_root: &Path) -> SitesStatus {
             .map(|e| e.path())
             .filter(|p| p.is_dir())
             .filter(|p| {
-                let n = p.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
-                !matches!(n.as_str(), "dashboard" | "img" | "webalizer" | "xampp" | "forbidden" | "restricted")
+                let n = p
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_ascii_lowercase())
+                    .unwrap_or_default();
+                !matches!(
+                    n.as_str(),
+                    "dashboard" | "img" | "webalizer" | "xampp" | "forbidden" | "restricted"
+                )
             })
             .collect();
         folders.sort();
@@ -229,8 +258,10 @@ fn config_out_of_date(root: &Path, has_sites: bool) -> Option<String> {
     if !has_sites {
         return None;
     }
-    let included = std::fs::read_to_string(conf_file(root, "httpd.conf"))
-        .is_ok_and(|t| t.lines().any(|l| l.trim().eq_ignore_ascii_case(conf::INCLUDE_LINE)));
+    let included = std::fs::read_to_string(conf_file(root, "httpd.conf")).is_ok_and(|t| {
+        t.lines()
+            .any(|l| l.trim().eq_ignore_ascii_case(conf::INCLUDE_LINE))
+    });
     if included && conf_file(root, conf::SITES_CONF).is_file() {
         return None;
     }
@@ -290,7 +321,8 @@ const PROTECTED_DIRS: &[&str] = &[
 /// counts: the folder itself, one inside it, or one that contains it. A
 /// folder whose overlap can't be decided is refused too.
 fn protected_folder_reason(root: &Path, work_root: &Path, folder: &Path) -> Option<String> {
-    let overlaps = |protected: &Path| crate::safety_io::paths_must_not_overlap(folder, protected).is_err();
+    let overlaps =
+        |protected: &Path| crate::safety_io::paths_must_not_overlap(folder, protected).is_err();
     let refuse = |what: String| {
         Some(format!(
             "{} can't be a site: it is or contains {what}, which Apache would publish (keys, passwords or database files). \
@@ -333,17 +365,22 @@ pub fn check(
     let cleaned = local_https::clean_names(std::slice::from_ref(&domain));
     match &cleaned {
         Err(e) => add(Level::Blocker, e.to_string()),
-        Ok(_) if domain.parse::<std::net::IpAddr>().is_ok() || domain.starts_with("*.") => {
-            add(Level::Blocker, "Use a name like mysite.test, not an address or a wildcard.".into())
-        }
-        Ok(_) if domain == "localhost" || !domain.contains('.') => {
-            add(Level::Blocker, "Use a name with a dot in it, such as mysite.test.".into())
-        }
+        Ok(_) if domain.parse::<std::net::IpAddr>().is_ok() || domain.starts_with("*.") => add(
+            Level::Blocker,
+            "Use a name like mysite.test, not an address or a wildcard.".into(),
+        ),
+        Ok(_) if domain == "localhost" || !domain.contains('.') => add(
+            Level::Blocker,
+            "Use a name with a dot in it, such as mysite.test.".into(),
+        ),
         Ok(_) => {}
     }
     for site in sites_for(work_root, &root) {
         if site.domain == domain {
-            add(Level::Blocker, format!("{domain} is already set up, for {}.", site.folder.display()));
+            add(
+                Level::Blocker,
+                format!("{domain} is already set up, for {}.", site.folder.display()),
+            );
         }
     }
     for rel in apache_conf::SSL_CONFIGS {
@@ -356,8 +393,17 @@ pub fn check(
         };
         if let Some(text) = text {
             for v in apache_conf::vhosts(rel, &text) {
-                if v.names().iter().any(|n| apache_conf::covers(std::slice::from_ref(n), &domain)) {
-                    add(Level::Blocker, format!("Apache already has a site for {domain} ({rel}, line {}).", v.line));
+                if v.names()
+                    .iter()
+                    .any(|n| apache_conf::covers(std::slice::from_ref(n), &domain))
+                {
+                    add(
+                        Level::Blocker,
+                        format!(
+                            "Apache already has a site for {domain} ({rel}, line {}).",
+                            v.line
+                        ),
+                    );
                 }
             }
         }
@@ -381,7 +427,9 @@ pub fn check(
                 .into(),
         );
     }
-    let hosts_path = hosts_file.map(Path::to_path_buf).unwrap_or_else(hosts::system_path);
+    let hosts_path = hosts_file
+        .map(Path::to_path_buf)
+        .unwrap_or_else(hosts::system_path);
     if let Err(e) = hosts::ensure_writable(&hosts_path) {
         add(Level::Blocker, e.to_string());
     }
@@ -396,8 +444,13 @@ pub fn check(
                     format!("The hosts file already has \"{line}\". Remove that line (or the site that owns it) first; nothing was changed."),
                 );
             } else {
-                let legacy: Vec<String> = sites_for(work_root, &root).iter().map(|s| s.domain.clone()).collect();
-                if let Err(e) = hosts::with_owned_domains(&text, &root, std::slice::from_ref(&domain), &legacy) {
+                let legacy: Vec<String> = sites_for(work_root, &root)
+                    .iter()
+                    .map(|s| s.domain.clone())
+                    .collect();
+                if let Err(e) =
+                    hosts::with_owned_domains(&text, &root, std::slice::from_ref(&domain), &legacy)
+                {
                     add(Level::Blocker, e.to_string());
                 }
             }
@@ -406,7 +459,10 @@ pub fn check(
     }
 
     if !folder.is_dir() {
-        add(Level::Blocker, format!("{} isn't a folder.", folder.display()));
+        add(
+            Level::Blocker,
+            format!("{} isn't a folder.", folder.display()),
+        );
     } else {
         match folder_under_htdocs(&root, folder) {
             Ok(true) => {}
@@ -467,8 +523,18 @@ pub fn check(
         // The names add() would put on the certificate.
         let mut names: Vec<String> = local_https::load_state(work_root)
             .map(|s| s.names)
-            .unwrap_or_else(|| local_https::DEFAULT_NAMES.iter().map(|n| n.to_string()).collect());
-        for name in sites_for(work_root, &root).into_iter().filter(|s| s.https).map(|s| s.domain).chain([domain.clone()]) {
+            .unwrap_or_else(|| {
+                local_https::DEFAULT_NAMES
+                    .iter()
+                    .map(|n| n.to_string())
+                    .collect()
+            });
+        for name in sites_for(work_root, &root)
+            .into_iter()
+            .filter(|s| s.https)
+            .map(|s| s.domain)
+            .chain([domain.clone()])
+        {
             if !names.contains(&name) {
                 names.push(name);
             }
@@ -478,16 +544,32 @@ pub fn check(
         }
     }
     let scheme = if https { "https" } else { "http" };
-    let site_url = url(scheme, &domain, if https { ports.https.unwrap_or(443) } else { ports.http });
+    let site_url = url(
+        scheme,
+        &domain,
+        if https {
+            ports.https.unwrap_or(443)
+        } else {
+            ports.http
+        },
+    );
     if https && ports.https.is_none() {
         let why = local_https::blockers(&root).join(" ");
-        add(Level::Blocker, format!("This XAMPP can't serve HTTPS yet. {why}"));
+        add(
+            Level::Blocker,
+            format!("This XAMPP can't serve HTTPS yet. {why}"),
+        );
     }
     if folder.join("wp-config.php").is_file() {
         let old = folder
             .strip_prefix(root.join("htdocs"))
             .ok()
-            .map(|rel| format!("http://localhost/{}", rel.display().to_string().replace('\\', "/")))
+            .map(|rel| {
+                format!(
+                    "http://localhost/{}",
+                    rel.display().to_string().replace('\\', "/")
+                )
+            })
             .unwrap_or_else(|| "<its current address>".into());
         let new = site_url.trim_end_matches('/');
         add(
@@ -516,7 +598,10 @@ pub fn check(
     }
     add(
         Level::Info,
-        format!("{} stays available at its current address too.", folder.display()),
+        format!(
+            "{} stays available at its current address too.",
+            folder.display()
+        ),
     );
     let ok = !findings.iter().any(|f| matches!(f.level, Level::Blocker));
     Ok(SiteCheck {
@@ -601,7 +686,11 @@ pub fn add(opts: AddOptions) -> Result<AddReport> {
         return Err(MigrateError::GateBlocked(blockers.join(" ")));
     }
     crate::component_swap::ensure_no_full_upgrade_open_for(work_root, "adding a local domain")?;
-    crate::install_registry::claim(&root, work_root, crate::install_registry::Scope::LocalConfig)?;
+    crate::install_registry::claim(
+        &root,
+        work_root,
+        crate::install_registry::Scope::LocalConfig,
+    )?;
     let site = Site {
         domain: checked.domain.clone(),
         folder: opts.folder.clone(),
@@ -612,41 +701,71 @@ pub fn add(opts: AddOptions) -> Result<AddReport> {
     sites.push(site.clone());
 
     let previous_https = local_https::load_state(work_root);
-    let transaction = crate::local_config::Transaction::begin(&root, work_root, &hosts_file, control.as_ref())?;
+    let transaction =
+        crate::local_config::Transaction::begin(&root, work_root, &hosts_file, control.as_ref())?;
     let result = (|| -> Result<Option<local_https::ApplyReport>> {
-    let certificate = if opts.https {
-        crate::jobs::report_progress("Adding the name to the HTTPS certificate");
-        let mut names: Vec<String> = previous_https
-            .as_ref()
-            .map(|s| s.names.clone())
-            .unwrap_or_else(|| local_https::DEFAULT_NAMES.iter().map(|n| n.to_string()).collect());
-        for s in sites.iter().filter(|s| s.https) {
-            if !names.contains(&s.domain) {
-                names.push(s.domain.clone());
+        let certificate = if opts.https {
+            crate::jobs::report_progress("Adding the name to the HTTPS certificate");
+            let mut names: Vec<String> = previous_https
+                .as_ref()
+                .map(|s| s.names.clone())
+                .unwrap_or_else(|| {
+                    local_https::DEFAULT_NAMES
+                        .iter()
+                        .map(|n| n.to_string())
+                        .collect()
+                });
+            for s in sites.iter().filter(|s| s.https) {
+                if !names.contains(&s.domain) {
+                    names.push(s.domain.clone());
+                }
             }
-        }
-        Some(local_https::apply(local_https::ApplyOptions {
-            xampp_root: Some(&root),
-            work_root,
-            names,
-            scope: previous_https.as_ref().map(|p| p.scope).unwrap_or(opts.scope),
-            allow_production_writes: opts.allow_production_writes,
-            skip_trust: opts.skip_trust,
-            verify_served: false,
-        })?)
-    } else {
-        None
-    };
+            Some(local_https::apply(local_https::ApplyOptions {
+                xampp_root: Some(&root),
+                work_root,
+                names,
+                scope: previous_https
+                    .as_ref()
+                    .map(|p| p.scope)
+                    .unwrap_or(opts.scope),
+                allow_production_writes: opts.allow_production_writes,
+                skip_trust: opts.skip_trust,
+                verify_served: false,
+            })?)
+        } else {
+            None
+        };
 
-    let authority = local_https::load_state(work_root).map(|s| s.authority()).transpose()?;
-    write_and_restart(work_root, &root, &sites, &hosts_file, control.as_ref(), Some(&site), authority)?;
-    save_state(work_root, &SitesState { xampp_root: root.clone(), sites })?;
-    transaction.commit()?;
-    Ok(certificate)
+        let authority = local_https::load_state(work_root)
+            .map(|s| s.authority())
+            .transpose()?;
+        write_and_restart(
+            work_root,
+            &root,
+            &sites,
+            &hosts_file,
+            control.as_ref(),
+            Some(&site),
+            authority,
+        )?;
+        save_state(
+            work_root,
+            &SitesState {
+                xampp_root: root.clone(),
+                sites,
+            },
+        )?;
+        transaction.commit()?;
+        Ok(certificate)
     })();
     let mut certificate = match result {
         Ok(c) => c,
-        Err(e) => return Err(crate::local_config::failed_change(e, transaction.rollback(control.as_ref()))),
+        Err(e) => {
+            return Err(crate::local_config::failed_change(
+                e,
+                transaction.rollback(control.as_ref()),
+            ))
+        }
     };
     if let Some(report) = certificate.as_mut().filter(|_| !opts.skip_trust) {
         match local_https::trust_reporting_cleanup(work_root, report.scope) {
@@ -655,7 +774,10 @@ pub fn add(opts: AddOptions) -> Result<AddReport> {
                 report.previous_removed = state.retired_authorities.is_empty();
                 report.old_authority_error = cleanup;
             }
-            Err(e) => { report.trust_error = Some(e.to_string()); report.trusted = local_https::load_state(work_root).is_some_and(|s| s.trusted); }
+            Err(e) => {
+                report.trust_error = Some(e.to_string());
+                report.trusted = local_https::load_state(work_root).is_some_and(|s| s.trusted);
+            }
         }
     }
     let ports = ports(&root)?;
@@ -671,10 +793,17 @@ pub fn add(opts: AddOptions) -> Result<AddReport> {
     if opts.hosts_file.is_none() {
         crate::jobs::report_progress(&format!("Checking that Windows finds {}", site.domain));
         flush_dns_cache();
-        warnings.extend(resolution_warning(&site.domain, &hosts_file, resolve(&site.domain)));
+        warnings.extend(resolution_warning(
+            &site.domain,
+            &hosts_file,
+            resolve(&site.domain),
+        ));
     }
     Ok(AddReport {
-        url: checked.https_url.clone().unwrap_or_else(|| checked.http_url.clone()),
+        url: checked
+            .https_url
+            .clone()
+            .unwrap_or_else(|| checked.http_url.clone()),
         http_url: url("http", &site.domain, ports.http),
         warnings,
         site,
@@ -701,7 +830,11 @@ fn resolve(domain: &str) -> std::io::Result<Vec<std::net::IpAddr>> {
 }
 
 /// A warning unless the name resolves only to this computer.
-fn resolution_warning(domain: &str, hosts_file: &Path, resolved: std::io::Result<Vec<std::net::IpAddr>>) -> Option<String> {
+fn resolution_warning(
+    domain: &str,
+    hosts_file: &Path,
+    resolved: std::io::Result<Vec<std::net::IpAddr>>,
+) -> Option<String> {
     let fix = format!(
         "Check that {} has the entry (security software can block hosts changes), that Windows reads that file \
          (a changed DataBasePath registry setting, a VPN or a proxy can bypass it), then run `ipconfig /flushdns` \
@@ -739,7 +872,10 @@ fn write_and_restart(
         // Before anything is written, so a damaged hosts file changes nothing.
         let (hosts_text, hosts_encoding) = hosts::read_hosts(hosts_file)?;
         let domains: Vec<String> = sites.iter().map(|s| s.domain.clone()).collect();
-        let legacy: Vec<String> = sites_for(work_root, root).iter().map(|s| s.domain.clone()).collect();
+        let legacy: Vec<String> = sites_for(work_root, root)
+            .iter()
+            .map(|s| s.domain.clone())
+            .collect();
         let new_hosts = hosts::with_owned_domains(&hosts_text, root, &domains, &legacy)?;
         let httpd_text = std::fs::read_to_string(&httpd_conf)?;
         if sites.is_empty() {
@@ -748,14 +884,18 @@ fn write_and_restart(
                 result => result?,
             }
         } else {
-            let vhosts_text = local_https::read_conf(root, "extra/httpd-vhosts.conf")?.unwrap_or_default();
+            let vhosts_text =
+                local_https::read_conf(root, "extra/httpd-vhosts.conf")?.unwrap_or_default();
             let default = !conf::has_vhost_on(&vhosts_text, ports.http);
             let (crt, key) = local_https::certificate_files(root);
             let cert = conf::CertFiles { crt, key };
             let text = conf::sites_conf(sites, &ports, Some(&cert), &root.join("htdocs"), default)?;
             crate::safety_io::atomic_write(&sites_conf, text.as_bytes())?;
         }
-        crate::safety_io::atomic_write(&httpd_conf, conf::with_include(&httpd_text, !sites.is_empty()).as_bytes())?;
+        crate::safety_io::atomic_write(
+            &httpd_conf,
+            conf::with_include(&httpd_text, !sites.is_empty()).as_bytes(),
+        )?;
         hosts::write_hosts(hosts_file, &new_hosts, hosts_encoding)?;
 
         crate::jobs::report_progress("Checking Apache's configuration");
@@ -776,13 +916,18 @@ fn write_and_restart(
 /// answers for the name (resolved to 127.0.0.1 here, so this doesn't depend
 /// on the hosts file). Over HTTPS the certificate must validate against
 /// Local HTTPS's authority.
-fn check_served(root: &Path, site: &Site, ports: &conf::Ports, authority: Option<Vec<u8>>) -> Result<()> {
+fn check_served(
+    root: &Path,
+    site: &Site,
+    ports: &conf::Ports,
+    authority: Option<Vec<u8>>,
+) -> Result<()> {
     let httpd = root.join("apache").join("bin").join("httpd.exe");
     let path = InstanceApache::for_root(root).map(|i| i.path_env());
     let map = crate::php_update::test_instance::vhost_map(&httpd, root, path)?;
-    let listed = map
-        .lines()
-        .any(|l| l.contains(&format!(" {} (", site.domain)) && l.contains("xampp-toolbox-sites.conf"));
+    let listed = map.lines().any(|l| {
+        l.contains(&format!(" {} (", site.domain)) && l.contains("xampp-toolbox-sites.conf")
+    });
     if !listed {
         return Err(MigrateError::GateBlocked(format!(
             "Apache doesn't list {} among its sites (httpd -S)",
@@ -795,14 +940,22 @@ fn check_served(root: &Path, site: &Site, ports: &conf::Ports, authority: Option
     }
     for (scheme, port, authority) in targets {
         let mut builder = reqwest::blocking::Client::builder()
-            .resolve(&site.domain, std::net::SocketAddr::from(([127, 0, 0, 1], port)))
+            .resolve(
+                &site.domain,
+                std::net::SocketAddr::from(([127, 0, 0, 1], port)),
+            )
             .redirect(reqwest::redirect::Policy::none())
             .timeout(std::time::Duration::from_secs(15));
         if let Some(der) = authority {
-            let cert = reqwest::Certificate::from_der(&der).map_err(|e| MigrateError::Other(e.to_string()))?;
-            builder = builder.tls_built_in_root_certs(false).add_root_certificate(cert);
+            let cert = reqwest::Certificate::from_der(&der)
+                .map_err(|e| MigrateError::Other(e.to_string()))?;
+            builder = builder
+                .tls_built_in_root_certs(false)
+                .add_root_certificate(cert);
         }
-        let client = builder.build().map_err(|e| MigrateError::Other(e.to_string()))?;
+        let client = builder
+            .build()
+            .map_err(|e| MigrateError::Other(e.to_string()))?;
         let address = url(scheme, &site.domain, port);
         client.get(&address).send().map_err(|e| {
             let mut detail = e.to_string();
@@ -835,15 +988,18 @@ pub fn remove(
     hosts_file: Option<&Path>,
 ) -> Result<RemoveReport> {
     let previous = checked_state(work_root)?;
-    let root = local_https::resolve_root(xampp_root.or(previous.as_ref().map(|s| s.xampp_root.as_path())))?;
+    let root = local_https::resolve_root(
+        xampp_root.or(previous.as_ref().map(|s| s.xampp_root.as_path())),
+    )?;
     let hosts_file = hosts_path(&root, hosts_file)?;
     let control = crate::php_update::switch::apache_control(&root, allow_production_writes)?;
     let _production = crate::safety_io::operation_lock(&root)?;
     let _work = crate::safety_io::operation_lock(work_root)?;
     let _hosts = crate::safety_io::operation_lock(&hosts_file)?;
     crate::local_config::recover(&root, work_root, &hosts_file, control.as_ref())?;
-    let mut state = checked_state(work_root)?
-        .ok_or_else(|| MigrateError::GateBlocked("this app hasn't set up any local domains".into()))?;
+    let mut state = checked_state(work_root)?.ok_or_else(|| {
+        MigrateError::GateBlocked("this app hasn't set up any local domains".into())
+    })?;
     if crate::safety_io::normalized(&root)? != crate::safety_io::normalized(&state.xampp_root)? {
         return Err(MigrateError::GateBlocked(format!(
             "the local domains were set up for {}, not {}",
@@ -856,27 +1012,44 @@ pub fn remove(
         .sites
         .iter()
         .position(|s| s.domain == domain)
-        .ok_or_else(|| MigrateError::GateBlocked(format!("{domain} isn't one of this app's local domains")))?;
+        .ok_or_else(|| {
+            MigrateError::GateBlocked(format!("{domain} isn't one of this app's local domains"))
+        })?;
     crate::component_swap::ensure_no_full_upgrade_open_for(work_root, "removing a local domain")?;
     // Removing only takes out what this work folder set up.
     crate::install_registry::claim(&root, work_root, crate::install_registry::Scope::Upgrade)?;
     hosts::ensure_writable(&hosts_file)?;
-    let transaction = crate::local_config::Transaction::begin(&root, work_root, &hosts_file, control.as_ref())?;
+    let transaction =
+        crate::local_config::Transaction::begin(&root, work_root, &hosts_file, control.as_ref())?;
     let site = state.sites.remove(index);
     let result = (|| -> Result<()> {
-    write_and_restart(work_root, &root, &state.sites, &hosts_file, control.as_ref(), None, None)?;
-    let all_removed = state.sites.is_empty();
-    if all_removed {
-        std::fs::remove_file(work_root.join(STATE_FILE))?;
-    } else {
-        save_state(work_root, &state)?;
-    }
-    transaction.commit()
+        write_and_restart(
+            work_root,
+            &root,
+            &state.sites,
+            &hosts_file,
+            control.as_ref(),
+            None,
+            None,
+        )?;
+        let all_removed = state.sites.is_empty();
+        if all_removed {
+            std::fs::remove_file(work_root.join(STATE_FILE))?;
+        } else {
+            save_state(work_root, &state)?;
+        }
+        transaction.commit()
     })();
     if let Err(e) = result {
-        return Err(crate::local_config::failed_change(e, transaction.rollback(control.as_ref())));
+        return Err(crate::local_config::failed_change(
+            e,
+            transaction.rollback(control.as_ref()),
+        ));
     }
-    Ok(RemoveReport { site, all_removed: state.sites.is_empty() })
+    Ok(RemoveReport {
+        site,
+        all_removed: state.sites.is_empty(),
+    })
 }
 
 #[cfg(test)]
@@ -887,10 +1060,23 @@ mod tests {
         let hosts = Path::new(r"C:\Windows\System32\drivers\etc\hosts");
         let local: Vec<IpAddr> = vec!["127.0.0.1".parse().unwrap(), "::1".parse().unwrap()];
         assert!(resolution_warning("shop.test", hosts, Ok(local)).is_none());
-        let elsewhere = resolution_warning("shop.test", hosts, Ok(vec!["203.0.113.7".parse().unwrap()])).unwrap();
-        assert!(elsewhere.contains("203.0.113.7") && elsewhere.contains("flushdns"), "{elsewhere}");
-        let missing = resolution_warning("shop.test", hosts, Err(std::io::Error::other("No such host is known"))).unwrap();
-        assert!(missing.contains("doesn't find shop.test") && missing.contains("DataBasePath"), "{missing}");
+        let elsewhere =
+            resolution_warning("shop.test", hosts, Ok(vec!["203.0.113.7".parse().unwrap()]))
+                .unwrap();
+        assert!(
+            elsewhere.contains("203.0.113.7") && elsewhere.contains("flushdns"),
+            "{elsewhere}"
+        );
+        let missing = resolution_warning(
+            "shop.test",
+            hosts,
+            Err(std::io::Error::other("No such host is known")),
+        )
+        .unwrap();
+        assert!(
+            missing.contains("doesn't find shop.test") && missing.contains("DataBasePath"),
+            "{missing}"
+        );
         assert!(resolve("localhost").is_ok_and(|ips| ips.iter().all(|ip| ip.is_loopback())));
     }
 
@@ -898,16 +1084,24 @@ mod tests {
 
     #[test]
     fn only_a_test_instance_may_use_another_hosts_file() {
-        let base = std::env::temp_dir().join(format!("xampp-sites-hosts-path-{:016x}", rand::random::<u64>()));
+        let base = std::env::temp_dir().join(format!(
+            "xampp-sites-hosts-path-{:016x}",
+            rand::random::<u64>()
+        ));
         std::fs::create_dir_all(&base).unwrap();
-        let refused = hosts_path(&base, Some(&base.join("hosts"))).unwrap_err().to_string();
+        let refused = hosts_path(&base, Some(&base.join("hosts")))
+            .unwrap_err()
+            .to_string();
         assert!(refused.contains("test instance"), "{refused}");
         std::fs::remove_dir_all(base).unwrap();
     }
 
     #[test]
     fn a_hosts_line_for_the_name_blocks_the_check_before_anything_changes() {
-        let base = std::env::temp_dir().join(format!("xampp-sites-hosts-conflict-{:016x}", rand::random::<u64>()));
+        let base = std::env::temp_dir().join(format!(
+            "xampp-sites-hosts-conflict-{:016x}",
+            rand::random::<u64>()
+        ));
         let root = base.join("xampp");
         let work = base.join("work");
         for dir in ["apache/conf/extra", "mysql", "php", "htdocs/shop"] {
@@ -919,32 +1113,68 @@ mod tests {
         std::fs::write(&hosts, "127.0.0.1 localhost\n").unwrap();
         let blockers = |hosts_text: &str| {
             std::fs::write(&hosts, hosts_text).unwrap();
-            check(Some(&root), &work, "shop.test", &root.join("htdocs/shop"), false, Some(&hosts), false)
-                .unwrap()
-                .findings
-                .into_iter()
-                .filter(|f| matches!(f.level, Level::Blocker))
-                .map(|f| f.message)
-                .collect::<Vec<_>>()
+            check(
+                Some(&root),
+                &work,
+                "shop.test",
+                &root.join("htdocs/shop"),
+                false,
+                Some(&hosts),
+                false,
+            )
+            .unwrap()
+            .findings
+            .into_iter()
+            .filter(|f| matches!(f.level, Level::Blocker))
+            .map(|f| f.message)
+            .collect::<Vec<_>>()
         };
-        assert!(blockers("127.0.0.1 localhost\n").iter().all(|m| !m.contains("hosts file")), "{:?}", blockers("127.0.0.1 localhost\n"));
+        assert!(
+            blockers("127.0.0.1 localhost\n")
+                .iter()
+                .all(|m| !m.contains("hosts file")),
+            "{:?}",
+            blockers("127.0.0.1 localhost\n")
+        );
         let found = blockers("127.0.0.1 localhost\n10.0.0.5 shop.test\n");
-        assert!(found.iter().any(|m| m.contains("already has") && m.contains("shop.test")), "{found:?}");
+        assert!(
+            found
+                .iter()
+                .any(|m| m.contains("already has") && m.contains("shop.test")),
+            "{found:?}"
+        );
         std::fs::write(&hosts, "127.0.0.1 localhost\n").unwrap();
         let named = |domain: &str, https: bool| {
-            check(Some(&root), &work, domain, &root.join("htdocs/shop"), https, Some(&hosts), false)
-                .unwrap()
-                .findings
-                .into_iter()
-                .filter(|f| matches!(f.level, Level::Blocker))
-                .map(|f| f.message)
-                .collect::<Vec<_>>()
+            check(
+                Some(&root),
+                &work,
+                domain,
+                &root.join("htdocs/shop"),
+                https,
+                Some(&hosts),
+                false,
+            )
+            .unwrap()
+            .findings
+            .into_iter()
+            .filter(|f| matches!(f.level, Level::Blocker))
+            .map(|f| f.message)
+            .collect::<Vec<_>>()
         };
         // Only local-only names: not a real site's, not an HSTS-preloaded TLD.
         for real in ["shop.com", "shop.dev", "shop.app"] {
-            assert!(named(real, false).iter().any(|m| m.contains("isn't a local-only name")), "{real}");
+            assert!(
+                named(real, false)
+                    .iter()
+                    .any(|m| m.contains("isn't a local-only name")),
+                "{real}"
+            );
         }
-        assert!(named("shop.test", false).is_empty(), "{:?}", named("shop.test", false));
+        assert!(
+            named("shop.test", false).is_empty(),
+            "{:?}",
+            named("shop.test", false)
+        );
         // HTTPS: the only HTTPS host answers to a non-local name, so nothing
         // could take the certificate; refused before any change.
         std::fs::write(root.join("apache/conf/httpd.conf"), "LoadModule ssl_module modules/mod_ssl.so\nListen 80\nInclude conf/extra/httpd-ssl.conf\n").unwrap();
@@ -952,14 +1182,21 @@ mod tests {
         let https = named("shop.test", true);
         assert!(https.iter().any(|m| m.contains("can take it")), "{https:?}");
         std::fs::write(root.join("apache/conf/extra/httpd-ssl.conf"), "Listen 443\n<VirtualHost _default_:443>\nServerName www.example.com:443\nSSLEngine on\n</VirtualHost>\n").unwrap();
-        assert!(named("shop.test", true).is_empty(), "{:?}", named("shop.test", true));
+        assert!(
+            named("shop.test", true).is_empty(),
+            "{:?}",
+            named("shop.test", true)
+        );
         std::fs::remove_dir_all(base).unwrap();
     }
 
     #[cfg(windows)]
     #[test]
     fn a_junction_under_htdocs_to_a_project_elsewhere_is_supported_but_not_to_xampps_folders() {
-        let base = std::env::temp_dir().join(format!("xampp-sites-junction-{:016x}", rand::random::<u64>()));
+        let base = std::env::temp_dir().join(format!(
+            "xampp-sites-junction-{:016x}",
+            rand::random::<u64>()
+        ));
         let root = base.join("xampp");
         let work = base.join("work");
         for dir in ["apache/conf/extra", "mysql/data", "php", "htdocs"] {
@@ -973,23 +1210,54 @@ mod tests {
         let junction = |link: &str, target: &Path| {
             let made = crate::platform::command("cmd.exe")
                 .args(["/c", "mklink", "/J"])
-                .arg(root.join("htdocs").join(link).display().to_string().replace('/', "\\"))
+                .arg(
+                    root.join("htdocs")
+                        .join(link)
+                        .display()
+                        .to_string()
+                        .replace('/', "\\"),
+                )
                 .arg(target.display().to_string().replace('/', "\\"))
                 .output()
                 .unwrap();
-            assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+            assert!(
+                made.status.success(),
+                "{}",
+                String::from_utf8_lossy(&made.stderr)
+            );
         };
         junction("shop", &base.join("projects/shop"));
         junction("data", &root.join("mysql/data"));
         let findings = |link: &str| {
-            check(Some(&root), &work, "shop.test", &root.join("htdocs").join(link), false, Some(&hosts), false).unwrap().findings
+            check(
+                Some(&root),
+                &work,
+                "shop.test",
+                &root.join("htdocs").join(link),
+                false,
+                Some(&hosts),
+                false,
+            )
+            .unwrap()
+            .findings
         };
         let shop = findings("shop");
-        assert!(!shop.iter().any(|f| matches!(f.level, Level::Blocker)), "{:?}", shop.iter().map(|f| &f.message).collect::<Vec<_>>());
-        assert!(shop.iter().any(|f| matches!(f.level, Level::Warning) && f.message.contains("is a link to")));
+        assert!(
+            !shop.iter().any(|f| matches!(f.level, Level::Blocker)),
+            "{:?}",
+            shop.iter().map(|f| &f.message).collect::<Vec<_>>()
+        );
+        assert!(shop
+            .iter()
+            .any(|f| matches!(f.level, Level::Warning) && f.message.contains("is a link to")));
         let data = findings("data");
-        assert!(data.iter().any(|f| matches!(f.level, Level::Blocker) && f.message.contains("can't be a site")));
-        assert!(!lexically_under(&root.join("htdocs/../php"), &root.join("htdocs")));
+        assert!(data
+            .iter()
+            .any(|f| matches!(f.level, Level::Blocker) && f.message.contains("can't be a site")));
+        assert!(!lexically_under(
+            &root.join("htdocs/../php"),
+            &root.join("htdocs")
+        ));
         // Junctions are removed without touching their targets.
         for link in ["shop", "data"] {
             std::fs::remove_dir(root.join("htdocs").join(link)).unwrap();
@@ -1000,10 +1268,19 @@ mod tests {
 
     #[test]
     fn xampps_own_folders_and_the_work_folder_are_never_sites() {
-        let base = std::env::temp_dir().join(format!("xampp-sites-protected-{:016x}", rand::random::<u64>()));
+        let base = std::env::temp_dir().join(format!(
+            "xampp-sites-protected-{:016x}",
+            rand::random::<u64>()
+        ));
         let root = base.join("xampp");
         let work = root.join("toolbox-work");
-        for dir in ["apache/conf/local-https", "mysql/data", "phpMyAdmin", "projects/tools", "htdocs"] {
+        for dir in [
+            "apache/conf/local-https",
+            "mysql/data",
+            "phpMyAdmin",
+            "projects/tools",
+            "htdocs",
+        ] {
             std::fs::create_dir_all(root.join(dir)).unwrap();
         }
         std::fs::create_dir_all(&work).unwrap();
@@ -1018,24 +1295,47 @@ mod tests {
             base.clone(),
         ] {
             let reason = protected_folder_reason(&root, &work, &protected);
-            assert!(reason.as_deref().is_some_and(|r| r.contains("can't be a site")), "{}: {reason:?}", protected.display());
+            assert!(
+                reason
+                    .as_deref()
+                    .is_some_and(|r| r.contains("can't be a site")),
+                "{}: {reason:?}",
+                protected.display()
+            );
         }
-        assert_eq!(protected_folder_reason(&root, &work, &root.join("projects/tools")), None);
+        assert_eq!(
+            protected_folder_reason(&root, &work, &root.join("projects/tools")),
+            None
+        );
         // Same-prefix names aren't the protected folder.
         std::fs::create_dir_all(root.join("php-projects")).unwrap();
-        assert_eq!(protected_folder_reason(&root, &work, &root.join("php-projects")), None);
+        assert_eq!(
+            protected_folder_reason(&root, &work, &root.join("php-projects")),
+            None
+        );
         std::fs::remove_dir_all(base).unwrap();
     }
 
     #[test]
     fn recorded_sites_missing_from_apache_are_reported() {
-        let root = std::env::temp_dir().join(format!("xampp-sites-stale-{:016x}", rand::random::<u64>()));
+        let root =
+            std::env::temp_dir().join(format!("xampp-sites-stale-{:016x}", rand::random::<u64>()));
         std::fs::create_dir_all(root.join("apache/conf/extra")).unwrap();
         std::fs::write(conf_file(&root, "httpd.conf"), "Listen 80\n").unwrap();
-        assert!(config_out_of_date(&root, false).is_none(), "nothing recorded, nothing missing");
+        assert!(
+            config_out_of_date(&root, false).is_none(),
+            "nothing recorded, nothing missing"
+        );
         assert!(config_out_of_date(&root, true).is_some());
-        std::fs::write(conf_file(&root, "httpd.conf"), conf::with_include("Listen 80\n", true)).unwrap();
-        assert!(config_out_of_date(&root, true).is_some(), "include without the sites file");
+        std::fs::write(
+            conf_file(&root, "httpd.conf"),
+            conf::with_include("Listen 80\n", true),
+        )
+        .unwrap();
+        assert!(
+            config_out_of_date(&root, true).is_some(),
+            "include without the sites file"
+        );
         std::fs::write(conf_file(&root, conf::SITES_CONF), "# sites\n").unwrap();
         assert!(config_out_of_date(&root, true).is_none());
         let _ = std::fs::remove_dir_all(&root);
@@ -1043,19 +1343,33 @@ mod tests {
 
     #[test]
     fn a_full_upgrade_preview_keeps_the_sites_and_their_include() {
-        let base = std::env::temp_dir().join(format!("xampp-sites-carry-{:016x}", rand::random::<u64>()));
+        let base =
+            std::env::temp_dir().join(format!("xampp-sites-carry-{:016x}", rand::random::<u64>()));
         let (prod, preview) = (base.join("xampp"), base.join("preview"));
         for root in [&prod, &preview] {
             std::fs::create_dir_all(root.join("apache/conf/extra")).unwrap();
             std::fs::write(conf_file(root, "httpd.conf"), "Listen 80\r\n").unwrap();
         }
-        assert!(carry_into_preview(&prod, &preview).unwrap().is_empty(), "no sites, nothing carried");
-        std::fs::write(conf_file(&prod, "httpd.conf"), conf::with_include("Listen 80\r\n", true)).unwrap();
+        assert!(
+            carry_into_preview(&prod, &preview).unwrap().is_empty(),
+            "no sites, nothing carried"
+        );
+        std::fs::write(
+            conf_file(&prod, "httpd.conf"),
+            conf::with_include("Listen 80\r\n", true),
+        )
+        .unwrap();
         std::fs::write(conf_file(&prod, conf::SITES_CONF), "# sites\n").unwrap();
 
         assert!(!carry_into_preview(&prod, &preview).unwrap().is_empty());
-        assert_eq!(std::fs::read_to_string(conf_file(&preview, conf::SITES_CONF)).unwrap(), "# sites\n");
-        assert!(config_out_of_date(&preview, true).is_none(), "the preview serves the sites");
+        assert_eq!(
+            std::fs::read_to_string(conf_file(&preview, conf::SITES_CONF)).unwrap(),
+            "# sites\n"
+        );
+        assert!(
+            config_out_of_date(&preview, true).is_none(),
+            "the preview serves the sites"
+        );
         // Running Assembly preview again doesn't add a second include.
         carry_into_preview(&prod, &preview).unwrap();
         let httpd = std::fs::read_to_string(conf_file(&preview, "httpd.conf")).unwrap();
@@ -1072,7 +1386,8 @@ mod tests {
 
     #[test]
     fn resolve_install_root_rejects_stale_state_root() {
-        let work = std::env::temp_dir().join(format!("xampp-sites-root-{:016x}", rand::random::<u64>()));
+        let work =
+            std::env::temp_dir().join(format!("xampp-sites-root-{:016x}", rand::random::<u64>()));
         std::fs::create_dir_all(&work).unwrap();
         let old = work.join("old-xampp");
         let new = work.join("new-xampp");

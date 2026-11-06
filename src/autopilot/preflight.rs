@@ -53,7 +53,10 @@ impl PreflightReport {
     }
 
     pub fn warnings(&self) -> usize {
-        self.checks.iter().filter(|c| c.status == CheckStatus::Warn).count()
+        self.checks
+            .iter()
+            .filter(|c| c.status == CheckStatus::Warn)
+            .count()
     }
 }
 
@@ -63,7 +66,12 @@ pub fn run_preflight(inputs: &AutopilotInputs, secrets: &Secrets) -> Result<Pref
     let mut checks = Vec::new();
     if let Err(e) = validate_inputs(inputs) {
         // The other checks all assume the folders make sense.
-        checks.push(PreflightCheck::new("folders", "Folders", CheckStatus::Fail, e.to_string()));
+        checks.push(PreflightCheck::new(
+            "folders",
+            "Folders",
+            CheckStatus::Fail,
+            e.to_string(),
+        ));
         return Ok(PreflightReport { checks });
     }
     checks.push(folders_check(inputs));
@@ -93,18 +101,48 @@ pub fn run_preflight(inputs: &AutopilotInputs, secrets: &Secrets) -> Result<Pref
 
     crate::jobs::check_cancelled()?;
     crate::jobs::report_progress("Checking the layout of your XAMPP folder");
-    checks.push(match crate::cutover::production_datadir_blocker(&inputs.production_root) {
-        Some(reason) => PreflightCheck::new("datadir", "MariaDB data folder", CheckStatus::Fail, reason),
-        None => PreflightCheck::new("datadir", "MariaDB data folder", CheckStatus::Pass, "In mysql\\data, where the upgrade copies it from."),
-    });
-    checks.push(match crate::cutover::production_link_blocker(&inputs.production_root) {
-        Some(reason) => PreflightCheck::new("links", "Junctions and symbolic links", CheckStatus::Fail, reason),
-        None => PreflightCheck::new("links", "Junctions and symbolic links", CheckStatus::Pass, "None that the upgrade would refuse to copy."),
-    });
-    checks.push(match crate::cutover::htdocs_limit_blocker(&inputs.production_root) {
-        Some(reason) => PreflightCheck::new("htdocs_size", "Size of htdocs", CheckStatus::Fail, reason),
-        None => PreflightCheck::new("htdocs_size", "Size of htdocs", CheckStatus::Pass, "Within what the swap can check while your sites are stopped."),
-    });
+    checks.push(
+        match crate::cutover::production_datadir_blocker(&inputs.production_root) {
+            Some(reason) => {
+                PreflightCheck::new("datadir", "MariaDB data folder", CheckStatus::Fail, reason)
+            }
+            None => PreflightCheck::new(
+                "datadir",
+                "MariaDB data folder",
+                CheckStatus::Pass,
+                "In mysql\\data, where the upgrade copies it from.",
+            ),
+        },
+    );
+    checks.push(
+        match crate::cutover::production_link_blocker(&inputs.production_root) {
+            Some(reason) => PreflightCheck::new(
+                "links",
+                "Junctions and symbolic links",
+                CheckStatus::Fail,
+                reason,
+            ),
+            None => PreflightCheck::new(
+                "links",
+                "Junctions and symbolic links",
+                CheckStatus::Pass,
+                "None that the upgrade would refuse to copy.",
+            ),
+        },
+    );
+    checks.push(
+        match crate::cutover::htdocs_limit_blocker(&inputs.production_root) {
+            Some(reason) => {
+                PreflightCheck::new("htdocs_size", "Size of htdocs", CheckStatus::Fail, reason)
+            }
+            None => PreflightCheck::new(
+                "htdocs_size",
+                "Size of htdocs",
+                CheckStatus::Pass,
+                "Within what the swap can check while your sites are stopped.",
+            ),
+        },
+    );
 
     crate::jobs::check_cancelled()?;
     crate::jobs::report_progress("Auditing the current install");
@@ -115,11 +153,27 @@ pub fn run_preflight(inputs: &AutopilotInputs, secrets: &Secrets) -> Result<Pref
     if let Some(check) = php_downgrade_check(inputs) {
         checks.push(check);
     }
-    if let Some(message) = crate::phpmyadmin_update::inventory::downgrade_warning(&inputs.production_root, &crate::stage::staged_xampp_root(&inputs.work_root, &inputs.staged_version)) {
-        checks.push(PreflightCheck::new("phpmyadmin_downgrade", "phpMyAdmin version after the upgrade", CheckStatus::Warn, message));
+    if let Some(message) = crate::phpmyadmin_update::inventory::downgrade_warning(
+        &inputs.production_root,
+        &crate::stage::staged_xampp_root(&inputs.work_root, &inputs.staged_version),
+    ) {
+        checks.push(PreflightCheck::new(
+            "phpmyadmin_downgrade",
+            "phpMyAdmin version after the upgrade",
+            CheckStatus::Warn,
+            message,
+        ));
     }
-    if let Some(message) = crate::mariadb_update::downgrade_blocker(&inputs.production_root, &crate::stage::staged_xampp_root(&inputs.work_root, &inputs.staged_version)) {
-        checks.push(PreflightCheck::new("mariadb_downgrade", "MariaDB version after the upgrade", CheckStatus::Fail, message));
+    if let Some(message) = crate::mariadb_update::downgrade_blocker(
+        &inputs.production_root,
+        &crate::stage::staged_xampp_root(&inputs.work_root, &inputs.staged_version),
+    ) {
+        checks.push(PreflightCheck::new(
+            "mariadb_downgrade",
+            "MariaDB version after the upgrade",
+            CheckStatus::Fail,
+            message,
+        ));
     }
 
     crate::jobs::check_cancelled()?;
@@ -150,13 +204,23 @@ pub fn run_preflight(inputs: &AutopilotInputs, secrets: &Secrets) -> Result<Pref
 fn leftover_old_install_check(rollback_root: &Path) -> Option<PreflightCheck> {
     let parent = rollback_root.parent()?;
     crate::component_swap::leftover_warning(parent).map(|message| {
-        PreflightCheck::new("leftover_old_install", "Old install still being deleted", CheckStatus::Warn, message)
+        PreflightCheck::new(
+            "leftover_old_install",
+            "Old install still being deleted",
+            CheckStatus::Warn,
+            message,
+        )
     })
 }
 
 fn folders_check(inputs: &AutopilotInputs) -> PreflightCheck {
     if crate::disk::same_drive(&inputs.work_root, &inputs.production_root) {
-        PreflightCheck::new("folders", "Folders", CheckStatus::Pass, "The folders can be used")
+        PreflightCheck::new(
+            "folders",
+            "Folders",
+            CheckStatus::Pass,
+            "The folders can be used",
+        )
     } else {
         PreflightCheck::new(
             "folders",
@@ -179,7 +243,10 @@ pub struct OurTestStack {
 /// Production should be running (the backup exports from it); the test
 /// stack's ports must be free, except where this tool's own leftover test
 /// stack holds them.
-pub fn port_checks_for_production(production_root: &Path, ours: OurTestStack) -> Vec<PreflightCheck> {
+pub fn port_checks_for_production(
+    production_root: &Path,
+    ours: OurTestStack,
+) -> Vec<PreflightCheck> {
     let db_ep = crate::production_endpoints::parse_mariadb_endpoint(production_root);
     let db_listening = crate::ports::is_production_mariadb_listening(production_root);
     let production_db = if !db_listening {
@@ -362,7 +429,8 @@ fn port_checks(is_free: &dyn Fn(u16) -> bool, ours: OurTestStack) -> Vec<Preflig
 
 pub fn services_check(services: &[ServiceInfo], production_root: &Path) -> PreflightCheck {
     let names = crate::services::resolve_services_from_list(services, production_root)
-        .map(|(apache, mysql)| vec![apache, mysql]).unwrap_or_default();
+        .map(|(apache, mysql)| vec![apache, mysql])
+        .unwrap_or_default();
     if names.is_empty() {
         PreflightCheck::new(
             "services",
@@ -425,7 +493,12 @@ fn php_downgrade_check(inputs: &AutopilotInputs) -> Option<PreflightCheck> {
     let installed = crate::php_update::inventory::installed_php_version(&inputs.production_root)?;
     let incoming = crate::php_update::PhpVersion::parse(&inputs.staged_version)?;
     php_downgrade_message(&installed, &incoming).map(|message| {
-        PreflightCheck::new("php_downgrade", "PHP version after the upgrade", CheckStatus::Warn, message)
+        PreflightCheck::new(
+            "php_downgrade",
+            "PHP version after the upgrade",
+            CheckStatus::Warn,
+            message,
+        )
     })
 }
 
@@ -453,7 +526,12 @@ fn audit_check(inputs: &AutopilotInputs, secrets: &Secrets) -> PreflightCheck {
     ) {
         Ok(r) => r,
         Err(e) => {
-            return PreflightCheck::new("audit", "Audit of the current install", CheckStatus::Fail, e.to_string())
+            return PreflightCheck::new(
+                "audit",
+                "Audit of the current install",
+                CheckStatus::Fail,
+                e.to_string(),
+            )
         }
     };
     let databases = report.install.detected_databases.len();
@@ -498,13 +576,20 @@ pub fn disk_checks(
                 id,
                 title,
                 CheckStatus::Warn,
-                format!("Couldn't read the free space. About {} is needed.", gib(need)),
+                format!(
+                    "Couldn't read the free space. About {} is needed.",
+                    gib(need)
+                ),
             ),
             Some(f) if f < need => PreflightCheck::new(
                 id,
                 title,
                 CheckStatus::Fail,
-                format!("{} free, about {} needed. Free up space or choose another drive.", gib(f), gib(need)),
+                format!(
+                    "{} free, about {} needed. Free up space or choose another drive.",
+                    gib(f),
+                    gib(need)
+                ),
             ),
             Some(f) => PreflightCheck::new(
                 id,
@@ -516,11 +601,26 @@ pub fn disk_checks(
     };
 
     if same_drive {
-        vec![one("disk", "Disk space", free_work, work_need + production_need)]
+        vec![one(
+            "disk",
+            "Disk space",
+            free_work,
+            work_need + production_need,
+        )]
     } else {
         vec![
-            one("disk", "Disk space for the work folder", free_work, work_need),
-            one("disk_production", "Disk space on the XAMPP drive", free_production, production_need),
+            one(
+                "disk",
+                "Disk space for the work folder",
+                free_work,
+                work_need,
+            ),
+            one(
+                "disk_production",
+                "Disk space on the XAMPP drive",
+                free_production,
+                production_need,
+            ),
         ]
     }
 }
@@ -535,15 +635,25 @@ mod tests {
 
     #[test]
     fn an_old_install_that_finalize_could_not_delete_is_reported() {
-        let base = std::env::temp_dir().join(format!("xampp-leftover-install-{:016x}", rand::random::<u64>()));
+        let base = std::env::temp_dir().join(format!(
+            "xampp-leftover-install-{:016x}",
+            rand::random::<u64>()
+        ));
         let rollback = base.join("xampp-original");
         std::fs::create_dir_all(&rollback).unwrap();
         assert!(leftover_old_install_check(&rollback).is_none());
-        let doomed = base.join(format!("{}xampp-original-00ff00ff00ff00ff", crate::component_swap::DELETING_PREFIX));
+        let doomed = base.join(format!(
+            "{}xampp-original-00ff00ff00ff00ff",
+            crate::component_swap::DELETING_PREFIX
+        ));
         std::fs::create_dir_all(&doomed).unwrap();
         let check = leftover_old_install_check(&rollback).unwrap();
         assert_eq!(check.status, CheckStatus::Warn);
-        assert!(check.detail.contains("xampp-original-00ff00ff00ff00ff"), "{}", check.detail);
+        assert!(
+            check.detail.contains("xampp-original-00ff00ff00ff00ff"),
+            "{}",
+            check.detail
+        );
         let _ = std::fs::remove_dir_all(&base);
     }
 
@@ -564,7 +674,10 @@ mod tests {
     #[test]
     fn ports_pass_when_production_runs_and_test_ports_are_free() {
         let checks = port_checks(&|p| ![80, 3306].contains(&p), OurTestStack::default());
-        assert!(checks.iter().all(|c| c.status == CheckStatus::Pass), "{checks:?}");
+        assert!(
+            checks.iter().all(|c| c.status == CheckStatus::Pass),
+            "{checks:?}"
+        );
     }
 
     #[test]
@@ -590,20 +703,41 @@ mod tests {
     #[test]
     fn port_3307_is_fine_only_when_it_is_our_own_test_database() {
         let busy = |p: u16| ![80, 3306, 3307].contains(&p);
-        let db = OurTestStack { database: true, web: false };
-        assert_eq!(status_of(&port_checks(&busy, db), "test_ports"), CheckStatus::Pass);
-        assert_eq!(status_of(&port_checks(&busy, OurTestStack::default()), "test_ports"), CheckStatus::Fail);
+        let db = OurTestStack {
+            database: true,
+            web: false,
+        };
+        assert_eq!(
+            status_of(&port_checks(&busy, db), "test_ports"),
+            CheckStatus::Pass
+        );
+        assert_eq!(
+            status_of(&port_checks(&busy, OurTestStack::default()), "test_ports"),
+            CheckStatus::Fail
+        );
     }
 
     #[test]
     fn port_8080_is_fine_only_when_it_is_our_own_test_site() {
         let busy = |p: u16| ![80, 3306, 8080].contains(&p);
-        let web = OurTestStack { database: false, web: true };
-        assert_eq!(status_of(&port_checks(&busy, web), "test_ports"), CheckStatus::Pass);
-        assert_eq!(status_of(&port_checks(&busy, OurTestStack::default()), "test_ports"), CheckStatus::Fail);
+        let web = OurTestStack {
+            database: false,
+            web: true,
+        };
+        assert_eq!(
+            status_of(&port_checks(&busy, web), "test_ports"),
+            CheckStatus::Pass
+        );
+        assert_eq!(
+            status_of(&port_checks(&busy, OurTestStack::default()), "test_ports"),
+            CheckStatus::Fail
+        );
         // Our site doesn't use 8443, so a busy 8443 still blocks.
         let both = |p: u16| ![80, 3306, 8080, 8443].contains(&p);
-        assert_eq!(status_of(&port_checks(&both, web), "test_ports"), CheckStatus::Fail);
+        assert_eq!(
+            status_of(&port_checks(&both, web), "test_ports"),
+            CheckStatus::Fail
+        );
     }
 
     #[test]
@@ -614,14 +748,23 @@ mod tests {
             image_path: path.into(),
         };
         let services = [
-            svc("Apache2.4", r#""D:\xampp\apache\bin\httpd.exe" -k runservice"#),
-            svc("mysql", r"D:\xampp\mysql\bin\mysqld.exe --defaults-file=..."),
+            svc(
+                "Apache2.4",
+                r#""D:\xampp\apache\bin\httpd.exe" -k runservice"#,
+            ),
+            svc(
+                "mysql",
+                r"D:\xampp\mysql\bin\mysqld.exe --defaults-file=...",
+            ),
             svc("Other", r"C:\elsewhere\thing.exe"),
         ];
         let c = services_check(&services, Path::new(r"D:\xampp"));
         assert_eq!(c.status, CheckStatus::Pass);
         assert_eq!(c.detail, "Found Apache2.4, mysql");
-        assert_eq!(services_check(&services, Path::new(r"E:\xampp")).status, CheckStatus::Fail);
+        assert_eq!(
+            services_check(&services, Path::new(r"E:\xampp")).status,
+            CheckStatus::Fail
+        );
     }
 
     #[test]
@@ -636,7 +779,11 @@ mod tests {
         let checks = disk_checks(Some(49 * GIB), None, true, 10 * GIB, 2 * GIB, GIB);
         assert_eq!(checks.len(), 1);
         assert_eq!(checks[0].status, CheckStatus::Fail);
-        assert!(checks[0].detail.contains("49.2 GB needed"), "{}", checks[0].detail);
+        assert!(
+            checks[0].detail.contains("49.2 GB needed"),
+            "{}",
+            checks[0].detail
+        );
         let checks = disk_checks(Some(50 * GIB), None, true, 10 * GIB, 2 * GIB, GIB);
         assert_eq!(checks[0].status, CheckStatus::Pass);
     }

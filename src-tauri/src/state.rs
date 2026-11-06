@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard};
 use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::settings_store;
 use crate::sync_util::lock_cleared_on_poison;
@@ -55,7 +55,9 @@ pub struct AppSettings {
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
-            work_root: xampp_toolbox::default_work_root().to_string_lossy().into_owned(),
+            work_root: xampp_toolbox::default_work_root()
+                .to_string_lossy()
+                .into_owned(),
             xampp_root: None,
             staged_version: xampp_toolbox::release::suggest_staged_version(
                 &xampp_toolbox::default_work_root(),

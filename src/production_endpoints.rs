@@ -38,7 +38,9 @@ impl Endpoint {
 
 /// True if nothing accepts TCP on any probe address for this endpoint.
 pub fn is_endpoint_free(ep: &Endpoint) -> bool {
-    ep.probe_addrs().iter().all(|addr| TcpListener::bind(addr).is_ok())
+    ep.probe_addrs()
+        .iter()
+        .all(|addr| TcpListener::bind(addr).is_ok())
 }
 
 /// True if at least one probe address is in use.
@@ -149,8 +151,15 @@ impl MysqlClientDefaults {
             std::process::id(),
             rand::random::<u64>()
         ));
-        let separator = if base.is_empty() || base.ends_with('\n') { "" } else { "\n" };
-        let body = format!("{base}{separator}[{group}]\npassword={}\n", quoted_option_value(password));
+        let separator = if base.is_empty() || base.ends_with('\n') {
+            ""
+        } else {
+            "\n"
+        };
+        let body = format!(
+            "{base}{separator}[{group}]\npassword={}\n",
+            quoted_option_value(password)
+        );
         crate::safety_io::atomic_write(&path, body.as_bytes())?;
         Ok(Self { path })
     }
@@ -180,7 +189,9 @@ pub fn sweep_stale_client_defaults() {
 
 /// The PID in `xampp-toolbox-mysql-<pid>-<random>.cnf`.
 fn client_defaults_pid(name: &str) -> Option<u32> {
-    let rest = name.strip_prefix("xampp-toolbox-mysql-")?.strip_suffix(".cnf")?;
+    let rest = name
+        .strip_prefix("xampp-toolbox-mysql-")?
+        .strip_suffix(".cnf")?;
     let (pid, random) = rest.split_once('-')?;
     (random.len() == 16 && random.bytes().all(|b| b.is_ascii_hexdigit())).then_some(())?;
     pid.parse().ok()
@@ -334,7 +345,8 @@ pub fn configure_client(
     let text = std::fs::read_to_string(root.join("mysql\\bin\\my.ini")).unwrap_or_default();
     if text.lines().any(|l| l.trim_start().starts_with("!include")) {
         return Err(crate::MigrateError::GateBlocked(
-            "MariaDB config includes require explicit endpoint review before automatic export".into(),
+            "MariaDB config includes require explicit endpoint review before automatic export"
+                .into(),
         ));
     }
     if text.lines().any(|line| {
@@ -428,24 +440,44 @@ mod tests {
 
     #[test]
     fn an_explicit_endpoint_ignores_every_option_file() {
-        let base = std::env::temp_dir().join(format!("xampp-client-for-{:016x}", rand::random::<u64>()));
-        write(&base, "mysql/bin/my.ini", "[client]\nport=3306\n[mysqld]\nport=3306\n");
+        let base =
+            std::env::temp_dir().join(format!("xampp-client-for-{:016x}", rand::random::<u64>()));
+        write(
+            &base,
+            "mysql/bin/my.ini",
+            "[client]\nport=3306\n[mysqld]\nport=3306\n",
+        );
         let mut command = std::process::Command::new(base.join("mysql/bin/mysql.exe"));
-        let _defaults = configure_client_for(&mut command, &Endpoint::loopback(3310), Some("pw")).unwrap();
-        let args: Vec<String> = command.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        let _defaults =
+            configure_client_for(&mut command, &Endpoint::loopback(3310), Some("pw")).unwrap();
+        let args: Vec<String> = command
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
         assert!(args.contains(&"--host=127.0.0.1".to_string()), "{args:?}");
         assert!(args.contains(&"--port=3310".to_string()), "{args:?}");
         assert!(args.contains(&"--protocol=tcp".to_string()), "{args:?}");
         assert!(!args.iter().any(|a| a.contains("3306")), "{args:?}");
-        assert!(configure_client_for(&mut std::process::Command::new("x"), &Endpoint::loopback(0), None).is_err());
+        assert!(configure_client_for(
+            &mut std::process::Command::new("x"),
+            &Endpoint::loopback(0),
+            None
+        )
+        .is_err());
         std::fs::remove_dir_all(base).unwrap();
     }
 
     #[test]
     fn sweep_only_matches_its_own_password_files() {
-        assert_eq!(client_defaults_pid("xampp-toolbox-mysql-1234-00ff00ff00ff00ff.cnf"), Some(1234));
+        assert_eq!(
+            client_defaults_pid("xampp-toolbox-mysql-1234-00ff00ff00ff00ff.cnf"),
+            Some(1234)
+        );
         assert_eq!(client_defaults_pid("xampp-toolbox-mysql-client.log"), None);
-        assert_eq!(client_defaults_pid("xampp-toolbox-mysql-1234-notes.cnf"), None);
+        assert_eq!(
+            client_defaults_pid("xampp-toolbox-mysql-1234-notes.cnf"),
+            None
+        );
         assert_eq!(client_defaults_pid("other-1234-00ff00ff00ff00ff.cnf"), None);
     }
 
@@ -467,14 +499,21 @@ mod tests {
 
     #[test]
     fn password_file_appends_its_group_to_a_base_and_is_removed_on_drop() {
-        let file = MysqlClientDefaults::write_group("[mysqld]\nport=3306", "mariabackup", "p#w").unwrap();
+        let file =
+            MysqlClientDefaults::write_group("[mysqld]\nport=3306", "mariabackup", "p#w").unwrap();
         let path = file.path().to_path_buf();
         assert!(path.starts_with(std::env::temp_dir()));
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "[mysqld]\nport=3306\n[mariabackup]\npassword=\"p#w\"\n");
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "[mysqld]\nport=3306\n[mariabackup]\npassword=\"p#w\"\n"
+        );
         drop(file);
         assert!(!path.exists());
         let client = MysqlClientDefaults::write("x").unwrap();
-        assert_eq!(std::fs::read_to_string(client.path()).unwrap(), "[client]\npassword=\"x\"\n");
+        assert_eq!(
+            std::fs::read_to_string(client.path()).unwrap(),
+            "[client]\npassword=\"x\"\n"
+        );
     }
 
     #[test]
@@ -514,11 +553,7 @@ mod tests {
                 .unwrap()
                 .as_nanos()
         ));
-        write(
-            &root,
-            "apache\\conf\\extra\\ssl.conf",
-            "Listen 443\r\n",
-        );
+        write(&root, "apache\\conf\\extra\\ssl.conf", "Listen 443\r\n");
         write(
             &root,
             "apache\\conf\\httpd.conf",

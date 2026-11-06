@@ -80,10 +80,20 @@ pub fn verify_backup(backup_dir: &Path) -> VerifyReport {
         }
         let sql_path = backup_dir.join(&rec.sql_file);
         let safe = !rec.sql_file.as_os_str().is_empty()
-            && rec.sql_file.components().all(|c| matches!(c, std::path::Component::Normal(_)))
-            && crate::safety_io::normalized(&sql_path).ok().zip(crate::safety_io::normalized(backup_dir).ok()).is_some_and(|(p, root)| p.starts_with(root));
+            && rec
+                .sql_file
+                .components()
+                .all(|c| matches!(c, std::path::Component::Normal(_)))
+            && crate::safety_io::normalized(&sql_path)
+                .ok()
+                .zip(crate::safety_io::normalized(backup_dir).ok())
+                .is_some_and(|(p, root)| p.starts_with(root));
         if !safe {
-            database_checks.push(DatabaseCheck { name: rec.name.clone(), ok: false, detail: "unsafe SQL path in backup manifest".into() });
+            database_checks.push(DatabaseCheck {
+                name: rec.name.clone(),
+                ok: false,
+                detail: "unsafe SQL path in backup manifest".into(),
+            });
             continue;
         }
         if !sql_path.is_file() {
@@ -140,8 +150,14 @@ pub fn verify_backup(backup_dir: &Path) -> VerifyReport {
         if failed > 0 {
             let log = backup_dir.join(&fc.log_path);
             let log_safe = !fc.log_path.as_os_str().is_empty()
-                && fc.log_path.components().all(|c| matches!(c, std::path::Component::Normal(_)))
-                && crate::safety_io::normalized(&log).ok().zip(crate::safety_io::normalized(backup_dir).ok()).is_some_and(|(p, root)| p.starts_with(root));
+                && fc
+                    .log_path
+                    .components()
+                    .all(|c| matches!(c, std::path::Component::Normal(_)))
+                && crate::safety_io::normalized(&log)
+                    .ok()
+                    .zip(crate::safety_io::normalized(backup_dir).ok())
+                    .is_some_and(|(p, root)| p.starts_with(root));
             if log_safe {
                 errors.push(format!(
                     "robocopy reported {failed} failed file(s) during backup; see {}",
@@ -158,13 +174,22 @@ pub fn verify_backup(backup_dir: &Path) -> VerifyReport {
     let file_copy_ok = manifest.file_copy.as_ref().map(|fc| {
         let log = backup_dir.join(&fc.log_path);
         let log_safe = !fc.log_path.as_os_str().is_empty()
-            && fc.log_path.components().all(|c| matches!(c, std::path::Component::Normal(_)))
-            && crate::safety_io::normalized(&log).ok().zip(crate::safety_io::normalized(backup_dir).ok()).is_some_and(|(p, root)| p.starts_with(root));
+            && fc
+                .log_path
+                .components()
+                .all(|c| matches!(c, std::path::Component::Normal(_)))
+            && crate::safety_io::normalized(&log)
+                .ok()
+                .zip(crate::safety_io::normalized(backup_dir).ok())
+                .is_some_and(|(p, root)| p.starts_with(root));
         if !log_safe || !log.is_file() || fc.exit_code >= 8 || fc.files_failed != Some(0) {
             return false;
         }
         let inventory = std::fs::read(backup_dir.join("file-inventory.json"))
-            .ok().and_then(|raw| serde_json::from_slice::<crate::file_inventory::FileInventory>(&raw).ok());
+            .ok()
+            .and_then(|raw| {
+                serde_json::from_slice::<crate::file_inventory::FileInventory>(&raw).ok()
+            });
         // Legacy backups remain inspectable, but counts cannot establish
         // integrity. Take a new inventory-backed backup before staging.
         inventory.is_some_and(|inventory| inventory.verify(&backup_dir.join("files")).is_ok())
@@ -215,10 +240,16 @@ pub fn verify_backup(backup_dir: &Path) -> VerifyReport {
 
     // Not a partial backup that "allow partial" may accept: it holds no
     // database data at all.
-    let no_exports_for_all_databases =
-        manifest.databases.is_empty() && manifest.scope == crate::manifest::BackupScope::AllDatabases;
-    let integrity_ok = file_copy_ok != Some(false) && !no_exports_for_all_databases && manifest.install_snapshot.database_discovery_error.is_none() && manifest.databases.iter().filter(|r| r.success)
-        .all(|r| database_checks.iter().any(|check| check.name == r.name && check.ok));
+    let no_exports_for_all_databases = manifest.databases.is_empty()
+        && manifest.scope == crate::manifest::BackupScope::AllDatabases;
+    let integrity_ok = file_copy_ok != Some(false)
+        && !no_exports_for_all_databases
+        && manifest.install_snapshot.database_discovery_error.is_none()
+        && manifest.databases.iter().filter(|r| r.success).all(|r| {
+            database_checks
+                .iter()
+                .any(|check| check.name == r.name && check.ok)
+        });
     VerifyReport {
         backup_dir: backup_dir.display().to_string(),
         summary: summary.to_string(),
@@ -320,10 +351,7 @@ mod tests {
         let report = verify_backup(&dir);
         assert_eq!(report.file_copy_ok, Some(false));
         assert!(
-            report
-                .errors
-                .iter()
-                .any(|e| e.contains("2 failed file")),
+            report.errors.iter().any(|e| e.contains("2 failed file")),
             "{:?}",
             report.errors
         );
@@ -338,7 +366,11 @@ mod tests {
         let report = verify_backup(&dir);
         assert_eq!(report.file_copy_ok, Some(false));
         assert!(!report.integrity_ok || !report.errors.is_empty());
-        assert!(report.errors.iter().any(|e| e.contains("wasn't readable")), "{:?}", report.errors);
+        assert!(
+            report.errors.iter().any(|e| e.contains("wasn't readable")),
+            "{:?}",
+            report.errors
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -348,7 +380,10 @@ mod tests {
     /// `usable_for_full_upgrade`, even with partial backups allowed.
     #[test]
     fn a_whole_server_backup_without_any_database_export_fails_verification() {
-        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
         let dir = std::env::temp_dir().join(format!("xampp-toolbox-verify-empty-{nanos}"));
         std::fs::create_dir_all(&dir).unwrap();
         let root = PathBuf::from(r"C:\fake-xampp");
@@ -377,8 +412,18 @@ mod tests {
         let report = verify_backup(&dir);
         assert_ne!(report.summary, "COMPLETE BACKUP VERIFIED");
         assert!(!report.integrity_ok, "{report:?}");
-        assert!(!report.usable_for_full_upgrade(true), "allowing partial backups must not accept an empty one");
-        assert!(report.errors.iter().any(|e| e.contains("no database exports")), "{:?}", report.errors);
+        assert!(
+            !report.usable_for_full_upgrade(true),
+            "allowing partial backups must not accept an empty one"
+        );
+        assert!(
+            report
+                .errors
+                .iter()
+                .any(|e| e.contains("no database exports")),
+            "{:?}",
+            report.errors
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

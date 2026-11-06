@@ -7,9 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use crate::cutover_wizard::lock::{
-    lock_file_pid, lock_file_stale, lock_held_by_foreign_process,
-};
+use crate::cutover_wizard::lock::{lock_file_pid, lock_file_stale, lock_held_by_foreign_process};
 use crate::error::{MigrateError, Result};
 
 pub const AUTOPILOT_LOCK_FILE: &str = "autopilot-run.lock";
@@ -36,24 +34,34 @@ fn foreign_holder_message(work_root: &Path, file_name: &str, activity: &str) -> 
 }
 
 /// Blocks independent mutators (backup, stage, wizard start, wizard step).
-pub fn assert_independent_work_root_access(work_root: &Path, action: &str) -> Result<crate::safety_io::OperationGuard> {
-    if let Some(msg) = foreign_holder_message(work_root, AUTOPILOT_LOCK_FILE, "an automatic upgrade") {
+pub fn assert_independent_work_root_access(
+    work_root: &Path,
+    action: &str,
+) -> Result<crate::safety_io::OperationGuard> {
+    if let Some(msg) =
+        foreign_holder_message(work_root, AUTOPILOT_LOCK_FILE, "an automatic upgrade")
+    {
         return Err(MigrateError::GateBlocked(format!("cannot {action}: {msg}")));
     }
-    if let Some(msg) = foreign_holder_message(work_root, WIZARD_LOCK_FILE, "a cutover wizard step") {
+    if let Some(msg) = foreign_holder_message(work_root, WIZARD_LOCK_FILE, "a cutover wizard step")
+    {
         return Err(MigrateError::GateBlocked(format!("cannot {action}: {msg}")));
     }
     Ok(crate::safety_io::operation_lock(work_root)?)
 }
 
-pub fn guard_work_root_io(work_root: &Path, action: &str) -> std::io::Result<crate::safety_io::OperationGuard> {
+pub fn guard_work_root_io(
+    work_root: &Path,
+    action: &str,
+) -> std::io::Result<crate::safety_io::OperationGuard> {
     assert_independent_work_root_access(work_root, action)
         .map_err(|e| std::io::Error::other(e.to_string()))
 }
 
 /// Before starting or resuming an automatic upgrade.
 pub fn assert_autopilot_may_start(work_root: &Path) -> Result<()> {
-    if let Some(msg) = foreign_holder_message(work_root, WIZARD_LOCK_FILE, "a cutover wizard step") {
+    if let Some(msg) = foreign_holder_message(work_root, WIZARD_LOCK_FILE, "a cutover wizard step")
+    {
         return Err(MigrateError::GateBlocked(msg));
     }
     Ok(())
@@ -62,7 +70,9 @@ pub fn assert_autopilot_may_start(work_root: &Path) -> Result<()> {
 /// Before a wizard step that acquires the wizard session lock (not used
 /// while an automatic upgrade already holds `autopilot-run.lock`).
 pub fn assert_wizard_step_may_start(work_root: &Path) -> Result<()> {
-    if let Some(msg) = foreign_holder_message(work_root, AUTOPILOT_LOCK_FILE, "an automatic upgrade") {
+    if let Some(msg) =
+        foreign_holder_message(work_root, AUTOPILOT_LOCK_FILE, "an automatic upgrade")
+    {
         return Err(MigrateError::GateBlocked(msg));
     }
     Ok(())
@@ -91,9 +101,7 @@ pub fn work_root_lock_status(work_root: &Path) -> Vec<WorkRootLockRow> {
             let pid = lock_file_pid(&path);
             let stale = lock_file_stale(&path);
             let foreign = lock_held_by_foreign_process(&path);
-            let held_by_this = exists
-                && !stale
-                && pid.is_some_and(|p| p == std::process::id());
+            let held_by_this = exists && !stale && pid.is_some_and(|p| p == std::process::id());
             let holder_executable = if stale {
                 None
             } else {
@@ -236,7 +244,10 @@ mod tests {
         let work_root = temp_work_root("status-foreign");
         write_foreign_lock(&work_root, AUTOPILOT_LOCK_FILE);
         let rows = work_root_lock_status(&work_root);
-        let row = rows.iter().find(|r| r.file_name == AUTOPILOT_LOCK_FILE).unwrap();
+        let row = rows
+            .iter()
+            .find(|r| r.file_name == AUTOPILOT_LOCK_FILE)
+            .unwrap();
         assert!(row.held_by_foreign_process);
         let _ = std::fs::remove_dir_all(&work_root);
     }

@@ -9,7 +9,9 @@ const POINTER_FILE_NAME: &str = "last-work-root.json";
 /// work_root the real settings file lives under across app restarts.
 fn pointer_path() -> PathBuf {
     match std::env::var("APPDATA") {
-        Ok(appdata) => Path::new(&appdata).join("xampp-toolbox").join(POINTER_FILE_NAME),
+        Ok(appdata) => Path::new(&appdata)
+            .join("xampp-toolbox")
+            .join(POINTER_FILE_NAME),
         Err(_) => PathBuf::from(POINTER_FILE_NAME),
     }
 }
@@ -70,7 +72,10 @@ pub fn load_or_create(work_root: &str) -> AppSettings {
     // An unreadable file is kept aside for inspection, never overwritten.
     let path = root.join(FILE_NAME);
     if path.is_file() {
-        let aside = root.join(format!("{FILE_NAME}.corrupt-{}", chrono::Utc::now().format("%Y%m%d-%H%M%S")));
+        let aside = root.join(format!(
+            "{FILE_NAME}.corrupt-{}",
+            chrono::Utc::now().format("%Y%m%d-%H%M%S")
+        ));
         if let Err(e) = std::fs::rename(&path, &aside) {
             xampp_toolbox::diagnostics::record(
                 "settings_unreadable",
@@ -82,7 +87,11 @@ pub fn load_or_create(work_root: &str) -> AppSettings {
         xampp_toolbox::diagnostics::record(
             "settings_unreadable",
             "desktop",
-            &format!("{} was unreadable; kept as {} and replaced with defaults", path.display(), aside.display()),
+            &format!(
+                "{} was unreadable; kept as {} and replaced with defaults",
+                path.display(),
+                aside.display()
+            ),
         );
     }
     let _ = save(work_root, &settings);
@@ -91,7 +100,11 @@ pub fn load_or_create(work_root: &str) -> AppSettings {
 
 pub fn save(work_root: &str, settings: &AppSettings) -> Result<(), String> {
     let dir = Path::new(work_root);
-    if let Some(root) = settings.xampp_root.as_ref().filter(|s| !s.trim().is_empty()) {
+    if let Some(root) = settings
+        .xampp_root
+        .as_ref()
+        .filter(|s| !s.trim().is_empty())
+    {
         xampp_toolbox::safety_io::separate(Path::new(root), dir).map_err(|e| e.to_string())?;
     }
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
@@ -124,7 +137,15 @@ mod tests {
         assert!(!raw.contains("allow_production"), "{raw}");
 
         // A hand-edited file can't turn them on either.
-        std::fs::write(dir.join(FILE_NAME), raw.replacen('{', r#"{"allow_production_cutover": true, "allow_production_readonly_access": true,"#, 1)).unwrap();
+        std::fs::write(
+            dir.join(FILE_NAME),
+            raw.replacen(
+                '{',
+                r#"{"allow_production_cutover": true, "allow_production_readonly_access": true,"#,
+                1,
+            ),
+        )
+        .unwrap();
         let loaded = load(&work).unwrap();
         assert!(!loaded.allow_production_cutover && !loaded.allow_production_readonly_access);
 
@@ -150,10 +171,17 @@ mod tests {
         let kept: Vec<_> = std::fs::read_dir(&dir)
             .unwrap()
             .filter_map(|e| e.ok())
-            .filter(|e| e.file_name().to_string_lossy().starts_with(&format!("{FILE_NAME}.corrupt-")))
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with(&format!("{FILE_NAME}.corrupt-"))
+            })
             .collect();
         assert_eq!(kept.len(), 1);
-        assert_eq!(std::fs::read_to_string(kept[0].path()).unwrap(), "{ not json");
+        assert_eq!(
+            std::fs::read_to_string(kept[0].path()).unwrap(),
+            "{ not json"
+        );
         assert!(load(&work).is_some(), "defaults were saved in its place");
         let _ = std::fs::remove_dir_all(&dir);
     }

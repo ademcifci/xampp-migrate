@@ -53,7 +53,11 @@ fn a_full_backup_is_refused_when_mariadbs_client_is_missing() {
         .expect_err("no database list, no backup")
         .to_string();
         assert!(err.contains("mysql.exe"), "{err}");
-        assert_eq!(latest_backup_dir(&work_root).expect("no ambiguity"), None, "nothing became the latest backup");
+        assert_eq!(
+            latest_backup_dir(&work_root).expect("no ambiguity"),
+            None,
+            "nothing became the latest backup"
+        );
 
         let _ = std::fs::remove_dir_all(&xampp_root);
         let _ = std::fs::remove_dir_all(&work_root);
@@ -78,11 +82,26 @@ fn backup_then_verify_round_trips_with_real_robocopy_file_copy() {
     })
     .expect("backup with file copy against a fake install should succeed");
 
-    let file_copy = manifest.file_copy.as_ref().expect("file copy should have run");
+    let file_copy = manifest
+        .file_copy
+        .as_ref()
+        .expect("file copy should have run");
     assert_eq!(file_copy.tool, "robocopy");
-    assert!(manifest.databases.len() == 1 && !manifest.databases[0].success, "{:?}", manifest.databases);
-    assert!(backup_dir.join("files").join("htdocs").join("index.php").is_file());
-    assert_eq!(latest_backup_dir(&work_root).expect("no ambiguity"), None, "selected databases are never the latest full backup");
+    assert!(
+        manifest.databases.len() == 1 && !manifest.databases[0].success,
+        "{:?}",
+        manifest.databases
+    );
+    assert!(backup_dir
+        .join("files")
+        .join("htdocs")
+        .join("index.php")
+        .is_file());
+    assert_eq!(
+        latest_backup_dir(&work_root).expect("no ambiguity"),
+        None,
+        "selected databases are never the latest full backup"
+    );
 
     let report = verify_backup(&backup_dir);
     assert_eq!(report.file_copy_ok, Some(true), "{:?}", report.errors);

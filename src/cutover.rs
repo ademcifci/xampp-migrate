@@ -160,38 +160,106 @@ pub fn run_gates_scoped(opts: &CutoverOptions, scope: GateScope) -> Result<Cutov
     let mut checks = Vec::new();
     let staged = staged_xampp_root(&opts.work_root, &opts.staged_version);
 
-    if let Some(message) = crate::phpmyadmin_update::inventory::downgrade_warning(&opts.production_root, &staged) {
-        push(&mut checks, "phpMyAdmin version after the full upgrade", CheckStatus::Review, message);
+    if let Some(message) =
+        crate::phpmyadmin_update::inventory::downgrade_warning(&opts.production_root, &staged)
+    {
+        push(
+            &mut checks,
+            "phpMyAdmin version after the full upgrade",
+            CheckStatus::Review,
+            message,
+        );
     }
-    if let Some(message) = crate::mariadb_update::downgrade_blocker(&opts.production_root, &staged) {
-        push(&mut checks, "MariaDB version after the full upgrade", CheckStatus::Blocker, message);
+    if let Some(message) = crate::mariadb_update::downgrade_blocker(&opts.production_root, &staged)
+    {
+        push(
+            &mut checks,
+            "MariaDB version after the full upgrade",
+            CheckStatus::Blocker,
+            message,
+        );
     }
     if opts.production_root.is_dir() {
-        push(&mut checks, "Production root", CheckStatus::Pass, opts.production_root.display().to_string());
+        push(
+            &mut checks,
+            "Production root",
+            CheckStatus::Pass,
+            opts.production_root.display().to_string(),
+        );
         match crate::services::production_tree_block_reason(&opts.production_root, true) {
-            Some(reason) => push(&mut checks, "Programs running from production", CheckStatus::Blocker, reason),
-            None => push(&mut checks, "Programs running from production", CheckStatus::Pass, "only Apache and MariaDB"),
+            Some(reason) => push(
+                &mut checks,
+                "Programs running from production",
+                CheckStatus::Blocker,
+                reason,
+            ),
+            None => push(
+                &mut checks,
+                "Programs running from production",
+                CheckStatus::Pass,
+                "only Apache and MariaDB",
+            ),
         }
         match production_datadir_blocker(&opts.production_root) {
-            Some(reason) => push(&mut checks, "MariaDB data folder", CheckStatus::Blocker, reason),
-            None => push(&mut checks, "MariaDB data folder", CheckStatus::Pass, "mysql\\data"),
+            Some(reason) => push(
+                &mut checks,
+                "MariaDB data folder",
+                CheckStatus::Blocker,
+                reason,
+            ),
+            None => push(
+                &mut checks,
+                "MariaDB data folder",
+                CheckStatus::Pass,
+                "mysql\\data",
+            ),
         }
         match production_link_blocker(&opts.production_root) {
-            Some(reason) => push(&mut checks, "Junctions and symbolic links", CheckStatus::Blocker, reason),
-            None => push(&mut checks, "Junctions and symbolic links", CheckStatus::Pass, "none the upgrade would refuse"),
+            Some(reason) => push(
+                &mut checks,
+                "Junctions and symbolic links",
+                CheckStatus::Blocker,
+                reason,
+            ),
+            None => push(
+                &mut checks,
+                "Junctions and symbolic links",
+                CheckStatus::Pass,
+                "none the upgrade would refuse",
+            ),
         }
         match htdocs_limit_blocker(&opts.production_root) {
             Some(reason) => push(&mut checks, "htdocs size", CheckStatus::Blocker, reason),
-            None => push(&mut checks, "htdocs size", CheckStatus::Pass, "within what Promote can check"),
+            None => push(
+                &mut checks,
+                "htdocs size",
+                CheckStatus::Pass,
+                "within what Promote can check",
+            ),
         }
     } else {
-        push(&mut checks, "Production root", CheckStatus::Blocker, "missing");
+        push(
+            &mut checks,
+            "Production root",
+            CheckStatus::Blocker,
+            "missing",
+        );
     }
 
     if staged.is_dir() {
-        push(&mut checks, "Staged root", CheckStatus::Pass, staged.display().to_string());
+        push(
+            &mut checks,
+            "Staged root",
+            CheckStatus::Pass,
+            staged.display().to_string(),
+        );
     } else {
-        push(&mut checks, "Staged root", CheckStatus::Blocker, "run stage first");
+        push(
+            &mut checks,
+            "Staged root",
+            CheckStatus::Blocker,
+            "run stage first",
+        );
     }
 
     if opts.rollback_root.exists() {
@@ -222,7 +290,11 @@ pub fn run_gates_scoped(opts: &CutoverOptions, scope: GateScope) -> Result<Cutov
                 } else {
                     CheckStatus::Blocker
                 },
-                if v.usable_for_full_upgrade(false) { v.summary.clone() } else { v.full_upgrade_refusal() },
+                if v.usable_for_full_upgrade(false) {
+                    v.summary.clone()
+                } else {
+                    v.full_upgrade_refusal()
+                },
             );
         }
         Ok(None) => {
@@ -244,7 +316,12 @@ pub fn run_gates_scoped(opts: &CutoverOptions, scope: GateScope) -> Result<Cutov
     }
 
     if service_backup_exists(&opts.work_root) {
-        push(&mut checks, "Service backup", CheckStatus::Pass, "service-backup present");
+        push(
+            &mut checks,
+            "Service backup",
+            CheckStatus::Pass,
+            "service-backup present",
+        );
     } else {
         push(
             &mut checks,
@@ -256,14 +333,22 @@ pub fn run_gates_scoped(opts: &CutoverOptions, scope: GateScope) -> Result<Cutov
 
     let cold = opts.work_root.join("mysql-data-recovery").join("ibdata1");
     let (cold_status, cold_detail) = match (cold.is_file(), scope) {
-        (true, _) => (CheckStatus::Review, "ibdata1 present under mysql-data-recovery"),
+        (true, _) => (
+            CheckStatus::Review,
+            "ibdata1 present under mysql-data-recovery",
+        ),
         (false, GateScope::Full) => (CheckStatus::Blocker, "no cold snapshot; do not cut over"),
         (false, GateScope::PreFlight) => (
             CheckStatus::Info,
             "not taken yet; taken after production stops, and required by Promote",
         ),
     };
-    push(&mut checks, "Cold DB snapshot marker", cold_status, cold_detail);
+    push(
+        &mut checks,
+        "Cold DB snapshot marker",
+        cold_status,
+        cold_detail,
+    );
 
     let isolate_attempted = staged.join("apache\\conf\\httpd.conf").is_file();
     let validate = run_validate(&opts.work_root, &opts.staged_version, &opts.production_root);
@@ -286,7 +371,12 @@ pub fn run_gates_scoped(opts: &CutoverOptions, scope: GateScope) -> Result<Cutov
     );
 
     if latest_config_package(&opts.work_root).is_some() {
-        push(&mut checks, "Config package", CheckStatus::Pass, "found under reports/");
+        push(
+            &mut checks,
+            "Config package",
+            CheckStatus::Pass,
+            "found under reports/",
+        );
     } else {
         push(
             &mut checks,
@@ -306,11 +396,18 @@ pub fn run_gates_scoped(opts: &CutoverOptions, scope: GateScope) -> Result<Cutov
         push(
             &mut checks,
             "Staged PHP",
-            if ok { CheckStatus::Pass } else { CheckStatus::Review },
+            if ok {
+                CheckStatus::Pass
+            } else {
+                CheckStatus::Review
+            },
             if ok {
                 format!("{expected}x detected")
             } else {
-                format!("expected {expected}x for XAMPP {}; check PHP version", opts.staged_version)
+                format!(
+                    "expected {expected}x for XAMPP {}; check PHP version",
+                    opts.staged_version
+                )
             },
         );
     }
@@ -478,7 +575,10 @@ pub fn run_backup_services(
     production_root: Option<&Path>,
     names: Vec<String>,
 ) -> Result<crate::services::ServiceBackupReport> {
-    let _operation = crate::work_root_guard::assert_independent_work_root_access(work_root, "back up Windows service configs")?;
+    let _operation = crate::work_root_guard::assert_independent_work_root_access(
+        work_root,
+        "back up Windows service configs",
+    )?;
     let names = match (names.is_empty(), production_root) {
         (true, Some(root)) => {
             let (apache, mysql) = crate::services::resolve_production_services(root)?;
@@ -525,8 +625,14 @@ pub fn production_datadir_blocker(production_root: &Path) -> Option<String> {
     let mysql = production_root.join("mysql");
     let text = std::fs::read_to_string(mysql.join("bin").join("my.ini")).ok()?;
     let expected = mysql.join("data");
-    if let Some(datadir) = crate::mariadb_update::ini::server_option(&text, "datadir").filter(|d| !d.is_empty()) {
-        let datadir = if Path::new(&datadir).is_absolute() { PathBuf::from(&datadir) } else { mysql.join(&datadir) };
+    if let Some(datadir) =
+        crate::mariadb_update::ini::server_option(&text, "datadir").filter(|d| !d.is_empty())
+    {
+        let datadir = if Path::new(&datadir).is_absolute() {
+            PathBuf::from(&datadir)
+        } else {
+            mysql.join(&datadir)
+        };
         let same = matches!(
             (crate::safety_io::normalized(&datadir), crate::safety_io::normalized(&expected)),
             (Ok(a), Ok(b)) if a == b
@@ -554,7 +660,11 @@ pub fn production_datadir_blocker(production_root: &Path) -> Option<String> {
 
 /// Junctions or symlinks in production that the full upgrade's copies refuse.
 pub fn production_link_blocker(production_root: &Path) -> Option<String> {
-    link_blocker(production_root, "the full upgrade doesn't copy", "before upgrading")
+    link_blocker(
+        production_root,
+        "the full upgrade doesn't copy",
+        "before upgrading",
+    )
 }
 
 /// The same for a file backup: robocopy skips links without counting them
@@ -574,10 +684,20 @@ fn link_blocker(production_root: &Path, what: &str, when: &str) -> Option<String
         Ok(found) => Some(format!(
             "{what} junctions or symbolic links, and these are in your XAMPP folder: {}{}. \
              Replace them with real folders, or move them out, {when}.",
-            found.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", "),
-            if found.len() == SHOWN { " (and maybe more)" } else { "" }
+            found
+                .iter()
+                .map(|p| p.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", "),
+            if found.len() == SHOWN {
+                " (and maybe more)"
+            } else {
+                ""
+            }
         )),
-        Err(e) => Some(format!("couldn't check the XAMPP folder for junctions or symbolic links: {e}")),
+        Err(e) => Some(format!(
+            "couldn't check the XAMPP folder for junctions or symbolic links: {e}"
+        )),
     }
 }
 
@@ -610,7 +730,12 @@ fn phase(id: &str, title: &str, manual: bool, steps: &[&str]) -> CutoverPhase {
     }
 }
 
-fn push(checks: &mut Vec<RehearsalCheck>, name: impl Into<String>, status: CheckStatus, detail: impl Into<String>) {
+fn push(
+    checks: &mut Vec<RehearsalCheck>,
+    name: impl Into<String>,
+    status: CheckStatus,
+    detail: impl Into<String>,
+) {
     checks.push(RehearsalCheck {
         name: name.into(),
         status,
@@ -646,7 +771,8 @@ mod tests {
     }
 
     fn fake_production(tag: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!("xampp-layout-{tag}-{:016x}", rand::random::<u64>()));
+        let root =
+            std::env::temp_dir().join(format!("xampp-layout-{tag}-{:016x}", rand::random::<u64>()));
         for dir in ["mysql/bin", "mysql/data", "htdocs/site", "apache/conf"] {
             std::fs::create_dir_all(root.join(dir)).unwrap();
         }
@@ -662,7 +788,9 @@ mod tests {
         std::fs::write(&ini, format!("[mysqld]\ndatadir=\"{inside}\"\n")).unwrap();
         assert_eq!(production_datadir_blocker(&root), None);
         std::fs::write(&ini, "[mysqld]\ndatadir=\"E:/mariadb-data\"\n").unwrap();
-        assert!(production_datadir_blocker(&root).unwrap().contains("E:/mariadb-data"));
+        assert!(production_datadir_blocker(&root)
+            .unwrap()
+            .contains("E:/mariadb-data"));
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -670,12 +798,17 @@ mod tests {
     #[test]
     fn junctions_anywhere_the_upgrade_copies_are_reported() {
         let root = fake_production("links");
-        let target = root.with_file_name(format!("{}-target", root.file_name().unwrap().to_string_lossy()));
+        let target = root.with_file_name(format!(
+            "{}-target",
+            root.file_name().unwrap().to_string_lossy()
+        ));
         std::fs::create_dir_all(&target).unwrap();
         assert_eq!(production_link_blocker(&root), None);
         // Deeper than the backup's shallow scan, but inside htdocs.
         // Backslashes only: mklink reads "/site" as a switch.
-        let deep = ["htdocs", "site", "a", "b", "c"].iter().fold(root.clone(), |p, part| p.join(part));
+        let deep = ["htdocs", "site", "a", "b", "c"]
+            .iter()
+            .fold(root.clone(), |p, part| p.join(part));
         std::fs::create_dir_all(&deep).unwrap();
         let made = crate::platform::command("cmd.exe")
             .args(["/C", "mklink", "/J"])
@@ -683,7 +816,10 @@ mod tests {
             .arg(&target)
             .status()
             .expect("mklink /J");
-        assert!(made.success() && deep.join("linked").is_dir(), "junction fixture");
+        assert!(
+            made.success() && deep.join("linked").is_dir(),
+            "junction fixture"
+        );
         let reason = production_link_blocker(&root).unwrap();
         assert!(reason.contains("linked"), "{reason}");
         let _ = std::fs::remove_dir_all(&root);
@@ -693,10 +829,15 @@ mod tests {
     #[test]
     fn a_junction_deeper_than_any_shallow_scan_still_blocks_the_file_backup() {
         let root = fake_production("deep-links");
-        let target = root.with_file_name(format!("{}-target", root.file_name().unwrap().to_string_lossy()));
+        let target = root.with_file_name(format!(
+            "{}-target",
+            root.file_name().unwrap().to_string_lossy()
+        ));
         std::fs::create_dir_all(&target).unwrap();
         // Outside htdocs and five levels down: robocopy /XJ would skip it.
-        let deep = ["php", "pear", "a", "b", "c"].iter().fold(root.clone(), |p, part| p.join(part));
+        let deep = ["php", "pear", "a", "b", "c"]
+            .iter()
+            .fold(root.clone(), |p, part| p.join(part));
         std::fs::create_dir_all(&deep).unwrap();
         let made = crate::platform::command("cmd.exe")
             .args(["/C", "mklink", "/J"])
@@ -720,8 +861,12 @@ mod tests {
             std::fs::write(site.join(format!("f{n}.php")), b"x").unwrap();
         }
         assert_eq!(htdocs_limit_blocker_with(&root, 12, 10), None);
-        assert!(htdocs_limit_blocker_with(&root, 12, 3).unwrap().contains("more than 3 files"));
-        assert!(htdocs_limit_blocker_with(&root, 2, 100).unwrap().contains("deeper than 2 levels"));
+        assert!(htdocs_limit_blocker_with(&root, 12, 3)
+            .unwrap()
+            .contains("more than 3 files"));
+        assert!(htdocs_limit_blocker_with(&root, 2, 100)
+            .unwrap()
+            .contains("deeper than 2 levels"));
         let _ = std::fs::remove_dir_all(&root);
     }
 

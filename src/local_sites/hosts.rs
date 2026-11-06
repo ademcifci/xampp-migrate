@@ -41,8 +41,9 @@ pub fn read_hosts(path: &Path) -> Result<(String, HostsEncoding)> {
 /// A read-only hosts file (as "hosts protection" tools leave it) can't take
 /// the change; found before anything else is written.
 pub fn ensure_writable(path: &Path) -> Result<()> {
-    let metadata = std::fs::metadata(path)
-        .map_err(|e| MigrateError::GateBlocked(format!("couldn't check {}: {e}", path.display())))?;
+    let metadata = std::fs::metadata(path).map_err(|e| {
+        MigrateError::GateBlocked(format!("couldn't check {}: {e}", path.display()))
+    })?;
     if metadata.permissions().readonly() {
         return Err(MigrateError::GateBlocked(format!(
             "{} is read-only (a security or \"hosts protection\" tool may have set this). Clear its read-only \
@@ -68,7 +69,10 @@ pub(crate) fn decode_hosts_bytes(bytes: &[u8]) -> Result<(String, HostsEncoding)
     // Hosts text never contains NUL, but BOM-less UTF-16LE ASCII is all NULs
     // at odd offsets (and still valid UTF-8), so NULs mean UTF-16 or nothing.
     if !bytes.contains(&0) && std::str::from_utf8(bytes).is_ok() {
-        return Ok((String::from_utf8(bytes.to_vec()).unwrap(), HostsEncoding::Utf8));
+        return Ok((
+            String::from_utf8(bytes.to_vec()).unwrap(),
+            HostsEncoding::Utf8,
+        ));
     }
     // Without a BOM, almost any even-length byte string decodes as UTF-16LE
     // (an ANSI "Développement" comment does), so it's only taken as UTF-16LE
@@ -111,9 +115,8 @@ fn decode_utf16(bytes: &[u8], encoding: HostsEncoding) -> Result<(String, HostsE
             HostsEncoding::Utf8 => unreachable!(),
         })
         .collect();
-    let text = String::from_utf16(&units).map_err(|_| {
-        MigrateError::GateBlocked("the hosts file contains invalid UTF-16".into())
-    })?;
+    let text = String::from_utf16(&units)
+        .map_err(|_| MigrateError::GateBlocked("the hosts file contains invalid UTF-16".into()))?;
     Ok((text, encoding))
 }
 
@@ -147,8 +150,18 @@ fn check_markers(text: &str) -> Result<()> {
 
 fn check_named_markers(text: &str, begin: &str, end: &str) -> Result<()> {
     let lines: Vec<&str> = text.lines().map(str::trim).collect();
-    let begins: Vec<usize> = lines.iter().enumerate().filter(|(_, l)| **l == begin).map(|(i, _)| i).collect();
-    let ends: Vec<usize> = lines.iter().enumerate().filter(|(_, l)| **l == end).map(|(i, _)| i).collect();
+    let begins: Vec<usize> = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| **l == begin)
+        .map(|(i, _)| i)
+        .collect();
+    let ends: Vec<usize> = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| **l == end)
+        .map(|(i, _)| i)
+        .collect();
     match (begins.as_slice(), ends.as_slice()) {
         ([], []) => Ok(()),
         ([b], [e]) if b < e => Ok(()),
@@ -170,7 +183,11 @@ pub fn with_domains(text: &str, domains: &[String]) -> Result<String> {
 
 fn with_markers(text: &str, domains: &[String], begin: &str, end: &str) -> Result<String> {
     check_named_markers(text, begin, end)?;
-    let eol = if text.contains("\r\n") || text.is_empty() { "\r\n" } else { "\n" };
+    let eol = if text.contains("\r\n") || text.is_empty() {
+        "\r\n"
+    } else {
+        "\n"
+    };
     let mut out = String::new();
     let mut inside = false;
     for line in text.split_inclusive('\n') {
@@ -205,7 +222,12 @@ fn with_markers(text: &str, domains: &[String], begin: &str, end: &str) -> Resul
 
 /// An installation owns only its own block. Legacy entries migrate only
 /// when the caller's existing site state establishes ownership of the name.
-pub fn with_owned_domains(text: &str, root: &Path, domains: &[String], legacy_domains: &[String]) -> Result<String> {
+pub fn with_owned_domains(
+    text: &str,
+    root: &Path,
+    domains: &[String],
+    legacy_domains: &[String],
+) -> Result<String> {
     use sha2::{Digest, Sha256};
     let identity = crate::safety_io::normalized(root)?;
     let owner = hex::encode(Sha256::digest(identity.to_string_lossy().as_bytes()));
@@ -216,11 +238,25 @@ pub fn with_owned_domains(text: &str, root: &Path, domains: &[String], legacy_do
     let mut legacy = Vec::<String>::new();
     let mut inside = false;
     for line in restored.lines() {
-        if line.trim() == BEGIN { inside = true; continue; }
-        if line.trim() == END { inside = false; continue; }
+        if line.trim() == BEGIN {
+            inside = true;
+            continue;
+        }
+        if line.trim() == END {
+            inside = false;
+            continue;
+        }
         if inside {
-            for name in line.split('#').next().unwrap_or("").split_whitespace().skip(1) {
-                if !legacy_domains.iter().any(|d| d.eq_ignore_ascii_case(name)) && !legacy.iter().any(|d| d.eq_ignore_ascii_case(name)) {
+            for name in line
+                .split('#')
+                .next()
+                .unwrap_or("")
+                .split_whitespace()
+                .skip(1)
+            {
+                if !legacy_domains.iter().any(|d| d.eq_ignore_ascii_case(name))
+                    && !legacy.iter().any(|d| d.eq_ignore_ascii_case(name))
+                {
                     legacy.push(name.to_owned());
                 }
             }
@@ -229,8 +265,17 @@ pub fn with_owned_domains(text: &str, root: &Path, domains: &[String], legacy_do
     let restored = with_domains(&restored, &legacy)?;
     // Check every other owner's mappings, including unmigrated legacy ones.
     for domain in domains {
-        if restored.lines().any(|line| line.split('#').next().unwrap_or("").split_whitespace().skip(1).any(|name| name.eq_ignore_ascii_case(domain))) {
-            return Err(MigrateError::GateBlocked(format!("{domain} is already mapped by another hosts-file owner; nothing was changed")));
+        if restored.lines().any(|line| {
+            line.split('#')
+                .next()
+                .unwrap_or("")
+                .split_whitespace()
+                .skip(1)
+                .any(|name| name.eq_ignore_ascii_case(domain))
+        }) {
+            return Err(MigrateError::GateBlocked(format!(
+                "{domain} is already mapped by another hosts-file owner; nothing was changed"
+            )));
         }
     }
     with_markers(&restored, domains, &begin, &end)
@@ -238,7 +283,12 @@ pub fn with_owned_domains(text: &str, root: &Path, domains: &[String], legacy_do
 
 /// Recovery may happen after another installation changed its own block.
 /// Restore only this installation's mappings, never the whole old hosts file.
-pub(crate) fn restore_owned_domains(current: &str, before: &str, root: &Path, legacy: &[String]) -> Result<String> {
+pub(crate) fn restore_owned_domains(
+    current: &str,
+    before: &str,
+    root: &Path,
+    legacy: &[String],
+) -> Result<String> {
     use sha2::{Digest, Sha256};
     let identity = crate::safety_io::normalized(root)?;
     let owner = hex::encode(Sha256::digest(identity.to_string_lossy().as_bytes()));
@@ -248,13 +298,34 @@ pub(crate) fn restore_owned_domains(current: &str, before: &str, root: &Path, le
     let mut old_legacy = false;
     let mut domains = Vec::<String>::new();
     for line in before.lines() {
-        if line.trim() == begin { owned = true; continue; }
-        if line.trim() == end { owned = false; continue; }
-        if line.trim() == BEGIN { old_legacy = true; continue; }
-        if line.trim() == END { old_legacy = false; continue; }
-        for name in line.split('#').next().unwrap_or("").split_whitespace().skip(1) {
+        if line.trim() == begin {
+            owned = true;
+            continue;
+        }
+        if line.trim() == end {
+            owned = false;
+            continue;
+        }
+        if line.trim() == BEGIN {
+            old_legacy = true;
+            continue;
+        }
+        if line.trim() == END {
+            old_legacy = false;
+            continue;
+        }
+        for name in line
+            .split('#')
+            .next()
+            .unwrap_or("")
+            .split_whitespace()
+            .skip(1)
+        {
             if (owned || (old_legacy && legacy.iter().any(|d| d.eq_ignore_ascii_case(name))))
-                && !domains.iter().any(|d| d.eq_ignore_ascii_case(name)) { domains.push(name.to_owned()); }
+                && !domains.iter().any(|d| d.eq_ignore_ascii_case(name))
+            {
+                domains.push(name.to_owned());
+            }
         }
     }
     with_owned_domains(current, root, &domains, legacy)
@@ -285,7 +356,8 @@ mod ownership_tests {
         let a = std::env::temp_dir().join("hosts-legacy-owner-a");
         let b = std::env::temp_dir().join("hosts-legacy-owner-b");
         let legacy = with_domains("", &["a.test".into(), "b.test".into()]).unwrap();
-        let migrated = with_owned_domains(&legacy, &a, &["a.test".into()], &["a.test".into()]).unwrap();
+        let migrated =
+            with_owned_domains(&legacy, &a, &["a.test".into()], &["a.test".into()]).unwrap();
         assert!(migrated.contains("a.test") && migrated.contains("b.test"));
         assert!(with_owned_domains(&migrated, &b, &["a.test".into()], &[]).is_err());
         let removed = with_owned_domains(&migrated, &a, &[], &[]).unwrap();
@@ -331,9 +403,16 @@ mod tests {
         let two = with_domains(&one, &["a.test".to_string(), "b.test".to_string()]).unwrap();
         assert_eq!(two.matches(BEGIN).count(), 1);
         assert!(two.contains("::1\tb.test\r\n"));
-        assert_eq!(with_domains(&two, &[]).unwrap(), HOSTS, "back byte for byte");
+        assert_eq!(
+            with_domains(&two, &[]).unwrap(),
+            HOSTS,
+            "back byte for byte"
+        );
         let no_newline = "127.0.0.1 x";
-        assert_eq!(with_domains(&with_domains(no_newline, &["a.test".into()]).unwrap(), &[]).unwrap(), "127.0.0.1 x\n");
+        assert_eq!(
+            with_domains(&with_domains(no_newline, &["a.test".into()]).unwrap(), &[]).unwrap(),
+            "127.0.0.1 x\n"
+        );
     }
 
     #[test]
@@ -352,20 +431,33 @@ mod tests {
     #[test]
     fn finds_other_entries_for_a_name() {
         let text = with_domains(HOSTS, &["a.test".to_string()]).unwrap();
-        assert_eq!(existing_entry(&text, "MY.box").as_deref(), Some("127.0.0.1 my.box"));
-        assert_eq!(existing_entry(&text, "a.test"), None, "its own block doesn't count");
+        assert_eq!(
+            existing_entry(&text, "MY.box").as_deref(),
+            Some("127.0.0.1 my.box")
+        );
+        assert_eq!(
+            existing_entry(&text, "a.test"),
+            None,
+            "its own block doesn't count"
+        );
         assert_eq!(existing_entry("# 127.0.0.1 c.test\n", "c.test"), None);
     }
 
     #[test]
     fn utf8_round_trip() {
-        let dir = std::env::temp_dir().join(format!("xampp-hosts-utf8-{:016x}", rand::random::<u64>()));
+        let dir =
+            std::env::temp_dir().join(format!("xampp-hosts-utf8-{:016x}", rand::random::<u64>()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("hosts");
         std::fs::write(&path, HOSTS).unwrap();
         let (text, enc) = read_hosts(&path).unwrap();
         assert_eq!(enc, HostsEncoding::Utf8);
-        write_hosts(&path, &with_domains(&text, &["z.test".into()]).unwrap(), enc).unwrap();
+        write_hosts(
+            &path,
+            &with_domains(&text, &["z.test".into()]).unwrap(),
+            enc,
+        )
+        .unwrap();
         let (again, enc2) = read_hosts(&path).unwrap();
         assert_eq!(enc2, HostsEncoding::Utf8);
         assert!(again.contains("z.test"));
@@ -374,13 +466,19 @@ mod tests {
 
     #[test]
     fn utf16le_round_trip() {
-        let dir = std::env::temp_dir().join(format!("xampp-hosts-utf16-{:016x}", rand::random::<u64>()));
+        let dir =
+            std::env::temp_dir().join(format!("xampp-hosts-utf16-{:016x}", rand::random::<u64>()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("hosts");
         write_hosts(&path, HOSTS, HostsEncoding::Utf16Le).unwrap();
         let (text, enc) = read_hosts(&path).unwrap();
         assert_eq!(enc, HostsEncoding::Utf16Le);
-        write_hosts(&path, &with_domains(&text, &["u.test".into()]).unwrap(), enc).unwrap();
+        write_hosts(
+            &path,
+            &with_domains(&text, &["u.test".into()]).unwrap(),
+            enc,
+        )
+        .unwrap();
         let (again, _) = read_hosts(&path).unwrap();
         assert!(again.contains("u.test"));
         let _ = std::fs::remove_dir_all(&dir);
@@ -388,7 +486,8 @@ mod tests {
 
     #[test]
     fn a_read_only_hosts_file_is_refused_up_front() {
-        let dir = std::env::temp_dir().join(format!("xampp-hosts-ro-{:016x}", rand::random::<u64>()));
+        let dir =
+            std::env::temp_dir().join(format!("xampp-hosts-ro-{:016x}", rand::random::<u64>()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("hosts");
         std::fs::write(&path, HOSTS).unwrap();
@@ -396,7 +495,10 @@ mod tests {
         let mut permissions = std::fs::metadata(&path).unwrap().permissions();
         permissions.set_readonly(true);
         std::fs::set_permissions(&path, permissions.clone()).unwrap();
-        assert!(ensure_writable(&path).unwrap_err().to_string().contains("read-only"));
+        assert!(ensure_writable(&path)
+            .unwrap_err()
+            .to_string()
+            .contains("read-only"));
         #[allow(clippy::permissions_set_readonly_false)]
         permissions.set_readonly(false);
         std::fs::set_permissions(&path, permissions).unwrap();
@@ -421,7 +523,10 @@ mod tests {
     fn a_utf16le_file_without_a_bom_keeps_its_exact_bytes() {
         let original: Vec<u8> = HOSTS.encode_utf16().flat_map(u16::to_le_bytes).collect();
         let (text, encoding) = decode_hosts_bytes(&original).unwrap();
-        assert_eq!((text.as_str(), encoding), (HOSTS, HostsEncoding::Utf16LeNoBom));
+        assert_eq!(
+            (text.as_str(), encoding),
+            (HOSTS, HostsEncoding::Utf16LeNoBom)
+        );
         assert_eq!(encode_hosts_text(&text, encoding), original, "no BOM added");
         let added = with_domains(&text, &["u.test".into()]).unwrap();
         let (back, _) = decode_hosts_bytes(&encode_hosts_text(&added, encoding)).unwrap();

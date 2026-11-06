@@ -57,7 +57,10 @@ pub struct Secrets {
 impl std::fmt::Debug for Secrets {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Secrets")
-            .field("db_password", &self.db_password.as_ref().map(|_| "<redacted>"))
+            .field(
+                "db_password",
+                &self.db_password.as_ref().map(|_| "<redacted>"),
+            )
             .finish()
     }
 }
@@ -364,11 +367,17 @@ fn migrate_legacy_backup_task(value: &mut serde_json::Value) {
         });
         if status == "done" {
             files["status"] = serde_json::json!("done");
-            files["output"] = task.get("output").cloned().unwrap_or(serde_json::Value::Null);
+            files["output"] = task
+                .get("output")
+                .cloned()
+                .unwrap_or(serde_json::Value::Null);
             files["message"] = serde_json::json!("Completed with the former combined backup step");
         } else if status == "cancelled" {
             files["status"] = serde_json::json!("cancelled");
-            files["message"] = task.get("message").cloned().unwrap_or(serde_json::Value::Null);
+            files["message"] = task
+                .get("message")
+                .cloned()
+                .unwrap_or(serde_json::Value::Null);
         } else if let Some(dir) = task
             .get("output")
             .and_then(|o| o.get("backup_dir"))
@@ -381,7 +390,10 @@ fn migrate_legacy_backup_task(value: &mut serde_json::Value) {
                 .is_some()
             {
                 files["status"] = serde_json::json!("done");
-                files["output"] = task.get("output").cloned().unwrap_or(serde_json::Value::Null);
+                files["output"] = task
+                    .get("output")
+                    .cloned()
+                    .unwrap_or(serde_json::Value::Null);
                 files["message"] =
                     serde_json::json!("File copy already present from the combined backup step");
             }
@@ -402,39 +414,66 @@ pub fn load_run(work_root: &Path) -> Result<Option<AutopilotRun>> {
     let raw = std::fs::read_to_string(&path)?;
     let mut value: serde_json::Value = serde_json::from_str(&raw)?;
     migrate_legacy_backup_task(&mut value);
-    if !(1..=2).contains(&value.get("schema_version").and_then(|v| v.as_u64()).unwrap_or(1)) {
-        return Err(MigrateError::GateBlocked("unsupported automatic-run format; use the matching application version".into()));
+    if !(1..=2).contains(
+        &value
+            .get("schema_version")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(1),
+    ) {
+        return Err(MigrateError::GateBlocked(
+            "unsupported automatic-run format; use the matching application version".into(),
+        ));
     }
     let mut run: AutopilotRun = serde_json::from_value(value)
         .map_err(|e| MigrateError::Other(format!("unreadable {}: {e}", path.display())))?;
     let fresh = AutopilotRun::new(run.inputs.clone());
     let mut added_task = false;
     for task in fresh.tasks {
-        if !run.tasks.iter().any(|r| r.task == task.task) { run.tasks.push(task); added_task = true; }
+        if !run.tasks.iter().any(|r| r.task == task.task) {
+            run.tasks.push(task);
+            added_task = true;
+        }
     }
-    run.tasks.sort_by_key(|r| PrepareTask::all_in_order().iter().position(|t| *t == r.task));
+    run.tasks.sort_by_key(|r| {
+        PrepareTask::all_in_order()
+            .iter()
+            .position(|t| *t == r.task)
+    });
     if added_task && !run.cutover.as_ref().is_some_and(|c| !c.rehearsal) {
         run.state = RunState::Failed;
         run.tests_reviewed = false;
     }
-    for r in run.tasks.iter_mut().filter(|r| r.status == TaskStatus::Running) {
+    for r in run
+        .tasks
+        .iter_mut()
+        .filter(|r| r.status == TaskStatus::Running)
+    {
         r.status = TaskStatus::Failed;
         r.message = "interrupted (the app closed or crashed while this was running)".into();
     }
-    if run.state == RunState::Preparing && run.tasks.iter().any(|r| r.status == TaskStatus::Failed) {
+    if run.state == RunState::Preparing && run.tasks.iter().any(|r| r.status == TaskStatus::Failed)
+    {
         run.state = RunState::Failed;
     }
     const INTERRUPTED: &str = "interrupted (the app closed or crashed while this was running)";
     if let Some(c) = run.cutover.as_mut() {
         if c.state == CutoverState::Running {
             c.state = CutoverState::Interrupted;
-            for r in c.tasks.iter_mut().filter(|r| r.status == TaskStatus::Running) {
+            for r in c
+                .tasks
+                .iter_mut()
+                .filter(|r| r.status == TaskStatus::Running)
+            {
                 r.status = TaskStatus::Failed;
                 r.message = INTERRUPTED.into();
             }
         }
         // A rollback cut short: production may be half-restored.
-        if let Some(rb) = c.rollback.as_mut().filter(|rb| rb.status == TaskStatus::Running) {
+        if let Some(rb) = c
+            .rollback
+            .as_mut()
+            .filter(|rb| rb.status == TaskStatus::Running)
+        {
             rb.status = TaskStatus::Failed;
             rb.message = INTERRUPTED.into();
             c.state = CutoverState::Interrupted;
@@ -452,14 +491,27 @@ pub fn load_run(work_root: &Path) -> Result<Option<AutopilotRun>> {
 /// left as it is.
 fn reconcile_with_wizard_rollback(run: &mut AutopilotRun) {
     let i = &run.inputs;
-    let Some(c) = run.cutover.as_mut().filter(|c| !c.rehearsal && c.finalized_at.is_none()) else { return };
+    let Some(c) = run
+        .cutover
+        .as_mut()
+        .filter(|c| !c.rehearsal && c.finalized_at.is_none())
+    else {
+        return;
+    };
     if !matches!(
         c.state,
-        CutoverState::Completed | CutoverState::SiteRegressions | CutoverState::NeedsRollback | CutoverState::Interrupted
+        CutoverState::Completed
+            | CutoverState::SiteRegressions
+            | CutoverState::NeedsRollback
+            | CutoverState::Interrupted
     ) {
         return;
     }
-    if crate::cutover_wizard::production_rolled_back(&i.work_root, &i.production_root, &i.rollback_root) {
+    if crate::cutover_wizard::production_rolled_back(
+        &i.work_root,
+        &i.production_root,
+        &i.rollback_root,
+    ) {
         c.state = CutoverState::RolledBack;
         if c.services_note.is_empty() {
             c.services_note = "The old XAMPP was put back by the cutover wizard's rollback.".into();

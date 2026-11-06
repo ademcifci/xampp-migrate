@@ -4,8 +4,9 @@
 //! nothing can be signed with it afterwards.
 
 use rcgen::{
-    BasicConstraints, CertificateParams, CidrSubnet, DistinguishedName, DnType, ExtendedKeyUsagePurpose,
-    GeneralSubtree, IsCa, KeyPair, KeyUsagePurpose, NameConstraints, SanType,
+    BasicConstraints, CertificateParams, CidrSubnet, DistinguishedName, DnType,
+    ExtendedKeyUsagePurpose, GeneralSubtree, IsCa, KeyPair, KeyUsagePurpose, NameConstraints,
+    SanType,
 };
 use sha2::{Digest, Sha256};
 use std::net::IpAddr;
@@ -50,7 +51,9 @@ fn ip_constraint(ip: IpAddr) -> CidrSubnet {
 /// name so it can be recognised in Windows' certificate manager.
 pub fn issue(names: &[String], label: &str) -> Result<Issued> {
     if names.is_empty() {
-        return Err(MigrateError::GateBlocked("choose at least one name for the certificate".into()));
+        return Err(MigrateError::GateBlocked(
+            "choose at least one name for the certificate".into(),
+        ));
     }
     let now = time::OffsetDateTime::now_utc();
     let not_before = now - time::Duration::days(1);
@@ -77,8 +80,14 @@ pub fn issue(names: &[String], label: &str) -> Result<Issued> {
     let ca_key = KeyPair::generate().map_err(err)?;
     let mut ca = CertificateParams::default();
     let mut ca_name = DistinguishedName::new();
-    ca_name.push(DnType::CommonName, format!("XAMPP Toolbox local HTTPS ({label})"));
-    ca_name.push(DnType::OrganizationName, "XAMPP Toolbox (this computer only)");
+    ca_name.push(
+        DnType::CommonName,
+        format!("XAMPP Toolbox local HTTPS ({label})"),
+    );
+    ca_name.push(
+        DnType::OrganizationName,
+        "XAMPP Toolbox (this computer only)",
+    );
     ca.distinguished_name = ca_name;
     ca.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
     ca.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
@@ -95,7 +104,11 @@ pub fn issue(names: &[String], label: &str) -> Result<Issued> {
     let mut server_name = DistinguishedName::new();
     server_name.push(
         DnType::CommonName,
-        names.iter().find(|n| n.parse::<IpAddr>().is_err()).unwrap_or(&names[0]).clone(),
+        names
+            .iter()
+            .find(|n| n.parse::<IpAddr>().is_err())
+            .unwrap_or(&names[0])
+            .clone(),
     );
     server.distinguished_name = server_name;
     server.subject_alt_names = sans;
@@ -104,7 +117,9 @@ pub fn issue(names: &[String], label: &str) -> Result<Issued> {
     server.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
     server.not_before = not_before;
     server.not_after = not_after;
-    let server_cert = server.signed_by(&server_key, &ca_cert, &ca_key).map_err(err)?;
+    let server_cert = server
+        .signed_by(&server_key, &ca_cert, &ca_key)
+        .map_err(err)?;
     // `ca_key` is dropped here and was never serialized.
 
     Ok(Issued {
@@ -114,7 +129,8 @@ pub fn issue(names: &[String], label: &str) -> Result<Issued> {
         ca_pem: ca_cert.pem(),
         server_pem: server_cert.pem(),
         server_key_pem: server_key.serialize_pem(),
-        not_after: chrono::DateTime::from_timestamp(not_after.unix_timestamp(), 0).unwrap_or_default(),
+        not_after: chrono::DateTime::from_timestamp(not_after.unix_timestamp(), 0)
+            .unwrap_or_default(),
     })
 }
 
@@ -129,7 +145,12 @@ fn tlv(input: &[u8]) -> Option<(u8, &[u8], &[u8])> {
         if n == 0 || n > 4 || rest.len() < n {
             return None;
         }
-        (rest[..n].iter().fold(0usize, |acc, b| (acc << 8) | *b as usize), &rest[n..])
+        (
+            rest[..n]
+                .iter()
+                .fold(0usize, |acc, b| (acc << 8) | *b as usize),
+            &rest[n..],
+        )
     };
     (rest.len() >= len).then(|| (tag, &rest[..len], &rest[len..]))
 }
@@ -150,7 +171,10 @@ const OID_NAME_CONSTRAINTS: &[u8] = &[0x55, 0x1D, 0x1E];
 const OID_BASIC_CONSTRAINTS: &[u8] = &[0x55, 0x1D, 0x13];
 /// The organization this tool puts in every authority it makes, before and
 /// after the app's rename.
-const AUTHORITY_ORGS: [&[u8]; 2] = [b"XAMPP Toolbox (this computer only)", b"XAMPP Migrate (this computer only)"];
+const AUTHORITY_ORGS: [&[u8]; 2] = [
+    b"XAMPP Toolbox (this computer only)",
+    b"XAMPP Migrate (this computer only)",
+];
 
 /// What a recorded authority is about to be used for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -191,31 +215,51 @@ pub fn check_tool_authority(der: &[u8], purpose: AuthorityUse) -> Result<()> {
              Windows' trust was left alone. Set up Local HTTPS again"
         )))
     };
-    let Some((SEQUENCE, cert, [])) = tlv(der) else { return refuse("not a certificate") };
+    let Some((SEQUENCE, cert, [])) = tlv(der) else {
+        return refuse("not a certificate");
+    };
     let Some(Some((SEQUENCE, tbs))) = children(cert).map(|c| c.first().copied()) else {
         return refuse("not a certificate");
     };
-    let Some(fields) = children(tbs) else { return refuse("not a certificate") };
+    let Some(fields) = children(tbs) else {
+        return refuse("not a certificate");
+    };
     // [0] version, serial, signature, issuer, validity, subject, key, ..., [3] extensions
-    let fields: Vec<(u8, &[u8])> = if fields.first().is_some_and(|(t, _)| *t == 0xA0) { fields[1..].to_vec() } else { fields };
+    let fields: Vec<(u8, &[u8])> = if fields.first().is_some_and(|(t, _)| *t == 0xA0) {
+        fields[1..].to_vec()
+    } else {
+        fields
+    };
     if fields.len() < 6 {
         return refuse("not a certificate");
     }
     let (issuer, subject) = (fields[2], fields[4]);
-    if issuer != subject || !AUTHORITY_ORGS.iter().any(|org| subject.1.windows(org.len()).any(|w| w == *org)) {
+    if issuer != subject
+        || !AUTHORITY_ORGS
+            .iter()
+            .any(|org| subject.1.windows(org.len()).any(|w| w == *org))
+    {
         return refuse("it wasn't issued by this tool");
     }
-    let Some(extensions) = fields.iter().find(|(t, _)| *t == 0xA3).and_then(|(_, v)| tlv(v)).and_then(|(t, v, _)| {
-        (t == SEQUENCE).then_some(v)
-    }).and_then(children) else {
+    let Some(extensions) = fields
+        .iter()
+        .find(|(t, _)| *t == 0xA3)
+        .and_then(|(_, v)| tlv(v))
+        .and_then(|(t, v, _)| (t == SEQUENCE).then_some(v))
+        .and_then(children)
+    else {
         return refuse("it has no extensions");
     };
     let mut is_ca = false;
     let mut constrained = false;
     for (tag, extension) in extensions {
-        let Some(parts) = children(extension).filter(|_| tag == SEQUENCE) else { return refuse("damaged extension") };
+        let Some(parts) = children(extension).filter(|_| tag == SEQUENCE) else {
+            return refuse("damaged extension");
+        };
         let (oid, critical, value) = match parts.as_slice() {
-            [(0x06, oid), (0x01, critical), (0x04, value)] => (*oid, critical.first().is_some_and(|b| *b != 0), *value),
+            [(0x06, oid), (0x01, critical), (0x04, value)] => {
+                (*oid, critical.first().is_some_and(|b| *b != 0), *value)
+            }
             [(0x06, oid), (0x04, value)] => (*oid, false, *value),
             _ => return refuse("damaged extension"),
         };
@@ -226,19 +270,32 @@ pub fn check_tool_authority(der: &[u8], purpose: AuthorityUse) -> Result<()> {
             if !critical {
                 return refuse("its name limits aren't enforced");
             }
-            let Some(Some(sections)) = tlv(value).and_then(|(t, v, _)| (t == SEQUENCE).then(|| children(v))) else {
+            let Some(Some(sections)) =
+                tlv(value).and_then(|(t, v, _)| (t == SEQUENCE).then(|| children(v)))
+            else {
                 return refuse("damaged name limits");
             };
-            let [(0xA0, permitted)] = sections.as_slice() else { return refuse("its name limits aren't only permitted names") };
-            let Some(subtrees) = children(permitted).filter(|s| !s.is_empty()) else { return refuse("damaged name limits") };
+            let [(0xA0, permitted)] = sections.as_slice() else {
+                return refuse("its name limits aren't only permitted names");
+            };
+            let Some(subtrees) = children(permitted).filter(|s| !s.is_empty()) else {
+                return refuse("damaged name limits");
+            };
             for (tag, subtree) in subtrees {
-                let base = children(subtree).filter(|_| tag == SEQUENCE).and_then(|s| s.first().copied());
+                let base = children(subtree)
+                    .filter(|_| tag == SEQUENCE)
+                    .and_then(|s| s.first().copied());
                 let local = match base {
-                    Some((0x82, dns)) => std::str::from_utf8(dns).is_ok_and(|d| local_dns_limit(d, purpose)),
+                    Some((0x82, dns)) => {
+                        std::str::from_utf8(dns).is_ok_and(|d| local_dns_limit(d, purpose))
+                    }
                     // Address then mask: a single loopback address.
-                    Some((0x87, [a, b, c, d, 255, 255, 255, 255])) => std::net::Ipv4Addr::new(*a, *b, *c, *d).is_loopback(),
+                    Some((0x87, [a, b, c, d, 255, 255, 255, 255])) => {
+                        std::net::Ipv4Addr::new(*a, *b, *c, *d).is_loopback()
+                    }
                     Some((0x87, ip)) if ip.len() == 32 && ip[16..].iter().all(|b| *b == 255) => {
-                        <[u8; 16]>::try_from(&ip[..16]).is_ok_and(|a| std::net::Ipv6Addr::from(a).is_loopback())
+                        <[u8; 16]>::try_from(&ip[..16])
+                            .is_ok_and(|a| std::net::Ipv6Addr::from(a).is_loopback())
                     }
                     _ => false,
                 };
@@ -266,12 +323,19 @@ mod tests {
     /// user-writable file; only this tool's local-only authorities pass.
     #[test]
     fn only_this_tools_local_authorities_pass_the_check() {
-        let names: Vec<String> = ["localhost", "*.site.test", "127.0.0.1", "::1", "nas.lan"].into_iter().map(String::from).collect();
+        let names: Vec<String> = ["localhost", "*.site.test", "127.0.0.1", "::1", "nas.lan"]
+            .into_iter()
+            .map(String::from)
+            .collect();
         let issued = issue(&names, "test").unwrap();
         check_tool_authority(&issued.ca_der, AuthorityUse::Trust).unwrap();
         check_tool_authority(&issued.ca_der, AuthorityUse::Identify).unwrap();
 
-        let refused = |der: &[u8]| check_tool_authority(der, AuthorityUse::Trust).unwrap_err().to_string();
+        let refused = |der: &[u8]| {
+            check_tool_authority(der, AuthorityUse::Trust)
+                .unwrap_err()
+                .to_string()
+        };
         assert!(refused(&[]).contains("not a certificate"));
         assert!(refused(b"\x30\x03\x02\x01\x01").contains("not a certificate"));
         let mut trailing = issued.ca_der.clone();
@@ -280,7 +344,11 @@ mod tests {
 
         // A real domain in the constraints: what an issue() call without
         // the local-name check would have produced.
-        let public = issue(&["localhost".to_string(), "shop.com.au".to_string()], "test").unwrap();
+        let public = issue(
+            &["localhost".to_string(), "shop.com.au".to_string()],
+            "test",
+        )
+        .unwrap();
         assert!(refused(&public.ca_der).contains("aren't local"));
         let public_ip = issue(&["8.8.8.8".to_string()], "test").unwrap();
         assert!(refused(&public_ip.ca_der).contains("aren't local"));
@@ -298,7 +366,10 @@ mod tests {
         // The same organization, but no name limits.
         let mut unconstrained = CertificateParams::default();
         let mut name = DistinguishedName::new();
-        name.push(DnType::OrganizationName, "XAMPP Toolbox (this computer only)");
+        name.push(
+            DnType::OrganizationName,
+            "XAMPP Toolbox (this computer only)",
+        );
         unconstrained.distinguished_name = name;
         unconstrained.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
         let unconstrained = unconstrained.self_signed(&key).unwrap();
@@ -314,7 +385,10 @@ mod tests {
             let key = KeyPair::generate().unwrap();
             let mut ca = CertificateParams::default();
             let mut name = DistinguishedName::new();
-            name.push(DnType::OrganizationName, "XAMPP Toolbox (this computer only)");
+            name.push(
+                DnType::OrganizationName,
+                "XAMPP Toolbox (this computer only)",
+            );
             ca.distinguished_name = name;
             ca.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
             ca.name_constraints = Some(NameConstraints {
@@ -324,11 +398,16 @@ mod tests {
             ca.self_signed(&key).unwrap().der().to_vec()
         };
         for limit in ["com", "", ".", ".com", "au", "nas"] {
-            let err = check_tool_authority(&by_tool_org(limit), AuthorityUse::Trust).unwrap_err().to_string();
+            let err = check_tool_authority(&by_tool_org(limit), AuthorityUse::Trust)
+                .unwrap_err()
+                .to_string();
             assert!(err.contains("aren't local"), "{limit:?}: {err}");
         }
         for limit in ["", ".", "com.au"] {
-            assert!(check_tool_authority(&by_tool_org(limit), AuthorityUse::Identify).is_err(), "{limit:?}");
+            assert!(
+                check_tool_authority(&by_tool_org(limit), AuthorityUse::Identify).is_err(),
+                "{limit:?}"
+            );
         }
         // An authority an earlier version issued for a one-word name can
         // still be identified (to be removed), but not trusted again.
@@ -340,10 +419,17 @@ mod tests {
 
     #[test]
     fn issues_a_constrained_authority_and_a_server_certificate() {
-        let names: Vec<String> = ["localhost", "*.site.test", "site.test", "other.test", "127.0.0.1", "::1"]
-            .into_iter()
-            .map(String::from)
-            .collect();
+        let names: Vec<String> = [
+            "localhost",
+            "*.site.test",
+            "site.test",
+            "other.test",
+            "127.0.0.1",
+            "::1",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
         let issued = issue(&names, "test").unwrap();
         assert!(issued.server_pem.starts_with("-----BEGIN CERTIFICATE-----"));
         assert!(issued.server_key_pem.contains("PRIVATE KEY"));
@@ -354,11 +440,20 @@ mod tests {
         // Name constraints (OID 2.5.29.30) are in the authority, marked critical.
         let der = &issued.ca_der;
         let oid = [0x06, 0x03, 0x55, 0x1D, 0x1E];
-        let at = der.windows(oid.len()).position(|w| w == oid).expect("name constraints present");
+        let at = der
+            .windows(oid.len())
+            .position(|w| w == oid)
+            .expect("name constraints present");
         assert_eq!(&der[at + 5..at + 8], &[0x01, 0x01, 0xFF], "critical");
         // "site.test" appears once as a constraint though two names use it.
         let constraints = &der[at..];
-        assert_eq!(constraints.windows(9).filter(|w| *w == b"site.test").count(), 1);
+        assert_eq!(
+            constraints
+                .windows(9)
+                .filter(|w| *w == b"site.test")
+                .count(),
+            1
+        );
     }
 
     #[test]

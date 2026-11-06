@@ -14,13 +14,15 @@ const LINES_JSON: &str = r#"{"major_releases": [
 
 /// Shaped like https://downloads.mariadb.org/rest-api/mariadb/11.8/.
 fn line_json() -> String {
-    let file = |v: &str, sha: &str| format!(
-        r#"{{"file_name": "mariadb-{v}-winx64.zip", "checksum": {{"md5sum": "x", "sha256sum": "{sha}"}}}},
+    let file = |v: &str, sha: &str| {
+        format!(
+            r#"{{"file_name": "mariadb-{v}-winx64.zip", "checksum": {{"md5sum": "x", "sha256sum": "{sha}"}}}},
            {{"file_name": "mariadb-{v}-winx64.msi", "checksum": {{"sha256sum": "{}"}}}},
            {{"file_name": "yum/", "package_type": null, "checksum": {{"md5sum": null, "sha256sum": null}}}},
            {{"file_name": "source/", "checksum": null}}"#,
-        "f".repeat(64)
-    );
+            "f".repeat(64)
+        )
+    };
     format!(
         r#"{{"releases": {{
           "11.8.9": {{"release_id": "11.8.9", "release_name": "MariaDB Server 11.8.9", "date_of_release": "2026-08-22", "files": [{}]}},
@@ -39,7 +41,10 @@ fn line_json() -> String {
 }
 
 fn temp_work(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("xampp-toolbox-test-mariadb-release-{tag}-{:016x}", rand::random::<u64>()));
+    let dir = std::env::temp_dir().join(format!(
+        "xampp-toolbox-test-mariadb-release-{tag}-{:016x}",
+        rand::random::<u64>()
+    ));
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }
@@ -51,7 +56,10 @@ fn day(y: i32, m: u32, d: u32) -> NaiveDate {
 #[test]
 fn only_stable_long_term_lines_are_listed() {
     let lines = parse_supported_lines(LINES_JSON, day(2026, 10, 31)).unwrap();
-    assert_eq!(lines.iter().map(|l| l.line.as_str()).collect::<Vec<_>>(), ["12.3", "10.11"]);
+    assert_eq!(
+        lines.iter().map(|l| l.line.as_str()).collect::<Vec<_>>(),
+        ["12.3", "10.11"]
+    );
     assert_eq!(lines[0].end_of_life, day(2029, 6, 12));
 }
 
@@ -59,8 +67,15 @@ fn only_stable_long_term_lines_are_listed() {
 fn line_releases_keep_general_availability_zips_with_valid_hashes() {
     let releases = parse_line_releases(&line_json()).unwrap();
     let versions: Vec<_> = releases.iter().map(|r| r.version.as_str()).collect();
-    assert_eq!(versions, ["11.8.9", "11.8.3"], "RC, Preview, no zip and a malformed hash are left out; numeric order");
-    assert_eq!(releases[0].published_sha256, SHA_A, "hashes are lower-cased");
+    assert_eq!(
+        versions,
+        ["11.8.9", "11.8.3"],
+        "RC, Preview, no zip and a malformed hash are left out; numeric order"
+    );
+    assert_eq!(
+        releases[0].published_sha256, SHA_A,
+        "hashes are lower-cased"
+    );
     assert_eq!(releases[0].zip_name, "mariadb-11.8.9-winx64.zip");
     assert_eq!(releases[0].release_date, Some(day(2026, 8, 22)));
 }
@@ -69,7 +84,11 @@ fn line_releases_keep_general_availability_zips_with_valid_hashes() {
 fn selects_by_line_or_exact_general_availability_version() {
     let releases = parse_line_releases(&line_json()).unwrap();
     assert_eq!(select_release(&releases, "11.8").unwrap().version, "11.8.9");
-    assert_eq!(select_release(&releases, "11.8.3").unwrap().version, "11.8.3", "older patch releases stay pinnable");
+    assert_eq!(
+        select_release(&releases, "11.8.3").unwrap().version,
+        "11.8.3",
+        "older patch releases stay pinnable"
+    );
     assert!(select_release(&releases, "11.8.1").is_err(), "RC");
     assert!(select_release(&releases, "11.8.4").is_err());
     assert!(select_release(&[], "11.8").is_err());
@@ -85,11 +104,18 @@ fn ended_and_unknown_lines_are_refused() {
     let today = day(2026, 10, 31);
     refuse_unsupported_line("10.11", &table, today).unwrap();
     refuse_unsupported_line("12.3", &table, today).unwrap();
-    let ended = refuse_unsupported_line("10.6", &table, today).unwrap_err().to_string();
+    let ended = refuse_unsupported_line("10.6", &table, today)
+        .unwrap_err()
+        .to_string();
     assert!(ended.contains("stopped getting security fixes"), "{ended}");
     assert!(refuse_unsupported_line("10.4", &table, today).is_err());
-    let rolling = refuse_unsupported_line("13.0", &table, today).unwrap_err().to_string();
-    assert!(rolling.contains("isn't a supported long-term line"), "{rolling}");
+    let rolling = refuse_unsupported_line("13.0", &table, today)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        rolling.contains("isn't a supported long-term line"),
+        "{rolling}"
+    );
 }
 
 #[test]
@@ -103,7 +129,10 @@ fn both_published_hashes_must_agree() {
     ));
     check_published_hashes_agree(&releases[0], &sums).unwrap();
     let other = parse_sha256sums(&format!("{}  ./mariadb-11.8.9-winx64.zip", "0".repeat(64)));
-    assert!(check_published_hashes_agree(&releases[0], &other).unwrap_err().to_string().contains("two different"));
+    assert!(check_published_hashes_agree(&releases[0], &other)
+        .unwrap_err()
+        .to_string()
+        .contains("two different"));
     assert!(check_published_hashes_agree(&releases[0], &BTreeMap::new()).is_err());
 }
 
@@ -171,9 +200,19 @@ fn support_refresh_replaces_only_the_lines_it_has() {
         r#"[{"line":"10.5","end_of_life":"2025-06-24","recorded":"2026-01-01"},{"line":"10.11","end_of_life":"2027-01-01","recorded":"2026-01-01"}]"#,
     )
     .unwrap();
-    save_support_override(&work, parse_supported_lines(LINES_JSON, day(2026, 10, 31)).unwrap()).unwrap();
-    let saved: Vec<LineSupport> = serde_json::from_str(&std::fs::read_to_string(support::support_override_path(&work)).unwrap()).unwrap();
-    assert_eq!(saved.iter().map(|e| e.line.as_str()).collect::<Vec<_>>(), ["10.5", "10.11", "12.3"]);
+    save_support_override(
+        &work,
+        parse_supported_lines(LINES_JSON, day(2026, 10, 31)).unwrap(),
+    )
+    .unwrap();
+    let saved: Vec<LineSupport> = serde_json::from_str(
+        &std::fs::read_to_string(support::support_override_path(&work)).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        saved.iter().map(|e| e.line.as_str()).collect::<Vec<_>>(),
+        ["10.5", "10.11", "12.3"]
+    );
     assert_eq!(saved[1].end_of_life, day(2028, 2, 16));
     let _ = std::fs::remove_dir_all(&work);
 }
@@ -195,7 +234,10 @@ fn write_zip(path: &Path, files: &[&str]) {
 
 fn official_layout(version: &str) -> Vec<String> {
     let top = format!("mariadb-{version}-winx64");
-    let mut files: Vec<String> = REQUIRED_FILES.iter().map(|f| format!("{top}/{f}")).collect();
+    let mut files: Vec<String> = REQUIRED_FILES
+        .iter()
+        .map(|f| format!("{top}/{f}"))
+        .collect();
     files.push(format!("{top}/lib/plugin/"));
     files.push(format!("{top}/lib/plugin/ha_example.dll"));
     files.push(format!("{top}/COPYING"));
@@ -205,7 +247,10 @@ fn official_layout(version: &str) -> Vec<String> {
 fn pinned_archive(work: &Path, version: &str, files: &[String]) -> MariaDbRelease {
     let mut r = release(version, "");
     let archive = archive_path(work, &r);
-    write_zip(&archive, &files.iter().map(String::as_str).collect::<Vec<_>>());
+    write_zip(
+        &archive,
+        &files.iter().map(String::as_str).collect::<Vec<_>>(),
+    );
     r.expected_sha256 = crate::hash::sha256_file(&archive).unwrap();
     r
 }
@@ -220,9 +265,16 @@ fn extracts_unwrapping_the_top_folder_and_replaces_an_old_extraction() {
     let dir = download_and_extract(&work, &r).unwrap();
     assert_eq!(dir, work.join("mariadb-staged").join("mariadb-11.8.9"));
     assert!(dir.join("bin").join("mysqld.exe").is_file());
-    assert!(dir.join("lib").join("plugin").join("ha_example.dll").is_file());
+    assert!(dir
+        .join("lib")
+        .join("plugin")
+        .join("ha_example.dll")
+        .is_file());
     assert!(!dir.join("left-over.txt").exists());
-    assert!(!work.join("mariadb-staged").join("mariadb-11.8.9.partial").exists());
+    assert!(!work
+        .join("mariadb-staged")
+        .join("mariadb-11.8.9.partial")
+        .exists());
     let _ = std::fs::remove_dir_all(&work);
 }
 
@@ -239,11 +291,20 @@ fn refuses_builds_missing_programs_or_laid_out_differently() {
     let mut files = official_layout("11.8.9");
     files.push("stray.txt".into());
     let r = pinned_archive(&work, "11.8.9", &files);
-    assert!(download_and_extract(&work, &r).unwrap_err().to_string().contains("one folder"));
+    assert!(download_and_extract(&work, &r)
+        .unwrap_err()
+        .to_string()
+        .contains("one folder"));
 
     let r = pinned_archive(&work, "11.8.9", &official_layout("11.8.3"));
-    assert!(download_and_extract(&work, &r).is_err(), "top folder must name the pinned version");
-    assert!(!work.join("mariadb-staged").join("mariadb-11.8.9.partial").exists());
+    assert!(
+        download_and_extract(&work, &r).is_err(),
+        "top folder must name the pinned version"
+    );
+    assert!(!work
+        .join("mariadb-staged")
+        .join("mariadb-11.8.9.partial")
+        .exists());
     let _ = std::fs::remove_dir_all(&work);
 }
 

@@ -192,18 +192,36 @@ mod tests {
     fn the_minimum_and_rebuilds_of_it_pass() {
         let table = builtin_support();
         let today = date(2026, 10, 30);
-        assert!(matches!(assess(&v("8.2.35"), &table, today), SecurityStatus::UpToDateAsOf { .. }));
-        assert!(matches!(assess(&v("8.2.35-1"), &table, today), SecurityStatus::UpToDateAsOf { .. }));
-        assert!(matches!(assess(&v("8.4.27-1"), &table, today), SecurityStatus::UpToDateAsOf { .. }));
+        assert!(matches!(
+            assess(&v("8.2.35"), &table, today),
+            SecurityStatus::UpToDateAsOf { .. }
+        ));
+        assert!(matches!(
+            assess(&v("8.2.35-1"), &table, today),
+            SecurityStatus::UpToDateAsOf { .. }
+        ));
+        assert!(matches!(
+            assess(&v("8.4.27-1"), &table, today),
+            SecurityStatus::UpToDateAsOf { .. }
+        ));
     }
 
     #[test]
     fn end_of_life_lines_and_unknown_lines() {
         let table = builtin_support();
         let today = date(2026, 10, 30);
-        assert!(matches!(assess(&v("8.1.34"), &table, today), SecurityStatus::EndOfLife { .. }));
-        assert!(matches!(assess(&v("7.4.33"), &table, today), SecurityStatus::EndOfLife { .. }));
-        assert!(matches!(assess(&v("8.9.0"), &table, today), SecurityStatus::UnknownLine { .. }));
+        assert!(matches!(
+            assess(&v("8.1.34"), &table, today),
+            SecurityStatus::EndOfLife { .. }
+        ));
+        assert!(matches!(
+            assess(&v("7.4.33"), &table, today),
+            SecurityStatus::EndOfLife { .. }
+        ));
+        assert!(matches!(
+            assess(&v("8.9.0"), &table, today),
+            SecurityStatus::UnknownLine { .. }
+        ));
         // 8.2 is supported until the end of 2026, then end of life.
         assert!(matches!(
             assess(&v("8.2.35"), &table, date(2027, 1, 1)),
@@ -215,7 +233,10 @@ mod tests {
     fn warns_within_ninety_days_of_end_of_life() {
         let table = builtin_support();
         let status = assess(&v("8.2.35"), &table, date(2026, 10, 30));
-        assert_eq!(status.end_of_life_soon(date(2026, 10, 30)), Some(date(2026, 12, 31)));
+        assert_eq!(
+            status.end_of_life_soon(date(2026, 10, 30)),
+            Some(date(2026, 12, 31))
+        );
         let status = assess(&v("8.3.36"), &table, date(2026, 10, 30));
         assert_eq!(status.end_of_life_soon(date(2026, 10, 30)), None);
     }

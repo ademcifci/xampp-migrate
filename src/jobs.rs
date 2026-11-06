@@ -54,7 +54,9 @@ fn console_break(already_asked: bool, no_return_running: bool) -> ConsoleBreak {
 /// during those steps. Closing the console window can't be caught this way.
 #[cfg(windows)]
 pub fn console_job() -> JobControl {
-    use windows_sys::Win32::System::Console::{SetConsoleCtrlHandler, CTRL_BREAK_EVENT, CTRL_C_EVENT};
+    use windows_sys::Win32::System::Console::{
+        SetConsoleCtrlHandler, CTRL_BREAK_EVENT, CTRL_C_EVENT,
+    };
     static FLAG: std::sync::OnceLock<Arc<AtomicBool>> = std::sync::OnceLock::new();
     unsafe extern "system" fn handler(event: u32) -> windows_sys::core::BOOL {
         if event != CTRL_C_EVENT && event != CTRL_BREAK_EVENT {
@@ -185,16 +187,27 @@ pub(crate) fn wait_cancellable(child: &mut Child) -> Result<ExitStatus> {
 
 /// Stream stdin and drain both output pipes concurrently, including when
 /// an erroring client stops consuming a large dump. Captures are bounded.
-pub(crate) fn run_streaming(command: &mut Command, mut input: Box<dyn std::io::Read + Send>) -> Result<String> {
+pub(crate) fn run_streaming(
+    command: &mut Command,
+    mut input: Box<dyn std::io::Read + Send>,
+) -> Result<String> {
     use std::io::Read;
     use std::process::Stdio;
-    command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     let mut child = command.spawn()?;
-    let mut stdin = child.stdin.take().ok_or_else(|| MigrateError::Other("client stdin unavailable".into()))?;
+    let mut stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| MigrateError::Other("client stdin unavailable".into()))?;
     let writer = std::thread::spawn(move || std::io::copy(&mut input, &mut stdin));
     fn drain(mut pipe: impl Read, limit: usize) -> std::io::Result<Vec<u8>> {
         let mut captured = Vec::new();
-        pipe.by_ref().take(limit as u64).read_to_end(&mut captured)?;
+        pipe.by_ref()
+            .take(limit as u64)
+            .read_to_end(&mut captured)?;
         std::io::copy(&mut pipe, &mut std::io::sink())?;
         Ok(captured)
     }
@@ -209,12 +222,24 @@ pub(crate) fn run_streaming(command: &mut Command, mut input: Box<dyn std::io::R
     let out_reader = std::thread::spawn(move || drain(stdout, 1024 * 1024));
     let err_reader = std::thread::spawn(move || drain(stderr, 64 * 1024));
     let status = wait_cancellable(&mut child);
-    if status.is_err() { let _ = child.kill(); let _ = child.wait(); }
-    let written = writer.join().map_err(|_| MigrateError::Other("SQL input worker failed".into()))?;
-    let stdout = out_reader.join().map_err(|_| MigrateError::Other("client output worker failed".into()))??;
-    let stderr = err_reader.join().map_err(|_| MigrateError::Other("client error worker failed".into()))??;
+    if status.is_err() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    let written = writer
+        .join()
+        .map_err(|_| MigrateError::Other("SQL input worker failed".into()))?;
+    let stdout = out_reader
+        .join()
+        .map_err(|_| MigrateError::Other("client output worker failed".into()))??;
+    let stderr = err_reader
+        .join()
+        .map_err(|_| MigrateError::Other("client error worker failed".into()))??;
     if !status?.success() {
-        return Err(MigrateError::Other(format!("database client failed: {}", String::from_utf8_lossy(&stderr).trim())));
+        return Err(MigrateError::Other(format!(
+            "database client failed: {}",
+            String::from_utf8_lossy(&stderr).trim()
+        )));
     }
     written?;
     Ok(String::from_utf8_lossy(&stdout).trim().to_string())
@@ -255,7 +280,10 @@ fn download(url: &str, dest: &Path, https_only: bool) -> Result<()> {
         .send()
         .map_err(|e| MigrateError::Other(format!("download failed: {e}")))?;
     if !response.status().is_success() {
-        return Err(MigrateError::Other(format!("download HTTP {}", response.status())));
+        return Err(MigrateError::Other(format!(
+            "download HTTP {}",
+            response.status()
+        )));
     }
 
     let total = response.content_length();
@@ -410,17 +438,20 @@ fn run_robocopy(
     work_root: Option<&Path>,
 ) -> Result<RobocopyResult> {
     crate::safety_io::separate(source, destination)?;
-    scan_copy_source_symlinks(
-        source,
-        exclude_dirs,
-        symlink_scan_mode(source, work_root),
-    )?;
+    scan_copy_source_symlinks(source, exclude_dirs, symlink_scan_mode(source, work_root))?;
     std::fs::create_dir_all(destination)?;
 
     let mut cmd = crate::platform::command("robocopy.exe");
-    cmd.arg(source)
-        .arg(destination)
-        .args(["/MIR", &format!("/COPY:{copy_flags}"), "/R:2", "/W:2", "/NFL", "/NDL", "/NP", "/XJ"]);
+    cmd.arg(source).arg(destination).args([
+        "/MIR",
+        &format!("/COPY:{copy_flags}"),
+        "/R:2",
+        "/W:2",
+        "/NFL",
+        "/NDL",
+        "/NP",
+        "/XJ",
+    ]);
     if !exclude_dirs.is_empty() {
         cmd.arg("/XD").args(exclude_dirs);
     }
@@ -435,7 +466,9 @@ fn run_robocopy(
         source.display(),
         destination.display()
     ));
-    let mut child = cmd.spawn().map_err(|e| MigrateError::ToolMissing(e.to_string()))?;
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| MigrateError::ToolMissing(e.to_string()))?;
     let status = wait_cancellable(&mut child)?;
     let code = status.code().unwrap_or(8);
     let summary = parse_robocopy_log(log_path);
@@ -486,7 +519,14 @@ pub fn robocopy_backup_files(
 ) -> Result<RobocopyResult> {
     let mut excluded = xampp_copy_exclusions(xampp_root)?;
     excluded.push(xampp_root.join("tmp"));
-    run_robocopy(xampp_root, destination, log_path, &excluded, "DAT", work_root)
+    run_robocopy(
+        xampp_root,
+        destination,
+        log_path,
+        &excluded,
+        "DAT",
+        work_root,
+    )
 }
 
 pub fn robocopy_xampp_files_scoped(
@@ -549,9 +589,21 @@ fn xampp_copy_exclusions(root: &Path) -> Result<Vec<PathBuf>> {
     for entry in std::fs::read_dir(root)? {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
-        if ["php-previous-", "php-failed-", "php-incoming-", "mysql-previous-", "mysql-failed-", "mysql-incoming-",
-            "phpmyadmin-previous-", "phpmyadmin-failed-", "phpmyadmin-incoming-", crate::component_swap::DELETING_PREFIX]
-            .iter().any(|prefix| name.starts_with(prefix)) {
+        if [
+            "php-previous-",
+            "php-failed-",
+            "php-incoming-",
+            "mysql-previous-",
+            "mysql-failed-",
+            "mysql-incoming-",
+            "phpmyadmin-previous-",
+            "phpmyadmin-failed-",
+            "phpmyadmin-incoming-",
+            crate::component_swap::DELETING_PREFIX,
+        ]
+        .iter()
+        .any(|prefix| name.starts_with(prefix))
+        {
             excluded.push(entry.path());
         }
     }
@@ -581,7 +633,10 @@ fn parse_robocopy_log(path: &Path) -> RobocopySummary {
     // Lossy: robocopy writes the log in the console code page, and a
     // translated header word is enough to make it invalid UTF-8.
     let text = String::from_utf8_lossy(&std::fs::read(path).unwrap_or_default()).into_owned();
-    let (dirs_row, files_row) = match (capture_summary_row(&text, "Dirs"), capture_summary_row(&text, "Files")) {
+    let (dirs_row, files_row) = match (
+        capture_summary_row(&text, "Dirs"),
+        capture_summary_row(&text, "Files"),
+    ) {
         (Some(dirs), Some(files)) => (Some(dirs), Some(files)),
         _ => positional_summary_rows(&text),
     };
@@ -611,7 +666,11 @@ fn positional_summary_rows(text: &str) -> (Option<SummaryRow>, Option<SummaryRow
     let mut rows = lines[last_rule + 1..].iter().filter_map(|l| {
         let caps = row.captures(l.trim_end())?;
         let num = |i: usize| caps.get(i)?.as_str().parse::<u64>().ok();
-        Some(SummaryRow { copied: num(2)?, skipped: num(3)?, failed: num(5)? })
+        Some(SummaryRow {
+            copied: num(2)?,
+            skipped: num(3)?,
+            failed: num(5)?,
+        })
     });
     (rows.next(), rows.next())
 }
@@ -643,7 +702,11 @@ fn capture_summary_row(text: &str, label: &str) -> Option<SummaryRow> {
 /// be a full XAMPP tree carrying its own `mysql/data` (live install or a
 /// freshly-extracted vendor ZIP) — use `robocopy_xampp_files` there instead,
 /// so that data is never silently copied alongside everything else.
-pub fn robocopy_mirror(source: &Path, destination: &Path, log_path: &Path) -> Result<RobocopyResult> {
+pub fn robocopy_mirror(
+    source: &Path,
+    destination: &Path,
+    log_path: &Path,
+) -> Result<RobocopyResult> {
     robocopy_mirror_scoped(source, destination, log_path, None)
 }
 
@@ -727,7 +790,9 @@ fn mysqldump_database_from(
     }
     let mut cmd = crate::platform::command(&mysqldump);
     let _client_defaults = match endpoint {
-        Some(endpoint) => crate::production_endpoints::configure_client_for(&mut cmd, endpoint, password)?,
+        Some(endpoint) => {
+            crate::production_endpoints::configure_client_for(&mut cmd, endpoint, password)?
+        }
         None => crate::production_endpoints::configure_client(&mut cmd, xampp_root, password)?,
     };
     cmd.args([
@@ -785,7 +850,8 @@ fn mysqldump_database_from(
             err.trim()
         )));
     }
-    finish_dump(&partial, output_sql).map_err(|e| MigrateError::Other(format!("mysqldump {database}: {e}")))
+    finish_dump(&partial, output_sql)
+        .map_err(|e| MigrateError::Other(format!("mysqldump {database}: {e}")))
 }
 
 /// Puts a finished dump in place: only a complete one replaces `output_sql`;
@@ -816,7 +882,10 @@ pub(crate) fn require_complete_dump(path: &Path) -> Result<()> {
     file.seek(SeekFrom::Start(len.saturating_sub(TAIL)))?;
     let mut tail = Vec::new();
     file.read_to_end(&mut tail)?;
-    if tail.windows(DUMP_COMPLETED.len()).any(|w| w == DUMP_COMPLETED) {
+    if tail
+        .windows(DUMP_COMPLETED.len())
+        .any(|w| w == DUMP_COMPLETED)
+    {
         Ok(())
     } else {
         Err(MigrateError::GateBlocked(format!(
@@ -832,15 +901,23 @@ mod tests {
 
     #[test]
     fn a_dump_must_end_with_mysqldumps_closing_comment() {
-        let dir = std::env::temp_dir().join(format!("xampp-dump-tail-{:016x}", rand::random::<u64>()));
+        let dir =
+            std::env::temp_dir().join(format!("xampp-dump-tail-{:016x}", rand::random::<u64>()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("db.sql");
         let body = "INSERT INTO t VALUES (1);\n".repeat(1000);
-        std::fs::write(&file, format!("-- MariaDB dump\n{body}\n-- Dump completed on 2026-11-05 10:00:00\n")).unwrap();
+        std::fs::write(
+            &file,
+            format!("-- MariaDB dump\n{body}\n-- Dump completed on 2026-11-05 10:00:00\n"),
+        )
+        .unwrap();
         require_complete_dump(&file).unwrap();
         // Truncated mid-way: everything up to the last statement, no trailer.
         std::fs::write(&file, format!("-- MariaDB dump\n{body}")).unwrap();
-        assert!(require_complete_dump(&file).unwrap_err().to_string().contains("truncated"));
+        assert!(require_complete_dump(&file)
+            .unwrap_err()
+            .to_string()
+            .contains("truncated"));
         std::fs::write(&file, "").unwrap();
         assert!(require_complete_dump(&file).is_err());
         let _ = std::fs::remove_dir_all(&dir);
@@ -850,33 +927,64 @@ mod tests {
     /// export before dumping, and deleted it when the new dump failed.
     #[test]
     fn a_failed_redump_keeps_the_earlier_good_export() {
-        let dir = std::env::temp_dir().join(format!("xampp-dump-retry-{:016x}", rand::random::<u64>()));
+        let dir =
+            std::env::temp_dir().join(format!("xampp-dump-retry-{:016x}", rand::random::<u64>()));
         std::fs::create_dir_all(&dir).unwrap();
-        let (sql, partial) = (dir.join("database-0001.sql"), dir.join("database-0001.sql.partial"));
+        let (sql, partial) = (
+            dir.join("database-0001.sql"),
+            dir.join("database-0001.sql.partial"),
+        );
         let good = "-- MariaDB dump\nINSERT INTO t VALUES (1);\n-- Dump completed on 2026-11-05 10:00:00\n";
         std::fs::write(&sql, good).unwrap();
         std::fs::write(&partial, "-- MariaDB dump\nINSERT INTO t VALU").unwrap();
         assert!(finish_dump(&partial, &sql).is_err());
-        assert_eq!(std::fs::read_to_string(&sql).unwrap(), good, "the earlier export is untouched");
+        assert_eq!(
+            std::fs::read_to_string(&sql).unwrap(),
+            good,
+            "the earlier export is untouched"
+        );
         assert!(!partial.exists(), "the incomplete dump is removed");
         let newer = good.replace("(1)", "(2)");
         std::fs::write(&partial, &newer).unwrap();
         finish_dump(&partial, &sql).unwrap();
-        assert_eq!(std::fs::read_to_string(&sql).unwrap(), newer, "a complete dump replaces it");
+        assert_eq!(
+            std::fs::read_to_string(&sql).unwrap(),
+            newer,
+            "a complete dump replaces it"
+        );
         assert!(!partial.exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn xampp_backups_exclude_component_remnants_without_excluding_site_subfolders() {
-        let root = std::env::temp_dir().join(format!("xampp-copy-exclusions-{:016x}", rand::random::<u64>()));
+        let root = std::env::temp_dir().join(format!(
+            "xampp-copy-exclusions-{:016x}",
+            rand::random::<u64>()
+        ));
         let deleting = "xampp-toolbox-deleting-mysql-previous-10.4.32-0123456789abcdef";
-        for rel in ["php-previous-8.2.12", "mysql-failed-10.11", "phpMyAdmin-previous-5.2.1", "mysql-incoming-11.8",
-            deleting, "htdocs/mysql-previous-site", "php", "mysql", "phpMyAdmin"] {
+        for rel in [
+            "php-previous-8.2.12",
+            "mysql-failed-10.11",
+            "phpMyAdmin-previous-5.2.1",
+            "mysql-incoming-11.8",
+            deleting,
+            "htdocs/mysql-previous-site",
+            "php",
+            "mysql",
+            "phpMyAdmin",
+        ] {
             std::fs::create_dir_all(root.join(rel)).unwrap();
         }
         let excluded = xampp_copy_exclusions(&root).unwrap();
-        for rel in ["mysql/data", "php-previous-8.2.12", "mysql-failed-10.11", "phpMyAdmin-previous-5.2.1", "mysql-incoming-11.8", deleting] {
+        for rel in [
+            "mysql/data",
+            "php-previous-8.2.12",
+            "mysql-failed-10.11",
+            "phpMyAdmin-previous-5.2.1",
+            "mysql-incoming-11.8",
+            deleting,
+        ] {
             assert!(excluded.contains(&root.join(rel)));
         }
         assert!(!excluded.contains(&root.join("htdocs/mysql-previous-site")));
@@ -886,15 +994,21 @@ mod tests {
 
     #[test]
     fn streaming_client_fixture() {
-        if std::env::var_os("XAMPP_STREAM_FIXTURE").is_none() { return; }
+        if std::env::var_os("XAMPP_STREAM_FIXTURE").is_none() {
+            return;
+        }
         use std::io::{Read, Write};
         // Emit more than a pipe can buffer before consuming input.
-        std::io::stderr().write_all(&vec![b'e'; 256 * 1024]).unwrap();
+        std::io::stderr()
+            .write_all(&vec![b'e'; 256 * 1024])
+            .unwrap();
         let mut bytes = 0usize;
         let mut buffer = [0u8; 8192];
         loop {
             let count = std::io::stdin().read(&mut buffer).unwrap();
-            if count == 0 { break; }
+            if count == 0 {
+                break;
+            }
             bytes += count;
         }
         println!("streamed-bytes={bytes}");
@@ -903,9 +1017,18 @@ mod tests {
     #[test]
     fn streaming_input_and_chatty_stderr_cannot_deadlock() {
         let mut command = crate::platform::command(std::env::current_exe().unwrap());
-        command.args(["--exact", "jobs::tests::streaming_client_fixture", "--nocapture"])
+        command
+            .args([
+                "--exact",
+                "jobs::tests::streaming_client_fixture",
+                "--nocapture",
+            ])
             .env("XAMPP_STREAM_FIXTURE", "1");
-        let result = run_streaming(&mut command, Box::new(std::io::Cursor::new(vec![b'x'; 4 * 1024 * 1024]))).unwrap();
+        let result = run_streaming(
+            &mut command,
+            Box::new(std::io::Cursor::new(vec![b'x'; 4 * 1024 * 1024])),
+        )
+        .unwrap();
         assert!(result.contains("streamed-bytes=4194304"), "{result}");
     }
 
@@ -947,12 +1070,24 @@ mod tests {
     #[test]
     fn a_translated_summary_is_read_by_position_even_in_another_code_page() {
         let german = REAL_SUCCESS_LOG
-            .replace("    Dirs :         6         4", " Verzeich.:         6         4")
-            .replace("   Files :         1         1         0         0         0", "  Dateien:         1         1         0         0         3")
+            .replace(
+                "    Dirs :         6         4",
+                " Verzeich.:         6         4",
+            )
+            .replace(
+                "   Files :         1         1         0         0         0",
+                "  Dateien:         1         1         0         0         3",
+            )
             .replace("Skipped", "\u{dc}bersprungen");
         // OEM 850: Ü is 0x9A, not valid UTF-8.
-        let bytes: Vec<u8> = german.chars().map(|c| if c == '\u{dc}' { 0x9A } else { c as u8 }).collect();
-        let dir = std::env::temp_dir().join(format!("xampp-toolbox-test-robocopy-de-{:016x}", rand::random::<u64>()));
+        let bytes: Vec<u8> = german
+            .chars()
+            .map(|c| if c == '\u{dc}' { 0x9A } else { c as u8 })
+            .collect();
+        let dir = std::env::temp_dir().join(format!(
+            "xampp-toolbox-test-robocopy-de-{:016x}",
+            rand::random::<u64>()
+        ));
         std::fs::create_dir_all(&dir).unwrap();
         let log_path = dir.join("robocopy.log");
         std::fs::write(&log_path, bytes).unwrap();
@@ -966,7 +1101,10 @@ mod tests {
     #[test]
     fn parses_copied_column_not_total_from_real_robocopy_output() {
         let dirs = capture_summary_row(REAL_SUCCESS_LOG, "Dirs").unwrap();
-        assert_eq!(dirs.copied, 4, "must be the Copied column (4), not Total (6)");
+        assert_eq!(
+            dirs.copied, 4,
+            "must be the Copied column (4), not Total (6)"
+        );
         assert_eq!(dirs.skipped, 2);
         assert_eq!(dirs.failed, 0);
 
@@ -1009,7 +1147,12 @@ mod tests {
         let appended = format!("{REAL_SUCCESS_LOG}{second_run_failed}");
         assert_eq!(capture_summary_row(&appended, "Files").unwrap().failed, 2);
         let appended_other_way = format!("{second_run_failed}{REAL_SUCCESS_LOG}");
-        assert_eq!(capture_summary_row(&appended_other_way, "Files").unwrap().failed, 0);
+        assert_eq!(
+            capture_summary_row(&appended_other_way, "Files")
+                .unwrap()
+                .failed,
+            0
+        );
     }
 
     fn cancelled_job() -> JobControl {
@@ -1039,7 +1182,10 @@ mod tests {
         with_job(cancelled_job(), || {
             assert!(cancel_requested());
             assert!(!uncancellable(cancel_requested));
-            assert!(cancel_requested(), "cancellation applies again after the section");
+            assert!(
+                cancel_requested(),
+                "cancellation applies again after the section"
+            );
         });
         assert!(!cancel_requested(), "job is removed when with_job returns");
     }
@@ -1048,7 +1194,9 @@ mod tests {
     fn progress_reaches_the_job_sink() {
         let seen = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
         let sink = seen.clone();
-        let ctrl = JobControl::new(Some(Arc::new(move |m: &str| sink.lock().unwrap().push(m.into()))));
+        let ctrl = JobControl::new(Some(Arc::new(move |m: &str| {
+            sink.lock().unwrap().push(m.into())
+        })));
         with_job(ctrl, || report_progress("step one"));
         report_progress("outside any job");
         assert_eq!(*seen.lock().unwrap(), vec!["step one".to_string()]);
@@ -1073,7 +1221,10 @@ mod tests {
         });
         canceller.join().unwrap();
         assert!(matches!(result, Err(MigrateError::Cancelled)), "{result:?}");
-        assert!(started.elapsed() < Duration::from_secs(10), "child should be killed, not waited out");
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "child should be killed, not waited out"
+        );
     }
 
     /// Serves `body` once on a local port and returns its URL.
@@ -1085,7 +1236,11 @@ mod tests {
             if let Ok((mut stream, _)) = listener.accept() {
                 let mut buf = [0u8; 1024];
                 let _ = stream.read(&mut buf);
-                let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
                 let _ = stream.write_all(body);
             }
         });
@@ -1121,11 +1276,17 @@ mod tests {
             if let Ok((mut stream, _)) = listener.accept() {
                 let mut buf = [0u8; 1024];
                 let _ = stream.read(&mut buf);
-                let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\nPK", MAX_DOWNLOAD_BYTES + 1);
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\nPK",
+                    MAX_DOWNLOAD_BYTES + 1
+                );
             }
         });
         let dest = temp_file_path("huge");
-        let err = download(&format!("http://127.0.0.1:{port}/file.zip"), &dest, false).unwrap_err().to_string();
+        let err = download(&format!("http://127.0.0.1:{port}/file.zip"), &dest, false)
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("larger than this app accepts"), "{err}");
         assert!(!dest.exists() && !dest.with_extension("zip.part").exists());
         let _ = std::fs::remove_dir_all(dest.parent().unwrap());
@@ -1160,7 +1321,10 @@ mod tests {
             "   Files :         3         1         0         0         2         0",
         );
         let files = capture_summary_row(&log_with_failures, "Files").unwrap();
-        assert_eq!(files.failed, 2, "require_robocopy_integrity depends on this being nonzero");
+        assert_eq!(
+            files.failed, 2,
+            "require_robocopy_integrity depends on this being nonzero"
+        );
     }
 
     fn robocopy_result(files_failed: Option<u64>) -> RobocopyResult {
@@ -1181,8 +1345,13 @@ mod tests {
 
     #[test]
     fn require_robocopy_integrity_blocks_when_the_summary_is_unreadable() {
-        let msg = require_robocopy_integrity(&robocopy_result(None), "backup file copy").unwrap_err().to_string();
-        assert!(msg.contains("couldn't be read") && msg.contains("robocopy.log"), "{msg}");
+        let msg = require_robocopy_integrity(&robocopy_result(None), "backup file copy")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            msg.contains("couldn't be read") && msg.contains("robocopy.log"),
+            "{msg}"
+        );
     }
 
     #[test]

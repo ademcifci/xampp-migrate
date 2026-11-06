@@ -117,9 +117,7 @@ pub fn parse_releases_json(text: &str) -> Result<Vec<AvailablePhpBuild>> {
             });
         }
     }
-    out.sort_by(|a, b| {
-        PhpVersion::parse(&b.version).cmp(&PhpVersion::parse(&a.version))
-    });
+    out.sort_by(|a, b| PhpVersion::parse(&b.version).cmp(&PhpVersion::parse(&a.version)));
     Ok(out)
 }
 
@@ -147,7 +145,10 @@ fn http_get_text(url: &str) -> Result<String> {
         .send()
         .map_err(|e| MigrateError::Other(format!("couldn't reach {url}: {e}")))?;
     if !response.status().is_success() {
-        return Err(MigrateError::Other(format!("{url} returned HTTP {}", response.status())));
+        return Err(MigrateError::Other(format!(
+            "{url} returned HTTP {}",
+            response.status()
+        )));
     }
     response
         .text()
@@ -262,8 +263,10 @@ pub struct PhpPinReport {
 /// SHA-256 sources, and records the pin when `approve` is set. The download
 /// is kept, so `download_and_extract` doesn't fetch it again.
 pub fn pin_php_release(work_root: &Path, requested: &str, approve: bool) -> Result<PhpPinReport> {
-    let _operation =
-        crate::work_root_guard::assert_independent_work_root_access(work_root, "pin a PHP release")?;
+    let _operation = crate::work_root_guard::assert_independent_work_root_access(
+        work_root,
+        "pin a PHP release",
+    )?;
     let available = fetch_available_builds()?;
     let build = select_build(&available, requested)?.clone();
     refuse_unsupported_line(&build, work_root, chrono::Local::now().date_naive())?;
@@ -307,9 +310,8 @@ fn refuse_unsupported_line(
     work_root: &Path,
     today: chrono::NaiveDate,
 ) -> Result<()> {
-    let version = PhpVersion::parse(&build.version).ok_or_else(|| {
-        MigrateError::Other(format!("unreadable PHP version {}", build.version))
-    })?;
+    let version = PhpVersion::parse(&build.version)
+        .ok_or_else(|| MigrateError::Other(format!("unreadable PHP version {}", build.version)))?;
     if version.major < 8 {
         return Err(MigrateError::GateBlocked(format!(
             "PHP {} is PHP 7; updating PHP alone only installs PHP 8",
@@ -327,15 +329,25 @@ fn refuse_unsupported_line(
 }
 
 /// End of life, for labelling lists; `None` when supported or unknown.
-pub fn end_of_life_label(build: &AvailablePhpBuild, work_root: &Path, today: chrono::NaiveDate) -> Option<String> {
+pub fn end_of_life_label(
+    build: &AvailablePhpBuild,
+    work_root: &Path,
+    today: chrono::NaiveDate,
+) -> Option<String> {
     version_end_of_life_label(&build.version, work_root, today)
 }
 
 /// As `end_of_life_label`, for a version string (`8.2.35-1`).
-pub fn version_end_of_life_label(version: &str, work_root: &Path, today: chrono::NaiveDate) -> Option<String> {
+pub fn version_end_of_life_label(
+    version: &str,
+    work_root: &Path,
+    today: chrono::NaiveDate,
+) -> Option<String> {
     let version = PhpVersion::parse(version)?;
     match super::support::assess(&version, &super::support::load_support(work_root), today) {
-        super::support::SecurityStatus::EndOfLife { ended, .. } => Some(format!("end of life since {ended}")),
+        super::support::SecurityStatus::EndOfLife { ended, .. } => {
+            Some(format!("end of life since {ended}"))
+        }
         _ => None,
     }
 }
@@ -376,7 +388,12 @@ pub fn ensure_archive(work_root: &Path, release: &PhpRelease) -> Result<PathBuf>
     // The pin file is in the work folder, which programs running without
     // elevation can rewrite: its hash must be a real SHA-256, and downloads
     // go only to windows.php.net's own locations for this exact file.
-    if release.expected_sha256.len() != 64 || !release.expected_sha256.chars().all(|c| c.is_ascii_hexdigit()) {
+    if release.expected_sha256.len() != 64
+        || !release
+            .expected_sha256
+            .chars()
+            .all(|c| c.is_ascii_hexdigit())
+    {
         return Err(MigrateError::GateBlocked(format!(
             "the pinned SHA-256 for {} isn't a SHA-256; pin the release again",
             release.zip_name
@@ -390,7 +407,9 @@ pub fn ensure_archive(work_root: &Path, release: &PhpRelease) -> Result<PathBuf>
         std::fs::remove_file(&path)?;
     }
     let official = official_download_urls(&release.zip_name);
-    if release.download_urls.is_empty() || release.download_urls.iter().any(|u| !official.contains(u)) {
+    if release.download_urls.is_empty()
+        || release.download_urls.iter().any(|u| !official.contains(u))
+    {
         return Err(MigrateError::GateBlocked(format!(
             "the pinned download locations for {} aren't windows.php.net's own; pin the release again",
             release.zip_name
@@ -410,7 +429,10 @@ pub fn ensure_archive(work_root: &Path, release: &PhpRelease) -> Result<PathBuf>
 /// Where windows.php.net serves `zip_name`: the current releases, then the
 /// archive once a newer build replaces it.
 fn official_download_urls(zip_name: &str) -> [String; 2] {
-    [format!("{RELEASES_BASE_URL}{zip_name}"), format!("{ARCHIVES_BASE_URL}{zip_name}")]
+    [
+        format!("{RELEASES_BASE_URL}{zip_name}"),
+        format!("{ARCHIVES_BASE_URL}{zip_name}"),
+    ]
 }
 
 /// `php-8.2.35-1-Win32-vs16-x64.zip`: a plain file name, so it can't point
@@ -443,11 +465,16 @@ fn download_from_any(urls: &[String], dest: &Path) -> Result<()> {
             Err(e) => errors.push(format!("{url}: {e}")),
         }
     }
-    Err(MigrateError::Other(format!("download failed: {}", errors.join("; "))))
+    Err(MigrateError::Other(format!(
+        "download failed: {}",
+        errors.join("; ")
+    )))
 }
 
 pub fn extracted_dir(work_root: &Path, release: &PhpRelease) -> PathBuf {
-    work_root.join(EXTRACTED_DIR).join(format!("php-{}", release.version))
+    work_root
+        .join(EXTRACTED_DIR)
+        .join(format!("php-{}", release.version))
 }
 
 /// Downloads (if needed), verifies, and extracts a pinned release to
@@ -466,7 +493,8 @@ pub fn download_and_extract(work_root: &Path, release: &PhpRelease) -> Result<Pa
         std::fs::remove_dir_all(&tmp)?;
     }
     std::fs::create_dir_all(&tmp)?;
-    let extracted = crate::stage::extract_zip(&archive, &tmp).and_then(|()| check_required_files(&tmp));
+    let extracted =
+        crate::stage::extract_zip(&archive, &tmp).and_then(|()| check_required_files(&tmp));
     if let Err(e) = extracted {
         let _ = std::fs::remove_dir_all(&tmp);
         return Err(e);
@@ -536,9 +564,15 @@ mod tests {
         let names: Vec<_> = builds.iter().map(|b| b.zip_name.as_str()).collect();
         assert_eq!(
             names,
-            ["php-8.4.27-1-Win32-vs17-x64.zip", "php-8.2.35-1-Win32-vs16-x64.zip"]
+            [
+                "php-8.4.27-1-Win32-vs17-x64.zip",
+                "php-8.2.35-1-Win32-vs16-x64.zip"
+            ]
         );
-        assert_eq!(builds[1].published_sha256, "811d13185e401ef6ec286b21a58dc004ab6d4e04494923d88add19551faa1117");
+        assert_eq!(
+            builds[1].published_sha256,
+            "811d13185e401ef6ec286b21a58dc004ab6d4e04494923d88add19551faa1117"
+        );
         assert_eq!(builds[1].line, "8.2");
     }
 
@@ -547,7 +581,10 @@ mod tests {
         let builds = parse_releases_json(RELEASES_JSON).unwrap();
         assert_eq!(select_build(&builds, "8.2").unwrap().version, "8.2.35-1");
         assert_eq!(select_build(&builds, "8.2.35").unwrap().version, "8.2.35-1");
-        assert_eq!(select_build(&builds, "8.2.35-1").unwrap().version, "8.2.35-1");
+        assert_eq!(
+            select_build(&builds, "8.2.35-1").unwrap().version,
+            "8.2.35-1"
+        );
         let err = select_build(&builds, "8.2.34").unwrap_err().to_string();
         assert!(err.contains("only 8.2.35-1 can be pinned"), "{err}");
         assert!(select_build(&builds, "8.2.35-2").is_err());
@@ -568,7 +605,9 @@ mod tests {
         };
         let today = chrono::NaiveDate::from_ymd_opt(2026, 10, 30).unwrap();
         assert!(refuse_unsupported_line(&build("7.4.33"), &work, today).is_err());
-        let err = refuse_unsupported_line(&build("8.1.34"), &work, today).unwrap_err().to_string();
+        let err = refuse_unsupported_line(&build("8.1.34"), &work, today)
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("stopped getting security fixes"), "{err}");
         refuse_unsupported_line(&build("8.2.35-1"), &work, today).unwrap();
         assert!(end_of_life_label(&build("8.1.34"), &work, today).is_some());
@@ -584,7 +623,10 @@ mod tests {
             "811d13185e401ef6ec286b21a58dc004ab6d4e04494923d88add19551faa1117 *php-8.2.35-1-Win32-vs16-x64.zip\n",
         );
         check_published_hashes_agree(b, &sums).unwrap();
-        let other = parse_sha256sum(&format!("{} *php-8.2.35-1-Win32-vs16-x64.zip", "0".repeat(64)));
+        let other = parse_sha256sum(&format!(
+            "{} *php-8.2.35-1-Win32-vs16-x64.zip",
+            "0".repeat(64)
+        ));
         assert!(check_published_hashes_agree(b, &other).is_err());
         assert!(check_published_hashes_agree(b, &BTreeMap::new()).is_err());
     }
@@ -610,7 +652,10 @@ mod tests {
         save_pin(&work, release("8.2.35-1", "b2")).unwrap();
         assert_eq!(load_pinned(&work).len(), 3, "re-pinning replaces");
         assert_eq!(find_pinned(&work, "8.2.35").unwrap().version, "8.2.35-1");
-        assert_eq!(find_pinned(&work, "8.2.35-1").unwrap().expected_sha256, "b2");
+        assert_eq!(
+            find_pinned(&work, "8.2.35-1").unwrap().expected_sha256,
+            "b2"
+        );
         assert_eq!(find_pinned(&work, "8.2").unwrap().version, "8.2.35-1");
         assert_eq!(find_pinned(&work, "8.4").unwrap().version, "8.4.27-1");
         assert!(find_pinned(&work, "8.3").is_none());
@@ -646,7 +691,10 @@ mod tests {
         assert!(dir.join("php8apache2_4.dll").is_file());
         assert!(dir.join("ext").join("php_curl.dll").is_file());
         assert!(!dir.join("left-over.txt").exists());
-        assert!(!work.join("php-staged").join("php-8.2.35-1.partial").exists());
+        assert!(!work
+            .join("php-staged")
+            .join("php-8.2.35-1.partial")
+            .exists());
         let _ = std::fs::remove_dir_all(&work);
     }
 
@@ -672,7 +720,10 @@ mod tests {
         assert!(err.contains("aren't windows.php.net's own"), "{err}");
         let mut no_hash = release("8.2.35-1", "");
         no_hash.download_urls = official_download_urls(&no_hash.zip_name).to_vec();
-        assert!(ensure_archive(&work, &no_hash).unwrap_err().to_string().contains("isn't a SHA-256"));
+        assert!(ensure_archive(&work, &no_hash)
+            .unwrap_err()
+            .to_string()
+            .contains("isn't a SHA-256"));
         let _ = std::fs::remove_dir_all(&work);
     }
 

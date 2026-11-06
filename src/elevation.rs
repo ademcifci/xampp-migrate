@@ -6,7 +6,9 @@ use crate::error::{MigrateError, Result};
 #[cfg(windows)]
 pub fn process_is_elevated() -> bool {
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
-    use windows_sys::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
+    use windows_sys::Win32::Security::{
+        GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY,
+    };
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
     // SAFETY: plain Win32 token query on our own process; the handle is
@@ -56,7 +58,12 @@ pub fn require_desktop_account(action: &str) -> Result<()> {
     .map_err(|e| crate::MigrateError::GateBlocked(format!("{action}: couldn't check which account this is ({e}); nothing was changed")))?;
     let text = String::from_utf8_lossy(&out.stdout);
     let (me, desktop) = text.trim().split_once('\t').unwrap_or((text.trim(), ""));
-    let desktop: Vec<String> = desktop.split(',').map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned).collect();
+    let desktop: Vec<String> = desktop
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect();
     same_desktop_account(action, me.trim(), &desktop)
 }
 
@@ -83,9 +90,14 @@ mod desktop_account_tests {
     fn current_user_changes_need_the_signed_in_account() {
         let desktop = vec!["S-1-5-21-1-1001".to_string()];
         super::same_desktop_account("Trusting", "S-1-5-21-1-1001", &desktop).unwrap();
-        let other = super::same_desktop_account("Trusting", "S-1-5-21-1-500", &desktop).unwrap_err().to_string();
+        let other = super::same_desktop_account("Trusting", "S-1-5-21-1-500", &desktop)
+            .unwrap_err()
+            .to_string();
         assert!(other.contains("different account"), "{other}");
-        assert!(super::same_desktop_account("Trusting", "S-1-5-21-1-1001", &[]).is_err(), "unknown desktop owner");
+        assert!(
+            super::same_desktop_account("Trusting", "S-1-5-21-1-1001", &[]).is_err(),
+            "unknown desktop owner"
+        );
     }
 }
 

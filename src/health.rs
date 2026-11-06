@@ -12,7 +12,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::error::{MigrateError, Result};
-use crate::production_endpoints::{parse_apache_listen_endpoints, parse_mariadb_endpoint, Endpoint};
+use crate::production_endpoints::{
+    parse_apache_listen_endpoints, parse_mariadb_endpoint, Endpoint,
+};
 
 const MAX_SITE_URLS: usize = 40;
 const MAX_VHOST_NAMES: usize = 30;
@@ -147,7 +149,9 @@ fn redirect_regression(before: &HttpProbe, now: &HttpProbe) -> Option<String> {
                 return Some(format!(
                     "{target} loaded (HTTP {}), now {}",
                     before.redirect_status.unwrap_or_default(),
-                    now.redirect_status.map(|s| format!("HTTP {s}")).unwrap_or_else(|| "no answer".into())
+                    now.redirect_status
+                        .map(|s| format!("HTTP {s}"))
+                        .unwrap_or_else(|| "no answer".into())
                 ));
             }
         }
@@ -163,9 +167,19 @@ fn redirect_target(from: &str, location: Option<&str>) -> Option<reqwest::Url> {
 
 /// Local: the same host as the probe itself, its Host header, or loopback.
 fn is_local_target(target: &reqwest::Url, probe: &HttpProbeTarget) -> bool {
-    let host = target.host_str().unwrap_or_default().trim_matches(['[', ']']).to_ascii_lowercase();
-    let probe_host = reqwest::Url::parse(&probe.url).ok().and_then(|u| u.host_str().map(|h| h.trim_matches(['[', ']']).to_ascii_lowercase()));
-    let header_host = probe.host_header.as_deref().map(|h| h.split(':').next().unwrap_or(h).to_ascii_lowercase());
+    let host = target
+        .host_str()
+        .unwrap_or_default()
+        .trim_matches(['[', ']'])
+        .to_ascii_lowercase();
+    let probe_host = reqwest::Url::parse(&probe.url).ok().and_then(|u| {
+        u.host_str()
+            .map(|h| h.trim_matches(['[', ']']).to_ascii_lowercase())
+    });
+    let header_host = probe
+        .host_header
+        .as_deref()
+        .map(|h| h.split(':').next().unwrap_or(h).to_ascii_lowercase());
     matches!(host.as_str(), "localhost" | "127.0.0.1" | "::1")
         || probe_host.as_deref() == Some(host.as_str())
         || header_host.as_deref() == Some(host.as_str())
@@ -173,12 +187,22 @@ fn is_local_target(target: &reqwest::Url, probe: &HttpProbeTarget) -> bool {
 
 /// One request to a local redirect target. A name only the Host header
 /// knows is sent to the probe's own address, with that Host header.
-fn follow_once(client: &reqwest::blocking::Client, target: &reqwest::Url, probe: &HttpProbeTarget) -> Option<u16> {
+fn follow_once(
+    client: &reqwest::blocking::Client,
+    target: &reqwest::Url,
+    probe: &HttpProbeTarget,
+) -> Option<u16> {
     let mut url = target.clone();
     let mut host_header = None;
-    let header_host = probe.host_header.as_deref().map(|h| h.split(':').next().unwrap_or(h).to_ascii_lowercase());
+    let header_host = probe
+        .host_header
+        .as_deref()
+        .map(|h| h.split(':').next().unwrap_or(h).to_ascii_lowercase());
     if header_host.as_deref() == target.host_str().map(|h| h.to_ascii_lowercase()).as_deref() {
-        if let Some(address) = reqwest::Url::parse(&probe.url).ok().and_then(|u| u.host_str().map(str::to_owned)) {
+        if let Some(address) = reqwest::Url::parse(&probe.url)
+            .ok()
+            .and_then(|u| u.host_str().map(str::to_owned))
+        {
             host_header = target.host_str().map(str::to_owned);
             let _ = url.set_host(Some(&address));
         }
@@ -222,17 +246,19 @@ pub fn require_readable_probe_file(work_root: &Path) -> crate::Result<()> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(e) => {
             return Err(crate::MigrateError::GateBlocked(format!(
-                "{} can't be read ({e}), so the extra site URLs to check are unknown; fix or delete it",
-                path.display()
-            )))
+            "{} can't be read ({e}), so the extra site URLs to check are unknown; fix or delete it",
+            path.display()
+        )))
         }
     };
-    serde_json::from_str::<HealthProbesFile>(&raw).map(drop).map_err(|e| {
-        crate::MigrateError::GateBlocked(format!(
+    serde_json::from_str::<HealthProbesFile>(&raw)
+        .map(drop)
+        .map_err(|e| {
+            crate::MigrateError::GateBlocked(format!(
             "{} isn't valid ({e}), so the extra site URLs to check are unknown; fix or delete it",
             path.display()
         ))
-    })
+        })
 }
 
 pub fn load_health_probe_specs(work_root: &Path) -> Vec<HealthProbeSpec> {
@@ -285,11 +311,12 @@ fn is_loopback_health_host(host: &str) -> bool {
 pub fn validate_health_probe_url(url: &str) -> Result<()> {
     let trimmed = url.trim();
     if trimmed.is_empty() {
-        return Err(MigrateError::GateBlocked("health probe URL is empty".into()));
+        return Err(MigrateError::GateBlocked(
+            "health probe URL is empty".into(),
+        ));
     }
-    let parsed = reqwest::Url::parse(trimmed).map_err(|e| {
-        MigrateError::GateBlocked(format!("invalid health probe URL: {e}"))
-    })?;
+    let parsed = reqwest::Url::parse(trimmed)
+        .map_err(|e| MigrateError::GateBlocked(format!("invalid health probe URL: {e}")))?;
     if parsed.scheme() != "http" && parsed.scheme() != "https" {
         return Err(MigrateError::GateBlocked(
             "health probe URLs must use http or https".into(),
@@ -403,7 +430,10 @@ pub fn health_targets(production_root: &Path, work_root: &Path) -> Vec<HttpProbe
         });
     }
 
-    for name in vhost_server_names(production_root).into_iter().take(MAX_VHOST_NAMES) {
+    for name in vhost_server_names(production_root)
+        .into_iter()
+        .take(MAX_VHOST_NAMES)
+    {
         let port = vhost_port_for_name(&name, primary_port);
         let url = match port {
             80 => "http://127.0.0.1/".to_string(),
@@ -460,9 +490,15 @@ fn vhost_server_names(production_root: &Path) -> Vec<String> {
 }
 
 fn apache_config_files_to_scan(production_root: &Path) -> Vec<&'static str> {
-    let mut files = vec!["apache\\conf\\httpd.conf", "apache\\conf\\extra\\httpd-vhosts.conf"];
-    let main = std::fs::read_to_string(production_root.join("apache\\conf\\httpd.conf")).unwrap_or_default();
-    if main.contains("httpd-vhosts.conf") && !files.contains(&"apache\\conf\\extra\\httpd-vhosts.conf") {
+    let mut files = vec![
+        "apache\\conf\\httpd.conf",
+        "apache\\conf\\extra\\httpd-vhosts.conf",
+    ];
+    let main = std::fs::read_to_string(production_root.join("apache\\conf\\httpd.conf"))
+        .unwrap_or_default();
+    if main.contains("httpd-vhosts.conf")
+        && !files.contains(&"apache\\conf\\extra\\httpd-vhosts.conf")
+    {
         files.push("apache\\conf\\extra\\httpd-vhosts.conf");
     }
     files
@@ -470,15 +506,15 @@ fn apache_config_files_to_scan(production_root: &Path) -> Vec<&'static str> {
 
 fn parse_server_names(text: &str) -> Vec<String> {
     let re = Regex::new(r"(?im)^[ \t]*Server(?:Name|Alias)[ \t]+(\S+)").unwrap();
-    re.captures_iter(text)
-        .map(|c| c[1].to_string())
-        .collect()
+    re.captures_iter(text).map(|c| c[1].to_string()).collect()
 }
 
 fn percent_encode_segment(s: &str) -> String {
     s.bytes()
         .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
             _ => format!("%{b:02X}"),
         })
         .collect()
@@ -526,13 +562,23 @@ pub fn probe_http(targets: &[HttpProbeTarget]) -> Vec<HttpProbe> {
                 Ok(resp) => {
                     let status = Some(resp.status().as_u16());
                     let target = is_redirect(status)
-                        .then(|| redirect_target(&t.url, resp.headers().get(reqwest::header::LOCATION).and_then(|v| v.to_str().ok())))
+                        .then(|| {
+                            redirect_target(
+                                &t.url,
+                                resp.headers()
+                                    .get(reqwest::header::LOCATION)
+                                    .and_then(|v| v.to_str().ok()),
+                            )
+                        })
                         .flatten();
-                    let body_match = t.body_contains.as_ref().map(|needle| {
-                        bounded_body_contains(resp, needle).unwrap_or(false)
-                    });
+                    let body_match = t
+                        .body_contains
+                        .as_ref()
+                        .map(|needle| bounded_body_contains(resp, needle).unwrap_or(false));
                     let redirect_status = match (&target, &follower) {
-                        (Some(target), Some(follower)) if is_local_target(target, t) => follow_once(follower, target, t),
+                        (Some(target), Some(follower)) if is_local_target(target, t) => {
+                            follow_once(follower, target, t)
+                        }
                         _ => None,
                     };
                     HttpProbe {
@@ -565,7 +611,9 @@ pub fn probe_http(targets: &[HttpProbeTarget]) -> Vec<HttpProbe> {
 /// including for responses without Content-Length (chunked transfer).
 fn bounded_body_contains(reader: impl Read, needle: &str) -> std::io::Result<bool> {
     let mut bytes = Vec::new();
-    reader.take(MAX_HTTP_BODY_BYTES as u64).read_to_end(&mut bytes)?;
+    reader
+        .take(MAX_HTTP_BODY_BYTES as u64)
+        .read_to_end(&mut bytes)?;
     Ok(String::from_utf8_lossy(&bytes).contains(needle))
 }
 
@@ -575,9 +623,14 @@ mod bounded_tests {
 
     fn probe(status: u16, redirect_to: Option<&str>, redirect_status: Option<u16>) -> HttpProbe {
         HttpProbe {
-            url: "http://127.0.0.1/shop/".into(), host_header: None, status: Some(status), error: None,
-            required_body_contains: None, body_contains_match: None,
-            redirect_to: redirect_to.map(str::to_owned), redirect_status,
+            url: "http://127.0.0.1/shop/".into(),
+            host_header: None,
+            status: Some(status),
+            error: None,
+            required_body_contains: None,
+            body_contains_match: None,
+            redirect_to: redirect_to.map(str::to_owned),
+            redirect_status,
         }
     }
 
@@ -585,18 +638,45 @@ mod bounded_tests {
     fn a_redirect_only_passes_when_it_still_goes_to_a_page_that_loads() {
         let ok = |before: HttpProbe, now: HttpProbe| regressions_http_probes(&[before], &[now]);
         // A page that loaded and now redirects (to a setup or login page) is a regression.
-        let r = ok(probe(200, None, None), probe(302, Some("http://127.0.0.1/shop/wp-admin/install.php"), Some(200)));
-        assert!(r.len() == 1 && r[0].contains("now redirects") && r[0].contains("install.php"), "{r:?}");
+        let r = ok(
+            probe(200, None, None),
+            probe(
+                302,
+                Some("http://127.0.0.1/shop/wp-admin/install.php"),
+                Some(200),
+            ),
+        );
+        assert!(
+            r.len() == 1 && r[0].contains("now redirects") && r[0].contains("install.php"),
+            "{r:?}"
+        );
         // The same redirect to a page that still loads is fine.
-        assert!(ok(probe(301, Some("https://127.0.0.1/shop/"), Some(200)), probe(301, Some("https://127.0.0.1/shop/"), Some(200))).is_empty());
+        assert!(ok(
+            probe(301, Some("https://127.0.0.1/shop/"), Some(200)),
+            probe(301, Some("https://127.0.0.1/shop/"), Some(200))
+        )
+        .is_empty());
         // HTTP -> HTTPS still redirects, but the HTTPS page broke.
-        let r = ok(probe(301, Some("https://127.0.0.1/shop/"), Some(200)), probe(301, Some("https://127.0.0.1/shop/"), Some(500)));
+        let r = ok(
+            probe(301, Some("https://127.0.0.1/shop/"), Some(200)),
+            probe(301, Some("https://127.0.0.1/shop/"), Some(500)),
+        );
         assert!(r.len() == 1 && r[0].contains("HTTP 500"), "{r:?}");
         // Somewhere else now.
-        let r = ok(probe(302, Some("http://127.0.0.1/login"), None), probe(302, Some("http://127.0.0.1/error"), None));
-        assert!(r.len() == 1 && r[0].contains("now to http://127.0.0.1/error"), "{r:?}");
+        let r = ok(
+            probe(302, Some("http://127.0.0.1/login"), None),
+            probe(302, Some("http://127.0.0.1/error"), None),
+        );
+        assert!(
+            r.len() == 1 && r[0].contains("now to http://127.0.0.1/error"),
+            "{r:?}"
+        );
         // An older baseline without the target compares by status class only.
-        assert!(ok(probe(302, None, None), probe(302, Some("http://127.0.0.1/x"), None)).is_empty());
+        assert!(ok(
+            probe(302, None, None),
+            probe(302, Some("http://127.0.0.1/x"), None)
+        )
+        .is_empty());
     }
 
     #[test]
@@ -611,26 +691,45 @@ mod bounded_tests {
     fn redirect_targets_resolve_and_only_this_machine_is_followed() {
         let target = redirect_target("http://127.0.0.1/shop/", Some("/shop/wp-login.php")).unwrap();
         assert_eq!(target.as_str(), "http://127.0.0.1/shop/wp-login.php");
-        let probe = HttpProbeTarget { url: "http://127.0.0.1/".into(), host_header: Some("shop.test".into()), body_contains: None };
-        assert!(is_local_target(&reqwest::Url::parse("https://shop.test/").unwrap(), &probe));
-        assert!(is_local_target(&reqwest::Url::parse("https://localhost/").unwrap(), &probe));
-        assert!(!is_local_target(&reqwest::Url::parse("https://accounts.example.com/").unwrap(), &probe));
+        let probe = HttpProbeTarget {
+            url: "http://127.0.0.1/".into(),
+            host_header: Some("shop.test".into()),
+            body_contains: None,
+        };
+        assert!(is_local_target(
+            &reqwest::Url::parse("https://shop.test/").unwrap(),
+            &probe
+        ));
+        assert!(is_local_target(
+            &reqwest::Url::parse("https://localhost/").unwrap(),
+            &probe
+        ));
+        assert!(!is_local_target(
+            &reqwest::Url::parse("https://accounts.example.com/").unwrap(),
+            &probe
+        ));
     }
 
     #[test]
     fn saving_urls_never_replaces_a_damaged_probe_file() {
-        let work = std::env::temp_dir().join(format!("xampp-health-save-{:016x}", rand::random::<u64>()));
+        let work =
+            std::env::temp_dir().join(format!("xampp-health-save-{:016x}", rand::random::<u64>()));
         std::fs::create_dir_all(work.join("cutover-wizard")).unwrap();
         let damaged = br#"{"probes":[{"url":"http://127.0.0.1/shop/","host_header":"shop.test""#;
         std::fs::write(health_probes_path(&work), damaged).unwrap();
         assert!(save_extra_health_urls(&work, &["http://127.0.0.1/blog/".into()]).is_err());
-        assert_eq!(std::fs::read(health_probes_path(&work)).unwrap(), damaged, "left as it was");
+        assert_eq!(
+            std::fs::read(health_probes_path(&work)).unwrap(),
+            damaged,
+            "left as it was"
+        );
         std::fs::remove_dir_all(work).unwrap();
     }
 
     #[test]
     fn an_unreadable_probe_file_blocks_instead_of_dropping_its_urls() {
-        let work = std::env::temp_dir().join(format!("xampp-health-file-{:016x}", rand::random::<u64>()));
+        let work =
+            std::env::temp_dir().join(format!("xampp-health-file-{:016x}", rand::random::<u64>()));
         std::fs::create_dir_all(&work).unwrap();
         require_readable_probe_file(&work).unwrap();
         save_extra_health_urls(&work, &["http://127.0.0.1/shop/".into()]).unwrap();
@@ -656,7 +755,9 @@ mod bounded_tests {
             let url = format!("http://{}/", listener.local_addr().unwrap());
             let server = std::thread::spawn(move || {
                 let (mut socket, _) = listener.accept().unwrap();
-                socket.set_write_timeout(Some(Duration::from_secs(5))).unwrap();
+                socket
+                    .set_write_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
                 let mut request = [0; 2048];
                 let _ = socket.read(&mut request);
                 let mut body = vec![b'x'; MAX_HTTP_BODY_BYTES * 2];
@@ -664,11 +765,21 @@ mod bounded_tests {
                 if chunked {
                     let _ = socket.write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n");
                     for chunk in body.chunks(4096) {
-                        if write!(socket, "{:x}\r\n", chunk.len()).and_then(|_| socket.write_all(chunk)).and_then(|_| socket.write_all(b"\r\n")).is_err() { break; }
+                        if write!(socket, "{:x}\r\n", chunk.len())
+                            .and_then(|_| socket.write_all(chunk))
+                            .and_then(|_| socket.write_all(b"\r\n"))
+                            .is_err()
+                        {
+                            break;
+                        }
                     }
                     let _ = socket.write_all(b"0\r\n\r\n");
                 } else {
-                    let _ = write!(socket, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                    let _ = write!(
+                        socket,
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
                     let _ = socket.write_all(&body);
                 }
             });
@@ -713,7 +824,9 @@ fn probe_db_at(addr: SocketAddr) -> DbProbe {
         match header[4] {
             0x0a => Ok("handshake received".into()),
             0xff => Ok("server answered with an error packet (it is running)".into()),
-            other => Err(std::io::Error::other(format!("unexpected first byte 0x{other:02x}"))),
+            other => Err(std::io::Error::other(format!(
+                "unexpected first byte 0x{other:02x}"
+            ))),
         }
     })();
     match result {
@@ -771,15 +884,22 @@ pub fn recheck(baseline: &HealthSnapshot) -> HealthSnapshot {
             body_contains: p.required_body_contains.clone(),
         })
         .collect();
-    let host = baseline.db.host.or_else(|| baseline.mariadb_endpoint_note.as_deref()
-        .and_then(|note| note.rsplit_once(':')).and_then(|(host, _)| host.parse().ok()))
+    let host = baseline
+        .db
+        .host
+        .or_else(|| {
+            baseline
+                .mariadb_endpoint_note
+                .as_deref()
+                .and_then(|note| note.rsplit_once(':'))
+                .and_then(|(host, _)| host.parse().ok())
+        })
         .unwrap_or(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST));
-    let db_ep = Endpoint { host, port: baseline.db.port };
-    let snap = capture_with(
-        &targets,
-        &db_ep,
-        baseline.apache_listen_endpoints.clone(),
-    );
+    let db_ep = Endpoint {
+        host,
+        port: baseline.db.port,
+    };
+    let snap = capture_with(&targets, &db_ep, baseline.apache_listen_endpoints.clone());
     HealthSnapshot {
         weak_http_baseline: baseline.weak_http_baseline,
         mariadb_endpoint_note: baseline.mariadb_endpoint_note.clone(),
@@ -804,13 +924,19 @@ pub(crate) fn passing_probe_count(baseline: &[HttpProbe]) -> usize {
     baseline.iter().filter(|p| probe_passes(p)).count()
 }
 
-pub(crate) fn regressions_http_probes(baseline: &[HttpProbe], current: &[HttpProbe]) -> Vec<String> {
+pub(crate) fn regressions_http_probes(
+    baseline: &[HttpProbe],
+    current: &[HttpProbe],
+) -> Vec<String> {
     let mut out = Vec::new();
     for before in baseline.iter().filter(|p| probe_passes(p)) {
         let key = probe_key(before);
         let now = current.iter().find(|p| probe_key(p) == key);
         let still_ok = now.is_some_and(probe_passes);
-        if let Some(why) = now.filter(|_| still_ok).and_then(|now| redirect_regression(before, now)) {
+        if let Some(why) = now
+            .filter(|_| still_ok)
+            .and_then(|now| redirect_regression(before, now))
+        {
             let label = match &before.host_header {
                 Some(h) => format!("{} (Host: {})", before.url, h),
                 None => before.url.clone(),
@@ -926,7 +1052,10 @@ pub fn save(snapshot: &HealthSnapshot, path: &Path) -> Result<()> {
 
 pub fn load(path: &Path) -> Result<HealthSnapshot> {
     let raw = std::fs::read_to_string(path).map_err(|e| {
-        MigrateError::Other(format!("failed to read health baseline {}: {e}", path.display()))
+        MigrateError::Other(format!(
+            "failed to read health baseline {}: {e}",
+            path.display()
+        ))
     })?;
     Ok(serde_json::from_str(&raw)?)
 }
@@ -946,14 +1075,26 @@ mod tests {
             let mut served = 0;
             while served < 3 && std::time::Instant::now() < deadline {
                 match listener.accept() {
-                    Ok((mut stream, _)) => { stream.write_all(&[1, 0, 0, 0, 0x0a]).unwrap(); served += 1; },
-                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(10)),
+                    Ok((mut stream, _)) => {
+                        stream.write_all(&[1, 0, 0, 0, 0x0a]).unwrap();
+                        served += 1;
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(10))
+                    }
                     Err(e) => panic!("{e}"),
                 }
             }
             served
         });
-        let baseline = capture_with(&[], &Endpoint { host: addr.ip(), port: addr.port() }, vec![]);
+        let baseline = capture_with(
+            &[],
+            &Endpoint {
+                host: addr.ip(),
+                port: addr.port(),
+            },
+            vec![],
+        );
         let mut saved = serde_json::to_value(&baseline).unwrap();
         let reloaded: HealthSnapshot = serde_json::from_value(saved.clone()).unwrap();
         let current = recheck(&reloaded);
@@ -978,7 +1119,11 @@ mod tests {
                     url: u.into(),
                     host_header: None,
                     status: s,
-                    error: if s.is_none() { Some("connection refused".into()) } else { None },
+                    error: if s.is_none() {
+                        Some("connection refused".into())
+                    } else {
+                        None
+                    },
                     required_body_contains: None,
                     body_contains_match: None,
                     redirect_to: None,
@@ -999,8 +1144,18 @@ mod tests {
 
     #[test]
     fn regression_when_a_working_url_breaks_or_db_stops() {
-        let before = snapshot(vec![("/", Some(200)), ("/shop/", Some(302)), ("/old/", Some(404))], true);
-        let after = snapshot(vec![("/", Some(500)), ("/shop/", None), ("/old/", Some(500))], false);
+        let before = snapshot(
+            vec![
+                ("/", Some(200)),
+                ("/shop/", Some(302)),
+                ("/old/", Some(404)),
+            ],
+            true,
+        );
+        let after = snapshot(
+            vec![("/", Some(500)), ("/shop/", None), ("/old/", Some(500))],
+            false,
+        );
         let r = regressions(&before, &after);
         assert_eq!(r.len(), 3, "{r:?}");
         assert!(r[0].contains("was HTTP 200") && r[0].contains("HTTP 500"));
@@ -1010,11 +1165,20 @@ mod tests {
 
     #[test]
     fn no_regression_when_everything_still_works_or_was_already_broken() {
-        let before = snapshot(vec![("/", Some(200)), ("/old/", Some(404)), ("/down/", None)], false);
-        let after = snapshot(vec![("/", Some(204)), ("/old/", Some(500)), ("/down/", None)], false);
+        let before = snapshot(
+            vec![("/", Some(200)), ("/old/", Some(404)), ("/down/", None)],
+            false,
+        );
+        let after = snapshot(
+            vec![("/", Some(204)), ("/old/", Some(500)), ("/down/", None)],
+            false,
+        );
         assert!(regressions(&before, &after).is_empty());
         // A page that loaded and now only redirects is a regression (PREP F7).
-        let redirected = snapshot(vec![("/", Some(301)), ("/old/", Some(500)), ("/down/", None)], false);
+        let redirected = snapshot(
+            vec![("/", Some(301)), ("/old/", Some(500)), ("/down/", None)],
+            false,
+        );
         assert_eq!(regressions(&before, &redirected).len(), 1);
     }
 
@@ -1043,7 +1207,8 @@ mod tests {
                 .as_nanos()
         ));
         std::fs::create_dir_all(work.join("cutover-wizard")).unwrap();
-        crate::health::save_extra_health_urls(&work, &["http://127.0.0.1/missing/".into()]).unwrap();
+        crate::health::save_extra_health_urls(&work, &["http://127.0.0.1/missing/".into()])
+            .unwrap();
         let msg = weak_baseline_post_cutover_failures(&before, &after, &work)
             .expect("configured URL should be checked");
         assert!(msg.contains("health-probes.json"), "{msg}");
@@ -1071,7 +1236,11 @@ mod tests {
     fn targets_cover_root_and_site_folders_only() {
         let root = temp_root("targets");
         let htdocs = root.join("htdocs");
-        for (dir, file) in [("blog", "wp-config.php"), ("my shop", "index.php"), ("assets", "logo.png")] {
+        for (dir, file) in [
+            ("blog", "wp-config.php"),
+            ("my shop", "index.php"),
+            ("assets", "logo.png"),
+        ] {
             std::fs::create_dir_all(htdocs.join(dir)).unwrap();
             std::fs::write(htdocs.join(dir).join(file), "x").unwrap();
         }
@@ -1096,8 +1265,15 @@ mod tests {
         let root = temp_root("port");
         let conf = root.join("apache\\conf");
         std::fs::create_dir_all(&conf).unwrap();
-        std::fs::write(conf.join("httpd.conf"), "# Listen 12.34.56.78:80\r\nListen 8081\r\n").unwrap();
-        assert_eq!(health_targets(&root, &root)[0].url, "http://127.0.0.1:8081/");
+        std::fs::write(
+            conf.join("httpd.conf"),
+            "# Listen 12.34.56.78:80\r\nListen 8081\r\n",
+        )
+        .unwrap();
+        assert_eq!(
+            health_targets(&root, &root)[0].url,
+            "http://127.0.0.1:8081/"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1114,7 +1290,9 @@ mod tests {
         std::fs::write(root.join("apache\\conf\\httpd.conf"), "Listen 80\r\n").unwrap();
         let targets = health_targets(&root, &root);
         assert!(
-            targets.iter().any(|t| t.host_header.as_deref() == Some("shop.example.test")),
+            targets
+                .iter()
+                .any(|t| t.host_header.as_deref() == Some("shop.example.test")),
             "{targets:?}"
         );
         let _ = std::fs::remove_dir_all(&root);
@@ -1150,7 +1328,9 @@ mod tests {
                 );
             }
         });
-        let probes = probe_http(&[HttpProbeTarget::with_url(format!("http://127.0.0.1:{port}/"))]);
+        let probes = probe_http(&[HttpProbeTarget::with_url(format!(
+            "http://127.0.0.1:{port}/"
+        ))]);
         assert_eq!(probes[0].status, Some(302));
     }
 }

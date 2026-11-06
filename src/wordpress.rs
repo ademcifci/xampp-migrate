@@ -160,7 +160,9 @@ fn inspect_config(
 /// read as PHP does (a plain regex here read a commented-out older define,
 /// and mis-read values containing a quote).
 fn wp_setting(source: &str, name: &str) -> Option<String> {
-    crate::wp_config::wp_define(source, name).map(|m| m.value).filter(|v| !v.is_empty())
+    crate::wp_config::wp_define(source, name)
+        .map(|m| m.value)
+        .filter(|v| !v.is_empty())
 }
 
 #[cfg(test)]
@@ -175,8 +177,14 @@ mod tests {
                       define('DB_NAME', 'shop');\ndefine('DB_USER', 'shop_user');\ndefine('DB_HOST', 'localhost:3306');\n";
         assert_eq!(wp_setting(source, "DB_NAME").as_deref(), Some("shop"));
         assert_eq!(wp_setting(source, "DB_USER").as_deref(), Some("shop_user"));
-        assert_eq!(wp_setting(source, "DB_HOST").as_deref(), Some("localhost:3306"));
-        assert_eq!(wp_setting("<?php\ndefine('DB_NAME', 'it\\'s');", "DB_NAME").as_deref(), Some("it's"));
+        assert_eq!(
+            wp_setting(source, "DB_HOST").as_deref(),
+            Some("localhost:3306")
+        );
+        assert_eq!(
+            wp_setting("<?php\ndefine('DB_NAME', 'it\\'s');", "DB_NAME").as_deref(),
+            Some("it's")
+        );
         assert_eq!(wp_setting("<?php\ndefine('DB_NAME', '');", "DB_NAME"), None);
         assert_eq!(wp_setting("<?php", "DB_NAME"), None);
     }

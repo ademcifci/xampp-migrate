@@ -85,7 +85,9 @@ pub enum WiringKind {
     Php7,
     /// Anything else (CGI/FastCGI handler, several PHP modules, a module
     /// outside the XAMPP `php` folder).
-    Nonstandard { reason: String },
+    Nonstandard {
+        reason: String,
+    },
     NotFound,
 }
 
@@ -104,7 +106,9 @@ pub struct WebsiteProbe {
 
 impl WebsiteProbe {
     pub fn reported_php(&self) -> Option<&str> {
-        self.server_php.as_deref().or(self.powered_by_php.as_deref())
+        self.server_php
+            .as_deref()
+            .or(self.powered_by_php.as_deref())
     }
 }
 
@@ -140,17 +144,21 @@ pub fn run_php_check(xampp_root: Option<&Path>, work_root: &Path) -> Result<PhpC
         Err(e) => (None, Some(e.to_string())),
     };
     let apache = read_apache_wiring(&root);
-    let (apache_service, apache_service_error) = if let Some(instance) = super::test_instance::load(&root) {
-        (
-            Some(format!("test instance, run as a process on port {}", instance.port)),
-            None,
-        )
-    } else {
-        match crate::services::resolve_production_apache_service(&root) {
-            Ok(name) => (Some(name), None),
-            Err(e) => (None, Some(e.to_string())),
-        }
-    };
+    let (apache_service, apache_service_error) =
+        if let Some(instance) = super::test_instance::load(&root) {
+            (
+                Some(format!(
+                    "test instance, run as a process on port {}",
+                    instance.port
+                )),
+                None,
+            )
+        } else {
+            match crate::services::resolve_production_apache_service(&root) {
+                Ok(name) => (Some(name), None),
+                Err(e) => (None, Some(e.to_string())),
+            }
+        };
     let targets: Vec<_> = crate::health::health_targets(&root, work_root)
         .into_iter()
         .take(MAX_WEBSITE_PROBES)
@@ -182,7 +190,10 @@ pub fn run_php_check(xampp_root: Option<&Path>, work_root: &Path) -> Result<PhpC
     };
     report.findings = findings(&report, today);
     if let Some(message) = crate::component_swap::leftover_warning(&report.xampp_root) {
-        report.findings.push(PhpFinding { level: FindingLevel::Warning, message });
+        report.findings.push(PhpFinding {
+            level: FindingLevel::Warning,
+            message,
+        });
     }
     report.update_supported = !report
         .findings
@@ -229,9 +240,16 @@ pub(crate) struct ProbeEnv<'a> {
 /// Runs the probe script with `php.exe`, `extra_args` going before it (for
 /// example `-c <ini>`). Startup messages are shown on the console rather
 /// than logged, so they're captured and nothing is written.
-pub(crate) fn probe_php(php_exe: &Path, extra_args: &[&str], env: Option<&ProbeEnv>) -> Result<PhpCli> {
+pub(crate) fn probe_php(
+    php_exe: &Path,
+    extra_args: &[&str],
+    env: Option<&ProbeEnv>,
+) -> Result<PhpCli> {
     if !php_exe.is_file() {
-        return Err(MigrateError::Other(format!("{} not found", php_exe.display())));
+        return Err(MigrateError::Other(format!(
+            "{} not found",
+            php_exe.display()
+        )));
     }
     let command = |args: &[&str]| {
         let mut cmd = crate::platform::command(php_exe);
@@ -241,9 +259,16 @@ pub(crate) fn probe_php(php_exe: &Path, extra_args: &[&str], env: Option<&ProbeE
         cmd.args(extra_args).args(args);
         cmd
     };
-    let out = command(&["-d", "log_errors=0", "-d", "display_startup_errors=1", "-r", PROBE_SCRIPT])
-        .output()
-        .map_err(|e| MigrateError::ToolMissing(format!("{}: {e}", php_exe.display())))?;
+    let out = command(&[
+        "-d",
+        "log_errors=0",
+        "-d",
+        "display_startup_errors=1",
+        "-r",
+        PROBE_SCRIPT,
+    ])
+    .output()
+    .map_err(|e| MigrateError::ToolMissing(format!("{}: {e}", php_exe.display())))?;
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
     let (before, json) = stdout.split_once(PROBE_MARKER).ok_or_else(|| {
@@ -330,9 +355,14 @@ pub fn read_apache_wiring(root: &Path) -> ApacheWiring {
     match read_apache_wiring_checked(root) {
         Ok(wiring) => wiring,
         Err(error) => ApacheWiring {
-            kind: WiringKind::Nonstandard { reason: format!("Apache configuration could not be fully read: {error}") },
-            config_file: None, module_name: None, module_path: None,
-            load_files: Vec::new(), php_ini_dir: None,
+            kind: WiringKind::Nonstandard {
+                reason: format!("Apache configuration could not be fully read: {error}"),
+            },
+            config_file: None,
+            module_name: None,
+            module_path: None,
+            load_files: Vec::new(),
+            php_ini_dir: None,
         },
     }
 }
@@ -343,9 +373,17 @@ fn read_apache_wiring_checked(root: &Path) -> Result<ApacheWiring> {
     for entry in walkdir::WalkDir::new(&conf_dir) {
         let entry = entry.map_err(|error| MigrateError::Other(error.to_string()))?;
         if entry.path_is_symlink() {
-            return Err(MigrateError::GateBlocked(format!("configuration link needs review: {}", entry.path().display())));
+            return Err(MigrateError::GateBlocked(format!(
+                "configuration link needs review: {}",
+                entry.path().display()
+            )));
         }
-        if entry.file_type().is_file() && entry.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("conf")) {
+        if entry.file_type().is_file()
+            && entry
+                .path()
+                .extension()
+                .is_some_and(|x| x.eq_ignore_ascii_case("conf"))
+        {
             files.push(entry.into_path());
         }
     }
@@ -353,17 +391,30 @@ fn read_apache_wiring_checked(root: &Path) -> Result<ApacheWiring> {
     let texts: Vec<(PathBuf, String)> = files
         .into_iter()
         .map(|path| {
-            let text = std::fs::read_to_string(&path).map_err(|error| MigrateError::Other(
-                format!("couldn't read {} as UTF-8: {error}", path.display())
-            ))?;
+            let text = std::fs::read_to_string(&path).map_err(|error| {
+                MigrateError::Other(format!(
+                    "couldn't read {} as UTF-8: {error}",
+                    path.display()
+                ))
+            })?;
             Ok((path, text))
         })
         .collect::<Result<_>>()?;
     let sapi_ini = root.join("php/php-apache2handler.ini");
     match std::fs::symlink_metadata(&sapi_ini) {
-        Ok(_) => return Err(MigrateError::GateBlocked(format!("{} overrides php.ini for Apache and is not supported by PHP-only preparation", sapi_ini.display()))),
+        Ok(_) => {
+            return Err(MigrateError::GateBlocked(format!(
+                "{} overrides php.ini for Apache and is not supported by PHP-only preparation",
+                sapi_ini.display()
+            )))
+        }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(MigrateError::Other(format!("couldn't inspect {}: {error}", sapi_ini.display()))),
+        Err(error) => {
+            return Err(MigrateError::Other(format!(
+                "couldn't inspect {}: {error}",
+                sapi_ini.display()
+            )))
+        }
     }
     Ok(wiring_from_configs(root, &texts))
 }
@@ -372,8 +423,12 @@ fn wiring_from_configs(root: &Path, configs: &[(PathBuf, String)]) -> ApacheWiri
     let load_module = Regex::new(r#"(?i)^\s*LoadModule\s+(\S+)\s+"?([^"]+?)"?\s*$"#).unwrap();
     let load_file = Regex::new(r#"(?i)^\s*LoadFile\s+"?([^"]+?)"?\s*$"#).unwrap();
     let ini_dir = Regex::new(r#"(?i)^\s*PHPINIDir\s+"?([^"]+?)"?\s*$"#).unwrap();
-    let cgi_handler = Regex::new(r"(?i)^\s*(?:SetHandler|AddHandler|Action)\s+application/x-httpd-php-cgi").unwrap();
-    let fcgi = Regex::new(r"(?i)^\s*(?:LoadModule\s+fcgid_module|FcgidWrapper|ProxyPassMatch\s.*\.php)").unwrap();
+    let cgi_handler =
+        Regex::new(r"(?i)^\s*(?:SetHandler|AddHandler|Action)\s+application/x-httpd-php-cgi")
+            .unwrap();
+    let fcgi =
+        Regex::new(r"(?i)^\s*(?:LoadModule\s+fcgid_module|FcgidWrapper|ProxyPassMatch\s.*\.php)")
+            .unwrap();
 
     let mut modules: Vec<(PathBuf, String, String)> = Vec::new();
     let mut load_files = Vec::new();
@@ -411,7 +466,10 @@ fn wiring_from_configs(root: &Path, configs: &[(PathBuf, String)]) -> ApacheWiri
             WiringKind::NotFound
         } else {
             WiringKind::Nonstandard {
-                reason: format!("PHP runs through CGI/FastCGI: {}", other_handlers.join("; ")),
+                reason: format!(
+                    "PHP runs through CGI/FastCGI: {}",
+                    other_handlers.join("; ")
+                ),
             }
         }
     } else if modules.len() > 1 {
@@ -448,9 +506,19 @@ fn wiring_from_configs(root: &Path, configs: &[(PathBuf, String)]) -> ApacheWiri
                 ),
             }
         } else if php_ini_dirs.is_empty() {
-            WiringKind::Nonstandard { reason: "PHPINIDir is missing; this install's php.ini cannot be verified".into() }
-        } else if let Some((file, path)) = php_ini_dirs.iter().find(|(_, path)| !config_dir_is(path, root, &["php"])) {
-            WiringKind::Nonstandard { reason: format!("PHPINIDir {path} in {} must be the absolute path to this install's php folder", file.display()) }
+            WiringKind::Nonstandard {
+                reason: "PHPINIDir is missing; this install's php.ini cannot be verified".into(),
+            }
+        } else if let Some((file, path)) = php_ini_dirs
+            .iter()
+            .find(|(_, path)| !config_dir_is(path, root, &["php"]))
+        {
+            WiringKind::Nonstandard {
+                reason: format!(
+                    "PHPINIDir {path} in {} must be the absolute path to this install's php folder",
+                    file.display()
+                ),
+            }
         } else {
             WiringKind::Standard
         }
@@ -489,19 +557,34 @@ fn config_dir_is(raw: &str, root: &Path, parts: &[&str]) -> bool {
     let raw = raw.trim().replace('/', "\\");
     let bytes = raw.as_bytes();
     let absolute = raw.starts_with("\\\\")
-        || (bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'\\');
+        || (bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && bytes[2] == b'\\');
     absolute && config_path_is(raw.trim_end_matches('\\'), root, parts)
 }
 
 fn production_cli_path_problems(root: &Path, cli: &PhpCli) -> Vec<String> {
     let mut problems = Vec::new();
-    if !cli.ini_file.as_ref().is_some_and(|path| config_path_is(&path.to_string_lossy(), root, &["php", "php.ini"])) {
+    if !cli
+        .ini_file
+        .as_ref()
+        .is_some_and(|path| config_path_is(&path.to_string_lossy(), root, &["php", "php.ini"]))
+    {
         problems.push("PHP did not load this install's php/php.ini; check PHPRC and the PHP configuration search path before preparing an update".into());
     }
-    if !cli.extension_dir.as_deref().is_some_and(|path| config_dir_is(path, root, &["php", "ext"])) {
+    if !cli
+        .extension_dir
+        .as_deref()
+        .is_some_and(|path| config_dir_is(path, root, &["php", "ext"]))
+    {
         problems.push("PHP extension_dir must be the absolute path to this install's php/ext folder; correct it before preparing an update".into());
     }
-    if cli.scanned_ini_files.as_ref().is_some_and(|files| !files.trim().is_empty()) {
+    if cli
+        .scanned_ini_files
+        .as_ref()
+        .is_some_and(|files| !files.trim().is_empty())
+    {
         problems.push("PHP loads additional scanned INI files; their overrides are not preserved by PHP-only preparation. Consolidate and review the configuration before updating".into());
     }
     problems
@@ -523,7 +606,10 @@ pub(crate) fn require_production_paths(root: &Path) -> Result<()> {
     let cli = probe_cli(&root.join("php/php.exe"))?;
     let problems = production_cli_path_problems(root, &cli);
     if !problems.is_empty() {
-        return Err(MigrateError::GateBlocked(format!("{} Nothing was stopped.", problems.join(" "))));
+        return Err(MigrateError::GateBlocked(format!(
+            "{} Nothing was stopped.",
+            problems.join(" ")
+        )));
     }
     Ok(())
 }
@@ -637,7 +723,10 @@ fn findings(r: &PhpCheckReport, today: NaiveDate) -> Vec<PhpFinding> {
                 );
             }
             if !cli.x64 {
-                add(FindingLevel::Blocker, "This PHP is a 32-bit build. Only 64-bit builds are supported.".into());
+                add(
+                    FindingLevel::Blocker,
+                    "This PHP is a 32-bit build. Only 64-bit builds are supported.".into(),
+                );
             }
             if !cli.startup_messages.is_empty() {
                 add(
@@ -649,7 +738,10 @@ fn findings(r: &PhpCheckReport, today: NaiveDate) -> Vec<PhpFinding> {
                 );
             }
         }
-        (None, Some(e)) => add(FindingLevel::Blocker, format!("Couldn't run this install's php.exe: {e}")),
+        (None, Some(e)) => add(
+            FindingLevel::Blocker,
+            format!("Couldn't run this install's php.exe: {e}"),
+        ),
         (None, None) => {}
     }
 
@@ -756,7 +848,10 @@ fn findings(r: &PhpCheckReport, today: NaiveDate) -> Vec<PhpFinding> {
         );
     }
     if let Some(pma) = &r.phpmyadmin_version {
-        add(FindingLevel::Info, format!("phpMyAdmin {pma} is installed."));
+        add(
+            FindingLevel::Info,
+            format!("phpMyAdmin {pma} is installed."),
+        );
         if let Some(php) = r.website_php.as_deref().and_then(PhpVersion::parse) {
             if let Some(message) = super::phpmyadmin_compat::warning(pma, &php) {
                 add(FindingLevel::Warning, message);
@@ -789,14 +884,20 @@ LoadModule php_module "D:/xampp/php/php8apache2_4.dll"
 "#;
 
     fn conf(text: &str) -> Vec<(PathBuf, String)> {
-        vec![(PathBuf::from(r"D:\xampp\apache\conf\extra\httpd-xampp.conf"), text.to_string())]
+        vec![(
+            PathBuf::from(r"D:\xampp\apache\conf\extra\httpd-xampp.conf"),
+            text.to_string(),
+        )]
     }
 
     #[test]
     fn stock_xampp_config_is_standard() {
         let w = wiring_from_configs(Path::new(r"D:\xampp"), &conf(XAMPP_CONF));
         assert_eq!(w.kind, WiringKind::Standard);
-        assert_eq!(w.load_files, vec!["D:/xampp/php/php8ts.dll", "D:/xampp/php/libpq.dll"]);
+        assert_eq!(
+            w.load_files,
+            vec!["D:/xampp/php/php8ts.dll", "D:/xampp/php/libpq.dll"]
+        );
         assert_eq!(w.php_ini_dir.as_deref(), Some("D:/xampp/php"));
     }
 
@@ -804,19 +905,51 @@ LoadModule php_module "D:/xampp/php/php8apache2_4.dll"
     fn php_ini_dirs_must_all_name_this_install_without_guessing_a_current_directory() {
         let root = Path::new(r"D:\xampp");
         for path in ["D:/XAMPP/php/", r"d:\xampp\PHP\"] {
-            let text = XAMPP_CONF.replace("PHPINIDir \"D:/xampp/php\"", &format!("PHPINIDir \"{path}\""));
-            assert_eq!(wiring_from_configs(root, &conf(&text)).kind, WiringKind::Standard);
+            let text = XAMPP_CONF.replace(
+                "PHPINIDir \"D:/xampp/php\"",
+                &format!("PHPINIDir \"{path}\""),
+            );
+            assert_eq!(
+                wiring_from_configs(root, &conf(&text)).kind,
+                WiringKind::Standard
+            );
         }
-        for path in ["C:/other/php", "D:/xampp-old/php", "php", "/xampp/php", "${PHP_DIR}"] {
-            let text = XAMPP_CONF.replace("PHPINIDir \"D:/xampp/php\"", &format!("PHPINIDir \"{path}\""));
-            assert!(matches!(wiring_from_configs(root, &conf(&text)).kind, WiringKind::Nonstandard { reason } if reason.contains("PHPINIDir")));
-            for configs in [vec![(PathBuf::from("first.conf"), text.clone()), (PathBuf::from("last.conf"), XAMPP_CONF.replace("LoadModule php_module", "#LoadModule php_module"))],
-                vec![(PathBuf::from("first.conf"), XAMPP_CONF.into()), (PathBuf::from("last.conf"), format!("PHPINIDir \"{path}\""))]] {
-                assert!(matches!(wiring_from_configs(root, &configs).kind, WiringKind::Nonstandard { reason } if reason.contains("PHPINIDir")));
+        for path in [
+            "C:/other/php",
+            "D:/xampp-old/php",
+            "php",
+            "/xampp/php",
+            "${PHP_DIR}",
+        ] {
+            let text = XAMPP_CONF.replace(
+                "PHPINIDir \"D:/xampp/php\"",
+                &format!("PHPINIDir \"{path}\""),
+            );
+            assert!(
+                matches!(wiring_from_configs(root, &conf(&text)).kind, WiringKind::Nonstandard { reason } if reason.contains("PHPINIDir"))
+            );
+            for configs in [
+                vec![
+                    (PathBuf::from("first.conf"), text.clone()),
+                    (
+                        PathBuf::from("last.conf"),
+                        XAMPP_CONF.replace("LoadModule php_module", "#LoadModule php_module"),
+                    ),
+                ],
+                vec![
+                    (PathBuf::from("first.conf"), XAMPP_CONF.into()),
+                    (PathBuf::from("last.conf"), format!("PHPINIDir \"{path}\"")),
+                ],
+            ] {
+                assert!(
+                    matches!(wiring_from_configs(root, &configs).kind, WiringKind::Nonstandard { reason } if reason.contains("PHPINIDir"))
+                );
             }
         }
         let missing = XAMPP_CONF.replace("PHPINIDir \"D:/xampp/php\"", "# PHPINIDir omitted");
-        assert!(matches!(wiring_from_configs(root, &conf(&missing)).kind, WiringKind::Nonstandard { reason } if reason.contains("PHPINIDir is missing")));
+        assert!(
+            matches!(wiring_from_configs(root, &conf(&missing)).kind, WiringKind::Nonstandard { reason } if reason.contains("PHPINIDir is missing"))
+        );
     }
 
     fn cli_fixture() -> PhpCli {
@@ -825,7 +958,8 @@ LoadModule php_module "D:/xampp/php/php8apache2_4.dll"
             "compiler": null, "ini_file": "D:/xampp/php/php.ini",
             "extension_dir": "D:/xampp/php/ext", "scanned_ini_files": null,
             "extensions": [], "zend_extensions": [], "startup_messages": []
-        })).unwrap()
+        }))
+        .unwrap()
     }
 
     #[test]
@@ -835,21 +969,39 @@ LoadModule php_module "D:/xampp/php/php8apache2_4.dll"
         assert!(production_cli_path_problems(root, &current).is_empty());
         let mut wrong_ini = current.clone();
         wrong_ini.ini_file = Some(PathBuf::from(r"C:\other\php.ini"));
-        assert!(production_cli_path_problems(root, &wrong_ini).iter().any(|p| p.contains("did not load")));
+        assert!(production_cli_path_problems(root, &wrong_ini)
+            .iter()
+            .any(|p| p.contains("did not load")));
         wrong_ini.ini_file = None;
         assert!(!production_cli_path_problems(root, &wrong_ini).is_empty());
-        for path in ["C:/other/ext", "D:/xampp-old/php/ext", "ext", "/xampp/php/ext", "${PHP_EXTENSIONS}"] {
+        for path in [
+            "C:/other/ext",
+            "D:/xampp-old/php/ext",
+            "ext",
+            "/xampp/php/ext",
+            "${PHP_EXTENSIONS}",
+        ] {
             let mut cli = current.clone();
             cli.extension_dir = Some(path.into());
-            assert!(production_cli_path_problems(root, &cli).iter().any(|p| p.contains("extension_dir")), "{path}");
+            assert!(
+                production_cli_path_problems(root, &cli)
+                    .iter()
+                    .any(|p| p.contains("extension_dir")),
+                "{path}"
+            );
         }
         let mut missing = current.clone();
         missing.extension_dir = None;
         assert!(!production_cli_path_problems(root, &missing).is_empty());
         let mut scanned = current.clone();
         scanned.scanned_ini_files = Some("D:/config/override.ini\n".into());
-        assert!(production_cli_path_problems(root, &scanned).iter().any(|p| p.contains("additional scanned INI")));
-        assert_eq!(production_cli_path_problems(Path::new(r"D:\xampp82"), &current).len(), 2);
+        assert!(production_cli_path_problems(root, &scanned)
+            .iter()
+            .any(|p| p.contains("additional scanned INI")));
+        assert_eq!(
+            production_cli_path_problems(Path::new(r"D:\xampp82"), &current).len(),
+            2
+        );
     }
 
     #[test]
@@ -858,7 +1010,8 @@ LoadModule php_module "D:/xampp/php/php8apache2_4.dll"
             "version": "8.2.12", "zts": true, "int_size": 8,
             "ini": "D:/xampp/php/php.ini", "extension_dir": "D:/xampp/php/ext",
             "scanned_ini_files": false, "extensions": [], "zend_extensions": []
-        })).unwrap();
+        }))
+        .unwrap();
         assert_eq!(probe.scanned_ini_files, None);
         assert_eq!(probe.extension_dir.as_deref(), Some("D:/xampp/php/ext"));
     }
@@ -869,15 +1022,24 @@ LoadModule php_module "D:/xampp/php/php8apache2_4.dll"
         std::fs::create_dir_all(root.join("php")).unwrap();
         let path = root.join("php/php-apache2handler.ini");
         std::fs::write(&path, "extension_dir=C:/other/ext").unwrap();
-        assert!(matches!(read_apache_wiring(&root).kind, WiringKind::Nonstandard { reason } if reason.contains("overrides php.ini")));
-        assert!(require_production_paths(&root).unwrap_err().to_string().contains("nothing was stopped"));
-        assert!(!root.join("php/php.exe").exists(), "refusal must precede the CLI probe");
+        assert!(
+            matches!(read_apache_wiring(&root).kind, WiringKind::Nonstandard { reason } if reason.contains("overrides php.ini"))
+        );
+        assert!(require_production_paths(&root)
+            .unwrap_err()
+            .to_string()
+            .contains("nothing was stopped"));
+        assert!(
+            !root.join("php/php.exe").exists(),
+            "refusal must precede the CLI probe"
+        );
         assert_eq!(std::fs::read(path).unwrap(), b"extension_dir=C:/other/ext");
         std::fs::remove_dir_all(root).unwrap();
     }
 
     fn wiring_fixture() -> PathBuf {
-        let root = std::env::temp_dir().join(format!("xampp-php-wiring-{:016x}", rand::random::<u64>()));
+        let root =
+            std::env::temp_dir().join(format!("xampp-php-wiring-{:016x}", rand::random::<u64>()));
         std::fs::create_dir_all(root.join("apache/conf/extra")).unwrap();
         let config = XAMPP_CONF.replace("D:/xampp", &root.to_string_lossy().replace('\\', "/"));
         std::fs::write(root.join("apache/conf/httpd.conf"), config).unwrap();
@@ -892,7 +1054,9 @@ LoadModule php_module "D:/xampp/php/php8apache2_4.dll"
         let bytes = b"# ANSI comment: \xe9\nSetHandler application/x-httpd-php-cgi\n";
         std::fs::write(&path, bytes).unwrap();
         let wiring = read_apache_wiring(&root);
-        assert!(matches!(&wiring.kind, WiringKind::Nonstandard { reason } if reason.contains("could not be fully read") && reason.contains("other.CONF")));
+        assert!(
+            matches!(&wiring.kind, WiringKind::Nonstandard { reason } if reason.contains("could not be fully read") && reason.contains("other.CONF"))
+        );
         assert_eq!(std::fs::read(&path).unwrap(), bytes);
         std::fs::remove_file(path).unwrap();
         assert_eq!(read_apache_wiring(&root).kind, WiringKind::Standard);
@@ -906,23 +1070,41 @@ LoadModule php_module "D:/xampp/php/php8apache2_4.dll"
         let root = wiring_fixture();
         let path = root.join("apache/conf/extra/second.conf");
         std::fs::write(&path, "LoadModule php_module another-php.dll").unwrap();
-        let locked = std::fs::OpenOptions::new().read(true).share_mode(0).open(&path).unwrap();
-        assert!(matches!(read_apache_wiring(&root).kind, WiringKind::Nonstandard { reason } if reason.contains("could not be fully read") && reason.contains("second.conf")));
+        let locked = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .unwrap();
+        assert!(
+            matches!(read_apache_wiring(&root).kind, WiringKind::Nonstandard { reason } if reason.contains("could not be fully read") && reason.contains("second.conf"))
+        );
         drop(locked);
-        assert!(matches!(read_apache_wiring(&root).kind, WiringKind::Nonstandard { reason } if reason.contains("2 PHP modules")));
+        assert!(
+            matches!(read_apache_wiring(&root).kind, WiringKind::Nonstandard { reason } if reason.contains("2 PHP modules"))
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
     fn module_from_another_folder_or_install_is_nonstandard() {
-        let text = XAMPP_CONF.replace("D:/xampp/php/php8apache2_4.dll", "C:/php84/php8apache2_4.dll");
+        let text = XAMPP_CONF.replace(
+            "D:/xampp/php/php8apache2_4.dll",
+            "C:/php84/php8apache2_4.dll",
+        );
         let w = wiring_from_configs(Path::new(r"D:\xampp"), &conf(&text));
-        assert!(matches!(w.kind, WiringKind::Nonstandard { .. }), "{:?}", w.kind);
+        assert!(
+            matches!(w.kind, WiringKind::Nonstandard { .. }),
+            "{:?}",
+            w.kind
+        );
     }
 
     #[test]
     fn drive_relative_module_path_matches() {
-        let text = XAMPP_CONF.replace("D:/xampp/php/php8apache2_4.dll", "/xampp/php/php8apache2_4.dll");
+        let text = XAMPP_CONF.replace(
+            "D:/xampp/php/php8apache2_4.dll",
+            "/xampp/php/php8apache2_4.dll",
+        );
         let w = wiring_from_configs(Path::new(r"D:\xampp"), &conf(&text));
         assert_eq!(w.kind, WiringKind::Standard);
     }
@@ -931,19 +1113,34 @@ LoadModule php_module "D:/xampp/php/php8apache2_4.dll"
     fn php7_cgi_and_double_modules_are_recognised() {
         let root = Path::new(r"D:\xampp");
         let php7 = XAMPP_CONF.replace("LoadModule php_module", "LoadModule php7_module");
-        assert_eq!(wiring_from_configs(root, &conf(&php7)).kind, WiringKind::Php7);
+        assert_eq!(
+            wiring_from_configs(root, &conf(&php7)).kind,
+            WiringKind::Php7
+        );
 
-        let cgi = XAMPP_CONF.replace("#    SetHandler application/x-httpd-php-cgi", "    SetHandler application/x-httpd-php-cgi");
-        assert!(matches!(wiring_from_configs(root, &conf(&cgi)).kind, WiringKind::Nonstandard { .. }));
+        let cgi = XAMPP_CONF.replace(
+            "#    SetHandler application/x-httpd-php-cgi",
+            "    SetHandler application/x-httpd-php-cgi",
+        );
+        assert!(matches!(
+            wiring_from_configs(root, &conf(&cgi)).kind,
+            WiringKind::Nonstandard { .. }
+        ));
 
         let mut two = conf(XAMPP_CONF);
         two.push((
             PathBuf::from(r"D:\xampp\apache\conf\extra\other.conf"),
             r#"LoadModule php_module "C:/php/php8apache2_4.dll""#.into(),
         ));
-        assert!(matches!(wiring_from_configs(root, &two).kind, WiringKind::Nonstandard { .. }));
+        assert!(matches!(
+            wiring_from_configs(root, &two).kind,
+            WiringKind::Nonstandard { .. }
+        ));
 
-        assert_eq!(wiring_from_configs(root, &conf("# nothing")).kind, WiringKind::NotFound);
+        assert_eq!(
+            wiring_from_configs(root, &conf("# nothing")).kind,
+            WiringKind::NotFound
+        );
     }
 
     #[test]
@@ -952,7 +1149,10 @@ LoadModule php_module "D:/xampp/php/php8apache2_4.dll"
             php_version_in_header("Apache/2.4.58 (Win64) OpenSSL/3.1.3 PHP/8.2.12").as_deref(),
             Some("8.2.12")
         );
-        assert_eq!(php_version_in_header("PHP/8.4.27-1").as_deref(), Some("8.4.27-1"));
+        assert_eq!(
+            php_version_in_header("PHP/8.4.27-1").as_deref(),
+            Some("8.4.27-1")
+        );
         assert_eq!(php_version_in_header("Apache/2.4.58 (Win64)"), None);
     }
 
@@ -982,19 +1182,42 @@ LoadModule php_module "D:/xampp/php/php8apache2_4.dll"
     #[test]
     fn website_php_needs_every_probe_to_agree() {
         assert_eq!(
-            agreed_website_php(&[probe(Some("8.2.12"), Some("8.2.12")), probe(None, Some("8.2.12"))]).as_deref(),
+            agreed_website_php(&[
+                probe(Some("8.2.12"), Some("8.2.12")),
+                probe(None, Some("8.2.12"))
+            ])
+            .as_deref(),
             Some("8.2.12")
         );
-        assert_eq!(agreed_website_php(&[probe(Some("8.2.12"), None), probe(Some("8.4.27"), None)]), None);
+        assert_eq!(
+            agreed_website_php(&[probe(Some("8.2.12"), None), probe(Some("8.4.27"), None)]),
+            None
+        );
         assert_eq!(agreed_website_php(&[probe(None, None)]), None);
     }
 
     #[test]
     fn config_paths_compare_like_windows() {
         let root = Path::new(r"D:\xampp");
-        assert!(config_path_is("D:/xampp/php/php8apache2_4.dll", root, &["php", "php8apache2_4.dll"]));
-        assert!(config_path_is(r"d:\XAMPP\php\PHP8APACHE2_4.DLL", root, &["php", "php8apache2_4.dll"]));
-        assert!(config_path_is("/xampp/php/php8apache2_4.dll", root, &["php", "php8apache2_4.dll"]));
-        assert!(!config_path_is("C:/xampp/php/php8apache2_4.dll", root, &["php", "php8apache2_4.dll"]));
+        assert!(config_path_is(
+            "D:/xampp/php/php8apache2_4.dll",
+            root,
+            &["php", "php8apache2_4.dll"]
+        ));
+        assert!(config_path_is(
+            r"d:\XAMPP\php\PHP8APACHE2_4.DLL",
+            root,
+            &["php", "php8apache2_4.dll"]
+        ));
+        assert!(config_path_is(
+            "/xampp/php/php8apache2_4.dll",
+            root,
+            &["php", "php8apache2_4.dll"]
+        ));
+        assert!(!config_path_is(
+            "C:/xampp/php/php8apache2_4.dll",
+            root,
+            &["php", "php8apache2_4.dll"]
+        ));
     }
 }

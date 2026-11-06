@@ -72,7 +72,9 @@ pub struct RepairPlan {
 
 impl RepairPlan {
     pub fn has_work(&self) -> bool {
-        self.files.iter().any(|f| matches!(f.action, Action::MoveOut | Action::Reimport))
+        self.files
+            .iter()
+            .any(|f| matches!(f.action, Action::MoveOut | Action::Reimport))
     }
 }
 
@@ -114,7 +116,10 @@ pub struct RepairReport {
 pub(crate) fn ibd_space_id(path: &Path) -> Option<u32> {
     use std::io::Read;
     let mut header = [0u8; 42];
-    std::fs::File::open(path).ok()?.read_exact(&mut header).ok()?;
+    std::fs::File::open(path)
+        .ok()?
+        .read_exact(&mut header)
+        .ok()?;
     space_id_from_header(&header)
 }
 
@@ -139,12 +144,23 @@ pub(crate) fn clashes_from(space_ids: BTreeMap<u32, Vec<String>>) -> Vec<Clash> 
 /// Every clash in `data` (an install's `mysql\data`).
 pub fn clashes(data: &Path) -> Vec<Clash> {
     let mut space_ids: BTreeMap<u32, Vec<String>> = BTreeMap::new();
-    for entry in walkdir::WalkDir::new(data).into_iter().flatten().filter(|e| e.file_type().is_file()) {
-        if !entry.path().extension().is_some_and(|e| e.eq_ignore_ascii_case("ibd")) {
+    for entry in walkdir::WalkDir::new(data)
+        .into_iter()
+        .flatten()
+        .filter(|e| e.file_type().is_file())
+    {
+        if !entry
+            .path()
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("ibd"))
+        {
             continue;
         }
         if let (Some(id), Ok(rel)) = (ibd_space_id(entry.path()), entry.path().strip_prefix(data)) {
-            space_ids.entry(id).or_default().push(rel.display().to_string());
+            space_ids
+                .entry(id)
+                .or_default()
+                .push(rel.display().to_string());
         }
     }
     clashes_from(space_ids)
@@ -155,7 +171,10 @@ pub(crate) fn clashes_message(clashes: &[Clash]) -> Option<String> {
     if clashes.is_empty() {
         return None;
     }
-    let groups: Vec<String> = clashes.iter().map(|c| format!("{} (ID {})", c.files.join(" and "), c.space_id)).collect();
+    let groups: Vec<String> = clashes
+        .iter()
+        .map(|c| format!("{} (ID {})", c.files.join(" and "), c.space_id))
+        .collect();
     Some(format!(
         "InnoDB files in mysql\\data share a tablespace ID, which stops the copy that preparing makes with mariabackup: {}. \
          Usually one file in each group was copied in from another install, and its table can't be opened now. \
@@ -177,15 +196,38 @@ pub fn plan(xampp_root: Option<&Path>, password: Option<&str>) -> Result<RepairP
         )));
     }
     let found = clashes(&data);
-    let dictionary = if found.is_empty() { BTreeMap::new() } else { server_tablespaces(&root, password)? };
-    let files = decide(&found, &dictionary, |rel| std::fs::metadata(data.join(rel)).map(|m| m.len()).unwrap_or(0));
+    let dictionary = if found.is_empty() {
+        BTreeMap::new()
+    } else {
+        server_tablespaces(&root, password)?
+    };
+    let files = decide(&found, &dictionary, |rel| {
+        std::fs::metadata(data.join(rel))
+            .map(|m| m.len())
+            .unwrap_or(0)
+    });
     let restart_needed = files.iter().any(|f| f.action == Action::Reimport);
-    Ok(RepairPlan { xampp_root: root, server: control.describe(), files, restart_needed })
+    Ok(RepairPlan {
+        xampp_root: root,
+        server: control.describe(),
+        files,
+        restart_needed,
+    })
 }
 
 /// Table name (lower case, as InnoDB writes it on Windows) → tablespace ID.
 fn server_tablespaces(root: &Path, password: Option<&str>) -> Result<BTreeMap<String, u32>> {
-    let out = super::switch::sql(root, "mysql.exe", password, &["-N", "-B", "-e", "SELECT NAME, SPACE FROM information_schema.INNODB_SYS_TABLES"])?;
+    let out = super::switch::sql(
+        root,
+        "mysql.exe",
+        password,
+        &[
+            "-N",
+            "-B",
+            "-e",
+            "SELECT NAME, SPACE FROM information_schema.INNODB_SYS_TABLES",
+        ],
+    )?;
     Ok(out
         .lines()
         .filter_map(|line| {
@@ -197,10 +239,17 @@ fn server_tablespaces(root: &Path, password: Option<&str>) -> Result<BTreeMap<St
 
 /// An `.ibd` path relative to `mysql\data` as InnoDB names it (`schema/table`).
 fn encoded_name(file: &str) -> String {
-    file.strip_suffix(".ibd").or_else(|| file.strip_suffix(".IBD")).unwrap_or(file).replace('\\', "/")
+    file.strip_suffix(".ibd")
+        .or_else(|| file.strip_suffix(".IBD"))
+        .unwrap_or(file)
+        .replace('\\', "/")
 }
 
-fn decide(clashes: &[Clash], dictionary: &BTreeMap<String, u32>, bytes: impl Fn(&str) -> u64) -> Vec<PlannedFile> {
+fn decide(
+    clashes: &[Clash],
+    dictionary: &BTreeMap<String, u32>,
+    bytes: impl Fn(&str) -> u64,
+) -> Vec<PlannedFile> {
     let mut out = Vec::new();
     for clash in clashes {
         for file in &clash.files {
@@ -221,7 +270,15 @@ fn decide(clashes: &[Clash], dictionary: &BTreeMap<String, u32>, bytes: impl Fn(
                     None => (Action::MoveOut, "The server has no table for this file, so it isn't used. It's moved to the work folder.".into()),
                 }
             };
-            out.push(PlannedFile { file: file.clone(), space_id: clash.space_id, bytes: bytes(file), table, server_space_id, action, reason });
+            out.push(PlannedFile {
+                file: file.clone(),
+                space_id: clash.space_id,
+                bytes: bytes(file),
+                table,
+                server_space_id,
+                action,
+                reason,
+            });
         }
     }
     out
@@ -258,7 +315,11 @@ fn sql_names(encoded: &str) -> Option<(String, String)> {
 /// contains a dot (`@002e`), and the wrong split would DISCARD another table.
 fn quoted_table_of(file: &str) -> Option<String> {
     let (schema, name) = sql_names(&encoded_name(file))?;
-    Some(format!("`{}`.`{}`", schema.replace('`', "``"), name.replace('`', "``")))
+    Some(format!(
+        "`{}`.`{}`",
+        schema.replace('`', "``"),
+        name.replace('`', "``")
+    ))
 }
 
 /// The files that leave the data folder for `f`: its `.ibd`, and for an
@@ -267,7 +328,9 @@ fn files_of(f: &PlannedFile, data: &Path) -> Vec<String> {
     let mut files = vec![f.file.clone()];
     if f.action == Action::MoveOut {
         let stem = &f.file[..f.file.len() - ".ibd".len()];
-        let other_engine = ["MYD", "MAD"].iter().any(|ext| data.join(format!("{stem}.{ext}")).exists());
+        let other_engine = ["MYD", "MAD"]
+            .iter()
+            .any(|ext| data.join(format!("{stem}.{ext}")).exists());
         let frm = format!("{stem}.frm");
         if !other_engine && data.join(&frm).is_file() {
             files.push(frm);
@@ -281,14 +344,24 @@ fn copy_verified(from: &Path, to: &Path) -> Result<()> {
         std::fs::create_dir_all(parent)?;
     }
     let temporary = to.with_extension(format!("restore-{:016x}.tmp", rand::random::<u64>()));
-    crate::component_swap::copy_with_retry(from, &temporary, crate::component_swap::FILE_LOCK_TIMEOUT)?;
+    crate::component_swap::copy_with_retry(
+        from,
+        &temporary,
+        crate::component_swap::FILE_LOCK_TIMEOUT,
+    )?;
     if crate::hash::sha256_file(from)? != crate::hash::sha256_file(&temporary)? {
         let _ = std::fs::remove_file(&temporary);
-        return Err(MigrateError::GateBlocked(format!("the copy of {} doesn't match the original; nothing was changed", from.display())));
+        return Err(MigrateError::GateBlocked(format!(
+            "the copy of {} doesn't match the original; nothing was changed",
+            from.display()
+        )));
     }
     // Publish only a complete verified copy. A crash cannot leave a partial
     // destination that the next recovery would mistake for the original.
-    std::fs::OpenOptions::new().write(true).open(&temporary)?.sync_all()?;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&temporary)?
+        .sync_all()?;
     crate::safety_io::replace_with_retry(&temporary, to)?;
     Ok(())
 }
@@ -354,9 +427,15 @@ fn put_back(taken: &[(PathBuf, PathBuf)]) -> Vec<String> {
     let mut failed = Vec::new();
     for (original, copy) in taken {
         if original.exists() {
-            match (crate::hash::sha256_file(original), crate::hash::sha256_file(copy)) {
-                (Ok(a), Ok(b)) if a == b => {},
-                _ => failed.push(format!("{} differs from its backup; preserve both files for manual recovery", original.display())),
+            match (
+                crate::hash::sha256_file(original),
+                crate::hash::sha256_file(copy),
+            ) {
+                (Ok(a), Ok(b)) if a == b => {}
+                _ => failed.push(format!(
+                    "{} differs from its backup; preserve both files for manual recovery",
+                    original.display()
+                )),
             }
             continue;
         }
@@ -393,8 +472,14 @@ pub fn repair(options: &RepairOptions) -> Result<RepairReport> {
     let _production = crate::safety_io::operation_lock(&root)?;
     // Both locks first (the component contract): checks made before holding
     // the work folder's lock could be overtaken by another process's change.
-    let _operation = crate::work_root_guard::assert_independent_work_root_access(&work, "repair MariaDB's tablespaces")?;
-    crate::component_swap::ensure_no_other_update(&work, crate::component_swap::Component::TablespaceRepair)?;
+    let _operation = crate::work_root_guard::assert_independent_work_root_access(
+        &work,
+        "repair MariaDB's tablespaces",
+    )?;
+    crate::component_swap::ensure_no_other_update(
+        &work,
+        crate::component_swap::Component::TablespaceRepair,
+    )?;
     if let Some(open) = open_repair(&work)? {
         return Err(MigrateError::GateBlocked(format!(
             "an earlier tablespace repair stopped part-way ({:?}); recover it first (it puts back what it took out). Copies are in {}",
@@ -402,10 +487,15 @@ pub fn repair(options: &RepairOptions) -> Result<RepairReport> {
             open.backup_dir.display()
         )));
     }
-    crate::component_swap::ensure_no_full_upgrade_open_for(&work, "repairing MariaDB's tablespaces")?;
+    crate::component_swap::ensure_no_full_upgrade_open_for(
+        &work,
+        "repairing MariaDB's tablespaces",
+    )?;
     crate::install_registry::claim(&root, &work, crate::install_registry::Scope::Upgrade)?;
     if super::switch::load_journal(&work)?.is_some_and(|j| j.is_open()) {
-        return Err(MigrateError::GateBlocked("a MariaDB update is still open; finish it or roll it back first".into()));
+        return Err(MigrateError::GateBlocked(
+            "a MariaDB update is still open; finish it or roll it back first".into(),
+        ));
     }
 
     progress("Checking the files again");
@@ -414,21 +504,44 @@ pub fn repair(options: &RepairOptions) -> Result<RepairReport> {
         return Err(MigrateError::GateBlocked("The files or the server changed since you looked. Look at the files again, then repair.".into()));
     }
     if !plan.has_work() {
-        return Err(MigrateError::GateBlocked("There's nothing this repair can change here.".into()));
+        return Err(MigrateError::GateBlocked(
+            "There's nothing this repair can change here.".into(),
+        ));
     }
-    let control = super::switch::db_control(&root, options.typed_root, options.allow_production_writes, options.root_password)?;
+    let control = super::switch::db_control(
+        &root,
+        options.typed_root,
+        options.allow_production_writes,
+        options.root_password,
+    )?;
     let data = root.join("mysql").join("data");
-    let chosen: Vec<&PlannedFile> = plan.files.iter().filter(|f| matches!(f.action, Action::MoveOut | Action::Reimport)).collect();
-    let needed: u64 = chosen.iter().flat_map(|f| files_of(f, &data)).map(|rel| std::fs::metadata(data.join(rel)).map(|m| m.len()).unwrap_or(0)).sum();
+    let chosen: Vec<&PlannedFile> = plan
+        .files
+        .iter()
+        .filter(|f| matches!(f.action, Action::MoveOut | Action::Reimport))
+        .collect();
+    let needed: u64 = chosen
+        .iter()
+        .flat_map(|f| files_of(f, &data))
+        .map(|rel| {
+            std::fs::metadata(data.join(rel))
+                .map(|m| m.len())
+                .unwrap_or(0)
+        })
+        .sum();
     std::fs::create_dir_all(&work)?;
     if let Some(free) = crate::disk::free_space(&work) {
         if free < needed + FREE_SPACE_MARGIN {
-            return Err(MigrateError::GateBlocked(format!("the work folder's drive needs {needed} bytes free for the copies; {free} are free")));
+            return Err(MigrateError::GateBlocked(format!(
+                "the work folder's drive needs {needed} bytes free for the copies; {free} are free"
+            )));
         }
     }
 
     // 1. Copies, verified, before anything in the data folder changes.
-    let backup_dir = work.join(REPAIRS_DIR).join(Utc::now().format("%Y%m%d-%H%M%S").to_string());
+    let backup_dir = work
+        .join(REPAIRS_DIR)
+        .join(Utc::now().format("%Y%m%d-%H%M%S").to_string());
     progress("Copying the files to the work folder");
     let mut taken = Vec::new();
     for f in &chosen {
@@ -438,7 +551,10 @@ pub fn repair(options: &RepairOptions) -> Result<RepairReport> {
             taken.push((data.join(&rel), copy));
         }
     }
-    crate::safety_io::atomic_write(&backup_dir.join("plan.json"), &serde_json::to_vec_pretty(&plan)?)?;
+    crate::safety_io::atomic_write(
+        &backup_dir.join("plan.json"),
+        &serde_json::to_vec_pretty(&plan)?,
+    )?;
     // Journaled before anything in the data folder changes or MariaDB stops.
     let mut journal = RepairJournal {
         xampp_root: root.clone(),
@@ -455,7 +571,9 @@ pub fn repair(options: &RepairOptions) -> Result<RepairReport> {
     // 2. Out of the data folder. Re-importing needs a restart without the
     // files, which also clears InnoDB's in-memory "corrupted" mark.
     let copies = backup_dir.join("files");
-    let result = crate::jobs::uncancellable(|| move_out_and_restart(&work, &mut journal, control.as_ref(), &copies));
+    let result = crate::jobs::uncancellable(|| {
+        move_out_and_restart(&work, &mut journal, control.as_ref(), &copies)
+    });
     if let Err(e) = result {
         // Nothing changed for good when every file is back and MariaDB runs:
         // the record is closed. Otherwise it stays open for `recover`.
@@ -488,12 +606,27 @@ pub fn repair(options: &RepairOptions) -> Result<RepairReport> {
             },
             _ => (true, format!("Moved to {}.", backup_dir.join("files").join(&f.file).display())),
         };
-        outcomes.push(FileOutcome { file: f.file.clone(), table: f.table.clone(), action: f.action, done: outcome.0, detail: outcome.1 });
+        outcomes.push(FileOutcome {
+            file: f.file.clone(),
+            table: f.table.clone(),
+            action: f.action,
+            done: outcome.0,
+            detail: outcome.1,
+        });
     }
 
     progress("Checking the data folder again");
-    let report = RepairReport { restarted: plan.restart_needed, outcomes, remaining: clashes(&data), finished_at: Utc::now(), backup_dir: backup_dir.clone() };
-    crate::safety_io::atomic_write(&backup_dir.join("report.json"), &serde_json::to_vec_pretty(&report)?)?;
+    let report = RepairReport {
+        restarted: plan.restart_needed,
+        outcomes,
+        remaining: clashes(&data),
+        finished_at: Utc::now(),
+        backup_dir: backup_dir.clone(),
+    };
+    crate::safety_io::atomic_write(
+        &backup_dir.join("report.json"),
+        &serde_json::to_vec_pretty(&report)?,
+    )?;
     // A re-import can take the server down (IMPORT of a mismatched file), and
     // an undo can fail: then the repair stays open for `recover`.
     let running = control.running_state();
@@ -521,7 +654,12 @@ pub fn repair(options: &RepairOptions) -> Result<RepairReport> {
 
 /// Step 2 of the repair: stop (if a restart is needed), take the files out,
 /// start. Every failure puts the files back and says what state it left.
-fn move_out_and_restart(work: &Path, journal: &mut RepairJournal, control: &dyn super::control::DbControl, copies: &Path) -> Result<()> {
+fn move_out_and_restart(
+    work: &Path,
+    journal: &mut RepairJournal,
+    control: &dyn super::control::DbControl,
+    copies: &Path,
+) -> Result<()> {
     let restart = journal.restart_needed;
     if restart {
         progress("Stopping MariaDB");
@@ -530,20 +668,31 @@ fn move_out_and_restart(work: &Path, journal: &mut RepairJournal, control: &dyn 
             let running = matches!(control.running_state(), Ok(true)) || control.start().is_ok();
             return Err(MigrateError::GateBlocked(format!(
                 "MariaDB couldn't be stopped for the repair ({e}); no file was moved{}",
-                if running { " and MariaDB is running" } else { "; MariaDB may be stopped: start it from the XAMPP Control Panel or `sc start`" }
+                if running {
+                    " and MariaDB is running"
+                } else {
+                    "; MariaDB may be stopped: start it from the XAMPP Control Panel or `sc start`"
+                }
             )));
         }
     }
     let taken = journal.taken.clone();
     for (original, _) in &taken {
-        if let Err(e) = crate::component_swap::remove_file_with_retry(original, crate::component_swap::FILE_LOCK_TIMEOUT) {
+        if let Err(e) = crate::component_swap::remove_file_with_retry(
+            original,
+            crate::component_swap::FILE_LOCK_TIMEOUT,
+        ) {
             let failed = put_back(&taken);
             let running = !restart || (failed.is_empty() && control.start().is_ok());
             return Err(MigrateError::GateBlocked(format!(
                 "{} couldn't be moved ({e}); {}{}",
                 original.display(),
                 put_back_note(&failed, copies),
-                if running { "" } else { ". MariaDB is stopped: start it from the XAMPP Control Panel or `sc start` once the files are back" }
+                if running {
+                    ""
+                } else {
+                    ". MariaDB is stopped: start it from the XAMPP Control Panel or `sc start` once the files are back"
+                }
             )));
         }
     }
@@ -555,7 +704,11 @@ fn move_out_and_restart(work: &Path, journal: &mut RepairJournal, control: &dyn 
         return Err(MigrateError::GateBlocked(format!(
             "the repair record couldn't be updated ({e}); {}{}",
             put_back_note(&failed, copies),
-            if running { " and MariaDB is running" } else { ". MariaDB is stopped: start it from the XAMPP Control Panel or `sc start` once the files are back" }
+            if running {
+                " and MariaDB is running"
+            } else {
+                ". MariaDB is stopped: start it from the XAMPP Control Panel or `sc start` once the files are back"
+            }
         )));
     }
     if restart {
@@ -566,7 +719,11 @@ fn move_out_and_restart(work: &Path, journal: &mut RepairJournal, control: &dyn 
             return Err(MigrateError::GateBlocked(format!(
                 "MariaDB didn't start without the files ({e}); {}{}.",
                 put_back_note(&failed, copies),
-                if started_again { " and MariaDB is running again" } else { "; start MariaDB yourself" }
+                if started_again {
+                    " and MariaDB is running again"
+                } else {
+                    "; start MariaDB yourself"
+                }
             )));
         }
     }
@@ -584,24 +741,49 @@ pub struct RecoverReport {
 /// couldn't undo itself): before MariaDB ran without the files, puts every
 /// file back and starts it; after, only makes sure it runs, since re-imports
 /// may have used the files. Closes the record either way.
-pub fn recover(xampp_root: Option<&Path>, work_root: &Path, typed_root: &str, allow_production_writes: bool, root_password: Option<&str>) -> Result<RecoverReport> {
+pub fn recover(
+    xampp_root: Option<&Path>,
+    work_root: &Path,
+    typed_root: &str,
+    allow_production_writes: bool,
+    root_password: Option<&str>,
+) -> Result<RecoverReport> {
     let root = super::resolve_root(xampp_root)?;
     let work = std::path::absolute(work_root)?;
     crate::safety_io::separate(&root, &work)?;
     let _production = crate::safety_io::operation_lock(&root)?;
     let _work = crate::safety_io::operation_lock(&work)?;
-    let mut journal = open_repair(&work)?
-        .ok_or_else(|| MigrateError::GateBlocked("there's no interrupted tablespace repair to recover".into()))?;
+    let mut journal = open_repair(&work)?.ok_or_else(|| {
+        MigrateError::GateBlocked("there's no interrupted tablespace repair to recover".into())
+    })?;
     if crate::safety_io::normalized(&journal.xampp_root)? != crate::safety_io::normalized(&root)? {
-        return Err(MigrateError::GateBlocked(format!("the interrupted tablespace repair is for {}, not {}", journal.xampp_root.display(), root.display())));
+        return Err(MigrateError::GateBlocked(format!(
+            "the interrupted tablespace repair is for {}, not {}",
+            journal.xampp_root.display(),
+            root.display()
+        )));
     }
-    let control = super::switch::db_control(&root, typed_root, allow_production_writes, root_password)?;
+    let control =
+        super::switch::db_control(&root, typed_root, allow_production_writes, root_password)?;
     let data = root.join("mysql").join("data");
     let copies = journal.backup_dir.join("files");
     let retry = |file: &str| -> (bool, String, bool) {
         match quoted_table_of(file) {
-            Some(table) => reimport(&root, root_password, &table, &data.join(file), &copies.join(file)),
-            None => (false, format!("{file}'s table name can't be read safely; import it by hand from {}", copies.join(file).display()), false),
+            Some(table) => reimport(
+                &root,
+                root_password,
+                &table,
+                &data.join(file),
+                &copies.join(file),
+            ),
+            None => (
+                false,
+                format!(
+                    "{file}'s table name can't be read safely; import it by hand from {}",
+                    copies.join(file).display()
+                ),
+                false,
+            ),
         }
     };
     crate::jobs::uncancellable(|| recover_with(&work, &mut journal, control.as_ref(), &retry))
@@ -617,7 +799,12 @@ fn recover_with(
     let copies = journal.backup_dir.join("files");
     let mut put_back_files = Vec::new();
     if journal.step < RepairStep::Restarted {
-        let missing: Vec<PathBuf> = journal.taken.iter().filter(|(o, _)| !o.exists()).map(|(o, _)| o.clone()).collect();
+        let missing: Vec<PathBuf> = journal
+            .taken
+            .iter()
+            .filter(|(o, _)| !o.exists())
+            .map(|(o, _)| o.clone())
+            .collect();
         if !missing.is_empty() && control.running_state()? {
             // A re-import file only goes back with MariaDB stopped.
             progress("Stopping MariaDB");
@@ -625,7 +812,10 @@ fn recover_with(
         }
         let failed = put_back(&journal.taken);
         if !failed.is_empty() {
-            return Err(MigrateError::GateBlocked(format!("tablespace recovery: {}", put_back_note(&failed, &copies))));
+            return Err(MigrateError::GateBlocked(format!(
+                "tablespace recovery: {}",
+                put_back_note(&failed, &copies)
+            )));
         }
         put_back_files = missing;
     }
@@ -683,27 +873,64 @@ fn recover_with(
 /// A retry after a crash between DISCARD and IMPORT finds DISCARD refused
 /// and the file gone (DISCARD deletes it); it carries on from there.
 /// `t` is the quoted SQL table (`quoted_table_of`).
-fn reimport(root: &Path, password: Option<&str>, t: &str, target: &Path, copy: &Path) -> (bool, String, bool) {
-    let sql = |statement: &str| super::switch::sql(root, "mysql.exe", password, &["-N", "-B", "-e", &format!("SET SESSION foreign_key_checks = 0; {statement}")]);
+fn reimport(
+    root: &Path,
+    password: Option<&str>,
+    t: &str,
+    target: &Path,
+    copy: &Path,
+) -> (bool, String, bool) {
+    let sql = |statement: &str| {
+        super::switch::sql(
+            root,
+            "mysql.exe",
+            password,
+            &[
+                "-N",
+                "-B",
+                "-e",
+                &format!("SET SESSION foreign_key_checks = 0; {statement}"),
+            ],
+        )
+    };
     let kept = format!("The original file is kept at {}.", copy.display());
     if let Err(e) = sql(&format!("ALTER TABLE {t} DISCARD TABLESPACE")) {
         if target.exists() {
-            return (false, format!("The server wouldn't release the table: {e}. {kept}"), true);
+            return (
+                false,
+                format!("The server wouldn't release the table: {e}. {kept}"),
+                true,
+            );
         }
     }
-    if let Err(e) = crate::component_swap::copy_with_retry(copy, target, crate::component_swap::FILE_LOCK_TIMEOUT) {
+    if let Err(e) = crate::component_swap::copy_with_retry(
+        copy,
+        target,
+        crate::component_swap::FILE_LOCK_TIMEOUT,
+    ) {
         return (false, format!("The file couldn't be put back ({e}). The table is empty and unusable, as before. {kept}"), true);
     }
-    let checked = sql(&format!("ALTER TABLE {t} IMPORT TABLESPACE")).and_then(|_| sql(&format!("CHECK TABLE {t}")));
+    let checked = sql(&format!("ALTER TABLE {t} IMPORT TABLESPACE"))
+        .and_then(|_| sql(&format!("CHECK TABLE {t}")));
     match checked {
-        Ok(out) if check_passed(&out) => (true, "Imported under the server's ID; CHECK TABLE reports OK.".into(), true),
+        Ok(out) if check_passed(&out) => (
+            true,
+            "Imported under the server's ID; CHECK TABLE reports OK.".into(),
+            true,
+        ),
         failed => {
             let why = match failed {
-                Ok(out) => format!("CHECK TABLE reports: {}", out.lines().map(str::trim).collect::<Vec<_>>().join(" | ")),
+                Ok(out) => format!(
+                    "CHECK TABLE reports: {}",
+                    out.lines().map(str::trim).collect::<Vec<_>>().join(" | ")
+                ),
                 Err(e) => e.to_string(),
             };
             let undo = sql(&format!("ALTER TABLE {t} DISCARD TABLESPACE"));
-            let removed = match crate::component_swap::remove_file_with_retry(target, crate::component_swap::FILE_LOCK_TIMEOUT) {
+            let removed = match crate::component_swap::remove_file_with_retry(
+                target,
+                crate::component_swap::FILE_LOCK_TIMEOUT,
+            ) {
                 Err(e) if target.exists() => Err(e),
                 _ => Ok(()),
             };
@@ -721,9 +948,15 @@ fn reimport(root: &Path, password: Option<&str>, t: &str, target: &Path, copy: &
 
 /// `CHECK TABLE` output (`-N -B`): a `status OK` row and no `error` row.
 fn check_passed(out: &str) -> bool {
-    let rows: Vec<Vec<&str>> = out.lines().map(|l| l.split('\t').map(str::trim).collect()).collect();
-    let field = |row: &Vec<&str>, i: usize| row.get(i).copied().unwrap_or_default().to_ascii_lowercase();
-    rows.iter().any(|r| field(r, 2) == "status" && field(r, 3) == "ok") && !rows.iter().any(|r| field(r, 2) == "error")
+    let rows: Vec<Vec<&str>> = out
+        .lines()
+        .map(|l| l.split('\t').map(str::trim).collect())
+        .collect();
+    let field =
+        |row: &Vec<&str>, i: usize| row.get(i).copied().unwrap_or_default().to_ascii_lowercase();
+    rows.iter()
+        .any(|r| field(r, 2) == "status" && field(r, 3) == "ok")
+        && !rows.iter().any(|r| field(r, 2) == "error")
 }
 
 #[cfg(test)]
@@ -750,12 +983,19 @@ mod tests {
             self.running.set(false);
             Ok(())
         }
-        fn is_running(&self) -> bool { self.running.get() }
-        fn describe(&self) -> String { "fake".into() }
+        fn is_running(&self) -> bool {
+            self.running.get()
+        }
+        fn describe(&self) -> String {
+            "fake".into()
+        }
     }
 
     fn repair_fixture() -> (PathBuf, RepairJournal, FakeDb) {
-        let base = std::env::temp_dir().join(format!("xampp-tablespace-journal-{:016x}", rand::random::<u64>()));
+        let base = std::env::temp_dir().join(format!(
+            "xampp-tablespace-journal-{:016x}",
+            rand::random::<u64>()
+        ));
         let data = base.join("data/shop");
         let copies = base.join("work/repairs/files/shop");
         std::fs::create_dir_all(&data).unwrap();
@@ -771,7 +1011,15 @@ mod tests {
             updated_at: Utc::now(),
             pending_reimports: Vec::new(),
         };
-        (base, journal, FakeDb { running: true.into(), fail_start: 0.into(), events: Default::default() })
+        (
+            base,
+            journal,
+            FakeDb {
+                running: true.into(),
+                fail_start: 0.into(),
+                events: Default::default(),
+            },
+        )
     }
 
     fn no_retry(_: &str) -> (bool, String, bool) {
@@ -784,9 +1032,19 @@ mod tests {
         let work = base.join("work");
         // The journal can't be written: its path is a folder.
         std::fs::create_dir_all(work.join(JOURNAL_FILE)).unwrap();
-        let error = move_out_and_restart(&work, &mut journal, &db, &base.join("work/repairs/files")).unwrap_err().to_string();
-        assert!(error.contains("couldn't be updated") && error.contains("MariaDB is running"), "{error}");
-        assert_eq!(std::fs::read(&journal.taken[0].0).unwrap(), b"ibd bytes", "the file is back");
+        let error =
+            move_out_and_restart(&work, &mut journal, &db, &base.join("work/repairs/files"))
+                .unwrap_err()
+                .to_string();
+        assert!(
+            error.contains("couldn't be updated") && error.contains("MariaDB is running"),
+            "{error}"
+        );
+        assert_eq!(
+            std::fs::read(&journal.taken[0].0).unwrap(),
+            b"ibd bytes",
+            "the file is back"
+        );
         assert!(db.running.get());
         std::fs::remove_dir_all(base).unwrap();
     }
@@ -799,12 +1057,30 @@ mod tests {
         journal.pending_reimports = vec!["shop/orders.ibd".into()];
         journal.set(&work, RepairStep::Restarted).unwrap();
         let unresolved = |_: &str| (false, "taking it out again failed".to_string(), false);
-        let error = recover_with(&work, &mut journal, &db, &unresolved).err().unwrap().to_string();
-        assert!(error.contains("still aren't finished") && error.contains("shop/orders.ibd"), "{error}");
-        assert!(open_repair(&work).unwrap().is_some(), "the repair stays open");
-        let finished = |file: &str| { assert_eq!(file, "shop/orders.ibd"); (true, "Imported".to_string(), true) };
+        let error = recover_with(&work, &mut journal, &db, &unresolved)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(
+            error.contains("still aren't finished") && error.contains("shop/orders.ibd"),
+            "{error}"
+        );
+        assert!(
+            open_repair(&work).unwrap().is_some(),
+            "the repair stays open"
+        );
+        let finished = |file: &str| {
+            assert_eq!(file, "shop/orders.ibd");
+            (true, "Imported".to_string(), true)
+        };
         let report = recover_with(&work, &mut journal, &db, &finished).unwrap();
-        assert!(report.message.contains("Interrupted re-imports: shop/orders.ibd: Imported"), "{}", report.message);
+        assert!(
+            report
+                .message
+                .contains("Interrupted re-imports: shop/orders.ibd: Imported"),
+            "{}",
+            report.message
+        );
         assert!(open_repair(&work).unwrap().is_none());
         std::fs::remove_dir_all(base).unwrap();
     }
@@ -814,10 +1090,22 @@ mod tests {
         let (base, mut journal, db) = repair_fixture();
         let work = base.join("work");
         db.fail_start.set(1);
-        let error = move_out_and_restart(&work, &mut journal, &db, &base.join("work/repairs/files")).unwrap_err().to_string();
+        let error =
+            move_out_and_restart(&work, &mut journal, &db, &base.join("work/repairs/files"))
+                .unwrap_err()
+                .to_string();
         assert!(journal.taken[0].0.exists(), "the file is back");
-        assert!(db.running.get() && error.contains("everything was put back") && error.contains("running again"), "{error}");
-        assert_eq!(load_journal(&work).unwrap().unwrap().step, RepairStep::FilesOut, "journaled before the start");
+        assert!(
+            db.running.get()
+                && error.contains("everything was put back")
+                && error.contains("running again"),
+            "{error}"
+        );
+        assert_eq!(
+            load_journal(&work).unwrap().unwrap().step,
+            RepairStep::FilesOut,
+            "journaled before the start"
+        );
         std::fs::remove_dir_all(base).unwrap();
     }
 
@@ -829,13 +1117,21 @@ mod tests {
         std::fs::remove_file(&journal.taken[0].0).unwrap();
         db.running.set(false);
         journal.set(&work, RepairStep::FilesOut).unwrap();
-        assert!(crate::component_swap::ensure_no_other_update(&work, crate::component_swap::Component::Php).is_err(), "other updates wait");
+        assert!(
+            crate::component_swap::ensure_no_other_update(
+                &work,
+                crate::component_swap::Component::Php
+            )
+            .is_err(),
+            "other updates wait"
+        );
         let report = recover_with(&work, &mut journal, &db, &no_retry).unwrap();
         assert_eq!(report.put_back, [journal.taken[0].0.clone()]);
         assert_eq!(std::fs::read(&journal.taken[0].0).unwrap(), b"ibd bytes");
         assert!(db.running.get());
         assert!(open_repair(&work).unwrap().is_none());
-        crate::component_swap::ensure_no_other_update(&work, crate::component_swap::Component::Php).unwrap();
+        crate::component_swap::ensure_no_other_update(&work, crate::component_swap::Component::Php)
+            .unwrap();
         std::fs::remove_dir_all(base).unwrap();
     }
 
@@ -847,7 +1143,10 @@ mod tests {
         db.running.set(false);
         journal.set(&work, RepairStep::Restarted).unwrap();
         let report = recover_with(&work, &mut journal, &db, &no_retry).unwrap();
-        assert!(report.put_back.is_empty() && !journal.taken[0].0.exists(), "re-imports may have used it");
+        assert!(
+            report.put_back.is_empty() && !journal.taken[0].0.exists(),
+            "re-imports may have used it"
+        );
         assert_eq!(*db.events.borrow(), ["start"]);
         std::fs::remove_dir_all(base).unwrap();
     }
@@ -857,7 +1156,10 @@ mod tests {
         let (base, mut journal, db) = repair_fixture();
         std::fs::write(&journal.taken[0].0, b"partial").unwrap();
         db.running.set(false);
-        let error = recover_with(&base.join("work"), &mut journal, &db, &no_retry).err().unwrap().to_string();
+        let error = recover_with(&base.join("work"), &mut journal, &db, &no_retry)
+            .err()
+            .unwrap()
+            .to_string();
         assert!(error.contains("differs from its backup"), "{error}");
         assert!(!db.running.get());
         assert_eq!(journal.step, RepairStep::Copied);
@@ -870,7 +1172,11 @@ mod tests {
         let mut header = [0u8; 42];
         assert_eq!(space_id_from_header(&header), None);
         header[34..38].copy_from_slice(&7u32.to_be_bytes());
-        assert_eq!(space_id_from_header(&header), None, "page and space headers disagree");
+        assert_eq!(
+            space_id_from_header(&header),
+            None,
+            "page and space headers disagree"
+        );
         header[38..42].copy_from_slice(&7u32.to_be_bytes());
         assert_eq!(space_id_from_header(&header), Some(7));
     }
@@ -878,20 +1184,50 @@ mod tests {
     #[test]
     fn each_file_is_kept_moved_reimported_or_left_to_a_person() {
         let clashes = vec![
-            Clash { space_id: 5, files: vec![r"a11ybytes2017\bytes_options.ibd".into(), r"amm\assessments.ibd".into(), r"straydb\t.ibd".into()] },
-            Clash { space_id: 9, files: vec![r"shop\orders#P#p0.ibd".into(), r"shop\#sql-1a2b_3.ibd".into(), r"my@002ddb\t.ibd".into()] },
+            Clash {
+                space_id: 5,
+                files: vec![
+                    r"a11ybytes2017\bytes_options.ibd".into(),
+                    r"amm\assessments.ibd".into(),
+                    r"straydb\t.ibd".into(),
+                ],
+            },
+            Clash {
+                space_id: 9,
+                files: vec![
+                    r"shop\orders#P#p0.ibd".into(),
+                    r"shop\#sql-1a2b_3.ibd".into(),
+                    r"my@002ddb\t.ibd".into(),
+                ],
+            },
         ];
-        let dictionary: BTreeMap<String, u32> = [("a11ybytes2017/bytes_options", 5), ("amm/assessments", 6), ("shop/orders#p#p0", 7), ("my@002ddb/t", 11)]
-            .into_iter()
-            .map(|(n, s)| (n.to_owned(), s))
-            .collect();
+        let dictionary: BTreeMap<String, u32> = [
+            ("a11ybytes2017/bytes_options", 5),
+            ("amm/assessments", 6),
+            ("shop/orders#p#p0", 7),
+            ("my@002ddb/t", 11),
+        ]
+        .into_iter()
+        .map(|(n, s)| (n.to_owned(), s))
+        .collect();
         let plan = decide(&clashes, &dictionary, |_| 100);
-        let actions: Vec<(&str, Action, Option<&str>)> = plan.iter().map(|f| (f.file.as_str(), f.action, f.table.as_deref())).collect();
+        let actions: Vec<(&str, Action, Option<&str>)> = plan
+            .iter()
+            .map(|f| (f.file.as_str(), f.action, f.table.as_deref()))
+            .collect();
         assert_eq!(
             actions,
             [
-                (r"a11ybytes2017\bytes_options.ibd", Action::Keep, Some("a11ybytes2017.bytes_options")),
-                (r"amm\assessments.ibd", Action::Reimport, Some("amm.assessments")),
+                (
+                    r"a11ybytes2017\bytes_options.ibd",
+                    Action::Keep,
+                    Some("a11ybytes2017.bytes_options")
+                ),
+                (
+                    r"amm\assessments.ibd",
+                    Action::Reimport,
+                    Some("amm.assessments")
+                ),
                 (r"straydb\t.ibd", Action::MoveOut, Some("straydb.t")),
                 (r"shop\orders#P#p0.ibd", Action::Manual, None),
                 (r"shop\#sql-1a2b_3.ibd", Action::MoveOut, None),
@@ -899,20 +1235,39 @@ mod tests {
             ]
         );
         assert_eq!(plan[1].server_space_id, Some(6));
-        assert!(plan[1].reason.contains("expects ID 6"), "{}", plan[1].reason);
+        assert!(
+            plan[1].reason.contains("expects ID 6"),
+            "{}",
+            plan[1].reason
+        );
     }
 
     #[test]
     fn file_names_decode_to_sql_names_or_nothing() {
-        assert_eq!(sql_names("amm/assessments"), Some(("amm".into(), "assessments".into())));
-        assert_eq!(sql_names("my@002ddb/t@0020x"), Some(("my-db".into(), "t x".into())));
+        assert_eq!(
+            sql_names("amm/assessments"),
+            Some(("amm".into(), "assessments".into()))
+        );
+        assert_eq!(
+            sql_names("my@002ddb/t@0020x"),
+            Some(("my-db".into(), "t x".into()))
+        );
         assert_eq!(sql_names("shop/#sql-1a2b_3"), None);
         assert_eq!(sql_names("odd/@0g"), None);
         assert_eq!(sql_names("loose"), None);
-        assert_eq!(quoted_table_of(r"amm\assessments.ibd").as_deref(), Some("`amm`.`assessments`"));
+        assert_eq!(
+            quoted_table_of(r"amm\assessments.ibd").as_deref(),
+            Some("`amm`.`assessments`")
+        );
         // A dot in a name must not move the split: `my.db`.`t`, not `my`.`db.t`.
-        assert_eq!(quoted_table_of(r"my@002edb\t.ibd").as_deref(), Some("`my.db`.`t`"));
-        assert_eq!(quoted_table_of(r"s\a@002eb.ibd").as_deref(), Some("`s`.`a.b`"));
+        assert_eq!(
+            quoted_table_of(r"my@002edb\t.ibd").as_deref(),
+            Some("`my.db`.`t`")
+        );
+        assert_eq!(
+            quoted_table_of(r"s\a@002eb.ibd").as_deref(),
+            Some("`s`.`a.b`")
+        );
         assert_eq!(quoted_table_of(r"shop\#sql-1a2b_3.ibd"), None);
     }
 
@@ -926,24 +1281,59 @@ mod tests {
 
     #[test]
     fn an_unused_file_takes_its_frm_unless_another_engine_owns_it() {
-        let data = std::env::temp_dir().join(format!("xampp-tablespaces-{:016x}", rand::random::<u64>()));
-        for f in ["stray/t.ibd", "stray/t.frm", "mixed/m.ibd", "mixed/m.frm", "mixed/m.MYD"] {
+        let data =
+            std::env::temp_dir().join(format!("xampp-tablespaces-{:016x}", rand::random::<u64>()));
+        for f in [
+            "stray/t.ibd",
+            "stray/t.frm",
+            "mixed/m.ibd",
+            "mixed/m.frm",
+            "mixed/m.MYD",
+        ] {
             std::fs::create_dir_all(data.join(f).parent().unwrap()).unwrap();
             std::fs::write(data.join(f), "x").unwrap();
         }
-        let planned = |file: &str, action| PlannedFile { file: file.into(), space_id: 1, bytes: 1, table: None, server_space_id: None, action, reason: String::new() };
-        assert_eq!(files_of(&planned(r"stray\t.ibd", Action::MoveOut), &data), [r"stray\t.ibd", r"stray\t.frm"]);
-        assert_eq!(files_of(&planned(r"mixed\m.ibd", Action::MoveOut), &data), [r"mixed\m.ibd"]);
-        assert_eq!(files_of(&planned(r"stray\t.ibd", Action::Reimport), &data), [r"stray\t.ibd"]);
+        let planned = |file: &str, action| PlannedFile {
+            file: file.into(),
+            space_id: 1,
+            bytes: 1,
+            table: None,
+            server_space_id: None,
+            action,
+            reason: String::new(),
+        };
+        assert_eq!(
+            files_of(&planned(r"stray\t.ibd", Action::MoveOut), &data),
+            [r"stray\t.ibd", r"stray\t.frm"]
+        );
+        assert_eq!(
+            files_of(&planned(r"mixed\m.ibd", Action::MoveOut), &data),
+            [r"mixed\m.ibd"]
+        );
+        assert_eq!(
+            files_of(&planned(r"stray\t.ibd", Action::Reimport), &data),
+            [r"stray\t.ibd"]
+        );
         let _ = std::fs::remove_dir_all(&data);
     }
 
     #[test]
     fn another_components_open_journal_blocks_tablespace_repair_lock() {
-        let work = std::env::temp_dir().join(format!("xampp-tablespaces-lock-{:016x}", rand::random::<u64>()));
+        let work = std::env::temp_dir().join(format!(
+            "xampp-tablespaces-lock-{:016x}",
+            rand::random::<u64>()
+        ));
         std::fs::create_dir_all(&work).unwrap();
-        std::fs::write(work.join("php-update-journal.json"), br#"{"step":"copying"}"#).unwrap();
-        assert!(crate::component_swap::ensure_no_other_update(&work, crate::component_swap::Component::MariaDb).is_err());
+        std::fs::write(
+            work.join("php-update-journal.json"),
+            br#"{"step":"copying"}"#,
+        )
+        .unwrap();
+        assert!(crate::component_swap::ensure_no_other_update(
+            &work,
+            crate::component_swap::Component::MariaDb
+        )
+        .is_err());
         let _ = std::fs::remove_dir_all(&work);
     }
 }

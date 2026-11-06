@@ -122,8 +122,14 @@ fn finalize_never_deletes_a_retained_copy_whose_tmp_holds_the_operators_files() 
     std::fs::write(previous.join("tmp/twig/ab/cache.php"), "cache").unwrap();
     std::fs::create_dir_all(previous.join("tmp/save")).unwrap();
     std::fs::write(previous.join("tmp/save/shop-export.sql"), "user export").unwrap();
-    let refused = finalize(&f.root, &f.work, &f.root.to_string_lossy(), true, true).err().unwrap().to_string();
-    assert!(refused.contains("shop-export.sql") && refused.contains("nothing was deleted"), "{refused}");
+    let refused = finalize(&f.root, &f.work, &f.root.to_string_lossy(), true, true)
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(
+        refused.contains("shop-export.sql") && refused.contains("nothing was deleted"),
+        "{refused}"
+    );
     assert!(previous.join("tmp/save/shop-export.sql").is_file());
     assert!(journal_path(&f.work).exists(), "the update stays open");
     // Finalizing without deleting is still possible, and so is deleting once
@@ -193,12 +199,28 @@ fn an_edit_to_the_never_moved_live_folder_closes_recovery_instead_of_wedging_it(
     std::fs::rename(j.previous_dir(), f.root.join("phpMyAdmin")).unwrap();
     j.step = Step::IncomingReady;
     j.save(&f.work).unwrap();
-    std::fs::write(f.root.join("phpMyAdmin/themes-note.txt"), "edited meanwhile").unwrap();
+    std::fs::write(
+        f.root.join("phpMyAdmin/themes-note.txt"),
+        "edited meanwhile",
+    )
+    .unwrap();
     restore(&mut j, &f.work).unwrap();
     assert_eq!(j.step, Step::RolledBack);
-    assert!(j.message.as_deref().is_some_and(|m| m.contains("never replaced")), "{:?}", j.message);
-    assert_eq!(std::fs::read_to_string(f.root.join("phpMyAdmin/themes-note.txt")).unwrap(), "edited meanwhile");
-    assert!(!j.incoming_dir().exists(), "the prepared copy is cleaned up");
+    assert!(
+        j.message
+            .as_deref()
+            .is_some_and(|m| m.contains("never replaced")),
+        "{:?}",
+        j.message
+    );
+    assert_eq!(
+        std::fs::read_to_string(f.root.join("phpMyAdmin/themes-note.txt")).unwrap(),
+        "edited meanwhile"
+    );
+    assert!(
+        !j.incoming_dir().exists(),
+        "the prepared copy is cleaned up"
+    );
     // A live folder that is the new version still needs a person.
     let f = Fixture::new();
     let mut j = f.execute(false, true).journal;
@@ -300,27 +322,73 @@ fn a_real_windows_open_file_blocks_the_rename_until_retry_then_the_switch_succee
 
 #[test]
 fn an_unverifiable_endpoint_is_named_before_any_change() {
-    let message = unsupported_endpoint(&MigrateError::Other("login form not found".into())).to_string();
-    assert!(message.contains("login form not found") && message.contains("Nothing was changed"), "{message}");
-    assert!(message.contains("only on HTTPS") && message.contains("PmaAbsoluteUri"), "{message}");
+    let message =
+        unsupported_endpoint(&MigrateError::Other("login form not found".into())).to_string();
+    assert!(
+        message.contains("login form not found") && message.contains("Nothing was changed"),
+        "{message}"
+    );
+    assert!(
+        message.contains("only on HTTPS") && message.contains("PmaAbsoluteUri"),
+        "{message}"
+    );
 }
 #[test]
 fn a_failed_restore_keeps_its_cause_and_the_elevation_hint() {
-    let denied = restore_failed_reason("login failed", &MigrateError::Other("Access is denied. (os error 5)".into()));
-    assert!(denied.contains("login failed") && denied.contains("os error 5") && denied.contains("as administrator") && denied.contains("Recover"), "{denied}");
-    let other = restore_failed_reason("login failed", &MigrateError::GateBlocked("ambiguous live/failed phpMyAdmin folders".into()));
-    assert!(other.contains("ambiguous") && !other.contains("administrator"), "{other}");
+    let denied = restore_failed_reason(
+        "login failed",
+        &MigrateError::Other("Access is denied. (os error 5)".into()),
+    );
+    assert!(
+        denied.contains("login failed")
+            && denied.contains("os error 5")
+            && denied.contains("as administrator")
+            && denied.contains("Recover"),
+        "{denied}"
+    );
+    let other = restore_failed_reason(
+        "login failed",
+        &MigrateError::GateBlocked("ambiguous live/failed phpMyAdmin folders".into()),
+    );
+    assert!(
+        other.contains("ambiguous") && !other.contains("administrator"),
+        "{other}"
+    );
 }
 #[test]
 fn the_cookie_login_password_is_tried_before_any_change() {
-    let refused = cookie_login_ready(None, false, |_| panic!("no login without a password")).unwrap_err().to_string();
-    assert!(refused.contains("empty password") && refused.contains("nothing was changed"), "{refused}");
-    let refused = cookie_login_ready(Some(""), false, |_| panic!("an empty field is no password")).unwrap_err().to_string();
+    let refused = cookie_login_ready(None, false, |_| panic!("no login without a password"))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        refused.contains("empty password") && refused.contains("nothing was changed"),
+        "{refused}"
+    );
+    let refused = cookie_login_ready(Some(""), false, |_| panic!("an empty field is no password"))
+        .unwrap_err()
+        .to_string();
     assert!(refused.contains("empty password"), "{refused}");
-    let wrong = cookie_login_ready(Some("typo"), false, |_| Err(MigrateError::Other("Access denied for user 'root'@'localhost'".into()))).unwrap_err().to_string();
-    assert!(wrong.contains("didn't accept root") && wrong.contains("Access denied"), "{wrong}");
+    let wrong = cookie_login_ready(Some("typo"), false, |_| {
+        Err(MigrateError::Other(
+            "Access denied for user 'root'@'localhost'".into(),
+        ))
+    })
+    .unwrap_err()
+    .to_string();
+    assert!(
+        wrong.contains("didn't accept root") && wrong.contains("Access denied"),
+        "{wrong}"
+    );
     let tried = std::cell::Cell::new(None);
-    cookie_login_ready(Some("right"), false, |p| { tried.set(p.map(str::to_owned)); Ok(()) }).unwrap();
+    cookie_login_ready(Some("right"), false, |p| {
+        tried.set(p.map(str::to_owned));
+        Ok(())
+    })
+    .unwrap();
     assert_eq!(tried.take().as_deref(), Some("right"));
-    cookie_login_ready(None, true, |p| { assert!(p.is_none()); Ok(()) }).unwrap();
+    cookie_login_ready(None, true, |p| {
+        assert!(p.is_none());
+        Ok(())
+    })
+    .unwrap();
 }

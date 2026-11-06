@@ -21,7 +21,10 @@ pub struct ProductionAuthorization {
 }
 
 impl ProductionAuthorization {
-    pub fn by_confirmation(typed_production_path: &str, session: &CutoverWizardSession) -> Result<Self> {
+    pub fn by_confirmation(
+        typed_production_path: &str,
+        session: &CutoverWizardSession,
+    ) -> Result<Self> {
         Self::check_confirmation(
             typed_production_path,
             &session.production_root,
@@ -156,11 +159,15 @@ XAMPP_TOOLBOX_ALLOW_PRODUCTION_READS=1 before starting the app (settings checkbo
 /// Error for a production-writing action that isn't allowed, whichever
 /// opt-in path was expected.
 pub fn writes_blocked_error(action: &str) -> MigrateError {
-    MigrateError::GateBlocked(format!("{action} is disabled. {PRODUCTION_WRITES_ACCESS_HELP}"))
+    MigrateError::GateBlocked(format!(
+        "{action} is disabled. {PRODUCTION_WRITES_ACCESS_HELP}"
+    ))
 }
 
 pub fn reads_blocked_error(action: &str) -> MigrateError {
-    MigrateError::GateBlocked(format!("{action} is disabled. {PRODUCTION_READS_ACCESS_HELP}"))
+    MigrateError::GateBlocked(format!(
+        "{action} is disabled. {PRODUCTION_READS_ACCESS_HELP}"
+    ))
 }
 
 /// Production tree writes are disabled unless the user explicitly opts in
@@ -298,14 +305,22 @@ mod tests {
     #[test]
     fn authorization_requires_elevation() {
         let s = session(r"D:\xampp", r"D:\xampp-original");
-        let err = ProductionAuthorization::check_confirmation_for_test(r"D:\xampp", &s, false).unwrap_err();
+        let err = ProductionAuthorization::check_confirmation_for_test(r"D:\xampp", &s, false)
+            .unwrap_err();
         assert!(err.to_string().contains("administrator"), "{err}");
     }
 
     #[test]
     fn authorization_requires_the_exact_production_path() {
         let s = session(r"D:\xampp", r"D:\xampp-original");
-        for wrong in ["", "   ", r"D:\xampp2", r"C:\xampp", r"D:\xampp\htdocs", "yes"] {
+        for wrong in [
+            "",
+            "   ",
+            r"D:\xampp2",
+            r"C:\xampp",
+            r"D:\xampp\htdocs",
+            "yes",
+        ] {
             assert!(
                 ProductionAuthorization::check_confirmation_for_test(wrong, &s, true).is_err(),
                 "{wrong:?} must not authorize"
@@ -327,7 +342,8 @@ mod tests {
     #[test]
     fn authorization_still_covers_install_after_session_reset() {
         let s = session(r"D:\xampp", r"D:\xampp-original");
-        let auth = ProductionAuthorization::check_confirmation_for_test(r"D:\xampp", &s, true).unwrap();
+        let auth =
+            ProductionAuthorization::check_confirmation_for_test(r"D:\xampp", &s, true).unwrap();
         let mut reset = s.clone();
         reset.created_at = s.created_at + chrono::Duration::seconds(1);
         assert!(!auth.covers(&reset));
@@ -337,12 +353,16 @@ mod tests {
     #[test]
     fn authorization_only_covers_the_session_it_was_granted_for() {
         let s = session(r"D:\xampp", r"D:\xampp-original");
-        let auth = ProductionAuthorization::check_confirmation_for_test(r"D:\xampp", &s, true).unwrap();
+        let auth =
+            ProductionAuthorization::check_confirmation_for_test(r"D:\xampp", &s, true).unwrap();
         assert!(auth.covers(&s));
 
         let mut reset = s.clone();
         reset.created_at = s.created_at + chrono::Duration::seconds(1);
-        assert!(!auth.covers(&reset), "a reset session needs a fresh authorization");
+        assert!(
+            !auth.covers(&reset),
+            "a reset session needs a fresh authorization"
+        );
 
         let mut other_target = s.clone();
         other_target.production_root = PathBuf::from(r"E:\xampp");
