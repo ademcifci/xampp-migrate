@@ -2878,6 +2878,22 @@ async function testPhpUpdateStopsAndRecovery(browser) {
 
   page = await browser.newPage({ viewport: { width: 1000, height: 900 } });
   page.on("pageerror", (err) => console.log("  [pageerror]", err.message));
+  await withMockedTauri(page, phpUpdateMock, { launchJournal: "switched" });
+  await page.goto(BASE_URL, { waitUntil: "networkidle" });
+  await page.waitForFunction(() => {
+    const app = document.getElementById("php-app");
+    return app && !app.hidden;
+  }, { timeout: 10000 });
+  await page.waitForTimeout(300);
+  const reopenedLead = await page.textContent("#php-finish-lead");
+  check("reopened switch: check details unavailable, not claimed absent",
+    reopenedLead.includes("now runs PHP 8.2.35-1") &&
+    reopenedLead.includes("aren't available in this session") &&
+    !reopenedLead.includes("No page loaded"));
+  await page.close();
+
+  page = await browser.newPage({ viewport: { width: 1000, height: 900 } });
+  page.on("pageerror", (err) => console.log("  [pageerror]", err.message));
   await withMockedTauri(page, phpUpdateMock, { unreadable: true });
   await page.goto(BASE_URL, { waitUntil: "networkidle" });
   await page.waitForFunction(() => {
