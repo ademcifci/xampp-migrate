@@ -1,0 +1,4 @@
+IP-only CA accepted by Toolbox: Ok(())
+offline TLS verification of public DNS leaf: Ok(ServerCertVerified(()))
+rollback pending at fake stop: false
+after simulated interruption: fake stopped=true, pending=false

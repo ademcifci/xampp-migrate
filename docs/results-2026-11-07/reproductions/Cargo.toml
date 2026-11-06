@@ -1,0 +1,21 @@
+[package]
+name = "xampp-audit-reproductions-2026-11-07"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+# Standalone audit harnesses; do not add them to the application workspace.
+[workspace]
+
+[dependencies]
+xampp_toolbox = { package = "xampp-toolbox", path = "../../.." }
+rcgen = { version = "0.13", default-features = false, features = ["crypto", "pem", "ring"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+
+[[bin]]
+name = "shared-repro"
+path = "shared-repro.rs"
+
+[[bin]]
+name = "https-repro"
+path = "https-repro.rs"
