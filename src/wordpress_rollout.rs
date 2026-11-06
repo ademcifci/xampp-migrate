@@ -740,6 +740,7 @@ const PATH_DEFINES: [&str; 7] = [
 /// the site) a relative path without `..`. A value this can't read exactly
 /// (an expression) needs review by hand.
 fn confined_path_defines(content: &str, site_dir: &Path) -> Result<()> {
+    confined_abspath(content)?;
     for key in PATH_DEFINES {
         if !has_define(content, key) {
             continue;
@@ -769,6 +770,65 @@ fn confined_path_defines(content: &str, site_dir: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// `ABSPATH` is where WordPress loads its core (`wp-settings.php`) from, and
+/// the default content, plugin and mu-plugin folders follow it. It must
+/// follow the copied wp-config.php — WordPress's own `__DIR__ . '/'` (or the
+/// older `dirname(__FILE__) . '/'`, optionally with a subfolder) — or be left
+/// to wp-load.php. A fixed path (typically the live site's folder) would
+/// make the "isolated" test run the live site's code and plugins, and skip
+/// the copy's mail/HTTP guard (AP-A01); anything else needs review by hand.
+fn confined_abspath(content: &str) -> Result<()> {
+    for value in crate::wp_config::define_value_sources(content, "ABSPATH") {
+        if abspath_follows_the_config(&value) {
+            continue;
+        }
+        let fixed = plain_literal(&value);
+        return Err(MigrateError::GateBlocked(match fixed {
+            Some(path) => format!(
+                "wp-config.php sets ABSPATH to the fixed path {path:?}, so the test copy would run WordPress \
+                 (and its plugins) from there — usually the live site — instead of from the copy. Change it to \
+                 WordPress's default `__DIR__ . '/'`, or review this site by hand"
+            ),
+            None => format!(
+                "wp-config.php sets ABSPATH with an expression this can't check ({value}); the test copy could run \
+                 the live site's WordPress files. Review it by hand"
+            ),
+        }));
+    }
+    Ok(())
+}
+
+/// `__DIR__ . '/'` or `dirname(__FILE__) . '/'` (any case/spacing, either
+/// quote style, or `DIRECTORY_SEPARATOR`), optionally naming a subfolder
+/// such as `'/wordpress/'` — never one that climbs out with `..`.
+fn abspath_follows_the_config(value: &str) -> bool {
+    let compact: String = value.chars().filter(|c| !c.is_whitespace()).collect();
+    let lower = compact.to_ascii_lowercase();
+    let rest = if let Some(rest) = lower.strip_prefix("__dir__.") {
+        rest
+    } else if let Some(rest) = lower.strip_prefix("dirname(__file__).") {
+        rest
+    } else {
+        return false;
+    };
+    if rest == "directory_separator" {
+        return true;
+    }
+    // Take the literal from the original text so case is kept.
+    let Some(inner) = plain_literal(&compact[compact.len() - rest.len()..]) else {
+        return false;
+    };
+    inner.starts_with(['/', '\\']) && !inner.split(['/', '\\']).any(|part| part == "..")
+}
+
+/// The text of `value` when it is one plain quoted string — no other quote
+/// and no `$` interpolation inside — else `None`.
+fn plain_literal(value: &str) -> Option<String> {
+    let quote = value.chars().next().filter(|c| *c == '\'' || *c == '"')?;
+    let inner = value[1..].strip_suffix(quote)?;
+    (!inner.contains(['\'', '"', '$'])).then(|| inner.to_string())
 }
 
 fn staged_wp_config(work_root: &Path, staged_version: &str, site: &str) -> Result<PathBuf> {
@@ -994,6 +1054,92 @@ mod tests {
                 "left exactly as it was"
             );
         }
+        std::fs::remove_dir_all(work).unwrap();
+    }
+
+    /// AP-A01: ABSPATH must follow the copied wp-config.php.
+    #[test]
+    fn abspath_must_follow_the_copied_config() {
+        let site = Path::new(r"C:\work\staged\xampp-9.9.9\xampp\htdocs\shop");
+        // No ABSPATH at all: wp-load.php derives it from the copy.
+        confined_path_defines("<?php\nrequire_once ABSPATH . 'wp-settings.php';\n", site).unwrap();
+        for standard in [
+            // WordPress's current wp-config-sample.php.
+            "if ( ! defined( 'ABSPATH' ) ) {\n\tdefine( 'ABSPATH', __DIR__ . '/' );\n}",
+            // Older WordPress.
+            "if ( !defined('ABSPATH') )\n\tdefine('ABSPATH', dirname(__FILE__) . '/');",
+            "define(\"ABSPATH\", __DIR__ . \"/\");",
+            "define('ABSPATH', dirname( __FILE__ ) . DIRECTORY_SEPARATOR);",
+            "define('ABSPATH', __DIR__ . '/wordpress/');",
+            "define('ABSPATH', __DIR__ . '/'); // a comment",
+        ] {
+            let config = format!("<?php\n{standard}\nrequire_once ABSPATH . 'wp-settings.php';\n");
+            confined_path_defines(&config, site).unwrap_or_else(|e| panic!("{standard}: {e}"));
+        }
+
+        let fixed = "<?php\ndefine('ABSPATH', 'C:/sites/htdocs/shop/');\nrequire_once ABSPATH . 'wp-settings.php';\n";
+        let err = confined_path_defines(fixed, site).unwrap_err().to_string();
+        assert!(
+            err.contains("fixed path") && err.contains("C:/sites/htdocs/shop/"),
+            "{err}"
+        );
+        for refused in [
+            // On one line after the `defined()` check, not at a line start.
+            "if (!defined('ABSPATH')) define('ABSPATH', 'C:\\\\sites\\\\htdocs\\\\shop\\\\');",
+            // A second, later definition after a standard one.
+            "define('ABSPATH', __DIR__ . '/');\ndefine('ABSPATH', '/srv/shop/');",
+            "define('ABSPATH', __DIR__ . '/../live/');",
+            "define('ABSPATH', getenv('WP_ROOT'));",
+            "define('ABSPATH', $root . '/');",
+            "define('ABSPATH', __DIR__ . '/' . $sub);",
+            "define('ABSPATH', 'wordpress/');",
+        ] {
+            let config = format!("<?php\n{refused}\nrequire_once ABSPATH . 'wp-settings.php';\n");
+            let err = confined_path_defines(&config, site)
+                .expect_err(refused)
+                .to_string();
+            assert!(err.contains("ABSPATH"), "{refused}: {err}");
+        }
+        // A commented-out fixed define doesn't count.
+        confined_path_defines(
+            "<?php\n// define('ABSPATH', 'C:/sites/htdocs/shop/');\n/* define('ABSPATH', '/x/'); */\ndefine('ABSPATH', __DIR__ . '/');\n",
+            site,
+        )
+        .unwrap();
+    }
+
+    /// AP-A01: the rehearsal's guard step refuses a copy whose ABSPATH is a
+    /// fixed path, before it writes the guard or touches wp-config.php.
+    #[test]
+    fn a_fixed_abspath_stops_the_test_site_guard_before_any_write() {
+        let work = temp_work_root_with_empty_catalog("abspath");
+        std::fs::write(
+            work.join("wordpress-rollout-catalog.json"),
+            r#"{"sites":{"shop":{"database":"shopdb","mysql_user":"wp_shop"}}}"#,
+        )
+        .unwrap();
+        let site_dir = work.join("test-sites-pending").join("shop");
+        std::fs::create_dir_all(&site_dir).unwrap();
+        let live_folder = work.join("live-htdocs").join("shop");
+        let config = format!(
+            "<?php\ndefine('DB_NAME', 'shopdb');\ndefine('DB_USER', 'wp_shop');\ndefine('DB_HOST', '{TEST_DB_HOST}');\n\
+             define('ABSPATH', '{}/');\nrequire_once ABSPATH . 'wp-settings.php';\n",
+            live_folder.to_string_lossy().replace('\\', "/")
+        );
+        std::fs::write(site_dir.join("wp-config.php"), &config).unwrap();
+
+        let err = prepare_rollout_http(&work, "9.9.9", "shop", true)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("ABSPATH"), "{err}");
+        assert_eq!(
+            std::fs::read_to_string(site_dir.join("wp-config.php")).unwrap(),
+            config
+        );
+        assert!(
+            !site_dir.join("wp-content").exists(),
+            "no guard may be written"
+        );
         std::fs::remove_dir_all(work).unwrap();
     }
 

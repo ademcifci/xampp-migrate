@@ -505,3 +505,144 @@ fn the_database_password_is_never_written_to_the_run_file() {
     let raw = std::fs::read_to_string(run_path(&f.inputs.work_root)).unwrap();
     assert!(!raw.contains("hunter2"));
 }
+
+/// AP-A02: a fresh preparation ("Start over") must not reuse a pending test
+/// site whose wp-config.php an earlier run rewrote for its (now reset) test
+/// database. Copying the selected sites again restores the backup's config
+/// and drops the earlier run's generated files.
+#[test]
+fn assembling_test_sites_again_replaces_an_earlier_runs_rewritten_copy() {
+    use xampp_toolbox::autopilot::RealExecutor;
+
+    let mut f = fixture("reassemble");
+    f.inputs.wordpress_sites = vec!["shop".into()];
+    let work = f.inputs.work_root.clone();
+    let backup = work.join("backups").join("fixture-backup");
+    let original = "<?php\ndefine('DB_NAME', 'shopdb');\ndefine('DB_USER', 'root');\ndefine('DB_HOST', 'localhost');\n";
+    let source = backup.join("files").join("htdocs").join("shop");
+    std::fs::create_dir_all(&source).unwrap();
+    std::fs::write(source.join("wp-config.php"), original).unwrap();
+    std::fs::write(source.join("index.php"), "<?php // site\n").unwrap();
+    std::fs::create_dir_all(work.join("reports")).unwrap();
+
+    // What an earlier run's rehearsal left behind.
+    let pending = work.join("test-sites-pending").join("shop");
+    std::fs::create_dir_all(pending.join("wp-content").join("mu-plugins")).unwrap();
+    std::fs::write(
+        pending.join("wp-config.php"),
+        "<?php\ndefine('DB_NAME', 'shopdb');\ndefine('DB_USER', 'wp_shop');\ndefine('DB_PASSWORD', 'old-generated');\ndefine('DB_HOST', '127.0.0.1:3307');\n",
+    )
+    .unwrap();
+    std::fs::write(
+        pending
+            .join("wp-content")
+            .join("mu-plugins")
+            .join("xampp-isolated-http-guard.php"),
+        "<?php // old guard\n",
+    )
+    .unwrap();
+
+    let mut run = AutopilotRun::new(f.inputs.clone());
+    for record in &mut run.tasks {
+        if record.task == PrepareTask::BackupFiles {
+            record.status = TaskStatus::Done;
+            record.output = serde_json::json!({ "backup_dir": backup });
+        }
+    }
+    let result = RealExecutor
+        .execute(PrepareTask::AssembleTestSites, &run, &Secrets::default())
+        .unwrap();
+    assert!(!result.blocked, "{}: {}", result.message, result.output);
+    assert_eq!(result.output["assembled"], serde_json::json!(["shop"]));
+    assert_eq!(
+        std::fs::read_to_string(pending.join("wp-config.php")).unwrap(),
+        original
+    );
+    assert!(pending.join("index.php").is_file());
+    assert!(
+        !pending
+            .join("wp-content/mu-plugins/xampp-isolated-http-guard.php")
+            .exists(),
+        "the earlier run's generated guard must not survive a fresh copy"
+    );
+}
+
+fn copy_tree(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_tree(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), &target).unwrap();
+        }
+    }
+}
+
+/// Every file under `root` with its contents, for "nothing changed" checks.
+fn snapshot(root: &std::path::Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut files = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                stack.push(path);
+            } else {
+                files.push((
+                    path.strip_prefix(root).unwrap().to_path_buf(),
+                    std::fs::read(&path).unwrap(),
+                ));
+            }
+        }
+    }
+    files.sort();
+    files
+}
+
+/// AP-A03: a run copied from work folder A into B names A as its work
+/// folder. Acting on it from B must refuse before anything runs, leaving
+/// both folders exactly as they were.
+#[test]
+fn a_run_copied_to_another_work_folder_is_refused_and_neither_folder_changes() {
+    let f = fixture("copied-run");
+    let exec = FakeExecutor::default();
+    *exec.fail_once.borrow_mut() = Some(PrepareTask::VerifyBackup);
+    start_prepare_with(f.inputs.clone(), &secrets(), &exec).unwrap_err();
+    exec.take_calls();
+
+    let a = f.inputs.work_root.clone();
+    let b = f.root.join("work-copy");
+    copy_tree(&a, &b);
+    let before_a = snapshot(&a);
+    let before_b = snapshot(&b);
+
+    let err = resume_prepare_with(&b, &secrets(), &exec).unwrap_err();
+    let message = err.to_string();
+    assert!(
+        message.contains("belongs to the work folder")
+            && message.contains(&a.display().to_string()),
+        "{message}"
+    );
+    let err = start_test_site_with(&b, &exec).unwrap_err();
+    assert!(
+        err.to_string().contains("belongs to the work folder"),
+        "{err}"
+    );
+    let err = continue_after_tests_with(&b, &secrets(), &exec).unwrap_err();
+    assert!(
+        err.to_string().contains("belongs to the work folder"),
+        "{err}"
+    );
+
+    assert!(exec.take_calls().is_empty(), "no task may run");
+    assert_eq!(*exec.site_starts.borrow(), 0);
+    assert_eq!(*exec.site_stops.borrow(), 0);
+    assert_eq!(snapshot(&a), before_a, "the original work folder changed");
+    assert_eq!(snapshot(&b), before_b, "the selected work folder changed");
+
+    // The original folder, however it's spelled, still resumes.
+    let outcome = resume_prepare_with(&a.join("."), &secrets(), &exec).unwrap();
+    assert_eq!(outcome, PrepareOutcome::ReadyForReview);
+}

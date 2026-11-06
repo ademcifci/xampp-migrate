@@ -33,6 +33,60 @@ pub fn wp_define(source: &str, name: &str) -> Option<WpDefineMatch> {
         })
 }
 
+/// The raw value text (after the name's comma, up to the closing
+/// parenthesis, with any comments blanked) of every active `define('NAME', ...)` call — wherever it
+/// sits in the code, not only at the start of a line, so a one-line
+/// `if (!defined('NAME')) define('NAME', ...);` counts too. Commented-out
+/// calls are ignored. Used to vet constants whose *every* definition
+/// matters, whatever form its value takes.
+pub fn define_value_sources(source: &str, name: &str) -> Vec<String> {
+    let pattern = format!(
+        "(?i)\\bdefine\\s*\\(\\s*['\"]{}['\"]\\s*,",
+        regex::escape(name)
+    );
+    let Ok(re) = Regex::new(&pattern) else {
+        return Vec::new();
+    };
+    let masked = without_comments(source);
+    let bytes = masked.as_bytes();
+    let mut values = Vec::new();
+    for found in re.find_iter(&masked) {
+        let start = found.end();
+        let mut depth = 0usize;
+        let mut quote: Option<u8> = None;
+        let mut i = start;
+        let mut end = None;
+        while i < bytes.len() {
+            let b = bytes[i];
+            if let Some(q) = quote {
+                if b == b'\\' {
+                    i += 2;
+                    continue;
+                }
+                if b == q {
+                    quote = None;
+                }
+            } else {
+                match b {
+                    b'\'' | b'"' => quote = Some(b),
+                    b'(' => depth += 1,
+                    b')' if depth == 0 => {
+                        end = Some(i);
+                        break;
+                    }
+                    b')' => depth -= 1,
+                    _ => {}
+                }
+            }
+            i += 1;
+        }
+        // An unterminated call still counts: its text runs to the end.
+        let end = end.unwrap_or(bytes.len());
+        values.push(masked[start..end].trim().to_string());
+    }
+    values
+}
+
 /// `source` with the text of PHP comments (`//`, `#`, `/* */`) replaced by
 /// spaces byte for byte, so offsets still match `source`. Strings are kept.
 fn without_comments(source: &str) -> String {
