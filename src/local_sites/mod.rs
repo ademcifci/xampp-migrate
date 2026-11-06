@@ -114,6 +114,27 @@ fn folder_under_htdocs(root: &Path, folder: &Path) -> Result<bool> {
     crate::services::path_is_strictly_under_root(folder, &root.join("htdocs"))
 }
 
+/// `child` is strictly below `parent` as written, without following links.
+/// A path with `..` in it never counts.
+fn lexically_under(child: &Path, parent: &Path) -> bool {
+    let parts = |p: &Path| -> Option<Vec<String>> {
+        let absolute = std::path::absolute(p).ok()?;
+        let mut out = Vec::new();
+        for c in absolute.components() {
+            match c {
+                std::path::Component::CurDir => {}
+                std::path::Component::ParentDir => return None,
+                other => out.push(other.as_os_str().to_string_lossy().to_lowercase()),
+            }
+        }
+        Some(out)
+    };
+    match (parts(child), parts(parent)) {
+        (Some(c), Some(p)) => c.len() > p.len() && c.starts_with(&p),
+        _ => false,
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct SiteStatus {
     #[serde(flatten)]
@@ -389,6 +410,25 @@ pub fn check(
     } else {
         match folder_under_htdocs(&root, folder) {
             Ok(true) => {}
+            // A junction or link under htdocs to a project kept elsewhere
+            // (HTTPS #10): supported when the target isn't one of XAMPP's
+            // own folders or the work folder. Apache serves it to this
+            // computer only, as any folder outside htdocs.
+            Ok(false) if lexically_under(folder, &root.join("htdocs")) => {
+                if let Some(reason) = protected_folder_reason(&root, work_root, folder) {
+                    add(Level::Blocker, reason);
+                } else {
+                    let target = crate::safety_io::normalized(folder).map(|p| p.display().to_string()).unwrap_or_default();
+                    add(
+                        Level::Warning,
+                        format!(
+                            "{} is a link to {target}. Apache serves that folder's files for this name, to this computer \
+                             only. Moving or retargeting the link changes what the site serves.",
+                            folder.display()
+                        ),
+                    );
+                }
+            }
             Ok(false) if allow_outside_htdocs => {
                 if let Some(reason) = protected_folder_reason(&root, work_root, folder) {
                     add(Level::Blocker, reason);
@@ -913,6 +953,48 @@ mod tests {
         assert!(https.iter().any(|m| m.contains("can take it")), "{https:?}");
         std::fs::write(root.join("apache/conf/extra/httpd-ssl.conf"), "Listen 443\n<VirtualHost _default_:443>\nServerName www.example.com:443\nSSLEngine on\n</VirtualHost>\n").unwrap();
         assert!(named("shop.test", true).is_empty(), "{:?}", named("shop.test", true));
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_junction_under_htdocs_to_a_project_elsewhere_is_supported_but_not_to_xampps_folders() {
+        let base = std::env::temp_dir().join(format!("xampp-sites-junction-{:016x}", rand::random::<u64>()));
+        let root = base.join("xampp");
+        let work = base.join("work");
+        for dir in ["apache/conf/extra", "mysql/data", "php", "htdocs"] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        std::fs::create_dir_all(base.join("projects/shop")).unwrap();
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::write(root.join("apache/conf/httpd.conf"), "Listen 80\n").unwrap();
+        let hosts = base.join("hosts");
+        std::fs::write(&hosts, "127.0.0.1 localhost\n").unwrap();
+        let junction = |link: &str, target: &Path| {
+            let made = crate::platform::command("cmd.exe")
+                .args(["/c", "mklink", "/J"])
+                .arg(root.join("htdocs").join(link).display().to_string().replace('/', "\\"))
+                .arg(target.display().to_string().replace('/', "\\"))
+                .output()
+                .unwrap();
+            assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+        };
+        junction("shop", &base.join("projects/shop"));
+        junction("data", &root.join("mysql/data"));
+        let findings = |link: &str| {
+            check(Some(&root), &work, "shop.test", &root.join("htdocs").join(link), false, Some(&hosts), false).unwrap().findings
+        };
+        let shop = findings("shop");
+        assert!(!shop.iter().any(|f| matches!(f.level, Level::Blocker)), "{:?}", shop.iter().map(|f| &f.message).collect::<Vec<_>>());
+        assert!(shop.iter().any(|f| matches!(f.level, Level::Warning) && f.message.contains("is a link to")));
+        let data = findings("data");
+        assert!(data.iter().any(|f| matches!(f.level, Level::Blocker) && f.message.contains("can't be a site")));
+        assert!(!lexically_under(&root.join("htdocs/../php"), &root.join("htdocs")));
+        // Junctions are removed without touching their targets.
+        for link in ["shop", "data"] {
+            std::fs::remove_dir(root.join("htdocs").join(link)).unwrap();
+        }
+        assert!(base.join("projects/shop").is_dir() && root.join("mysql/data").is_dir());
         std::fs::remove_dir_all(base).unwrap();
     }
 
