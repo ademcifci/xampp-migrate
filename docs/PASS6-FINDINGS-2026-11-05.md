@@ -28,9 +28,15 @@ The earlier 82-finding count covered only the six initially available reports. R
 | 08 / AP | Automatic full upgrade | 12 | 0 | 1 | 11 |
 | 09 / BAK | Backup/staging/recovery copy | 16 | 0 | 0 | 16 |
 | 10 / ENT | Entry points | 9 | 1 | 3 | 5 |
-| **Total** | | **141** | **30** | **17** | **94** |
+| **Total (before 2026-11-06)** | | **141** | **30** | **17** | **94** |
 
 **111 findings remain partial or open, plus release qualification.** Passing local tests is not a production-readiness clearance.
+
+## 2026-11-06: must-address packages implemented
+
+All 61 must-address report IDs from the [launch gate](PRODUCTION-LAUNCH-GATE.md) are now implemented for launch scope, with local regression tests recorded per commit in the [progress document](PASS6-FIX-PROGRESS-2026-11-05.md). The counts become **91 implemented, 8 partial, 42 open** (141 total). The 9 must-address IDs that were partial (MDB F10, PREP F10, PREP F15, WIZ F2, WIZ F10, AP #4, ENT F1–F3) moved to implemented; the remaining partial IDs are PHP F1, F11, F12, MDB F5, STO S2, S3, S10, S11. Open IDs are now the L and D dispositions only. The per-report table and inventory below record the earlier state and are kept for history.
+
+Residual subparts deliberately left to the L/D contracts or VM work: HTTPS #4 refuses a stopped or pending Apache instead of preserving it through a change; AP #6 follows HTTP redirects to local HTTPS but doesn't probe HTTPS-only sites directly; PMA F9 a/b/d (GUI port picker, status reasons, forward resume) and AP #10 wording beyond (a)–(d) stay L/D; ENT F2's registry-wide launch discovery stays optional under the enforced fixed-folder flow; WIZ F2/F10, MDB F10 and PREP F10 needed no further code, only qualification. None of this is VM-qualified; the release qualification checklist still applies in full.
 
 ## Complete ID inventory
 

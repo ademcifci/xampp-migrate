@@ -4,7 +4,7 @@ Source: all ten reviewer reports in [results-2026-11-05](results-2026-11-05), or
 
 All ten implementation batches are committed and pushed on `fix/independent-review-seven-issues`, through `dac83d1`. **The audit is not closed and the app is not release-qualified.** No real XAMPP installation, database, service, hosts file or trusted-root store was changed. Tests use disposable fixtures and the existing private test certificate store.
 
-**Current backlog: 141 numbered findings — 30 implemented, 17 partial, 94 open.** The former 82-finding tally covered only the original six reports. The four newly available reports add 59 findings. STO S3 is conservatively partial; AP #4 is partly covered by the shared wizard pre-stop checks. There are 111 partial/open report IDs, with overlaps; this is not a count of unique defects or a time estimate. This documentation reconciliation adds no implementation batch.
+**Current backlog: 141 numbered findings — 91 implemented, 8 partial, 42 open** (after the 2026-11-06 must-address work; previously 30/17/94). The former 82-finding tally covered only the original six reports. The four newly available reports add 59 findings. STO S3 is conservatively partial; AP #4 is partly covered by the shared wizard pre-stop checks. There are 111 partial/open report IDs, with overlaps; this is not a count of unique defects or a time estimate. This documentation reconciliation adds no implementation batch.
 
 **Launch scope differs from backlog closure.** The [recommended production launch gate](PRODUCTION-LAUNCH-GATE.md) groups 61 unresolved report IDs into eight must-address work packages, assigns 32 to enforced/qualified limited support and defers 18 residual improvements. The local trusted-admin use case allows narrower compatibility and manual recovery contracts; it does not waive data preservation, correct targets, recoverability, exposed secrets or truthful outcomes. These are release-triage recommendations, not implemented guards or closed findings. All current shipped modes are assumed unless an explicit scope cut is adopted and enforced.
 
@@ -215,6 +215,18 @@ Work on the [launch gate](PRODUCTION-LAUNCH-GATE.md)'s M packages, one commit pe
 | M7 | AP #10d | `58c4278` | Upgrade/Recover/Keep/Finalize carry the shown run's id and refuse a different run. | `commands_act_only_on_the_run_the_page_shows` |
 | M7 | AP #11 | `dda89f8` | The site listing only previews the catalog; preparation writes it under its locks. | `previewing_the_catalog_writes_nothing` |
 | M7 | Job reservation | `f39c3d7` | Synchronous shared-state changes run with the job slot reserved; the preparation saves its inputs inside its job's reservation. | `a_reserved_job_slot_blocks_other_work_and_is_released_after` |
+| M8 | PREP F7, AP #6 | `3a8ac61` | Probes record a redirect's target and, for a local target, that page's status (self-signed certificates accepted). A 2xx must stay 2xx; a redirect must keep its target, and a local page it led to that loaded must still load. Older baselines compare by status class. | `a_redirect_only_passes_when_it_still_goes_to_a_page_that_loads`, `redirect_targets_resolve_and_only_this_machine_is_followed`, updated `no_regression_when_everything_still_works_or_was_already_broken` |
+| M8 | AP #7, PREP F15 (probes) | `d39bfc5` | Saving probe URLs refuses a damaged `health-probes.json` instead of replacing it. | `saving_urls_never_replaces_a_damaged_probe_file` |
+| M8 | PREP F15 (services) | `24cc3bd` | MariaDB/Apache service start/stop fail at once with sc.exe's reason (a disabled service is named); already-in-state and mid-transition defer to the wait. | `a_refused_service_request_says_why_at_once` |
+| M8 | PHP F3, F4 | `f25013f` | The PHP switch report says whether the website version was checked and how many pages were compared, and the finish page states only those; a failed Apache stop during rollback is reported with a later rename failure; the finish page says when Apache is stopped. | `only_pages_that_loaded_count_as_compared` |
+| M8 | MDB F7 | `ad90634` | Every MariaDB rollback failure ends with whether MariaDB is running, stopped or unknown. | `a_failed_rollback_says_whether_mariadb_is_running` |
+| M8 | WIZ F16 | `5649255` | Complete requires the new install in place (a rehearsal shows it as a dry run) and is confirmed in the app. | `complete_needs_the_new_install_in_place` |
+| M8 | PMA F6 | `70b5410` | phpMyAdmin config line comments end at `?>`, as in PHP, so `// x ?> <?php require ...` is refused. | `a_closing_tag_ends_a_line_comment_as_in_php` |
+| M8 | PMA F9c | `8150bb5` | The CLI switch exits with the switch's reason; rollback records `restored_health_verified` and exits 2 when unverified. | CLI wiring; journal field |
+| M8 | AP #10a, #10b | `865e08d` | The launch prompt skips finalized runs; a failed reload after an error is reported instead of "running in another window". | UI smoke run |
+| M8 | BAK F13 | `444f344`, `a178432` | See M2. | See M2 |
+
+Final local gate after M8 (`scripts/check.ps1 -IncludeUiSmoke`): passed. 746 workspace tests passed (670 xampp-toolbox library tests), 11 opt-in tests ignored; all-target Clippy with warnings denied, UI typecheck/build, packaging regression, protocol scenarios and all 684 UI smoke assertions passed.
 
 Behavior changes to note for operators: Local HTTPS/domains changes now require Apache to be running with a passing config first; the recovery copy may refuse without elevation when an unidentifiable MariaDB process runs; the CLI wizard needs `--xampp-root` and, for live steps, `--confirm-root`. Backups taken before this change don't qualify for staging or a full upgrade (take a new one); a database-only backup never becomes latest. A full upgrade refuses when production changed after Assembly preview (rerun it), and the automatic upgrade refuses content it would leave behind.
 
@@ -222,7 +234,7 @@ Behavior changes to note for operators: Local HTTPS/domains changes now require 
 
 All ten report scopes are present. The complete ID/status inventory is in the [reconciled ledger](PASS6-FINDINGS-2026-11-05.md); this queue groups related work without dropping the original report IDs.
 
-**M1–M7 code work is done (table above); VM qualification remains.** Next: M8 verification and outcome reporting.
+**All eight must-address packages (61 report IDs) are implemented for launch scope (table above); the launch gate's VM qualification remains.** Residual subparts deliberately left to the L/D contracts or VM work: HTTPS #4 refuses a stopped or pending Apache instead of preserving it through a change; AP #6 follows HTTP redirects to local HTTPS but doesn't probe HTTPS-only sites directly; PMA F9 a/b/d (GUI port picker, status reasons, forward resume) and AP #10 wording beyond (a)–(d) stay L/D; ENT F2's registry-wide launch discovery stays optional under the enforced fixed-folder flow; WIZ F2/F10, MDB F10 and PREP F10 needed no further code, only qualification.
 
 New-report priority work, before the older reporting queue:
 
