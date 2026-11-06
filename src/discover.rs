@@ -387,7 +387,21 @@ pub fn list_databases_with_password(root: &Path, password: Option<&str>) -> Resu
 /// it rebuilds itself (`information_schema`, `performance_schema`, `sys`).
 /// `mysql` (accounts and grants), `phpmyadmin` and `test` are included.
 pub fn list_backup_databases_with_password(root: &Path, password: Option<&str>) -> Result<Vec<String>> {
-    Ok(list_server_databases_with_password(root, password)?
+    backup_databases_from(list_server_databases_with_password(root, password)?)
+}
+
+/// A running server always has the `mysql` schema (accounts and grants). A
+/// list without it is not the whole server, and a backup made from it would
+/// claim completeness while holding no database data.
+fn backup_databases_from(listed: Vec<String>) -> Result<Vec<String>> {
+    if !listed.iter().any(|s| s.eq_ignore_ascii_case("mysql")) {
+        return Err(MigrateError::GateBlocked(
+            "the database server didn't list its `mysql` schema (accounts and grants), so the list of databases \
+             to back up can't be trusted; nothing was backed up"
+                .into(),
+        ));
+    }
+    Ok(listed
         .into_iter()
         .filter(|s| !["information_schema", "performance_schema", "sys"].contains(&s.to_ascii_lowercase().as_str()))
         .collect())
@@ -396,6 +410,15 @@ pub fn list_backup_databases_with_password(root: &Path, password: Option<&str>) 
 fn list_server_databases_with_password(root: &Path, password: Option<&str>) -> Result<Vec<String>> {
     let mysql = root.join("mysql").join("bin").join("mysql.exe");
     if !mysql.is_file() {
+        // No MariaDB in this install at all: genuinely no databases. A
+        // MariaDB folder without its client (quarantined, or a broken
+        // earlier swap) is not "no databases": its data would go unexported.
+        if root.join("mysql").exists() {
+            return Err(MigrateError::ToolMissing(format!(
+                "{} (the MariaDB folder is there, so its databases can't be listed)",
+                mysql.display()
+            )));
+        }
         return Ok(Vec::new());
     }
 
@@ -552,6 +575,30 @@ pub fn wp_site_root_relative(htdocs: &Path, top_folder: &str) -> Option<PathBuf>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Audit 2026-11-06: an empty or partial listing must not become a
+    /// "complete" backup holding no database data.
+    #[test]
+    fn a_backup_listing_without_the_mysql_schema_is_refused() {
+        assert!(backup_databases_from(Vec::new()).is_err());
+        assert!(backup_databases_from(vec!["shop".into()]).is_err());
+        assert_eq!(
+            backup_databases_from(vec!["information_schema".into(), "MySQL".into(), "shop".into(), "sys".into()]).unwrap(),
+            ["MySQL", "shop"]
+        );
+    }
+
+    #[test]
+    fn a_mariadb_folder_without_its_client_is_an_error_not_an_empty_list() {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let root = std::env::temp_dir().join(format!("xampp-toolbox-no-client-{nanos}"));
+        std::fs::create_dir_all(&root).unwrap();
+        assert!(list_server_databases_with_password(&root, None).unwrap().is_empty(), "no MariaDB at all: no databases");
+        std::fs::create_dir_all(root.join("mysql").join("data").join("shop")).unwrap();
+        let err = list_server_databases_with_password(&root, None).unwrap_err().to_string();
+        assert!(err.contains("mysql.exe"), "{err}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn system_database_filter_excludes_sys_case_insensitively() {

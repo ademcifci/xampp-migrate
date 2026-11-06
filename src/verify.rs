@@ -176,6 +176,15 @@ pub fn verify_backup(backup_dir: &Path) -> VerifyReport {
             errors.push(format!(
                 "backup manifest contains no database export records (database discovery failed: {err})"
             ));
+        } else if manifest.scope == crate::manifest::BackupScope::AllDatabases {
+            // A whole-server backup always exports at least `mysql`
+            // (accounts and grants); none at all means the listing was
+            // empty, not that the server was.
+            errors.push(
+                "backup set out to export every database but holds no database exports (not even the `mysql` \
+                 accounts and grants); create a fresh backup"
+                    .into(),
+            );
         }
         // Else: database discovery succeeded and genuinely found none — not a failure,
         // consistent with BackupManifest::summary_label()'s "NO DATABASE EXPORTS" state.
@@ -204,7 +213,11 @@ pub fn verify_backup(backup_dir: &Path) -> VerifyReport {
         "COMPLETE BACKUP VERIFIED"
     };
 
-    let integrity_ok = file_copy_ok != Some(false) && manifest.install_snapshot.database_discovery_error.is_none() && manifest.databases.iter().filter(|r| r.success)
+    // Not a partial backup that "allow partial" may accept: it holds no
+    // database data at all.
+    let no_exports_for_all_databases =
+        manifest.databases.is_empty() && manifest.scope == crate::manifest::BackupScope::AllDatabases;
+    let integrity_ok = file_copy_ok != Some(false) && !no_exports_for_all_databases && manifest.install_snapshot.database_discovery_error.is_none() && manifest.databases.iter().filter(|r| r.success)
         .all(|r| database_checks.iter().any(|check| check.name == r.name && check.ok));
     VerifyReport {
         backup_dir: backup_dir.display().to_string(),
@@ -326,6 +339,46 @@ mod tests {
         assert_eq!(report.file_copy_ok, Some(false));
         assert!(!report.integrity_ok || !report.errors.is_empty());
         assert!(report.errors.iter().any(|e| e.contains("wasn't readable")), "{:?}", report.errors);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Audit 2026-11-06: mysql.exe missing → empty listing → a full backup
+    /// with no exports was reported "COMPLETE BACKUP VERIFIED" and
+    /// `usable_for_full_upgrade`, even with partial backups allowed.
+    #[test]
+    fn a_whole_server_backup_without_any_database_export_fails_verification() {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("xampp-toolbox-verify-empty-{nanos}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let root = PathBuf::from(r"C:\fake-xampp");
+        let manifest = BackupManifest {
+            schema_version: BackupManifest::SCHEMA_VERSION,
+            created_at: Utc::now(),
+            xampp_root: root.clone(),
+            install_snapshot: XamppInstall {
+                root: root.clone(),
+                apache: None,
+                mysql: None,
+                php: None,
+                htdocs: root.join("htdocs"),
+                services: Vec::new(),
+                detected_databases: Vec::new(),
+                database_discovery_error: None,
+            },
+            databases: Vec::new(),
+            excluded_databases: Vec::new(),
+            file_copy: None,
+            notes: Vec::new(),
+            scope: crate::manifest::BackupScope::AllDatabases,
+        };
+        manifest.save(&dir).unwrap();
+
+        let report = verify_backup(&dir);
+        assert_ne!(report.summary, "COMPLETE BACKUP VERIFIED");
+        assert!(!report.integrity_ok, "{report:?}");
+        assert!(!report.usable_for_full_upgrade(true), "allowing partial backups must not accept an empty one");
+        assert!(report.errors.iter().any(|e| e.contains("no database exports")), "{:?}", report.errors);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

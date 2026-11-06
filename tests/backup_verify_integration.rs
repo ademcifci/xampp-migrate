@@ -1,10 +1,10 @@
 //! `backup` -> `verify` round trip against a fake XAMPP install directory
 //! (just the directory shape `discover::is_probable_xampp` checks for, no
 //! real Apache/MySQL/PHP binaries) so neither a live XAMPP install nor a
-//! reachable MariaDB server is required. `list_databases` and
-//! `list_xampp_services` both degrade gracefully (empty list) when the
-//! binaries they'd otherwise shell out to aren't present, so this never
-//! attempts a real DB connection or touches any real Windows service.
+//! reachable MariaDB server is required. Without MariaDB's client a full
+//! backup is refused (it couldn't list the databases); named databases skip
+//! the listing, so the file copy can still be exercised. This never attempts
+//! a real DB connection or touches any real Windows service.
 
 use std::path::PathBuf;
 
@@ -31,35 +31,33 @@ fn fake_xampp_root(dir_tag: &str) -> PathBuf {
     root
 }
 
+/// Audit 2026-11-06: with mysql\bin\mysql.exe missing (quarantined, or a
+/// broken earlier swap) this used to produce an empty backup reported as
+/// "COMPLETE BACKUP VERIFIED", with mysql\data left out of the file copy.
 #[test]
-fn backup_then_verify_round_trips_with_no_databases_and_no_file_copy() {
-    let xampp_root = fake_xampp_root("backup-no-copy-xampp");
-    let work_root = temp_dir("backup-no-copy-work");
+fn a_full_backup_is_refused_when_mariadbs_client_is_missing() {
+    for skip_file_copy in [true, false] {
+        let xampp_root = fake_xampp_root("backup-no-client-xampp");
+        let work_root = temp_dir("backup-no-client-work");
+        std::fs::create_dir_all(xampp_root.join("mysql/data/shop")).unwrap();
 
-    let (backup_dir, manifest) = run_backup(BackupOptions {
-        xampp_root: Some(xampp_root.clone()),
-        work_root: work_root.clone(),
-        databases: vec![],
-        exclude_databases: vec![],
-        skip_file_copy: true,
-        db_password: None,
-        allow_partial_exports: false,
-    })
-    .expect("backup against a fake install with no reachable DB should still succeed");
+        let err = run_backup(BackupOptions {
+            xampp_root: Some(xampp_root.clone()),
+            work_root: work_root.clone(),
+            databases: vec![],
+            exclude_databases: vec![],
+            skip_file_copy,
+            db_password: None,
+            allow_partial_exports: true,
+        })
+        .expect_err("no database list, no backup")
+        .to_string();
+        assert!(err.contains("mysql.exe"), "{err}");
+        assert_eq!(latest_backup_dir(&work_root).expect("no ambiguity"), None, "nothing became the latest backup");
 
-    assert!(manifest.databases.is_empty());
-    assert!(manifest.file_copy.is_none());
-
-    // A database-only backup is never "latest": staging and a full upgrade
-    // need the file copy too.
-    assert_eq!(latest_backup_dir(&work_root).expect("no ambiguity"), None);
-    let report = verify_backup(&backup_dir);
-    assert_eq!(report.summary, "DATABASES-ONLY BACKUP VERIFIED (no file copy)", "{:?}", report.errors);
-    assert!(report.errors.is_empty() && report.integrity_ok);
-    assert!(!report.full_install && !report.usable_for_full_upgrade(false));
-
-    let _ = std::fs::remove_dir_all(&xampp_root);
-    let _ = std::fs::remove_dir_all(&work_root);
+        let _ = std::fs::remove_dir_all(&xampp_root);
+        let _ = std::fs::remove_dir_all(&work_root);
+    }
 }
 
 #[test]
@@ -67,29 +65,29 @@ fn backup_then_verify_round_trips_with_real_robocopy_file_copy() {
     let xampp_root = fake_xampp_root("backup-with-copy-xampp");
     let work_root = temp_dir("backup-with-copy-work");
 
-    let manifest = run_backup(BackupOptions {
+    // A named database skips the server listing; its export then fails
+    // (no mysqldump here), which the backup must record, not hide.
+    let (backup_dir, manifest) = run_backup(BackupOptions {
         xampp_root: Some(xampp_root.clone()),
         work_root: work_root.clone(),
-        databases: vec![],
+        databases: vec!["shop".into()],
         exclude_databases: vec![],
         skip_file_copy: false,
         db_password: None,
-        allow_partial_exports: false,
+        allow_partial_exports: true,
     })
-    .expect("backup with file copy against a fake install should succeed")
-    .1;
+    .expect("backup with file copy against a fake install should succeed");
 
     let file_copy = manifest.file_copy.as_ref().expect("file copy should have run");
     assert_eq!(file_copy.tool, "robocopy");
-
-    let backup_dir = latest_backup_dir(&work_root)
-        .expect("backup dir should exist")
-        .expect("backup dir should exist");
+    assert!(manifest.databases.len() == 1 && !manifest.databases[0].success, "{:?}", manifest.databases);
     assert!(backup_dir.join("files").join("htdocs").join("index.php").is_file());
+    assert_eq!(latest_backup_dir(&work_root).expect("no ambiguity"), None, "selected databases are never the latest full backup");
 
     let report = verify_backup(&backup_dir);
-    assert_eq!(report.summary, "COMPLETE BACKUP VERIFIED", "{:?}", report.errors);
-    assert_eq!(report.file_copy_ok, Some(true));
+    assert_eq!(report.file_copy_ok, Some(true), "{:?}", report.errors);
+    assert_ne!(report.summary, "COMPLETE BACKUP VERIFIED");
+    assert!(!report.usable_for_full_upgrade(true));
 
     let _ = std::fs::remove_dir_all(&xampp_root);
     let _ = std::fs::remove_dir_all(&work_root);
