@@ -288,6 +288,27 @@ fn https_port_of(root: &Path) -> Result<Option<u16>> {
 
 /// Reads only.
 pub fn status(xampp_root: Option<&Path>, work_root: &Path) -> HttpsStatus {
+    let mut status = work_status(work_root);
+    let root = match resolve_root(xampp_root) {
+        Ok(r) => r,
+        Err(e) => {
+            status.error = Some(e.to_string());
+            return status;
+        }
+    };
+    install_status(status, &root, work_root)
+}
+
+/// What the work folder alone says, when the install can't be used (moved,
+/// removed, or no longer selected): enough for a pending trust cleanup,
+/// which needs no install. `reason` says why the install is missing.
+pub fn status_without_install(work_root: &Path, reason: String) -> HttpsStatus {
+    let mut status = work_status(work_root);
+    status.error = Some(reason);
+    status
+}
+
+fn work_status(work_root: &Path) -> HttpsStatus {
     let state = load_state(work_root);
     let mut status = HttpsStatus {
         xampp_root: None,
@@ -318,13 +339,11 @@ pub fn status(xampp_root: Option<&Path>, work_root: &Path) -> HttpsStatus {
             Err(e) => status.trust_check_error = Some(e.to_string()),
         }
     }
-    let root = match resolve_root(xampp_root) {
-        Ok(r) => r,
-        Err(e) => {
-            status.error = Some(e.to_string());
-            return status;
-        }
-    };
+    status
+}
+
+fn install_status(mut status: HttpsStatus, root: &Path, work_root: &Path) -> HttpsStatus {
+    let root = root.to_path_buf();
     status.test_instance = InstanceApache::for_root(&root).is_some();
     status.blockers = blockers(&root);
     let vhosts = match https_port_of(&root).and_then(|port| Ok((port, all_vhosts(&root)?))) {
