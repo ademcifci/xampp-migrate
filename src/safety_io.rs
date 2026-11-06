@@ -260,6 +260,23 @@ struct NativeLock {
     file: Option<std::fs::File>,
 }
 
+/// A lock created by an elevated process can't be opened by a standard one
+/// (error 5). That means an administrator copy of the app or CLI is working on
+/// the folder, so name that instead of the raw "Access is denied".
+fn lock_open_error(root: &Path, error: io::Error) -> io::Error {
+    if error.raw_os_error() == Some(5) {
+        return io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!(
+                "{} is in use by XAMPP Toolbox running as administrator (another window or a command prompt); \
+                 wait for it to finish or close it, or run this as administrator too",
+                root.display()
+            ),
+        );
+    }
+    error
+}
+
 pub fn operation_lock(root: &Path) -> io::Result<OperationGuard> {
     use sha2::{Digest, Sha256};
     let identity = normalized(root)?;
@@ -283,7 +300,7 @@ pub fn operation_lock(root: &Path) -> io::Result<OperationGuard> {
         // handle is owned here and closed either on failure or guard drop.
         let handle = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
         if handle.is_null() {
-            return Err(io::Error::last_os_error());
+            return Err(lock_open_error(root, io::Error::last_os_error()));
         }
         let status = unsafe { WaitForSingleObject(handle, 0) };
         if status != WAIT_OBJECT_0 && status != WAIT_ABANDONED {
@@ -352,6 +369,14 @@ impl Drop for NativeLock {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_lock_held_by_an_elevated_process_is_named_not_raw() {
+        let named = lock_open_error(Path::new(r"D:\xampp"), io::Error::from_raw_os_error(5)).to_string();
+        assert!(named.contains("running as administrator") && named.contains(r"D:\xampp"), "{named}");
+        let other = lock_open_error(Path::new(r"D:\xampp"), io::Error::from_raw_os_error(2));
+        assert_eq!(other.raw_os_error(), Some(2));
+    }
+
     use super::*;
 
     #[test]
