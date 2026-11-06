@@ -153,7 +153,23 @@ pub struct HttpsStatus {
     /// Set when `state` records a certificate for this install that Apache no
     /// longer uses (a full upgrade or its rollback replaced the config).
     pub out_of_date: Option<String>,
+    /// Set when this app's certificate expires within 30 days or has expired.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expiry_warning: Option<String>,
     pub configuration_recovery_pending: bool,
+}
+
+/// Browsers refuse a certificate the day it expires, with nothing in
+/// XAMPP saying why. Warn a month ahead (HTTPS #17). Renewing makes a new
+/// one-off authority (its key is never kept), so Windows asks to trust it.
+pub(crate) fn expiry_warning(not_after: DateTime<Utc>, now: DateTime<Utc>) -> Option<String> {
+    let day = not_after.format("%Y-%m-%d");
+    let renew = "Set up HTTPS again below to renew it; Windows then asks you to trust the new certificate.";
+    if not_after <= now {
+        return Some(format!("This certificate expired on {day}, so browsers refuse it. {renew}"));
+    }
+    let days = (not_after - now).num_days();
+    (days < 30).then(|| format!("This certificate expires on {day} (in {} day{}). {renew}", days.max(1), if days.max(1) == 1 { "" } else { "s" }))
 }
 
 pub(crate) fn resolve_root(xampp_root: Option<&Path>) -> Result<PathBuf> {
@@ -238,8 +254,14 @@ pub fn status(xampp_root: Option<&Path>, work_root: &Path) -> HttpsStatus {
         trust_check_error: None,
         state,
         out_of_date: None,
+        expiry_warning: None,
         configuration_recovery_pending: crate::local_config::pending(work_root),
     };
+    status.expiry_warning = status
+        .state
+        .as_ref()
+        .filter(|s| !s.removal_pending)
+        .and_then(|s| expiry_warning(s.not_after, Utc::now()));
     if let Some(st) = status.state.clone().as_ref() {
         match st.authority().and_then(|der| store::contains(st.scope, store::ROOT_STORE, &der)) {
             Ok(trusted) => status.trusted_now = trusted,
@@ -1196,6 +1218,16 @@ pub fn remove(xampp_root: Option<&Path>, work_root: &Path, allow_production_writ
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_certificate_close_to_expiry_or_expired_is_pointed_out() {
+        let now = Utc::now();
+        assert!(expiry_warning(now + chrono::Duration::days(200), now).is_none());
+        let soon = expiry_warning(now + chrono::Duration::days(10) + chrono::Duration::hours(1), now).unwrap();
+        assert!(soon.contains("in 10 days") && soon.contains("renew"), "{soon}");
+        let expired = expiry_warning(now - chrono::Duration::days(1), now).unwrap();
+        assert!(expired.contains("expired") && expired.contains("browsers refuse it"), "{expired}");
+    }
+
     use super::*;
 
     #[test]

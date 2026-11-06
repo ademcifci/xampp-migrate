@@ -2930,6 +2930,7 @@ async function httpsMock(cmd, args, state) {
         ],
         state: state.state ?? null,
         trusted_now: !!state.state?.trusted,
+        expiry_warning: state.expiryWarning ?? null,
       };
     case "https_recover_configuration":
       state.configurationPending = false;
@@ -3316,7 +3317,7 @@ async function testLocalConfigurationRecovery(browser) {
     await page.close();
   }
   const page = await browser.newPage({ viewport: { width: 1000, height: 900 } });
-  await withMockedTauri(page, httpsMock, { elevated: true, failRemovalOnce: true, state: {
+  await withMockedTauri(page, httpsMock, { elevated: true, failRemovalOnce: true, expiryWarning: "This certificate expires on 2027-12-01 (in 12 days). Set up HTTPS again below to renew it.", state: {
     xampp_root: "D:\\xampp", names: ["localhost"], scope: "current_user", trusted: true,
     https_port: 443, not_after: "2027-12-01T00:00:00Z", applied_at: "2026-11-02T00:00:00Z",
   }});
@@ -3324,6 +3325,7 @@ async function testLocalConfigurationRecovery(browser) {
   await page.waitForTimeout(300);
   await page.click("#mode-https");
   await page.waitForTimeout(300);
+  check("a certificate close to expiry is pointed out", await page.isVisible("#https-expiry") && (await page.textContent("#https-expiry")).includes("renew"));
   await page.click("#https-remove");
   await page.waitForTimeout(200);
   await page.fill("#https-confirm-path", "D:\\xampp");

@@ -53,6 +53,7 @@ export type HttpsStatus = {
   trusted_now: boolean;
   trust_check_error?: string | null;
   out_of_date?: string | null;
+  expiry_warning?: string | null;
   configuration_recovery_pending?: boolean;
 };
 
@@ -332,6 +333,8 @@ export function initHttps(host: HttpsHost): Https {
       button("https-trust-current").hidden = !!st.removal_pending || (s.trusted_now && !st.retired_authorities?.length);
       $("https-out-of-date").textContent = s.out_of_date ?? "";
       $("https-out-of-date").hidden = !s.out_of_date;
+      $("https-expiry").textContent = s.expiry_warning ?? "";
+      $("https-expiry").hidden = !s.expiry_warning;
     }
 
     const list = $("https-vhosts");
