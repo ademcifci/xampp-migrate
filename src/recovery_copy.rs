@@ -373,7 +373,26 @@ fn same_path(a: &Path, b: &Path) -> bool {
 fn check_source(from: &Path, work: &Path, production: Option<&Path>) -> Result<()> {
     check_source_layout(from, work, production)?;
     check_source_stopped(from)?;
-    check_source_datadir(&source_ini_text(from)?, from, production)
+    check_source_datadir(&source_ini_text(from)?, from, production)?;
+    check_data_confined(from)
+}
+
+/// Every table must live inside `<root>\mysql\data`. An `.isl` pointer
+/// (DATA DIRECTORY), a `.sym` database link or a linked folder keeps files
+/// elsewhere; a copy carries only the pointer, so a server started on the
+/// copy would open, and could write to, the original files. Checked before
+/// copying and again before every start of an existing copy.
+fn check_data_confined(xampp_root: &Path) -> Result<()> {
+    let Some(problem) = crate::mariadb_update::inventory::external_tablespace_blocker(xampp_root)
+    else {
+        return Ok(());
+    };
+    // Its first sentence says what was found; the rest is about upgrades.
+    let found = problem.split_once(". ").map_or(problem.as_str(), |(f, _)| f);
+    Err(MigrateError::GateBlocked(format!(
+        "{found}. A recovery copy would still use those files where they are, not copies of them, so it isn't \
+         made or started; recover by hand (docs/OPERATOR.md)"
+    )))
 }
 
 fn check_source_layout(from: &Path, work: &Path, production: Option<&Path>) -> Result<()> {
@@ -665,6 +684,7 @@ fn running(work: &Path, port: u16) -> Result<Option<u32>> {
 }
 
 fn launch(work: &Path, port: u16) -> Result<u32> {
+    check_data_confined(&root(work))?;
     check_generated_ini(&std::fs::read_to_string(ini(work))?, &root(work))?;
     crate::ports::assert_ports_free(&[port]).map_err(MigrateError::GateBlocked)?;
     crate::jobs::report_progress(&format!("Starting the recovery copy on 127.0.0.1:{port}"));
@@ -1046,6 +1066,62 @@ mod tests {
         assert_eq!(file_stem("shop"), "shop");
         assert_eq!(file_stem("a/b:c?"), "a_b_c_");
         assert_eq!(file_stem("..."), "database");
+    }
+
+    #[test]
+    fn tables_kept_outside_the_data_folder_are_never_copied_or_started() {
+        let base =
+            std::env::temp_dir().join(format!("xampp-recovery-isl-{:016x}", rand::random::<u64>()));
+        let from = base.join("xampp-displaced-promoted-1");
+        let work = base.join("work");
+        let external = base.join("db-tables").join("shop").join("orders.ibd");
+        std::fs::create_dir_all(from.join("mysql/bin")).unwrap();
+        std::fs::create_dir_all(from.join("mysql/data/shop")).unwrap();
+        std::fs::create_dir_all(external.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::write(from.join("mysql/bin/mysqld.exe"), b"").unwrap();
+        // A conventional data folder: its my.ini datadir passes.
+        std::fs::write(from.join("mysql/bin/my.ini"), "[mysqld]\ndatadir=\"data\"\n").unwrap();
+        std::fs::write(from.join("mysql/data/shop/customers.ibd"), b"inside").unwrap();
+        check_source(&from, &work, None).unwrap();
+        std::fs::write(&external, b"original external tablespace").unwrap();
+        std::fs::write(
+            from.join("mysql/data/shop/orders.isl"),
+            fwd(&external).as_bytes(),
+        )
+        .unwrap();
+        let refused = check_source(&from, &work, None).unwrap_err().to_string();
+        assert!(
+            refused.contains("orders.isl") && refused.contains("isn't made or started"),
+            "{refused}"
+        );
+        assert!(!refused.contains("upgrade"), "{refused}");
+        let refused = start(
+            &StartOptions {
+                work_root: &work,
+                from: Some(&from),
+                production_root: None,
+                port: DEFAULT_PORT,
+            },
+            None,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(refused.contains("orders.isl"), "{refused}");
+        assert!(!root(&work).exists(), "nothing was copied");
+
+        // A copy made before this check, already in the work folder.
+        let copied = root(&work).join("mysql/data/shop");
+        std::fs::create_dir_all(&copied).unwrap();
+        std::fs::write(copied.join("orders.isl"), fwd(&external).as_bytes()).unwrap();
+        let refused = launch(&work, DEFAULT_PORT).unwrap_err().to_string();
+        assert!(refused.contains("orders.isl"), "{refused}");
+        assert!(!identity_path(&work).exists(), "no server was started");
+        assert_eq!(
+            std::fs::read(&external).unwrap(),
+            b"original external tablespace"
+        );
+        std::fs::remove_dir_all(base).unwrap();
     }
 
     #[test]
