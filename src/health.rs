@@ -312,6 +312,9 @@ pub fn save_extra_health_urls(work_root: &Path, urls: &[String]) -> Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
+    // Merging into a file that can't be read would drop its probes (and
+    // their Host headers and body checks) for good.
+    require_readable_probe_file(work_root)?;
     let existing = load_health_probe_specs(work_root);
     let mut probes = Vec::new();
     for u in urls.iter().map(|u| u.trim()).filter(|u| !u.is_empty()) {
@@ -604,6 +607,17 @@ mod bounded_tests {
         assert!(is_local_target(&reqwest::Url::parse("https://shop.test/").unwrap(), &probe));
         assert!(is_local_target(&reqwest::Url::parse("https://localhost/").unwrap(), &probe));
         assert!(!is_local_target(&reqwest::Url::parse("https://accounts.example.com/").unwrap(), &probe));
+    }
+
+    #[test]
+    fn saving_urls_never_replaces_a_damaged_probe_file() {
+        let work = std::env::temp_dir().join(format!("xampp-health-save-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir_all(work.join("cutover-wizard")).unwrap();
+        let damaged = br#"{"probes":[{"url":"http://127.0.0.1/shop/","host_header":"shop.test""#;
+        std::fs::write(health_probes_path(&work), damaged).unwrap();
+        assert!(save_extra_health_urls(&work, &["http://127.0.0.1/blog/".into()]).is_err());
+        assert_eq!(std::fs::read(health_probes_path(&work)).unwrap(), damaged, "left as it was");
+        std::fs::remove_dir_all(work).unwrap();
     }
 
     #[test]
