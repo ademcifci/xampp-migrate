@@ -388,6 +388,7 @@ fn unsafe_inputs_are_rejected_before_anything_runs() {
     assert!(validate_inputs(&other_drive).unwrap_err().to_string().contains("same drive"));
 
     // The version names a folder that is deleted and recreated.
+    std::fs::remove_dir_all(&f.inputs.rollback_root).unwrap();
     for version in [r"..\..\xampp", "9.9.9", "8.2.12/../x"] {
         let mut bad = f.inputs.clone();
         bad.staged_version = version.into();
