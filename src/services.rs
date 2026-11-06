@@ -314,8 +314,34 @@ fn extract_image_path(sc_qc: &str) -> String {
 /// not whether the service actually got there, so callers must poll this
 /// instead of trusting `Command::status()` alone.
 fn state_matches(sc_query_output: &str, want_running: bool) -> bool {
-    let target = if want_running { "RUNNING" } else { "STOPPED" };
-    sc_query_output.to_uppercase().contains(target)
+    let target = if want_running {
+        SERVICE_RUNNING
+    } else {
+        SERVICE_STOPPED
+    };
+    sc_state_code(sc_query_output) == Some(target)
+}
+
+// SCM `dwCurrentState` values, as `sc query` prints them in its STATE field.
+const SERVICE_STOPPED: u32 = 1;
+const SERVICE_START_PENDING: u32 = 2;
+const SERVICE_STOP_PENDING: u32 = 3;
+const SERVICE_RUNNING: u32 = 4;
+
+/// The numeric code of the single `STATE : <n> <NAME>` line in `sc query`
+/// output. Only that field counts: a service name that happens to contain
+/// RUNNING, STOPPED or PENDING says nothing about the service's state. A
+/// missing, unparseable or repeated STATE field gives None.
+fn sc_state_code(sc_query_output: &str) -> Option<u32> {
+    let mut codes = sc_query_output.lines().filter_map(|line| {
+        let (key, value) = line.split_once(':')?;
+        if !key.trim().eq_ignore_ascii_case("STATE") {
+            return None;
+        }
+        Some(value.split_whitespace().next()?.parse::<u32>().ok())
+    });
+    let code = codes.next()??;
+    codes.next().is_none().then_some(code)
 }
 
 /// RUNNING or STOPPED now. Anything else (pending, paused, unreadable) is
@@ -330,16 +356,9 @@ pub fn service_running(name: &str) -> Result<bool> {
 }
 
 fn service_running_from(sc_query_output: &str) -> Option<bool> {
-    let upper = sc_query_output.to_uppercase();
-    if upper.contains("PENDING") || upper.contains("PAUSED") {
-        return None;
-    }
-    match (
-        state_matches(sc_query_output, true),
-        state_matches(sc_query_output, false),
-    ) {
-        (true, false) => Some(true),
-        (false, true) => Some(false),
+    match sc_state_code(sc_query_output)? {
+        SERVICE_RUNNING => Some(true),
+        SERVICE_STOPPED => Some(false),
         _ => None,
     }
 }
@@ -347,11 +366,11 @@ fn service_running_from(sc_query_output: &str) -> Option<bool> {
 /// The service is still on its way to the state `state_matches` waits for.
 fn state_pending(sc_query_output: &str, want_running: bool) -> bool {
     let pending = if want_running {
-        "START_PENDING"
+        SERVICE_START_PENDING
     } else {
-        "STOP_PENDING"
+        SERVICE_STOP_PENDING
     };
-    sc_query_output.to_uppercase().contains(pending)
+    sc_state_code(sc_query_output) == Some(pending)
 }
 
 /// True if `tasklist` output lists `image_name` as a running process.
@@ -1385,6 +1404,51 @@ mod tests {
     fn state_matches_detects_stopped() {
         assert!(state_matches(STOPPED_OUTPUT, false));
         assert!(!state_matches(STOPPED_OUTPUT, true));
+    }
+
+    #[test]
+    fn a_service_name_never_stands_in_for_its_state() {
+        let query = |name: &str, state: &str| {
+            format!(
+                "SERVICE_NAME: {name}\r\n        TYPE               : 10  WIN32_OWN_PROCESS\r\n        STATE              : {state}\r\n                                (NOT_STOPPABLE, NOT_PAUSABLE, IGNORES_SHUTDOWN)\r\n"
+            )
+        };
+        let starting = query("RunningMariaDB", "2  START_PENDING");
+        assert!(
+            !state_matches(&starting, true),
+            "start pending isn't running"
+        );
+        assert!(state_pending(&starting, true));
+        assert_eq!(service_running_from(&starting), None);
+        let stopped = query("RunningMariaDB", "1  STOPPED");
+        assert!(!state_matches(&stopped, true));
+        assert!(state_matches(&stopped, false));
+        assert_eq!(service_running_from(&stopped), Some(false));
+        let stopping = query("StoppedApache", "3  STOP_PENDING");
+        assert!(
+            !state_matches(&stopping, false),
+            "stop pending isn't stopped"
+        );
+        assert!(state_pending(&stopping, false));
+        let running = query("STOPPED_PENDING_PAUSED", "4  RUNNING");
+        assert_eq!(service_running_from(&running), Some(true));
+        assert!(!state_pending(&running, true) && !state_pending(&running, false));
+        let paused = query("RUNNING", "7  PAUSED");
+        assert_eq!(service_running_from(&paused), None);
+        assert!(!state_matches(&paused, true) && !state_matches(&paused, false));
+        let starting_name = query("START_PENDING", "1  STOPPED");
+        assert!(!state_pending(&starting_name, true));
+        assert!(state_matches(&starting_name, false));
+    }
+
+    #[test]
+    fn an_ambiguous_or_unreadable_state_field_is_neither_state() {
+        let twice = format!("{RUNNING_OUTPUT}{STOPPED_OUTPUT}");
+        assert_eq!(service_running_from(&twice), None);
+        assert!(!state_matches(&twice, true) && !state_matches(&twice, false));
+        let words_only = "SERVICE_NAME: mysql\r\n        STATE              : RUNNING\r\n";
+        assert_eq!(service_running_from(words_only), None);
+        assert!(!state_matches(words_only, true));
     }
 
     #[test]
