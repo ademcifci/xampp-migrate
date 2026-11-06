@@ -92,6 +92,7 @@ type ConfigDifferencesResult = {
     files_only_in_current: string[];
     content_only_in_current?: string[];
     files_differing?: string[];
+    files_differing_for_review?: string[];
     files_not_compared?: string[];
     files: {
       file: string;
@@ -923,8 +924,13 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
       p("No differences report was found.");
       return;
     }
+    const forReview = diff.differences.files_differing_for_review ?? [];
     if (diff.not_carried_over === 0) {
-      p("Nothing from your current settings will be lost.");
+      p(
+        forReview.length
+          ? "Nothing from your current settings is known to be lost."
+          : "Nothing from your current settings will be lost.",
+      );
     } else {
       p(`${diff.not_carried_over} item(s) from your current install won't be in the new one:`);
       const ul = document.createElement("ul");
@@ -943,6 +949,24 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
       for (const f of diff.differences.files) {
         for (const s of f.only_in_current) item(`${f.file}: ${s} (setting not copied)`);
         for (const c of f.changed) item(`${f.file}: ${c.setting} changes from ${c.current} to ${c.new}`);
+      }
+      box.appendChild(ul);
+    }
+    if (forReview.length) {
+      // Usually just the new version's defaults; not counted above.
+      p("Changed in your current install; not carried over — review if you customised them:");
+      const ul = document.createElement("ul");
+      ul.className = "difference-list";
+      const shown = 20;
+      for (const f of forReview.slice(0, shown)) {
+        const li = document.createElement("li");
+        li.textContent = f;
+        ul.appendChild(li);
+      }
+      if (forReview.length > shown) {
+        const li = document.createElement("li");
+        li.textContent = `…and ${forReview.length - shown} more (see the full report)`;
+        ul.appendChild(li);
       }
       box.appendChild(ul);
     }

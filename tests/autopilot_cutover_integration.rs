@@ -219,3 +219,25 @@ fn automatic_mode_refuses_files_whose_production_copy_would_be_replaced() {
         "{error}"
     );
 }
+
+#[test]
+fn automatic_mode_proceeds_when_only_review_listed_files_differ() {
+    let f = prepared("review-only");
+    let diff = xampp_toolbox::config_diff::ConfigDifferences {
+        files_differing_for_review: vec![
+            "xampp-control.ini".into(),
+            "apache/bin/openssl.cnf".into(),
+        ],
+        ..Default::default()
+    };
+    assert_eq!(diff.not_carried_over_count(), 0);
+    xampp_toolbox::config_diff::save(
+        &diff,
+        &f.work
+            .join("cutover-wizard")
+            .join("config-differences.json"),
+    )
+    .unwrap();
+    let outcome = start_cutover(&f.work, None, &Secrets::default(), false, true).unwrap();
+    assert_eq!(outcome, CutoverOutcome::Rehearsed);
+}

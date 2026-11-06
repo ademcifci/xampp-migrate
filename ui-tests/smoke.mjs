@@ -912,6 +912,7 @@ async function autopilotMock(cmd, args, state) {
         report_path: "D:\\xampp-toolbox-work\\cutover-wizard\\config-differences.json",
         differences: {
           files_only_in_current: [],
+          files_differing_for_review: ["xampp-control.ini"],
           files: [{ file: "php\\php.ini", only_in_current: [], changed: [{ setting: "memory_limit", current: "512M", new: "128M" }] }],
         },
       };
@@ -1045,6 +1046,7 @@ async function testAutopilotClickThrough(browser) {
   check("results show the smoke test", (await page.textContent("#ap-summary")).includes("answered at"));
   check("results show the downtime estimate", (await page.textContent("#ap-summary")).includes("About 5 minute(s)"));
   check("results list settings that won't carry over", (await page.textContent("#ap-differences")).includes("memory_limit changes from 512M to 128M"));
+  check("results list review-only changes", (await page.textContent("#ap-differences")).includes("review if you customised them") && (await page.textContent("#ap-differences")).includes("xampp-control.ini"));
   check("no Back or Next after starting", await page.isHidden("#ap-footer"));
 
   await page.click("#ap-open-wizard");

@@ -69,6 +69,13 @@ pub struct ConfigDifferences {
     /// for review, not necessarily a loss.
     #[serde(default)]
     pub files_differing: Vec<String>,
+    /// For review only, not counted or refused: files both trees have that
+    /// differ on nearly every install (top-level files like
+    /// `xampp-control.ini`; settings and certificates in vendor program
+    /// folders like `apache/bin/openssl.cnf`). The new install's copy is
+    /// used; production's stays in the rollback folder.
+    #[serde(default)]
+    pub files_differing_for_review: Vec<String>,
     /// Production configs that couldn't be compared (unreadable, or not
     /// UTF-8): what they set is unknown, so it can't be said that nothing
     /// in them is lost.
@@ -108,6 +115,14 @@ impl ConfigDifferences {
                 "; DIFFERENT from the new install's copy, which replaces them (yours stay only in the rollback \
                  folder): {}{uncompared}",
                 short_list(&self.files_differing)
+            )
+        };
+        let differing = if self.files_differing_for_review.is_empty() {
+            differing
+        } else {
+            format!(
+                "{differing}; changed in your current install, not carried over (review if you customised them): {}",
+                short_list(&self.files_differing_for_review)
             )
         };
         let content = if self.content_only_in_current.is_empty() {
@@ -223,6 +238,7 @@ pub fn compare(production_root: &Path, preview_root: &Path) -> ConfigDifferences
         files,
         content_only_in_current: content.only_in_current,
         files_differing: content.differing,
+        files_differing_for_review: content.for_review,
         files_not_compared,
     }
 }
@@ -330,6 +346,8 @@ struct ContentDifferences {
     only_in_current: Vec<String>,
     differing: Vec<String>,
     unreadable: Vec<String>,
+    /// See [`ConfigDifferences::files_differing_for_review`].
+    for_review: Vec<String>,
 }
 
 fn extension_in(name: &str, list: &[&str]) -> bool {
@@ -364,12 +382,37 @@ fn content_differences(production_root: &Path, preview_root: &Path) -> ContentDi
     let Ok(entries) = std::fs::read_dir(production_root) else {
         return out;
     };
-    let mut tops: Vec<String> = entries
-        .flatten()
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .collect();
+    let (mut tops, mut top_files) = (Vec::new(), Vec::new());
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        match entry.file_type() {
+            Ok(t) if t.is_dir() => tops.push(name),
+            Ok(t) if t.is_file() => top_files.push(name),
+            _ => {}
+        }
+    }
     tops.sort();
+    top_files.sort();
+    // Top-level files (xampp-control.ini, properties.ini, the .bat helpers)
+    // differ on nearly every install: listed for review only.
+    for name in top_files {
+        let lower = name.to_ascii_lowercase();
+        let new = preview_root.join(&name);
+        if OWN_PREFIXES.iter().any(|p| lower.starts_with(p))
+            || extension_in(&name, VENDOR_FILE_EXTENSIONS)
+            || extension_in(&name, &["log"])
+            || !new.is_file()
+        {
+            continue;
+        }
+        review_if_differs(
+            &production_root.join(&name),
+            &new,
+            production_root,
+            &name,
+            &mut out,
+        );
+    }
     let mut nested = Vec::new();
     for top in tops {
         let lower = top.to_ascii_lowercase();
@@ -453,7 +496,13 @@ fn scan_shared_folder(
             only_in_current.push(shown(rel));
             continue;
         }
-        if program || extension_in(&name, VENDOR_FILE_EXTENSIONS) {
+        if program {
+            // Vendor settings (apache/bin/openssl.cnf) usually change with
+            // the version: listed for review only.
+            review_if_differs(entry.path(), &new, production_root, &shown(rel), out);
+            continue;
+        }
+        if extension_in(&name, VENDOR_FILE_EXTENSIONS) {
             continue;
         }
         match same_content(entry.path(), &new, production_root) {
@@ -461,6 +510,24 @@ fn scan_shared_folder(
             Ok(false) => out.differing.push(shown(rel)),
             Err(e) => out.unreadable.push(format!("{} ({e})", shown(rel))),
         }
+    }
+}
+
+/// Adds `shown` to the review-only list when production's copy differs (or
+/// can't be read); never to the counted lists.
+fn review_if_differs(
+    current: &Path,
+    new: &Path,
+    production_root: &Path,
+    shown: &str,
+    out: &mut ContentDifferences,
+) {
+    match same_content(current, new, production_root) {
+        Ok(true) => {}
+        Ok(false) => out.for_review.push(shown.to_string()),
+        Err(e) => out
+            .for_review
+            .push(format!("{shown} (couldn't be read: {e})")),
     }
 }
 
@@ -1042,6 +1109,84 @@ mod tests {
             compare(&prod, &preview).content_only_in_current,
             ["php/extras/ssl/cacert.pem"]
         );
+        let _ = std::fs::remove_dir_all(&prod);
+        let _ = std::fs::remove_dir_all(&preview);
+    }
+
+    /// Files that differ on nearly every install are listed for review, but
+    /// neither counted nor refused (nor treated as new content later).
+    #[test]
+    fn top_level_and_vendor_settings_changes_are_listed_for_review_only() {
+        let prod = temp_root("review-prod");
+        let preview = temp_root("review-preview");
+        let prod_fwd = prod.to_string_lossy().replace('\\', "/");
+        for root in [&prod, &preview] {
+            write(root, "readme_en.txt", "vendor readme");
+            write(root, "xampp-control.exe", "vendor program");
+            write(root, "tomcat/conf/server.xml", "<Server/>");
+        }
+        write(
+            &prod,
+            "xampp-control.ini",
+            "[Common]\r\nEditor=code.exe\r\n",
+        );
+        write(
+            &preview,
+            "xampp-control.ini",
+            "[Common]\r\nEditor=notepad.exe\r\n",
+        );
+        // Relocated by the installer only: not a change.
+        write(
+            &prod,
+            "apache_start.bat",
+            &format!("{prod_fwd}/apache/bin/httpd.exe\r\n"),
+        );
+        write(
+            &preview,
+            "apache_start.bat",
+            "C:/xampp/apache/bin/httpd.exe\n",
+        );
+        write(&prod, "apache/bin/openssl.cnf", "default_bits = 4096\n");
+        write(&preview, "apache/bin/openssl.cnf", "default_bits = 2048\n");
+        write(
+            &prod,
+            "tomcat/conf/tomcat-users.xml",
+            "<user name=\"dev\"/>",
+        );
+        write(&preview, "tomcat/conf/tomcat-users.xml", "<tomcat-users/>");
+        write(&prod, "xampp-control.log", "today");
+        write(&preview, "xampp-control.log", "yesterday");
+        write(&prod, "apache/logs/error.log", "x");
+
+        let d = compare(&prod, &preview);
+        assert_eq!(
+            d.files_differing_for_review,
+            [
+                "xampp-control.ini",
+                "apache/bin/openssl.cnf",
+                "tomcat/conf/tomcat-users.xml",
+            ]
+        );
+        assert!(d.files_differing.is_empty(), "{:?}", d.files_differing);
+        assert!(
+            d.content_only_in_current.is_empty(),
+            "{:?}",
+            d.content_only_in_current
+        );
+        assert!(
+            d.files_not_compared.is_empty(),
+            "{:?}",
+            d.files_not_compared
+        );
+        assert_eq!(d.not_carried_over_count(), 0);
+        assert!(
+            d.summary().contains("review if you customised them")
+                && d.summary().contains("xampp-control.ini"),
+            "{}",
+            d.summary()
+        );
+        // Not a reason to refuse before the stop either.
+        assert!(content_added_since(&prod, &preview, &ConfigDifferences::default()).is_empty());
         let _ = std::fs::remove_dir_all(&prod);
         let _ = std::fs::remove_dir_all(&preview);
     }
