@@ -290,11 +290,20 @@ pub fn export(work: &Path, databases: &[String], password: Option<&str>) -> Resu
         }
         databases.to_vec()
     };
+    let sizes = database_sizes(work, &source, password)?;
+    let estimate = |name: &String| sizes.get(name).copied().unwrap_or(0);
+    check_export_capacity(
+        crate::disk::free_space(&exports_root(work)),
+        chosen.iter().map(estimate).fold(0u64, u64::saturating_add),
+    )?;
     let dir = exports_root(work).join(chrono::Local::now().format("%Y%m%d-%H%M%S").to_string());
     std::fs::create_dir_all(&dir)?;
     let mut files = Vec::new();
     for (i, name) in chosen.iter().enumerate() {
         crate::jobs::check_cancelled()?;
+        // Again for each database: the drive is shared with whatever else
+        // is writing to it, and the margin must survive the whole export.
+        check_export_capacity(crate::disk::free_space(&dir), estimate(name))?;
         crate::jobs::report_progress(&format!("Exporting {name} from the recovery copy"));
         let file = dir.join(format!("{:02}-{}.sql", i + 1, file_stem(name)));
         crate::jobs::mysqldump_database_at(
@@ -307,6 +316,72 @@ pub fn export(work: &Path, databases: &[String], password: Option<&str>) -> Resu
         files.push(file);
     }
     Ok(ExportReport { dir, files })
+}
+
+/// The data size the copy's server reports for each database: the estimate
+/// for its SQL export, as the backup estimates exports by data size.
+fn database_sizes(
+    work: &Path,
+    source: &Source,
+    password: Option<&str>,
+) -> Result<std::collections::HashMap<String, u64>> {
+    let listed = copy_sql(
+        work,
+        source,
+        password,
+        &[
+            "-N",
+            "-e",
+            "SELECT TABLE_SCHEMA, COALESCE(SUM(DATA_LENGTH), 0) FROM information_schema.TABLES GROUP BY TABLE_SCHEMA",
+        ],
+    )
+    .map_err(|e| {
+        MigrateError::GateBlocked(format!(
+            "the recovery copy's database sizes can't be read ({e}), so an export could fill the drive; nothing was exported"
+        ))
+    })?;
+    parse_database_sizes(&listed)
+}
+
+fn parse_database_sizes(listed: &str) -> Result<std::collections::HashMap<String, u64>> {
+    let mut sizes = std::collections::HashMap::new();
+    for line in listed.lines().filter(|l| !l.trim().is_empty()) {
+        let parsed = line
+            .rsplit_once('\t')
+            // Trimmed like list_databases, so the names match its list.
+            .and_then(|(name, bytes)| {
+                Some((name.trim().to_owned(), bytes.trim().parse::<u64>().ok()?))
+            });
+        let Some((name, bytes)) = parsed else {
+            return Err(MigrateError::GateBlocked(format!(
+                "the recovery copy reported a database size that can't be read ({line:?}); nothing was exported"
+            )));
+        };
+        sizes.insert(name, bytes);
+    }
+    Ok(sizes)
+}
+
+/// Room kept free beyond an export's estimate: the exports share a drive
+/// with the work folder, often the live install's.
+const EXPORT_MARGIN: u64 = 512 << 20;
+
+fn check_export_capacity(free: Option<u64>, estimate: u64) -> Result<()> {
+    let needed = estimate.saturating_add(EXPORT_MARGIN);
+    let free = free.ok_or_else(|| {
+        MigrateError::GateBlocked(
+            "the work folder's free space can't be read, so an export could fill its drive; export stopped".into(),
+        )
+    })?;
+    if free < needed {
+        return Err(MigrateError::GateBlocked(format!(
+            "not enough free space in the work folder to export ({} MB needed, {} MB free); export stopped. \
+             Exports already finished are kept; free some space or export fewer databases",
+            needed >> 20,
+            free >> 20
+        )));
+    }
+    Ok(())
 }
 
 /// Stops the copy's server. The copy stays for another start. Without the
@@ -388,7 +463,9 @@ fn check_data_confined(xampp_root: &Path) -> Result<()> {
         return Ok(());
     };
     // Its first sentence says what was found; the rest is about upgrades.
-    let found = problem.split_once(". ").map_or(problem.as_str(), |(f, _)| f);
+    let found = problem
+        .split_once(". ")
+        .map_or(problem.as_str(), |(f, _)| f);
     Err(MigrateError::GateBlocked(format!(
         "{found}. A recovery copy would still use those files where they are, not copies of them, so it isn't \
          made or started; recover by hand (docs/OPERATOR.md)"
@@ -1062,6 +1139,27 @@ mod tests {
     }
 
     #[test]
+    fn exports_are_budgeted_against_measured_free_space_before_they_start() {
+        let sizes = parse_database_sizes("shop\t1048576\r\nmy db\t0\nmysql\t2048\n").unwrap();
+        assert_eq!(sizes["shop"], 1 << 20);
+        assert_eq!(sizes["my db"], 0);
+        assert!(parse_database_sizes("shop\tNULL\n").is_err());
+        assert!(parse_database_sizes("garbled\n").is_err());
+        assert!(parse_database_sizes("").unwrap().is_empty());
+
+        let estimate = 1 << 20;
+        check_export_capacity(Some(estimate + EXPORT_MARGIN), estimate).unwrap();
+        let short = check_export_capacity(Some(estimate + EXPORT_MARGIN - 1), estimate)
+            .unwrap_err()
+            .to_string();
+        assert!(short.contains("not enough free space"), "{short}");
+        assert!(check_export_capacity(None, 0)
+            .unwrap_err()
+            .to_string()
+            .contains("can't be read"));
+    }
+
+    #[test]
     fn export_file_names_are_valid_on_windows() {
         assert_eq!(file_stem("shop"), "shop");
         assert_eq!(file_stem("a/b:c?"), "a_b_c_");
@@ -1081,7 +1179,11 @@ mod tests {
         std::fs::create_dir_all(&work).unwrap();
         std::fs::write(from.join("mysql/bin/mysqld.exe"), b"").unwrap();
         // A conventional data folder: its my.ini datadir passes.
-        std::fs::write(from.join("mysql/bin/my.ini"), "[mysqld]\ndatadir=\"data\"\n").unwrap();
+        std::fs::write(
+            from.join("mysql/bin/my.ini"),
+            "[mysqld]\ndatadir=\"data\"\n",
+        )
+        .unwrap();
         std::fs::write(from.join("mysql/data/shop/customers.ibd"), b"inside").unwrap();
         check_source(&from, &work, None).unwrap();
         std::fs::write(&external, b"original external tablespace").unwrap();
