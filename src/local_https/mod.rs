@@ -59,13 +59,25 @@ impl HttpsState {
     /// The local authority's certificate, DER. A damaged or empty record is
     /// an error: an empty certificate matches nothing in a store, so cleanup
     /// would report an authority as removed while Windows still trusts it.
+    /// For removing it from Windows' trust or comparing it; to add it to
+    /// Windows' trust use [`Self::authority_to_trust`].
     pub fn authority(&self) -> Result<Vec<u8>> {
+        self.authority_for(cert::AuthorityUse::Identify)
+    }
+
+    /// The authority, checked for being added to Windows' trust: every name
+    /// it may sign for must be local.
+    pub fn authority_to_trust(&self) -> Result<Vec<u8>> {
+        self.authority_for(cert::AuthorityUse::Trust)
+    }
+
+    fn authority_for(&self, purpose: cert::AuthorityUse) -> Result<Vec<u8>> {
         match hex::decode(&self.authority_der) {
             Ok(der) if !der.is_empty() => {
                 // The record is in the work folder, which unelevated
                 // programs can rewrite; never trust (or remove) what it
                 // names unless it is one of this tool's local authorities.
-                cert::check_tool_authority(&der)?;
+                cert::check_tool_authority(&der, purpose)?;
                 Ok(der)
             }
             _ => Err(MigrateError::GateBlocked(
@@ -619,13 +631,17 @@ pub fn rollback_after_apply(
         }
     }
     match previous {
-        Some(prev) => {
-            save_state(work_root, &prev)?;
+        Some(mut prev) => {
             if report.previous_removed && prev.trusted {
-                if let Ok(der) = prev.authority() {
-                    let _ = store::add(prev.scope, store::ROOT_STORE, &der);
-                }
+                // Trusted again only if it passes the trust check and Windows
+                // takes it; otherwise the restored record says it isn't, so
+                // Trust offers it again rather than claiming it.
+                prev.trusted = prev
+                    .authority_to_trust()
+                    .and_then(|der| store::add(prev.scope, store::ROOT_STORE, &der))
+                    .is_ok();
             }
+            save_state(work_root, &prev)?;
         }
         None => {
             let path = state_path(work_root);
@@ -693,8 +709,9 @@ pub fn require_local_names(names: &[String]) -> Result<()> {
         return Ok(());
     }
     Err(MigrateError::GateBlocked(format!(
-        "Local HTTPS only issues certificates for local names (localhost, 127.0.0.1, ::1, a one-word name, or a \
-         name ending in .test, .localhost, .local, .lan, .internal, .home.arpa or .invalid). Not local: {}. \
+        "Local HTTPS only issues certificates for local names (localhost, 127.0.0.1, ::1, or a name ending \
+         in .test, .localhost, .local, .lan, .internal, .home.arpa or .invalid; a one-word name such as nas would \
+         let the certificate authority sign for a whole top-level domain, so use nas.lan instead). Not local: {}. \
          Untick it; nothing was changed",
         public.join(", ")
     )))
@@ -971,7 +988,7 @@ fn trust_with(
         state.trusted = false;
         save_state(work_root, &state)?;
     }
-    add(scope, &state.authority()?)?;
+    add(scope, &state.authority_to_trust()?)?;
     state.scope = scope;
     state.trusted = true;
     save_state(work_root, &state)?;
@@ -986,7 +1003,7 @@ fn trust_with(
 fn cleanup_retired(work: &Path, state: &mut HttpsState, mut remove: impl FnMut(TrustScope, &[u8]) -> Result<()>) -> Result<()> {
     while let Some(old) = state.retired_authorities.last() {
         let der = hex::decode(&old.der).map_err(|_| MigrateError::GateBlocked("invalid retired certificate identity; preserve the HTTPS state".into()))?;
-        cert::check_tool_authority(&der)?;
+        cert::check_tool_authority(&der, cert::AuthorityUse::Identify)?;
         if !(old.scope == state.scope && old.der == state.authority_der && !state.removal_pending) {
             remove(old.scope, &der)?;
         }
@@ -1360,6 +1377,21 @@ mod tests {
         assert!(finish_removal(&work, &mut state, |_, _| { calls.set(calls.get() + 1); Ok(()) }).is_err());
         assert_eq!(calls.get(), 1, "only this tool's own authority was removed; the planted one was refused");
         assert!(load_state(&work).is_some_and(|s| s.retired_authorities.len() == 1), "kept for a person to look at");
+
+        // Audit 2026-11-07: limited to `com`, a whole public domain, is not
+        // local; an older one-word authority is removable but not trusted.
+        for names in [vec!["com".to_string()], vec!["localhost".to_string(), "nas".to_string()]] {
+            state.authority_der = hex::encode(cert::issue(&names, "planted").unwrap().ca_der);
+            state.removal_pending = false;
+            state.retired_authorities.clear();
+            save_state(&work, &state).unwrap();
+            let added = std::cell::Cell::new(false);
+            let err = trust_with(&work, TrustScope::CurrentUser, |_, _| { added.set(true); Ok(()) }, |_, _| Ok(()))
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("aren't local") && !added.get(), "{names:?}: {err}");
+            assert!(state.authority().is_ok(), "{names:?} can still be identified for removal");
+        }
         let _ = std::fs::remove_dir_all(work);
     }
 
@@ -1493,8 +1525,9 @@ mod tests {
     #[test]
     fn only_local_names_can_be_certified() {
         let v = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        assert!(require_local_names(&v(&["localhost", "127.0.0.1", "::1", "mysite.test", "*.app.localhost", "nas"])).is_ok());
-        for public in ["shop.com.au", "8.8.8.8", "192.168.1.10", "example.com"] {
+        assert!(require_local_names(&v(&["localhost", "127.0.0.1", "::1", "mysite.test", "*.app.localhost", "nas.lan"])).is_ok());
+        // Audit 2026-11-07: a one-word name becomes a whole-TLD name limit.
+        for public in ["shop.com.au", "8.8.8.8", "192.168.1.10", "example.com", "nas", "com"] {
             let err = require_local_names(&v(&["localhost", public])).unwrap_err().to_string();
             assert!(err.contains(public) && err.contains("nothing was changed"), "{err}");
         }

@@ -16,7 +16,7 @@
 |---|---|
 | Where | A fourth mode on the chooser, **Local HTTPS**. The chooser's heading is now "What do you want to do?". |
 | Who trusts it | Chosen each time: **just my Windows account** (default; current user's Trusted Root, no administrator rights, Windows asks to confirm) or **every account** (local machine's Trusted Root, administrator). |
-| Names | `localhost`, `127.0.0.1`, `::1`, plus the `ServerName`/`ServerAlias` names of Apache's virtual hosts. Names that can only be local (`*.localhost`, `.test`, `.local`, `.lan`, `.internal`, `.home.arpa`, one-word names, loopback addresses) are ticked; others aren't, with a note that a locally trusted certificate for a real site's name hides the real one. Names can be added. |
+| Names | `localhost`, `127.0.0.1`, `::1`, plus the `ServerName`/`ServerAlias` names of Apache's virtual hosts. Names that can only be local (`*.localhost`, `.test`, `.local`, `.lan`, `.internal`, `.home.arpa`, `.invalid`, loopback addresses) are ticked; others can't be chosen, and Set up refuses them. A locally trusted certificate for a real site's name hides the real one. One-word names (`nas`) aren't local (since 2026-11-07): the authority's name limit for `nas` covers every name under it, a whole top-level domain; use `nas.lan`. Authorities that earlier versions issued for one-word names can still be removed, but aren't trusted again. Names can be added. |
 
 ## 3. Certificates (`cert.rs`)
 

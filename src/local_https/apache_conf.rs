@@ -66,19 +66,21 @@ pub fn is_certifiable(name: &str) -> bool {
     name.strip_prefix("*.").is_none_or(|parent| parent.contains('.'))
 }
 
+/// The suffixes that only ever mean this computer or a private network.
+pub const LOCAL_SUFFIXES: [&str; 7] = ["localhost", "test", "local", "lan", "internal", "home.arpa", "invalid"];
+
 /// Names that can only mean this computer or a private network, so a
-/// locally trusted certificate for them can't stand in for a real site.
+/// locally trusted certificate for them can't stand in for a real site:
+/// a loopback address, or a name that is (or ends in) a local suffix. Not
+/// any other one-word name: in a certificate authority's name limits a
+/// name stands for every name under it, so `nas` (or `com`) would let the
+/// authority sign for a whole top-level domain, which may be a public one.
 pub fn is_local_name(name: &str) -> bool {
     if name.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback()) {
         return true;
     }
     let host = name.strip_prefix("*.").unwrap_or(name);
-    if !host.contains('.') {
-        return host.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
-    }
-    ["localhost", "test", "local", "lan", "internal", "home.arpa", "invalid"]
-        .iter()
-        .any(|tld| host == *tld || host.ends_with(&format!(".{tld}")))
+    LOCAL_SUFFIXES.iter().any(|tld| host == *tld || host.ends_with(&format!(".{tld}")))
 }
 
 fn unquote(value: &str) -> String {
@@ -564,10 +566,11 @@ mod tests {
 
     #[test]
     fn local_names() {
-        for n in ["localhost", "*.localhost", "a.localhost", "site.test", "box", "nas.lan", "127.0.0.1", "::1"] {
+        for n in ["localhost", "*.localhost", "a.localhost", "site.test", "nas.lan", "lan", "127.0.0.1", "::1"] {
             assert!(is_local_name(n), "{n}");
         }
-        for n in ["shop.com.au", "example.dev", "8.8.8.8", "site.app"] {
+        // One-word names stand for a whole top-level domain in name limits.
+        for n in ["shop.com.au", "example.dev", "8.8.8.8", "site.app", "box", "com", "", "*.com", "notlocalhost"] {
             assert!(!is_local_name(n), "{n}");
         }
         assert_eq!(host_only("Site.Test:8443"), "site.test");

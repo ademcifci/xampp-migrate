@@ -152,13 +152,39 @@ const OID_BASIC_CONSTRAINTS: &[u8] = &[0x55, 0x1D, 0x13];
 /// after the app's rename.
 const AUTHORITY_ORGS: [&[u8]; 2] = [b"XAMPP Toolbox (this computer only)", b"XAMPP Migrate (this computer only)"];
 
+/// What a recorded authority is about to be used for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuthorityUse {
+    /// Added to Windows' trust: every name limit must be local, names under
+    /// it included.
+    Trust,
+    /// Removed from Windows' trust, or only compared: also accepts the
+    /// one-word name limits (`nas`) that earlier versions issued, so those
+    /// authorities can still be removed. Removing one of this tool's
+    /// authorities can't harm anyone else's.
+    Identify,
+}
+
+/// A DNS name limit acceptable for `purpose`. A limit stands for the name
+/// and every name under it; an empty one stands for every name.
+fn local_dns_limit(limit: &str, purpose: AuthorityUse) -> bool {
+    let name = limit.trim_start_matches('.');
+    if super::apache_conf::is_local_name(name) {
+        return true;
+    }
+    purpose == AuthorityUse::Identify
+        && !name.is_empty()
+        && !name.contains('.')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+}
+
 /// Checks that `der` is an authority this tool could have made, before
 /// Windows is asked to trust it or remove it: self-signed with this tool's
 /// organization, a CA, and name-constrained (critically) to local names only.
 /// The certificate comes from a file in the work folder, which programs
 /// running without elevation can rewrite: unchecked, they could get any root
 /// trusted for every account, or have a real one (a company's) removed.
-pub fn check_tool_authority(der: &[u8]) -> Result<()> {
+pub fn check_tool_authority(der: &[u8], purpose: AuthorityUse) -> Result<()> {
     let refuse = |why: &str| {
         Err(MigrateError::GateBlocked(format!(
             "the certificate recorded in local-https.json isn't a local authority made by this tool ({why}), so \
@@ -208,7 +234,7 @@ pub fn check_tool_authority(der: &[u8]) -> Result<()> {
             for (tag, subtree) in subtrees {
                 let base = children(subtree).filter(|_| tag == SEQUENCE).and_then(|s| s.first().copied());
                 let local = match base {
-                    Some((0x82, dns)) => std::str::from_utf8(dns).is_ok_and(|d| super::apache_conf::is_local_name(d.trim_start_matches('.'))),
+                    Some((0x82, dns)) => std::str::from_utf8(dns).is_ok_and(|d| local_dns_limit(d, purpose)),
                     // Address then mask: a single loopback address.
                     Some((0x87, [a, b, c, d, 255, 255, 255, 255])) => std::net::Ipv4Addr::new(*a, *b, *c, *d).is_loopback(),
                     Some((0x87, ip)) if ip.len() == 32 && ip[16..].iter().all(|b| *b == 255) => {
@@ -240,11 +266,12 @@ mod tests {
     /// user-writable file; only this tool's local-only authorities pass.
     #[test]
     fn only_this_tools_local_authorities_pass_the_check() {
-        let names: Vec<String> = ["localhost", "*.site.test", "127.0.0.1", "::1", "nas"].into_iter().map(String::from).collect();
+        let names: Vec<String> = ["localhost", "*.site.test", "127.0.0.1", "::1", "nas.lan"].into_iter().map(String::from).collect();
         let issued = issue(&names, "test").unwrap();
-        check_tool_authority(&issued.ca_der).unwrap();
+        check_tool_authority(&issued.ca_der, AuthorityUse::Trust).unwrap();
+        check_tool_authority(&issued.ca_der, AuthorityUse::Identify).unwrap();
 
-        let refused = |der: &[u8]| check_tool_authority(der).unwrap_err().to_string();
+        let refused = |der: &[u8]| check_tool_authority(der, AuthorityUse::Trust).unwrap_err().to_string();
         assert!(refused(&[]).contains("not a certificate"));
         assert!(refused(b"\x30\x03\x02\x01\x01").contains("not a certificate"));
         let mut trailing = issued.ca_der.clone();
@@ -276,6 +303,39 @@ mod tests {
         unconstrained.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
         let unconstrained = unconstrained.self_signed(&key).unwrap();
         assert!(refused(unconstrained.der()).contains("isn't limited to local names"));
+    }
+
+    /// Audit 2026-11-07: a name limit stands for every name under it, so a
+    /// one-word limit (`com`) or an empty one made a planted authority pass
+    /// as "local" while it could sign for whole public domains.
+    #[test]
+    fn a_planted_authority_limited_to_a_whole_domain_is_never_trusted() {
+        let by_tool_org = |limit: &str| {
+            let key = KeyPair::generate().unwrap();
+            let mut ca = CertificateParams::default();
+            let mut name = DistinguishedName::new();
+            name.push(DnType::OrganizationName, "XAMPP Toolbox (this computer only)");
+            ca.distinguished_name = name;
+            ca.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
+            ca.name_constraints = Some(NameConstraints {
+                permitted_subtrees: vec![GeneralSubtree::DnsName(limit.into())],
+                excluded_subtrees: Vec::new(),
+            });
+            ca.self_signed(&key).unwrap().der().to_vec()
+        };
+        for limit in ["com", "", ".", ".com", "au", "nas"] {
+            let err = check_tool_authority(&by_tool_org(limit), AuthorityUse::Trust).unwrap_err().to_string();
+            assert!(err.contains("aren't local"), "{limit:?}: {err}");
+        }
+        for limit in ["", ".", "com.au"] {
+            assert!(check_tool_authority(&by_tool_org(limit), AuthorityUse::Identify).is_err(), "{limit:?}");
+        }
+        // An authority an earlier version issued for a one-word name can
+        // still be identified (to be removed), but not trusted again.
+        let older = issue(&["localhost".to_string(), "nas".to_string()], "older").unwrap();
+        check_tool_authority(&older.ca_der, AuthorityUse::Identify).unwrap();
+        assert!(check_tool_authority(&older.ca_der, AuthorityUse::Trust).is_err());
+        check_tool_authority(&by_tool_org("lan"), AuthorityUse::Trust).unwrap();
     }
 
     #[test]

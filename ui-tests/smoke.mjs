@@ -3150,6 +3150,11 @@ async function testHttps(browser) {
   await page.waitForTimeout(200);
   check("a typed name that isn't local is refused", (await page.textContent("#https-add-name-error")).includes("isn't a local name"));
   check("and isn't listed", (await page.$("#https-names input[value='shop.example.com']")) === null);
+  await page.fill("#https-add-name", "nas");
+  await page.press("#https-add-name", "Enter");
+  await page.waitForTimeout(200);
+  check("a one-word name (a whole top-level domain) is refused", (await page.textContent("#https-add-name-error")).includes("isn't a local name"));
+  check("and the one-word name isn't listed", (await page.$("#https-names input[value='nas']")) === null);
 
   for (const n of ["localhost", "127.0.0.1", "::1", "mysite.test", "app.localhost"]) await page.uncheck(`#https-names input[value='${n}']`);
   await page.waitForTimeout(200);

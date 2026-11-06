@@ -107,11 +107,13 @@ const field = (id: string) => $(id) as HTMLInputElement;
 
 /** Same rule as the backend's `is_local_name`: names that can only mean
  *  this computer or a private network. A name typed here is only local if
- *  it passes, so a real site's name keeps its warning (HTTPS #18). */
+ *  it passes, so a real site's name keeps its warning (HTTPS #18). A
+ *  one-word name (other than a local suffix itself) isn't local: the
+ *  certificate authority would be allowed to sign for that whole
+ *  top-level domain. */
 export function isLocalName(name: string): boolean {
   if (name === "::1" || /^127(\.\d{1,3}){3}$/.test(name)) return true;
-  const host = name.startsWith("*.") ? name.slice(2) : name;
-  if (!host.includes(".")) return /^[a-z0-9-]+$/i.test(host);
+  const host = (name.startsWith("*.") ? name.slice(2) : name).toLowerCase();
   return ["localhost", "test", "local", "lan", "internal", "home.arpa", "invalid"]
     .some((tld) => host === tld || host.endsWith(`.${tld}`));
 }
