@@ -436,13 +436,13 @@ const SERVICE_TIMEOUT: Duration = Duration::from_secs(60);
 impl ApacheControl for ServiceApache {
     fn stop(&self) -> Result<()> {
         crate::elevation::require_elevated("Stopping Apache")?;
-        let _ = crate::platform::command("sc.exe").args(["stop", &self.name]).status();
+        crate::services::request_service_state(&self.name, false)?;
         crate::services::wait_for_service_state(&self.name, false, SERVICE_TIMEOUT)
     }
 
     fn start(&self) -> Result<()> {
         crate::elevation::require_elevated("Starting Apache")?;
-        let _ = crate::platform::command("sc.exe").args(["start", &self.name]).status();
+        crate::services::request_service_state(&self.name, true)?;
         crate::services::wait_for_service_state(&self.name, true, SERVICE_TIMEOUT)
     }
 

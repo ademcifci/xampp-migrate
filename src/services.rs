@@ -240,6 +240,38 @@ pub fn service_backup_exists(work_root: &Path) -> bool {
             .any(|e| image_path_matches(&e.image_path, MYSQL_MARKERS))
 }
 
+/// Asks the service manager to start (or stop) `name`. Already being in
+/// that state is fine (1056 / 1062); anything else, such as a disabled
+/// service (1058), is an error with sc.exe's own text, instead of only a
+/// timeout minutes later.
+pub(crate) fn request_service_state(name: &str, start: bool) -> Result<()> {
+    let action = if start { "start" } else { "stop" };
+    let output = crate::platform::command("sc.exe")
+        .args([action, name])
+        .output()
+        .map_err(|e| MigrateError::ToolMissing(e.to_string()))?;
+    service_request_result(name, start, output.status.code(), &String::from_utf8_lossy(&output.stdout))
+}
+
+fn service_request_result(name: &str, start: bool, code: Option<i32>, text: &str) -> Result<()> {
+    match code {
+        Some(0) => Ok(()),
+        Some(1056) if start => Ok(()),
+        Some(1062) if !start => Ok(()),
+        // Mid-transition (STOP_PENDING / START_PENDING): the wait decides.
+        Some(1061) => Ok(()),
+        Some(1058) => Err(MigrateError::GateBlocked(format!(
+            "the {name} service is disabled, so Windows won't start it; enable it (services.msc) or start it another way"
+        ))),
+        code => Err(MigrateError::GateBlocked(format!(
+            "Windows refused to {} {name} (sc.exe {}): {}",
+            if start { "start" } else { "stop" },
+            code.map(|c| c.to_string()).unwrap_or_else(|| "no exit code".into()),
+            text.split_whitespace().collect::<Vec<_>>().join(" ")
+        ))),
+    }
+}
+
 fn run_sc(args: &[&str]) -> Result<String> {
     let output = crate::platform::command("sc.exe")
         .args(args)
@@ -1060,6 +1092,19 @@ mod tests {
     fn state_matches_detects_running() {
         assert!(state_matches(RUNNING_OUTPUT, true));
         assert!(!state_matches(RUNNING_OUTPUT, false));
+    }
+
+    #[test]
+    fn a_refused_service_request_says_why_at_once() {
+        service_request_result("mysql", true, Some(0), "").unwrap();
+        service_request_result("mysql", true, Some(1056), "already running").unwrap();
+        service_request_result("mysql", false, Some(1062), "not started").unwrap();
+        let disabled = service_request_result("mysql", true, Some(1058), "[SC] StartService FAILED 1058").unwrap_err().to_string();
+        assert!(disabled.contains("disabled"), "{disabled}");
+        let other = service_request_result("mysql", false, Some(1051), "[SC] ControlService FAILED 1051:\r\n dependent services").unwrap_err().to_string();
+        assert!(other.contains("1051") && other.contains("dependent services"), "{other}");
+        assert!(service_request_result("mysql", false, Some(1056), "").is_err(), "1056 is only fine for a start");
+        service_request_result("mysql", false, Some(1061), "cannot accept control messages").unwrap();
     }
 
     #[test]
