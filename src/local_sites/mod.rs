@@ -341,12 +341,15 @@ pub fn check(
             }
         }
     }
+    // Supported names can only mean this computer or a private network:
+    // a real website's name would be hijacked locally, and names under
+    // HSTS-preloaded TLDs (.dev, .app, ...) won't open over HTTP at all.
     if !apache_conf::is_local_name(&domain) {
         add(
-            Level::Warning,
+            Level::Blocker,
             format!(
-                "{domain} could be a real website's name. While it's set up, this computer opens your local \
-                 folder instead of the real site. Names ending in .test or .localhost can't clash."
+                "{domain} isn't a local-only name: it could be a real website's (and .dev, .app or .page names \
+                 only open over HTTPS in browsers). Use a name ending in .test or .localhost."
             ),
         );
     } else if domain.ends_with(".local") {
@@ -418,6 +421,20 @@ pub fn check(
                 ),
             ),
             Err(e) => add(Level::Blocker, e.to_string()),
+        }
+    }
+    if https && ports.https.is_some() {
+        // The names add() would put on the certificate.
+        let mut names: Vec<String> = local_https::load_state(work_root)
+            .map(|s| s.names)
+            .unwrap_or_else(|| local_https::DEFAULT_NAMES.iter().map(|n| n.to_string()).collect());
+        for name in sites_for(work_root, &root).into_iter().filter(|s| s.https).map(|s| s.domain).chain([domain.clone()]) {
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        if let Some(reason) = local_https::certificate_blocker(&root, &names) {
+            add(Level::Blocker, reason);
         }
     }
     let scheme = if https { "https" } else { "http" };
@@ -799,6 +816,29 @@ mod tests {
         assert!(blockers("127.0.0.1 localhost\n").iter().all(|m| !m.contains("hosts file")), "{:?}", blockers("127.0.0.1 localhost\n"));
         let found = blockers("127.0.0.1 localhost\n10.0.0.5 shop.test\n");
         assert!(found.iter().any(|m| m.contains("already has") && m.contains("shop.test")), "{found:?}");
+        std::fs::write(&hosts, "127.0.0.1 localhost\n").unwrap();
+        let named = |domain: &str, https: bool| {
+            check(Some(&root), &work, domain, &root.join("htdocs/shop"), https, Some(&hosts), false)
+                .unwrap()
+                .findings
+                .into_iter()
+                .filter(|f| matches!(f.level, Level::Blocker))
+                .map(|f| f.message)
+                .collect::<Vec<_>>()
+        };
+        // Only local-only names: not a real site's, not an HSTS-preloaded TLD.
+        for real in ["shop.com", "shop.dev", "shop.app"] {
+            assert!(named(real, false).iter().any(|m| m.contains("isn't a local-only name")), "{real}");
+        }
+        assert!(named("shop.test", false).is_empty(), "{:?}", named("shop.test", false));
+        // HTTPS: the only HTTPS host answers to a non-local name, so nothing
+        // could take the certificate; refused before any change.
+        std::fs::write(root.join("apache/conf/httpd.conf"), "LoadModule ssl_module modules/mod_ssl.so\nListen 80\nInclude conf/extra/httpd-ssl.conf\n").unwrap();
+        std::fs::write(root.join("apache/conf/extra/httpd-ssl.conf"), "Listen 443\n<VirtualHost _default_:443>\nServerName intranet.corp\nSSLEngine on\n</VirtualHost>\n").unwrap();
+        let https = named("shop.test", true);
+        assert!(https.iter().any(|m| m.contains("can take it")), "{https:?}");
+        std::fs::write(root.join("apache/conf/extra/httpd-ssl.conf"), "Listen 443\n<VirtualHost _default_:443>\nServerName www.example.com:443\nSSLEngine on\n</VirtualHost>\n").unwrap();
+        assert!(named("shop.test", true).is_empty(), "{:?}", named("shop.test", true));
         std::fs::remove_dir_all(base).unwrap();
     }
 

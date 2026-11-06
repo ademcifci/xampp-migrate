@@ -606,6 +606,24 @@ fn select_vhosts<'a>(
     Ok((chosen, left_alone))
 }
 
+/// Why a certificate for `names` couldn't be applied here, found before
+/// anything changes: no HTTPS virtual host would take it, or a config
+/// can't be read. `None`: it can.
+pub fn certificate_blocker(root: &Path, names: &[String]) -> Option<String> {
+    let names = match clean_names(names) {
+        Ok(names) => names,
+        Err(e) => return Some(e.to_string()),
+    };
+    match all_vhosts(root).and_then(|vhosts| select_vhosts(&vhosts, &names).map(|_| ())) {
+        Ok(()) => None,
+        Err(e) => Some(format!(
+            "{e}. An HTTPS local domain shares Local HTTPS's certificate with an HTTPS host in httpd-ssl.conf that \
+             answers only to local names (as XAMPP's default one does); none here can take it. Use HTTP for this \
+             domain, or set up Local HTTPS first"
+        )),
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct HttpsPlan {
     pub names: Vec<String>,
