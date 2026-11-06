@@ -13,6 +13,8 @@ export type RecoveryOverview = {
   recorded_from: string | null;
   copy: Source | null;
   running: boolean;
+  /** A copy folder without a usable record; it can only be removed. */
+  unusable: string | null;
   exports: ExportReport[];
 };
 
@@ -137,6 +139,7 @@ export function initRecovery(host: RecoveryHost): Recovery {
     if (copy) {
       return `A recovery copy of ${copy.from} is kept in the work folder. Start it to export again, or remove it.`;
     }
+    if (o.unusable) return `The recovery copy in the work folder can't be used: ${o.unusable}`;
     if (o.recorded_from) return `The last rollback moved the new version to ${o.recorded_from}.`;
     return "This work folder has no rollback recorded. If the new version was moved aside somewhere else, enter its folder.";
   }
@@ -199,12 +202,14 @@ export function initRecovery(host: RecoveryHost): Recovery {
     const o = overview;
     const copy = o?.copy ?? null;
     const running = !!o?.running;
+    // An unusable copy has to go before anything is copied again.
+    const unusable = !copy && !!o?.unusable;
     $("recovery-status").textContent = statusText();
-    $("recovery-source").hidden = !!copy;
+    $("recovery-source").hidden = !!copy || unusable;
     if (!copy && o?.recorded_from && !field("recovery-from").value) {
       field("recovery-from").value = o.recorded_from;
     }
-    $("recovery-connect").hidden = running && !!status;
+    $("recovery-connect").hidden = (running && !!status) || unusable;
     button("recovery-start").textContent = running ? "Show its databases" : copy ? "Start the recovery copy" : "Copy and start";
     $("recovery-running").hidden = !(running && status);
     $("recovery-summary").replaceChildren();
@@ -216,7 +221,7 @@ export function initRecovery(host: RecoveryHost): Recovery {
       renderDatabases();
     }
     renderExports();
-    $("recovery-manage").hidden = !copy;
+    $("recovery-manage").hidden = !copy && !unusable;
     button("recovery-stop").hidden = !running;
   }
 

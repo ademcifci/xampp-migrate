@@ -377,7 +377,9 @@ async function testWizardConfirmDialog(browser) {
           case "list_known_releases":
             return [];
           case "cutover_wizard_get_session":
-            return { current_step: "stop_production_services", history: [] };
+            return state.ran && state.mode === "dry_run"
+              ? { current_step: "cold_db_snapshot", history: [{ step: "stop_production_services", outcome: "dry_run" }] }
+              : { current_step: "stop_production_services", history: [] };
           case "cutover_wizard_list_steps":
             return [{
               id: "stop_production_services",
@@ -388,7 +390,10 @@ async function testWizardConfirmDialog(browser) {
             }];
           case "cutover_wizard_run_current":
             window.__runCurrentCalled = true;
-            return { step: "stop_production_services", summary: "ok" };
+            state.ran = true;
+            return state.mode === "dry_run"
+              ? { step: "stop_production_services", summary: "ok", step_report: { dry_run: true, summary: "Would stop Apache and MySQL.", planned_commands: ["sc stop Apache2.4"] } }
+              : { step: "stop_production_services", summary: "ok" };
           case "plugin:dialog|message":
             window.__messageDialogShown = true;
             return args?.buttons?.OkCancelCustom?.[0] ?? "Yes";
@@ -418,6 +423,10 @@ async function testWizardConfirmDialog(browser) {
 
     if (mode === "dry_run") {
       check("dry_run: no confirm dialog shown", dialogShown === false);
+      check("dry_run: the result says nothing was changed", (await page.textContent("#status")).startsWith("Dry run only, nothing was changed."));
+      const stepsText = await page.textContent("#wizard-steps");
+      check("dry_run: the step is listed as a dry run, not completed",
+        stepsText.includes("Dry run only: Stop production Apache/MySQL") && !stepsText.includes("Completed:"));
     } else {
       check("live: confirm dialog shown", dialogShown === true);
     }
@@ -1378,7 +1387,7 @@ async function testAdvancedLayoutAndResults(browser) {
   console.log("Advanced mode: labels, checkbox layout, results per step");
   const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
   page.on("pageerror", (err) => console.log("  [pageerror]", err.message));
-  await withMockedTauri(page, (cmd) => {
+  await withMockedTauri(page, (cmd, args, state) => {
     switch (cmd) {
       case "get_settings":
         return {
@@ -1392,6 +1401,7 @@ async function testAdvancedLayoutAndResults(browser) {
       case "cutover_wizard_list_steps":
         return [];
       case "run_discover_and_audit_cmd":
+        state.discoverPassword = args.dbPassword;
         return {
           install: { root: "D:\\xampp" },
           audit: {
@@ -1440,8 +1450,13 @@ async function testAdvancedLayoutAndResults(browser) {
   check("and available under More tools", await page.isVisible("#btn-detect"));
   check("and shows no output box", await page.isHidden("#output-details"));
   check("nothing is marked done just by visiting", (await page.$$eval("#guide-progress li.done", (l) => l.length)) === 0);
+  // The field sits on the settings step; set it as typed there.
+  const setPassword = (value) => page.$eval("#db-password", (el, v) => { el.value = v; }, value);
+  await setPassword("  spaced pw  ");
   await page.click("#btn-discover-bundle");
   await page.waitForTimeout(300);
+  check("the database password is sent exactly as typed", (await mockState(page)).discoverPassword === "  spaced pw  ");
+  await setPassword("");
   check("the result is summarised in words", (await page.textContent("#status")).startsWith("No blockers. 1 finding(s)"));
   check("findings are listed", (await page.textContent("#result-items")).includes("Warning: php: short_open_tag is on"));
   check("the full output sits behind a disclosure", await page.isVisible("#output-details summary"));
@@ -3006,6 +3021,7 @@ async function recoveryMock(cmd, args, state) {
         recorded_from: state.recorded === false ? null : displaced,
         copy: state.copied ? { from: state.from ?? displaced, port: 3310, copied_at: "2026-11-02T11:00:00Z" } : null,
         running: !!state.running,
+        unusable: state.unusable ? "D:\\xampp-toolbox-work\\recovery-copy holds an unfinished recovery copy with no record of what it was copied from; remove it, then copy again" : null,
         exports: state.exported ? [{ dir: exportDir, files: state.exported.map((d, i) => `${exportDir}\\0${i + 1}-${d}.sql`) }] : [],
       };
     case "recovery_copy_start":
@@ -3029,6 +3045,7 @@ async function recoveryMock(cmd, args, state) {
     case "recovery_copy_remove":
       state.running = false;
       state.copied = false;
+      state.unusable = false;
       return null;
     default:
       return null;
@@ -3113,6 +3130,21 @@ async function testRecoveryCopy(browser) {
   check("without a rollback the mode chooser stays quiet", await quiet.isHidden("#mode-recovery-note"));
   check("and the wizard offers no data recovery", await quiet.isHidden("#btn-wizard-recovery"));
   await quiet.close();
+
+  const leftover = await browser.newPage({ viewport: { width: 1000, height: 900 } });
+  await withMockedTauri(leftover, recoveryMock, { unusable: true });
+  await leftover.goto(BASE_URL, { waitUntil: "networkidle" });
+  await leftover.waitForTimeout(300);
+  await leftover.click("#mode-recovery");
+  await leftover.waitForTimeout(300);
+  check("an unfinished copy is explained and only removal is offered",
+    (await leftover.textContent("#recovery-status")).includes("can't be used") && await leftover.isVisible("#recovery-remove")
+      && await leftover.isHidden("#recovery-stop") && await leftover.isHidden("#recovery-connect") && await leftover.isHidden("#recovery-source"));
+  await leftover.click("#recovery-remove");
+  await leftover.waitForTimeout(300);
+  check("after removing it a fresh copy can be made",
+    (await leftover.textContent("#recovery-start")) === "Copy and start" && await leftover.isVisible("#recovery-connect") && await leftover.isHidden("#recovery-manage"));
+  await leftover.close();
 }
 
 async function testHttps(browser) {

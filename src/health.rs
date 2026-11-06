@@ -325,7 +325,12 @@ pub fn validate_health_probe_url(url: &str) -> Result<()> {
     let host = parsed
         .host_str()
         .ok_or_else(|| MigrateError::GateBlocked("health probe URL must include a host".into()))?;
-    if remote_health_urls_allowed() || is_loopback_health_host(host) {
+    // An IPv6 host comes back bracketed (`[::1]`); compare the address itself.
+    let bare = host
+        .strip_prefix('[')
+        .and_then(|h| h.strip_suffix(']'))
+        .unwrap_or(host);
+    if remote_health_urls_allowed() || is_loopback_health_host(bare) {
         return Ok(());
     }
     Err(MigrateError::GateBlocked(format!(
@@ -1192,6 +1197,11 @@ mod tests {
     fn health_probe_url_accepts_loopback() {
         validate_health_probe_url("http://127.0.0.1/dashboard/").unwrap();
         validate_health_probe_url("http://localhost/").unwrap();
+        // The URL parser keeps IPv6 hosts in brackets.
+        validate_health_probe_url("http://[::1]/").unwrap();
+        validate_health_probe_url("https://[0:0:0:0:0:0:0:1]:8443/shop/").unwrap();
+        assert!(validate_health_probe_url("http://[::2]/").is_err());
+        assert!(validate_health_probe_url("http://[2001:db8::1]/").is_err());
     }
 
     #[test]

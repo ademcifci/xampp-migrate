@@ -148,28 +148,13 @@ pub fn run_stage(opts: StageOptions) -> Result<StageReport> {
         )));
     }
 
-    // Do not discard usable staged output until its replacement archive
-    // and prerequisite backup have both been verified.
-    for path in [&stage_parent, &iso_backup] {
-        if !crate::safety_io::normalized(path)?
-            .starts_with(crate::safety_io::normalized(&opts.work_root)?)
-        {
-            return Err(MigrateError::GateBlocked(
-                "staging destination leaves work folder".into(),
-            ));
-        }
-        if path.exists() {
-            std::fs::remove_dir_all(path)?;
-        }
-    }
-    std::fs::create_dir_all(&stage_parent)?;
-    if let Err(e) = extract_zip(&archive, &stage_parent) {
-        // This run created stage_parent (it was absent or removed above),
-        // so a partial extraction is ours to clean up rather than leaving
-        // it to block the next attempt.
-        let _ = std::fs::remove_dir_all(&stage_parent);
-        return Err(e);
-    }
+    replace_stage(
+        &archive,
+        &stage_parent,
+        &iso_backup,
+        &opts.work_root,
+        crate::disk::free_space,
+    )?;
 
     let xampp_root = stage_parent.join("xampp");
     if !xampp_root.join("php").join("php.exe").is_file() {
@@ -194,6 +179,89 @@ pub fn run_stage(opts: StageOptions) -> Result<StageReport> {
 
     write_stage_report(&layout, &report)?;
     Ok(report)
+}
+
+/// Free space kept beyond the archive's declared size: the work folder is
+/// often on the live install's drive, and a full drive stops it too.
+const STAGE_MARGIN: u64 = 512 << 20;
+
+/// Replaces `stage_parent` (and the stale isolate backup) with a fresh
+/// extraction of `archive`. Nothing usable is removed until the archive's
+/// declared size plus a margin fits in what `free_space` reports as free;
+/// space the old stage would free isn't counted, so a failed extraction
+/// never costs a working stage.
+fn replace_stage(
+    archive: &Path,
+    stage_parent: &Path,
+    iso_backup: &Path,
+    work_root: &Path,
+    free_space: impl Fn(&Path) -> Option<u64>,
+) -> Result<()> {
+    for path in [stage_parent, iso_backup] {
+        if !crate::safety_io::normalized(path)?
+            .starts_with(crate::safety_io::normalized(work_root)?)
+        {
+            return Err(MigrateError::GateBlocked(
+                "staging destination leaves work folder".into(),
+            ));
+        }
+    }
+    let (_, declared) = zip_declared_totals(archive)?;
+    check_stage_capacity(free_space(stage_parent), declared + STAGE_MARGIN)?;
+    // Do not discard usable staged output until its replacement archive,
+    // prerequisite backup and room to extract have all been verified.
+    for path in [stage_parent, iso_backup] {
+        if path.exists() {
+            std::fs::remove_dir_all(path)?;
+        }
+    }
+    std::fs::create_dir_all(stage_parent)?;
+    if let Err(e) = extract_zip(archive, stage_parent) {
+        // This run created stage_parent (it was absent or removed above),
+        // so a partial extraction is ours to clean up rather than leaving
+        // it to block the next attempt.
+        let _ = std::fs::remove_dir_all(stage_parent);
+        return Err(e);
+    }
+    Ok(())
+}
+
+fn check_stage_capacity(free: Option<u64>, needed: u64) -> Result<()> {
+    let free = free.ok_or_else(|| {
+        MigrateError::GateBlocked(
+            "the work folder's free space can't be read, so extracting could fill its drive; nothing was removed or extracted"
+                .into(),
+        )
+    })?;
+    if free < needed {
+        return Err(MigrateError::GateBlocked(format!(
+            "not enough free space in the work folder to extract this build ({} MB needed, {} MB free); nothing was \
+             removed or extracted. Free some space (or delete the old staged folder yourself), then stage again",
+            needed >> 20,
+            free >> 20
+        )));
+    }
+    Ok(())
+}
+
+/// Entry count and total uncompressed size the archive declares, checked
+/// against the safety ceilings.
+fn zip_declared_totals(archive: &Path) -> Result<(usize, u64)> {
+    let file = File::open(archive).map_err(MigrateError::from)?;
+    let mut zip = zip::ZipArchive::new(file).map_err(|e| MigrateError::Other(e.to_string()))?;
+    declared_totals(&mut zip)
+}
+
+fn declared_totals(zip: &mut zip::ZipArchive<File>) -> Result<(usize, u64)> {
+    let mut total_uncompressed: u64 = 0;
+    for i in 0..zip.len() {
+        let entry = zip
+            .by_index(i)
+            .map_err(|e| MigrateError::Other(e.to_string()))?;
+        total_uncompressed = total_uncompressed.saturating_add(entry.size());
+    }
+    check_zip_safety_limits(zip.len(), total_uncompressed)?;
+    Ok((zip.len(), total_uncompressed))
 }
 
 fn read_header(path: &Path, len: usize) -> std::io::Result<Vec<u8>> {
@@ -232,15 +300,7 @@ fn check_zip_safety_limits(entry_count: usize, total_uncompressed: u64) -> Resul
 pub(crate) fn extract_zip(archive: &Path, dest: &Path) -> Result<()> {
     let file = File::open(archive).map_err(MigrateError::from)?;
     let mut zip = zip::ZipArchive::new(file).map_err(|e| MigrateError::Other(e.to_string()))?;
-
-    let mut total_uncompressed: u64 = 0;
-    for i in 0..zip.len() {
-        let entry = zip
-            .by_index(i)
-            .map_err(|e| MigrateError::Other(e.to_string()))?;
-        total_uncompressed = total_uncompressed.saturating_add(entry.size());
-    }
-    check_zip_safety_limits(zip.len(), total_uncompressed)?;
+    declared_totals(&mut zip)?;
 
     let count = zip.len();
     for i in 0..count {
@@ -353,6 +413,49 @@ mod tests {
         // Roughly the shape of a real XAMPP 8.2.12 build: tens of thousands
         // of files, a few hundred MB uncompressed.
         assert!(check_zip_safety_limits(40_000, 600 * 1024 * 1024).is_ok());
+    }
+
+    #[test]
+    fn a_build_that_wont_fit_never_costs_the_working_stage() {
+        use std::io::Write;
+        let work =
+            std::env::temp_dir().join(format!("xampp-stage-space-{:016x}", rand::random::<u64>()));
+        let stage_parent = work.join("staged").join("xampp-8.2.12");
+        let iso_backup = work.join("isolate-backup");
+        std::fs::create_dir_all(stage_parent.join("xampp/php")).unwrap();
+        std::fs::write(stage_parent.join("xampp/php/php.exe"), b"old stage").unwrap();
+        let archive = work.join("xampp.zip");
+        let mut zip = zip::ZipWriter::new(File::create(&archive).unwrap());
+        zip.start_file(
+            "xampp/php/php.exe",
+            zip::write::SimpleFileOptions::default(),
+        )
+        .unwrap();
+        zip.write_all(&[b'n'; 4096]).unwrap();
+        zip.finish().unwrap();
+        let needed = 4096 + STAGE_MARGIN;
+
+        for free in [None, Some(needed - 1)] {
+            let refused = replace_stage(&archive, &stage_parent, &iso_backup, &work, |_| free)
+                .unwrap_err()
+                .to_string();
+            assert!(refused.contains("nothing was removed"), "{refused}");
+            assert_eq!(
+                std::fs::read(stage_parent.join("xampp/php/php.exe")).unwrap(),
+                b"old stage",
+                "the usable stage is kept"
+            );
+        }
+
+        replace_stage(&archive, &stage_parent, &iso_backup, &work, |_| {
+            Some(needed)
+        })
+        .unwrap();
+        assert_eq!(
+            std::fs::read(stage_parent.join("xampp/php/php.exe")).unwrap(),
+            vec![b'n'; 4096]
+        );
+        std::fs::remove_dir_all(work).unwrap();
     }
 
     #[test]

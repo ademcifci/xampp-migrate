@@ -231,9 +231,11 @@ pub(crate) fn register_password(password: Option<&str>) {
     }
 }
 
+/// An entered password is used exactly as typed (spaces included); only an
+/// empty one falls back to the environment variable.
 fn resolve_db_password(explicit: Option<String>) -> Option<String> {
     let password = explicit
-        .filter(|p| !p.trim().is_empty())
+        .filter(|p| !p.is_empty())
         .or_else(|| std::env::var("XAMPP_TOOLBOX_DB_PASSWORD").ok());
     if let Some(ref value) = password {
         xampp_toolbox::diagnostics::register_secrets(std::slice::from_ref(value));
@@ -1593,6 +1595,16 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn an_entered_database_password_is_used_exactly_as_typed() {
+        for typed in [" fixture password ", "   ", "\tpw"] {
+            assert_eq!(
+                resolve_db_password(Some(typed.into())).as_deref(),
+                Some(typed)
+            );
+        }
+    }
 
     #[test]
     fn xampp_root_setting_changed_when_path_differs() {
