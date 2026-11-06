@@ -61,7 +61,13 @@ impl HttpsState {
     /// would report an authority as removed while Windows still trusts it.
     pub fn authority(&self) -> Result<Vec<u8>> {
         match hex::decode(&self.authority_der) {
-            Ok(der) if !der.is_empty() => Ok(der),
+            Ok(der) if !der.is_empty() => {
+                // The record is in the work folder, which unelevated
+                // programs can rewrite; never trust (or remove) what it
+                // names unless it is one of this tool's local authorities.
+                cert::check_tool_authority(&der)?;
+                Ok(der)
+            }
             _ => Err(MigrateError::GateBlocked(
                 "the recorded local authority certificate in local-https.json is damaged; the HTTPS state was kept. \
                  Remove the authority from Windows' Trusted Root store by hand (certmgr.msc), then restore or delete the record"
@@ -968,6 +974,7 @@ fn trust_with(
 fn cleanup_retired(work: &Path, state: &mut HttpsState, mut remove: impl FnMut(TrustScope, &[u8]) -> Result<()>) -> Result<()> {
     while let Some(old) = state.retired_authorities.last() {
         let der = hex::decode(&old.der).map_err(|_| MigrateError::GateBlocked("invalid retired certificate identity; preserve the HTTPS state".into()))?;
+        cert::check_tool_authority(&der)?;
         if !(old.scope == state.scope && old.der == state.authority_der && !state.removal_pending) {
             remove(old.scope, &der)?;
         }
@@ -1308,16 +1315,53 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    /// A real authority from this tool: the store calls only accept those.
+    fn fixture_authority() -> (String, Vec<u8>) {
+        let der = cert::issue(&["localhost".to_string()], "fixture").unwrap().ca_der;
+        (hex::encode(&der), der)
+    }
+
+    /// Audit 2026-11-06: a rewritten local-https.json must not get a foreign
+    /// root trusted for every account, nor a real root removed.
+    #[test]
+    fn a_planted_authority_never_reaches_windows_trust() {
+        let work = std::env::temp_dir().join(format!("https-planted-{:016x}", rand::random::<u64>()));
+        let planted = hex::encode(cert::issue(&["shop.com.au".to_string()], "planted").unwrap().ca_der);
+        let (ours, _) = fixture_authority();
+        let mut state = HttpsState {
+            xampp_root: work.join("xampp"), names: vec!["localhost".into()],
+            scope: TrustScope::AllUsers, trusted: false, https_port: 443,
+            authority_der: planted.clone(), authority_sha256: "fixture".into(),
+            server_sha256: "fixture".into(), not_after: Utc::now(), applied_at: Utc::now(),
+            removal_pending: false, retired_authorities: vec![],
+        };
+        save_state(&work, &state).unwrap();
+        let calls = std::cell::Cell::new(0);
+        let err = trust_with(&work, TrustScope::CurrentUser, |_, _| { calls.set(calls.get() + 1); Ok(()) }, |_, _| { calls.set(calls.get() + 1); Ok(()) })
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("isn't a local authority made by this tool"), "{err}");
+        state.authority_der = ours;
+        state.removal_pending = true;
+        state.retired_authorities = vec![RetiredAuthority { scope: TrustScope::AllUsers, der: planted }];
+        save_state(&work, &state).unwrap();
+        assert!(finish_removal(&work, &mut state, |_, _| { calls.set(calls.get() + 1); Ok(()) }).is_err());
+        assert_eq!(calls.get(), 1, "only this tool's own authority was removed; the planted one was refused");
+        assert!(load_state(&work).is_some_and(|s| s.retired_authorities.len() == 1), "kept for a person to look at");
+        let _ = std::fs::remove_dir_all(work);
+    }
+
     #[test]
     fn a_declined_old_authority_removal_still_reports_the_new_one_as_trusted() {
         let work = std::env::temp_dir().join(format!("https-declined-{:016x}", rand::random::<u64>()));
+        let ((new_hex, new_der), (old_hex, _)) = (fixture_authority(), fixture_authority());
         let state = HttpsState {
             xampp_root: work.join("xampp"), names: vec!["localhost".into()],
             scope: TrustScope::CurrentUser, trusted: false, https_port: 443,
-            authority_der: "0a0b".into(), authority_sha256: "fixture".into(),
+            authority_der: new_hex, authority_sha256: "fixture".into(),
             server_sha256: "fixture".into(), not_after: Utc::now(), applied_at: Utc::now(),
             removal_pending: false,
-            retired_authorities: vec![RetiredAuthority { scope: TrustScope::CurrentUser, der: "0102".into() }],
+            retired_authorities: vec![RetiredAuthority { scope: TrustScope::CurrentUser, der: old_hex }],
         };
         save_state(&work, &state).unwrap();
         let mut added = Vec::new();
@@ -1328,7 +1372,7 @@ mod tests {
             |_, _| Err(MigrateError::GateBlocked("Windows asked whether to remove the certificate and the answer was No".into())),
         )
         .unwrap();
-        assert_eq!(added, vec![vec![0x0a, 0x0b]]);
+        assert_eq!(added, vec![new_der]);
         assert!(trusted.trusted, "the new authority is trusted");
         assert!(old.as_deref().is_some_and(|o| o.contains("still trusted") && o.contains("answer was No")), "{old:?}");
         let saved = load_state(&work).unwrap();
@@ -1341,10 +1385,11 @@ mod tests {
     #[test]
     fn pending_trust_cleanup_finishes_after_the_install_is_gone() {
         let work = std::env::temp_dir().join(format!("https-gone-install-{:016x}", rand::random::<u64>()));
+        let (hex_der, der) = fixture_authority();
         let state = HttpsState {
             xampp_root: work.join("xampp-that-was-deleted"), names: vec!["localhost".into()],
             scope: TrustScope::CurrentUser, trusted: true, https_port: 443,
-            authority_der: "0a0b".into(), authority_sha256: "fixture".into(),
+            authority_der: hex_der, authority_sha256: "fixture".into(),
             server_sha256: "fixture".into(), not_after: Utc::now(), applied_at: Utc::now(),
             removal_pending: true, retired_authorities: vec![],
         };
@@ -1352,7 +1397,7 @@ mod tests {
         let mut removed = Vec::new();
         let report = finish_pending_removal_with(&work, |_, der| { removed.push(der.to_vec()); Ok(()) }).unwrap();
         assert!(report.untrusted && report.state_archived_to.is_some());
-        assert_eq!(removed, vec![vec![0x0a, 0x0b]]);
+        assert_eq!(removed, vec![der]);
         assert!(load_state(&work).is_none());
         std::fs::remove_dir_all(work).unwrap();
     }
@@ -1380,23 +1425,24 @@ mod tests {
     #[test]
     fn failed_trust_cleanup_survives_reload_and_can_be_retried_without_apache() {
         let work = std::env::temp_dir().join(format!("https-cleanup-{:016x}", rand::random::<u64>()));
+        let ((current_hex, current), (retired_hex, retired)) = (fixture_authority(), fixture_authority());
         let mut state = HttpsState {
             xampp_root: work.join("xampp"), names: vec!["localhost".into()],
             scope: TrustScope::CurrentUser, trusted: true, https_port: 443,
-            authority_der: "010203".into(), authority_sha256: "fixture".into(),
+            authority_der: current_hex.clone(), authority_sha256: "fixture".into(),
             server_sha256: "fixture".into(), not_after: Utc::now(), applied_at: Utc::now(),
             removal_pending: true,
-            retired_authorities: vec![RetiredAuthority { scope: TrustScope::AllUsers, der: "040506".into() }],
+            retired_authorities: vec![RetiredAuthority { scope: TrustScope::AllUsers, der: retired_hex }],
         };
         save_state(&work, &state).unwrap();
         assert!(finish_removal(&work, &mut state, |_, _| Err(MigrateError::Other("injected store denial".into()))).is_err());
         let mut reloaded = load_state(&work).unwrap();
         assert!(reloaded.removal_pending);
-        assert_eq!(reloaded.authority_der, "010203");
+        assert_eq!(reloaded.authority_der, current_hex);
         assert_eq!(reloaded.retired_authorities.len(), 1);
         let mut removed = Vec::new();
         let archive = finish_removal(&work, &mut reloaded, |scope, der| { removed.push((scope, der.to_vec())); Ok(()) }).unwrap();
-        assert_eq!(removed, vec![(TrustScope::CurrentUser, vec![1,2,3]), (TrustScope::AllUsers, vec![4,5,6])]);
+        assert_eq!(removed, vec![(TrustScope::CurrentUser, current), (TrustScope::AllUsers, retired)]);
         assert!(archive.is_file());
         assert!(load_state(&work).is_none());
         std::fs::remove_dir_all(work).unwrap();

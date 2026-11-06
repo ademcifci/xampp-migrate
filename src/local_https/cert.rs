@@ -118,9 +118,165 @@ pub fn issue(names: &[String], label: &str) -> Result<Issued> {
     })
 }
 
+/// One DER element: (tag, contents, what follows it).
+fn tlv(input: &[u8]) -> Option<(u8, &[u8], &[u8])> {
+    let (&tag, rest) = input.split_first()?;
+    let (&first, rest) = rest.split_first()?;
+    let (len, rest) = if first < 0x80 {
+        (first as usize, rest)
+    } else {
+        let n = (first & 0x7F) as usize;
+        if n == 0 || n > 4 || rest.len() < n {
+            return None;
+        }
+        (rest[..n].iter().fold(0usize, |acc, b| (acc << 8) | *b as usize), &rest[n..])
+    };
+    (rest.len() >= len).then(|| (tag, &rest[..len], &rest[len..]))
+}
+
+/// The elements inside a constructed element's contents.
+fn children(mut contents: &[u8]) -> Option<Vec<(u8, &[u8])>> {
+    let mut out = Vec::new();
+    while !contents.is_empty() {
+        let (tag, value, rest) = tlv(contents)?;
+        out.push((tag, value));
+        contents = rest;
+    }
+    Some(out)
+}
+
+const SEQUENCE: u8 = 0x30;
+const OID_NAME_CONSTRAINTS: &[u8] = &[0x55, 0x1D, 0x1E];
+const OID_BASIC_CONSTRAINTS: &[u8] = &[0x55, 0x1D, 0x13];
+/// The organization this tool puts in every authority it makes, before and
+/// after the app's rename.
+const AUTHORITY_ORGS: [&[u8]; 2] = [b"XAMPP Toolbox (this computer only)", b"XAMPP Migrate (this computer only)"];
+
+/// Checks that `der` is an authority this tool could have made, before
+/// Windows is asked to trust it or remove it: self-signed with this tool's
+/// organization, a CA, and name-constrained (critically) to local names only.
+/// The certificate comes from a file in the work folder, which programs
+/// running without elevation can rewrite: unchecked, they could get any root
+/// trusted for every account, or have a real one (a company's) removed.
+pub fn check_tool_authority(der: &[u8]) -> Result<()> {
+    let refuse = |why: &str| {
+        Err(MigrateError::GateBlocked(format!(
+            "the certificate recorded in local-https.json isn't a local authority made by this tool ({why}), so \
+             Windows' trust was left alone. Set up Local HTTPS again"
+        )))
+    };
+    let Some((SEQUENCE, cert, [])) = tlv(der) else { return refuse("not a certificate") };
+    let Some(Some((SEQUENCE, tbs))) = children(cert).map(|c| c.first().copied()) else {
+        return refuse("not a certificate");
+    };
+    let Some(fields) = children(tbs) else { return refuse("not a certificate") };
+    // [0] version, serial, signature, issuer, validity, subject, key, ..., [3] extensions
+    let fields: Vec<(u8, &[u8])> = if fields.first().is_some_and(|(t, _)| *t == 0xA0) { fields[1..].to_vec() } else { fields };
+    if fields.len() < 6 {
+        return refuse("not a certificate");
+    }
+    let (issuer, subject) = (fields[2], fields[4]);
+    if issuer != subject || !AUTHORITY_ORGS.iter().any(|org| subject.1.windows(org.len()).any(|w| w == *org)) {
+        return refuse("it wasn't issued by this tool");
+    }
+    let Some(extensions) = fields.iter().find(|(t, _)| *t == 0xA3).and_then(|(_, v)| tlv(v)).and_then(|(t, v, _)| {
+        (t == SEQUENCE).then_some(v)
+    }).and_then(children) else {
+        return refuse("it has no extensions");
+    };
+    let mut is_ca = false;
+    let mut constrained = false;
+    for (tag, extension) in extensions {
+        let Some(parts) = children(extension).filter(|_| tag == SEQUENCE) else { return refuse("damaged extension") };
+        let (oid, critical, value) = match parts.as_slice() {
+            [(0x06, oid), (0x01, critical), (0x04, value)] => (*oid, critical.first().is_some_and(|b| *b != 0), *value),
+            [(0x06, oid), (0x04, value)] => (*oid, false, *value),
+            _ => return refuse("damaged extension"),
+        };
+        if oid == OID_BASIC_CONSTRAINTS {
+            is_ca = matches!(tlv(value).and_then(|(t, v, _)| (t == SEQUENCE).then_some(v)).and_then(children).as_deref(),
+                Some([(0x01, flag), ..]) if flag.first().is_some_and(|b| *b != 0));
+        } else if oid == OID_NAME_CONSTRAINTS {
+            if !critical {
+                return refuse("its name limits aren't enforced");
+            }
+            let Some(Some(sections)) = tlv(value).and_then(|(t, v, _)| (t == SEQUENCE).then(|| children(v))) else {
+                return refuse("damaged name limits");
+            };
+            let [(0xA0, permitted)] = sections.as_slice() else { return refuse("its name limits aren't only permitted names") };
+            let Some(subtrees) = children(permitted).filter(|s| !s.is_empty()) else { return refuse("damaged name limits") };
+            for (tag, subtree) in subtrees {
+                let base = children(subtree).filter(|_| tag == SEQUENCE).and_then(|s| s.first().copied());
+                let local = match base {
+                    Some((0x82, dns)) => std::str::from_utf8(dns).is_ok_and(|d| super::apache_conf::is_local_name(d.trim_start_matches('.'))),
+                    // Address then mask: a single loopback address.
+                    Some((0x87, [a, b, c, d, 255, 255, 255, 255])) => std::net::Ipv4Addr::new(*a, *b, *c, *d).is_loopback(),
+                    Some((0x87, ip)) if ip.len() == 32 && ip[16..].iter().all(|b| *b == 255) => {
+                        <[u8; 16]>::try_from(&ip[..16]).is_ok_and(|a| std::net::Ipv6Addr::from(a).is_loopback())
+                    }
+                    _ => false,
+                };
+                if !local {
+                    return refuse("it may sign certificates for names that aren't local");
+                }
+            }
+            constrained = true;
+        }
+    }
+    if !is_ca {
+        return refuse("it isn't an authority");
+    }
+    if !constrained {
+        return refuse("it isn't limited to local names");
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Audit 2026-11-06: the authority to trust (or remove) is read from a
+    /// user-writable file; only this tool's local-only authorities pass.
+    #[test]
+    fn only_this_tools_local_authorities_pass_the_check() {
+        let names: Vec<String> = ["localhost", "*.site.test", "127.0.0.1", "::1", "nas"].into_iter().map(String::from).collect();
+        let issued = issue(&names, "test").unwrap();
+        check_tool_authority(&issued.ca_der).unwrap();
+
+        let refused = |der: &[u8]| check_tool_authority(der).unwrap_err().to_string();
+        assert!(refused(&[]).contains("not a certificate"));
+        assert!(refused(b"\x30\x03\x02\x01\x01").contains("not a certificate"));
+        let mut trailing = issued.ca_der.clone();
+        trailing.push(0);
+        assert!(refused(&trailing).contains("not a certificate"));
+
+        // A real domain in the constraints: what an issue() call without
+        // the local-name check would have produced.
+        let public = issue(&["localhost".to_string(), "shop.com.au".to_string()], "test").unwrap();
+        assert!(refused(&public.ca_der).contains("aren't local"));
+        let public_ip = issue(&["8.8.8.8".to_string()], "test").unwrap();
+        assert!(refused(&public_ip.ca_der).contains("aren't local"));
+
+        // Someone else's root: an unconstrained self-signed CA.
+        let key = KeyPair::generate().unwrap();
+        let mut other = CertificateParams::default();
+        let mut name = DistinguishedName::new();
+        name.push(DnType::CommonName, "Example Corp Root");
+        other.distinguished_name = name;
+        other.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+        let other = other.self_signed(&key).unwrap();
+        assert!(refused(other.der()).contains("wasn't issued by this tool"));
+
+        // The same organization, but no name limits.
+        let mut unconstrained = CertificateParams::default();
+        let mut name = DistinguishedName::new();
+        name.push(DnType::OrganizationName, "XAMPP Toolbox (this computer only)");
+        unconstrained.distinguished_name = name;
+        unconstrained.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
+        let unconstrained = unconstrained.self_signed(&key).unwrap();
+        assert!(refused(unconstrained.der()).contains("isn't limited to local names"));
+    }
 
     #[test]
     fn issues_a_constrained_authority_and_a_server_certificate() {
