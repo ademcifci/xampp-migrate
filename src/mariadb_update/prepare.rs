@@ -937,9 +937,9 @@ pub(crate) fn site_logins(root: &Path) -> (Vec<SiteLogin>, Vec<String>) {
     let logins = local_site_configs(root)
         .into_iter()
         .filter_map(|(folder, login)| match login {
-            Some(login) => Some(login),
-            None => {
-                unreadable.push(format!("{folder}: DB_USER or DB_NAME couldn't be read from wp-config.php"));
+            Ok(login) => Some(login),
+            Err(why) => {
+                unreadable.push(format!("{folder}: {why}"));
                 None
             }
         })
@@ -947,9 +947,53 @@ pub(crate) fn site_logins(root: &Path) -> (Vec<SiteLogin>, Vec<String>) {
     (logins, unreadable)
 }
 
-/// Each local WordPress site's folder and its login, `None` when the login
-/// can't be read.
-fn local_site_configs(root: &Path) -> Vec<(String, Option<SiteLogin>)> {
+/// Where a site's `DB_HOST` points, as MariaDB's client would read it.
+#[derive(Debug, PartialEq, Eq)]
+enum DbHost {
+    /// This install's server.
+    Local,
+    /// Another server (or another port): not this install's to check.
+    Elsewhere,
+    /// A form this check can't read (a named pipe or socket path, an
+    /// unparsable port): reported as not checked, never silently skipped.
+    Unsupported(String),
+}
+
+fn classify_db_host(raw: &str, port: u16) -> DbHost {
+    // `p:` asks mysqli for a persistent connection; the host follows.
+    let host = raw.trim();
+    let host = host.strip_prefix("p:").unwrap_or(host);
+    let (name, rest) = if let Some(inner) = host.strip_prefix('[') {
+        match inner.split_once(']') {
+            Some((name, rest)) => (name, rest.strip_prefix(':')),
+            None => return DbHost::Unsupported(format!("DB_HOST {raw:?} has an unclosed [")),
+        }
+    } else if host.matches(':').count() > 1 {
+        (host, None) // A bare IPv6 address.
+    } else {
+        match host.split_once(':') {
+            Some((name, rest)) => (name, Some(rest)),
+            None => (host, None),
+        }
+    };
+    let host_port = match rest.filter(|r| !r.is_empty()) {
+        None => None,
+        Some(r) => match r.parse::<u16>() {
+            Ok(p) => Some(p),
+            Err(_) => return DbHost::Unsupported(format!("DB_HOST {raw:?} names a socket or pipe, which this check can't use")),
+        },
+    };
+    let local = matches!(name.to_ascii_lowercase().as_str(), "localhost" | "127.0.0.1" | "::1" | "");
+    if local && host_port.is_none_or(|p| p == port) {
+        DbHost::Local
+    } else {
+        DbHost::Elsewhere
+    }
+}
+
+/// Each local WordPress site's folder and its login, or why its login
+/// couldn't be read.
+fn local_site_configs(root: &Path) -> Vec<(String, std::result::Result<SiteLogin, String>)> {
     let htdocs = root.join("htdocs");
     let port = crate::production_endpoints::parse_mariadb_endpoint(root).port;
     crate::discover::scan_wordpress_sites(&htdocs)
@@ -958,12 +1002,12 @@ fn local_site_configs(root: &Path) -> Vec<(String, Option<SiteLogin>)> {
             let text = std::fs::read_to_string(site.join("wp-config.php")).ok()?;
             let get = |name: &str| crate::wp_config::wp_define(&text, name).map(|m| m.value);
             let host = get("DB_HOST").unwrap_or_else(|| "localhost".into());
-            let (host_name, host_port) = host.split_once(':').map(|(h, p)| (h.to_owned(), p.parse().ok())).unwrap_or((host.clone(), None));
-            let local = matches!(host_name.to_ascii_lowercase().as_str(), "localhost" | "127.0.0.1" | "::1");
-            if !local || host_port.is_some_and(|p: u16| p != port) {
-                return None;
-            }
             let folder = site.strip_prefix(&htdocs).unwrap_or(&site).display().to_string();
+            match classify_db_host(&host, port) {
+                DbHost::Local => {}
+                DbHost::Elsewhere => return None,
+                DbHost::Unsupported(why) => return Some((folder, Err(why))),
+            }
             let login = (|| {
                 Some(SiteLogin {
                     site: folder.clone(),
@@ -973,7 +1017,8 @@ fn local_site_configs(root: &Path) -> Vec<(String, Option<SiteLogin>)> {
                     password: get("DB_PASSWORD").unwrap_or_default(),
                     database: get("DB_NAME").filter(|d| !d.is_empty())?,
                 })
-            })();
+            })()
+            .ok_or_else(|| "DB_USER or DB_NAME couldn't be read from wp-config.php".to_string());
             Some((folder, login))
         })
         .collect()
@@ -1156,6 +1201,18 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         assert_eq!(logins.len(), 1, "{logins:?}");
         assert_eq!((logins[0].user.as_str(), logins[0].password.as_str()), ("qu", "ab'cd"));
+    }
+
+    #[test]
+    fn db_host_forms_are_read_like_the_client_or_reported() {
+        assert_eq!(classify_db_host("localhost", 3306), DbHost::Local);
+        assert_eq!(classify_db_host("p:localhost", 3306), DbHost::Local);
+        assert_eq!(classify_db_host("[::1]:3306", 3306), DbHost::Local);
+        assert_eq!(classify_db_host("::1", 3306), DbHost::Local);
+        assert_eq!(classify_db_host("127.0.0.1:3307", 3306), DbHost::Elsewhere);
+        assert_eq!(classify_db_host("db.example.com", 3306), DbHost::Elsewhere);
+        assert!(matches!(classify_db_host("localhost:/tmp/mysql.sock", 3306), DbHost::Unsupported(_)));
+        assert!(matches!(classify_db_host("[::1", 3306), DbHost::Unsupported(_)));
     }
 
     #[test]
