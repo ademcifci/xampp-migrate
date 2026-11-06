@@ -385,6 +385,14 @@ pub fn remove_file_with_retry(path: &Path, timeout: Duration) -> Result<()> {
     retry_while_locked(timeout, || std::fs::remove_file(path))
 }
 
+/// `fs::copy`, waiting out antivirus or the indexer holding either file.
+pub fn copy_with_retry(from: &Path, to: &Path, timeout: Duration) -> Result<()> {
+    retry_while_locked(timeout, || std::fs::copy(from, to).map(|_| ()))
+}
+
+/// How long a file step after a service stop waits for a scanner's handle.
+pub const FILE_LOCK_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 30 });
+
 fn retry_while_locked(timeout: Duration, mut op: impl FnMut() -> std::io::Result<()>) -> Result<()> {
     let start = Instant::now();
     loop {
@@ -517,5 +525,37 @@ mod tests {
         std::fs::write(&journal, br#"{"step":"rolled_back"}"#).unwrap();
         assert!(ensure_no_component_update_open(&root).is_ok());
         std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[cfg(all(test, windows))]
+mod lock_retry_tests {
+    use super::*;
+    use std::os::windows::fs::OpenOptionsExt;
+
+    #[test]
+    fn copy_and_remove_wait_out_a_scanner_holding_the_file() {
+        let dir = std::env::temp_dir().join(format!("xampp-lock-retry-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (file, copy) = (dir.join("t.ibd"), dir.join("t.copy"));
+        std::fs::write(&file, b"tablespace").unwrap();
+        let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(&file).unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            drop(held);
+        });
+        copy_with_retry(&file, &copy, FILE_LOCK_TIMEOUT).unwrap();
+        release.join().unwrap();
+        assert_eq!(std::fs::read(&copy).unwrap(), b"tablespace");
+
+        let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(&file).unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            drop(held);
+        });
+        remove_file_with_retry(&file, FILE_LOCK_TIMEOUT).unwrap();
+        release.join().unwrap();
+        assert!(!file.exists());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

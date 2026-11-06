@@ -281,7 +281,7 @@ fn copy_verified(from: &Path, to: &Path) -> Result<()> {
         std::fs::create_dir_all(parent)?;
     }
     let temporary = to.with_extension(format!("restore-{:016x}.tmp", rand::random::<u64>()));
-    std::fs::copy(from, &temporary)?;
+    crate::component_swap::copy_with_retry(from, &temporary, crate::component_swap::FILE_LOCK_TIMEOUT)?;
     if crate::hash::sha256_file(from)? != crate::hash::sha256_file(&temporary)? {
         let _ = std::fs::remove_file(&temporary);
         return Err(MigrateError::GateBlocked(format!("the copy of {} doesn't match the original; nothing was changed", from.display())));
@@ -536,7 +536,7 @@ fn move_out_and_restart(work: &Path, journal: &mut RepairJournal, control: &dyn 
     }
     let taken = journal.taken.clone();
     for (original, _) in &taken {
-        if let Err(e) = std::fs::remove_file(original) {
+        if let Err(e) = crate::component_swap::remove_file_with_retry(original, crate::component_swap::FILE_LOCK_TIMEOUT) {
             let failed = put_back(&taken);
             let running = !restart || (failed.is_empty() && control.start().is_ok());
             return Err(MigrateError::GateBlocked(format!(
@@ -691,7 +691,7 @@ fn reimport(root: &Path, password: Option<&str>, t: &str, target: &Path, copy: &
             return (false, format!("The server wouldn't release the table: {e}. {kept}"), true);
         }
     }
-    if let Err(e) = std::fs::copy(copy, target) {
+    if let Err(e) = crate::component_swap::copy_with_retry(copy, target, crate::component_swap::FILE_LOCK_TIMEOUT) {
         return (false, format!("The file couldn't be put back ({e}). The table is empty and unusable, as before. {kept}"), true);
     }
     let checked = sql(&format!("ALTER TABLE {t} IMPORT TABLESPACE")).and_then(|_| sql(&format!("CHECK TABLE {t}")));
@@ -703,8 +703,8 @@ fn reimport(root: &Path, password: Option<&str>, t: &str, target: &Path, copy: &
                 Err(e) => e.to_string(),
             };
             let undo = sql(&format!("ALTER TABLE {t} DISCARD TABLESPACE"));
-            let removed = match std::fs::remove_file(target) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            let removed = match crate::component_swap::remove_file_with_retry(target, crate::component_swap::FILE_LOCK_TIMEOUT) {
+                Err(e) if target.exists() => Err(e),
                 _ => Ok(()),
             };
             match (undo, removed) {
