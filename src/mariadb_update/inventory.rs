@@ -471,6 +471,16 @@ pub(crate) fn external_tablespace_blocker(root: &Path) -> Option<String> {
         if entry.path().extension().is_some_and(|ext| ext.eq_ignore_ascii_case("isl")) {
             return Some(format!("{} references an external InnoDB tablespace (DATA DIRECTORY). A data-folder copy cannot preserve it for rollback; upgrade this layout manually", entry.path().display()));
         }
+        // Windows' symbolic database links (`<db>.sym` holding a folder
+        // path) and linked folders keep a database's files elsewhere: the
+        // copy carries only the pointer, so the new server would upgrade the
+        // only copy of that data in place and rollback couldn't restore it.
+        if entry.path().extension().is_some_and(|ext| ext.eq_ignore_ascii_case("sym")) {
+            return Some(format!("{} links a database to a folder outside the data folder. A data-folder copy cannot preserve it for rollback; upgrade this layout manually", entry.path().display()));
+        }
+        if entry.path_is_symlink() {
+            return Some(format!("{} is a link (junction or symbolic link) inside the data folder. A data-folder copy cannot preserve what it points to for rollback; upgrade this layout manually", entry.path().display()));
+        }
     }
     None
 }

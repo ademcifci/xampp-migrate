@@ -20,6 +20,34 @@ fn external_innodb_tablespace_links_block_both_upgrade_modes() {
     assert!(data_outside_datadir(&f.root).iter().any(|p| p.contains("orders.ISL")));
 }
 
+/// Audit 2026-11-06: a `.sym` database link was copied as a plain file, so
+/// the linked data had no rollback copy.
+#[test]
+fn symbolic_database_links_block_both_upgrade_modes() {
+    let f = Fixture::new();
+    assert!(external_tablespace_blocker(&f.root).is_none());
+    std::fs::write(f.root.join("mysql/data/shop.SYM"), b"E:\\dbs\\shop\\").unwrap();
+    assert!(external_tablespace_blocker(&f.root).unwrap().contains("outside the data folder"));
+    assert!(data_outside_datadir(&f.root).iter().any(|p| p.contains("shop.SYM")));
+}
+
+#[cfg(windows)]
+#[test]
+fn a_junctioned_database_folder_blocks_the_upgrade() {
+    let f = Fixture::new();
+    let outside = f.work.join("elsewhere-shop");
+    std::fs::create_dir_all(&outside).unwrap();
+    let link = f.root.join("mysql/data/shop");
+    let made = std::process::Command::new("cmd.exe")
+        .args(["/c", "mklink", "/J"]).arg(&link).arg(&outside)
+        .output().is_ok_and(|o| o.status.success());
+    if !made {
+        return; // This sandbox can't make junctions.
+    }
+    assert!(external_tablespace_blocker(&f.root).unwrap().contains("is a link"));
+    let _ = std::fs::remove_dir(&link);
+}
+
 const BANNER: &str = r"X:\xampp\mysql\bin\mysqld.exe  Ver 10.4.32-MariaDB for Win64 on AMD64 (mariadb.org binary distribution)";
 
 struct Fixture {
