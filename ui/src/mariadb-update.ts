@@ -217,6 +217,7 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
     working = true;
     cancellable = canCancel;
     $("mariadb-error").hidden = true;
+    $("mariadb-tablespace-recovery-result").hidden = true;
     $("mariadb-job-progress").textContent = start;
     announce(start);
     setBusy(true);
@@ -618,7 +619,10 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
       }));
       const dump = rollbackDumpText(report);
       $("mariadb-lifecycle-title").textContent = `MariaDB ${report.journal.from_version} is back`;
-      $("mariadb-lifecycle-text").textContent = `The previous MariaDB and its original data are back. The new folder is kept in ${report.journal.failed_dir ?? "the XAMPP folder"}.${dump}`;
+      const kept = report.journal.failed_dir
+        ? `The new folder is kept in ${report.journal.failed_dir}.`
+        : "The update stopped before the new MariaDB was put in place, so there is no new folder to keep.";
+      $("mariadb-lifecycle-text").textContent = `The previous MariaDB and its original data are back. ${kept}${dump}`;
       $("mariadb-rollback-block").hidden = true;
       $("mariadb-finalize-block").hidden = false;
       announce(`MariaDB ${report.journal.from_version} is back.`);
@@ -690,8 +694,11 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
     try {
       const report = await job("Putting the files back and starting MariaDB…", false, () =>
         invoke<{ message: string }>("mariadb_tablespace_recover", { typedPath, password: password || null }));
+      // The progress row hides when the job ends, and the recovery panel
+      // once the repair is closed: keep the outcome where it stays visible.
       announce(report.message);
-      $("mariadb-job-progress").textContent = report.message;
+      $("mariadb-tablespace-recovery-result").textContent = report.message;
+      $("mariadb-tablespace-recovery-result").hidden = false;
     } catch (e) {
       if (String(e) !== "Error: busy") showError(String(e));
     } finally {

@@ -1726,6 +1726,45 @@ async function testMariaDbTablespaceRepair(browser) {
   check("the check runs again and the blocker is gone", s.checks >= 2 && !(await page.textContent("#mariadb-findings")).includes("Needs attention"));
   check("the result stays visible and takes focus", await page.isVisible("#mariadb-tablespaces-result") && (await focusedId(page)) === "mariadb-tablespaces-result-title");
   await page.close();
+
+  console.log("MariaDB check: an unfinished tablespace repair is recovered and the outcome stays visible");
+  const recovery = await browser.newPage({ viewport: { width: 1000, height: 900 } });
+  await withMockedTauri(recovery, async (cmd, args, state) => {
+    switch (cmd) {
+      case "get_settings": return {
+        work_root: "D:\\xampp-toolbox-work", xampp_root: "D:\\xampp", staged_version: "8.2.12",
+        rollback_root: "", allow_partial_backup: false, backup_databases: [], backup_exclude_databases: [],
+        skip_file_copy: false, stage_archive_path: "", skip_stage_backup_check: false,
+        service_backup_names: [], allow_production_cutover: false, allow_production_readonly_access: false,
+      };
+      case "component_versions": return { php: "8.2.12", mariadb: "10.4.32", phpmyadmin: "5.2.1" };
+      case "mariadb_status": return { xampp_root: "D:\\xampp", installed_version: "10.4.32", journal: null, previous_dirs: [], ready_versions: [], days_since_switch: null, error: null,
+        tablespace_repair: state.recovered ? null : { step: "files_out", backup_dir: "D:\\xampp-toolbox-work\\mariadb-tablespace-repairs\\20261101-010203" } };
+      case "mariadb_list_releases": return { online: false, support_recorded: "2026-10-31", support_refreshed: false, lines: [] };
+      case "mariadb_tablespace_recover":
+        state.recoverArgs = args;
+        state.recovered = true;
+        return { message: "The files are back and MariaDB is running; the repair is closed." };
+      case "cutover_wizard_list_steps": return [];
+      default: return null;
+    }
+  }, {});
+  await recovery.goto(BASE_URL, { waitUntil: "networkidle" });
+  await recovery.waitForTimeout(300);
+  if (!(await recovery.isVisible("#mariadb-tablespace-recovery"))) {
+    await recovery.click("#mode-parts");
+    await recovery.waitForTimeout(150);
+    await recovery.click("#mode-mariadb");
+    await recovery.waitForTimeout(300);
+  }
+  check("an unfinished repair offers recovery", await recovery.isVisible("#mariadb-tablespace-recovery"));
+  await recovery.fill("#mariadb-tablespace-recovery-root", "D:\\xampp");
+  await recovery.click("#mariadb-tablespace-recover");
+  await recovery.waitForTimeout(300);
+  check("the recovery outcome stays visible after the panel closes",
+    await recovery.isHidden("#mariadb-tablespace-recovery") && await recovery.isVisible("#mariadb-tablespace-recovery-result")
+      && (await recovery.textContent("#mariadb-tablespace-recovery-result")).includes("repair is closed"));
+  await recovery.close();
 }
 
 async function testMariaDbUpdateFlow(browser) {
@@ -1808,7 +1847,8 @@ async function testMariaDbUpdateFlow(browser) {
         if (args.dumpFirst && state.newServerDown) {
           throw "you asked for a dump of the new MariaDB before rolling back, but it isn't running, so no dump can be made. Nothing was rolled back.";
         }
-        state.journal = journal("rolled_back", { failed_dir: "D:\\xampp\\mysql-failed-10.11.19-20261031" });
+        // As the backend: only a swapped-in new folder is kept as failed.
+        state.journal = journal("rolled_back", { failed_dir: !state.journal || state.journal.step === "switched" ? "D:\\xampp\\mysql-failed-10.11.19-20261031" : null });
         return { journal: state.journal, switched_at: "2026-10-31T12:00:00Z",
           dump: args.dumpFirst ? "D:\\w\\reports\\r\\all-databases-mariadb-10.11.19.sql" : null,
           dump_for_old_version: args.dumpFirst ? "D:\\w\\reports\\r\\user-databases-for-mariadb-10.4.32.sql" : null,
@@ -1933,6 +1973,12 @@ async function testMariaDbUpdateFlow(browser) {
   check("an interrupted update is offered on launch", offered && await recovering.isVisible("#mariadb-app"));
   check("an interrupted update opens on recovery", (await recovering.textContent("#mariadb-lifecycle-title")).includes("didn't finish") && (await focusedId(recovering)) === "mariadb-lifecycle-title");
   check("recovery offers rollback, not finalize or new versions", await recovering.isVisible("#mariadb-rollback-run") && await recovering.isHidden("#mariadb-finalize-block") && await recovering.isHidden("#mariadb-versions"));
+  await recovering.fill("#mariadb-rollback-root", "D:\\xampp");
+  await recovering.uncheck("#mariadb-dump-first");
+  await recovering.click("#mariadb-rollback-run");
+  await recovering.waitForTimeout(200);
+  check("a rollback before the swap doesn't claim a new folder is kept",
+    (await recovering.textContent("#mariadb-lifecycle-text")).includes("no new folder to keep") && !(await recovering.textContent("#mariadb-lifecycle-text")).includes("the XAMPP folder"));
   await recovering.close();
 
   const reminder = await browser.newPage({ viewport: { width: 1000, height: 900 } });
