@@ -1234,6 +1234,8 @@ mod tests {
             error: status.is_none().then(|| "connection refused".to_string()),
             required_body_contains: None,
             body_contains_match: None,
+            redirect_to: None,
+            redirect_status: None,
         }
     }
 

@@ -54,6 +54,15 @@ pub struct HttpProbe {
     /// Present when `required_body_contains` was set: whether the substring matched.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body_contains_match: Option<bool>,
+    /// For a redirect: where it pointed (absolute). A redirect to a login
+    /// page or to HTTPS answers 3xx whatever the page behind it does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub redirect_to: Option<String>,
+    /// For a redirect on this machine: the status of the page it pointed
+    /// to, fetched once (HTTPS certificates aren't checked: local ones are
+    /// self-signed, and only the status is compared).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub redirect_status: Option<u16>,
 }
 
 /// Optional entries in `cutover-wizard/health-probes.json` (in addition to legacy `urls`).
@@ -100,6 +109,85 @@ impl HealthSnapshot {
 
 fn is_ok_status(status: Option<u16>) -> bool {
     matches!(status, Some(s) if (200..400).contains(&s))
+}
+
+fn is_redirect(status: Option<u16>) -> bool {
+    matches!(status, Some(s) if (300..400).contains(&s))
+}
+
+fn is_success(status: Option<u16>) -> bool {
+    matches!(status, Some(s) if (200..300).contains(&s))
+}
+
+/// Why `now` is worse than `before` for a page that passed: a page that
+/// loaded must still load (a new redirect is a regression), a redirect must
+/// still point to the same place, and a local page it led to that loaded
+/// must still load. `None`: no regression. Baselines saved before redirects
+/// were recorded compare by status class only.
+fn redirect_regression(before: &HttpProbe, now: &HttpProbe) -> Option<String> {
+    if is_success(before.status) && is_redirect(now.status) {
+        return Some(format!(
+            "now redirects (HTTP {}) to {}",
+            now.status.unwrap_or_default(),
+            now.redirect_to.as_deref().unwrap_or("an unknown location")
+        ));
+    }
+    if is_redirect(before.status) {
+        if !is_redirect(now.status) {
+            return None; // A former redirect that now answers itself is checked by the status rules.
+        }
+        if let Some(target) = &before.redirect_to {
+            if now.redirect_to.as_deref() != Some(target.as_str()) {
+                return Some(format!(
+                    "redirected to {target}, now to {}",
+                    now.redirect_to.as_deref().unwrap_or("an unknown location")
+                ));
+            }
+            if is_success(before.redirect_status) && !is_success(now.redirect_status) {
+                return Some(format!(
+                    "{target} loaded (HTTP {}), now {}",
+                    before.redirect_status.unwrap_or_default(),
+                    now.redirect_status.map(|s| format!("HTTP {s}")).unwrap_or_else(|| "no answer".into())
+                ));
+            }
+        }
+    }
+    None
+}
+
+/// The absolute target of a redirect's `Location`, if it has one.
+fn redirect_target(from: &str, location: Option<&str>) -> Option<reqwest::Url> {
+    let base = reqwest::Url::parse(from).ok()?;
+    base.join(location?.trim()).ok()
+}
+
+/// Local: the same host as the probe itself, its Host header, or loopback.
+fn is_local_target(target: &reqwest::Url, probe: &HttpProbeTarget) -> bool {
+    let host = target.host_str().unwrap_or_default().trim_matches(['[', ']']).to_ascii_lowercase();
+    let probe_host = reqwest::Url::parse(&probe.url).ok().and_then(|u| u.host_str().map(|h| h.trim_matches(['[', ']']).to_ascii_lowercase()));
+    let header_host = probe.host_header.as_deref().map(|h| h.split(':').next().unwrap_or(h).to_ascii_lowercase());
+    matches!(host.as_str(), "localhost" | "127.0.0.1" | "::1")
+        || probe_host.as_deref() == Some(host.as_str())
+        || header_host.as_deref() == Some(host.as_str())
+}
+
+/// One request to a local redirect target. A name only the Host header
+/// knows is sent to the probe's own address, with that Host header.
+fn follow_once(client: &reqwest::blocking::Client, target: &reqwest::Url, probe: &HttpProbeTarget) -> Option<u16> {
+    let mut url = target.clone();
+    let mut host_header = None;
+    let header_host = probe.host_header.as_deref().map(|h| h.split(':').next().unwrap_or(h).to_ascii_lowercase());
+    if header_host.as_deref() == target.host_str().map(|h| h.to_ascii_lowercase()).as_deref() {
+        if let Some(address) = reqwest::Url::parse(&probe.url).ok().and_then(|u| u.host_str().map(str::to_owned)) {
+            host_header = target.host_str().map(str::to_owned);
+            let _ = url.set_host(Some(&address));
+        }
+    }
+    let mut req = client.get(url);
+    if let Some(host) = host_header {
+        req = req.header("Host", host);
+    }
+    req.send().ok().map(|r| r.status().as_u16())
 }
 
 fn probe_passes(probe: &HttpProbe) -> bool {
@@ -398,6 +486,14 @@ pub fn probe_http(targets: &[HttpProbeTarget]) -> Vec<HttpProbe> {
         .redirect(reqwest::redirect::Policy::none())
         .timeout(HTTP_TIMEOUT)
         .build();
+    // Only for following a redirect on this machine (local HTTPS is
+    // self-signed); never for the probe itself.
+    let follower = reqwest::blocking::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(HTTP_TIMEOUT)
+        .danger_accept_invalid_certs(true)
+        .build()
+        .ok();
     let client = match client {
         Ok(c) => c,
         Err(e) => {
@@ -410,6 +506,8 @@ pub fn probe_http(targets: &[HttpProbeTarget]) -> Vec<HttpProbe> {
                     error: Some(e.to_string()),
                     required_body_contains: t.body_contains.clone(),
                     body_contains_match: None,
+                    redirect_to: None,
+                    redirect_status: None,
                 })
                 .collect()
         }
@@ -424,9 +522,16 @@ pub fn probe_http(targets: &[HttpProbeTarget]) -> Vec<HttpProbe> {
             match req.send() {
                 Ok(resp) => {
                     let status = Some(resp.status().as_u16());
+                    let target = is_redirect(status)
+                        .then(|| redirect_target(&t.url, resp.headers().get(reqwest::header::LOCATION).and_then(|v| v.to_str().ok())))
+                        .flatten();
                     let body_match = t.body_contains.as_ref().map(|needle| {
                         bounded_body_contains(resp, needle).unwrap_or(false)
                     });
+                    let redirect_status = match (&target, &follower) {
+                        (Some(target), Some(follower)) if is_local_target(target, t) => follow_once(follower, target, t),
+                        _ => None,
+                    };
                     HttpProbe {
                         url: t.url.clone(),
                         host_header: t.host_header.clone(),
@@ -434,6 +539,8 @@ pub fn probe_http(targets: &[HttpProbeTarget]) -> Vec<HttpProbe> {
                         error: None,
                         required_body_contains: t.body_contains.clone(),
                         body_contains_match: body_match,
+                        redirect_to: target.map(|u| u.to_string()),
+                        redirect_status,
                     }
                 }
                 Err(e) => HttpProbe {
@@ -443,6 +550,8 @@ pub fn probe_http(targets: &[HttpProbeTarget]) -> Vec<HttpProbe> {
                     error: Some(e.to_string()),
                     required_body_contains: t.body_contains.clone(),
                     body_contains_match: None,
+                    redirect_to: None,
+                    redirect_status: None,
                 },
             }
         })
@@ -460,6 +569,42 @@ fn bounded_body_contains(reader: impl Read, needle: &str) -> std::io::Result<boo
 #[cfg(test)]
 mod bounded_tests {
     use super::*;
+
+    fn probe(status: u16, redirect_to: Option<&str>, redirect_status: Option<u16>) -> HttpProbe {
+        HttpProbe {
+            url: "http://127.0.0.1/shop/".into(), host_header: None, status: Some(status), error: None,
+            required_body_contains: None, body_contains_match: None,
+            redirect_to: redirect_to.map(str::to_owned), redirect_status,
+        }
+    }
+
+    #[test]
+    fn a_redirect_only_passes_when_it_still_goes_to_a_page_that_loads() {
+        let ok = |before: HttpProbe, now: HttpProbe| regressions_http_probes(&[before], &[now]);
+        // A page that loaded and now redirects (to a setup or login page) is a regression.
+        let r = ok(probe(200, None, None), probe(302, Some("http://127.0.0.1/shop/wp-admin/install.php"), Some(200)));
+        assert!(r.len() == 1 && r[0].contains("now redirects") && r[0].contains("install.php"), "{r:?}");
+        // The same redirect to a page that still loads is fine.
+        assert!(ok(probe(301, Some("https://127.0.0.1/shop/"), Some(200)), probe(301, Some("https://127.0.0.1/shop/"), Some(200))).is_empty());
+        // HTTP -> HTTPS still redirects, but the HTTPS page broke.
+        let r = ok(probe(301, Some("https://127.0.0.1/shop/"), Some(200)), probe(301, Some("https://127.0.0.1/shop/"), Some(500)));
+        assert!(r.len() == 1 && r[0].contains("HTTP 500"), "{r:?}");
+        // Somewhere else now.
+        let r = ok(probe(302, Some("http://127.0.0.1/login"), None), probe(302, Some("http://127.0.0.1/error"), None));
+        assert!(r.len() == 1 && r[0].contains("now to http://127.0.0.1/error"), "{r:?}");
+        // An older baseline without the target compares by status class only.
+        assert!(ok(probe(302, None, None), probe(302, Some("http://127.0.0.1/x"), None)).is_empty());
+    }
+
+    #[test]
+    fn redirect_targets_resolve_and_only_this_machine_is_followed() {
+        let target = redirect_target("http://127.0.0.1/shop/", Some("/shop/wp-login.php")).unwrap();
+        assert_eq!(target.as_str(), "http://127.0.0.1/shop/wp-login.php");
+        let probe = HttpProbeTarget { url: "http://127.0.0.1/".into(), host_header: Some("shop.test".into()), body_contains: None };
+        assert!(is_local_target(&reqwest::Url::parse("https://shop.test/").unwrap(), &probe));
+        assert!(is_local_target(&reqwest::Url::parse("https://localhost/").unwrap(), &probe));
+        assert!(!is_local_target(&reqwest::Url::parse("https://accounts.example.com/").unwrap(), &probe));
+    }
 
     #[test]
     fn an_unreadable_probe_file_blocks_instead_of_dropping_its_urls() {
@@ -638,6 +783,14 @@ pub(crate) fn regressions_http_probes(baseline: &[HttpProbe], current: &[HttpPro
         let key = probe_key(before);
         let now = current.iter().find(|p| probe_key(p) == key);
         let still_ok = now.is_some_and(probe_passes);
+        if let Some(why) = now.filter(|_| still_ok).and_then(|now| redirect_regression(before, now)) {
+            let label = match &before.host_header {
+                Some(h) => format!("{} (Host: {})", before.url, h),
+                None => before.url.clone(),
+            };
+            out.push(format!("{label}: {why}"));
+            continue;
+        }
         if !still_ok {
             let label = match &before.host_header {
                 Some(h) => format!("{} (Host: {})", before.url, h),
@@ -801,6 +954,8 @@ mod tests {
                     error: if s.is_none() { Some("connection refused".into()) } else { None },
                     required_body_contains: None,
                     body_contains_match: None,
+                    redirect_to: None,
+                    redirect_status: None,
                 })
                 .collect(),
             db: DbProbe {
@@ -829,8 +984,11 @@ mod tests {
     #[test]
     fn no_regression_when_everything_still_works_or_was_already_broken() {
         let before = snapshot(vec![("/", Some(200)), ("/old/", Some(404)), ("/down/", None)], false);
-        let after = snapshot(vec![("/", Some(301)), ("/old/", Some(500)), ("/down/", None)], false);
+        let after = snapshot(vec![("/", Some(204)), ("/old/", Some(500)), ("/down/", None)], false);
         assert!(regressions(&before, &after).is_empty());
+        // A page that loaded and now only redirects is a regression (PREP F7).
+        let redirected = snapshot(vec![("/", Some(301)), ("/old/", Some(500)), ("/down/", None)], false);
+        assert_eq!(regressions(&before, &redirected).len(), 1);
     }
 
     #[test]

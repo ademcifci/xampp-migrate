@@ -2758,6 +2758,8 @@ mod tests {
                 error: Some("refused".into()),
                 required_body_contains: None,
                 body_contains_match: None,
+                redirect_to: None,
+                redirect_status: None,
             }],
             db: crate::health::DbProbe {
                 host: None,
