@@ -1866,6 +1866,10 @@ fn check_before_stop(session: &CutoverWizardSession, ctx: &WizardContext) -> Res
     if let Some(reason) = weak_baseline_blocker(session) {
         return Err(MigrateError::GateBlocked(format!("{reason}. Nothing was stopped")));
     }
+    let preview = session.work_root.join("cutover-wizard/promotion-preview").join(&session.staged_version);
+    if let Some(reason) = port_mismatch(&session.production_root, &preview) {
+        return Err(MigrateError::GateBlocked(format!("{reason}. Nothing was stopped")));
+    }
     crate::disk::require_free_space(&session.production_root, promote_copy_bytes_before_stop(session)?, "the promoted install and database copy")?;
     if let Some(reason) = crate::services::production_tree_block_reason(&session.production_root, true) {
         return Err(MigrateError::GateBlocked(reason));
@@ -1891,6 +1895,39 @@ fn check_before_stop(session: &CutoverWizardSession, ctx: &WizardContext) -> Res
         return Err(MigrateError::GateBlocked(format!("{reason} Nothing was stopped.")));
     }
     check_upgrade_login(session, ctx.db_password().as_deref())
+}
+
+/// The full upgrade doesn't carry production's ports: the new install
+/// listens where its own configs say. A production that listens elsewhere
+/// (Apache on 8080 because IIS has 80, MariaDB on 3307) isn't supported by
+/// this mode, so it's refused before downtime rather than discovered as a
+/// failed start or a site-check regression after the swap.
+pub(crate) fn port_mismatch(production: &std::path::Path, preview: &std::path::Path) -> Option<String> {
+    let ports = |root: &std::path::Path| {
+        let mut ports: Vec<u16> = crate::production_endpoints::parse_apache_listen_endpoints(root).iter().map(|e| e.port).collect();
+        ports.sort_unstable();
+        ports.dedup();
+        ports
+    };
+    let (now, new) = (ports(production), ports(preview));
+    let mut problems = Vec::new();
+    if now != new {
+        problems.push(format!("Apache listens on {now:?} now but would listen on {new:?} after the upgrade"));
+    }
+    let (db_now, db_new) = (
+        crate::production_endpoints::parse_mariadb_endpoint(production).port,
+        crate::production_endpoints::parse_mariadb_endpoint(preview).port,
+    );
+    if db_now != db_new {
+        problems.push(format!("MariaDB uses port {db_now} now but would use {db_new} after the upgrade"));
+    }
+    (!problems.is_empty()).then(|| {
+        format!(
+            "{}. The full upgrade doesn't carry custom ports; set production back to XAMPP's ports first, or update \
+             PHP, MariaDB and phpMyAdmin separately (those keep your ports)",
+            problems.join("; ")
+        )
+    })
 }
 
 /// A baseline that can't show a regression: no site URL answered (and
@@ -2214,6 +2251,24 @@ mod tests {
         assert!(error.contains("production volume") && error.contains("nothing was stopped"), "{error}");
         std::fs::remove_dir_all(session.production_root).unwrap();
         std::fs::remove_dir_all(session.work_root).unwrap();
+    }
+
+    #[test]
+    fn custom_production_ports_are_refused_before_the_stop() {
+        let base = std::env::temp_dir().join(format!("xampp-ports-{:016x}", rand::random::<u64>()));
+        let (prod, preview) = (base.join("prod"), base.join("preview"));
+        for root in [&prod, &preview] {
+            std::fs::create_dir_all(root.join("apache/conf")).unwrap();
+            std::fs::create_dir_all(root.join("mysql/bin")).unwrap();
+            std::fs::write(root.join("apache/conf/httpd.conf"), "Listen 80\n").unwrap();
+            std::fs::write(root.join("mysql/bin/my.ini"), "[mysqld]\nport=3306\n").unwrap();
+        }
+        assert_eq!(port_mismatch(&prod, &preview), None);
+        std::fs::write(prod.join("apache/conf/httpd.conf"), "Listen 8080\n").unwrap();
+        std::fs::write(prod.join("mysql/bin/my.ini"), "[mysqld]\nport=3307\n").unwrap();
+        let refused = port_mismatch(&prod, &preview).unwrap();
+        assert!(refused.contains("8080") && refused.contains("3307"), "{refused}");
+        std::fs::remove_dir_all(base).unwrap();
     }
 
     #[test]
