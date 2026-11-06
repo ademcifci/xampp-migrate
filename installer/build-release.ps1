@@ -6,7 +6,7 @@
 # `npm run tauri:build` instead (its beforeBuildCommand reruns
 # `npm run build` to refresh dist/ before bundling).
 param(
-    [string]$OutDir = "$PSScriptRoot\..elease"
+    [string]$OutDir = (Join-Path $PSScriptRoot "..\release")
 )
 
 $ErrorActionPreference = "Stop"

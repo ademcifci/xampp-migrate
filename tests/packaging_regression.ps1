@@ -21,7 +21,16 @@ try {
     if (-not $failed) { throw 'Build failure was not propagated' }
     if (Test-Path -LiteralPath (Join-Path $fixturePath 'output\xampp-toolbox.exe')) { throw 'Stale executable was published' }
     if ((Get-Location).Path -ne $originalLocation) { throw 'Working directory was not restored' }
-    Write-Host 'Packaging regression passed: build failure propagated, stale executable not copied, location restored.'
+
+    # Audit 2026-11-07: the default output folder held a stray control
+    # character; every earlier run passed -OutDir, so a real one would fail.
+    function cargo { $global:LASTEXITCODE = 0 }
+    & (Join-Path $fixturePath 'installer\build-release.ps1') | Out-Null
+    $published = Join-Path $fixturePath 'release\xampp-toolbox.exe'
+    if (-not (Test-Path -LiteralPath $published)) { throw "Default output folder wasn't used: $published missing" }
+    if ([System.IO.File]::ReadAllText($published) -ne 'old executable fixture') { throw 'Published executable differs from the build' }
+    if ((Get-Location).Path -ne $originalLocation) { throw 'Working directory was not restored after a build' }
+    Write-Host 'Packaging regression passed: build failure propagated, stale executable not copied, default release folder used, location restored.'
 } finally {
     Set-Location -LiteralPath $originalLocation
     # Resolved target was checked above and belongs solely to this test.
