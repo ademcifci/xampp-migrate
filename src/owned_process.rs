@@ -32,6 +32,57 @@ impl StartupChild {
     }
 }
 
+/// Ties `child` to this process: Windows ends it when this process exits,
+/// however it exits (a crash included), so a scoped helper server can't be
+/// orphaned holding a port or production's program. Only for children that
+/// must not outlive the app.
+pub(crate) fn end_with_this_process(child: &std::process::Child) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+        use windows_sys::Win32::System::JobObjects::{
+            AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        };
+        static JOB: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+        // One job for the process lifetime; its handle is never closed, so
+        // Windows closes it (ending every child in it) when this process ends.
+        let job = *JOB.get_or_init(|| unsafe {
+            let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            if job.is_null() {
+                return 0;
+            }
+            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let set = SetInformationJobObject(
+                job,
+                JobObjectExtendedLimitInformation,
+                &info as *const _ as *const core::ffi::c_void,
+                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            );
+            if set == 0 {
+                CloseHandle(job);
+                return 0;
+            }
+            job as usize
+        });
+        if job == 0 {
+            return Err(std::io::Error::other("couldn't create a job object to end helper servers with this app"));
+        }
+        // SAFETY: both handles are valid for the call; the child's is owned by `child`.
+        if unsafe { AssignProcessToJobObject(job as HANDLE, child.as_raw_handle() as HANDLE) } == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = child;
+        Ok(())
+    }
+}
+
 impl Drop for StartupChild {
     fn drop(&mut self) {
         if !self.committed {
@@ -45,6 +96,21 @@ impl Drop for StartupChild {
 #[cfg(test)]
 mod startup_tests {
     use super::*;
+
+    #[test]
+    fn a_helper_can_be_tied_to_this_process() {
+        let mut child = std::process::Command::new("cmd.exe")
+            .args(["/C", "ping -n 30 127.0.0.1 >NUL"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let tied = end_with_this_process(&child);
+        let _ = child.kill();
+        let _ = child.wait();
+        tied.unwrap();
+    }
 
     #[test]
     fn identity_query_errors_cannot_be_treated_as_a_stopped_rehearsal() {

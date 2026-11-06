@@ -1849,6 +1849,10 @@ fn check_before_stop(session: &CutoverWizardSession, ctx: &WizardContext) -> Res
     if let Some(reason) = crate::services::production_tree_block_reason(&session.production_root, true) {
         return Err(MigrateError::GateBlocked(reason));
     }
+    // A rehearsal server left by a crashed MariaDB preparation runs
+    // production's mysqld.exe, which the check below allows.
+    crate::mariadb_update::prepare::stop_leftover_rehearsals(&session.production_root, &session.work_root)
+        .map_err(|e| MigrateError::GateBlocked(format!("{e}; nothing was stopped")))?;
     if let Some(reason) = crate::services::cutover_pre_stop_database_block_reason(&session.work_root, &session.production_root) {
         return Err(MigrateError::GateBlocked(format!("{reason}; nothing was stopped")));
     }

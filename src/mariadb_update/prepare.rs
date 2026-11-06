@@ -365,6 +365,11 @@ impl RehearsalServer {
             .map_err(|e| MigrateError::ToolMissing(format!("{}: {e}", mysqld.display())))?;
         let child =
             crate::owned_process::StartupChild::new(child, ini.with_extension("process.json"));
+        // Ends with the app even if it crashes: an orphaned rehearsal server
+        // would hold its port and, for the old one, run production's program.
+        crate::owned_process::end_with_this_process(&child.child).map_err(|e| {
+            MigrateError::GateBlocked(format!("the rehearsal server couldn't be tied to this app ({e}); it was stopped"))
+        })?;
         let process = crate::owned_process::OwnedProcess::capture(child.child.id(), &mysqld, ini)?;
         process.save(&ini.with_extension("process.json"))?;
         while crate::ports::is_port_free(port) {
@@ -454,6 +459,29 @@ impl RehearsalServer {
 
 /// A crash may leave a tracked rehearsal. Reconcile before reusing its port,
 /// binaries or data. Never send SQL to an endpoint based only on its port.
+/// Stops rehearsal servers left by any earlier preparation (a crash before
+/// they were stopped), by their recorded identity, for every version
+/// prepared in this work folder. Before anything stops production: an old
+/// rehearsal runs production's own `mysqld.exe`, so process checks that
+/// allow that program would miss it. A record that doesn't match, or a
+/// server that won't exit, refuses.
+pub(crate) fn stop_leftover_rehearsals(root: &Path, work: &Path) -> Result<()> {
+    let dir = work.join(REHEARSAL_DIR);
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.into()),
+    };
+    for entry in entries {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if let Some(version) = name.strip_prefix("mariadb-").filter(|_| entry.file_type().is_ok_and(|t| t.is_dir())) {
+            recover_rehearsal(root, work, version)?;
+        }
+    }
+    Ok(())
+}
+
 fn recover_rehearsal(root: &Path, work: &Path, version: &str) -> Result<()> {
     let dir = work.join(REHEARSAL_DIR).join(format!("mariadb-{version}"));
     for (name, bin) in [
@@ -950,6 +978,41 @@ pub(crate) fn baseline_logins(logins: Vec<SiteLogin>, mut try_login: impl FnMut(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn leftover_rehearsals_of_every_version_are_swept_by_their_records() {
+        let base = std::env::temp_dir().join(format!("xampp-rehearsal-sweep-{:016x}", rand::random::<u64>()));
+        let (root, work) = (base.join("xampp"), base.join("work"));
+        std::fs::create_dir_all(root.join("mysql/bin")).unwrap();
+        stop_leftover_rehearsals(&root, &work).unwrap();
+        for version in ["10.6.20", "10.11.9"] {
+            let dir = work.join(REHEARSAL_DIR).join(format!("mariadb-{version}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            // A server that has since exited: its record is cleared.
+            let gone = crate::owned_process::OwnedProcess {
+                pid: u32::MAX - 7,
+                executable: crate::safety_io::normalized(&root.join("mysql/bin/mysqld.exe")).unwrap(),
+                created: 1,
+                config: crate::safety_io::normalized(&dir.join("old.ini")).unwrap(),
+            };
+            gone.save(&dir.join("old.process.json")).unwrap();
+        }
+        stop_leftover_rehearsals(&root, &work).unwrap();
+        assert!(!work.join(REHEARSAL_DIR).join("mariadb-10.6.20/old.process.json").exists());
+        assert!(!work.join(REHEARSAL_DIR).join("mariadb-10.11.9/old.process.json").exists());
+        // A record naming another program is refused and kept.
+        let dir = work.join(REHEARSAL_DIR).join("mariadb-10.11.9");
+        let foreign = crate::owned_process::OwnedProcess {
+            pid: u32::MAX - 7,
+            executable: crate::safety_io::normalized(&base.join("elsewhere/mysqld.exe")).unwrap(),
+            created: 1,
+            config: crate::safety_io::normalized(&dir.join("old.ini")).unwrap(),
+        };
+        foreign.save(&dir.join("old.process.json")).unwrap();
+        assert!(stop_leftover_rehearsals(&root, &work).unwrap_err().to_string().contains("does not match"));
+        assert!(dir.join("old.process.json").exists());
+        std::fs::remove_dir_all(base).unwrap();
+    }
 
     #[test]
     fn log_verification_requires_readable_new_output_from_the_rehearsal() {

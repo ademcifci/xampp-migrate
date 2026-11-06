@@ -446,6 +446,10 @@ pub fn run_switch(opts: SwitchOptions) -> Result<SwitchReport> {
     if !control.running_state()? {
         return Err(MigrateError::GateBlocked(format!("MariaDB isn't running ({}); start it so it can be backed up and shut down cleanly", control.describe())));
     }
+    // A rehearsal server left by a crash runs production's mysqld.exe and
+    // would pass the check below.
+    super::prepare::stop_leftover_rehearsals(&root, &work)
+        .map_err(|e| MigrateError::GateBlocked(format!("{e}; nothing was stopped")))?;
     let allowed = [root.join("mysql/bin/mysqld.exe"), root.join("mysql/bin/mariadbd.exe")];
     if let Some(reason) = crate::services::component_program_block_reason(&root.join("mysql"), &allowed) {
         return Err(MigrateError::GateBlocked(format!("{reason}; nothing was stopped")));
