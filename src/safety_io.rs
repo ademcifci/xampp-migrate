@@ -183,6 +183,99 @@ pub fn directory_id(path: &Path) -> io::Result<String> {
 }
 
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    atomic_write_with(path, bytes, false)
+}
+
+/// [`atomic_write`] for a secret (a private key): readable only by SYSTEM,
+/// Administrators and the current account, never with the folder's
+/// inherited permissions (XAMPP's folder often lets every signed-in user
+/// modify it). The temp file is restricted before the secret is written into
+/// it, and the rename keeps its permissions.
+pub fn atomic_write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    atomic_write_with(path, bytes, true)
+}
+
+/// Replaces `path`'s permissions with full control for SYSTEM,
+/// Administrators and the current account only (inheritance removed).
+#[cfg(windows)]
+pub fn restrict_to_owner_and_admins(path: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::{CloseHandle, LocalFree, HANDLE};
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SetNamedSecurityInfoW,
+        SDDL_REVISION_1, SE_FILE_OBJECT,
+    };
+    use windows_sys::Win32::Security::{
+        GetSecurityDescriptorDacl, GetTokenInformation, TokenUser, ACL, DACL_SECURITY_INFORMATION,
+        PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, TOKEN_QUERY, TOKEN_USER,
+    };
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    // SAFETY: Win32 calls on our own token and on a NUL-terminated path; the
+    // token handle and every LocalAlloc'd result are freed on all paths, and
+    // the TOKEN_USER buffer is sized (and 8-byte aligned) as the API reports.
+    let user_sid = unsafe {
+        let mut token: HANDLE = std::ptr::null_mut();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let mut needed = 0u32;
+        GetTokenInformation(token, TokenUser, std::ptr::null_mut(), 0, &mut needed);
+        let mut buf = vec![0u64; (needed as usize).div_ceil(8).max(1)];
+        let ok = GetTokenInformation(token, TokenUser, buf.as_mut_ptr().cast(), (buf.len() * 8) as u32, &mut needed);
+        let error = io::Error::last_os_error();
+        CloseHandle(token);
+        if ok == 0 {
+            return Err(error);
+        }
+        let user = &*(buf.as_ptr() as *const TOKEN_USER);
+        let mut text: *mut u16 = std::ptr::null_mut();
+        if ConvertSidToStringSidW(user.User.Sid, &mut text) == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let len = (0..).take_while(|i| *text.add(*i) != 0).count();
+        let sid = String::from_utf16_lossy(std::slice::from_raw_parts(text, len));
+        LocalFree(text.cast());
+        sid
+    };
+    let sddl: Vec<u16> = format!("D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;{user_sid})").encode_utf16().chain([0]).collect();
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    // SAFETY: as above; `descriptor` is freed after the DACL inside it is used.
+    unsafe {
+        let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+        if ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.as_ptr(), SDDL_REVISION_1, &mut descriptor, std::ptr::null_mut()) == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let (mut present, mut defaulted) = (0, 0);
+        let mut dacl: *mut ACL = std::ptr::null_mut();
+        let result = if GetSecurityDescriptorDacl(descriptor, &mut present, &mut dacl, &mut defaulted) == 0 || present == 0 {
+            Err(io::Error::last_os_error())
+        } else {
+            match SetNamedSecurityInfoW(
+                wide.as_ptr(),
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                dacl,
+                std::ptr::null(),
+            ) {
+                0 => Ok(()),
+                code => Err(io::Error::from_raw_os_error(code as i32)),
+            }
+        };
+        LocalFree(descriptor);
+        result
+    }
+}
+
+#[cfg(not(windows))]
+pub fn restrict_to_owner_and_admins(path: &Path) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+}
+
+fn atomic_write_with(path: &Path, bytes: &[u8], private: bool) -> io::Result<()> {
     let parent = path
         .parent()
         .ok_or_else(|| io::Error::other("output has no parent"))?;
@@ -201,6 +294,9 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
             .write(true)
             .create_new(true)
             .open(&tmp)?;
+        if private {
+            restrict_to_owner_and_admins(&tmp)?;
+        }
         file.write_all(bytes)?;
         file.sync_all()?;
         drop(file);
@@ -369,6 +465,53 @@ impl Drop for NativeLock {
 
 #[cfg(test)]
 mod tests {
+    /// The file's DACL as SDDL, e.g. `D:P(A;;FA;;;SY)...`.
+    #[cfg(windows)]
+    fn dacl_sddl(path: &Path) -> String {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Foundation::LocalFree;
+        use windows_sys::Win32::Security::Authorization::{
+            ConvertSecurityDescriptorToStringSecurityDescriptorW, GetNamedSecurityInfoW, SDDL_REVISION_1, SE_FILE_OBJECT,
+        };
+        use windows_sys::Win32::Security::{DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR};
+        let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+        // SAFETY: test-only Win32 reads; both LocalAlloc'd results are freed.
+        unsafe {
+            let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+            let (n, o) = (std::ptr::null_mut(), std::ptr::null_mut());
+            assert_eq!(GetNamedSecurityInfoW(wide.as_ptr(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, n, o, std::ptr::null_mut(), std::ptr::null_mut(), &mut sd), 0);
+            let mut text: *mut u16 = std::ptr::null_mut();
+            assert_ne!(ConvertSecurityDescriptorToStringSecurityDescriptorW(sd, SDDL_REVISION_1, DACL_SECURITY_INFORMATION, &mut text, std::ptr::null_mut()), 0);
+            let len = (0..).take_while(|i| *text.add(*i) != 0).count();
+            let sddl = String::from_utf16_lossy(std::slice::from_raw_parts(text, len));
+            LocalFree(text.cast());
+            LocalFree(sd);
+            sddl
+        }
+    }
+
+    /// Audit 2026-11-06: server.key took the install folder's inherited
+    /// permissions (often "Authenticated Users: Modify").
+    #[cfg(windows)]
+    #[test]
+    fn a_private_write_is_readable_only_by_system_admins_and_this_account() {
+        let dir = std::env::temp_dir().join(format!("xampp-private-{:016x}", rand::random::<u64>()));
+        let key = dir.join("server.key");
+        atomic_write(&key, b"old").unwrap();
+        assert!(!dacl_sddl(&key).starts_with("D:P"), "ordinary writes keep inherited permissions");
+        atomic_write_private(&key, b"secret").unwrap();
+        assert_eq!(std::fs::read(&key).unwrap(), b"secret");
+        let sddl = dacl_sddl(&key);
+        assert!(sddl.starts_with("D:P"), "inheritance removed: {sddl}");
+        assert_eq!(sddl.matches("(A;").count(), 3, "{sddl}");
+        assert!(sddl.contains(";;;SY)") && sddl.contains(";;;BA)") && sddl.contains(";;;S-1-5-"), "{sddl}");
+        for broad in [";;;AU)", ";;;BU)", ";;;WD)", ";;;IU)"] {
+            assert!(!sddl.contains(broad), "{broad} in {sddl}");
+        }
+        assert!(std::fs::read_dir(&dir).unwrap().count() == 1, "no temp file left behind");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn a_lock_held_by_an_elevated_process_is_named_not_raw() {
         let named = lock_open_error(Path::new(r"D:\xampp"), io::Error::from_raw_os_error(5)).to_string();

@@ -148,6 +148,7 @@ impl ProductionBackup {
         for entry in &self.entries {
             let path = &entry.path;
             let result = match &entry.bytes {
+                Some(bytes) if crate::local_https::is_private_key(path) => safety_io::atomic_write_private(path, bytes),
                 Some(bytes) => safety_io::atomic_write(path, bytes),
                 None => match std::fs::remove_file(path) {
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),

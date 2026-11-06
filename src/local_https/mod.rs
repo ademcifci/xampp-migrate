@@ -104,6 +104,13 @@ fn config_path(root: &Path, file: &str) -> String {
     format!("{}/{file}", cert_dir(root).display()).replace('\\', "/")
 }
 
+/// Apache's private key for Local HTTPS: whatever writes it back (a
+/// restored snapshot) must keep it private.
+pub fn is_private_key(path: &Path) -> bool {
+    path.file_name().is_some_and(|n| n.eq_ignore_ascii_case(SERVER_KEY))
+        && path.parent().and_then(Path::file_name).is_some_and(|n| n.eq_ignore_ascii_case(CERT_DIR))
+}
+
 /// The certificate and key `apply` writes, as Apache's config names them
 /// (Local domains points its HTTPS hosts at the same files).
 pub fn certificate_files(root: &Path) -> (String, String) {
@@ -555,7 +562,12 @@ pub fn carry_into_preview(production: &Path, preview: &Path) -> Result<Vec<Strin
     std::fs::create_dir_all(&to)?;
     for file in [SERVER_CRT, SERVER_KEY, CA_CRT] {
         if from.join(file).is_file() {
-            std::fs::copy(from.join(file), to.join(file))?;
+            if file == SERVER_KEY {
+                // The preview becomes production: keep the key private there.
+                crate::safety_io::atomic_write_private(&to.join(file), &std::fs::read(from.join(file))?)?;
+            } else {
+                std::fs::copy(from.join(file), to.join(file))?;
+            }
             carried.push(format!("apache/conf/{CERT_DIR}/{file}"));
         }
     }
@@ -761,7 +773,7 @@ pub fn apply(opts: ApplyOptions) -> Result<ApplyReport> {
     let result = (|| -> Result<(Vec<String>, Vec<String>)> {
         std::fs::create_dir_all(&dir)?;
         crate::safety_io::atomic_write(&dir.join(SERVER_CRT), issued.server_pem.as_bytes())?;
-        crate::safety_io::atomic_write(&dir.join(SERVER_KEY), issued.server_key_pem.as_bytes())?;
+        crate::safety_io::atomic_write_private(&dir.join(SERVER_KEY), issued.server_key_pem.as_bytes())?;
         crate::safety_io::atomic_write(&dir.join(CA_CRT), issued.ca_pem.as_bytes())?;
         let crt = config_path(&root, SERVER_CRT);
         let key = config_path(&root, SERVER_KEY);
