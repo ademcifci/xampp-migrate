@@ -539,14 +539,37 @@ pub(crate) fn run(command: &mut Command) -> Result<String> {
     }
 }
 
+/// Bounds on the backup lock taken on live production. Before locking,
+/// mariabackup waits at most this long for running queries to finish, and
+/// gives up instead of locking behind one: a lock queued behind a long
+/// query would make every write wait, so the sites would stall. Queries are
+/// never killed. The copy is retried later, in a quieter moment.
+const LIVE_BACKUP_LOCK_LIMITS: [&str; 2] = ["--ftwrl-wait-timeout=60", "--ftwrl-wait-threshold=10"];
+
 /// Runs mariabackup. Its output is a long log, so a failure reports only its
 /// error lines; the whole output goes to the diagnostic log.
+/// Cancellable: a backup of live production can be stopped from the app.
 fn run_mariabackup(command: &mut Command) -> Result<()> {
-    let out = command.stdin(Stdio::null()).output().map_err(|e| MigrateError::ToolMissing(e.to_string()))?;
-    if out.status.success() {
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| MigrateError::ToolMissing(e.to_string()))?;
+    let mut stderr = child.stderr.take();
+    let reader = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        if let Some(pipe) = stderr.as_mut() {
+            let _ = std::io::Read::read_to_end(pipe, &mut bytes);
+        }
+        bytes
+    });
+    let status = crate::jobs::wait_cancellable(&mut child)?;
+    let stderr = reader.join().unwrap_or_default();
+    if status.success() {
         return Ok(());
     }
-    let text = String::from_utf8_lossy(&out.stderr);
+    let text = String::from_utf8_lossy(&stderr);
     crate::diagnostics::record("mariabackup_failed", "mariadb_prepare", &text);
     Err(MigrateError::Other(mariabackup_errors(&text)))
 }
@@ -713,7 +736,7 @@ fn rehearse(root: &Path, work: &Path, prepared: &Path, prepared_ini: &str, optio
     let port = options.rehearsal_port;
     let result = (|| -> Result<()> {
         // a. The copy, by the running server's own mariabackup.
-        progress("Copying your databases with mariabackup (writes to MyISAM/Aria tables pause briefly)");
+        progress("Copying your databases with mariabackup (writes to MyISAM/Aria tables pause briefly; it gives up rather than wait behind a long query)");
         let source_ini = root.join("mysql").join("bin").join("my.ini");
         // mariabackup reads one --defaults-file, so a password goes in a temp
         // copy of my.ini (removed on drop, never in the work folder).
@@ -726,7 +749,8 @@ fn rehearse(root: &Path, work: &Path, prepared: &Path, prepared_ini: &str, optio
         let source_port = crate::production_endpoints::parse_mariadb_endpoint(root).port;
         let backup = run_mariabackup(crate::platform::command(old_bin.join("mariabackup.exe"))
             .arg(format!("--defaults-file={}", backup_ini.display()))
-            .args(["--backup", &format!("--target-dir={}", data.display()), "--protocol=tcp", "--host=127.0.0.1", &format!("--port={source_port}"), "--user=root"]));
+            .args(["--backup", &format!("--target-dir={}", data.display()), "--protocol=tcp", "--host=127.0.0.1", &format!("--port={source_port}"), "--user=root"])
+            .args(LIVE_BACKUP_LOCK_LIMITS));
         drop(with_password);
         backup.map_err(|e| MigrateError::GateBlocked(format!("mariabackup couldn't copy the data: {e}")))?;
         progress("Preparing the copy");
@@ -978,6 +1002,12 @@ pub(crate) fn baseline_logins(logins: Vec<SiteLogin>, mut try_login: impl FnMut(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_live_backup_never_queues_its_lock_behind_long_queries_or_kills_them() {
+        assert!(LIVE_BACKUP_LOCK_LIMITS.iter().any(|a| a.starts_with("--ftwrl-wait-timeout=") && !a.ends_with("=0")));
+        assert!(!LIVE_BACKUP_LOCK_LIMITS.iter().any(|a| a.contains("kill-long-queries")), "production queries are never killed");
+    }
 
     #[test]
     fn leftover_rehearsals_of_every_version_are_swept_by_their_records() {
