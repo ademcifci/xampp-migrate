@@ -54,3 +54,17 @@ fn storage_repair_without_approval_refuses_before_install_or_database_access() {
     assert!(!error.contains("storage-cli-test-secret"));
     assert!(!dir.path().join("phpmyadmin-storage-repair.json").exists());
 }
+
+#[test]
+fn the_cli_wizard_never_binds_a_session_to_an_auto_detected_install() {
+    let dir = WorkDir::new();
+    let refused = Command::new(env!("CARGO_BIN_EXE_xampp-toolbox"))
+        .arg("--work-root").arg(dir.path())
+        .args(["cutover", "wizard", "start", "--staged-version", "9.9.9"])
+        .env_remove("XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES")
+        .output().unwrap();
+    assert!(!refused.status.success());
+    let error = String::from_utf8_lossy(&refused.stderr);
+    assert!(error.contains("--xampp-root"), "{error}");
+    assert!(!dir.path().join("cutover-wizard-session.json").exists());
+}

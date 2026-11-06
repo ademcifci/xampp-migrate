@@ -70,3 +70,5 @@ xampp-toolbox cutover wizard status --work-root D:\xampp-toolbox-work
 ```
 
 Pass `--allow-production-reads` / `--allow-production-cutover` on `start` and `run` when you intend live steps (still requires env vars for actual reads/writes). Or use `scripts\wizard.ps1 -CutoverWizard`.
+
+`start` requires `--xampp-root`: a session is never bound to an auto-detected install. `run --allow-production-cutover` also requires the session's folder typed again with `--confirm-root D:\xampp`, and refuses a `--xampp-root` that names a different install than the session's.

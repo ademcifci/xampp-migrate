@@ -748,6 +748,10 @@ enum WizardCommands {
         allow_production_reads: bool,
         #[arg(long)]
         allow_production_cutover: bool,
+        /// Required with --allow-production-cutover: the session's XAMPP
+        /// folder, typed again to confirm which install is changed
+        #[arg(long)]
+        confirm_root: Option<String>,
     },
     /// Acknowledge a weak HTTP health baseline so Promote can proceed (DB-only regressions).
     AcknowledgeWeakBaseline,
@@ -1160,6 +1164,7 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
             }
         }
         Commands::Cutover { command } => {
+            let explicit_root = cli.xampp_root.clone();
             let production = cli
                 .xampp_root
                 .or_else(|| discover(None).ok().map(|i| i.root))
@@ -1236,6 +1241,14 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                             allow_production_cutover,
                             preserve_acls,
                         } => {
+                            // A session binds every later live step to this
+                            // install; with two XAMPPs, detection could pick
+                            // the wrong one.
+                            if explicit_root.is_none() {
+                                anyhow::bail!(
+                                    "name the XAMPP folder this upgrade is for with --xampp-root; a wizard session is never bound to an auto-detected install"
+                                );
+                            }
                             let rollback = resolve_rollback_cli(&production, rollback_root)?;
                             let session = start_session(
                                 work_root.clone(),
@@ -1267,8 +1280,15 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                             force_step,
                             allow_production_reads,
                             allow_production_cutover,
+                            confirm_root,
                         } => {
                             let mut session = ensure_session(&work_root)?;
+                            wizard_live_root_confirmed(
+                                &session.production_root,
+                                explicit_root.as_deref(),
+                                confirm_root.as_deref(),
+                                allow_production_cutover,
+                            )?;
                             let explicit = step.is_some();
                             let step_id = match step {
                                 Some(name) => parse_step_id(&name)?,
@@ -2192,6 +2212,36 @@ fn run_https(command: HttpsCommands, xampp_root: Option<&std::path::Path>, work_
     Ok(())
 }
 
+/// A live wizard step changes the session's install: with production writes
+/// requested, that folder must be typed again, and a --xampp-root naming a
+/// different install refuses rather than running against the session's.
+fn wizard_live_root_confirmed(
+    session_root: &std::path::Path,
+    explicit_root: Option<&std::path::Path>,
+    typed: Option<&str>,
+    allow_production_cutover: bool,
+) -> anyhow::Result<()> {
+    if let Some(explicit) = explicit_root {
+        if xampp_toolbox::component_swap::confirm_typed_root(&explicit.to_string_lossy(), session_root).is_err() {
+            anyhow::bail!(
+                "this wizard session is for {}, not {}; finish or roll back that session first",
+                session_root.display(),
+                explicit.display()
+            );
+        }
+    }
+    if allow_production_cutover {
+        let typed = typed.ok_or_else(|| {
+            anyhow::anyhow!(
+                "--allow-production-cutover changes {}; type that folder again with --confirm-root",
+                session_root.display()
+            )
+        })?;
+        xampp_toolbox::component_swap::confirm_typed_root(typed, session_root)?;
+    }
+    Ok(())
+}
+
 /// Changes to an install need its folder typed again, as every other change
 /// does, so an omitted --xampp-root can't land on another detected install.
 fn confirmed_root(xampp_root: Option<&std::path::Path>, typed: &str) -> anyhow::Result<PathBuf> {
@@ -2366,5 +2416,24 @@ mod drive_mismatch_tests {
     #[test]
     fn none_for_a_relative_path() {
         assert_eq!(drive_letter(Path::new("relative/path")), None);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn live_wizard_steps_need_the_sessions_folder_typed_again() {
+        let session = std::path::Path::new(r"E:\sites\xampp");
+        wizard_live_root_confirmed(session, None, None, false).expect("dry-run steps need nothing typed");
+        let missing = wizard_live_root_confirmed(session, None, None, true).unwrap_err().to_string();
+        assert!(missing.contains("--confirm-root"), "{missing}");
+        assert!(wizard_live_root_confirmed(session, None, Some(r"D:\xampp"), true).is_err(), "another install");
+        wizard_live_root_confirmed(session, None, Some(r"e:/sites/xampp/"), true).unwrap();
+        let other = wizard_live_root_confirmed(session, Some(std::path::Path::new(r"D:\xampp")), Some(r"E:\sites\xampp"), true)
+            .unwrap_err()
+            .to_string();
+        assert!(other.contains("this wizard session is for"), "{other}");
     }
 }
