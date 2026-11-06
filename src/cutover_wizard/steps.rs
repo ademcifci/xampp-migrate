@@ -3393,6 +3393,7 @@ mod tests {
             files: vec![],
             content_only_in_current: vec!["projects/".into()],
             files_differing: vec![],
+            files_differing_for_review: vec![],
             files_not_compared: vec![],
         };
         crate::config_diff::save(&diff, &config_differences_path(&session)).unwrap();
