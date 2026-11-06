@@ -4,7 +4,7 @@ Source: all ten reviewer reports in [results-2026-11-05](results-2026-11-05), or
 
 All ten implementation batches are committed and pushed on `fix/independent-review-seven-issues`, through `dac83d1`. **The audit is not closed and the app is not release-qualified.** No real XAMPP installation, database, service, hosts file or trusted-root store was changed. Tests use disposable fixtures and the existing private test certificate store.
 
-**Current backlog: 141 numbered findings — 123 implemented, 2 partial, 16 open** (after the 2026-11-06 must-address and limited-support work; previously 30/17/94). Only the 18 deferred (D) IDs remain. The former 82-finding tally covered only the original six reports. The four newly available reports add 59 findings. STO S3 is conservatively partial; AP #4 is partly covered by the shared wizard pre-stop checks. There are 111 partial/open report IDs, with overlaps; this is not a count of unique defects or a time estimate. This documentation reconciliation adds no implementation batch.
+**Current backlog: 141 numbered findings — 141 implemented, 0 partial, 0 open** (after the 2026-11-06 must-address, limited-support and deferred work; previously 123/2/16, and 30/17/94 before that). Nothing is VM-qualified yet. The former 82-finding tally covered only the original six reports. The four newly available reports add 59 findings. STO S3 is conservatively partial; AP #4 is partly covered by the shared wizard pre-stop checks. There are 111 partial/open report IDs, with overlaps; this is not a count of unique defects or a time estimate. This documentation reconciliation adds no implementation batch.
 
 **Launch scope differs from backlog closure.** The [recommended production launch gate](PRODUCTION-LAUNCH-GATE.md) groups 61 unresolved report IDs into eight must-address work packages, assigns 32 to enforced/qualified limited support and defers 18 residual improvements. The local trusted-admin use case allows narrower compatibility and manual recovery contracts; it does not waive data preservation, correct targets, recoverability, exposed secrets or truthful outcomes. These are release-triage recommendations, not implemented guards or closed findings. All current shipped modes are assumed unless an explicit scope cut is adopted and enforced.
 
@@ -258,6 +258,31 @@ Each of the 32 L report IDs now has its restriction enforced where the gate requ
 | Storage | STO S12; S2, S3, S10, S11 | `78821d3`, `2baf8d5` | A non-ASCII install path refuses storage repair. S2/S3/S11 keep their existing refusals and bounded waits, with the manual move-aside and unconfirmed-stop procedures in PHPMYADMIN_UPDATE_GUIDE.md; S10 is covered by the M7 folder guard and recovery index. | `a_non_ascii_install_path_is_refused_before_anything` |
 
 Final local gate after the L work (`scripts/check.ps1 -IncludeUiSmoke`): passed. 767 workspace tests passed, 11 opt-in tests ignored; Clippy, UI build, packaging, protocol scenarios and all 684 UI smoke assertions passed.
+
+## Deferred (D) improvements (2026-11-06)
+
+All 18 D report IDs are now implemented, each with a regression test (Rust or UI smoke). Commits are on `fix/independent-review-seven-issues`. None is VM-qualified; the file-lock, DNS, junction and elevation cases below are exactly the kind the launch gate's VM checklist must still exercise.
+
+| Area | Report IDs | Commit | Change | Evidence |
+| --- | --- | --- | --- | --- |
+| Locks | ENT F9 | `afb03aa` | A folder lock held by an elevated copy of the app or CLI is named instead of a raw "Access is denied (os error 5)". | `a_lock_held_by_an_elevated_process_is_named_not_raw` |
+| Recovery | HTTPS #20 | `f3adfbd` | Configuration recovery for another install names that install and how to restore it; an unsafe snapshot gets its own message. | `corrupt_snapshot_or_different_install_never_mutates_production` |
+| Authorization | ENT F6 | `da95ab5` | Component, HTTPS and domain flows use a wizard session only when it is for the configured install; one for another install no longer blocks the typed-path confirmation. | `a_wizard_session_for_another_install_doesnt_decide_component_authorization` |
+| Tablespaces | MDB F4 | `4ea2d5e` | Tablespace copies and removals after the stop wait out antivirus/indexer handles (`copy_with_retry`, `remove_file_with_retry`). | `copy_and_remove_wait_out_a_scanner_holding_the_file` |
+| Renames | PHP F1, MDB F5 | `09d31ef` | A component folder rename still locked after the wait names the usual holders (a console in the folder, php/mysql programs, editors, Explorer, antivirus). The pre-stop process checks were already in place. | same test, extended |
+| Shutdown mode | MDB F9 | `d2033fa` | The server's own `innodb_fast_shutdown` is recorded and put back when the switch or wizard stop doesn't happen. | `a_stop_that_doesnt_happen_puts_the_shutdown_mode_back`, `shutdown_proof_requires_new_output_and_the_current_session_stop` |
+| MariaDB UI | MDB F12 | `37f8619` | Tablespace recovery's outcome stays visible after its panel closes; a rollback before the swap no longer claims a new folder is kept. | UI smoke: two new assertions |
+| phpMyAdmin | PMA F3, F5 | `0af2ccc`, `f3aec8b` | A failed restore keeps its cause and the relaunch-as-administrator hint; the cookie-login password is tried against MariaDB before swapping from config auth (empty passwords refuse unless AllowNoPassword). | `a_failed_restore_keeps_its_cause_and_the_elevation_hint`, `the_cookie_login_password_is_tried_before_any_change` |
+| Rehearsal | PREP F14 | `192a998` | Cancel ends mariabackup --prepare, mysqlcheck, mariadb-upgrade and the checks on the rehearsal copy; tools acting on production are unchanged. | `a_rehearsal_tool_ends_on_cancel_and_otherwise_returns_its_output` |
+| Wizard promote | WIZ F11 | `9e6d546` | A failed session save right after the rename gets the swapped-but-incomplete text; the marker removal is retried; a promote that finished but wasn't recorded is recorded on rerun instead of leaving only Rollback. | `a_finished_promote_that_wasnt_recorded_is_recorded_not_wedged` |
+| Config package | BAK F14 | `ec60f5d` | Packages are built from the configs saved before isolation, never the preview's staged paths, test ports or bind-address; a missing pre-isolation copy refuses. | `a_package_after_isolation_carries_the_production_configs_not_the_preview_ones` |
+| Key copies | HTTPS #14 | `bd5ea36` | Configuration snapshots (which hold a copy of the HTTPS private key) are deleted once their change commits, rolls back or is recovered; deletion is checked, and leftovers are deleted at the next change. | `snapshots_with_the_private_key_dont_outlive_their_change` |
+| Typed names | HTTPS #18 | `1531acb` | A name typed in Local HTTPS is marked local only if it passes the backend's local-name rule, so a real site's name keeps its warning. | UI smoke: two new assertions |
+| Expiry | HTTPS #17 | `3fb008e` | Status warns 30 days before this app's certificate expires, and once it has. Reissuing a new one-off authority on each change is by design (its key is never kept); the domains screen already says Windows asks to trust the new one. | `a_certificate_close_to_expiry_or_expired_is_pointed_out`; UI smoke |
+| DNS | HTTPS #9 | `0290adc` | After adding a site on a real install, the DNS cache is flushed and the name resolved through Windows; anything but loopback is a warning naming the likely causes. | `an_added_name_windows_doesnt_resolve_here_is_a_warning` |
+| Junctions | HTTPS #10 | `fa4229f` | A junction or link under htdocs to a project elsewhere is supported (served to this computer only, with a warning naming the target); one to XAMPP's own folders or the work folder is refused. | `a_junction_under_htdocs_to_a_project_elsewhere_is_supported_but_not_to_xampps_folders` |
+
+Final local gate after the D work (`scripts/check.ps1 -IncludeUiSmoke`): passed. 780 workspace tests passed, 11 opt-in tests ignored; Clippy, UI build, packaging, protocol scenarios and all 690 UI smoke assertions passed.
 
 ## Remaining implementation queue
 

@@ -63,6 +63,8 @@ L items are not automatic waivers: record the restriction, enforcement location,
 
 ## Improvements that can follow launch
 
+**Status 2026-11-06:** all 18 D IDs are now implemented with local regression tests; see the D table in the [progress document](PASS6-FIX-PROGRESS-2026-11-05.md). The conditional-deferral rule below still governs what the VM runs must show.
+
 The D column below covers residual file-lock diagnostics and automatic retry polish, restoring a slow-shutdown tuning setting, hidden non-critical progress text, helper-tool cancellation during isolated preparation, richer phpMyAdmin restore causes and pre-swap typo detection, DNS/cache automation, junction project support, snapshot garbage collection, expiry/name/HSTS explanation polish, forward completion instead of a tested rollback after interrupted promotion, isolated review-package quality, and clearer safe-refusal messages.
 
 Deferral is conditional: current failure must leave data/evidence intact and a qualified recovery route. If a VM test shows an alleged diagnostic issue hides a stopped service, unsafe partial copy, bad completion or unrecoverable state, promote that part to M. PMA F9 is M because of CLI outcome truthfulness; its port-picker and forward-resume subparts are L/D. WIZ F11's forward-resume improvement can wait if rollback is reliably available and the UI names that actual recovery route. PHP F10's inherited-warning comparison can wait; unsupported untested production readiness is handled by its L contract.

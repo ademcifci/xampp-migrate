@@ -1,5 +1,9 @@
 # Pick-up notes: PHP-only update, Local HTTPS, Local domains
 
+## Pickup 2026-11-06 (latest): deferred improvements implemented
+
+The 18 deferred (D) IDs are done as well, one commit each with a test (see the D table in docs/PASS6-FIX-PROGRESS-2026-11-05.md). Backlog: **141 implemented, 0 partial, 0 open**. Final local gate: passed. 780 workspace tests passed, 11 opt-in tests ignored; Clippy, UI build, packaging, protocol scenarios and all 690 UI smoke assertions passed. Next: the launch gate's VM qualification checklist. Cases the D work makes newly worth a VM look: locked renames and tablespace files under antivirus, the DNS check after adding a site, a junction project under htdocs, a lock held by an elevated window, and cancelling a long rehearsal.
+
 ## Pickup 2026-11-06 (later): limited-support contracts enforced
 
 The 32 limited-support (L) IDs are done as well: each restriction is enforced with a refusal before any change and a test, or an existing refusal plus a documented manual procedure (storage repair, in PHPMYADMIN_UPDATE_GUIDE.md). Backlog: **123 implemented, 2 partial, 16 open**; only deferred (D) improvements remain. Final local gate passed (767 tests, 684 UI smoke assertions). Next: the launch gate's VM qualification checklist, including the scope-boundary proof for the L restrictions.

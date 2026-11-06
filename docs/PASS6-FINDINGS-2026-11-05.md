@@ -42,6 +42,10 @@ Residual subparts deliberately left to the L/D contracts or VM work: HTTPS #4 re
 
 All 32 L report IDs now have their launch contract enforced with a refusal before any change (or an existing refusal plus a documented manual procedure where the gate allows one); see the L table in the [progress document](PASS6-FIX-PROGRESS-2026-11-05.md). Counts become **123 implemented, 2 partial, 16 open**. The six L IDs that were partial (PHP F11, F12, STO S2, S3, S10, S11) moved to implemented. What remains are the 18 deferred (D) IDs: PHP F1 and MDB F5 (partial), and the 16 open D IDs. The broader compatibility work behind each L contract (ANSI configs, non-ASCII paths, custom ports, GUI port picker, HTTPS-only probing, alternate-account trust) is out of launch scope, not done.
 
+## 2026-11-06: deferred (D) improvements implemented
+
+All 18 D report IDs are now implemented with regression tests; see the D table in the [progress document](PASS6-FIX-PROGRESS-2026-11-05.md). PHP F1 and MDB F5 move from partial to implemented (the rename failure now names its holders; the pre-stop process checks were already in place). Counts become **141 implemented, 0 partial, 0 open**. Implemented means fixed and tested locally, not VM-qualified: the launch gate's qualification checklist still applies to every ID.
+
 ## Complete ID inventory
 
 Ranges are inclusive. Each numbered finding appears once in this table.
