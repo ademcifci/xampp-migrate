@@ -3126,7 +3126,8 @@ async function testHttps(browser) {
   check("local names ticked by default",
     await page.isChecked("#https-names input[value='localhost']") && await page.isChecked("#https-names input[value='mysite.test']"));
   check("a possibly real name isn't ticked", !(await page.isChecked("#https-names input[value='shop.com.au']")));
-  check("and says why", (await page.textContent("#https-names")).includes("Could be a real website's name"));
+  check("and says why", (await page.textContent("#https-names")).includes("Not a local name, so it can't be chosen"));
+  check("and can't be ticked", await page.isDisabled("#https-names input[value='shop.com.au']"));
   check("preview lists what changes and what's left", (await page.textContent("#https-preview")).includes("Left as it is: extra/httpd-vhosts.conf:54"));
   check("Next offered", await page.isVisible("#https-to-confirm"));
 
@@ -3143,13 +3144,14 @@ async function testHttps(browser) {
     const input = document.querySelector(`#https-names input[value='${n}']`);
     return document.getElementById(input.getAttribute("aria-describedby")).textContent;
   }, name);
-  check("a typed local name gets no real-site warning", !(await hintFor("app.localhost")).includes("real website"));
+  check("a typed local name gets no not-local hint", !(await hintFor("app.localhost")).includes("Not a local name"));
   await page.fill("#https-add-name", "shop.example.com");
   await page.press("#https-add-name", "Enter");
   await page.waitForTimeout(200);
-  check("a typed name that isn't proven local keeps the real-site warning", (await hintFor("shop.example.com")).includes("Could be a real website's name"));
+  check("a typed name that isn't local is refused", (await page.textContent("#https-add-name-error")).includes("isn't a local name"));
+  check("and isn't listed", (await page.$("#https-names input[value='shop.example.com']")) === null);
 
-  for (const n of ["localhost", "127.0.0.1", "::1", "mysite.test", "app.localhost", "shop.example.com"]) await page.uncheck(`#https-names input[value='${n}']`);
+  for (const n of ["localhost", "127.0.0.1", "::1", "mysite.test", "app.localhost"]) await page.uncheck(`#https-names input[value='${n}']`);
   await page.waitForTimeout(200);
   check("no names: asks for one", (await page.textContent("#https-preview-status")) === "Tick at least one name.");
   check("no names: no Next", await page.isHidden("#https-to-confirm"));

@@ -665,10 +665,28 @@ pub struct HttpsPlan {
     pub left_alone: Vec<String>,
 }
 
+/// Local HTTPS only certifies local names. Windows trusts the authority for
+/// the names it is constrained to, and the server key sits on disk: a real
+/// domain here would let whoever reads that key impersonate the real site on
+/// this computer.
+pub fn require_local_names(names: &[String]) -> Result<()> {
+    let public: Vec<&str> = names.iter().map(String::as_str).filter(|n| !apache_conf::is_local_name(n)).collect();
+    if public.is_empty() {
+        return Ok(());
+    }
+    Err(MigrateError::GateBlocked(format!(
+        "Local HTTPS only issues certificates for local names (localhost, 127.0.0.1, ::1, a one-word name, or a \
+         name ending in .test, .localhost, .local, .lan, .internal, .home.arpa or .invalid). Not local: {}. \
+         Untick it; nothing was changed",
+        public.join(", ")
+    )))
+}
+
 /// What `apply` would change for these names. Reads only.
 pub fn plan(xampp_root: Option<&Path>, names: &[String]) -> Result<HttpsPlan> {
     let root = resolve_root(xampp_root)?;
     let names = clean_names(names)?;
+    require_local_names(&names)?;
     let vhosts = all_vhosts(&root)?;
     let (chosen, left_alone) = select_vhosts(&vhosts, &names)?;
     Ok(HttpsPlan { changed: chosen.iter().map(|v| describe_vhost(v)).collect(), left_alone, names })
@@ -679,6 +697,7 @@ pub fn apply(opts: ApplyOptions) -> Result<ApplyReport> {
     let work_root = opts.work_root;
     crate::safety_io::separate(&root, work_root)?;
     let names = clean_names(&opts.names)?;
+    require_local_names(&names)?;
     let control = crate::php_update::switch::apache_control(&root, opts.allow_production_writes)?;
     let _production = crate::safety_io::operation_lock(&root)?;
     let _work = crate::safety_io::operation_lock(work_root)?;
@@ -1409,6 +1428,20 @@ mod tests {
         assert!(n(&["a.*.test"]).is_err());
         assert!(n(&["*"]).is_err());
         assert!(n(&["*.localhost"]).unwrap_err().to_string().contains("e.g. site.localhost"));
+    }
+
+    /// Audit 2026-11-06: Set up accepted real domains and public IPs (the GUI
+    /// only warned), putting them in the trusted authority's constraints.
+    #[test]
+    fn only_local_names_can_be_certified() {
+        let v = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(require_local_names(&v(&["localhost", "127.0.0.1", "::1", "mysite.test", "*.app.localhost", "nas"])).is_ok());
+        for public in ["shop.com.au", "8.8.8.8", "192.168.1.10", "example.com"] {
+            let err = require_local_names(&v(&["localhost", public])).unwrap_err().to_string();
+            assert!(err.contains(public) && err.contains("nothing was changed"), "{err}");
+        }
+        let root = std::env::temp_dir().join(format!("xampp-https-public-{:016x}", rand::random::<u64>()));
+        assert!(plan(Some(&root), &v(&["shop.com.au"])).is_err(), "the preview refuses it before anything else");
     }
 
     #[test]

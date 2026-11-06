@@ -262,7 +262,10 @@ export function initHttps(host: HttpsHost): Https {
       input.type = "checkbox";
       input.id = id;
       input.value = n.name;
+      // The backend refuses names that aren't local; don't offer them.
+      if (!n.local) n.checked = false;
       input.checked = n.checked;
+      input.disabled = !n.local;
       input.setAttribute("aria-describedby", `${id}-hint`);
       input.addEventListener("change", () => {
         n.checked = input.checked;
@@ -277,7 +280,9 @@ export function initHttps(host: HttpsHost): Https {
       hint.className = "field-hint checkbox-hint";
       hint.textContent =
         (n.source === "always offered" ? "This computer." : `From ${n.source}.`) +
-        (n.local ? "" : " Could be a real website's name: only tick it if this computer serves it.");
+        (n.local
+          ? ""
+          : " Not a local name, so it can't be chosen: Local HTTPS only certifies local names such as localhost or names ending in .test.");
       box.append(row, hint);
     });
   }
@@ -401,6 +406,14 @@ export function initHttps(host: HttpsHost): Https {
     }
     if (/^\*\.[^.]+$/.test(raw)) {
       setFieldError("https-add-name", `Browsers refuse ${raw}. Add the names themselves, e.g. site${raw.slice(1)}.`);
+      field("https-add-name").focus();
+      return;
+    }
+    if (!isLocalName(raw)) {
+      setFieldError(
+        "https-add-name",
+        `${raw} isn't a local name. Local HTTPS only certifies local names, such as localhost or a name ending in .test.`,
+      );
       field("https-add-name").focus();
       return;
     }
