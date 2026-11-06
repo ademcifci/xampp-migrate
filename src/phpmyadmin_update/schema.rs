@@ -312,11 +312,12 @@ pub(crate) fn run_create(
         .current_dir(guard.0.parent().unwrap());
     let result = storage::run_bounded(&mut command, input, std::time::Duration::from_secs(30))?;
     if result == b"wrong_server" {
-        return Err(blocked(&format!(
-            "the database answering on {host}:{port} is not this XAMPP's MariaDB (it doesn't report the data \
-             folder {data_dir} and port {port} for a root login); no table was created. Stop the other \
-             database server and start this install's MariaDB, then check storage again"
-        )));
+        return Err(storage::wrong_server(
+            host,
+            port,
+            data_dir,
+            "no table was created",
+        ));
     }
     if result != b"ok" {
         return Err(blocked("missing-table creation did not complete; recheck storage before retrying. Existing schema/grants were not altered; no SQL or credentials were logged"));

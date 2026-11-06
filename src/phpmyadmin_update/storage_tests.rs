@@ -114,7 +114,46 @@ fn reply(states: &[&str]) -> ProbeReply {
         skip_name_resolve: Some(false),
         tables: states.iter().map(|s| (*s).into()).collect(),
         table_error_codes: Vec::new(),
+        wrong_server: false,
     }
+}
+
+#[test]
+fn the_probe_must_find_this_installs_server_before_reading_any_table() {
+    let f = Fixture::new();
+    // The expected data folder goes to the probe with the request.
+    let plan =
+        f.plan("$cfg['Servers'][1]['controluser']='pma'; $cfg['Servers'][1]['controlpass']='p';");
+    assert_eq!(
+        plan.request.data_dir,
+        f.root.join("mysql").join("data").to_string_lossy()
+    );
+    let input = serde_json::to_value(&plan.request).unwrap();
+    assert_eq!(input["data_dir"], plan.request.data_dir.as_str());
+    // The identity query comes before the first table read.
+    let identity = PROBE
+        .find("SELECT CURRENT_USER(), @@datadir, @@port, VERSION()")
+        .unwrap();
+    assert!(identity < PROBE.find("' LIMIT 0'").unwrap());
+    assert!(identity < PROBE.find("foreach ($r['tables']").unwrap());
+    // The probe's refusal parses as evidence and names the other server.
+    let refused: ProbeReply = serde_json::from_str(
+        r#"{"ok":false,"php_version":"8.2.12","version":null,"skip_name_resolve":null,"tables":[],"table_error_codes":[],"wrong_server":true}"#,
+    )
+    .unwrap();
+    assert!(refused.wrong_server && refused.tables.is_empty());
+    let message = wrong_server(
+        "127.0.0.1",
+        3319,
+        "C:/x/mysql/data",
+        "storage was not checked",
+    )
+    .to_string();
+    assert!(
+        message.contains("the database answering on 127.0.0.1:3319 is not this XAMPP's MariaDB")
+            && message.contains("storage was not checked"),
+        "{message}"
+    );
 }
 fn evaluate_fixture(plan: &Plan, reply: ProbeReply) -> Result<StorageReport> {
     evaluate("5.2.3", "8.2.12", ">=5.5", plan, reply)
@@ -280,7 +319,7 @@ fn fixed_probe_only_queries_select_and_never_emits_raw_server_errors_or_credenti
         .captures_iter(PROBE)
         .map(|c| c[1].to_owned())
         .collect();
-    assert_eq!(queries.len(), 2);
+    assert_eq!(queries.len(), 3);
     assert!(queries.iter().all(|q| q.starts_with("SELECT ")));
     assert!(PROBE.contains("' LIMIT 0'"));
     assert!(PROBE.contains("str_replace('`', '``', $name)"));

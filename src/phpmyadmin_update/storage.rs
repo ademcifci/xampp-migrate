@@ -83,6 +83,8 @@ struct Request {
     password: String,
     database: String,
     tables: Vec<String>,
+    /// This install's data folder; the server must report it as `@@datadir`.
+    data_dir: String,
 }
 struct Plan {
     request: Request,
@@ -101,10 +103,24 @@ struct ProbeReply {
     tables: Vec<String>,
     #[serde(default)]
     table_error_codes: Vec<Option<u32>>,
+    /// The server answering didn't report this install's data folder and
+    /// port for the requested account; no table was read.
+    #[serde(default)]
+    wrong_server: bool,
 }
 
 fn blocked(message: &str) -> MigrateError {
     MigrateError::GateBlocked(message.into())
+}
+
+/// Another database server answered on this install's address: the storage
+/// probe and missing-table creation both refuse with this.
+pub(crate) fn wrong_server(host: &str, port: u16, data_dir: &str, outcome: &str) -> MigrateError {
+    blocked(&format!(
+        "the database answering on {host}:{port} is not this XAMPP's MariaDB (it doesn't report the data \
+         folder {data_dir} and port {port} for the account used); {outcome}. Stop the other database server \
+         and start this install's MariaDB, then check storage again"
+    ))
 }
 fn finding(level: Level, message: &str) -> Finding {
     Finding {
@@ -146,6 +162,15 @@ pub fn check(options: StorageOptions<'_>) -> Result<StorageReport> {
     } else if let Some(plan) = plan(&root, &config, &tables, options.root_password)? {
         crate::jobs::report_progress("Checking configuration-storage tables using SELECT only");
         let reply = run_probe(&root, options.work_root, &plan.request)?;
+        if reply.wrong_server {
+            let r = &plan.request;
+            return Err(wrong_server(
+                &r.host,
+                r.port,
+                &r.data_dir,
+                "storage was not checked",
+            ));
+        }
         report = evaluate(
             options.version,
             &marker.website_php,
@@ -352,6 +377,7 @@ fn plan(
             password: password.into(),
             database: database.into(),
             tables: actual_tables,
+            data_dir: super::schema::expected_data_dir(root),
         },
         release_tables,
         inactive,

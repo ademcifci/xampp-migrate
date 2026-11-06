@@ -5,14 +5,15 @@ ini_set('log_errors', '0');
 error_reporting(E_ALL);
 set_error_handler(static function () { throw new RuntimeException('probe failure'); });
 $reply = ['ok' => false, 'php_version' => PHP_VERSION, 'version' => null,
-    'skip_name_resolve' => null, 'tables' => [], 'table_error_codes' => []];
+    'skip_name_resolve' => null, 'tables' => [], 'table_error_codes' => [], 'wrong_server' => false];
 try {
     $input = stream_get_contents(STDIN, 65537);
     if (strlen($input) > 65536) { throw new RuntimeException('input limit'); }
     $r = json_decode($input, true, 32, JSON_THROW_ON_ERROR);
     if (!in_array($r['host'], ['127.0.0.1', '::1'], true)
         || !is_int($r['port']) || $r['port'] < 1 || $r['port'] > 65535
-        || !is_array($r['tables']) || count($r['tables']) > 128) {
+        || !is_array($r['tables']) || count($r['tables']) > 128
+        || !is_string($r['user']) || !is_string($r['data_dir']) || $r['data_dir'] === '') {
         throw new RuntimeException('invalid input');
     }
     mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
@@ -21,7 +22,21 @@ try {
     $db->options(MYSQLI_OPT_READ_TIMEOUT, 5);
     $db->options(MYSQLI_OPT_LOCAL_INFILE, false);
     $db->real_connect($r['host'], $r['user'], $r['password'], null, $r['port'], null, 0);
-    $meta = $db->query('SELECT VERSION(), @@skip_name_resolve');
+    // Another local server on the same address (a second MariaDB/MySQL)
+    // must not stand in for this install: check, on this same connection and
+    // before reading any table, that it reports this install's data folder
+    // and port for the requested account (same check as storage_create.php).
+    $identity = $db->query('SELECT CURRENT_USER(), @@datadir, @@port, VERSION()');
+    $who = $identity->fetch_row();
+    $identity->free();
+    $path = static function ($p) { return strtolower(rtrim(str_replace('\\', '/', $p), '/')); };
+    $at = strrpos((string) $who[0], '@');
+    if ($at === false || substr($who[0], 0, $at) !== $r['user'] || $path($who[1]) !== $path($r['data_dir'])
+        || (int) $who[2] !== $r['port']) {
+        $reply['wrong_server'] = true;
+        throw new RuntimeException('server identity differs');
+    }
+    $meta =$db->query('SELECT VERSION(), @@skip_name_resolve');
     $row = $meta->fetch_row();
     $meta->free();
     $quote = static function ($name) {

@@ -49,8 +49,14 @@ if (getenv('XAMPP_STORAGE_PROTOCOL_FAKE') === '1') {
             $GLOBALS['trace'][] = $sql;
             $scenario = $GLOBALS['argv'][1];
             if ($sql === 'SELECT CURRENT_USER(), @@datadir, @@port, VERSION()') {
-                $user = $scenario === 'create_not_root' ? 'other@localhost' : 'root@localhost';
+                $user = in_array($scenario, ['create_not_root', 'probe_other_account'], true) ? 'other@localhost' : 'root@localhost';
                 return new ProtocolResult([[$user, 'C:/fixture/mysql/data/', 3319, '10.4.32-MariaDB']]);
+            }
+            if ($sql === 'SELECT VERSION(), @@skip_name_resolve') {
+                return new ProtocolResult([['10.4.32-MariaDB', 0]]);
+            }
+            if (preg_match('/\ASELECT 1 FROM `[^`]+`\.`[^`]+` LIMIT 0\z/', $sql)) {
+                return new ProtocolResult([]);
             }
             if ($sql === 'SELECT CURRENT_USER()') {
                 $user = $scenario === 'anonymous' ? '' : ($scenario === 'different_account' ? 'other' : $this->user);
@@ -194,6 +200,50 @@ foreach ($createCases as $scenario => [$dataDir, $port, $expected]) {
         verify(count($creates) === 1 && $creates[0] > $identity, "$scenario: CREATE before the identity check");
     } else {
         verify($creates === [], "$scenario: a CREATE reached a different server");
+    }
+    echo "ok $scenario\n";
+}
+
+// Read-only storage probe: the same identity check, before any table is read,
+// and a different server's tables are never reported.
+$probe = dirname(__DIR__) . '/src/phpmyadmin_update/storage_probe.php';
+$probeCases = [
+    'probe_ok' => ['C:\\fixture\\mysql\\data', 3319, false],
+    'probe_other_datadir' => ['D:/other/mysql/data', 3319, true],
+    'probe_other_port' => ['C:/fixture/mysql/data', 3320, true],
+    'probe_other_account' => ['C:/fixture/mysql/data', 3319, true],
+];
+foreach ($probeCases as $scenario => [$dataDir, $port, $refused]) {
+    $request = [
+        'host' => '127.0.0.1', 'port' => $port, 'user' => 'root', 'password' => 'root-fixture-secret',
+        'database' => 'pma_fixture', 'tables' => ['pma__bookmark', 'pma__relation'], 'data_dir' => $dataDir,
+    ];
+    putenv('XAMPP_STORAGE_PROTOCOL_FAKE=1');
+    $child = proc_open([PHP_BINARY, '-n', '-d', 'auto_prepend_file=' . __FILE__, '-f', $probe, '--', $scenario],
+        [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+    putenv('XAMPP_STORAGE_PROTOCOL_FAKE');
+    verify(is_resource($child), 'fixture child did not start');
+    fwrite($pipes[0], json_encode($request, JSON_THROW_ON_ERROR));
+    fclose($pipes[0]);
+    $output = stream_get_contents($pipes[1]);
+    $errors = stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+    verify(proc_close($child) === 0, "$scenario: child failed: $errors");
+    $reply = json_decode($output, true, 32, JSON_THROW_ON_ERROR);
+    $trace = json_decode($errors, true, 32, JSON_THROW_ON_ERROR);
+    verify(!str_contains($output, 'fixture-secret'), "$scenario: credentials escaped");
+    $identity = array_search('SELECT CURRENT_USER(), @@datadir, @@port, VERSION()', $trace, true);
+    $reads = array_keys(array_filter($trace, static fn($sql) => str_starts_with($sql, 'SELECT 1 FROM ')));
+    verify($identity !== false, "$scenario: server identity was not checked");
+    if ($refused) {
+        verify($reply['wrong_server'] === true && $reply['ok'] === false, "$scenario: wrong reply: $output");
+        verify($reply['tables'] === [] && $reply['version'] === null, "$scenario: another server's evidence was returned");
+        verify($reads === [], "$scenario: a table was read on a different server");
+    } else {
+        verify($reply['ok'] === true && $reply['wrong_server'] === false && $reply['tables'] === ['ok', 'ok'],
+            "$scenario: wrong reply: $output");
+        verify(count($reads) === 2 && $reads[0] > $identity, "$scenario: a table was read before the identity check");
     }
     echo "ok $scenario\n";
 }
