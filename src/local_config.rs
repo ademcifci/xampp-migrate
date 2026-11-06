@@ -92,6 +92,8 @@ fn restore_and_close(
     control: &dyn ApacheControl,
     close: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
+    // An HTTPS removal sets the certificate folder aside before its check.
+    crate::local_https::put_certificates_back(root).map_err(still_pending)?;
     backup
         .restore_configuration(hosts, root, work)
         .map_err(still_pending)?;
