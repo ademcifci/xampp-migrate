@@ -327,13 +327,44 @@ pub(super) fn lock(work_root: &Path) -> Result<crate::cutover_wizard::lock::Sess
     )
 }
 
+/// The run saved in `work_root`, for an action that will act on it. Every
+/// task, backup path and save follows the run's own saved work folder, so
+/// a run file copied or moved here from another work folder is refused
+/// before anything is written: resuming it would quietly carry on in (or
+/// recreate) the original folder while this one stays locked (AP-A03).
 pub(super) fn existing_run(work_root: &Path) -> Result<AutopilotRun> {
-    load_run(work_root)?.ok_or_else(|| {
+    let run = load_run(work_root)?.ok_or_else(|| {
         MigrateError::GateBlocked(format!(
             "no automatic upgrade run in {}",
             work_root.display()
         ))
-    })
+    })?;
+    ensure_run_belongs_here(&run, work_root)?;
+    Ok(run)
+}
+
+fn ensure_run_belongs_here(run: &AutopilotRun, work_root: &Path) -> Result<()> {
+    let key = |path: &Path| {
+        crate::safety_io::normalized(path).map_err(|e| {
+            MigrateError::GateBlocked(format!(
+                "can't resolve the work folder {}: {e}",
+                path.display()
+            ))
+        })
+    };
+    let saved = &run.inputs.work_root;
+    if key(saved)? == key(work_root)? {
+        return Ok(());
+    }
+    Err(MigrateError::GateBlocked(format!(
+        "the automatic upgrade saved in {} belongs to the work folder {} (it was probably copied or moved \
+         here). Continuing it would keep working in {}, so nothing was done and neither folder was changed. \
+         To continue that upgrade, select {} as the work folder again; otherwise start a new preparation here",
+        work_root.display(),
+        saved.display(),
+        saved.display(),
+        saved.display()
+    )))
 }
 
 fn drive(

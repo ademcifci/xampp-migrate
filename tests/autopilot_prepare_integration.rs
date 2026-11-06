@@ -566,3 +566,83 @@ fn assembling_test_sites_again_replaces_an_earlier_runs_rewritten_copy() {
         "the earlier run's generated guard must not survive a fresh copy"
     );
 }
+
+fn copy_tree(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_tree(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), &target).unwrap();
+        }
+    }
+}
+
+/// Every file under `root` with its contents, for "nothing changed" checks.
+fn snapshot(root: &std::path::Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut files = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                stack.push(path);
+            } else {
+                files.push((
+                    path.strip_prefix(root).unwrap().to_path_buf(),
+                    std::fs::read(&path).unwrap(),
+                ));
+            }
+        }
+    }
+    files.sort();
+    files
+}
+
+/// AP-A03: a run copied from work folder A into B names A as its work
+/// folder. Acting on it from B must refuse before anything runs, leaving
+/// both folders exactly as they were.
+#[test]
+fn a_run_copied_to_another_work_folder_is_refused_and_neither_folder_changes() {
+    let f = fixture("copied-run");
+    let exec = FakeExecutor::default();
+    *exec.fail_once.borrow_mut() = Some(PrepareTask::VerifyBackup);
+    start_prepare_with(f.inputs.clone(), &secrets(), &exec).unwrap_err();
+    exec.take_calls();
+
+    let a = f.inputs.work_root.clone();
+    let b = f.root.join("work-copy");
+    copy_tree(&a, &b);
+    let before_a = snapshot(&a);
+    let before_b = snapshot(&b);
+
+    let err = resume_prepare_with(&b, &secrets(), &exec).unwrap_err();
+    let message = err.to_string();
+    assert!(
+        message.contains("belongs to the work folder")
+            && message.contains(&a.display().to_string()),
+        "{message}"
+    );
+    let err = start_test_site_with(&b, &exec).unwrap_err();
+    assert!(
+        err.to_string().contains("belongs to the work folder"),
+        "{err}"
+    );
+    let err = continue_after_tests_with(&b, &secrets(), &exec).unwrap_err();
+    assert!(
+        err.to_string().contains("belongs to the work folder"),
+        "{err}"
+    );
+
+    assert!(exec.take_calls().is_empty(), "no task may run");
+    assert_eq!(*exec.site_starts.borrow(), 0);
+    assert_eq!(*exec.site_stops.borrow(), 0);
+    assert_eq!(snapshot(&a), before_a, "the original work folder changed");
+    assert_eq!(snapshot(&b), before_b, "the selected work folder changed");
+
+    // The original folder, however it's spelled, still resumes.
+    let outcome = resume_prepare_with(&a.join("."), &secrets(), &exec).unwrap();
+    assert_eq!(outcome, PrepareOutcome::ReadyForReview);
+}
