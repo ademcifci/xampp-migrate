@@ -362,7 +362,23 @@ pub fn configure_client(
             ));
         }
     }
-    let endpoint = parse_mariadb_endpoint(root);
+    configure_client_for(command, &parse_mariadb_endpoint(root), password)
+}
+
+/// Client options for one explicitly chosen server. No option file decides
+/// which server is reached: host, port and protocol are always on the command
+/// line, so a missing or edited `my.ini` can't redirect the client (to
+/// production's 3306, say). Returns a guard that must live until the child exits.
+pub fn configure_client_for(
+    command: &mut std::process::Command,
+    endpoint: &Endpoint,
+    password: Option<&str>,
+) -> crate::Result<Option<MysqlClientDefaults>> {
+    if endpoint.port == 0 {
+        return Err(crate::MigrateError::GateBlocked(
+            "the database endpoint has no port; nothing was sent".into(),
+        ));
+    }
     let host = if endpoint.host.is_unspecified() {
         if endpoint.host.is_ipv6() {
             "::1".into()
@@ -409,6 +425,21 @@ fn push_endpoint(out: &mut Vec<Endpoint>, ep: Endpoint) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_explicit_endpoint_ignores_every_option_file() {
+        let base = std::env::temp_dir().join(format!("xampp-client-for-{:016x}", rand::random::<u64>()));
+        write(&base, "mysql/bin/my.ini", "[client]\nport=3306\n[mysqld]\nport=3306\n");
+        let mut command = std::process::Command::new(base.join("mysql/bin/mysql.exe"));
+        let _defaults = configure_client_for(&mut command, &Endpoint::loopback(3310), Some("pw")).unwrap();
+        let args: Vec<String> = command.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert!(args.contains(&"--host=127.0.0.1".to_string()), "{args:?}");
+        assert!(args.contains(&"--port=3310".to_string()), "{args:?}");
+        assert!(args.contains(&"--protocol=tcp".to_string()), "{args:?}");
+        assert!(!args.iter().any(|a| a.contains("3306")), "{args:?}");
+        assert!(configure_client_for(&mut std::process::Command::new("x"), &Endpoint::loopback(0), None).is_err());
+        std::fs::remove_dir_all(base).unwrap();
+    }
 
     #[test]
     fn sweep_only_matches_its_own_password_files() {

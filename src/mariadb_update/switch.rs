@@ -223,6 +223,32 @@ pub(crate) fn sql(root: &Path, exe: &str, password: Option<&str>, args: &[&str])
     prepare::run(&mut command)
 }
 
+/// [`sql`] against one explicit server; no option file picks where it goes.
+pub(crate) fn sql_at(
+    root: &Path,
+    exe: &str,
+    endpoint: &crate::production_endpoints::Endpoint,
+    password: Option<&str>,
+    args: &[&str],
+) -> Result<String> {
+    let (mut command, _defaults) = client_at(root, exe, endpoint, password)?;
+    command.args(args);
+    prepare::run(&mut command)
+}
+
+/// `root`'s client program, set up for `endpoint` only. Keep the guard until
+/// the command has run.
+pub(crate) fn client_at(
+    root: &Path,
+    exe: &str,
+    endpoint: &crate::production_endpoints::Endpoint,
+    password: Option<&str>,
+) -> Result<(std::process::Command, Option<crate::production_endpoints::MysqlClientDefaults>)> {
+    let mut command = crate::platform::command(root.join("mysql").join("bin").join(exe));
+    let defaults = crate::production_endpoints::configure_client_for(&mut command, endpoint, password)?;
+    Ok((command, defaults))
+}
+
 fn tables(root: &Path, password: Option<&str>) -> Result<BTreeSet<String>> {
     let listed = sql(root, "mysql.exe", password, &["-N", "-e", "SELECT CONCAT(table_schema, '.', table_name) FROM information_schema.tables WHERE table_schema NOT IN ('information_schema','performance_schema','sys')"])?;
     Ok(listed.lines().map(|l| l.trim().to_ascii_lowercase()).filter(|l| !l.is_empty()).collect())

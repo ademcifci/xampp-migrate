@@ -395,6 +395,12 @@ pub fn processes_under(root: &Path) -> Result<Vec<(u32, String)>> {
 /// `root`: their executable is under it, or its path can't be read (so it
 /// can't be ruled out). Servers of other installs, other products or this
 /// app's own copies elsewhere don't count.
+///
+/// Without administrator rights Windows hides a service process's path. A
+/// running service's PID and configured program are still readable, so a
+/// hidden process that is a service with one unambiguous program elsewhere is
+/// ruled out; one that isn't a service, or whose program can't be read
+/// unambiguously, still counts.
 pub fn database_processes_under(root: &Path) -> Result<Vec<u32>> {
     let out = crate::platform::powershell(
         "$ErrorActionPreference='Stop'; Get-CimInstance Win32_Process -Filter \"Name='mysqld.exe' OR Name='mariadbd.exe'\" | ForEach-Object { Write-Output (\"{0}`t{1}\" -f $_.ProcessId, $_.ExecutablePath) }",
@@ -404,10 +410,44 @@ pub fn database_processes_under(root: &Path) -> Result<Vec<u32>> {
     if !out.status.success() {
         return Err(MigrateError::Other("could not list MariaDB processes (PowerShell failed)".into()));
     }
-    Ok(database_pids_under(&String::from_utf8_lossy(&out.stdout), root))
+    let listing = String::from_utf8_lossy(&out.stdout).into_owned();
+    let hidden = listing.lines().any(|line| line.trim().split_once('\t').is_none_or(|(_, path)| path.trim().is_empty()));
+    // Only needed when a path was hidden; failing to list services leaves
+    // those processes counted.
+    let services = if hidden {
+        crate::platform::powershell(
+            "$ErrorActionPreference='Stop'; Get-CimInstance Win32_Service -Filter \"ProcessId > 0\" | ForEach-Object { Write-Output (\"{0}`t{1}\" -f $_.ProcessId, $_.PathName) }",
+        )
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default()
+    } else {
+        String::new()
+    };
+    Ok(database_pids_under(&listing, root, &services))
 }
 
-fn database_pids_under(listing: &str, root: &Path) -> Vec<u32> {
+/// `listing` and `services` are `PID<TAB>path` lines: processes, and the
+/// configured command line of each running service.
+fn database_pids_under(listing: &str, root: &Path, services: &str) -> Vec<u32> {
+    let mut service_commands: std::collections::HashMap<u32, Vec<&str>> = std::collections::HashMap::new();
+    for (pid, command) in services.lines().filter_map(|l| l.trim().split_once('\t')) {
+        if let Ok(pid) = pid.trim().parse::<u32>() {
+            service_commands.entry(pid).or_default().push(command.trim());
+        }
+    }
+    // A shared service host lists several commands under one PID; only one
+    // unambiguous program outside `root` rules the process out.
+    let outside = |exe: Option<PathBuf>| exe.is_some_and(|exe| !path_is_strictly_under_root(&exe, root).unwrap_or(true));
+    let ruled_out = |pid: u32| {
+        service_commands.get(&pid).is_some_and(|commands| {
+            commands.len() == 1
+                && outside(service_executable(commands[0]))
+                && outside(service_executable_lenient(commands[0]))
+        })
+    };
     listing
         .lines()
         .filter_map(|line| {
@@ -415,7 +455,10 @@ fn database_pids_under(listing: &str, root: &Path) -> Vec<u32> {
             let (pid, path) = line.split_once('\t').unwrap_or((line, ""));
             let pid = pid.trim().parse().ok()?;
             let path = path.trim();
-            (path.is_empty() || executable_under_root(path, root)).then_some(pid)
+            if path.is_empty() {
+                return (!ruled_out(pid)).then_some(pid);
+            }
+            executable_under_root(path, root).then_some(pid)
         })
         .collect()
 }
@@ -774,7 +817,23 @@ mod tests {
     #[test]
     fn only_database_processes_of_this_install_or_of_unknown_path_count() {
         let listing = "10\tD:\\xampp\\mysql\\bin\\mysqld.exe\n11\tC:\\Program Files\\MySQL\\bin\\mysqld.exe\n12\t\n13\tD:\\xampp-work\\recovery\\bin\\mysqld.exe\n";
-        assert_eq!(database_pids_under(listing, Path::new(r"D:\xampp")), [10, 12]);
+        assert_eq!(database_pids_under(listing, Path::new(r"D:\xampp"), ""), [10, 12]);
+    }
+
+    #[test]
+    fn a_hidden_database_process_is_ruled_out_only_by_an_unambiguous_service_program_elsewhere() {
+        let listing = "20\t\n21\t\n22\t\n23\t\n24\t\n";
+        let services = "20\t\"D:\\xampp\\mysql\\bin\\mysqld.exe\" --defaults-file=\"D:\\xampp\\mysql\\bin\\my.ini\" mysql\n\
+            21\t\"C:\\old\\xampp-displaced\\mysql\\bin\\mysqld.exe\" mysql\n\
+            22\tC:\\old\\My Dev\\mysql\\bin\\mysqld.exe mysql\n\
+            23\tD:\\a.exe\n23\tD:\\b.exe\n";
+        let from = Path::new(r"C:\old\xampp-displaced");
+        // 20 is production's service, readable without elevation: not the
+        // source. 21 is the source's own service, 22 an ambiguous unquoted
+        // path, 23 a shared host and 24 no service at all: none ruled out.
+        assert_eq!(database_pids_under(listing, from, services), [21, 22, 23, 24]);
+        assert_eq!(database_pids_under(listing, from, ""), [20, 21, 22, 23, 24], "no service listing");
+        assert_eq!(database_pids_under("22\t\n", Path::new(r"C:\old\My Dev"), services), [22]);
     }
 
     #[test]

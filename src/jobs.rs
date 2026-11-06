@@ -659,6 +659,28 @@ pub fn mysqldump_database(
     output_sql: &Path,
     password: Option<&str>,
 ) -> Result<()> {
+    mysqldump_database_from(xampp_root, None, database, output_sql, password)
+}
+
+/// [`mysqldump_database`] from one explicit server rather than the one
+/// `xampp_root`'s `my.ini` names; `xampp_root` only supplies `mysqldump.exe`.
+pub fn mysqldump_database_at(
+    xampp_root: &Path,
+    endpoint: &crate::production_endpoints::Endpoint,
+    database: &str,
+    output_sql: &Path,
+    password: Option<&str>,
+) -> Result<()> {
+    mysqldump_database_from(xampp_root, Some(endpoint), database, output_sql, password)
+}
+
+fn mysqldump_database_from(
+    xampp_root: &Path,
+    endpoint: Option<&crate::production_endpoints::Endpoint>,
+    database: &str,
+    output_sql: &Path,
+    password: Option<&str>,
+) -> Result<()> {
     let mysqldump = xampp_root.join("mysql").join("bin").join("mysqldump.exe");
     if !mysqldump.is_file() {
         return Err(MigrateError::ToolMissing("mysqldump.exe".into()));
@@ -671,8 +693,10 @@ pub fn mysqldump_database(
         )));
     }
     let mut cmd = crate::platform::command(&mysqldump);
-    let _client_defaults =
-        crate::production_endpoints::configure_client(&mut cmd, xampp_root, password)?;
+    let _client_defaults = match endpoint {
+        Some(endpoint) => crate::production_endpoints::configure_client_for(&mut cmd, endpoint, password)?,
+        None => crate::production_endpoints::configure_client(&mut cmd, xampp_root, password)?,
+    };
     cmd.args([
         // Explicit: an option file could turn comments off, and the closing
         // comment is what `require_complete_dump` checks.
