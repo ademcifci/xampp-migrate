@@ -363,11 +363,19 @@ pub fn check(
     }
     match hosts::read_hosts(&hosts_path) {
         Ok((text, _)) => {
+            // The same predicate the actual edit uses, before anything (the
+            // certificate, Apache) changes: a line of the user's own, or
+            // another install's, for this name would make the edit refuse.
             if let Some(line) = hosts::existing_entry(&text, &domain) {
                 add(
-                    Level::Warning,
-                    format!("The hosts file already has \"{line}\". The app adds its own entry; remove that line if it points elsewhere."),
+                    Level::Blocker,
+                    format!("The hosts file already has \"{line}\". Remove that line (or the site that owns it) first; nothing was changed."),
                 );
+            } else {
+                let legacy: Vec<String> = sites_for(work_root, &root).iter().map(|s| s.domain.clone()).collect();
+                if let Err(e) = hosts::with_owned_domains(&text, &root, std::slice::from_ref(&domain), &legacy) {
+                    add(Level::Blocker, e.to_string());
+                }
             }
         }
         Err(e) => add(Level::Blocker, e.to_string()),
@@ -765,6 +773,34 @@ pub fn remove(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_hosts_line_for_the_name_blocks_the_check_before_anything_changes() {
+        let base = std::env::temp_dir().join(format!("xampp-sites-hosts-conflict-{:016x}", rand::random::<u64>()));
+        let root = base.join("xampp");
+        let work = base.join("work");
+        for dir in ["apache/conf/extra", "mysql", "php", "htdocs/shop"] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::write(root.join("apache/conf/httpd.conf"), "Listen 80\n").unwrap();
+        let hosts = base.join("hosts");
+        std::fs::write(&hosts, "127.0.0.1 localhost\n").unwrap();
+        let blockers = |hosts_text: &str| {
+            std::fs::write(&hosts, hosts_text).unwrap();
+            check(Some(&root), &work, "shop.test", &root.join("htdocs/shop"), false, Some(&hosts), false)
+                .unwrap()
+                .findings
+                .into_iter()
+                .filter(|f| matches!(f.level, Level::Blocker))
+                .map(|f| f.message)
+                .collect::<Vec<_>>()
+        };
+        assert!(blockers("127.0.0.1 localhost\n").iter().all(|m| !m.contains("hosts file")), "{:?}", blockers("127.0.0.1 localhost\n"));
+        let found = blockers("127.0.0.1 localhost\n10.0.0.5 shop.test\n");
+        assert!(found.iter().any(|m| m.contains("already has") && m.contains("shop.test")), "{found:?}");
+        std::fs::remove_dir_all(base).unwrap();
+    }
 
     #[test]
     fn xampps_own_folders_and_the_work_folder_are_never_sites() {
