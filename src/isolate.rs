@@ -172,15 +172,28 @@ pub fn run_validate(
     let my_conf = stage.join("mysql\\bin\\my.ini");
 
     let mut problems = Vec::new();
-    let live_needle = production_root.to_string_lossy().to_lowercase();
-
-    for file in [&httpd_conf, &my_conf, &stage.join("php\\php.ini")] {
+    let stage_fwd = stage.to_string_lossy().replace('\\', "/");
+    for rel in CONFIG_FILES {
+        let file = stage.join(rel);
         if !file.is_file() {
             continue;
         }
-        let text = std::fs::read_to_string(file).unwrap_or_default();
-        if text.to_lowercase().contains(&live_needle) {
-            problems.push(format!("production path still referenced in {}", file.display()));
+        let text = match std::fs::read_to_string(&file) {
+            Ok(text) => text,
+            Err(e) => {
+                problems.push(format!("{} can't be read to check its paths: {e}", file.display()));
+                continue;
+            }
+        };
+        // Production (either slash style), any other known install root, or
+        // a drive-relative `\xampp\...` that resolves on the current drive.
+        let foreign = crate::path_rewrite::foreign_root_references(&text, Some(production_root), &stage_fwd);
+        if !foreign.is_empty() {
+            problems.push(format!(
+                "{} still references paths outside the staged tree: {}",
+                file.display(),
+                foreign.join(", ")
+            ));
         }
     }
 

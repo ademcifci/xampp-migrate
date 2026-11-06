@@ -121,6 +121,13 @@ pub fn production_config_problems(preview_root: &Path, work_root: &Path) -> Vec<
         if crate::path_rewrite::contains_root(&text, work_root) {
             problems.push(format!("{shown} references the work folder ({work_shown})"));
         }
+        let drive_relative = crate::path_rewrite::drive_relative_root_references(&text);
+        if !drive_relative.is_empty() {
+            problems.push(format!(
+                "{shown} has paths without a drive letter ({}), which Windows resolves on whatever drive is current",
+                drive_relative.join(", ")
+            ));
+        }
         if isolated_listen.is_match(&text) {
             problems.push(format!("{shown} still listens on the isolated test address 127.0.0.1:8080"));
         }
@@ -141,7 +148,7 @@ pub fn production_config_problems(preview_root: &Path, work_root: &Path) -> Vec<
 /// that its core configs actually reference that tree.
 pub fn production_root_config_problems(production_root: &Path, work_root: &Path) -> Vec<String> {
     let mut problems = production_config_problems(production_root, work_root);
-    for rel in ["apache\\conf\\httpd.conf", "mysql\\bin\\my.ini"] {
+    for rel in ["apache\\conf\\httpd.conf", "mysql\\bin\\my.ini", "php\\php.ini"] {
         if let Ok(text) = std::fs::read_to_string(production_root.join(rel)) {
             if !crate::path_rewrite::contains_root(&text, production_root) {
                 problems.push(format!(
@@ -247,6 +254,29 @@ datadir = \"C:/xampp/mysql/data\"\r\n";
             .map(|l| l.trim_end_matches('\r').to_string())
             .filter(|l| !l.trim().is_empty())
             .collect()
+    }
+
+    #[test]
+    fn a_vendor_php_ini_with_drive_relative_paths_points_at_production() {
+        // XAMPP's php.ini; production isn't at a common root.
+        let vendor = "extension_dir=\"\\xampp\\php\\ext\"\r\ninclude_path=\".;\\xampp\\php\\PEAR\"\r\n\
+                      session.save_path=\"\\xampp\\tmp\"\r\n";
+        let staged = Path::new(r"D:\dev\work\staged\xampp-9.9.9\xampp");
+        let out = to_production_config("php\\php.ini", vendor, staged, Path::new(r"D:\dev\xampp"));
+        assert!(out.contains(r#"extension_dir="D:\dev\xampp\php\ext""#), "{out}");
+        assert!(out.contains(r#"include_path=".;D:\dev\xampp\php\PEAR""#), "{out}");
+        assert!(out.contains(r#"session.save_path="D:\dev\xampp\tmp""#), "{out}");
+        assert!(crate::path_rewrite::drive_relative_root_references(&out).is_empty(), "{out}");
+
+        let f = isolated_fixture("drive-relative");
+        std::fs::create_dir_all(f.preview.join("php")).unwrap();
+        std::fs::create_dir_all(f.preview.join("apache\\conf")).unwrap();
+        std::fs::create_dir_all(f.preview.join("mysql\\bin")).unwrap();
+        std::fs::write(f.preview.join("apache\\conf\\httpd.conf"), "Listen 80\n").unwrap();
+        std::fs::write(f.preview.join("mysql\\bin\\my.ini"), "[mysqld]\nport=3306\n").unwrap();
+        std::fs::write(f.preview.join("php\\php.ini"), vendor).unwrap();
+        let problems = production_config_problems(&f.preview, &f.work_root).join("\n");
+        assert!(problems.contains("php/php.ini has paths without a drive letter"), "{problems}");
     }
 
     #[test]
