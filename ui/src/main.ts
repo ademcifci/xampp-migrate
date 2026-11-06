@@ -1568,7 +1568,7 @@ async function offerResumeOnLaunch() {
   // Found from the work folder alone, so cleared or unreadable settings
   // can't hide an interrupted change (a status error is then reported, not
   // silenced, and the records are listed at the end).
-  const records = await invoke<{ what: string; file: string; detail: string }[]>("recovery_records").catch(() => []);
+  const records = await invoke<{ what: string; file: string; detail: string }[]>("recovery_records").then((r) => (Array.isArray(r) ? r : [])).catch(() => []);
   const canCheck = hasXamppRoot || records.length > 0;
   const showRecordsIfUnopened = () => {
     if (!records.length || !$("auto-app").hidden || !$("php-app").hidden || !$("mariadb-app").hidden || !$("phpmyadmin-app").hidden) return;
@@ -1580,7 +1580,9 @@ async function offerResumeOnLaunch() {
 
   try {
     const run = await invoke<AutopilotRun | null>("autopilot_get_run");
-    if (run) {
+    // A finalized upgrade has finished; there's nothing to resume.
+    const finalized = !!run?.cutover && !run.cutover.rehearsal && !!run.cutover.finalized_at;
+    if (run && !finalized) {
       const ok = await confirmResume(
         "Resume automatic upgrade?",
         "An automatic upgrade was started in this work folder and has not finished. Open it where you left off?",

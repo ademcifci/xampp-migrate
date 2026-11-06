@@ -200,6 +200,19 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
   let taskTitles: TaskTitle[] = [];
   let cutoverTitles: TaskTitle[] = [];
   let run: AutopilotRun | null = null;
+  // Set when reloading the run after a failed action failed too: the page
+  // then still shows the state from before the action, which may be stale.
+  let reloadError: string | null = null;
+  const reloadRunAfterError = async (): Promise<AutopilotRun | null> => {
+    try {
+      const fresh = await invoke<AutopilotRun | null>("autopilot_get_run");
+      reloadError = null;
+      return fresh;
+    } catch (e) {
+      reloadError = String(e);
+      return run;
+    }
+  };
   let preflight: PreflightResult | null = null;
   let databasesFound: string[] | null = null;
   let wpSites: WordPressChoice[] | null = null;
@@ -763,7 +776,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
         run = await call();
       } catch (e) {
         error = String(e);
-        run = await invoke<AutopilotRun | null>("autopilot_get_run").catch(() => run);
+        run = await reloadRunAfterError();
       }
       if (!error && run && (run.state === "paused_for_tests" || run.state === "ready_for_review")) {
         showPage("results");
@@ -1092,7 +1105,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
       run = await call();
     } catch (e) {
       error = String(e);
-      run = await invoke<AutopilotRun | null>("autopilot_get_run").catch(() => run);
+      run = await reloadRunAfterError();
     } finally {
       setBusy(false);
     }
@@ -1134,7 +1147,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
       run = await invoke<AutopilotRun>("autopilot_recover", { typedPath: typed, runId: run?.id ?? null });
     } catch (e) {
       error = String(e);
-      run = await invoke<AutopilotRun | null>("autopilot_get_run").catch(() => run);
+      run = await reloadRunAfterError();
     } finally {
       setBusy(false);
     }
@@ -1337,7 +1350,10 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
           offerWizard = true;
           break;
         case "running":
-          text = "The upgrade is still running in another window of this app.";
+          text = reloadError
+            ? `The upgrade's current state couldn't be loaded (${sentence(reloadError)}), so what happened is unknown. ` +
+              "Reload this page; don't start Apache or MariaDB by hand until it shows the state."
+            : "The upgrade is still running in another window of this app.";
           break;
       }
     }
