@@ -117,9 +117,18 @@ pub struct Status {
     pub journal: Option<Journal>,
     pub ready_versions: Vec<String>,
     pub ready_warnings: Vec<String>,
+    /// Validated versions that can no longer be switched to, and why (e.g.
+    /// Apache/PHP changed since validation). Never-validated pins aren't
+    /// listed: needing validation is their normal state.
+    pub not_ready: Vec<NotReady>,
     pub previous_dir: Option<PathBuf>,
     pub failed_dir: Option<PathBuf>,
     pub error: Option<String>,
+}
+#[derive(Serialize)]
+pub struct NotReady {
+    pub version: String,
+    pub reason: String,
 }
 #[derive(Serialize)]
 pub struct FinalizeReport {
@@ -161,7 +170,14 @@ trait Monitor {
     fn before_rename(&self, _: &Path) -> Result<()> {
         Ok(())
     }
+    /// Bytes free on the drive holding `path` (`None`: unknown).
+    fn free_space(&self, path: &Path) -> Option<u64> {
+        crate::disk::free_space(path)
+    }
 }
+/// Room the install's drive keeps beyond the incoming copy itself, so the
+/// copy can't fill a volume that Apache, MariaDB and the journal share.
+const INCOMING_SPACE_MARGIN: u64 = 256 << 20;
 struct RealMonitor<'a> {
     password: Option<&'a str>,
     runtime: Option<&'a std::collections::BTreeMap<PathBuf, String>>,
@@ -352,6 +368,13 @@ fn execute(
     let baseline = monitor
         .capture(root, work, &marker.from_version)
         .map_err(|e| unsupported_endpoint(&e))?;
+    let needed =
+        crate::disk::checked_dir_size(&marker.prepared_dir)?.saturating_add(INCOMING_SPACE_MARGIN);
+    crate::disk::check_free_space(
+        monitor.free_space(root),
+        needed,
+        "the incoming phpMyAdmin copy",
+    )?;
     let mut journal = Journal {
         schema_version: 1,
         xampp_root: root.to_owned(),
@@ -503,6 +526,16 @@ fn restore(journal: &mut Journal, work: &Path) -> Result<()> {
     let live = root.join("phpMyAdmin");
     let previous = journal.previous_dir();
     let failed = journal.failed_dir();
+    // An incoming copy that never replaced anything goes first: when the
+    // drive is full (the copy itself may have filled it), the journal write
+    // below can't succeed until that space is back.
+    if matches!(journal.step, Step::Copying | Step::IncomingReady)
+        && !previous.exists()
+        && !failed.exists()
+        && journal.incoming_dir().exists()
+    {
+        remove_owned_tree(&root, &journal.incoming_dir())?;
+    }
     journal.set(work, Step::RollingBack)?;
     if previous.exists() {
         matches_inventory(&journal.old_files, &previous)?;
@@ -748,6 +781,7 @@ pub fn status(root: Option<&Path>, work: &Path) -> Result<Status> {
         journal: None,
         ready_versions: vec![],
         ready_warnings: vec![],
+        not_ready: vec![],
         previous_dir: None,
         failed_dir: None,
         error: None,
@@ -764,9 +798,20 @@ pub fn status(root: Option<&Path>, work: &Path) -> Result<Status> {
     }
     if result.journal.is_none() && result.error.is_none() {
         for pin in super::artifact::load_pins(work)? {
-            if let Ok((_, evidence)) = validate::verify(&root, work, &pin.release.version) {
-                result.ready_warnings.extend(evidence.warnings);
-                result.ready_versions.push(pin.release.version);
+            let version = pin.release.version;
+            match validate::verify(&root, work, &version) {
+                Ok((_, evidence)) => {
+                    result.ready_warnings.extend(evidence.warnings);
+                    result.ready_versions.push(version);
+                }
+                Err(e) if validate::evidence_path(work, &version).is_ok_and(|p| p.exists()) => {
+                    let reason = match e {
+                        MigrateError::GateBlocked(reason) => reason,
+                        other => other.to_string(),
+                    };
+                    result.not_ready.push(NotReady { version, reason });
+                }
+                Err(_) => {}
             }
         }
     }

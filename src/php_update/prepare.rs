@@ -43,6 +43,12 @@ const TEST_PATH_DIRECTIVES: &[&str] = &[
     "sys_temp_dir",
 ];
 
+/// Directives that would run the operator's own code (often a live site's
+/// bootstrap under htdocs) before or after every test page. The test page
+/// doesn't need them, so the test `php.ini` turns them off and preparation
+/// says so instead of claiming it exercised them.
+const TEST_DISABLED_DIRECTIVES: &[&str] = &["auto_prepend_file", "auto_append_file"];
+
 /// Apache modules the test config loads from production's `apache\modules`
 /// (read-only): enough for `Require`, MIME types and `DirectoryIndex`.
 const TEST_APACHE_MODULES: &[(&str, &str)] = &[
@@ -74,6 +80,10 @@ pub struct PhpPrepareReport {
     /// Settings the new PHP reports as deprecated, commented out in the
     /// prepared php.ini (production's is untouched).
     pub commented_out_settings: Vec<String>,
+    /// `auto_prepend_file` / `auto_append_file` settings from production's
+    /// php.ini (`directive = value`). They were turned off while testing, so
+    /// the files they name were never run by the new PHP.
+    pub auto_includes_not_tested: Vec<String>,
     /// The `PATH` entry for the old `php` folder was swapped for the
     /// prepared one while testing (false: `PATH` doesn't name it).
     pub path_names_php_folder: bool,
@@ -300,6 +310,7 @@ pub fn run_php_prepare(opts: PrepareOptions) -> Result<PhpPrepareReport> {
         cli_error,
         modules_lost,
         commented_out_settings,
+        auto_includes_not_tested: auto_include_settings(&production_ini),
         path_names_php_folder,
         apache_extensions_lost,
         apache_php_startup_messages,
@@ -678,7 +689,9 @@ pub(crate) fn extension_file_name(value: &str) -> String {
 ///   the prepared folder;
 /// - the directives in `TEST_PATH_DIRECTIVES` are commented out and set
 ///   again at the top of `[PHP]`, so logs, sessions and uploads go to the
-///   test folder.
+///   test folder;
+/// - the directives in `TEST_DISABLED_DIRECTIVES` are commented out and set
+///   empty, so testing never runs the operator's prepend/append files.
 pub(crate) fn test_ini(
     production: &str,
     old_php: &Path,
@@ -702,6 +715,15 @@ pub(crate) fn test_ini(
         "; xampp-toolbox test settings: paths redirected away from the XAMPP folder".to_string(),
     )
     .chain(overrides.iter().map(|(k, v)| format!("{k} = \"{v}\"")))
+    .chain(std::iter::once(
+        "; xampp-toolbox test settings: your prepend/append files are not run while testing"
+            .to_string(),
+    ))
+    .chain(
+        TEST_DISABLED_DIRECTIVES
+            .iter()
+            .map(|k| format!("{k} = \"\"")),
+    )
     .map(|l| l + "\n")
     .collect();
 
@@ -714,7 +736,9 @@ pub(crate) fn test_ini(
             .filter(|_| !trimmed.starts_with(';'))
             .map(|(k, _)| k.trim().to_ascii_lowercase());
         match key.as_deref() {
-            Some(k) if TEST_PATH_DIRECTIVES.contains(&k) => {
+            Some(k)
+                if TEST_PATH_DIRECTIVES.contains(&k) || TEST_DISABLED_DIRECTIVES.contains(&k) =>
+            {
                 out.push(';');
                 out.push_str(line);
                 out.push('\n');
@@ -737,6 +761,39 @@ pub(crate) fn test_ini(
         out = format!("{block}{out}");
     }
     out
+}
+
+/// The active, non-empty `auto_prepend_file` / `auto_append_file` settings
+/// in `ini`, as `directive = value` (the last one of each wins, as in PHP).
+pub(crate) fn auto_include_settings(ini: &str) -> Vec<String> {
+    let mut found: Vec<(String, String)> = Vec::new();
+    for line in ini.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with(';') {
+            continue;
+        }
+        let Some((key, value)) = trimmed.split_once('=') else {
+            continue;
+        };
+        let key = key.trim().to_ascii_lowercase();
+        if !TEST_DISABLED_DIRECTIVES.contains(&key.as_str()) {
+            continue;
+        }
+        let value = value.trim();
+        let value = match value.strip_prefix('"') {
+            Some(rest) => rest.split('"').next().unwrap_or_default(),
+            None => value.split(';').next().unwrap_or_default().trim(),
+        };
+        found.retain(|(k, _)| *k != key);
+        // PHP's ini parser reads a bare `none` as an empty value.
+        if !value.is_empty() && !value.eq_ignore_ascii_case("none") {
+            found.push((key, value.to_string()));
+        }
+    }
+    found
+        .into_iter()
+        .map(|(k, v)| format!("{k} = {v}"))
+        .collect()
 }
 
 /// Lower-case ways an ini file can name `dir`: with its drive and either
@@ -1572,6 +1629,17 @@ fn findings(
             ),
         );
     }
+    if !r.auto_includes_not_tested.is_empty() {
+        add(
+            FindingLevel::Warning,
+            format!(
+                "Your php.ini runs extra code on every page ({}). Preparation turned that off on its test \
+                 web server so it couldn't touch your sites or their data, so the new PHP has not run that \
+                 code. After the switch it runs as before; check a page that uses it.",
+                r.auto_includes_not_tested.join("; ")
+            ),
+        );
+    }
     let preloaded: Vec<String> = r
         .shared_dlls
         .iter()
@@ -1907,6 +1975,98 @@ session.save_path = "\xampp\tmp"
         assert_eq!(capture_carry_over_source(&root).unwrap(), expected);
         assert_eq!(std::fs::read(source).unwrap(), b"package bytes");
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn test_ini_never_runs_the_operators_prepend_or_append_files() {
+        let production = "[PHP]\n\
+auto_prepend_file = \"D:/xampp/htdocs/bootstrap.php\"\n\
+auto_append_file=D:\\shared\\footer.php ; site footer\n\
+;auto_prepend_file = \"/old.php\"\n";
+        let ini = test_ini(
+            production,
+            Path::new(r"D:\xampp\php"),
+            Path::new(r"C:\work\php-staged\php-8.2.35-1"),
+            Path::new(r"C:\work\php-test"),
+        );
+        let active: Vec<&str> = ini
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.starts_with(';'))
+            .filter(|l| l.to_ascii_lowercase().starts_with("auto_"))
+            .collect();
+        assert_eq!(
+            active,
+            ["auto_prepend_file = \"\"", "auto_append_file = \"\""],
+            "{ini}"
+        );
+        assert!(!ini
+            .lines()
+            .filter(|l| !l.trim_start().starts_with(';'))
+            .any(|l| l.contains("bootstrap.php") || l.contains("footer.php")));
+
+        assert_eq!(
+            auto_include_settings(production),
+            [
+                "auto_prepend_file = D:/xampp/htdocs/bootstrap.php",
+                r"auto_append_file = D:\shared\footer.php",
+            ]
+        );
+        // Empty, `none` and commented-out values run nothing; the last value wins.
+        assert!(auto_include_settings(
+            "auto_prepend_file =\nauto_append_file = none\n;auto_append_file=x.php\n"
+        )
+        .is_empty());
+        assert!(
+            auto_include_settings("auto_prepend_file = a.php\nauto_prepend_file = \"\"\n")
+                .is_empty()
+        );
+    }
+
+    /// A disposable bootstrap that would write a sentinel outside the test
+    /// folder is never run by the prepared PHP under the test php.ini.
+    #[test]
+    #[ignore = "requires XAMPP_TOOLBOX_TEST_PHP_EXE; runs PHP on synthetic files in a temp folder only, no web server or DB"]
+    fn the_test_ini_does_not_run_a_prepend_or_append_file() {
+        let php =
+            std::env::var_os("XAMPP_TOOLBOX_TEST_PHP_EXE").expect("set XAMPP_TOOLBOX_TEST_PHP_EXE");
+        let base = std::env::temp_dir().join(format!("xt-autoprepend-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let test_dir = base.join("php-test");
+        std::fs::create_dir_all(&test_dir).unwrap();
+        let sentinel = base.join("sentinel.txt");
+        let fwd = |p: &Path| p.display().to_string().replace('\\', "/");
+        for name in ["prepend.php", "append.php"] {
+            std::fs::write(
+                base.join(name),
+                format!(
+                    "<?php file_put_contents('{}', '{name}', FILE_APPEND);",
+                    fwd(&sentinel)
+                ),
+            )
+            .unwrap();
+        }
+        let production = format!(
+            "[PHP]\nauto_prepend_file = \"{}\"\nauto_append_file = \"{}\"\n",
+            fwd(&base.join("prepend.php")),
+            fwd(&base.join("append.php"))
+        );
+        let ini_path = test_dir.join("php.ini");
+        std::fs::write(
+            &ini_path,
+            test_ini(&production, &base.join("php"), &base.join("new"), &test_dir),
+        )
+        .unwrap();
+        std::fs::write(test_dir.join("page.php"), "<?php echo 'ok';").unwrap();
+        let out = std::process::Command::new(php)
+            .arg("-c")
+            .arg(&ini_path)
+            .arg(test_dir.join("page.php"))
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "ok");
+        assert!(!sentinel.exists(), "a prepend/append file ran");
+        std::fs::remove_dir_all(base).unwrap();
     }
 
     #[test]

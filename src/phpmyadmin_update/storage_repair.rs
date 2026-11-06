@@ -568,6 +568,7 @@ fn recover_with(
         crate::component_swap::save_journal(&super::artifact::work_path(work, JOURNAL)?, j)
     };
     let mut restored_files = Vec::new();
+    require_no_repair_tool(runtime)?;
     if !runtime.stopped()? {
         // Running (started by hand, or the repair's own start went through):
         // nothing can be put back under a live server. If it's healthy, the
@@ -679,6 +680,44 @@ trait Runtime {
     fn repair(&mut self, backup: &Path) -> Result<OfflineOutcome>;
     fn start(&mut self) -> Result<()>;
     fn health(&mut self) -> Result<()>;
+    /// PIDs of Aria tools (`aria_chk` and friends) still running from this
+    /// install, e.g. one left by an earlier run of the app that crashed.
+    fn repair_tools_running(&mut self) -> Result<Vec<u32>> {
+        Ok(Vec::new())
+    }
+}
+
+/// An earlier repair tool may still be writing mysql.db; restoring files,
+/// repairing again or starting MariaDB under it could corrupt the table.
+fn require_no_repair_tool(runtime: &mut impl Runtime) -> Result<()> {
+    let pids = runtime.repair_tools_running()?;
+    if pids.is_empty() {
+        return Ok(());
+    }
+    Err(blocked(&format!(
+        "an offline repair tool from this XAMPP's MariaDB is still running (process {}); nothing was restored, repaired or started. Wait for it to finish, or end it in Task Manager, then retry",
+        pids.iter()
+            .map(u32::to_string)
+            .collect::<Vec<_>>()
+            .join(", ")
+    )))
+}
+
+/// `listing` is `PID<TAB>path` lines of running Aria tools: those whose
+/// program is under `root`, or can't be read (so can't be ruled out).
+fn repair_tool_pids_under(listing: &str, root: &Path) -> Vec<u32> {
+    listing
+        .lines()
+        .filter_map(|line| {
+            let line = line.trim();
+            let (pid, path) = line.split_once('\t').unwrap_or((line, ""));
+            let pid = pid.trim().parse::<u32>().ok()?;
+            let ours = crate::services::path_unreadable(path)
+                || crate::services::path_is_strictly_under_root(Path::new(path.trim()), root)
+                    .unwrap_or(true);
+            ours.then_some(pid)
+        })
+        .collect()
 }
 
 fn require_running_for_new_repair(pending: bool, runtime: &mut impl Runtime) -> Result<()> {
@@ -723,6 +762,7 @@ fn offline_repair(
     if journal.step.is_closed() {
         return Err(blocked("this storage repair record is already closed; check storage again before starting a new repair"));
     }
+    require_no_repair_tool(runtime)?;
     if runtime.binding()? != journal.runtime_binding {
         return Err(blocked("MariaDB tools, configuration or service identity changed since repair began; no recovery action was attempted"));
     }
@@ -1003,6 +1043,15 @@ impl<'a, 'b> RealRuntime<'a, 'b> {
             .stdout(output.try_clone()?)
             .stderr(output)
             .spawn()?;
+        // Ends with this app, so a crash can't leave the tool writing
+        // mysql.db while recovery restores files or starts MariaDB.
+        if let Err(e) = crate::owned_process::end_with_this_process(&child) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(blocked(&format!(
+                "the offline repair tool couldn't be tied to this app ({e}) and was ended; MariaDB is still stopped and the backup is retained. To get MariaDB running as it was before the repair, use \"Put the database back and start MariaDB\" (CLI: phpmyadmin storage-recover)"
+            )));
+        }
         let deadline = Instant::now() + Duration::from_secs(300);
         loop {
             if let Some(status) = child.try_wait()? {
@@ -1263,6 +1312,22 @@ impl Runtime for RealRuntime<'_, '_> {
             std::thread::sleep(Duration::from_millis(500));
         }
         Err(blocked(&format!("database identity/health check did not pass ({last}); MariaDB may be running. The backup and recovery record are retained; inspect the service and retry storage repair/recovery")))
+    }
+    fn repair_tools_running(&mut self) -> Result<Vec<u32>> {
+        let out = crate::platform::powershell(
+            "$ErrorActionPreference='Stop'; Get-CimInstance Win32_Process -Filter \"Name LIKE 'aria[_]%'\" | ForEach-Object { Write-Output (\"{0}`t{1}\" -f $_.ProcessId, $_.ExecutablePath) }",
+        )
+        .output()
+        .map_err(|e| blocked(&format!("could not check for a running repair tool ({e}); nothing was changed")))?;
+        if !out.status.success() {
+            return Err(blocked(
+                "could not check for a running repair tool (PowerShell failed); nothing was changed",
+            ));
+        }
+        Ok(repair_tool_pids_under(
+            &String::from_utf8_lossy(&out.stdout),
+            self.root,
+        ))
     }
 }
 

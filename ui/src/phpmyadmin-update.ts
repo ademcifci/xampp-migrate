@@ -40,7 +40,7 @@ type StorageRepairStatus = { version: string; step: string; backup_dir: string }
 type StorageRepairPlan = { control_user: string; database: string; host: string; port: number };
 type SchemaReview = { schema_review_required: boolean; from_version: string; target_version: string; source_sql: string; target_sql: string };
 type StorageRepairReport = { permissions_granted: boolean; needs_privilege_repair: boolean; backup_dir: string | null; storage: StorageReport | null; message: string };
-export type PhpMyAdminStatus = { xampp_root: string; installed_version: string | null; journal: UpdateJournal | null; ready_versions: string[]; previous_dir: string | null; failed_dir?: string | null; ready_warnings?: string[]; error: string | null };
+export type PhpMyAdminStatus = { xampp_root: string; installed_version: string | null; journal: UpdateJournal | null; ready_versions: string[]; previous_dir: string | null; failed_dir?: string | null; ready_warnings?: string[]; not_ready?: { version: string; reason: string }[]; error: string | null };
 
 export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
   const $ = (id: string) => document.getElementById(id)!;
@@ -390,7 +390,11 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     switchVersion = report.ready_versions.includes(preparedVersion ?? "") ? preparedVersion : report.ready_versions[0] ?? null;
     if (repair && !["complete", "abandoned"].includes(repair.step)) switchVersion = null;
     const journal = report.journal;
-    $("phpmyadmin-lifecycle").hidden = !journal && !switchVersion && !report.error;
+    // Validated versions that went stale (e.g. Apache/PHP changed): say why
+    // they're no longer offered instead of silently dropping them.
+    const notReady = journal ? [] : report.not_ready ?? [];
+    const notReadyText = notReady.map((n) => ` phpMyAdmin ${n.version} was validated but isn't offered for install now: ${n.reason}.`).join("");
+    $("phpmyadmin-lifecycle").hidden = !journal && !switchVersion && !report.error && !notReady.length;
     $("phpmyadmin-install-root").textContent = `XAMPP folder: ${report.xampp_root}`;
     $("phpmyadmin-switch-options").hidden = !!journal || !switchVersion || !!report.error;
     $("phpmyadmin-switch").hidden = !!journal || !switchVersion || !!report.error;
@@ -400,8 +404,8 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     ($("phpmyadmin-confirm-root") as HTMLInputElement).value = "";
     ($("phpmyadmin-switch-reviewed") as HTMLInputElement).checked = false;
     ($("phpmyadmin-delete-old") as HTMLInputElement).checked = false;
-    $("phpmyadmin-lifecycle-title").textContent = report.error ? "Recovery needs manual attention" : journal ? journal.step === "switched" ? "phpMyAdmin updated" : journal.step === "rolled_back" ? "Previous phpMyAdmin restored" : "Recover the interrupted update" : `Ready to install phpMyAdmin ${switchVersion}`;
-    $("phpmyadmin-lifecycle-summary").textContent = report.error ?? `${report.xampp_root}. Installed: ${report.installed_version ?? "unknown"}.${journal ? ` Update ${journal.from_version} → ${journal.to_version}; state: ${journal.step}.${report.previous_dir ? ` Previous copy: ${report.previous_dir}.` : ""}${report.failed_dir ? ` Retained failed copy: ${report.failed_dir}.` : ""}${journal.message ? ` ${journal.message}` : ""}` : ""}`;
+    $("phpmyadmin-lifecycle-title").textContent = report.error ? "Recovery needs manual attention" : journal ? journal.step === "switched" ? "phpMyAdmin updated" : journal.step === "rolled_back" ? "Previous phpMyAdmin restored" : "Recover the interrupted update" : switchVersion ? `Ready to install phpMyAdmin ${switchVersion}` : `phpMyAdmin ${notReady[0]?.version ?? ""} needs validating again`;
+    $("phpmyadmin-lifecycle-summary").textContent = report.error ?? `${report.xampp_root}. Installed: ${report.installed_version ?? "unknown"}.${journal ? ` Update ${journal.from_version} → ${journal.to_version}; state: ${journal.step}.${report.previous_dir ? ` Previous copy: ${report.previous_dir}.` : ""}${report.failed_dir ? ` Retained failed copy: ${report.failed_dir}.` : ""}${journal.message ? ` ${journal.message}` : ""}` : ""}${notReadyText}`;
     $("phpmyadmin-validation-warnings").replaceChildren();
     for (const warning of report.ready_warnings ?? []) { const li = document.createElement("li"); li.textContent = warning; $("phpmyadmin-validation-warnings").append(li); }
     if (journal || report.error) {

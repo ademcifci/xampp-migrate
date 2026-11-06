@@ -9,6 +9,8 @@ struct Fake {
     fail: Option<&'static str>,
     before_state: Option<Box<dyn FnMut()>>,
     outcome: OfflineOutcome,
+    /// PIDs of an earlier run's repair tool still running from the install.
+    tools: Vec<u32>,
 }
 impl Fake {
     fn event(&mut self, name: &'static str) -> Result<()> {
@@ -64,6 +66,9 @@ impl Runtime for Fake {
     fn health(&mut self) -> Result<()> {
         self.event("health")
     }
+    fn repair_tools_running(&mut self) -> Result<Vec<u32>> {
+        Ok(self.tools.clone())
+    }
 }
 fn fixture() -> (PathBuf, Journal, Fake) {
     let work = std::env::temp_dir().join(format!(
@@ -91,8 +96,68 @@ fn fixture() -> (PathBuf, Journal, Fake) {
             fail: None,
             before_state: None,
             outcome: OfflineOutcome::Repaired,
+            tools: vec![],
         },
     )
+}
+
+#[test]
+fn a_repair_tool_left_running_blocks_recovery_and_resume_until_it_exits() {
+    let (work, mut j, mut fake) = fixture();
+    let data = work.join("live-data");
+    std::fs::create_dir_all(data.join("mysql")).unwrap();
+    std::fs::write(data.join("mysql/db.MAD"), b"original database bytes").unwrap();
+    fake.fail = Some("repair");
+    assert!(offline_repair(&work, &mut j, &mut fake).is_err());
+    assert!(j.step == Step::Repairing && fake.down);
+    // The app died; its aria_chk is still writing mysql.db.
+    std::fs::write(data.join("mysql/db.MAD"), b"half repaired").unwrap();
+    fake.events.clear();
+    fake.fail = None;
+    fake.tools = vec![4242];
+    let step = j.step;
+
+    let error = recover_with(&work, &mut j, &mut fake, &data)
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(
+        error.contains("4242") && error.contains("still running"),
+        "{error}"
+    );
+    let error = offline_repair(&work, &mut j, &mut fake)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("4242"), "{error}");
+    // Nothing restored, repaired or started; the record stays open.
+    assert!(fake.events.is_empty() && fake.down && j.step == step);
+    assert_eq!(
+        std::fs::read(data.join("mysql/db.MAD")).unwrap(),
+        b"half repaired"
+    );
+    assert!(ensure_no_pending(&work).is_err());
+
+    // Once it has exited, recovery proceeds as before.
+    fake.tools.clear();
+    recover_with(&work, &mut j, &mut fake, &data).unwrap();
+    assert_eq!(fake.events, ["start", "health"]);
+    std::fs::remove_dir_all(work).unwrap();
+}
+
+#[test]
+fn only_aria_tools_from_this_install_or_with_hidden_paths_count() {
+    let root = std::env::temp_dir().join("xt-aria-root").join("xampp");
+    let listing = format!(
+        "10\t{}\n11\t{}\n12\t\n13\t{}\nnot-a-pid\t{}\n",
+        root.join("mysql/bin/aria_chk.exe").display(),
+        root.with_file_name("other-xampp")
+            .join("mysql/bin/aria_chk.exe")
+            .display(),
+        root.join("mysql/bin/aria_p?ck.exe").display(),
+        root.join("mysql/bin/aria_chk.exe").display(),
+    );
+    assert_eq!(repair_tool_pids_under(&listing, &root), [10, 12, 13]);
+    assert!(repair_tool_pids_under("", &root).is_empty());
 }
 #[test]
 fn backup_precedes_repair_and_startup_is_verified() {

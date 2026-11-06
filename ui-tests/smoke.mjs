@@ -2258,7 +2258,7 @@ async function phpMyAdminLifecycleMock(cmd, args, state) {
       return { permissions_granted: true, needs_privilege_repair: false, backup_dir: args.allowOfflineRepair ? "D:\\fixture-work\\backup" : null, storage: { storage_passed: true }, message: "Scoped permissions applied and storage rechecked." };
     case "phpmyadmin_status":
       if (state.failPmaStatus) throw "phpMyAdmin pins are unreadable";
-      return { xampp_root: "D:\\fixture", installed_version: state.journal?.step === "switched" ? "5.2.3" : "5.2.1", journal: state.journal ?? null, ready_versions: state.ready ? ["5.2.3"] : [], ready_warnings: state.ready ? ["Review the configuration findings."] : [], previous_dir: state.journal ? "D:\\fixture\\phpMyAdmin-previous-fixture" : null, error: state.corrupt ? "recovery journal unreadable" : null };
+      return { xampp_root: "D:\\fixture", installed_version: state.journal?.step === "switched" ? "5.2.3" : "5.2.1", journal: state.journal ?? null, ready_versions: state.ready ? ["5.2.3"] : [], ready_warnings: state.ready ? ["Review the configuration findings."] : [], not_ready: state.stale ? [{ version: "5.2.3", reason: "validation is stale, incomplete or for a different install; prepare/validate again" }] : [], previous_dir: state.journal ? "D:\\fixture\\phpMyAdmin-previous-fixture" : null, error: state.corrupt ? "recovery journal unreadable" : null };
     case "phpmyadmin_check": return { installed_version: "5.2.1", website_php: "8.2.12", latest_compatible_version: "5.2.3", metadata_recorded: "2026-10-31", configuration_supported: true, configuration: null, findings: state.longPage ? Array.from({ length: 35 }, (_, i) => ({ level: "warning", message: `Review finding ${i}: configuration details for this installation.` })) : [] };
     case "phpmyadmin_list_releases": return { recorded: "2026-10-31", releases: [{ version: "5.2.3", php_versions: ">=7.2,<8.4", mysql_versions: ">=5.5", date: "2025-10-08", pinned: true }] };
     case "phpmyadmin_prepare":
@@ -2532,6 +2532,14 @@ async function testPhpMyAdminLifecycle(browser) {
   await failed.check("#phpmyadmin-switch-reviewed"); await failed.fill("#phpmyadmin-confirm-root", "D:\\fixture"); await failed.click("#phpmyadmin-switch"); await failed.waitForTimeout(200);
   check("failed switch distinguishes restored files from installation success", (await failed.textContent("#phpmyadmin-status")).includes("switch failed") && (await failed.textContent("#phpmyadmin-lifecycle-title")).includes("restored"));
   await failed.close();
+  const stale = await browser.newPage({ viewport: { width: 1000, height: 900 } });
+  await withMockedTauri(stale, phpMyAdminLifecycleMock, { stale: true });
+  await stale.goto(BASE_URL, { waitUntil: "networkidle" }); await stale.click("#mode-parts"); await stale.click("#mode-phpmyadmin"); await stale.waitForTimeout(200);
+  check("a validation that went stale says why instead of vanishing",
+    await stale.isVisible("#phpmyadmin-lifecycle") && await stale.isHidden("#phpmyadmin-switch") &&
+    (await stale.textContent("#phpmyadmin-lifecycle-title")).includes("5.2.3 needs validating again") &&
+    (await stale.textContent("#phpmyadmin-lifecycle-summary")).includes("validation is stale"));
+  await stale.close();
 }
 
 // Mock for the PHP update pages after the check. State drives it: `journal`
@@ -2889,6 +2897,22 @@ async function testPhpUpdateStopsAndRecovery(browser) {
   check("rollback offered", await page.isVisible("#php-rollback-section"));
   check("not administrator: restart offered for rollback", await page.isVisible("#php-rollback-admin"));
   check("no finalize until rolled back", await page.isHidden("#php-finalize-section"));
+  await page.close();
+
+  page = await browser.newPage({ viewport: { width: 1000, height: 900 } });
+  page.on("pageerror", (err) => console.log("  [pageerror]", err.message));
+  await withMockedTauri(page, phpUpdateMock, { launchJournal: "switched" });
+  await page.goto(BASE_URL, { waitUntil: "networkidle" });
+  await page.waitForFunction(() => {
+    const app = document.getElementById("php-app");
+    return app && !app.hidden;
+  }, { timeout: 10000 });
+  await page.waitForTimeout(300);
+  const reopenedLead = await page.textContent("#php-finish-lead");
+  check("reopened switch: check details unavailable, not claimed absent",
+    reopenedLead.includes("now runs PHP 8.2.35-1") &&
+    reopenedLead.includes("aren't available in this session") &&
+    !reopenedLead.includes("No page loaded"));
   await page.close();
 
   page = await browser.newPage({ viewport: { width: 1000, height: 900 } });

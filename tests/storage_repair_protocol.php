@@ -49,7 +49,8 @@ if (getenv('XAMPP_STORAGE_PROTOCOL_FAKE') === '1') {
             $GLOBALS['trace'][] = $sql;
             $scenario = $GLOBALS['argv'][1];
             if ($sql === 'SELECT CURRENT_USER(), @@datadir, @@port, VERSION()') {
-                return new ProtocolResult([['root@localhost', 'C:/fixture/mysql/data/', 3319, '10.4.32-MariaDB']]);
+                $user = $scenario === 'create_not_root' ? 'other@localhost' : 'root@localhost';
+                return new ProtocolResult([[$user, 'C:/fixture/mysql/data/', 3319, '10.4.32-MariaDB']]);
             }
             if ($sql === 'SELECT CURRENT_USER()') {
                 $user = $scenario === 'anonymous' ? '' : ($scenario === 'different_account' ? 'other' : $this->user);
@@ -80,7 +81,8 @@ if (getenv('XAMPP_STORAGE_PROTOCOL_FAKE') === '1') {
                 if ($scenario === 'lost_shutdown') { throw new mysqli_sql_exception('raw lost reply', 2013); }
                 return true;
             }
-            if (str_starts_with($sql, 'SET SESSION sql_mode=') || str_starts_with($sql, 'GRANT SELECT, INSERT, UPDATE, DELETE ON ')) {
+            if (str_starts_with($sql, 'SET SESSION sql_mode=') || str_starts_with($sql, 'GRANT SELECT, INSERT, UPDATE, DELETE ON ')
+                || str_starts_with($sql, 'CREATE TABLE IF NOT EXISTS `')) {
                 return true;
             }
             throw new RuntimeException('unexpected fixture SQL');
@@ -153,6 +155,45 @@ foreach ($cases as $scenario => $expected) {
     }
     if (in_array($scenario, ['health', 'shutdown', 'lost_shutdown'], true)) {
         verify(!in_array('connect:fixture_control', $trace, true), "$scenario: service recovery incorrectly required control login");
+    }
+    echo "ok $scenario\n";
+}
+
+// Missing-table creation: the server's identity is checked on the writing
+// connection, and a different server never receives a CREATE.
+$create = dirname(__DIR__) . '/src/phpmyadmin_update/storage_create.php';
+$createCases = [
+    'create_ok' => ['C:\\fixture\\mysql\\data', 3319, 'ok'],
+    'create_other_datadir' => ['D:/other/mysql/data', 3319, 'wrong_server'],
+    'create_other_port' => ['C:/fixture/mysql/data', 3320, 'wrong_server'],
+    'create_not_root' => ['C:/fixture/mysql/data', 3319, 'wrong_server'],
+];
+foreach ($createCases as $scenario => [$dataDir, $port, $expected]) {
+    $request = [
+        'host' => '127.0.0.1', 'port' => $port, 'data_dir' => $dataDir, 'password' => 'root-fixture-secret',
+        'statements' => ['CREATE TABLE IF NOT EXISTS `pma_fixture`.`pma__bookmark` (id INT);'],
+    ];
+    putenv('XAMPP_STORAGE_PROTOCOL_FAKE=1');
+    $child = proc_open([PHP_BINARY, '-n', '-d', 'auto_prepend_file=' . __FILE__, '-f', $create, '--', $scenario],
+        [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+    putenv('XAMPP_STORAGE_PROTOCOL_FAKE');
+    verify(is_resource($child), 'fixture child did not start');
+    fwrite($pipes[0], json_encode($request, JSON_THROW_ON_ERROR));
+    fclose($pipes[0]);
+    $output = stream_get_contents($pipes[1]);
+    $errors = stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+    verify(proc_close($child) === 0, "$scenario: child failed: $errors");
+    $trace = json_decode($errors, true, 32, JSON_THROW_ON_ERROR);
+    verify($output === $expected, "$scenario: wrong reply: $output");
+    $creates = array_keys(array_filter($trace, static fn($sql) => str_starts_with($sql, 'CREATE ')));
+    $identity = array_search('SELECT CURRENT_USER(), @@datadir, @@port, VERSION()', $trace, true);
+    verify($identity !== false, "$scenario: server identity was not checked");
+    if ($expected === 'ok') {
+        verify(count($creates) === 1 && $creates[0] > $identity, "$scenario: CREATE before the identity check");
+    } else {
+        verify($creates === [], "$scenario: a CREATE reached a different server");
     }
     echo "ok $scenario\n";
 }

@@ -88,7 +88,8 @@ pub(crate) fn require_free_space(path: &Path, needed: u64, action: &str) -> crat
     check_free_space(free_space(path), needed, action)
 }
 
-fn check_free_space(free: Option<u64>, needed: u64, action: &str) -> crate::Result<()> {
+/// [`require_free_space`] with the free space already read (`None`: unknown).
+pub(crate) fn check_free_space(free: Option<u64>, needed: u64, action: &str) -> crate::Result<()> {
     let free = free.ok_or_else(|| {
         crate::MigrateError::GateBlocked(format!(
             "couldn't read free disk space for {action}; nothing was stopped"

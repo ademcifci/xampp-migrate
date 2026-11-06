@@ -70,7 +70,15 @@ pub fn create_missing(
     // Completing a small set of idempotent CREATE IF NOT EXISTS statements is
     // safer than claiming cancellation after some tables have already appeared.
     crate::jobs::uncancellable(|| {
-        run_create(root, work, &host, port, password.unwrap_or(""), &statements)?;
+        run_create(
+            root,
+            work,
+            &host,
+            port,
+            &expected_data_dir(root),
+            password.unwrap_or(""),
+            &statements,
+        )?;
         storage::check(storage::StorageOptions {
             xampp_root: Some(root),
             work_root: work,
@@ -203,11 +211,53 @@ fn split_sql(sql: &str) -> Result<Vec<String>> {
     Ok(result)
 }
 
+/// The data folder this install's MariaDB reports as `@@datadir`: my.ini's
+/// last server-group `datadir` when it names a full path, otherwise the
+/// standard `mysql\data`. A server reporting anything else is another one.
+pub(crate) fn expected_data_dir(root: &Path) -> String {
+    let ini = std::fs::read_to_string(root.join("mysql/bin/my.ini")).unwrap_or_default();
+    configured_data_dir(&ini)
+        .filter(|p| Path::new(p).is_absolute())
+        .unwrap_or_else(|| {
+            root.join("mysql")
+                .join("data")
+                .to_string_lossy()
+                .into_owned()
+        })
+}
+
+fn configured_data_dir(ini: &str) -> Option<String> {
+    let mut server = false;
+    let mut found = None;
+    for line in ini.lines().map(str::trim) {
+        if line.starts_with('[') {
+            let group = line.to_ascii_lowercase();
+            server = ["[mysqld]", "[server]", "[mariadb]", "[mariadbd]"].contains(&group.as_str());
+        } else if server && !line.starts_with(['#', ';']) {
+            if let Some((key, value)) = line.split_once('=') {
+                if key.trim().eq_ignore_ascii_case("datadir") {
+                    found = Some(
+                        value
+                            .split(['#', ';'])
+                            .next()
+                            .unwrap_or("")
+                            .trim()
+                            .trim_matches(['"', '\''])
+                            .to_string(),
+                    );
+                }
+            }
+        }
+    }
+    found.filter(|v| !v.is_empty())
+}
+
 pub(crate) fn run_create(
     root: &Path,
     work: &Path,
     host: &str,
     port: u16,
+    data_dir: &str,
     password: &str,
     statements: &[String],
 ) -> Result<()> {
@@ -234,7 +284,7 @@ pub(crate) fn run_create(
     file.write_all(include_bytes!("storage_create.php"))?;
     drop(file);
     let input = serde_json::to_vec(
-        &serde_json::json!({"host":host, "port":port, "password":password, "statements":statements}),
+        &serde_json::json!({"host":host, "port":port, "data_dir":data_dir, "password":password, "statements":statements}),
     )?;
     if input.len() > 1024 * 1024 {
         return Err(blocked(
@@ -261,6 +311,13 @@ pub(crate) fn run_create(
         .env_remove("XAMPP_TOOLBOX_DB_PASSWORD")
         .current_dir(guard.0.parent().unwrap());
     let result = storage::run_bounded(&mut command, input, std::time::Duration::from_secs(30))?;
+    if result == b"wrong_server" {
+        return Err(blocked(&format!(
+            "the database answering on {host}:{port} is not this XAMPP's MariaDB (it doesn't report the data \
+             folder {data_dir} and port {port} for a root login); no table was created. Stop the other \
+             database server and start this install's MariaDB, then check storage again"
+        )));
+    }
     if result != b"ok" {
         return Err(blocked("missing-table creation did not complete; recheck storage before retrying. Existing schema/grants were not altered; no SQL or credentials were logged"));
     }
@@ -270,6 +327,36 @@ pub(crate) fn run_create(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn creation_expects_the_installs_own_data_folder() {
+        assert_eq!(
+            configured_data_dir(
+                "[client]\ndatadir=x\n[mysqld]\n# datadir=old\ndatadir = \"C:/x/mysql/data\" ; ok\n"
+            )
+            .as_deref(),
+            Some("C:/x/mysql/data")
+        );
+        assert_eq!(configured_data_dir("[mysqld]\nport=3306\n"), None);
+        let root =
+            std::env::temp_dir().join(format!("xampp-pma-datadir-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir_all(root.join("mysql/bin")).unwrap();
+        // No my.ini, or a relative datadir: the standard folder.
+        let standard = root
+            .join("mysql")
+            .join("data")
+            .to_string_lossy()
+            .into_owned();
+        assert_eq!(expected_data_dir(&root), standard);
+        std::fs::write(root.join("mysql/bin/my.ini"), "[mysqld]\ndatadir=data\n").unwrap();
+        assert_eq!(expected_data_dir(&root), standard);
+        std::fs::write(
+            root.join("mysql/bin/my.ini"),
+            "[mysqld]\ndatadir=\"E:/db/data\"\n",
+        )
+        .unwrap();
+        assert_eq!(expected_data_dir(&root), "E:/db/data");
+        std::fs::remove_dir_all(root).unwrap();
+    }
     #[test]
     fn selects_only_requested_creates_with_configured_identifiers_and_never_imports_alters_or_grants(
     ) {

@@ -574,6 +574,9 @@ mod tests {
         )
         .unwrap();
         assert!(verify(&root, &work, "5.2.3").is_err());
+        // Never validated: not ready, and not reported as a refusal either.
+        let status = super::super::switch::status(Some(&root), &work).unwrap();
+        assert!(status.ready_versions.is_empty() && status.not_ready.is_empty());
         let mut evidence = Validation {
             schema_version: 1,
             xampp_root: root.clone(),
@@ -597,8 +600,22 @@ mod tests {
         let path = evidence_path(&work, "5.2.3").unwrap();
         crate::component_swap::save_journal(&path, &evidence).unwrap();
         verify(&root, &work, "5.2.3").unwrap();
+        let status = super::super::switch::status(Some(&root), &work).unwrap();
+        assert!(status.ready_versions == ["5.2.3"] && status.not_ready.is_empty());
         std::fs::write(root.join("php/php.ini"), "changed").unwrap();
         assert!(verify(&root, &work, "5.2.3").is_err());
+        // A validated version that went stale says why it isn't offered.
+        let status = super::super::switch::status(Some(&root), &work).unwrap();
+        assert!(status.ready_versions.is_empty());
+        assert_eq!(status.not_ready.len(), 1);
+        assert_eq!(status.not_ready[0].version, "5.2.3");
+        assert!(
+            status.not_ready[0]
+                .reason
+                .starts_with("validation is stale"),
+            "{}",
+            status.not_ready[0].reason
+        );
         std::fs::write(root.join("php/php.ini"), "original").unwrap();
         std::fs::write(prepared.join("index.php"), "changed").unwrap();
         assert!(verify(&root, &work, "5.2.3").is_err());

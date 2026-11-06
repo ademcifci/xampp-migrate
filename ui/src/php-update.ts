@@ -870,10 +870,14 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
       if (lastSwitch?.website_version_checked) checks.push("the website reported the new version");
       const pages = lastSwitch?.pages_compared ?? 0;
       if (pages > 0) checks.push(`the ${pages} page(s) that loaded before still load`);
+      // The check results live only in this session's switch report; after a
+      // relaunch nothing is known about them, so don't claim either way.
       lead = `Your XAMPP now runs PHP ${j.to_version}. ` +
-        (checks.length
-          ? `${checks.join(", and ").replace(/^./, (c) => c.toUpperCase())}.`
-          : "No page loaded before the switch, so the sites couldn't be compared; check them yourself.") +
+        (!lastSwitch
+          ? "The details of the checks made during the switch aren't available in this session; check your sites yourself."
+          : checks.length
+            ? `${checks.join(", and ").replace(/^./, (c) => c.toUpperCase())}.`
+            : "No page loaded before the switch, so the sites couldn't be compared; check them yourself.") +
         (lastSwitch && !lastSwitch.website_version_checked ? " The website's PHP version couldn't be checked." : "");
       summaryRow(dl, "Previous PHP kept in", j.previous_dir);
     } else if (j.step === "rolled_back") {
