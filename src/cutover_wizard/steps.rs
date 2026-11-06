@@ -1713,17 +1713,21 @@ fn run_rollback_with(
         .ok_or_else(|| MigrateError::GateBlocked("rollback recovery journal is missing".into()))?;
     journal.services_restarted = Some(true);
     crate::safety_io::atomic_write(&path, &serde_json::to_vec_pretty(&journal)?)?;
+    // A promote that never finished never served the displaced tree: it
+    // holds no newer site data and is only a (possibly partial) copy.
+    let never_served = !session.promote_live_completed || promote_incomplete_marker_path(session).exists();
     session.promote_live_completed = false;
     super::maintenance::finish(session)?;
     super::maintenance::invalidate_window(session)?;
     if promote_incomplete_marker_path(session).exists() {
         std::fs::remove_file(promote_incomplete_marker_path(session))?;
     }
+    let notes = rollback_notes(never_served, &displaced, crate::disk::free_space(&session.production_root));
     Ok(StepRunReport {
         step: WizardStepId::RollbackProduction,
         skipped: false,
         summary: format!(
-            "Restored production from rollback; displaced tree at {}",
+            "Restored production from rollback; displaced tree at {}{notes}",
             displaced.display()
         ),
         dry_run: false,
@@ -1895,6 +1899,31 @@ fn check_before_stop(session: &CutoverWizardSession, ctx: &WizardContext) -> Res
         return Err(MigrateError::GateBlocked(format!("{reason} Nothing was stopped.")));
     }
     check_upgrade_login(session, ctx.db_password().as_deref())
+}
+
+/// What a finished rollback must also say: the displaced tree's state, and
+/// whether the drive the old install restarted on is (nearly) full.
+const LOW_FREE_SPACE_AFTER_ROLLBACK: u64 = 1 << 30;
+
+fn rollback_notes(never_served: bool, displaced: &std::path::Path, free: Option<u64>) -> String {
+    let mut notes = String::new();
+    if never_served {
+        notes.push_str(&format!(
+            ". The new install never served your sites, so {} holds no newer site data; delete it once you no longer \
+             need it, to free its space",
+            displaced.display()
+        ));
+    }
+    match free {
+        Some(free) if free < LOW_FREE_SPACE_AFTER_ROLLBACK => notes.push_str(&format!(
+            ". WARNING: the drive has only {} MB free. Your sites and MariaDB may fail to write; free space before \
+             treating the rollback as complete",
+            free >> 20
+        )),
+        None => notes.push_str(". The drive's free space couldn't be read; check it before treating the rollback as complete"),
+        Some(_) => {}
+    }
+    notes
 }
 
 /// The full upgrade doesn't carry production's ports: the new install
@@ -2251,6 +2280,15 @@ mod tests {
         assert!(error.contains("production volume") && error.contains("nothing was stopped"), "{error}");
         std::fs::remove_dir_all(session.production_root).unwrap();
         std::fs::remove_dir_all(session.work_root).unwrap();
+    }
+
+    #[test]
+    fn a_rollback_says_when_the_drive_is_full_and_the_displaced_copy_never_served() {
+        let displaced = std::path::Path::new(r"D:\xampp-displaced-promoted-1");
+        assert_eq!(rollback_notes(false, displaced, Some(10 << 30)), "");
+        let full = rollback_notes(true, displaced, Some(5 << 20));
+        assert!(full.contains("never served") && full.contains("only 5 MB free"), "{full}");
+        assert!(rollback_notes(false, displaced, None).contains("couldn't be read"));
     }
 
     #[test]
