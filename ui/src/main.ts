@@ -11,6 +11,9 @@ import { initRecovery, type RecoveryOverview } from "./recovery-copy";
 import { summarize, type Summary, type SummaryItem } from "./advanced-results";
 import { endOperation, reportAppError, tryBeginOperation } from "./operation-lock";
 
+const HTDOCS_RECONCILE_DEFAULT_DEPTH = 12;
+const HTDOCS_RECONCILE_DEFAULT_MAX_FILES = 100_000;
+
 type AppSettings = {
   work_root: string;
   xampp_root: string | null;
@@ -24,8 +27,28 @@ type AppSettings = {
   skip_stage_backup_check: boolean;
   service_backup_names: string[];
   preserve_promote_acls: boolean;
+  htdocs_reconcile_depth: number;
+  htdocs_reconcile_max_files: number;
+  full_snapshot_inventory: boolean;
+  allow_remote_health_urls: boolean;
   allow_production_cutover: boolean;
   allow_production_readonly_access: boolean;
+};
+
+type OperatorBoolSettingStatus = {
+  enabled: boolean;
+  from_env: boolean;
+};
+
+type OperatorSettingsStatus = {
+  htdocs: {
+    depth: number;
+    max_files: number;
+    depth_from_env: boolean;
+    max_files_from_env: boolean;
+  };
+  full_snapshot_inventory: OperatorBoolSettingStatus;
+  allow_remote_health_urls: OperatorBoolSettingStatus;
 };
 
 type KnownRelease = {
@@ -457,6 +480,16 @@ function setBusy(next: boolean, label = "") {
   }
 }
 
+function parseHtdocsReconcileMaxFiles(): number {
+  const n = Number.parseInt(input("htdocs-reconcile-max-files").value.trim(), 10);
+  return Number.isFinite(n) && n > 0 ? n : HTDOCS_RECONCILE_DEFAULT_MAX_FILES;
+}
+
+function parseHtdocsReconcileDepth(): number {
+  const n = Number.parseInt(input("htdocs-reconcile-depth").value.trim(), 10);
+  return Number.isFinite(n) && n > 0 ? n : HTDOCS_RECONCILE_DEFAULT_DEPTH;
+}
+
 function readForm(): AppSettings {
   const xampp = input("xampp-root").value.trim();
   return {
@@ -473,6 +506,12 @@ function readForm(): AppSettings {
       .checked,
     service_backup_names: splitCsv(input("service-backup-names").value),
     preserve_promote_acls: (document.getElementById("preserve-promote-acls") as HTMLInputElement)
+      .checked,
+    htdocs_reconcile_depth: parseHtdocsReconcileDepth(),
+    htdocs_reconcile_max_files: parseHtdocsReconcileMaxFiles(),
+    full_snapshot_inventory: (document.getElementById("full-snapshot-inventory") as HTMLInputElement)
+      .checked,
+    allow_remote_health_urls: (document.getElementById("allow-remote-health-urls") as HTMLInputElement)
       .checked,
     allow_production_cutover: (document.getElementById("allow-production-cutover") as HTMLInputElement)
       .checked,
@@ -564,6 +603,16 @@ function writeForm(s: AppSettings) {
     s.skip_stage_backup_check ?? false;
   (document.getElementById("preserve-promote-acls") as HTMLInputElement).checked =
     s.preserve_promote_acls ?? false;
+  input("htdocs-reconcile-max-files").value = String(
+    s.htdocs_reconcile_max_files ?? HTDOCS_RECONCILE_DEFAULT_MAX_FILES,
+  );
+  input("htdocs-reconcile-depth").value = String(
+    s.htdocs_reconcile_depth ?? HTDOCS_RECONCILE_DEFAULT_DEPTH,
+  );
+  (document.getElementById("full-snapshot-inventory") as HTMLInputElement).checked =
+    s.full_snapshot_inventory ?? false;
+  (document.getElementById("allow-remote-health-urls") as HTMLInputElement).checked =
+    s.allow_remote_health_urls ?? false;
   (document.getElementById("allow-production-cutover") as HTMLInputElement).checked =
     s.allow_production_cutover ?? false;
   (document.getElementById("allow-production-readonly") as HTMLInputElement).checked =
@@ -571,13 +620,64 @@ function writeForm(s: AppSettings) {
   input("service-backup-names").value = joinCsv(s.service_backup_names);
   updateRiskySettingsNotice();
   updateXamppRootWarning();
+  void updateOperatorSettingsEffectiveHints();
+}
+
+function envOverrideNote(fromEnv: boolean, label: string): string {
+  return fromEnv
+    ? ` Effective value uses Windows environment for ${label} and overrides saved settings until you restart without that variable.`
+    : "";
+}
+
+async function updateOperatorSettingsEffectiveHints() {
+  try {
+    const status = await invoke<OperatorSettingsStatus>("get_operator_settings_status");
+    const htdocsEl = document.getElementById("htdocs-reconcile-effective-hint");
+    if (htdocsEl) {
+      const envParts: string[] = [];
+      if (status.htdocs.depth_from_env) envParts.push("depth");
+      if (status.htdocs.max_files_from_env) envParts.push("max files");
+      const envNote =
+        envParts.length > 0
+          ? ` Effective limits use Windows environment (${envParts.join(" and ")}) and override saved values until you restart without those variables.`
+          : "";
+      htdocsEl.textContent = `Effective limits for this session: ${status.htdocs.max_files.toLocaleString()} files, depth ${status.htdocs.depth}.${envNote}`;
+    }
+    const snapEl = document.getElementById("full-snapshot-inventory-effective-hint");
+    if (snapEl) {
+      snapEl.textContent = `Effective for this session: ${status.full_snapshot_inventory.enabled ? "full inventory on" : "critical files only"}.${envOverrideNote(status.full_snapshot_inventory.from_env, "full snapshot inventory")}`;
+    }
+    const healthEl = document.getElementById("allow-remote-health-urls-effective-hint");
+    if (healthEl) {
+      healthEl.textContent = `Effective for this session: ${status.allow_remote_health_urls.enabled ? "remote probe hosts allowed" : "loopback hosts only"}.${envOverrideNote(status.allow_remote_health_urls.from_env, "remote health URLs")}`;
+    }
+  } catch {
+    for (const id of [
+      "htdocs-reconcile-effective-hint",
+      "full-snapshot-inventory-effective-hint",
+      "allow-remote-health-urls-effective-hint",
+    ]) {
+      const el = document.getElementById(id);
+      if (el) el.textContent = "";
+    }
+  }
+}
+
+function htdocsReconcileAboveDefaults(): boolean {
+  return (
+    parseHtdocsReconcileDepth() > HTDOCS_RECONCILE_DEFAULT_DEPTH ||
+    parseHtdocsReconcileMaxFiles() > HTDOCS_RECONCILE_DEFAULT_MAX_FILES
+  );
 }
 
 function riskySettingsActive(): boolean {
   return (
     (document.getElementById("allow-partial-backup") as HTMLInputElement).checked ||
     (document.getElementById("skip-stage-backup-check") as HTMLInputElement).checked ||
-    stageForce()
+    stageForce() ||
+    htdocsReconcileAboveDefaults() ||
+    (document.getElementById("full-snapshot-inventory") as HTMLInputElement).checked ||
+    (document.getElementById("allow-remote-health-urls") as HTMLInputElement).checked
   );
 }
 
@@ -589,8 +689,24 @@ function wireRiskySettingsGuards() {
   const partial = document.getElementById("allow-partial-backup") as HTMLInputElement;
   const skipCheck = document.getElementById("skip-stage-backup-check") as HTMLInputElement;
   const force = document.getElementById("stage-force") as HTMLInputElement;
+  const htdocsFiles = document.getElementById("htdocs-reconcile-max-files") as HTMLInputElement;
+  const htdocsDepth = document.getElementById("htdocs-reconcile-depth") as HTMLInputElement;
   partial.addEventListener("change", () => updateRiskySettingsNotice());
   force.addEventListener("change", () => updateRiskySettingsNotice());
+  for (const el of [htdocsFiles, htdocsDepth]) {
+    el.addEventListener("change", () => {
+      updateRiskySettingsNotice();
+      void updateOperatorSettingsEffectiveHints();
+    });
+    el.addEventListener("input", () => updateRiskySettingsNotice());
+  }
+  for (const id of ["full-snapshot-inventory", "allow-remote-health-urls"]) {
+    const el = document.getElementById(id) as HTMLInputElement;
+    el.addEventListener("change", () => {
+      updateRiskySettingsNotice();
+      void updateOperatorSettingsEffectiveHints();
+    });
+  }
   skipCheck.addEventListener("change", async () => {
     if (!skipCheck.checked) {
       updateRiskySettingsNotice();
@@ -764,6 +880,7 @@ async function saveSettings() {
   const settings = readForm();
   await invoke("set_settings", { settings });
   savedWorkRoot = settings.work_root;
+  await updateOperatorSettingsEffectiveHints();
 }
 
 async function refreshLatestBackupPath() {

@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Component, Path, PathBuf};
+use std::sync::Mutex;
 
 /// Prefix for promote/assembly errors so the GUI can show a dedicated panel.
 pub const HTDOCS_RECONCILE_LIMIT_PREFIX: &str = "HTDOCS_RECONCILE_LIMIT:";
@@ -212,7 +213,7 @@ impl FileInventory {
     }
 
     /// Inventory recorded after a cold DB snapshot. Full per-file hashing is
-    /// opt-in via `XAMPP_TOOLBOX_FULL_SNAPSHOT_INVENTORY=1`.
+    /// opt-in via GUI settings or `XAMPP_TOOLBOX_FULL_SNAPSHOT_INVENTORY=1`.
     pub fn capture_for_cold_snapshot(root: &Path) -> std::io::Result<Self> {
         if full_snapshot_inventory_requested() {
             return Self::capture(root);
@@ -374,26 +375,142 @@ fn is_critical_mariadb_snapshot_path(rel: &Path) -> bool {
     name.ends_with(".ibd")
 }
 
-pub fn full_snapshot_inventory_requested() -> bool {
-    match std::env::var("XAMPP_TOOLBOX_FULL_SNAPSHOT_INVENTORY") {
-        Ok(v) => v == "1" || v.eq_ignore_ascii_case("true"),
-        Err(_) => false,
+const FULL_SNAPSHOT_INVENTORY_ENV: &str = "XAMPP_TOOLBOX_FULL_SNAPSHOT_INVENTORY";
+
+static FULL_SNAPSHOT_INVENTORY_SETTINGS: Mutex<Option<bool>> = Mutex::new(None);
+
+/// Shared truthy check for `=1` / `=true` operator env vars.
+pub(crate) fn operator_env_flag(var: &str) -> Option<bool> {
+    match std::env::var(var) {
+        Ok(v) => Some(v == "1" || v.eq_ignore_ascii_case("true")),
+        Err(_) => None,
     }
 }
 
+pub fn set_full_snapshot_inventory_settings_override(enabled: bool) {
+    if let Ok(mut guard) = FULL_SNAPSHOT_INVENTORY_SETTINGS.lock() {
+        *guard = Some(enabled);
+    }
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct OperatorBoolSettingStatus {
+    pub enabled: bool,
+    pub from_env: bool,
+}
+
+pub fn full_snapshot_inventory_status() -> OperatorBoolSettingStatus {
+    let from_env = operator_env_flag(FULL_SNAPSHOT_INVENTORY_ENV).is_some();
+    OperatorBoolSettingStatus {
+        enabled: full_snapshot_inventory_requested(),
+        from_env,
+    }
+}
+
+/// Default: critical MariaDB files only. Env or GUI can request a full per-file hash walk.
+pub fn full_snapshot_inventory_requested() -> bool {
+    if let Some(from_env) = operator_env_flag(FULL_SNAPSHOT_INVENTORY_ENV) {
+        return from_env;
+    }
+    FULL_SNAPSHOT_INVENTORY_SETTINGS
+        .lock()
+        .ok()
+        .and_then(|g| *g)
+        .unwrap_or(false)
+}
+
+pub const HTDOCS_RECONCILE_DEFAULT_DEPTH: usize = 12;
+pub const HTDOCS_RECONCILE_DEFAULT_MAX_FILES: usize = 100_000;
+/// Upper bounds for values saved from the GUI settings (env is not capped).
+pub const HTDOCS_RECONCILE_MAX_DEPTH_CAP: usize = 64;
+pub const HTDOCS_RECONCILE_MAX_FILES_CAP: usize = 2_000_000;
+
+static HTDOCS_RECONCILE_SETTINGS: Mutex<Option<(usize, usize)>> = Mutex::new(None);
+
+/// Desktop app: sync limits from `xampp-toolbox-ui-settings.json` (ignored when env vars are set).
+pub fn set_htdocs_reconcile_settings_override(depth: usize, max_files: usize) {
+    if let Ok(mut guard) = HTDOCS_RECONCILE_SETTINGS.lock() {
+        *guard = Some((depth, max_files));
+    }
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct HtdocsReconcileLimitsStatus {
+    pub depth: usize,
+    pub max_files: usize,
+    pub depth_from_env: bool,
+    pub max_files_from_env: bool,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct OperatorSettingsStatus {
+    pub htdocs: HtdocsReconcileLimitsStatus,
+    pub full_snapshot_inventory: OperatorBoolSettingStatus,
+    pub allow_remote_health_urls: OperatorBoolSettingStatus,
+}
+
+pub fn operator_settings_status() -> OperatorSettingsStatus {
+    OperatorSettingsStatus {
+        htdocs: htdocs_reconcile_limits_status(),
+        full_snapshot_inventory: full_snapshot_inventory_status(),
+        allow_remote_health_urls: crate::health::allow_remote_health_urls_status(),
+    }
+}
+
+pub fn htdocs_reconcile_limits_status() -> HtdocsReconcileLimitsStatus {
+    let depth_from_env = std::env::var("XAMPP_TOOLBOX_HTDOCS_RECONCILE_DEPTH")
+        .ok()
+        .and_then(|s| s.parse::<usize>().ok())
+        .is_some();
+    let max_files_from_env = std::env::var("XAMPP_TOOLBOX_HTDOCS_RECONCILE_MAX_FILES")
+        .ok()
+        .and_then(|s| s.parse::<usize>().ok())
+        .is_some();
+    let (depth, max_files) = htdocs_reconcile_limits();
+    HtdocsReconcileLimitsStatus {
+        depth,
+        max_files,
+        depth_from_env,
+        max_files_from_env,
+    }
+}
+
+pub fn validate_htdocs_reconcile_settings(depth: usize, max_files: usize) -> Result<(), String> {
+    if depth == 0 || depth > HTDOCS_RECONCILE_MAX_DEPTH_CAP {
+        return Err(format!(
+            "htdocs reconcile depth must be between 1 and {HTDOCS_RECONCILE_MAX_DEPTH_CAP}"
+        ));
+    }
+    if max_files == 0 || max_files > HTDOCS_RECONCILE_MAX_FILES_CAP {
+        return Err(format!(
+            "htdocs reconcile max files must be between 1 and {HTDOCS_RECONCILE_MAX_FILES_CAP}"
+        ));
+    }
+    Ok(())
+}
+
 /// Defaults: depth 12, max 100_000 files. Override with
-/// `XAMPP_TOOLBOX_HTDOCS_RECONCILE_DEPTH` / `XAMPP_TOOLBOX_HTDOCS_RECONCILE_MAX_FILES`.
+/// `XAMPP_TOOLBOX_HTDOCS_RECONCILE_DEPTH` / `XAMPP_TOOLBOX_HTDOCS_RECONCILE_MAX_FILES`, or GUI
+/// settings when env is unset.
 pub fn htdocs_reconcile_limits() -> (usize, usize) {
-    const DEFAULT_DEPTH: usize = 12;
-    const DEFAULT_MAX_FILES: usize = 100_000;
+    let settings_depth = HTDOCS_RECONCILE_SETTINGS
+        .lock()
+        .ok()
+        .and_then(|g| g.map(|(d, _)| d));
+    let settings_max_files = HTDOCS_RECONCILE_SETTINGS
+        .lock()
+        .ok()
+        .and_then(|g| g.map(|(_, f)| f));
     let depth = std::env::var("XAMPP_TOOLBOX_HTDOCS_RECONCILE_DEPTH")
         .ok()
         .and_then(|s| s.parse().ok())
-        .unwrap_or(DEFAULT_DEPTH);
+        .or(settings_depth)
+        .unwrap_or(HTDOCS_RECONCILE_DEFAULT_DEPTH);
     let max_files = std::env::var("XAMPP_TOOLBOX_HTDOCS_RECONCILE_MAX_FILES")
         .ok()
         .and_then(|s| s.parse().ok())
-        .unwrap_or(DEFAULT_MAX_FILES);
+        .or(settings_max_files)
+        .unwrap_or(HTDOCS_RECONCILE_DEFAULT_MAX_FILES);
     (depth, max_files)
 }
 
@@ -468,5 +585,54 @@ mod tests {
             "{err}"
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn restore_env(key: &str, saved: Option<String>) {
+        match saved {
+            Some(v) => std::env::set_var(key, v),
+            None => {
+                std::env::remove_var(key);
+            }
+        }
+    }
+
+    #[test]
+    fn full_snapshot_inventory_gui_then_env_precedence() {
+        const KEY: &str = FULL_SNAPSHOT_INVENTORY_ENV;
+        let saved = std::env::var(KEY).ok();
+        std::env::remove_var(KEY);
+        set_full_snapshot_inventory_settings_override(true);
+        assert!(full_snapshot_inventory_requested());
+        std::env::set_var(KEY, "0");
+        assert!(!full_snapshot_inventory_requested());
+        set_full_snapshot_inventory_settings_override(false);
+        restore_env(KEY, saved);
+    }
+
+    #[test]
+    fn htdocs_limits_gui_then_env_precedence() {
+        const DEPTH_KEY: &str = "XAMPP_TOOLBOX_HTDOCS_RECONCILE_DEPTH";
+        const FILES_KEY: &str = "XAMPP_TOOLBOX_HTDOCS_RECONCILE_MAX_FILES";
+        let saved_depth = std::env::var(DEPTH_KEY).ok();
+        let saved_files = std::env::var(FILES_KEY).ok();
+        std::env::remove_var(DEPTH_KEY);
+        std::env::remove_var(FILES_KEY);
+        set_htdocs_reconcile_settings_override(24, 250_000);
+        let (d, f) = htdocs_reconcile_limits();
+        assert_eq!(d, 24);
+        assert_eq!(f, 250_000);
+
+        set_htdocs_reconcile_settings_override(16, 120_000);
+        std::env::set_var(DEPTH_KEY, "20");
+        let (d, f) = htdocs_reconcile_limits();
+        assert_eq!(d, 20);
+        assert_eq!(f, 120_000);
+
+        set_htdocs_reconcile_settings_override(
+            HTDOCS_RECONCILE_DEFAULT_DEPTH,
+            HTDOCS_RECONCILE_DEFAULT_MAX_FILES,
+        );
+        restore_env(DEPTH_KEY, saved_depth);
+        restore_env(FILES_KEY, saved_files);
     }
 }

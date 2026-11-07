@@ -10,7 +10,7 @@ strip = true
 
 [package]
 name = "xampp-toolbox"
-version = "0.13.0"
+version = "0.13.2"
 edition = "2021"
 description = "Guided XAMPP discovery, backup, and migration assistant for Windows"
 license = "MIT"

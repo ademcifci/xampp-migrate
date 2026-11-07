@@ -119,6 +119,48 @@ mod tests {
     use super::*;
 
     #[test]
+    fn htdocs_reconcile_limits_round_trip_in_settings_file() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("xampp-toolbox-settings-htdocs-{nanos}"));
+        let work = dir.to_string_lossy().to_string();
+        let settings = AppSettings {
+            work_root: work.clone(),
+            htdocs_reconcile_depth: 24,
+            htdocs_reconcile_max_files: 250_000,
+            ..AppSettings::default()
+        };
+        save(&work, &settings).unwrap();
+        let loaded = load(&work).unwrap();
+        assert_eq!(loaded.htdocs_reconcile_depth, 24);
+        assert_eq!(loaded.htdocs_reconcile_max_files, 250_000);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn operator_bool_flags_round_trip_in_settings_file() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("xampp-toolbox-settings-flags-{nanos}"));
+        let work = dir.to_string_lossy().to_string();
+        let settings = AppSettings {
+            work_root: work.clone(),
+            full_snapshot_inventory: true,
+            allow_remote_health_urls: true,
+            ..AppSettings::default()
+        };
+        save(&work, &settings).unwrap();
+        let loaded = load(&work).unwrap();
+        assert!(loaded.full_snapshot_inventory);
+        assert!(loaded.allow_remote_health_urls);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn production_opt_ins_are_never_written_or_reloaded() {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)

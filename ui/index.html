@@ -1592,8 +1592,10 @@
               <p id="allow-partial-backup-hint" class="field-hint checkbox-hint">Not recommended: databases that failed to export won't be in the test copy.</p>
               <div id="risky-settings-notice" class="callout warning-notice" role="status" hidden>
                 <p>
-                  <strong>Risky backup or staging options are on.</strong>
-                  You can stage without a complete backup, skip the backup check, or delete an existing staged copy.
+                  <strong>Risky backup, staging, or promote limits are on.</strong>
+                  You can stage without a complete backup, skip the backup check, delete an existing staged copy,
+                  or scan a larger or deeper <code>htdocs</code> tree at promote time than the defaults,
+                  use full cold DB inventory, or allow remote health probe hosts.
                   Confirm you accept that before running Stage or relying on the test stack.
                 </p>
               </div>
@@ -1626,6 +1628,48 @@
                 <p id="service-backup-names-hint" class="field-hint">Comma-separated. Leave it empty to detect them from the XAMPP folder.</p>
                 <input id="service-backup-names" type="text" spellcheck="false" autocomplete="off" aria-describedby="service-backup-names-hint" />
               </div>
+            </details>
+            <details class="details-block">
+              <summary>Promote / htdocs reconcile limits</summary>
+              <p class="field-hint">
+                Before promote, the wizard scans production <code>htdocs</code> (file count and folder depth).
+                Defaults match a full tree check while sites are stopped. Raising the limits weakens that safety check.
+              </p>
+              <div class="field">
+                <label for="htdocs-reconcile-max-files">Maximum files under htdocs</label>
+                <input id="htdocs-reconcile-max-files" type="number" inputmode="numeric" min="1" max="2000000" step="1000" value="100000" aria-describedby="htdocs-reconcile-limits-hint" />
+              </div>
+              <div class="field">
+                <label for="htdocs-reconcile-depth">Maximum folder depth under htdocs</label>
+                <input id="htdocs-reconcile-depth" type="number" inputmode="numeric" min="1" max="64" step="1" value="12" aria-describedby="htdocs-reconcile-limits-hint" />
+              </div>
+              <p id="htdocs-reconcile-limits-hint" class="field-hint">
+                Saved with <strong>Save settings</strong> for this work folder. The command-line tool still uses
+                <code>XAMPP_TOOLBOX_HTDOCS_RECONCILE_MAX_FILES</code> and
+                <code>XAMPP_TOOLBOX_HTDOCS_RECONCILE_DEPTH</code> when those environment variables are set at launch.
+              </p>
+              <p id="htdocs-reconcile-effective-hint" class="field-hint" role="status"></p>
+            </details>
+            <details class="details-block">
+              <summary>Cold DB snapshot &amp; health probes</summary>
+              <div class="checkbox-row">
+                <input id="full-snapshot-inventory" type="checkbox" aria-describedby="full-snapshot-inventory-hint" />
+                <label for="full-snapshot-inventory">Full MariaDB datadir inventory at cold snapshot</label>
+              </div>
+              <p id="full-snapshot-inventory-hint" class="field-hint checkbox-hint">
+                Default: hash critical files and total size only. Full inventory walks every table file and is much slower on large datadirs.
+                Override with <code>XAMPP_TOOLBOX_FULL_SNAPSHOT_INVENTORY=1</code> at launch if set.
+              </p>
+              <p id="full-snapshot-inventory-effective-hint" class="field-hint" role="status"></p>
+              <div class="checkbox-row">
+                <input id="allow-remote-health-urls" type="checkbox" aria-describedby="allow-remote-health-urls-hint" />
+                <label for="allow-remote-health-urls">Allow non-loopback health probe URLs</label>
+              </div>
+              <p id="allow-remote-health-urls-hint" class="field-hint checkbox-hint">
+                Default: only <code>127.0.0.1</code>, <code>localhost</code>, and <code>::1</code> in <code>cutover-wizard/health-probes.json</code>.
+                Override with <code>XAMPP_TOOLBOX_ALLOW_REMOTE_HEALTH_URLS=1</code> at launch if set.
+              </p>
+              <p id="allow-remote-health-urls-effective-hint" class="field-hint" role="status"></p>
             </details>
             <div class="action-row">
               <button type="button" id="save-settings" class="secondary">Save settings</button>

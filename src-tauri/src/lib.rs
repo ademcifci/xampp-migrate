@@ -22,6 +22,7 @@ pub fn run() {
         .or_else(settings_store::load_last_work_root)
         .unwrap_or_else(|| AppSettings::default().work_root);
     let initial = settings_store::load_or_create(&boot_work_root);
+    state::sync_operator_settings_from_settings(&initial);
     xampp_toolbox::diagnostics::init(std::path::Path::new(&initial.work_root), "desktop");
     // A process check per leftover file; off the boot path.
     std::thread::spawn(xampp_toolbox::production_endpoints::sweep_stale_client_defaults);
@@ -95,6 +96,7 @@ pub fn run() {
             mariadb_update_commands::mariadb_rollback,
             mariadb_update_commands::mariadb_finalize,
             commands::get_settings,
+            commands::get_operator_settings_status,
             commands::recovery_records,
             commands::set_settings,
             commands::pick_folder,

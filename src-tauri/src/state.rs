@@ -10,6 +10,27 @@ fn default_allow_partial_backup() -> bool {
     false
 }
 
+fn default_htdocs_reconcile_depth() -> usize {
+    xampp_toolbox::file_inventory::HTDOCS_RECONCILE_DEFAULT_DEPTH
+}
+
+fn default_htdocs_reconcile_max_files() -> usize {
+    xampp_toolbox::file_inventory::HTDOCS_RECONCILE_DEFAULT_MAX_FILES
+}
+
+pub fn sync_operator_settings_from_settings(settings: &AppSettings) {
+    xampp_toolbox::file_inventory::set_htdocs_reconcile_settings_override(
+        settings.htdocs_reconcile_depth,
+        settings.htdocs_reconcile_max_files,
+    );
+    xampp_toolbox::file_inventory::set_full_snapshot_inventory_settings_override(
+        settings.full_snapshot_inventory,
+    );
+    xampp_toolbox::health::set_allow_remote_health_urls_settings_override(
+        settings.allow_remote_health_urls,
+    );
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppSettings {
     pub work_root: String,
@@ -40,6 +61,18 @@ pub struct AppSettings {
     /// `cutover wizard start --preserve-acls`.
     #[serde(default)]
     pub preserve_promote_acls: bool,
+    /// Promote-time htdocs reconcile scan caps for this work folder (GUI). Ignored when the
+    /// matching `XAMPP_TOOLBOX_HTDOCS_RECONCILE_*` env vars are set at process start.
+    #[serde(default = "default_htdocs_reconcile_depth")]
+    pub htdocs_reconcile_depth: usize,
+    #[serde(default = "default_htdocs_reconcile_max_files")]
+    pub htdocs_reconcile_max_files: usize,
+    /// Cold datadir snapshot hashes every table file (slow). Env `XAMPP_TOOLBOX_FULL_SNAPSHOT_INVENTORY` wins at launch.
+    #[serde(default)]
+    pub full_snapshot_inventory: bool,
+    /// Health probes may use non-loopback hosts. Env `XAMPP_TOOLBOX_ALLOW_REMOTE_HEALTH_URLS` wins at launch.
+    #[serde(default)]
+    pub allow_remote_health_urls: bool,
     /// Must also set env XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1 to mutate production paths.
     /// Sent to the UI (so a settings reload keeps the checkbox) but never
     /// persisted: settings_store strips it on save and clears it on load, so a
@@ -71,6 +104,10 @@ impl Default for AppSettings {
             skip_stage_backup_check: false,
             service_backup_names: Vec::new(),
             preserve_promote_acls: false,
+            htdocs_reconcile_depth: default_htdocs_reconcile_depth(),
+            htdocs_reconcile_max_files: default_htdocs_reconcile_max_files(),
+            full_snapshot_inventory: false,
+            allow_remote_health_urls: false,
             allow_production_cutover: false,
             allow_production_readonly_access: false,
         }

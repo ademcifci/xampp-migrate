@@ -264,6 +264,18 @@ Details: [feature matrix](docs/FEATURE_MATRIX.md), [component progress](docs/COM
 
 Reads and writes use different rules on purpose: writes always need an extra explicit env var on the CLI unless you authorize in the app.
 
+### Operator tuning (desktop app)
+
+In **Paths & settings** (saved per work folder in `xampp-toolbox-ui-settings.json`), you can adjust promote safety limits and related checks without user-level environment variables:
+
+| Setting | Default | CLI / env override |
+|---------|---------|-------------------|
+| Htdocs reconcile (max files / depth) | 100 000 / 12 | `XAMPP_TOOLBOX_HTDOCS_RECONCILE_MAX_FILES`, `XAMPP_TOOLBOX_HTDOCS_RECONCILE_DEPTH` |
+| Full MariaDB datadir inventory at cold snapshot | off | `XAMPP_TOOLBOX_FULL_SNAPSHOT_INVENTORY=1` |
+| Allow non-loopback health probe URLs | off | `XAMPP_TOOLBOX_ALLOW_REMOTE_HEALTH_URLS=1` |
+
+Matching env vars set at **launch** override saved GUI values. Details: [OPERATOR.md](docs/OPERATOR.md) and [GUI.md](docs/GUI.md).
+
 ### Security notes (local admin tool)
 
 - Database password: use `XAMPP_TOOLBOX_DB_PASSWORD` or the GUI session field (not persisted in settings JSON). The CLI has no `--db-password` flag so the value does not appear in this process's command line.

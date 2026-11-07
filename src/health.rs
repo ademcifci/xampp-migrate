@@ -296,11 +296,36 @@ pub fn load_extra_health_urls(work_root: &Path) -> Vec<String> {
     configured_health_probe_urls(work_root)
 }
 
-fn remote_health_urls_allowed() -> bool {
-    match std::env::var("XAMPP_TOOLBOX_ALLOW_REMOTE_HEALTH_URLS") {
-        Ok(v) => v == "1" || v.eq_ignore_ascii_case("true"),
-        Err(_) => false,
+const ALLOW_REMOTE_HEALTH_URLS_ENV: &str = "XAMPP_TOOLBOX_ALLOW_REMOTE_HEALTH_URLS";
+
+static ALLOW_REMOTE_HEALTH_URLS_SETTINGS: std::sync::Mutex<Option<bool>> =
+    std::sync::Mutex::new(None);
+
+pub fn set_allow_remote_health_urls_settings_override(allowed: bool) {
+    if let Ok(mut guard) = ALLOW_REMOTE_HEALTH_URLS_SETTINGS.lock() {
+        *guard = Some(allowed);
     }
+}
+
+pub fn allow_remote_health_urls_status() -> crate::file_inventory::OperatorBoolSettingStatus {
+    let from_env = crate::file_inventory::operator_env_flag(ALLOW_REMOTE_HEALTH_URLS_ENV).is_some();
+    crate::file_inventory::OperatorBoolSettingStatus {
+        enabled: remote_health_urls_allowed(),
+        from_env,
+    }
+}
+
+fn remote_health_urls_allowed() -> bool {
+    if let Some(from_env) =
+        crate::file_inventory::operator_env_flag(ALLOW_REMOTE_HEALTH_URLS_ENV)
+    {
+        return from_env;
+    }
+    ALLOW_REMOTE_HEALTH_URLS_SETTINGS
+        .lock()
+        .ok()
+        .and_then(|g| *g)
+        .unwrap_or(false)
 }
 
 fn is_loopback_health_host(host: &str) -> bool {
@@ -334,8 +359,8 @@ pub fn validate_health_probe_url(url: &str) -> Result<()> {
         return Ok(());
     }
     Err(MigrateError::GateBlocked(format!(
-        "health probe URL host `{host}` is not loopback; use 127.0.0.1 or localhost, or set \
-         XAMPP_TOOLBOX_ALLOW_REMOTE_HEALTH_URLS=1 to allow other hosts"
+        "health probe URL host `{host}` is not loopback; use 127.0.0.1 or localhost, enable \
+         allow remote health URLs in Settings, or set XAMPP_TOOLBOX_ALLOW_REMOTE_HEALTH_URLS=1"
     )))
 }
 

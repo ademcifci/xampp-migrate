@@ -314,6 +314,11 @@ pub fn get_settings(state: State<AppState>) -> AppSettings {
     state.lock_settings().clone()
 }
 
+#[tauri::command]
+pub fn get_operator_settings_status() -> xampp_toolbox::file_inventory::OperatorSettingsStatus {
+    xampp_toolbox::file_inventory::operator_settings_status()
+}
+
 fn validate_staged_version(work_root: &str, version: &str) -> Result<(), String> {
     let version = version.trim();
     if version.is_empty() {
@@ -331,6 +336,10 @@ fn validate_staged_version(work_root: &str, version: &str) -> Result<(), String>
 #[tauri::command]
 pub fn set_settings(state: State<AppState>, settings: AppSettings) -> Result<(), String> {
     validate_staged_version(&settings.work_root, &settings.staged_version)?;
+    xampp_toolbox::file_inventory::validate_htdocs_reconcile_settings(
+        settings.htdocs_reconcile_depth,
+        settings.htdocs_reconcile_max_files,
+    )?;
     with_job_reserved(&state, || apply_settings(&state, settings))
 }
 
@@ -346,6 +355,7 @@ pub(crate) fn apply_settings(state: &AppState, settings: AppSettings) -> Result<
     settings_store::save(&settings.work_root, &settings)?;
     settings_store::save_last_work_root(&settings.work_root)?;
     *state.lock_settings() = settings.clone();
+    crate::state::sync_operator_settings_from_settings(&settings);
     *state.lock_validated_autopilot() = None;
     if xampp_root_setting_changed(&previous, &settings)
         || work_root_setting_changed(&previous, &settings)

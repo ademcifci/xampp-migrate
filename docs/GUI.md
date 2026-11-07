@@ -53,13 +53,13 @@ These aren't code-signed, and antivirus products may flag them: ESET's machine-l
 | Tauri shell + IPC | `src-tauri/` |
 | Migration engine | `src/` (`xampp-toolbox` library) + CLI `xampp-toolbox.exe` |
 
-Settings persist to `{work-root}/xampp-toolbox-ui-settings.json` (MariaDB password is **not** saved). Backup DB filters, skip-file-copy, stage ZIP path, skip-backup-check, and service names are saved with **Save settings** (also applied before each action).
+Settings persist to `{work-root}/xampp-toolbox-ui-settings.json` (MariaDB password is **not** saved). Backup DB filters, skip-file-copy, stage ZIP path, skip-backup-check, service names, promote/htdocs reconcile limits, full cold DB snapshot inventory, and allow-remote health URLs are saved with **Save settings** (also applied before each action). Matching `XAMPP_TOOLBOX_*` environment variables override saved values when set at launch.
 
 IPC commands (Rust → UI):
 
 | Area | Commands |
 |------|----------|
-| Settings | `get_settings`, `set_settings`, `pick_folder`, `pick_zip_file`, `list_xampp_services` |
+| Settings | `get_settings`, `set_settings`, `get_operator_settings_status`, `pick_folder`, `pick_zip_file`, `list_xampp_services` |
 | Discover | `detect_install`, `run_audit_cmd`, `run_plan_cmd`, `list_phases`, `run_port_check` |
 | Backup & stage | `run_backup_cmd`, `run_latest_backup_path`, `run_verify_cmd`, `run_stage_cmd`, `run_prepare_cmd`, `run_config_package`, `run_service_backup` |
 | Releases | `list_known_releases` (pinned, offline), `list_available_releases_online` (live SourceForge list), `pin_release_cmd` (download + verify + trust a version) |

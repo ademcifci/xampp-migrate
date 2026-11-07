@@ -113,13 +113,13 @@ If no probe URL returned 2xx/3xx at baseline capture, promote requires an explic
 
 ### Redirects and probe URLs
 
-Health checks do **not** follow HTTP redirects. If `http://127.0.0.1/` redirects to a hostname or another path, add the URL that actually answers (or a `Host` header via probe specs) in `health-probes.json`.
+Health checks do **not** follow HTTP redirects. If `http://127.0.0.1/` redirects to a hostname or another path, add the URL that actually answers (or a `Host` header via probe specs) in `health-probes.json`. Non-loopback probe hosts require **Allow non-loopback health probe URLs** in Settings (or `XAMPP_TOOLBOX_ALLOW_REMOTE_HEALTH_URLS=1` at launch).
 
 ## Promote and large `htdocs` trees
 
 Right before its rename, promote checks that the XAMPP drive has room for the promotion preview plus the cold database copy and 1 GB to spare (the old install stays on that drive as the rollback copy); if not, it stops with nothing changed.
 
-Before promote, the wizard reconciles production `htdocs` against the promotion preview (depth **12**, up to **100 000** files by default). Deeper or larger trees fail with an error naming `XAMPP_TOOLBOX_HTDOCS_RECONCILE_DEPTH` and `XAMPP_TOOLBOX_HTDOCS_RECONCILE_MAX_FILES`. Raising those values weakens the check — prefer narrowing the assembly profile or splitting content only when you understand the tradeoff.
+Before promote, the wizard reconciles production `htdocs` against the promotion preview (depth **12**, up to **100 000** files by default). Deeper or larger trees fail with an error naming `XAMPP_TOOLBOX_HTDOCS_RECONCILE_DEPTH` and `XAMPP_TOOLBOX_HTDOCS_RECONCILE_MAX_FILES`. In the desktop app you can raise the limits under **Settings → Promote / htdocs reconcile limits** (saved per work folder); environment variables still win when set at launch. Raising the limits weakens the check — prefer narrowing the assembly profile or splitting content only when you understand the tradeoff.
 
 ## Robocopy and backups
 
@@ -129,7 +129,7 @@ Backup, assembly preview, and promote treat robocopy **failed file** counts as h
 
 ## Cold DB snapshot inventory
 
-By default the cold datadir copy records **critical** MariaDB files plus total file count/size (not a full per-file hash of every table file). Set `XAMPP_TOOLBOX_FULL_SNAPSHOT_INVENTORY=1` before snapshot if you want a full hash walk (slower on large datadirs).
+By default the cold datadir copy records **critical** MariaDB files plus total file count/size (not a full per-file hash of every table file). In the desktop app, enable **Full MariaDB datadir inventory at cold snapshot** under Settings, or set `XAMPP_TOOLBOX_FULL_SNAPSHOT_INVENTORY=1` before launch (env wins when set).
 
 ## WordPress rollout catalog
 

@@ -30,7 +30,7 @@ stopping after completing phpMyAdmin; no subsequent feature work is implied.
 | CLI: WordPress scan, readiness, configure-db, prepare-http (preview/approve) | Done |
 | CLI: rehearse, cutover plan/gates/backup-services/execute (blocked) | Done |
 | CLI: `cutover wizard` (list-steps, start, run, status, write-profile), `--preserve-acls`, `stage --force` | Done |
-| Tauri GUI (tabs + cutover wizard + safety flags), version picker (list/refresh/pin), `--preserve-acls` checkbox | Done |
+| Tauri GUI (tabs + cutover wizard + safety flags), version picker (list/refresh/pin), `--preserve-acls` checkbox, operator tuning in Settings (htdocs reconcile limits, full cold DB inventory, remote health URLs; env overrides at launch) | Done |
 | Guided cutover wizard (session, dry-run, assembly profile, rollback step) | Done |
 | Wizard session locking (`cutover-wizard-session.lock`, stale-PID recovery) | Done |
 | Apache/MySQL service name resolution by image path (not hardcoded `Apache2.4`/`mysql`); service-backup gate matches resolved names | Done |
