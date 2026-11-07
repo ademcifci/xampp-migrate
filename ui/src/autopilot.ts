@@ -121,7 +121,16 @@ type PageId =
   | "confirm"
   | "upgrading"
   | "finish"
-  | "resume";
+  | "resume"
+  /** The run here belongs to another work folder (copied or moved). */
+  | "moved";
+
+/** `autopilot_run_folder_mismatch`: set when the run file here names
+ *  another work folder as its own. */
+type RunFolderMismatch = {
+  saved_work_root: string;
+  current_work_root: string;
+};
 
 /** The numbered installer pages; Resume sits outside the sequence. */
 const PAGES: { id: PageId; title: string }[] = [
@@ -204,6 +213,8 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
   let taskTitles: TaskTitle[] = [];
   let cutoverTitles: TaskTitle[] = [];
   let run: AutopilotRun | null = null;
+  /** Set while the run shown belongs to another work folder. */
+  let movedRun: RunFolderMismatch | null = null;
   // Set when reloading the run after a failed action failed too: the page
   // then still shows the state from before the action, which may be stale.
   let reloadError: string | null = null;
@@ -241,6 +252,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
 
   function pageTitle(id: PageId): string {
     if (id === "resume") return "Resume the upgrade";
+    if (id === "moved") return "This upgrade belongs to another work folder";
     if (id === "results" && run?.state === "paused_for_tests") return "Try the test copy";
     if (id === "upgrading" && run?.cutover?.rehearsal) return "Rehearsing the upgrade";
     return PAGES.find((p) => p.id === id)!.title;
@@ -1534,6 +1546,23 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
   button("ap-resume-start-over").addEventListener("click", () => {
     startOver().catch((e) => showError(String(e)));
   });
+  button("ap-moved-use-saved").addEventListener("click", () => {
+    (async () => {
+      if (!run) return;
+      const original = await invoke<AutopilotRun>("autopilot_return_to_run_folder", { runId: run.id });
+      await self.openRun(original);
+    })().catch((e) => showError(String(e)));
+  });
+  button("ap-moved-start-here").addEventListener("click", () => {
+    (async () => {
+      if (!run || !movedRun) return;
+      if (!(await confirmStartOver())) return;
+      // A fresh run in this folder; the copied one is archived when it starts.
+      inputs = { ...run.inputs, work_root: movedRun.current_work_root };
+      writeInputs(inputs);
+      showPage("locations");
+    })().catch((e) => showError(String(e)));
+  });
   button("ap-resume").addEventListener("click", () => {
     dbPassword = field("ap-resume-password").value;
     resumePreparation().catch((e) => showError(String(e)));
@@ -1583,7 +1612,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     }
   });
 
-  return {
+  const self: Autopilot = {
     async enter() {
       if (!inputs) {
         inputs = await invoke<AutopilotInputs>("autopilot_suggest_inputs");
@@ -1597,6 +1626,19 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
       run = existing;
       inputs = { ...existing.inputs };
       writeInputs(inputs);
+      // A run copied or moved here from another work folder can't be
+      // continued from here (the backend refuses every action on it), so
+      // say so up front rather than offering Resume.
+      movedRun = await invoke<RunFolderMismatch | null>("autopilot_run_folder_mismatch");
+      if (movedRun) {
+        $("ap-moved-text").textContent =
+          `The automatic upgrade saved in this work folder (${movedRun.current_work_root}) belongs to ` +
+          `${movedRun.saved_work_root}: it was probably copied or moved here. Its backup, test copy and ` +
+          `progress are in that folder, so it can only be continued there. Select that work folder again ` +
+          `to continue it, or start a new preparation in this folder.`;
+        showPage("moved", false);
+        return;
+      }
       if (existing.state === "paused_for_tests") {
         showPage("results", false);
         return;
@@ -1628,4 +1670,5 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
 
     onProgress,
   };
+  return self;
 }

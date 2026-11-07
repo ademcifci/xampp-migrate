@@ -343,7 +343,10 @@ pub(super) fn existing_run(work_root: &Path) -> Result<AutopilotRun> {
     Ok(run)
 }
 
-fn ensure_run_belongs_here(run: &AutopilotRun, work_root: &Path) -> Result<()> {
+/// Whether `run` (loaded from `work_root`) names a different work folder as
+/// its own — a run file copied or moved here. Compared the way every
+/// action on a saved run compares them, so the screens can say so up front.
+pub fn run_belongs_elsewhere(run: &AutopilotRun, work_root: &Path) -> Result<bool> {
     let key = |path: &Path| {
         crate::safety_io::normalized(path).map_err(|e| {
             MigrateError::GateBlocked(format!(
@@ -352,8 +355,12 @@ fn ensure_run_belongs_here(run: &AutopilotRun, work_root: &Path) -> Result<()> {
             ))
         })
     };
+    Ok(key(&run.inputs.work_root)? != key(work_root)?)
+}
+
+fn ensure_run_belongs_here(run: &AutopilotRun, work_root: &Path) -> Result<()> {
     let saved = &run.inputs.work_root;
-    if key(saved)? == key(work_root)? {
+    if !run_belongs_elsewhere(run, work_root)? {
         return Ok(());
     }
     Err(MigrateError::GateBlocked(format!(

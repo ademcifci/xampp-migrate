@@ -21,8 +21,9 @@ pub use cutover::{
 pub use executor::RealExecutor;
 pub use preflight::{run_preflight, CheckStatus, PreflightCheck, PreflightReport};
 pub use prepare::{
-    continue_after_tests_with, resume_prepare_with, start_prepare_with, start_test_site_with,
-    validate_inputs, PrepareExecutor, PrepareOutcome, PrepareTask, TaskResult,
+    continue_after_tests_with, resume_prepare_with, run_belongs_elsewhere, start_prepare_with,
+    start_test_site_with, validate_inputs, PrepareExecutor, PrepareOutcome, PrepareTask,
+    TaskResult,
 };
 pub use run::{
     assembled_wordpress_sites, load_run, run_path, AutopilotInputs, AutopilotRun, CutoverRecord,

@@ -772,6 +772,15 @@ async function autopilotMock(cmd, args, state) {
       return [];
     case "autopilot_get_run":
       return state.currentRun ?? null;
+    case "autopilot_run_folder_mismatch":
+      return state.movedFrom && state.currentRun
+        ? { saved_work_root: state.movedFrom, current_work_root: "D:\\xampp-toolbox-work-copy" }
+        : null;
+    case "autopilot_return_to_run_folder":
+      state.returnArgs = args;
+      // Settings now name the run's own folder, where it isn't a copy.
+      state.movedFrom = null;
+      return state.currentRun;
     case "autopilot_suggest_inputs":
       return inputs();
     case "autopilot_validate_inputs":
@@ -1114,6 +1123,35 @@ async function testAutopilotResumeOnLaunch(browser) {
   check("resume sends the re-entered password", (await mockState(page)).resumeArgs?.dbPassword === "secret");
   check("resumed run reaches the test page", (await apTitle(page)) === "Try the test copy");
 
+  await page.close();
+}
+
+async function testCopiedRunOnLaunch(browser) {
+  console.log("Automatic upgrade: a run copied from another work folder isn't offered for Resume");
+  const launch = {
+    launchRun: ["failed", ["done", "done", "failed", "pending", "pending"], { backup_databases: "2 database export(s) failed" }],
+    movedFrom: "D:\\xampp-toolbox-work",
+  };
+  let page = await openAutopilotPage(browser, launch);
+  check("moved page shown instead of Resume", (await apTitle(page)) === "This upgrade belongs to another work folder");
+  check("resume page hidden", await page.isHidden("#ap-resume"));
+  const text = await page.textContent("#ap-moved-text");
+  check("names both folders", text.includes("D:\\xampp-toolbox-work-copy") && text.includes("belongs to D:\\xampp-toolbox-work:"));
+  check("offers selecting the run's folder again", await page.isVisible("#ap-moved-use-saved"));
+  check("offers a new preparation here", await page.isVisible("#ap-moved-start-here"));
+
+  await page.click("#ap-moved-use-saved");
+  await page.waitForTimeout(300);
+  check("select-again names the shown run", (await mockState(page)).returnArgs?.runId === "20261016-090000");
+  check("the run's own folder opens it for Resume", (await apTitle(page)) === "Resume the upgrade");
+  await page.close();
+
+  page = await openAutopilotPage(browser, launch);
+  await page.click("#ap-moved-start-here");
+  await page.waitForTimeout(300);
+  check("start here goes to the folders page", (await apTitle(page)) === "Folders");
+  check("new preparation uses this folder", (await page.inputValue("#ap-work-root")) === "D:\\xampp-toolbox-work-copy");
+  check("nothing was resumed", !(await mockState(page)).resumeArgs);
   await page.close();
 }
 
@@ -3702,6 +3740,7 @@ async function main() {
       await testAutopilotClickThrough(browser);
       await testAutopilotCancelAndResume(browser);
       await testAutopilotResumeOnLaunch(browser);
+      await testCopiedRunOnLaunch(browser);
       await testTestSiteThatWontStart(browser);
       await testUpgradeConfirmation(browser);
       await testUpgradeRun(browser);

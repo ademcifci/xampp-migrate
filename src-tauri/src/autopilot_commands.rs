@@ -359,6 +359,93 @@ pub async fn autopilot_get_run(app: AppHandle) -> Result<Option<AutopilotRun>, S
     .await?
 }
 
+/// A run file copied or moved into the current work folder from another
+/// one: every action on it is refused, so the page offers the real choices
+/// instead of Resume.
+#[derive(Debug, Serialize)]
+pub struct RunFolderMismatch {
+    /// The work folder the run belongs to (where its work happens).
+    pub saved_work_root: String,
+    /// The work folder selected now, which only holds a copy of the run.
+    pub current_work_root: String,
+}
+
+fn run_folder_mismatch(work_root: &Path) -> Result<Option<RunFolderMismatch>, String> {
+    let Some(run) = autopilot::load_run(work_root).map_err(map_err)? else {
+        return Ok(None);
+    };
+    if !autopilot::run_belongs_elsewhere(&run, work_root).map_err(map_err)? {
+        return Ok(None);
+    }
+    Ok(Some(RunFolderMismatch {
+        saved_work_root: run.inputs.work_root.display().to_string(),
+        current_work_root: work_root.display().to_string(),
+    }))
+}
+
+#[tauri::command]
+pub async fn autopilot_run_folder_mismatch(
+    app: AppHandle,
+) -> Result<Option<RunFolderMismatch>, String> {
+    off_ui_thread(&app, |state| run_folder_mismatch(&state.work_root())).await?
+}
+
+/// The run that the copy in `here` was made from, still in its own work
+/// folder: the one "select that folder again" switches to.
+fn original_of_copied_run(here: &Path) -> Result<AutopilotRun, String> {
+    let copy = autopilot::load_run(here).map_err(map_err)?.ok_or_else(|| {
+        format!(
+            "there's no automatic upgrade in {} any more; reload",
+            here.display()
+        )
+    })?;
+    if !autopilot::run_belongs_elsewhere(&copy, here).map_err(map_err)? {
+        return Err(format!(
+            "the automatic upgrade in {} already belongs to this work folder; reload",
+            here.display()
+        ));
+    }
+    let saved = copy.inputs.work_root.clone();
+    let original = autopilot::load_run(&saved).map_err(map_err)?.ok_or_else(|| {
+        format!(
+            "{} no longer holds this automatic upgrade (it may have been moved or deleted), so it can't be \
+             selected again. Nothing was changed; start a new preparation here instead",
+            saved.display()
+        )
+    })?;
+    if original.id != copy.id
+        || autopilot::run_belongs_elsewhere(&original, &saved).map_err(map_err)?
+    {
+        return Err(format!(
+            "{} now holds a different automatic upgrade ({}) from the copy here ({}). Nothing was changed; \
+             check that folder in Settings, or start a new preparation here",
+            saved.display(),
+            original.id,
+            copy.id
+        ));
+    }
+    Ok(original)
+}
+
+/// Selects the copied run's own work folder again (with the run's other
+/// folders and version, as starting it did) and returns the run there.
+#[tauri::command]
+pub async fn autopilot_return_to_run_folder(
+    app: AppHandle,
+    run_id: Option<String>,
+) -> Result<AutopilotRun, String> {
+    off_ui_thread(&app, move |state| {
+        crate::commands::with_job_reserved(state, || {
+            let here = state.work_root();
+            ensure_shown_run(&here, run_id.as_deref())?;
+            let original = original_of_copied_run(&here)?;
+            remember_inputs(state, &original.inputs)?;
+            Ok(original)
+        })
+    })
+    .await?
+}
+
 /// Saves the run's folders and version as the app settings, so the next
 /// launch finds the run and Advanced mode works on the same install.
 fn remember_inputs(state: &AppState, inputs: &AutopilotInputs) -> Result<(), String> {
@@ -555,6 +642,76 @@ mod tests {
             .unwrap_err()
             .contains("reload"));
         std::fs::remove_dir_all(work).unwrap();
+    }
+
+    /// AP-A03 follow-up: the page learns up front that the run here was
+    /// copied from another work folder, and "select it again" only switches
+    /// to that folder when it still holds the same run.
+    #[test]
+    fn a_copied_run_is_reported_and_only_its_own_folder_is_offered() {
+        let root = std::env::temp_dir().join(format!(
+            "xampp-copied-run-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let a = root.join("work-a");
+        let b = root.join("work-b");
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        assert!(
+            run_folder_mismatch(&b).unwrap().is_none(),
+            "no run, no mismatch"
+        );
+        let run = AutopilotRun::new(AutopilotInputs {
+            work_root: a.clone(),
+            production_root: root.join("xampp"),
+            rollback_root: root.join("xampp-old"),
+            staged_version: "9.9.9".into(),
+            archive_path: None,
+            databases: vec![],
+            exclude_databases: vec![],
+            allow_partial_backup: false,
+            wordpress_sites: vec![],
+            preserve_acls: false,
+            keep_test_stack_running: false,
+            rollback_on_http_regression: true,
+            extra_health_urls: vec![],
+        });
+        let raw = serde_json::to_string(&run).unwrap();
+        std::fs::write(autopilot::run_path(&a), &raw).unwrap();
+        std::fs::write(autopilot::run_path(&b), &raw).unwrap();
+
+        assert!(run_folder_mismatch(&a).unwrap().is_none());
+        assert!(run_folder_mismatch(&a.join(".")).unwrap().is_none());
+        let mismatch = run_folder_mismatch(&b).unwrap().expect("copied run");
+        assert_eq!(mismatch.saved_work_root, a.display().to_string());
+        assert_eq!(mismatch.current_work_root, b.display().to_string());
+
+        assert_eq!(original_of_copied_run(&b).unwrap().id, run.id);
+        assert!(original_of_copied_run(&a)
+            .unwrap_err()
+            .contains("already belongs"));
+
+        // A different run in A now: don't switch to it.
+        let mut other = run.clone();
+        other.id = "another-run".into();
+        std::fs::write(
+            autopilot::run_path(&a),
+            serde_json::to_string(&other).unwrap(),
+        )
+        .unwrap();
+        assert!(original_of_copied_run(&b)
+            .unwrap_err()
+            .contains("different automatic upgrade"));
+
+        // A moved away: nothing to go back to.
+        std::fs::remove_file(autopilot::run_path(&a)).unwrap();
+        assert!(original_of_copied_run(&b)
+            .unwrap_err()
+            .contains("no longer holds"));
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
