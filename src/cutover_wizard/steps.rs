@@ -487,6 +487,7 @@ fn run_assembly_preview(session: &CutoverWizardSession) -> Result<StepRunReport>
     // `staged` is a full vendor XAMPP tree and ships its own stock
     // mysql/data — exclude it explicitly so that never lands in the
     // promotion preview (and thus never transiently in production either).
+    crate::jobs::report_progress("Copying staged XAMPP tree into promotion preview");
     let preview_copy = robocopy_xampp_files(&staged, &preview, &log)?;
     crate::jobs::require_robocopy_integrity(&preview_copy, "assembly preview from staged tree")?;
     let production_configs = write_production_configs(
@@ -524,6 +525,9 @@ fn run_assembly_preview(session: &CutoverWizardSession) -> Result<StepRunReport>
         .join("promotion-preview-manifest.json");
     let (htdocs_max_depth, htdocs_max_files) = crate::file_inventory::htdocs_reconcile_limits();
     let prod_htdocs = session.production_root.join("htdocs");
+    crate::jobs::report_progress(&format!(
+        "Scanning production htdocs for promote limits (depth {htdocs_max_depth}, up to {htdocs_max_files} files)"
+    ));
     let htdocs_scan = crate::file_inventory::scan_htdocs_for_promote(
         &prod_htdocs,
         htdocs_max_depth,

@@ -66,6 +66,12 @@ pub fn verify_backup(backup_dir: &Path) -> VerifyReport {
     };
 
     let mut database_checks = Vec::new();
+    let sql_to_verify = manifest
+        .databases
+        .iter()
+        .filter(|r| r.success)
+        .count();
+    let mut sql_verified = 0usize;
     for rec in &manifest.databases {
         if !rec.success {
             database_checks.push(DatabaseCheck {
@@ -113,6 +119,11 @@ pub fn verify_backup(backup_dir: &Path) -> VerifyReport {
             });
             continue;
         }
+        sql_verified += 1;
+        crate::jobs::report_progress(&format!(
+            "Verifying SQL export {sql_verified} of {sql_to_verify}: {}",
+            rec.name
+        ));
         match sha256_file(&sql_path) {
             Ok(hash) if hash.eq_ignore_ascii_case(&rec.sha256) => {
                 database_checks.push(DatabaseCheck {
@@ -171,6 +182,7 @@ pub fn verify_backup(backup_dir: &Path) -> VerifyReport {
         }
     }
 
+    crate::jobs::report_progress("Verifying file backup (inventory and file counts)");
     let file_copy_ok = manifest.file_copy.as_ref().map(|fc| {
         let log = backup_dir.join(&fc.log_path);
         let log_safe = !fc.log_path.as_os_str().is_empty()
@@ -266,6 +278,7 @@ pub fn verify_backup(backup_dir: &Path) -> VerifyReport {
 /// truncation of the copied tree after the fact; the original exit-code
 /// check alone would stay green even if the tree was later gutted.
 fn recheck_copied_files(backup_dir: &Path, fc: &FileCopySummary) -> bool {
+    crate::jobs::report_progress("Recounting backed-up files");
     let files_root = backup_dir.join("files");
     if !files_root.is_dir() {
         // robocopy reported success but there's nothing to show for it.
@@ -283,6 +296,11 @@ fn recheck_copied_files(backup_dir: &Path, fc: &FileCopySummary) -> bool {
             actual_dirs += 1;
         } else if entry.file_type().is_file() {
             actual_files += 1;
+            if actual_files % 25_000 == 0 {
+                crate::jobs::report_progress(&format!(
+                    "Recounting backed-up files… {actual_files} so far"
+                ));
+            }
         }
     }
 

@@ -172,6 +172,17 @@ pub fn check_cancelled() -> Result<()> {
 
 /// Waits for `child`, killing it if the current job is cancelled.
 pub(crate) fn wait_cancellable(child: &mut Child) -> Result<ExitStatus> {
+    wait_cancellable_with_heartbeat(child, Duration::ZERO, || None)
+}
+
+/// Like [`wait_cancellable`], but while waiting calls `heartbeat` every
+/// `interval` (ignored when zero) and reports non-empty messages.
+pub(crate) fn wait_cancellable_with_heartbeat(
+    child: &mut Child,
+    interval: Duration,
+    mut heartbeat: impl FnMut() -> Option<String>,
+) -> Result<ExitStatus> {
+    let mut next = std::time::Instant::now() + interval;
     loop {
         if let Some(status) = child.try_wait()? {
             return Ok(status);
@@ -180,6 +191,12 @@ pub(crate) fn wait_cancellable(child: &mut Child) -> Result<ExitStatus> {
             let _ = child.kill();
             let _ = child.wait();
             return Err(MigrateError::Cancelled);
+        }
+        if !interval.is_zero() && std::time::Instant::now() >= next {
+            next = std::time::Instant::now() + interval;
+            if let Some(message) = heartbeat() {
+                report_progress(&message);
+            }
         }
         std::thread::sleep(Duration::from_millis(200));
     }
@@ -469,7 +486,21 @@ fn run_robocopy(
     let mut child = cmd
         .spawn()
         .map_err(|e| MigrateError::ToolMissing(e.to_string()))?;
-    let status = wait_cancellable(&mut child)?;
+    let log_for_heartbeat = log_path.to_path_buf();
+    let status = wait_cancellable_with_heartbeat(
+        &mut child,
+        Duration::from_secs(30),
+        || {
+            let mb = std::fs::metadata(&log_for_heartbeat)
+                .map(|m| m.len() as f64 / (1024.0 * 1024.0))
+                .unwrap_or(0.0);
+            Some(format!(
+                "Copy still running (robocopy log {:.1} MB) — {}",
+                mb,
+                destination.display()
+            ))
+        },
+    )?;
     let code = status.code().unwrap_or(8);
     let summary = parse_robocopy_log(log_path);
 

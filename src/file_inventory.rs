@@ -273,19 +273,35 @@ impl FileInventory {
     }
 
     fn verify_full(&self, root: &Path) -> std::io::Result<()> {
-        for entry in &self.files {
+        let total = self.files.len();
+        for (index, entry) in self.files.iter().enumerate() {
             crate::jobs::check_cancelled().map_err(std::io::Error::other)?;
+            let n = index + 1;
+            if n == 1 || n == total || n % 5_000 == 0 {
+                crate::jobs::report_progress(&format!(
+                    "Verifying backed-up files {n} of {total}"
+                ));
+            }
             verify_entry(root, entry)?;
         }
+        crate::jobs::report_progress("Checking backed-up file list matches the tree");
         let expected: std::collections::BTreeSet<_> =
             self.files.iter().map(|e| e.path.clone()).collect();
         let mut actual = std::collections::BTreeSet::new();
+        let mut walked = 0u64;
         for entry in walkdir::WalkDir::new(root).min_depth(1) {
+            crate::jobs::check_cancelled().map_err(std::io::Error::other)?;
             let entry = entry?;
             if entry.path_is_symlink() {
                 return Err(std::io::Error::other("unrecorded reparse point in backup"));
             }
             if entry.file_type().is_file() {
+                walked += 1;
+                if walked == 1 || walked % 25_000 == 0 {
+                    crate::jobs::report_progress(&format!(
+                        "Listing backed-up files… {walked} so far"
+                    ));
+                }
                 actual.insert(
                     entry
                         .path()
@@ -359,6 +375,11 @@ fn count_files_and_bytes(root: &Path) -> std::io::Result<(u64, u64)> {
         if entry.file_type().is_file() {
             count += 1;
             bytes += entry.metadata()?.len();
+            if count % 25_000 == 0 {
+                crate::jobs::report_progress(&format!(
+                    "Counting backed-up files… {count} so far"
+                ));
+            }
         }
     }
     Ok((count, bytes))

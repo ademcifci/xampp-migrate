@@ -42,6 +42,7 @@ pub struct RehearseOptions {
 }
 
 pub fn run_rehearsal(opts: RehearseOptions) -> Result<RehearsalReport> {
+    crate::jobs::report_progress("Running cutover rehearsal checks");
     let mut checks = Vec::new();
     let staged = staged_xampp_root(&opts.work_root, &opts.staged_version);
 

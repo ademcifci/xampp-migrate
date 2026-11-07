@@ -313,6 +313,17 @@ pub fn import_backup_sql(
     if completion_marker.exists() {
         std::fs::remove_file(&completion_marker)?;
     }
+    let to_import = manifest
+        .databases
+        .iter()
+        .filter(|r| {
+            r.success
+                && !r.name.eq_ignore_ascii_case("mysql")
+                && !r.name.is_empty()
+                && !r.name.contains(['/', '\\', '\0'])
+        })
+        .count();
+    let mut imported_index = 0usize;
     for rec in &manifest.databases {
         crate::jobs::check_cancelled()?;
         if !rec.success {
@@ -328,6 +339,11 @@ pub fn import_backup_sql(
                 "unsafe database identifier".into(),
             ));
         }
+        imported_index += 1;
+        crate::jobs::report_progress(&format!(
+            "Importing database {imported_index} of {to_import}: {}",
+            rec.name
+        ));
         // Own disposable schemas only. Remove a partial prior import before
         // replaying the self-contained --databases dump (charset included).
         run_sql(
