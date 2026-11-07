@@ -190,7 +190,14 @@ fn real_export_fresh_import_credentials_rehearsal_and_restart() {
         .is_empty());
     test_db::init_test_database(&work, "fixture", &source).unwrap();
     test_db::start_test_database(&work, "fixture").unwrap();
-    test_db::import_backup_sql(&work, "fixture", &backup, Some("source-fixture-secret")).unwrap();
+    test_db::import_backup_sql(
+        &work,
+        "fixture",
+        &backup,
+        Some("source-fixture-secret"),
+        false,
+    )
+    .unwrap();
     assert_eq!(
         test_db::mysql_query(
             &work,

@@ -313,6 +313,7 @@ impl PrepareExecutor for RealExecutor {
                     version,
                     &backup_dir(run)?,
                     password.as_deref(),
+                    i.allow_partial_backup,
                 )?;
                 done(
                     format!("Imported {} database(s)", names.len()),

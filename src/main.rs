@@ -851,6 +851,9 @@ enum TestCommands {
         staged_version: String,
         #[arg(long)]
         backup_path: Option<PathBuf>,
+        /// Import only databases that exported successfully (skip failed exports).
+        #[arg(long)]
+        allow_partial_backup: bool,
     },
     /// Foreground Apache smoke test on 127.0.0.1:8080
     ApacheSmoke {
@@ -1131,6 +1134,7 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                 TestCommands::DbImport {
                     staged_version,
                     backup_path,
+                    allow_partial_backup,
                 } => {
                     let dir = explicit_or_latest_backup(
                         backup_path,
@@ -1139,8 +1143,13 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                     )?
                     .ok_or_else(|| anyhow::anyhow!("no backup folder; pass --backup-path"))?;
                     let pw = std::env::var("XAMPP_TOOLBOX_DB_PASSWORD").ok();
-                    let names =
-                        import_backup_sql(&work_root, &staged_version, &dir, pw.as_deref())?;
+                    let names = import_backup_sql(
+                        &work_root,
+                        &staged_version,
+                        &dir,
+                        pw.as_deref(),
+                        allow_partial_backup,
+                    )?;
                     println!("Imported {} database(s): {}", names.len(), names.join(", "));
                 }
                 TestCommands::ApacheSmoke { staged_version } => {

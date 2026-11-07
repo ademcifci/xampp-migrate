@@ -279,6 +279,7 @@ pub fn import_backup_sql(
     staged_version: &str,
     backup_dir: &Path,
     _db_password: Option<&str>,
+    allow_partial_exports: bool,
 ) -> Result<Vec<String>> {
     let _operation = crate::safety_io::operation_lock(work_root)?;
     let paths = isolated_paths(work_root, staged_version)?;
@@ -301,9 +302,9 @@ pub fn import_backup_sql(
         .filter(|r| !r.success)
         .map(|r| r.name.as_str())
         .collect();
-    if !failed.is_empty() {
+    if !failed.is_empty() && !allow_partial_exports {
         return Err(MigrateError::GateBlocked(format!(
-            "this backup's export of {} failed, so the test server would be missing it; take a backup whose exports all succeed",
+            "this backup's export of {} failed, so the test server would be missing it; take a backup whose exports all succeed, or allow partial backups",
             failed.join(", ")
         )));
     }
@@ -314,6 +315,9 @@ pub fn import_backup_sql(
     }
     for rec in &manifest.databases {
         crate::jobs::check_cancelled()?;
+        if !rec.success {
+            continue;
+        }
         // The test server keeps its own accounts (the admin login this tool
         // uses); production's `mysql` schema is never replayed into it.
         if rec.name.eq_ignore_ascii_case("mysql") {
@@ -547,7 +551,7 @@ mod tests {
     }
 
     fn assert_refused_before_sql(work: &Path) {
-        let import = import_backup_sql(work, "8.2.0", &work.join("no-backup"), None)
+        let import = import_backup_sql(work, "8.2.0", &work.join("no-backup"), None, false)
             .unwrap_err()
             .to_string();
         assert!(import.contains("no SQL was sent"), "{import}");

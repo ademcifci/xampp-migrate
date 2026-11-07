@@ -125,6 +125,8 @@ Before promote, the wizard reconciles production `htdocs` against the promotion 
 
 Automatic preparation runs **two** backup steps in the same timestamped folder under `backups/`: **Copy XAMPP files** (excluding `mysql/data`), then **Export databases to SQL** (file copy runs first because it usually takes longer). Each step can **resume** independently and reuses the `backup_dir` recorded when file copy started. If database exports fail without partial backup enabled, the run blocks but keeps that folder so you can enable partial backup and resume into the export step only.
 
+With **Carry on if some databases can't be exported** enabled (automatic upgrade or **Allow staging when the backup is partial** in Advanced settings), preparation continues and the test database import loads **only the SQL files that exported successfully**; failed databases are omitted from the isolated copy (sites that depend on them will not work there until you fix the export and re-backup).
+
 Backup, assembly preview, and promote treat robocopy **failed file** counts as hard failures (exit codes 0–7 alone are not enough). If backup or preview fails with “robocopy reported N failed file(s)”, check `robocopy.log` under the backup or `cutover-wizard/` folder: common causes are files locked by Apache/MySQL, antivirus, or missing elevation for ACL-preserving promote (`--preserve-acls`).
 
 ## Cold DB snapshot inventory

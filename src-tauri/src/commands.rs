@@ -912,8 +912,14 @@ pub async fn run_db_import_cmd(
     run_job(app, &state, move || {
         let work = PathBuf::from(&s.work_root);
         let dir = resolve_backup_dir(&work, backup_path)?;
-        let names = import_backup_sql(&work, &s.staged_version, &dir, db_password.as_deref())
-            .map_err(map_err)?;
+        let names = import_backup_sql(
+            &work,
+            &s.staged_version,
+            &dir,
+            db_password.as_deref(),
+            s.allow_partial_backup,
+        )
+        .map_err(map_err)?;
         Ok(serde_json::json!({
             "backup_dir": dir.display().to_string(),
             "imported": names,
