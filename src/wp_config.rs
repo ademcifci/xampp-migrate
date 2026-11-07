@@ -87,6 +87,118 @@ pub fn define_value_sources(source: &str, name: &str) -> Vec<String> {
     values
 }
 
+/// The path expression of every active `require`, `require_once`, `include`
+/// and `include_once` statement in the code (comments and string contents
+/// ignored), with whitespace trimmed and one pair of wrapping parentheses
+/// removed: `require_once( ABSPATH . 'wp-settings.php' );` gives
+/// `ABSPATH . 'wp-settings.php'`.
+pub fn include_expressions(source: &str) -> Vec<String> {
+    const KEYWORDS: [&str; 4] = ["require_once", "include_once", "require", "include"];
+    let masked = without_comments(source);
+    let bytes = masked.as_bytes();
+    let lower = masked.to_ascii_lowercase();
+    let word = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b >= 0x80;
+    let mut out = Vec::new();
+    let mut quote: Option<u8> = None;
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if let Some(q) = quote {
+            if b == b'\\' {
+                i += 2;
+                continue;
+            }
+            if b == q {
+                quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        if b == b'\'' || b == b'"' {
+            quote = Some(b);
+            i += 1;
+            continue;
+        }
+        // Not part of a longer name, a `$variable`, or a `->`/`::` member.
+        let starts_word = i == 0 || {
+            let prev = bytes[i - 1];
+            !(word(prev) || prev == b'$' || prev == b'>' || prev == b':')
+        };
+        let keyword = starts_word
+            .then(|| {
+                KEYWORDS.iter().find(|k| {
+                    lower.as_bytes()[i..].starts_with(k.as_bytes())
+                        && !bytes.get(i + k.len()).is_some_and(|&next| word(next))
+                })
+            })
+            .flatten();
+        let Some(keyword) = keyword else {
+            i += 1;
+            continue;
+        };
+        // The expression runs to the `;` (or `?>`) that ends the statement.
+        let start = i + keyword.len();
+        let mut j = start;
+        let mut inner_quote: Option<u8> = None;
+        while j < bytes.len() {
+            let c = bytes[j];
+            if let Some(q) = inner_quote {
+                if c == b'\\' {
+                    j += 2;
+                    continue;
+                }
+                if c == q {
+                    inner_quote = None;
+                }
+            } else if c == b'\'' || c == b'"' {
+                inner_quote = Some(c);
+            } else if c == b';' || bytes[j..].starts_with(b"?>") {
+                break;
+            }
+            j += 1;
+        }
+        let end = j.min(bytes.len());
+        out.push(strip_wrapping_parens(masked[start..end].trim()).to_string());
+        i = end;
+    }
+    out
+}
+
+/// `inner` for `(inner)` when that first parenthesis closes at the end.
+fn strip_wrapping_parens(expr: &str) -> &str {
+    let Some(inner) = expr.strip_prefix('(').and_then(|e| e.strip_suffix(')')) else {
+        return expr;
+    };
+    let mut depth = 0i32;
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for c in inner.chars() {
+        if let Some(q) = quote {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == q {
+                quote = None;
+            }
+            continue;
+        }
+        match c {
+            '\'' | '"' => quote = Some(c),
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth < 0 {
+                    // `(a) . (b)`: the outer pair doesn't wrap the whole.
+                    return expr;
+                }
+            }
+            _ => {}
+        }
+    }
+    inner.trim()
+}
+
 /// `source` with the text of PHP comments (`//`, `#`, `/* */`) replaced by
 /// spaces byte for byte, so offsets still match `source`. Strings are kept.
 fn without_comments(source: &str) -> String {

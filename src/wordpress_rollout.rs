@@ -741,6 +741,7 @@ const PATH_DEFINES: [&str; 7] = [
 /// (an expression) needs review by hand.
 fn confined_path_defines(content: &str, site_dir: &Path) -> Result<()> {
     confined_abspath(content)?;
+    confined_includes(content)?;
     for key in PATH_DEFINES {
         if !has_define(content, key) {
             continue;
@@ -798,6 +799,60 @@ fn confined_abspath(content: &str) -> Result<()> {
         }));
     }
     Ok(())
+}
+
+/// Files wp-config.php loads itself (`require`/`include`, `_once` or not)
+/// run as part of the test copy, so like ABSPATH they must come from the
+/// copy: WordPress's own `require_once ABSPATH . 'wp-settings.php';`, a path
+/// under `__DIR__`/`dirname(__FILE__)`, or a plain relative name, none of
+/// them climbing out with `..`. A fixed path (typically into the live site)
+/// or an expression this can't check is refused before anything is written.
+fn confined_includes(content: &str) -> Result<()> {
+    for expr in crate::wp_config::include_expressions(content) {
+        if include_stays_in_the_copy(&expr) {
+            continue;
+        }
+        return Err(MigrateError::GateBlocked(match plain_literal(&expr) {
+            Some(path) => format!(
+                "wp-config.php loads the file {path:?} by a fixed path, so the test copy would run it from \
+                 there — usually the live site — instead of from the copy. Change it to a path under \
+                 `__DIR__ . '/…'`, or review this site by hand"
+            ),
+            None => format!(
+                "wp-config.php loads a file with an expression this can't check ({expr}); the test copy could \
+                 run the live site's files. Review it by hand"
+            ),
+        }));
+    }
+    Ok(())
+}
+
+fn include_stays_in_the_copy(expr: &str) -> bool {
+    let climbs = |path: &str| path.split(['/', '\\']).any(|part| part == "..");
+    if let Some(path) = plain_literal(expr) {
+        // A relative name resolves against the copy (include_path's ".").
+        let rooted = path.starts_with(['/', '\\']) || path.as_bytes().get(1) == Some(&b':');
+        return !rooted && !path.is_empty() && !climbs(&path);
+    }
+    let compact: String = expr.chars().filter(|c| !c.is_whitespace()).collect();
+    let lower = compact.to_ascii_lowercase();
+    let (rest, needs_separator) = if let Some(rest) = lower.strip_prefix("abspath.") {
+        // ABSPATH itself is confined by `confined_abspath` and ends in '/'.
+        (rest, false)
+    } else if let Some(rest) = lower.strip_prefix("__dir__.") {
+        (rest, true)
+    } else if let Some(rest) = lower.strip_prefix("dirname(__file__).") {
+        (rest, true)
+    } else {
+        return false;
+    };
+    let Some(path) = plain_literal(&compact[compact.len() - rest.len()..]) else {
+        return false;
+    };
+    !path.is_empty()
+        && !climbs(&path)
+        && (!needs_separator || path.starts_with(['/', '\\']))
+        && !(path.as_bytes().get(1) == Some(&b':'))
 }
 
 /// `__DIR__ . '/'` or `dirname(__FILE__) . '/'` (any case/spacing, either
@@ -1106,6 +1161,52 @@ mod tests {
             site,
         )
         .unwrap();
+    }
+
+    /// AP-A01 follow-up: files wp-config.php loads must come from the copy.
+    #[test]
+    fn included_files_must_come_from_the_copy() {
+        let site = Path::new(r"C:\work\staged\xampp-9.9.9\xampp\htdocs\shop");
+        let config = |body: &str| format!("<?php\ndefine('DB_NAME', 'shop');\n{body}\n");
+        for accepted in [
+            "require_once ABSPATH . 'wp-settings.php';",
+            "require_once( ABSPATH . 'wp-settings.php' );",
+            "require_once(ABSPATH.\"wp-settings.php\");",
+            "if ( file_exists( __DIR__ . '/wp-config-local.php' ) ) { include __DIR__ . '/wp-config-local.php'; }",
+            "include_once dirname( __FILE__ ) . '/salts.php';",
+            "require 'wp-salts.php';",
+            "REQUIRE_ONCE __DIR__ . '/lib/settings.php';",
+            // Words that merely contain or quote a keyword.
+            "define('WP_CACHE_KEY_SALT', 'include require');\n$required = 1;\n$x->include('a');",
+            // Commented-out includes don't count.
+            "// require_once 'C:/sites/htdocs/shop/wp-settings.php';\n# include '/srv/x.php';\n/* require '/srv/y.php'; */",
+        ] {
+            confined_path_defines(&config(accepted), site)
+                .unwrap_or_else(|e| panic!("{accepted}: {e}"));
+        }
+
+        let fixed = config("require_once 'C:/sites/htdocs/shop/wp-settings.php';");
+        let err = confined_path_defines(&fixed, site).unwrap_err().to_string();
+        assert!(
+            err.contains("fixed path") && err.contains("C:/sites/htdocs/shop/wp-settings.php"),
+            "{err}"
+        );
+        for refused in [
+            "require_once('/srv/shop/wp-settings.php');",
+            "include \"C:\\\\sites\\\\shared\\\\config.php\";",
+            "include_once __DIR__ . '/../live/wp-config-shared.php';",
+            "require ABSPATH . '../shared.php';",
+            "require __DIR__ . 'x.php';",
+            "require_once getenv('SHARED_CONFIG');",
+            "require_once $path;",
+            "include 'D:/shared/salts.php' ?>",
+            "require '../shared/salts.php';",
+        ] {
+            let err = confined_path_defines(&config(refused), site)
+                .expect_err(refused)
+                .to_string();
+            assert!(err.contains("wp-config.php loads"), "{refused}: {err}");
+        }
     }
 
     /// AP-A01: the rehearsal's guard step refuses a copy whose ABSPATH is a
