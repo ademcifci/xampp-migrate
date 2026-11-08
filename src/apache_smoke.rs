@@ -86,6 +86,7 @@ fn document_root_inside_stage(doc_root: &Path, stage: &Path) -> bool {
 pub fn apache_smoke_test(work_root: &Path, staged_version: &str) -> Result<SmokeResult> {
     let _operation = crate::safety_io::operation_lock(work_root)?;
     let stage = staged_xampp_root(work_root, staged_version);
+    let _ = crate::apache_php_preload::apply(&stage);
     let (httpd, apache_dir, conf) = staged_apache(work_root, staged_version)?;
     if !is_port_free(8080) {
         return Err(MigrateError::Other("port 8080 is already in use".into()));
@@ -219,6 +220,8 @@ pub fn start_test_apache(work_root: &Path, staged_version: &str) -> Result<u32> 
     if let Some(parent) = pid_file.parent() {
         std::fs::create_dir_all(parent)?;
     }
+    let stage = staged_xampp_root(work_root, staged_version);
+    let _ = crate::apache_php_preload::apply(&stage);
     let (httpd, apache_dir, conf) = staged_apache(work_root, staged_version)?;
     if !is_port_free(8080) {
         return Err(MigrateError::GateBlocked(

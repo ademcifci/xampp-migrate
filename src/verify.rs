@@ -1,7 +1,119 @@
 use std::path::Path;
 
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+
 use crate::hash::sha256_file;
 use crate::manifest::{BackupManifest, FileCopySummary};
+
+const VERIFY_CACHE_VERSION: u32 = 1;
+const VERIFY_CACHE_FILE: &str = "verify-cache.json";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct VerifyCache {
+    version: u32,
+    manifest_sha256: String,
+    inventory_sha256: String,
+    integrity_ok: bool,
+    summary: String,
+    full_install: bool,
+    verified_at: DateTime<Utc>,
+}
+
+fn verify_cache_path(backup_dir: &Path) -> std::path::PathBuf {
+    backup_dir.join(VERIFY_CACHE_FILE)
+}
+
+fn backup_inventory_fingerprint(backup_dir: &Path) -> Option<(String, String)> {
+    let manifest = backup_dir.join("backup-manifest.json");
+    let inventory = backup_dir.join("file-inventory.json");
+    if !manifest.is_file() || !inventory.is_file() {
+        return None;
+    }
+    let manifest_sha = sha256_file(&manifest).ok()?;
+    let inventory_sha = sha256_file(&inventory).ok()?;
+    Some((manifest_sha, inventory_sha))
+}
+
+fn load_verify_cache(backup_dir: &Path) -> Option<VerifyCache> {
+    let raw = std::fs::read(verify_cache_path(backup_dir)).ok()?;
+    serde_json::from_slice(&raw).ok()
+}
+
+fn cache_matches(backup_dir: &Path, cache: &VerifyCache) -> bool {
+    if cache.version != VERIFY_CACHE_VERSION {
+        return false;
+    }
+    backup_inventory_fingerprint(backup_dir).is_some_and(|(m, i)| {
+        m.eq_ignore_ascii_case(&cache.manifest_sha256)
+            && i.eq_ignore_ascii_case(&cache.inventory_sha256)
+    })
+}
+
+fn write_verify_cache(
+    backup_dir: &Path,
+    integrity_ok: bool,
+    summary: &str,
+    full_install: bool,
+) -> std::io::Result<()> {
+    let (manifest_sha256, inventory_sha256) = match backup_inventory_fingerprint(backup_dir) {
+        Some(f) => f,
+        None => return Ok(()),
+    };
+    let cache = VerifyCache {
+        version: VERIFY_CACHE_VERSION,
+        manifest_sha256,
+        inventory_sha256,
+        integrity_ok,
+        summary: summary.to_string(),
+        full_install,
+        verified_at: Utc::now(),
+    };
+    let path = verify_cache_path(backup_dir);
+    crate::safety_io::atomic_write(&path, &serde_json::to_vec_pretty(&cache)?)
+}
+
+/// Whether a backup still passes verification without re-hashing every file.
+/// Used when resuming preparation; falls back to a full check when the cache
+/// is missing or stale.
+pub fn backup_still_verified(backup_dir: &Path, allow_partial: bool) -> bool {
+    if let Some(cache) = load_verify_cache(backup_dir) {
+        if cache.integrity_ok && cache_matches(backup_dir, &cache) {
+            let manifest = match BackupManifest::load(backup_dir) {
+                Ok(m) => m,
+                Err(_) => return false,
+            };
+            if manifest.file_copy.as_ref().is_some_and(|fc| !recheck_copied_files(backup_dir, fc))
+            {
+                return false;
+            }
+            if manifest.databases.is_empty()
+                && manifest.scope == crate::manifest::BackupScope::AllDatabases
+            {
+                return false;
+            }
+            if manifest.install_snapshot.database_discovery_error.is_some() {
+                return false;
+            }
+            // SQL exports can change without touching the inventory fingerprint;
+            // re-check hashes only (fast).
+            for rec in manifest.databases.iter().filter(|r| r.success) {
+                let sql_path = backup_dir.join(&rec.sql_file);
+                match sha256_file(&sql_path) {
+                    Ok(hash) if hash.eq_ignore_ascii_case(&rec.sha256) => {}
+                    _ => return false,
+                }
+            }
+            if cache.summary.contains("VERIFICATION FAILED") {
+                return false;
+            }
+            return cache.integrity_ok
+                && cache.full_install
+                && (!cache.summary.contains("PARTIAL") || allow_partial);
+        }
+    }
+    verify_backup(backup_dir).usable_for_full_upgrade(allow_partial)
+}
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct VerifyReport {
@@ -183,6 +295,7 @@ pub fn verify_backup(backup_dir: &Path) -> VerifyReport {
     }
 
     crate::jobs::report_progress("Verifying file backup (inventory and file counts)");
+    let file_verify_used_cache = std::cell::Cell::new(false);
     let file_copy_ok = manifest.file_copy.as_ref().map(|fc| {
         let log = backup_dir.join(&fc.log_path);
         let log_safe = !fc.log_path.as_os_str().is_empty()
@@ -197,6 +310,18 @@ pub fn verify_backup(backup_dir: &Path) -> VerifyReport {
         if !log_safe || !log.is_file() || fc.exit_code >= 8 || fc.files_failed != Some(0) {
             return false;
         }
+        if !recheck_copied_files(backup_dir, fc) {
+            return false;
+        }
+        if let Some(cache) = load_verify_cache(backup_dir) {
+            if cache.integrity_ok && cache_matches(backup_dir, &cache) {
+                crate::jobs::report_progress(
+                    "Using saved file backup verification (inventory unchanged)",
+                );
+                file_verify_used_cache.set(true);
+                return true;
+            }
+        }
         let inventory = std::fs::read(backup_dir.join("file-inventory.json"))
             .ok()
             .and_then(|raw| {
@@ -205,7 +330,6 @@ pub fn verify_backup(backup_dir: &Path) -> VerifyReport {
         // Legacy backups remain inspectable, but counts cannot establish
         // integrity. Take a new inventory-backed backup before staging.
         inventory.is_some_and(|inventory| inventory.verify(&backup_dir.join("files")).is_ok())
-            && recheck_copied_files(backup_dir, fc)
     });
 
     if manifest.databases.is_empty() {
@@ -262,6 +386,9 @@ pub fn verify_backup(backup_dir: &Path) -> VerifyReport {
                 .iter()
                 .any(|check| check.name == r.name && check.ok)
         });
+    if integrity_ok && file_copy_ok == Some(true) && !file_verify_used_cache.get() {
+        let _ = write_verify_cache(backup_dir, true, &summary, manifest.is_full_install_scope());
+    }
     VerifyReport {
         backup_dir: backup_dir.display().to_string(),
         summary: summary.to_string(),
@@ -325,6 +452,67 @@ mod tests {
 
     use crate::discover::XamppInstall;
     use crate::manifest::{BackupManifest, FileCopySummary};
+
+    #[test]
+    fn verify_cache_skips_rehash_when_unchanged() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("xampp-toolbox-verify-cache-{nanos}"));
+        std::fs::create_dir_all(dir.join("files")).unwrap();
+        std::fs::create_dir_all(dir.join("sql")).unwrap();
+        std::fs::write(dir.join("files/sample.txt"), b"data").unwrap();
+        std::fs::write(dir.join("sql/mysql.sql"), b"dump").unwrap();
+        let sql_hash = crate::hash::sha256_file(&dir.join("sql/mysql.sql")).unwrap();
+        let root = PathBuf::from(r"C:\fake-xampp");
+        let manifest = BackupManifest {
+            schema_version: BackupManifest::SCHEMA_VERSION,
+            created_at: Utc::now(),
+            xampp_root: root.clone(),
+            install_snapshot: XamppInstall {
+                root: root.clone(),
+                apache: None,
+                mysql: None,
+                php: None,
+                htdocs: root.join("htdocs"),
+                services: Vec::new(),
+                detected_databases: Vec::new(),
+                database_discovery_error: None,
+            },
+            databases: vec![crate::manifest::DatabaseExportRecord {
+                name: "mysql".into(),
+                sql_file: PathBuf::from("sql/mysql.sql"),
+                bytes: 4,
+                sha256: sql_hash,
+                success: true,
+                error: None,
+            }],
+            excluded_databases: Vec::new(),
+            file_copy: Some(FileCopySummary {
+                tool: "robocopy".into(),
+                exit_code: 1,
+                log_path: PathBuf::from("robocopy.log"),
+                dirs_copied: Some(0),
+                files_copied: Some(1),
+                files_skipped: Some(0),
+                files_failed: Some(0),
+            }),
+            notes: Vec::new(),
+            scope: crate::manifest::BackupScope::AllDatabases,
+        };
+        manifest.save(&dir).unwrap();
+        std::fs::write(dir.join("robocopy.log"), "fixture").unwrap();
+        let inv = crate::file_inventory::FileInventory::capture(&dir.join("files")).unwrap();
+        inv.save(&dir.join("file-inventory.json")).unwrap();
+        let first = verify_backup(&dir);
+        assert!(first.integrity_ok, "{:?}", first);
+        assert_eq!(first.file_copy_ok, Some(true), "{:?}", first);
+        assert!(verify_cache_path(&dir).is_file());
+        let second = verify_backup(&dir);
+        assert!(second.integrity_ok);
+        assert!(backup_still_verified(&dir, false));
+    }
 
     #[test]
     fn verify_fails_when_robocopy_reported_failed_files() {

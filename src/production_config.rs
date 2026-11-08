@@ -60,6 +60,7 @@ pub fn write_production_configs(
         std::fs::write(&dest, out)?;
         written.push(rel.replace('\\', "/"));
     }
+    let _ = crate::apache_php_preload::apply(preview_root)?;
     Ok(written)
 }
 

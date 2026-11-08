@@ -5,6 +5,7 @@
 import { invoke } from "./diagnostics";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { endOperation, reportAppError, tryBeginOperation } from "./operation-lock";
+import { applyExtensions, loadExtensionReconcile, renderExtensionPanel } from "./php-extensions";
 
 type FindingLevel = "blocker" | "warning" | "info";
 type Finding = { level: FindingLevel; message: string };
@@ -767,6 +768,15 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
     field("php-reviewed").checked = false;
     field("php-confirm-path").value = "";
     await showAdminOrForm("php-admin-needed", "php-authorize", s.test_instance);
+    if (prepared?.prepared_dir && s.xampp_root) {
+      const report = await loadExtensionReconcile(
+        `${s.xampp_root.replace(/[\\/]+$/, "")}\\php`,
+        prepared.prepared_dir,
+        "php_prepared",
+        true,
+      );
+      renderExtensionPanel($("php-confirm-extensions"), report, { readOnly: true });
+    }
   }
 
   /** Field-level check of a typed confirmation; true if it matches. */
@@ -894,6 +904,29 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
         " Put your previous PHP back to return Apache to how it was.";
     }
     $("php-finish-lead").textContent = lead;
+    const extHost = $("php-finish-extensions");
+    if (j.step === "switched" && j.xampp_root && j.previous_dir) {
+      extHost.hidden = false;
+      void (async () => {
+        const report = await loadExtensionReconcile(
+          j.previous_dir,
+          `${j.xampp_root.replace(/[\\/]+$/, "")}\\php`,
+          "php_post",
+          false,
+        );
+        renderExtensionPanel(extHost, report, {
+          readOnly: false,
+          applyPathExpected: j.xampp_root,
+          onApply: async (selections, typed) => {
+            await applyExtensions(typed, selections);
+            showFinish(false);
+          },
+        });
+      })();
+    } else {
+      extHost.hidden = true;
+      extHost.replaceChildren();
+    }
 
     const canRollBack = j.step !== "rolled_back";
     $("php-rollback-section").hidden = !canRollBack;

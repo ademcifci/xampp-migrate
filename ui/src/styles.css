@@ -1054,6 +1054,25 @@ select[aria-invalid="true"] {
   }
 }
 
+.extension-panel {
+  margin: 0 0 1.25rem;
+}
+
+.extension-panel table.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.5rem 0 1rem;
+  font-size: 0.92rem;
+}
+
+.extension-panel table.data-table th,
+.extension-panel table.data-table td {
+  padding: 0.35rem 0.5rem;
+  text-align: left;
+  border-bottom: 1px solid var(--border-subtle, #ddd);
+  vertical-align: top;
+}
+
 .difference-list {
   margin: 0 0 1rem;
   padding-left: 1.25rem;

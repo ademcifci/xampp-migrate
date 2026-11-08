@@ -163,6 +163,8 @@ pub fn run() {
             php_update_commands::php_switch,
             php_update_commands::php_rollback,
             php_update_commands::php_finalize,
+            php_update_commands::php_extension_reconcile,
+            php_update_commands::php_extension_apply,
             recovery_copy_commands::recovery_copy_overview,
             recovery_copy_commands::recovery_copy_start,
             recovery_copy_commands::recovery_copy_export,

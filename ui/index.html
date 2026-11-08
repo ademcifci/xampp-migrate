@@ -907,6 +907,7 @@
           <div class="php-page" data-php-page="confirm" hidden>
             <p class="lead">This is the only step that changes your XAMPP.</p>
             <dl id="php-confirm-summary" class="summary-list"></dl>
+            <div id="php-confirm-extensions" class="extension-panel"></div>
             <h3 class="block-title">What happens</h3>
             <ol class="plain-steps">
               <li>The new PHP is copied next to the current one. Apache keeps running.</li>
@@ -984,6 +985,7 @@
           <div class="php-page" data-php-page="finish" hidden>
             <p id="php-finish-lead" class="lead"></p>
             <dl id="php-finish-summary" class="summary-list"></dl>
+            <div id="php-finish-extensions" class="extension-panel" hidden></div>
 
             <div id="php-rollback-section" hidden>
               <h3 class="block-title">Put my old PHP back</h3>
@@ -1310,6 +1312,7 @@
             <dl id="ap-confirm-summary" class="summary-list"></dl>
             <h3 class="block-title">What happens</h3>
             <ol id="ap-confirm-steps" class="plain-steps"></ol>
+            <div id="ap-confirm-extensions" class="extension-panel"></div>
             <p>
               If something fails before your current XAMPP is moved aside, Apache and MariaDB are
               started again and nothing is changed. From that point on the upgrade can't be
@@ -1426,6 +1429,7 @@
           <div class="auto-page" data-auto-page="finish" hidden>
             <p id="ap-finish-lead" class="lead"></p>
             <dl id="ap-finish-summary" class="summary-list"></dl>
+            <div id="ap-finish-extensions" class="extension-panel"></div>
             <div id="ap-finalize-form">
               <h3 class="block-title">Finalize</h3>
               <p>

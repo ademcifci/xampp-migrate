@@ -654,8 +654,7 @@ impl PrepareExecutor for RealExecutor {
                     })
             }),
             VerifyBackup => backup_dir(run).is_ok_and(|d| {
-                let report = crate::verify::verify_backup(&d);
-                report.usable_for_full_upgrade(run.inputs.allow_partial_backup)
+                crate::verify::backup_still_verified(&d, run.inputs.allow_partial_backup)
             }),
             InitTestDb => crate::test_db::initialization_valid(&run.inputs.work_root),
             StartTestDb => {

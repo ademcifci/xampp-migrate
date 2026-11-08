@@ -6,9 +6,10 @@
 //! prepare/rehearsal (`prepare`), and production switch with rollback/finalize
 //! (`switch`), plus an isolated test Apache instance (`test_instance`).
 
+pub mod extensions;
 pub mod inventory;
 mod phpmyadmin_compat;
-mod preload;
+pub(crate) mod preload;
 pub mod prepare;
 pub mod release;
 pub mod support;

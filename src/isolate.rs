@@ -101,6 +101,8 @@ pub fn run_isolate(
         }
     }
 
+    overlay_production_apache_php_configs(&stage, production_root)?;
+
     for rel in CONFIG_FILES {
         let path = stage.join(rel);
         if path.is_file() {
@@ -111,6 +113,15 @@ pub fn run_isolate(
     patch_httpd_conf(&stage.join("apache\\conf\\httpd.conf"), &stage)?;
     patch_my_ini(&stage.join("mysql\\bin\\my.ini"))?;
     isolate_phpmyadmin(&stage, &backup_dir)?;
+
+    crate::jobs::report_progress("Aligning PHP DLL preloads for the test Apache");
+    let preloads = crate::apache_php_preload::apply(&stage)?;
+    if !preloads.is_empty() {
+        crate::jobs::report_progress(&format!(
+            "Apache will preload from PHP's folder: {}",
+            preloads.join(", ")
+        ));
+    }
 
     let stamp = Utc::now().format("%Y%m%d-%H%M%S");
     let report_path = layout
@@ -283,6 +294,25 @@ pub fn run_validate(
         ));
     }
     Ok(report)
+}
+
+/// Production's PHP settings for the isolated test stack (extensions, paths),
+/// rewritten to the staged tree next.
+fn overlay_production_apache_php_configs(stage: &Path, production_root: &Path) -> Result<()> {
+    for rel in ["php\\php.ini", "apache\\conf\\extra\\httpd-xampp.conf"] {
+        let src = production_root.join(rel);
+        let dest = stage.join(rel);
+        if !src.is_file() {
+            continue;
+        }
+        if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::copy(&src, &dest).map_err(|e| {
+            MigrateError::Other(format!("couldn't copy {} for the test stack: {e}", src.display()))
+        })?;
+    }
+    Ok(())
 }
 
 pub(crate) fn rewrite_xampp_paths(path: &Path, old_root: &Path, new_root: &Path) -> Result<()> {

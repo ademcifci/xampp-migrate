@@ -4,6 +4,9 @@
 use serde::Serialize;
 use std::path::PathBuf;
 use tauri::{AppHandle, State};
+use xampp_toolbox::php_update::extensions::{
+    self, ExtensionApplyReport, ExtensionReconcileReport,
+};
 use xampp_toolbox::php_update::inventory::{run_php_check, write_php_check_report, PhpCheckReport};
 use xampp_toolbox::php_update::prepare::{
     run_php_prepare, write_php_prepare_report, PhpPrepareReport, PrepareOptions,
@@ -280,4 +283,45 @@ pub async fn php_finalize(
         .map_err(map_err)
     })
     .await
+}
+
+/// Compare enabled extensions between two `php` folders (read-only preview or
+/// post-cutover review).
+#[tauri::command]
+pub async fn php_extension_reconcile(
+    old_php_root: String,
+    new_php_root: String,
+    mode: String,
+    read_only: bool,
+) -> Result<ExtensionReconcileReport, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        extensions::reconcile(
+            std::path::Path::new(&old_php_root),
+            std::path::Path::new(&new_php_root),
+            &mode,
+            read_only,
+        )
+        .map_err(map_err)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Enable selected extensions in production `php.ini` (requires typed path).
+#[tauri::command]
+pub async fn php_extension_apply(
+    state: State<'_, AppState>,
+    typed_path: String,
+    selections: Vec<String>,
+) -> Result<ExtensionApplyReport, String> {
+    let work_root = state.work_root();
+    let root = install_root(&state, &work_root)?;
+    let _allow =
+        component_allow_production_writes(&state, &work_root, &typed_path, &root)?;
+    let ini = root.join("php").join("php.ini");
+    tauri::async_runtime::spawn_blocking(move || {
+        extensions::apply_extensions(&ini, &selections).map_err(map_err)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }

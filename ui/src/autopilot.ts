@@ -7,6 +7,7 @@ import { invoke } from "./diagnostics";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { endOperation, reportAppError, tryBeginOperation } from "./operation-lock";
 import { openHttpUrl } from "./safe-open";
+import { applyExtensions, loadExtensionReconcile, renderExtensionPanel } from "./php-extensions";
 
 export type AutopilotInputs = {
   work_root: string;
@@ -999,6 +1000,49 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     return estimate ? Math.max(1, Math.ceil(estimate.estimated_seconds / 60)) : null;
   }
 
+  function phpSubdir(root: string) {
+    return `${root.replace(/[\\/]+$/, "")}\\php`;
+  }
+
+  function stagedPhpRoot(work: string, version: string) {
+    const w = work.replace(/[\\/]+$/, "");
+    return `${w}\\staged\\xampp-${version}\\xampp\\php`;
+  }
+
+  async function refreshConfirmExtensions() {
+    const i = current();
+    const report = await loadExtensionReconcile(
+      phpSubdir(i.production_root),
+      stagedPhpRoot(i.work_root, i.staged_version),
+      "staged_preview",
+      true,
+    );
+    renderExtensionPanel($("ap-confirm-extensions"), report, { readOnly: true });
+  }
+
+  async function refreshFinishExtensions() {
+    const i = current();
+    const cutover = run?.cutover;
+    if (!cutover || cutover.state !== "completed") {
+      $("ap-finish-extensions").replaceChildren();
+      return;
+    }
+    const report = await loadExtensionReconcile(
+      phpSubdir(i.rollback_root),
+      phpSubdir(i.production_root),
+      "post_cutover",
+      false,
+    );
+    renderExtensionPanel($("ap-finish-extensions"), report, {
+      readOnly: false,
+      applyPathExpected: i.production_root,
+      onApply: async (selections, typed) => {
+        await applyExtensions(typed, selections);
+        await refreshFinishExtensions();
+      },
+    });
+  }
+
   // ---- page 9: ready to upgrade -------------------------------------------
 
   async function loadCutoverTitles() {
@@ -1025,6 +1069,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     $("ap-confirm-path-expected").textContent = i.production_root;
     field("ap-upgrade-password").value = dbPassword;
     await showAdminOrForm("ap-admin-needed", "ap-authorize");
+    void refreshConfirmExtensions();
   }
 
   /** Same comparison as the backend's ProductionAuthorization, so a typo
@@ -1249,6 +1294,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
         : `Finalized. Your old install is still in ${i.rollback_root}, but it can't be switched back to any ` +
           "more; delete it when you no longer need it.";
     }
+    void refreshFinishExtensions();
   }
 
   async function finalize() {

@@ -1,3 +1,4 @@
+pub mod apache_php_preload;
 pub mod apache_smoke;
 pub mod audit;
 pub mod autopilot;
