@@ -247,7 +247,11 @@ fn check_stage_capacity(free: Option<u64>, needed: u64) -> Result<()> {
 /// Entry count and total uncompressed size the archive declares, checked
 /// against the safety ceilings.
 fn zip_declared_totals(archive: &Path) -> Result<(usize, u64)> {
-    let file = File::open(archive).map_err(MigrateError::from)?;
+    let file = crate::component_swap::retry_io_value(
+        crate::component_swap::FILE_LOCK_TIMEOUT,
+        || File::open(archive),
+    )
+    .map_err(|e| archive_locked_hint(archive, e))?;
     let mut zip = zip::ZipArchive::new(file).map_err(|e| MigrateError::Other(e.to_string()))?;
     declared_totals(&mut zip)
 }
@@ -277,7 +281,21 @@ fn read_header(path: &Path, len: usize) -> std::io::Result<Vec<u8>> {
 
 /// After the retry above gives up, name the usual holder instead of the bare
 /// OS text: a freshly downloaded archive is exactly what antivirus scans.
+/// Also logs attributes `File::open` never surfaces (readonly, reparse
+/// point, cloud placeholder) so a repeat failure is diagnosable from the
+/// session log alone, without reproducing it live.
 fn archive_locked_hint(path: &Path, e: std::io::Error) -> MigrateError {
+    crate::diagnostics::record(
+        "archive_access_denied",
+        "stage",
+        &format!(
+            "path={} raw_os_error={:?} kind={:?} {} err={e}",
+            path.display(),
+            e.raw_os_error(),
+            e.kind(),
+            describe_file_attrs(path),
+        ),
+    );
     if !crate::component_swap::is_lock_error(&e) {
         return e.into();
     }
@@ -286,6 +304,50 @@ fn archive_locked_hint(path: &Path, e: std::io::Error) -> MigrateError {
          archive open; wait a few seconds and resume",
         path.display()
     ))
+}
+
+/// Attributes readable without opening the file for data access, so they
+/// are available even when the open itself is what's denied.
+#[cfg(windows)]
+fn describe_file_attrs(path: &Path) -> String {
+    use std::os::windows::fs::MetadataExt;
+    const READONLY: u32 = 0x1;
+    const HIDDEN: u32 = 0x2;
+    const REPARSE_POINT: u32 = 0x400;
+    const OFFLINE: u32 = 0x1000;
+    const RECALL_ON_DATA_ACCESS: u32 = 0x400000; // cloud (OneDrive) placeholder not yet hydrated
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) => {
+            let attrs = meta.file_attributes();
+            let mut flags = Vec::new();
+            for (bit, name) in [
+                (READONLY, "readonly"),
+                (HIDDEN, "hidden"),
+                (REPARSE_POINT, "reparse_point"),
+                (OFFLINE, "offline"),
+                (RECALL_ON_DATA_ACCESS, "cloud_placeholder"),
+            ] {
+                if attrs & bit != 0 {
+                    flags.push(name);
+                }
+            }
+            format!(
+                "len={} attrs=0x{attrs:x}({})",
+                meta.len(),
+                if flags.is_empty() {
+                    "none".to_string()
+                } else {
+                    flags.join(",")
+                }
+            )
+        }
+        Err(e) => format!("symlink_metadata_failed={e}"),
+    }
+}
+
+#[cfg(not(windows))]
+fn describe_file_attrs(_path: &Path) -> String {
+    String::new()
 }
 
 /// Defense-in-depth ceiling against a pathological compression ratio (zip
