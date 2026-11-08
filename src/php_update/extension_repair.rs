@@ -289,7 +289,7 @@ pub fn repair_extensions(opts: ExtensionRepairOptions<'_>) -> Result<ExtensionRe
         .as_deref()
         .or_else(|| {
             if php_root_version(opts.old_php)
-                .zip(Some(new_ver.clone()))
+                .zip(Some(new_ver))
                 .is_some_and(|(o, n)| versions_allow_old_ext_copy(&o, &n))
             {
                 Some(opts.old_php)

@@ -387,7 +387,7 @@ pub fn verify_backup(backup_dir: &Path) -> VerifyReport {
                 .any(|check| check.name == r.name && check.ok)
         });
     if integrity_ok && file_copy_ok == Some(true) && !file_verify_used_cache.get() {
-        let _ = write_verify_cache(backup_dir, true, &summary, manifest.is_full_install_scope());
+        let _ = write_verify_cache(backup_dir, true, summary, manifest.is_full_install_scope());
     }
     VerifyReport {
         backup_dir: backup_dir.display().to_string(),
@@ -423,7 +423,7 @@ fn recheck_copied_files(backup_dir: &Path, fc: &FileCopySummary) -> bool {
             actual_dirs += 1;
         } else if entry.file_type().is_file() {
             actual_files += 1;
-            if actual_files % 25_000 == 0 {
+            if actual_files.is_multiple_of(25_000) {
                 crate::jobs::report_progress(&format!(
                     "Recounting backed-up files… {actual_files} so far"
                 ));

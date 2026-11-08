@@ -1,0 +1,26 @@
+{
+    "version":  "0.13.9",
+    "generated_utc":  "2026-11-08T09:16:48.7832119Z",
+    "artifacts":  [
+                      {
+                          "name":  "xampp-toolbox-gui-0.13.9.exe",
+                          "sha256":  "E628ED6893D3BEC1991DACAB9DB3146D15522D6F50E6ACAB8FE3412DC1DEB489",
+                          "size_bytes":  18369024
+                      },
+                      {
+                          "name":  "XAMPP Toolbox_0.13.9_x64_en-US.msi",
+                          "sha256":  "A84BBFA7BCEDCC2FD5F6C4451BE79DE9E945C927C88A8F374CD039354BA5F304",
+                          "size_bytes":  6967296
+                      },
+                      {
+                          "name":  "XAMPP Toolbox_0.13.9_x64-setup.exe",
+                          "sha256":  "5C5E04AFA64A48EB56D1DB84EE46F6D5FFE2A82645C40E57BFA00C27E7F8F8FF",
+                          "size_bytes":  4900758
+                      },
+                      {
+                          "name":  "xampp-toolbox-0.13.9.exe",
+                          "sha256":  "6C8A8236A83FE9525935C232025D4488D47CFB86E964ABCFA6D445720B84A957",
+                          "size_bytes":  9288704
+                      }
+                  ]
+}

@@ -37,9 +37,11 @@ Binary: `target\release\xampp-toolbox.exe`
 
 ```powershell
 npm install
-npm run tauri:dev      # development
-npm run tauri:build    # release installer
+npm run tauri:dev                 # development
+.\scripts\build-gui-release.ps1   # full test gate, then GUI + installers → release\
 ```
+
+`release-hashes.json` at the repo root lists the SHA-256 of each file in `release\` for that version (updated by `build-gui-release.ps1`; commit it with release builds).
 
 See [docs/GUI.md](docs/GUI.md).
 
@@ -64,9 +66,9 @@ The binaries this project builds aren't code-signed, and they do things that heu
 
 You don't need to restore the quarantined file; the next build recreates it.
 
-**Release builds** (`xampp-toolbox.exe`, the desktop app, and its MSI/NSIS installers) are not code-signed, and won't be: that was decided on 2026-11-06, and no signing certificate will be bought. Expect the same antivirus detection on other people's machines, and a Windows SmartScreen "unknown publisher" prompt when the installer runs. Say so wherever a release is published, publish each file's SHA-256 hash with it so downloads can be checked (`Get-FileHash -Algorithm SHA256 <file>`; `installer\build-release.ps1` prints the CLI's), and never ask anyone to turn their antivirus off to run one.
+**Release builds** (`xampp-toolbox.exe`, the desktop app, and its MSI/NSIS installers) are not code-signed, and won't be: that was decided on 2026-11-06, and no signing certificate will be bought. Expect the same antivirus detection on other people's machines, and a Windows SmartScreen "unknown publisher" prompt when the installer runs. Say so wherever a release is published, publish each file's SHA-256 hash with it so downloads can be checked (`Get-FileHash -Algorithm SHA256 <file>` or `release-hashes.json`), and never ask anyone to turn their antivirus off to run one.
 
-`npm run tauri:build` builds the app and both installers. The NSIS installer installs for all users (Program Files), so the app it relaunches as administrator can't be replaced by a standard user.
+`scripts\build-gui-release.ps1` runs `scripts\check.ps1 -IncludeUiSmoke` before building. The NSIS installer installs for all users (Program Files), so the app it relaunches as administrator can't be replaced by a standard user.
 
 ## Install (local)
 

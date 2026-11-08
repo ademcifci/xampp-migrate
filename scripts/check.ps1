@@ -1,4 +1,5 @@
 # Local pre-commit gate — run by hand (or wire into a local git hook) before pushing.
+# scripts/build-gui-release.ps1 runs this with -IncludeUiSmoke before every release build.
 # Also run on GitHub Actions (`.github/workflows/ci.yml`, Windows) with UI smoke.
 #
 #   .\scripts\check.ps1              # Rust tests/lint + UI typecheck/build

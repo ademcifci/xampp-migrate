@@ -326,8 +326,6 @@ pub fn plan_repair_source(
 fn append_extension(content: &mut String, ini_value: &str) -> bool {
     let key = if ini_value.contains('\\') || ini_value.contains('/') {
         "zend_extension"
-    } else if ini_value.to_ascii_lowercase().ends_with(".dll") {
-        "extension"
     } else {
         "extension"
     };

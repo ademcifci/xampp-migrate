@@ -297,7 +297,7 @@ impl FileInventory {
             }
             if entry.file_type().is_file() {
                 walked += 1;
-                if walked == 1 || walked % 25_000 == 0 {
+                if walked == 1 || walked.is_multiple_of(25_000) {
                     crate::jobs::report_progress(&format!(
                         "Listing backed-up files… {walked} so far"
                     ));
@@ -375,7 +375,7 @@ fn count_files_and_bytes(root: &Path) -> std::io::Result<(u64, u64)> {
         if entry.file_type().is_file() {
             count += 1;
             bytes += entry.metadata()?.len();
-            if count % 25_000 == 0 {
+            if count.is_multiple_of(25_000) {
                 crate::jobs::report_progress(&format!(
                     "Counting backed-up files… {count} so far"
                 ));

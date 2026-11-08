@@ -1,17 +1,30 @@
 # Build GUI + installers into the repo's target\ and copy to release\.
+# Runs the full test gate (scripts/check.ps1 -IncludeUiSmoke) before building.
+# Writes release-hashes.json at the repo root (tracked in git; release\ is not).
+#
 # Always uses the workspace target dir so the portable exe and NSIS/MSI
 # bundle the same binary (avoid building via a separate CARGO_TARGET_DIR).
 param(
-    [string]$OutDir = (Join-Path $PSScriptRoot "..\release")
+    [string]$OutDir = (Join-Path $PSScriptRoot "..\release"),
+    [switch]$SkipTests
 )
 
 $ErrorActionPreference = "Stop"
 $root = Resolve-Path "$PSScriptRoot\.."
 $target = Join-Path $root "target"
 $env:CARGO_TARGET_DIR = $target
+$hashesFile = Join-Path $root "release-hashes.json"
 
 Push-Location $root
 try {
+    if (-not $SkipTests) {
+        Write-Host "Running full test suite (check.ps1 -IncludeUiSmoke)..." -ForegroundColor Cyan
+        powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root "scripts\check.ps1") -IncludeUiSmoke
+        if ($LASTEXITCODE -ne 0) { throw "check.ps1 failed with exit code $LASTEXITCODE" }
+    } else {
+        Write-Warning "Skipping tests (-SkipTests). Do not ship builds produced this way."
+    }
+
     npm.cmd run tauri:build
     if ($LASTEXITCODE -ne 0) { throw "tauri build failed with exit code $LASTEXITCODE" }
 
@@ -24,7 +37,8 @@ try {
     $gui = Join-Path $rel "xampp-toolbox-gui.exe"
     $guiVer = Join-Path $OutDir "xampp-toolbox-gui-$ver.exe"
     Copy-Item -LiteralPath $gui -Destination $guiVer -Force
-    Copy-Item -LiteralPath (Join-Path $rel "xampp-toolbox.exe") -Destination (Join-Path $OutDir "xampp-toolbox-$ver.exe") -Force
+    $cliVer = Join-Path $OutDir "xampp-toolbox-$ver.exe"
+    Copy-Item -LiteralPath (Join-Path $rel "xampp-toolbox.exe") -Destination $cliVer -Force
 
     $msi = Get-ChildItem (Join-Path $rel "bundle\msi") -Filter "XAMPP Toolbox_${ver}_*.msi" | Select-Object -First 1
     $nsis = Get-ChildItem (Join-Path $rel "bundle\nsis") -Filter "XAMPP Toolbox_${ver}_*.exe" | Select-Object -First 1
@@ -34,12 +48,39 @@ try {
     Copy-Item -LiteralPath $msi.FullName -Destination $OutDir -Force
     Copy-Item -LiteralPath $nsis.FullName -Destination $OutDir -Force
 
+    $artifactNames = @(
+        "xampp-toolbox-gui-$ver.exe",
+        $msi.Name,
+        $nsis.Name,
+        "xampp-toolbox-$ver.exe"
+    )
+    $artifacts = [System.Collections.Generic.List[object]]::new()
     Write-Host ""
     Write-Host "Built $ver" -ForegroundColor Green
-    foreach ($name in @("xampp-toolbox-gui-$ver.exe", $msi.Name, $nsis.Name, "xampp-toolbox-$ver.exe")) {
+    foreach ($name in $artifactNames) {
         $path = Join-Path $OutDir $name
-        Write-Host "SHA-256 ${name}: $((Get-FileHash -Algorithm SHA256 -LiteralPath $path).Hash)"
+        if (-not (Test-Path -LiteralPath $path)) {
+            throw "expected artifact missing: $path"
+        }
+        $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $path).Hash.ToUpperInvariant()
+        $bytes = (Get-Item -LiteralPath $path).Length
+        Write-Host "SHA-256 ${name}: $hash"
+        $artifacts.Add([ordered]@{
+            name       = $name
+            sha256     = $hash
+            size_bytes = $bytes
+        })
     }
+
+    $payload = [ordered]@{
+        version       = $ver
+        generated_utc = [DateTime]::UtcNow.ToString("o")
+        artifacts     = $artifacts
+    }
+    $json = ($payload | ConvertTo-Json -Depth 4) + "`n"
+    [System.IO.File]::WriteAllText($hashesFile, $json, [System.Text.UTF8Encoding]::new($false))
+    Write-Host ""
+    Write-Host "Wrote $(Split-Path -Leaf $hashesFile) (commit this with release builds)" -ForegroundColor Green
 } finally {
     Pop-Location
 }
