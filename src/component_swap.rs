@@ -438,11 +438,30 @@ fn still_in_use(path: &Path, timeout: Duration, e: std::io::Error) -> MigrateErr
     ))
 }
 
-fn is_lock_error(e: &std::io::Error) -> bool {
+pub(crate) fn is_lock_error(e: &std::io::Error) -> bool {
     matches!(
         e.kind(),
         std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::WouldBlock
     ) || (cfg!(windows) && matches!(e.raw_os_error(), Some(32) | Some(33)))
+}
+
+/// Like `retry_io`, but for operations that hand back a value, such as
+/// opening a file antivirus or an indexer may still have locked right after
+/// a download finished.
+pub(crate) fn retry_io_value<T>(
+    timeout: Duration,
+    mut op: impl FnMut() -> std::io::Result<T>,
+) -> std::io::Result<T> {
+    let start = Instant::now();
+    loop {
+        match op() {
+            Ok(v) => return Ok(v),
+            Err(e) if is_lock_error(&e) && start.elapsed() < timeout => {
+                std::thread::sleep(Duration::from_millis(100))
+            }
+            Err(e) => return Err(e),
+        }
+    }
 }
 
 /// `remove_file`, waiting out antivirus or the indexer holding the file.

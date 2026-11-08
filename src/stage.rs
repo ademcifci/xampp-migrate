@@ -131,7 +131,7 @@ pub fn run_stage(opts: StageOptions) -> Result<StageReport> {
     }
 
     let archive_bytes = std::fs::metadata(&archive)?.len();
-    let header = read_header(&archive, 8)?;
+    let header = read_header(&archive, 8).map_err(|e| archive_locked_hint(&archive, e))?;
     if !is_zip_magic(&header) {
         return Err(MigrateError::Other(format!(
             "file is not a ZIP archive: {}",
@@ -140,7 +140,7 @@ pub fn run_stage(opts: StageOptions) -> Result<StageReport> {
     }
 
     crate::jobs::report_progress("Verifying archive SHA256");
-    let archive_sha256 = sha256_file(&archive)?;
+    let archive_sha256 = sha256_file(&archive).map_err(|e| archive_locked_hint(&archive, e))?;
     if !archive_sha256.eq_ignore_ascii_case(&release.expected_sha256) {
         return Err(MigrateError::Other(format!(
             "ZIP SHA256 mismatch. Expected {} but got {}. Do not extract.",
@@ -265,11 +265,27 @@ fn declared_totals(zip: &mut zip::ZipArchive<File>) -> Result<(usize, u64)> {
 }
 
 fn read_header(path: &Path, len: usize) -> std::io::Result<Vec<u8>> {
-    let mut file = File::open(path)?;
+    let mut file = crate::component_swap::retry_io_value(
+        crate::component_swap::FILE_LOCK_TIMEOUT,
+        || File::open(path),
+    )?;
     let mut buf = vec![0u8; len];
     let n = file.read(&mut buf)?;
     buf.truncate(n);
     Ok(buf)
+}
+
+/// After the retry above gives up, name the usual holder instead of the bare
+/// OS text: a freshly downloaded archive is exactly what antivirus scans.
+fn archive_locked_hint(path: &Path, e: std::io::Error) -> MigrateError {
+    if !crate::component_swap::is_lock_error(&e) {
+        return e.into();
+    }
+    MigrateError::Other(format!(
+        "could not read {} ({e}). Antivirus or an indexer may still have the freshly downloaded \
+         archive open; wait a few seconds and resume",
+        path.display()
+    ))
 }
 
 /// Defense-in-depth ceiling against a pathological compression ratio (zip
