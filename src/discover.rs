@@ -129,16 +129,26 @@ fn component_version(exe: &Path) -> Option<ComponentInfo> {
 }
 
 fn run_version_cmd(exe: &Path) -> String {
-    let flag = if exe.file_stem().is_some_and(|s| {
-        s.to_string_lossy()
-            .to_ascii_lowercase()
-            .starts_with("mysql")
-    }) {
-        "--version"
-    } else {
-        "-v"
-    };
-    let output = crate::platform::command(exe).arg(flag).output();
+    let stem = exe
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    let is_mysqld = stem.starts_with("mysql");
+    let is_php = stem == "php";
+    let output = crate::platform::suppress_windows_error_ui(|| {
+        let mut cmd = crate::platform::command(exe);
+        if is_mysqld {
+            cmd.arg("--version");
+        } else {
+            // Version discovery only: skip php.ini and extensions so a broken
+            // curl/openssl DLL can't block preparation with a modal dialog.
+            if is_php {
+                cmd.arg("-n");
+            }
+            cmd.arg("-v");
+        }
+        cmd.output()
+    });
     match output {
         Ok(out) => {
             let stdout = String::from_utf8_lossy(&out.stdout);

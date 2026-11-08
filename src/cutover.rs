@@ -389,7 +389,9 @@ pub fn run_gates_scoped(opts: &CutoverOptions, scope: GateScope) -> Result<Cutov
     let php = staged.join("php").join("php.exe");
     if php.is_file() {
         let expected = expected_php_prefix(&opts.staged_version);
-        let ver = crate::platform::command(&php).args(["-v"]).output();
+        let ver = crate::platform::suppress_windows_error_ui(|| {
+            crate::platform::command(&php).args(["-n", "-v"]).output()
+        });
         let ok = ver
             .map(|o| String::from_utf8_lossy(&o.stdout).contains(&expected))
             .unwrap_or(false);
