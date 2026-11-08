@@ -4,6 +4,7 @@
 use serde::Serialize;
 use std::path::PathBuf;
 use tauri::{AppHandle, State};
+use xampp_toolbox::php_update::extension_repair::{self, ExtensionRepairReport};
 use xampp_toolbox::php_update::extensions::{
     self, ExtensionApplyReport, ExtensionReconcileReport,
 };
@@ -289,17 +290,20 @@ pub async fn php_finalize(
 /// post-cutover review).
 #[tauri::command]
 pub async fn php_extension_reconcile(
+    state: State<'_, AppState>,
     old_php_root: String,
     new_php_root: String,
     mode: String,
     read_only: bool,
 ) -> Result<ExtensionReconcileReport, String> {
+    let work_root = state.work_root();
     tauri::async_runtime::spawn_blocking(move || {
         extensions::reconcile(
             std::path::Path::new(&old_php_root),
             std::path::Path::new(&new_php_root),
             &mode,
             read_only,
+            Some(&work_root),
         )
         .map_err(map_err)
     })
@@ -321,6 +325,36 @@ pub async fn php_extension_apply(
     let ini = root.join("php").join("php.ini");
     tauri::async_runtime::spawn_blocking(move || {
         extensions::apply_extensions(&ini, &selections).map_err(map_err)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Copy missing extension or runtime DLLs, enable selections, and refresh
+/// Apache `LoadFile` preloads for shared dependencies.
+#[tauri::command]
+pub async fn php_extension_repair(
+    state: State<'_, AppState>,
+    typed_path: String,
+    old_php_root: String,
+    new_php_root: String,
+    selections: Vec<String>,
+    allow_line_download: bool,
+) -> Result<ExtensionRepairReport, String> {
+    let work_root = state.work_root();
+    let root = install_root(&state, &work_root)?;
+    let _allow =
+        component_allow_production_writes(&state, &work_root, &typed_path, &root)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        extension_repair::repair_extensions(extension_repair::ExtensionRepairOptions {
+            xampp_root: &root,
+            new_php: std::path::Path::new(&new_php_root),
+            old_php: std::path::Path::new(&old_php_root),
+            work_root: &work_root,
+            selections: &selections,
+            allow_line_download,
+        })
+        .map_err(map_err)
     })
     .await
     .map_err(|e| e.to_string())?

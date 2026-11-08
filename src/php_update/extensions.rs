@@ -5,14 +5,25 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
+use crate::component_version::ComponentVersion as PhpVersion;
 use crate::error::{MigrateError, Result};
 use crate::php_update::prepare::{enabled_extensions, extension_file_name};
+use crate::php_update::release::{extracted_dir, find_pinned};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ExtensionKind {
     Extension,
     ZendExtension,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExtensionRepairSource {
+    AlreadyPresent,
+    OldPhp,
+    WindowsPhpNet,
+    Unavailable,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -29,6 +40,8 @@ pub struct ExtensionReconcileItem {
     pub dll: String,
     pub kind: ExtensionKind,
     pub status: ExtensionStatus,
+    pub repair_source: ExtensionRepairSource,
+    pub repair_note: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -74,7 +87,7 @@ fn enabled_with_kind(ini: &str) -> Vec<(ExtensionKind, String)> {
         .collect()
 }
 
-fn extension_key(value: &str) -> String {
+pub(crate) fn extension_key(value: &str) -> String {
     extension_file_name(value).to_ascii_lowercase()
 }
 
@@ -106,6 +119,7 @@ pub fn reconcile(
     new_php: &Path,
     mode: &str,
     read_only: bool,
+    work_root: Option<&Path>,
 ) -> Result<ExtensionReconcileReport> {
     if !old_php.join("php.ini").is_file() {
         return Err(MigrateError::GateBlocked(format!(
@@ -133,11 +147,19 @@ pub fn reconcile(
         } else {
             ExtensionStatus::MissingDll
         };
+        let (repair_source, repair_note) = match status {
+            ExtensionStatus::AlreadyEnabled | ExtensionStatus::AvailableToEnable => {
+                (ExtensionRepairSource::AlreadyPresent, None)
+            }
+            ExtensionStatus::MissingDll => plan_repair_source(old_php, new_php, work_root, &dll),
+        };
         items.push(ExtensionReconcileItem {
             ini_value,
             dll,
             kind,
             status,
+            repair_source,
+            repair_note,
         });
     }
     Ok(ExtensionReconcileReport {
@@ -220,6 +242,87 @@ fn uncomment_extension(content: &mut String, ini_value: &str) -> bool {
     changed
 }
 
+pub fn php_root_version(php_root: &Path) -> Option<PhpVersion> {
+    let exe = php_root.join("php.exe");
+    if !exe.is_file() {
+        return None;
+    }
+    let out = crate::platform::command(&exe)
+        .args(["-d", "log_errors=0", "-n", "-v"])
+        .output()
+        .ok()?;
+    PhpVersion::from_php_v(&String::from_utf8_lossy(&out.stdout))
+}
+
+fn ext_has(php_root: &Path, dll: &str) -> bool {
+    php_root.join("ext").join(dll).is_file()
+}
+
+pub fn versions_allow_old_ext_copy(old: &PhpVersion, new: &PhpVersion) -> bool {
+    old.major == new.major && old.minor == new.minor
+}
+
+fn local_official_tree(work_root: &Path, ver: &PhpVersion) -> Option<PathBuf> {
+    let requested = ver.to_string();
+    if let Some(pin) = find_pinned(work_root, &requested) {
+        let dir = extracted_dir(work_root, &pin);
+        if dir.join("php.exe").is_file() {
+            return Some(dir);
+        }
+    }
+    None
+}
+
+pub fn plan_repair_source(
+    old_php: &Path,
+    new_php: &Path,
+    work_root: Option<&Path>,
+    dll: &str,
+) -> (ExtensionRepairSource, Option<String>) {
+    let old_ver = php_root_version(old_php);
+    let new_ver = php_root_version(new_php);
+    if ext_has(new_php, dll) {
+        return (ExtensionRepairSource::AlreadyPresent, None);
+    }
+    if ext_has(old_php, dll) {
+        if let (Some(o), Some(n)) = (&old_ver, &new_ver) {
+            if versions_allow_old_ext_copy(o, n) {
+                return (ExtensionRepairSource::OldPhp, None);
+            }
+            return (
+                ExtensionRepairSource::Unavailable,
+                Some(format!(
+                    "your old PHP is {o} but the new tree is {n}; extension DLLs can't be copied across lines"
+                )),
+            );
+        }
+        return (
+            ExtensionRepairSource::OldPhp,
+            Some("PHP version unknown; repair may refuse an incompatible copy".into()),
+        );
+    }
+    if let (Some(work), Some(ver)) = (work_root, new_ver.as_ref()) {
+        if let Some(tree) = local_official_tree(work, ver) {
+            if ext_has(&tree, dll) {
+                return (
+                    ExtensionRepairSource::WindowsPhpNet,
+                    Some(format!("cached build at {}", tree.display())),
+                );
+            }
+        }
+    }
+    if new_ver.is_some() {
+        return (
+            ExtensionRepairSource::WindowsPhpNet,
+            Some("download from windows.php.net when you repair".into()),
+        );
+    }
+    (
+        ExtensionRepairSource::Unavailable,
+        Some("couldn't read php.exe version in the new PHP folder".into()),
+    )
+}
+
 fn append_extension(content: &mut String, ini_value: &str) -> bool {
     let key = if ini_value.contains('\\') || ini_value.contains('/') {
         "zend_extension"
@@ -251,6 +354,25 @@ mod tests {
     use std::fs;
 
     #[test]
+    fn plan_repair_prefers_old_when_compatible() {
+        let dir = std::env::temp_dir().join(format!(
+            "xampp-ext-plan-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let old = dir.join("old");
+        let new = dir.join("new");
+        fs::create_dir_all(old.join("ext")).unwrap();
+        fs::create_dir_all(new.join("ext")).unwrap();
+        fs::write(old.join("ext/php_ldap.dll"), b"x").unwrap();
+        let (src, _) = plan_repair_source(&old, &new, None, "php_ldap.dll");
+        assert_eq!(src, ExtensionRepairSource::OldPhp);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn reconcile_flags_missing_and_available() {
         let dir = std::env::temp_dir().join(format!(
             "xampp-ext-reconcile-{}",
@@ -274,7 +396,7 @@ mod tests {
             "[PHP]\n;extension=curl\n",
         )
         .unwrap();
-        let report = reconcile(&old, &new, "test", true).unwrap();
+        let report = reconcile(&old, &new, "test", true, None).unwrap();
         assert_eq!(report.items.len(), 2);
         let curl = report.items.iter().find(|i| i.ini_value == "curl").unwrap();
         assert_eq!(curl.status, ExtensionStatus::AvailableToEnable);

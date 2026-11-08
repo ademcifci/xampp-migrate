@@ -165,6 +165,7 @@ pub fn run() {
             php_update_commands::php_finalize,
             php_update_commands::php_extension_reconcile,
             php_update_commands::php_extension_apply,
+            php_update_commands::php_extension_repair,
             recovery_copy_commands::recovery_copy_overview,
             recovery_copy_commands::recovery_copy_start,
             recovery_copy_commands::recovery_copy_export,

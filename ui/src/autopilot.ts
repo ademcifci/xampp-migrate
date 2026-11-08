@@ -7,7 +7,7 @@ import { invoke } from "./diagnostics";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { endOperation, reportAppError, tryBeginOperation } from "./operation-lock";
 import { openHttpUrl } from "./safe-open";
-import { applyExtensions, loadExtensionReconcile, renderExtensionPanel } from "./php-extensions";
+import { loadExtensionReconcile, renderExtensionPanel, repairExtensions } from "./php-extensions";
 
 export type AutopilotInputs = {
   work_root: string;
@@ -389,8 +389,18 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     const index = titles.findIndex((t) => t.title === message);
     if (index < 0 || index === currentTaskIndex) return;
     currentTaskIndex = index;
-    for (const rec of records ?? []) {
-      if (rec.status === "running") rec.status = "done";
+    // Progress titles fire when a task starts. The pause step stays
+    // `pending` while you try sites (not `running`), so mark every earlier
+    // task done when a later one starts — matches autopilot-run.json.
+    for (let i = 0; i < index; i++) {
+      const id = titles[i]?.id;
+      const earlier = records?.find((r) => r.task === id);
+      if (
+        earlier &&
+        (earlier.status === "running" || earlier.status === "pending")
+      ) {
+        earlier.status = "done";
+      }
     }
     const rec = records?.find((r) => r.task === titles[index].id);
     if (rec) {
@@ -795,6 +805,11 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
         error = String(e);
         run = await reloadRunAfterError();
       }
+      // Replace client-side progress guesses with the saved task states.
+      if (run?.id) {
+        const fresh = await invoke<AutopilotRun | null>("autopilot_get_run");
+        if (fresh) run = fresh;
+      }
       if (!error && run && (run.state === "paused_for_tests" || run.state === "ready_for_review")) {
         showPage("results");
         return;
@@ -1036,9 +1051,18 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     renderExtensionPanel($("ap-finish-extensions"), report, {
       readOnly: false,
       applyPathExpected: i.production_root,
-      onApply: async (selections, typed) => {
-        await applyExtensions(typed, selections);
+      oldPhpRoot: phpSubdir(i.rollback_root),
+      newPhpRoot: phpSubdir(i.production_root),
+      onApply: async (selections, typed, allowLineDownload) => {
+        const result = await repairExtensions(
+          typed,
+          phpSubdir(i.rollback_root),
+          phpSubdir(i.production_root),
+          selections,
+          allowLineDownload,
+        );
         await refreshFinishExtensions();
+        return result;
       },
     });
   }

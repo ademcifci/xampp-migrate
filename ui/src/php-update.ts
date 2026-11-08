@@ -5,7 +5,7 @@
 import { invoke } from "./diagnostics";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { endOperation, reportAppError, tryBeginOperation } from "./operation-lock";
-import { applyExtensions, loadExtensionReconcile, renderExtensionPanel } from "./php-extensions";
+import { loadExtensionReconcile, renderExtensionPanel, repairExtensions } from "./php-extensions";
 
 type FindingLevel = "blocker" | "warning" | "info";
 type Finding = { level: FindingLevel; message: string };
@@ -917,9 +917,18 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
         renderExtensionPanel(extHost, report, {
           readOnly: false,
           applyPathExpected: j.xampp_root,
-          onApply: async (selections, typed) => {
-            await applyExtensions(typed, selections);
+          oldPhpRoot: j.previous_dir,
+          newPhpRoot: `${j.xampp_root.replace(/[\\/]+$/, "")}\\php`,
+          onApply: async (selections, typed, allowLineDownload) => {
+            const result = await repairExtensions(
+              typed,
+              j.previous_dir,
+              `${j.xampp_root.replace(/[\\/]+$/, "")}\\php`,
+              selections,
+              allowLineDownload,
+            );
             showFinish(false);
+            return result;
           },
         });
       })();

@@ -262,6 +262,33 @@ pub struct PhpPinReport {
 /// Downloads the build `requested` names, checks it against both published
 /// SHA-256 sources, and records the pin when `approve` is set. The download
 /// is kept, so `download_and_extract` doesn't fetch it again.
+/// Builds a verified `PhpRelease` for `requested` without recording a pin.
+pub fn release_from_build(build: &AvailablePhpBuild) -> PhpRelease {
+    PhpRelease {
+        version: build.version.clone(),
+        build: build.build.clone(),
+        zip_name: build.zip_name.clone(),
+        download_urls: official_download_urls(&build.zip_name).to_vec(),
+        expected_sha256: build.published_sha256.clone(),
+        zip_size_bytes: None,
+    }
+}
+
+/// Resolves `requested`, checks published hashes, and returns a release
+/// descriptor (no download).
+pub fn fetch_verified_release(work_root: &Path, requested: &str) -> Result<PhpRelease> {
+    let _operation = crate::work_root_guard::assert_independent_work_root_access(
+        work_root,
+        "fetch a PHP release",
+    )?;
+    let available = fetch_available_builds()?;
+    let build = select_build(&available, requested)?.clone();
+    refuse_unsupported_line(&build, work_root, chrono::Local::now().date_naive())?;
+    let sums = parse_sha256sum(&http_get_text(SHA256SUM_URL)?);
+    check_published_hashes_agree(&build, &sums)?;
+    Ok(release_from_build(&build))
+}
+
 pub fn pin_php_release(work_root: &Path, requested: &str, approve: bool) -> Result<PhpPinReport> {
     let _operation = crate::work_root_guard::assert_independent_work_root_access(
         work_root,
@@ -273,14 +300,7 @@ pub fn pin_php_release(work_root: &Path, requested: &str, approve: bool) -> Resu
     let sums = parse_sha256sum(&http_get_text(SHA256SUM_URL)?);
     check_published_hashes_agree(&build, &sums)?;
 
-    let release = PhpRelease {
-        version: build.version.clone(),
-        build: build.build.clone(),
-        zip_name: build.zip_name.clone(),
-        download_urls: official_download_urls(&build.zip_name).to_vec(),
-        expected_sha256: build.published_sha256.clone(),
-        zip_size_bytes: None,
-    };
+    let release = release_from_build(&build);
     let archive_path = ensure_archive(work_root, &release)?;
     let archive_bytes = std::fs::metadata(&archive_path)?.len();
     if approve {
