@@ -474,20 +474,31 @@ pub(crate) fn retry_io_value<T>(
 
 /// `remove_file`, waiting out antivirus or the indexer holding the file.
 pub fn remove_file_with_retry(path: &Path, timeout: Duration) -> Result<()> {
-    retry_while_locked(timeout, || std::fs::remove_file(path))
+    retry_io(timeout, || std::fs::remove_file(path)).map_err(|e| still_in_use(path, timeout, e))
 }
 
 /// `fs::copy`, waiting out antivirus or the indexer holding either file.
 pub fn copy_with_retry(from: &Path, to: &Path, timeout: Duration) -> Result<()> {
-    retry_while_locked(timeout, || std::fs::copy(from, to).map(|_| ()))
+    retry_io(timeout, || std::fs::copy(from, to).map(|_| ()))
+        .map_err(|e| still_in_use(from, timeout, e))
+}
+
+/// `remove_dir_all`, waiting out antivirus or the indexer holding a file
+/// inside it. A freshly-downloaded-and-extracted staging tree is exactly
+/// what a scanner opens right after it's written (AP-stage access-denied).
+pub fn remove_dir_all_with_retry(path: &Path, timeout: Duration) -> Result<()> {
+    retry_io(timeout, || std::fs::remove_dir_all(path)).map_err(|e| still_in_use(path, timeout, e))
+}
+
+/// `create_dir_all`, waiting out antivirus or the indexer holding the
+/// parent folder (e.g. mid-scan of a directory `remove_dir_all_with_retry`
+/// just cleared).
+pub fn create_dir_all_with_retry(path: &Path, timeout: Duration) -> Result<()> {
+    retry_io(timeout, || std::fs::create_dir_all(path)).map_err(|e| still_in_use(path, timeout, e))
 }
 
 /// How long a file step after a service stop waits for a scanner's handle.
 pub const FILE_LOCK_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 30 });
-
-fn retry_while_locked(timeout: Duration, op: impl FnMut() -> std::io::Result<()>) -> Result<()> {
-    Ok(retry_io(timeout, op)?)
-}
 
 fn retry_io(timeout: Duration, mut op: impl FnMut() -> std::io::Result<()>) -> std::io::Result<()> {
     let start = Instant::now();

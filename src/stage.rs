@@ -210,12 +210,23 @@ fn replace_stage(
     check_stage_capacity(free_space(stage_parent), declared + STAGE_MARGIN)?;
     // Do not discard usable staged output until its replacement archive,
     // prerequisite backup and room to extract have all been verified.
+    // Retried: a staging tree from an earlier attempt is exactly what
+    // antivirus or an indexer scans right after it's written, and a bare
+    // `remove_dir_all`/`create_dir_all` here previously failed instantly
+    // with no detail and no retry, immediately after the archive SHA256
+    // check (the "Download, verify, and extract" access-denied reports).
     for path in [stage_parent, iso_backup] {
         if path.exists() {
-            std::fs::remove_dir_all(path)?;
+            crate::component_swap::remove_dir_all_with_retry(
+                path,
+                crate::component_swap::FILE_LOCK_TIMEOUT,
+            )?;
         }
     }
-    std::fs::create_dir_all(stage_parent)?;
+    crate::component_swap::create_dir_all_with_retry(
+        stage_parent,
+        crate::component_swap::FILE_LOCK_TIMEOUT,
+    )?;
     if let Err(e) = extract_zip(archive, stage_parent) {
         // This run created stage_parent (it was absent or removed above),
         // so a partial extraction is ours to clean up rather than leaving
@@ -300,11 +311,11 @@ fn archive_locked_hint(path: &Path, e: std::io::Error) -> MigrateError {
         // visible job log to go on. The diagnostics event above has the same
         // detail, but it's a separate file an operator reporting a failure
         // easily won't think to attach.
-        return MigrateError::Other(format!("could not read {} ({detail})", path.display()));
+        return MigrateError::Other(format!("could not access {} ({detail})", path.display()));
     }
     MigrateError::Other(format!(
-        "could not read {} ({detail}). Antivirus or an indexer may still have the freshly \
-         downloaded archive open; wait a few seconds and resume",
+        "could not access {} ({detail}). Antivirus or an indexer may still have the freshly \
+         downloaded/extracted file open; wait a few seconds and resume",
         path.display()
     ))
 }
@@ -379,7 +390,11 @@ fn check_zip_safety_limits(entry_count: usize, total_uncompressed: u64) -> Resul
 }
 
 pub(crate) fn extract_zip(archive: &Path, dest: &Path) -> Result<()> {
-    let file = File::open(archive).map_err(MigrateError::from)?;
+    let file = crate::component_swap::retry_io_value(
+        crate::component_swap::FILE_LOCK_TIMEOUT,
+        || File::open(archive),
+    )
+    .map_err(|e| archive_locked_hint(archive, e))?;
     let mut zip = zip::ZipArchive::new(file).map_err(|e| MigrateError::Other(e.to_string()))?;
     declared_totals(&mut zip)?;
 
@@ -414,12 +429,22 @@ pub(crate) fn extract_zip(archive: &Path, dest: &Path) -> Result<()> {
             )));
         }
         if entry.is_dir() {
-            std::fs::create_dir_all(&out)?;
+            crate::component_swap::create_dir_all_with_retry(
+                &out,
+                crate::component_swap::FILE_LOCK_TIMEOUT,
+            )?;
         } else {
             if let Some(parent) = out.parent() {
-                std::fs::create_dir_all(parent)?;
+                crate::component_swap::create_dir_all_with_retry(
+                    parent,
+                    crate::component_swap::FILE_LOCK_TIMEOUT,
+                )?;
             }
-            let mut outfile = File::create(&out).map_err(MigrateError::from)?;
+            let mut outfile = crate::component_swap::retry_io_value(
+                crate::component_swap::FILE_LOCK_TIMEOUT,
+                || File::create(&out),
+            )
+            .map_err(|e| archive_locked_hint(&out, e))?;
             copy(&mut entry, &mut outfile).map_err(MigrateError::from)?;
         }
     }

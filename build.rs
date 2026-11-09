@@ -28,6 +28,9 @@ fn main() {
         sha,
         if dirty { "-dirty" } else { "" }
     );
-    println!("cargo:rerun-if-changed=../.git/HEAD");
-    println!("cargo:rerun-if-changed=.git/HEAD");
+    // Deliberately no `cargo:rerun-if-changed`: this must rerun on every
+    // build. `.git/HEAD` only changes on a branch switch, not a same-branch
+    // commit (that updates `.git/refs/heads/<branch>` instead) — watching
+    // only HEAD let this script go stale after its first run, silently
+    // embedding the commit from that first build in every build after it.
 }
