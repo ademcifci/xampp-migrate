@@ -110,9 +110,28 @@ pub fn run_isolate(
         }
     }
 
-    patch_httpd_conf(&stage.join("apache\\conf\\httpd.conf"), &stage)?;
+    let httpd_conf = stage.join("apache\\conf\\httpd.conf");
+    patch_httpd_conf(&httpd_conf, &stage)?;
     patch_my_ini(&stage.join("mysql\\bin\\my.ini"))?;
     isolate_phpmyadmin(&stage, &backup_dir)?;
+
+    // Belt-and-suspenders: the generic root rewrite above should already
+    // have moved `DocumentRoot` inside the stage, but a vendor build whose
+    // default value this tool doesn't recognize would otherwise surface as
+    // a confusing "outside the stage" smoke-test failure minutes later,
+    // after the site copy and DB import already ran. Catch it here instead,
+    // while it's still cheap to fail loudly.
+    let doc_root = crate::apache_smoke::document_root_from_httpd(&httpd_conf, &stage);
+    if !crate::apache_smoke::document_root_inside_stage(&doc_root, &stage) {
+        return Err(MigrateError::GateBlocked(format!(
+            "isolation left DocumentRoot ({}) outside the staged tree ({}); the vendor httpd.conf may use \
+             a path this tool doesn't recognize. Edit DocumentRoot (and its matching <Directory> block) in {} \
+             to point inside the staged tree, then resume.",
+            doc_root.display(),
+            stage.display(),
+            httpd_conf.display()
+        )));
+    }
 
     crate::jobs::report_progress("Aligning PHP DLL preloads for the test Apache");
     let preloads = crate::apache_php_preload::apply(&stage)?;

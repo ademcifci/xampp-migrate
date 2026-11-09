@@ -55,25 +55,34 @@ fn spawn_staged_apache(httpd: &Path, apache_dir: &Path, conf: &Path) -> Result<C
 
 /// `DocumentRoot` from the staged `httpd.conf`, or `stage/htdocs` when unset.
 /// Accepts quoted or unquoted values; a relative value is resolved against
-/// the Apache folder (`ServerRoot` in XAMPP's layout).
+/// the Apache folder (`ServerRoot` in XAMPP's layout). A value that starts
+/// with Apache's `${SRVROOT}` macro (some vendor builds use it instead of a
+/// literal path) is expanded against the Apache folder too, rather than
+/// read as literal text containing a `$` — which would never equal a known
+/// root and would silently defeat the isolation check below.
 pub fn document_root_from_httpd(httpd_conf: &Path, stage: &Path) -> PathBuf {
     let text = std::fs::read_to_string(httpd_conf).unwrap_or_default();
     let re = Regex::new(r#"(?m)^\s*DocumentRoot\s+(?:"([^"]+)"|(\S+))"#).unwrap();
     let Some(m) = re.captures(&text) else {
         return stage.join("htdocs");
     };
-    let value = PathBuf::from(m.get(1).or_else(|| m.get(2)).unwrap().as_str());
+    let raw = m.get(1).or_else(|| m.get(2)).unwrap().as_str();
+    let apache_dir = stage.join("apache");
+    if let Some(rest) = raw.strip_prefix("${SRVROOT}") {
+        return apache_dir.join(rest.trim_start_matches(['/', '\\']));
+    }
+    let value = PathBuf::from(raw);
     if value.is_absolute() {
         value
     } else {
-        stage.join("apache").join(value)
+        apache_dir.join(value)
     }
 }
 
 /// True if `doc_root` is inside the staged XAMPP tree. A `DocumentRoot`
 /// outside it (a custom one that `isolate` didn't rewrite) may be a real
 /// production folder, so the smoke test must not write there.
-fn document_root_inside_stage(doc_root: &Path, stage: &Path) -> bool {
+pub(crate) fn document_root_inside_stage(doc_root: &Path, stage: &Path) -> bool {
     match (
         crate::safety_io::normalized(doc_root),
         crate::safety_io::normalized(stage),
@@ -355,6 +364,24 @@ mod tests {
             std::fs::write(&conf, line).unwrap();
             assert_eq!(document_root_from_httpd(&conf, &stage), expected, "{line}");
         }
+        let _ = std::fs::remove_dir_all(&work);
+    }
+
+    #[test]
+    fn document_root_resolves_the_srvroot_macro() {
+        let work = temp_work("srvroot");
+        let stage = work.join("stage");
+        let conf = work.join("httpd.conf");
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::write(&conf, "DocumentRoot \"${SRVROOT}/htdocs\"").unwrap();
+        assert_eq!(
+            document_root_from_httpd(&conf, &stage),
+            stage.join("apache").join("htdocs"),
+        );
+        assert!(document_root_inside_stage(
+            &document_root_from_httpd(&conf, &stage),
+            &stage,
+        ));
         let _ = std::fs::remove_dir_all(&work);
     }
 

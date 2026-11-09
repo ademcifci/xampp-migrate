@@ -104,7 +104,7 @@ pub fn backup_still_verified(backup_dir: &Path, allow_partial: bool) -> bool {
                     _ => return false,
                 }
             }
-            if cache.summary.contains("VERIFICATION FAILED") {
+            if cache.summary.contains("VERIFICATION FAILED") && !allow_partial {
                 return false;
             }
             return cache.integrity_ok
