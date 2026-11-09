@@ -43,6 +43,24 @@ npm run tauri:dev                 # development
 
 `release-hashes.json` at the repo root lists the SHA-256 of each file in `release\` for that version (updated by `build-gui-release.ps1`; commit it with release builds).
 
+### Release build procedure (required)
+
+Building the GUI, CLI, MSI and NSIS installer via different commands, or with different `CARGO_TARGET_DIR` values, has produced a published NSIS installer that doesn't match the tested/portable binary — Windows then flags it as a virus on first run on a clean machine, even though the source hasn't changed. Always build an installable release this way:
+
+1. Work from the repo root (`xampp-migrate`).
+2. Set `$env:CARGO_TARGET_DIR` to `<repo>\target` before building. Never copy installers from `cursor-sandbox-cache` or any other `CARGO_TARGET_DIR`.
+3. Run **only**: `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-gui-release.ps1`
+4. Do **not** pass `-SkipTests` for a build you intend to ship.
+5. Do **not** run `npm run tauri:build` on its own and then copy the NSIS/MSI from a different `target\` than the portable exe — `build-gui-release.ps1` builds all four artifacts from one `target\` in one pass; nothing else should.
+6. If `check.ps1` fails on Playwright, run `npx playwright install chromium`, then rerun the script.
+
+Before shipping, verify:
+
+- `release-hashes.json` at the repo root was updated by this run.
+- `SHA256(release\xampp-toolbox-gui-<ver>.exe)` equals `SHA256(target\release\xampp-toolbox-gui.exe)` — e.g. `Get-FileHash -Algorithm SHA256 release\xampp-toolbox-gui-<ver>.exe` vs `Get-FileHash -Algorithm SHA256 target\release\xampp-toolbox-gui.exe`.
+
+If a freshly built installer still gets flagged as a virus after following this procedure, don't assume it's just the baseline unsigned-binary noise described below — first rule out a stale build with `cargo clean --release` (same `CARGO_TARGET_DIR`) and rerun `scripts\build-gui-release.ps1` end to end.
+
 See [docs/GUI.md](docs/GUI.md).
 
 For operation failures, the app footer shows the persistent diagnostic log and

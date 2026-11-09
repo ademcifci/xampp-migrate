@@ -58,3 +58,6 @@ xampp-windows-*.zip
 
 # --- TypeScript ---
 *.tsbuildinfo
+
+# --- Agent worktrees: each has its own target\, never a release source ---
+/.claude/worktrees/
