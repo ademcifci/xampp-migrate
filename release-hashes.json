@@ -1,26 +1,26 @@
 {
-    "version":  "0.13.16",
-    "generated_utc":  "2026-11-09T12:25:51.5918841Z",
+    "version":  "0.13.17",
+    "generated_utc":  "2026-11-09T21:01:59.4858006Z",
     "artifacts":  [
                       {
-                          "name":  "xampp-toolbox-gui-0.13.16.exe",
-                          "sha256":  "144207F4C6D6E9EE0E88698751B04C2FADB62B951FBFAFFB1A2CC68EE030A92A",
-                          "size_bytes":  18388480
+                          "name":  "xampp-toolbox-gui-0.13.17.exe",
+                          "sha256":  "AAD09FFE4AB75EDB50ED47979B989FB5E867C7E755646F1E3E0DDE9E75346E71",
+                          "size_bytes":  18380800
                       },
                       {
-                          "name":  "XAMPP Toolbox_0.13.16_x64_en-US.msi",
-                          "sha256":  "30EFFFD797C33B0377AECC1C404A426C665901763D972C68F9D5CDABE53D4C9B",
+                          "name":  "XAMPP Toolbox_0.13.17_x64_en-US.msi",
+                          "sha256":  "D6A82AEFBA2754B5741AFB99C1BE2B39204A66B2719C9C913E21B494387B7B18",
                           "size_bytes":  6971392
                       },
                       {
-                          "name":  "XAMPP Toolbox_0.13.16_x64-setup.exe",
-                          "sha256":  "BEFDDC272E9F378600B016B3A8D9682D55E107CBDE40ABBF0240EC06BC99F3FF",
-                          "size_bytes":  4904649
+                          "name":  "XAMPP Toolbox_0.13.17_x64-setup.exe",
+                          "sha256":  "C32C3EF7E5FD01CF0A334BFADBC4BF36106C3DD82743DF83F199F09DE659D3C0",
+                          "size_bytes":  4902037
                       },
                       {
-                          "name":  "xampp-toolbox-0.13.16.exe",
-                          "sha256":  "E520D3BFADF6DF2933BE543F026E8F78AC7E9A6716B9F00F8990E47D5A700EEA",
-                          "size_bytes":  9300992
+                          "name":  "xampp-toolbox-0.13.17.exe",
+                          "sha256":  "5511DB6C7F5F6E300DA48D440BD747419548C7A7602400E2E137A8F70803F1A2",
+                          "size_bytes":  9301504
                       }
                   ]
 }
