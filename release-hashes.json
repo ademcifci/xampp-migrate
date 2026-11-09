@@ -1,25 +1,25 @@
 {
-    "version":  "0.13.15",
-    "generated_utc":  "2026-11-09T12:01:36.8231540Z",
+    "version":  "0.13.16",
+    "generated_utc":  "2026-11-09T12:25:51.5918841Z",
     "artifacts":  [
                       {
-                          "name":  "xampp-toolbox-gui-0.13.15.exe",
-                          "sha256":  "C20509AFD4EBB2689879CF1B19F62A9364980F034FCC8077F4D4B6EF6D691F1B",
-                          "size_bytes":  18389504
+                          "name":  "xampp-toolbox-gui-0.13.16.exe",
+                          "sha256":  "144207F4C6D6E9EE0E88698751B04C2FADB62B951FBFAFFB1A2CC68EE030A92A",
+                          "size_bytes":  18388480
                       },
                       {
-                          "name":  "XAMPP Toolbox_0.13.15_x64_en-US.msi",
-                          "sha256":  "AC236548B14DED62AD53CC0E936201E561E2F1D3FBC5D5D511CA1BE01163ADCA",
+                          "name":  "XAMPP Toolbox_0.13.16_x64_en-US.msi",
+                          "sha256":  "30EFFFD797C33B0377AECC1C404A426C665901763D972C68F9D5CDABE53D4C9B",
                           "size_bytes":  6971392
                       },
                       {
-                          "name":  "XAMPP Toolbox_0.13.15_x64-setup.exe",
-                          "sha256":  "35469555B7A06CEE5CC629049D0E360944B59B2118D861580847E02ACAC1ABD4",
-                          "size_bytes":  4903732
+                          "name":  "XAMPP Toolbox_0.13.16_x64-setup.exe",
+                          "sha256":  "BEFDDC272E9F378600B016B3A8D9682D55E107CBDE40ABBF0240EC06BC99F3FF",
+                          "size_bytes":  4904649
                       },
                       {
-                          "name":  "xampp-toolbox-0.13.15.exe",
-                          "sha256":  "B7418422140137848437A1A6E55F2146B2A37F82DF3DFC33C79CC9216CDCB813",
+                          "name":  "xampp-toolbox-0.13.16.exe",
+                          "sha256":  "E520D3BFADF6DF2933BE543F026E8F78AC7E9A6716B9F00F8990E47D5A700EEA",
                           "size_bytes":  9300992
                       }
                   ]

@@ -153,6 +153,7 @@ pub fn run_stage(opts: StageOptions) -> Result<StageReport> {
         &stage_parent,
         &iso_backup,
         &opts.work_root,
+        &release.version,
         crate::disk::free_space,
     )?;
 
@@ -195,6 +196,7 @@ fn replace_stage(
     stage_parent: &Path,
     iso_backup: &Path,
     work_root: &Path,
+    staged_version: &str,
     free_space: impl Fn(&Path) -> Option<u64>,
 ) -> Result<()> {
     for path in [stage_parent, iso_backup] {
@@ -208,6 +210,14 @@ fn replace_stage(
     }
     let (_, declared) = zip_declared_totals(archive)?;
     check_stage_capacity(free_space(stage_parent), declared + STAGE_MARGIN)?;
+    // A test instance left running against the staged tree we're about to
+    // replace (e.g. a prior attempt that paused for manual testing and was
+    // then abandoned/resumed rather than cleanly finished) holds files open
+    // under it, which turned a plain remove_dir_all into an inexplicable,
+    // un-actionable access-denied. Stop it first; both are no-ops if
+    // nothing is tracked as running.
+    crate::apache_smoke::stop_test_apache(work_root)?;
+    crate::test_db::stop_test_database(work_root, staged_version)?;
     // Do not discard usable staged output until its replacement archive,
     // prerequisite backup and room to extract have all been verified.
     // Retried: a staging tree from an earlier attempt is exactly what
@@ -542,9 +552,10 @@ mod tests {
         let needed = 4096 + STAGE_MARGIN;
 
         for free in [None, Some(needed - 1)] {
-            let refused = replace_stage(&archive, &stage_parent, &iso_backup, &work, |_| free)
-                .unwrap_err()
-                .to_string();
+            let refused =
+                replace_stage(&archive, &stage_parent, &iso_backup, &work, "8.2.0", |_| free)
+                    .unwrap_err()
+                    .to_string();
             assert!(refused.contains("nothing was removed"), "{refused}");
             assert_eq!(
                 std::fs::read(stage_parent.join("xampp/php/php.exe")).unwrap(),
@@ -553,7 +564,7 @@ mod tests {
             );
         }
 
-        replace_stage(&archive, &stage_parent, &iso_backup, &work, |_| {
+        replace_stage(&archive, &stage_parent, &iso_backup, &work, "8.2.0", |_| {
             Some(needed)
         })
         .unwrap();
