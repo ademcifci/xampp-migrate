@@ -88,6 +88,8 @@ You don't need to restore the quarantined file; the next build recreates it.
 
 `scripts\build-gui-release.ps1` runs `scripts\check.ps1 -IncludeUiSmoke` before building. The NSIS installer installs for all users (Program Files), so the app it relaunches as administrator can't be replaced by a standard user.
 
+**Prefer the MSI over the NSIS installer when recommending a download.** Confirmed 2026-11-09: a correctly-built, hash-verified `XAMPP Toolbox_<ver>_x64-setup.exe` (NSIS) was quarantined by Windows Defender's real-time protection as `Behavior:Win32/DefenseEvasion.A!ml` (a behavioral ML classifier, category "Suspicious Behaviour") on a clean Windows 11 VM running only Defender. The `XAMPP Toolbox_<ver>_x64_en-US.msi` built in the same pass, from the same source, installed clean on the same VM. The app's own code was checked for anything resembling evasion (process injection, ACL tampering, debugger detection) and has none — the only process-handle code (`owned_process.rs`, `cutover_wizard/lock.rs`) does read-only `PROCESS_QUERY_LIMITED_INFORMATION` queries. The working theory is that this is a known, NSIS-specific false-positive pattern: malware commonly uses NSIS's self-extracting-stub-plus-bundled-plugin-DLL structure (which Tauri's NSIS bundling also uses, for its elevation/uninstall helper DLLs) for the same reasons legitimate installers do, and Defender's ML has learned to flag that *structure*, independent of payload. Both installers are still built and published (NSIS has a nicer one-click UX for who it doesn't flag for), but point people at the MSI first, and reach for the MSI yourself whenever testing or confirming a release is clean.
+
 ## Install (local)
 
 ```powershell

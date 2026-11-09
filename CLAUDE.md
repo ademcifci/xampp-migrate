@@ -31,3 +31,17 @@ this procedure, don't assume it's the baseline unsigned-binary AV noise
 (documented in README.md) — first rule out a stale build with
 `cargo clean --release` (same `CARGO_TARGET_DIR`), then rerun
 `scripts\build-gui-release.ps1` end to end before investigating further.
+
+## Recommending or testing an install
+
+Prefer the **MSI** (`XAMPP Toolbox_<ver>_x64_en-US.msi`) over the **NSIS**
+`_setup.exe` when telling someone which file to run, and when verifying a
+release is clean yourself. Confirmed 2026-11-09: a correctly-built,
+hash-matched NSIS installer was quarantined by Windows Defender as
+`Behavior:Win32/DefenseEvasion.A!ml` on a clean VM; the MSI from the same
+build, same source, installed clean on the same VM. See
+[README.md § Antivirus false positives](README.md#antivirus-false-positives)
+for the full writeup — this is believed to be a false positive tied to the
+NSIS self-extracting-stub format itself, not this app's code, so don't
+re-investigate it as an app bug without new evidence (e.g. the MSI also
+getting flagged, which hasn't happened).
