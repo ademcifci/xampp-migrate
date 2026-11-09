@@ -442,7 +442,15 @@ pub(crate) fn is_lock_error(e: &std::io::Error) -> bool {
     matches!(
         e.kind(),
         std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::WouldBlock
-    ) || (cfg!(windows) && matches!(e.raw_os_error(), Some(32) | Some(33)))
+    ) || (cfg!(windows)
+        && matches!(
+            e.raw_os_error(),
+            // ERROR_ACCESS_DENIED (5, checked directly rather than only via
+            // `.kind()` — an antivirus minifilter can hand back this code
+            // from `kind() == Other` in some environments), ERROR_SHARING_VIOLATION
+            // (32), ERROR_LOCK_VIOLATION (33).
+            Some(5) | Some(32) | Some(33)
+        ))
 }
 
 /// Like `retry_io`, but for operations that hand back a value, such as

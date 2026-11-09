@@ -285,23 +285,26 @@ fn read_header(path: &Path, len: usize) -> std::io::Result<Vec<u8>> {
 /// point, cloud placeholder) so a repeat failure is diagnosable from the
 /// session log alone, without reproducing it live.
 fn archive_locked_hint(path: &Path, e: std::io::Error) -> MigrateError {
-    crate::diagnostics::record(
-        "archive_access_denied",
-        "stage",
-        &format!(
-            "path={} raw_os_error={:?} kind={:?} {} err={e}",
-            path.display(),
-            e.raw_os_error(),
-            e.kind(),
-            describe_file_attrs(path),
-        ),
+    let detail = format!(
+        "path={} raw_os_error={:?} kind={:?} {} err={e}",
+        path.display(),
+        e.raw_os_error(),
+        e.kind(),
+        describe_file_attrs(path),
     );
+    crate::diagnostics::record("archive_access_denied", "stage", &detail);
     if !crate::component_swap::is_lock_error(&e) {
-        return e.into();
+        // Still surface the detail even when it isn't recognized as a lock
+        // error: that's exactly the gap that previously hid what kind/raw_os_error
+        // this failure actually was, with nothing but "err=<os text>" in the
+        // visible job log to go on. The diagnostics event above has the same
+        // detail, but it's a separate file an operator reporting a failure
+        // easily won't think to attach.
+        return MigrateError::Other(format!("could not read {} ({detail})", path.display()));
     }
     MigrateError::Other(format!(
-        "could not read {} ({e}). Antivirus or an indexer may still have the freshly downloaded \
-         archive open; wait a few seconds and resume",
+        "could not read {} ({detail}). Antivirus or an indexer may still have the freshly \
+         downloaded archive open; wait a few seconds and resume",
         path.display()
     ))
 }
