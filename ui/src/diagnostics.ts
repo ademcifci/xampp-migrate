@@ -3,6 +3,8 @@ import { openHttpUrl } from "./safe-open";
 
 type LogStatus = { path: string; error: string | null };
 
+type AppVersion = { version: string; commit: string };
+
 type UpdateCheck = { current: string; latest: string; newer_available: boolean; release_url: string | null };
 
 type WorkRootLockRow = {
@@ -197,7 +199,19 @@ function initUpdateCheck() {
   });
 }
 
+async function showAppVersion() {
+  const label = document.getElementById("app-version-status");
+  if (!label) return;
+  try {
+    const { version, commit } = await rawInvoke<AppVersion>("app_version");
+    label.textContent = `XAMPP Toolbox v${version} (${commit})`;
+  } catch {
+    // Non-essential; leave the line blank rather than alarm about it.
+  }
+}
+
 export function initDiagnostics() {
+  void showAppVersion();
   initUpdateCheck();
   document.getElementById("open-diagnostic-logs")?.addEventListener("click", async () => {
     try { await invoke("open_diagnostic_folder"); }

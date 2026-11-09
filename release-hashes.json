@@ -1,25 +1,25 @@
 {
-    "version":  "0.13.12",
-    "generated_utc":  "2026-11-09T10:07:56.5163313Z",
+    "version":  "0.13.14",
+    "generated_utc":  "2026-11-09T11:08:34.8291301Z",
     "artifacts":  [
                       {
-                          "name":  "xampp-toolbox-gui-0.13.12.exe",
-                          "sha256":  "C0960B9A3449355602046A52CC6558AA4521C21B074B8019D8BE1BB13D56AD45",
-                          "size_bytes":  18383360
+                          "name":  "xampp-toolbox-gui-0.13.14.exe",
+                          "sha256":  "927907BCEA5A7A274106E912CFAA41E32333A892A1CD9F96EC984FAA913EB78D",
+                          "size_bytes":  18375680
                       },
                       {
-                          "name":  "XAMPP Toolbox_0.13.12_x64_en-US.msi",
-                          "sha256":  "D1BF9387E764EFCB98C0631A8E207D1E89EDA73C7FC5244FDABDC41916E31EDD",
-                          "size_bytes":  6967296
+                          "name":  "XAMPP Toolbox_0.13.14_x64_en-US.msi",
+                          "sha256":  "06BAEEBD7B8EDEA2CC44E1E514BF6C1F7F61949E832049D2FAD460B7311AEB6F",
+                          "size_bytes":  6971392
                       },
                       {
-                          "name":  "XAMPP Toolbox_0.13.12_x64-setup.exe",
-                          "sha256":  "E1EAE7EAF920E916503DABAF263F0E4739DAB7C5EC81DABE871378395E88D844",
-                          "size_bytes":  4901083
+                          "name":  "XAMPP Toolbox_0.13.14_x64-setup.exe",
+                          "sha256":  "2D78E023AC00D5BEE2D57DA6697BDF7138FE894E5A3F3837A6EEF1C3B8C0A5FE",
+                          "size_bytes":  4900888
                       },
                       {
-                          "name":  "xampp-toolbox-0.13.12.exe",
-                          "sha256":  "67983C1501604B01F18153FF6C56D1C71CBA036B046D6B4B9C9D41D575E4D554",
+                          "name":  "xampp-toolbox-0.13.14.exe",
+                          "sha256":  "4BC001D3EA9729DC77E72537BBD4A6AA00964400469514813FC3659E3A9B9DB4",
                           "size_bytes":  9297920
                       }
                   ]

@@ -2,6 +2,20 @@ use tauri::AppHandle;
 use tauri_plugin_opener::OpenerExt;
 use xampp_toolbox::diagnostics;
 
+#[derive(serde::Serialize)]
+pub struct AppVersion {
+    pub version: String,
+    pub commit: String,
+}
+
+#[tauri::command]
+pub fn app_version() -> AppVersion {
+    AppVersion {
+        version: diagnostics::build_version().to_string(),
+        commit: diagnostics::build_commit().to_string(),
+    }
+}
+
 #[tauri::command]
 pub fn diagnostic_status() -> Option<diagnostics::Status> {
     diagnostics::status()

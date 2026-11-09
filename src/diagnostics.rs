@@ -96,8 +96,9 @@ fn open_session_log(work: &Path, application: &str, record_startup: bool) {
             "startup",
             application,
             &format!(
-                "version={} os={} arch={} work={}",
+                "version={} commit={} os={} arch={} work={}",
                 env!("CARGO_PKG_VERSION"),
+                env!("XAMPP_TOOLBOX_GIT_SHA"),
                 std::env::consts::OS,
                 std::env::consts::ARCH,
                 work.display()
@@ -209,6 +210,18 @@ impl Logger {
         })();
         self.error = result.err().map(|e| e.to_string());
     }
+}
+
+/// The build's own version/commit, for anything that wants to show "what am
+/// I actually running" without re-deriving it — the UI's footer, in
+/// particular, since a bare version number can't tell two builds that
+/// happen to share one apart (see the `startup` log line above).
+pub fn build_version() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}
+
+pub fn build_commit() -> &'static str {
+    env!("XAMPP_TOOLBOX_GIT_SHA")
 }
 
 pub fn init(work: &Path, application: &str) -> Status {

@@ -60,6 +60,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            diagnostic_commands::app_version,
             diagnostic_commands::diagnostic_status,
             diagnostic_commands::diagnostic_event,
             diagnostic_commands::open_diagnostic_folder,
