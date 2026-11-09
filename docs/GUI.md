@@ -34,9 +34,22 @@ On launch the app asks which mode to use. If an automatic upgrade is already und
 
 ## Production installer
 
+Don't run `npm run tauri:build` on its own for anything you intend to ship — a
+build made that way, or copied from a different `CARGO_TARGET_DIR`/worktree
+than the published artifacts, has produced an NSIS installer that didn't
+match the tested binary and got flagged as a virus on a clean machine. Always
+build a release via, from the repo root:
+
 ```powershell
-npm run tauri:build
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-gui-release.ps1
 ```
+
+See [README.md § Release build procedure](../README.md#release-build-procedure-required)
+for the full required steps and verification checks; `build-gui-release.ps1`
+runs the full test gate, calls `npm run tauri:build` itself from a single
+`target\`, and now also refuses to run from an agent worktree and verifies
+the copied artifacts match what was just built before writing
+`release-hashes.json`.
 
 Artifacts:
 

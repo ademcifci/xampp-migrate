@@ -11,6 +11,11 @@ param(
 
 $ErrorActionPreference = "Stop"
 $root = Resolve-Path "$PSScriptRoot\.."
+if ($root.Path -match '\.claude[\\/]worktrees[\\/]') {
+    throw "Refusing to build a release from an agent worktree ($($root.Path)). " +
+        "Run this from the main repo checkout so target\ and release\ match the " +
+        "copy that gets published. See CLAUDE.md."
+}
 $target = Join-Path $root "target"
 $env:CARGO_TARGET_DIR = $target
 $hashesFile = Join-Path $root "release-hashes.json"
@@ -37,8 +42,20 @@ try {
     $gui = Join-Path $rel "xampp-toolbox-gui.exe"
     $guiVer = Join-Path $OutDir "xampp-toolbox-gui-$ver.exe"
     Copy-Item -LiteralPath $gui -Destination $guiVer -Force
+    $cli = Join-Path $rel "xampp-toolbox.exe"
     $cliVer = Join-Path $OutDir "xampp-toolbox-$ver.exe"
-    Copy-Item -LiteralPath (Join-Path $rel "xampp-toolbox.exe") -Destination $cliVer -Force
+    Copy-Item -LiteralPath $cli -Destination $cliVer -Force
+
+    # Catch a mismatched/stale copy before it ships: the file in release\
+    # must be byte-for-byte what this run just compiled into target\release.
+    foreach ($pair in @(@($gui, $guiVer), @($cli, $cliVer))) {
+        $srcHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $pair[0]).Hash
+        $dstHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $pair[1]).Hash
+        if ($srcHash -ne $dstHash) {
+            throw "published $($pair[1]) does not match the build it was just copied from " +
+                "($($pair[0])) - refusing to write release-hashes.json"
+        }
+    }
 
     $msi = Get-ChildItem (Join-Path $rel "bundle\msi") -Filter "XAMPP Toolbox_${ver}_*.msi" | Select-Object -First 1
     $nsis = Get-ChildItem (Join-Path $rel "bundle\nsis") -Filter "XAMPP Toolbox_${ver}_*.exe" | Select-Object -First 1
