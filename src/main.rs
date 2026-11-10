@@ -11,12 +11,14 @@ use xampp_toolbox::backup::{
 };
 use xampp_toolbox::config_pack::{build_config_package, ConfigPackageOptions};
 use xampp_toolbox::cutover::{
-    build_plan, execute_cutover, run_backup_services, run_gates, CutoverOptions,
+    build_plan, execute_cutover, list_production_service_registrations, run_backup_services,
+    run_gates, CutoverOptions,
 };
 use xampp_toolbox::cutover_wizard::{
-    ensure_session, list_step_descriptions, parse_step_id, production_reads_allowed,
-    production_writes_allowed, run_step_with_options, start_session, write_default_profile,
-    RunStepOptions, WizardContext,
+    confirm_service_registrations, ensure_session, list_step_descriptions, parse_step_id,
+    production_reads_allowed, production_writes_allowed, repair_candidates, run_step_with_options,
+    stage_corrupt_db_actions, start_session, write_default_profile, CorruptDbAction,
+    CorruptDbActionEntry, RunStepOptions, WizardContext,
 };
 use xampp_toolbox::discover::{discover, is_probable_xampp, COMMON_ROOTS};
 use xampp_toolbox::isolate::{run_isolate, run_validate};
@@ -808,6 +810,36 @@ enum WizardCommands {
     },
     /// Acknowledge a weak HTTP health baseline so Promote can proceed (DB-only regressions).
     AcknowledgeWeakBaseline,
+    /// List databases from the latest backup's verify report that failed
+    /// with the mysqldump 1932 corruption signature (read-only).
+    CorruptDbCandidates,
+    /// Stage repair/exclude/leave-failing choices for `cutover wizard run
+    /// --step handle_corrupt_databases --force-step` to act on. Each name
+    /// must also appear in `corrupt-db-candidates`; anything else is
+    /// ignored by the step itself, not by this command.
+    StageCorruptDbActions {
+        /// Database to attempt `mariadb-check`/`mysqlcheck --auto-repair` on.
+        #[arg(long)]
+        repair: Vec<String>,
+        /// Database to leave out of the backup with an explicit, confirmed
+        /// exclusion. The live upgrade still touches it; if the upgrade
+        /// damages it further, there is no backup to recover it from.
+        #[arg(long)]
+        exclude: Vec<String>,
+        /// Database to leave as an ordinary backup-verify failure for now.
+        #[arg(long)]
+        leave_failing: Vec<String>,
+    },
+    /// List Windows service registrations whose path references the
+    /// session's production root (read-only).
+    ServiceRegistrations,
+    /// Confirm which listed service registrations are expected, ahead of
+    /// `cutover wizard run --step review_service_registrations`.
+    ConfirmServiceRegistrations {
+        /// Service name to mark expected. Repeat for more than one.
+        #[arg(long)]
+        confirmed: Vec<String>,
+    },
     /// Show autopilot/wizard lock files under work_root
     LockStatus,
     /// Remove stale work-root lock files (dead PID or invalid contents only)
@@ -1346,6 +1378,46 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                                         anyhow::anyhow!("no session; run cutover wizard start")
                                     })?;
                             println!("{}", serde_json::to_string_pretty(&session)?);
+                        }
+                        WizardCommands::CorruptDbCandidates => {
+                            let session = ensure_session(&work_root)?;
+                            let candidates = repair_candidates(&session)?;
+                            println!("{}", serde_json::to_string_pretty(&candidates)?);
+                        }
+                        WizardCommands::StageCorruptDbActions {
+                            repair,
+                            exclude,
+                            leave_failing,
+                        } => {
+                            let mut session = ensure_session(&work_root)?;
+                            let actions = repair
+                                .into_iter()
+                                .map(|name| CorruptDbActionEntry {
+                                    name,
+                                    action: CorruptDbAction::Repair,
+                                })
+                                .chain(exclude.into_iter().map(|name| CorruptDbActionEntry {
+                                    name,
+                                    action: CorruptDbAction::Exclude,
+                                }))
+                                .chain(leave_failing.into_iter().map(|name| CorruptDbActionEntry {
+                                    name,
+                                    action: CorruptDbAction::LeaveFailing,
+                                }))
+                                .collect();
+                            stage_corrupt_db_actions(&mut session, actions)?;
+                            println!("Staged. Run: cutover wizard run --step handle_corrupt_databases --force-step");
+                        }
+                        WizardCommands::ServiceRegistrations => {
+                            let session = ensure_session(&work_root)?;
+                            let registrations =
+                                list_production_service_registrations(&session.production_root);
+                            println!("{}", serde_json::to_string_pretty(&registrations)?);
+                        }
+                        WizardCommands::ConfirmServiceRegistrations { confirmed } => {
+                            let mut session = ensure_session(&work_root)?;
+                            confirm_service_registrations(&mut session, confirmed)?;
+                            println!("Confirmed. Run: cutover wizard run --step review_service_registrations --force-step");
                         }
                         WizardCommands::WriteProfile => {
                             let path = write_default_profile(&work_root)?;

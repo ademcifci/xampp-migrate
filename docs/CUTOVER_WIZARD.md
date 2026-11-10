@@ -25,22 +25,62 @@ Cold snapshot copies **to** `work-root/mysql-data-recovery/` (satisfies gate mar
 ## Steps (in order)
 
 1. Initialize session  
-2. Run cutover gates — **pre-flight** scope: everything except the cold DB snapshot (which can only be taken once production is stopped, and which Promote requires). `NO_GO` fails the step and the wizard stays on it. The CLI `cutover gates` and the GUI readiness tab still run the full set.  
-3. Write cutover plan JSON  
-4. Backup Windows service configs  
-5. Stop isolated test MariaDB  
-6. **Assembly preview** — staged tree → `cutover-wizard/promotion-preview/`, then writes production configs into the preview (from the pristine pre-isolate copies when available, with every `test isolate` edit reversed: ports back to 80/3306, paths rooted at production, SSL/vhosts Includes re-enabled); optional htdocs overlay from latest backup per profile. Fails if any config still carries test-stack settings or work-folder paths. Promote re-runs the same check before touching production.  
-7. **Review config differences** — confirms you've read `cutover-wizard/config-differences.json`, which Assembly preview writes. Production's `httpd-vhosts.conf` is carried over into the preview as-is. Everything else gets the new version's defaults, so the report lists settings only your current install has (not carried over), changed values, new defaults (for `php.ini`, `my.ini`, and the Apache confs), and files under `apache/conf` (certificates, extra confs) that would be left behind. Promote requires this step to have run after the latest Assembly preview.  
-8. **Capture health baseline** — while production is still live: HTTP status of `http://localhost/` and each site folder in htdocs (redirects recorded, not followed), plus a MariaDB handshake on 3306 (no credentials). Saved to `cutover-wizard/health-baseline.json`. Read-only.  
-9. Stop production services (dry run by default)  
-10. **Cold DB snapshot** → `mysql-data-recovery` (runs after production services stop, since MariaDB must be stopped first)  
-11. Promote tree (dry run by default). Refuses unless Assembly preview completed in this session, and refuses if the latest Cold DB snapshot attempt failed (a failed or cancelled copy can leave a partial snapshot that still contains `ibdata1`). Resyncs htdocs from the now-quiesced production tree, swaps production for the preview, then restores `mysql/data` from the cold snapshot. Copies use robocopy `/COPY:DAT` (data/attributes/timestamps only, not ACLs) by default — any custom NTFS permissions on folders under the old production tree (e.g. write access a PHP app needs on an uploads/cache directory) are **not** preserved unless `cutover wizard start --preserve-acls` was used to start the session, which switches the htdocs-resync and preview-to-production copies to `/COPY:DATSO` (also preserves ACLs/ownership). That requires running elevated; without it, robocopy reports per-file failures for the ACL/owner writes, which the wizard's existing partial-copy check (`require_robocopy_integrity`) then correctly blocks on rather than silently promoting with an incomplete copy. CLI: `cutover wizard start --preserve-acls`. GUI: the "Preserve NTFS ACLs/ownership on promote" checkbox on the Cutover wizard tab, set before clicking Start / reset session.  
-12. Validate production: `httpd -t`, plus a check that the live configs point at the production root and ports, not the test stack or work folder (dry run until reads enabled)  
-13. Start production services (dry run by default)  
-14. **Post-cutover health check** — rechecks the baseline's URLs and MariaDB, retrying while services warm up. Anything that answered 2xx/3xx before and doesn't now (or MariaDB going from responding to not) fails the step; consider **Rollback production**. Skipped when Start production services didn't run live in this session.  
-15. Complete — accepts the upgrade. After it, **Rollback production** refuses (as it does once an automatic upgrade is finalized): putting the old tree back would restore `mysql\data` from cutover day and silently undo every change made since.  
+2. **Review service registrations** — lists every Windows service registration whose path references the production root and either auto-confirms the common case (exactly 2 matches) or requires you to confirm which are expected; anything left unconfirmed is named in the step's summary rather than silently assumed correct. Informational only (nothing is changed) — see [Corrupt databases and service registrations](#corrupt-databases-and-service-registrations).  
+3. **Handle corrupt databases** — a no-op when the latest backup has no database that failed verification with real table-level corruption (mysqldump error 1932). Otherwise lets you repair or exclude each affected database, then reruns the backup. See [below](#corrupt-databases-and-service-registrations).  
+4. Run cutover gates — **pre-flight** scope: everything except the cold DB snapshot (which can only be taken once production is stopped, and which Promote requires). `NO_GO` fails the step and the wizard stays on it. The CLI `cutover gates` and the GUI readiness tab still run the full set.  
+5. Write cutover plan JSON  
+6. Backup Windows service configs  
+7. Stop isolated test MariaDB  
+8. **Assembly preview** — staged tree → `cutover-wizard/promotion-preview/`, then writes production configs into the preview (from the pristine pre-isolate copies when available, with every `test isolate` edit reversed: ports back to 80/3306, paths rooted at production, SSL/vhosts Includes re-enabled); optional htdocs overlay from latest backup per profile. Fails if any config still carries test-stack settings or work-folder paths. Promote re-runs the same check before touching production.  
+9. **Review config differences** — confirms you've read `cutover-wizard/config-differences.json`, which Assembly preview writes. Production's `httpd-vhosts.conf` is carried over into the preview as-is. Everything else gets the new version's defaults, so the report lists settings only your current install has (not carried over), changed values, new defaults (for `php.ini`, `my.ini`, and the Apache confs), and files under `apache/conf` (certificates, extra confs) that would be left behind. Promote requires this step to have run after the latest Assembly preview.  
+10. **Capture health baseline** — while production is still live: HTTP status of `http://localhost/` and each site folder in htdocs (redirects recorded, not followed), plus a MariaDB handshake on 3306 (no credentials). Saved to `cutover-wizard/health-baseline.json`. Read-only.  
+11. Stop production services (dry run by default)  
+12. **Cold DB snapshot** → `mysql-data-recovery` (runs after production services stop, since MariaDB must be stopped first)  
+13. Promote tree (dry run by default). Refuses unless Assembly preview completed in this session, and refuses if the latest Cold DB snapshot attempt failed (a failed or cancelled copy can leave a partial snapshot that still contains `ibdata1`). Resyncs htdocs from the now-quiesced production tree, swaps production for the preview, then restores `mysql/data` from the cold snapshot. Copies use robocopy `/COPY:DAT` (data/attributes/timestamps only, not ACLs) by default — any custom NTFS permissions on folders under the old production tree (e.g. write access a PHP app needs on an uploads/cache directory) are **not** preserved unless `cutover wizard start --preserve-acls` was used to start the session, which switches the htdocs-resync and preview-to-production copies to `/COPY:DATSO` (also preserves ACLs/ownership). That requires running elevated; without it, robocopy reports per-file failures for the ACL/owner writes, which the wizard's existing partial-copy check (`require_robocopy_integrity`) then correctly blocks on rather than silently promoting with an incomplete copy. CLI: `cutover wizard start --preserve-acls`. GUI: the "Preserve NTFS ACLs/ownership on promote" checkbox on the Cutover wizard tab, set before clicking Start / reset session.  
+14. Validate production: `httpd -t`, plus a check that the live configs point at the production root and ports, not the test stack or work folder (dry run until reads enabled)  
+15. Start production services (dry run by default)  
+16. **Post-cutover health check** — rechecks the baseline's URLs and MariaDB, retrying while services warm up. Anything that answered 2xx/3xx before and doesn't now (or MariaDB going from responding to not) fails the step; consider **Rollback production**. Skipped when Start production services didn't run live in this session.  
+17. Complete — accepts the upgrade. After it, **Rollback production** refuses (as it does once an automatic upgrade is finalized): putting the old tree back would restore `mysql\data` from cutover day and silently undo every change made since.  
 
 **Rollback production** is not part of the automatic forward sequence — it must be invoked explicitly (CLI `--step rollback_production`, or the dedicated confirm-gated button in the GUI), never auto-run as "the next step" after a successful cutover. See [Rollback](#rollback) below.
+
+## Corrupt databases and service registrations
+
+**Review service registrations** and **Handle corrupt databases** run before the pre-flight gates so that whatever they produce — a fresh backup, a confirmed list of expected services — is what the gates and Promote actually see. Neither one changes the gates' own pass/fail logic.
+
+**Handle corrupt databases** addresses mysqldump error 1932 ("table doesn't exist in engine"), a real MyISAM/InnoDB-level corruption that otherwise fails the "Backup verify" gate outright with no way through it. GUI: the step shows each affected database with a per-database choice:
+
+- **Repair** — runs `mariadb-check`/`mysqlcheck --auto-repair` against production. This reliably fixes MyISAM/Aria corruption; it often **cannot** fix the InnoDB dictionary-mismatch case (which normally needs `DISCARD`/`IMPORT TABLESPACE` or a known-good source).
+- **Exclude** — leaves that database out of the backup with an explicit, confirmed exclusion. This makes the backup count as a full-install backup for the gate/Promote (`BackupScope::FullExceptConfirmedCorrupt` in `manifest.rs`) even though it's missing that one database — but it does **not** exclude the database from the live upgrade itself, which still touches the whole data directory. If the upgrade damages an excluded database further, there is no backup to recover it from.
+- **Leave failing** — do nothing; the database stays an ordinary "Backup verify" failure for next time.
+
+After acting on the selections, the step always reruns a full backup + verify, whether or not everything was fixed.
+
+CLI:
+
+```powershell
+xampp-toolbox cutover wizard corrupt-db-candidates --work-root $work
+xampp-toolbox cutover wizard stage-corrupt-db-actions --work-root $work --repair dbone --exclude dbtwo --leave-failing dbthree
+xampp-toolbox cutover wizard run --work-root $work --step handle_corrupt_databases --force-step
+
+xampp-toolbox cutover wizard service-registrations --work-root $work
+xampp-toolbox cutover wizard confirm-service-registrations --work-root $work --confirmed Apache2.4 --confirmed mysql
+xampp-toolbox cutover wizard run --work-root $work --step review_service_registrations --force-step
+```
+
+### Running a step out of its normal order
+
+A session advanced by a different flow — notably **Automatic upgrade**, whose own preparation phase calls `WizardStepId::RunGates` directly without first running these two steps — can reach the pre-flight gate with its `current_step` sitting somewhere other than `handle_corrupt_databases`/`review_service_registrations`. The CLI's `--step <name> --force-step` (shown above) runs that one named step regardless of the session's current step, without resetting anything else about the session. **Do not start a new session to work around this** (`cutover wizard start` / the GUI's "Start a session" archives the existing session and resets it to `Initialize`, which would desync a flow — like Automatic upgrade — that is still tracking its own progress against the old one).
+
+GUI: Advanced mode's Cutover wizard step is fully self-contained for a normal, start-to-finish cutover — session setup, authorization, the steps list, **Run current step**, Rollback — exactly as before. For a session that needs one step run *out of its normal order* (see below), use the separate **Run a step out of sequence** screen (a mode card on the picker) instead: pick any step from its **Step to run** selector, review/edit whatever panel it shows, then click **Run (forced)**. It never creates or resets a session — it acts on whatever session already exists at the work root — and production writes still need authorizing in Advanced mode first if the step needs to run live (a **Go to Advanced mode to authorize** button is right there if it isn't).
+
+**If a step fails with a MariaDB "Access denied" error** (e.g. rerunning the backup inside `HandleCorruptDatabases`) — type the MariaDB root password into Advanced mode's **MariaDB root password** field (Paths & settings step) before running the step; both the Advanced "Run current step"/"Rollback production" buttons and the "Run a step out of sequence" screen's "Run (forced)" button read from that one field (it's never saved to disk). The CLI uses `XAMPP_TOOLBOX_DB_PASSWORD` instead.
+
+**If "Results" says "Dry run only, nothing was changed"** — even after selecting Repair/Exclude and clicking Run — the session isn't authorized for production writes yet, so nothing was actually attempted. A warning banner appears directly above the Run button whenever this is the case, before you even click it (on both screens). Authorizing needs the app running as administrator and the production XAMPP folder typed exactly; it's cleared by restarting as administrator, resetting the session (**Start / reset session**), or closing the app, so re-check it if a step that previously ran live starts dry-running again.
+
+### Why a step might need to run out of order
+
+Automatic upgrade's own preparation phase calls the pre-flight gate check directly, without first running `ReviewServiceRegistrations`/`HandleCorruptDatabases` — so a session it created can reach the gate with those two steps never having run. The **Run a step out of sequence** screen exists for exactly this: pick the step by name there and run it against that same session, then switch back to Automatic upgrade and resume. **Don't use Advanced mode's "Start / reset session" to work around this** — it archives and resets the existing session back to `Initialize`, which desyncs Automatic upgrade's own progress tracking (same session file, different progress record).
 
 ## Assembly profile
 

@@ -1211,19 +1211,24 @@ pub async fn suggest_rollback_path(app: AppHandle) -> Result<String, String> {
 fn wizard_ctx_from_parts(
     s: &AppSettings,
     authorization: Option<ProductionAuthorization>,
+    db_password: Option<String>,
 ) -> WizardContext {
     WizardContext {
         allow_production_writes: s.allow_production_cutover,
         allow_production_reads: s.allow_production_readonly_access,
         authorization,
-        db_password: None,
+        db_password,
     }
 }
 
+/// For callers that only need resolved access (writes/reads), never a
+/// database connection — `db_password` is left unset. A step that actually
+/// talks to MariaDB must build its own `WizardContext` with a resolved
+/// password (`resolve_db_password`), not call this.
 fn wizard_ctx(state: &AppState) -> WizardContext {
     let s = state.lock_settings().clone();
     let authorization = state.lock_authorization().clone();
-    wizard_ctx_from_parts(&s, authorization)
+    wizard_ctx_from_parts(&s, authorization, None)
 }
 
 fn production_install_root(state: &AppState) -> Option<PathBuf> {
@@ -1325,7 +1330,7 @@ pub(crate) fn component_production_writes_allowed(state: &AppState) -> bool {
     let work_root = state.work_root();
     let settings = state.lock_settings().clone();
     let authorization = state.lock_authorization().clone();
-    let ctx = wizard_ctx_from_parts(&settings, authorization.clone());
+    let ctx = wizard_ctx_from_parts(&settings, authorization.clone(), None);
     if let Some(session) = load_session(&work_root) {
         if ctx.resolve_access(&session).0 {
             return true;
@@ -1420,12 +1425,14 @@ pub async fn cutover_wizard_start(
 pub async fn cutover_wizard_run_current(
     app: AppHandle,
     state: State<'_, AppState>,
+    db_password: Option<String>,
 ) -> Result<serde_json::Value, String> {
     let s = state.lock_settings().clone();
     let authorization = state.lock_authorization().clone();
     let work_root = state.work_root();
+    let password = resolve_db_password(db_password);
     run_job(app, &state, move || {
-        let ctx = wizard_ctx_from_parts(&s, authorization);
+        let ctx = wizard_ctx_from_parts(&s, authorization, password);
         let mut session = ensure_session(&work_root).map_err(map_err)?;
         let step = session.current_step;
         let report = run_step(&mut session, step, &ctx).map_err(map_err)?;
@@ -1494,16 +1501,56 @@ pub fn cutover_wizard_confirm_service_registrations(
     })
 }
 
+/// Runs a named step regardless of the session's current step — the GUI
+/// counterpart of the CLI's `cutover wizard run --step <name> --force-step`.
+/// For sessions another flow (e.g. Autopilot) advanced past a step this
+/// session never ran, such as `HandleCorruptDatabases`/
+/// `ReviewServiceRegistrations`, which `RunGates` doesn't require anyway
+/// (see `require_preflight_gates`). Does not change `current_step` tracking
+/// beyond what `run_step_with_options`/`record_step` already do on their own
+/// (advances only on a successful, non-skipped, non-dry-run outcome).
 #[tauri::command]
-pub async fn cutover_wizard_rollback_production(
+pub async fn cutover_wizard_run_step_forced(
     app: AppHandle,
     state: State<'_, AppState>,
+    step: String,
+    db_password: Option<String>,
 ) -> Result<serde_json::Value, String> {
     let s = state.lock_settings().clone();
     let authorization = state.lock_authorization().clone();
     let work_root = state.work_root();
+    let password = resolve_db_password(db_password);
     run_job(app, &state, move || {
-        let ctx = wizard_ctx_from_parts(&s, authorization);
+        let ctx = wizard_ctx_from_parts(&s, authorization, password);
+        let step_id = xampp_toolbox::cutover_wizard::parse_step_id(&step).map_err(map_err)?;
+        let mut session = ensure_session(&work_root).map_err(map_err)?;
+        let report = xampp_toolbox::cutover_wizard::run_step_with_options(
+            &mut session,
+            step_id,
+            &ctx,
+            xampp_toolbox::cutover_wizard::RunStepOptions {
+                explicit_step: true,
+                force_step: true,
+            },
+        )
+        .map_err(map_err)?;
+        Ok(step_response(report, &session, &ctx))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn cutover_wizard_rollback_production(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    db_password: Option<String>,
+) -> Result<serde_json::Value, String> {
+    let s = state.lock_settings().clone();
+    let authorization = state.lock_authorization().clone();
+    let work_root = state.work_root();
+    let password = resolve_db_password(db_password);
+    run_job(app, &state, move || {
+        let ctx = wizard_ctx_from_parts(&s, authorization, password);
         let mut session = ensure_session(&work_root).map_err(map_err)?;
         let report = run_step(
             &mut session,

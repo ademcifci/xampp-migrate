@@ -76,6 +76,14 @@
             </p>
             <button type="button" id="mode-settings" class="secondary">Settings</button>
           </li>
+          <li class="card mode-choice">
+            <h3>Run a wizard step out of sequence</h3>
+            <p>
+              For a normal cutover, use Advanced mode instead — this is only for forcing one named step to run on
+              a session that's already ahead of (or behind) it, such as after Automatic upgrade.
+            </p>
+            <button type="button" id="mode-wizard-steps" class="secondary">Run a step out of sequence</button>
+          </li>
         </ul>
         <div id="mode-recovery-note" class="mode-note" hidden>
           <p id="mode-recovery-note-text"></p>
@@ -1690,6 +1698,118 @@
       </main>
     </div>
 
+    <div class="app narrow-app" id="wizard-steps-app" hidden>
+      <header class="app-header">
+        <div class="brand">
+          <p class="brand-title">XAMPP Toolbox</p>
+          <p class="subtitle">Force one cutover-wizard step to run, regardless of the session's current step.</p>
+        </div>
+        <div class="header-meta">
+          <button type="button" id="wizard-steps-back" class="secondary">Back to menu</button>
+        </div>
+      </header>
+      <main id="wizard-steps-main" class="auto-main" aria-busy="false">
+        <h2 id="wizard-steps-title" class="page-title" tabindex="-1">Run a step out of sequence</h2>
+        <p class="hint">
+          For walking through a cutover from start to finish, use Advanced mode's Cutover wizard step instead —
+          it's fully self-contained. Use this screen only when a session needs one specific step run out of
+          order: for example, Automatic upgrade's own preparation reaches the pre-flight gates directly, without
+          first running the corrupt-database repair/exclude or service-registration review steps, so this is
+          where you'd run either of those against that same session. A session must already exist (Advanced
+          mode, or Automatic upgrade) — this screen never creates or resets one.
+        </p>
+
+        <details class="details-block" id="jump-access-block">
+          <summary>Production access (needed for a step to run live, not as a dry run)</summary>
+          <div class="authorize-block" role="group" aria-labelledby="jump-admin-rights-title">
+            <h4 id="jump-admin-rights-title" class="block-subtitle">Administrator rights</h4>
+            <p id="jump-elevation-status" class="hint">Checking…</p>
+            <div class="action-row">
+              <button type="button" id="btn-jump-relaunch-elevated" class="secondary" hidden>Restart as administrator</button>
+            </div>
+          </div>
+          <div class="authorize-block" role="group" aria-labelledby="jump-authorize-title">
+            <h4 id="jump-authorize-title" class="block-subtitle">Authorize this session</h4>
+            <div class="field">
+              <label for="jump-authorize-path">Type the production XAMPP folder to confirm</label>
+              <input id="jump-authorize-path" type="text" autocomplete="off" spellcheck="false"
+                aria-describedby="jump-authorization-status" />
+            </div>
+            <div class="action-row">
+              <button type="button" id="btn-jump-authorize" class="danger-outline">Authorize</button>
+              <button type="button" id="btn-jump-revoke-authorization" class="secondary" hidden>Revoke</button>
+            </div>
+            <p id="jump-authorization-status" class="hint"></p>
+          </div>
+          <div class="field">
+            <label for="jump-db-password">MariaDB root password</label>
+            <p id="jump-db-password-hint" class="field-hint">Used to connect to production MariaDB for this step (e.g. repair, or rerunning the backup). Kept for this session only, never saved.</p>
+            <input id="jump-db-password" type="password" autocomplete="off" aria-describedby="jump-db-password-hint" />
+          </div>
+        </details>
+
+        <div class="field wizard-step-picker">
+          <label for="jump-step-select">Step to run</label>
+          <select id="jump-step-select"></select>
+        </div>
+
+        <div id="jump-step-detail">
+          <div id="jump-service-registrations-panel" class="callout" hidden role="status">
+            <p class="hint">
+              Windows service registrations whose path references your production XAMPP folder. Check the
+              ones that are the expected Apache/MySQL services — anything left unchecked when you click
+              <strong>Run</strong> below is named in the result instead of being silently assumed correct.
+            </p>
+            <ul id="jump-service-registrations-list" class="service-registrations-list"></ul>
+            <div class="action-row">
+              <button type="button" id="btn-jump-service-registrations-refresh" class="secondary">Refresh list</button>
+            </div>
+          </div>
+
+          <div id="jump-corrupt-db-panel" class="callout" hidden role="status">
+            <p class="hint">
+              These databases failed backup verification with table-level corruption (mysqldump error 1932).
+              <strong>Repair</strong> tries <code>mariadb-check</code>/<code>mysqlcheck --auto-repair</code> against
+              production — it reliably fixes MyISAM/Aria corruption but often cannot fix this InnoDB kind.
+              <strong>Exclude</strong> leaves a database out of the backup — the live upgrade still touches it, so
+              if the upgrade damages it further, there is no backup to recover it from. Choose per database, then
+              click <strong>Run</strong> below to apply them and refresh the backup.
+            </p>
+            <ul id="jump-corrupt-db-list" class="corrupt-db-list"></ul>
+            <div class="action-row">
+              <button type="button" id="btn-jump-corrupt-db-refresh" class="secondary">Refresh list</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="jump-run-mode-status" class="callout warning-notice" role="status" hidden>
+          <p>
+            This step will run as a <strong>dry run</strong> — production changes aren't authorized for this
+            session yet, so nothing will actually happen. Repair/exclude choices won't be applied and no
+            backup will be rerun.
+          </p>
+          <div class="action-row">
+            <button type="button" id="btn-jump-goto-authorize" class="secondary">Open production access, above</button>
+          </div>
+        </div>
+        <div class="action-row wizard-run-row">
+          <button type="button" id="btn-jump-run" class="primary-action">Run (forced)</button>
+          <button type="button" id="btn-jump-refresh" class="secondary">Refresh</button>
+          <button type="button" id="btn-jump-cancel-job" class="secondary" hidden>Cancel</button>
+        </div>
+
+        <div id="jump-job-row" class="job-row" hidden role="status" aria-live="polite">
+          <p id="jump-job-progress" class="hint"></p>
+        </div>
+        <p id="jump-status" class="hint" role="status" aria-live="polite"></p>
+        <ul id="jump-result-items" class="result-items" hidden></ul>
+        <details class="details-block" id="jump-output-details" hidden>
+          <summary>Full output</summary>
+          <pre id="jump-output" class="output"></pre>
+        </details>
+      </main>
+    </div>
+
     <div class="app guide-app" id="advanced-app" hidden>
       <header class="app-header">
         <div class="brand">
@@ -2218,16 +2338,19 @@
               </div>
             </div>
 
+            <h3 class="block-title stage-title"><span class="seq-num" aria-hidden="true">3</span> Run the steps, one at a time</h3>
+            <p class="hint stage-hint">Run the step marked Current, read its result, then run the next one. A step that fails stays current so you can fix the problem and run it again. Need to run a step the session hasn't reached yet (or already passed) — for example after Automatic upgrade reached the pre-flight gates without running these first? Use <strong>Run a step out of sequence</strong> instead, a separate self-contained tool for exactly that.</p>
+            <ol id="wizard-steps" class="wizard-steps" aria-label="Cutover wizard session steps"></ol>
+
             <div id="service-registrations-panel" class="callout" hidden role="status">
               <p class="hint">
                 Windows service registrations whose path references your production XAMPP folder. Check the
-                ones that are the expected Apache/MySQL services, then confirm — anything left unchecked is
-                named in this step's result instead of being silently assumed correct.
+                ones that are the expected Apache/MySQL services — anything left unchecked when you click
+                <strong>Run</strong> below is named in the result instead of being silently assumed correct.
               </p>
               <ul id="service-registrations-list" class="service-registrations-list"></ul>
               <div class="action-row">
                 <button type="button" id="btn-service-registrations-refresh" class="secondary">Refresh list</button>
-                <button type="button" id="btn-service-registrations-confirm" class="secondary">Confirm selected</button>
               </div>
             </div>
 
@@ -2237,20 +2360,26 @@
                 <strong>Repair</strong> tries <code>mariadb-check</code>/<code>mysqlcheck --auto-repair</code> against
                 production — it reliably fixes MyISAM/Aria corruption but often cannot fix this InnoDB kind.
                 <strong>Exclude</strong> leaves a database out of the backup — the live upgrade still touches it, so
-                if the upgrade damages it further, there is no backup to recover it from. Choose per database, stage
-                your choices, then run this step to apply them and refresh the backup.
+                if the upgrade damages it further, there is no backup to recover it from. Choose per database, then
+                click <strong>Run</strong> below to apply them and refresh the backup.
               </p>
               <ul id="corrupt-db-list" class="corrupt-db-list"></ul>
               <div class="action-row">
                 <button type="button" id="btn-corrupt-db-refresh" class="secondary">Refresh list</button>
-                <button type="button" id="btn-corrupt-db-stage" class="secondary">Stage selections</button>
               </div>
             </div>
 
-            <h3 class="block-title stage-title"><span class="seq-num" aria-hidden="true">3</span> Run the steps, one at a time</h3>
-            <p class="hint stage-hint">Run the step marked Current, read its result, then run the next one. A step that fails stays current so you can fix the problem and run it again.</p>
-            <ol id="wizard-steps" class="wizard-steps" aria-label="Cutover wizard session steps"></ol>
-            <div class="action-row">
+            <div id="wizard-run-mode-status" class="callout warning-notice" role="status" hidden>
+              <p>
+                This step will run as a <strong>dry run</strong> — production changes aren't authorized for this
+                session yet, so nothing will actually happen. Repair/exclude choices won't be applied and no
+                backup will be rerun.
+              </p>
+              <div class="action-row">
+                <button type="button" id="btn-wizard-jump-to-authorize" class="secondary">Go to Authorize production changes</button>
+              </div>
+            </div>
+            <div class="action-row wizard-run-row">
               <button type="button" id="btn-wizard-run" class="primary-action">Run current step</button>
               <button type="button" id="btn-wizard-refresh" class="secondary">Refresh</button>
             </div>
@@ -2260,6 +2389,10 @@
                 <li>
                   <button type="button" id="btn-wizard-profile" class="secondary" aria-describedby="btn-wizard-profile-desc">Assembly profile</button>
                   <span id="btn-wizard-profile-desc" class="task-desc">Writes the default assembly profile, which controls what Assembly preview copies.</span>
+                </li>
+                <li>
+                  <button type="button" id="btn-wizard-goto-steps" class="secondary" aria-describedby="btn-wizard-goto-steps-desc">Run a step out of sequence</button>
+                  <span id="btn-wizard-goto-steps-desc" class="task-desc">Opens a separate, self-contained screen to force one named step to run regardless of this session's current step.</span>
                 </li>
               </ul>
             </details>

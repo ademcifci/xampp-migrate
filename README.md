@@ -10,6 +10,8 @@ Windows desktop app and CLI for upgrading and maintaining a XAMPP install. It ha
 
 Production changes use journals and retained copies to support recovery. Releases are pinned and hash-verified before use, and nothing is hard-coded to a drive or folder.
 
+The desktop app also has a sixth, non-operational **Settings** screen: every field of the shared settings struct on one page, in addition to (not instead of) where each already appears in Advanced mode. See [docs/GUI.md](docs/GUI.md).
+
 Production qualification remains open. See the [recommended launch gate](docs/PRODUCTION-LAUNCH-GATE.md), [sixth-audit backlog](docs/PASS6-FINDINGS-2026-11-05.md) and [fix progress](docs/PASS6-FIX-PROGRESS-2026-11-05.md) for required safety work, possible support limits, deferrable improvements and VM checks.
 
 ## Requirements
@@ -137,6 +139,13 @@ xampp-toolbox cutover gates --work-root $work --xampp-root C:\xampp
 xampp-toolbox cutover backup-services --work-root $work
 # execute always stops: manual cutover only
 xampp-toolbox cutover execute --work-root $work --xampp-root C:\xampp --approve
+
+# A database that fails backup verification with real table-level corruption
+# (mysqldump error 1932) blocks "Backup verify" outright. Repair or exclude it
+# (see docs/CUTOVER_WIZARD.md#corrupt-databases-and-service-registrations):
+xampp-toolbox cutover wizard corrupt-db-candidates --work-root $work
+xampp-toolbox cutover wizard stage-corrupt-db-actions --work-root $work --repair dbone --exclude dbtwo
+xampp-toolbox cutover wizard run --work-root $work --step handle_corrupt_databases --force-step
 ```
 
 Helper script: `.\scripts\wizard.ps1` — runs `audit`, `plan`, and `cutover gates` (and, with `-CutoverWizard`, starts a wizard session) and prints the next commands to run; it does not drive backup/stage/the wizard loop itself, so you still run those steps by hand.
@@ -198,9 +207,13 @@ xampp-toolbox stage --work-root $work --archive-path 'D:\Downloads\xampp-windows
 | `cutover plan` / `gates` / `backup-services` | Cutover prep |
 | `cutover wizard list-steps` | Wizard step list + default mode |
 | `cutover wizard start` | New `cutover-wizard-session.json` |
-| `cutover wizard run` | Run current (or `--step`) wizard step |
+| `cutover wizard run` | Run current (or `--step`, with `--force-step` to run it regardless of the session's current step) wizard step |
 | `cutover wizard status` / `write-profile` | Session JSON / assembly profile template |
 | `cutover wizard acknowledge-weak-baseline` | Accept a weak HTTP health baseline before promote |
+| `cutover wizard corrupt-db-candidates` | List databases the latest backup failed to verify with the mysqldump 1932 corruption signature |
+| `cutover wizard stage-corrupt-db-actions --repair/--exclude/--leave-failing <db>` | Choose repair/exclude/leave-failing per database, ahead of `run --step handle_corrupt_databases --force-step` |
+| `cutover wizard service-registrations` | List Windows service registrations referencing the production path |
+| `cutover wizard confirm-service-registrations --confirmed <name>` | Confirm expected registrations, ahead of `run --step review_service_registrations --force-step` |
 
 Desktop app: [docs/GUI.md](docs/GUI.md). Guided cutover: [docs/CUTOVER_WIZARD.md](docs/CUTOVER_WIZARD.md).
 
@@ -276,6 +289,7 @@ Details: [feature matrix](docs/FEATURE_MATRIX.md), [component progress](docs/COM
 - **Cutover wizard** defaults to dry-run on production; enable reads/writes only with explicit opt-in (see CUTOVER_WIZARD.md).
 - **One-shot `cutover execute`** remains blocked; use the wizard or automatic upgrade mode.
 - **Rollback path** defaults to a sibling folder next to your XAMPP install (e.g. `C:\xampp-original`), not a fixed drive letter. Override with `--rollback-root` or the GUI field (saved when you save settings).
+- **Excluding a corrupt database from a backup never excludes it from the upgrade.** The wizard's "Handle corrupt databases" step can mark a database's backup export as a confirmed, deliberate exclusion so the backup still counts as full for the gate/Promote — but the live upgrade still touches that database's files. If the upgrade damages it further, there is no backup to recover it from.
 
 ### Production access (CLI vs GUI)
 
@@ -288,7 +302,7 @@ Reads and writes use different rules on purpose: writes always need an extra exp
 
 ### Operator tuning (desktop app)
 
-In **Paths & settings** (saved per work folder in `xampp-toolbox-ui-settings.json`), you can adjust promote safety limits and related checks without user-level environment variables:
+In **Paths & settings** (saved per work folder in `xampp-toolbox-ui-settings.json`) or the **Settings** mode card, you can adjust promote safety limits and related checks without user-level environment variables:
 
 | Setting | Default | CLI / env override |
 |---------|---------|-------------------|
@@ -296,7 +310,7 @@ In **Paths & settings** (saved per work folder in `xampp-toolbox-ui-settings.jso
 | Full MariaDB datadir inventory at cold snapshot | off | `XAMPP_TOOLBOX_FULL_SNAPSHOT_INVENTORY=1` |
 | Allow non-loopback health probe URLs | off | `XAMPP_TOOLBOX_ALLOW_REMOTE_HEALTH_URLS=1` |
 
-Matching env vars set at **launch** override saved GUI values. Details: [OPERATOR.md](docs/OPERATOR.md) and [GUI.md](docs/GUI.md).
+Matching env vars set at **launch** override saved GUI values. From 1.0.0, the Settings screen's **Apply environment overrides on restart** section can set the first three (plus the database password) for you and relaunch — it doesn't change its own running environment, it relaunches with the value applied, same as setting the env var yourself before launch. `XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES`/`_READS` are deliberately not offered there — see [Production access](#production-access-cli-vs-gui) above. Details: [OPERATOR.md](docs/OPERATOR.md) and [GUI.md](docs/GUI.md).
 
 ### Security notes (local admin tool)
 

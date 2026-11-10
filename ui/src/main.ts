@@ -483,6 +483,124 @@ function setBusy(next: boolean, label = "") {
   }
 }
 
+// "Run a step out of sequence" has its own progress/status/result display —
+// separate from Advanced mode's (`job-row`/`status`/`result-items`/`output`,
+// all physically inside `#advanced-app`, invisible on any other screen).
+// Reusing the pure helpers (`summarize`, `tryBeginOperation`/`endOperation`,
+// `appendProductionGateHelp`) but never touching Advanced's own DOM or its
+// per-guide-step `stepResults` cache, which this screen has no use for.
+let jumpBusy = false;
+let jumpJobStartedAt = 0;
+let jumpJobMessage = "";
+let jumpJobTimer: number | undefined;
+
+function renderJumpJobProgress() {
+  $("jump-job-progress").textContent = `${jumpJobMessage} · ${formatElapsed(Date.now() - jumpJobStartedAt)}`;
+}
+
+function onJumpJobProgress(message: string) {
+  if (!jumpBusy) return;
+  jumpJobMessage = message;
+  $("jump-job-row").hidden = false;
+  ($("btn-jump-cancel-job") as HTMLButtonElement).hidden = false;
+  renderJumpJobProgress();
+}
+
+function setJumpBusy(next: boolean, label = "") {
+  jumpBusy = next;
+  const main = $("wizard-steps-main");
+  main.setAttribute("aria-busy", String(next));
+  if (next) {
+    jumpJobStartedAt = Date.now();
+    jumpJobMessage = label || "Working…";
+    $("jump-job-row").hidden = false;
+    ($("btn-jump-cancel-job") as HTMLButtonElement).hidden = true;
+    renderJumpJobProgress();
+    jumpJobTimer = window.setInterval(() => {
+      if (!$("jump-job-row").hidden) renderJumpJobProgress();
+    }, 500);
+  } else {
+    window.clearInterval(jumpJobTimer);
+    $("jump-job-row").hidden = true;
+  }
+  main.querySelectorAll("input, select, textarea").forEach((el) => {
+    (el as HTMLInputElement).disabled = next;
+  });
+  main.querySelectorAll("button").forEach((b) => {
+    const el = b as HTMLButtonElement;
+    if (el.id === "btn-jump-cancel-job" || el.id === "wizard-steps-back") return;
+    el.disabled = next;
+  });
+}
+
+function setJumpStatus(message: string, kind: "success" | "warning" | "error") {
+  const el = $("jump-status");
+  el.classList.remove("status-error", "status-success", "status-warning");
+  el.textContent = message;
+  if (kind === "error") {
+    el.setAttribute("role", "alert");
+    el.setAttribute("aria-live", "assertive");
+    el.classList.add("status-error");
+  } else {
+    el.setAttribute("role", "status");
+    el.setAttribute("aria-live", "polite");
+    if (kind === "success") el.classList.add("status-success");
+    if (kind === "warning") el.classList.add("status-warning");
+  }
+}
+
+function renderJumpItems(items: SummaryItem[]) {
+  const list = $("jump-result-items");
+  list.replaceChildren();
+  for (const item of items) {
+    const li = document.createElement("li");
+    if (item.status) {
+      li.className = `result-item result-${item.status}`;
+      const tag = document.createElement("span");
+      tag.className = "result-tag";
+      tag.textContent = `${ITEM_LABEL[item.status]}:`;
+      li.append(tag, " ");
+    }
+    li.append(item.text);
+    list.appendChild(li);
+  }
+  list.hidden = items.length === 0;
+}
+
+function showJumpOutput(text: string | null) {
+  $("jump-output").textContent = text ?? "";
+  ($("jump-output-details") as HTMLDetailsElement).hidden = text === null;
+}
+
+async function runJumpAction(label: string, fn: () => Promise<unknown>) {
+  if (!tryBeginOperation()) {
+    reportAppError("An operation is already running. Wait for it to finish or cancel it.");
+    return;
+  }
+  setJumpBusy(true, label);
+  try {
+    const result = await fn();
+    const safe = typeof result === "string" ? result : redactForLog(result);
+    const text = typeof safe === "string" ? safe : JSON.stringify(safe, null, 2);
+    showJumpOutput(redactSessionSecrets(text));
+    const summary = summarize(result);
+    renderJumpItems(summary.items);
+    setJumpStatus(summary.headline, summary.kind);
+    return result;
+  } catch (e) {
+    const msg = appendProductionGateHelp(String(e));
+    showJumpOutput(redactSessionSecrets(msg));
+    renderJumpItems(isProductionGateMessage(msg) ? [{ text: PRODUCTION_ACCESS_HELP }] : []);
+    setJumpStatus(`Action failed: ${statusSummary(msg)}`, "error");
+  } finally {
+    setJumpBusy(false);
+    endOperation();
+    const statusElJump = $("jump-status");
+    statusElJump.tabIndex = -1;
+    statusElJump.focus({ preventScroll: true });
+  }
+}
+
 function parseHtdocsReconcileMaxFiles(): number {
   const n = Number.parseInt(input("htdocs-reconcile-max-files").value.trim(), 10);
   return Number.isFinite(n) && n > 0 ? n : HTDOCS_RECONCILE_DEFAULT_MAX_FILES;
@@ -800,6 +918,11 @@ async function renderWizardSteps(session: WizardSession | null) {
   const current = session?.current_step ?? "";
   const currentStep = steps.find((s) => s.id === current);
   $("btn-wizard-run").textContent = currentStep ? `Run: ${currentStep.title}` : "Run current step";
+  // default_mode is only ever "dry_run" for a step that touches/reads
+  // production and isn't authorized yet — surfaced here, right next to the
+  // Run button, instead of only showing up after Run produces a
+  // "nothing was changed" result.
+  $("wizard-run-mode-status").hidden = currentStep?.default_mode !== "dry_run";
   list.replaceChildren();
   for (const s of steps) {
     const li = document.createElement("li");
@@ -839,15 +962,38 @@ const CORRUPT_DB_ACTIONS: [string, string][] = [
   ["leave_failing", "Leave failing"],
 ];
 
-async function renderCorruptDbPanel(currentStepId: string) {
-  const panel = $("corrupt-db-panel");
+// Advanced mode and the "Run a step out of sequence" screen each have their
+// own copy of these two panels (different element ids), so the same session
+// can be acted on from either place without one screen's markup reaching
+// into the other's DOM.
+type PanelIds = {
+  corruptDbPanel: string;
+  corruptDbList: string;
+  serviceRegPanel: string;
+  serviceRegList: string;
+};
+const ADVANCED_PANEL_IDS: PanelIds = {
+  corruptDbPanel: "corrupt-db-panel",
+  corruptDbList: "corrupt-db-list",
+  serviceRegPanel: "service-registrations-panel",
+  serviceRegList: "service-registrations-list",
+};
+const JUMP_PANEL_IDS: PanelIds = {
+  corruptDbPanel: "jump-corrupt-db-panel",
+  corruptDbList: "jump-corrupt-db-list",
+  serviceRegPanel: "jump-service-registrations-panel",
+  serviceRegList: "jump-service-registrations-list",
+};
+
+async function renderCorruptDbPanel(currentStepId: string, ids: PanelIds) {
+  const panel = $(ids.corruptDbPanel);
   if (currentStepId !== "handle_corrupt_databases") {
     panel.hidden = true;
     return;
   }
   const candidates = await invoke<RepairCandidate[]>("cutover_wizard_repair_candidates");
   panel.hidden = false;
-  const list = $("corrupt-db-list");
+  const list = $(ids.corruptDbList);
   list.replaceChildren();
   if (candidates.length === 0) {
     const li = document.createElement("li");
@@ -873,15 +1019,15 @@ async function renderCorruptDbPanel(currentStepId: string) {
   }
 }
 
-async function renderServiceRegistrationsPanel(currentStepId: string) {
-  const panel = $("service-registrations-panel");
+async function renderServiceRegistrationsPanel(currentStepId: string, ids: PanelIds) {
+  const panel = $(ids.serviceRegPanel);
   if (currentStepId !== "review_service_registrations") {
     panel.hidden = true;
     return;
   }
   const services = await invoke<ServiceRegistration[]>("cutover_wizard_list_service_registrations");
   panel.hidden = false;
-  const list = $("service-registrations-list");
+  const list = $(ids.serviceRegList);
   list.replaceChildren();
   if (services.length === 0) {
     const li = document.createElement("li");
@@ -892,7 +1038,7 @@ async function renderServiceRegistrationsPanel(currentStepId: string) {
   for (const s of services) {
     const li = document.createElement("li");
     li.className = "checkbox-row";
-    const checkboxId = `svc-reg-${s.name.replace(/[^a-zA-Z0-9]/g, "-")}`;
+    const checkboxId = `svc-reg-${ids.serviceRegList}-${s.name.replace(/[^a-zA-Z0-9]/g, "-")}`;
     const checkbox = document.createElement("input");
     checkbox.type = "checkbox";
     checkbox.id = checkboxId;
@@ -909,9 +1055,67 @@ async function renderServiceRegistrationsPanel(currentStepId: string) {
   }
 }
 
-async function renderWizardExtraPanels(currentStepId: string) {
-  await renderCorruptDbPanel(currentStepId);
-  await renderServiceRegistrationsPanel(currentStepId);
+async function renderAdvancedExtraPanels(currentStepId: string) {
+  await renderCorruptDbPanel(currentStepId, ADVANCED_PANEL_IDS);
+  await renderServiceRegistrationsPanel(currentStepId, ADVANCED_PANEL_IDS);
+}
+
+async function renderJumpExtraPanels(currentStepId: string) {
+  await renderCorruptDbPanel(currentStepId, JUMP_PANEL_IDS);
+  await renderServiceRegistrationsPanel(currentStepId, JUMP_PANEL_IDS);
+}
+
+function updateJumpRunButton(steps: WizardStepDesc[]) {
+  const select = $("jump-step-select") as HTMLSelectElement;
+  const chosen = steps.find((s) => s.id === select.value);
+  $("btn-jump-run").textContent = chosen ? `Run (forced): ${chosen.title}` : "Run (forced)";
+  $("jump-run-mode-status").hidden = chosen?.default_mode !== "dry_run";
+}
+
+// "Run a step out of sequence" screen: self-contained, always forces
+// whatever step is picked regardless of the session's actual current step.
+async function refreshJumpScreen() {
+  const steps = await invoke<WizardStepDesc[]>("cutover_wizard_list_steps");
+  const select = $("jump-step-select") as HTMLSelectElement;
+  const previous = select.value;
+  select.replaceChildren();
+  for (const s of steps) {
+    const opt = document.createElement("option");
+    opt.value = s.id;
+    opt.textContent = s.title;
+    select.appendChild(opt);
+  }
+  if (steps.some((s) => s.id === previous)) select.value = previous;
+  updateJumpRunButton(steps);
+  await renderJumpExtraPanels(select.value);
+  await refreshJumpElevationStatus();
+  await refreshJumpAuthorizationStatus();
+}
+
+async function refreshJumpElevationStatus() {
+  const elevated = await invoke<boolean>("get_elevation_status");
+  $("jump-elevation-status").textContent = elevated
+    ? "Running as administrator. Stopping and starting services is possible."
+    : "Not running as administrator. Live service stop/start (and preserving ACLs) need it.";
+  ($("btn-jump-relaunch-elevated") as HTMLButtonElement).hidden = elevated;
+}
+
+function renderJumpAuthorizationStatus(status: AuthorizationStatus | null) {
+  const text = $("jump-authorization-status");
+  if (!status?.has_session) {
+    text.textContent = "Start a wizard session first (Advanced mode); authorization is tied to it.";
+  } else if (status.authorized) {
+    text.textContent = `Authorized for ${status.session_production_root}. Live steps will change production.`;
+  } else {
+    text.textContent = "Not authorized. Production steps run as dry runs.";
+  }
+  ($("btn-jump-revoke-authorization") as HTMLButtonElement).hidden = !status?.authorized;
+}
+
+async function refreshJumpAuthorizationStatus() {
+  renderJumpAuthorizationStatus(
+    await invoke<AuthorizationStatus | null>("cutover_wizard_authorization_status"),
+  );
 }
 
 async function loadWizardHealthProbes() {
@@ -923,7 +1127,7 @@ async function loadWizardHealthProbes() {
 async function refreshWizardSession() {
   const session = await invoke<WizardSession | null>("cutover_wizard_get_session");
   await renderWizardSteps(session);
-  await renderWizardExtraPanels(session?.current_step ?? "");
+  await renderAdvancedExtraPanels(session?.current_step ?? "");
   $("btn-wizard-rollback").textContent = session?.production_stop_pending && !session.rollback_restart_pending
     ? "Start production again (abandon this window)"
     : "Rollback production (emergency)";
@@ -983,6 +1187,13 @@ function backupPath(): string | null {
 /** Exactly as typed: spaces, even only spaces, can be part of a password. */
 function dbPassword(): string | null {
   const v = input("db-password").value;
+  return v.length ? v : null;
+}
+
+/** The "Run a step out of sequence" screen's own password field — it does
+ *  not share Advanced mode's, so you never have to switch screens to use it. */
+function jumpDbPassword(): string | null {
+  const v = input("jump-db-password").value;
   return v.length ? v : null;
 }
 
@@ -1215,7 +1426,7 @@ function initGuideNav() {
   });
 }
 
-type Mode = "choose" | "parts" | "mariadb" | "phpmyadmin" | "auto" | "advanced" | "php" | "https" | "sites" | "recovery" | "settings";
+type Mode = "choose" | "parts" | "mariadb" | "phpmyadmin" | "auto" | "advanced" | "php" | "https" | "sites" | "recovery" | "settings" | "wizardSteps";
 
 const MODE_ROOTS: Record<Mode, { app: string; main: string }> = {
   choose: { app: "mode-app", main: "mode-main" },
@@ -1229,6 +1440,7 @@ const MODE_ROOTS: Record<Mode, { app: string; main: string }> = {
   sites: { app: "sites-app", main: "sites-main" },
   recovery: { app: "recovery-app", main: "recovery-main" },
   settings: { app: "settings-app", main: "settings-main" },
+  wizardSteps: { app: "wizard-steps-app", main: "wizard-steps-main" },
 };
 
 // Each mode is its own screen; only one is in the page at a time. Focus
@@ -1249,6 +1461,12 @@ function showMode(mode: Mode, moveFocus = true) {
   } else if (mode === "settings") {
     document.title = `Settings — ${APP_TITLE}`;
     if (moveFocus) ($("settings-title") as HTMLHeadingElement).focus();
+  } else if (mode === "wizardSteps") {
+    document.title = `Run a step out of sequence — ${APP_TITLE}`;
+    if (moveFocus) ($("wizard-steps-title") as HTMLHeadingElement).focus();
+    refreshJumpScreen().catch((e) =>
+      reportRefreshError("Could not load wizard steps", e),
+    );
   }
 }
 
@@ -1384,6 +1602,9 @@ function initModes() {
     }
   });
   $("settings-back").addEventListener("click", () => showMode("choose"));
+  $("mode-wizard-steps").addEventListener("click", () => showMode("wizardSteps"));
+  $("wizard-steps-back").addEventListener("click", () => showMode("choose"));
+  $("btn-wizard-goto-steps").addEventListener("click", () => showMode("wizardSteps"));
   $("mode-php-note-check").addEventListener("click", openParts);
   void showPhpSecurityNote();
   $("mode-recovery").addEventListener("click", openRecovery);
@@ -1761,40 +1982,79 @@ function wireActions() {
     runAction("Starting wizard session…", async () => {
       const session = await invoke("cutover_wizard_start");
       await renderWizardSteps(session as WizardSession);
-      await renderWizardExtraPanels((session as WizardSession)?.current_step ?? "");
+      await renderAdvancedExtraPanels((session as WizardSession)?.current_step ?? "");
       return session;
     }),
   );
   $("btn-wizard-refresh").addEventListener("click", () =>
     runAction("Refreshing…", () => refreshWizardSession()),
   );
-  $("btn-wizard-run").addEventListener("click", async () => {
-    try { await saveSettings(); } catch (e) { reportAppError(String(e)); return; }
-    const session = await invoke<WizardSession | null>("cutover_wizard_get_session");
-    const steps = await invoke<WizardStepDesc[]>("cutover_wizard_list_steps");
-    const current = steps.find((s) => s.id === session?.current_step);
+  // Stages whatever the corrupt-db/service-registrations panel currently
+  // shows, if either is the step about to run — folded into Run itself so
+  // there's exactly one button to press after making selections, not a
+  // separate stage-then-run sequence. Returns false to abort the run (the
+  // operator declined a confirmation).
+  async function stageActivePanelSelections(stepId: string, ids: PanelIds): Promise<boolean> {
+    if (stepId === "handle_corrupt_databases") {
+      const selects = $(ids.corruptDbList).querySelectorAll<HTMLSelectElement>("select[data-db-name]");
+      const actions = Array.from(selects).map((select) => ({
+        name: select.dataset.dbName!,
+        action: select.value,
+      }));
+      if (actions.length === 0) return true; // nothing to stage (no candidates, or already handled)
+      const excluding = actions.filter((a) => a.action === "exclude").map((a) => a.name);
+      if (excluding.length > 0) {
+        const ok = await confirmApply(
+          `Excluding ${excluding.join(", ")} means no backup covers ` +
+            `${excluding.length === 1 ? "it" : "them"} — the live upgrade still touches it, so damage from the ` +
+            `upgrade would be unrecoverable there. Continue?`,
+        );
+        if (!ok) return false;
+      }
+      await invoke("cutover_wizard_stage_corrupt_db_actions", { actions });
+    } else if (stepId === "review_service_registrations") {
+      const boxes = $(ids.serviceRegList).querySelectorAll<HTMLInputElement>(
+        "input[type=checkbox]",
+      );
+      const confirmed = Array.from(boxes)
+        .filter((b) => b.checked)
+        .map((b) => b.dataset.serviceName!);
+      await invoke("cutover_wizard_confirm_service_registrations", { confirmed });
+    }
+    return true;
+  }
+  // Shared by the Advanced "Run current step" button and the "Run a step
+  // out of sequence" screen's "Run (forced)" button: same confirmation
+  // rules, same stage-then-run fold-in, different id sets and different
+  // underlying command (current-step vs named-and-forced).
+  async function confirmStepRun(current: WizardStepDesc | undefined): Promise<boolean> {
     if (current?.id === "review_config_differences") {
-      const ok = await confirmApply(
+      return confirmApply(
         "Mark the configuration differences as reviewed? They're listed in the Assembly preview " +
           "result and in cutover-wizard/config-differences.json. Settings and files that only your " +
           "current install has will not be carried over to the new version.",
       );
-      if (!ok) return;
     } else if (current?.id === "complete") {
-      const ok = await confirmApply(
+      return confirmApply(
         "Mark the upgrade complete? Do this only after checking your sites on the new version. " +
           "Rollback stays possible until you finalize and delete the old install.",
       );
-      if (!ok) return;
     } else if (current?.default_mode === "live") {
       const verb = current.touches_production ? "writes to" : "reads from";
-      const ok = await confirmApply(
-        `This step ("${current.title}") ${verb} production. Continue?`,
-      );
-      if (!ok) return;
+      return confirmApply(`This step ("${current.title}") ${verb} production. Continue?`);
     }
+    return true;
+  }
+  $("btn-wizard-run").addEventListener("click", async () => {
+    try { await saveSettings(); } catch (e) { reportAppError(String(e)); return; }
+    const session = await invoke<WizardSession | null>("cutover_wizard_get_session");
+    const steps = await invoke<WizardStepDesc[]>("cutover_wizard_list_steps");
+    const stepId = session?.current_step ?? "";
+    const current = steps.find((s) => s.id === stepId);
+    if (!(await confirmStepRun(current))) return;
+    if (!(await stageActivePanelSelections(stepId, ADVANCED_PANEL_IDS))) return;
     await runAction("Running wizard step…", async () => {
-      const result = await invoke("cutover_wizard_run_current");
+      const result = await invoke("cutover_wizard_run_current", { dbPassword: dbPassword() });
       await refreshWizardSession();
       return result;
     });
@@ -1802,49 +2062,106 @@ function wireActions() {
   $("btn-corrupt-db-refresh").addEventListener("click", () =>
     runAction("Refreshing corrupt-database list…", async () => {
       const session = await invoke<WizardSession | null>("cutover_wizard_get_session");
-      await renderCorruptDbPanel(session?.current_step ?? "");
+      await renderCorruptDbPanel(session?.current_step ?? "", ADVANCED_PANEL_IDS);
       return { refreshed: true };
     }),
   );
-  $("btn-corrupt-db-stage").addEventListener("click", async () => {
-    const selects = $("corrupt-db-list").querySelectorAll<HTMLSelectElement>("select[data-db-name]");
-    const actions = Array.from(selects).map((select) => ({
-      name: select.dataset.dbName!,
-      action: select.value,
-    }));
-    if (actions.length === 0) return;
-    const excluding = actions.filter((a) => a.action === "exclude").map((a) => a.name);
-    const message = excluding.length > 0
-      ? `Stage ${actions.length} database action(s)? Excluding ${excluding.join(", ")} means no backup covers ` +
-        `${excluding.length === 1 ? "it" : "them"} — the live upgrade still touches it, so damage from the ` +
-        `upgrade would be unrecoverable there. Continue?`
-      : `Stage ${actions.length} database action(s)?`;
-    const ok = await confirmApply(message);
-    if (!ok) return;
-    await runAction("Staging database actions…", async () => {
-      await invoke("cutover_wizard_stage_corrupt_db_actions", { actions });
-      return { staged: actions.length };
-    });
-  });
   $("btn-service-registrations-refresh").addEventListener("click", () =>
     runAction("Refreshing service registrations…", async () => {
       const session = await invoke<WizardSession | null>("cutover_wizard_get_session");
-      await renderServiceRegistrationsPanel(session?.current_step ?? "");
+      await renderServiceRegistrationsPanel(session?.current_step ?? "", ADVANCED_PANEL_IDS);
       return { refreshed: true };
     }),
   );
-  $("btn-service-registrations-confirm").addEventListener("click", async () => {
-    const boxes = $("service-registrations-list").querySelectorAll<HTMLInputElement>(
-      "input[type=checkbox]",
-    );
-    const confirmed = Array.from(boxes)
-      .filter((b) => b.checked)
-      .map((b) => b.dataset.serviceName!);
-    await runAction("Confirming service registrations…", async () => {
-      await invoke("cutover_wizard_confirm_service_registrations", { confirmed });
-      return { confirmed: confirmed.length };
+
+  // "Run a step out of sequence" screen: self-contained, always forces the
+  // picked step regardless of the session's actual current step.
+  $("jump-step-select").addEventListener("change", async () => {
+    const steps = await invoke<WizardStepDesc[]>("cutover_wizard_list_steps");
+    updateJumpRunButton(steps);
+    await renderJumpExtraPanels(($("jump-step-select") as HTMLSelectElement).value);
+  });
+  $("btn-jump-goto-authorize").addEventListener("click", () => {
+    const details = $("jump-access-block") as HTMLDetailsElement;
+    details.open = true;
+    details.scrollIntoView({ behavior: "smooth", block: "start" });
+    input("jump-authorize-path").focus();
+  });
+  $("btn-jump-refresh").addEventListener("click", () =>
+    runJumpAction("Refreshing…", async () => {
+      await refreshJumpScreen();
+      return { refreshed: true };
+    }),
+  );
+  $("btn-jump-corrupt-db-refresh").addEventListener("click", () =>
+    runJumpAction("Refreshing corrupt-database list…", async () => {
+      const select = $("jump-step-select") as HTMLSelectElement;
+      await renderCorruptDbPanel(select.value, JUMP_PANEL_IDS);
+      return { refreshed: true };
+    }),
+  );
+  $("btn-jump-service-registrations-refresh").addEventListener("click", () =>
+    runJumpAction("Refreshing service registrations…", async () => {
+      const select = $("jump-step-select") as HTMLSelectElement;
+      await renderServiceRegistrationsPanel(select.value, JUMP_PANEL_IDS);
+      return { refreshed: true };
+    }),
+  );
+  $("btn-jump-run").addEventListener("click", async () => {
+    const select = $("jump-step-select") as HTMLSelectElement;
+    const stepId = select.value;
+    if (!stepId) return;
+    const steps = await invoke<WizardStepDesc[]>("cutover_wizard_list_steps");
+    const chosen = steps.find((s) => s.id === stepId);
+    if (!(await confirmStepRun(chosen))) return;
+    if (!(await stageActivePanelSelections(stepId, JUMP_PANEL_IDS))) return;
+    await runJumpAction("Running wizard step…", async () => {
+      const result = await invoke("cutover_wizard_run_step_forced", {
+        step: stepId,
+        dbPassword: jumpDbPassword(),
+      });
+      await refreshJumpScreen();
+      return result;
     });
   });
+  $("btn-jump-cancel-job").addEventListener("click", async () => {
+    const cancelBtn = $("btn-jump-cancel-job") as HTMLButtonElement;
+    cancelBtn.disabled = true;
+    const asked = await invoke<boolean>("cancel_job");
+    jumpJobMessage = asked
+      ? "Cancelling… (finishes the current safe point first)"
+      : "Nothing to cancel";
+    renderJumpJobProgress();
+    if (!asked && jumpBusy) cancelBtn.disabled = false;
+  });
+  $("btn-jump-relaunch-elevated").addEventListener("click", () =>
+    runJumpAction("Restarting as administrator…", () => invoke("relaunch_elevated")),
+  );
+  $("btn-jump-authorize").addEventListener("click", async () => {
+    const typed = input("jump-authorize-path").value;
+    const ok = await confirmApply(
+      "Authorize this wizard session to change production? Live steps will then stop services, " +
+        "replace the production tree, and restore its database files.",
+    );
+    if (!ok) return;
+    await runJumpAction("Authorizing…", async () => {
+      const status = await invoke<AuthorizationStatus>("cutover_wizard_authorize", {
+        typedPath: typed,
+      });
+      input("jump-authorize-path").value = "";
+      renderJumpAuthorizationStatus(status);
+      await refreshJumpScreen();
+      return status;
+    });
+  });
+  $("btn-jump-revoke-authorization").addEventListener("click", () =>
+    runJumpAction("Revoking authorization…", async () => {
+      const status = await invoke<AuthorizationStatus>("cutover_wizard_revoke_authorization");
+      renderJumpAuthorizationStatus(status);
+      await refreshJumpScreen();
+      return status;
+    }),
+  );
   $("btn-wizard-profile").addEventListener("click", () =>
     runAction("Writing profile…", async () => ({
       assembly_profile: await invoke<string>("cutover_wizard_write_profile"),
@@ -1863,7 +2180,7 @@ function wireActions() {
     );
     if (!ok) return;
     await runAction("Rolling back production…", async () => {
-      const result = await invoke("cutover_wizard_rollback_production");
+      const result = await invoke("cutover_wizard_rollback_production", { dbPassword: dbPassword() });
       await refreshWizardSession();
       await showRecoveryEntryPoints();
       return result;
@@ -1961,6 +2278,7 @@ initModes();
 // One listener for all modes; each ignores events while it isn't busy.
 listen<string>("job-progress", (e) => {
   onJobProgress(e.payload);
+  onJumpJobProgress(e.payload);
   autopilot.onProgress(e.payload);
   phpUpdate.onProgress(e.payload);
   phpMyAdminUpdate.onProgress(e.payload);
@@ -2032,6 +2350,7 @@ async function offerResumeOnLaunch() {
       );
       if (ok) {
         showMode("advanced");
+        goToGuideStepId("cutover-wizard");
         await refreshWizardSession();
         return;
       }
@@ -2042,6 +2361,7 @@ async function offerResumeOnLaunch() {
       );
       if (ok) {
         showMode("advanced");
+        goToGuideStepId("cutover-wizard");
         await refreshWizardSession();
         return;
       }
@@ -2052,6 +2372,7 @@ async function offerResumeOnLaunch() {
       );
       if (ok) {
         showMode("advanced");
+        goToGuideStepId("cutover-wizard");
         await refreshWizardSession();
         return;
       }

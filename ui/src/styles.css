@@ -483,6 +483,21 @@ label.checkbox.danger {
   color: var(--success);
 }
 
+.wizard-step-picker {
+  margin-top: 1rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border);
+}
+
+.wizard-run-row {
+  margin-top: 0.75rem;
+}
+
+#wizard-step-override-status {
+  color: var(--warning);
+  font-weight: 600;
+}
+
 .corrupt-db-list,
 .service-registrations-list {
   list-style: none;

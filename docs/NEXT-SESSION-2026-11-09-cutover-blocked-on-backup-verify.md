@@ -1,3 +1,15 @@
+**Resolved 2026-11-10 (version 1.0.0):** the wizard now has a `HandleCorruptDatabases`
+step (repair via `mariadb-check`/`mysqlcheck --auto-repair`, or exclude with an
+explicit confirmation that still counts as a full backup —
+`BackupScope::FullExceptConfirmedCorrupt`) and a `ReviewServiceRegistrations`
+step, both running before the pre-flight gates. See
+[docs/CUTOVER_WIZARD.md § Corrupt databases and service registrations](CUTOVER_WIZARD.md#corrupt-databases-and-service-registrations)
+for how to use them, including from a session Automatic upgrade already
+advanced past them (CLI `--step <name> --force-step`, or the GUI's "View/run
+a step out of sequence" under Advanced → Cutover wizard → More tools). This
+doc is kept for the original incident context below; the decision it asked
+for is made — repair/exclude is implemented, not a gate-semantics change.
+
 # Next session: cutover blocked on "Backup verify"
 
 ## What happened

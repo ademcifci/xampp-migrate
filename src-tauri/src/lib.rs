@@ -145,6 +145,7 @@ pub fn run() {
             commands::cutover_wizard_get_health_probe_urls,
             commands::cutover_wizard_set_health_probe_urls,
             commands::cutover_wizard_acknowledge_weak_baseline,
+            commands::cutover_wizard_run_step_forced,
             commands::cutover_wizard_repair_candidates,
             commands::cutover_wizard_stage_corrupt_db_actions,
             commands::cutover_wizard_list_service_registrations,

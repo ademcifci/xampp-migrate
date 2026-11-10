@@ -144,7 +144,6 @@ async function testWizardStopRecoveryOnLaunch(browser) {
   await page.goto(BASE_URL, { waitUntil: "networkidle" });
   check("an interrupted pre-promote stop is offered on launch", await page.evaluate(() => window.__invokeLog.some(c => c.cmd === "plugin:dialog|message" && c.args.title === "Restart stopped production?")));
   check("stop recovery opens Advanced", await page.isVisible("#advanced-app"));
-  await page.click('[data-tab="wizard"]');
   check("pre-promote recovery has an explicit restart action", (await page.textContent("#btn-wizard-rollback")).includes("Start production again"));
   await page.click("#btn-wizard-rollback");
   await page.waitForFunction(() => window.__mockState.restarted);
@@ -1465,8 +1464,12 @@ async function testAdvancedLayoutAndResults(browser) {
   await page.click("#mode-advanced");
   await page.waitForTimeout(100);
 
-  // The Browse button is no longer part of the input's name.
-  const nameOf = (label) => page.getByLabel(label, { exact: true }).getAttribute("id");
+  // The Browse button is no longer part of the input's name. Scoped to
+  // #advanced-app: the consolidated Settings screen mirrors several of
+  // these same labels (e.g. "Work root") on its own inputs, which would
+  // otherwise make an unscoped getByLabel ambiguous.
+  const nameOf = (label) =>
+    page.locator("#advanced-app").getByLabel(label, { exact: true }).getAttribute("id");
   check("Work root is labelled on its own", (await nameOf("Work root")) === "work-root");
   check("Rollback path is labelled on its own", (await nameOf("Rollback path")) === "rollback-root");
   check("fields have hints", (await page.getAttribute("#work-root", "aria-describedby")) === "work-root-hint");
@@ -2142,7 +2145,7 @@ async function testComponentChooserAndPhpMyAdmin(browser) {
     }
   }, {});
   await page.goto(BASE_URL, { waitUntil: "networkidle" });
-  check("first chooser keeps five cards", (await page.$$("#mode-main .mode-choice")).length === 5);
+  check("first chooser keeps seven cards", (await page.$$("#mode-main .mode-choice")).length === 7);
   await page.click("#mode-parts");
   await page.waitForTimeout(200);
   check("component chooser has three cards", (await page.$$("#parts-main .mode-choice")).length === 3);
