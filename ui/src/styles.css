@@ -483,6 +483,32 @@ label.checkbox.danger {
   color: var(--success);
 }
 
+.corrupt-db-list,
+.service-registrations-list {
+  list-style: none;
+  margin: 0.5rem 0;
+  padding: 0;
+  font-size: 0.88rem;
+}
+
+.corrupt-db-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.4rem 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.corrupt-db-list li select {
+  width: auto;
+  flex-shrink: 0;
+}
+
+.service-registrations-list li {
+  margin: 0.35rem 0;
+}
+
 .wizard-step-marker {
   font-weight: 700;
   color: var(--text);

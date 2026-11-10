@@ -85,6 +85,9 @@ type WizardSession = {
   production_stop_pending?: boolean;
 };
 
+type RepairCandidate = { name: string; detail: string };
+type ServiceRegistration = { name: string; state: string; image_path: string };
+
 type GuideStepDef = {
   id: string;
   title: string;
@@ -525,6 +528,15 @@ function stagedVersionSelect(): HTMLSelectElement {
   return document.getElementById("staged-version") as HTMLSelectElement;
 }
 
+// The Settings screen's version dropdown mirrors the same option list (not
+// just the selected value) — mirrorField alone can't sync <option> elements
+// it didn't create.
+function stagedVersionSelects(): HTMLSelectElement[] {
+  return [stagedVersionSelect(), document.getElementById("settings-staged-version") as HTMLSelectElement].filter(
+    (el): el is HTMLSelectElement => el != null,
+  );
+}
+
 async function pinApproveFlags(
   version: string,
 ): Promise<{ proceed: boolean; withoutFeedMd5: boolean }> {
@@ -562,29 +574,31 @@ async function loadVersionOptions(online: boolean) {
     rows = pinned.map((p) => ({ version: p.version, label: p.version }));
   }
 
-  const select = stagedVersionSelect();
-  const current = select.value;
-  select.replaceChildren();
-  for (const r of rows) {
-    const opt = document.createElement("option");
-    opt.value = r.version;
-    opt.textContent = r.label;
-    select.appendChild(opt);
-  }
-  if (rows.some((r) => r.version === current)) {
-    select.value = current;
+  const current = stagedVersionSelect().value;
+  for (const select of stagedVersionSelects()) {
+    select.replaceChildren();
+    for (const r of rows) {
+      const opt = document.createElement("option");
+      opt.value = r.version;
+      opt.textContent = r.label;
+      select.appendChild(opt);
+    }
+    if (rows.some((r) => r.version === current)) {
+      select.value = current;
+    }
   }
 }
 
 function setStagedVersion(version: string) {
-  const select = stagedVersionSelect();
-  if (!Array.from(select.options).some((o) => o.value === version)) {
-    const opt = document.createElement("option");
-    opt.value = version;
-    opt.textContent = version;
-    select.appendChild(opt);
+  for (const select of stagedVersionSelects()) {
+    if (!Array.from(select.options).some((o) => o.value === version)) {
+      const opt = document.createElement("option");
+      opt.value = version;
+      opt.textContent = version;
+      select.appendChild(opt);
+    }
+    select.value = version;
   }
-  select.value = version;
 }
 
 function writeForm(s: AppSettings) {
@@ -618,9 +632,27 @@ function writeForm(s: AppSettings) {
   (document.getElementById("allow-production-readonly") as HTMLInputElement).checked =
     s.allow_production_readonly_access ?? false;
   input("service-backup-names").value = joinCsv(s.service_backup_names);
+  syncSettingsScreenMirrorsFromOriginals();
   updateRiskySettingsNotice();
   updateXamppRootWarning();
   void updateOperatorSettingsEffectiveHints();
+}
+
+// `writeForm()` sets each original field's `.value`/`.checked` directly, so
+// no `input`/`change` event fires — `mirrorField`'s listeners never see it.
+// One-shot copy from every original to its Settings-screen twin covers
+// that; live edits afterward are handled by the mirror listeners.
+function syncSettingsScreenMirrorsFromOriginals() {
+  for (const [idA, idB, kind] of SETTINGS_SCREEN_FIELD_PAIRS) {
+    const a = document.getElementById(idA) as HTMLInputElement | null;
+    const b = document.getElementById(idB) as HTMLInputElement | null;
+    if (!a || !b) continue;
+    if (kind === "checked") {
+      b.checked = a.checked;
+    } else {
+      b.value = a.value;
+    }
+  }
 }
 
 function envOverrideNote(fromEnv: boolean, label: string): string {
@@ -629,37 +661,49 @@ function envOverrideNote(fromEnv: boolean, label: string): string {
     : "";
 }
 
+// Each effective-value hint has a twin on the Settings screen (same text,
+// different id prefix), so both screens show the same env-override status.
+function setHintText(ids: string[], text: string) {
+  for (const id of ids) {
+    const el = document.getElementById(id);
+    if (el) el.textContent = text;
+  }
+}
+
 async function updateOperatorSettingsEffectiveHints() {
   try {
     const status = await invoke<OperatorSettingsStatus>("get_operator_settings_status");
-    const htdocsEl = document.getElementById("htdocs-reconcile-effective-hint");
-    if (htdocsEl) {
-      const envParts: string[] = [];
-      if (status.htdocs.depth_from_env) envParts.push("depth");
-      if (status.htdocs.max_files_from_env) envParts.push("max files");
-      const envNote =
-        envParts.length > 0
-          ? ` Effective limits use Windows environment (${envParts.join(" and ")}) and override saved values until you restart without those variables.`
-          : "";
-      htdocsEl.textContent = `Effective limits for this session: ${status.htdocs.max_files.toLocaleString()} files, depth ${status.htdocs.depth}.${envNote}`;
-    }
-    const snapEl = document.getElementById("full-snapshot-inventory-effective-hint");
-    if (snapEl) {
-      snapEl.textContent = `Effective for this session: ${status.full_snapshot_inventory.enabled ? "full inventory on" : "critical files only"}.${envOverrideNote(status.full_snapshot_inventory.from_env, "full snapshot inventory")}`;
-    }
-    const healthEl = document.getElementById("allow-remote-health-urls-effective-hint");
-    if (healthEl) {
-      healthEl.textContent = `Effective for this session: ${status.allow_remote_health_urls.enabled ? "remote probe hosts allowed" : "loopback hosts only"}.${envOverrideNote(status.allow_remote_health_urls.from_env, "remote health URLs")}`;
-    }
+    const envParts: string[] = [];
+    if (status.htdocs.depth_from_env) envParts.push("depth");
+    if (status.htdocs.max_files_from_env) envParts.push("max files");
+    const envNote =
+      envParts.length > 0
+        ? ` Effective limits use Windows environment (${envParts.join(" and ")}) and override saved values until you restart without those variables.`
+        : "";
+    setHintText(
+      ["htdocs-reconcile-effective-hint", "settings-htdocs-reconcile-effective-hint"],
+      `Effective limits for this session: ${status.htdocs.max_files.toLocaleString()} files, depth ${status.htdocs.depth}.${envNote}`,
+    );
+    setHintText(
+      ["full-snapshot-inventory-effective-hint", "settings-full-snapshot-inventory-effective-hint"],
+      `Effective for this session: ${status.full_snapshot_inventory.enabled ? "full inventory on" : "critical files only"}.${envOverrideNote(status.full_snapshot_inventory.from_env, "full snapshot inventory")}`,
+    );
+    setHintText(
+      ["allow-remote-health-urls-effective-hint", "settings-allow-remote-health-urls-effective-hint"],
+      `Effective for this session: ${status.allow_remote_health_urls.enabled ? "remote probe hosts allowed" : "loopback hosts only"}.${envOverrideNote(status.allow_remote_health_urls.from_env, "remote health URLs")}`,
+    );
   } catch {
-    for (const id of [
-      "htdocs-reconcile-effective-hint",
-      "full-snapshot-inventory-effective-hint",
-      "allow-remote-health-urls-effective-hint",
-    ]) {
-      const el = document.getElementById(id);
-      if (el) el.textContent = "";
-    }
+    setHintText(
+      [
+        "htdocs-reconcile-effective-hint",
+        "settings-htdocs-reconcile-effective-hint",
+        "full-snapshot-inventory-effective-hint",
+        "settings-full-snapshot-inventory-effective-hint",
+        "allow-remote-health-urls-effective-hint",
+        "settings-allow-remote-health-urls-effective-hint",
+      ],
+      "",
+    );
   }
 }
 
@@ -789,6 +833,87 @@ async function renderWizardSteps(session: WizardSession | null) {
   }
 }
 
+const CORRUPT_DB_ACTIONS: [string, string][] = [
+  ["repair", "Repair"],
+  ["exclude", "Exclude (no backup for this database)"],
+  ["leave_failing", "Leave failing"],
+];
+
+async function renderCorruptDbPanel(currentStepId: string) {
+  const panel = $("corrupt-db-panel");
+  if (currentStepId !== "handle_corrupt_databases") {
+    panel.hidden = true;
+    return;
+  }
+  const candidates = await invoke<RepairCandidate[]>("cutover_wizard_repair_candidates");
+  panel.hidden = false;
+  const list = $("corrupt-db-list");
+  list.replaceChildren();
+  if (candidates.length === 0) {
+    const li = document.createElement("li");
+    li.textContent = "No corruption-signature failures in the latest backup.";
+    list.appendChild(li);
+    return;
+  }
+  for (const c of candidates) {
+    const li = document.createElement("li");
+    const label = document.createElement("span");
+    label.textContent = `${c.name} — ${c.detail}`;
+    const select = document.createElement("select");
+    select.dataset.dbName = c.name;
+    select.setAttribute("aria-label", `Action for ${c.name}`);
+    for (const [value, text] of CORRUPT_DB_ACTIONS) {
+      const opt = document.createElement("option");
+      opt.value = value;
+      opt.textContent = text;
+      select.appendChild(opt);
+    }
+    li.append(label, select);
+    list.appendChild(li);
+  }
+}
+
+async function renderServiceRegistrationsPanel(currentStepId: string) {
+  const panel = $("service-registrations-panel");
+  if (currentStepId !== "review_service_registrations") {
+    panel.hidden = true;
+    return;
+  }
+  const services = await invoke<ServiceRegistration[]>("cutover_wizard_list_service_registrations");
+  panel.hidden = false;
+  const list = $("service-registrations-list");
+  list.replaceChildren();
+  if (services.length === 0) {
+    const li = document.createElement("li");
+    li.textContent = "No service registrations reference the production path.";
+    list.appendChild(li);
+    return;
+  }
+  for (const s of services) {
+    const li = document.createElement("li");
+    li.className = "checkbox-row";
+    const checkboxId = `svc-reg-${s.name.replace(/[^a-zA-Z0-9]/g, "-")}`;
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.id = checkboxId;
+    // The common case (exactly 2 matches) is pre-checked; any other count
+    // forces a deliberate look, matching the wizard step's own auto-confirm
+    // rule in run_review_service_registrations_step.
+    checkbox.checked = services.length === 2;
+    checkbox.dataset.serviceName = s.name;
+    const label = document.createElement("label");
+    label.htmlFor = checkboxId;
+    label.textContent = `${s.name} (${s.state}) — ${s.image_path}`;
+    li.append(checkbox, label);
+    list.appendChild(li);
+  }
+}
+
+async function renderWizardExtraPanels(currentStepId: string) {
+  await renderCorruptDbPanel(currentStepId);
+  await renderServiceRegistrationsPanel(currentStepId);
+}
+
 async function loadWizardHealthProbes() {
   const urls = await invoke<string[]>("cutover_wizard_get_health_probe_urls");
   const field = document.getElementById("wizard-health-probes") as HTMLTextAreaElement;
@@ -798,6 +923,7 @@ async function loadWizardHealthProbes() {
 async function refreshWizardSession() {
   const session = await invoke<WizardSession | null>("cutover_wizard_get_session");
   await renderWizardSteps(session);
+  await renderWizardExtraPanels(session?.current_step ?? "");
   $("btn-wizard-rollback").textContent = session?.production_stop_pending && !session.rollback_restart_pending
     ? "Start production again (abandon this window)"
     : "Rollback production (emergency)";
@@ -1089,7 +1215,7 @@ function initGuideNav() {
   });
 }
 
-type Mode = "choose" | "parts" | "mariadb" | "phpmyadmin" | "auto" | "advanced" | "php" | "https" | "sites" | "recovery";
+type Mode = "choose" | "parts" | "mariadb" | "phpmyadmin" | "auto" | "advanced" | "php" | "https" | "sites" | "recovery" | "settings";
 
 const MODE_ROOTS: Record<Mode, { app: string; main: string }> = {
   choose: { app: "mode-app", main: "mode-main" },
@@ -1102,6 +1228,7 @@ const MODE_ROOTS: Record<Mode, { app: string; main: string }> = {
   https: { app: "https-app", main: "https-main" },
   sites: { app: "sites-app", main: "sites-main" },
   recovery: { app: "recovery-app", main: "recovery-main" },
+  settings: { app: "settings-app", main: "settings-main" },
 };
 
 // Each mode is its own screen; only one is in the page at a time. Focus
@@ -1119,6 +1246,9 @@ function showMode(mode: Mode, moveFocus = true) {
     if (moveFocus) $("parts-title").focus();
   } else if (mode === "advanced") {
     showGuideStep(guideIndex);
+  } else if (mode === "settings") {
+    document.title = `Settings — ${APP_TITLE}`;
+    if (moveFocus) ($("settings-title") as HTMLHeadingElement).focus();
   }
 }
 
@@ -1245,6 +1375,15 @@ function initModes() {
     showMode("sites");
     sites.enter().catch((e) => setStatusMessage(String(e), "error"));
   });
+  $("mode-settings").addEventListener("click", async () => {
+    showMode("settings");
+    try {
+      writeForm(await invoke<AppSettings>("get_settings"));
+    } catch (e) {
+      reportAppError(`Could not load settings: ${statusSummary(String(e))}`);
+    }
+  });
+  $("settings-back").addEventListener("click", () => showMode("choose"));
   $("mode-php-note-check").addEventListener("click", openParts);
   void showPhpSecurityNote();
   $("mode-recovery").addEventListener("click", openRecovery);
@@ -1260,7 +1399,11 @@ function initBrowse() {
         const target = btn.dataset.target!;
         const picked = await invoke<string | null>("pick_folder");
         if (picked) {
-          input(target).value = picked;
+          const field = input(target);
+          field.value = picked;
+          // Setting .value directly fires no event; dispatch one so the
+          // Settings-screen mirror (and anything else listening) picks it up.
+          field.dispatchEvent(new Event("input", { bubbles: true }));
           if (target === "xampp-root") updateXamppRootWarning();
         }
       } catch (e) {
@@ -1273,7 +1416,11 @@ function initBrowse() {
       try {
         const target = btn.dataset.target!;
         const picked = await invoke<string | null>("pick_zip_file");
-        if (picked) input(target).value = picked;
+        if (picked) {
+          const field = input(target);
+          field.value = picked;
+          field.dispatchEvent(new Event("input", { bubbles: true }));
+        }
       } catch (e) {
         reportAppError(`Could not open file picker: ${String(e)}`);
       }
@@ -1305,6 +1452,110 @@ async function loadSettings() {
   await refreshLatestBackupPath().catch((e) =>
     reportRefreshError("Could not read latest backup path", e),
   );
+}
+
+// Pairs each field that exists both in the Advanced flow's guided steps and
+// on the consolidated Settings screen. Kept live-equal by `mirrorField`
+// below, so `readForm()`/`writeForm()` never need to pick a winner between
+// two possibly-different copies — they just keep reading/writing the
+// original ids, and the mirror propagates to the Settings-screen twin (and
+// back) on every edit.
+const SETTINGS_SCREEN_FIELD_PAIRS: [string, string, "value" | "checked"][] = [
+  ["work-root", "settings-work-root", "value"],
+  ["xampp-root", "settings-xampp-root", "value"],
+  ["staged-version", "settings-staged-version", "value"],
+  ["rollback-root", "settings-rollback-root", "value"],
+  ["backup-databases", "settings-backup-databases", "value"],
+  ["backup-exclude-databases", "settings-backup-exclude-databases", "value"],
+  ["allow-partial-backup", "settings-allow-partial-backup", "checked"],
+  ["skip-file-copy", "settings-skip-file-copy", "checked"],
+  ["stage-archive-path", "settings-stage-archive-path", "value"],
+  ["skip-stage-backup-check", "settings-skip-stage-backup-check", "checked"],
+  ["service-backup-names", "settings-service-backup-names", "value"],
+  ["preserve-promote-acls", "settings-preserve-promote-acls", "checked"],
+  ["htdocs-reconcile-max-files", "settings-htdocs-reconcile-max-files", "value"],
+  ["htdocs-reconcile-depth", "settings-htdocs-reconcile-depth", "value"],
+  ["full-snapshot-inventory", "settings-full-snapshot-inventory", "checked"],
+  ["allow-remote-health-urls", "settings-allow-remote-health-urls", "checked"],
+  ["allow-production-readonly", "settings-allow-production-readonly", "checked"],
+  ["allow-production-cutover", "settings-allow-production-cutover", "checked"],
+];
+
+function mirrorField(idA: string, idB: string, kind: "value" | "checked") {
+  const a = document.getElementById(idA) as HTMLInputElement | HTMLSelectElement | null;
+  const b = document.getElementById(idB) as HTMLInputElement | HTMLSelectElement | null;
+  if (!a || !b) return;
+  const copy = (from: Element, to: Element) => {
+    if (kind === "checked") {
+      const f = from as HTMLInputElement;
+      const t = to as HTMLInputElement;
+      if (t.checked !== f.checked) t.checked = f.checked;
+    } else {
+      const f = from as HTMLInputElement | HTMLSelectElement;
+      const t = to as HTMLInputElement | HTMLSelectElement;
+      if (t.value !== f.value) t.value = f.value;
+    }
+  };
+  a.addEventListener("input", () => copy(a, b));
+  a.addEventListener("change", () => copy(a, b));
+  b.addEventListener("input", () => copy(b, a));
+  b.addEventListener("change", () => copy(b, a));
+}
+
+function wireSettingsFieldMirrors() {
+  for (const [idA, idB, kind] of SETTINGS_SCREEN_FIELD_PAIRS) {
+    mirrorField(idA, idB, kind);
+  }
+}
+
+function wireSettingsScreen() {
+  wireSettingsFieldMirrors();
+  $("settings-save").addEventListener("click", () =>
+    runAction("Saving…", async () => {
+      await saveSettings();
+      return "Settings saved to work root.";
+    }),
+  );
+  const elevatedBox = document.getElementById("settings-env-elevated") as HTMLInputElement;
+  const passwordBox = document.getElementById("settings-env-db-password") as HTMLInputElement;
+  // A database password never travels as a command-line argument (see
+  // relaunch_with_db_password), and the elevated relaunch path only has a
+  // command line to work with — so the two are mutually exclusive, not
+  // just in the handler below but disabled against each other here too.
+  const syncEnvExclusivity = () => {
+    elevatedBox.disabled = passwordBox.value.length > 0;
+    passwordBox.disabled = elevatedBox.checked;
+  };
+  elevatedBox.addEventListener("change", syncEnvExclusivity);
+  passwordBox.addEventListener("input", syncEnvExclusivity);
+  $("btn-settings-apply-env").addEventListener("click", async () => {
+    const elevated = elevatedBox.checked;
+    // Disabled-but-still-populated is possible (typed, then checked
+    // "also restart as administrator"): never send a leftover password.
+    const password = elevated ? "" : passwordBox.value;
+    const ok = await confirmApply(
+      "Restart the app now to apply these environment overrides? Any unsaved settings changes are saved first.",
+    );
+    if (!ok) return;
+    await runAction("Restarting…", async () => {
+      await saveSettings();
+      if (password) {
+        await invoke("relaunch_with_db_password", { password });
+        return "Restarting with the database password applied…";
+      }
+      const env: [string, string][] = [];
+      if ((document.getElementById("settings-env-remote-health-urls") as HTMLInputElement).checked) {
+        env.push(["XAMPP_TOOLBOX_ALLOW_REMOTE_HEALTH_URLS", "1"]);
+      }
+      if ((document.getElementById("settings-env-htdocs-limits") as HTMLInputElement).checked) {
+        env.push(["XAMPP_TOOLBOX_HTDOCS_RECONCILE_DEPTH", input("settings-htdocs-reconcile-depth").value]);
+        env.push(["XAMPP_TOOLBOX_HTDOCS_RECONCILE_MAX_FILES", input("settings-htdocs-reconcile-max-files").value]);
+      }
+      if (env.length === 0) return "Nothing selected to apply.";
+      await invoke("relaunch_with_env_settings", { env, elevated });
+      return "Restarting with the chosen overrides applied…";
+    });
+  });
 }
 
 function wireActions() {
@@ -1510,6 +1761,7 @@ function wireActions() {
     runAction("Starting wizard session…", async () => {
       const session = await invoke("cutover_wizard_start");
       await renderWizardSteps(session as WizardSession);
+      await renderWizardExtraPanels((session as WizardSession)?.current_step ?? "");
       return session;
     }),
   );
@@ -1545,6 +1797,52 @@ function wireActions() {
       const result = await invoke("cutover_wizard_run_current");
       await refreshWizardSession();
       return result;
+    });
+  });
+  $("btn-corrupt-db-refresh").addEventListener("click", () =>
+    runAction("Refreshing corrupt-database list…", async () => {
+      const session = await invoke<WizardSession | null>("cutover_wizard_get_session");
+      await renderCorruptDbPanel(session?.current_step ?? "");
+      return { refreshed: true };
+    }),
+  );
+  $("btn-corrupt-db-stage").addEventListener("click", async () => {
+    const selects = $("corrupt-db-list").querySelectorAll<HTMLSelectElement>("select[data-db-name]");
+    const actions = Array.from(selects).map((select) => ({
+      name: select.dataset.dbName!,
+      action: select.value,
+    }));
+    if (actions.length === 0) return;
+    const excluding = actions.filter((a) => a.action === "exclude").map((a) => a.name);
+    const message = excluding.length > 0
+      ? `Stage ${actions.length} database action(s)? Excluding ${excluding.join(", ")} means no backup covers ` +
+        `${excluding.length === 1 ? "it" : "them"} — the live upgrade still touches it, so damage from the ` +
+        `upgrade would be unrecoverable there. Continue?`
+      : `Stage ${actions.length} database action(s)?`;
+    const ok = await confirmApply(message);
+    if (!ok) return;
+    await runAction("Staging database actions…", async () => {
+      await invoke("cutover_wizard_stage_corrupt_db_actions", { actions });
+      return { staged: actions.length };
+    });
+  });
+  $("btn-service-registrations-refresh").addEventListener("click", () =>
+    runAction("Refreshing service registrations…", async () => {
+      const session = await invoke<WizardSession | null>("cutover_wizard_get_session");
+      await renderServiceRegistrationsPanel(session?.current_step ?? "");
+      return { refreshed: true };
+    }),
+  );
+  $("btn-service-registrations-confirm").addEventListener("click", async () => {
+    const boxes = $("service-registrations-list").querySelectorAll<HTMLInputElement>(
+      "input[type=checkbox]",
+    );
+    const confirmed = Array.from(boxes)
+      .filter((b) => b.checked)
+      .map((b) => b.dataset.serviceName!);
+    await runAction("Confirming service registrations…", async () => {
+      await invoke("cutover_wizard_confirm_service_registrations", { confirmed });
+      return { confirmed: confirmed.length };
     });
   });
   $("btn-wizard-profile").addEventListener("click", () =>
@@ -1658,6 +1956,7 @@ initBrowse();
 initGuideNav();
 wireActions();
 wireRiskySettingsGuards();
+wireSettingsScreen();
 initModes();
 // One listener for all modes; each ignores events while it isn't busy.
 listen<string>("job-progress", (e) => {

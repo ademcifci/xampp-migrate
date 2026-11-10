@@ -102,7 +102,7 @@ pub struct WizardContext {
 
 impl WizardContext {
     /// The password given for this run, else `XAMPP_TOOLBOX_DB_PASSWORD`.
-    fn db_password(&self) -> Option<String> {
+    pub(crate) fn db_password(&self) -> Option<String> {
         self.db_password
             .clone()
             .filter(|p| !p.is_empty())
@@ -160,9 +160,11 @@ fn cutover_opts(session: &CutoverWizardSession) -> CutoverOptions {
 /// automatic upgrade, which already holds `autopilot-run.lock`.
 fn require_preflight_gates(session: &CutoverWizardSession, step: WizardStepId) -> Result<()> {
     match step {
-        WizardStepId::Initialize | WizardStepId::RunGates | WizardStepId::RollbackProduction => {
-            Ok(())
-        }
+        WizardStepId::Initialize
+        | WizardStepId::ReviewServiceRegistrations
+        | WizardStepId::HandleCorruptDatabases
+        | WizardStepId::RunGates
+        | WizardStepId::RollbackProduction => Ok(()),
         _ if step_completed(session, WizardStepId::RunGates) => Ok(()),
         _ => Err(MigrateError::GateBlocked(
             "cutover pre-flight gates have not completed in this session; run RunGates \
@@ -201,6 +203,12 @@ pub(crate) fn run_step_locked(
     }
     let result: Result<StepRunReport> = match step {
         WizardStepId::Initialize => run_initialize(session, writes_ok),
+        WizardStepId::ReviewServiceRegistrations => run_review_service_registrations_step(session),
+        WizardStepId::HandleCorruptDatabases => {
+            crate::cutover_wizard::repair::run_handle_corrupt_databases_step(
+                session, ctx, !writes_ok, writes_ok,
+            )
+        }
         WizardStepId::RunGates => run_gates_step(session),
         WizardStepId::WriteCutoverPlan => run_plan_step(session),
         WizardStepId::BackupServices => run_backup_services_step(session),
@@ -434,6 +442,84 @@ fn run_plan_step(session: &CutoverWizardSession) -> Result<StepRunReport> {
         report_path: Some(plan.report_path),
         planned_commands: vec![],
     })
+}
+
+/// Read-only: lists registrations and either auto-confirms the common case
+/// (exactly 2 matches, nothing confirmed yet) or requires the operator to
+/// have called `cutover_wizard_confirm_service_registrations` first.
+/// Never blocks the wizard on an unexpected count by itself — it only
+/// records what was confirmed and names what wasn't, same as the existing
+/// "Production services" gate note staying `Review`, not `Blocker`.
+fn run_review_service_registrations_step(
+    session: &mut CutoverWizardSession,
+) -> Result<StepRunReport> {
+    let found = crate::cutover::list_production_service_registrations(&session.production_root);
+    if session.confirmed_service_registrations.is_empty() {
+        if found.len() == 2 {
+            session.confirmed_service_registrations =
+                found.iter().map(|s| s.name.clone()).collect();
+            save_session(session)?;
+        } else {
+            return Err(MigrateError::GateBlocked(format!(
+                "{} service registration(s) reference the production path (expected 2); review them \
+                 and confirm which are expected before continuing"
+                , found.len()
+            )));
+        }
+    }
+    let unmarked: Vec<&str> = found
+        .iter()
+        .filter(|s| {
+            !session
+                .confirmed_service_registrations
+                .iter()
+                .any(|c| c.eq_ignore_ascii_case(&s.name))
+        })
+        .map(|s| s.name.as_str())
+        .collect();
+    let summary = if unmarked.is_empty() {
+        format!(
+            "Confirmed {} service registration(s): {}",
+            session.confirmed_service_registrations.len(),
+            session.confirmed_service_registrations.join(", ")
+        )
+    } else {
+        format!(
+            "Confirmed {} service registration(s): {}; NOT confirmed (unexpected): {}",
+            session.confirmed_service_registrations.len(),
+            session.confirmed_service_registrations.join(", "),
+            unmarked.join(", ")
+        )
+    };
+    Ok(StepRunReport {
+        step: WizardStepId::ReviewServiceRegistrations,
+        skipped: false,
+        summary,
+        dry_run: false,
+        report_path: None,
+        planned_commands: vec![],
+    })
+}
+
+/// Stages which listed service registrations the operator confirmed are
+/// expected, ahead of running `ReviewServiceRegistrations`. Mirrors
+/// `acknowledge_weak_health_baseline`'s shape: a standalone, session-locked
+/// action outside the generic step dispatch, since it carries a payload the
+/// dispatch match (keyed only on `WizardStepId`) has no room for.
+pub fn confirm_service_registrations(
+    session: &mut CutoverWizardSession,
+    confirmed: Vec<String>,
+) -> Result<()> {
+    let _lock = acquire_session_lock(&session.work_root)?;
+    if let Some(current) = crate::cutover_wizard::session::load_session(&session.work_root) {
+        if current.created_at != session.created_at || current.revision != session.revision {
+            return Err(MigrateError::GateBlocked(
+                "session changed; reload it before confirming service registrations".into(),
+            ));
+        }
+    }
+    session.confirmed_service_registrations = confirmed;
+    save_session(session)
 }
 
 fn run_backup_services_step(session: &CutoverWizardSession) -> Result<StepRunReport> {
@@ -3141,6 +3227,9 @@ mod tests {
             health_baseline_db_ok: false,
             weak_baseline_acknowledged: false,
             accepted_at: None,
+            confirmed_service_registrations: Vec::new(),
+            staged_corrupt_db_actions: None,
+            confirmed_corrupt_exclusions: Vec::new(),
         }
     }
 

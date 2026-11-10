@@ -17,6 +17,13 @@ pub struct BackupOptions {
     pub db_password: Option<String>,
     /// When false (default), failed SQL exports do not update `latest-backup.json`.
     pub allow_partial_exports: bool,
+    /// Databases the cutover wizard's `HandleCorruptDatabases` step confirmed
+    /// are known to be corrupt beyond repair and deliberately excluded. Must
+    /// be a subset of `exclude_databases`, checked before it changes the
+    /// manifest's scope (see `build_manifest`). Any other caller (Autopilot,
+    /// the manual Prepare page) leaves this empty and keeps today's
+    /// `SelectedDatabases` behavior for whatever it excludes.
+    pub confirmed_corrupt_exclusions: Vec<String>,
 }
 
 /// Discovery result plus the locks that keep production and the work folder
@@ -532,6 +539,19 @@ fn build_manifest(
         ],
         scope: if opts.databases.is_empty() && opts.exclude_databases.is_empty() {
             crate::manifest::BackupScope::AllDatabases
+        } else if opts.databases.is_empty()
+            && !opts.exclude_databases.is_empty()
+            && opts
+                .exclude_databases
+                .iter()
+                .all(|e| opts.confirmed_corrupt_exclusions.iter().any(|c| c.eq_ignore_ascii_case(e)))
+        {
+            // Every exclusion was explicitly confirmed as a known-corrupt
+            // database via the cutover wizard's HandleCorruptDatabases step
+            // (opts.databases.is_empty() rules out a selected-subset backup
+            // that happens to also set this list) — still a full backup for
+            // cutover purposes, just missing what this tool couldn't fix.
+            crate::manifest::BackupScope::FullExceptConfirmedCorrupt
         } else {
             crate::manifest::BackupScope::SelectedDatabases
         },
@@ -636,6 +656,76 @@ mod tests {
 
     /// A full-install backup's manifest (every database and the file copy).
     const EMPTY_MANIFEST: &str = r#"{"schema_version":2,"created_at":"2026-01-01T00:00:00Z","xampp_root":"C:\\xampp","install_snapshot":{"root":"C:\\xampp","apache":null,"mysql":null,"php":null,"htdocs":"C:\\xampp\\htdocs","services":[],"detected_databases":[]},"databases":[],"excluded_databases":[],"notes":[],"scope":"all_databases","file_copy":{"tool":"robocopy","exit_code":1,"log_path":"robocopy.log","dirs_copied":0,"files_copied":0,"files_skipped":0,"files_failed":0}}"#;
+
+    fn fake_install() -> crate::discover::XamppInstall {
+        crate::discover::XamppInstall {
+            root: PathBuf::from(r"C:\xampp"),
+            apache: None,
+            mysql: None,
+            php: None,
+            htdocs: PathBuf::from(r"C:\xampp\htdocs"),
+            services: Vec::new(),
+            detected_databases: Vec::new(),
+            database_discovery_error: None,
+        }
+    }
+
+    fn base_opts() -> BackupOptions {
+        BackupOptions {
+            xampp_root: None,
+            work_root: PathBuf::from("W"),
+            databases: Vec::new(),
+            exclude_databases: Vec::new(),
+            skip_file_copy: false,
+            db_password: None,
+            allow_partial_exports: false,
+            confirmed_corrupt_exclusions: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn excluding_without_confirmation_stays_selected_databases_scope() {
+        let mut opts = base_opts();
+        opts.exclude_databases = vec!["broken".into()];
+        let manifest = build_manifest(fake_install(), &opts, vec![], None);
+        assert_eq!(manifest.scope, crate::manifest::BackupScope::SelectedDatabases);
+        assert!(!manifest.is_full_install_scope());
+    }
+
+    #[test]
+    fn excluding_every_confirmed_corrupt_database_is_full_except_confirmed_corrupt_scope() {
+        let mut opts = base_opts();
+        opts.exclude_databases = vec!["broken".into(), "ALSOBROKEN".into()];
+        opts.confirmed_corrupt_exclusions = vec!["BROKEN".into(), "alsobroken".into()];
+        let manifest = build_manifest(
+            fake_install(),
+            &opts,
+            vec![],
+            Some(crate::manifest::FileCopySummary {
+                tool: "robocopy".into(),
+                exit_code: 1,
+                log_path: PathBuf::from("robocopy.log"),
+                dirs_copied: None,
+                files_copied: None,
+                files_skipped: None,
+                files_failed: Some(0),
+            }),
+        );
+        assert_eq!(
+            manifest.scope,
+            crate::manifest::BackupScope::FullExceptConfirmedCorrupt
+        );
+        assert!(manifest.is_full_install_scope());
+    }
+
+    #[test]
+    fn excluding_a_database_not_in_the_confirmed_list_falls_back_to_selected_databases() {
+        let mut opts = base_opts();
+        opts.exclude_databases = vec!["broken".into(), "not_confirmed".into()];
+        opts.confirmed_corrupt_exclusions = vec!["broken".into()];
+        let manifest = build_manifest(fake_install(), &opts, vec![], None);
+        assert_eq!(manifest.scope, crate::manifest::BackupScope::SelectedDatabases);
+    }
 
     #[test]
     fn only_a_complete_full_install_backup_can_be_picked_without_the_pointer() {

@@ -69,6 +69,13 @@
             </p>
             <button type="button" id="mode-sites" class="secondary">Local domains</button>
           </li>
+          <li class="card mode-choice">
+            <h3>Settings</h3>
+            <p>
+              Every migration/cutover setting on one screen, instead of spread across the Advanced flow's steps.
+            </p>
+            <button type="button" id="mode-settings" class="secondary">Settings</button>
+          </li>
         </ul>
         <div id="mode-recovery-note" class="mode-note" hidden>
           <p id="mode-recovery-note-text"></p>
@@ -1505,6 +1512,184 @@
       </main>
     </div>
 
+    <div class="app narrow-app" id="settings-app" hidden>
+      <header class="app-header">
+        <div class="brand">
+          <p class="brand-title">XAMPP Toolbox</p>
+          <p class="subtitle">All migration/cutover settings, in one place.</p>
+        </div>
+        <div class="header-meta">
+          <button type="button" id="settings-back" class="secondary">Back to menu</button>
+        </div>
+      </header>
+      <main id="settings-main" class="auto-main">
+        <h2 id="settings-title" class="page-title" tabindex="-1">Settings</h2>
+        <p class="hint">
+          These are the same settings as the Advanced flow's "Paths &amp; settings" and "Cutover wizard" steps —
+          edit them here or there, either way they stay in sync and Save settings saves all of them.
+        </p>
+
+        <details class="details-block" open>
+          <summary>Paths &amp; version</summary>
+          <div class="field">
+            <label for="settings-work-root">Work root</label>
+            <div class="path-row">
+              <input id="settings-work-root" type="text" spellcheck="false" autocomplete="off" />
+              <button type="button" class="browse secondary" data-target="settings-work-root" aria-label="Browse for the work root folder">Browse…</button>
+            </div>
+          </div>
+          <div class="field">
+            <label for="settings-xampp-root">XAMPP root</label>
+            <div class="path-row">
+              <input id="settings-xampp-root" type="text" spellcheck="false" autocomplete="off" />
+              <button type="button" class="browse secondary" data-target="settings-xampp-root" aria-label="Browse for the XAMPP root folder">Browse…</button>
+            </div>
+          </div>
+          <div class="field">
+            <label for="settings-staged-version">Target XAMPP version</label>
+            <select id="settings-staged-version"></select>
+          </div>
+          <div class="field">
+            <label for="settings-rollback-root">Rollback path</label>
+            <div class="path-row">
+              <input id="settings-rollback-root" type="text" spellcheck="false" autocomplete="off" />
+              <button type="button" class="browse secondary" data-target="settings-rollback-root" aria-label="Browse for the rollback path folder">Browse…</button>
+            </div>
+          </div>
+        </details>
+
+        <details class="details-block" open>
+          <summary>Backup &amp; staging options</summary>
+          <div class="field">
+            <label for="settings-backup-databases">Include databases</label>
+            <p class="field-hint">Comma-separated names. Leave it empty to back up every user database.</p>
+            <input id="settings-backup-databases" type="text" spellcheck="false" autocomplete="off" />
+          </div>
+          <div class="field">
+            <label for="settings-backup-exclude-databases">Exclude databases</label>
+            <p class="field-hint">Comma-separated names to leave out.</p>
+            <input id="settings-backup-exclude-databases" type="text" spellcheck="false" autocomplete="off" />
+          </div>
+          <div class="checkbox-row">
+            <input id="settings-allow-partial-backup" type="checkbox" />
+            <label for="settings-allow-partial-backup">Allow staging when the backup is partial</label>
+          </div>
+          <div class="checkbox-row">
+            <input id="settings-skip-file-copy" type="checkbox" />
+            <label for="settings-skip-file-copy">Skip the file copy (SQL export only)</label>
+          </div>
+          <div class="field">
+            <label for="settings-stage-archive-path">Stage from a local ZIP</label>
+            <p class="field-hint">Leave it empty to download the official ZIP.</p>
+            <div class="path-row">
+              <input id="settings-stage-archive-path" type="text" spellcheck="false" autocomplete="off" />
+              <button type="button" class="pick-zip secondary" data-target="settings-stage-archive-path" aria-label="Browse for a local XAMPP ZIP">Browse…</button>
+            </div>
+          </div>
+          <div class="checkbox-row">
+            <input id="settings-skip-stage-backup-check" type="checkbox" />
+            <label for="settings-skip-stage-backup-check">Skip the backup check when staging</label>
+          </div>
+          <div class="field">
+            <label for="settings-service-backup-names">Service names for backup</label>
+            <p class="field-hint">Comma-separated. Leave it empty to detect them from the XAMPP folder.</p>
+            <input id="settings-service-backup-names" type="text" spellcheck="false" autocomplete="off" />
+          </div>
+        </details>
+
+        <details class="details-block" open>
+          <summary>Promote / htdocs reconcile limits</summary>
+          <div class="checkbox-row">
+            <input id="settings-preserve-promote-acls" type="checkbox" />
+            <label for="settings-preserve-promote-acls">Preserve NTFS permissions when promoting</label>
+          </div>
+          <p class="field-hint checkbox-hint">Copies with <code>/COPY:DATSO</code>. Needs administrator rights. Set it before starting a cutover-wizard session.</p>
+          <div class="field">
+            <label for="settings-htdocs-reconcile-max-files">Maximum files under htdocs</label>
+            <input id="settings-htdocs-reconcile-max-files" type="number" inputmode="numeric" min="1" max="2000000" step="1000" />
+          </div>
+          <div class="field">
+            <label for="settings-htdocs-reconcile-depth">Maximum folder depth under htdocs</label>
+            <input id="settings-htdocs-reconcile-depth" type="number" inputmode="numeric" min="1" max="64" step="1" />
+          </div>
+          <p id="settings-htdocs-reconcile-effective-hint" class="field-hint" role="status"></p>
+        </details>
+
+        <details class="details-block" open>
+          <summary>Diagnostics, health &amp; production access</summary>
+          <div class="checkbox-row">
+            <input id="settings-full-snapshot-inventory" type="checkbox" />
+            <label for="settings-full-snapshot-inventory">Full MariaDB datadir inventory at cold snapshot</label>
+          </div>
+          <p id="settings-full-snapshot-inventory-effective-hint" class="field-hint" role="status"></p>
+          <div class="checkbox-row">
+            <input id="settings-allow-remote-health-urls" type="checkbox" />
+            <label for="settings-allow-remote-health-urls">Allow non-loopback health probe URLs</label>
+          </div>
+          <p id="settings-allow-remote-health-urls-effective-hint" class="field-hint" role="status"></p>
+          <div class="checkbox-row">
+            <input id="settings-allow-production-readonly" type="checkbox" />
+            <label for="settings-allow-production-readonly">Allow reading production (cold snapshot, httpd -t)</label>
+          </div>
+          <p class="field-hint checkbox-hint">Checkbox <em>or</em> <code>XAMPP_TOOLBOX_ALLOW_PRODUCTION_READS=1</code> before launch (either alone is enough) — see "If something goes wrong" below for why that env var isn't settable from here.</p>
+          <div class="checkbox-row danger">
+            <input id="settings-allow-production-cutover" type="checkbox" />
+            <label for="settings-allow-production-cutover">Allow production cutover writes</label>
+          </div>
+          <p class="field-hint checkbox-hint">Requires <em>both</em> this checkbox and <code>XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1</code> set before launch — deliberately not settable from here either; see below.</p>
+        </details>
+
+        <div class="action-row">
+          <button type="button" id="settings-save" class="primary-action">Save settings</button>
+        </div>
+
+        <details class="details-block">
+          <summary>Apply environment overrides on restart</summary>
+          <p class="field-hint">
+            These <code>XAMPP_TOOLBOX_*</code> variables are read once when the app starts and override the saved
+            settings above, on this machine, until it restarts without them. Using one here saves nothing by
+            itself — it relaunches the app with the chosen value applied, the same as setting it in a shortcut
+            before launch. <code>XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES</code> and <code>_READS</code> are
+            deliberately not offered here: they exist specifically as a confirmation outside the app that nothing
+            inside the app — including this screen — can grant by itself.
+          </p>
+          <div class="checkbox-row">
+            <input id="settings-env-remote-health-urls" type="checkbox" aria-describedby="settings-env-remote-health-urls-hint" />
+            <label for="settings-env-remote-health-urls">Set <code>XAMPP_TOOLBOX_ALLOW_REMOTE_HEALTH_URLS=1</code></label>
+          </div>
+          <p id="settings-env-remote-health-urls-hint" class="field-hint checkbox-hint">Overrides the checkbox above for this machine until restarted without it.</p>
+          <div class="checkbox-row">
+            <input id="settings-env-htdocs-limits" type="checkbox" aria-describedby="settings-env-htdocs-limits-hint" />
+            <label for="settings-env-htdocs-limits">Set <code>XAMPP_TOOLBOX_HTDOCS_RECONCILE_DEPTH</code> / <code>_MAX_FILES</code> to the values above</label>
+          </div>
+          <p id="settings-env-htdocs-limits-hint" class="field-hint checkbox-hint">Uses whatever is currently in the two htdocs fields above.</p>
+          <div class="field">
+            <label for="settings-env-db-password">Set <code>XAMPP_TOOLBOX_DB_PASSWORD</code> to</label>
+            <input id="settings-env-db-password" type="password" autocomplete="off" aria-describedby="settings-env-db-password-hint" />
+            <p id="settings-env-db-password-hint" class="field-hint">
+              Sent only in the relaunched process's own environment, never on its command line. Not available
+              together with "also restart as administrator" below.
+            </p>
+          </div>
+          <div class="checkbox-row">
+            <input id="settings-env-elevated" type="checkbox" aria-describedby="settings-env-elevated-hint" />
+            <label for="settings-env-elevated">Also restart as administrator</label>
+          </div>
+          <p id="settings-env-elevated-hint" class="field-hint checkbox-hint">Not available together with a database password above.</p>
+          <div class="action-row">
+            <button type="button" id="btn-settings-apply-env" class="secondary">Apply and restart</button>
+          </div>
+        </details>
+
+        <h3 class="block-title">If something goes wrong</h3>
+        <p class="hint">
+          <code>XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES</code>/<code>_READS</code> gate production changes
+          independently of the checkboxes above — set them in a shortcut or shell before launch, or use
+          Authorize in the Advanced flow's cutover-wizard step instead.
+        </p>
+      </main>
+    </div>
+
     <div class="app guide-app" id="advanced-app" hidden>
       <header class="app-header">
         <div class="brand">
@@ -2030,6 +2215,35 @@
               <div class="action-row">
                 <button type="button" id="btn-wizard-save-health-probes" class="secondary">Save probe URLs</button>
                 <button type="button" id="btn-wizard-weak-baseline" class="secondary">Accept weak baseline</button>
+              </div>
+            </div>
+
+            <div id="service-registrations-panel" class="callout" hidden role="status">
+              <p class="hint">
+                Windows service registrations whose path references your production XAMPP folder. Check the
+                ones that are the expected Apache/MySQL services, then confirm — anything left unchecked is
+                named in this step's result instead of being silently assumed correct.
+              </p>
+              <ul id="service-registrations-list" class="service-registrations-list"></ul>
+              <div class="action-row">
+                <button type="button" id="btn-service-registrations-refresh" class="secondary">Refresh list</button>
+                <button type="button" id="btn-service-registrations-confirm" class="secondary">Confirm selected</button>
+              </div>
+            </div>
+
+            <div id="corrupt-db-panel" class="callout" hidden role="status">
+              <p class="hint">
+                These databases failed backup verification with table-level corruption (mysqldump error 1932).
+                <strong>Repair</strong> tries <code>mariadb-check</code>/<code>mysqlcheck --auto-repair</code> against
+                production — it reliably fixes MyISAM/Aria corruption but often cannot fix this InnoDB kind.
+                <strong>Exclude</strong> leaves a database out of the backup — the live upgrade still touches it, so
+                if the upgrade damages it further, there is no backup to recover it from. Choose per database, stage
+                your choices, then run this step to apply them and refresh the backup.
+              </p>
+              <ul id="corrupt-db-list" class="corrupt-db-list"></ul>
+              <div class="action-row">
+                <button type="button" id="btn-corrupt-db-refresh" class="secondary">Refresh list</button>
+                <button type="button" id="btn-corrupt-db-stage" class="secondary">Stage selections</button>
               </div>
             </div>
 

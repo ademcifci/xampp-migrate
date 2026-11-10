@@ -9,6 +9,8 @@ use crate::manifest::WorkspaceLayout;
 #[serde(rename_all = "snake_case")]
 pub enum WizardStepId {
     Initialize,
+    ReviewServiceRegistrations,
+    HandleCorruptDatabases,
     RunGates,
     WriteCutoverPlan,
     BackupServices,
@@ -39,6 +41,12 @@ impl WizardStepId {
     pub fn all_in_order() -> &'static [WizardStepId] {
         &[
             WizardStepId::Initialize,
+            // Both run before RunGates: ReviewServiceRegistrations is a
+            // cheap, local look at service registrations; HandleCorruptDatabases
+            // can repair/exclude databases so the fresh backup it leaves
+            // behind is what RunGates's "Backup verify" check actually sees.
+            WizardStepId::ReviewServiceRegistrations,
+            WizardStepId::HandleCorruptDatabases,
             WizardStepId::RunGates,
             WizardStepId::WriteCutoverPlan,
             WizardStepId::BackupServices,
@@ -60,6 +68,12 @@ impl WizardStepId {
     pub fn title(self) -> &'static str {
         match self {
             WizardStepId::Initialize => "Initialize wizard session",
+            WizardStepId::ReviewServiceRegistrations => {
+                "Review Windows service registrations referencing production path"
+            }
+            WizardStepId::HandleCorruptDatabases => {
+                "Repair or exclude databases that failed backup verification"
+            }
             WizardStepId::RunGates => "Run cutover gates (read-only)",
             WizardStepId::WriteCutoverPlan => "Write cutover plan JSON",
             WizardStepId::BackupServices => "Backup Windows service configs (work root only)",
@@ -91,7 +105,8 @@ impl WizardStepId {
     pub fn touches_production(self) -> bool {
         matches!(
             self,
-            WizardStepId::StopProductionServices
+            WizardStepId::HandleCorruptDatabases
+                | WizardStepId::StopProductionServices
                 | WizardStepId::PromoteTree
                 | WizardStepId::ValidateProduction
                 | WizardStepId::StartProductionServices
@@ -132,6 +147,27 @@ pub enum StepOutcome {
     DryRun,
     Skipped,
     Failed,
+}
+
+/// What to do with one database that failed backup verification, chosen by
+/// the operator in the `HandleCorruptDatabases` step before it runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CorruptDbAction {
+    /// Attempt `mysqlcheck`/`mariadb-check --auto-repair` against production.
+    Repair,
+    /// Leave the database out of the backup, with an explicit, confirmed
+    /// exclusion (see `BackupScope::FullExceptConfirmedCorrupt`). Does NOT
+    /// exclude the database from the live upgrade itself.
+    Exclude,
+    /// Do neither; the database stays a backup-verify failure.
+    LeaveFailing,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CorruptDbActionEntry {
+    pub name: String,
+    pub action: CorruptDbAction,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -181,6 +217,22 @@ pub struct CutoverWizardSession {
     /// later changes to the install would be silently undone.
     #[serde(default)]
     pub accepted_at: Option<DateTime<Utc>>,
+    /// Service registration names the operator confirmed are the expected
+    /// production services, via `ReviewServiceRegistrations`. Any
+    /// registration listed at the time but left out of this is named in
+    /// that step's summary rather than silently dropped.
+    #[serde(default)]
+    pub confirmed_service_registrations: Vec<String>,
+    /// Per-database choices staged for `HandleCorruptDatabases` before it
+    /// runs (set by a dedicated command, not by running the step itself —
+    /// the step consumes and clears this). `None` means nothing staged yet.
+    #[serde(default)]
+    pub staged_corrupt_db_actions: Option<Vec<CorruptDbActionEntry>>,
+    /// Databases `HandleCorruptDatabases` actually excluded (with
+    /// confirmation) in the backup it left behind, kept for audit/UI
+    /// display after the step completes.
+    #[serde(default)]
+    pub confirmed_corrupt_exclusions: Vec<String>,
 }
 
 const SESSION_FILE: &str = "cutover-wizard-session.json";
@@ -341,6 +393,9 @@ pub fn start_session(
         health_baseline_db_ok: false,
         weak_baseline_acknowledged: false,
         accepted_at: None,
+        confirmed_service_registrations: Vec::new(),
+        staged_corrupt_db_actions: None,
+        confirmed_corrupt_exclusions: Vec::new(),
     };
     save_session(&mut session)?;
     Ok(session)
@@ -475,6 +530,9 @@ mod tests {
             health_baseline_db_ok: false,
             weak_baseline_acknowledged: false,
             accepted_at: None,
+            confirmed_service_registrations: Vec::new(),
+            staged_corrupt_db_actions: None,
+            confirmed_corrupt_exclusions: Vec::new(),
         }
     }
 
@@ -616,6 +674,9 @@ mod tests {
             health_baseline_db_ok: false,
             weak_baseline_acknowledged: false,
             accepted_at: None,
+            confirmed_service_registrations: Vec::new(),
+            staged_corrupt_db_actions: None,
+            confirmed_corrupt_exclusions: Vec::new(),
         }
     }
 

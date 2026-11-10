@@ -711,6 +711,7 @@ pub async fn run_backup_cmd(
             skip_file_copy: s.skip_file_copy,
             db_password: resolve_db_password(db_password),
             allow_partial_exports: s.allow_partial_backup,
+            confirmed_corrupt_exclusions: vec![],
         })
         .map_err(|e| e.to_string())?;
         let dir = backup_dir.display().to_string();
@@ -1433,6 +1434,66 @@ pub async fn cutover_wizard_run_current(
     .await
 }
 
+/// Read-only: databases the latest backup's verify report flags with the
+/// mysqldump 1932 corruption signature, for the `HandleCorruptDatabases`
+/// wizard step's UI (shown before the operator picks repair/exclude/leave
+/// per database).
+#[tauri::command]
+pub async fn cutover_wizard_repair_candidates(
+    app: AppHandle,
+) -> Result<Vec<xampp_toolbox::cutover_wizard::RepairCandidate>, String> {
+    off_ui_thread(&app, |state| {
+        let session = ensure_session(&state.work_root()).map_err(map_err)?;
+        xampp_toolbox::cutover_wizard::repair_candidates(&session).map_err(map_err)
+    })
+    .await?
+}
+
+/// Stages the operator's per-database choice (repair/exclude/leave-failing)
+/// ahead of running the `HandleCorruptDatabases` step itself
+/// (`cutover_wizard_run_current`).
+#[tauri::command]
+pub fn cutover_wizard_stage_corrupt_db_actions(
+    state: State<AppState>,
+    actions: Vec<xampp_toolbox::cutover_wizard::CorruptDbActionEntry>,
+) -> Result<(), String> {
+    with_job_reserved(&state, || {
+        let mut session = ensure_session(&state.work_root()).map_err(map_err)?;
+        xampp_toolbox::cutover_wizard::stage_corrupt_db_actions(&mut session, actions)
+            .map_err(map_err)
+    })
+}
+
+/// Read-only: every registered Windows service whose image path references
+/// the production root, for the `ReviewServiceRegistrations` wizard step's
+/// UI.
+#[tauri::command]
+pub async fn cutover_wizard_list_service_registrations(
+    app: AppHandle,
+) -> Result<Vec<xampp_toolbox::discover::ServiceInfo>, String> {
+    off_ui_thread(&app, |state| {
+        let session = ensure_session(&state.work_root()).map_err(map_err)?;
+        Ok(xampp_toolbox::cutover::list_production_service_registrations(
+            &session.production_root,
+        ))
+    })
+    .await?
+}
+
+/// Confirms which listed service registrations are expected, ahead of
+/// running the `ReviewServiceRegistrations` step itself.
+#[tauri::command]
+pub fn cutover_wizard_confirm_service_registrations(
+    state: State<AppState>,
+    confirmed: Vec<String>,
+) -> Result<(), String> {
+    with_job_reserved(&state, || {
+        let mut session = ensure_session(&state.work_root()).map_err(map_err)?;
+        xampp_toolbox::cutover_wizard::confirm_service_registrations(&mut session, confirmed)
+            .map_err(map_err)
+    })
+}
+
 #[tauri::command]
 pub async fn cutover_wizard_rollback_production(
     app: AppHandle,
@@ -1544,6 +1605,47 @@ pub fn relaunch_elevated(app: AppHandle, state: State<AppState>) -> Result<(), S
     require_no_background_job(&state)?;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     crate::elevated_launch::launch_elevated(&exe, &state.work_root())?;
+    app.exit(0);
+    Ok(())
+}
+
+/// Settings screen "apply on restart": relaunches with the given
+/// `XAMPP_TOOLBOX_*` overrides applied. Any key outside
+/// [`crate::elevated_launch::RELAUNCH_SETTABLE_ENV_VARS`] is rejected
+/// outright rather than silently dropped, so a caller can't widen the
+/// allow-list by surprise.
+#[tauri::command]
+pub fn relaunch_with_env_settings(
+    app: AppHandle,
+    state: State<AppState>,
+    env: Vec<(String, String)>,
+    elevated: bool,
+) -> Result<(), String> {
+    require_no_background_job(&state)?;
+    if let Some((key, _)) = env
+        .iter()
+        .find(|(k, _)| !crate::elevated_launch::RELAUNCH_SETTABLE_ENV_VARS.contains(&k.as_str()))
+    {
+        return Err(format!("{key} cannot be set this way"));
+    }
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    crate::elevated_launch::relaunch_with_env(&exe, &state.work_root(), &env, elevated)?;
+    app.exit(0);
+    Ok(())
+}
+
+/// Settings screen "apply on restart" for the database password only:
+/// never elevated, never passed as a command-line argument (see
+/// [`crate::elevated_launch::relaunch_with_db_password`]).
+#[tauri::command]
+pub fn relaunch_with_db_password(
+    app: AppHandle,
+    state: State<AppState>,
+    password: String,
+) -> Result<(), String> {
+    require_no_background_job(&state)?;
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    crate::elevated_launch::relaunch_with_db_password(&exe, &state.work_root(), &password)?;
     app.exit(0);
     Ok(())
 }

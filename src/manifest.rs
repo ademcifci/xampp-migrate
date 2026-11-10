@@ -64,6 +64,16 @@ pub enum BackupScope {
     AllDatabases,
     /// Only the databases named, or all but those excluded.
     SelectedDatabases,
+    /// Every database except a short, explicitly-confirmed list of
+    /// databases known to be corrupt beyond this tool's repair (mysqldump
+    /// fails on them regardless of retries). Set only by the cutover
+    /// wizard's `HandleCorruptDatabases` step after the operator reviewed
+    /// and confirmed each exclusion; never by `exclude_databases` alone
+    /// (see `BackupOptions::confirmed_corrupt_exclusions`). Counts as a
+    /// full-install backup for cutover/promote purposes, same as
+    /// `AllDatabases` — the exclusions are recorded in
+    /// `BackupManifest::excluded_databases` so they stay visible.
+    FullExceptConfirmedCorrupt,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -127,8 +137,15 @@ impl BackupManifest {
     /// Set out to back up the whole install: every database (accounts and
     /// grants included) and the file copy. Only such a backup can become
     /// `latest-backup.json` or stand behind a full upgrade.
+    ///
+    /// `FullExceptConfirmedCorrupt` counts too: it's a full backup minus a
+    /// short, explicitly-confirmed list of databases this tool could not
+    /// repair, not an arbitrary partial selection.
     pub fn is_full_install_scope(&self) -> bool {
-        self.scope == BackupScope::AllDatabases && self.file_copy.is_some()
+        matches!(
+            self.scope,
+            BackupScope::AllDatabases | BackupScope::FullExceptConfirmedCorrupt
+        ) && self.file_copy.is_some()
     }
 
     /// What the backup holds, before verification (run `verify` for that).
@@ -141,6 +158,8 @@ impl BackupManifest {
             "OLDER BACKUP (accounts and grants were not included)"
         } else if self.scope == BackupScope::SelectedDatabases {
             "SELECTED DATABASES ONLY (not a full backup)"
+        } else if self.scope == BackupScope::FullExceptConfirmedCorrupt {
+            "COMPLETE BACKUP (confirmed-corrupt databases excluded; not verified yet; run verify)"
         } else if self.file_copy.is_none() {
             "DATABASES ONLY (no file copy)"
         } else {

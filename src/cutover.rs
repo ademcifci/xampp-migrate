@@ -291,7 +291,15 @@ pub fn run_gates_scoped(opts: &CutoverOptions, scope: GateScope) -> Result<Cutov
                     CheckStatus::Blocker
                 },
                 if v.usable_for_full_upgrade(false) {
-                    v.summary.clone()
+                    if v.excluded_databases.is_empty() {
+                        v.summary.clone()
+                    } else {
+                        format!(
+                            "{} (excluded, confirmed corrupt: {})",
+                            v.summary,
+                            v.excluded_databases.join(", ")
+                        )
+                    }
                 } else {
                     v.full_upgrade_refusal()
                 },
@@ -589,6 +597,22 @@ pub fn run_backup_services(
         _ => names,
     };
     backup_services(work_root, &names)
+}
+
+/// Every registered Windows service whose image path references
+/// `production_root`, for the cutover wizard's `ReviewServiceRegistrations`
+/// step. Mirrors the filter used by the "Production services" gate check
+/// above, but returns the full list instead of just a count, so the
+/// operator can see which registrations they're confirming.
+pub fn list_production_service_registrations(
+    production_root: &Path,
+) -> Vec<crate::discover::ServiceInfo> {
+    let needle = production_root.to_string_lossy().to_lowercase();
+    list_services_via_sc()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|s| s.image_path.to_lowercase().contains(&needle))
+        .collect()
 }
 
 fn latest_config_package(work_root: &Path) -> Option<PathBuf> {

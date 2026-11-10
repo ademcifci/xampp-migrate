@@ -995,6 +995,7 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                 skip_file_copy,
                 db_password: None,
                 allow_partial_exports: allow_partial,
+                confirmed_corrupt_exclusions: vec![],
             })?;
             println!("Backup folder: {}", backup_dir.display());
             println!("Summary: {}", manifest.summary_label());

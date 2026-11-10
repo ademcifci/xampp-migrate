@@ -21,6 +21,12 @@ pub fn run() {
     let boot_work_root = elevated_launch::work_root_argument(std::env::args())
         .or_else(settings_store::load_last_work_root)
         .unwrap_or_else(|| AppSettings::default().work_root);
+    // Applied before anything reads these vars, so a relaunch from the
+    // Settings screen's "apply on restart" behaves exactly like setting
+    // them in a shortcut/shell before launch would.
+    for (key, value) in elevated_launch::set_env_arguments(std::env::args()) {
+        std::env::set_var(key, value);
+    }
     let initial = settings_store::load_or_create(&boot_work_root);
     state::sync_operator_settings_from_settings(&initial);
     xampp_toolbox::diagnostics::init(std::path::Path::new(&initial.work_root), "desktop");
@@ -139,6 +145,10 @@ pub fn run() {
             commands::cutover_wizard_get_health_probe_urls,
             commands::cutover_wizard_set_health_probe_urls,
             commands::cutover_wizard_acknowledge_weak_baseline,
+            commands::cutover_wizard_repair_candidates,
+            commands::cutover_wizard_stage_corrupt_db_actions,
+            commands::cutover_wizard_list_service_registrations,
+            commands::cutover_wizard_confirm_service_registrations,
             commands::cutover_wizard_list_steps,
             commands::cutover_wizard_get_session,
             commands::cutover_wizard_start,
@@ -152,6 +162,8 @@ pub fn run() {
             commands::cutover_wizard_revoke_authorization,
             commands::cutover_wizard_authorization_status,
             commands::relaunch_elevated,
+            commands::relaunch_with_env_settings,
+            commands::relaunch_with_db_password,
             commands::work_root_lock_status,
             commands::break_work_root_lock_cmd,
             autopilot_commands::autopilot_suggest_inputs,

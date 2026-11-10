@@ -459,6 +459,7 @@ fn ensure_backup(root: &Path, work: &Path, password: Option<&str>) -> Result<Pat
         skip_file_copy: true,
         db_password: password.map(str::to_owned),
         allow_partial_exports: false,
+        confirmed_corrupt_exclusions: vec![],
     })?;
     if !manifest.is_complete() || !backup_covers_install(&manifest, &expected) {
         return Err(MigrateError::GateBlocked(

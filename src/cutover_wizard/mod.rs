@@ -1,6 +1,7 @@
 mod assembly;
 pub(crate) mod lock;
 mod maintenance;
+pub mod repair;
 mod safety;
 mod session;
 mod steps;
@@ -12,17 +13,20 @@ pub use safety::{
     production_reads_allowed, production_writes_allowed, require_production_reads,
     require_production_writes, ProductionAuthorization, ProductionPathRelation,
 };
+pub use repair::{repair_candidates, stage_corrupt_db_actions, RepairCandidate};
 pub use session::{
     acknowledge_weak_health_baseline, checked_session, ensure_session, load_session, parse_step_id,
     save_session, session_path, session_status, start_session, step_completed,
-    CutoverWizardSession, StepOutcome, StepRecord, WizardStepId,
+    CorruptDbAction, CorruptDbActionEntry, CutoverWizardSession, StepOutcome, StepRecord,
+    WizardStepId,
 };
 pub(crate) use steps::ensure_production_matches_preview;
 pub use steps::production_rolled_back;
 pub(crate) use steps::restart_original_production;
 pub(crate) use steps::run_step_locked;
 pub use steps::{
-    accept_promoted_install, clear_stale_promote_marker, list_step_descriptions,
-    promote_changed_production, recovery_pending, rollback_restart_pending, rolled_back_displaced,
-    run_step, run_step_with_options, RunStepOptions, StepDescription, StepRunReport, WizardContext,
+    accept_promoted_install, clear_stale_promote_marker, confirm_service_registrations,
+    list_step_descriptions, promote_changed_production, recovery_pending,
+    rollback_restart_pending, rolled_back_displaced, run_step, run_step_with_options,
+    RunStepOptions, StepDescription, StepRunReport, WizardContext,
 };

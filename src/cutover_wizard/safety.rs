@@ -299,6 +299,9 @@ mod tests {
             health_baseline_db_ok: false,
             weak_baseline_acknowledged: false,
             accepted_at: None,
+            confirmed_service_registrations: Vec::new(),
+            staged_corrupt_db_actions: None,
+            confirmed_corrupt_exclusions: Vec::new(),
         }
     }
 

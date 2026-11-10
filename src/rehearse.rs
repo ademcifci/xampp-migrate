@@ -252,6 +252,7 @@ mod tests {
             integrity_ok: false,
             errors: Vec::new(),
             full_install: true,
+            excluded_databases: Vec::new(),
         };
         assert!(!v.usable_for_full_upgrade(false));
         let refused = backup_check(&v);

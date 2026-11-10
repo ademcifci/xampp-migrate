@@ -127,6 +127,12 @@ pub struct VerifyReport {
     /// accounts and grants included, and the file copy).
     #[serde(default)]
     pub full_install: bool,
+    /// Databases confirmed-corrupt and deliberately left out (see
+    /// `BackupScope::FullExceptConfirmedCorrupt`). Empty for every other
+    /// scope. Surfaced so a Pass on this backup never silently hides that
+    /// some databases have no backup.
+    #[serde(default)]
+    pub excluded_databases: Vec<String>,
 }
 
 impl VerifyReport {
@@ -173,6 +179,7 @@ pub fn verify_backup(backup_dir: &Path) -> VerifyReport {
                 integrity_ok: false,
                 errors: vec![e],
                 full_install: false,
+                excluded_databases: Vec::new(),
             };
         }
     };
@@ -368,6 +375,8 @@ pub fn verify_backup(backup_dir: &Path) -> VerifyReport {
         "OLDER BACKUP VERIFIED (accounts and grants not included)"
     } else if manifest.scope == crate::manifest::BackupScope::SelectedDatabases {
         "SELECTED DATABASES VERIFIED (not a full backup)"
+    } else if manifest.scope == crate::manifest::BackupScope::FullExceptConfirmedCorrupt {
+        "COMPLETE BACKUP VERIFIED (confirmed-corrupt databases excluded)"
     } else if manifest.file_copy.is_none() {
         "DATABASES-ONLY BACKUP VERIFIED (no file copy)"
     } else {
@@ -389,6 +398,11 @@ pub fn verify_backup(backup_dir: &Path) -> VerifyReport {
     if integrity_ok && file_copy_ok == Some(true) && !file_verify_used_cache.get() {
         let _ = write_verify_cache(backup_dir, true, summary, manifest.is_full_install_scope());
     }
+    let excluded_databases = if manifest.scope == crate::manifest::BackupScope::FullExceptConfirmedCorrupt {
+        manifest.excluded_databases.clone()
+    } else {
+        Vec::new()
+    };
     VerifyReport {
         backup_dir: backup_dir.display().to_string(),
         summary: summary.to_string(),
@@ -397,6 +411,7 @@ pub fn verify_backup(backup_dir: &Path) -> VerifyReport {
         integrity_ok,
         errors,
         full_install: manifest.is_full_install_scope(),
+        excluded_databases,
     }
 }
 
