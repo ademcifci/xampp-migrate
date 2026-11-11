@@ -1114,6 +1114,15 @@ select[aria-invalid="true"] {
   vertical-align: top;
 }
 
+.difference-group {
+  margin: 0 0 0.75rem;
+}
+
+.difference-group > summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
 .difference-list {
   margin: 0 0 1rem;
   padding-left: 1.25rem;

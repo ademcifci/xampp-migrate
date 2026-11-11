@@ -339,6 +339,7 @@ pub(crate) fn rewrite_xampp_paths(path: &Path, old_root: &Path, new_root: &Path)
     let new_fwd = new_root.to_string_lossy().replace('\\', "/");
     let (out, _substitutions) =
         crate::path_rewrite::rewrite_known_roots(&content, Some(old_root), &new_fwd);
+    let out = crate::path_rewrite::rewrite_stock_drive_relative_root(&out, &new_fwd);
     crate::safety_io::atomic_write(path, out.as_bytes()).map_err(MigrateError::from)?;
     Ok(())
 }
@@ -464,6 +465,42 @@ fn processes_under_tree(root: &Path) -> Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The VM's test stack kept `DocumentRoot "/xampp/htdocs"` from the stock
+    /// 8.2.0 ZIP, which Windows resolves on the current drive: production.
+    #[test]
+    fn stock_forward_slash_roots_are_moved_into_the_stage() {
+        let base = std::env::temp_dir().join(format!("xampp-iso-root-{:016x}", rand::random::<u64>()));
+        let stage = base.join("stage");
+        std::fs::create_dir_all(stage.join("apache/conf")).unwrap();
+        let conf = stage.join("apache/conf/httpd.conf");
+        let stock = [
+            "Define SRVROOT \"/xampp/apache\"",
+            "DocumentRoot \"/xampp/htdocs\"",
+            "<Directory \"/xampp/htdocs\">",
+            "ScriptAlias /cgi-bin/ \"/xampp/cgi-bin/\"",
+            "Alias /xampp \"/xampp/htdocs/xampp\"",
+            "<Location /xampp>",
+            "",
+        ]
+        .join("\r\n");
+        std::fs::write(&conf, stock).unwrap();
+        let production = std::path::Path::new("C:\\xampp");
+        rewrite_xampp_paths(&conf, production, &stage).unwrap();
+        patch_httpd_conf(&conf, &stage).unwrap();
+        let text = std::fs::read_to_string(&conf).unwrap();
+        let doc_root = crate::apache_smoke::document_root_from_httpd(&conf, &stage);
+        assert!(
+            crate::apache_smoke::document_root_inside_stage(&doc_root, &stage),
+            "DocumentRoot {} escaped the stage:\n{text}",
+            doc_root.display()
+        );
+        assert!(!text.contains("\"/xampp/htdocs\"") && !text.contains("\"/xampp/cgi-bin"), "{text}");
+        // URL paths are not folders.
+        assert!(text.contains("Alias /xampp \""), "{text}");
+        assert!(text.contains("<Location /xampp>"), "{text}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
 
     #[test]
     #[ignore = "requires XAMPP_TOOLBOX_TEST_PHP_EXE; runs PHP -n on synthetic config only, no web server or DB"]

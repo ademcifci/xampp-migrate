@@ -155,6 +155,19 @@ pub(crate) fn short_list(items: &[String]) -> String {
     )
 }
 
+/// Config text with install roots replaced by `{XAMPP}`, so the same path
+/// written differently on the two sides isn't reported as a difference.
+/// Besides the drive-qualified roots this also folds XAMPP's stock
+/// forward-slash, drive-relative form (`"/xampp/php"`) when it starts a quoted
+/// or assigned value. It is only for comparing: the path rewriter itself
+/// leaves that form alone, because `/xampp` is also how URLs are written
+/// (`Alias /xampp`).
+fn normalize_roots(text: &str, production_root: &Path) -> String {
+    let rewritten =
+        crate::path_rewrite::rewrite_known_roots(text, Some(production_root), "{XAMPP}").0;
+    crate::path_rewrite::rewrite_stock_drive_relative_root(&rewritten, "{XAMPP}")
+}
+
 /// Copies `CARRIED_OVER` files from production into the preview.
 pub fn carry_over(production_root: &Path, preview_root: &Path) -> Result<Vec<String>> {
     let mut copied = Vec::new();
@@ -174,9 +187,7 @@ pub fn carry_over(production_root: &Path, preview_root: &Path) -> Result<Vec<Str
 }
 
 pub fn compare(production_root: &Path, preview_root: &Path) -> ConfigDifferences {
-    let normalize = |text: &str| {
-        crate::path_rewrite::rewrite_known_roots(text, Some(production_root), "{XAMPP}").0
-    };
+    let normalize = |text: &str| normalize_roots(text, production_root);
     let not_compared = std::cell::RefCell::new(Vec::<String>::new());
     // A production config that exists but can't be read as UTF-8 text is
     // listed, never silently skipped.
@@ -314,6 +325,40 @@ const PROGRAM_FOLDERS: &[&str] = &[
 /// The operator's own content inside a program folder.
 const CONTENT_IN_PROGRAM_FOLDERS: &[&str] = &["tomcat\\webapps"];
 
+/// The applications Tomcat ships in `webapps`: vendor defaults, not the
+/// operator's own content (anything else in `webapps` is theirs).
+const STOCK_TOMCAT_WEBAPPS: &[&str] = &[
+    "tomcat\\webapps\\root",
+    "tomcat\\webapps\\docs",
+    "tomcat\\webapps\\examples",
+    "tomcat\\webapps\\host-manager",
+    "tomcat\\webapps\\manager",
+];
+
+/// Vendor-managed code with no operator settings (phpMyAdmin's composer
+/// `vendor` tree and `libraries`), plus Tomcat's stock apps: a file the new
+/// version lacks is a dropped vendor file, not something lost.
+const VENDOR_MANAGED_FOLDERS: &[&str] = &["phpmyadmin\\vendor", "phpmyadmin\\libraries"];
+
+/// Files the XAMPP installer writes at the top of an install (uninstaller,
+/// control-panel state, helper scripts). A ZIP-based install doesn't have
+/// them; they're listed for review, not counted as lost content.
+const INSTALLER_FILES: &[&str] = &[
+    "ctlscript.bat",
+    "killprocess.bat",
+    "uninstall.dat",
+    "uninstall.exe",
+    "properties.ini",
+    "xampp_shell.bat",
+    "xampp-control.ini",
+    "xampp-control.log",
+    "img",
+];
+
+fn is_vendor_managed(rel_lower: &str) -> bool {
+    under(rel_lower, VENDOR_MANAGED_FOLDERS) || under(rel_lower, STOCK_TOMCAT_WEBAPPS)
+}
+
 /// Settings and certificates, listed even in program folders.
 const SETTINGS_EXTENSIONS: &[&str] = &[
     "ini",
@@ -367,7 +412,8 @@ fn under(rel_lower: &str, folders: &[&str]) -> bool {
 }
 
 fn is_program_area(rel_lower: &str) -> bool {
-    under(rel_lower, PROGRAM_FOLDERS) && !under(rel_lower, CONTENT_IN_PROGRAM_FOLDERS)
+    (under(rel_lower, PROGRAM_FOLDERS) && !under(rel_lower, CONTENT_IN_PROGRAM_FOLDERS))
+        || under(rel_lower, STOCK_TOMCAT_WEBAPPS)
 }
 
 /// [`top_level_only_in`] and [`extensions_only_in`], plus everything production has nested in folders
@@ -375,10 +421,14 @@ fn is_program_area(rel_lower: &str) -> bool {
 /// whose content differs from the preview's. Program folders contribute only
 /// their settings files the preview lacks (see [`PROGRAM_FOLDERS`]).
 fn content_differences(production_root: &Path, preview_root: &Path) -> ContentDifferences {
-    let mut out = ContentDifferences {
-        only_in_current: top_level_only_in(production_root, preview_root),
-        ..Default::default()
-    };
+    let mut out = ContentDifferences::default();
+    for name in top_level_only_in(production_root, preview_root) {
+        if INSTALLER_FILES.contains(&name.trim_end_matches('/').to_ascii_lowercase().as_str()) {
+            out.for_review.push(name);
+        } else {
+            out.only_in_current.push(name);
+        }
+    }
     let Ok(entries) = std::fs::read_dir(production_root) else {
         return out;
     };
@@ -493,7 +543,9 @@ fn scan_shared_folder(
         }
         let new = preview_root.join(rel);
         if !new.is_file() {
-            only_in_current.push(shown(rel));
+            if !is_vendor_managed(&rel_lower) {
+                only_in_current.push(shown(rel));
+            }
             continue;
         }
         if program {
@@ -564,9 +616,7 @@ fn same_content(current: &Path, new: &Path, production_root: &Path) -> std::io::
     }
     let normalize = |bytes: Vec<u8>| {
         String::from_utf8(bytes).ok().map(|text| {
-            crate::path_rewrite::rewrite_known_roots(&text, Some(production_root), "{XAMPP}")
-                .0
-                .replace("\r\n", "\n")
+            normalize_roots(&text, production_root).replace("\r\n", "\n")
         })
     };
     Ok(
@@ -920,6 +970,55 @@ mod tests {
             "carried over, so not reported"
         );
         assert_eq!(d.not_carried_over_count(), 2);
+        let _ = std::fs::remove_dir_all(&prod);
+        let _ = std::fs::remove_dir_all(&preview);
+    }
+
+    #[test]
+    fn the_stock_forward_slash_root_is_the_same_path_as_the_production_root() {
+        let prod = temp_root("stockroot-prod");
+        let preview = temp_root("stockroot-preview");
+        let fwd = prod.display().to_string().replace(char::from(92), "/");
+        let production_conf = [
+            format!("LoadFile \"{fwd}/php/php8ts.dll\""),
+            format!("Alias /xampp \"{fwd}/htdocs/xampp\""),
+        ];
+        write(&prod, "apache/conf/extra/httpd-xampp.conf", &production_conf.join("\n"));
+        let stock_conf = [
+            "LoadFile \"/xampp/php/php8ts.dll\"",
+            "Alias /xampp \"/xampp/htdocs/xampp\"",
+        ];
+        write(&preview, "apache/conf/extra/httpd-xampp.conf", &stock_conf.join("\n"));
+        let d = compare(&prod, &preview);
+        assert!(d.files.is_empty(), "{:?}", d.files);
+        let _ = std::fs::remove_dir_all(&prod);
+        let _ = std::fs::remove_dir_all(&preview);
+    }
+
+    #[test]
+    fn stock_vendor_files_and_installer_leftovers_are_not_counted_as_lost() {
+        let prod = temp_root("vendor-prod");
+        let preview = temp_root("vendor-preview");
+        for root in [&prod, &preview] {
+            for dir in ["htdocs", "tmp", "mysql/data", "tomcat/webapps/ROOT", "phpMyAdmin/vendor"] {
+                std::fs::create_dir_all(root.join(dir)).unwrap();
+            }
+        }
+        // Vendor defaults the new version lacks or changed.
+        write(&prod, "tomcat/webapps/ROOT/tomcat.css", "old");
+        write(&preview, "tomcat/webapps/ROOT/tomcat.css", "new");
+        write(&prod, "tomcat/webapps/ROOT/WEB-INF/web.xml", "old");
+        write(&prod, "phpMyAdmin/vendor/pragmarx/phpunit.xml", "x");
+        write(&prod, "uninstall.exe", "x");
+        write(&prod, "xampp-control.ini", "x");
+        // The operator's own content.
+        write(&prod, "tomcat/webapps/myapp/index.jsp", "mine");
+        write(&prod, "tenon-bulk.zip", "mine");
+        let d = compare(&prod, &preview);
+        assert_eq!(d.content_only_in_current, ["tenon-bulk.zip", "tomcat/webapps/myapp/"]);
+        assert!(d.files_differing.is_empty(), "{:?}", d.files_differing);
+        assert!(d.files_differing_for_review.contains(&"uninstall.exe".to_string()));
+        assert_eq!(d.not_carried_over_count(), 2, "{d:?}");
         let _ = std::fs::remove_dir_all(&prod);
         let _ = std::fs::remove_dir_all(&preview);
     }

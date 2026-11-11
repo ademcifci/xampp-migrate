@@ -218,6 +218,20 @@ mod tests {
     const STOCK: &str =
         "LoadFile \"C:/fixture/php/php8ts.dll\"\r\nLoadFile \"C:/fixture/php/libpq.dll\"\r\n";
     #[test]
+    fn config_naming_another_root_is_refused_unless_matched_against_that_root() {
+        // Lines from the stock XAMPP 8.2.0 ZIP, rewritten to production's root
+        // the way a promotion preview is. Matching them against the preview
+        // directory finds no php8ts.dll anchor (the VM's Assembly-preview error).
+        let conf = "LoadFile \"D:/xampp/php/php8ts.dll\"
+LoadFile \"D:/xampp/php/libpq.dll\"
+";
+        let want = vec!["libssh2.dll".to_string()];
+        let err = reconcile(conf, Path::new("D:/work/preview"), &want).unwrap_err();
+        assert!(err.to_string().contains("no LoadFile line"));
+        let ok = reconcile(conf, Path::new("D:/xampp"), &want).unwrap();
+        assert!(ok.contains("LoadFile \"D:/xampp/php/libssh2.dll\""));
+    }
+    #[test]
     fn replaces_legacy_icu71_with_target_icu_and_preserves_custom_lines_and_crlf() {
         assert_eq!(
             php_dll(

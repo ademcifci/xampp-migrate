@@ -22,6 +22,7 @@ pub use session::{
 };
 pub(crate) use steps::ensure_production_matches_preview;
 pub use steps::production_rolled_back;
+pub use steps::refresh_config_differences;
 pub(crate) use steps::restart_original_production;
 pub(crate) use steps::run_step_locked;
 pub use steps::{

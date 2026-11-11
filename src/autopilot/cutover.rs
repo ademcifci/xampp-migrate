@@ -787,7 +787,10 @@ impl CutoverExecutor for RealCutoverExecutor {
             MigrateError::GateBlocked(format!("{e}. Nothing was stopped; run preparation again"))
         })?;
         // Nobody reviews the differences in this mode, so content the
-        // promote would leave only in the rollback folder refuses.
+        // promote would leave only in the rollback folder refuses. The saved
+        // report is recomputed first: one from an older build can list files
+        // the current rules know aren't lost.
+        crate::cutover_wizard::refresh_config_differences(&session)?;
         let differences = i
             .work_root
             .join("cutover-wizard")

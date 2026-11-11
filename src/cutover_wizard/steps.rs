@@ -667,6 +667,38 @@ fn run_assembly_preview(session: &CutoverWizardSession) -> Result<StepRunReport>
     })
 }
 
+/// Recomputes the differences report against the current promotion preview
+/// and saves it, so what the screen shows and what the automatic upgrade
+/// checks never lag behind the comparison rules (a report saved by an older
+/// build kept listing vendor files as lost). `None` when no preview exists.
+pub fn refresh_config_differences(
+    session: &CutoverWizardSession,
+) -> Result<Option<crate::config_diff::ConfigDifferences>> {
+    let preview = session
+        .work_root
+        .join("cutover-wizard")
+        .join("promotion-preview")
+        .join(&session.staged_version);
+    if !preview.is_dir() {
+        return Ok(None);
+    }
+    let differences = crate::config_diff::compare(&session.production_root, &preview);
+    crate::config_diff::save(&differences, &config_differences_path(session))?;
+    crate::diagnostics::record(
+        "config_differences_refreshed",
+        "cutover_wizard",
+        &format!(
+            "{} item(s) won't carry over ({} of your own files, {} replaced, {} review-only); preview {}",
+            differences.not_carried_over_count(),
+            differences.content_only_in_current.len() + differences.files_only_in_current.len(),
+            differences.files_differing.len(),
+            differences.files_differing_for_review.len(),
+            preview.display()
+        ),
+    );
+    Ok(Some(differences))
+}
+
 fn config_differences_path(session: &CutoverWizardSession) -> PathBuf {
     session
         .work_root
@@ -3533,6 +3565,39 @@ mod tests {
                 && refused.contains("httpd-vhosts.conf"),
             "{refused}"
         );
+        let _ = std::fs::remove_dir_all(&session.production_root);
+        let _ = std::fs::remove_dir_all(&session.work_root);
+    }
+
+    /// A report saved by an older build must not outlive the comparison rules:
+    /// refreshing replaces it with the current result for the same preview.
+    #[test]
+    fn a_stale_saved_report_is_replaced_by_the_current_comparison() {
+        let session = temp_session("refresh-report");
+        assert!(refresh_config_differences(&session).unwrap().is_none(), "no preview yet");
+        let preview = session
+            .work_root
+            .join("cutover-wizard")
+            .join("promotion-preview")
+            .join(&session.staged_version);
+        for root in [&session.production_root, &preview] {
+            std::fs::create_dir_all(root.join("tomcat/webapps/ROOT")).unwrap();
+        }
+        // Production's stock Tomcat file differs from the new one: vendor, not lost.
+        std::fs::write(session.production_root.join("tomcat/webapps/ROOT/tomcat.css"), "old").unwrap();
+        std::fs::write(preview.join("tomcat/webapps/ROOT/tomcat.css"), "new").unwrap();
+        let stale = crate::config_diff::ConfigDifferences {
+            files_differing: vec!["tomcat/webapps/ROOT/tomcat.css".into()],
+            ..Default::default()
+        };
+        crate::config_diff::save(&stale, &config_differences_path(&session)).unwrap();
+        let fresh = refresh_config_differences(&session).unwrap().unwrap();
+        assert!(fresh.files_differing.is_empty(), "{fresh:?}");
+        let saved: crate::config_diff::ConfigDifferences = serde_json::from_slice(
+            &std::fs::read(config_differences_path(&session)).unwrap(),
+        )
+        .unwrap();
+        assert!(saved.files_differing.is_empty(), "{saved:?}");
         let _ = std::fs::remove_dir_all(&session.production_root);
         let _ = std::fs::remove_dir_all(&session.work_root);
     }

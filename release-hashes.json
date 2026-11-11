@@ -1,26 +1,26 @@
 {
-    "version":  "1.0.0",
-    "generated_utc":  "2026-11-10T11:59:47.0462106Z",
+    "version":  "1.0.3",
+    "generated_utc":  "2026-11-11T03:40:49.8393394Z",
     "artifacts":  [
                       {
-                          "name":  "xampp-toolbox-gui-1.0.0.exe",
-                          "sha256":  "7DB865487C505502BD05B594BF698AD22AC67A31A802C7C7F660D7126E9A1989",
-                          "size_bytes":  18551808
+                          "name":  "xampp-toolbox-gui-1.0.3.exe",
+                          "sha256":  "C8261152CCD49A6178D0396E98FCCA003E0CEF417F38C49C9772BC84FD2F3DF4",
+                          "size_bytes":  18575872
                       },
                       {
-                          "name":  "XAMPP Toolbox_1.0.0_x64_en-US.msi",
-                          "sha256":  "D101A3F5C15D6BEE5F3E0671DB6081DCB23CDA810CE8A5894F496E904BAA4054",
-                          "size_bytes":  7032832
+                          "name":  "XAMPP Toolbox_1.0.3_x64_en-US.msi",
+                          "sha256":  "282E1B337E04C60C0E781D5B0F8BEC1594EFF40FA31A914A5A3130D7E07E6F71",
+                          "size_bytes":  7036928
                       },
                       {
-                          "name":  "XAMPP Toolbox_1.0.0_x64-setup.exe",
-                          "sha256":  "005019ED675C8926C421D01EF71A8620C00828E0CA316ED7A588FC23D5F86F32",
-                          "size_bytes":  4942035
+                          "name":  "XAMPP Toolbox_1.0.3_x64-setup.exe",
+                          "sha256":  "E8DCE0A278D28A32D05759DA8E752418245C2E176C24555D0A389DB3DA65FB83",
+                          "size_bytes":  4945619
                       },
                       {
-                          "name":  "xampp-toolbox-1.0.0.exe",
-                          "sha256":  "91DF87478FF9D83A94892BB3128D363BC9B9E42FA980DF424CF357EC550A4FA5",
-                          "size_bytes":  9378816
+                          "name":  "xampp-toolbox-1.0.3.exe",
+                          "sha256":  "3ECBED6B206B8E07DDCE74073C5D65CF2E51E5B03964B25A328EBB54E21E25F2",
+                          "size_bytes":  9388032
                       }
                   ]
 }

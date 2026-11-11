@@ -175,17 +175,12 @@ fn a_reset_session_is_refused_before_anything_runs() {
 #[test]
 fn automatic_mode_refuses_content_it_would_leave_in_the_rollback_folder() {
     let f = prepared("left-behind");
-    let diff = xampp_toolbox::config_diff::ConfigDifferences {
-        content_only_in_current: vec!["projects/".into(), "php/ext/php_xdebug.dll".into()],
-        ..Default::default()
-    };
-    xampp_toolbox::config_diff::save(
-        &diff,
-        &f.work
-            .join("cutover-wizard")
-            .join("config-differences.json"),
-    )
-    .unwrap();
+    // The report is recomputed from the real trees before it is checked, so
+    // the content has to exist: a folder only production has.
+    std::fs::create_dir_all(f.production.join("projects")).unwrap();
+    std::fs::write(f.production.join("projects/app.txt"), "mine").unwrap();
+    xampp_toolbox::cutover_wizard::refresh_config_differences(&load_session(&f.work).unwrap())
+        .unwrap();
     let error = start_cutover(&f.work, None, &Secrets::default(), false, true)
         .unwrap_err()
         .to_string();
@@ -198,17 +193,15 @@ fn automatic_mode_refuses_content_it_would_leave_in_the_rollback_folder() {
 #[test]
 fn automatic_mode_refuses_files_whose_production_copy_would_be_replaced() {
     let f = prepared("differing");
-    let diff = xampp_toolbox::config_diff::ConfigDifferences {
-        files_differing: vec!["sendmail/sendmail.ini".into()],
-        ..Default::default()
-    };
-    xampp_toolbox::config_diff::save(
-        &diff,
-        &f.work
-            .join("cutover-wizard")
-            .join("config-differences.json"),
-    )
-    .unwrap();
+    // A file both trees have, customised in production (SMTP settings).
+    let preview = f.work.join("cutover-wizard/promotion-preview/9.9.9");
+    for (root, text) in [(&f.production, "smtp=mine"), (&preview, "smtp=default")] {
+        std::fs::create_dir_all(root.join("sendmail")).unwrap();
+        std::fs::write(root.join("sendmail/sendmail.ini"), text).unwrap();
+    }
+    // Recorded as Assembly preview would have, so it isn't "gained since".
+    xampp_toolbox::cutover_wizard::refresh_config_differences(&load_session(&f.work).unwrap())
+        .unwrap();
     let error = start_cutover(&f.work, None, &Secrets::default(), false, true)
         .unwrap_err()
         .to_string();

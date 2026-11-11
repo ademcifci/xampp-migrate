@@ -60,7 +60,18 @@ pub fn write_production_configs(
         std::fs::write(&dest, out)?;
         written.push(rel.replace('\\', "/"));
     }
-    let _ = crate::apache_php_preload::apply(preview_root)?;
+    crate::diagnostics::record(
+        "configs_written",
+        "production_config",
+        &format!(
+            "{} file(s) written to preview {} for production {}: {}",
+            written.len(),
+            preview_root.display(),
+            production_root.display(),
+            written.join(", ")
+        ),
+    );
+    let _ = crate::apache_php_preload::apply_with_config_root(preview_root, production_root)?;
     Ok(written)
 }
 

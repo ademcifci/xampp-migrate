@@ -25,6 +25,24 @@ use std::path::Path;
 
 use crate::discover::COMMON_ROOTS;
 
+/// Replaces XAMPP's stock forward-slash, drive-relative root (`"/xampp/htdocs"`)
+/// with `new_root` where it starts a quoted or assigned value. Windows (and
+/// Apache) resolve that form on the current drive, so in a staged copy it
+/// names whatever `\xampp` is on that drive, usually production. Only quoted
+/// or `=`-assigned values are touched: `/xampp` is also how URL paths are
+/// written (`Alias /xampp`, `<Location /xampp>`), and those must stay.
+pub fn rewrite_stock_drive_relative_root(text: &str, new_root: &str) -> String {
+    static STOCK_ROOT: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let re = STOCK_ROOT.get_or_init(|| {
+        regex::Regex::new(r#"(["'=][ \t]*)/xampp(["'/\s]|$)"#).expect("valid regex")
+    });
+    let new_root = new_root.trim_end_matches(['/', '\\']).replace('\\', "/");
+    re.replace_all(text, |c: &regex::Captures| {
+        format!("{}{}{}", &c[1], new_root, &c[2])
+    })
+    .into_owned()
+}
+
 fn is_right_boundary(b: u8) -> bool {
     matches!(
         b,

@@ -581,6 +581,18 @@ pub async fn autopilot_config_differences(
 }
 
 fn config_differences(work_root: &Path) -> Result<Option<serde_json::Value>, String> {
+    // The saved report may predate the current comparison rules: recompute it
+    // from the preview so the screen and the upgrade's own checks agree. If
+    // that can't be done, the saved report is shown as it is.
+    if let Some(session) = xampp_toolbox::cutover_wizard::load_session(work_root) {
+        if let Err(e) = xampp_toolbox::cutover_wizard::refresh_config_differences(&session) {
+            xampp_toolbox::diagnostics::record(
+                "config_differences_refresh_failed",
+                "autopilot_config_differences",
+                &e.to_string(),
+            );
+        }
+    }
     let path = work_root
         .join("cutover-wizard")
         .join("config-differences.json");

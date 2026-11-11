@@ -960,29 +960,69 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
           : "Nothing from your current settings will be lost.",
       );
     } else {
-      p(`${diff.not_carried_over} item(s) from your current install won't be in the new one:`);
-      const ul = document.createElement("ul");
-      ul.className = "difference-list";
-      const item = (text: string) => {
-        const li = document.createElement("li");
-        li.textContent = text;
-        ul.appendChild(li);
-      };
-      for (const f of diff.differences.files_only_in_current) item(`${f} (file not copied)`);
-      for (const f of diff.differences.content_only_in_current ?? []) item(`${f} (not copied)`);
-      for (const f of diff.differences.files_differing ?? []) {
-        item(`${f} (your copy differs; the new install's replaces it)`);
+      p(
+        `${diff.not_carried_over} item(s) from your current install won't be in the new one. ` +
+          "The first groups below are the ones most likely to matter; the rest are mostly bundled files.",
+      );
+      const d = diff.differences;
+      const settings: string[] = [];
+      for (const f of d.files) {
+        for (const s of f.only_in_current) settings.push(`${f.file}: ${s}`);
+        for (const c of f.changed) settings.push(`${f.file}: ${c.setting} changes from ${c.current} to ${c.new}`);
       }
-      for (const f of diff.differences.files_not_compared ?? []) item(`${f} (couldn't be compared)`);
-      for (const f of diff.differences.files) {
-        for (const s of f.only_in_current) item(`${f.file}: ${s} (setting not copied)`);
-        for (const c of f.changed) item(`${f.file}: ${c.setting} changes from ${c.current} to ${c.new}`);
+      const groups: { title: string; note: string; items: string[] }[] = [
+        {
+          title: "Settings in your current files that the new files don't have",
+          note: "Check these first. If you rely on one, add it back to the new install's file after the upgrade.",
+          items: settings,
+        },
+        {
+          title: "Your own files and folders that won't be copied",
+          note: "These stay in the rollback folder; copy over anything you still need.",
+          items: [...d.files_only_in_current, ...(d.content_only_in_current ?? [])],
+        },
+        {
+          title: "Files where the new install's copy replaces yours",
+          note: "Yours stay in the rollback folder. Often just a newer default.",
+          items: d.files_differing ?? [],
+        },
+        {
+          title: "Couldn't be compared",
+          note: "Check these by hand.",
+          items: d.files_not_compared ?? [],
+        },
+      ];
+      const shown = 50;
+      for (const g of groups) {
+        if (!g.items.length) continue;
+        const details = document.createElement("details");
+        details.className = "difference-group";
+        details.open = g.items.length <= 15;
+        const summary = document.createElement("summary");
+        summary.textContent = `${g.title} (${g.items.length})`;
+        details.appendChild(summary);
+        const note = document.createElement("p");
+        note.textContent = g.note;
+        details.appendChild(note);
+        const ul = document.createElement("ul");
+        ul.className = "difference-list";
+        for (const text of g.items.slice(0, shown)) {
+          const li = document.createElement("li");
+          li.textContent = text;
+          ul.appendChild(li);
+        }
+        if (g.items.length > shown) {
+          const li = document.createElement("li");
+          li.textContent = `…and ${g.items.length - shown} more (see the full report: ${diff.report_path})`;
+          ul.appendChild(li);
+        }
+        details.appendChild(ul);
+        box.appendChild(details);
       }
-      box.appendChild(ul);
     }
     if (forReview.length) {
       // Usually just the new version's defaults; not counted above.
-      p("Changed in your current install; not carried over — review if you customised them:");
+      p("Review only (not counted above): installer files and settings files the new version changed, such as xampp-control.ini. Usually nothing to do; review if you customised them.");
       const ul = document.createElement("ul");
       ul.className = "difference-list";
       const shown = 20;
