@@ -38,6 +38,9 @@ stopping after completing phpMyAdmin; no subsequent feature work is implied.
 | Apache/MySQL service name resolution by image path (not hardcoded `Apache2.4`/`mysql`); service-backup gate matches resolved names | Done |
 | Promotion preview gets production-correct configs (isolate edits reversed), checked again before Promote and in Validate production | Done |
 | Production vhosts carried over; `config-differences.json` report + required Review config differences step | Done |
+| Differences report recomputed from the preview when opened and before the automatic upgrade; stock vendor/installer content not counted as lost; grouped in the GUI (1.0.3) | Done (not yet verified on the VM) |
+| Test-stack isolation rewrites the stock `"/xampp/..."` roots so `DocumentRoot` can't resolve to production (1.0.3) | Done (not yet verified on the VM) |
+| Assembly preview preload anchor matched against the production root the preview config was rewritten to (1.0.3) | Done (not yet verified on the VM) |
 | Wizard pre-flight gates (blocking `NO_GO`), health baseline + post-cutover health check steps | Done |
 | `health-probes.json` optional `body_contains` per URL | Done |
 | Admin-rights checks for live service steps; GUI Restart as administrator | Done |

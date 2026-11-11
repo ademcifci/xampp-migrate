@@ -61,3 +61,6 @@ xampp-windows-*.zip
 
 # --- Agent worktrees: each has its own target\, never a release source ---
 /.claude/worktrees/
+
+# VM session logs and reports copied back for debugging (paths, usernames)
+/vm-logs/

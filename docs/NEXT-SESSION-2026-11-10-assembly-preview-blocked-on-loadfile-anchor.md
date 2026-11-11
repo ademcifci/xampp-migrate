@@ -1,3 +1,13 @@
+> **Resolved in 1.0.3 (2026-11-11) - the hypothesis below was wrong; not yet confirmed on the VM.**
+> The stock XAMPP 8.2.0 ZIP's `httpd-xampp.conf` **does** contain `LoadFile "/xampp/php/php8ts.dll"`
+> (checked against `xampp-windows-x64-8.2.0-0-VS16.zip`), so no fallback insertion was added. The
+> real cause: `write_production_configs` rewrites the preview to production's paths, then
+> `apache_php_preload::apply(preview_root)` matched the anchor against the *preview* path, so it
+> never matched. Fixed by `apply_with_config_root(preview_root, production_root)`; regression test
+> `preload::tests::config_naming_another_root_is_refused_unless_matched_against_that_root`. After the
+> fix the VM run got past Assembly preview. The text below is kept as the record of the original
+> investigation. See `NEXT_SESSION.md` (Pickup 2026-11-11).
+
 # Next session: Assembly preview blocked on "no LoadFile line for php8ts.dll"
 
 ## What happened

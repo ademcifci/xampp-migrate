@@ -139,6 +139,8 @@ On the automatic upgrade **Options** step, each discovered WordPress folder is a
 
 **Check the test web server** writes a small file under Apache’s configured `DocumentRoot` (not always `htdocs` if configs were customized). If that probe fails but you selected WordPress sites to rehearse, preparation continues anyway — rehearsal hits the real site URLs under `http://127.0.0.1:8080/<folder>/`.
 
+The probe refuses to write when the test Apache's `DocumentRoot` is outside the staged test stack, because that folder could be production. Test stacks isolated by builds before 1.0.3 can have this problem: the stock XAMPP 8.2.0 config uses `DocumentRoot "/xampp/htdocs"`, which Windows resolves on the current drive (your real `\xampp`). From 1.0.3, isolation rewrites that form into the staged tree and refuses to continue if `DocumentRoot` still points outside it. If you see "DocumentRoot ... is outside ...", update to 1.0.3 or later and re-run preparation from **Reset test stack** so the stack is isolated again.
+
 **Copy selected sites** and **WordPress rehearsal** run per site: a site missing from the file backup or failing robocopy is recorded as skipped and preparation continues with the rest. The run stops only if every selected site fails. Skipped sites are listed in the task message; manual testing URLs include only sites that copied successfully.
 
 ## MariaDB “Test connection” / `SHOW DATABASES` failures

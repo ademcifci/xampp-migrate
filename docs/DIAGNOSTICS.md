@@ -156,3 +156,21 @@ are in `reports/storage-repair-startup.log`. Reopening the mode offers resume.
 Session summaries select repair outcome flags and progress stages, without SQL,
 account identities or credentials. Full database backups contain private data;
 send the session log first, not the backup.
+
+
+## Preload and differences-report events (1.0.3)
+
+These entries (in `session-*.jsonl`) explain Assembly preview and the "Settings that won't carry over" screen without a debugger:
+
+| Operation | Event | Meaning |
+| --- | --- | --- |
+| `apache_php_preload` | `skipped` | `php.ini` or `httpd-xampp.conf` is missing under the tree; says which |
+| `apache_php_preload` | `nothing_to_preload` | no shared DLLs need preloading |
+| `apache_php_preload` | `reconcile_started` | the tree whose files were read, the root the config's paths are matched against, and the DLLs wanted |
+| `apache_php_preload` | `reconcile_done` | `httpd-xampp.conf` updated, or already up to date |
+| `apache_php_preload` | `reconcile_failed` | the error, the root matched against, and every `LoadFile` line found in the file (shows a root mismatch at a glance) |
+| `production_config` | `configs_written` | which configs were written into the promotion preview, for which preview and production root |
+| `cutover_wizard` | `config_differences_refreshed` | the differences report was recomputed: totals, your own files, replaced files, review-only entries, and the preview used |
+| `autopilot_config_differences` | `config_differences_refresh_failed` | recompute failed; the saved report is shown instead |
+
+When Assembly preview fails with "no LoadFile line", compare the root in `reconcile_failed` with the paths in the `LoadFile` lines it lists.
