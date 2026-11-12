@@ -83,6 +83,9 @@ fn to_production_config(
 ) -> String {
     let prod_fwd = production_root.to_string_lossy().replace('\\', "/");
     let (mut out, _) = crate::path_rewrite::rewrite_known_roots(text, Some(staged_root), &prod_fwd);
+    // Pristine vendor configs carry quoted `/xampp/...` filesystem paths that
+    // the known-roots pass leaves alone; URL uses (`Alias /xampp`) stay.
+    out = crate::path_rewrite::rewrite_stock_drive_relative_root(&out, &prod_fwd);
 
     if rel.ends_with("httpd.conf") {
         let listen = Regex::new(r"(?m)^[ \t]*Listen[ \t]+127\.0\.0\.1:8080[ \t]*(\r?)$").unwrap();
@@ -157,6 +160,13 @@ pub fn production_config_problems(preview_root: &Path, work_root: &Path) -> Vec<
             problems.push(format!(
                 "{shown} has paths without a drive letter ({}), which Windows resolves on whatever drive is current",
                 drive_relative.join(", ")
+            ));
+        }
+        let stock_relative = crate::path_rewrite::stock_drive_relative_root_references(&text);
+        if !stock_relative.is_empty() {
+            problems.push(format!(
+                "{shown} has stock /xampp paths without a drive letter ({}), which Windows resolves on whatever drive is current",
+                stock_relative.join(", ")
             ));
         }
         if isolated_listen.is_match(&text) {
@@ -468,5 +478,60 @@ datadir = \"C:/xampp/mysql/data\"\r\n";
             to_production_config("mysql\\bin\\my.ini", &my_ini, staged, prod),
             my_ini
         );
+    }
+
+    #[test]
+    fn stock_forward_slash_xampp_paths_are_rewritten_and_urls_kept() {
+        let vendor = "ServerRoot \"C:/xampp/apache\"\r\n\
+DocumentRoot \"/xampp/htdocs\"\r\n\
+<Directory \"/xampp/htdocs\">\r\n\
+Alias /xampp \"/xampp/htdocs/xampp\"\r\n\
+<Location /xampp>\r\n\
+LoadFile \"/xampp/php/libpq.dll\"\r\n";
+        let staged = Path::new(r"D:\work\staged\xampp-9.9.9\xampp");
+        for prod in [r"E:\custom-folder", r"D:\dev\xampp", r"C:\xampp"] {
+            let out = to_production_config(
+                "apache\\conf\\httpd.conf",
+                vendor,
+                staged,
+                Path::new(prod),
+            );
+            let fwd = prod.replace('\\', "/");
+            assert!(out.contains(&format!("DocumentRoot \"{fwd}/htdocs\"")), "{out}");
+            assert!(out.contains(&format!("<Directory \"{fwd}/htdocs\">")), "{out}");
+            assert!(out.contains(&format!("LoadFile \"{fwd}/php/libpq.dll\"")), "{out}");
+            // URL arguments are not filesystem paths.
+            assert!(out.contains(&format!("Alias /xampp \"{fwd}/htdocs/xampp\"")), "{out}");
+            assert!(out.contains("<Location /xampp>"), "{out}");
+            assert!(
+                crate::path_rewrite::stock_drive_relative_root_references(&out).is_empty(),
+                "{out}"
+            );
+        }
+    }
+
+    #[test]
+    fn guard_rejects_unresolved_stock_forward_slash_paths() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let work = std::env::temp_dir().join(format!("xampp-toolbox-prodcfg-guard-{nanos}"));
+        let preview = work.join("preview");
+        let httpd = preview.join("apache\\conf\\httpd.conf");
+        let my_ini = preview.join("mysql\\bin\\my.ini");
+        std::fs::create_dir_all(httpd.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(my_ini.parent().unwrap()).unwrap();
+        std::fs::write(&httpd, "DocumentRoot \"/xampp/htdocs\"\nAlias /xampp \"E:/p/htdocs/x\"\n")
+            .unwrap();
+        std::fs::write(&my_ini, "[mysqld]\nport=3306\n").unwrap();
+        let problems = production_config_problems(&preview, &work.join("work"));
+        let _ = std::fs::remove_dir_all(&work);
+        assert!(
+            problems.iter().any(|p| p.contains("stock /xampp paths")),
+            "{problems:?}"
+        );
+        // Only the filesystem value is reported, not the URL alias.
+        assert!(!problems.iter().any(|p| p.contains("Alias")), "{problems:?}");
     }
 }

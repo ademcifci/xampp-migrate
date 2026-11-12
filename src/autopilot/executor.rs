@@ -390,7 +390,23 @@ impl PrepareExecutor for RealExecutor {
                         &log,
                         Some(work),
                     ) {
-                        Ok(_) => assembled.push(site.clone()),
+                        Ok(_) => {
+                            // Verify the copy that will be used, against the
+                            // backup's recorded hashes (PR-01): a mismatch is
+                            // skipped, never reported as assembled.
+                            match verify_site_copy(
+                                &backup_dir(run)?,
+                                &htdocs_backup,
+                                &source,
+                                &destination,
+                            ) {
+                                Ok(()) => assembled.push(site.clone()),
+                                Err(reason) => {
+                                    let _ = std::fs::remove_dir_all(&destination);
+                                    skipped.push(json!({ "site": site, "reason": reason }));
+                                }
+                            }
+                        }
                         Err(e) => skipped.push(json!({ "site": site, "reason": e.to_string() })),
                     }
                 }
@@ -696,4 +712,31 @@ impl PrepareExecutor for RealExecutor {
             _ => true,
         }
     }
+}
+
+/// Checks a site copied from the backup's `files/htdocs` against the
+/// backup's file inventory. Without a full inventory there is nothing to
+/// compare with, and the copy stands (the backup itself was verified).
+fn verify_site_copy(
+    backup: &std::path::Path,
+    htdocs_backup: &std::path::Path,
+    source: &std::path::Path,
+    destination: &std::path::Path,
+) -> std::result::Result<(), String> {
+    let Ok(raw) = std::fs::read(backup.join("file-inventory.json")) else {
+        return Ok(());
+    };
+    let Ok(inventory) = serde_json::from_slice::<crate::file_inventory::FileInventory>(&raw) else {
+        return Ok(());
+    };
+    let Ok(prefix) = source.strip_prefix(backup.join("files")) else {
+        let _ = htdocs_backup;
+        return Ok(());
+    };
+    inventory
+        .verify_copy_of(prefix, destination)
+        .map(|_| ())
+        .map_err(|e| {
+            format!("the copy doesn't match the backup it was made from, so it was removed ({e})")
+        })
 }

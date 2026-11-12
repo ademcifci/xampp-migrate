@@ -253,6 +253,8 @@ mod tests {
             errors: Vec::new(),
             full_install: true,
             excluded_databases: Vec::new(),
+            check_kind: crate::verify::VerifyKind::Full,
+            last_full_verification: None,
         };
         assert!(!v.usable_for_full_upgrade(false));
         let refused = backup_check(&v);

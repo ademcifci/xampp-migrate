@@ -274,6 +274,49 @@ pub fn isolated_test_db_is_running(work_root: &Path) -> bool {
     })
 }
 
+/// Passes bytes through while hashing exactly what was read.
+struct HashingReader<R> {
+    inner: R,
+    hasher: std::sync::Arc<std::sync::Mutex<sha2::Sha256>>,
+}
+
+struct Digest(std::sync::Arc<std::sync::Mutex<sha2::Sha256>>);
+
+impl<R: std::io::Read> HashingReader<R> {
+    fn new(inner: R) -> (Self, Digest) {
+        use sha2::Digest as _;
+        let hasher = std::sync::Arc::new(std::sync::Mutex::new(sha2::Sha256::new()));
+        (
+            Self {
+                inner,
+                hasher: hasher.clone(),
+            },
+            Digest(hasher),
+        )
+    }
+}
+
+impl<R: std::io::Read> std::io::Read for HashingReader<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        use sha2::Digest as _;
+        let n = self.inner.read(buf)?;
+        if let Ok(mut h) = self.hasher.lock() {
+            h.update(&buf[..n]);
+        }
+        Ok(n)
+    }
+}
+
+impl Digest {
+    fn finish(&self) -> String {
+        use sha2::Digest as _;
+        match self.0.lock() {
+            Ok(h) => hex::encode(h.clone().finalize()),
+            Err(_) => String::new(),
+        }
+    }
+}
+
 pub fn import_backup_sql(
     work_root: &Path,
     staged_version: &str,
@@ -361,7 +404,22 @@ pub fn import_backup_sql(
         }
         let mut command = client_command(&paths.mysql_client);
         configure_admin(&mut command, work_root)?;
-        crate::jobs::run_streaming(&mut command, Box::new(std::fs::File::open(path)?))?;
+        // Hash the dump as the client reads it: the check above can't see a
+        // change made after it ran, and a mismatch must not count as imported.
+        let (reader, digest) = HashingReader::new(std::fs::File::open(path)?);
+        crate::jobs::run_streaming(&mut command, Box::new(reader))?;
+        let actual = digest.finish();
+        if !actual.eq_ignore_ascii_case(&rec.sha256) {
+            let _ = run_sql(
+                work_root,
+                &paths,
+                &format!("DROP DATABASE IF EXISTS `{}`;", rec.name.replace('`', "``")),
+            );
+            return Err(MigrateError::GateBlocked(format!(
+                "the backup's export of {} changed while it was being imported (read {actual}, recorded {}); the partial import was dropped. Take a fresh backup",
+                rec.name, rec.sha256
+            )));
+        }
         imported.push(rec.name.clone());
     }
     let backup_hash =
@@ -519,6 +577,17 @@ fn wait_for_port(port: u16, timeout: Duration) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn hashing_reader_digest_matches_what_was_read() {
+        use std::io::Read;
+        let data = b"CREATE DATABASE x;".to_vec();
+        let (mut r, digest) = HashingReader::new(std::io::Cursor::new(data.clone()));
+        let mut out = Vec::new();
+        r.read_to_end(&mut out).unwrap();
+        assert_eq!(out, data);
+        assert_eq!(digest.finish(), crate::hash::sha256_bytes(&data));
+    }
+
     use super::*;
 
     fn temp_work_root(tag: &str) -> PathBuf {

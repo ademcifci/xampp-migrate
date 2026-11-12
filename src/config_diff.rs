@@ -81,6 +81,12 @@ pub struct ConfigDifferences {
     /// in them is lost.
     #[serde(default)]
     pub files_not_compared: Vec<String>,
+    /// Recursive content fingerprint of each folder listed whole in
+    /// `content_only_in_current` (entries ending `/`), keyed by that entry.
+    /// The listing shows one line per folder; this is what review is bound to,
+    /// so adding, changing or deleting a file under it invalidates review.
+    #[serde(default)]
+    pub folder_fingerprints: BTreeMap<String, String>,
 }
 
 impl ConfigDifferences {
@@ -243,7 +249,9 @@ pub fn compare(production_root: &Path, preview_root: &Path) -> ConfigDifferences
     let content = content_differences(production_root, preview_root);
     let mut files_not_compared = not_compared.into_inner();
     files_not_compared.extend(content.unreadable);
+    let folder_fingerprints = folder_fingerprints(production_root, &content.only_in_current);
     ConfigDifferences {
+        folder_fingerprints,
         carried_over: CARRIED_OVER.iter().map(|c| c.replace('\\', "/")).collect(),
         files_only_in_current,
         files,
@@ -264,13 +272,79 @@ pub fn content_added_since(
     recorded: &ConfigDifferences,
 ) -> Vec<String> {
     let now = content_differences(production_root, preview_root);
-    now.only_in_current
+    let mut added: Vec<String> = now
+        .only_in_current
         .into_iter()
         .chain(now.differing)
         .filter(|p| {
             !recorded.content_only_in_current.contains(p) && !recorded.files_differing.contains(p)
         })
+        .collect();
+    // A folder listed whole summarizes everything under it: review is bound to
+    // its recursive content, not to the one-line label.
+    for entry in recorded
+        .content_only_in_current
+        .iter()
+        .filter(|e| e.ends_with('/'))
+    {
+        let current = folder_fingerprint(&production_root.join(entry.trim_end_matches('/')));
+        if recorded.folder_fingerprints.get(entry) != Some(&current) {
+            added.push(format!("{entry} (contents changed)"));
+        }
+    }
+    added
+}
+
+fn folder_fingerprints(production_root: &Path, listed: &[String]) -> BTreeMap<String, String> {
+    listed
+        .iter()
+        .filter(|e| e.ends_with('/'))
+        .map(|e| {
+            (
+                e.clone(),
+                folder_fingerprint(&production_root.join(e.trim_end_matches('/'))),
+            )
+        })
         .collect()
+}
+
+/// SHA-256 over every file's relative path, size and content hash under `dir`
+/// (scratch folders excluded, as in [`folder_has_files`]); `absent` if the
+/// folder is gone. An unreadable entry is folded in by its error, so a change
+/// in readability also changes the result.
+fn folder_fingerprint(dir: &Path) -> String {
+    if !dir.is_dir() {
+        return "absent".to_string();
+    }
+    let mut lines = Vec::new();
+    for entry in walkdir::WalkDir::new(dir)
+        .sort_by_file_name()
+        .into_iter()
+        .filter_entry(|e| {
+            !(e.depth() > 0
+                && e.file_type().is_dir()
+                && SCRATCH_FOLDERS.contains(
+                    &e.file_name()
+                        .to_string_lossy()
+                        .to_ascii_lowercase()
+                        .as_str(),
+                ))
+        })
+    {
+        match entry {
+            Ok(e) if e.file_type().is_file() => {
+                let rel = e.path().strip_prefix(dir).unwrap_or(e.path());
+                let hash = crate::hash::sha256_file(e.path())
+                    .unwrap_or_else(|err| format!("unreadable:{err}"));
+                let len = e.metadata().map(|m| m.len()).unwrap_or(0);
+                lines.push(format!("{}|{len}|{hash}", rel.to_string_lossy()));
+            }
+            Ok(_) => {}
+            Err(err) => lines.push(format!("error|{err}")),
+        }
+    }
+    crate::hash::sha256_bytes(lines.join("
+").as_bytes())
 }
 
 /// This tool's own set-aside folders at the top of an install: not content.
@@ -1121,6 +1195,32 @@ mod tests {
             content_added_since(&prod, &preview, &d),
             ["MercuryMail/MAIL/admin/later.cnm"]
         );
+        let _ = std::fs::remove_dir_all(&prod);
+        let _ = std::fs::remove_dir_all(&preview);
+    }
+
+    /// PR-06: review of a folder listed whole is bound to what is under it.
+    #[test]
+    fn changes_under_a_summarized_folder_invalidate_review() {
+        let prod = temp_root("pr06-prod");
+        let preview = temp_root("pr06-preview");
+        write(&prod, "MercuryMail/mercury.ini", "[Mercury]");
+        write(&preview, "MercuryMail/mercury.ini", "[Mercury]");
+        write(&prod, "MercuryMail/MAIL/user/old.msg", "old message");
+        let d = compare(&prod, &preview);
+        assert_eq!(d.content_only_in_current, ["MercuryMail/MAIL/"]);
+        assert!(content_added_since(&prod, &preview, &d).is_empty());
+
+        write(&prod, "MercuryMail/MAIL/user/new.msg", "new message");
+        assert_eq!(content_added_since(&prod, &preview, &d).len(), 1);
+        std::fs::remove_file(prod.join("MercuryMail/MAIL/user/new.msg")).unwrap();
+        assert!(content_added_since(&prod, &preview, &d).is_empty());
+
+        write(&prod, "MercuryMail/MAIL/user/old.msg", "edited message");
+        assert_eq!(content_added_since(&prod, &preview, &d).len(), 1);
+        write(&prod, "MercuryMail/MAIL/user/old.msg", "old message");
+        std::fs::remove_file(prod.join("MercuryMail/MAIL/user/old.msg")).unwrap();
+        assert_eq!(content_added_since(&prod, &preview, &d).len(), 1);
         let _ = std::fs::remove_dir_all(&prod);
         let _ = std::fs::remove_dir_all(&preview);
     }

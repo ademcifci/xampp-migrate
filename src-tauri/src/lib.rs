@@ -147,6 +147,7 @@ pub fn run() {
             commands::cutover_wizard_acknowledge_weak_baseline,
             commands::cutover_wizard_run_step_forced,
             commands::cutover_wizard_repair_candidates,
+            commands::cutover_wizard_check_repair_target,
             commands::cutover_wizard_stage_corrupt_db_actions,
             commands::cutover_wizard_list_service_registrations,
             commands::cutover_wizard_confirm_service_registrations,

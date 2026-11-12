@@ -1,4 +1,5 @@
 mod assembly;
+mod cert_refs;
 pub(crate) mod lock;
 mod maintenance;
 pub mod repair;
@@ -13,7 +14,10 @@ pub use safety::{
     production_reads_allowed, production_writes_allowed, require_production_reads,
     require_production_writes, ProductionAuthorization, ProductionPathRelation,
 };
-pub use repair::{repair_candidates, stage_corrupt_db_actions, RepairCandidate};
+pub use repair::{
+    repair_candidates, repair_target_status, stage_corrupt_db_actions, RepairCandidate,
+    RepairTargetStatus,
+};
 pub use session::{
     acknowledge_weak_health_baseline, checked_session, ensure_session, load_session, parse_step_id,
     save_session, session_path, session_status, start_session, step_completed,

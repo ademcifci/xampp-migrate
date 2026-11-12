@@ -7,6 +7,7 @@
 #                                          # needs `npx playwright install chromium` once)
 param(
     [switch]$IncludeUiSmoke,
+    [switch]$SkipAudit,
     [string]$RealStackVendorRoot = "",
     # Optional PHP CLI: uses -n and fake mysqli, no database or XAMPP config.
     [string]$ProtocolPhp = ""
@@ -35,6 +36,14 @@ function Step([string]$Name, [scriptblock]$Action) {
 Step "cargo test (workspace)" { cargo test --workspace }
 Step "cargo clippy (workspace, deny warnings)" { cargo clippy --workspace --all-targets -- -D warnings }
 Step "UI typecheck + build" { npm.cmd run build }
+# Dependency advisories (PR-08). Same commands as the CI `dependencies` job;
+# CI is manual-only, so the local release gate must carry them. Needs network
+# and `cargo install cargo-audit --locked` once. -SkipAudit is for offline
+# iteration only; never use it for a build you intend to ship.
+if (-not $SkipAudit) {
+    Step "npm audit (including dev tools)" { npm.cmd audit --audit-level=moderate }
+    Step "cargo audit (windows x86_64)" { cargo audit --target-os windows --target-arch x86_64 }
+}
 Step "Packaging failure regression" { powershell.exe -NoProfile -File tests/packaging_regression.ps1 }
 
 if ($ProtocolPhp) {

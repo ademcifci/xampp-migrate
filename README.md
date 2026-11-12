@@ -108,7 +108,8 @@ xampp-toolbox plan --work-root $work
 
 $env:XAMPP_TOOLBOX_DB_PASSWORD = 'your-root-password'
 xampp-toolbox backup --work-root $work
-xampp-toolbox verify --work-root $work
+xampp-toolbox verify --work-root $work          # reads and hashes every backed-up file (slow on a large install)
+xampp-toolbox verify --work-root $work --quick  # paths, sizes and timestamps against the last full verification
 
 # backup exits 2 if any DB export failed (pass --allow-partial on backup
 # itself to exit 0 instead); stage separately needs --allow-partial-backup
@@ -165,10 +166,10 @@ xampp-toolbox stage --work-root $work --archive-path 'D:\Downloads\xampp-windows
 | `audit` | Read-only audit report |
 | `plan` | Write `migration-plan.json` |
 | `backup` | SQL dumps + Robocopy files |
-| `verify` | Check manifest hashes |
+| `verify [--quick]` | Full verification hashes every backed-up file. `--quick` compares paths, sizes and modification times with the last full verification (changed files are re-hashed) and reports it as a quick check, not fresh proof. Routine resumes and eligibility checks use the quick form; the GUI Verify button is the full form. Same-size corruption that keeps its timestamp is found only by a full verification. |
 | `release list` / `release list --online` | Pinned (trusted) versions / live SourceForge list |
 | `php check` / `release` / `download` / `prepare` / `switch` / `rollback` / `finalize` / `status` | PHP-only update: check, pin and verify a windows.php.net build, prepare and try it under a test Apache, swap it in with automatic rollback ([PHP plan](docs/PHP_ONLY_MODE_PLAN.md)) |
-| `php test-instance create/start/stop` | Copy an install's programs into a test instance for trying switches safely (`--db-port` adds a MariaDB built from XAMPP's empty template) |
+| `php test-instance create/start/stop` | Copy an install's programs into a test instance for trying switches safely (`--db-port` adds a MariaDB built from XAMPP's empty template). Creation refuses a source whose Apache config reaches outside the copy (document roots, aliases, logs, modules, PHP path settings); the copy's `php.ini` empties `auto_prepend_file`/`auto_append_file`, so an operator bootstrap is not exercised there |
 | `mariadb check` / `release` / `download` / `prepare` / `switch` / `rollback [--dump-first]` / `finalize` / `status` | MariaDB-only update: rehearse on a `mariabackup` copy, then swap with a cold data copy; rollback loses writes made since the switch ([OPERATOR.md](docs/OPERATOR.md)) |
 | `mariadb repair-tablespaces` | Repair InnoDB files that share a tablespace ID (they stop preparing); copies every file to the work folder first |
 | `https status` / `apply` / `trust` / `remove` | Local HTTPS: certificate, HTTPS virtual hosts and Windows trust ([plan](docs/LOCAL_HTTPS_PLAN.md)) |
@@ -211,7 +212,7 @@ xampp-toolbox stage --work-root $work --archive-path 'D:\Downloads\xampp-windows
 | `cutover wizard status` / `write-profile` | Session JSON / assembly profile template |
 | `cutover wizard acknowledge-weak-baseline` | Accept a weak HTTP health baseline before promote |
 | `cutover wizard corrupt-db-candidates` | List databases the latest backup failed to verify with the mysqldump 1932 corruption signature |
-| `cutover wizard stage-corrupt-db-actions --repair/--exclude/--leave-failing <db>` | Choose repair/exclude/leave-failing per database, ahead of `run --step handle_corrupt_databases --force-step` |
+| `cutover wizard stage-corrupt-db-actions --repair/--exclude/--leave-failing <db> [--allow-unverified-server]` | Choose repair/exclude/leave-failing per database, ahead of `run --step handle_corrupt_databases --force-step`. Repair first checks the server on the production port is this install's; `--allow-unverified-server` overrides only an inconclusive check, never a mismatch |
 | `cutover wizard service-registrations` | List Windows service registrations referencing the production path |
 | `cutover wizard confirm-service-registrations --confirmed <name>` | Confirm expected registrations, ahead of `run --step review_service_registrations --force-step` |
 

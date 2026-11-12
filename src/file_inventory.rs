@@ -335,6 +335,32 @@ impl FileInventory {
         Ok(())
     }
 
+    /// Checks a copy of the backed-up subtree `prefix` (relative to the
+    /// backup's `files` folder) at `dest` against the recorded hashes, so
+    /// content consumed from the backup is verified as the copy that will
+    /// actually be used. Returns how many files were checked. Only a full
+    /// (schema 1) inventory records every file; otherwise nothing is checked.
+    pub fn verify_copy_of(&self, prefix: &Path, dest: &Path) -> std::io::Result<usize> {
+        let mut checked = 0;
+        for entry in self.files.iter().filter(|e| e.path.starts_with(prefix)) {
+            crate::jobs::check_cancelled().map_err(std::io::Error::other)?;
+            let rel = entry
+                .path
+                .strip_prefix(prefix)
+                .map_err(std::io::Error::other)?;
+            verify_entry(
+                dest,
+                &InventoryEntry {
+                    path: rel.to_owned(),
+                    bytes: entry.bytes,
+                    sha256: entry.sha256.clone(),
+                },
+            )?;
+            checked += 1;
+        }
+        Ok(checked)
+    }
+
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
         crate::safety_io::atomic_write(path, &serde_json::to_vec_pretty(self)?)
     }
@@ -538,6 +564,27 @@ pub fn htdocs_reconcile_limits() -> (usize, usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_copy_is_checked_against_the_recorded_subtree_hashes() {
+        let dir = std::env::temp_dir().join(format!("inv-copy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (files, dest) = (dir.join("files"), dir.join("dest"));
+        std::fs::create_dir_all(files.join("htdocs/site")).unwrap();
+        std::fs::create_dir_all(&dest).unwrap();
+        std::fs::write(files.join("htdocs/site/a.txt"), "aaaa").unwrap();
+        std::fs::write(files.join("htdocs/other.txt"), "zz").unwrap();
+        let inv = FileInventory::capture(&files).unwrap();
+        std::fs::write(dest.join("a.txt"), "aaaa").unwrap();
+        let prefix = Path::new("htdocs").join("site");
+        assert_eq!(inv.verify_copy_of(&prefix, &dest).unwrap(), 1);
+        // Same size, different bytes.
+        std::fs::write(dest.join("a.txt"), "aaab").unwrap();
+        assert!(inv.verify_copy_of(&prefix, &dest).is_err());
+        std::fs::remove_file(dest.join("a.txt")).unwrap();
+        assert!(inv.verify_copy_of(&prefix, &dest).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn tiered_snapshot_hashes_critical_root_files() {

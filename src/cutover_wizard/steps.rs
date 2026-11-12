@@ -596,6 +596,9 @@ fn run_assembly_preview(session: &CutoverWizardSession) -> Result<StepRunReport>
     let profile = load_profile(&session.work_root)?;
     let overlay_log = apply_htdocs_overlay(&session.work_root, &preview)?;
     ensure_production_configs(&preview, &session.work_root)?;
+    // A carried config naming a certificate the new install won't have would
+    // stop Apache starting after the swap: refuse before any downtime.
+    super::cert_refs::require_referenced_certificates(&preview, &session.production_root)?;
     let differences = crate::config_diff::compare(&session.production_root, &preview);
     let differences_path = config_differences_path(session);
     crate::config_diff::save(&differences, &differences_path)?;
@@ -3520,6 +3523,7 @@ mod tests {
             files_differing: vec![],
             files_differing_for_review: vec![],
             files_not_compared: vec![],
+            folder_fingerprints: Default::default(),
         };
         crate::config_diff::save(&diff, &config_differences_path(&session)).unwrap();
         assert!(

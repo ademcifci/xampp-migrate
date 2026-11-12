@@ -1994,13 +1994,54 @@ function wireActions() {
   // there's exactly one button to press after making selections, not a
   // separate stage-then-run sequence. Returns false to abort the run (the
   // operator declined a confirmation).
-  async function stageActivePanelSelections(stepId: string, ids: PanelIds): Promise<boolean> {
+  async function stageActivePanelSelections(
+    stepId: string,
+    ids: PanelIds,
+    password: string | null,
+  ): Promise<boolean> {
     if (stepId === "handle_corrupt_databases") {
       const selects = $(ids.corruptDbList).querySelectorAll<HTMLSelectElement>("select[data-db-name]");
-      const actions = Array.from(selects).map((select) => ({
+      const actions: { name: string; action: string; allow_unverified_server?: boolean }[] = Array.from(
+        selects,
+      ).map((select) => ({
         name: select.dataset.dbName!,
         action: select.value,
       }));
+      if (actions.some((a) => a.action === "repair")) {
+        // Repair sends mysqlcheck --auto-repair to whatever answers on the
+        // production port, so confirm that is this install's server first.
+        let target: { status: string; detail: string };
+        try {
+          target = await invoke("cutover_wizard_check_repair_target", { dbPassword: password });
+        } catch (e) {
+          reportAppError(`Could not check which database server repair would reach: ${String(e)}`);
+          return false;
+        }
+        if (target.status === "mismatch") {
+          reportAppError(
+            `Repair refused: another database server answers on the production port (${target.detail}). ` +
+              `Nothing was sent. Stop that server or start this install's MariaDB, then try again.`,
+          );
+          return false;
+        }
+        if (target.status === "unverifiable") {
+          const proceed = await ask(
+            `Repair could not confirm that the database server on the production port belongs to this ` +
+              `install: ${target.detail}.\n\nIf another MariaDB or MySQL is running there, repair could ` +
+              `change a database on it. Repair anyway only if you are sure this is the right server.`,
+            {
+              title: "Server not confirmed",
+              kind: "warning",
+              okLabel: "Repair anyway",
+              cancelLabel: "Cancel",
+            },
+          );
+          if (!proceed) return false;
+          for (const a of actions) {
+            if (a.action === "repair") a.allow_unverified_server = true;
+          }
+        }
+      }
       if (actions.length === 0) return true; // nothing to stage (no candidates, or already handled)
       const excluding = actions.filter((a) => a.action === "exclude").map((a) => a.name);
       if (excluding.length > 0) {
@@ -2052,7 +2093,7 @@ function wireActions() {
     const stepId = session?.current_step ?? "";
     const current = steps.find((s) => s.id === stepId);
     if (!(await confirmStepRun(current))) return;
-    if (!(await stageActivePanelSelections(stepId, ADVANCED_PANEL_IDS))) return;
+    if (!(await stageActivePanelSelections(stepId, ADVANCED_PANEL_IDS, dbPassword()))) return;
     await runAction("Running wizard step…", async () => {
       const result = await invoke("cutover_wizard_run_current", { dbPassword: dbPassword() });
       await refreshWizardSession();
@@ -2114,7 +2155,7 @@ function wireActions() {
     const steps = await invoke<WizardStepDesc[]>("cutover_wizard_list_steps");
     const chosen = steps.find((s) => s.id === stepId);
     if (!(await confirmStepRun(chosen))) return;
-    if (!(await stageActivePanelSelections(stepId, JUMP_PANEL_IDS))) return;
+    if (!(await stageActivePanelSelections(stepId, JUMP_PANEL_IDS, jumpDbPassword()))) return;
     await runJumpAction("Running wizard step…", async () => {
       const result = await invoke("cutover_wizard_run_step_forced", {
         step: stepId,

@@ -32,15 +32,40 @@ use crate::discover::COMMON_ROOTS;
 /// or `=`-assigned values are touched: `/xampp` is also how URL paths are
 /// written (`Alias /xampp`, `<Location /xampp>`), and those must stay.
 pub fn rewrite_stock_drive_relative_root(text: &str, new_root: &str) -> String {
-    static STOCK_ROOT: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    let re = STOCK_ROOT.get_or_init(|| {
-        regex::Regex::new(r#"(["'=][ \t]*)/xampp(["'/\s]|$)"#).expect("valid regex")
-    });
+    let re = stock_root_regex();
     let new_root = new_root.trim_end_matches(['/', '\\']).replace('\\', "/");
     re.replace_all(text, |c: &regex::Captures| {
         format!("{}{}{}", &c[1], new_root, &c[2])
     })
     .into_owned()
+}
+
+fn stock_root_regex() -> &'static regex::Regex {
+    static STOCK_ROOT: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    STOCK_ROOT.get_or_init(|| {
+        regex::Regex::new(r#"(["'=][ \t]*)/xampp(["'/\s]|$)"#).expect("valid regex")
+    })
+}
+
+/// Unresolved stock forward-slash roots (`"/xampp/htdocs"`) that
+/// [`rewrite_stock_drive_relative_root`] would rewrite, as the quoted
+/// filesystem value they appear in. URL uses (`Alias /xampp`) don't match.
+pub fn stock_drive_relative_root_references(text: &str) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    for line in text.lines() {
+        for m in stock_root_regex().find_iter(line) {
+            let tail: String = line[m.start()..]
+                .chars()
+                .skip(1)
+                .take_while(|c| !matches!(c, '"' | '\'') && !c.is_whitespace())
+                .collect();
+            let shown = tail.trim().to_string();
+            if !found.iter().any(|f| f.eq_ignore_ascii_case(&shown)) {
+                found.push(shown);
+            }
+        }
+    }
+    found
 }
 
 fn is_right_boundary(b: u8) -> bool {

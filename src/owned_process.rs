@@ -221,6 +221,26 @@ pub struct OwnedProcess {
     pub config: PathBuf,
 }
 
+/// PIDs of the processes listening on TCP `port` (any address). Only the
+/// number is interpolated into the PowerShell program. An error means the
+/// listing itself failed, not that nothing is listening.
+pub(crate) fn listening_pids(port: u16) -> std::io::Result<Vec<u32>> {
+    let out = crate::platform::command("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &format!("@(Get-NetTCPConnection -State Listen -LocalPort {port} -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique) -join ','")])
+        .output()?;
+    if !out.status.success() {
+        return Err(std::io::Error::other("the listener lookup failed"));
+    }
+    let mut pids: Vec<u32> = String::from_utf8_lossy(&out.stdout)
+        .trim()
+        .split(',')
+        .filter_map(|p| p.trim().parse().ok())
+        .collect();
+    pids.sort_unstable();
+    pids.dedup();
+    Ok(pids)
+}
+
 /// Executable path for a live Windows process, when queryable.
 pub fn executable_path_for_pid(pid: u32) -> Option<PathBuf> {
     identity(pid).ok().map(|(exe, _)| exe)

@@ -32,7 +32,7 @@ use xampp_toolbox::stage::{run_stage, StageOptions};
 use xampp_toolbox::test_db::{
     import_backup_sql, init_test_database, start_test_database, stop_test_database,
 };
-use xampp_toolbox::verify::verify_backup;
+use xampp_toolbox::verify::verify_backup_full;
 use xampp_toolbox::wordpress::{blocked_from_plan, scan_wordpress_sites};
 use xampp_toolbox::wordpress_rollout::{
     configure_site_db, load_catalog, prepare_rollout_http, rollout_readiness,
@@ -755,7 +755,9 @@ pub async fn run_verify_cmd(
     let work = state.work_root();
     run_job(app, &state, move || {
         let dir = resolve_backup_dir(&work, backup_path)?;
-        let report = verify_backup(&dir);
+        // The Verify button is the explicit action: read and hash every
+        // backed-up file. Routine eligibility checks elsewhere quick-check.
+        let report = verify_backup_full(&dir);
         serde_json::to_value(&report).map_err(|e| e.to_string())
     })
     .await
@@ -1452,6 +1454,26 @@ pub async fn cutover_wizard_repair_candidates(
     off_ui_thread(&app, |state| {
         let session = ensure_session(&state.work_root()).map_err(map_err)?;
         xampp_toolbox::cutover_wizard::repair_candidates(&session).map_err(map_err)
+    })
+    .await?
+}
+
+/// Read-only: whether the database server on the production port is
+/// positively this install's, before the UI stages a repair. `verified`,
+/// `mismatch` (another server answers; repair will refuse) or `unverifiable`
+/// (the operator may override).
+#[tauri::command]
+pub async fn cutover_wizard_check_repair_target(
+    app: AppHandle,
+    db_password: Option<String>,
+) -> Result<xampp_toolbox::cutover_wizard::RepairTargetStatus, String> {
+    let password = resolve_db_password(db_password);
+    off_ui_thread(&app, move |state| {
+        let session = ensure_session(&state.work_root()).map_err(map_err)?;
+        Ok(xampp_toolbox::cutover_wizard::repair_target_status(
+            &session.production_root,
+            password.as_deref(),
+        ))
     })
     .await?
 }

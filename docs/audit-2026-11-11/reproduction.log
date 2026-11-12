@@ -1,0 +1,18 @@
+PROMOTION CONFIG:
+ServerRoot "E:/audit-selected-xampp-not-created/apache"
+Listen 80
+DocumentRoot "/xampp/htdocs"
+<Directory "/xampp/htdocs">
+</Directory>
+
+PROMOTION PROBLEMS: []
+REVIEWED CONTENT: ["MercuryMail/MAIL/user/"]
+NEW CONTENT DETECTED AFTER REVIEW: []
+VERIFY AFTER TRUNCATING BACKED-UP SITE FILE: COMPLETE BACKUP VERIFIED
+TRUNCATED BACKUP ACCEPTED FOR UPGRADE: true
+TRUNCATED BACKUP STILL VERIFIED: true
+CORRUPT DATABASE CANDIDATES FROM EXPORT SIZE MISMATCH: [RepairCandidate { name: "mysql", detail: "size mismatch: expected 1932 got 4" }]
+TEST INSTANCE MARKER CREATED WITH EXTERNAL ALIAS/LOG/BOOTSTRAP: true
+EXTERNAL ALIAS AND LOG RETAINED: true
+EXTERNAL PHP BOOTSTRAP RETAINED: true
+All five audit probes reproduced; only scratch files were written.

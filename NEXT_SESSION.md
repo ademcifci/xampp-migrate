@@ -1,6 +1,45 @@
 # Pick-up notes: PHP-only update, Local HTTPS, Local domains
 
-## Pickup 2026-11-11 (latest): 1.0.3 - assembly-preview fix, test-stack isolation gap, differences report
+## Pickup 2026-11-12: 1.0.4 - audit remediation PR-01 to PR-06 and PR-08, certificate-reference check
+
+Version **1.0.4**. Committed on `feature/gui-htdocs-reconcile-limits`; the release build follows the commit (hashes in `release-hashes.json` are committed separately after the build). Gate: whole workspace tests, clippy `-D warnings`, `npm audit` and `cargo audit` pass.
+
+- **PR-06** `config_diff.rs`: `folder_fingerprints` (recursive SHA-256 of each folder listed whole); `content_added_since` re-fingerprints, so add/change/delete under a summarized folder invalidates review. Reports from older builds have none and need a fresh Assembly preview.
+- **PR-08** `scripts\check.ps1` runs `npm audit --audit-level=moderate` and `cargo audit --target-os windows --target-arch x86_64` (`-SkipAudit` is for offline iteration only; the release script does not use it).
+- **PR-01 remainder**: the test-database import hashes each SQL dump as it is read (`test_db.rs` `HashingReader`) and drops the partial import on a mismatch; a WordPress test site copied from `files/htdocs` is checked against `file-inventory.json` (`FileInventory::verify_copy_of`), removed and skipped on a mismatch.
+- **New: certificate-reference check** `cutover_wizard/cert_refs.rs`, run at the end of Assembly preview: refuses when the carried Apache config names an `SSLCertificate*File` that won't exist after the swap (for example a hand-made `apache/ssl/localhost/server.crt`). This tool's own files in `apache/conf/xampp-toolbox-https/` are carried and pass. Found while tracing the 1.0.3 open item about `apache/ssl/localhost/*` "not copied".
+- Audit remediation table is current: only **PR-07** (manual VM matrix) is open.
+
+**Next:** the user runs the 1.0.4 **MSI** on the VM (PR-07 matrix, plus the 1.0.3 open items: cutover checklist `NO_GO`, 4 skipped WordPress sites). Need back `vm-logs/session-*.jsonl` and `reports\CutoverRehearsal-*ehearsal-report.json`. Do not fix `NO_GO` or the skipped sites without that evidence.
+
+## Pickup 2026-11-11 (latest, evening): production-readiness audit remediation, PR-01 to PR-05 fixed
+
+Source: [docs/PRODUCTION-READINESS-AUDIT-2026-11-11.md](docs/PRODUCTION-READINESS-AUDIT-2026-11-11.md) (its new "Remediation status" table is the authoritative checklist). All changes are **uncommitted working-tree edits** on branch `feature/gui-htdocs-reconcile-limits` at `b327b6e` (17 modified files; the audit report and `docs/audit-2026-11-11/` are also still untracked, so commit those too). No release built; the 1.0.3 artifacts do **not** contain these fixes. Gate run: `cargo test --workspace` (802 core-library tests pass), `cargo clippy --workspace --all-targets -- -D warnings` clean, UI build and Playwright smoke passed after the PR-03 GUI change. **Not run:** `scripts\check.ps1` end to end, the UI build/smoke after the PR-04 change (Rust-only), any vendor/VM test. Verified each audit claim against source first, and ran the audit's `reproduce.rs` on the unfixed source: all five probes reproduced identically to `reproduction.log`.
+
+**Decisions made by the owner** (apply these, do not re-ask): PR-01 a Windows mtime+size quick check is acceptable for routine checks (disclosed; full verification is the explicit action). PR-03 operator override prompt for an *unverifiable* server (never for a positive mismatch). PR-04 reject external resources rather than relocate them. PR-06 fingerprint folder contents.
+
+**Done**
+- **PR-05** `cutover_wizard/repair.rs`: candidates from failed export records only; signature needs "error" then code 1932 with no other number between.
+- **PR-02** `production_config.rs` + `path_rewrite.rs` (`stock_drive_relative_root_references`): stock `"/xampp/..."` rewritten and guarded; `Alias /xampp` URLs kept.
+- **PR-01** `verify.rs`: `VERIFY_CACHE_VERSION` 2, `file_meta` baseline, `quick_files_check`, `verify_backup` (routine/quick when a baseline exists), `verify_backup_full` (CLI `verify` default, `--quick` opts out; GUI Verify). `VerifyReport.check_kind` / `last_full_verification`; UI line in `ui/src/advanced-results.ts`. Old caches (version 1) force one full check.
+- **PR-03** `cutover_wizard/repair.rs` (`judge_target`, `check_repair_target`, `require_repair_target`, `repair_target_status`), `owned_process::listening_pids`, `CorruptDbActionEntry.allow_unverified_server`, CLI `--allow-unverified-server`, Tauri `cutover_wizard_check_repair_target` and the "Repair anyway" dialog in `ui/src/main.ts` (`stageActivePanelSelections` now takes the password).
+- **PR-04** `php_update/test_instance.rs`: external-resource directives refuse creation (`reaches_outside`, `split_args`, `PHP_PATH_SETTINGS`); the copy's `php.ini` goes through `prepare::test_ini`.
+- Docs updated: README (verify, repair flag, test-instance rows), `docs/CUTOVER_WIZARD.md` (candidates + repair identity), the audit report's remediation table, `docs/audit-2026-11-11/README.md`.
+
+**Next, in order**
+1. **PR-06** `config_diff.rs` (`content_added_since` ~261, the "whole folder only production has" branch ~524): bind review to a recursive content fingerprint of summarized folders so add/change/delete under them invalidates review (pre-stop/pre-promote must detect it). The reproduction is the last probe still live in `docs/audit-2026-11-11/reproduce.rs` (MercuryMail/MAIL/user + new.msg).
+2. **PR-08**: add `npm audit` and `cargo audit --target-os windows --target-arch x86_64` to `scripts\check.ps1` (or require a recorded CI `dependencies` run for the release commit); CI stays manual-only until release.
+3. **PR-01 remainder**: verify backup content as it is read for restore/use; a mismatch must not leave a partial restore reported as success. Locate the restore/consumption paths first (not yet looked at).
+4. **PR-07** (manual, needs the disposable VM): the matrix in the audit (full/component upgrades, interrupted recovery, rollback after new writes, restore incl. accounts/grants, custom drive/folder, low space, locked files, competing local servers), tied to source/artifact hashes. This also covers the real-Apache checks deferred from PR-02/PR-04 and the two-live-servers repair check from PR-03.
+5. After the code items: `scripts\check.ps1 -IncludeUiSmoke` end to end, then a release build **only** via `scripts\build-gui-release.ps1` per CLAUDE.md; test the MSI, not the NSIS installer.
+
+**Things to know**
+- CLI `verify` is now a full hash of every file by default (hours on a huge install); routine paths quick-check.
+- A test instance no longer exercises the operator's prepend/append bootstrap (emptied in its `php.ini`), and sources whose Apache config points outside the install now fail at creation instead of yielding a copy that can touch live data.
+- `reproduce.rs` is now historical: it stops at its first assertion. Do not "fix" it; convert PR-06's probe into a unit test when PR-06 lands.
+- Never touch `D:\xampp`; no hard-coded paths; do not run `cargo fmt` repo-wide (see the earlier pickup's lesson).
+
+## Pickup 2026-11-11: 1.0.3 - assembly-preview fix, test-stack isolation gap, differences report
 
 Released **1.0.3** (1.0.1 and 1.0.2 were intermediate builds). Committed on `feature/gui-htdocs-reconcile-limits` (`2e45e31`). **None of it is verified on the VM yet** - that is the first thing to do next session.
 

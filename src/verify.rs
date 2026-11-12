@@ -6,8 +6,31 @@ use serde::{Deserialize, Serialize};
 use crate::hash::sha256_file;
 use crate::manifest::{BackupManifest, FileCopySummary};
 
-const VERIFY_CACHE_VERSION: u32 = 1;
+const VERIFY_CACHE_VERSION: u32 = 2;
 const VERIFY_CACHE_FILE: &str = "verify-cache.json";
+
+/// How thoroughly the backed-up site files were checked this time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VerifyKind {
+    /// Every backed-up file was read and hashed against the inventory.
+    Full,
+    /// Paths, sizes and modification times were compared with what the last
+    /// full verification recorded (files whose metadata changed were
+    /// re-hashed). Same-size corruption that keeps its timestamp is only
+    /// found by a full verification.
+    Quick,
+}
+
+/// A backed-up file's metadata as of the last full verification.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct FileMeta {
+    path: std::path::PathBuf,
+    bytes: u64,
+    /// Nanoseconds since the Unix epoch; 0 when the platform gave none
+    /// (such a file is always re-hashed).
+    mtime_ns: u64,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct VerifyCache {
@@ -17,7 +40,111 @@ struct VerifyCache {
     integrity_ok: bool,
     summary: String,
     full_install: bool,
+    /// When the last FULL verification finished.
     verified_at: DateTime<Utc>,
+    /// `files/` as of that full verification.
+    #[serde(default)]
+    file_meta: Vec<FileMeta>,
+}
+
+fn mtime_ns(meta: &std::fs::Metadata) -> u64 {
+    meta.modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_nanos().min(u64::MAX as u128) as u64)
+}
+
+fn snapshot_file_meta(files_root: &Path) -> std::io::Result<Vec<FileMeta>> {
+    let mut out = Vec::new();
+    if !files_root.is_dir() {
+        return Ok(out);
+    }
+    for entry in walkdir::WalkDir::new(files_root).min_depth(1) {
+        let entry = entry?;
+        if entry.path_is_symlink() {
+            return Err(std::io::Error::other("unrecorded reparse point in backup"));
+        }
+        if entry.file_type().is_file() {
+            let meta = entry.metadata()?;
+            out.push(FileMeta {
+                path: entry
+                    .path()
+                    .strip_prefix(files_root)
+                    .map_err(std::io::Error::other)?
+                    .to_owned(),
+                bytes: meta.len(),
+                mtime_ns: mtime_ns(&meta),
+            });
+        }
+    }
+    out.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(out)
+}
+
+/// Compares the backed-up files with what the last full verification
+/// recorded, without hashing files whose size and modification time are
+/// unchanged. A missing, new, unreadable or resized file fails; a file whose
+/// timestamp changed is re-hashed against the inventory.
+fn quick_files_check(backup_dir: &Path, cache: &VerifyCache) -> Result<(), String> {
+    use std::collections::HashMap;
+    let files_root = backup_dir.join("files");
+    let inventory = std::fs::read(backup_dir.join("file-inventory.json"))
+        .ok()
+        .and_then(|raw| serde_json::from_slice::<crate::file_inventory::FileInventory>(&raw).ok())
+        .ok_or_else(|| "file inventory is missing or unreadable".to_string())?;
+    if inventory.schema_version != 1 {
+        return Err("file inventory has no per-file hashes to check against".into());
+    }
+    let recorded: HashMap<&Path, &FileMeta> =
+        cache.file_meta.iter().map(|m| (m.path.as_path(), m)).collect();
+    let hashes: HashMap<&Path, &crate::file_inventory::InventoryEntry> =
+        inventory.files.iter().map(|e| (e.path.as_path(), e)).collect();
+    let mut seen = 0usize;
+    for entry in walkdir::WalkDir::new(&files_root).min_depth(1) {
+        crate::jobs::check_cancelled().map_err(|e| e.to_string())?;
+        let entry = entry.map_err(|e| format!("a backed-up file can't be read: {e}"))?;
+        if entry.path_is_symlink() {
+            return Err("unrecorded reparse point in backup".into());
+        }
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        seen += 1;
+        if seen.is_multiple_of(25_000) {
+            crate::jobs::report_progress(&format!("Checking backed-up files… {seen} so far"));
+        }
+        let rel = entry
+            .path()
+            .strip_prefix(&files_root)
+            .map_err(|e| e.to_string())?;
+        let shown = rel.display();
+        let meta = entry
+            .metadata()
+            .map_err(|e| format!("{shown} can't be read: {e}"))?;
+        let Some(before) = recorded.get(rel) else {
+            return Err(format!("{shown} was not in the backup when it was verified"));
+        };
+        if meta.len() != before.bytes {
+            return Err(format!("backup content changed: {shown} (size)"));
+        }
+        if before.mtime_ns == 0 || mtime_ns(&meta) != before.mtime_ns {
+            let expected = hashes
+                .get(rel)
+                .ok_or_else(|| format!("{shown} is not in the file inventory"))?;
+            let actual = crate::hash::sha256_file(entry.path())
+                .map_err(|e| format!("{shown} can't be read: {e}"))?;
+            if !actual.eq_ignore_ascii_case(&expected.sha256) {
+                return Err(format!("backup content changed: {shown}"));
+            }
+        }
+    }
+    if seen != recorded.len() {
+        return Err(format!(
+            "{} backed-up file(s) are missing since the last full verification",
+            recorded.len().saturating_sub(seen)
+        ));
+    }
+    Ok(())
 }
 
 fn verify_cache_path(backup_dir: &Path) -> std::path::PathBuf {
@@ -60,6 +187,13 @@ fn write_verify_cache(
         Some(f) => f,
         None => return Ok(()),
     };
+    // Taken right after a full verification passed, so it describes the
+    // content that was just hashed. If it can't be read, record nothing: the
+    // next check then has no baseline and does a full verification.
+    let file_meta = match snapshot_file_meta(&backup_dir.join("files")) {
+        Ok(m) => m,
+        Err(_) => return Ok(()),
+    };
     let cache = VerifyCache {
         version: VERIFY_CACHE_VERSION,
         manifest_sha256,
@@ -68,14 +202,16 @@ fn write_verify_cache(
         summary: summary.to_string(),
         full_install,
         verified_at: Utc::now(),
+        file_meta,
     };
     let path = verify_cache_path(backup_dir);
     crate::safety_io::atomic_write(&path, &serde_json::to_vec_pretty(&cache)?)
 }
 
 /// Whether a backup still passes verification without re-hashing every file.
-/// Used when resuming preparation; falls back to a full check when the cache
-/// is missing or stale.
+/// Used when resuming preparation: a quick check (paths, sizes and
+/// modification times against the last full verification; changed files are
+/// re-hashed). Falls back to a full check when there is no usable baseline.
 pub fn backup_still_verified(backup_dir: &Path, allow_partial: bool) -> bool {
     if let Some(cache) = load_verify_cache(backup_dir) {
         if cache.integrity_ok && cache_matches(backup_dir, &cache) {
@@ -83,9 +219,12 @@ pub fn backup_still_verified(backup_dir: &Path, allow_partial: bool) -> bool {
                 Ok(m) => m,
                 Err(_) => return false,
             };
-            if manifest.file_copy.as_ref().is_some_and(|fc| !recheck_copied_files(backup_dir, fc))
-            {
-                return false;
+            if let Some(fc) = manifest.file_copy.as_ref() {
+                if !recheck_copied_files(backup_dir, fc)
+                    || quick_files_check(backup_dir, &cache).is_err()
+                {
+                    return false;
+                }
             }
             if manifest.databases.is_empty()
                 && manifest.scope == crate::manifest::BackupScope::AllDatabases
@@ -112,7 +251,7 @@ pub fn backup_still_verified(backup_dir: &Path, allow_partial: bool) -> bool {
                 && (!cache.summary.contains("PARTIAL") || allow_partial);
         }
     }
-    verify_backup(backup_dir).usable_for_full_upgrade(allow_partial)
+    verify_backup_inner(backup_dir, false).usable_for_full_upgrade(allow_partial)
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -133,6 +272,12 @@ pub struct VerifyReport {
     /// some databases have no backup.
     #[serde(default)]
     pub excluded_databases: Vec<String>,
+    /// Whether the site files were fully hashed this time or quick-checked
+    /// against the last full verification.
+    pub check_kind: VerifyKind,
+    /// When every backed-up file was last hashed against the inventory.
+    /// `None` when that has not succeeded.
+    pub last_full_verification: Option<DateTime<Utc>>,
 }
 
 impl VerifyReport {
@@ -166,7 +311,22 @@ pub struct DatabaseCheck {
     pub detail: String,
 }
 
+/// Routine check, used by resumes and eligibility checks. When a full
+/// verification has already passed, the site files get a quick check against
+/// it (see [`VerifyKind::Quick`]) rather than a re-read of every file; the
+/// report says which happened. Use [`verify_backup_full`] for fresh evidence.
 pub fn verify_backup(backup_dir: &Path) -> VerifyReport {
+    verify_backup_inner(backup_dir, false)
+}
+
+/// Reads and hashes every backed-up file against the inventory, then
+/// refreshes the baseline later quick checks compare against. Can take a long
+/// time on a large install.
+pub fn verify_backup_full(backup_dir: &Path) -> VerifyReport {
+    verify_backup_inner(backup_dir, true)
+}
+
+fn verify_backup_inner(backup_dir: &Path, full: bool) -> VerifyReport {
     let mut errors = Vec::new();
     let manifest = match BackupManifest::load(backup_dir) {
         Ok(m) => m,
@@ -180,6 +340,8 @@ pub fn verify_backup(backup_dir: &Path) -> VerifyReport {
                 errors: vec![e],
                 full_install: false,
                 excluded_databases: Vec::new(),
+                check_kind: VerifyKind::Full,
+                last_full_verification: None,
             };
         }
     };
@@ -320,13 +482,19 @@ pub fn verify_backup(backup_dir: &Path) -> VerifyReport {
         if !recheck_copied_files(backup_dir, fc) {
             return false;
         }
-        if let Some(cache) = load_verify_cache(backup_dir) {
-            if cache.integrity_ok && cache_matches(backup_dir, &cache) {
-                crate::jobs::report_progress(
-                    "Using saved file backup verification (inventory unchanged)",
-                );
-                file_verify_used_cache.set(true);
-                return true;
+        if !full {
+            if let Some(cache) = load_verify_cache(backup_dir) {
+                if cache.integrity_ok && cache_matches(backup_dir, &cache) {
+                    crate::jobs::report_progress(
+                        "Quick-checking backed-up files against the last full verification",
+                    );
+                    // A mismatch is a refusal, not a cue to trust the cache.
+                    if quick_files_check(backup_dir, &cache).is_err() {
+                        return false;
+                    }
+                    file_verify_used_cache.set(true);
+                    return true;
+                }
             }
         }
         let inventory = std::fs::read(backup_dir.join("file-inventory.json"))
@@ -403,6 +571,22 @@ pub fn verify_backup(backup_dir: &Path) -> VerifyReport {
     } else {
         Vec::new()
     };
+    let (check_kind, last_full_verification) = if file_verify_used_cache.get() {
+        (
+            VerifyKind::Quick,
+            load_verify_cache(backup_dir).map(|c| c.verified_at),
+        )
+    } else {
+        // The date the baseline recorded, so a later quick check reports the
+        // very same one.
+        (
+            VerifyKind::Full,
+            integrity_ok
+                .then(|| load_verify_cache(backup_dir).map(|c| c.verified_at))
+                .flatten()
+                .or_else(|| integrity_ok.then(Utc::now)),
+        )
+    };
     VerifyReport {
         backup_dir: backup_dir.display().to_string(),
         summary: summary.to_string(),
@@ -412,6 +596,8 @@ pub fn verify_backup(backup_dir: &Path) -> VerifyReport {
         errors,
         full_install: manifest.is_full_install_scope(),
         excluded_databases,
+        check_kind,
+        last_full_verification,
     }
 }
 
@@ -527,6 +713,183 @@ mod tests {
         let second = verify_backup(&dir);
         assert!(second.integrity_ok);
         assert!(backup_still_verified(&dir, false));
+    }
+
+    /// A verified full-install backup with the given site files. Returns the
+    /// backup folder (removed by the caller).
+    fn verified_backup(tag: &str, files: &[(&str, &[u8])]) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("xampp-toolbox-verify-{tag}-{nanos}"));
+        std::fs::create_dir_all(dir.join("files")).unwrap();
+        std::fs::create_dir_all(dir.join("sql")).unwrap();
+        for (name, bytes) in files {
+            let path = dir.join("files").join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, bytes).unwrap();
+        }
+        std::fs::write(dir.join("sql/mysql.sql"), b"dump").unwrap();
+        let sql_hash = crate::hash::sha256_file(&dir.join("sql/mysql.sql")).unwrap();
+        let root = PathBuf::from(r"C:\fake-xampp");
+        let manifest = BackupManifest {
+            schema_version: BackupManifest::SCHEMA_VERSION,
+            created_at: Utc::now(),
+            xampp_root: root.clone(),
+            install_snapshot: XamppInstall {
+                root: root.clone(),
+                apache: None,
+                mysql: None,
+                php: None,
+                htdocs: root.join("htdocs"),
+                services: Vec::new(),
+                detected_databases: Vec::new(),
+                database_discovery_error: None,
+            },
+            databases: vec![crate::manifest::DatabaseExportRecord {
+                name: "mysql".into(),
+                sql_file: PathBuf::from("sql/mysql.sql"),
+                bytes: 4,
+                sha256: sql_hash,
+                success: true,
+                error: None,
+            }],
+            excluded_databases: Vec::new(),
+            file_copy: Some(FileCopySummary {
+                tool: "robocopy".into(),
+                exit_code: 1,
+                log_path: PathBuf::from("robocopy.log"),
+                dirs_copied: Some(0),
+                files_copied: Some(files.len() as u64),
+                files_skipped: Some(0),
+                files_failed: Some(0),
+            }),
+            notes: Vec::new(),
+            scope: crate::manifest::BackupScope::AllDatabases,
+        };
+        manifest.save(&dir).unwrap();
+        std::fs::write(dir.join("robocopy.log"), "fixture").unwrap();
+        let inv = crate::file_inventory::FileInventory::capture(&dir.join("files")).unwrap();
+        inv.save(&dir.join("file-inventory.json")).unwrap();
+        let first = verify_backup(&dir);
+        assert!(first.usable_for_full_upgrade(false), "{first:?}");
+        assert_eq!(first.check_kind, VerifyKind::Full);
+        dir
+    }
+
+    fn set_mtime(path: &Path, to: std::time::SystemTime) {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(to)
+            .unwrap();
+    }
+
+    fn routine_refuses(dir: &Path) {
+        let report = verify_backup(dir);
+        assert!(!report.usable_for_full_upgrade(false), "{report:?}");
+        assert!(!backup_still_verified(dir, false));
+    }
+
+    #[test]
+    fn quick_check_refuses_a_truncated_backed_up_file() {
+        let dir = verified_backup("trunc", &[("sample.txt", b"original site file")]);
+        std::fs::write(dir.join("files/sample.txt"), b"").unwrap();
+        routine_refuses(&dir);
+        assert!(!verify_backup_full(&dir).usable_for_full_upgrade(false));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn quick_check_refuses_a_swapped_path_with_the_same_counts() {
+        let dir = verified_backup("swap", &[("a.txt", b"aaaa"), ("b.txt", b"bbbb")]);
+        std::fs::remove_file(dir.join("files/b.txt")).unwrap();
+        std::fs::write(dir.join("files/c.txt"), b"bbbb").unwrap();
+        routine_refuses(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn quick_check_refuses_a_missing_file_with_the_counts_kept_by_an_extra_one() {
+        let dir = verified_backup("missing", &[("a.txt", b"aaaa"), ("sub/b.txt", b"bbbb")]);
+        std::fs::remove_file(dir.join("files/sub/b.txt")).unwrap();
+        routine_refuses(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn quick_check_rehashes_a_same_size_change_with_a_new_timestamp() {
+        let dir = verified_backup("retime", &[("a.txt", b"aaaa")]);
+        let file = dir.join("files/a.txt");
+        std::fs::write(&file, b"zzzz").unwrap();
+        set_mtime(
+            &file,
+            std::time::SystemTime::now() + std::time::Duration::from_secs(3600),
+        );
+        routine_refuses(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_touched_but_unchanged_file_passes_the_quick_check_after_a_rehash() {
+        let dir = verified_backup("touch", &[("a.txt", b"aaaa")]);
+        set_mtime(
+            &dir.join("files/a.txt"),
+            std::time::SystemTime::now() + std::time::Duration::from_secs(3600),
+        );
+        let report = verify_backup(&dir);
+        assert!(report.usable_for_full_upgrade(false), "{report:?}");
+        assert_eq!(report.check_kind, VerifyKind::Quick);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The disclosed limit: same size, same timestamp. Routine checks keep
+    /// their qualified historical result and say so; a full verification (the
+    /// explicit action) rejects it.
+    #[test]
+    fn same_size_same_timestamp_corruption_is_found_only_by_the_full_verification() {
+        let dir = verified_backup("silent", &[("a.txt", b"aaaa")]);
+        let file = dir.join("files/a.txt");
+        let stamp = std::fs::metadata(&file).unwrap().modified().unwrap();
+        std::fs::write(&file, b"zzzz").unwrap();
+        set_mtime(&file, stamp);
+
+        let routine = verify_backup(&dir);
+        assert!(routine.usable_for_full_upgrade(false), "{routine:?}");
+        assert_eq!(routine.check_kind, VerifyKind::Quick);
+        assert!(routine.last_full_verification.is_some());
+
+        let full = verify_backup_full(&dir);
+        assert!(!full.usable_for_full_upgrade(false), "{full:?}");
+        assert_eq!(full.check_kind, VerifyKind::Full);
+        assert!(full.last_full_verification.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_unchanged_backup_reports_a_quick_check_and_the_last_full_date() {
+        let dir = verified_backup("unchanged", &[("a.txt", b"aaaa")]);
+        let full_at = verify_backup_full(&dir).last_full_verification.unwrap();
+        let routine = verify_backup(&dir);
+        assert_eq!(routine.check_kind, VerifyKind::Quick);
+        // The routine check must not claim a fresh full verification.
+        assert_eq!(routine.last_full_verification, Some(full_at));
+        assert!(backup_still_verified(&dir, false));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_cache_from_before_file_metadata_was_recorded_forces_a_full_check() {
+        let dir = verified_backup("oldcache", &[("a.txt", b"aaaa")]);
+        let mut cache = load_verify_cache(&dir).unwrap();
+        cache.version = 1;
+        cache.file_meta.clear();
+        std::fs::write(verify_cache_path(&dir), serde_json::to_vec(&cache).unwrap()).unwrap();
+        std::fs::write(dir.join("files/a.txt"), b"").unwrap();
+        routine_refuses(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -90,10 +90,15 @@ enum Commands {
         #[arg(long)]
         allow_partial: bool,
     },
-    /// Verify an existing backup folder (or latest under work_root)
+    /// Verify an existing backup folder (or latest under work_root). Reads
+    /// and hashes every backed-up file (slow on a large install); pass
+    /// --quick to compare paths, sizes and modification times with the last
+    /// full verification instead.
     Verify {
         #[arg(long)]
         backup_path: Option<PathBuf>,
+        #[arg(long)]
+        quick: bool,
     },
     /// Download (or verify) official XAMPP ZIP and extract under work_root/staged
     Stage {
@@ -829,6 +834,12 @@ enum WizardCommands {
         /// Database to leave as an ordinary backup-verify failure for now.
         #[arg(long)]
         leave_failing: Vec<String>,
+        /// Allow --repair when the server on the configured port can't be
+        /// positively identified as this install's (for instance its listener
+        /// or data folder can't be read). Never overrides evidence that a
+        /// different server answers there.
+        #[arg(long)]
+        allow_unverified_server: bool,
     },
     /// List Windows service registrations whose path references the
     /// session's production root (read-only).
@@ -1045,14 +1056,18 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                 }
             }
         }
-        Commands::Verify { backup_path } => {
+        Commands::Verify { backup_path, quick } => {
             let dir = explicit_or_latest_backup(
                 backup_path,
                 &work_root,
                 LatestBackupPolicy::PreferPointer,
             )?
             .ok_or_else(|| anyhow::anyhow!("no backup folder; pass --backup-path"))?;
-            let report = verify_backup(&dir);
+            let report = if quick {
+                verify_backup(&dir)
+            } else {
+                xampp_toolbox::verify::verify_backup_full(&dir)
+            };
             println!("{}", serde_json::to_string_pretty(&report)?);
             if !report.errors.is_empty() {
                 diagnostic_exit(2, "Backup verification has errors; inspect its report");
@@ -1388,6 +1403,7 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                             repair,
                             exclude,
                             leave_failing,
+                            allow_unverified_server,
                         } => {
                             let mut session = ensure_session(&work_root)?;
                             let actions = repair
@@ -1395,14 +1411,17 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                                 .map(|name| CorruptDbActionEntry {
                                     name,
                                     action: CorruptDbAction::Repair,
+                                    allow_unverified_server,
                                 })
                                 .chain(exclude.into_iter().map(|name| CorruptDbActionEntry {
                                     name,
                                     action: CorruptDbAction::Exclude,
+                                    allow_unverified_server: false,
                                 }))
                                 .chain(leave_failing.into_iter().map(|name| CorruptDbActionEntry {
                                     name,
                                     action: CorruptDbAction::LeaveFailing,
+                                    allow_unverified_server: false,
                                 }))
                                 .collect();
                             stage_corrupt_db_actions(&mut session, actions)?;

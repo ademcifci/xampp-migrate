@@ -168,6 +168,12 @@ pub enum CorruptDbAction {
 pub struct CorruptDbActionEntry {
     pub name: String,
     pub action: CorruptDbAction,
+    /// Operator override for `Repair` only: go ahead when the server on the
+    /// configured port can't be positively identified as the selected
+    /// install's (no listener found, ambiguous listeners, metadata not
+    /// readable). It never overrides positive evidence of a different server.
+    #[serde(default)]
+    pub allow_unverified_server: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

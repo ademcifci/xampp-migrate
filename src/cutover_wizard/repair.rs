@@ -34,14 +34,26 @@ pub struct RepairCandidate {
     pub detail: String,
 }
 
-fn is_corruption_signature(detail: &str) -> bool {
-    detail.contains("1932") || detail.to_ascii_lowercase().contains("doesn't exist in engine")
+/// Whether a mysqldump failure message carries the server's error 1932 (or
+/// its "doesn't exist in engine" text). Only ever applied to the error the
+/// dump itself recorded: a bare "1932" elsewhere (a byte count, a hash, a
+/// database or path name) is not a diagnosis, so the code must follow the
+/// word "error" with no other number in between.
+fn is_corruption_signature(error: &str) -> bool {
+    static CODE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let code = CODE.get_or_init(|| {
+        regex::Regex::new(r"(?i)\berror\b[^0-9\r\n]{0,20}\b1932\b").expect("static regex")
+    });
+    code.is_match(error) || error.to_ascii_lowercase().contains("doesn't exist in engine")
 }
 
-/// Databases the latest backup's verify report flags with the corruption
+/// Databases whose export failed at backup time with the corruption
 /// signature this step knows how to help with. Empty when there's no
 /// backup yet, or its failures are a different kind (left as an ordinary
 /// "Backup verify" blocker for the operator to investigate by hand).
+/// Classified from the recorded export failure only, never from the text of
+/// a later verification result (size or hash mismatches are not server
+/// diagnoses).
 pub fn repair_candidates(session: &CutoverWizardSession) -> Result<Vec<RepairCandidate>> {
     let dir = match crate::backup::resolve_latest_backup_migrate(
         &session.work_root,
@@ -50,16 +62,27 @@ pub fn repair_candidates(session: &CutoverWizardSession) -> Result<Vec<RepairCan
         Some(dir) => dir,
         None => return Ok(Vec::new()),
     };
-    let report = crate::verify::verify_backup(&dir);
-    Ok(report
-        .database_checks
-        .into_iter()
-        .filter(|c| !c.ok && is_corruption_signature(&c.detail))
-        .map(|c| RepairCandidate {
-            name: c.name,
-            detail: c.detail,
+    let manifest = match crate::manifest::BackupManifest::load(&dir) {
+        Ok(m) => m,
+        Err(_) => return Ok(Vec::new()),
+    };
+    Ok(candidates_from_records(&manifest.databases))
+}
+
+fn candidates_from_records(
+    records: &[crate::manifest::DatabaseExportRecord],
+) -> Vec<RepairCandidate> {
+    records
+        .iter()
+        .filter(|r| !r.success)
+        .filter_map(|r| {
+            let error = r.error.as_deref()?;
+            is_corruption_signature(error).then(|| RepairCandidate {
+                name: r.name.clone(),
+                detail: error.to_owned(),
+            })
         })
-        .collect())
+        .collect()
 }
 
 /// Stages per-database choices ahead of running `HandleCorruptDatabases`.
@@ -134,6 +157,191 @@ fn table_errors(check_output: &str) -> std::collections::BTreeSet<String> {
     errors
 }
 
+/// What the checks say about the server on the install's configured port.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum TargetIdentity {
+    /// Listener, data folder and port all belong to the selected install.
+    Verified,
+    /// Positive evidence that another server answers there. Never overridable.
+    Mismatch(String),
+    /// Couldn't tell. Refused unless the operator overrides.
+    Unverifiable(String),
+}
+
+/// Evidence gathered about the server on the configured port.
+pub(crate) struct TargetEvidence {
+    /// Listening PIDs (`Err`: the lookup failed) and each one's executable.
+    pub listeners: std::result::Result<Vec<(u32, Option<PathBuf>)>, String>,
+    /// `@@datadir` and `@@port` as the server itself reported them on one
+    /// connection (`Err`: not readable).
+    pub reported: std::result::Result<(String, u16), String>,
+}
+
+fn clean_dir(s: &str) -> String {
+    s.replace('/', "\\")
+        .trim_end_matches('\\')
+        .to_ascii_lowercase()
+}
+
+/// Decides from the evidence alone. Positive evidence of another server
+/// beats every inconclusive result, whatever order it was found in.
+pub(crate) fn judge_target(
+    production_root: &Path,
+    expected_data_dir: &str,
+    expected_port: u16,
+    evidence: &TargetEvidence,
+) -> TargetIdentity {
+    let mut mismatch = Vec::new();
+    let mut unknown = Vec::new();
+    let program_dir = production_root.join("mysql");
+    match &evidence.listeners {
+        Err(e) => unknown.push(format!("the listener on port {expected_port} can't be looked up ({e})")),
+        Ok(l) if l.is_empty() => unknown.push(format!("nothing was found listening on port {expected_port}")),
+        Ok(l) if l.len() > 1 => unknown.push(format!(
+            "{} processes listen on port {expected_port}, so which one repair would reach is ambiguous",
+            l.len()
+        )),
+        Ok(l) => match &l[0].1 {
+            None => unknown.push(format!(
+                "the program listening on port {expected_port} (process {}) can't be identified",
+                l[0].0
+            )),
+            Some(exe) => {
+                if !crate::services::path_is_strictly_under_root(exe, &program_dir).unwrap_or(false) {
+                    mismatch.push(format!(
+                        "port {expected_port} is served by {}, not by a program of {}",
+                        exe.display(),
+                        production_root.display()
+                    ));
+                }
+            }
+        },
+    }
+    match &evidence.reported {
+        Err(e) => unknown.push(format!("the server's data folder and port weren't readable ({e})")),
+        Ok((dir, port)) => {
+            if clean_dir(dir) != clean_dir(expected_data_dir) {
+                mismatch.push(format!(
+                    "the server on port {expected_port} serves {dir}, not {expected_data_dir}"
+                ));
+            }
+            if *port != expected_port {
+                mismatch.push(format!(
+                    "the server reports port {port}, not the configured {expected_port}"
+                ));
+            }
+        }
+    }
+    if !mismatch.is_empty() {
+        TargetIdentity::Mismatch(mismatch.join("; "))
+    } else if !unknown.is_empty() {
+        TargetIdentity::Unverifiable(unknown.join("; "))
+    } else {
+        TargetIdentity::Verified
+    }
+}
+
+fn gather_listeners(port: u16) -> std::result::Result<Vec<(u32, Option<PathBuf>)>, String> {
+    crate::owned_process::listening_pids(port)
+        .map(|pids| {
+            pids.into_iter()
+                .map(|p| (p, crate::owned_process::executable_path_for_pid(p)))
+                .collect()
+        })
+        .map_err(|e| e.to_string())
+}
+
+/// Checks that the server the repair client would reach is the selected
+/// install's. The listener is read before and again after the metadata query
+/// so a server swapped in between is noticed; `repair_database` then checks
+/// once more immediately before launching.
+pub(crate) fn check_repair_target(
+    production_root: &Path,
+    password: Option<&str>,
+) -> TargetIdentity {
+    let endpoint = crate::production_endpoints::parse_mariadb_endpoint(production_root);
+    let expected_dir = crate::phpmyadmin_update::schema::expected_data_dir(production_root);
+    let before = gather_listeners(endpoint.port);
+    let reported = crate::mariadb_update::switch::sql_at(
+        production_root,
+        "mysql.exe",
+        &endpoint,
+        password,
+        &["-N", "-B", "-e", "SELECT @@datadir, @@port"],
+    )
+    .map_err(|e| e.to_string())
+    .and_then(|out| {
+        let line = out.lines().next().unwrap_or("").trim_end_matches('\r');
+        let (dir, port) = line.rsplit_once('\t').ok_or("unexpected reply")?;
+        Ok((dir.to_owned(), port.trim().parse().map_err(|_| "unexpected port")?))
+    });
+    let after = gather_listeners(endpoint.port);
+    let mut evidence = TargetEvidence {
+        listeners: before.clone(),
+        reported,
+    };
+    if before != after {
+        // Another process took the port during the check.
+        evidence.listeners = Err("the listener changed while it was being checked".into());
+    }
+    judge_target(production_root, &expected_dir, endpoint.port, &evidence)
+}
+
+/// What the server-identity check found, for the UI to show before it stages
+/// a repair. `status` is `verified`, `mismatch` or `unverifiable`.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct RepairTargetStatus {
+    pub status: &'static str,
+    pub detail: String,
+}
+
+/// Read-only: the same check `repair_database` makes just before it launches.
+pub fn repair_target_status(production_root: &Path, password: Option<&str>) -> RepairTargetStatus {
+    match check_repair_target(production_root, password) {
+        TargetIdentity::Verified => RepairTargetStatus {
+            status: "verified",
+            detail: String::new(),
+        },
+        TargetIdentity::Mismatch(detail) => RepairTargetStatus {
+            status: "mismatch",
+            detail,
+        },
+        TargetIdentity::Unverifiable(detail) => RepairTargetStatus {
+            status: "unverifiable",
+            detail,
+        },
+    }
+}
+
+/// Refuses (before any mutating command) unless the target is the selected
+/// install's server, or is merely unverifiable and the operator overrode that.
+pub(crate) fn require_repair_target(
+    production_root: &Path,
+    password: Option<&str>,
+    allow_unverified: bool,
+) -> Result<()> {
+    match check_repair_target(production_root, password) {
+        TargetIdentity::Verified => Ok(()),
+        TargetIdentity::Mismatch(why) => Err(MigrateError::GateBlocked(format!(
+            "repair refused: another database server answers on the configured port ({why}); nothing was sent"
+        ))),
+        TargetIdentity::Unverifiable(why) if allow_unverified => {
+            crate::diagnostics::record(
+                "repair_unverified_server_allowed",
+                "repair",
+                &format!("operator override: {why}"),
+            );
+            Ok(())
+        }
+        TargetIdentity::Unverifiable(why) => Err(MigrateError::GateBlocked(format!(
+            "repair refused: couldn't confirm the server on the configured port belongs to {} ({why}); \
+             nothing was sent. Start that install's MariaDB and retry, or, if you are sure, stage the repair \
+             with the unverified-server override",
+            production_root.display()
+        ))),
+    }
+}
+
 /// Runs `--auto-repair` against one database on production. Cancellable,
 /// same as the rehearsal tools in `mariadb_update::prepare` — a repair pass
 /// over a large database can run for a while.
@@ -141,6 +349,7 @@ fn repair_database(
     production_root: &Path,
     database: &str,
     password: Option<&str>,
+    allow_unverified_server: bool,
 ) -> Result<RepairOutcome> {
     if database.starts_with('-') {
         return Err(MigrateError::GateBlocked(format!(
@@ -148,6 +357,8 @@ fn repair_database(
         )));
     }
     let exe = repair_binary(production_root)?;
+    // Last thing before the client is launched.
+    require_repair_target(production_root, password, allow_unverified_server)?;
     let mut cmd = crate::platform::command(&exe);
     let _client_defaults =
         crate::production_endpoints::configure_client(&mut cmd, production_root, password)?;
@@ -276,7 +487,12 @@ pub(crate) fn run_handle_corrupt_databases_step(
         match entry.action {
             CorruptDbAction::Repair => {
                 crate::jobs::report_progress(&format!("Repairing database: {}", entry.name));
-                match repair_database(&session.production_root, &entry.name, password.as_deref()) {
+                match repair_database(
+                    &session.production_root,
+                    &entry.name,
+                    password.as_deref(),
+                    entry.allow_unverified_server,
+                ) {
                     Ok(outcome) if outcome.repaired => repaired.push(entry.name.clone()),
                     Ok(outcome) => still_broken.push(format!("{} ({})", entry.name, outcome.detail)),
                     Err(e) => still_broken.push(format!("{} ({e})", entry.name)),
@@ -346,6 +562,118 @@ mod tests {
         ));
         assert!(!is_corruption_signature("size mismatch: expected 10 got 0"));
         assert!(!is_corruption_signature("sha256 mismatch (got abc123)"));
+    }
+
+    #[test]
+    fn digits_1932_outside_a_dump_error_code_are_not_corruption() {
+        for text in [
+            "size mismatch: expected 1932 got 4",
+            "sha256 mismatch (got 19321932abcdef)",
+            "missing file D:\\backups\\1932\\database-0001.sql",
+            "mysqldump: Got error: 1146: Table 'db1932.t' doesn't exist",
+            "mysqldump: Got error: 1045: Access denied for user 'a1932'",
+        ] {
+            assert!(!is_corruption_signature(text), "{text}");
+        }
+        assert!(is_corruption_signature("mysqldump: Got error: 1932: Table 'a.b' x"));
+    }
+
+    fn record(name: &str, success: bool, error: Option<&str>) -> crate::manifest::DatabaseExportRecord {
+        crate::manifest::DatabaseExportRecord {
+            name: name.into(),
+            sql_file: PathBuf::new(),
+            bytes: 1932,
+            sha256: "1932".into(),
+            success,
+            error: error.map(str::to_owned),
+        }
+    }
+
+    const ROOT: &str = r"D:\audit-A\xampp";
+    const DATA: &str = r"D:\audit-A\xampp\mysql\data";
+
+    fn evidence(
+        listeners: std::result::Result<Vec<(u32, Option<&str>)>, &str>,
+        reported: std::result::Result<(&str, u16), &str>,
+    ) -> TargetEvidence {
+        TargetEvidence {
+            listeners: listeners
+                .map(|l| l.into_iter().map(|(p, e)| (p, e.map(PathBuf::from))).collect())
+                .map_err(str::to_owned),
+            reported: reported.map(|(d, p)| (d.to_owned(), p)).map_err(str::to_owned),
+        }
+    }
+
+    fn judge(e: &TargetEvidence) -> TargetIdentity {
+        judge_target(Path::new(ROOT), DATA, 3306, e)
+    }
+
+    const OWN_EXE: &str = r"D:\audit-A\xampp\mysql\bin\mysqld.exe";
+
+    #[test]
+    fn the_selected_servers_own_listener_and_data_folder_verify() {
+        let e = evidence(Ok(vec![(10, Some(OWN_EXE))]), Ok((r"d:/audit-A/xampp/mysql/data/", 3306)));
+        assert_eq!(judge(&e), TargetIdentity::Verified);
+    }
+
+    /// A is stopped, B listens on the same port with the same credentials and
+    /// a same-named database: B's program and data folder are not A's.
+    #[test]
+    fn another_server_on_the_port_is_refused_without_any_override() {
+        let other = r"E:\audit-B\xampp\mysql\bin\mysqld.exe";
+        let by_listener = evidence(Ok(vec![(20, Some(other))]), Err("access denied"));
+        assert!(matches!(judge(&by_listener), TargetIdentity::Mismatch(_)));
+        let by_data = evidence(
+            Ok(vec![(20, Some(OWN_EXE))]),
+            Ok((r"E:\audit-B\xampp\mysql\data", 3306)),
+        );
+        assert!(matches!(judge(&by_data), TargetIdentity::Mismatch(_)));
+        let by_port = evidence(Ok(vec![(20, Some(OWN_EXE))]), Ok((DATA, 3307)));
+        assert!(matches!(judge(&by_port), TargetIdentity::Mismatch(_)));
+        // Nothing listening for A, B's data answers: still a mismatch.
+        let both = evidence(Ok(vec![]), Ok((r"E:\audit-B\data", 3306)));
+        assert!(matches!(judge(&both), TargetIdentity::Mismatch(_)));
+    }
+
+    #[test]
+    fn inconclusive_evidence_is_unverifiable_not_verified() {
+        for e in [
+            evidence(Ok(vec![(10, Some(OWN_EXE))]), Err("access denied")),
+            evidence(Ok(vec![]), Ok((DATA, 3306))),
+            evidence(Ok(vec![(10, Some(OWN_EXE)), (11, Some(OWN_EXE))]), Ok((DATA, 3306))),
+            evidence(Ok(vec![(10, None)]), Ok((DATA, 3306))),
+            evidence(Err("lookup failed"), Ok((DATA, 3306))),
+        ] {
+            assert!(matches!(judge(&e), TargetIdentity::Unverifiable(_)), "{:?}", judge(&e));
+        }
+    }
+
+    #[test]
+    fn only_unverifiable_targets_can_be_overridden() {
+        // No server runs for this root, so the real check can only come back
+        // unverifiable (nothing to identify), never verified or mismatched.
+        let root = std::env::temp_dir().join(format!("xampp-repair-id-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir_all(root.join("mysql").join("bin")).unwrap();
+        // A port nothing listens on, so no client or server is involved.
+        std::fs::write(root.join("mysql/bin/my.ini"), "[mysqld]\nport=1\n").unwrap();
+        let refused = require_repair_target(&root, None, false).unwrap_err().to_string();
+        assert!(refused.contains("couldn't confirm"), "{refused}");
+        assert!(refused.contains("override"), "{refused}");
+        assert!(require_repair_target(&root, None, true).is_ok());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn candidates_come_only_from_failed_export_records() {
+        let records = [
+            // Exported fine; a later verification mismatch must not matter.
+            record("mysql", true, None),
+            record("1932", false, Some("export failed at backup time")),
+            record("shop", false, Some("mysqldump: Got error: 1932: Table 'shop.o' doesn't exist in engine")),
+        ];
+        let found = candidates_from_records(&records);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].name, "shop");
     }
 
     #[test]

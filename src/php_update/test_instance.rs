@@ -8,7 +8,13 @@
 //! `127.0.0.1:<port>` only, and SSL is switched off (no port 443), or with
 //! `ssl_port` moved to `127.0.0.1:<ssl_port>` for trying local HTTPS. A
 //! copy whose active configuration still has another `Listen`, or includes
-//! a file outside the copy, is refused (left without its marker). Its
+//! a file outside the copy, is refused (left without its marker). So is one
+//! whose `DocumentRoot`, `Alias`, `ScriptAlias`, logs, `LoadModule`/`LoadFile`,
+//! `PHPIniDir` or PHP path settings point outside the copy (or at a path with
+//! no drive letter, or pipe a log to a program). The copy's `php.ini` gets the
+//! PHP-preparation test settings: logs, sessions and uploads go inside the
+//! copy, and `auto_prepend_file` / `auto_append_file` are emptied, so the
+//! operator's own bootstrap is not exercised by a test instance. Its
 //! Apache runs as a process this app starts and stops, not as a Windows
 //! service, with `PATH` naming the copy's `php` folder instead of the
 //! source's. The marker file `xampp-toolbox-test-instance.json` is what
@@ -141,6 +147,15 @@ pub fn create(
             .collect();
         std::fs::write(path, rewritten)?;
     }
+    // The copy's php.ini gets the same test settings as PHP preparation: logs,
+    // sessions and uploads go to the copy, and the operator's prepend/append
+    // files (often a live site's bootstrap) are not run. Those files are
+    // therefore not exercised by testing in this instance.
+    std::fs::create_dir_all(dest.join("logs"))?;
+    let php_ini = dest.join("php").join("php.ini");
+    let ini = std::fs::read_to_string(&php_ini)?;
+    let ini = super::prepare::test_ini(&ini, &dest.join("php"), &dest.join("php"), dest);
+    std::fs::write(&php_ini, &ini)?;
     let httpd_conf = apache.join("conf").join("httpd.conf");
     let text = std::fs::read_to_string(&httpd_conf)?;
     std::fs::write(
@@ -159,9 +174,13 @@ pub fn create(
     }
     let mut allowed = vec![format!("127.0.0.1:{port}")];
     allowed.extend(ssl_port.map(|p| format!("127.0.0.1:{p}")));
-    let problems = isolation_problems(&apache, dest, &allowed, &|line: &str| {
+    let mut problems = isolation_problems(&apache, dest, &allowed, &|line: &str| {
         rewrite_dir_references(line, &forms, &dest_fwd)
     })?;
+    // Nothing may still run the operator's own bootstrap from php.ini.
+    if !super::prepare::auto_include_settings(&ini).is_empty() {
+        problems.push("php.ini still sets auto_prepend_file or auto_append_file".into());
+    }
     if !problems.is_empty() {
         return Err(MigrateError::GateBlocked(format!(
             "the copy's Apache configuration still reaches outside the test instance: {}. A test instance \
@@ -279,6 +298,47 @@ fn isolation_problems(
                         problems.push(format!("{at} sets ServerRoot outside the copy ({first})"));
                     }
                 }
+                // Live data and programs the copy must not reach: where it
+                // serves from, writes logs, loads code or its php.ini from.
+                // Each must resolve inside the copy (the rewrite already
+                // moved every reference to the source folder there).
+                "documentroot" | "customlog" | "transferlog" | "scriptlog" | "loadfile"
+                | "phpinidir" => {
+                    let target = split_args(&args).into_iter().next().unwrap_or_default();
+                    if let Some(why) = reaches_outside(&inside, &server_root, &target, false) {
+                        problems.push(format!("{at} {directive} {why} ({target})"));
+                    }
+                }
+                "errorlog" => {
+                    let target = split_args(&args).into_iter().next().unwrap_or_default();
+                    if let Some(why) = reaches_outside(&inside, &server_root, &target, true) {
+                        problems.push(format!("{at} {directive} {why} ({target})"));
+                    }
+                }
+                "alias" | "scriptalias" | "aliasmatch" | "scriptaliasmatch" => {
+                    let target = split_args(&args).into_iter().nth(1).unwrap_or_default();
+                    // A regex target's `$1` stands for part of the URL.
+                    let literal = target.replace("$1", "x");
+                    if let Some(why) = reaches_outside(&inside, &server_root, &literal, false) {
+                        problems.push(format!("{at} {directive} {why} ({target})"));
+                    }
+                }
+                "loadmodule" => {
+                    let target = split_args(&args).into_iter().nth(1).unwrap_or_default();
+                    if let Some(why) = reaches_outside(&inside, &server_root, &target, false) {
+                        problems.push(format!("{at} {directive} {why} ({target})"));
+                    }
+                }
+                "php_value" | "php_admin_value" => {
+                    let parts = split_args(&args);
+                    let name = parts.first().map(|n| n.to_ascii_lowercase()).unwrap_or_default();
+                    if PHP_PATH_SETTINGS.contains(&name.as_str()) {
+                        let value = parts.get(1).cloned().unwrap_or_default();
+                        if let Some(why) = reaches_outside(&inside, &server_root, &value, false) {
+                            problems.push(format!("{at} {directive} {name} {why} ({value})"));
+                        }
+                    }
+                }
                 "listen" => {
                     let address = args.split_whitespace().collect::<Vec<_>>().join(" ");
                     if !allowed.iter().any(|a| a.eq_ignore_ascii_case(&address)) {
@@ -347,6 +407,87 @@ fn isolation_problems(
         }
     }
     Ok(problems)
+}
+
+/// PHP settings that name a file or folder the copy would read, run or write.
+const PHP_PATH_SETTINGS: &[&str] = &[
+    "auto_prepend_file",
+    "auto_append_file",
+    "session.save_path",
+    "error_log",
+    "upload_tmp_dir",
+    "sys_temp_dir",
+    "extension_dir",
+];
+
+/// Whitespace-separated arguments, a double-quoted one kept whole.
+fn split_args(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut chars = s.trim().chars().peekable();
+    while let Some(&c) = chars.peek() {
+        if c.is_whitespace() {
+            chars.next();
+        } else if c == '"' || c == '\'' {
+            chars.next();
+            let mut arg = String::new();
+            for ch in chars.by_ref() {
+                if ch == c {
+                    break;
+                }
+                arg.push(ch);
+            }
+            out.push(arg);
+        } else {
+            let mut arg = String::new();
+            while let Some(&ch) = chars.peek() {
+                if ch.is_whitespace() {
+                    break;
+                }
+                arg.push(ch);
+                chars.next();
+            }
+            out.push(arg);
+        }
+    }
+    out
+}
+
+/// Why `raw` (a path as an Apache or PHP setting writes it) can't be
+/// confirmed to stay inside the copy; `None` when it does. Relative paths are
+/// taken from `server_root`, as Apache does. A path with no drive letter
+/// resolves on whatever drive is current, and a piped log runs a program, so
+/// neither can be confirmed. `errorlog` may also be `syslog`.
+fn reaches_outside(
+    inside: &dyn Fn(&Path) -> bool,
+    server_root: &Path,
+    raw: &str,
+    is_error_log: bool,
+) -> Option<&'static str> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    if raw.starts_with('|') {
+        return Some("pipes to a program");
+    }
+    if is_error_log && raw.to_ascii_lowercase().starts_with("syslog") {
+        return None;
+    }
+    let back = raw.replace('/', "\\");
+    let drive_qualified = back.as_bytes().get(1) == Some(&b':');
+    if !drive_qualified && back.starts_with('\\') {
+        return Some("has no drive letter, so it resolves on whatever drive is current");
+    }
+    let path = if drive_qualified {
+        PathBuf::from(raw)
+    } else {
+        server_root.join(raw)
+    };
+    if inside(&path) {
+        None
+    } else {
+        Some("reaches outside the copy")
+    }
 }
 
 fn unquote(s: &str) -> String {
@@ -835,6 +976,101 @@ mod tests {
             std::fs::remove_dir_all(base).unwrap();
         }
         std::fs::remove_file(outside).unwrap();
+    }
+
+    /// A sibling live application the source's configs reach (directly and
+    /// through an include): no usable test instance may keep any of it, and
+    /// nothing in the live folder is touched.
+    #[test]
+    fn external_aliases_roots_logs_and_modules_refuse_the_instance() {
+        let live = std::env::temp_dir().join(format!(
+            "xampp-instance-live-app-{:016x}",
+            rand::random::<u64>()
+        ));
+        std::fs::create_dir_all(live.join("shared")).unwrap();
+        std::fs::write(live.join("shared/bootstrap.php"), "<?php // live bootstrap\n").unwrap();
+        std::fs::write(live.join("sentinel.txt"), "live data").unwrap();
+        let live_fwd = live.display().to_string().replace('\\', "/");
+        let cases: Vec<(String, &str)> = vec![
+            (format!("Alias /live \"{live_fwd}/shared\"\n"), "alias reaches outside the copy"),
+            (format!("ScriptAlias /cgi \"{live_fwd}/shared\"\n"), "scriptalias reaches outside"),
+            (format!("AliasMatch ^/l/(.*) \"{live_fwd}/shared/$1\"\n"), "aliasmatch reaches outside"),
+            (format!("DocumentRoot \"{live_fwd}/shared\"\n"), "documentroot reaches outside"),
+            (format!("CustomLog \"{live_fwd}/access.log\" combined\n"), "customlog reaches outside"),
+            (format!("ErrorLog \"{live_fwd}/error.log\"\n"), "errorlog reaches outside"),
+            ("CustomLog \"|bin/rotatelogs.exe x\" combined\n".into(), "pipes to a program"),
+            ("DocumentRoot \"/live/site\"\n".into(), "no drive letter"),
+            (format!("LoadModule x_module \"{live_fwd}/x.so\"\n"), "loadmodule reaches outside"),
+            (format!("PHPIniDir \"{live_fwd}\"\n"), "phpinidir reaches outside"),
+            (
+                format!("php_admin_value auto_prepend_file \"{live_fwd}/shared/bootstrap.php\"\n"),
+                "auto_prepend_file reaches outside",
+            ),
+            (
+                format!("<VirtualHost *:80>\nphp_value session.save_path \"{live_fwd}/sessions\"\n</VirtualHost>\n"),
+                "session.save_path reaches outside",
+            ),
+        ];
+        for (extra, expected) in cases {
+            // Directly in httpd.conf, and in an included file.
+            for in_include in [false, true] {
+                let (main, files) = if in_include {
+                    (
+                        format!("{MAIN}Include conf/extra/live.conf\n"),
+                        vec![("extra/live.conf", extra.clone())],
+                    )
+                } else {
+                    (format!("{MAIN}{extra}"), vec![])
+                };
+                let files: Vec<(&str, &str)> =
+                    files.iter().map(|(r, t)| (*r, t.as_str())).collect();
+                let (base, source) = isolation_fixture(&main, &files);
+                let dest = base.join("instance");
+                let error = create(&source, &dest, 8181, None).unwrap_err().to_string();
+                assert!(
+                    error.to_ascii_lowercase().contains(expected),
+                    "{expected}: {error}"
+                );
+                assert!(!dest.join(MARKER_FILE).exists(), "{expected}");
+                std::fs::remove_dir_all(base).unwrap();
+            }
+        }
+        assert_eq!(std::fs::read_to_string(live.join("sentinel.txt")).unwrap(), "live data");
+        std::fs::remove_dir_all(live).unwrap();
+    }
+
+    #[test]
+    fn the_copys_php_ini_runs_no_bootstrap_and_writes_only_inside_the_copy() {
+        let (base, source) = isolation_fixture(MAIN, &[]);
+        let shared = base.join("shared");
+        std::fs::create_dir_all(&shared).unwrap();
+        let shared_fwd = shared.display().to_string().replace('\\', "/");
+        std::fs::write(
+            source.join("php/php.ini"),
+            format!(
+                "[PHP]\nextension_dir=ext\nauto_prepend_file = \"{shared_fwd}/boot.php\"\n\
+                 auto_append_file = {shared_fwd}/end.php\nsession.save_path = \"{shared_fwd}/sess\"\n\
+                 error_log = \"{shared_fwd}/php.log\"\nupload_tmp_dir = {shared_fwd}/up\n"
+            ),
+        )
+        .unwrap();
+        let dest = base.join("instance");
+        create(&source, &dest, 8181, None).unwrap();
+        let ini = std::fs::read_to_string(dest.join("php/php.ini")).unwrap();
+        assert!(super::super::prepare::auto_include_settings(&ini).is_empty(), "{ini}");
+        let dest_fwd = dest.display().to_string().replace('\\', "/");
+        for key in ["session.save_path", "error_log", "upload_tmp_dir", "sys_temp_dir"] {
+            let active: Vec<&str> = ini
+                .lines()
+                .filter(|l| !l.trim_start().starts_with(';') && l.trim_start().starts_with(key))
+                .collect();
+            assert!(!active.is_empty(), "{key} missing: {ini}");
+            assert!(
+                active.iter().all(|l| l.contains(&dest_fwd) && !l.contains(&shared_fwd)),
+                "{key}: {active:?}"
+            );
+        }
+        std::fs::remove_dir_all(base).unwrap();
     }
 
     #[test]

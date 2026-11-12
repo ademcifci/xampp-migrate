@@ -150,6 +150,16 @@ export function summarize(result: unknown): Summary {
       items: capped([
         ...errors.map((e) => ({ status: "fail" as const, text: e })),
         ...dbs.filter((d) => !d.ok).map((d) => ({ status: "fail" as const, text: `${str(d.name)}: ${str(d.detail)}` })),
+        {
+          text:
+            r.check_kind === "quick"
+              ? `Quick check: backed-up files unchanged since the last full verification${
+                  r.last_full_verification ? ` (${str(r.last_full_verification)})` : ""
+                }. Not a fresh hash of every file; run Verify for that.`
+              : `Full check: every backed-up file was hashed${
+                  r.last_full_verification ? ` (${str(r.last_full_verification)})` : ""
+                }.`,
+        },
         ...pathItems(r),
       ]),
     };

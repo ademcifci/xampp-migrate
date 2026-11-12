@@ -57,6 +57,16 @@ Cold snapshot copies **to** `work-root/mysql-data-recovery/` (satisfies gate mar
 
 After acting on the selections, the step always reruns a full backup + verify, whether or not everything was fixed.
 
+**Which databases are offered.** Only databases whose export itself failed at backup time with mysqldump error 1932 (or "doesn't exist in engine") are candidates. A size or hash mismatch in an export file, or digits `1932` in a size, hash, path or database name, is not a corruption diagnosis and offers nothing.
+
+**Repair checks which server it will reach.** `mysqlcheck` connects to whatever answers on the install's configured MariaDB port, so before launching it the tool checks that server is this install's: the listening process must run from this install's `mysql` folder, and the server must itself report this install's data folder and port (read on one connection, with the listener re-read afterwards). Results:
+
+- **Verified**: repair proceeds.
+- **Mismatch** (another program, data folder or port answers): repair is refused and nothing is sent. This cannot be overridden.
+- **Unverifiable** (no listener found, several listeners, program or metadata unreadable, listener changed during the check): repair is refused unless you override it. In the GUI, Run asks "Repair anyway" before staging; in the CLI pass `--allow-unverified-server` to `stage-corrupt-db-actions`. Overrides are logged (`repair_unverified_server_allowed`).
+
+A short window remains between the final check and the client's own connection, because `mysqlcheck` cannot assert the server's identity on its own connection.
+
 CLI:
 
 ```powershell
@@ -113,3 +123,7 @@ xampp-toolbox cutover wizard status --work-root D:\xampp-toolbox-work
 Pass `--allow-production-reads` / `--allow-production-cutover` on `start` and `run` when you intend live steps (still requires env vars for actual reads/writes). Or use `scripts\wizard.ps1 -CutoverWizard`.
 
 `start` requires `--xampp-root`: a session is never bound to an auto-detected install. `run --allow-production-cutover` also requires the session's folder typed again with `--confirm-root D:\xampp`, and refuses a `--xampp-root` that names a different install than the session's.
+
+## Certificate references (Assembly preview)
+
+Assembly preview refuses when a carried Apache config names an `SSLCertificateFile`, `SSLCertificateKeyFile`, `SSLCertificateChainFile` or `SSLCACertificateFile` that will not exist after the swap (for example a hand-made `apache/ssl/localhost/server.crt` that nothing carries over). Paths under the production root and the stock `/xampp/...` form are looked up in the preview, relative paths against `apache`, and other absolute paths as written. This tool's own certificate files (`apache/conf/xampp-toolbox-https/`) are carried and pass. Fix by moving the files into the install, or set up Local HTTPS again, then run Assembly preview again.
