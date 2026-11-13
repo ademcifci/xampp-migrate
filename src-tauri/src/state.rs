@@ -29,6 +29,9 @@ pub fn sync_operator_settings_from_settings(settings: &AppSettings) {
     xampp_toolbox::file_inventory::set_quick_htdocs_promote_check_settings_override(
         settings.quick_htdocs_promote_check,
     );
+    xampp_toolbox::file_inventory::set_keep_old_dashboard_settings_override(
+        settings.keep_old_dashboard,
+    );
     xampp_toolbox::health::set_allow_remote_health_urls_settings_override(
         settings.allow_remote_health_urls,
     );
@@ -77,6 +80,10 @@ pub struct AppSettings {
     /// downtime, weaker check). Env `XAMPP_TOOLBOX_QUICK_HTDOCS_PROMOTE_CHECK` wins at launch.
     #[serde(default)]
     pub quick_htdocs_promote_check: bool,
+    /// A full upgrade keeps the current `htdocs\dashboard` instead of installing the new
+    /// version's. Env `XAMPP_TOOLBOX_KEEP_OLD_DASHBOARD` wins at launch.
+    #[serde(default)]
+    pub keep_old_dashboard: bool,
     /// Health probes may use non-loopback hosts. Env `XAMPP_TOOLBOX_ALLOW_REMOTE_HEALTH_URLS` wins at launch.
     #[serde(default)]
     pub allow_remote_health_urls: bool,
@@ -115,6 +122,7 @@ impl Default for AppSettings {
             htdocs_reconcile_max_files: default_htdocs_reconcile_max_files(),
             full_snapshot_inventory: false,
             quick_htdocs_promote_check: false,
+            keep_old_dashboard: false,
             allow_remote_health_urls: false,
             allow_production_cutover: false,
             allow_production_readonly_access: false,

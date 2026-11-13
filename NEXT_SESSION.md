@@ -1,6 +1,17 @@
 # Pick-up notes: PHP-only update, Local HTTPS, Local domains
 
-## Pickup 2026-11-14 (latest): 1.0.13, retry after recovery, visible htdocs check, quick-check option
+## Pickup 2026-11-14 (latest): 1.0.14, the new version's XAMPP dashboard is installed
+
+Asked for because `htdocs\dashboard` (XAMPP's own welcome pages) kept saying the old version after an upgrade: the whole production `htdocs` was mirrored over the new install's, at Assembly preview (from the backup) and again in Promote (from stopped production).
+
+- `cutover_wizard/assembly.rs`: `apply_htdocs_overlay` leaves the top-level `dashboard` folder out of the mirror when both the current `htdocs` and the new version have one (`replaces_dashboard`), and saves the decision in `cutover-wizard\preview-dashboard.json` (`DashboardDecision`, with the files only the current dashboard has). Promote (`steps.rs`) reads that file, excludes the folder from its resync the same way, and drops dashboard paths from the htdocs check's findings (`is_under_dashboard`). No decision file (a preview from an older build) means the old behaviour.
+- New setting, off by default: "Keep my current XAMPP dashboard", `keep_old_dashboard`, env `XAMPP_TOOLBOX_KEEP_OLD_DASHBOARD` (env wins; CLI has the env only). Read at Assembly preview only.
+- `jobs::robocopy_mirror_excluding_scoped`. The exclusions are full paths written with backslashes (`dashboard_exclusions`): robocopy matches the path as text, so a root spelled `C:/xampp` silently copied the old dashboard in the first test run; and a bare name would skip every site folder called `dashboard`.
+- Only `dashboard` is treated this way. `index.php` and the other stock files under `htdocs` still come from production (people edit them).
+
+**Not verified:** Promote end to end with the new dashboard (the tests run real robocopy for both copies on temp folders, and `is_under_dashboard` alone); no smoke check drives the checkbox. Files only in the old dashboard are in the Assembly preview summary and `promotion-preview-manifest.json` (`xampp_dashboard`), not on the review page. **Next on the VM:** install the 1.0.14 MSI, start a new preparation, upgrade, and open `/dashboard/`: it should name the new version.
+
+## Pickup 2026-11-14: 1.0.13, retry after recovery, visible htdocs check, quick-check option
 
 From the VM's 1.0.9 logs (`vm-logs/session-20261113T132632*` and `...T230452*`): the live upgrade reached "Swap in the new version", the VM lost power during it, and after **Recover** restarted the services the Upgrade button always failed with "the upgrade has started; its health checks can't change now".
 

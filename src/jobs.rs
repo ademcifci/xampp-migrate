@@ -780,6 +780,21 @@ pub fn robocopy_mirror_preserving_acls_scoped(
     run_robocopy(source, destination, log_path, &[], "DATSO", work_root)
 }
 
+/// A mirror that leaves `exclude_dirs` alone on both sides: a listed folder
+/// under `source` isn't copied, and one under `destination` is neither
+/// overwritten nor removed. List the folder's path in each tree.
+pub fn robocopy_mirror_excluding_scoped(
+    source: &Path,
+    destination: &Path,
+    log_path: &Path,
+    exclude_dirs: &[PathBuf],
+    preserve_acls: bool,
+    work_root: Option<&Path>,
+) -> Result<RobocopyResult> {
+    let flags = if preserve_acls { "DATSO" } else { "DAT" };
+    run_robocopy(source, destination, log_path, exclude_dirs, flags, work_root)
+}
+
 pub fn mysqldump_database(
     xampp_root: &Path,
     database: &str,

@@ -311,6 +311,7 @@ In **Paths & settings** (saved per work folder in `xampp-toolbox-ui-settings.jso
 | Htdocs reconcile (max files / depth) | 100 000 / 12 | `XAMPP_TOOLBOX_HTDOCS_RECONCILE_MAX_FILES`, `XAMPP_TOOLBOX_HTDOCS_RECONCILE_DEPTH` |
 | Full MariaDB datadir inventory at cold snapshot | off | `XAMPP_TOOLBOX_FULL_SNAPSHOT_INVENTORY=1` |
 | Quick htdocs check during the upgrade (sizes and dates only) | off | `XAMPP_TOOLBOX_QUICK_HTDOCS_PROMOTE_CHECK=1` |
+| Keep my current XAMPP dashboard (`htdocs\dashboard`) | off (the new version's is installed) | `XAMPP_TOOLBOX_KEEP_OLD_DASHBOARD=1` |
 | Allow non-loopback health probe URLs | off | `XAMPP_TOOLBOX_ALLOW_REMOTE_HEALTH_URLS=1` |
 
 Matching env vars set at **launch** override saved GUI values. From 1.0.0, the Settings screen's **Apply environment overrides on restart** section can set the htdocs limits and the remote health URLs flag (plus the database password) for you and relaunch — it doesn't change its own running environment, it relaunches with the value applied, same as setting the env var yourself before launch. `XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES`/`_READS` are deliberately not offered there — see [Production access](#production-access-cli-vs-gui) above. Details: [OPERATOR.md](docs/OPERATOR.md) and [GUI.md](docs/GUI.md).

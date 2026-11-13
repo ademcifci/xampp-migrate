@@ -137,6 +137,15 @@ By default the cold datadir copy records **critical** MariaDB files plus total f
 
 With Apache and MariaDB stopped, the promote copies production `htdocs` into the new install once more, then confirms the copy. By default it reads every file in full on both sides (SHA-256), which on a large `htdocs` adds minutes of downtime; the log shows a line at least every 30 seconds while it runs. To shorten the downtime, enable **Quick htdocs check during the upgrade (sizes and dates only)** under Settings, or set `XAMPP_TOOLBOX_QUICK_HTDOCS_PROMOTE_CHECK=1` before launch (env wins when set; the CLI reads the env var only). The quick check compares each file's size and modified date (two seconds apart counts as equal) and keeps the file-count and depth limits. It does not notice a file whose content differs while its size and date are unchanged.
 
+## XAMPP dashboard
+
+`htdocs\dashboard` holds XAMPP's own welcome pages, which name the version they shipped with. From 1.0.14 a full upgrade installs the new version's dashboard instead of copying the current one over it, so the page no longer says, for example, "Welcome to XAMPP for Windows 7.4.1" after an upgrade. Everything else under `htdocs` (including `index.php`) is still copied from production as before.
+
+- It applies only when both the current install and the new version have a `dashboard` folder. A dashboard you deleted stays deleted.
+- Files you added or changed inside `dashboard` are not carried. They stay in the backup and in the rollback folder; files only the current dashboard has are listed under `xampp_dashboard` in `cutover-wizard\promotion-preview-manifest.json`, and the Assembly preview summary gives the count.
+- To keep the current dashboard, enable **Keep my current XAMPP dashboard** under Settings, or set `XAMPP_TOOLBOX_KEEP_OLD_DASHBOARD=1` before launch (env wins when set; the CLI reads the env var only).
+- The choice is taken when the new install is assembled (Assembly preview) and saved in `cutover-wizard\preview-dashboard.json`; the upgrade follows that, so changing the setting afterwards needs the new install rebuilt.
+
 ## WordPress rollout catalog
 
 On the automatic upgrade **Options** step, each discovered WordPress folder is added to `wordpress-rollout-catalog.json` in the **work folder** (database name from `wp-config.php`, plus a generated `wp_*` MySQL user for the test copy). Existing catalog entries are never overwritten. Sites whose `DB_NAME` cannot be read as a simple `define()` literal stay disabled until you edit that JSON by hand.

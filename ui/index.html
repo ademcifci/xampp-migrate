@@ -1651,6 +1651,14 @@
             Off by default: while your sites are stopped, every file under <code>htdocs</code> is read in full, in production and in the copy, to confirm the copy is exact. On a large <code>htdocs</code> that adds minutes of downtime. Turned on, the check compares each file's size and modified date instead, so a file whose content differs while both stay the same would not be noticed.
           </p>
           <p id="settings-quick-htdocs-promote-check-effective-hint" class="field-hint" role="status"></p>
+          <div class="checkbox-row">
+            <input id="settings-keep-old-dashboard" type="checkbox" aria-describedby="settings-keep-old-dashboard-hint" />
+            <label for="settings-keep-old-dashboard">Keep my current XAMPP dashboard (htdocs\dashboard)</label>
+          </div>
+          <p id="settings-keep-old-dashboard-hint" class="field-hint checkbox-hint">
+            Off by default: a full upgrade installs the new version's <code>htdocs\dashboard</code>, XAMPP's own welcome pages, so they name the version you now run. Anything you added or changed inside that folder is not carried; it stays in the backup and in the old install. Everything else under <code>htdocs</code> is always yours. Turn this on to keep the current dashboard instead. It applies the next time the new install is assembled.
+          </p>
+          <p id="settings-keep-old-dashboard-effective-hint" class="field-hint" role="status"></p>
         </details>
 
         <details class="details-block" open>
@@ -1997,6 +2005,15 @@
                 Override with <code>XAMPP_TOOLBOX_QUICK_HTDOCS_PROMOTE_CHECK=1</code> at launch if set.
               </p>
               <p id="quick-htdocs-promote-check-effective-hint" class="field-hint" role="status"></p>
+              <div class="checkbox-row">
+                <input id="keep-old-dashboard" type="checkbox" aria-describedby="keep-old-dashboard-hint" />
+                <label for="keep-old-dashboard">Keep my current XAMPP dashboard (htdocs\dashboard)</label>
+              </div>
+              <p id="keep-old-dashboard-hint" class="field-hint checkbox-hint">
+                Off by default: a full upgrade installs the new version's <code>htdocs\dashboard</code>, XAMPP's own welcome pages, so they name the version you now run. Anything you added or changed inside that folder is not carried; it stays in the backup and in the old install. Everything else under <code>htdocs</code> is always yours. Turn this on to keep the current dashboard instead. It applies the next time the new install is assembled.
+                Override with <code>XAMPP_TOOLBOX_KEEP_OLD_DASHBOARD=1</code> at launch if set.
+              </p>
+              <p id="keep-old-dashboard-effective-hint" class="field-hint" role="status"></p>
             </details>
             <details class="details-block">
               <summary>Cold DB snapshot &amp; health probes</summary>

@@ -575,6 +575,32 @@ pub fn quick_htdocs_promote_check_requested() -> bool {
     )
 }
 
+const KEEP_OLD_DASHBOARD_ENV: &str = "XAMPP_TOOLBOX_KEEP_OLD_DASHBOARD";
+
+static KEEP_OLD_DASHBOARD_SETTINGS: Mutex<Option<bool>> = Mutex::new(None);
+
+pub fn set_keep_old_dashboard_settings_override(enabled: bool) {
+    if let Ok(mut guard) = KEEP_OLD_DASHBOARD_SETTINGS.lock() {
+        *guard = Some(enabled);
+    }
+}
+
+pub fn keep_old_dashboard_status() -> OperatorBoolSettingStatus {
+    OperatorBoolSettingStatus {
+        enabled: keep_old_dashboard_requested(),
+        from_env: operator_env_flag(KEEP_OLD_DASHBOARD_ENV).is_some(),
+    }
+}
+
+/// Default: a full upgrade installs the new version's `htdocs\dashboard`
+/// (XAMPP's own start pages). Env or GUI can ask to keep the current one.
+pub fn keep_old_dashboard_requested() -> bool {
+    env_then_setting(
+        operator_env_flag(KEEP_OLD_DASHBOARD_ENV),
+        KEEP_OLD_DASHBOARD_SETTINGS.lock().ok().and_then(|g| *g),
+    )
+}
+
 const FULL_SNAPSHOT_INVENTORY_ENV: &str = "XAMPP_TOOLBOX_FULL_SNAPSHOT_INVENTORY";
 
 static FULL_SNAPSHOT_INVENTORY_SETTINGS: Mutex<Option<bool>> = Mutex::new(None);
@@ -647,6 +673,7 @@ pub struct OperatorSettingsStatus {
     pub htdocs: HtdocsReconcileLimitsStatus,
     pub full_snapshot_inventory: OperatorBoolSettingStatus,
     pub quick_htdocs_promote_check: OperatorBoolSettingStatus,
+    pub keep_old_dashboard: OperatorBoolSettingStatus,
     pub allow_remote_health_urls: OperatorBoolSettingStatus,
 }
 
@@ -655,6 +682,7 @@ pub fn operator_settings_status() -> OperatorSettingsStatus {
         htdocs: htdocs_reconcile_limits_status(),
         full_snapshot_inventory: full_snapshot_inventory_status(),
         quick_htdocs_promote_check: quick_htdocs_promote_check_status(),
+        keep_old_dashboard: keep_old_dashboard_status(),
         allow_remote_health_urls: crate::health::allow_remote_health_urls_status(),
     }
 }

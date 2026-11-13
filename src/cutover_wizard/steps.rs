@@ -600,7 +600,9 @@ fn run_assembly_preview(session: &CutoverWizardSession) -> Result<StepRunReport>
     let carry = crate::carry_forward::assemble(&session.work_root, &session.production_root, &preview)?;
     carried_over.extend(carry.carried.iter().map(|id| format!("chosen: {id}")));
     let profile = load_profile(&session.work_root)?;
-    let overlay_log = apply_htdocs_overlay(&session.work_root, &preview)?;
+    let overlay = apply_htdocs_overlay(&session.work_root, &session.production_root, &preview)?;
+    let overlay_log = overlay.log;
+    let dashboard = overlay.dashboard;
     ensure_production_configs(&preview, &session.work_root)?;
     // A carried config naming a certificate the new install won't have would
     // stop Apache starting after the swap: refuse before any downtime.
@@ -638,6 +640,7 @@ fn run_assembly_preview(session: &CutoverWizardSession) -> Result<StepRunReport>
         "config_differences": differences_path,
         "assembly_profile": profile,
         "htdocs_overlay_log": overlay_log,
+        "xampp_dashboard": dashboard,
         "htdocs_reconcile_limits": {
             "max_depth": htdocs_max_depth,
             "max_files": htdocs_max_files,
@@ -661,15 +664,34 @@ fn run_assembly_preview(session: &CutoverWizardSession) -> Result<StepRunReport>
         ),
         _ => String::new(),
     };
+    let dashboard_note = match (dashboard.from_new_install, dashboard.only_in_current.len()) {
+        (false, _) => String::new(),
+        (true, 0) => " The new version's XAMPP dashboard (htdocs\\dashboard) replaces the current one.".to_string(),
+        (true, n) => format!(
+            " The new version's XAMPP dashboard (htdocs\\dashboard) replaces the current one; {n} file(s) only \
+             the current dashboard has are not carried (listed in {}; they stay in the backup and the rollback folder).",
+            manifest_path.display()
+        ),
+    };
+    crate::diagnostics::record(
+        "dashboard_decided",
+        "cutover_wizard",
+        &format!(
+            "from the new install: {}; files only in the current dashboard: {}",
+            dashboard.from_new_install,
+            dashboard.only_in_current.len()
+        ),
+    );
     Ok(StepRunReport {
         step: WizardStepId::AssemblyPreview,
         skipped: false,
         summary: format!(
-            "Copied staged tree to preview at {} (not production). Config differences: {}. Review {} before continuing.{}",
+            "Copied staged tree to preview at {} (not production). Config differences: {}. Review {} before continuing.{}{}",
             preview.display(),
             differences.summary(),
             differences_path.display(),
-            htdocs_note
+            htdocs_note,
+            dashboard_note
         ),
         dry_run: false,
         report_path: Some(manifest_path),
@@ -1243,31 +1265,32 @@ fn run_promote_tree(
     // live htdocs tree is quiesced here — resync it into the preview so the
     // promoted content always matches what was actually live at cutover time,
     // not whatever was last captured by a possibly days-old backup.
-    if prod.join("htdocs").is_dir() {
+    let prod_htdocs = prod.join("htdocs");
+    let preview_htdocs = preview.join("htdocs");
+    // As Assembly preview decided, not as the setting reads now: the preview
+    // holds the new version's dashboard only if it was built that way.
+    let new_dashboard = super::assembly::load_dashboard_decision(&session.work_root).from_new_install
+        && super::assembly::replaces_dashboard(&prod_htdocs, &preview_htdocs, false);
+    if prod_htdocs.is_dir() {
         let htdocs_resync_log = session
             .work_root
             .join("cutover-wizard")
             .join("promote-htdocs-resync-robocopy.log");
-        let work = &session.work_root;
-        let result = if session.preserve_promote_acls {
-            robocopy_mirror_preserving_acls_scoped(
-                &prod.join("htdocs"),
-                &preview.join("htdocs"),
-                &htdocs_resync_log,
-                Some(work),
-            )?
+        let exclude = if new_dashboard {
+            super::assembly::dashboard_exclusions(&prod_htdocs, &preview_htdocs)
         } else {
-            robocopy_mirror_scoped(
-                &prod.join("htdocs"),
-                &preview.join("htdocs"),
-                &htdocs_resync_log,
-                Some(work),
-            )?
+            Vec::new()
         };
+        let result = crate::jobs::robocopy_mirror_excluding_scoped(
+            &prod_htdocs,
+            &preview_htdocs,
+            &htdocs_resync_log,
+            &exclude,
+            session.preserve_promote_acls,
+            Some(&session.work_root),
+        )?;
         crate::jobs::require_robocopy_integrity(&result, "htdocs resync from production")?;
     }
-    let prod_htdocs = prod.join("htdocs");
-    let preview_htdocs = preview.join("htdocs");
     let missing_entries = missing_htdocs_entries(&prod_htdocs, &preview_htdocs);
     if !missing_entries.is_empty() {
         return Err(MigrateError::GateBlocked(format!(
@@ -1300,6 +1323,11 @@ fn run_promote_tree(
                 MigrateError::GateBlocked(msg)
             }
         })?;
+        // The dashboard is the new version's on purpose, so it differs.
+        let nested_missing: Vec<_> = nested_missing
+            .into_iter()
+            .filter(|p| !(new_dashboard && is_under_dashboard(p)))
+            .collect();
         if !nested_missing.is_empty() {
             let sample: Vec<String> = nested_missing
                 .iter()
@@ -1726,6 +1754,18 @@ fn require_current_snapshot(session: &CutoverWizardSession) -> Result<()> {
         MigrateError::GateBlocked(format!("production data changed since the cold snapshot ({e}); promote refused to preserve newer writes. Start a new maintenance window and take a fresh Cold DB snapshot"))
     })?;
     Ok(())
+}
+
+/// Whether a path relative to `htdocs` lies in XAMPP's dashboard folder
+/// (the name compared without regard to case, as Windows does).
+fn is_under_dashboard(relative: &std::path::Path) -> bool {
+    relative.components().count() > 1
+        && relative.components().next().is_some_and(|first| {
+            first
+                .as_os_str()
+                .to_string_lossy()
+                .eq_ignore_ascii_case(super::assembly::DASHBOARD_DIR)
+        })
 }
 
 fn missing_htdocs_entries(
@@ -2894,6 +2934,17 @@ mod tests {
             "{error}"
         );
         assert!(!session.work_root.exists());
+    }
+
+    #[test]
+    fn only_files_inside_the_top_level_dashboard_folder_are_excused_from_the_htdocs_check() {
+        use std::path::Path;
+        assert!(is_under_dashboard(Path::new("dashboard/index.html")));
+        assert!(is_under_dashboard(Path::new("Dashboard\\docs\\faq.html")));
+        // A file called dashboard, a site's own dashboard folder, a lookalike.
+        assert!(!is_under_dashboard(Path::new("dashboard")));
+        assert!(!is_under_dashboard(Path::new("shop/dashboard/index.php")));
+        assert!(!is_under_dashboard(Path::new("dashboard2/index.html")));
     }
 
     #[test]

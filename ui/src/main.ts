@@ -32,6 +32,7 @@ type AppSettings = {
   htdocs_reconcile_max_files: number;
   full_snapshot_inventory: boolean;
   quick_htdocs_promote_check: boolean;
+  keep_old_dashboard: boolean;
   allow_remote_health_urls: boolean;
   allow_production_cutover: boolean;
   allow_production_readonly_access: boolean;
@@ -51,6 +52,7 @@ type OperatorSettingsStatus = {
   };
   full_snapshot_inventory: OperatorBoolSettingStatus;
   quick_htdocs_promote_check: OperatorBoolSettingStatus;
+  keep_old_dashboard: OperatorBoolSettingStatus;
   allow_remote_health_urls: OperatorBoolSettingStatus;
 };
 
@@ -639,6 +641,7 @@ function readForm(): AppSettings {
       .checked,
     quick_htdocs_promote_check: (document.getElementById("quick-htdocs-promote-check") as HTMLInputElement)
       .checked,
+    keep_old_dashboard: (document.getElementById("keep-old-dashboard") as HTMLInputElement).checked,
     allow_remote_health_urls: (document.getElementById("allow-remote-health-urls") as HTMLInputElement)
       .checked,
     allow_production_cutover: (document.getElementById("allow-production-cutover") as HTMLInputElement)
@@ -753,6 +756,8 @@ function writeForm(s: AppSettings) {
     s.full_snapshot_inventory ?? false;
   (document.getElementById("quick-htdocs-promote-check") as HTMLInputElement).checked =
     s.quick_htdocs_promote_check ?? false;
+  (document.getElementById("keep-old-dashboard") as HTMLInputElement).checked =
+    s.keep_old_dashboard ?? false;
   (document.getElementById("allow-remote-health-urls") as HTMLInputElement).checked =
     s.allow_remote_health_urls ?? false;
   (document.getElementById("allow-production-cutover") as HTMLInputElement).checked =
@@ -824,6 +829,12 @@ async function updateOperatorSettingsEffectiveHints() {
         : "",
     );
     setHintText(
+      ["keep-old-dashboard-effective-hint", "settings-keep-old-dashboard-effective-hint"],
+      status.keep_old_dashboard
+        ? `Effective for this session: ${status.keep_old_dashboard.enabled ? "the current dashboard is kept" : "the new version's dashboard is installed"}.${envOverrideNote(status.keep_old_dashboard.from_env, "keeping the dashboard")}`
+        : "",
+    );
+    setHintText(
       ["allow-remote-health-urls-effective-hint", "settings-allow-remote-health-urls-effective-hint"],
       `Effective for this session: ${status.allow_remote_health_urls.enabled ? "remote probe hosts allowed" : "loopback hosts only"}.${envOverrideNote(status.allow_remote_health_urls.from_env, "remote health URLs")}`,
     );
@@ -836,6 +847,8 @@ async function updateOperatorSettingsEffectiveHints() {
         "settings-full-snapshot-inventory-effective-hint",
         "quick-htdocs-promote-check-effective-hint",
         "settings-quick-htdocs-promote-check-effective-hint",
+        "keep-old-dashboard-effective-hint",
+        "settings-keep-old-dashboard-effective-hint",
         "allow-remote-health-urls-effective-hint",
         "settings-allow-remote-health-urls-effective-hint",
       ],
@@ -1759,6 +1772,7 @@ const SETTINGS_SCREEN_FIELD_PAIRS: [string, string, "value" | "checked"][] = [
   ["htdocs-reconcile-depth", "settings-htdocs-reconcile-depth", "value"],
   ["full-snapshot-inventory", "settings-full-snapshot-inventory", "checked"],
   ["quick-htdocs-promote-check", "settings-quick-htdocs-promote-check", "checked"],
+  ["keep-old-dashboard", "settings-keep-old-dashboard", "checked"],
   ["allow-remote-health-urls", "settings-allow-remote-health-urls", "checked"],
   ["allow-production-readonly", "settings-allow-production-readonly", "checked"],
   ["allow-production-cutover", "settings-allow-production-cutover", "checked"],
