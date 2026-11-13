@@ -14,7 +14,8 @@ use std::path::Path;
 use crate::config_pack::{rewrite_staging_ports, still_references_test_port};
 use crate::error::{MigrateError, Result};
 use crate::isolate::{
-    isolation_backup_dir, CONFIG_FILES, SSL_INCLUDE_DISABLED_NOTE, VHOSTS_INCLUDE_DISABLED_NOTE,
+    isolation_backup_dir, AJP_INCLUDE_DISABLED_NOTE, CONFIG_FILES, SSL_INCLUDE_DISABLED_NOTE,
+    VHOSTS_INCLUDE_DISABLED_NOTE,
 };
 use crate::stage::staged_xampp_root;
 
@@ -109,6 +110,14 @@ fn to_production_config(
                 .replace_all(&out, format!("Include {include}${{1}}"))
                 .to_string();
         }
+        let ajp = Regex::new(&format!(
+            r#"(?m)^[ \t]*#[ \t]*Include[ \t]+"conf/extra/httpd-ajp\.conf"[ \t]+{}[ \t]*(\r?)$"#,
+            regex::escape(AJP_INCLUDE_DISABLED_NOTE)
+        ))
+        .unwrap();
+        out = ajp
+            .replace_all(&out, "Include \"conf/extra/httpd-ajp.conf\"${1}")
+            .to_string();
     }
 
     if rel.ends_with("my.ini") {
@@ -179,7 +188,10 @@ pub fn production_config_problems(preview_root: &Path, work_root: &Path) -> Vec<
                 "{shown} still has the isolated ServerName localhost:8080"
             ));
         }
-        if text.contains(SSL_INCLUDE_DISABLED_NOTE) || text.contains(VHOSTS_INCLUDE_DISABLED_NOTE) {
+        if text.contains(SSL_INCLUDE_DISABLED_NOTE)
+            || text.contains(VHOSTS_INCLUDE_DISABLED_NOTE)
+            || text.contains(AJP_INCLUDE_DISABLED_NOTE)
+        {
             problems.push(format!(
                 "{shown} still has Includes commented out by test isolate"
             ));
@@ -348,6 +360,49 @@ datadir = \"C:/xampp/mysql/data\"\r\n";
             problems.contains("php/php.ini has paths without a drive letter"),
             "{problems}"
         );
+    }
+
+    /// Stock XAMPP's Tomcat connector include is switched off in the test
+    /// stack (it must not hand requests to another server) and comes back,
+    /// as it was, in the production configs.
+    #[test]
+    fn the_stock_tomcat_connector_include_is_off_while_testing_and_back_for_production() {
+        for eol in ["\n", "\r\n"] {
+            let base = std::env::temp_dir().join(format!("xampp-ajp-{:016x}", rand::random::<u64>()));
+            let staged = base.join("staged");
+            std::fs::create_dir_all(staged.join("apache\\conf")).unwrap();
+            let httpd = staged.join("apache\\conf\\httpd.conf");
+            let stock = [
+                "Listen 80",
+                "<IfModule mod_proxy_ajp.c>",
+                "Include \"conf/extra/httpd-ajp.conf\"",
+                "</IfModule>",
+                "",
+            ]
+            .join(eol);
+            std::fs::write(&httpd, &stock).unwrap();
+            crate::isolate::patch_httpd_conf(&httpd, &staged).unwrap();
+            let isolated = read(httpd);
+            assert!(
+                !isolated.lines().any(|l| l.trim_start().starts_with("Include")),
+                "{isolated}"
+            );
+            assert!(isolated.contains(AJP_INCLUDE_DISABLED_NOTE), "{isolated}");
+
+            let back = to_production_config(
+                "apache\\conf\\httpd.conf",
+                &isolated,
+                &staged,
+                Path::new(r"D:\xampp"),
+            );
+            assert!(!back.contains(AJP_INCLUDE_DISABLED_NOTE), "{back}");
+            assert_eq!(
+                non_empty_lines(&back),
+                ["Listen 80", "<IfModule mod_proxy_ajp.c>", "Include \"conf/extra/httpd-ajp.conf\"", "</IfModule>"]
+            );
+            assert_eq!(back.contains("\r\n"), eol == "\r\n", "line endings kept");
+            let _ = std::fs::remove_dir_all(base);
+        }
     }
 
     #[test]

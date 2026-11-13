@@ -223,6 +223,10 @@ pub(crate) fn isolate_httpd_conf(text: &str, port: u16, keep_ssl: bool) -> Strin
             out.push_str(&format!("# test instance: {line}\n"));
         } else if !keep_ssl && lower.starts_with("include") && lower.contains("httpd-ssl.conf") {
             out.push_str(&format!("# test instance: {line}\n"));
+        } else if lower.starts_with("include") && lower.contains("httpd-ajp.conf") {
+            // Stock XAMPP's Tomcat connector (`ProxyPass` to port 8009): the
+            // copy must not hand requests to another server.
+            out.push_str(&format!("# test instance: {line}\n"));
         } else {
             out.push_str(line);
             out.push('\n');
@@ -536,6 +540,9 @@ pub(crate) fn php_ini_problems(ini: &str, dest: &Path) -> Vec<String> {
     }
     values
         .iter()
+        // PHP's own built-in default: the line changes nothing (PHP uses the
+        // same value without it) and every stock php.ini carries it.
+        .filter(|(key, value)| !(key.as_str() == "soap.wsdl_cache_dir" && value.as_str() == "/tmp"))
         .filter_map(|(key, value)| {
             setting_reaches_outside(&inside, &relative_to, key, value)
                 .map(|why| format!("php.ini {key} {why} ({value})"))
@@ -959,6 +966,50 @@ impl ApacheControl for ServiceApache {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Qualification against a real install, which fixtures can't stand in
+    /// for: a test instance made from the install named by
+    /// `XAMPP_TOOLBOX_TEST_REAL_XAMPP_ROOT` (read only; its `apache` and
+    /// `php` folders are copied to a temporary folder, nothing is started)
+    /// must pass its own isolation check. A stock install must never be
+    /// refused a test instance.
+    #[test]
+    #[ignore = "needs XAMPP_TOOLBOX_TEST_REAL_XAMPP_ROOT (a real install, read only); copies apache and php"]
+    fn a_test_instance_can_be_made_from_a_real_install() {
+        let real = PathBuf::from(
+            std::env::var_os("XAMPP_TOOLBOX_TEST_REAL_XAMPP_ROOT")
+                .expect("set XAMPP_TOOLBOX_TEST_REAL_XAMPP_ROOT to a real XAMPP folder"),
+        );
+        let base = std::env::temp_dir().join(format!("xampp-instance-real-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir_all(&base).unwrap();
+        let outcome = create(&real, &base.join("instance"), 8091, Some(8491));
+        let _ = std::fs::remove_dir_all(&base);
+        if let Err(e) = outcome {
+            panic!("{e}");
+        }
+    }
+
+    /// What every stock XAMPP carries must not refuse a test stack: the
+    /// Tomcat connector include is switched off in the copy, and
+    /// `soap.wsdl_cache_dir="/tmp"` is PHP's own built-in default.
+    #[test]
+    fn stock_xampp_settings_never_refuse_a_test_stack() {
+        let stock = "Listen 80\n<IfModule mod_proxy_ajp.c>\nInclude \"conf/extra/httpd-ajp.conf\"\n</IfModule>\n";
+        let isolated = isolate_httpd_conf(stock, 8081, false);
+        assert!(
+            isolated.contains("# test instance: Include \"conf/extra/httpd-ajp.conf\""),
+            "{isolated}"
+        );
+        assert!(!isolated.lines().any(|l| l.starts_with("Include")), "{isolated}");
+
+        let dest = Path::new(r"C:\work\instance");
+        assert!(php_ini_problems("[soap]\nsoap.wsdl_cache_dir=\"/tmp\"\n", dest).is_empty());
+        // Only the built-in default is let through; a chosen folder elsewhere isn't.
+        let elsewhere = php_ini_problems("[soap]\nsoap.wsdl_cache_dir=\"D:/live/cache\"\n", dest).join("\n");
+        assert!(elsewhere.contains("soap.wsdl_cache_dir reaches outside"), "{elsewhere}");
+        let no_drive = php_ini_problems("[soap]\nsoap.wsdl_cache_dir=\"/var/cache\"\n", dest).join("\n");
+        assert!(no_drive.contains("no drive letter"), "{no_drive}");
+    }
 
     #[test]
     fn an_undecodable_config_cannot_produce_a_usable_test_instance() {

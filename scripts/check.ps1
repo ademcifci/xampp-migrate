@@ -9,6 +9,12 @@ param(
     [switch]$IncludeUiSmoke,
     [switch]$SkipAudit,
     [string]$RealStackVendorRoot = "",
+    # Optional real XAMPP folder, read only: its own config files are put
+    # through the isolation checks and the carry-forward parser. Fixtures
+    # can't stand in for a real install's files (1.0.5 to 1.0.8 refused every
+    # stock install its test stack). Never the gate's default: an install
+    # with a genuine finding fails it.
+    [string]$RealInstallRoot = "",
     # Optional PHP CLI: uses -n and fake mysqli, no database or XAMPP config.
     [string]$ProtocolPhp = ""
 )
@@ -52,6 +58,16 @@ if ($ProtocolPhp) {
 
 if ($IncludeUiSmoke) {
     Step "UI smoke test (Playwright)" { npm.cmd run test:ui }
+}
+
+if ($RealInstallRoot) {
+    $previousRealInstall = $env:XAMPP_TOOLBOX_TEST_REAL_XAMPP_ROOT
+    try {
+        $env:XAMPP_TOOLBOX_TEST_REAL_XAMPP_ROOT = (Resolve-Path -LiteralPath $RealInstallRoot).Path
+        Step "Real install's own configs (read only)" { cargo test --lib -- --ignored real_install }
+    } finally {
+        $env:XAMPP_TOOLBOX_TEST_REAL_XAMPP_ROOT = $previousRealInstall
+    }
 }
 
 if ($RealStackVendorRoot) {

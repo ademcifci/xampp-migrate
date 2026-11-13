@@ -1,6 +1,18 @@
 # Pick-up notes: PHP-only update, Local HTTPS, Local domains
 
-## Pickup 2026-11-13 (latest): 1.0.8, the data-folder checks read the mysql client's escaped output
+## Pickup 2026-11-14 (latest): 1.0.9, stock XAMPP no longer refused its test stack; real-install checks
+
+On the VM 1.0.8 stopped at "Set up the isolated test stack": `httpd-ajp.conf` `ProxyPass` (stock XAMPP's Tomcat connector, included by the stock `httpd.conf`) and `soap.wsdl_cache_dir="/tmp"` (in every stock `php.ini`, and PHP's built-in default). Both came from the audit's isolation fixes (A2-01, A3-02), whose tests used hand-written fixtures, so 1.0.5 to 1.0.8 refused every stock install, in the full upgrade and in the PHP-only test instance. Reproduced locally before the VM report by running the checks on a copy of a real install's config files.
+
+- `isolate::patch_httpd_conf` comments out the `httpd-ajp.conf` include for the test stack (`AJP_INCLUDE_DISABLED_NOTE`); `production_config::to_production_config` puts it back and `production_config_problems` refuses a preview that still has the note. `test_instance::isolate_httpd_conf` comments it out in the PHP-only copy.
+- `php_ini_problems` no longer reports `soap.wsdl_cache_dir` when it is exactly `/tmp` (the line changes nothing); any other value outside the copy is still reported.
+- **New, optional:** `scripts\check.ps1 -RealInstallRoot <folder>` runs three ignored tests (`real_install` in their names) that read a real install's own config files: the full-upgrade isolation check after the isolate transforms, making a PHP-only test instance, and the carry-forward Apache parser plus a self-compare. Read only; the PHP-only one copies `apache` and `php` to a temp folder. Run it before every release build on a machine that has an install.
+- On this machine's `D:\xampp` the first two report one genuine finding: `apache\conf\extra\httpd-autoindex.conf` aliases `/icons/` to `D:/xampp-upgrade/staged/xampp-8.2.12/xampp/apache/icons/`, a folder that no longer exists (left by an old Toolbox upgrade). The PHP-only test instance is rightly refused until that line points at `D:/xampp/apache/icons/`. Not changed: `D:\xampp` is off limits.
+- Also reviewed against real files or output with no change needed: the lock's program-name check (the MSI installs `xampp-toolbox-gui.exe`), the data-format gate (the VM's report shows no differences in those options), UTF-8 readability of real config files, site discovery through `Include`s, the stage marker.
+
+**Lesson (third time):** any check that reads a real install's files or a real tool's output needs a test fed by the real thing. 1.0.5 to 1.0.8 artifacts are superseded.
+
+## Pickup 2026-11-13: 1.0.8, the data-folder checks read the mysql client's escaped output
 
 On the VM the backup step (Export databases to SQL) refused with "the database server ... serves C:\\xampp\\mysql\\data\\, not this install's data folder" (the client showed every backslash doubled). The mysql client's batch output doubles every backslash, so the server's own folder never matched. Introduced by the audit fix that confirms which server answers before a dump (A2-xx, 1.0.5) and also present in the repair-target check and the recovery-copy check, so 1.0.5 to 1.0.7 cannot back up on any Windows install. Fixed in all three: the queries pass `--raw` (confirmed present in the 10.4 client's help), and `mariadb_update::switch::datadir_key` makes the comparison ignore slash style, case, a trailing separator and doubled backslashes. Tests assert the escaped spelling of the VM's folder matches and a sibling install's still doesn't. **Lesson:** tests for those checks fed the unescaped spelling; anything that parses mysql.exe output needs a test with the client's real output shape. 1.0.5 to 1.0.7 artifacts are superseded.
 

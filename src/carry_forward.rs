@@ -1854,6 +1854,38 @@ mod tests {
         std::fs::remove_dir_all(base).unwrap();
     }
 
+    /// Qualification against a real install (read only), which fixtures
+    /// can't stand in for: every Apache config file it has must be readable
+    /// by construct, or its settings would all be "can't be compared".
+    /// Compared with itself, an install drops nothing.
+    #[test]
+    #[ignore = "needs XAMPP_TOOLBOX_TEST_REAL_XAMPP_ROOT (a real install, read only)"]
+    fn a_real_installs_apache_files_are_read_by_construct() {
+        let real = PathBuf::from(
+            std::env::var_os("XAMPP_TOOLBOX_TEST_REAL_XAMPP_ROOT")
+                .expect("set XAMPP_TOOLBOX_TEST_REAL_XAMPP_ROOT to a real XAMPP folder"),
+        );
+        let normalize = |t: &str| crate::config_diff::normalize_roots(t, &real);
+        let mut failed = Vec::new();
+        let mut read = 0;
+        for entry in walkdir::WalkDir::new(real.join("apache").join("conf")) {
+            let entry = entry.unwrap();
+            let is_conf = entry.path().extension().is_some_and(|e| e.eq_ignore_ascii_case("conf"));
+            if !entry.file_type().is_file() || !is_conf {
+                continue;
+            }
+            let text = std::fs::read_to_string(entry.path()).unwrap();
+            read += 1;
+            if let Err(why) = parse_apache(&text, &normalize) {
+                failed.push(format!("{}: {why}", entry.path().display()));
+            }
+        }
+        assert!(read > 5, "only {read} config file(s) found");
+        assert!(failed.is_empty(), "{}", failed.join("\n"));
+        let unsettled: Vec<String> = plan(&real, &real).unwrap().into_iter().map(|c| c.title).collect();
+        assert!(unsettled.is_empty(), "{unsettled:#?}");
+    }
+
     #[test]
     fn a_carried_file_or_folder_that_changes_afterwards_in_production_is_noticed() {
         let (base, prod, preview) = fixture(false);

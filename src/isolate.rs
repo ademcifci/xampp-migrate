@@ -12,6 +12,10 @@ use crate::stage::staged_xampp_root;
 /// `production_config` matches to re-enable them.
 pub(crate) const SSL_INCLUDE_DISABLED_NOTE: &str = "(disabled for isolated HTTP testing)";
 pub(crate) const VHOSTS_INCLUDE_DISABLED_NOTE: &str = "(review first)";
+/// Stock XAMPP includes `httpd-ajp.conf`, which hands `/examples` to a Tomcat
+/// on port 8009. The test stack must not hand requests to another server, so
+/// the include is switched off while testing and put back for production.
+pub(crate) const AJP_INCLUDE_DISABLED_NOTE: &str = "(disabled for isolated testing: no proxying)";
 pub(crate) const PHPMYADMIN_CONFIG: &str = "phpMyAdmin\\config.inc.php";
 pub(crate) const PHPMYADMIN_ISOLATED_NOTE: &str = "xampp-toolbox isolated phpMyAdmin";
 
@@ -404,6 +408,8 @@ pub(crate) fn patch_httpd_conf(path: &Path, stage: &Path) -> Result<()> {
     let server_name = Regex::new(r"(?m)^\s*ServerName\s+localhost:80\s*$").unwrap();
     let ssl_inc = Regex::new(r"(?m)^\s*Include\s+conf/extra/httpd-ssl\.conf\s*$").unwrap();
     let vhost_inc = Regex::new(r"(?m)^\s*Include\s+conf/extra/httpd-vhosts\.conf\s*$").unwrap();
+    let ajp_inc =
+        Regex::new(r#"(?m)^[ \t]*Include[ \t]+"?conf/extra/httpd-ajp\.conf"?[ \t]*(\r?)$"#).unwrap();
 
     out = srv
         .replace_all(&out, format!("Define SRVROOT \"{}\"", apache_root))
@@ -427,6 +433,13 @@ pub(crate) fn patch_httpd_conf(path: &Path, stage: &Path) -> Result<()> {
         .replace_all(
             &out,
             format!("# Include conf/extra/httpd-vhosts.conf  {VHOSTS_INCLUDE_DISABLED_NOTE}"),
+        )
+        .to_string();
+
+    out = ajp_inc
+        .replace_all(
+            &out,
+            format!("# Include \"conf/extra/httpd-ajp.conf\"  {AJP_INCLUDE_DISABLED_NOTE}${{1}}"),
         )
         .to_string();
 
@@ -719,6 +732,51 @@ $cfg['Servers'][2] = $cfg['Servers'][1];
     #[test]
     fn errors_when_mysqld_section_missing() {
         assert!(patch_my_ini_text("port=3306\r\n").is_err());
+    }
+
+    /// Qualification against a real install's own config files, which the
+    /// hand-written fixtures can't stand in for. Reads the install named by
+    /// `XAMPP_TOOLBOX_TEST_REAL_XAMPP_ROOT` (its `apache\conf`, `php.ini`
+    /// and `my.ini` are copied; nothing in it is written), puts the copy
+    /// through the transforms `run_isolate` applies, and expects the
+    /// isolation check to find nothing: a stock install must never be
+    /// refused its own test stack.
+    #[test]
+    #[ignore = "needs XAMPP_TOOLBOX_TEST_REAL_XAMPP_ROOT (a real install, read only)"]
+    fn a_real_installs_own_configs_pass_the_isolation_check_once_isolated() {
+        let real = PathBuf::from(
+            std::env::var_os("XAMPP_TOOLBOX_TEST_REAL_XAMPP_ROOT")
+                .expect("set XAMPP_TOOLBOX_TEST_REAL_XAMPP_ROOT to a real XAMPP folder"),
+        );
+        let base = std::env::temp_dir().join(format!("xampp-iso-real-{:016x}", rand::random::<u64>()));
+        let stage = base.join("staged").join("xampp-9.9.9").join("xampp");
+        let conf = real.join("apache").join("conf");
+        for entry in walkdir::WalkDir::new(&conf) {
+            let entry = entry.unwrap();
+            if entry.file_type().is_file() {
+                let to = stage.join("apache").join("conf").join(entry.path().strip_prefix(&conf).unwrap());
+                std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+                std::fs::copy(entry.path(), &to).unwrap();
+            }
+        }
+        for rel in ["php\\php.ini", "mysql\\bin\\my.ini"] {
+            let to = stage.join(rel);
+            std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+            std::fs::copy(real.join(rel), &to).unwrap();
+        }
+
+        overlay_production_apache_php_configs(&stage, &real).unwrap();
+        for rel in CONFIG_FILES {
+            let path = stage.join(rel);
+            if path.is_file() {
+                rewrite_xampp_paths(&path, &real, &stage).unwrap();
+            }
+        }
+        patch_httpd_conf(&stage.join("apache\\conf\\httpd.conf"), &stage).unwrap();
+
+        let problems = stage_isolation_problems(&stage);
+        let _ = std::fs::remove_dir_all(&base);
+        assert!(problems.is_empty(), "{}", problems.join("\n"));
     }
 
     /// A staged tree whose overlaid production configs reach a live folder:
