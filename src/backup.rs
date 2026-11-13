@@ -345,8 +345,8 @@ fn cancelled_io() -> std::io::Error {
 /// Two spellings of the same data folder (slash style, case, a trailing
 /// separator) are the same folder.
 fn same_datadir(reported: &str, expected: &str) -> bool {
-    let clean = |s: &str| s.trim().replace('/', "\\").trim_end_matches('\\').to_ascii_lowercase();
-    !reported.trim().is_empty() && clean(reported) == clean(expected)
+    use crate::mariadb_update::switch::datadir_key;
+    !reported.trim().is_empty() && datadir_key(reported) == datadir_key(expected)
 }
 
 /// Asks the server that answers at the install's own endpoint which data
@@ -369,7 +369,7 @@ fn require_server_is_the_installs(
         "mysql.exe",
         &endpoint,
         password,
-        &["-N", "-B", "-e", "SELECT @@datadir"],
+        &["-N", "-B", "--raw", "-e", "SELECT @@datadir"],
     )
     .map_err(|e| {
         std::io::Error::other(format!(
@@ -1241,6 +1241,16 @@ mod tests {
         assert!(!same_datadir(r"E:\xampp-copy\mysql\data\", install), "a sibling install's");
         assert!(!same_datadir(r"D:\xampp\mysql\data-old\", install));
         assert!(!same_datadir("", install), "an unreadable reply is never a match");
+        // The mysql client's batch output doubles every backslash.
+        assert!(same_datadir(r"D:\\xampp\\mysql\\data\\", install), "escaped batch output");
+        assert!(
+            same_datadir(r"C:\\xampp\\mysql\\data\\", "C:/xampp/mysql/data"),
+            "the case seen on the VM"
+        );
+        assert!(
+            !same_datadir(r"E:\\xampp-copy\\mysql\\data\\", install),
+            "escaping doesn't make a sibling install match"
+        );
     }
 
     #[test]

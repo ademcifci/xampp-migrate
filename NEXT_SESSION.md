@@ -1,6 +1,10 @@
 # Pick-up notes: PHP-only update, Local HTTPS, Local domains
 
-## Pickup 2026-11-13 (latest): 1.0.7, a run prepared by 1.0.4 can't be rebuilt, so say "start over"
+## Pickup 2026-11-13 (latest): 1.0.8, the data-folder checks read the mysql client's escaped output
+
+On the VM the backup step (Export databases to SQL) refused with "the database server ... serves C:\\xampp\\mysql\\data\\, not this install's data folder" (the client showed every backslash doubled). The mysql client's batch output doubles every backslash, so the server's own folder never matched. Introduced by the audit fix that confirms which server answers before a dump (A2-xx, 1.0.5) and also present in the repair-target check and the recovery-copy check, so 1.0.5 to 1.0.7 cannot back up on any Windows install. Fixed in all three: the queries pass `--raw` (confirmed present in the 10.4 client's help), and `mariadb_update::switch::datadir_key` makes the comparison ignore slash style, case, a trailing separator and doubled backslashes. Tests assert the escaped spelling of the VM's folder matches and a sibling install's still doesn't. **Lesson:** tests for those checks fed the unescaped spelling; anything that parses mysql.exe output needs a test with the client's real output shape. 1.0.5 to 1.0.7 artifacts are superseded.
+
+## Pickup 2026-11-13: 1.0.7, a run prepared by 1.0.4 can't be rebuilt, so say "start over"
 
 On the VM the 1.0.6 "Rebuild the new install" button failed: Assembly preview refused the staged tree because it has no `stage-complete.json` (that marker arrived in 1.0.5; 1.0.4 staged without it). `carry_forward::current_view` now returns `needs_restart` instead of `needs_rebuild` when the staged tree isn't a finished stage; the Ready page explains it and offers **Start over** (locations page, inputs kept, backup reused), Next stays closed. Smoke test `testCarryRestartForOutdatedStage`. **Rule going forward:** a run prepared by an older build isn't resumable across releases that add new markers or checks; start a new preparation after installing a new version. 1.0.5 and 1.0.6 artifacts are superseded.
 

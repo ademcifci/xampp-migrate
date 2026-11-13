@@ -257,6 +257,20 @@ pub(crate) fn sql(root: &Path, exe: &str, password: Option<&str>, args: &[&str])
     prepare::run(&mut command)
 }
 
+/// A data folder as a comparison key: slash style, case, a trailing
+/// separator and doubled backslashes don't matter. The mysql client's batch
+/// output escapes every backslash, so a reply read without `--raw` must
+/// still equal the same folder spelled normally.
+pub(crate) fn datadir_key(path: &str) -> String {
+    let single = "\\"; // one backslash
+    let double = "\\\\"; // two backslashes
+    let mut text = path.trim().replace('/', single);
+    while text.contains(double) {
+        text = text.replace(double, single);
+    }
+    text.trim_end_matches('\\').to_ascii_lowercase()
+}
+
 /// [`sql`] against one explicit server; no option file picks where it goes.
 pub(crate) fn sql_at(
     root: &Path,

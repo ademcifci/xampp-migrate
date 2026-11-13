@@ -178,9 +178,7 @@ pub(crate) struct TargetEvidence {
 }
 
 fn clean_dir(s: &str) -> String {
-    s.replace('/', "\\")
-        .trim_end_matches('\\')
-        .to_ascii_lowercase()
+    crate::mariadb_update::switch::datadir_key(s)
 }
 
 /// Decides from the evidence alone. Positive evidence of another server
@@ -267,7 +265,7 @@ pub(crate) fn check_repair_target(
         "mysql.exe",
         &endpoint,
         password,
-        &["-N", "-B", "-e", "SELECT @@datadir, @@port"],
+        &["-N", "-B", "--raw", "-e", "SELECT @@datadir, @@port"],
     )
     .map_err(|e| e.to_string())
     .and_then(|out| {
@@ -614,6 +612,20 @@ mod tests {
     fn the_selected_servers_own_listener_and_data_folder_verify() {
         let e = evidence(Ok(vec![(10, Some(OWN_EXE))]), Ok((r"d:/audit-A/xampp/mysql/data/", 3306)));
         assert_eq!(judge(&e), TargetIdentity::Verified);
+    }
+
+    /// The mysql client's batch output doubles every backslash; a server
+    /// reporting its own folder that way is still the selected server.
+    #[test]
+    fn a_data_folder_reported_with_escaped_backslashes_still_verifies() {
+        let escaped = r"D:\\audit-A\\xampp\\mysql\\data\\";
+        let e = evidence(Ok(vec![(10, Some(OWN_EXE))]), Ok((escaped, 3306)));
+        assert_eq!(judge(&e), TargetIdentity::Verified);
+        let other = evidence(
+            Ok(vec![(10, Some(OWN_EXE))]),
+            Ok((r"E:\\audit-B\\xampp\\mysql\\data\\", 3306)),
+        );
+        assert!(matches!(judge(&other), TargetIdentity::Mismatch(_)));
     }
 
     /// A is stopped, B listens on the same port with the same credentials and

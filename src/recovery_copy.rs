@@ -236,7 +236,7 @@ fn copy_sql(work: &Path, source: &Source, password: Option<&str>, args: &[&str])
 /// The server on the recorded port must be serving the copy's own data
 /// folder. Checked before anything that reads or stops it.
 fn confirm_copy_server(work: &Path, source: &Source, password: Option<&str>) -> Result<()> {
-    let reported = copy_sql(work, source, password, &["-N", "-e", "SELECT @@datadir"])?;
+    let reported = copy_sql(work, source, password, &["-N", "--raw", "-e", "SELECT @@datadir"])?;
     let expected = root(work).join("mysql").join("data");
     if !same_datadir(reported.trim(), &expected) {
         return Err(MigrateError::GateBlocked(format!(
@@ -250,12 +250,8 @@ fn confirm_copy_server(work: &Path, source: &Source, password: Option<&str>) -> 
 }
 
 fn same_datadir(reported: &str, expected: &Path) -> bool {
-    let clean = |s: &str| {
-        s.replace('/', "\\")
-            .trim_end_matches('\\')
-            .to_ascii_lowercase()
-    };
-    !reported.is_empty() && clean(reported) == clean(&expected.to_string_lossy())
+    use crate::mariadb_update::switch::datadir_key;
+    !reported.is_empty() && datadir_key(reported) == datadir_key(&expected.to_string_lossy())
 }
 
 /// Copies the moved-aside `mysql` folder (first time only), starts it and
@@ -1202,6 +1198,8 @@ mod tests {
             expected
         ));
         assert!(!same_datadir("", expected));
+        // The mysql client's batch output doubles every backslash.
+        assert!(same_datadir(r"C:\\work\\recovery-copy\\mysql\\data\\", expected));
     }
 
     fn fake_source(base: &Path) -> PathBuf {
