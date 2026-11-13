@@ -504,8 +504,8 @@ fn host_name_only(server_name: &str) -> String {
 
 fn vhost_server_names(production_root: &Path) -> Vec<String> {
     let mut names = Vec::new();
-    for rel in apache_config_files_to_scan(production_root) {
-        let text = std::fs::read_to_string(production_root.join(rel)).unwrap_or_default();
+    for file in apache_config_files_to_scan(production_root) {
+        let text = std::fs::read_to_string(&file).unwrap_or_default();
         names.extend(parse_server_names(&text));
     }
     names.sort();
@@ -514,24 +514,102 @@ fn vhost_server_names(production_root: &Path) -> Vec<String> {
         .into_iter()
         .filter(|n| {
             let h = host_name_only(n).to_lowercase();
-            !h.is_empty() && h != "localhost" && !h.starts_with("localhost:")
+            // The `example.com` names XAMPP's own SSL and vhost samples use
+            // aren't sites.
+            !h.is_empty()
+                && h != "localhost"
+                && !h.starts_with("localhost:")
+                && !crate::local_https::apache_conf::is_placeholder(&h)
         })
         .collect()
 }
 
-fn apache_config_files_to_scan(production_root: &Path) -> Vec<&'static str> {
-    let mut files = vec![
-        "apache\\conf\\httpd.conf",
-        "apache\\conf\\extra\\httpd-vhosts.conf",
-    ];
-    let main = std::fs::read_to_string(production_root.join("apache\\conf\\httpd.conf"))
-        .unwrap_or_default();
-    if main.contains("httpd-vhosts.conf")
-        && !files.contains(&"apache\\conf\\extra\\httpd-vhosts.conf")
-    {
-        files.push("apache\\conf\\extra\\httpd-vhosts.conf");
+/// The most files followed from `httpd.conf`'s `Include`s: a loop or a
+/// huge folder must not stall the health baseline.
+const MAX_SCANNED_CONFIGS: usize = 200;
+
+/// `httpd.conf`, every file it includes (`Include`/`IncludeOptional`,
+/// wildcards and folders too, followed through the included files), and
+/// `httpd-vhosts.conf`. Sites defined in a conf of the operator's own, such
+/// as `extra/httpd-mysites.conf`, are then probed like any other.
+fn apache_config_files_to_scan(production_root: &Path) -> Vec<PathBuf> {
+    let apache = production_root.join("apache");
+    let srvroot = apache.to_string_lossy().replace('\\', "/");
+    let mut queue = vec![apache.join("conf").join("httpd.conf")];
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    while let Some(file) = queue.pop() {
+        if out.len() >= MAX_SCANNED_CONFIGS || !seen.insert(file.clone()) {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(&file) else {
+            continue;
+        };
+        out.push(file.clone());
+        for line in text.lines() {
+            let line = line.trim();
+            if line.starts_with('#') {
+                continue;
+            }
+            let Some((directive, args)) = line.split_once(char::is_whitespace) else {
+                continue;
+            };
+            if !["include", "includeoptional"].contains(&directive.to_ascii_lowercase().as_str()) {
+                continue;
+            }
+            let arg = args
+                .trim()
+                .trim_matches('"')
+                .replace("${SRVROOT}", &srvroot)
+                .replace('/', "\\");
+            let target = if Path::new(&arg).is_absolute() {
+                PathBuf::from(&arg)
+            } else {
+                apache.join(&arg)
+            };
+            queue.extend(expand_include(&target));
+        }
     }
-    files
+    let vhosts = apache.join("conf").join("extra").join("httpd-vhosts.conf");
+    if !seen.contains(&vhosts) && vhosts.is_file() {
+        out.push(vhosts);
+    }
+    out
+}
+
+/// The files an `Include` argument names: the file, the files a `*`/`?`
+/// pattern matches, or every file under a folder.
+fn expand_include(target: &Path) -> Vec<PathBuf> {
+    let name = target
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let mut found = Vec::new();
+    if name.contains(['*', '?']) {
+        let Some(parent) = target.parent() else {
+            return found;
+        };
+        if let Ok(entries) = std::fs::read_dir(parent) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if crate::php_update::test_instance::wildcard_match(
+                    &name,
+                    &entry.file_name().to_string_lossy(),
+                ) {
+                    found.extend(expand_include(&path));
+                }
+            }
+        }
+    } else if target.is_dir() {
+        for entry in walkdir::WalkDir::new(target).into_iter().flatten() {
+            if entry.file_type().is_file() {
+                found.push(entry.into_path());
+            }
+        }
+    } else if target.is_file() {
+        found.push(target.to_path_buf());
+    }
+    found
 }
 
 fn parse_server_names(text: &str) -> Vec<String> {
@@ -1367,5 +1445,47 @@ mod tests {
             "http://127.0.0.1:{port}/"
         ))]);
         assert_eq!(probes[0].status, Some(302));
+    }
+
+    #[test]
+    fn sites_in_an_included_conf_of_the_operators_own_are_probed() {
+        let root = std::env::temp_dir().join(format!("xampp-health-includes-{:016x}", rand::random::<u64>()));
+        let conf = root.join("apache").join("conf");
+        std::fs::create_dir_all(conf.join("extra")).unwrap();
+        std::fs::create_dir_all(conf.join("sites.d")).unwrap();
+        std::fs::write(
+            conf.join("httpd.conf"),
+            "ServerName localhost:80\nInclude conf/extra/httpd-mysites.conf\nIncludeOptional \"conf/sites.d/*.conf\"\n\
+             Include conf/extra/httpd-ssl.conf\n#Include conf/extra/commented.conf\n",
+        )
+        .unwrap();
+        std::fs::write(
+            conf.join("extra/httpd-mysites.conf"),
+            "<VirtualHost *:80>\nServerName shop.test\nServerAlias www.shop.test\n</VirtualHost>\nInclude conf/extra/nested.conf\n",
+        )
+        .unwrap();
+        std::fs::write(conf.join("extra/nested.conf"), "ServerName nested.test\n").unwrap();
+        std::fs::write(conf.join("sites.d/a.conf"), "ServerName blog.test:8080\n").unwrap();
+        std::fs::write(conf.join("sites.d/a.txt"), "ServerName ignored.test\n").unwrap();
+        std::fs::write(conf.join("extra/httpd-ssl.conf"), "ServerName www.example.com:443\n").unwrap();
+        std::fs::write(conf.join("extra/commented.conf"), "ServerName commented.test\n").unwrap();
+        let names = vhost_server_names(&root);
+        assert_eq!(
+            names,
+            ["blog.test:8080", "nested.test", "shop.test", "www.shop.test"],
+            "{names:?}"
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn an_include_loop_is_followed_once() {
+        let root = std::env::temp_dir().join(format!("xampp-health-loop-{:016x}", rand::random::<u64>()));
+        let conf = root.join("apache").join("conf");
+        std::fs::create_dir_all(&conf).unwrap();
+        std::fs::write(conf.join("httpd.conf"), "Include conf/a.conf\n").unwrap();
+        std::fs::write(conf.join("a.conf"), "ServerName a.test\nInclude conf/httpd.conf\n").unwrap();
+        assert_eq!(vhost_server_names(&root), ["a.test"]);
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

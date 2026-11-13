@@ -31,6 +31,33 @@ try {
     if ([System.IO.File]::ReadAllText($published) -ne 'old executable fixture') { throw 'Published executable differs from the build' }
     if ((Get-Location).Path -ne $originalLocation) { throw 'Working directory was not restored after a build' }
     Write-Host 'Packaging regression passed: build failure propagated, stale executable not copied, default release folder used, location restored.'
+
+    # Build provenance (audit 2026-11-12, A6-02): the release records its commit
+    # and refuses a dirty tree.
+    . (Join-Path $PSScriptRoot '..\scripts\release-guards.ps1')
+    $repo = Join-Path $fixturePath 'repo'
+    New-Item -ItemType Directory -Path $repo -Force | Out-Null
+    & git -C $repo init -q
+    [System.IO.File]::WriteAllText((Join-Path $repo 'a.txt'), 'one')
+    & git -C $repo add a.txt
+    & git -C $repo -c user.name=fixture -c user.email=fixture@example.invalid commit -q -m fixture
+    $clean = Get-BuildProvenance $repo
+    if ($clean.dirty) { throw 'A freshly committed tree was reported dirty' }
+    if ($clean.commit -notmatch '^[0-9a-f]{40}$') { throw "Commit not recorded: $($clean.commit)" }
+    Assert-CleanTree $clean
+    [System.IO.File]::WriteAllText((Join-Path $repo 'b.txt'), 'untracked')
+    $dirty = Get-BuildProvenance $repo
+    if (-not $dirty.dirty) { throw 'An untracked file was not reported as a dirty tree' }
+    $refused = $false
+    try { Assert-CleanTree $dirty } catch { $refused = $_.Exception.Message -like '*uncommitted changes*' }
+    if (-not $refused) { throw 'A dirty tree was not refused' }
+    Assert-CleanTree $dirty -AllowDirty -WarningAction SilentlyContinue
+    $notRepo = Join-Path $fixturePath 'not-a-repo'
+    New-Item -ItemType Directory -Path $notRepo -Force | Out-Null
+    $failed = $false
+    try { Get-BuildProvenance $notRepo | Out-Null } catch { $failed = $true }
+    if (-not $failed) { throw 'A folder with no git commit was accepted as a build source' }
+    Write-Host 'Build provenance regression passed: commit recorded, dirty tree refused, -AllowDirty explicit.'
 } finally {
     Set-Location -LiteralPath $originalLocation
     # Resolved target was checked above and belongs solely to this test.

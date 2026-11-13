@@ -6,7 +6,10 @@
 # bundle the same binary (avoid building via a separate CARGO_TARGET_DIR).
 param(
     [string]$OutDir = (Join-Path $PSScriptRoot "..\release"),
-    [switch]$SkipTests
+    [switch]$SkipTests,
+    # For a local experiment only: a build from uncommitted changes can't be
+    # rebuilt from a commit, so it must never be shipped.
+    [switch]$AllowDirty
 )
 
 $ErrorActionPreference = "Stop"
@@ -16,6 +19,9 @@ if ($root.Path -match '\.claude[\\/]worktrees[\\/]') {
         "Run this from the main repo checkout so target\ and release\ match the " +
         "copy that gets published. See CLAUDE.md."
 }
+. (Join-Path $PSScriptRoot "release-guards.ps1")
+$provenance = Get-BuildProvenance $root.Path
+Assert-CleanTree $provenance -AllowDirty:$AllowDirty
 $target = Join-Path $root "target"
 $env:CARGO_TARGET_DIR = $target
 $hashesFile = Join-Path $root "release-hashes.json"
@@ -91,6 +97,8 @@ try {
 
     $payload = [ordered]@{
         version       = $ver
+        commit        = $provenance.commit
+        dirty         = $provenance.dirty
         generated_utc = [DateTime]::UtcNow.ToString("o")
         artifacts     = $artifacts
     }

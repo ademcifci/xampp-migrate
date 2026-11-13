@@ -51,3 +51,14 @@ The app asks for the XAMPP folder typed exactly (as for the PHP switch); the CLI
 - **On the VM:** apply and remove for real (Apache service, Trusted Root with Windows' dialog, a browser showing the padlock), "every account" as administrator, and Firefox.
 - Renewal reminder: the mode shows the expiry; the mode chooser could warn when it's close.
 - Other config files with HTTPS hosts (only `httpd-ssl.conf` and `httpd-vhosts.conf` are read).
+
+## 8. Accounts (audit 2026-11-12, A4-07)
+
+- **Trust status.** "Your Windows account" is the account this process runs as. Elevated with another administrator's
+  password, the app is not the signed-in desktop user, so changes to the account's trusted certificates are refused
+  and the status line says it can't read that account's store (instead of showing a trusted certificate as not
+  trusted). Choose "every account", or start the app as the signed-in account and approve the UAC prompt.
+- **Private key.** `server.key` is readable only by SYSTEM, Administrators and the account that wrote it. Apache must
+  run as LocalSystem (XAMPP's default for its service) or an administrator. A service changed to run as another
+  account fails its start after Local HTTPS is applied; the change is then rolled back and Apache restarted with the
+  previous settings. VM check: apply Local HTTPS with the Apache service under a non-administrator account.

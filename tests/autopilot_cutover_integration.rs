@@ -234,3 +234,92 @@ fn automatic_mode_proceeds_when_only_review_listed_files_differ() {
     let outcome = start_cutover(&f.work, None, &Secrets::default(), false, true).unwrap();
     assert_eq!(outcome, CutoverOutcome::Rehearsed);
 }
+
+/// Records production as Assembly preview would have, after a test changed it,
+/// so the "production changed since the preview" guard isn't what refuses.
+fn record_preview_fingerprint(f: &Fixture) {
+    let fingerprint = xampp_toolbox::config_diff::production_fingerprint(&f.production).unwrap();
+    std::fs::write(
+        f.work
+            .join("cutover-wizard")
+            .join("preview-production-fingerprint.json"),
+        serde_json::to_vec(&fingerprint).unwrap(),
+    )
+    .unwrap();
+}
+
+#[test]
+fn automatic_mode_refuses_an_extra_apache_conf_only_production_has() {
+    let f = prepared("extra-conf");
+    // A conf Apache includes from httpd.conf; the new install has no such file.
+    let conf = f.production.join("apache/conf/extra");
+    std::fs::create_dir_all(&conf).unwrap();
+    // The new install has Apache too, just not this file or the Include.
+    let preview_conf = f.work.join("cutover-wizard/promotion-preview/9.9.9/apache/conf");
+    std::fs::create_dir_all(&preview_conf).unwrap();
+    std::fs::write(preview_conf.join("httpd.conf"), "Listen 80
+").unwrap();
+    std::fs::write(
+        f.production.join("apache/conf/httpd.conf"),
+        "Include conf/extra/httpd-mysites.conf\n",
+    )
+    .unwrap();
+    std::fs::write(conf.join("httpd-mysites.conf"), "<VirtualHost *:80>\nServerName shop.test\n</VirtualHost>\n").unwrap();
+    record_preview_fingerprint(&f);
+    xampp_toolbox::cutover_wizard::refresh_config_differences(&load_session(&f.work).unwrap()).unwrap();
+    let error = start_cutover(&f.work, None, &Secrets::default(), false, true)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("httpd-mysites.conf")
+            && error.contains("Advanced mode")
+            && error.contains("Nothing was stopped"),
+        "{error}"
+    );
+}
+
+#[test]
+fn automatic_mode_refuses_settings_in_production_php_ini_the_new_install_would_drop() {
+    let f = prepared("php-ini");
+    let preview = f.work.join("cutover-wizard/promotion-preview/9.9.9");
+    for (root, text) in [
+        (&f.production, "[PHP]\nmemory_limit=512M\nextension=intl\n"),
+        (&preview, "[PHP]\nmemory_limit=128M\n"),
+    ] {
+        std::fs::create_dir_all(root.join("php")).unwrap();
+        std::fs::write(root.join("php/php.ini"), text).unwrap();
+    }
+    record_preview_fingerprint(&f);
+    xampp_toolbox::cutover_wizard::refresh_config_differences(&load_session(&f.work).unwrap()).unwrap();
+    let error = start_cutover(&f.work, None, &Secrets::default(), false, true)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("settings in your current config files")
+            && error.contains("php.ini")
+            && error.contains("Nothing was stopped"),
+        "{error}"
+    );
+}
+
+#[test]
+fn automatic_mode_refuses_data_format_settings_the_new_my_ini_would_change() {
+    let f = prepared("data-format");
+    let preview = f.work.join("cutover-wizard/promotion-preview/9.9.9");
+    for (root, text) in [
+        (&f.production, "[mysqld]\ninnodb_page_size=32K\n"),
+        (&preview, "[mysqld]\nport=3306\n"),
+    ] {
+        std::fs::create_dir_all(root.join("mysql/bin")).unwrap();
+        std::fs::write(root.join("mysql/bin/my.ini"), text).unwrap();
+    }
+    record_preview_fingerprint(&f);
+    xampp_toolbox::cutover_wizard::refresh_config_differences(&load_session(&f.work).unwrap()).unwrap();
+    let error = start_cutover(&f.work, None, &Secrets::default(), false, true)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("innodb_page_size") && error.contains("Nothing was stopped"),
+        "{error}"
+    );
+}

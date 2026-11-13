@@ -80,6 +80,7 @@ type WizardSession = {
   current_step: string;
   history: { step: string; outcome: string }[];
   health_baseline_weak?: boolean;
+  health_baseline_db_ok?: boolean;
   weak_baseline_acknowledged?: boolean;
   rollback_restart_pending?: boolean;
   production_stop_pending?: boolean;
@@ -660,7 +661,8 @@ async function pinApproveFlags(
 ): Promise<{ proceed: boolean; withoutFeedMd5: boolean }> {
   if (
     !(await confirmApply(
-      `Download XAMPP ${version} and pin its hash so Stage will trust it?`,
+      `Download XAMPP ${version} and pin its hash so Stage will trust it? The hash is computed from this ` +
+        `download, so it only guards later re-downloads; SourceForge's MD5 is a cross-check from the same host.`,
     ))
   ) {
     return { proceed: false, withoutFeedMd5: false };
@@ -1132,9 +1134,15 @@ async function refreshWizardSession() {
     ? "Start production again (abandon this window)"
     : "Rollback production (emergency)";
   const banner = $("weak-baseline-banner");
+  // Sites answered but MariaDB didn't: the same acknowledgement applies.
+  const databaseOnly =
+    !session?.health_baseline_weak &&
+    session?.health_baseline_db_ok === false &&
+    !!session?.history.some((h) => h.step === "capture_health_baseline" && h.outcome === "completed");
   const showWeak =
-    session?.health_baseline_weak && !session?.weak_baseline_acknowledged;
+    (session?.health_baseline_weak || databaseOnly) && !session?.weak_baseline_acknowledged;
   banner.hidden = !showWeak;
+  $("weak-baseline-db-note").hidden = !databaseOnly;
   if (showWeak) {
     try {
       await loadWizardHealthProbes();
@@ -2076,9 +2084,15 @@ function wireActions() {
           "current install has will not be carried over to the new version.",
       );
     } else if (current?.id === "complete") {
+      // Complete accepts the new install: the wizard refuses "Rollback
+      // production" from then on (the automatic upgrade keeps it open until
+      // Finalize instead).
       return confirmApply(
         "Mark the upgrade complete? Do this only after checking your sites on the new version. " +
-          "Rollback stays possible until you finalize and delete the old install.",
+          "This accepts the new install: Rollback production is refused from then on, and anything " +
+          "written since the cutover (posts, orders, uploads) would not come back if you returned to " +
+          "the old install. The old install stays in its folder until you delete it, but going back to " +
+          "it would be a restore by hand.",
       );
     } else if (current?.default_mode === "live") {
       const verb = current.touches_production ? "writes to" : "reads from";

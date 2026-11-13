@@ -41,6 +41,14 @@ const TEST_PATH_DIRECTIVES: &[&str] = &[
     "session.save_path",
     "upload_tmp_dir",
     "sys_temp_dir",
+    // Files a live site may share: a test must not write them, and mail
+    // must go nowhere (the command named here doesn't exist).
+    "sendmail_path",
+    "opcache.file_cache",
+    "xdebug.log",
+    "xdebug.output_dir",
+    "mail.log",
+    "soap.wsdl_cache_dir",
 ];
 
 /// Directives that would run the operator's own code (often a live site's
@@ -710,6 +718,15 @@ pub(crate) fn test_ini(
         ("session.save_path", fwd(&test_dir.join("tmp"))),
         ("upload_tmp_dir", fwd(&test_dir.join("tmp"))),
         ("sys_temp_dir", fwd(&test_dir.join("tmp"))),
+        (
+            "sendmail_path",
+            fwd(&test_dir.join("logs").join("mail-disabled")),
+        ),
+        ("opcache.file_cache", fwd(&test_dir.join("tmp"))),
+        ("xdebug.log", fwd(&test_dir.join("logs").join("xdebug.log"))),
+        ("xdebug.output_dir", fwd(&test_dir.join("tmp"))),
+        ("mail.log", fwd(&test_dir.join("logs").join("mail.log"))),
+        ("soap.wsdl_cache_dir", fwd(&test_dir.join("tmp"))),
     ];
     let block: String = std::iter::once(
         "; xampp-toolbox test settings: paths redirected away from the XAMPP folder".to_string(),

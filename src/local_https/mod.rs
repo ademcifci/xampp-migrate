@@ -331,10 +331,21 @@ fn work_status(work_root: &Path) -> HttpsStatus {
         .filter(|s| !s.removal_pending)
         .and_then(|s| expiry_warning(s.not_after, Utc::now()));
     if let Some(st) = status.state.clone().as_ref() {
-        match st
-            .authority()
-            .and_then(|der| store::contains(st.scope, store::ROOT_STORE, &der))
-        {
+        // "Your account" is whoever this process runs as. Elevated with
+        // another administrator's password that is not the person at the
+        // desktop, so their trusted certificates can't be read here: say so
+        // instead of reporting a trusted certificate as not trusted.
+        let account = if st.scope == TrustScope::CurrentUser {
+            crate::elevation::require_desktop_account(
+                "Reading your Windows account's trusted certificates",
+            )
+        } else {
+            Ok(())
+        };
+        match account.and_then(|()| {
+            st.authority()
+                .and_then(|der| store::contains(st.scope, store::ROOT_STORE, &der))
+        }) {
             Ok(trusted) => status.trusted_now = trusted,
             Err(e) => status.trust_check_error = Some(e.to_string()),
         }
@@ -721,45 +732,6 @@ pub fn carry_into_preview(production: &Path, preview: &Path) -> Result<Vec<Strin
     Ok(carried)
 }
 
-/// After `apply` succeeded but a later step failed, restore files, state, and trust.
-pub fn rollback_after_apply(
-    work_root: &Path,
-    backup: &crate::production_backup::ProductionBackup,
-    previous: Option<HttpsState>,
-    report: &ApplyReport,
-) -> Result<()> {
-    let new_state = load_state(work_root);
-    backup.restore()?;
-    if report.trusted {
-        if let Some(s) = new_state.as_ref() {
-            if let Ok(der) = s.authority() {
-                let _ = store::remove(s.scope, store::ROOT_STORE, &der);
-            }
-        }
-    }
-    match previous {
-        Some(mut prev) => {
-            if report.previous_removed && prev.trusted {
-                // Trusted again only if it passes the trust check and Windows
-                // takes it; otherwise the restored record says it isn't, so
-                // Trust offers it again rather than claiming it.
-                prev.trusted = prev
-                    .authority_to_trust()
-                    .and_then(|der| store::add(prev.scope, store::ROOT_STORE, &der))
-                    .is_ok();
-            }
-            save_state(work_root, &prev)?;
-        }
-        None => {
-            let path = state_path(work_root);
-            if path.is_file() {
-                std::fs::remove_file(path)?;
-            }
-        }
-    }
-    Ok(())
-}
-
 /// The HTTPS virtual hosts that get the certificate, and descriptions of
 /// those left alone. Err if none would use it.
 fn select_vhosts<'a>(
@@ -845,12 +817,18 @@ pub fn plan(xampp_root: Option<&Path>, names: &[String]) -> Result<HttpsPlan> {
 }
 
 pub fn apply(opts: ApplyOptions) -> Result<ApplyReport> {
-    let root = resolve_root(opts.xampp_root)?;
     let work_root = opts.work_root;
+    // The work folder's record names the install it was set up for; another
+    // install must not take it over (and retire its certificate).
+    let root = resolve_install_root(work_root, opts.xampp_root)?;
     crate::safety_io::separate(&root, work_root)?;
     let names = clean_names(&opts.names)?;
     require_local_names(&names)?;
-    let control = crate::php_update::switch::apache_control(&root, opts.allow_production_writes)?;
+    let control = crate::php_update::switch::apache_control_for(
+        &root,
+        opts.allow_production_writes,
+        "Setting up Local HTTPS",
+    )?;
     let _production = crate::safety_io::operation_lock(&root)?;
     let _work = crate::safety_io::operation_lock(work_root)?;
     let hosts_file = crate::local_sites::hosts::system_path();
@@ -1432,8 +1410,10 @@ fn ensure_no_unmarked_certificate_references(
     }
     users.sort();
     Err(MigrateError::GateBlocked(format!(
-        "{} still use the certificate in {} in lines this tool didn't mark. Removing it would stop Apache at its next \
-         restart. Point those lines at another certificate or delete them, then remove again; nothing was changed",
+        "{} still use the certificate in {} in lines this tool didn't mark (a config counts whether or not Apache \
+         loads it right now: a spare copy would break a later restart that includes it). Removing the certificate \
+         would stop Apache at its next restart. Point those lines at another certificate or delete them (or move \
+         the spare config out of apache\\conf), then remove again; nothing was changed",
         users.join(", "),
         certificates.display()
     )))
@@ -1572,7 +1552,11 @@ pub fn remove(
         return finish_pending_removal(work_root);
     }
     let root = resolve_root(xampp_root.or(previous.as_ref().map(|s| s.xampp_root.as_path())))?;
-    let control = crate::php_update::switch::apache_control(&root, allow_production_writes)?;
+    let control = crate::php_update::switch::apache_control_for(
+        &root,
+        allow_production_writes,
+        "Removing Local HTTPS",
+    )?;
     let _production = crate::safety_io::operation_lock(&root)?;
     let _work = crate::safety_io::operation_lock(work_root)?;
     let hosts_file = crate::local_sites::hosts::system_path();
@@ -1703,7 +1687,9 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(
-            refused.contains("my-shop-ssl.conf") && refused.contains("nothing was changed"),
+            refused.contains("my-shop-ssl.conf")
+                && refused.contains("nothing was changed")
+                && refused.contains("whether or not Apache loads it"),
             "{refused}"
         );
         // Relative to ServerRoot counts too.
@@ -2563,5 +2549,87 @@ mod tests {
             "a host that didn't use it is left alone"
         );
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    fn probable_xampp(root: &Path) {
+        for rel in ["apache/conf", "mysql", "php", "htdocs"] {
+            std::fs::create_dir_all(root.join(rel)).unwrap();
+        }
+        std::fs::write(root.join("apache/conf/httpd.conf"), "Listen 80\n").unwrap();
+    }
+
+    fn recorded_for(root: &Path) -> HttpsState {
+        HttpsState {
+            xampp_root: root.to_path_buf(),
+            names: vec!["localhost".into()],
+            scope: TrustScope::CurrentUser,
+            trusted: true,
+            https_port: 443,
+            authority_der: "00".into(),
+            authority_sha256: "x".into(),
+            server_sha256: "x".into(),
+            not_after: chrono::Utc::now(),
+            applied_at: chrono::Utc::now(),
+            removal_pending: false,
+            retired_authorities: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn another_install_cannot_take_over_a_work_folders_https_setup() {
+        let base = std::env::temp_dir().join(format!("xampp-https-takeover-{:016x}", rand::random::<u64>()));
+        let (a, b, work) = (base.join("a"), base.join("b"), base.join("work"));
+        probable_xampp(&a);
+        probable_xampp(&b);
+        std::fs::create_dir_all(&work).unwrap();
+        save_state(&work, &recorded_for(&a)).unwrap();
+        let before = std::fs::read(state_path(&work)).unwrap();
+        let refused = apply(ApplyOptions {
+            xampp_root: Some(&b),
+            work_root: &work,
+            names: vec!["localhost".into()],
+            scope: TrustScope::CurrentUser,
+            allow_production_writes: true,
+            skip_trust: true,
+            verify_served: false,
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(refused.contains("was set up for") && refused.contains("Local HTTPS"), "{refused}");
+        assert!(!cert_dir(&b).exists(), "nothing was written to the other install");
+        assert_eq!(std::fs::read(state_path(&work)).unwrap(), before, "the record is untouched");
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn an_unauthorized_https_change_says_it_is_about_https_not_php() {
+        let base = std::env::temp_dir().join(format!("xampp-https-auth-{:016x}", rand::random::<u64>()));
+        let (root, work) = (base.join("xampp"), base.join("work"));
+        probable_xampp(&root);
+        std::fs::create_dir_all(&work).unwrap();
+        let apply_refused = apply(ApplyOptions {
+            xampp_root: Some(&root),
+            work_root: &work,
+            names: vec!["localhost".into()],
+            scope: TrustScope::CurrentUser,
+            allow_production_writes: false,
+            skip_trust: true,
+            verify_served: false,
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(
+            apply_refused.contains("Setting up Local HTTPS needs production-write authorization")
+                && !apply_refused.contains("PHP"),
+            "{apply_refused}"
+        );
+        save_state(&work, &recorded_for(&root)).unwrap();
+        let remove_refused = remove(Some(&root), &work, false).unwrap_err().to_string();
+        assert!(
+            remove_refused.contains("Removing Local HTTPS needs production-write authorization")
+                && !remove_refused.contains("PHP"),
+            "{remove_refused}"
+        );
+        std::fs::remove_dir_all(base).unwrap();
     }
 }

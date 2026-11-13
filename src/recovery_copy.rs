@@ -28,7 +28,7 @@ const SYSTEM_SCHEMAS: [&str; 4] = ["information_schema", "performance_schema", "
 
 /// Settings the existing data files were created with. A server started
 /// without them can refuse the data or misread it. None of them is a path.
-const DATA_FORMAT_OPTIONS: [&str; 6] = [
+pub(crate) const DATA_FORMAT_OPTIONS: [&str; 6] = [
     "innodb_page_size",
     "innodb_log_file_size",
     "innodb_log_files_in_group",
@@ -67,6 +67,9 @@ pub struct ExportReport {
 pub struct Overview {
     /// The folder the last Rollback production moved aside, if any.
     pub recorded_from: Option<PathBuf>,
+    /// Set when the rollback record exists but can't be read: the moved-aside
+    /// folder isn't known, though it may still hold the data.
+    pub rollback_record_problem: Option<String>,
     /// The copy in the work folder, if one exists.
     pub copy: Option<Source>,
     pub running: bool,
@@ -98,8 +101,14 @@ pub fn overview(work: &Path) -> Overview {
         && crate::owned_process::OwnedProcess::load(&identity_path(work)).is_some_and(|owned| {
             owned.belongs_to(work, &ini(work), "mysqld.exe") && owned.matches()
         });
+    let (recorded_from, rollback_record_problem) =
+        match crate::cutover_wizard::rolled_back_displaced_checked(work) {
+            Ok(recorded) => (recorded.map(|(from, _)| from), None),
+            Err(e) => (None, Some(e.to_string())),
+        };
     Overview {
-        recorded_from: crate::cutover_wizard::rolled_back_displaced(work).map(|(from, _)| from),
+        recorded_from,
+        rollback_record_problem,
         copy,
         running,
         unusable,
@@ -445,7 +454,12 @@ pub fn remove(work: &Path, password: Option<&str>) -> Result<()> {
 }
 
 fn resolve_source(opts: &StartOptions) -> Result<(PathBuf, Option<PathBuf>)> {
-    let recorded = crate::cutover_wizard::rolled_back_displaced(opts.work_root);
+    // A damaged record only matters when it would have supplied the folder.
+    let recorded = match (crate::cutover_wizard::rolled_back_displaced_checked(opts.work_root), opts.from) {
+        (Ok(recorded), _) => recorded,
+        (Err(e), None) => return Err(e),
+        (Err(_), Some(_)) => None,
+    };
     let production = opts
         .production_root
         .map(Path::to_path_buf)
@@ -1382,5 +1396,29 @@ mod tests {
             "work inside the source"
         );
         std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn a_damaged_rollback_record_is_named_not_read_as_nothing_to_recover() {
+        let work = std::env::temp_dir().join(format!("xampp-recovery-record-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir_all(work.join("cutover-wizard")).unwrap();
+        assert!(overview(&work).rollback_record_problem.is_none(), "no record at all is fine");
+        std::fs::write(work.join("cutover-wizard/rollback-recovery.json"), "{ truncated").unwrap();
+        let o = overview(&work);
+        assert!(o.recorded_from.is_none());
+        let problem = o.rollback_record_problem.expect("the damage is reported");
+        assert!(problem.contains("is damaged") && problem.contains("name that folder"), "{problem}");
+        // Naming the folder explicitly still works.
+        let opts = StartOptions {
+            work_root: &work,
+            from: Some(Path::new(r"D:\xampp-displaced-x")),
+            production_root: None,
+            port: DEFAULT_PORT,
+        };
+        assert!(resolve_source(&opts).is_ok());
+        let without = StartOptions { from: None, ..opts };
+        let refused = resolve_source(&without).unwrap_err().to_string();
+        assert!(refused.contains("is damaged"), "{refused}");
+        std::fs::remove_dir_all(work).unwrap();
     }
 }

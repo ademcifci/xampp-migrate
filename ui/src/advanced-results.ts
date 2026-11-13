@@ -160,6 +160,7 @@ export function summarize(result: unknown): Summary {
                   r.last_full_verification ? ` (${str(r.last_full_verification)})` : ""
                 }.`,
         },
+        ...((r.caveats as unknown[] | undefined) ?? []).map((c) => ({ text: str(c) })),
         ...pathItems(r),
       ]),
     };

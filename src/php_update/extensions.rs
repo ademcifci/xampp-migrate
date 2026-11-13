@@ -199,45 +199,95 @@ pub fn apply_extensions(php_ini: &Path, selections: &[String]) -> Result<Extensi
             skipped.push(sel.clone());
         }
     }
-    std::fs::write(php_ini, &content).map_err(|e| {
-        MigrateError::Other(format!("couldn't write {}: {e}", php_ini.display()))
-    })?;
+    // Nothing enabled: the file is left exactly as it is. Otherwise it is
+    // replaced whole (never truncated in place), so a failed write keeps the
+    // original.
+    if !enabled.is_empty() {
+        crate::safety_io::atomic_write(php_ini, content.as_bytes()).map_err(|e| {
+            MigrateError::Other(format!("couldn't write {}: {e}", php_ini.display()))
+        })?;
+    }
     Ok(ExtensionApplyReport {
         enabled,
         skipped,
     })
 }
 
+/// What PHP prints at startup with `php_root`'s own `php.ini` in place (an
+/// extension that won't load, a setting it rejects): empty when it starts
+/// cleanly. Deprecation notices don't count.
+pub fn php_startup_problems(php_root: &Path) -> Result<Vec<String>> {
+    let exe = php_root.join("php.exe");
+    let out = crate::platform::command(&exe)
+        .args([
+            "-d",
+            "display_errors=1",
+            "-d",
+            "display_startup_errors=1",
+            "-d",
+            "log_errors=1",
+            "-d",
+            "error_log=",
+            "-v",
+        ])
+        .current_dir(php_root)
+        .output()
+        .map_err(|e| MigrateError::ToolMissing(format!("{}: {e}", exe.display())))?;
+    let text = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let mut problems: Vec<String> = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| {
+            let l = l.to_ascii_lowercase();
+            l.contains("warning") || l.contains("fatal") || l.contains("unable to load")
+        })
+        .map(String::from)
+        .collect();
+    problems.dedup();
+    if problems.is_empty() && !out.status.success() {
+        problems.push(format!("php -v exited with {}", out.status));
+    }
+    Ok(problems)
+}
+
+/// Uncomments the matching `;extension=` lines. Every other line, and each
+/// line's own ending (CRLF or LF), stays byte for byte as it was.
 fn uncomment_extension(content: &mut String, ini_value: &str) -> bool {
     let needle = ini_value.trim();
-    let mut lines: Vec<String> = content.lines().map(String::from).collect();
+    let mut out = String::with_capacity(content.len());
     let mut changed = false;
-    for line in &mut lines {
-        let trimmed = line.trim_start();
-        if !trimmed.starts_with(';') {
-            continue;
-        }
-        let rest = trimmed.trim_start_matches(';').trim_start();
-        let Some((key, value)) = rest.split_once('=') else {
-            continue;
+    for raw in content.split_inclusive('\n') {
+        let (line, eol) = match raw.strip_suffix("\r\n") {
+            Some(line) => (line, "\r\n"),
+            None => match raw.strip_suffix('\n') {
+                Some(line) => (line, "\n"),
+                None => (raw, ""),
+            },
         };
-        let key = key.trim().to_ascii_lowercase();
-        if key != "extension" && key != "zend_extension" {
-            continue;
-        }
-        let value = value.trim().trim_matches('"').trim();
-        if value == needle || extension_key(value) == extension_key(needle) {
-            *line = rest.to_string();
+        let trimmed = line.trim_start();
+        let matched = trimmed.starts_with(';') && {
+            let rest = trimmed.trim_start_matches(';').trim_start();
+            rest.split_once('=').is_some_and(|(key, value)| {
+                let key = key.trim().to_ascii_lowercase();
+                let value = value.trim().trim_matches('"').trim();
+                (key == "extension" || key == "zend_extension")
+                    && (value == needle || extension_key(value) == extension_key(needle))
+            })
+        };
+        if matched {
+            out.push_str(trimmed.trim_start_matches(';').trim_start());
+            out.push_str(eol);
             changed = true;
+        } else {
+            out.push_str(raw);
         }
     }
     if changed {
-        *content = lines.join("\n");
-        if content.ends_with('\n') || lines.is_empty() {
-            // preserve trailing newline when original had one
-        } else if content.contains('\n') {
-            content.push('\n');
-        }
+        *content = out;
     }
     changed
 }
@@ -334,15 +384,17 @@ fn append_extension(content: &mut String, ini_value: &str) -> bool {
     } else {
         format!("{key}={ini_value}")
     };
+    let eol = if content.contains("\r\n") { "\r\n" } else { "\n" };
     if !content.ends_with('\n') && !content.is_empty() {
-        content.push('\n');
+        content.push_str(eol);
     }
-    if !content.is_empty() && !content.ends_with("\n\n") {
-        content.push('\n');
+    if !content.is_empty() && !content.ends_with("\n\n") && !content.ends_with("\r\n\r\n") {
+        content.push_str(eol);
     }
-    content.push_str("; enabled by XAMPP Toolbox extension review\n");
+    content.push_str("; enabled by XAMPP Toolbox extension review");
+    content.push_str(eol);
     content.push_str(&line);
-    content.push('\n');
+    content.push_str(eol);
     true
 }
 
@@ -421,5 +473,41 @@ mod tests {
         assert!(!text.contains(";extension=curl"));
         let r2 = apply_extensions(&ini, &["openssl".into()]).unwrap();
         assert_eq!(r2.enabled, vec!["openssl"]);
+    }
+
+    #[test]
+    fn enabling_extensions_keeps_the_files_line_endings() {
+        let dir = std::env::temp_dir().join(format!("xampp-ext-crlf-{:016x}", rand::random::<u64>()));
+        fs::create_dir_all(&dir).unwrap();
+        let ini = dir.join("php.ini");
+        fs::write(&ini, "[PHP]\r\n;extension=curl\r\nmemory_limit=128M\r\n").unwrap();
+        let r = apply_extensions(&ini, &["curl".into(), "intl".into()]).unwrap();
+        assert_eq!(r.enabled, vec!["curl", "intl"]);
+        let text = fs::read_to_string(&ini).unwrap();
+        assert!(
+            !text.replace("\r\n", "").contains('\n'),
+            "every line still ends CRLF: {text:?}"
+        );
+        assert!(text.contains("\r\nextension=curl\r\nmemory_limit=128M\r\n"), "{text:?}");
+        assert!(text.ends_with("extension=intl\r\n"), "{text:?}");
+        // LF files stay LF, and a mixed file keeps each line's own ending.
+        fs::write(&ini, "[PHP]\n;extension=curl\r\nx=1\n").unwrap();
+        apply_extensions(&ini, &["curl".into()]).unwrap();
+        assert_eq!(fs::read_to_string(&ini).unwrap(), "[PHP]\nextension=curl\r\nx=1\n");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn nothing_to_enable_leaves_the_file_untouched() {
+        let dir = std::env::temp_dir().join(format!("xampp-ext-noop-{:016x}", rand::random::<u64>()));
+        fs::create_dir_all(&dir).unwrap();
+        let ini = dir.join("php.ini");
+        fs::write(&ini, "[PHP]\r\nextension=curl").unwrap();
+        let before = fs::metadata(&ini).unwrap().modified().unwrap();
+        let r = apply_extensions(&ini, &["curl".into()]).unwrap();
+        assert!(r.enabled.is_empty());
+        assert_eq!(fs::read_to_string(&ini).unwrap(), "[PHP]\r\nextension=curl");
+        assert_eq!(fs::metadata(&ini).unwrap().modified().unwrap(), before);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

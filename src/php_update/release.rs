@@ -217,9 +217,32 @@ pub fn load_pinned(work_root: &Path) -> Vec<PhpRelease> {
         .unwrap_or_default()
 }
 
+/// The pins; empty only when there is no file. A file that can't be read or
+/// parsed is an error, so writing a pin never replaces the operator's others
+/// (the way XAMPP's own pins are protected).
+fn checked_pinned(work_root: &Path) -> Result<Vec<PhpRelease>> {
+    let path = known_php_releases_path(work_root);
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => {
+            return Err(MigrateError::GateBlocked(format!(
+                "{} can't be read ({e}); it was left as it is",
+                path.display()
+            )))
+        }
+    };
+    serde_json::from_str::<Vec<PhpRelease>>(&text).map_err(|e| {
+        MigrateError::GateBlocked(format!(
+            "{} is damaged ({e}); fix it or move it aside before pinning another PHP build. It was left as it is",
+            path.display()
+        ))
+    })
+}
+
 /// Adds or replaces (by version) a pin.
 pub fn save_pin(work_root: &Path, release: PhpRelease) -> Result<()> {
-    let mut pins = load_pinned(work_root);
+    let mut pins = checked_pinned(work_root)?;
     pins.retain(|p| p.version != release.version);
     pins.push(release);
     pins.sort_by_key(|p| std::cmp::Reverse(p.php_version()));
@@ -766,5 +789,18 @@ mod tests {
         assert!(!is_safe_zip_name("../php-8.2.35.zip"));
         assert!(!is_safe_zip_name("php-8.2.35\\..\\x.zip"));
         assert!(!is_safe_zip_name("evil.zip"));
+    }
+
+    #[test]
+    fn a_damaged_pin_file_is_never_replaced_by_a_new_pin() {
+        let work = std::env::temp_dir().join(format!("xampp-php-pins-damaged-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir_all(&work).unwrap();
+        save_pin(&work, release("8.2.35-1", "a")).unwrap();
+        let path = known_php_releases_path(&work);
+        std::fs::write(&path, "[ { truncated").unwrap();
+        let refused = save_pin(&work, release("8.3.1-1", "b")).unwrap_err().to_string();
+        assert!(refused.contains("is damaged") && refused.contains("left as it is"), "{refused}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "[ { truncated");
+        let _ = std::fs::remove_dir_all(&work);
     }
 }

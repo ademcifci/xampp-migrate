@@ -1,5 +1,21 @@
 # Pick-up notes: PHP-only update, Local HTTPS, Local domains
 
+## Pickup 2026-11-13 (later): audit remediation implemented, VM matrix next
+
+All 31 code findings of [docs/PRODUCTION-READINESS-AUDIT-2026-11-12.md](docs/PRODUCTION-READINESS-AUDIT-2026-11-12.md) are fixed with regression tests (batches 1 to 10 of [docs/FIX-PLAN-AUDIT-2026-11-12.md](docs/FIX-PLAN-AUDIT-2026-11-12.md); its "Implementation notes" list the deviations). Gate: `scripts\check.ps1 -IncludeUiSmoke` passes (839 library tests, Clippy, audits, UI smoke). **Not released:** version is still 1.0.4 and the 1.0.4 artifacts do not contain these fixes.
+
+**Next:** (1) bump the version if shipping, then build only via `scriptsuild-gui-release.ps1` (it now refuses a dirty tree, so commit first); (2) install the **MSI** on the VM and run the PR-07 matrix plus the VM items in the plan's batch 11; (3) bring back `vm-logs/session-*.jsonl` and the rehearsal report. Run the UI smoke suite from an uppercase-drive path (`D:\...`), or one HTTPS check fails from the environment.
+
+## Pickup 2026-11-13: production-readiness audit finished (Areas 4 to 6, verdict)
+
+[docs/PRODUCTION-READINESS-AUDIT-2026-11-12.md](docs/PRODUCTION-READINESS-AUDIT-2026-11-12.md) is complete: Areas 4 (HTTPS/domains/hosts/transactions/elevation), 5 (Tauri/CLI entry points, jobs, settings, diagnostics) and 6 (build/release/deps/gate/docs) appended, plus a consolidated ranked table and a release verdict. Source unchanged since the 11-12 validation record (HEAD 8edca9c differs from b214224 by the audit doc only); `cargo audit` and `npm audit` re-run clean on 2026-11-13; local `release\` artifacts match `release-hashes.json`. Audit doc edits are **uncommitted**.
+
+Totals: 0 Critical, 1 High (A2-01), 10 Medium, 20 Low. New Mediums: **A4-01** (`local_https::apply`, `local_sites::add/remove` don't call `reject_stale_work_root_install`; only the Tauri layer does, so the CLI can retarget a work folder at a second install and retire the first install's authority), **A5-01** (`php_extension_apply`/`php_extension_repair` use `spawn_blocking`, not `run_job`: no job slot, cancel, close guard or job log; library takes no operation lock), **A6-01** (release gate never executes vendor binaries; PR-07 VM matrix still open).
+
+**Fix plan:** [docs/FIX-PLAN-AUDIT-2026-11-12.md](docs/FIX-PLAN-AUDIT-2026-11-12.md), eleven batches in order; batch 11 is the VM matrix.
+
+**Verdict:** not releasable until A2-01 is fixed and the PR-07 VM matrix is run on a build with the fixes. Suggested fix order before the next build: A2-01, A4-01, A5-01 with A3-01, A1-01, A2-02, A2-03; then `scripts\check.ps1 -IncludeUiSmoke`, release build via `scriptsuild-gui-release.ps1` only, VM matrix on the MSI.
+
 ## Pickup 2026-11-12: 1.0.4 - audit remediation PR-01 to PR-06 and PR-08, certificate-reference check
 
 Version **1.0.4**. Committed on `feature/gui-htdocs-reconcile-limits`; the release build follows the commit (hashes in `release-hashes.json` are committed separately after the build). Gate: whole workspace tests, clippy `-D warnings`, `npm audit` and `cargo audit` pass.
@@ -10,7 +26,8 @@ Version **1.0.4**. Committed on `feature/gui-htdocs-reconcile-limits`; the relea
 - **New: certificate-reference check** `cutover_wizard/cert_refs.rs`, run at the end of Assembly preview: refuses when the carried Apache config names an `SSLCertificate*File` that won't exist after the swap (for example a hand-made `apache/ssl/localhost/server.crt`). This tool's own files in `apache/conf/xampp-toolbox-https/` are carried and pass. Found while tracing the 1.0.3 open item about `apache/ssl/localhost/*` "not copied".
 - Audit remediation table is current: only **PR-07** (manual VM matrix) is open.
 
-**Next:** the user runs the 1.0.4 **MSI** on the VM (PR-07 matrix, plus the 1.0.3 open items: cutover checklist `NO_GO`, 4 skipped WordPress sites). Need back `vm-logs/session-*.jsonl` and `reports\CutoverRehearsal-*ehearsal-report.json`. Do not fix `NO_GO` or the skipped sites without that evidence.
+**Next:** the user runs the 1.0.4 **MSI** on the VM (PR-07 matrix, plus the 1.0.3 open items: cutover checklist `NO_GO`, 4 skipped WordPress sites). Need back `vm-logs/session-*.jsonl` and `reports\CutoverRehearsal-*
+ehearsal-report.json`. Do not fix `NO_GO` or the skipped sites without that evidence.
 
 ## Pickup 2026-11-11 (latest, evening): production-readiness audit remediation, PR-01 to PR-05 fixed
 

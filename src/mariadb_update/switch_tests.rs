@@ -945,3 +945,32 @@ fn a_failed_rollback_says_whether_mariadb_is_running() {
         .to_string()
         .contains("can't be told"));
 }
+
+/// The "not rolled back" outcomes (auto-rollback off, or a rollback that
+/// failed) say whether MariaDB is running, so the operator knows if the sites
+/// are down before choosing what to do.
+#[test]
+fn needs_rollback_outcomes_say_whether_the_server_is_running() {
+    struct State(Option<bool>);
+    impl DbControl for State {
+        fn start(&self) -> Result<()> {
+            Ok(())
+        }
+        fn stop(&self) -> Result<()> {
+            Ok(())
+        }
+        fn is_running(&self) -> bool {
+            self.0.unwrap_or(false)
+        }
+        fn running_state(&self) -> Result<bool> {
+            self.0
+                .ok_or_else(|| MigrateError::Other("service list unreadable".into()))
+        }
+        fn describe(&self) -> String {
+            "fixture".into()
+        }
+    }
+    assert_eq!(server_state_phrase(&State(Some(true))), "MariaDB is running");
+    assert!(server_state_phrase(&State(Some(false))).contains("MariaDB is stopped, so sites that use it are down"));
+    assert!(server_state_phrase(&State(None)).contains("can't be told"));
+}

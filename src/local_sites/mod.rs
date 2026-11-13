@@ -211,6 +211,11 @@ pub fn status(xampp_root: Option<&Path>, work_root: &Path) -> SitesStatus {
     };
     s.test_instance = InstanceApache::for_root(&root).is_some();
     s.https_blockers = local_https::blockers(&root);
+    // A damaged HTTPS record reads as "no certificate yet" through
+    // `load_state`; HTTPS for a site can't be offered until it is fixed.
+    if let Err(e) = local_https::checked_state(work_root) {
+        s.https_blockers.push(e.to_string());
+    }
     if let Ok(p) = ports(&root) {
         s.http_port = Some(p.http);
         s.https_port = p.https;
@@ -658,11 +663,18 @@ fn hosts_path(root: &Path, given: Option<&Path>) -> Result<PathBuf> {
 }
 
 pub fn add(opts: AddOptions) -> Result<AddReport> {
-    let root = local_https::resolve_root(opts.xampp_root)?;
     let work_root = opts.work_root;
+    // The work folder's records name the install they were made for: sites
+    // recorded for another install would silently drop out of the list this
+    // writes back.
+    let root = resolve_install_root(work_root, opts.xampp_root)?;
     crate::safety_io::separate(&root, work_root)?;
     let hosts_file = hosts_path(&root, opts.hosts_file.as_deref())?;
-    let control = crate::php_update::switch::apache_control(&root, opts.allow_production_writes)?;
+    let control = crate::php_update::switch::apache_control_for(
+        &root,
+        opts.allow_production_writes,
+        "Adding a local domain",
+    )?;
     let _production = crate::safety_io::operation_lock(&root)?;
     let _work = crate::safety_io::operation_lock(work_root)?;
     let _hosts = crate::safety_io::operation_lock(&hosts_file)?;
@@ -988,11 +1000,16 @@ pub fn remove(
     hosts_file: Option<&Path>,
 ) -> Result<RemoveReport> {
     let previous = checked_state(work_root)?;
-    let root = local_https::resolve_root(
+    let root = resolve_install_root(
+        work_root,
         xampp_root.or(previous.as_ref().map(|s| s.xampp_root.as_path())),
     )?;
     let hosts_file = hosts_path(&root, hosts_file)?;
-    let control = crate::php_update::switch::apache_control(&root, allow_production_writes)?;
+    let control = crate::php_update::switch::apache_control_for(
+        &root,
+        allow_production_writes,
+        "Removing a local domain",
+    )?;
     let _production = crate::safety_io::operation_lock(&root)?;
     let _work = crate::safety_io::operation_lock(work_root)?;
     let _hosts = crate::safety_io::operation_lock(&hosts_file)?;
@@ -1408,5 +1425,80 @@ mod tests {
         let err = resolve_install_root(&work, Some(&new)).unwrap_err();
         assert!(err.to_string().contains("were set up for"), "{err}");
         let _ = std::fs::remove_dir_all(&work);
+    }
+
+    #[test]
+    fn another_install_cannot_take_over_a_work_folders_local_domains() {
+        let base = std::env::temp_dir().join(format!("xampp-sites-takeover-{:016x}", rand::random::<u64>()));
+        let (a, b, work) = (base.join("a"), base.join("b"), base.join("work"));
+        for root in [&a, &b] {
+            for rel in ["apache/conf", "mysql", "php", "htdocs/shop"] {
+                std::fs::create_dir_all(root.join(rel)).unwrap();
+            }
+            std::fs::write(root.join("apache/conf/httpd.conf"), "Listen 80\n").unwrap();
+        }
+        std::fs::create_dir_all(&work).unwrap();
+        let recorded = Site {
+            domain: "shop.test".into(),
+            folder: a.join("htdocs/shop"),
+            https: false,
+            added_at: chrono::Utc::now(),
+        };
+        save_state(
+            &work,
+            &SitesState {
+                xampp_root: a.clone(),
+                sites: vec![recorded],
+            },
+        )
+        .unwrap();
+        let before = std::fs::read(work.join(STATE_FILE)).unwrap();
+        let refused = add(AddOptions {
+            xampp_root: Some(&b),
+            work_root: &work,
+            domain: "other.test".into(),
+            folder: b.join("htdocs/shop"),
+            https: false,
+            scope: TrustScope::CurrentUser,
+            allow_production_writes: true,
+            allow_outside_htdocs: false,
+            hosts_file: None,
+            skip_trust: true,
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(refused.contains("were set up for"), "{refused}");
+        assert_eq!(std::fs::read(work.join(STATE_FILE)).unwrap(), before, "A's record is untouched");
+        let refused = remove(Some(&b), &work, "shop.test", true, None)
+            .unwrap_err()
+            .to_string();
+        assert!(refused.contains("were set up for"), "{refused}");
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn a_damaged_https_record_is_shown_not_read_as_no_certificate() {
+        let base = std::env::temp_dir().join(format!("xampp-sites-damaged-https-{:016x}", rand::random::<u64>()));
+        let (root, work) = (base.join("xampp"), base.join("work"));
+        for rel in ["apache/conf", "mysql", "php", "htdocs"] {
+            std::fs::create_dir_all(root.join(rel)).unwrap();
+        }
+        std::fs::write(root.join("apache/conf/httpd.conf"), "Listen 80\n").unwrap();
+        std::fs::create_dir_all(&work).unwrap();
+        let clean = status(Some(&root), &work);
+        assert!(
+            !clean.https_blockers.iter().any(|b| b.contains("local-https.json")),
+            "{:?}",
+            clean.https_blockers
+        );
+        std::fs::write(work.join(local_https::STATE_FILE), "{ truncated").unwrap();
+        let damaged = status(Some(&root), &work);
+        assert!(!damaged.certificate_set_up);
+        assert!(
+            damaged.https_blockers.iter().any(|b| b.contains("local-https.json")),
+            "{:?}",
+            damaged.https_blockers
+        );
+        std::fs::remove_dir_all(base).unwrap();
     }
 }

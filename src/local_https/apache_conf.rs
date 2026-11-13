@@ -59,7 +59,7 @@ fn host_only(name: &str) -> String {
 }
 
 /// XAMPP's stock `httpd-ssl.conf` says `ServerName www.example.com:443`.
-fn is_placeholder(name: &str) -> bool {
+pub(crate) fn is_placeholder(name: &str) -> bool {
     ["example.com", "example.org", "example.net"]
         .iter()
         .any(|p| name == *p || name.ends_with(&format!(".{p}")))

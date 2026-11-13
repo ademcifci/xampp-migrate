@@ -71,6 +71,7 @@ fn stages_a_pinned_fixture_zip_end_to_end() {
         skip_backup_check: true,
         allow_partial_backup: false,
         force: false,
+        production_root: None,
     })
     .expect("staging a correctly-pinned fixture should succeed");
 
@@ -108,6 +109,7 @@ fn rejects_an_archive_that_does_not_match_the_pinned_hash() {
         skip_backup_check: true,
         allow_partial_backup: false,
         force: false,
+        production_root: None,
     })
     .expect_err("a hash mismatch must be rejected, not silently extracted");
 
@@ -133,6 +135,7 @@ fn refuses_to_restage_without_force_then_succeeds_with_it() {
         skip_backup_check: true,
         allow_partial_backup: false,
         force,
+        production_root: None,
     };
 
     run_stage(opts(false)).expect("first stage should succeed");
@@ -141,6 +144,40 @@ fn refuses_to_restage_without_force_then_succeeds_with_it() {
     assert!(err.to_string().contains("--force"), "{err}");
 
     run_stage(opts(true)).expect("stage with --force should remove and re-extract");
+
+    let _ = std::fs::remove_dir_all(&work_root);
+}
+
+#[test]
+fn an_unfinished_stage_is_replaced_without_force_and_a_finished_one_is_kept() {
+    let work_root = temp_dir("stage-unfinished");
+    let zip_path = work_root.join("fixture.zip");
+    write_fake_xampp_zip(&zip_path);
+    pin_fake_release(&work_root, "9.9.6", &zip_path, "fixture.zip");
+    let opts = |force: bool| StageOptions {
+        work_root: work_root.clone(),
+        version: "9.9.6".to_string(),
+        archive_path: Some(zip_path.clone()),
+        backup_path: None,
+        skip_backup_check: true,
+        allow_partial_backup: false,
+        force,
+        production_root: None,
+    };
+
+    let report = run_stage(opts(false)).expect("first stage should succeed");
+    let marker = report.stage_root.join(xampp_toolbox::stage::STAGE_MARKER);
+    assert!(marker.is_file(), "a finished extraction carries its marker");
+    assert!(xampp_toolbox::stage::stage_is_complete(&report.xampp_root));
+
+    // A kill mid-extraction leaves the tree but never the marker.
+    std::fs::remove_file(&marker).unwrap();
+    std::fs::write(report.xampp_root.join("leftover.txt"), "half-extracted").unwrap();
+    assert!(!xampp_toolbox::stage::stage_is_complete(&report.xampp_root));
+    let again = run_stage(opts(false)).expect("an unfinished tree is replaced without --force");
+    assert!(again.warnings.iter().any(|w| w.contains("unfinished staged tree")));
+    assert!(marker.is_file());
+    assert!(!report.xampp_root.join("leftover.txt").exists());
 
     let _ = std::fs::remove_dir_all(&work_root);
 }

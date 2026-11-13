@@ -314,6 +314,7 @@ pub async fn php_extension_reconcile(
 /// Enable selected extensions in production `php.ini` (requires typed path).
 #[tauri::command]
 pub async fn php_extension_apply(
+    app: AppHandle,
     state: State<'_, AppState>,
     typed_path: String,
     selections: Vec<String>,
@@ -322,18 +323,21 @@ pub async fn php_extension_apply(
     let root = install_root(&state, &work_root)?;
     let _allow =
         component_allow_production_writes(&state, &work_root, &typed_path, &root)?;
-    let ini = root.join("php").join("php.ini");
-    tauri::async_runtime::spawn_blocking(move || {
-        extensions::apply_extensions(&ini, &selections).map_err(map_err)
+    // A job like every other production write: one at a time, cancellable at
+    // its safe points, recorded in the session log, and the window won't
+    // close under it.
+    run_job(app, &state, move || {
+        extension_repair::apply_extensions_to_install(&root, &work_root, &selections)
+            .map_err(map_err)
     })
     .await
-    .map_err(|e| e.to_string())?
 }
 
 /// Copy missing extension or runtime DLLs, enable selections, and refresh
 /// Apache `LoadFile` preloads for shared dependencies.
 #[tauri::command]
 pub async fn php_extension_repair(
+    app: AppHandle,
     state: State<'_, AppState>,
     typed_path: String,
     old_php_root: String,
@@ -345,7 +349,7 @@ pub async fn php_extension_repair(
     let root = install_root(&state, &work_root)?;
     let _allow =
         component_allow_production_writes(&state, &work_root, &typed_path, &root)?;
-    tauri::async_runtime::spawn_blocking(move || {
+    run_job(app, &state, move || {
         extension_repair::repair_extensions(extension_repair::ExtensionRepairOptions {
             xampp_root: &root,
             new_php: std::path::Path::new(&new_php_root),
@@ -357,5 +361,4 @@ pub async fn php_extension_repair(
         .map_err(map_err)
     })
     .await
-    .map_err(|e| e.to_string())?
 }

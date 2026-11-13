@@ -110,6 +110,15 @@ pub fn sites_conf(
 
 /// `httpd.conf` with the include added at the end (once), or removed.
 pub fn with_include(httpd_conf: &str, present: bool) -> String {
+    // Already there: leave it where the operator keeps it (they may have
+    // moved it above their own virtual hosts to choose the default site).
+    if present
+        && httpd_conf
+            .lines()
+            .any(|l| l.trim().eq_ignore_ascii_case(INCLUDE_LINE))
+    {
+        return httpd_conf.to_string();
+    }
     let eol = if httpd_conf.contains("\r\n") {
         "\r\n"
     } else {
@@ -253,6 +262,10 @@ mod tests {
         assert!(with.ends_with(&format!("{INCLUDE_MARKER}\r\n{INCLUDE_LINE}\r\n")));
         assert_eq!(with_include(&with, true), with);
         assert_eq!(with_include(&with, false), conf);
+        // An include the operator moved up, above their own host, stays there.
+        let moved = format!("Listen 80\r\n{INCLUDE_MARKER}\r\n{INCLUDE_LINE}\r\n<VirtualHost *:80>\r\n</VirtualHost>\r\n");
+        assert_eq!(with_include(&moved, true), moved);
+        assert!(!with_include(&moved, false).contains(INCLUDE_LINE));
     }
 
     #[test]

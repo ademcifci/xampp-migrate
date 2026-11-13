@@ -34,6 +34,8 @@ fn staged_apache(work_root: &Path, staged_version: &str) -> Result<(PathBuf, Pat
             "staged Apache must listen on 127.0.0.1:8080; run test isolate first".into(),
         ));
     }
+    // Before the test Apache (or its smoke test) can start or write anything.
+    crate::isolate::require_isolated_stage(&stage)?;
     Ok((httpd, apache_dir, conf))
 }
 

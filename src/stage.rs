@@ -24,6 +24,67 @@ pub struct StageReport {
     pub warnings: Vec<String>,
 }
 
+/// Written beside `xampp\` as the very last step of an extraction. A tree
+/// without it (a kill, a reboot or antivirus ended the extraction part-way,
+/// or an older build staged it) is never taken for a finished stage.
+pub const STAGE_MARKER: &str = "stage-complete.json";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StageMarker {
+    pub version: String,
+    pub archive_sha256: String,
+    /// Entries in the archive that was extracted.
+    pub entries: usize,
+    pub completed_at: chrono::DateTime<Utc>,
+}
+
+/// Why `stage_xampp` (`staged\xampp-<version>\xampp`) can't be treated as a
+/// finished stage; `None` when it can.
+pub fn stage_incomplete_reason(stage_xampp: &Path) -> Option<String> {
+    let Some(parent) = stage_xampp.parent() else {
+        return Some("it has no parent folder".into());
+    };
+    let marker = parent.join(STAGE_MARKER);
+    match std::fs::read(&marker) {
+        Ok(bytes) => {
+            if serde_json::from_slice::<StageMarker>(&bytes).is_err() {
+                return Some(format!("its completion marker ({STAGE_MARKER}) is damaged"));
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Some(format!(
+                "it has no completion marker ({STAGE_MARKER}): staging may have been interrupted, \
+                 or an older version of this app staged it"
+            ));
+        }
+        Err(e) => {
+            return Some(format!(
+                "its completion marker ({STAGE_MARKER}) can't be read ({e})"
+            ))
+        }
+    }
+    if !stage_xampp.join("php").join("php.exe").is_file() {
+        return Some("php/php.exe is missing".into());
+    }
+    None
+}
+
+pub fn stage_is_complete(stage_xampp: &Path) -> bool {
+    stage_incomplete_reason(stage_xampp).is_none()
+}
+
+/// Refuses an unfinished or unmarked staged tree (see [`STAGE_MARKER`]).
+pub fn require_complete_stage(stage_xampp: &Path) -> Result<()> {
+    match stage_incomplete_reason(stage_xampp) {
+        None => Ok(()),
+        Some(why) => Err(MigrateError::GateBlocked(format!(
+            "the staged XAMPP at {} isn't a finished stage: {why}. Stage it again (the CLI's `stage` \
+             replaces an unfinished tree without --force) before going on",
+            stage_xampp.display()
+        ))),
+    }
+}
+
 pub struct StageOptions {
     pub work_root: PathBuf,
     pub version: String,
@@ -34,9 +95,15 @@ pub struct StageOptions {
     /// Remove an existing `staged/xampp-{version}` directory and re-extract,
     /// instead of refusing. Operators previously had to delete it by hand.
     pub force: bool,
+    /// The live install, when the caller knows it: the work folder must not
+    /// overlap it, or staging would write a vendor tree into the install.
+    pub production_root: Option<PathBuf>,
 }
 
 pub fn run_stage(opts: StageOptions) -> Result<StageReport> {
+    if let Some(production) = &opts.production_root {
+        crate::safety_io::separate(production, &opts.work_root)?;
+    }
     let _operation = crate::work_root_guard::assert_independent_work_root_access(
         &opts.work_root,
         "stage a XAMPP build",
@@ -62,7 +129,12 @@ pub fn run_stage(opts: StageOptions) -> Result<StageReport> {
     layout.ensure_dirs().map_err(MigrateError::from)?;
 
     let stage_parent = layout.staged.join(format!("xampp-{}", release.version));
-    if stage_parent.exists() && !opts.force {
+    // A finished stage is kept unless --force; an unfinished one (see
+    // STAGE_MARKER) is just what a retry must replace.
+    let replacing_unfinished = stage_parent.exists() && !opts.force && {
+        stage_incomplete_reason(&stage_parent.join("xampp")).is_some()
+    };
+    if stage_parent.exists() && !opts.force && !replacing_unfinished {
         return Err(MigrateError::Other(format!(
             "staging directory already exists: {} (pass --force to remove and re-extract)",
             stage_parent.display()
@@ -73,6 +145,11 @@ pub fn run_stage(opts: StageOptions) -> Result<StageReport> {
     let iso_backup = crate::isolate::isolation_backup_dir(&opts.work_root, &release.version);
 
     let mut warnings = Vec::new();
+    if replacing_unfinished {
+        warnings.push(
+            "An unfinished staged tree (no completion marker) was found and replaced.".into(),
+        );
+    }
     let mut verify_summary = None;
     let backup_dir = if opts.skip_backup_check {
         None
@@ -154,6 +231,7 @@ pub fn run_stage(opts: StageOptions) -> Result<StageReport> {
         &iso_backup,
         &opts.work_root,
         &release.version,
+        &archive_sha256,
         crate::disk::free_space,
     )?;
 
@@ -197,6 +275,7 @@ fn replace_stage(
     iso_backup: &Path,
     work_root: &Path,
     staged_version: &str,
+    archive_sha256: &str,
     free_space: impl Fn(&Path) -> Option<u64>,
 ) -> Result<()> {
     for path in [stage_parent, iso_backup] {
@@ -208,7 +287,7 @@ fn replace_stage(
             ));
         }
     }
-    let (_, declared) = zip_declared_totals(archive)?;
+    let (entries, declared) = zip_declared_totals(archive)?;
     check_stage_capacity(free_space(stage_parent), declared + STAGE_MARGIN)?;
     // A test instance left running against the staged tree we're about to
     // replace (e.g. a prior attempt that paused for manual testing and was
@@ -244,6 +323,16 @@ fn replace_stage(
         let _ = std::fs::remove_dir_all(stage_parent);
         return Err(e);
     }
+    // Last, so only a complete extraction ever carries it.
+    crate::safety_io::atomic_write(
+        &stage_parent.join(STAGE_MARKER),
+        &serde_json::to_vec_pretty(&StageMarker {
+            version: staged_version.to_string(),
+            archive_sha256: archive_sha256.to_string(),
+            entries,
+            completed_at: Utc::now(),
+        })?,
+    )?;
     Ok(())
 }
 
@@ -553,7 +642,7 @@ mod tests {
 
         for free in [None, Some(needed - 1)] {
             let refused =
-                replace_stage(&archive, &stage_parent, &iso_backup, &work, "8.2.0", |_| free)
+                replace_stage(&archive, &stage_parent, &iso_backup, &work, "8.2.0", "abc", |_| free)
                     .unwrap_err()
                     .to_string();
             assert!(refused.contains("nothing was removed"), "{refused}");
@@ -564,7 +653,7 @@ mod tests {
             );
         }
 
-        replace_stage(&archive, &stage_parent, &iso_backup, &work, "8.2.0", |_| {
+        replace_stage(&archive, &stage_parent, &iso_backup, &work, "8.2.0", "abc", |_| {
             Some(needed)
         })
         .unwrap();
@@ -578,5 +667,70 @@ mod tests {
     #[test]
     fn accepts_exactly_at_the_limits() {
         assert!(check_zip_safety_limits(MAX_ZIP_ENTRIES, MAX_TOTAL_UNCOMPRESSED_BYTES).is_ok());
+    }
+
+    /// A stage whose extraction a kill, reboot or antivirus ended part-way
+    /// has `php/php.exe` (it comes early in the archive) but no marker.
+    #[test]
+    fn an_extraction_cut_short_is_never_taken_for_a_finished_stage() {
+        use std::io::Write;
+        let work = std::env::temp_dir().join(format!("xampp-stage-marker-{:016x}", rand::random::<u64>()));
+        let stage_parent = work.join("staged").join("xampp-8.2.0");
+        let stage_xampp = stage_parent.join("xampp");
+        let iso_backup = work.join("isolate-backup");
+
+        std::fs::create_dir_all(stage_xampp.join("php")).unwrap();
+        std::fs::write(stage_xampp.join("php/php.exe"), b"half").unwrap();
+        let reason = stage_incomplete_reason(&stage_xampp).unwrap();
+        assert!(reason.contains("no completion marker"), "{reason}");
+        assert!(!stage_is_complete(&stage_xampp));
+        let refused = require_complete_stage(&stage_xampp).unwrap_err().to_string();
+        assert!(refused.contains("isn't a finished stage") && refused.contains("Stage it again"), "{refused}");
+
+        let archive = work.join("xampp.zip");
+        let mut zip = zip::ZipWriter::new(File::create(&archive).unwrap());
+        for name in ["xampp/php/php.exe", "xampp/phpMyAdmin/index.php"] {
+            zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            zip.write_all(b"fixture").unwrap();
+        }
+        zip.finish().unwrap();
+        replace_stage(&archive, &stage_parent, &iso_backup, &work, "8.2.0", "deadbeef", |_| {
+            Some(u64::MAX)
+        })
+        .unwrap();
+        assert!(stage_is_complete(&stage_xampp));
+        let marker: StageMarker =
+            serde_json::from_slice(&std::fs::read(stage_parent.join(STAGE_MARKER)).unwrap()).unwrap();
+        assert_eq!((marker.archive_sha256.as_str(), marker.entries), ("deadbeef", 2));
+
+        // The marker is what makes it finished: without it, or damaged, it isn't.
+        std::fs::write(stage_parent.join(STAGE_MARKER), b"{ truncated").unwrap();
+        assert!(stage_incomplete_reason(&stage_xampp).unwrap().contains("damaged"));
+        std::fs::remove_file(stage_parent.join(STAGE_MARKER)).unwrap();
+        assert!(!stage_is_complete(&stage_xampp));
+        std::fs::remove_dir_all(work).unwrap();
+    }
+
+    #[test]
+    fn a_work_folder_inside_the_install_is_refused_before_anything_is_written() {
+        let base = std::env::temp_dir().join(format!("xampp-stage-overlap-{:016x}", rand::random::<u64>()));
+        let production = base.join("xampp");
+        let work = production.join("htdocs").join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let refused = run_stage(StageOptions {
+            work_root: work.clone(),
+            version: "8.2.12".into(),
+            archive_path: None,
+            backup_path: None,
+            skip_backup_check: true,
+            allow_partial_backup: false,
+            force: false,
+            production_root: Some(production.clone()),
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(refused.contains("must not overlap"), "{refused}");
+        assert!(!work.join("staged").exists(), "nothing was written into the install");
+        std::fs::remove_dir_all(base).unwrap();
     }
 }

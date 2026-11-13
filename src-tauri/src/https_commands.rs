@@ -81,8 +81,12 @@ pub async fn https_recover_configuration(
     let root = explicit_xampp_root_setting(&state)?;
     let allow = component_allow_production_writes(&state, &work, &typed_path, &root)?;
     run_job(app, &state, move || {
-        let control =
-            xampp_toolbox::php_update::switch::apache_control(&root, allow).map_err(map_err)?;
+        let control = xampp_toolbox::php_update::switch::apache_control_for(
+            &root,
+            allow,
+            "Restoring an interrupted HTTPS or domains change",
+        )
+        .map_err(map_err)?;
         let _root = xampp_toolbox::safety_io::operation_lock(&root).map_err(|e| e.to_string())?;
         let _work = xampp_toolbox::safety_io::operation_lock(&work).map_err(|e| e.to_string())?;
         let hosts = xampp_toolbox::local_sites::hosts::system_path();

@@ -135,7 +135,18 @@ fn lock_is_stale(path: &Path) -> bool {
     let Ok(pid) = contents.trim().parse::<u32>() else {
         return true;
     };
-    !pid_is_running(pid)
+    !pid_is_running(pid) || (pid != std::process::id() && holder_is_another_program(pid))
+}
+
+/// After a crash Windows may give the recorded PID to an unrelated program,
+/// which would hold the lock forever. A live process whose program can be
+/// read and isn't this tool's (`xampp-toolbox*.exe`, the CLI or the app) is
+/// not the holder. Fails closed: a program that can't be identified (a
+/// protected process, say) may still be.
+fn holder_is_another_program(pid: u32) -> bool {
+    crate::owned_process::executable_path_for_pid(pid)
+        .and_then(|exe| exe.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()))
+        .is_some_and(|name| !name.replace('_', "-").starts_with("xampp-toolbox"))
 }
 
 /// Asks Windows directly (no `tasklist` output to parse, so it works in any
@@ -247,6 +258,42 @@ mod tests {
         )
         .expect("garbage contents should be treated as stale, not as a live lock");
         drop(lock);
+        let _ = std::fs::remove_dir_all(&work_root);
+    }
+
+    #[test]
+    fn a_lock_whose_pid_now_belongs_to_another_program_is_stale() {
+        let work_root = temp_work_root("reused-pid");
+        std::fs::create_dir_all(&work_root).unwrap();
+        let path = work_root.join(LOCK_FILE);
+
+        // A live process that is not this tool: the PID was reused.
+        let mut other = std::process::Command::new("ping.exe")
+            .args(["-n", "30", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .expect("ping.exe");
+        std::fs::write(&path, other.id().to_string()).unwrap();
+        assert!(pid_is_running(other.id()));
+        assert!(lock_file_stale(&path), "another program's PID doesn't hold the lock");
+        assert!(!lock_held_by_foreign_process(&path));
+        // ...so a new holder takes the lock instead of waiting out the timeout.
+        let lock = acquire_session_lock_with_timeout(
+            &work_root,
+            Duration::from_millis(200),
+            Duration::from_millis(10),
+        )
+        .unwrap();
+        drop(lock);
+        let _ = other.kill();
+        let _ = other.wait();
+
+        // This process is never judged stale by its own program name, and a
+        // process that can't be identified (System) still counts as the holder.
+        std::fs::write(&path, std::process::id().to_string()).unwrap();
+        assert!(!lock_file_stale(&path));
+        std::fs::write(&path, "4").unwrap();
+        assert!(!lock_file_stale(&path), "an unidentifiable live holder is kept");
         let _ = std::fs::remove_dir_all(&work_root);
     }
 }

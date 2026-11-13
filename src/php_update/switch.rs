@@ -136,7 +136,18 @@ pub fn apache_control(
     root: &Path,
     allow_production_writes: bool,
 ) -> Result<Box<dyn ApacheControl>> {
-    apache_control_checked(root, None, allow_production_writes)
+    apache_control_for(root, allow_production_writes, "Changing its PHP")
+}
+
+/// [`apache_control`] for another change to the install (Local HTTPS, Local
+/// domains): `action` ("Setting up Local HTTPS") names it in the refusals,
+/// which would otherwise talk about PHP.
+pub fn apache_control_for(
+    root: &Path,
+    allow_production_writes: bool,
+    action: &str,
+) -> Result<Box<dyn ApacheControl>> {
+    apache_control_checked(root, None, allow_production_writes, action)
 }
 
 /// `apache_control` for the PHP switch and rollback: `typed_root` is the
@@ -147,13 +158,14 @@ fn apache_control_confirmed(
     typed_root: &str,
     allow_production_writes: bool,
 ) -> Result<Box<dyn ApacheControl>> {
-    apache_control_checked(root, Some(typed_root), allow_production_writes)
+    apache_control_checked(root, Some(typed_root), allow_production_writes, "Changing its PHP")
 }
 
 fn apache_control_checked(
     root: &Path,
     typed_root: Option<&str>,
     allow_production_writes: bool,
+    action: &str,
 ) -> Result<Box<dyn ApacheControl>> {
     if let Some(instance) = InstanceApache::for_root(root) {
         super::test_instance::require_genuine(root)?;
@@ -161,16 +173,21 @@ fn apache_control_checked(
     }
     if !allow_production_writes {
         return Err(MigrateError::GateBlocked(format!(
-            "{} is a real install, not a test instance. Changing its PHP needs production-write \
-             authorization (CLI: allow flag + XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1, cutover \
-             wizard authorization, or typing the production folder when switching, elevated).",
+            "{} is a real install, not a test instance. {action} needs production-write \
+             authorization (CLI: --approve with --confirm-root and \
+             XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1, cutover wizard authorization, or typing the \
+             production folder in the app, elevated).",
             root.display()
         )));
     }
     if let Some(typed) = typed_root {
         confirm_typed_root(typed, root)?;
     }
-    crate::elevation::require_elevated("Updating PHP")?;
+    crate::elevation::require_elevated(if action == "Changing its PHP" {
+        "Updating PHP"
+    } else {
+        action
+    })?;
     Ok(Box::new(ServiceApache {
         root: root.to_path_buf(),
         name: crate::services::resolve_production_apache_service(root)?,
@@ -373,27 +390,29 @@ pub fn run_php_switch(opts: SwitchOptions) -> Result<SwitchReport> {
         journal.set(work_root, SwitchStep::ApacheStarted)?;
 
         crate::jobs::report_progress("Checking the website runs the new PHP");
-        website_php_after = website_php(&targets);
-        if let Some(before) = &website_php_before {
-            match website_php_after.as_deref().and_then(PhpVersion::parse) {
-                Some(after) if after.same_release(&target) => {}
-                _ => {
-                    return Err(MigrateError::GateBlocked(format!(
-                        "the website reported PHP {before} before and {} after, not {}",
-                        website_php_after.as_deref().unwrap_or("nothing"),
-                        release.version
-                    )))
+        passes_within(POST_START_ATTEMPTS, POST_START_DELAY, || {
+            website_php_after = website_php(&targets);
+            if let Some(before) = &website_php_before {
+                match website_php_after.as_deref().and_then(PhpVersion::parse) {
+                    Some(after) if after.same_release(&target) => {}
+                    _ => {
+                        return Err(MigrateError::GateBlocked(format!(
+                            "the website reported PHP {before} before and {} after, not {}",
+                            website_php_after.as_deref().unwrap_or("nothing"),
+                            release.version
+                        )))
+                    }
                 }
             }
-        }
-        regressions = http_regressions(&baseline, &crate::health::probe_http(&targets));
-        if !regressions.is_empty() {
-            return Err(MigrateError::GateBlocked(format!(
-                "pages that loaded before the switch fail now: {}",
-                regressions.join("; ")
-            )));
-        }
-        Ok(())
+            regressions = http_regressions(&baseline, &crate::health::probe_http(&targets));
+            if !regressions.is_empty() {
+                return Err(MigrateError::GateBlocked(format!(
+                    "pages that loaded before the switch fail now: {}",
+                    regressions.join("; ")
+                )));
+            }
+            Ok(())
+        })
     });
 
     let outcome = match result {
@@ -425,11 +444,17 @@ pub fn run_php_switch(opts: SwitchOptions) -> Result<SwitchReport> {
                 match rollback_journal(&mut journal, work_root, control.as_ref()) {
                     Ok(()) => SwitchOutcome::RolledBack { reason },
                     Err(rollback_error) => SwitchOutcome::NeedsRollback {
-                        reason: format!("{reason}; then the rollback failed: {rollback_error}"),
+                        reason: format!(
+                            "{reason}; then the rollback failed: {rollback_error}. {}",
+                            apache_state_phrase(control.as_ref())
+                        ),
                     },
                 }
             } else {
-                SwitchOutcome::NeedsRollback { reason }
+                // Not rolled back on purpose: say whether the sites are down.
+                SwitchOutcome::NeedsRollback {
+                    reason: format!("{reason}. {}", apache_state_phrase(control.as_ref())),
+                }
             }
         }
     };
@@ -721,6 +746,47 @@ fn config_to_restore(
 
 /// Puts the previous PHP back, whatever step the journal reached. Never
 /// cancellable: stopping between its renames is worse than finishing.
+/// Whether Apache runs now, in words, for every outcome that leaves the
+/// previous PHP to be put back by hand.
+fn apache_state_phrase(control: &dyn ApacheControl) -> String {
+    match control.running() {
+        Ok(true) => format!("{} is running", control.describe()),
+        Ok(false) => format!(
+            "{} is stopped, so the sites are down; start it once the PHP folder is back",
+            control.describe()
+        ),
+        Err(e) => format!(
+            "whether {} is running can't be told ({e})",
+            control.describe()
+        ),
+    }
+}
+
+/// Runs `check` until it passes, at most `attempts` times with `delay`
+/// between: the first requests after Apache starts can be refused or slow
+/// while it settles, and reading that as a regression would roll back (and
+/// double the outage) for nothing. The last result stands.
+fn passes_within(
+    attempts: u32,
+    delay: std::time::Duration,
+    mut check: impl FnMut() -> Result<()>,
+) -> Result<()> {
+    let mut last = Ok(());
+    for attempt in 1..=attempts {
+        last = check();
+        if last.is_ok() {
+            break;
+        }
+        if attempt < attempts {
+            std::thread::sleep(delay);
+        }
+    }
+    last
+}
+
+const POST_START_ATTEMPTS: u32 = 6;
+const POST_START_DELAY: std::time::Duration = std::time::Duration::from_secs(2);
+
 fn rollback_journal(
     journal: &mut SwitchJournal,
     work_root: &Path,
@@ -1762,5 +1828,56 @@ mod tests {
         assert!(journal_path(&f.work).exists() && journal.previous_dir.exists());
         std::fs::write(f.root.join("php/php.exe"), "new PHP").unwrap();
         assert!(finalize(Some(&f.root), &f.work, None, false, false).is_ok());
+    }
+
+    #[test]
+    fn a_check_that_passes_on_a_later_attempt_is_not_a_regression() {
+        let delay = std::time::Duration::from_millis(1);
+        let mut calls = 0;
+        let result = passes_within(6, delay, || {
+            calls += 1;
+            if calls < 3 {
+                Err(MigrateError::GateBlocked("connection refused".into()))
+            } else {
+                Ok(())
+            }
+        });
+        assert!(result.is_ok());
+        assert_eq!(calls, 3, "stops at the first pass");
+
+        // A real regression still fails, after every attempt, with the last reason.
+        let mut calls = 0;
+        let result = passes_within(4, delay, || {
+            calls += 1;
+            Err(MigrateError::GateBlocked(format!("attempt {calls} failed")))
+        });
+        assert_eq!(calls, 4);
+        assert!(result.unwrap_err().to_string().contains("attempt 4 failed"));
+    }
+
+    #[test]
+    fn needs_rollback_outcomes_say_whether_apache_is_running() {
+        struct Apache(Option<bool>);
+        impl ApacheControl for Apache {
+            fn stop(&self) -> Result<()> {
+                Ok(())
+            }
+            fn start(&self) -> Result<()> {
+                Ok(())
+            }
+            fn running(&self) -> Result<bool> {
+                self.0.ok_or_else(|| MigrateError::Other("service list unreadable".into()))
+            }
+            fn config_test(&self) -> Result<()> {
+                Ok(())
+            }
+            fn describe(&self) -> String {
+                "fixture Apache".into()
+            }
+        }
+        assert_eq!(apache_state_phrase(&Apache(Some(true))), "fixture Apache is running");
+        let stopped = apache_state_phrase(&Apache(Some(false)));
+        assert!(stopped.contains("is stopped, so the sites are down"), "{stopped}");
+        assert!(apache_state_phrase(&Apache(None)).contains("can't be told"));
     }
 }

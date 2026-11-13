@@ -1590,7 +1590,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
   button("ap-pin-version").addEventListener("click", async () => {
     const version = ($("ap-version") as HTMLSelectElement).value;
     if (!version) return;
-    const ok = await ask(`Download XAMPP ${version} and record its checksum so it can be installed?`, {
+    const ok = await ask(`Download XAMPP ${version} and record its checksum so it can be installed? The checksum is computed from this download, so it only guards later re-downloads; SourceForge's MD5 is a cross-check from the same host.`, {
       title: "Pin this version?",
       kind: "warning",
       okLabel: "Pin",

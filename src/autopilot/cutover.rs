@@ -823,6 +823,46 @@ impl CutoverExecutor for RealCutoverExecutor {
                 crate::config_diff::short_list(&left_behind)
             )));
         }
+        // Settings the existing database files were created with must match
+        // the new install's my.ini, or MariaDB may refuse the data after the
+        // swap (found here, not after the stop).
+        if let Some(reason) = crate::cutover_wizard::data_format_mismatch(&i.production_root, &preview) {
+            return Err(MigrateError::GateBlocked(format!(
+                "{reason}. Nothing was stopped"
+            )));
+        }
+        // Config files only production has (an extra conf Apache includes,
+        // a certificate folder) stay in the rollback folder, and settings in
+        // production's php.ini/my.ini that the new install's files lack or
+        // spell differently would be dropped. Nobody reviews them here.
+        if !report.files_only_in_current.is_empty() {
+            return Err(MigrateError::GateBlocked(format!(
+                "these config files exist only in your current install and wouldn't be in the new one: {}. Sites \
+                 or settings defined in them would stop working after the swap. The automatic upgrade can't carry \
+                 them; use Advanced mode to review them. Nothing was stopped",
+                crate::config_diff::short_list(&report.files_only_in_current)
+            )));
+        }
+        let dropped_settings: Vec<String> = report
+            .files
+            .iter()
+            .filter(|f| !f.only_in_current.is_empty() || !f.changed.is_empty())
+            .map(|f| {
+                format!(
+                    "{} ({} setting(s) of yours not carried over)",
+                    f.file,
+                    f.only_in_current.len() + f.changed.len()
+                )
+            })
+            .collect();
+        if !dropped_settings.is_empty() {
+            return Err(MigrateError::GateBlocked(format!(
+                "settings in your current config files would be replaced by the new install's: {}. The automatic \
+                 upgrade can't tell your changes from the new version's defaults; use Advanced mode to review them \
+                 (the report lists each setting). Nothing was stopped",
+                crate::config_diff::short_list(&dropped_settings)
+            )));
+        }
         // Production's copy would be replaced by the new install's, so a
         // customization (SMTP settings in sendmail.ini) would be dropped.
         if !report.files_differing.is_empty() {

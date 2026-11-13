@@ -28,11 +28,11 @@ Areas, in order:
 
 ---
 
-## Audit status (written 2026-11-12, paused by the owner after Area 3)
+## Audit status (Areas 1 to 3 written 2026-11-12; Areas 4 to 6 and the verdict written 2026-11-13)
 
-**Done:** Validation record (full local gate passed on b214224), Area 1 (backup/verify/stage/recovery copy), Area 2 (full upgrade path), Area 3 (component modes and release pinning).
+**Done:** all six areas. Validation record (full local gate passed on b214224; dependency audits re-run on 2026-11-13, clean), Area 1 (backup/verify/stage/recovery copy), Area 2 (full upgrade path), Area 3 (component modes and release pinning), Area 4 (local HTTPS, local domains, hosts, config transactions, elevation), Area 5 (desktop and CLI entry points, jobs, settings, diagnostics), Area 6 (build, release, dependencies, gate, documentation). The consolidated ranked table and the release verdict are at the end of this document.
 
-**Findings so far:** 0 Critical, 1 High, 7 Medium, 11 Low.
+**Findings:** 0 Critical, 1 High, 10 Medium, 20 Low.
 
 | ID | Severity | Title |
 | --- | --- | --- |
@@ -44,13 +44,16 @@ Areas, in order:
 | A3-02 | MEDIUM | PHP test instance can still reach live resources through php.ini/Apache settings outside PR-04's lists |
 | A1-02 | MEDIUM | Backup never confirms the dumped server belongs to the install it labels |
 | A1-03 | MEDIUM | SQL-export space estimate ignores `--hex-blob` growth and is not rechecked between databases |
-| A1-04..08, A2-04..05, A3-03..06 | LOW | See the area sections |
+| A4-01 | MEDIUM | Library HTTPS apply and local-domain add/remove don't bind to the recorded install; the CLI can retarget a work folder at a second install |
+| A5-01 | MEDIUM | PHP extension apply/repair run outside the app's job slot (no serialization, cancel, close guard or job log) |
+| A6-01 | MEDIUM | The release gate never runs Apache, MariaDB or PHP; the VM matrix (PR-07) is still open |
+| A1-04..08, A2-04..05, A3-03..06, A4-02..07, A5-02..03, A6-02..04 | LOW | See the area sections |
 
-**Not started:** Area 4 (local HTTPS, local domains, hosts file, Apache config transactions, elevation), Area 5 (Tauri and CLI entry points, job serialization, settings, diagnostics/secrets), Area 6 (build, release, packaging, dependencies, test gate, documentation accuracy). The owner asked to pause before Area 4.
+**Method used for Areas 4 to 6 (2026-11-13):** same brief as above, one area at a time in order, read-only, no vendor binaries run, no production folder touched; prior-audit fixes re-verified first (HTTPS #1-#22 and M6 for Area 4), then new issues; each area ends with `Confirmed sound` and `Not covered` lists.
 
-**How to resume:** run one reviewer per area, sequentially, with the same brief: use case = trusted machine owner updating their own XAMPP stack; severity scale above; read-only, never touch the production XAMPP folder, never run vendor binaries; verify prior-audit fixes still hold (for Area 4: HTTPS #1-#22 in `PASS6-FINDINGS-2026-11-05.md` and the M6 package in `PRODUCTION-LAUNCH-GATE.md`), then hunt new issues; output a per-area table plus `Confirmed sound` and `Not covered` lists. Append each area's report here before starting the next. Finish with a consolidated ranked table and a release verdict.
+**Fix plan:** [FIX-PLAN-AUDIT-2026-11-12.md](FIX-PLAN-AUDIT-2026-11-12.md) (eleven batches, status table). **Remediation status (2026-11-13):** all 31 code findings are fixed with regression tests in the working tree; only A6-01 (the VM matrix, PR-07) is open.
 
-**Interim verdict (Areas 1 to 3, not final):** nothing found so far that loses data or breaks a stack without a recovery path. One High: A2-01 should be fixed before the full-upgrade rehearsal is offered as safe to an operator with custom Alias/log/PHP paths; the fix is small (reuse `test_instance::isolation_problems` in `isolate.rs` validate and before the smoke test), and A3-02 extends the same allowlist. A1-01, A2-02, A2-03 and A3-01 are worth fixing before release but are recoverable (previous tree or folder retained, rollback works). The promote/rollback/service core, the three component swaps, the backup integrity path and the component release pinning were found sound.
+**Verdict:** see "Release verdict" at the end. In short: not releasable until A2-01 is fixed and the PR-07 VM matrix has been run on a build that includes the fixes; nothing found loses data or leaves a stack without a recovery path.
 
 ---
 
@@ -366,3 +369,204 @@ Code: `src/php_update/switch.rs:345-372` (website PHP and `probe_http` right aft
 
 ---
 
+
+### Area 4 — Local HTTPS, local domains, hosts file, Apache config transactions, elevation
+
+Reviewed in full: `src/local_https/mod.rs` (code; tests skimmed by name), `local_https/apache_conf.rs`, `local_https/cert.rs`, `local_https/store.rs`, `src/local_sites/mod.rs`, `local_sites/hosts.rs`, `local_sites/conf.rs`, `src/local_config.rs`, `src/elevation.rs`, `src/production_backup.rs`, `src-tauri/src/https_commands.rs`, `sites_commands.rs`, `elevated_launch.rs`, the `run_https`/`run_sites` handlers in `src/main.rs:2645-3050`, `ServiceApache`/`run_httpd` in `src/php_update/test_instance.rs:559-840`, `apache_control_checked` in `src/php_update/switch.rs:135-178`, `install_registry::claim`/`check_in`, and the gating parts of `ui/src/https.ts` and `ui/src/sites.ts`. Resumed 2026-11-13 on the same source (HEAD 8edca9c differs from b214224 only by the audit document itself).
+
+**Prior fixes re-checked (HTTPS #1-#22, M6).** All hold in source, each with its named test: #1/#13 (`ensure_no_unmarked_certificate_references` at `mod.rs:1382`, scans every `.conf` under `apache\conf` with the restored texts, plus the set-aside folder and `httpd -t` in `remove_install_files`; `authority_for` refuses an empty/damaged record), #2 (`hosts.rs:62-107`, NUL bytes rule out UTF-8, BOM-less UTF-16LE only when 90% of high bytes are zero, written back without a BOM), #3/#4 (`local_config.rs:62-115`, baseline `httpd -t` and a settled running state before any change; Apache files and state restored before hosts, every file attempted; restart failure closes the record separately), #5 (`elevation::require_desktop_account`, fail-closed when the owner can't be read), #6 (`ensure_names_cover_local_sites`), #7 (`local_sites::check` uses `hosts::existing_entry` and `with_owned_domains`, the edit's own predicates), #8/#10 (`protected_folder_reason`, junction handling under htdocs), #9 (`flush_dns_cache` + `resolve` after a real add), #11 (`finish_pending_removal` needs no install), #12 (`trust_with` reports `old_authority_error` separately), #14 (`prune_snapshots` deletes every snapshot no open record names, failure logged and retried), #15 (`hosts_path` refuses another hosts file for a real install), #16/#18/#22 (`is_local_name`, `clean_names`, `require_local_names`), #17 (`expiry_warning`), #19 (`read_conf` errors on unreadable/non-UTF-8), #20 (`restore_pending` names the recorded install), #21 (`store::contains` opens read-only and errors rather than reporting "absent").
+
+| ID | Severity | Title | Evidence |
+| --- | --- | --- | --- |
+| A4-01 | MEDIUM | The library's HTTPS apply and local-domain add/remove never check which install the work folder's state was made for; only the desktop layer does, so the CLI can retarget a work folder at a second install | Traced |
+| A4-02 | LOW | Refusals for HTTPS and local-domain changes on a real install talk about "Changing its PHP" / "Updating PHP" | Traced |
+| A4-03 | LOW | `rollback_after_apply` is unused and would restore the whole hosts file from the snapshot | Traced |
+| A4-04 | LOW | A `.conf` under `apache\conf` that Apache does not include (a stale copy) blocks certificate removal | Traced |
+| A4-05 | LOW | A damaged `local-https.json` shows as "no certificate set up" on the Local domains screen | Traced |
+| A4-06 | LOW | The sites Include line is moved to the end of `httpd.conf` on every add/remove | Traced |
+| A4-07 | LOW | `trusted_now` and CurrentUser cleanup read the elevated account's store, not necessarily the desktop user's; an Apache service account other than SYSTEM/Administrators cannot read the private key | Suspected |
+
+#### A4-01 — MEDIUM: library entry points don't bind HTTPS/sites changes to the recorded install
+
+**Code:** `src/local_https/mod.rs:847-848` (`apply` resolves `opts.xampp_root` with `resolve_root`, not `resolve_install_root`), `:878-918` (the existing state, whatever install it names, becomes `previous` and its authority is pushed to `retired_authorities`), `src/local_sites/mod.rs:660-661` (`add` the same), `:69-77` (`sites_for` filters the saved sites by root, so sites of another install silently drop out of the list that `save_state` then writes back), `:983-1005` (`remove` does check the recorded root). The check exists but is only called from the desktop layer: `src-tauri/src/https_commands.rs:14-19` and `sites_commands.rs:52-55`; `src/main.rs:2737-2760` (`https apply`) and `:2963-2995` (`sites add`) go through `confirmed_root` (`:2880-2886`), which confirms the typed folder against `--xampp-root`/auto-detect and nothing else. `resolve_install_root` has unit tests (`mod.rs:2418`, `local_sites/mod.rs:1388`) but no entry point in the library calls it.
+
+**What happens:** a work folder that set up HTTPS for install A is used for `xampp-toolbox https apply --xampp-root B --confirm-root B --approve` (or the desktop app's work folder is reused from the CLI). B gets its certificate; A's state is overwritten (`xampp_root: B`) and A's authority is retired. Once B's authority is trusted, `cleanup_retired` removes A's authority from Windows' store, so A's `https://localhost` becomes untrusted while A's config still points at A's certificate files; `https remove` on A now refuses ("set up for B, not A"), so A is cleaned up by hand. For `sites add`, A's recorded sites vanish from `local-sites.json`; A's sites file, Include and hosts block stay in place but the app can no longer remove them ("isn't one of this app's local domains").
+
+**Why MEDIUM:** no data loss and Apache keeps serving; a wrong-target *record* change that leaves the first install's HTTPS untrusted and its domains unmanageable, reachable only through the CLI or a hand-edited work folder (question F: enforcement in the library, CLI/GUI equivalence).
+
+**Fix:** call `reject_stale_work_root_install(work_root, &root, ...)` (and the sites variant) at the top of `local_https::apply`, `local_sites::add` and `local_sites::remove`, after `resolve_root`; the desktop calls become redundant but harmless.
+
+**Regression test:** with `local-https.json` recording `A`, `apply` for `B` refuses before `cert::issue`; with `local-sites.json` recording sites for `A`, `add` for `B` refuses and `A`'s record is untouched.
+
+#### A4-02 — LOW: refusals name the wrong action
+
+**Code:** `src/php_update/switch.rs:162-173` (`apache_control_checked`: "Changing its PHP needs production-write authorization", `require_elevated("Updating PHP")`), reached from `local_https::apply`/`remove` (`mod.rs:853, 1571`) and `local_sites::add`/`remove` (`local_sites/mod.rs:665, 996`). An unauthorized or unelevated HTTPS/domain change on a real install reads as a PHP message. Fix: pass the action name into `apache_control`.
+
+#### A4-03 — LOW: dead rollback helper that would clobber the hosts file
+
+**Code:** `src/local_https/mod.rs:725-760` (`rollback_after_apply` calls `backup.restore()`, which writes every captured path back including `hosts`, bypassing `restore_owned_domains`). No caller in `src/` or `src-tauri/`. Delete it, so a future caller doesn't inherit the whole-file hosts restore the M6 work removed everywhere else.
+
+#### A4-04 — LOW: unincluded configs block removal
+
+**Code:** `src/local_https/mod.rs:1382-1446`. Every `*.conf` under `apache\conf` is scanned regardless of whether `httpd.conf` includes it; a kept copy such as `extra/httpd-ssl-old.conf` that still names the certificate folder refuses removal. The message names the file and nothing is changed, so this is fail-closed friction. Fix: say "whether or not Apache loads it" in the message, or check against `httpd -S`'s loaded files.
+
+#### A4-05 — LOW: damaged HTTPS state reads as "not set up" on the domains screen
+
+**Code:** `src/local_sites/mod.rs:198` (`certificate_set_up: local_https::load_state(work_root).is_some()`; `load_state` swallows the parse error). The screen offers the trust-scope picker as for a first setup; `check` (`:358-359`) then refuses through `checked_state`, so the write is safe. Fix: surface the error in `SitesStatus.error`.
+
+#### A4-06 — LOW: the Include line always moves to the end
+
+**Code:** `src/local_sites/conf.rs:112-131` (`with_include` strips and re-appends). An operator who moved the line above their own vhosts to make `localhost` the default again loses that on the next add/remove. Fix: keep the existing position when the line is present.
+
+#### A4-07 — LOW (Suspected): account edge cases
+
+- `src/local_https/mod.rs:330-340`: `trusted_now` is read from the CurrentUser store of the process account. Elevated with another administrator's password, the status says "not trusted" for a certificate the desktop user trusts; the change paths refuse correctly (HTTPS #5), the status line doesn't say why.
+- `src/local_https/mod.rs:936-939` with `src/safety_io.rs:198-200`: `server.key` is readable by SYSTEM, Administrators and the current account only. An Apache service registered to run as a dedicated non-administrator account can't read it; `httpd -t` run by the elevated tool passes, the service start fails and the transaction rolls back. XAMPP's stock service runs as LocalSystem, so this needs a hand-changed service identity. VM item.
+
+#### Confirmed sound
+
+- Transactions (`src/local_config.rs`): snapshot taken (`ProductionBackup::take`, `:200-237`) before the intent file is written (`:215-224`), so a crash between the two leaves only an orphan snapshot (pruned at the next change); intent records `root`, so recovery against another install refuses by name; `restart_pending` is written after the files are back and before the restart, so a process dying between stop and start is recovered as "restart only" without re-restoring edited files (test `a_process_dying_between_rollback_stop_and_start_leaves_the_restart_recorded`); nested HTTPS inside a site add can't close the outer record (`nested_https_commit_cannot_clear_the_enclosing_site_intent`); hosts restore is by owner block (`restore_owned_domains`), never the whole file; `pending()` fails closed on an unreadable work folder (`:27`).
+- Order inside `apply` (`mod.rs:930-990`): certificate files and config lines written atomically, `httpd -t`, stop, start, serve check against the new authority only (`check_served`, `tls_built_in_root_certs(false)`), state saved, commit; trust is asked only after commit and only by the outermost transaction. Any failure before commit restores and restarts; a declined trust leaves `trusted: false` with a retry path.
+- Order inside `remove` (`mod.rs:1562-1680`): unmarked references refused before any change; lines restored and the folder set aside; `httpd -t` with the folder gone catches Includes anywhere; restart; folder deleted only then; `removal_pending` committed before the store is touched; store removal retried by Remove; archived record only after the store removal succeeds.
+- Hosts (`hosts.rs`): one block per install owner (SHA-256 of the normalized root), markers validated (exactly one begin before one end, else refuse), line endings kept, read-only attribute refused up front, a line for the name outside this app's block refused with the same predicate the edit uses, notes after `#` ignored.
+- Certificates (`cert.rs`): fresh authority per apply, CA key never serialized; name constraints critical and present for DNS, IPv4 and IPv6 alike; `check_tool_authority` re-parses the DER from the work folder before Windows is asked to trust or remove anything (self-signed, this tool's organization, CA, critical permitted-only local constraints); `AuthorityUse::Identify` keeps old one-word limits removable but never trustable.
+- Store (`store.rs`): exact-DER match only; `ERROR_CANCELLED` reported as "the answer was No"; read-only open for status; LocalMachine changes need elevation and CurrentUser changes need the signed-in account.
+- Local domains (`local_sites/mod.rs`): system hosts file needs elevation before anything else (`hosts_path`); folder confinement (`path_is_strictly_under_root`, protected XAMPP folders and the work folder refused, outside-htdocs served with `Require local`); paths with `"` refused for the Apache config; `check` runs again inside `add` under the locks; `httpd -S` must list the name against this app's sites file and the site must answer on 127.0.0.1 before commit.
+- Locks and registry: install, work and hosts-file operation locks are machine-wide named mutexes (`safety_io::operation_lock`); `install_registry::claim` with `Scope::LocalConfig` refuses while another work folder has an interrupted local change or open journal for the same install, counting unreadable entries and unreachable drives as conflicts.
+- Elevation relaunch (`elevated_launch.rs`): `runas` with `--work-root` quoted for Windows argument parsing; `--set-env` filtered to an allow-list that excludes the production opt-ins and the database password; the password relaunch never puts the value on a command line.
+
+#### Not covered
+
+- Any real Apache: service stop/start timing under `ServiceApache` (60 s waits), `httpd -S` output on a service registered with a non-default `-f`/`-d` (`run_httpd` always passes the install's own `conf/httpd.conf`), and the A4-07 service-account case.
+- Windows' hosts-file tamper protection (Defender's "hosts file hijack" heuristic) reacting to the atomic rename of `drivers\etc\hosts`.
+- Browser behaviour (HSTS, `.local` mDNS delays) beyond the recorded warnings.
+
+---
+
+### Area 5 — Desktop (Tauri) and CLI entry points, job serialization, settings, diagnostics and secrets
+
+Reviewed in full: `src-tauri/src/lib.rs`, `main.rs`, `state.rs`, `settings_store.rs`, `sync_util.rs`, `diagnostic_commands.rs`, `elevated_launch.rs`, `autopilot_commands.rs`, `recovery_copy_commands.rs`, `https_commands.rs`, `sites_commands.rs`, `src/diagnostics.rs`, `src/work_root_guard.rs`, `src/test_secret.rs` (DPAPI part), `ui/src/diagnostics.ts`, `ui/src/operation-lock.ts`, `src/jobs.rs:1-200`; `src-tauri/src/commands.rs` in full except the wizard-step response plumbing (`:1356-1500`, read for gating only); `php_update_commands.rs`, `mariadb_update_commands.rs`, `phpmyadmin_update_commands.rs` as a gate map (every `#[tauri::command]` with its authorization and job calls); `src/main.rs` for the CLI structure (`:1-190`), the `php`/`https`/`sites` handlers and `production_writes_allowed`; `ui/src/main.ts` only around the typed-path and relaunch flows (`:2170-2300`) and the production opt-in checkbox.
+
+| ID | Severity | Title | Evidence |
+| --- | --- | --- | --- |
+| A5-01 | MEDIUM | PHP extension apply/repair run outside the app's job slot: no serialization against other jobs, no cancel, no close guard, no job log | Traced |
+| A5-02 | LOW | Without `APPDATA`, the last-work-root pointer is read from and written to the current directory | Traced |
+| A5-03 | LOW | A reused PID counts as a live lock holder | Traced |
+
+#### A5-01 — MEDIUM: production writes that bypass `run_job`
+
+**Code:** `src-tauri/src/php_update_commands.rs:316-333` (`php_extension_apply`) and `:336-360` (`php_extension_repair`) call `tauri::async_runtime::spawn_blocking` directly, unlike every other production write in the desktop layer, which goes through `run_job` (`commands.rs:103-155`: one job at a time, cancel flag, `job_started/job_failed` records) or `with_job_reserved`. The library functions they call (`src/php_update/extensions.rs:180`, `extension_repair.rs:197`) take no `operation_lock` and write no journal (A3-01). The window close guard (`src-tauri/src/lib.rs:48-66`) only looks at `current_job`, so closing the app mid-copy is allowed. The typed-path and production-write check is still done (`:323-325, 346-348`).
+
+**What happens:** the operator starts "Repair and enable extensions" on the finish page, then (second window, or the CLI, or the same window after a page change since the per-window `tryBeginOperation` guard is not consulted by `ui/src/php-extensions.ts:322-335`) starts a PHP switch or rollback. The switch renames `php` while the repair is copying DLLs into it and rewriting `php.ini`; neither side knows about the other and the repair's truncate-and-write of `php.ini` can land in `php-previous-*`. Cancel has no effect on the repair and no `job_*` record is written for it.
+
+**Why MEDIUM:** needs a second action while the repair runs; the retained previous PHP still allows `php rollback`.
+
+**Fix:** route both through `run_job`; inside the library take `operation_lock(root)` and `component_swap::ensure_no_other_update(work, Php)` before writing (and the A3-01 changes).
+
+**Regression test:** a unit test on the command layer asserting `php_extension_apply` refuses while `current_job` is set, as `a_reserved_job_slot_blocks_other_work_and_is_released_after` does for `with_job_reserved`.
+
+#### A5-02 — LOW: pointer file falls back to the working directory
+
+**Code:** `src-tauri/src/settings_store.rs:10-17` (`pointer_path` returns the bare `last-work-root.json` when `APPDATA` is unset). A launch with a stripped environment (a service wrapper, some RMM tools) reads whichever `last-work-root.json` is in the current directory and may open the wrong work folder; the elevated relaunch is unaffected (`--work-root` wins, `lib.rs:21-23`). Fix: refuse to read a relative pointer and fall back to the default work root.
+
+#### A5-03 — LOW: lock liveness is PID-only
+
+**Code:** `src/cutover_wizard/lock.rs:121-128` (`lock_held_by_foreign_process`: any live PID other than ours), `src/work_root_guard.rs:116-130, 148-171`. After a crash, a lock whose PID Windows has since reused for an unrelated process stays "held"; the lock panel shows the holder's executable name (`holder_executable`), and `break_work_root_lock` refuses. Fail-closed; the message tells the operator what to check. Fix: treat a PID whose executable isn't this tool as stale.
+
+#### Confirmed sound
+
+- Job serialization: `run_job`/`with_job_reserved` hold one slot per process; settings changes, authorization, service-registration confirmation and lock breaking all reserve it; `cancel_job` sets the flag only, and `uncancellable` sections ignore it (`jobs.rs:125-171`); the CLI's Ctrl+C mirrors this (`console_job`); the window refuses to close while a job runs. Cross-process: work-root lock files for autopilot/wizard, machine-wide operation mutexes per install/work/hosts path.
+- Settings (`settings_store.rs`, `commands.rs:338-420`): the two production opt-ins are stripped on save and cleared on load, so no restart inherits "writes enabled"; an unreadable settings file is moved aside, never overwritten; `guard_folder_change` refuses moving the XAMPP, work or rollback folder while any component journal, local-config record or full upgrade is open; a folder change drops the in-memory authorization and moves the diagnostic log.
+- Authorization: desktop production writes need the install to match the explicit setting, the folder typed again and either settings+env or an elevated in-session authorization bound to that install (`component_allow_production_writes`, `resolve_component_authorization`, `safety.rs:39-70`); a wizard session for another install can't supply it (ENT F6 test). CLI writes need `--approve`, `--confirm-root` and `XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1` (`production_writes_allowed`, `safety.rs:194-202`); test instances bypass both in the library only after `require_genuine` finds no service running from them.
+- Automatic mode binding: every mutating autopilot command takes the run id the page shows and refuses a different run (`ensure_shown_run`); a run copied into another work folder is detected and only its own folder is offered back; `autopilot_list_databases` accepts only the settings/validated/run root.
+- Elevation relaunch carries the work folder, never the authorization; the password relaunch uses the environment block, never the command line; `RELAUNCH_SETTABLE_ENV_VARS` excludes the production opt-ins and the password.
+- Diagnostics (`diagnostics.rs`): bounded JSONL with rotation and 30-day pruning of its own files only; explicit secret registration (typed passwords, `XAMPP_TOOLBOX_DB_PASSWORD`, `MYSQL_PWD` at logger creation, longest first) plus `password=`/`Bearer`/URL-credential patterns; the UI logs only selected result fields and registers every `input[type=password]` value before each command (`diagnostics.ts:76-93`); frontend errors are logged as categories, not text; panics recorded.
+- Secrets at rest: only the disposable test server's generated credential, DPAPI-bound (`test_secret.rs`); production passwords are per-call and in memory.
+- Opener use is restricted: release URLs only under the project's GitHub releases, export folders only directly under the work folder's exports, the log folder only.
+
+#### Not covered
+
+- `ui/src/main.ts` beyond the flows named above (2,500 lines; the Playwright smoke suite covers launch recovery prompts, authorize, confirm dialogs, progress/cancel and redaction).
+- The wizard-step command plumbing already covered by Area 2.
+- Tauri 2 IPC hardening beyond the capability file (`core:default`, `dialog:default`, `opener:default`) and the CSP (`'self'` with inline styles only).
+
+---
+
+### Area 6 — Build, release, packaging, dependencies, test gate and documentation accuracy
+
+Reviewed: `scripts/check.ps1`, `scripts/build-gui-release.ps1`, `installer/build-release.ps1`, `tests/packaging_regression.ps1`, `.github/workflows/ci.yml`, `Cargo.toml` (both), `Cargo.lock` (versions of the security-relevant crates), `package.json`, `src-tauri/tauri.conf.json`, `src-tauri/capabilities/default.json`, `vite.config.ts`, `build.rs`, `.gitignore`, `release-hashes.json`, `CLAUDE.md`, `README.md` (Build, Release build procedure, Antivirus, Commands, Safety, Production access, Security notes), `docs/FEATURE_MATRIX.md`; `ui-tests/smoke.mjs` by its assertion list only.
+
+**Validation re-run 2026-11-13 (HEAD 8edca9c, source identical to b214224):** `cargo audit --target-os windows --target-arch x86_64`: 0 vulnerabilities, the same 6 allowed warnings (`proc-macro-error`, `zbus_names`, `zvariant`, `zvariant_derive` unmaintained; `glib` and `rustix` unsound; all on non-Windows dependency paths of Tauri). `npm audit --audit-level=moderate`: 0 vulnerabilities. Local `release\` artifacts of 1.0.4 match `release-hashes.json` byte for byte (all four names, SHA-256 and sizes). Tests, Clippy and the UI build were not re-run: the source has not changed since the 2026-11-12 record above.
+
+| ID | Severity | Title | Evidence |
+| --- | --- | --- | --- |
+| A6-01 | MEDIUM | The release gate never runs Apache, MariaDB or PHP; the only vendor-executing tests are opt-in and the VM matrix (PR-07) is still open | Traced |
+| A6-02 | LOW | The release script builds from whatever the working tree holds and records no commit in `release-hashes.json` | Traced |
+| A6-03 | LOW | README's "Production access" table describes only the cutover wizard flags; component, HTTPS and domain commands use `--approve --confirm-root` | Traced |
+| A6-04 | LOW | `docs/FEATURE_MATRIX.md` still heads its main table "v0.7.3 (current)" | Traced |
+
+#### A6-01 — MEDIUM: no vendor execution in the gate
+
+**Code:** `scripts/check.ps1:11-13, 49-61` (`real_stack` and the PHP protocol test run only when `-RealStackVendorRoot`/`-ProtocolPhp` are passed; `build-gui-release.ps1:27` passes neither), `.github/workflows/ci.yml:7` (manual only). Every finding in Areas 1 to 5 marked "VM item" (A3-06, A4-07, the real-Apache checks deferred from PR-02/PR-04, the two-live-servers repair check from PR-03) and the audit's own PR-07 matrix depend on a run that the shipped gate does not perform. `release-hashes.json` therefore certifies a build that passed unit, integration-with-fixtures, Clippy, audit and UI smoke tests only.
+
+**Why MEDIUM:** missing qualification evidence for an advertised workflow, not an established failure.
+
+**Fix:** record the PR-07 VM run (installer used, session log, rehearsal report) against the artifact hashes before calling a build releasable; make `-RealStackVendorRoot` part of the release script on the machine that holds a vendor copy.
+
+#### A6-02 — LOW: build provenance
+
+**Code:** `scripts/build-gui-release.ps1` (no clean-tree check; `build.rs:18-29` embeds `<sha>-dirty` instead), `release-hashes.json` (version, time and hashes; no commit). The 1.0.4 hashes were committed in b214224 for binaries built at 1b9d6d8, which is only reconstructable from git history. Fix: refuse a dirty tree unless `-AllowDirty`, and write `commit` (and `dirty`) into `release-hashes.json` from the same `git rev-parse` the build uses.
+
+#### A6-03 — LOW: README production-access table
+
+**Code:** `README.md:295-302`. The CLI column says `--allow-production-cutover` and the env var; `php switch`, `mariadb switch`, `phpmyadmin switch`, `https apply`, `sites add` and their rollback/finalize siblings take `--approve --confirm-root <folder>` plus the env var (`src/main.rs:239-300, 2737-2760, 2963-2995`). The Commands table (`:160-220`) is right per command; the summary table should say "wizard: `--allow-production-cutover`; everything else: `--approve --confirm-root`".
+
+#### A6-04 — LOW: stale heading
+
+`docs/FEATURE_MATRIX.md:21` ("## v0.7.3 (current)") above rows that describe 1.0.0 to 1.0.3 features. Retitle to the current version.
+
+#### Confirmed sound
+
+- Release procedure: one script, one `CARGO_TARGET_DIR`, refuses agent worktrees, runs the full gate first, verifies the copied exe hashes equal the freshly built ones before writing the manifest, requires all four artifacts, writes BOM-less JSON (`build-gui-release.ps1:14-19, 27-33, 48-59, 61-66`). The documented post-build checks (CLAUDE.md) match what the script enforces.
+- Gate contents (`check.ps1`): workspace tests, Clippy with warnings denied on all targets, TypeScript build, `npm audit` and `cargo audit` (not skippable by the release script), the packaging regression (build failure propagates, stale exe never published, default output folder works), Playwright smoke before a release.
+- Supply chain: `Cargo.lock` and `package-lock.json` tracked; `reqwest` with rustls only, no OpenSSL; `zip` with path confinement in the library; `rcgen` with `ring`; Tauri 2.12.3 / wry 0.57 with a minimal capability set and a `'self'` CSP; release profile strips symbols and uses LTO; `build.rs` embeds the commit and reruns on every build.
+- `.gitignore` keeps installers, local work folders, `vm-logs/` and the personal catalog seed out of git; `installer/` scripts are tracked.
+- Documentation checked against code: README Commands table lists every clap subcommand group including `https`/`sites` and the `verify --quick` semantics (matches `src/main.rs:93-105` and PR-01); the antivirus and MSI-first guidance matches `tauri.conf.json` (`perMachine` NSIS) and the no-signing decision; `release-hashes.json` is what README tells people to compare against.
+
+#### Not covered
+
+- `docs/OPERATOR.md`, `docs/GUI.md`, `docs/CUTOVER_WIZARD.md`, `docs/DIAGNOSTICS.md` line by line against the code (spot-checked only where Areas 4 and 5 touched them).
+- The MSI/NSIS bundle contents (WiX/NSIS templates generated by Tauri) and the installed-app upgrade path from 1.0.3 to 1.0.4.
+- Reproducibility of the build on a second machine (not attempted; no second machine).
+
+---
+
+## Consolidated findings (Areas 1 to 6, ranked)
+
+| Rank | ID | Severity | Title |
+| --- | --- | --- | --- |
+| 1 | A2-01 | HIGH | Full-upgrade test stack keeps production `Alias`/log/PHP path settings pointing outside the XAMPP root |
+| 2 | A1-01 | MEDIUM | A stage interrupted by a crash or kill is accepted as a finished staged tree |
+| 3 | A2-02 | MEDIUM | Automatic mode's refusal gate ignores apache/conf files and setting lines that exist only in production |
+| 4 | A2-03 | MEDIUM | Vendor `my.ini` replaces production's; datadir-binding InnoDB options are not checked before downtime |
+| 5 | A3-01 | MEDIUM | Post-switch "Repair and enable extensions" edits the live PHP folder and configs outside the journal, non-atomically, with no `httpd -t` |
+| 6 | A5-01 | MEDIUM | The same extension apply/repair runs outside the app's job slot: no serialization, cancel, close guard or job log |
+| 7 | A3-02 | MEDIUM | PHP test instance can still reach live resources through settings outside PR-04's lists |
+| 8 | A4-01 | MEDIUM | Library HTTPS apply and local-domain add/remove don't bind to the recorded install; the CLI can retarget a work folder |
+| 9 | A1-02 | MEDIUM | Backup never confirms the dumped server belongs to the install it labels |
+| 10 | A1-03 | MEDIUM | SQL-export space estimate ignores `--hex-blob` growth and is never re-checked between databases |
+| 11 | A6-01 | MEDIUM | The release gate never runs Apache, MariaDB or PHP; the VM matrix (PR-07) is still open |
+| 12 | A1-04..08, A2-04..05, A3-03..06, A4-02..07, A5-02..03, A6-02..04 | LOW | See the area sections |
+
+Totals: 0 Critical, 1 High, 10 Medium, 20 Low.
+
+## Release verdict
+
+**Not yet releasable as 1.0.4 for operators with customized installs; releasable after a short remediation round plus the VM run.** Nothing found in any area loses the only copy of data or leaves a stack without a recovery path: the promote/rollback core, the three component swaps, the backup integrity path, the local-config transactions and the trust/certificate handling are sound, and every failure path traced either restores and restarts or stops with a durable, retryable record.
+
+What blocks a release:
+
+1. **A2-01 (High).** The full-upgrade rehearsal can touch live resources through `Alias`/log/PHP paths left pointing outside the root; the fix is small and the same allowlist closes A3-02.
+2. **A6-01 (Medium, qualification).** The PR-07 VM matrix has not been run on a 1.0.4 build; several findings above are explicitly VM items. Run it on the MSI, keep the session log and rehearsal report with the artifact hashes.
+
+Fix before the next build, in this order (all bounded, all with regression tests named in their sections): A2-01, A4-01, A5-01 with A3-01, A1-01, A2-02, A2-03. A1-02, A1-03 and the Low items can follow in a later release. After those changes: `scripts\check.ps1 -IncludeUiSmoke`, then a release build only via `scripts\build-gui-release.ps1`, then the VM matrix on the MSI, then publish with `release-hashes.json`.

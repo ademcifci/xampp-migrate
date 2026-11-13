@@ -246,7 +246,17 @@ pub fn run_gates_scoped(opts: &CutoverOptions, scope: GateScope) -> Result<Cutov
         );
     }
 
-    if staged.is_dir() {
+    if let (true, Some(why)) = (
+        staged.is_dir(),
+        crate::stage::stage_incomplete_reason(&staged),
+    ) {
+        push(
+            &mut checks,
+            "Staged root",
+            CheckStatus::Blocker,
+            format!("not a finished stage: {why}; run stage again"),
+        );
+    } else if staged.is_dir() {
         push(
             &mut checks,
             "Staged root",

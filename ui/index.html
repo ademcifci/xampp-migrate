@@ -2315,6 +2315,12 @@
             </details>
 
             <div id="weak-baseline-banner" class="callout" hidden role="status">
+              <p id="weak-baseline-db-note" class="hint" hidden>
+                MariaDB was not responding when the baseline was captured (the sites did answer), so the check after
+                cutover can't show whether it comes back. Use <strong>Accept weak baseline</strong> only if MariaDB is
+                running but listens where the probe can't reach it (another address or port); otherwise fix it and
+                capture the baseline again.
+              </p>
               <p class="hint">
                 The health baseline had no working site URLs from automatic probes. List the URLs you care about
                 (one per line), save them, then use <strong>Accept weak baseline</strong>. After cutover, every

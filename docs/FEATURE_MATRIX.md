@@ -18,7 +18,7 @@ See the [phpMyAdmin guide](PHPMYADMIN_UPDATE_GUIDE.md) and
 [completion/handoff record](COMPONENT_UPDATES_PROGRESS.md). The user requested
 stopping after completing phpMyAdmin; no subsequent feature work is implied.
 
-## v0.7.3 (current)
+## Current capabilities (1.0.x; last reviewed 2026-11-13)
 
 | Capability | Status |
 |------------|--------|

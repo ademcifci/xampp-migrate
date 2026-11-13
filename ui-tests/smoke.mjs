@@ -349,6 +349,60 @@ async function testVersionPicker(browser) {
   await page.close();
 }
 
+async function testCompleteStepWarnsThatRollbackCloses(browser) {
+  console.log("Wizard Complete step: confirmation names the closed rollback window");
+  const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
+  page.on("pageerror", (err) => console.log("  [pageerror]", err.message));
+  await withMockedTauri(page, (cmd, args, state) => {
+    switch (cmd) {
+      case "get_settings":
+        return {
+          work_root: "D:\\xampp-toolbox-work", xampp_root: null, staged_version: "8.2.12",
+          rollback_root: "D:\\xampp-original", allow_partial_backup: false,
+          backup_databases: [], backup_exclude_databases: [], skip_file_copy: false,
+          stage_archive_path: "", skip_stage_backup_check: false, service_backup_names: [],
+          allow_production_cutover: false, allow_production_readonly_access: false,
+        };
+      case "set_settings":
+        return null;
+      case "run_latest_backup_path":
+        return null;
+      case "list_known_releases":
+        return [];
+      case "cutover_wizard_get_session":
+        return { current_step: "complete", history: [{ step: "health_check", outcome: "completed" }] };
+      case "cutover_wizard_list_steps":
+        return [{
+          id: "complete",
+          title: "Mark wizard complete (accepts the upgrade: no rollback afterwards)",
+          touches_production: false,
+          reads_production: false,
+          default_mode: "dry_run",
+        }];
+      case "cutover_wizard_run_current":
+        window.__runCurrentCalled = true;
+        return { step: "complete", summary: "ok", step_report: { dry_run: false, summary: "Complete." } };
+      case "plugin:dialog|message":
+        window.__lastDialogMessage = String(args?.message ?? "");
+        return args?.buttons?.OkCancelCustom?.[0] ?? "Yes";
+      default:
+        return null;
+    }
+  }, {});
+  await page.goto(BASE_URL, { waitUntil: "networkidle" });
+  await page.waitForTimeout(300);
+  await page.click('[data-tab="wizard"]');
+  await page.waitForTimeout(100);
+  await page.click("#btn-wizard-run");
+  await page.waitForTimeout(400);
+  const message = await page.evaluate(() => window.__lastDialogMessage ?? "");
+  check("Complete asks before accepting the upgrade", message.startsWith("Mark the upgrade complete?"));
+  check("the confirmation says Rollback production is refused afterwards", message.includes("Rollback production is refused from then on"));
+  check("the confirmation no longer promises rollback stays possible", !message.includes("Rollback stays possible"));
+  check("Complete runs once confirmed", await page.evaluate(() => window.__runCurrentCalled === true));
+  await page.close();
+}
+
 async function testWizardConfirmDialog(browser) {
   console.log("Wizard confirm dialog: default_mode gating");
 
@@ -3735,6 +3789,7 @@ async function main() {
       await testUpdateCheck(browser);
       await testVersionPicker(browser);
       await testWizardConfirmDialog(browser);
+      await testCompleteStepWarnsThatRollbackCloses(browser);
       await testBackupPartialFailureSurfacing(browser);
       await testAuthorizeFlow(browser);
       await testJobProgressAndCancel(browser);

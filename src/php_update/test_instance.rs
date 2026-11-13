@@ -181,6 +181,7 @@ pub fn create(
     if !super::prepare::auto_include_settings(&ini).is_empty() {
         problems.push("php.ini still sets auto_prepend_file or auto_append_file".into());
     }
+    problems.extend(php_ini_problems(&ini, dest));
     if !problems.is_empty() {
         return Err(MigrateError::GateBlocked(format!(
             "the copy's Apache configuration still reaches outside the test instance: {}. A test instance \
@@ -242,7 +243,7 @@ pub(crate) fn isolate_httpd_conf(text: &str, port: u16, keep_ssl: bool) -> Strin
 /// `<IfModule>`/`<IfDefine>` sections count as active, to stay conservative.
 /// An included file without the `.conf` extension (not rewritten with the
 /// others) first gets the same `rewrite` of source-folder references.
-fn isolation_problems(
+pub(crate) fn isolation_problems(
     apache: &Path,
     dest: &Path,
     allowed: &[String],
@@ -262,6 +263,7 @@ fn isolation_problems(
         if !file
             .extension()
             .is_some_and(|x| x.eq_ignore_ascii_case("conf"))
+            && text.lines().any(|l| rewrite(l) != l)
         {
             text = text.lines().map(|l| rewrite(l) + "\n").collect();
             std::fs::write(&file, &text)?;
@@ -334,9 +336,61 @@ fn isolation_problems(
                     let name = parts.first().map(|n| n.to_ascii_lowercase()).unwrap_or_default();
                     if PHP_PATH_SETTINGS.contains(&name.as_str()) {
                         let value = parts.get(1).cloned().unwrap_or_default();
-                        if let Some(why) = reaches_outside(&inside, &server_root, &value, false) {
+                        if let Some(why) =
+                            setting_reaches_outside(&inside, &server_root, &name, &value)
+                        {
                             problems.push(format!("{at} {directive} {name} {why} ({value})"));
                         }
+                    }
+                }
+                // A rewrite map can run a program, read a file or query a
+                // database that the copy doesn't own.
+                "rewritemap" => {
+                    let source = split_args(&args).into_iter().nth(1).unwrap_or_default();
+                    let lower = source.to_ascii_lowercase();
+                    let kind = lower.split(':').next().unwrap_or_default();
+                    match kind {
+                        "prg" | "txt" | "rnd" | "dbm" => {
+                            let rest = source.split_once(':').map_or("", |(_, r)| r);
+                            let target = split_args(rest).into_iter().next().unwrap_or_default();
+                            if let Some(why) =
+                                reaches_outside(&inside, &server_root, &target, false)
+                            {
+                                problems.push(format!("{at} {directive} {kind} {why} ({target})"));
+                            }
+                        }
+                        "dbd" | "fastdbd" => problems.push(format!(
+                            "{at} {directive} queries a database the copy doesn't own ({source})"
+                        )),
+                        _ => {}
+                    }
+                }
+                // Requests handed to another server (a live PHP-FPM or an
+                // application on another port); `ProxyPass /x !` only
+                // excludes a path.
+                "proxypass" | "proxypassmatch" => {
+                    if split_args(&args).last().map(String::as_str) != Some("!") {
+                        problems.push(format!(
+                            "{at} {directive} hands requests to another server ({args})"
+                        ));
+                    }
+                }
+                // The handler is a URL path that Apache resolves through
+                // aliases, so it can't be confirmed to stay inside the copy.
+                "action" => problems.push(format!(
+                    "{at} {directive} runs a handler that can't be confirmed to stay inside the copy ({args})"
+                )),
+                "scriptinterpretersource" => {
+                    if first.to_ascii_lowercase().starts_with("registry") {
+                        problems.push(format!(
+                            "{at} {directive} runs the program Windows registers for the file type ({first})"
+                        ));
+                    }
+                }
+                "fcgidwrapper" => {
+                    let target = split_args(&args).into_iter().next().unwrap_or_default();
+                    if let Some(why) = reaches_outside(&inside, &server_root, &target, false) {
+                        problems.push(format!("{at} {directive} {why} ({target})"));
                     }
                 }
                 "listen" => {
@@ -410,7 +464,7 @@ fn isolation_problems(
 }
 
 /// PHP settings that name a file or folder the copy would read, run or write.
-const PHP_PATH_SETTINGS: &[&str] = &[
+pub(crate) const PHP_PATH_SETTINGS: &[&str] = &[
     "auto_prepend_file",
     "auto_append_file",
     "session.save_path",
@@ -418,7 +472,76 @@ const PHP_PATH_SETTINGS: &[&str] = &[
     "upload_tmp_dir",
     "sys_temp_dir",
     "extension_dir",
+    // Code the copy would execute from, mail it would send, and files it
+    // would write that a live site may share.
+    "include_path",
+    "sendmail_path",
+    "opcache.file_cache",
+    "xdebug.log",
+    "xdebug.output_dir",
+    "mail.log",
+    "soap.wsdl_cache_dir",
 ];
+
+/// [`reaches_outside`] for a PHP setting's value: `include_path` is a
+/// `;`-separated list, `sendmail_path` a command whose program is its first
+/// word; `error_log` may be `syslog`.
+fn setting_reaches_outside(
+    inside: &dyn Fn(&Path) -> bool,
+    relative_to: &Path,
+    name: &str,
+    value: &str,
+) -> Option<&'static str> {
+    let items: Vec<String> = match name {
+        "include_path" => value.split(';').map(|i| i.trim().to_string()).collect(),
+        "sendmail_path" => split_args(value).into_iter().take(1).collect(),
+        _ => vec![value.trim().to_string()],
+    };
+    items
+        .iter()
+        .find_map(|item| reaches_outside(inside, relative_to, item, name == "error_log"))
+}
+
+/// What in `ini` (a copy's or a test stack's `php.ini`) would still read,
+/// run or write outside `dest`: every active setting in
+/// [`PHP_PATH_SETTINGS`] must resolve inside it (the last one wins, as in
+/// PHP). Relative values are taken from `dest\php`.
+pub(crate) fn php_ini_problems(ini: &str, dest: &Path) -> Vec<String> {
+    let inside = |p: &Path| crate::services::path_is_strictly_under_root(p, dest).unwrap_or(false);
+    let relative_to = dest.join("php");
+    let mut values: std::collections::BTreeMap<String, String> = Default::default();
+    for line in ini.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with(';') || line.starts_with('[') {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let key = key.trim().to_ascii_lowercase();
+        if !PHP_PATH_SETTINGS.contains(&key.as_str()) {
+            continue;
+        }
+        let value = value.trim();
+        let value = match value.strip_prefix('"') {
+            Some(rest) => rest.split('"').next().unwrap_or_default().to_string(),
+            None => value
+                .split(';')
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .to_string(),
+        };
+        values.insert(key, value);
+    }
+    values
+        .iter()
+        .filter_map(|(key, value)| {
+            setting_reaches_outside(&inside, &relative_to, key, value)
+                .map(|why| format!("php.ini {key} {why} ({value})"))
+        })
+        .collect()
+}
 
 /// Whitespace-separated arguments, a double-quoted one kept whole.
 fn split_args(s: &str) -> Vec<String> {
@@ -513,7 +636,7 @@ fn expand_defines(s: &str, defines: &std::collections::HashMap<String, String>) 
 }
 
 /// Case-insensitive `*` / `?` match of a whole file name.
-fn wildcard_match(pattern: &str, name: &str) -> bool {
+pub(crate) fn wildcard_match(pattern: &str, name: &str) -> bool {
     fn go(p: &[char], n: &[char]) -> bool {
         match p.split_first() {
             None => n.is_empty(),
@@ -1010,6 +1133,43 @@ mod tests {
                 format!("<VirtualHost *:80>\nphp_value session.save_path \"{live_fwd}/sessions\"\n</VirtualHost>\n"),
                 "session.save_path reaches outside",
             ),
+            (
+                format!("php_value include_path \".;{live_fwd}/shared\"\n"),
+                "include_path reaches outside",
+            ),
+            (
+                format!("php_admin_value sendmail_path \"{live_fwd}/mail.exe -t\"\n"),
+                "sendmail_path reaches outside",
+            ),
+            (
+                format!("RewriteMap live prg:{live_fwd}/map.exe\n"),
+                "rewritemap prg reaches outside",
+            ),
+            (
+                format!("RewriteMap live txt:{live_fwd}/map.txt\n"),
+                "rewritemap txt reaches outside",
+            ),
+            ("RewriteMap live dbd:SELECT\n".into(), "queries a database"),
+            (
+                "ProxyPass /app fcgi://127.0.0.1:9000/x\n".into(),
+                "hands requests to another server",
+            ),
+            (
+                "ProxyPassMatch ^/(.*\\.php)$ fcgi://127.0.0.1:9000/x/$1\n".into(),
+                "hands requests to another server",
+            ),
+            (
+                "Action application/x-httpd-php /live-php/php-cgi.exe\n".into(),
+                "can't be confirmed to stay inside the copy",
+            ),
+            (
+                "ScriptInterpreterSource registry\n".into(),
+                "runs the program windows registers",
+            ),
+            (
+                format!("FcgidWrapper \"{live_fwd}/php-cgi.exe\" .php\n"),
+                "fcgidwrapper reaches outside",
+            ),
         ];
         for (extra, expected) in cases {
             // Directly in httpd.conf, and in an included file.
@@ -1050,7 +1210,10 @@ mod tests {
             format!(
                 "[PHP]\nextension_dir=ext\nauto_prepend_file = \"{shared_fwd}/boot.php\"\n\
                  auto_append_file = {shared_fwd}/end.php\nsession.save_path = \"{shared_fwd}/sess\"\n\
-                 error_log = \"{shared_fwd}/php.log\"\nupload_tmp_dir = {shared_fwd}/up\n"
+                 error_log = \"{shared_fwd}/php.log\"\nupload_tmp_dir = {shared_fwd}/up\n\
+                 sendmail_path = \"{shared_fwd}/mail.exe -t\"\nopcache.file_cache = \"{shared_fwd}/opc\"\n\
+                 xdebug.log = \"{shared_fwd}/xdebug.log\"\nxdebug.output_dir = \"{shared_fwd}/xd\"\n\
+                 mail.log = \"{shared_fwd}/mail.log\"\nsoap.wsdl_cache_dir = \"{shared_fwd}/wsdl\"\n"
             ),
         )
         .unwrap();
@@ -1059,7 +1222,18 @@ mod tests {
         let ini = std::fs::read_to_string(dest.join("php/php.ini")).unwrap();
         assert!(super::super::prepare::auto_include_settings(&ini).is_empty(), "{ini}");
         let dest_fwd = dest.display().to_string().replace('\\', "/");
-        for key in ["session.save_path", "error_log", "upload_tmp_dir", "sys_temp_dir"] {
+        for key in [
+            "session.save_path",
+            "error_log",
+            "upload_tmp_dir",
+            "sys_temp_dir",
+            "sendmail_path",
+            "opcache.file_cache",
+            "xdebug.log",
+            "xdebug.output_dir",
+            "mail.log",
+            "soap.wsdl_cache_dir",
+        ] {
             let active: Vec<&str> = ini
                 .lines()
                 .filter(|l| !l.trim_start().starts_with(';') && l.trim_start().starts_with(key))
@@ -1071,6 +1245,54 @@ mod tests {
             );
         }
         std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn an_include_path_outside_the_copy_in_php_ini_refuses_the_instance() {
+        let (base, source) = isolation_fixture(MAIN, &[]);
+        let shared = base.join("shared-lib");
+        std::fs::create_dir_all(&shared).unwrap();
+        let shared_fwd = shared.display().to_string().replace('\\', "/");
+        std::fs::write(
+            source.join("php/php.ini"),
+            format!("[PHP]\nextension_dir=ext\ninclude_path = \".;{shared_fwd}\"\n"),
+        )
+        .unwrap();
+        let dest = base.join("instance");
+        let error = create(&source, &dest, 8181, None).unwrap_err().to_string();
+        assert!(
+            error.contains("php.ini include_path reaches outside"),
+            "{error}"
+        );
+        assert!(!dest.join(MARKER_FILE).exists());
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn php_ini_settings_are_checked_against_the_folder_they_must_stay_in() {
+        let dest = std::env::temp_dir().join(format!(
+            "xampp-ini-problems-{:016x}",
+            rand::random::<u64>()
+        ));
+        std::fs::create_dir_all(dest.join("php")).unwrap();
+        let fwd = dest.display().to_string().replace('\\', "/");
+        let inside = format!(
+            "[PHP]\nsession.save_path = \"{fwd}/tmp\"\ninclude_path = \".;{fwd}/php/PEAR\"\n\
+             error_log = syslog\nsendmail_path = \"{fwd}/x.exe -t\"\n;xdebug.log = \"E:/live/x.log\"\n"
+        );
+        assert!(php_ini_problems(&inside, &dest).is_empty());
+        let outside = format!(
+            "{inside}session.save_path = \"E:/live/sess\"\ninclude_path = \".;E:/live/lib\"\n\
+             opcache.file_cache = E:/live/opc ; note\n"
+        );
+        let problems = php_ini_problems(&outside, &dest).join("\n");
+        for key in ["session.save_path", "include_path", "opcache.file_cache"] {
+            assert!(
+                problems.contains(&format!("php.ini {key} reaches outside")),
+                "{problems}"
+            );
+        }
+        std::fs::remove_dir_all(dest).unwrap();
     }
 
     #[test]

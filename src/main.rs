@@ -1089,6 +1089,7 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                 skip_backup_check,
                 allow_partial_backup,
                 force,
+                production_root: cli.xampp_root.clone(),
             })?;
             println!("Staged XAMPP at: {}", report.xampp_root.display());
             println!("Archive SHA256: {}", report.archive_sha256);
@@ -2477,6 +2478,10 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                         if report.pinned { "pinned" } else { "would pin" }
                     );
                 }
+                println!(
+                    "Note: the SHA256 comes from this download and only guards later re-downloads; \
+                     SourceForge's MD5 is a cross-check from the same host."
+                );
                 if report.pinned {
                     println!("Pinned {} into known-releases.json — `stage --version {}` will now trust it.", report.version, report.version);
                 } else {

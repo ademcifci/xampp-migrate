@@ -773,6 +773,7 @@ pub async fn run_stage_cmd(
     let s = state.lock_settings().clone();
     let backup = optional_path(backup_path);
     let archive = optional_path(Some(s.stage_archive_path.clone()));
+    let production = state.xampp_root();
     run_job(app, &state, move || {
         let report = run_stage(StageOptions {
             work_root: PathBuf::from(&s.work_root),
@@ -782,6 +783,7 @@ pub async fn run_stage_cmd(
             skip_backup_check: s.skip_stage_backup_check,
             allow_partial_backup: s.allow_partial_backup,
             force,
+            production_root: production,
         })
         .map_err(map_err)?;
         serde_json::to_value(&report).map_err(|e| e.to_string())

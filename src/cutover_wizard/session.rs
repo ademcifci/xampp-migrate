@@ -454,24 +454,31 @@ pub fn acknowledge_weak_health_baseline(session: &mut CutoverWizardSession) -> R
         }
     }
     crate::health::require_readable_probe_file(&session.work_root)?;
-    if !session.health_baseline_weak {
+    let database_only = !session.health_baseline_weak
+        && !session.health_baseline_db_ok
+        && step_completed(session, WizardStepId::CaptureHealthBaseline);
+    if !session.health_baseline_weak && !database_only {
         return Err(MigrateError::GateBlocked(
             "the health baseline is not weak; nothing to acknowledge".into(),
         ));
     }
-    if !session.health_baseline_db_ok {
+    if session.health_baseline_weak && !session.health_baseline_db_ok {
         return Err(MigrateError::GateBlocked(
             "MariaDB was not responding in the baseline; fix production or capture a new baseline instead"
                 .into(),
         ));
     }
-    let probes = crate::health::configured_health_probe_urls(&session.work_root);
-    if probes.is_empty() {
-        return Err(MigrateError::GateBlocked(
-            "add at least one site URL to cutover-wizard/health-probes.json (or the GUI health probe list) \
-             before acknowledging a weak baseline — post-cutover health will require every listed URL to answer 2xx/3xx"
-                .into(),
-        ));
+    // Sites answered but MariaDB didn't: the person vouches that MariaDB is
+    // up where the probe can't reach it; no site URLs are needed.
+    if !database_only {
+        let probes = crate::health::configured_health_probe_urls(&session.work_root);
+        if probes.is_empty() {
+            return Err(MigrateError::GateBlocked(
+                "add at least one site URL to cutover-wizard/health-probes.json (or the GUI health probe list) \
+                 before acknowledging a weak baseline — post-cutover health will require every listed URL to answer 2xx/3xx"
+                    .into(),
+            ));
+        }
     }
     session.weak_baseline_acknowledged = true;
     session.updated_at = Utc::now();

@@ -65,6 +65,8 @@ pub fn run_isolate(
         ));
     }
 
+    crate::stage::require_complete_stage(&stage)?;
+
     assert_ports_free(&[8080, 8443, 3307]).map_err(MigrateError::Other)?;
 
     if processes_under_tree(&stage)? {
@@ -142,6 +144,8 @@ pub fn run_isolate(
         ));
     }
 
+    require_isolated_stage(&stage)?;
+
     let stamp = Utc::now().format("%Y%m%d-%H%M%S");
     let report_path = layout
         .reports
@@ -163,6 +167,49 @@ pub fn run_isolate(
         serde_json::to_string_pretty(&report)?.as_bytes(),
     )?;
     Ok(report)
+}
+
+/// What in the staged test stack would still read, run or write outside
+/// it: the same checks a PHP test instance gets, applied to the stage's
+/// Apache configuration (every `Include` followed; only 127.0.0.1:8080 may
+/// be listened on) and `php.ini`. Production's `httpd-xampp.conf` and
+/// `php.ini` are overlaid onto the stage, and only references to known
+/// XAMPP roots are rewritten, so an `Alias`, log, `session.save_path` or
+/// `auto_prepend_file` somewhere else would otherwise stay live.
+pub(crate) fn stage_isolation_problems(stage: &Path) -> Vec<String> {
+    let allowed = vec!["127.0.0.1:8080".to_string()];
+    let mut problems = match crate::php_update::test_instance::isolation_problems(
+        &stage.join("apache"),
+        stage,
+        &allowed,
+        &|line: &str| line.to_string(),
+    ) {
+        Ok(found) => found,
+        Err(e) => vec![format!("the staged Apache configuration can't be checked: {e}")],
+    };
+    match std::fs::read_to_string(stage.join("php").join("php.ini")) {
+        Ok(ini) => problems.extend(crate::php_update::test_instance::php_ini_problems(
+            &ini, stage,
+        )),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => problems.push(format!("the staged php.ini can't be read: {e}")),
+    }
+    problems
+}
+
+/// Refuses (before anything is started or written) while the test stack
+/// could still reach live resources.
+pub(crate) fn require_isolated_stage(stage: &Path) -> Result<()> {
+    let problems = stage_isolation_problems(stage);
+    if problems.is_empty() {
+        return Ok(());
+    }
+    Err(MigrateError::GateBlocked(format!(
+        "the test stack would still reach outside itself: {}. These come from your current \
+         httpd-xampp.conf / php.ini (production is never edited): point them inside XAMPP, or remove \
+         them, then prepare again. Nothing was started",
+        problems.join("; ")
+    )))
 }
 
 /// Keep the vendor PHP intact in the versioned backup and load it from a
@@ -247,6 +294,8 @@ pub fn run_validate(
             ));
         }
     }
+
+    problems.extend(stage_isolation_problems(&stage));
 
     let apache_text = std::fs::read_to_string(&httpd_conf).unwrap_or_default();
     let mysql_text = std::fs::read_to_string(&my_conf).unwrap_or_default();
@@ -670,5 +719,112 @@ $cfg['Servers'][2] = $cfg['Servers'][1];
     #[test]
     fn errors_when_mysqld_section_missing() {
         assert!(patch_my_ini_text("port=3306\r\n").is_err());
+    }
+
+    /// A staged tree whose overlaid production configs reach a live folder:
+    /// an `Alias` in httpd-xampp.conf and `session.save_path` in php.ini.
+    fn stage_reaching_outside(tag: &str) -> (PathBuf, PathBuf, PathBuf) {
+        let base = std::env::temp_dir().join(format!("xampp-iso-{tag}-{:016x}", rand::random::<u64>()));
+        let work = base.join("work");
+        let live = base.join("live");
+        std::fs::create_dir_all(live.join("projects")).unwrap();
+        std::fs::write(live.join("sentinel.txt"), "live data").unwrap();
+        let stage = staged_xampp_root(&work, "9.9.9");
+        std::fs::create_dir_all(stage.join("apache/conf/extra")).unwrap();
+        std::fs::create_dir_all(stage.join("php")).unwrap();
+        let stage_fwd = stage.display().to_string().replace('\\', "/");
+        let live_fwd = live.display().to_string().replace('\\', "/");
+        std::fs::write(
+            stage.join("apache/conf/httpd.conf"),
+            format!(
+                "Define SRVROOT \"{stage_fwd}/apache\"\nServerRoot \"${{SRVROOT}}\"\nListen 127.0.0.1:8080\n\
+                 DocumentRoot \"{stage_fwd}/htdocs\"\nInclude conf/extra/httpd-xampp.conf\n"
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            stage.join("apache/conf/extra/httpd-xampp.conf"),
+            format!("Alias /projects \"{live_fwd}/projects\"\n"),
+        )
+        .unwrap();
+        std::fs::write(
+            stage.join("php/php.ini"),
+            format!("[PHP]\nextension_dir=\"{stage_fwd}/php/ext\"\nsession.save_path = \"{live_fwd}/sess\"\n"),
+        )
+        .unwrap();
+        (base, work, stage)
+    }
+
+    #[test]
+    fn a_test_stack_that_reaches_a_live_folder_is_refused_before_anything_starts() {
+        let (base, work, stage) = stage_reaching_outside("outside");
+        let problems = stage_isolation_problems(&stage).join("\n");
+        assert!(problems.contains("Alias reaches outside"), "{problems}");
+        assert!(
+            problems.contains("php.ini session.save_path reaches outside"),
+            "{problems}"
+        );
+        let refused = require_isolated_stage(&stage).unwrap_err().to_string();
+        assert!(
+            refused.contains("would still reach outside itself") && refused.contains("Nothing was started"),
+            "{refused}"
+        );
+
+        // Validate reports both in its saved report.
+        assert!(run_validate(&work, "9.9.9", &base.join("production")).is_err());
+        let report = std::fs::read_dir(work.join("reports"))
+            .unwrap()
+            .flatten()
+            .find(|e| e.file_name().to_string_lossy().starts_with("Validate-"))
+            .map(|e| std::fs::read_to_string(e.path().join("validate-report.json")).unwrap())
+            .expect("validate report");
+        assert!(
+            report.contains("Alias reaches outside") && report.contains("session.save_path reaches outside"),
+            "{report}"
+        );
+
+        // The test Apache refuses before it would spawn httpd.exe (absent here).
+        let error = crate::apache_smoke::start_test_apache(&work, "9.9.9")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("would still reach outside itself"), "{error}");
+        assert!(!crate::apache_smoke::test_apache_is_running(&work));
+        assert_eq!(
+            std::fs::read_to_string(base.join("live/sentinel.txt")).unwrap(),
+            "live data"
+        );
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn a_test_stack_that_stays_inside_itself_passes_the_isolation_check() {
+        let (base, _work, stage) = stage_reaching_outside("inside");
+        let stage_fwd = stage.display().to_string().replace('\\', "/");
+        std::fs::write(
+            stage.join("apache/conf/extra/httpd-xampp.conf"),
+            format!("Alias /projects \"{stage_fwd}/htdocs/projects\"\n"),
+        )
+        .unwrap();
+        std::fs::write(
+            stage.join("php/php.ini"),
+            format!("[PHP]\nsession.save_path = \"{stage_fwd}/tmp\"\nerror_log = \"{stage_fwd}/php/logs/php_error_log\"\n"),
+        )
+        .unwrap();
+        assert_eq!(stage_isolation_problems(&stage), Vec::<String>::new());
+        require_isolated_stage(&stage).unwrap();
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn isolate_refuses_a_staged_tree_that_never_finished_extracting() {
+        let base = std::env::temp_dir().join(format!("xampp-iso-unmarked-{:016x}", rand::random::<u64>()));
+        let (work, production) = (base.join("work"), base.join("production"));
+        std::fs::create_dir_all(&production).unwrap();
+        let stage = staged_xampp_root(&work, "9.9.9");
+        std::fs::create_dir_all(stage.join("php")).unwrap();
+        std::fs::write(stage.join("php/php.exe"), b"half").unwrap();
+        let refused = run_isolate(&work, "9.9.9", &production).unwrap_err().to_string();
+        assert!(refused.contains("isn't a finished stage"), "{refused}");
+        std::fs::remove_dir_all(base).unwrap();
     }
 }

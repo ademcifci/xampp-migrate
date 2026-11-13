@@ -243,6 +243,7 @@ impl PrepareExecutor for RealExecutor {
                     // A new run always starts from a clean extraction; a
                     // resumed run skips this task if it already finished.
                     force: true,
+                    production_root: Some(i.production_root.clone()),
                 })?;
                 done(
                     format!("Staged XAMPP {}", report.version),
@@ -701,7 +702,8 @@ impl PrepareExecutor for RealExecutor {
                             .is_file()
                     })
             }
-            Stage | CompareInstalls | ConfigPackage | IsolateTestStack | ValidateTestStack => {
+            Stage => crate::stage::stage_is_complete(&staged),
+            CompareInstalls | ConfigPackage | IsolateTestStack | ValidateTestStack => {
                 staged.is_dir()
             }
             StartWizardSession | WizardInitialize | WizardPreflightGates | WizardCutoverPlan

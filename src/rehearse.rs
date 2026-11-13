@@ -255,6 +255,7 @@ mod tests {
             excluded_databases: Vec::new(),
             check_kind: crate::verify::VerifyKind::Full,
             last_full_verification: None,
+            caveats: Vec::new(),
         };
         assert!(!v.usable_for_full_upgrade(false));
         let refused = backup_check(&v);

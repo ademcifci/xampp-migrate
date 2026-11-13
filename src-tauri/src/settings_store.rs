@@ -7,17 +7,28 @@ const POINTER_FILE_NAME: &str = "last-work-root.json";
 
 /// Fixed, work-root-independent location used only to remember which
 /// work_root the real settings file lives under across app restarts.
-fn pointer_path() -> PathBuf {
-    match std::env::var("APPDATA") {
-        Ok(appdata) => Path::new(&appdata)
-            .join("xampp-toolbox")
-            .join(POINTER_FILE_NAME),
-        Err(_) => PathBuf::from(POINTER_FILE_NAME),
-    }
+fn pointer_path_from(appdata: Option<std::ffi::OsString>) -> Option<PathBuf> {
+    appdata
+        .filter(|a| !a.is_empty())
+        .map(|a| Path::new(&a).join("xampp-toolbox").join(POINTER_FILE_NAME))
+}
+
+/// Without `APPDATA` there is no fixed place: a file in whatever folder the
+/// app happened to start in could be some other run's pointer, so none is
+/// read or written (the next launch then uses the default work folder).
+fn pointer_path() -> Option<PathBuf> {
+    pointer_path_from(std::env::var_os("APPDATA"))
 }
 
 pub fn save_last_work_root(work_root: &str) -> Result<(), String> {
-    let path = pointer_path();
+    let Some(path) = pointer_path() else {
+        xampp_toolbox::diagnostics::record(
+            "work_root_pointer_unavailable",
+            "desktop",
+            "APPDATA isn't set, so the last work folder isn't remembered for the next launch",
+        );
+        return Ok(());
+    };
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
@@ -27,7 +38,7 @@ pub fn save_last_work_root(work_root: &str) -> Result<(), String> {
 }
 
 pub fn load_last_work_root() -> Option<String> {
-    let raw = std::fs::read_to_string(pointer_path()).ok()?;
+    let raw = std::fs::read_to_string(pointer_path()?).ok()?;
     let value: serde_json::Value = serde_json::from_str(&raw).ok()?;
     value.get("work_root")?.as_str().map(String::from)
 }
@@ -226,5 +237,14 @@ mod tests {
         );
         assert!(load(&work).is_some(), "defaults were saved in its place");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_last_work_folder_pointer_needs_a_fixed_location() {
+        assert_eq!(pointer_path_from(None), None);
+        assert_eq!(pointer_path_from(Some(std::ffi::OsString::new())), None);
+        let path = pointer_path_from(Some(r"C:\Users\x\AppData\Roaming".into())).unwrap();
+        assert!(path.ends_with(Path::new("xampp-toolbox").join(POINTER_FILE_NAME)));
+        assert!(path.is_absolute());
     }
 }

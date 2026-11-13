@@ -560,6 +560,7 @@ fn run_assembly_preview(session: &CutoverWizardSession) -> Result<StepRunReport>
             "staged XAMPP not found; run stage first".into(),
         ));
     }
+    crate::stage::require_complete_stage(&staged)?;
     let preview = session
         .work_root
         .join("cutover-wizard")
@@ -2173,11 +2174,36 @@ pub fn production_rolled_back(
 }
 
 pub fn rolled_back_displaced(work_root: &std::path::Path) -> Option<(PathBuf, PathBuf)> {
-    let raw = std::fs::read(work_root.join("cutover-wizard/rollback-recovery.json")).ok()?;
-    let journal: RestoreJournal = serde_json::from_slice(&raw).ok()?;
-    journal
+    rolled_back_displaced_checked(work_root).ok().flatten()
+}
+
+/// As [`rolled_back_displaced`], but a rollback record that can't be read is
+/// an error, not "no rollback recorded": the moved-aside folder may still be
+/// on disk with the data in it.
+pub fn rolled_back_displaced_checked(
+    work_root: &std::path::Path,
+) -> Result<Option<(PathBuf, PathBuf)>> {
+    let path = work_root.join("cutover-wizard/rollback-recovery.json");
+    let raw = match std::fs::read(&path) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => {
+            return Err(MigrateError::GateBlocked(format!(
+                "the rollback record {} can't be read ({e}); name the moved-aside folder instead",
+                path.display()
+            )))
+        }
+    };
+    let journal: RestoreJournal = serde_json::from_slice(&raw).map_err(|_| {
+        MigrateError::GateBlocked(format!(
+            "the rollback record {} is damaged, so the folder the rollback moved aside isn't known; name that \
+             folder instead (it is next to the install, called xampp-displaced-...)",
+            path.display()
+        ))
+    })?;
+    Ok(journal
         .restored
-        .then_some((journal.displaced, journal.session.production_root))
+        .then_some((journal.displaced, journal.session.production_root)))
 }
 
 fn restore_rollback_files(session: &CutoverWizardSession) -> Result<PathBuf> {
@@ -2300,6 +2326,11 @@ fn check_before_stop(session: &CutoverWizardSession, ctx: &WizardContext) -> Res
             "{reason}. Nothing was stopped"
         )));
     }
+    if let Some(reason) = data_format_mismatch(&session.production_root, &preview) {
+        return Err(MigrateError::GateBlocked(format!(
+            "{reason}. Nothing was stopped"
+        )));
+    }
     crate::disk::require_free_space(
         &session.production_root,
         promote_copy_bytes_before_stop(session)?,
@@ -2415,11 +2446,104 @@ pub(crate) fn port_mismatch(
     })
 }
 
+/// Settings the existing database files were created with
+/// (`recovery_copy::DATA_FORMAT_OPTIONS`) that production's `my.ini` and the
+/// new install's disagree on. The promote brings the new install's `my.ini`,
+/// and a server started with other values can refuse the data (or misread it)
+/// only after the stop, so it is refused before downtime. `None` when they
+/// agree.
+pub(crate) fn data_format_mismatch(
+    production: &std::path::Path,
+    preview: &std::path::Path,
+) -> Option<String> {
+    let read = |root: &std::path::Path| -> std::result::Result<String, String> {
+        let path = root.join("mysql").join("bin").join("my.ini");
+        match std::fs::read_to_string(&path) {
+            Ok(text) => Ok(text),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+            Err(e) => Err(format!("{} can't be read ({e})", path.display())),
+        }
+    };
+    let (now, new) = match (read(production), read(preview)) {
+        (Ok(now), Ok(new)) => (now, new),
+        (Err(e), _) | (_, Err(e)) => {
+            return Some(format!(
+                "the my.ini files can't be compared for the settings the database files depend on: {e}"
+            ))
+        }
+    };
+    let value = |text: &str, name: &str| {
+        crate::mariadb_update::ini::server_option(text, name)
+            .filter(|v| !v.is_empty())
+            .map(|v| data_format_value_key(&v))
+    };
+    let differing: Vec<String> = crate::recovery_copy::DATA_FORMAT_OPTIONS
+        .iter()
+        .filter_map(|name| {
+            let (a, b) = (value(&now, name), value(&new, name));
+            (a != b).then(|| {
+                format!(
+                    "{name} (yours {}, new install {})",
+                    a.as_deref().unwrap_or("not set"),
+                    b.as_deref().unwrap_or("not set")
+                )
+            })
+        })
+        .collect();
+    (!differing.is_empty()).then(|| {
+        format!(
+            "production's my.ini and the new install's differ on settings the existing database files depend on: \
+             {}. A server started with other values can refuse your data after the swap. Make them match in your \
+             current my.ini first (then restart MariaDB), or update MariaDB on its own, which keeps your my.ini",
+            differing.join("; ")
+        )
+    })
+}
+
+/// `5M` and `5242880` are the same size; paths compare without case or
+/// slash style.
+fn data_format_value_key(value: &str) -> String {
+    let value: String = value
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect::<String>()
+        .replace('\\', "/")
+        .to_ascii_lowercase();
+    let (digits, unit) = value.split_at(value.find(|c: char| !c.is_ascii_digit()).unwrap_or(value.len()));
+    let factor = match unit {
+        "" => Some(1u64),
+        "k" => Some(1 << 10),
+        "m" => Some(1 << 20),
+        "g" => Some(1 << 30),
+        _ => None,
+    };
+    match (digits.parse::<u64>(), factor) {
+        (Ok(n), Some(f)) if !digits.is_empty() => n.saturating_mul(f).to_string(),
+        _ => value,
+    }
+}
+
 /// A baseline that can't show a regression: no site URL answered (and
 /// not acknowledged), or MariaDB wasn't responding. Promote refuses it, so
 /// it is refused before the stop too, not after a stop and data copy.
 fn weak_baseline_blocker(session: &CutoverWizardSession) -> Option<String> {
     if !session.health_baseline_weak {
+        // The sites answered but MariaDB didn't: after the swap a MariaDB
+        // that starts yet refuses connections wouldn't count as a
+        // regression, so the database check says nothing until acknowledged.
+        if step_completed(session, WizardStepId::CaptureHealthBaseline)
+            && !session.health_baseline_db_ok
+            && !session.weak_baseline_acknowledged
+        {
+            return Some(
+                "MariaDB was not responding when the health baseline was captured, so the check after the swap \
+                 can't show whether it comes back. Fix the database (or its port or address) and capture the \
+                 baseline again, or acknowledge this (GUI: Accept weak baseline, or cutover wizard \
+                 acknowledge-weak-baseline) if MariaDB is up but listens where the probe can't reach it; the \
+                 automatic upgrade can't acknowledge, so use Advanced mode"
+                    .into(),
+            );
+        }
         return None;
     }
     if !session.health_baseline_db_ok {
@@ -3911,5 +4035,61 @@ mod tests {
         let snap = Utc::now();
         let stop = snap + chrono::Duration::seconds(30);
         assert!(snapshot_is_stale(Some(stop), Some(snap)));
+    }
+
+    #[test]
+    fn a_database_that_was_not_responding_at_baseline_is_refused_unless_acknowledged() {
+        let mut session = temp_session("db-baseline");
+        // Not captured yet: nothing to judge.
+        assert_eq!(weak_baseline_blocker(&session), None);
+        session.history.push(super::super::session::StepRecord {
+            step: WizardStepId::CaptureHealthBaseline,
+            outcome: super::super::session::StepOutcome::Completed,
+            at: chrono::Utc::now(),
+            summary: "fixture".into(),
+            report_path: None,
+        });
+        session.health_baseline_weak = false;
+        session.health_baseline_db_ok = false;
+        let refused = weak_baseline_blocker(&session).unwrap();
+        assert!(
+            refused.contains("MariaDB was not responding") && refused.contains("Advanced mode"),
+            "{refused}"
+        );
+        session.weak_baseline_acknowledged = true;
+        assert_eq!(weak_baseline_blocker(&session), None);
+        session.weak_baseline_acknowledged = false;
+        session.health_baseline_db_ok = true;
+        assert_eq!(weak_baseline_blocker(&session), None, "a responding database is fine");
+    }
+
+    #[test]
+    fn settings_the_database_files_depend_on_must_match_the_new_install() {
+        let base = std::env::temp_dir().join(format!("xampp-data-format-{:016x}", rand::random::<u64>()));
+        let (prod, preview) = (base.join("prod"), base.join("preview"));
+        for root in [&prod, &preview] {
+            std::fs::create_dir_all(root.join("mysql/bin")).unwrap();
+        }
+        let write = |root: &std::path::Path, text: &str| {
+            std::fs::write(root.join("mysql/bin/my.ini"), text).unwrap()
+        };
+        // Same values spelled differently, and unrelated differences, agree.
+        write(&prod, "[mysqld]\ninnodb_log_file_size=5M\nmax_allowed_packet=64M\ninnodb_data_file_path = ibdata1:10M:autoextend\n");
+        write(&preview, "[mysqld]\ninnodb_log_file_size=5242880\nmax_allowed_packet=1M\ninnodb_data_file_path=IBDATA1:10M:autoextend\n");
+        assert_eq!(data_format_mismatch(&prod, &preview), None);
+        // A data-binding option production sets and the new install doesn't.
+        write(&prod, "[mysqld]\ninnodb_page_size=32K\ninnodb_log_file_size=512M\n");
+        write(&preview, "[mysqld]\ninnodb_log_file_size=5M\n");
+        let refused = data_format_mismatch(&prod, &preview).unwrap();
+        assert!(
+            refused.contains("innodb_page_size (yours 32768, new install not set)")
+                && refused.contains("innodb_log_file_size (yours 536870912, new install 5242880)"),
+            "{refused}"
+        );
+        // No my.ini on either side: nothing differs.
+        std::fs::remove_file(prod.join("mysql/bin/my.ini")).unwrap();
+        std::fs::remove_file(preview.join("mysql/bin/my.ini")).unwrap();
+        assert_eq!(data_format_mismatch(&prod, &preview), None);
+        std::fs::remove_dir_all(base).unwrap();
     }
 }

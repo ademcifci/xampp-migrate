@@ -11,6 +11,8 @@ type ExportReport = { dir: string; files: string[] };
 
 export type RecoveryOverview = {
   recorded_from: string | null;
+  /** The rollback record exists but can't be read. */
+  rollback_record_problem?: string | null;
   copy: Source | null;
   running: boolean;
   /** A copy folder without a usable record; it can only be removed. */
@@ -141,6 +143,7 @@ export function initRecovery(host: RecoveryHost): Recovery {
     }
     if (o.unusable) return `The recovery copy in the work folder can't be used: ${o.unusable}`;
     if (o.recorded_from) return `The last rollback moved the new version to ${o.recorded_from}.`;
+    if (o.rollback_record_problem) return `${o.rollback_record_problem}`;
     return "This work folder has no rollback recorded. If the new version was moved aside somewhere else, enter its folder.";
   }
 

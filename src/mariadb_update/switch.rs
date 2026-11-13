@@ -800,7 +800,10 @@ pub fn run_switch(opts: SwitchOptions) -> Result<SwitchReport> {
                     },
                 }
             } else {
-                SwitchOutcome::NeedsRollback { reason }
+                // Not rolled back on purpose: say whether the sites are down.
+                SwitchOutcome::NeedsRollback {
+                    reason: format!("{reason}. {}", server_state_phrase(control.as_ref())),
+                }
             }
         }
     };
@@ -847,15 +850,20 @@ fn rollback_journal(
 /// A failed rollback says whether MariaDB is running now: the operator has
 /// to know if the sites are down before doing anything by hand.
 fn with_server_state(e: MigrateError, control: &dyn DbControl) -> MigrateError {
-    let state = match control.running_state() {
+    MigrateError::GateBlocked(format!("{e}. {}", server_state_phrase(control)))
+}
+
+/// Whether MariaDB runs now, in words, for every outcome that leaves the
+/// previous folder to be put back by hand.
+fn server_state_phrase(control: &dyn DbControl) -> String {
+    match control.running_state() {
         Ok(true) => "MariaDB is running".to_string(),
         Ok(false) => {
             "MariaDB is stopped, so sites that use it are down; start it once its folder is back"
                 .to_string()
         }
         Err(state) => format!("whether MariaDB is running can't be told ({state})"),
-    };
-    MigrateError::GateBlocked(format!("{e}. {state}"))
+    }
 }
 
 /// The folder a rollback will run: the retained copy, or (when it's already

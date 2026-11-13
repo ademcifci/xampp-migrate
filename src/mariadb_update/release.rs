@@ -386,9 +386,31 @@ pub fn load_pinned(work_root: &Path) -> Vec<MariaDbRelease> {
         .unwrap_or_default()
 }
 
+/// The pins; empty only when there is no file. A file that can't be read or
+/// parsed is an error, so writing a pin never replaces the operator's others.
+fn checked_pinned(work_root: &Path) -> Result<Vec<MariaDbRelease>> {
+    let path = known_releases_path(work_root);
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => {
+            return Err(MigrateError::GateBlocked(format!(
+                "{} can't be read ({e}); it was left as it is",
+                path.display()
+            )))
+        }
+    };
+    serde_json::from_str::<Vec<MariaDbRelease>>(&text).map_err(|e| {
+        MigrateError::GateBlocked(format!(
+            "{} is damaged ({e}); fix it or move it aside before pinning another MariaDB release. It was left as it is",
+            path.display()
+        ))
+    })
+}
+
 /// Adds or replaces (by version) a pin.
 pub fn save_pin(work_root: &Path, release: MariaDbRelease) -> Result<()> {
-    let mut pins = load_pinned(work_root);
+    let mut pins = checked_pinned(work_root)?;
     pins.retain(|p| p.version != release.version);
     pins.push(release);
     pins.sort_by_key(|p| std::cmp::Reverse(p.mariadb_version()));

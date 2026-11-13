@@ -297,9 +297,10 @@ Details: [feature matrix](docs/FEATURE_MATRIX.md), [component progress](docs/COM
 | Action | CLI | Desktop app |
 |--------|-----|-------------|
 | Read production files (cold snapshot, `httpd -t`) | `--allow-production-reads` **or** `XAMPP_TOOLBOX_ALLOW_PRODUCTION_READS=1` | Authorize session **or** readonly checkbox **or** env var |
-| Write production (stop services, promote) | `--allow-production-cutover` **and** `XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1` | Authorize session (admin + typed path) **or** checkbox **and** env var |
+| Write production through the **cutover wizard** (stop services, promote) | `--allow-production-cutover` **and** `XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1` | Authorize session (admin + typed path) **or** checkbox **and** env var |
+| Write production through **everything else** (PHP, MariaDB and phpMyAdmin switch, rollback and finalize; repairs; Local HTTPS; Local domains; recovery of an interrupted change) | `--approve` **and** `--confirm-root <the XAMPP folder, typed again>` **and** `XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1`; administrator rights are checked too | The XAMPP folder typed again at that step (administrator) **or** an in-app authorization for that install |
 
-Reads and writes use different rules on purpose: writes always need an extra explicit env var on the CLI unless you authorize in the app.
+Reads and writes use different rules on purpose: writes always need an extra explicit env var on the CLI unless you authorize in the app. The commands marked in the Commands table with `--approve --confirm-root` are the second kind of write; a test instance (a copy made by `php test-instance create`) needs none of this.
 
 ### Operator tuning (desktop app)
 

@@ -24,7 +24,7 @@ pub use session::{
     CorruptDbAction, CorruptDbActionEntry, CutoverWizardSession, StepOutcome, StepRecord,
     WizardStepId,
 };
-pub(crate) use steps::ensure_production_matches_preview;
+pub(crate) use steps::{data_format_mismatch, ensure_production_matches_preview};
 pub use steps::production_rolled_back;
 pub use steps::refresh_config_differences;
 pub(crate) use steps::restart_original_production;
@@ -32,6 +32,6 @@ pub(crate) use steps::run_step_locked;
 pub use steps::{
     accept_promoted_install, clear_stale_promote_marker, confirm_service_registrations,
     list_step_descriptions, promote_changed_production, recovery_pending,
-    rollback_restart_pending, rolled_back_displaced, run_step, run_step_with_options,
+    rollback_restart_pending, rolled_back_displaced, rolled_back_displaced_checked, run_step, run_step_with_options,
     RunStepOptions, StepDescription, StepRunReport, WizardContext,
 };

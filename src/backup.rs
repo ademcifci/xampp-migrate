@@ -120,7 +120,7 @@ fn backup_databases_in(
     opts: &BackupOptions,
     backup_dir: &Path,
 ) -> std::io::Result<BackupManifest> {
-    let records = export_databases(backup_dir, &session.install, opts)?;
+    let (records, server_datadir) = export_databases(backup_dir, &session.install, opts)?;
     // A manifest that exists but can't be read would drop the file-copy
     // record, and verify would then skip every file check.
     let existing_file_copy = if BackupManifest::path_in(backup_dir).exists() {
@@ -130,7 +130,13 @@ fn backup_databases_in(
     } else {
         None
     };
-    let manifest = build_manifest(session.install.clone(), opts, records, existing_file_copy);
+    let mut manifest = build_manifest(session.install.clone(), opts, records, existing_file_copy);
+    if let Some(dir) = server_datadir {
+        manifest.notes.push(format!(
+            "The SQL exports were taken from the database server that reported serving the data folder {dir} \
+             (checked to be this install's before any export)."
+        ));
+    }
     manifest.save(backup_dir)?;
     maybe_update_latest_backup_pointer(
         &opts.work_root,
@@ -336,11 +342,94 @@ fn cancelled_io() -> std::io::Error {
     std::io::Error::other(crate::error::MigrateError::Cancelled.to_string())
 }
 
+/// Two spellings of the same data folder (slash style, case, a trailing
+/// separator) are the same folder.
+fn same_datadir(reported: &str, expected: &str) -> bool {
+    let clean = |s: &str| s.trim().replace('/', "\\").trim_end_matches('\\').to_ascii_lowercase();
+    !reported.trim().is_empty() && clean(reported) == clean(expected)
+}
+
+/// Asks the server that answers at the install's own endpoint which data
+/// folder it serves, and refuses unless that is this install's. With
+/// MariaDB stopped, another server with the same root credentials (a second
+/// XAMPP copy started by hand) could answer on the port, and every dump
+/// would be of the wrong data under this install's name. `None`: the install
+/// has no MariaDB client, so there is no server to ask.
+fn require_server_is_the_installs(
+    root: &Path,
+    password: Option<&str>,
+) -> std::io::Result<Option<String>> {
+    if !root.join("mysql").join("bin").join("mysql.exe").is_file() {
+        return Ok(None);
+    }
+    let endpoint = crate::production_endpoints::parse_mariadb_endpoint(root);
+    let expected = crate::phpmyadmin_update::schema::expected_data_dir(root);
+    let reply = crate::mariadb_update::switch::sql_at(
+        root,
+        "mysql.exe",
+        &endpoint,
+        password,
+        &["-N", "-B", "-e", "SELECT @@datadir"],
+    )
+    .map_err(|e| {
+        std::io::Error::other(format!(
+            "couldn't ask the database server on port {} which data folder it serves ({e}), so it can't be \
+             confirmed to be this install's; nothing was backed up",
+            endpoint.port
+        ))
+    })?;
+    let reported = reply
+        .lines()
+        .next()
+        .unwrap_or("")
+        .trim_end_matches('\r')
+        .trim()
+        .to_string();
+    if !same_datadir(&reported, &expected) {
+        return Err(std::io::Error::other(format!(
+            "the database server answering on port {} serves {}, not this install's data folder {expected}. \
+             Another MariaDB (a second XAMPP copy started by hand, say) is answering there, so a backup from it \
+             would be of the wrong data. Stop it and start this install's MariaDB, then back up again; nothing \
+             was backed up",
+            endpoint.port,
+            if reported.is_empty() { "an unreadable data folder" } else { reported.as_str() }
+        )));
+    }
+    Ok(Some(reported))
+}
+
+/// A text dump with `--hex-blob` can be about twice the size of the
+/// database's files, so that is what is reserved for it.
+fn export_estimate(datadir: &Path, name: &str) -> u64 {
+    crate::disk::checked_dir_size(&datadir.join(name))
+        .unwrap_or(0)
+        .saturating_mul(2)
+}
+
+/// Room for one more export, checked just before it starts: the work
+/// folder's drive is often the live install's, and the exports so far have
+/// used some of what the start-of-backup check found.
+fn check_export_space(free: Option<u64>, estimate: u64, name: &str) -> std::io::Result<()> {
+    let needed = estimate.saturating_add(BACKUP_MARGIN);
+    match free {
+        None => Err(std::io::Error::other(format!(
+            "the free space on the work folder's drive can't be read, so exporting {name} could fill it; it was not exported"
+        ))),
+        Some(free) if free < needed => Err(std::io::Error::other(format!(
+            "not enough free space is left on the work folder's drive to export {name} (about {} MB needed with \
+             the safety margin, {} MB free); it was not exported. Exports made so far are kept in this backup",
+            needed >> 20,
+            free >> 20
+        ))),
+        Some(_) => Ok(()),
+    }
+}
+
 fn export_databases(
     backup_dir: &Path,
     install: &crate::discover::XamppInstall,
     opts: &BackupOptions,
-) -> std::io::Result<Vec<DatabaseExportRecord>> {
+) -> std::io::Result<(Vec<DatabaseExportRecord>, Option<String>)> {
     let backup_dir = backup_dir.to_path_buf();
     let sql_dir = backup_dir.join("sql");
     std::fs::create_dir_all(&sql_dir)?;
@@ -350,6 +439,8 @@ fn export_databases(
         .db_password
         .clone()
         .or_else(|| std::env::var("XAMPP_TOOLBOX_DB_PASSWORD").ok());
+    let server_datadir = require_server_is_the_installs(&install.root, password.as_deref())?;
+    let datadir = PathBuf::from(crate::phpmyadmin_update::schema::expected_data_dir(&install.root));
 
     // Everything the server has, not discovery's user-database view: a
     // backup without `mysql` loses every account and grant.
@@ -387,6 +478,21 @@ fn export_databases(
             continue;
         }
         let sql_file = sql_dir.join(format!("database-{i:04}.sql"));
+        if let Err(e) = check_export_space(
+            crate::disk::free_space(&opts.work_root),
+            export_estimate(&datadir, &name),
+            &name,
+        ) {
+            records.push(DatabaseExportRecord {
+                name: name.clone(),
+                sql_file: sql_file.clone(),
+                bytes: 0,
+                sha256: String::new(),
+                success: false,
+                error: Some(e.to_string()),
+            });
+            continue;
+        }
         let dump_result = mysqldump_database(&install.root, &name, &sql_file, password.as_deref());
         match dump_result {
             Ok(()) => {
@@ -417,7 +523,7 @@ fn export_databases(
             }
         }
     }
-    Ok(records)
+    Ok((records, server_datadir))
 }
 
 fn copy_xampp_files(
@@ -517,6 +623,11 @@ fn live_datadir_inside_install(root: &Path) -> std::io::Result<Option<String>> {
     }))
 }
 
+/// Said in the manifest and by Verify: what "COMPLETE" does not mean.
+pub(crate) const HOT_BACKUP_NOTE: &str = "The exports and the file copy are taken while the server runs. \
+     InnoDB tables are dumped in one transaction, but MyISAM/Aria tables (and the `mysql` schema) and htdocs \
+     are not point-in-time consistent. A full upgrade covers the data with its own cold snapshot.";
+
 fn build_manifest(
     install: crate::discover::XamppInstall,
     opts: &BackupOptions,
@@ -536,6 +647,7 @@ fn build_manifest(
             "tmp (live sessions and uploads) was excluded from the file copy.".into(),
             "The mysql export holds accounts and grants for this MariaDB version; see docs/OPERATOR.md before importing it into another version.".into(),
             "Production credentials are supplied in memory or through XAMPP_TOOLBOX_DB_PASSWORD; never recorded in this manifest.".into(),
+            HOT_BACKUP_NOTE.into(),
         ],
         scope: if opts.databases.is_empty() && opts.exclude_databases.is_empty() {
             crate::manifest::BackupScope::AllDatabases
@@ -603,14 +715,26 @@ fn resolve_unique_backup_under_backups(work_root: &Path) -> std::io::Result<Opti
     }
     // Without the pointer, only a full-install backup whose exports all
     // succeeded can be picked: a partial or database-only one never is.
-    let dirs: Vec<PathBuf> = std::fs::read_dir(&backups)?
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    for path in std::fs::read_dir(&backups)?
         .filter_map(|e| e.ok())
         .map(|e| e.path())
         .filter(|p| is_finished_backup_dir(p))
-        .filter(|p| {
-            BackupManifest::load(p).is_ok_and(|m| m.is_full_install_scope() && m.is_complete())
-        })
-        .collect();
+    {
+        // A manifest that can't be read is not "not the latest": picking an
+        // older backup instead would hide that the newest one is damaged.
+        match BackupManifest::load(&path) {
+            Ok(m) if m.is_full_install_scope() && m.is_complete() => dirs.push(path),
+            Ok(_) => {}
+            Err(e) => {
+                return Err(std::io::Error::other(format!(
+                    "{} has a damaged backup manifest ({e}), so the latest backup can't be told; name a backup \
+                     explicitly, or remove that folder if it is not needed",
+                    path.display()
+                )))
+            }
+        }
+    }
     match dirs.len() {
         0 => Ok(None),
         1 => Ok(Some(dirs[0].clone())),
@@ -1106,5 +1230,67 @@ mod tests {
         assert!(err.to_string().contains("inside the work folder"), "{err}");
         let _ = std::fs::remove_dir_all(&work);
         let _ = std::fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn the_server_must_report_this_installs_own_data_folder() {
+        let install = r"D:\xampp\mysql\data";
+        assert!(same_datadir(r"D:\xampp\mysql\data\", install));
+        assert!(same_datadir("d:/xampp/mysql/data/", install), "slash style and case");
+        assert!(same_datadir(r"D:\xampp\mysql\data", install));
+        assert!(!same_datadir(r"E:\xampp-copy\mysql\data\", install), "a sibling install's");
+        assert!(!same_datadir(r"D:\xampp\mysql\data-old\", install));
+        assert!(!same_datadir("", install), "an unreadable reply is never a match");
+    }
+
+    #[test]
+    fn a_database_is_exported_only_if_the_drive_still_has_room_for_it() {
+        // Blob-heavy dumps can double: the estimate is twice the files.
+        let datadir = std::env::temp_dir().join(format!("xampp-export-estimate-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir_all(datadir.join("shop")).unwrap();
+        std::fs::write(datadir.join("shop/data.ibd"), vec![0u8; 1000]).unwrap();
+        assert_eq!(export_estimate(&datadir, "shop"), 2000);
+        assert_eq!(export_estimate(&datadir, "missing"), 0);
+        std::fs::remove_dir_all(&datadir).unwrap();
+
+        let estimate = 4 << 30;
+        let needed = estimate + BACKUP_MARGIN;
+        check_export_space(Some(needed), estimate, "shop").unwrap();
+        let refused = check_export_space(Some(needed - 1), estimate, "shop").unwrap_err().to_string();
+        assert!(
+            refused.contains("not enough free space") && refused.contains("Exports made so far are kept"),
+            "{refused}"
+        );
+        let unreadable = check_export_space(None, estimate, "shop").unwrap_err().to_string();
+        assert!(unreadable.contains("can't be read"), "{unreadable}");
+    }
+
+    #[test]
+    fn a_damaged_newest_manifest_is_reported_not_skipped_for_an_older_backup() {
+        let work = std::env::temp_dir().join(format!("xampp-latest-damaged-{:016x}", rand::random::<u64>()));
+        for (name, manifest) in [("20260101-000000", EMPTY_MANIFEST), ("20260102-000000", "{ truncated")] {
+            let dir = work.join("backups").join(name);
+            std::fs::create_dir_all(dir.join("sql")).unwrap();
+            std::fs::write(BackupManifest::path_in(&dir), manifest).unwrap();
+        }
+        let refused = latest_backup_dir(&work).unwrap_err().to_string();
+        assert!(
+            refused.contains("20260102-000000") && refused.contains("damaged backup manifest"),
+            "{refused}"
+        );
+        // With the damaged one removed, the older complete backup is picked.
+        std::fs::remove_dir_all(work.join("backups/20260102-000000")).unwrap();
+        assert!(latest_backup_dir(&work).unwrap().is_some());
+        std::fs::remove_dir_all(work).unwrap();
+    }
+
+    #[test]
+    fn the_manifest_says_the_backup_was_taken_while_the_server_ran() {
+        let manifest = build_manifest(fake_install(), &base_opts(), vec![], None);
+        assert!(
+            manifest.notes.iter().any(|n| n == HOT_BACKUP_NOTE && n.contains("not point-in-time consistent")),
+            "{:?}",
+            manifest.notes
+        );
     }
 }

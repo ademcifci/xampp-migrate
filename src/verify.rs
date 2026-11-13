@@ -278,6 +278,10 @@ pub struct VerifyReport {
     /// When every backed-up file was last hashed against the inventory.
     /// `None` when that has not succeeded.
     pub last_full_verification: Option<DateTime<Utc>>,
+    /// What a clean result does not prove (the backup is taken while the
+    /// server runs). Shown with the result, never counted as an error.
+    #[serde(default)]
+    pub caveats: Vec<String>,
 }
 
 impl VerifyReport {
@@ -342,6 +346,7 @@ fn verify_backup_inner(backup_dir: &Path, full: bool) -> VerifyReport {
                 excluded_databases: Vec::new(),
                 check_kind: VerifyKind::Full,
                 last_full_verification: None,
+                caveats: Vec::new(),
             };
         }
     };
@@ -465,6 +470,9 @@ fn verify_backup_inner(backup_dir: &Path, full: bool) -> VerifyReport {
 
     crate::jobs::report_progress("Verifying file backup (inventory and file counts)");
     let file_verify_used_cache = std::cell::Cell::new(false);
+    // Why a file check refused (which file, how): the report would otherwise
+    // only say that integrity "could not be established".
+    let file_details = std::cell::RefCell::new(Vec::<String>::new());
     let file_copy_ok = manifest.file_copy.as_ref().map(|fc| {
         let log = backup_dir.join(&fc.log_path);
         let log_safe = !fc.log_path.as_os_str().is_empty()
@@ -489,7 +497,8 @@ fn verify_backup_inner(backup_dir: &Path, full: bool) -> VerifyReport {
                         "Quick-checking backed-up files against the last full verification",
                     );
                     // A mismatch is a refusal, not a cue to trust the cache.
-                    if quick_files_check(backup_dir, &cache).is_err() {
+                    if let Err(e) = quick_files_check(backup_dir, &cache) {
+                        file_details.borrow_mut().push(e);
                         return false;
                     }
                     file_verify_used_cache.set(true);
@@ -504,7 +513,21 @@ fn verify_backup_inner(backup_dir: &Path, full: bool) -> VerifyReport {
             });
         // Legacy backups remain inspectable, but counts cannot establish
         // integrity. Take a new inventory-backed backup before staging.
-        inventory.is_some_and(|inventory| inventory.verify(&backup_dir.join("files")).is_ok())
+        match inventory {
+            Some(inventory) => match inventory.verify(&backup_dir.join("files")) {
+                Ok(_) => true,
+                Err(e) => {
+                    file_details.borrow_mut().push(e.to_string());
+                    false
+                }
+            },
+            None => {
+                file_details
+                    .borrow_mut()
+                    .push("file-inventory.json is missing or unreadable".into());
+                false
+            }
+        }
     });
 
     if manifest.databases.is_empty() {
@@ -529,10 +552,13 @@ fn verify_backup_inner(backup_dir: &Path, full: bool) -> VerifyReport {
         errors.push("one or more database exports failed verification".into());
     }
     if file_copy_ok == Some(false) {
-        errors.push(
-            "file-copy integrity could not be established: missing inventory (legacy backup), unreadable/changed files, missing log, or failed copy; create a fresh backup"
-                .into(),
-        );
+        let detail = file_details.borrow().join("; ");
+        let generic = "file-copy integrity could not be established: missing inventory (legacy backup), unreadable/changed files, missing log, or failed copy; create a fresh backup";
+        errors.push(if detail.is_empty() {
+            generic.into()
+        } else {
+            format!("{generic}. Found: {detail}")
+        });
     }
 
     let summary = if !errors.is_empty() {
@@ -598,6 +624,11 @@ fn verify_backup_inner(backup_dir: &Path, full: bool) -> VerifyReport {
         excluded_databases,
         check_kind,
         last_full_verification,
+        caveats: if manifest.databases.is_empty() && manifest.file_copy.is_none() {
+            Vec::new()
+        } else {
+            vec![crate::backup::HOT_BACKUP_NOTE.to_string()]
+        },
     }
 }
 
@@ -1009,6 +1040,34 @@ mod tests {
             report.errors
         );
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_refused_file_check_names_the_file_it_found_wrong() {
+        let dir = verified_backup("detail", &[("sample.txt", b"original site file")]);
+        std::fs::write(dir.join("files/sample.txt"), b"").unwrap();
+        // Routine (quick) check, and the full one: both say which file.
+        for report in [verify_backup(&dir), verify_backup_full(&dir)] {
+            let text = report.errors.join(" | ");
+            assert!(
+                text.contains("could not be established") && text.contains("sample.txt"),
+                "{text}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_clean_result_still_says_the_backup_was_taken_while_the_server_ran() {
+        let dir = verified_backup("caveat", &[("sample.txt", b"site file")]);
+        let report = verify_backup(&dir);
+        assert!(report.errors.is_empty(), "{report:?}");
+        assert!(
+            report.caveats.iter().any(|c| c.contains("not point-in-time consistent")),
+            "{:?}",
+            report.caveats
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
