@@ -243,6 +243,8 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
   let busy = false;
   let jobStartedAt = 0;
   let jobMessage = "";
+  /** Set only for the real upgrade, from the run's downtime estimate. */
+  let jobEstimateSeconds: number | null = null;
   let jobTimer: number | undefined;
   let currentTaskIndex = -1;
 
@@ -327,8 +329,25 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     return m > 0 ? `${m}m ${String(s).padStart(2, "0")}s` : `${s}s`;
   }
 
+  /**
+   * "about N min left" from the downtime estimate, counting down with the
+   * elapsed time. The estimate is rough, so once it is used up the line says
+   * so in words rather than showing zero or a negative time: a counter that
+   * hits zero mid-swap reads as "something is wrong", and the swap must not
+   * be interrupted.
+   */
+  function formatRemaining(estimateSeconds: number, elapsedMs: number): string {
+    const left = estimateSeconds - elapsedMs / 1000;
+    if (left <= 0) return "taking longer than estimated, still running";
+    if (left < 60) return "under a minute left";
+    return `about ${Math.ceil(left / 60)} min left`;
+  }
+
   function renderJobProgress() {
-    $("ap-job-progress").textContent = `${jobMessage} · ${formatElapsed(Date.now() - jobStartedAt)}`;
+    const elapsed = Date.now() - jobStartedAt;
+    const parts = [jobMessage, formatElapsed(elapsed)];
+    if (jobEstimateSeconds !== null) parts.push(formatRemaining(jobEstimateSeconds, elapsed));
+    $("ap-job-progress").textContent = parts.join(" · ");
   }
 
   /** Disables the page's controls while a call runs. Only controls this
@@ -368,6 +387,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
         }
       });
       window.clearInterval(jobTimer);
+      jobEstimateSeconds = null;
       $("ap-job-row").hidden = true;
     }
     updateFooter();
@@ -1262,6 +1282,10 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
   /** Runs a rehearsal or the upgrade, then shows how it ended. */
   async function runCutover(call: () => Promise<AutopilotRun>, rehearsal: boolean) {
     if (!setBusy(true, rehearsal ? "Starting the rehearsal…" : "Starting the upgrade…")) return;
+    // A rehearsal changes nothing and takes no downtime, so no countdown.
+    const estimate = run?.downtime_estimate?.estimated_seconds;
+    jobEstimateSeconds = !rehearsal && typeof estimate === "number" && estimate > 0 ? estimate : null;
+    renderJobProgress();
     try {
       await loadCutoverTitles();
     } catch (e) {

@@ -1295,8 +1295,10 @@ pub fn view(work_root: &Path, production: &Path, preview: &Path) -> Result<PlanV
             let choice = decisions.choices.get(&candidate.id).copied();
             let still_there = remaining.contains(&candidate.id);
             let (state, problem) = match (choice, still_there) {
-                (Some(Choice::Leave), _) => (State::Left, None),
-                (Some(Choice::Carry), false) => (State::Carried, None),
+                (Some(Choice::Leave), true) => (State::Left, None),
+                // Carried along with something that needs it, whatever was
+                // chosen: it is in the preview, so that's what is shown.
+                (Some(Choice::Leave), false) | (Some(Choice::Carry), false) => (State::Carried, None),
                 (Some(Choice::Carry), true) => (
                     State::NotApplied,
                     applied
@@ -1329,6 +1331,37 @@ pub fn unsettled(work_root: &Path, production: &Path, preview: &Path) -> Result<
         .into_iter()
         .filter(|c| decisions.choices.get(&c.id) != Some(&Choice::Leave))
         .collect())
+}
+
+/// Carried files and folders whose production copy no longer matches what
+/// was copied into the preview. A carried item leaves the differences report,
+/// so the report-based drift check can't see it change; the promote would
+/// otherwise bring the stale copy. Each entry is shown as the report shows
+/// content (`php7/`, `tenon-bulk.zip`).
+pub fn stale_carried_content(work_root: &Path, production: &Path, preview: &Path) -> Vec<String> {
+    let mut stale = Vec::new();
+    for id in applied_report(work_root).carried {
+        let Some(path) = id.strip_prefix("content|") else {
+            continue;
+        };
+        if !safe_relative(path) {
+            continue;
+        }
+        let rel = path.trim_end_matches('/');
+        let (src, dst) = (production.join(rel), preview.join(rel));
+        let same = if path.ends_with('/') {
+            crate::config_diff::folder_fingerprint(&src) == crate::config_diff::folder_fingerprint(&dst)
+        } else {
+            match (crate::hash::sha256_file(&src), crate::hash::sha256_file(&dst)) {
+                (Ok(a), Ok(b)) => a == b,
+                _ => false,
+            }
+        };
+        if !same {
+            stale.push(format!("{path} (changed since it was carried)"));
+        }
+    }
+    stale
 }
 
 /// Saves `choices` (ids not in the last plan are dropped, a "carry" for
@@ -1784,6 +1817,30 @@ mod tests {
         let left: Vec<&str> = after.items.iter().filter(|i| i.state == State::Left).map(|i| i.candidate.title.as_str()).collect();
         assert_eq!(left, ["MariaDB setting: [mysqld] query_cache_size = 16M"]);
         assert!(unsettled(&work, &prod, &preview).unwrap().iter().all(|c| c.title.contains("query_cache_size")));
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn a_carried_file_or_folder_that_changes_afterwards_in_production_is_noticed() {
+        let (base, prod, preview) = fixture(false);
+        let work = base.join("work");
+        let plan = plan(&prod, &preview).unwrap();
+        save_decisions(&work, &carry_all(&plan)).unwrap();
+        let report = assemble(&work, &prod, &preview).unwrap();
+        assert!(report.carried.contains(&"content|php7/".to_string()));
+        assert!(report.carried.contains(&"content|tenon-bulk.zip".to_string()));
+        assert!(stale_carried_content(&work, &prod, &preview).is_empty());
+
+        std::fs::write(prod.join("php7/php.exe"), "patched old php").unwrap();
+        std::fs::write(prod.join("tenon-bulk.zip"), "new zip bytes").unwrap();
+        let stale = stale_carried_content(&work, &prod, &preview);
+        assert_eq!(
+            stale,
+            [
+                "php7/ (changed since it was carried)",
+                "tenon-bulk.zip (changed since it was carried)"
+            ]
+        );
         std::fs::remove_dir_all(base).unwrap();
     }
 

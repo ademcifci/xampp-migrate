@@ -221,3 +221,10 @@ upgrade and the wizard, and an upgrade-page option for sites that can't be check
 - **Verify on the VM:** carry the 19 settings and 5 files from the VM's own report, promote, and confirm `httpd -t`
   passes, Apache starts, `/amm` and the extensions work. Directives that depend on a module the new `httpd.conf` doesn't
   load (a `Header` line without `mod_headers`) are not caught before the swap; the promote's `httpd -t` check rolls back.
+- **Re-check (2026-11-13, after the feature landed):** the full gate passed (852 library tests, workspace clippy with
+  warnings denied, UI typecheck, both audits, packaging regression, UI smoke). One gap in the new code was found and
+  closed: a carried file or folder left the differences report, so the pre-downtime drift check could not see it change
+  in production afterwards and the promote would have brought the stale copy. `carry_forward::stale_carried_content`
+  now compares each carried item against production and the pre-stop check refuses with "(changed since it was
+  carried)"; tested in `carry_forward` and `cutover_wizard::steps`. Also made the review page truthful for an item
+  marked "leave" that was carried anyway because a virtual host needed it: it shows as carried.

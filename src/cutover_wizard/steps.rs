@@ -775,8 +775,15 @@ fn ensure_no_unreviewed_content(session: &CutoverWizardSession) -> Result<()> {
                 path.display()
             ))
         })?;
-    let added =
+    let mut added =
         crate::config_diff::content_added_since(&session.production_root, &preview, &recorded);
+    // A carried file or folder isn't in the report any more, so a change to
+    // it in production since the preview was built is checked directly.
+    added.extend(crate::carry_forward::stale_carried_content(
+        &session.work_root,
+        &session.production_root,
+        &preview,
+    ));
     if added.is_empty() {
         return Ok(());
     }
@@ -3778,6 +3785,57 @@ mod tests {
             .to_string();
         assert!(
             refused.contains("MercuryMail/MAIL/admin/new.cnm")
+                && refused.contains("Run Assembly preview"),
+            "{refused}"
+        );
+        let _ = std::fs::remove_dir_all(&session.production_root);
+        let _ = std::fs::remove_dir_all(&session.work_root);
+    }
+
+    /// A file carried into the preview by choice leaves the report; if it
+    /// changes in production afterwards the stale copy must not be promoted.
+    #[test]
+    fn carried_content_that_changes_after_the_preview_is_refused() {
+        let mut session = temp_session("review-stale-carried");
+        session.history.push(completed(
+            WizardStepId::AssemblyPreview,
+            StepOutcome::Completed,
+        ));
+        let preview = session
+            .work_root
+            .join("cutover-wizard")
+            .join("promotion-preview")
+            .join(&session.staged_version);
+        for root in [&session.production_root, &preview] {
+            std::fs::create_dir_all(root).unwrap();
+            std::fs::write(root.join("tenon-bulk.zip"), "zip bytes").unwrap();
+        }
+        let applied = crate::carry_forward::ApplyReport {
+            carried: vec!["content|tenon-bulk.zip".into()],
+            skipped: Vec::new(),
+        };
+        crate::safety_io::atomic_write(
+            &session.work_root.join("cutover-wizard").join("carry-applied.json"),
+            &serde_json::to_vec(&applied).unwrap(),
+        )
+        .unwrap();
+        let diff = crate::config_diff::compare(&session.production_root, &preview);
+        crate::config_diff::save(&diff, &config_differences_path(&session)).unwrap();
+        let fingerprint =
+            crate::config_diff::production_fingerprint(&session.production_root).unwrap();
+        crate::safety_io::atomic_write(
+            &preview_fingerprint_path(&session),
+            &serde_json::to_vec(&fingerprint).unwrap(),
+        )
+        .unwrap();
+        run_review_config_differences(&session).unwrap();
+
+        std::fs::write(session.production_root.join("tenon-bulk.zip"), "newer zip").unwrap();
+        let refused = run_review_config_differences(&session)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refused.contains("tenon-bulk.zip (changed since it was carried)")
                 && refused.contains("Run Assembly preview"),
             "{refused}"
         );

@@ -1394,6 +1394,8 @@ async function testUpgradeRun(browser) {
   check("the typed folder is cleared", (await page.inputValue("#ap-confirm-path")) === "");
   check("the swap is marked in progress", (await page.textContent("#ap-cutover-tasks li[aria-current=step]"))?.includes("Swap in the new version"));
   check("point of no return shown", await page.isVisible("#ap-ponr"));
+  // 250 s estimated, a second or so elapsed: counts down from the estimate.
+  check("time left counts down from the downtime estimate", (await page.textContent("#ap-job-progress")).includes("about 5 min left"));
   check("cancel disabled past the point of no return", await page.isDisabled("#ap-cancel"));
   check("point of no return announced", (await page.textContent("#ap-live")).includes("can't be cancelled"));
 

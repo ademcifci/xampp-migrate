@@ -318,7 +318,7 @@ fn folder_fingerprints(production_root: &Path, listed: &[String]) -> BTreeMap<St
 /// (scratch folders excluded, as in [`folder_has_files`]); `absent` if the
 /// folder is gone. An unreadable entry is folded in by its error, so a change
 /// in readability also changes the result.
-fn folder_fingerprint(dir: &Path) -> String {
+pub(crate) fn folder_fingerprint(dir: &Path) -> String {
     if !dir.is_dir() {
         return "absent".to_string();
     }

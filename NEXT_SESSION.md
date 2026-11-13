@@ -1,6 +1,12 @@
 # Pick-up notes: PHP-only update, Local HTTPS, Local domains
 
-## Pickup 2026-11-13 (latest): carry-forward decisions in automatic and Advanced mode
+## Pickup 2026-11-13 (latest): 1.0.5 release candidate for the VM run
+
+Version bumped to **1.0.5** (Cargo.toml, src-tauri/Cargo.toml, tauri.conf.json, package.json, Cargo.lock). Since 0d7b103: the pre-stop drift check now refuses when a carried file or folder changed in production after the preview was built (`carry_forward::stale_carried_content`, "(changed since it was carried)"); an item marked "leave" but carried along with a virtual host that needs it shows as carried; the upgrade's progress line counts down from the downtime estimate ("about N min left", "under a minute left", then "taking longer than estimated, still running"; no countdown during a rehearsal). The re-check of the carry-forward code is recorded at the end of [docs/FIX-PLAN-AUDIT-2026-11-12.md](docs/FIX-PLAN-AUDIT-2026-11-12.md).
+
+**Next:** install the 1.0.5 **MSI** on the VM; run the PR-07 matrix, the carry-forward scenario (carry the VM report's 19 settings and 5 files, promote, confirm `httpd -t`, Apache start, `/amm`, extensions, HTTPS vhost) and one drift check (edit a carried file in production after the preview; the upgrade must refuse). Bring the logs back to `vm-logs/`. If all pass, 1.0.5 is production ready; the audit's A6-01 closes.
+
+## Pickup 2026-11-13: carry-forward decisions in automatic and Advanced mode
 
 Prompted by the VM refusal (5 files, 19 settings the new install would drop; log and `config-differences.json` in `vm-logs/`). New `src/carry_forward.rs` plus `ui/src/carry.ts`: every item the upgrade would drop is a decision (carry into the new install, or leave it and handle it yourself), saved in `cutover-wizard\carry-decisions.json`, applied each time Assembly preview builds, shown in both modes. Automatic mode's `check_ready` now refuses only undecided items. Also: `SSLSessionCache` comparison noise fixed; upgrade-page option "If my sites can't be checked automatically" (extra health URLs + accept a weak baseline). Behaviour, the never-carried list and limits: [docs/CUTOVER_WIZARD.md](docs/CUTOVER_WIZARD.md#carrying-settings-and-files-forward) and the follow-up section of [docs/FIX-PLAN-AUDIT-2026-11-12.md](docs/FIX-PLAN-AUDIT-2026-11-12.md). Gate passes (`check.ps1 -IncludeUiSmoke`).
 
