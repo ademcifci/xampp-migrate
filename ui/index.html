@@ -1643,6 +1643,14 @@
             <input id="settings-htdocs-reconcile-depth" type="number" inputmode="numeric" min="1" max="64" step="1" />
           </div>
           <p id="settings-htdocs-reconcile-effective-hint" class="field-hint" role="status"></p>
+          <div class="checkbox-row">
+            <input id="settings-quick-htdocs-promote-check" type="checkbox" aria-describedby="settings-quick-htdocs-promote-check-hint" />
+            <label for="settings-quick-htdocs-promote-check">Quick htdocs check during the upgrade (sizes and dates only)</label>
+          </div>
+          <p id="settings-quick-htdocs-promote-check-hint" class="field-hint checkbox-hint">
+            Off by default: while your sites are stopped, every file under <code>htdocs</code> is read in full, in production and in the copy, to confirm the copy is exact. On a large <code>htdocs</code> that adds minutes of downtime. Turned on, the check compares each file's size and modified date instead, so a file whose content differs while both stay the same would not be noticed.
+          </p>
+          <p id="settings-quick-htdocs-promote-check-effective-hint" class="field-hint" role="status"></p>
         </details>
 
         <details class="details-block" open>
@@ -1980,6 +1988,15 @@
                 <code>XAMPP_TOOLBOX_HTDOCS_RECONCILE_DEPTH</code> when those environment variables are set at launch.
               </p>
               <p id="htdocs-reconcile-effective-hint" class="field-hint" role="status"></p>
+              <div class="checkbox-row">
+                <input id="quick-htdocs-promote-check" type="checkbox" aria-describedby="quick-htdocs-promote-check-hint" />
+                <label for="quick-htdocs-promote-check">Quick htdocs check during the upgrade (sizes and dates only)</label>
+              </div>
+              <p id="quick-htdocs-promote-check-hint" class="field-hint checkbox-hint">
+                Off by default: while your sites are stopped, every file under <code>htdocs</code> is read in full, in production and in the copy, to confirm the copy is exact. On a large <code>htdocs</code> that adds minutes of downtime. Turned on, the check compares each file's size and modified date instead, so a file whose content differs while both stay the same would not be noticed.
+                Override with <code>XAMPP_TOOLBOX_QUICK_HTDOCS_PROMOTE_CHECK=1</code> at launch if set.
+              </p>
+              <p id="quick-htdocs-promote-check-effective-hint" class="field-hint" role="status"></p>
             </details>
             <details class="details-block">
               <summary>Cold DB snapshot &amp; health probes</summary>

@@ -161,12 +161,21 @@ mod tests {
         let settings = AppSettings {
             work_root: work.clone(),
             full_snapshot_inventory: true,
+            quick_htdocs_promote_check: true,
             allow_remote_health_urls: true,
             ..AppSettings::default()
         };
         save(&work, &settings).unwrap();
         let loaded = load(&work).unwrap();
         assert!(loaded.full_snapshot_inventory);
+        assert!(loaded.quick_htdocs_promote_check);
+        // A settings file from before the option existed keeps the full check.
+        let old: AppSettings = serde_json::from_str(&format!(
+            r#"{{"work_root":{},"xampp_root":null,"staged_version":"8.2.0","rollback_root":""}}"#,
+            serde_json::to_string(&work).unwrap()
+        ))
+        .unwrap();
+        assert!(!old.quick_htdocs_promote_check);
         assert!(loaded.allow_remote_health_urls);
         let _ = std::fs::remove_dir_all(&dir);
     }

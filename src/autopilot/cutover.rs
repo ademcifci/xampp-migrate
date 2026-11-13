@@ -165,23 +165,8 @@ pub fn start_cutover_with(
             "preparation hasn't finished; finish it before upgrading".into(),
         ));
     }
-    if let Some(previous) = run.cutover.as_ref().filter(|c| !c.rehearsal) {
-        let blocked = match previous.state {
-            CutoverState::Completed => Some("this upgrade has already been done"),
-            CutoverState::NeedsRollback | CutoverState::Interrupted => Some(
-                "the last upgrade attempt stopped after production was changed, or was interrupted; \
-                 roll back (cutover wizard, Rollback production) before trying again",
-            ),
-            CutoverState::SiteRegressions => Some(
-                "the last upgrade is in place but its site check found problems; keep it or put the \
-                 old XAMPP back before trying again",
-            ),
-            CutoverState::Running => Some("an upgrade is already running"),
-            CutoverState::Failed | CutoverState::Cancelled | CutoverState::RolledBack => None,
-        };
-        if let Some(reason) = blocked {
-            return Err(MigrateError::GateBlocked(reason.into()));
-        }
+    if let Some(reason) = new_attempt_blocker(&run) {
+        return Err(MigrateError::GateBlocked(reason.into()));
     }
     exec.check_ready(&run)?;
 
@@ -215,6 +200,26 @@ pub fn start_cutover_with(
     } else {
         CutoverOutcome::Upgraded
     })
+}
+
+/// Why a new live attempt can't start after the last one, if it can't. An
+/// attempt that failed before the swap, was cancelled, was rolled back, or
+/// was recovered after an interruption may be tried again.
+fn new_attempt_blocker(run: &AutopilotRun) -> Option<&'static str> {
+    let previous = run.cutover.as_ref().filter(|c| !c.rehearsal)?;
+    match previous.state {
+        CutoverState::Completed => Some("this upgrade has already been done"),
+        CutoverState::NeedsRollback | CutoverState::Interrupted => Some(
+            "the last upgrade attempt stopped after production was changed, or was interrupted; \
+             roll back (cutover wizard, Rollback production) before trying again",
+        ),
+        CutoverState::SiteRegressions => Some(
+            "the last upgrade is in place but its site check found problems; keep it or put the \
+             old XAMPP back before trying again",
+        ),
+        CutoverState::Running => Some("an upgrade is already running"),
+        CutoverState::Failed | CutoverState::Cancelled | CutoverState::RolledBack => None,
+    }
 }
 
 fn cutover(run: &mut AutopilotRun) -> Result<&mut CutoverRun> {
@@ -755,10 +760,13 @@ pub fn set_upgrade_preferences(
 ) -> Result<()> {
     let mut run = super::run::load_run(work_root)?
         .ok_or_else(|| MigrateError::GateBlocked("there's no automatic upgrade to start".into()))?;
-    if run.cutover.as_ref().is_some_and(|c| !c.rehearsal) {
-        return Err(MigrateError::GateBlocked(
-            "the upgrade has started; its health checks can't change now".into(),
-        ));
+    // Refused only where a new attempt would be refused too: after an attempt
+    // that failed, was cancelled, was rolled back or was recovered, the next
+    // attempt takes its preferences from the page again.
+    if let Some(reason) = new_attempt_blocker(&run) {
+        return Err(MigrateError::GateBlocked(format!(
+            "{reason}; its health checks can't change now"
+        )));
     }
     run.inputs.extra_health_urls = extra_health_urls
         .into_iter()
@@ -1758,6 +1766,23 @@ mod tests {
         let c = f.cutover();
         assert_eq!(c.state, CutoverState::Failed);
         assert_eq!(c.services_note, "restarted");
+
+        // The Upgrade button saves its preferences first; that must not
+        // refuse the retry (it did after a power loss on the VM, 1.0.9).
+        set_upgrade_preferences(&f.work(), vec!["http://127.0.0.1/app/".into()], false).unwrap();
+        assert_eq!(f.run().inputs.extra_health_urls, ["http://127.0.0.1/app/"]);
+        start_cutover_with(
+            &f.work(),
+            Some(f.auth.clone()),
+            None,
+            true,
+            true,
+            &FakeExecutor::default(),
+        )
+        .unwrap();
+        // Once done, they can't change any more.
+        let err = set_upgrade_preferences(&f.work(), Vec::new(), true).unwrap_err();
+        assert!(err.to_string().contains("already been done"), "{err}");
     }
 
     #[test]

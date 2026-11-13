@@ -123,6 +123,9 @@ pub struct FileInventory {
     pub total_bytes: u64,
 }
 
+/// How often a long hashing walk reports that it is still running.
+const HASH_PROGRESS_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
+
 fn is_zero(n: &u64) -> bool {
     *n == 0
 }
@@ -135,8 +138,20 @@ impl FileInventory {
         max_files: usize,
     ) -> std::io::Result<Self> {
         let mut files = Vec::new();
+        // Hashing a large tree takes minutes; without a line now and then the
+        // log and the progress panel look stuck (the promote's htdocs check
+        // ran silent for over ten minutes with production stopped).
+        let mut next_report = std::time::Instant::now() + HASH_PROGRESS_INTERVAL;
         for entry in walkdir::WalkDir::new(root).min_depth(1) {
             crate::jobs::check_cancelled().map_err(std::io::Error::other)?;
+            if std::time::Instant::now() >= next_report {
+                next_report = std::time::Instant::now() + HASH_PROGRESS_INTERVAL;
+                crate::jobs::report_progress(&format!(
+                    "Still hashing files in {} ({} so far)",
+                    root.display(),
+                    files.len()
+                ));
+            }
             let entry = entry?;
             if entry.depth() > max_depth {
                 return Err(std::io::Error::other(htdocs_limit_message(
@@ -188,7 +203,17 @@ impl FileInventory {
         max_depth: usize,
         max_files: usize,
     ) -> std::io::Result<Vec<PathBuf>> {
+        if quick_htdocs_promote_check_requested() {
+            return quick_htdocs_missing_from_preview(
+                production_htdocs,
+                preview_htdocs,
+                max_depth,
+                max_files,
+            );
+        }
+        crate::jobs::report_progress("Checking the copied htdocs against production (hashing production's files)");
         let prod = Self::capture_limited(production_htdocs, max_depth, max_files)?;
+        crate::jobs::report_progress("Checking the copied htdocs against production (hashing the copy)");
         let preview = Self::capture_limited(preview_htdocs, max_depth, max_files)?;
         // Matched by path without regard to case, as Windows does: a folder
         // renamed only in case after the backup is the same folder.
@@ -422,6 +447,134 @@ fn is_critical_mariadb_snapshot_path(rel: &Path) -> bool {
     name.ends_with(".ibd")
 }
 
+/// A file's relative path as found, its size and its modified time.
+type QuickEntry = (PathBuf, u64, Option<std::time::SystemTime>);
+
+/// Size and modified time of every file under `root`, keyed by its relative
+/// path in lower case. Same limits and reparse-point refusal as
+/// [`FileInventory::capture_limited`], but no file is opened.
+fn quick_listing(
+    root: &Path,
+    max_depth: usize,
+    max_files: usize,
+) -> std::io::Result<std::collections::HashMap<String, QuickEntry>> {
+    let mut files = std::collections::HashMap::new();
+    for entry in walkdir::WalkDir::new(root).min_depth(1) {
+        crate::jobs::check_cancelled().map_err(std::io::Error::other)?;
+        let entry = entry?;
+        if entry.depth() > max_depth {
+            return Err(std::io::Error::other(htdocs_limit_message(
+                HtdocsReconcileLimitKind::Depth,
+                max_depth,
+                entry.path(),
+            )));
+        }
+        if entry.path_is_symlink() {
+            return Err(std::io::Error::other(format!(
+                "reparse/symlink entry needs explicit review: {}",
+                entry.path().display()
+            )));
+        }
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        if files.len() >= max_files {
+            return Err(std::io::Error::other(htdocs_limit_message(
+                HtdocsReconcileLimitKind::FileCount,
+                max_files,
+                root,
+            )));
+        }
+        let rel = entry
+            .path()
+            .strip_prefix(root)
+            .map_err(std::io::Error::other)?
+            .to_owned();
+        let meta = entry.metadata()?;
+        let key = rel.to_string_lossy().replace('/', "\\").to_lowercase();
+        files.insert(key, (rel, meta.len(), meta.modified().ok()));
+    }
+    Ok(files)
+}
+
+/// The copy keeps each file's modified time; file systems store it with
+/// different precision, so two seconds apart still counts as the same.
+const QUICK_CHECK_MTIME_TOLERANCE: std::time::Duration = std::time::Duration::from_secs(2);
+
+fn same_mtime(a: Option<std::time::SystemTime>, b: Option<std::time::SystemTime>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => {
+            let apart = a.duration_since(b).unwrap_or_else(|e| e.duration());
+            apart <= QUICK_CHECK_MTIME_TOLERANCE
+        }
+        // A time that can't be read proves nothing: treat as different.
+        _ => false,
+    }
+}
+
+/// The quick form of [`FileInventory::htdocs_missing_from_preview`]: a file
+/// counts as copied when its size and modified time match. A file whose
+/// content differs with both unchanged is not noticed.
+fn quick_htdocs_missing_from_preview(
+    production_htdocs: &Path,
+    preview_htdocs: &Path,
+    max_depth: usize,
+    max_files: usize,
+) -> std::io::Result<Vec<PathBuf>> {
+    crate::jobs::report_progress(
+        "Checking the copied htdocs against production (sizes and dates only, as chosen in Settings)",
+    );
+    let prod = quick_listing(production_htdocs, max_depth, max_files)?;
+    let preview = quick_listing(preview_htdocs, max_depth, max_files)?;
+    let mut missing: Vec<PathBuf> = prod
+        .iter()
+        .filter(|(key, (_, bytes, modified))| match preview.get(*key) {
+            Some((_, p_bytes, p_modified)) => {
+                p_bytes != bytes || !same_mtime(*p_modified, *modified)
+            }
+            None => true,
+        })
+        .map(|(_, (rel, _, _))| rel.clone())
+        .collect();
+    missing.sort();
+    Ok(missing)
+}
+
+const QUICK_HTDOCS_PROMOTE_CHECK_ENV: &str = "XAMPP_TOOLBOX_QUICK_HTDOCS_PROMOTE_CHECK";
+
+static QUICK_HTDOCS_PROMOTE_CHECK_SETTINGS: Mutex<Option<bool>> = Mutex::new(None);
+
+pub fn set_quick_htdocs_promote_check_settings_override(enabled: bool) {
+    if let Ok(mut guard) = QUICK_HTDOCS_PROMOTE_CHECK_SETTINGS.lock() {
+        *guard = Some(enabled);
+    }
+}
+
+/// The environment wins over the saved setting; neither set means off.
+fn env_then_setting(from_env: Option<bool>, setting: Option<bool>) -> bool {
+    from_env.or(setting).unwrap_or(false)
+}
+
+pub fn quick_htdocs_promote_check_status() -> OperatorBoolSettingStatus {
+    OperatorBoolSettingStatus {
+        enabled: quick_htdocs_promote_check_requested(),
+        from_env: operator_env_flag(QUICK_HTDOCS_PROMOTE_CHECK_ENV).is_some(),
+    }
+}
+
+/// Default: the promote hashes every htdocs file in production and in the
+/// copy. Env or GUI can ask for the size-and-date comparison instead, which
+/// shortens the downtime on a large htdocs.
+pub fn quick_htdocs_promote_check_requested() -> bool {
+    env_then_setting(
+        operator_env_flag(QUICK_HTDOCS_PROMOTE_CHECK_ENV),
+        QUICK_HTDOCS_PROMOTE_CHECK_SETTINGS
+            .lock()
+            .ok()
+            .and_then(|g| *g),
+    )
+}
+
 const FULL_SNAPSHOT_INVENTORY_ENV: &str = "XAMPP_TOOLBOX_FULL_SNAPSHOT_INVENTORY";
 
 static FULL_SNAPSHOT_INVENTORY_SETTINGS: Mutex<Option<bool>> = Mutex::new(None);
@@ -493,6 +646,7 @@ pub struct HtdocsReconcileLimitsStatus {
 pub struct OperatorSettingsStatus {
     pub htdocs: HtdocsReconcileLimitsStatus,
     pub full_snapshot_inventory: OperatorBoolSettingStatus,
+    pub quick_htdocs_promote_check: OperatorBoolSettingStatus,
     pub allow_remote_health_urls: OperatorBoolSettingStatus,
 }
 
@@ -500,6 +654,7 @@ pub fn operator_settings_status() -> OperatorSettingsStatus {
     OperatorSettingsStatus {
         htdocs: htdocs_reconcile_limits_status(),
         full_snapshot_inventory: full_snapshot_inventory_status(),
+        quick_htdocs_promote_check: quick_htdocs_promote_check_status(),
         allow_remote_health_urls: crate::health::allow_remote_health_urls_status(),
     }
 }
@@ -635,6 +790,59 @@ mod tests {
                 .is_empty()
         );
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn quick_htdocs_check_compares_sizes_and_dates_without_reading_content() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let base = std::env::temp_dir().join(format!("xampp-inv-quick-{nanos}"));
+        let prod = base.join("prod");
+        let preview = base.join("preview");
+        std::fs::create_dir_all(prod.join("Site")).unwrap();
+        std::fs::create_dir_all(preview.join("site")).unwrap();
+        let stamp = |path: &Path, secs: u64| {
+            let f = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+            f.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs))
+                .unwrap();
+        };
+        let t = 1_700_000_000;
+        for (name, prod_body, preview_body, preview_time) in [
+            // Same size and date: taken as copied (case of the folder aside).
+            ("Site/same.php", "aaaa", "aaaa", Some(t + 1)),
+            // Same size, later date: not the copy of this file.
+            ("Site/touched.php", "aaaa", "bbbb", Some(t + 60)),
+            ("Site/resized.php", "aaaa", "aaaaaa", Some(t)),
+            ("Site/absent.php", "aaaa", "", None),
+        ] {
+            let p = prod.join(name);
+            std::fs::write(&p, prod_body).unwrap();
+            stamp(&p, t);
+            if let Some(time) = preview_time {
+                let p = preview.join(name.to_lowercase());
+                std::fs::write(&p, preview_body).unwrap();
+                stamp(&p, time);
+            }
+        }
+        let missing = quick_htdocs_missing_from_preview(&prod, &preview, 12, 100).unwrap();
+        assert_eq!(
+            missing,
+            ["absent.php", "resized.php", "touched.php"].map(|n| Path::new("Site").join(n))
+        );
+        // The limits still refuse instead of skipping.
+        let err = quick_htdocs_missing_from_preview(&prod, &preview, 12, 2).unwrap_err();
+        assert!(err.to_string().contains(HTDOCS_RECONCILE_LIMIT_PREFIX), "{err}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn the_environment_wins_over_the_saved_setting_and_the_default_is_off() {
+        assert!(!env_then_setting(None, None));
+        assert!(env_then_setting(None, Some(true)));
+        assert!(!env_then_setting(Some(false), Some(true)));
+        assert!(env_then_setting(Some(true), Some(false)));
     }
 
     #[test]

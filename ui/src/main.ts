@@ -31,6 +31,7 @@ type AppSettings = {
   htdocs_reconcile_depth: number;
   htdocs_reconcile_max_files: number;
   full_snapshot_inventory: boolean;
+  quick_htdocs_promote_check: boolean;
   allow_remote_health_urls: boolean;
   allow_production_cutover: boolean;
   allow_production_readonly_access: boolean;
@@ -49,6 +50,7 @@ type OperatorSettingsStatus = {
     max_files_from_env: boolean;
   };
   full_snapshot_inventory: OperatorBoolSettingStatus;
+  quick_htdocs_promote_check: OperatorBoolSettingStatus;
   allow_remote_health_urls: OperatorBoolSettingStatus;
 };
 
@@ -635,6 +637,8 @@ function readForm(): AppSettings {
     htdocs_reconcile_max_files: parseHtdocsReconcileMaxFiles(),
     full_snapshot_inventory: (document.getElementById("full-snapshot-inventory") as HTMLInputElement)
       .checked,
+    quick_htdocs_promote_check: (document.getElementById("quick-htdocs-promote-check") as HTMLInputElement)
+      .checked,
     allow_remote_health_urls: (document.getElementById("allow-remote-health-urls") as HTMLInputElement)
       .checked,
     allow_production_cutover: (document.getElementById("allow-production-cutover") as HTMLInputElement)
@@ -747,6 +751,8 @@ function writeForm(s: AppSettings) {
   );
   (document.getElementById("full-snapshot-inventory") as HTMLInputElement).checked =
     s.full_snapshot_inventory ?? false;
+  (document.getElementById("quick-htdocs-promote-check") as HTMLInputElement).checked =
+    s.quick_htdocs_promote_check ?? false;
   (document.getElementById("allow-remote-health-urls") as HTMLInputElement).checked =
     s.allow_remote_health_urls ?? false;
   (document.getElementById("allow-production-cutover") as HTMLInputElement).checked =
@@ -811,6 +817,13 @@ async function updateOperatorSettingsEffectiveHints() {
       `Effective for this session: ${status.full_snapshot_inventory.enabled ? "full inventory on" : "critical files only"}.${envOverrideNote(status.full_snapshot_inventory.from_env, "full snapshot inventory")}`,
     );
     setHintText(
+      ["quick-htdocs-promote-check-effective-hint", "settings-quick-htdocs-promote-check-effective-hint"],
+      // Older backends don't report it; say nothing rather than guess.
+      status.quick_htdocs_promote_check
+        ? `Effective for this session: ${status.quick_htdocs_promote_check.enabled ? "sizes and dates only" : "every file read in full"}.${envOverrideNote(status.quick_htdocs_promote_check.from_env, "the quick htdocs check")}`
+        : "",
+    );
+    setHintText(
       ["allow-remote-health-urls-effective-hint", "settings-allow-remote-health-urls-effective-hint"],
       `Effective for this session: ${status.allow_remote_health_urls.enabled ? "remote probe hosts allowed" : "loopback hosts only"}.${envOverrideNote(status.allow_remote_health_urls.from_env, "remote health URLs")}`,
     );
@@ -821,6 +834,8 @@ async function updateOperatorSettingsEffectiveHints() {
         "settings-htdocs-reconcile-effective-hint",
         "full-snapshot-inventory-effective-hint",
         "settings-full-snapshot-inventory-effective-hint",
+        "quick-htdocs-promote-check-effective-hint",
+        "settings-quick-htdocs-promote-check-effective-hint",
         "allow-remote-health-urls-effective-hint",
         "settings-allow-remote-health-urls-effective-hint",
       ],
@@ -843,6 +858,7 @@ function riskySettingsActive(): boolean {
     stageForce() ||
     htdocsReconcileAboveDefaults() ||
     (document.getElementById("full-snapshot-inventory") as HTMLInputElement).checked ||
+    (document.getElementById("quick-htdocs-promote-check") as HTMLInputElement).checked ||
     (document.getElementById("allow-remote-health-urls") as HTMLInputElement).checked
   );
 }
@@ -866,7 +882,7 @@ function wireRiskySettingsGuards() {
     });
     el.addEventListener("input", () => updateRiskySettingsNotice());
   }
-  for (const id of ["full-snapshot-inventory", "allow-remote-health-urls"]) {
+  for (const id of ["full-snapshot-inventory", "quick-htdocs-promote-check", "allow-remote-health-urls"]) {
     const el = document.getElementById(id) as HTMLInputElement;
     el.addEventListener("change", () => {
       updateRiskySettingsNotice();
@@ -1742,6 +1758,7 @@ const SETTINGS_SCREEN_FIELD_PAIRS: [string, string, "value" | "checked"][] = [
   ["htdocs-reconcile-max-files", "settings-htdocs-reconcile-max-files", "value"],
   ["htdocs-reconcile-depth", "settings-htdocs-reconcile-depth", "value"],
   ["full-snapshot-inventory", "settings-full-snapshot-inventory", "checked"],
+  ["quick-htdocs-promote-check", "settings-quick-htdocs-promote-check", "checked"],
   ["allow-remote-health-urls", "settings-allow-remote-health-urls", "checked"],
   ["allow-production-readonly", "settings-allow-production-readonly", "checked"],
   ["allow-production-cutover", "settings-allow-production-cutover", "checked"],

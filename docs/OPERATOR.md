@@ -133,6 +133,10 @@ Backup, assembly preview, and promote treat robocopy **failed file** counts as h
 
 By default the cold datadir copy records **critical** MariaDB files plus total file count/size (not a full per-file hash of every table file). In the desktop app, enable **Full MariaDB datadir inventory at cold snapshot** under Settings, or set `XAMPP_TOOLBOX_FULL_SNAPSHOT_INVENTORY=1` before launch (env wins when set).
 
+## Htdocs check during the upgrade
+
+With Apache and MariaDB stopped, the promote copies production `htdocs` into the new install once more, then confirms the copy. By default it reads every file in full on both sides (SHA-256), which on a large `htdocs` adds minutes of downtime; the log shows a line at least every 30 seconds while it runs. To shorten the downtime, enable **Quick htdocs check during the upgrade (sizes and dates only)** under Settings, or set `XAMPP_TOOLBOX_QUICK_HTDOCS_PROMOTE_CHECK=1` before launch (env wins when set; the CLI reads the env var only). The quick check compares each file's size and modified date (two seconds apart counts as equal) and keeps the file-count and depth limits. It does not notice a file whose content differs while its size and date are unchanged.
+
 ## WordPress rollout catalog
 
 On the automatic upgrade **Options** step, each discovered WordPress folder is added to `wordpress-rollout-catalog.json` in the **work folder** (database name from `wp-config.php`, plus a generated `wp_*` MySQL user for the test copy). Existing catalog entries are never overwritten. Sites whose `DB_NAME` cannot be read as a simple `define()` literal stay disabled until you edit that JSON by hand.

@@ -1,6 +1,16 @@
 # Pick-up notes: PHP-only update, Local HTTPS, Local domains
 
-## Pickup 2026-11-14 (latest): after 1.0.11, checked against the real XAMPP 8.2.0 vendor files
+## Pickup 2026-11-14 (latest): 1.0.13, retry after recovery, visible htdocs check, quick-check option
+
+From the VM's 1.0.9 logs (`vm-logs/session-20261113T132632*` and `...T230452*`): the live upgrade reached "Swap in the new version", the VM lost power during it, and after **Recover** restarted the services the Upgrade button always failed with "the upgrade has started; its health checks can't change now".
+
+- **Retry after recovery.** `autopilot::set_upgrade_preferences` refused whenever any earlier live attempt existed, and the Upgrade button always calls it first, so no failed, cancelled, rolled-back or recovered attempt could be retried from the app. It now shares `new_attempt_blocker` with `start_cutover_with` and refuses only where a new attempt is refused. Covered in `recover_after_a_crash_before_the_swap_only_restarts_the_services`.
+- **The 11 silent minutes before the power cut were not a hang.** After the htdocs resync, Promote hashes every file under production `htdocs` and under the copy (`FileInventory::htdocs_missing_from_preview`) with no output. It now announces each pass, and `capture_limited` logs "Still hashing files in ..." every 30 seconds (any long inventory hash gets it).
+- **New setting, off by default:** "Quick htdocs check during the upgrade (sizes and dates only)", `quick_htdocs_promote_check` in `AppSettings`, env `XAMPP_TOOLBOX_QUICK_HTDOCS_PROMOTE_CHECK` (env wins; the CLI has the env only). Compares size and modified time (2 s tolerance) instead of hashing; limits and the reparse-point refusal unchanged. Counts as a risky setting in the notice. Docs: README settings table, `docs/OPERATOR.md`.
+
+**Not verified:** the quick check on a real promote (unit test on temp folders only), and no smoke check drives the new checkbox. **Next on the VM:** install the 1.0.13 MSI, start a new preparation (the interrupted run was prepared by 1.0.9), and run the upgrade through; the log should show the two "Checking the copied htdocs" lines and heartbeats.
+
+## Pickup 2026-11-14: after 1.0.11, checked against the real XAMPP 8.2.0 vendor files
 
 The vendor archive (xampp-windows-x64-8.2.0-0-VS16.zip, in vm-logs, which git ignores) was used to run the real-file check with the vendor config as the staged tree and the D: install as production. Result: the isolation check finds nothing; the configs that would be promoted carry nothing of the test stack and get the Tomcat connector include back; the database-format gate is clear (the vendor and the install agree on those options); the review page would offer four dropped settings and the three that can be carried carry with none skipped. The check is repeatable: scripts/check.ps1 with -RealInstallRoot and the new -RealVendorRoot (an extracted vendor xampp folder; its config files plus the names of php/ext and apache/modules files are enough).
 
