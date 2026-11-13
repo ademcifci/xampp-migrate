@@ -1,6 +1,12 @@
 # Pick-up notes: PHP-only update, Local HTTPS, Local domains
 
-## Pickup 2026-11-14 (latest): 1.0.11, failed database exports decided on in automatic mode
+## Pickup 2026-11-14 (latest): after 1.0.11, checked against the real XAMPP 8.2.0 vendor files
+
+The vendor archive (xampp-windows-x64-8.2.0-0-VS16.zip, in vm-logs, which git ignores) was used to run the real-file check with the vendor config as the staged tree and the D: install as production. Result: the isolation check finds nothing; the configs that would be promoted carry nothing of the test stack and get the Tomcat connector include back; the database-format gate is clear (the vendor and the install agree on those options); the review page would offer four dropped settings and the three that can be carried carry with none skipped. The check is repeatable: scripts/check.ps1 with -RealInstallRoot and the new -RealVendorRoot (an extracted vendor xampp folder; its config files plus the names of php/ext and apache/modules files are enough).
+
+One code change came out of it, committed but NOT in the 1.0.11 build: carry_forward no longer offers to carry the test stack address (Listen 127.0.0.1:8080, ServerName localhost:8080) when an earlier upgrade left it in a production config. Carrying it made the promote check refuse the rebuilt preview. The D: install has exactly that leftover, plus the stale icons alias noted under 1.0.9. Installs without such leftovers (the VM) are unaffected, so this rides with the next build.
+
+## Pickup 2026-11-14: 1.0.11, failed database exports decided on in automatic mode
 
 Asked for after the VM showed "Backup verify: one or more database exports failed verification" and the only route was Advanced mode. New `src/autopilot/failed_exports.rs`: `failed_exports` lists every failed export of the run's backup with its recorded error and `can_repair` (the mysqldump 1932 signature, as the wizard step uses); `resolve_failed_exports` repairs on production (needs a `ProductionAuthorization` for the run's install; reuses `cutover_wizard::repair::repair_database` and its server-identity check) or records an exclusion in the run's new `confirmed_corrupt_exclusions`, then sets Export databases and Verify the backup back to pending. `executor::backup_options` passes the exclusions, so the backup's scope is `FullExceptConfirmedCorrupt`. Commands `autopilot_failed_exports`, `autopilot_check_repair_target`, `autopilot_resolve_failed_exports`; page section `ui/src/failed-exports.ts`, shown on the stopped page and the Resume page. Tests: five in the library module, one smoke scenario (`testFailedExportsDecidedInAutomaticMode`).
 

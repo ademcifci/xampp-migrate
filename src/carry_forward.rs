@@ -931,6 +931,13 @@ fn path_needs(
     (problems, requires)
 }
 
+/// `Listen 127.0.0.1:8080` and `ServerName localhost:8080`: what isolating
+/// the test stack writes, and what `production_config_problems` refuses.
+fn is_test_stack_value(head: &str) -> bool {
+    let head = head.split_whitespace().collect::<Vec<_>>().join(" ").to_ascii_lowercase();
+    head == "listen 127.0.0.1:8080" || head == "servername localhost:8080"
+}
+
 fn short_hash(text: &str) -> String {
     crate::hash::sha256_bytes(text.as_bytes())
         .chars()
@@ -1018,7 +1025,17 @@ fn plan_internal(production: &Path, preview: &Path) -> Result<Vec<Planned>> {
             if item.node.raw.len() > 30 {
                 detail.push("...");
             }
-            let why_not = (!problems.is_empty()).then(|| problems.join("; "));
+            let mut why_not = (!problems.is_empty()).then(|| problems.join("; "));
+            // The isolated test stack's own address, left in a config by an
+            // earlier upgrade: the promote check refuses a new install that
+            // has it, so carrying it would only make the rebuild fail.
+            if !is_block && is_test_stack_value(&item.node.head) {
+                why_not = Some(
+                    "this is the address the test stack uses, left in your file by an earlier upgrade; the new \
+                     install's own value is the right one"
+                        .into(),
+                );
+            }
             planned.push(Planned {
                 candidate: Candidate {
                     id: format!("apache|{}|{}", f.file, short_hash(&identity)),
@@ -1884,6 +1901,24 @@ mod tests {
         assert!(failed.is_empty(), "{}", failed.join("\n"));
         let unsettled: Vec<String> = plan(&real, &real).unwrap().into_iter().map(|c| c.title).collect();
         assert!(unsettled.is_empty(), "{unsettled:#?}");
+    }
+
+    /// Seen on a real install: an earlier upgrade left the test stack's
+    /// `ServerName localhost:8080` in production's httpd.conf. Carrying it
+    /// would make the promote check refuse the new install.
+    #[test]
+    fn the_test_stacks_own_address_is_never_offered_for_carrying() {
+        let (base, prod, preview) = fixture(false);
+        write(&prod, "apache/conf/httpd.conf", "Listen 80\nServerName localhost:8080\nLoadModule rewrite_module modules/mod_rewrite.so\n", false);
+        write(&preview, "apache/conf/httpd.conf", "Listen 80\nServerName localhost:80\nLoadModule rewrite_module modules/mod_rewrite.so\n", false);
+        let plan = plan(&prod, &preview).unwrap();
+        let c = by_title(&plan, "ServerName localhost:8080");
+        assert!(!c.carryable);
+        assert!(c.why_not.as_deref().unwrap().contains("test stack"), "{:?}", c.why_not);
+        assert!(is_test_stack_value("Listen   127.0.0.1:8080"));
+        assert!(!is_test_stack_value("ServerName localhost:80"));
+        assert!(!is_test_stack_value("Listen 8080"));
+        std::fs::remove_dir_all(base).unwrap();
     }
 
     #[test]

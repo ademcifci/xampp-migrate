@@ -15,6 +15,11 @@ param(
     # stock install its test stack). Never the gate's default: an install
     # with a genuine finding fails it.
     [string]$RealInstallRoot = "",
+    # With -RealInstallRoot: an extracted vendor "xampp" folder (its config
+    # files are enough) to build the staged tree from, as a real upgrade
+    # does. The check then also follows the configs to what would be promoted
+    # and to what the review page would offer to carry.
+    [string]$RealVendorRoot = "",
     # Optional PHP CLI: uses -n and fake mysqli, no database or XAMPP config.
     [string]$ProtocolPhp = ""
 )
@@ -62,11 +67,14 @@ if ($IncludeUiSmoke) {
 
 if ($RealInstallRoot) {
     $previousRealInstall = $env:XAMPP_TOOLBOX_TEST_REAL_XAMPP_ROOT
+    $previousRealVendor = $env:XAMPP_TOOLBOX_TEST_VENDOR_XAMPP_ROOT
     try {
         $env:XAMPP_TOOLBOX_TEST_REAL_XAMPP_ROOT = (Resolve-Path -LiteralPath $RealInstallRoot).Path
+        $env:XAMPP_TOOLBOX_TEST_VENDOR_XAMPP_ROOT = if ($RealVendorRoot) { (Resolve-Path -LiteralPath $RealVendorRoot).Path } else { $null }
         Step "Real install's own configs (read only)" { cargo test --lib -- --ignored real_install }
     } finally {
         $env:XAMPP_TOOLBOX_TEST_REAL_XAMPP_ROOT = $previousRealInstall
+        $env:XAMPP_TOOLBOX_TEST_VENDOR_XAMPP_ROOT = $previousRealVendor
     }
 }
 

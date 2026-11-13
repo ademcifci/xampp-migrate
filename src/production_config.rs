@@ -76,7 +76,7 @@ pub fn write_production_configs(
     Ok(written)
 }
 
-fn to_production_config(
+pub(crate) fn to_production_config(
     rel: &str,
     text: &str,
     staged_root: &Path,

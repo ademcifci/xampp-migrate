@@ -734,13 +734,20 @@ $cfg['Servers'][2] = $cfg['Servers'][1];
         assert!(patch_my_ini_text("port=3306\r\n").is_err());
     }
 
-    /// Qualification against a real install's own config files, which the
-    /// hand-written fixtures can't stand in for. Reads the install named by
-    /// `XAMPP_TOOLBOX_TEST_REAL_XAMPP_ROOT` (its `apache\conf`, `php.ini`
-    /// and `my.ini` are copied; nothing in it is written), puts the copy
-    /// through the transforms `run_isolate` applies, and expects the
-    /// isolation check to find nothing: a stock install must never be
-    /// refused its own test stack.
+    /// Qualification against real config files, which the hand-written
+    /// fixtures can't stand in for. Reads the install named by
+    /// `XAMPP_TOOLBOX_TEST_REAL_XAMPP_ROOT` (read only: files are copied out,
+    /// nothing in it is written). The staged tree is built from the vendor's
+    /// files when `XAMPP_TOOLBOX_TEST_VENDOR_XAMPP_ROOT` names an extracted
+    /// vendor `xampp` folder (its config files are enough), as a real upgrade
+    /// stages; otherwise from the install's own. The copy goes through the
+    /// transforms `run_isolate` applies and the isolation check must find
+    /// nothing: a stock install must never be refused its own test stack.
+    ///
+    /// With a vendor tree it then follows the configs to what would be
+    /// promoted: production's configs put back (nothing of the test stack
+    /// left in them), and what the review page would offer to carry, with
+    /// every setting that can be carried carried.
     #[test]
     #[ignore = "needs XAMPP_TOOLBOX_TEST_REAL_XAMPP_ROOT (a real install, read only)"]
     fn a_real_installs_own_configs_pass_the_isolation_check_once_isolated() {
@@ -748,21 +755,29 @@ $cfg['Servers'][2] = $cfg['Servers'][1];
             std::env::var_os("XAMPP_TOOLBOX_TEST_REAL_XAMPP_ROOT")
                 .expect("set XAMPP_TOOLBOX_TEST_REAL_XAMPP_ROOT to a real XAMPP folder"),
         );
+        let vendor = std::env::var_os("XAMPP_TOOLBOX_TEST_VENDOR_XAMPP_ROOT").map(PathBuf::from);
         let base = std::env::temp_dir().join(format!("xampp-iso-real-{:016x}", rand::random::<u64>()));
         let stage = base.join("staged").join("xampp-9.9.9").join("xampp");
-        let conf = real.join("apache").join("conf");
-        for entry in walkdir::WalkDir::new(&conf) {
-            let entry = entry.unwrap();
-            if entry.file_type().is_file() {
-                let to = stage.join("apache").join("conf").join(entry.path().strip_prefix(&conf).unwrap());
-                std::fs::create_dir_all(to.parent().unwrap()).unwrap();
-                std::fs::copy(entry.path(), &to).unwrap();
+        let copy_files = |from: &Path, to: &Path| {
+            for entry in walkdir::WalkDir::new(from) {
+                let entry = entry.unwrap();
+                if entry.file_type().is_file() {
+                    let dest = to.join(entry.path().strip_prefix(from).unwrap());
+                    std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+                    std::fs::copy(entry.path(), &dest).unwrap();
+                }
             }
-        }
-        for rel in ["php\\php.ini", "mysql\\bin\\my.ini"] {
-            let to = stage.join(rel);
-            std::fs::create_dir_all(to.parent().unwrap()).unwrap();
-            std::fs::copy(real.join(rel), &to).unwrap();
+        };
+        match &vendor {
+            Some(vendor) => copy_files(vendor, &stage),
+            None => {
+                copy_files(&real.join("apache").join("conf"), &stage.join("apache").join("conf"));
+                for rel in ["php\\php.ini", "mysql\\bin\\my.ini"] {
+                    let to = stage.join(rel);
+                    std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+                    std::fs::copy(real.join(rel), &to).unwrap();
+                }
+            }
         }
 
         overlay_production_apache_php_configs(&stage, &real).unwrap();
@@ -773,10 +788,78 @@ $cfg['Servers'][2] = $cfg['Servers'][1];
             }
         }
         patch_httpd_conf(&stage.join("apache\\conf\\httpd.conf"), &stage).unwrap();
+        patch_my_ini(&stage.join("mysql\\bin\\my.ini")).unwrap();
 
         let problems = stage_isolation_problems(&stage);
+        if vendor.is_none() || !problems.is_empty() {
+            let _ = std::fs::remove_dir_all(&base);
+            assert!(problems.is_empty(), "{}", problems.join("\n"));
+            return;
+        }
+
+        // What would be promoted: the staged tree with production's configs.
+        let preview = base.join("preview");
+        copy_files(&stage, &preview);
+        for rel in CONFIG_FILES {
+            let path = stage.join(rel);
+            if let Ok(text) = std::fs::read_to_string(&path) {
+                let out = crate::production_config::to_production_config(rel, &text, &stage, &real);
+                std::fs::write(preview.join(rel), out).unwrap();
+            }
+        }
+        let work = base.join("work");
+        let left = crate::production_config::production_config_problems(&preview, &work);
+        assert!(left.is_empty(), "the promoted configs still carry the test stack: {}", left.join("\n"));
+        let httpd = std::fs::read_to_string(preview.join("apache\\conf\\httpd.conf")).unwrap();
+        assert!(
+            httpd.lines().any(|l| l.trim() == "Include \"conf/extra/httpd-ajp.conf\""),
+            "the Tomcat connector include is back for production"
+        );
+        assert!(
+            crate::cutover_wizard::data_format_mismatch(&real, &preview).is_none(),
+            "{:?}",
+            crate::cutover_wizard::data_format_mismatch(&real, &preview)
+        );
+
+        // What the review page would offer, and carrying every setting that
+        // can be carried (files and folders are left: this preview is only
+        // the vendor's config files, so nearly everything else would count).
+        use crate::carry_forward::{assemble, plan, save_decisions, Choice, Decisions, Kind};
+        let is_setting = |k: Kind| !matches!(k, Kind::Content | Kind::ReplacedFile);
+        let offered = plan(&real, &preview).unwrap();
+        let unreadable: Vec<&str> =
+            offered.iter().filter(|c| c.id.ends_with("|unreadable")).map(|c| c.title.as_str()).collect();
+        assert!(unreadable.is_empty(), "{unreadable:#?}");
+        for c in offered.iter().filter(|c| is_setting(c.kind)) {
+            eprintln!(
+                "{} {}{}",
+                if c.carryable { "carry " } else { "LEAVE " },
+                c.title,
+                c.why_not.as_ref().map(|w| format!("  [{w}]")).unwrap_or_default()
+            );
+        }
+        let decisions = Decisions {
+            choices: offered
+                .iter()
+                .filter(|c| c.carryable && is_setting(c.kind))
+                .map(|c| (c.id.clone(), Choice::Carry))
+                .collect(),
+            saved_at: None,
+        };
+        let chosen = decisions.choices.len();
+        save_decisions(&work, &decisions).unwrap();
+        let report = assemble(&work, &real, &preview).unwrap();
+        let skipped: Vec<String> = report.skipped.iter().map(|s| format!("{}: {}", s.title, s.reason)).collect();
+        eprintln!("chosen {chosen}, carried {}, skipped {}", report.carried.len(), skipped.len());
+        let still: Vec<String> = plan(&real, &preview)
+            .unwrap()
+            .into_iter()
+            .filter(|c| c.carryable && is_setting(c.kind))
+            .map(|c| c.title)
+            .collect();
         let _ = std::fs::remove_dir_all(&base);
-        assert!(problems.is_empty(), "{}", problems.join("\n"));
+        assert!(skipped.is_empty(), "{}", skipped.join("\n"));
+        assert!(still.is_empty(), "carried but still listed as dropped:\n{}", still.join("\n"));
     }
 
     /// A staged tree whose overlaid production configs reach a live folder:
