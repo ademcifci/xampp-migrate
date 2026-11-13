@@ -20,7 +20,7 @@ export type CarryItem = {
   problem: string | null;
 };
 
-export type CarryView = { items: CarryItem[]; unsettled: number };
+export type CarryView = { items: CarryItem[]; unsettled: number; needs_rebuild?: boolean };
 
 export type CarryChoice = "carry" | "leave";
 

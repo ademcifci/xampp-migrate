@@ -1,6 +1,10 @@
 # Pick-up notes: PHP-only update, Local HTTPS, Local domains
 
-## Pickup 2026-11-13 (latest): 1.0.5 release candidate for the VM run
+## Pickup 2026-11-13 (latest): 1.0.6, rebuild offer for a preview from an older version
+
+The VM resumed a run prepared by 1.0.4 on the 1.0.5 build: the preview existed but had no `carry-plan.json`, so the Ready page showed a one-line "can't be listed yet" message, Next stayed enabled, and the upgrade gate refused the 18 items. Now `carry_forward::current_view` returns `needs_rebuild: true` for that case, the Ready page explains it and offers **Rebuild the new install** (re-runs Assembly preview from automatic mode, with no choices), Next stays disabled until the list exists, and `apply_choices` no longer refuses a missing list. Smoke test `testCarryRebuildForOlderPreview`. 1.0.5 was built and hash-recorded (`21f3525`) but not VM-qualified; 1.0.6 supersedes it.
+
+## Pickup 2026-11-13: 1.0.5 release candidate for the VM run
 
 Version bumped to **1.0.5** (Cargo.toml, src-tauri/Cargo.toml, tauri.conf.json, package.json, Cargo.lock). Since 0d7b103: the pre-stop drift check now refuses when a carried file or folder changed in production after the preview was built (`carry_forward::stale_carried_content`, "(changed since it was carried)"); an item marked "leave" but carried along with a virtual host that needs it shows as carried; the upgrade's progress line counts down from the downtime estimate ("about N min left", "under a minute left", then "taking longer than estimated, still running"; no countdown during a rehearsal). The re-check of the carry-forward code is recorded at the end of [docs/FIX-PLAN-AUDIT-2026-11-12.md](docs/FIX-PLAN-AUDIT-2026-11-12.md).
 

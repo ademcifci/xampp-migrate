@@ -1228,6 +1228,9 @@ pub struct PlanView {
     pub items: Vec<Item>,
     /// Items the upgrade would still drop without the person having said so.
     pub unsettled: usize,
+    /// The preview exists but was built by a version without decisions, so
+    /// there is no list yet: rebuilding it (Assembly preview) makes one.
+    pub needs_rebuild: bool,
 }
 
 fn saved_plan(work_root: &Path) -> Result<Vec<Candidate>> {
@@ -1320,7 +1323,11 @@ pub fn view(work_root: &Path, production: &Path, preview: &Path) -> Result<PlanV
             }
         })
         .collect();
-    Ok(PlanView { items, unsettled })
+    Ok(PlanView {
+        items,
+        unsettled,
+        needs_rebuild: false,
+    })
 }
 
 /// The candidates the upgrade would still drop that nobody has said "leave"
@@ -1375,7 +1382,13 @@ pub fn apply_choices(work_root: &Path, choices: BTreeMap<String, Choice>) -> Res
                 .into(),
         ));
     }
-    let known = saved_plan(work_root)?;
+    // No list yet (a preview built by an older version): nothing to
+    // validate, and the rebuild below makes the list.
+    let known = if cutover_dir(work_root).join(PLAN_FILE).is_file() {
+        saved_plan(work_root)?
+    } else {
+        Vec::new()
+    };
     let mut kept = BTreeMap::new();
     for (id, choice) in choices {
         let Some(candidate) = known.iter().find(|c| c.id == id) else {
@@ -1426,6 +1439,13 @@ pub fn current_view(work_root: &Path) -> Result<PlanView> {
         return Err(MigrateError::GateBlocked(
             "the preview hasn't been built, so there is nothing to decide yet".into(),
         ));
+    }
+    if !cutover_dir(work_root).join(PLAN_FILE).is_file() {
+        return Ok(PlanView {
+            items: Vec::new(),
+            unsettled: 0,
+            needs_rebuild: true,
+        });
     }
     view(work_root, &session.production_root, &preview)
 }
@@ -1841,6 +1861,36 @@ mod tests {
                 "tenon-bulk.zip (changed since it was carried)"
             ]
         );
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    /// A preview built by a version before decisions existed has no list:
+    /// the screens get "rebuild" rather than an error, and applying (which
+    /// rebuilds) isn't refused for the missing list.
+    #[test]
+    fn a_preview_from_an_older_version_asks_for_a_rebuild_instead_of_failing() {
+        let base = temp("older");
+        let (work, prod) = (base.join("work"), base.join("prod"));
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::create_dir_all(&prod).unwrap();
+        crate::cutover_wizard::start_session(
+            work.clone(),
+            prod,
+            "9.9.9".into(),
+            base.join("old"),
+            false,
+        )
+        .unwrap();
+        let preview = work.join("cutover-wizard").join("promotion-preview").join("9.9.9");
+        std::fs::create_dir_all(&preview).unwrap();
+
+        let shown = current_view(&work).unwrap();
+        assert!(shown.needs_rebuild && shown.items.is_empty() && shown.unsettled == 0);
+
+        // The rebuild itself needs a staged tree this test doesn't have; what
+        // matters is that the missing list isn't what stops it.
+        let err = apply_choices(&work, BTreeMap::new()).unwrap_err().to_string();
+        assert!(!err.contains("nothing to decide"), "{err}");
         std::fs::remove_dir_all(base).unwrap();
     }
 

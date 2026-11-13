@@ -8,7 +8,7 @@ import { ask } from "@tauri-apps/plugin-dialog";
 import { endOperation, reportAppError, tryBeginOperation } from "./operation-lock";
 import { openHttpUrl } from "./safe-open";
 import { loadExtensionReconcile, renderExtensionPanel, repairExtensions } from "./php-extensions";
-import { renderCarryPanel, type CarryView } from "./carry";
+import { renderCarryPanel, type CarryChoice, type CarryView } from "./carry";
 
 export type AutopilotInputs = {
   work_root: string;
@@ -939,19 +939,44 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
       hint.textContent = "";
       return;
     }
+    const apply = async (choices: Record<string, CarryChoice>, label: string) => {
+      if (!setBusy(true, label, false)) return;
+      try {
+        await invoke("autopilot_carry_apply", { choices, runId: run?.id ?? null });
+      } catch (e) {
+        showError(String(e));
+      } finally {
+        setBusy(false);
+      }
+      await renderCarry();
+    };
+    if (view.needs_rebuild) {
+      // The preview was assembled by a version without decisions, so there
+      // is no list yet. Rebuilding it (same as Assembly preview) makes one.
+      host.replaceChildren();
+      const p = document.createElement("p");
+      p.textContent =
+        "The new install was assembled by an earlier version of XAMPP Toolbox, before it could list what " +
+        "won't carry over. Rebuild it to see the list and decide. Your current XAMPP isn't touched.";
+      const rebuild = document.createElement("button");
+      rebuild.type = "button";
+      rebuild.className = "primary-action";
+      rebuild.id = "ap-carry-rebuild";
+      rebuild.textContent = "Rebuild the new install";
+      rebuild.addEventListener("click", () => {
+        void apply({}, "Rebuilding the new install…");
+      });
+      const row = document.createElement("div");
+      row.className = "action-row";
+      row.appendChild(rebuild);
+      host.append(p, row);
+      next.disabled = true;
+      hint.textContent = "Rebuild the new install above before you can continue to the upgrade.";
+      return;
+    }
     renderCarryPanel(host, view, {
       idPrefix: "ap",
-      onApply: async (choices) => {
-        if (!setBusy(true, "Rebuilding the new install with your choices…", false)) return;
-        try {
-          await invoke("autopilot_carry_apply", { choices, runId: run?.id ?? null });
-        } catch (e) {
-          showError(String(e));
-        } finally {
-          setBusy(false);
-        }
-        await renderCarry();
-      },
+      onApply: (choices) => apply(choices, "Rebuilding the new install with your choices…"),
     });
     next.disabled = view.unsettled > 0;
     hint.textContent =

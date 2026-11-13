@@ -1027,6 +1027,11 @@ async function autopilotMock(cmd, args, state) {
     case "autopilot_carry_apply": {
       state.carryArgs = args;
       const choices = args.choices;
+      // A rebuild of a preview from an older version makes the list.
+      if (state.carry?.needs_rebuild) {
+        state.carry = { items: state.carryAfterRebuild, unsettled: state.carryAfterRebuild.length };
+        return state.carry;
+      }
       state.carry = {
         items: state.carry.items.map((i) => ({
           ...i,
@@ -1332,6 +1337,30 @@ async function testCarryDecisions(browser) {
   check("Next opens once everything is decided", await page.isEnabled("#ap-to-confirm"));
   check("the hint is gone", (await page.textContent("#ap-carry-hint")) === "");
   check("the applied state is shown", (await page.textContent("#ap-carry-status")).includes("Your choices are applied"));
+  await page.close();
+}
+
+async function testCarryRebuildForOlderPreview(browser) {
+  console.log("Automatic upgrade: a preview from an older version is rebuilt to list the decisions");
+  const page = await openAutopilotPage(browser, {
+    ...readyRun,
+    elevated: true,
+    carry: { items: [], unsettled: 0, needs_rebuild: true },
+    carryAfterRebuild: carryItems,
+  });
+  await page.click("#ap-confirm-back");
+  await page.waitForTimeout(400);
+  check("the page explains the list is missing", (await page.textContent("#ap-carry")).includes("earlier version"));
+  check("a rebuild is offered", await page.isVisible("#ap-carry-rebuild"));
+  check("Next waits for the rebuild", await page.isDisabled("#ap-to-confirm"));
+  check("the hint says to rebuild", (await page.textContent("#ap-carry-hint")).includes("Rebuild the new install"));
+
+  await page.click("#ap-carry-rebuild");
+  await page.waitForTimeout(500);
+  check("the rebuild sends no choices", JSON.stringify((await mockState(page)).carryArgs?.choices) === "{}");
+  check("the decisions appear after the rebuild", (await page.locator("#ap-carry fieldset").count()) === 4);
+  check("Next now waits for the decisions", await page.isDisabled("#ap-to-confirm"));
+  check("the hint counts them", (await page.textContent("#ap-carry-hint")).includes("4 item(s)"));
   await page.close();
 }
 
@@ -3928,6 +3957,7 @@ async function main() {
       await testCopiedRunOnLaunch(browser);
       await testTestSiteThatWontStart(browser);
       await testCarryDecisions(browser);
+      await testCarryRebuildForOlderPreview(browser);
       await testUpgradeConfirmation(browser);
       await testUpgradeRun(browser);
       await testUpgradeRehearsal(browser);
