@@ -1,6 +1,6 @@
 [package]
 name = "xampp-toolbox-gui"
-version = "1.0.9"
+version = "1.0.10"
 description = "XAMPP Toolbox desktop assistant"
 authors = ["XAMPP Toolbox"]
 edition = "2021"

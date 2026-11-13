@@ -1,6 +1,10 @@
 # Pick-up notes: PHP-only update, Local HTTPS, Local domains
 
-## Pickup 2026-11-14 (latest): 1.0.9, stock XAMPP no longer refused its test stack; real-install checks
+## Pickup 2026-11-14 (latest): 1.0.10, MSI only (the NSIS setup exe is no longer built)
+
+Packaging change only; the app code is 1.0.9's. `tauri.conf.json` bundles `["msi"]`, `scripts\build-gui-release.ps1` copies and hashes three artifacts (desktop exe, MSI, CLI exe), and README, CLAUDE.md and docs/GUI.md say the MSI is the only installer. Reason: Defender quarantines the NSIS setup exe as `Behavior:Win32/DefenseEvasion.A!ml`, and Tauri has no other exe installer format. The VM steps under 1.0.9 below still apply; use the 1.0.10 MSI.
+
+## Pickup 2026-11-14: 1.0.9, stock XAMPP no longer refused its test stack; real-install checks
 
 On the VM 1.0.8 stopped at "Set up the isolated test stack": `httpd-ajp.conf` `ProxyPass` (stock XAMPP's Tomcat connector, included by the stock `httpd.conf`) and `soap.wsdl_cache_dir="/tmp"` (in every stock `php.ini`, and PHP's built-in default). Both came from the audit's isolation fixes (A2-01, A3-02), whose tests used hand-written fixtures, so 1.0.5 to 1.0.8 refused every stock install, in the full upgrade and in the PHP-only test instance. Reproduced locally before the VM report by running the checks on a copy of a real install's config files.
 

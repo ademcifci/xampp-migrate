@@ -4,7 +4,7 @@
 
 Never build a release (anything you'll publish, hand over, or install on another
 machine) any way other than this. Mixing build commands or `CARGO_TARGET_DIR`
-values has produced a published NSIS installer that doesn't match the tested
+values has produced a published installer that doesn't match the tested
 binary, which Windows then flags as a virus on a clean machine — see
 [README.md § Release build procedure](README.md#release-build-procedure-required)
 for the incident.
@@ -15,7 +15,7 @@ for the incident.
 3. Run **only**: `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-gui-release.ps1`
 4. Do **not** pass `-SkipTests` for a build you intend to ship.
 5. Do **not** run `npm run tauri:build` in isolation and then copy the
-   NSIS/MSI installer from a different `target\` than the portable exe.
+   MSI from a different `target\` than the portable exe.
 6. If `check.ps1` fails on Playwright, run `npx playwright install chromium`,
    then rerun the script.
 
@@ -24,7 +24,8 @@ Before reporting a release build done, verify and report:
 - `release-hashes.json` at the repo root was updated by this run.
 - `SHA256(release\xampp-toolbox-gui-<ver>.exe)` equals
   `SHA256(target\release\xampp-toolbox-gui.exe)`.
-- All four artifact names and SHA-256 values from `release-hashes.json`.
+- All three artifact names and SHA-256 values from `release-hashes.json`
+  (the desktop exe, the MSI and the CLI exe).
 
 If a freshly built installer still gets flagged as a virus after following
 this procedure, don't assume it's the baseline unsigned-binary AV noise
@@ -34,9 +35,11 @@ this procedure, don't assume it's the baseline unsigned-binary AV noise
 
 ## Recommending or testing an install
 
-Prefer the **MSI** (`XAMPP Toolbox_<ver>_x64_en-US.msi`) over the **NSIS**
-`_setup.exe` when telling someone which file to run, and when verifying a
-release is clean yourself. Confirmed 2026-11-09: a correctly-built,
+The **MSI** (`XAMPP Toolbox_<ver>_x64_en-US.msi`) is the only installer.
+The **NSIS** `_setup.exe` is no longer built (decided 2026-11-14;
+`tauri.conf.json` bundles `msi` only), and Tauri offers no other exe
+installer format. Do not add it back, or another self-extracting exe
+installer, without being asked. Why: confirmed 2026-11-09, a correctly-built,
 hash-matched NSIS installer was quarantined by Windows Defender as
 `Behavior:Win32/DefenseEvasion.A!ml` on a clean VM; the MSI from the same
 build, same source, installed clean on the same VM. See

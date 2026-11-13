@@ -40,7 +40,7 @@ On launch the app asks which mode to use. If an automatic upgrade is already und
 
 Don't run `npm run tauri:build` on its own for anything you intend to ship — a
 build made that way, or copied from a different `CARGO_TARGET_DIR`/worktree
-than the published artifacts, has produced an NSIS installer that didn't
+than the published artifacts, has produced an installer that didn't
 match the tested binary and got flagged as a virus on a clean machine. Always
 build a release via, from the repo root:
 
@@ -58,7 +58,7 @@ the copied artifacts match what was just built before writing
 Artifacts:
 
 - `target/release/xampp-toolbox-gui.exe` (the Cargo workspace output folder)
-- Bundled MSI/NSIS under `target/release/bundle/` (when bundling succeeds)
+- Bundled MSI under `target/release/bundle/msi/` (the NSIS setup exe is no longer built; see the README's antivirus section)
 
 These aren't code-signed, and antivirus products may flag them: ESET's machine-learning detection already quarantines one of this project's test binaries as an "ML/Augur" trojan. See [Antivirus false positives](../README.md#antivirus-false-positives) in the README before sharing a build.
 

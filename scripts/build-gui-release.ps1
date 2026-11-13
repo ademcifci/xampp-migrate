@@ -1,8 +1,12 @@
-# Build GUI + installers into the repo's target\ and copy to release\.
+# Build GUI + the MSI installer into the repo's target\ and copy to release\.
+# The NSIS setup exe is no longer built (tauri.conf.json bundles "msi" only):
+# Windows Defender quarantined a correct, hash-matched one as
+# Behavior:Win32/DefenseEvasion.A!ml, and no other exe installer format is
+# available from Tauri. See README "Antivirus false positives".
 # Runs the full test gate (scripts/check.ps1 -IncludeUiSmoke) before building.
 # Writes release-hashes.json at the repo root (tracked in git; release\ is not).
 #
-# Always uses the workspace target dir so the portable exe and NSIS/MSI
+# Always uses the workspace target dir so the portable exe and the MSI
 # bundle the same binary (avoid building via a separate CARGO_TARGET_DIR).
 param(
     [string]$OutDir = (Join-Path $PSScriptRoot "..\release"),
@@ -64,17 +68,14 @@ try {
     }
 
     $msi = Get-ChildItem (Join-Path $rel "bundle\msi") -Filter "XAMPP Toolbox_${ver}_*.msi" | Select-Object -First 1
-    $nsis = Get-ChildItem (Join-Path $rel "bundle\nsis") -Filter "XAMPP Toolbox_${ver}_*.exe" | Select-Object -First 1
-    if (-not $msi -or -not $nsis) {
-        throw "installers for version $ver not found under $rel\bundle"
+    if (-not $msi) {
+        throw "the MSI for version $ver was not found under $rel\bundle\msi"
     }
     Copy-Item -LiteralPath $msi.FullName -Destination $OutDir -Force
-    Copy-Item -LiteralPath $nsis.FullName -Destination $OutDir -Force
 
     $artifactNames = @(
         "xampp-toolbox-gui-$ver.exe",
         $msi.Name,
-        $nsis.Name,
         "xampp-toolbox-$ver.exe"
     )
     $artifacts = [System.Collections.Generic.List[object]]::new()
