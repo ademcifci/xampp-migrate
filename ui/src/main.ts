@@ -10,6 +10,7 @@ import { initSites } from "./sites";
 import { initRecovery, type RecoveryOverview } from "./recovery-copy";
 import { summarize, type Summary, type SummaryItem } from "./advanced-results";
 import { endOperation, reportAppError, tryBeginOperation } from "./operation-lock";
+import { renderCarryPanel, type CarryView } from "./carry";
 
 const HTDOCS_RECONCILE_DEFAULT_DEPTH = 12;
 const HTDOCS_RECONCILE_DEFAULT_MAX_FILES = 100_000;
@@ -84,6 +85,7 @@ type WizardSession = {
   weak_baseline_acknowledged?: boolean;
   rollback_restart_pending?: boolean;
   production_stop_pending?: boolean;
+  promote_live_completed?: boolean;
 };
 
 type RepairCandidate = { name: string; detail: string };
@@ -1126,6 +1128,40 @@ async function loadWizardHealthProbes() {
   field.value = urls.join("\n");
 }
 
+/**
+ * Decisions for what the new install would drop, once the preview exists and
+ * until the new install is swapped in. Shared with the automatic upgrade.
+ */
+async function renderWizardCarry(session: WizardSession | null) {
+  const box = $("wizard-carry");
+  const built = !!session?.history.some((h) => h.step === "assembly_preview" && h.outcome === "completed");
+  if (!built || session?.promote_live_completed) {
+    box.hidden = true;
+    return;
+  }
+  let view: CarryView | null = null;
+  try {
+    view = await invoke<CarryView | null>("autopilot_carry_plan");
+  } catch {
+    view = null;
+  }
+  if (!view || !Array.isArray(view.items) || !view.items.length) {
+    box.hidden = true;
+    return;
+  }
+  box.hidden = false;
+  renderCarryPanel($("wizard-carry-panel"), view, {
+    idPrefix: "wz",
+    onApply: async (choices) => {
+      await runAction("Rebuilding the new install with your choices…", async () => {
+        const rebuilt = await invoke<CarryView>("cutover_wizard_carry_apply", { choices });
+        await refreshWizardSession();
+        return { still_to_decide: rebuilt.unsettled };
+      });
+    },
+  });
+}
+
 async function refreshWizardSession() {
   const session = await invoke<WizardSession | null>("cutover_wizard_get_session");
   await renderWizardSteps(session);
@@ -1143,6 +1179,7 @@ async function refreshWizardSession() {
     (session?.health_baseline_weak || databaseOnly) && !session?.weak_baseline_acknowledged;
   banner.hidden = !showWeak;
   $("weak-baseline-db-note").hidden = !databaseOnly;
+  await renderWizardCarry(session);
   if (showWeak) {
     try {
       await loadWizardHealthProbes();

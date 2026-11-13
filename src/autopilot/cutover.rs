@@ -745,6 +745,57 @@ pub fn finalize_with(
     Ok(())
 }
 
+/// Records, before the upgrade starts, the addresses that must answer
+/// afterwards and whether to go ahead when the automatic check can't confirm
+/// the sites or MariaDB first.
+pub fn set_upgrade_preferences(
+    work_root: &Path,
+    extra_health_urls: Vec<String>,
+    accept_weak_baseline: bool,
+) -> Result<()> {
+    let mut run = super::run::load_run(work_root)?
+        .ok_or_else(|| MigrateError::GateBlocked("there's no automatic upgrade to start".into()))?;
+    if run.cutover.as_ref().is_some_and(|c| !c.rehearsal) {
+        return Err(MigrateError::GateBlocked(
+            "the upgrade has started; its health checks can't change now".into(),
+        ));
+    }
+    run.inputs.extra_health_urls = extra_health_urls
+        .into_iter()
+        .map(|u| u.trim().to_string())
+        .filter(|u| !u.is_empty())
+        .collect();
+    run.inputs.accept_weak_baseline = accept_weak_baseline;
+    save_run(&mut run)
+}
+
+/// After the baseline is captured: if the person chose to go ahead without
+/// an automatic confirmation, the baseline is acknowledged on their behalf
+/// (the same acknowledgement Advanced mode has). Refused cases stay refused:
+/// MariaDB not answering while no site answered, or no addresses listed for
+/// a baseline where no site answered. Returns whether it was acknowledged.
+pub fn acknowledge_weak_baseline_if_chosen(
+    run: &AutopilotRun,
+    session: &mut crate::cutover_wizard::CutoverWizardSession,
+) -> bool {
+    if !run.inputs.accept_weak_baseline
+        || !crate::cutover_wizard::step_completed(
+            session,
+            WizardStepId::CaptureHealthBaseline,
+        )
+        || (!session.health_baseline_weak && session.health_baseline_db_ok)
+    {
+        return false;
+    }
+    match crate::cutover_wizard::acknowledge_weak_health_baseline(session) {
+        Ok(()) => true,
+        Err(e) => {
+            crate::diagnostics::record("weak_baseline_not_acknowledged", "autopilot", &e.to_string());
+            false
+        }
+    }
+}
+
 /// Runs each step through the cutover wizard, as the GUI's Advanced mode
 /// and the CLI do.
 pub struct RealCutoverExecutor;
@@ -814,13 +865,18 @@ impl CutoverExecutor for RealCutoverExecutor {
                 report.files_not_compared.join(", ")
             )));
         }
-        let left_behind = report.content_only_in_current;
-        if !left_behind.is_empty() {
+        // Everything the new install would drop (settings, files, folders) is
+        // a decision for the person, made on the review page: carry it into
+        // the new install, or say they'll handle it. Anything undecided, or
+        // chosen to carry but not in the preview, keeps the upgrade from
+        // starting. The report above is only used for what can't be decided.
+        let undecided = crate::carry_forward::unsettled(&i.work_root, &i.production_root, &preview)?;
+        if !undecided.is_empty() {
+            let shown: Vec<String> = undecided.iter().map(|c| c.title.clone()).collect();
             return Err(MigrateError::GateBlocked(format!(
-                "the new install wouldn't include {} (only in the current install, outside htdocs). The automatic \
-                 upgrade can't carry these; move them into htdocs or the new install by hand, or use Advanced mode \
-                 to review them. Nothing was stopped",
-                crate::config_diff::short_list(&left_behind)
+                "{} item(s) from your current install need a decision before the upgrade: {}. Open the review page                  and choose, for each, to carry it into the new install or to handle it yourself. Nothing was stopped",
+                undecided.len(),
+                crate::config_diff::short_list(&shown)
             )));
         }
         // Settings the existing database files were created with must match
@@ -829,48 +885,6 @@ impl CutoverExecutor for RealCutoverExecutor {
         if let Some(reason) = crate::cutover_wizard::data_format_mismatch(&i.production_root, &preview) {
             return Err(MigrateError::GateBlocked(format!(
                 "{reason}. Nothing was stopped"
-            )));
-        }
-        // Config files only production has (an extra conf Apache includes,
-        // a certificate folder) stay in the rollback folder, and settings in
-        // production's php.ini/my.ini that the new install's files lack or
-        // spell differently would be dropped. Nobody reviews them here.
-        if !report.files_only_in_current.is_empty() {
-            return Err(MigrateError::GateBlocked(format!(
-                "these config files exist only in your current install and wouldn't be in the new one: {}. Sites \
-                 or settings defined in them would stop working after the swap. The automatic upgrade can't carry \
-                 them; use Advanced mode to review them. Nothing was stopped",
-                crate::config_diff::short_list(&report.files_only_in_current)
-            )));
-        }
-        let dropped_settings: Vec<String> = report
-            .files
-            .iter()
-            .filter(|f| !f.only_in_current.is_empty() || !f.changed.is_empty())
-            .map(|f| {
-                format!(
-                    "{} ({} setting(s) of yours not carried over)",
-                    f.file,
-                    f.only_in_current.len() + f.changed.len()
-                )
-            })
-            .collect();
-        if !dropped_settings.is_empty() {
-            return Err(MigrateError::GateBlocked(format!(
-                "settings in your current config files would be replaced by the new install's: {}. The automatic \
-                 upgrade can't tell your changes from the new version's defaults; use Advanced mode to review them \
-                 (the report lists each setting). Nothing was stopped",
-                crate::config_diff::short_list(&dropped_settings)
-            )));
-        }
-        // Production's copy would be replaced by the new install's, so a
-        // customization (SMTP settings in sendmail.ini) would be dropped.
-        if !report.files_differing.is_empty() {
-            return Err(MigrateError::GateBlocked(format!(
-                "your copies of {} differ from the new install's, which would replace them. The automatic upgrade \
-                 can't tell your changes from the new version's; use Advanced mode to review them. Nothing was \
-                 stopped",
-                crate::config_diff::short_list(&report.files_differing)
             )));
         }
         // A promote marker on its own is stale after a rollback (the wizard
@@ -903,7 +917,16 @@ impl CutoverExecutor for RealCutoverExecutor {
         ctx: &WizardContext,
     ) -> Result<StepRunReport> {
         let mut session = ensure_session(&run.inputs.work_root)?;
-        crate::cutover_wizard::run_step_locked(&mut session, step, ctx)
+        let report = crate::cutover_wizard::run_step_locked(&mut session, step, ctx)?;
+        if step == WizardStepId::CaptureHealthBaseline
+            && !report.dry_run
+            && acknowledge_weak_baseline_if_chosen(run, &mut session)
+        {
+            crate::jobs::report_progress(
+                "The sites couldn't be confirmed automatically; going ahead with the addresses you listed",
+            );
+        }
+        Ok(report)
     }
 
     fn point_of_no_return_passed(&self, run: &AutopilotRun) -> bool {
@@ -1160,6 +1183,7 @@ mod tests {
             keep_test_stack_running: false,
             rollback_on_http_regression: true,
             extra_health_urls: vec![],
+            accept_weak_baseline: false,
         };
         let session = start_session(
             work.clone(),

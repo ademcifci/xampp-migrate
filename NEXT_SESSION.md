@@ -1,5 +1,11 @@
 # Pick-up notes: PHP-only update, Local HTTPS, Local domains
 
+## Pickup 2026-11-13 (latest): carry-forward decisions in automatic and Advanced mode
+
+Prompted by the VM refusal (5 files, 19 settings the new install would drop; log and `config-differences.json` in `vm-logs/`). New `src/carry_forward.rs` plus `ui/src/carry.ts`: every item the upgrade would drop is a decision (carry into the new install, or leave it and handle it yourself), saved in `cutover-wizard\carry-decisions.json`, applied each time Assembly preview builds, shown in both modes. Automatic mode's `check_ready` now refuses only undecided items. Also: `SSLSessionCache` comparison noise fixed; upgrade-page option "If my sites can't be checked automatically" (extra health URLs + accept a weak baseline). Behaviour, the never-carried list and limits: [docs/CUTOVER_WIZARD.md](docs/CUTOVER_WIZARD.md#carrying-settings-and-files-forward) and the follow-up section of [docs/FIX-PLAN-AUDIT-2026-11-12.md](docs/FIX-PLAN-AUDIT-2026-11-12.md). Gate passes (`check.ps1 -IncludeUiSmoke`).
+
+**Not built:** corrupt-database repair/exclusion inside automatic mode (stays in Advanced). **Known limit:** downtime estimate isn't re-measured after choices add content. **Next on the VM:** carry the VM report's items, promote, confirm `httpd -t`, Apache start, `/amm`, extensions, HTTPS vhost; then the PR-07 matrix.
+
 ## Pickup 2026-11-13 (later): audit remediation implemented, VM matrix next
 
 All 31 code findings of [docs/PRODUCTION-READINESS-AUDIT-2026-11-12.md](docs/PRODUCTION-READINESS-AUDIT-2026-11-12.md) are fixed with regression tests (batches 1 to 10 of [docs/FIX-PLAN-AUDIT-2026-11-12.md](docs/FIX-PLAN-AUDIT-2026-11-12.md); its "Implementation notes" list the deviations). Gate: `scripts\check.ps1 -IncludeUiSmoke` passes (839 library tests, Clippy, audits, UI smoke). **Not released:** version is still 1.0.4 and the 1.0.4 artifacts do not contain these fixes.

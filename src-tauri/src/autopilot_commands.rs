@@ -93,6 +93,7 @@ fn suggest_inputs(state: &AppState) -> AutopilotInputs {
         keep_test_stack_running: true,
         rollback_on_http_regression: true,
         extra_health_urls: Vec::new(),
+        accept_weak_baseline: false,
     }
 }
 
@@ -258,6 +259,7 @@ pub async fn autopilot_rehearse_cutover(
 /// The real upgrade. The typed path (plus administrator rights) creates the
 /// authorization here, and it's dropped when this call returns: never
 /// stored in the app state or on disk, so every attempt confirms again.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn autopilot_upgrade(
     app: AppHandle,
@@ -267,12 +269,24 @@ pub async fn autopilot_upgrade(
     rollback_on_http_regression: bool,
     db_password: Option<String>,
     run_id: Option<String>,
+    extra_health_urls: Option<Vec<String>>,
+    accept_weak_baseline: Option<bool>,
 ) -> Result<AutopilotRun, String> {
     let work_root = state.work_root();
     ensure_shown_run(&work_root, run_id.as_deref())?;
     let authorization = resolve_production_authorization(&state, &work_root, &typed_path)?;
     let secrets = secrets(db_password);
     run_job(app, &state, move || {
+        // The addresses that must answer afterwards, and whether to go ahead
+        // when the check before the stop can't confirm the sites by itself.
+        if extra_health_urls.is_some() || accept_weak_baseline.is_some() {
+            autopilot::set_upgrade_preferences(
+                &work_root,
+                extra_health_urls.unwrap_or_default(),
+                accept_weak_baseline.unwrap_or(false),
+            )
+            .map_err(map_err)?;
+        }
         autopilot::start_cutover(
             &work_root,
             Some(authorization),
@@ -357,6 +371,60 @@ pub async fn autopilot_get_run(app: AppHandle) -> Result<Option<AutopilotRun>, S
         autopilot::load_run(&state.work_root()).map_err(map_err)
     })
     .await?
+}
+
+/// What the new install would drop (settings, files, folders) and what has
+/// been chosen for each. Reads only; an error means the preview isn't built.
+#[tauri::command]
+pub async fn autopilot_carry_plan(
+    app: AppHandle,
+) -> Result<xampp_toolbox::carry_forward::PlanView, String> {
+    off_ui_thread(&app, |state| {
+        xampp_toolbox::carry_forward::current_view(&state.work_root()).map_err(map_err)
+    })
+    .await?
+}
+
+/// Saves the choices and rebuilds the new install's preview with them. Only
+/// builds in the work folder: production isn't touched, and once the upgrade
+/// itself has started the choices can no longer change.
+#[tauri::command]
+pub async fn autopilot_carry_apply(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    choices: std::collections::BTreeMap<String, xampp_toolbox::carry_forward::Choice>,
+    run_id: Option<String>,
+) -> Result<xampp_toolbox::carry_forward::PlanView, String> {
+    let work_root = state.work_root();
+    ensure_shown_run(&work_root, run_id.as_deref())?;
+    if let Some(run) = autopilot::load_run(&work_root).map_err(map_err)? {
+        if run.cutover.as_ref().is_some_and(|c| !c.rehearsal) {
+            return Err(
+                "the upgrade has started, so the choices can't change now; the preview it uses is fixed"
+                    .into(),
+            );
+        }
+    }
+    run_job(app, &state, move || {
+        xampp_toolbox::carry_forward::apply_choices(&work_root, choices).map_err(map_err)
+    })
+    .await
+}
+
+/// The same choices as the automatic upgrade's review page, for Advanced
+/// mode: saved in the work folder and applied whenever the preview is built,
+/// so a choice made in either mode shows in both.
+#[tauri::command]
+pub async fn cutover_wizard_carry_apply(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    choices: std::collections::BTreeMap<String, xampp_toolbox::carry_forward::Choice>,
+) -> Result<xampp_toolbox::carry_forward::PlanView, String> {
+    let work_root = state.work_root();
+    run_job(app, &state, move || {
+        xampp_toolbox::carry_forward::apply_choices(&work_root, choices).map_err(map_err)
+    })
+    .await
 }
 
 /// A run file copied or moved into the current work folder from another
@@ -640,6 +708,7 @@ mod tests {
             keep_test_stack_running: false,
             rollback_on_http_regression: true,
             extra_health_urls: vec![],
+            accept_weak_baseline: false,
         });
         std::fs::write(
             autopilot::run_path(&work),
@@ -690,6 +759,7 @@ mod tests {
             keep_test_stack_running: false,
             rollback_on_http_regression: true,
             extra_health_urls: vec![],
+            accept_weak_baseline: false,
         });
         let raw = serde_json::to_string(&run).unwrap();
         std::fs::write(autopilot::run_path(&a), &raw).unwrap();

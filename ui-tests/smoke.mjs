@@ -349,6 +349,60 @@ async function testVersionPicker(browser) {
   await page.close();
 }
 
+async function testWizardCarryPanel(browser) {
+  console.log("Wizard: the same decisions as the automatic upgrade");
+  const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
+  page.on("pageerror", (err) => console.log("  [pageerror]", err.message));
+  const items = [
+    { id: "content|php7/", kind: "content", file: "php7", title: "Copy the folder php7/ into the new install", detail: "", carryable: true, why_not: null, requires: [], state: "undecided", problem: null },
+    { id: "ini|php/php.ini|[php] extension = gd", kind: "php_setting", file: "php/php.ini", title: "Enable PHP extension gd", detail: "extension=gd", carryable: true, why_not: null, requires: [], state: "left", problem: null },
+  ];
+  await withMockedTauri(page, (cmd, args, state) => {
+    switch (cmd) {
+      case "get_settings":
+        return {
+          work_root: "D:\\xampp-toolbox-work", xampp_root: null, staged_version: "8.2.12",
+          rollback_root: "D:\\xampp-original", allow_partial_backup: false,
+          backup_databases: [], backup_exclude_databases: [], skip_file_copy: false,
+          stage_archive_path: "", skip_stage_backup_check: false, service_backup_names: [],
+          allow_production_cutover: false, allow_production_readonly_access: false,
+        };
+      case "set_settings":
+      case "run_latest_backup_path":
+        return null;
+      case "list_known_releases":
+        return [];
+      case "cutover_wizard_get_session":
+        return { current_step: "review_config_differences", history: [{ step: "assembly_preview", outcome: "completed" }], promote_live_completed: state.promoted === true };
+      case "cutover_wizard_list_steps":
+        return [{ id: "review_config_differences", title: "Review config differences", touches_production: false, reads_production: false, default_mode: "dry_run" }];
+      case "autopilot_carry_plan":
+        return state.carry;
+      case "cutover_wizard_carry_apply":
+        state.carryArgs = args;
+        state.carry = { items: state.carry.items.map((i) => ({ ...i, state: args.choices[i.id] === "carry" ? "carried" : "left" })), unsettled: 0 };
+        return state.carry;
+      default:
+        return null;
+    }
+  }, { carry: { items, unsettled: 1 } });
+  await page.goto(BASE_URL, { waitUntil: "networkidle" });
+  await page.waitForTimeout(300);
+  await page.click('[data-tab="wizard"]');
+  await page.waitForTimeout(400);
+  check("the decisions are shown once the preview is built", await page.isVisible("#wizard-carry"));
+  check("both items are listed", (await page.locator("#wizard-carry fieldset").count()) === 2);
+  // Items are listed by group: PHP settings come before files.
+  check("a choice made earlier is shown", await page.isChecked('#wizard-carry input[id$="-0-leave"]'));
+  check("apply waits for the undecided one", await page.isDisabled("#wizard-carry .primary-action"));
+  await page.check('#wizard-carry input[id$="-1-carry"]');
+  await page.click("#wizard-carry .primary-action");
+  await page.waitForTimeout(500);
+  const sent = (await mockState(page)).carryArgs;
+  check("the choices reach the backend", sent?.choices?.["content|php7/"] === "carry" && sent?.choices?.["ini|php/php.ini|[php] extension = gd"] === "leave");
+  await page.close();
+}
+
 async function testCompleteStepWarnsThatRollbackCloses(browser) {
   console.log("Wizard Complete step: confirmation names the closed rollback window");
   const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
@@ -968,6 +1022,20 @@ async function autopilotMock(cmd, args, state) {
       state.cutover = { ...state.cutover, finalized_at: new Date().toISOString(), old_install_deleted: args.deleteOldInstall };
       state.currentRun = prepared();
       return state.currentRun;
+    case "autopilot_carry_plan":
+      return state.carry ?? null;
+    case "autopilot_carry_apply": {
+      state.carryArgs = args;
+      const choices = args.choices;
+      state.carry = {
+        items: state.carry.items.map((i) => ({
+          ...i,
+          state: choices[i.id] === "carry" ? "carried" : "left",
+        })),
+        unsettled: 0,
+      };
+      return state.carry;
+    }
     case "autopilot_config_differences":
       return {
         summary: "x", not_carried_over: 1,
@@ -1107,7 +1175,8 @@ async function testAutopilotClickThrough(browser) {
   check("finished run opens the results page", (await apTitle(page)) === "Test results");
   check("results show the smoke test", (await page.textContent("#ap-summary")).includes("answered at"));
   check("results show the downtime estimate", (await page.textContent("#ap-summary")).includes("About 5 minute(s)"));
-  check("results list settings that won't carry over", (await page.textContent("#ap-differences")).includes("memory_limit changes from 512M to 128M"));
+  // What the new install would drop is decided item by item in the panel above the report.
+  check("results still point to the full report", (await page.textContent("#ap-differences")).includes("Full report:"));
   check("results list review-only changes", (await page.textContent("#ap-differences")).includes("review if you customised them") && (await page.textContent("#ap-differences")).includes("xampp-control.ini"));
   check("no Back or Next after starting", await page.isHidden("#ap-footer"));
 
@@ -1229,6 +1298,43 @@ async function testTestSiteThatWontStart(browser) {
 // Opens straight on page 9: a run that finished preparation.
 const readyRun = { launchRun: ["ready_for_review", ["done", "done", "done", "done", "skipped"]] };
 
+const carryItems = [
+  { id: "apache|apache/conf/extra/httpd-xampp.conf|aaaaaaaaaaaa", kind: "apache_directive", file: "apache/conf/extra/httpd-xampp.conf", title: "apache/conf/extra/httpd-xampp.conf: Alias /amm \"<XAMPP>/htdocs/amm/\"", detail: "Alias /amm \"D:/xampp/htdocs/amm/\"", carryable: true, why_not: null, requires: [], state: "undecided", problem: null },
+  { id: "ini|php/php.ini|[php] extension = gd", kind: "php_setting", file: "php/php.ini", title: "Enable PHP extension gd", detail: "extension=gd", carryable: true, why_not: null, requires: [], state: "undecided", problem: null },
+  { id: "ini|mysql/bin/my.ini|[mysqld] query_cache_size = 16M", kind: "database_setting", file: "mysql/bin/my.ini", title: "MariaDB setting: [mysqld] query_cache_size = 16M", detail: "query_cache_size=16M", carryable: false, why_not: "this option can't be checked against the new MariaDB", requires: [], state: "undecided", problem: null },
+  { id: "content|php7/", kind: "content", file: "php7", title: "Copy the folder php7/ into the new install", detail: "Copied from your current install as it is now.", carryable: true, why_not: null, requires: [], state: "undecided", problem: null },
+];
+
+async function testCarryDecisions(browser) {
+  console.log("Automatic upgrade: decide what the new install would drop");
+  const page = await openAutopilotPage(browser, { ...readyRun, elevated: true, carry: { items: carryItems, unsettled: carryItems.length } });
+  await page.click("#ap-confirm-back");
+  await page.waitForTimeout(400);
+  check("the results page lists the items to decide", (await page.locator("#ap-carry fieldset").count()) === 4);
+  check("items are grouped by what they are", (await page.locator("#ap-carry summary").allTextContents()).some((t) => t.startsWith("Sites and Apache settings (1)")));
+  check("Next waits for the decisions", await page.isDisabled("#ap-to-confirm"));
+  check("the hint says how many are left", (await page.textContent("#ap-carry-hint")).includes("4 item(s)"));
+  check("an item that can't be carried says why", (await page.textContent("#ap-carry")).includes("Can't be carried: this option can't be checked"));
+  check("and its carry choice is off", await page.isDisabled('#ap-carry input[type=radio][value=carry] >> nth=2'));
+  check("applying waits until every item has a choice", await page.isDisabled("#ap-carry .primary-action"));
+
+  await page.click("#ap-carry button:has-text('Carry everything that can be carried')");
+  check("carry-all chooses only what can be carried", (await page.locator('#ap-carry input[value=carry]:checked').count()) === 3);
+  check("one item is still undecided", (await page.textContent("#ap-carry-status")).includes("1 item(s) still need a choice"));
+  await page.click("#ap-carry button:has-text(\"Leave everything that can't\")");
+  check("every item now has a choice", await page.isEnabled("#ap-carry .primary-action"));
+
+  await page.click("#ap-carry .primary-action");
+  await page.waitForTimeout(500);
+  const sent = (await mockState(page)).carryArgs;
+  check("the choices go to the backend with the run it showed", sent?.runId === "20261016-090000");
+  check("each item is carried or left as chosen", sent?.choices?.["content|php7/"] === "carry" && sent?.choices?.["ini|mysql/bin/my.ini|[mysqld] query_cache_size = 16M"] === "leave");
+  check("Next opens once everything is decided", await page.isEnabled("#ap-to-confirm"));
+  check("the hint is gone", (await page.textContent("#ap-carry-hint")) === "");
+  check("the applied state is shown", (await page.textContent("#ap-carry-status")).includes("Your choices are applied"));
+  await page.close();
+}
+
 async function testUpgradeConfirmation(browser) {
   console.log("Automatic upgrade: confirm page, administrator rights, typed confirmation");
   let page = await openAutopilotPage(browser, { ...readyRun, elevated: false });
@@ -1292,6 +1398,7 @@ async function testUpgradeRun(browser) {
   check("point of no return announced", (await page.textContent("#ap-live")).includes("can't be cancelled"));
 
   check("auto-rollback is on by default", (await mockState(page)).upgradeArgs?.autoRollback === true);
+  check("no addresses and no go-ahead are sent by default", (await mockState(page)).upgradeArgs?.acceptWeakBaseline === false && (await mockState(page)).upgradeArgs?.extraHealthUrls?.length === 0);
   await page.evaluate(() => (window.__mockState.release = true));
   await page.waitForTimeout(400);
   check("success opens Finished", (await apTitle(page)) === "Finished");
@@ -1308,6 +1415,23 @@ async function testUpgradeRun(browser) {
   check("finalized note shown", (await page.textContent("#ap-finalized")).includes("still in D:\\xampp-before-upgrade"));
   check("finalize controls gone", await page.isHidden("#ap-finalize"));
   check("focus moves to the finalized note", (await focusedId(page)) === "ap-finalized");
+  await page.close();
+}
+
+async function testUpgradeWithSitesThatCantBeCheckedAutomatically(browser) {
+  console.log("Automatic upgrade: go ahead when the sites can't be checked automatically");
+  const page = await openAutopilotPage(browser, { ...readyRun, elevated: true, release: false });
+  check("the option is offered, closed by default", (await page.locator("#ap-baseline-options").getAttribute("open")) === null);
+  await page.click("#ap-baseline-options summary");
+  await page.fill("#ap-health-urls", "http://127.0.0.1/app/\n\n  http://127.0.0.1/shop/  \n");
+  await page.check("#ap-accept-weak");
+  await page.check("#ap-reviewed");
+  await page.fill("#ap-confirm-path", "D:\\xampp");
+  await page.click("#ap-upgrade");
+  await page.waitForTimeout(400);
+  const sent = (await mockState(page)).upgradeArgs;
+  check("the listed addresses are sent, one per line, without blanks", JSON.stringify(sent?.extraHealthUrls) === JSON.stringify(["http://127.0.0.1/app/", "http://127.0.0.1/shop/"]));
+  check("the go-ahead is sent", sent?.acceptWeakBaseline === true);
   await page.close();
 }
 
@@ -3790,6 +3914,7 @@ async function main() {
       await testVersionPicker(browser);
       await testWizardConfirmDialog(browser);
       await testCompleteStepWarnsThatRollbackCloses(browser);
+      await testWizardCarryPanel(browser);
       await testBackupPartialFailureSurfacing(browser);
       await testAuthorizeFlow(browser);
       await testJobProgressAndCancel(browser);
@@ -3800,11 +3925,13 @@ async function main() {
       await testAutopilotResumeOnLaunch(browser);
       await testCopiedRunOnLaunch(browser);
       await testTestSiteThatWontStart(browser);
+      await testCarryDecisions(browser);
       await testUpgradeConfirmation(browser);
       await testUpgradeRun(browser);
       await testUpgradeRehearsal(browser);
       await testUpgradeFailures(browser);
       await testUpgradeNeedsRollbackOnLaunch(browser);
+      await testUpgradeWithSitesThatCantBeCheckedAutomatically(browser);
       await testFinalizeDeletingOldInstall(browser);
       await testAutoRollbackAndRecovery(browser);
       await testKeepDespiteSiteCheck(browser);

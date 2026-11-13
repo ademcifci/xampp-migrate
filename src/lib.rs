@@ -3,6 +3,7 @@ pub mod apache_smoke;
 pub mod audit;
 pub mod autopilot;
 pub mod backup;
+pub mod carry_forward;
 pub mod component_swap;
 pub mod component_version;
 pub mod config_diff;

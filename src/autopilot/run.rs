@@ -42,6 +42,11 @@ pub struct AutopilotInputs {
     /// Extra URLs written to `cutover-wizard/health-probes.json` before baseline capture.
     #[serde(default)]
     pub extra_health_urls: Vec<String>,
+    /// Go ahead when the automatic check before the stop can't confirm the
+    /// sites (or MariaDB): the person listed the addresses that must answer
+    /// afterwards. Applied right after the baseline is captured.
+    #[serde(default)]
+    pub accept_weak_baseline: bool,
 }
 
 fn default_true() -> bool {

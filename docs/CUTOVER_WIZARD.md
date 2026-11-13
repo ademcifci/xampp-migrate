@@ -127,3 +127,39 @@ Pass `--allow-production-reads` / `--allow-production-cutover` on `start` and `r
 ## Certificate references (Assembly preview)
 
 Assembly preview refuses when a carried Apache config names an `SSLCertificateFile`, `SSLCertificateKeyFile`, `SSLCertificateChainFile` or `SSLCACertificateFile` that will not exist after the swap (for example a hand-made `apache/ssl/localhost/server.crt` that nothing carries over). Paths under the production root and the stock `/xampp/...` form are looked up in the preview, relative paths against `apache`, and other absolute paths as written. This tool's own certificate files (`apache/conf/xampp-toolbox-https/`) are carried and pass. Fix by moving the files into the install, or set up Local HTTPS again, then run Assembly preview again.
+
+## Carrying settings and files forward
+
+The promoted install is the new vendor tree plus a few things carried from production. Everything else production has
+(extensions you enabled, an `Alias` for one of your sites, a character set in `my.ini`, a certificate folder, `php7/`)
+would be left only in the rollback folder. Instead of refusing, the automatic upgrade (page "Test results") and the
+wizard (the box above the steps once Assembly preview has run) list each of those items and ask for one decision:
+
+- **Carry into the new install.** A setting is merged into the new file (an extension the new PHP has is switched on where
+  the new `php.ini` has it commented out; an Apache directive the new file has commented out is switched on in place;
+  a block such as a virtual host is added, and the files it names, such as its certificate, are carried with it). A
+  file or folder is copied in as it is now.
+- **Leave it, I'll handle it myself.** The upgrade may go ahead; the item stays in the rollback folder.
+
+Choices are saved in `cutover-wizard\carry-decisions.json` and applied every time the preview is built, so the same
+choices show in both modes. "Apply my choices" rebuilds the preview; the automatic upgrade's Next button stays off until
+every item has a choice, and the upgrade itself refuses (before stopping anything) while any item is undecided.
+
+What is never carried, and why (the item is listed with its reason, and only "leave" is possible):
+
+| Item | Reason |
+| --- | --- |
+| `php\ext\*`, `apache\modules\*` from the old install | Program files of the old version; get the build that matches the new one. |
+| An extension whose DLL the new PHP doesn't have | It would fail to load. |
+| A `LoadFile`/`LoadModule`/`Include`/certificate line naming a file the new install won't have (and that isn't being carried) | Apache wouldn't start. |
+| MariaDB options outside a list of well-known ones (character set, collation, `max_allowed_packet`, buffer sizes, `sql_mode`, ...) | A newer server stops starting on an option it doesn't know; add those by hand after the upgrade. |
+| A Windows file or folder that is, or contains, a link or junction | Links aren't copied. |
+| An Apache file whose structure can't be read (an unclosed block) | Check it by hand. |
+
+Nothing in production is changed by any of this; carrying only changes the preview in the work folder. Choices can't be
+changed after the new install is swapped in.
+
+**Upgrade page option, "If my sites can't be checked automatically".** Before it stops anything, the automatic upgrade
+captures a baseline (do your sites and MariaDB answer?). When it can't confirm them, list the addresses that must answer
+afterwards and tick the box: the baseline is then acknowledged for you, as Advanced mode's "Accept weak baseline" does.
+A baseline where nothing answered at all (sites and MariaDB) is still refused.

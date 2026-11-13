@@ -1544,3 +1544,11 @@ button.danger-outline:disabled {
 #recovery-app fieldset { margin: 0 0 .5rem; padding: .8rem 1rem; border: 1px solid var(--border-subtle); border-radius: 8px; }
 #recovery-exports > li { margin-bottom: .75rem; }
 #recovery-exports p { margin: 0 0 .35rem; overflow-wrap: anywhere; }
+
+/* Decisions for what the new install would drop (carry.ts). */
+.carry-list { list-style: none; padding-left: 0; }
+.carry-item { margin: 0 0 0.75rem; }
+.carry-choice { border: 1px solid var(--border-subtle); border-radius: 6px; padding: 0.5rem 0.75rem; margin: 0; }
+.carry-choice legend { font-weight: 600; padding: 0 0.25rem; }
+.carry-detail pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0.25rem 0; background: var(--surface-muted); padding: 0.5rem; border-radius: 4px; }
+.carry-problem { color: var(--danger, #b42318); }

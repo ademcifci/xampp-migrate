@@ -202,3 +202,22 @@ Deviations from the plan above, and what to know before the VM run:
   "another mode's operation blocks Set up HTTPS" check fails with or without these changes.
 - **Not verifiable from source** (VM batch): A2-01's live effect, A3-06 timing, A4-07 service account and alternate
   credentials, Defender and the hosts-file rename, real `httpd -S` with a non-default `-f`/`-d`.
+
+## Follow-up: no more mode-hopping for what an upgrade would drop (2026-11-13)
+
+Prompted by a VM run where the automatic upgrade refused with 5 files and 19 settings that the new install would drop.
+Built as `src/carry_forward.rs` (plan, apply, decisions), a shared screen panel (`ui/src/carry.ts`) used by the automatic
+upgrade and the wizard, and an upgrade-page option for sites that can't be checked automatically. See
+[CUTOVER_WIZARD.md](CUTOVER_WIZARD.md#carrying-settings-and-files-forward) for how it behaves and what is never carried.
+
+- The comparison no longer lists `SSLSessionCache "shmcb:/xampp/..."` as a difference (the stock-root form after a
+  `shmcb:` prefix wasn't folded).
+- Automatic mode's refusals for dropped files and settings became decisions; its refusals for unreadable configs, the
+  `my.ini` data-format options and a baseline nothing answered still stand.
+- **Not built:** repairing or excluding corrupt databases inside automatic mode. That is a destructive-adjacent choice (an
+  excluded database has no backup) that needs its own confirmation design; it stays in Advanced mode.
+- **Known limit:** the downtime estimate is measured when the preview is first built and isn't re-measured after choices
+  add content to it (a large carried folder makes it low).
+- **Verify on the VM:** carry the 19 settings and 5 files from the VM's own report, promote, and confirm `httpd -t`
+  passes, Apache starts, `/amm` and the extensions work. Directives that depend on a module the new `httpd.conf` doesn't
+  load (a `Header` line without `mod_headers`) are not caught before the swap; the promote's `httpd -t` check rolls back.

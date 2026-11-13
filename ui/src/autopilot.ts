@@ -8,6 +8,7 @@ import { ask } from "@tauri-apps/plugin-dialog";
 import { endOperation, reportAppError, tryBeginOperation } from "./operation-lock";
 import { openHttpUrl } from "./safe-open";
 import { loadExtensionReconcile, renderExtensionPanel, repairExtensions } from "./php-extensions";
+import { renderCarryPanel, type CarryView } from "./carry";
 
 export type AutopilotInputs = {
   work_root: string;
@@ -896,6 +897,49 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     }
   }
 
+  /**
+   * Decisions for what the new install would drop (shared panel with the
+   * wizard). The upgrade page stays closed until every item has a choice.
+   */
+  async function renderCarry() {
+    const host = $("ap-carry");
+    const hint = $("ap-carry-hint");
+    const next = button("ap-to-confirm");
+    let view: CarryView | null = null;
+    try {
+      view = await invoke<CarryView | null>("autopilot_carry_plan");
+    } catch (e) {
+      host.replaceChildren();
+      const p = document.createElement("p");
+      p.textContent = `What won't carry over can't be listed yet: ${String(e)}`;
+      host.appendChild(p);
+    }
+    if (!view || !Array.isArray(view.items)) {
+      // The upgrade itself still refuses what nobody has decided, with its own message.
+      hint.textContent = "";
+      return;
+    }
+    renderCarryPanel(host, view, {
+      idPrefix: "ap",
+      onApply: async (choices) => {
+        if (!setBusy(true, "Rebuilding the new install with your choices…", false)) return;
+        try {
+          await invoke("autopilot_carry_apply", { choices, runId: run?.id ?? null });
+        } catch (e) {
+          showError(String(e));
+        } finally {
+          setBusy(false);
+        }
+        await renderCarry();
+      },
+    });
+    next.disabled = view.unsettled > 0;
+    hint.textContent =
+      view.unsettled > 0
+        ? `${view.unsettled} item(s) above still need a decision before you can continue to the upgrade.`
+        : "";
+  }
+
   async function renderResults() {
     const paused = run?.state === "paused_for_tests";
     $("ap-paused").hidden = !paused;
@@ -940,6 +984,8 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
       summaryRow(dl, "Estimated downtime", `About ${downtimeMinutes()} minute(s). ${estimate.note}`);
     }
 
+    await renderCarry();
+
     const box = $("ap-differences");
     box.replaceChildren();
     const diff = await invoke<ConfigDifferencesResult | null>("autopilot_config_differences");
@@ -953,39 +999,11 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
       return;
     }
     const forReview = diff.differences.files_differing_for_review ?? [];
-    if (diff.not_carried_over === 0) {
-      p(
-        forReview.length
-          ? "Nothing from your current settings is known to be lost."
-          : "Nothing from your current settings will be lost.",
-      );
-    } else {
-      p(
-        `${diff.not_carried_over} item(s) from your current install won't be in the new one. ` +
-          "The first groups below are the ones most likely to matter; the rest are mostly bundled files.",
-      );
+    {
+      // Settings, files and folders the new install would drop are decided
+      // in the panel above; only what can't be decided is listed here.
       const d = diff.differences;
-      const settings: string[] = [];
-      for (const f of d.files) {
-        for (const s of f.only_in_current) settings.push(`${f.file}: ${s}`);
-        for (const c of f.changed) settings.push(`${f.file}: ${c.setting} changes from ${c.current} to ${c.new}`);
-      }
       const groups: { title: string; note: string; items: string[] }[] = [
-        {
-          title: "Settings in your current files that the new files don't have",
-          note: "Check these first. If you rely on one, add it back to the new install's file after the upgrade.",
-          items: settings,
-        },
-        {
-          title: "Your own files and folders that won't be copied",
-          note: "These stay in the rollback folder; copy over anything you still need.",
-          items: [...d.files_only_in_current, ...(d.content_only_in_current ?? [])],
-        },
-        {
-          title: "Files where the new install's copy replaces yours",
-          note: "Yours stay in the rollback folder. Often just a newer default.",
-          items: d.files_differing ?? [],
-        },
         {
           title: "Couldn't be compared",
           note: "Check these by hand.",
@@ -1166,6 +1184,11 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     dbPassword = field("ap-upgrade-password").value;
     const autoRollback = field("ap-auto-rollback").checked;
     const rollbackOnHttp = field("ap-rollback-on-http").checked;
+    const healthUrls = (document.getElementById("ap-health-urls") as HTMLTextAreaElement).value
+      .split(/\r?\n/)
+      .map((u) => u.trim())
+      .filter((u) => u.length > 0);
+    const acceptWeak = field("ap-accept-weak").checked;
     await runCutover(
       () =>
         invoke<AutopilotRun>("autopilot_upgrade", {
@@ -1174,6 +1197,8 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
           rollbackOnHttpRegression: rollbackOnHttp,
           dbPassword: password(),
           runId: run?.id ?? null,
+          extraHealthUrls: healthUrls,
+          acceptWeakBaseline: acceptWeak,
         }),
       false,
     );

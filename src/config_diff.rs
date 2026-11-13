@@ -168,10 +168,16 @@ pub(crate) fn short_list(items: &[String]) -> String {
 /// or assigned value. It is only for comparing: the path rewriter itself
 /// leaves that form alone, because `/xampp` is also how URLs are written
 /// (`Alias /xampp`).
-fn normalize_roots(text: &str, production_root: &Path) -> String {
+pub(crate) fn normalize_roots(text: &str, production_root: &Path) -> String {
     let rewritten =
         crate::path_rewrite::rewrite_known_roots(text, Some(production_root), "{XAMPP}").0;
-    crate::path_rewrite::rewrite_stock_drive_relative_root(&rewritten, "{XAMPP}")
+    let folded = crate::path_rewrite::rewrite_stock_drive_relative_root(&rewritten, "{XAMPP}");
+    // `SSLSessionCache "shmcb:/xampp/apache/logs/..."`: the stock root follows
+    // a provider prefix, not a quote, so it isn't folded above; left alone it
+    // is listed as a difference between two spellings of the same path.
+    folded
+        .replace("shmcb:/xampp/", "shmcb:{XAMPP}/")
+        .replace("shmcb:\\xampp\\", "shmcb:{XAMPP}/")
 }
 
 /// Copies `CARRIED_OVER` files from production into the preview.

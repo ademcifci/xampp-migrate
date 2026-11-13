@@ -1307,6 +1307,7 @@
               <h3 class="block-title">Test results</h3>
               <dl id="ap-summary" class="summary-list"></dl>
               <h3 class="block-title">Settings that won't carry over</h3>
+              <div id="ap-carry"></div>
               <div id="ap-differences"></div>
               <h3 class="block-title">Next: the upgrade</h3>
               <p>
@@ -1314,6 +1315,7 @@
                 in, and it's started again. If you'd rather do that one step at a time, the cutover
                 wizard in Advanced mode carries on from here instead.
               </p>
+              <p id="ap-carry-hint" class="field-hint" role="status"></p>
               <div class="action-row">
                 <button type="button" id="ap-to-confirm" class="primary-action">Next</button>
                 <button type="button" id="ap-open-wizard" class="secondary">Use the cutover wizard instead</button>
@@ -1351,6 +1353,24 @@
               rollback on swap or service failures: a failed site check then leaves the new version
               running and lets you keep it or put your old XAMPP back.
             </p>
+            <details id="ap-baseline-options" class="difference-group">
+              <summary>If my sites can't be checked automatically</summary>
+              <p class="hint">
+                Before it stops anything, the upgrade checks that your sites and MariaDB answer, so it
+                can tell afterwards whether something broke. If that check can't confirm them (a site
+                that needs a login, or MariaDB on another address), list the addresses that must
+                answer afterwards and tick the box to go ahead anyway.
+              </p>
+              <div class="field">
+                <label for="ap-health-urls">Addresses that must answer after the upgrade (one per line)</label>
+                <textarea id="ap-health-urls" rows="3" spellcheck="false" aria-describedby="ap-health-urls-hint"></textarea>
+                <p id="ap-health-urls-hint" class="field-hint">For example http://127.0.0.1/myapp/. Each must answer after the upgrade or it counts as a failed site check.</p>
+              </div>
+              <div class="checkbox-row">
+                <input id="ap-accept-weak" type="checkbox" />
+                <label for="ap-accept-weak">Go ahead even if the automatic check can't confirm my sites or MariaDB first</label>
+              </div>
+            </details>
             <div class="checkbox-row">
               <input id="ap-reviewed" type="checkbox" aria-describedby="ap-reviewed-error" />
               <label for="ap-reviewed">I've reviewed the settings that won't carry over</label>
@@ -2314,6 +2334,14 @@
               <p id="allow-production-cutover-hint" class="field-hint checkbox-hint">Cutover wizard live steps only: requires <em>both</em> this checkbox and <code>XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1</code> set before launch. Component switches do not need the env var when you confirm by typing the XAMPP folder as administrator.</p>
             </details>
 
+            <div id="wizard-carry" class="callout" hidden>
+              <h3 class="block-title">Settings and files that won't carry over</h3>
+              <p class="hint">
+                Choose, for each, to carry it into the new install or to handle it yourself. The same choices
+                appear in the automatic upgrade's review page. After changing any, the preview is rebuilt.
+              </p>
+              <div id="wizard-carry-panel"></div>
+            </div>
             <div id="weak-baseline-banner" class="callout" hidden role="status">
               <p id="weak-baseline-db-note" class="hint" hidden>
                 MariaDB was not responding when the baseline was captured (the sites did answer), so the check after

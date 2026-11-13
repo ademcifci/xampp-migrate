@@ -97,6 +97,7 @@ fn prepared(tag: &str) -> Fixture {
         keep_test_stack_running: false,
         rollback_on_http_regression: true,
         extra_health_urls: vec![],
+        accept_weak_baseline: false,
     });
     run.state = RunState::ReadyForReview;
     std::fs::write(
@@ -207,7 +208,7 @@ fn automatic_mode_refuses_files_whose_production_copy_would_be_replaced() {
         .to_string();
     assert!(
         error.contains("sendmail/sendmail.ini")
-            && error.contains("Advanced mode")
+            && error.contains("need a decision")
             && error.contains("Nothing was stopped"),
         "{error}"
     );
@@ -272,7 +273,7 @@ fn automatic_mode_refuses_an_extra_apache_conf_only_production_has() {
         .to_string();
     assert!(
         error.contains("httpd-mysites.conf")
-            && error.contains("Advanced mode")
+            && error.contains("need a decision")
             && error.contains("Nothing was stopped"),
         "{error}"
     );
@@ -295,8 +296,8 @@ fn automatic_mode_refuses_settings_in_production_php_ini_the_new_install_would_d
         .unwrap_err()
         .to_string();
     assert!(
-        error.contains("settings in your current config files")
-            && error.contains("php.ini")
+        error.contains("need a decision")
+            && error.contains("Enable PHP extension intl")
             && error.contains("Nothing was stopped"),
         "{error}"
     );
@@ -319,7 +320,126 @@ fn automatic_mode_refuses_data_format_settings_the_new_my_ini_would_change() {
         .unwrap_err()
         .to_string();
     assert!(
-        error.contains("innodb_page_size") && error.contains("Nothing was stopped"),
+        error.contains("innodb_page_size") && error.contains("need a decision"),
         "{error}"
     );
+    // Once every item is decided (here: left alone), the my.ini data-format
+    // check still refuses before anything is stopped.
+    leave_everything(&f);
+    let error = start_cutover(&f.work, None, &Secrets::default(), false, true)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("innodb_page_size")
+            && error.contains("depend on")
+            && error.contains("Nothing was stopped"),
+        "{error}"
+    );
+}
+
+/// Records "leave it" for everything the upgrade would drop, as the review
+/// page's choices do.
+fn leave_everything(f: &Fixture) {
+    let preview = f.work.join("cutover-wizard/promotion-preview/9.9.9");
+    let mut decisions = xampp_toolbox::carry_forward::Decisions::default();
+    for c in xampp_toolbox::carry_forward::plan(&f.production, &preview).unwrap() {
+        decisions
+            .choices
+            .insert(c.id, xampp_toolbox::carry_forward::Choice::Leave);
+    }
+    xampp_toolbox::carry_forward::save_decisions(&f.work, &decisions).unwrap();
+}
+
+#[test]
+fn automatic_mode_goes_ahead_once_every_dropped_item_has_a_decision() {
+    let f = prepared("decided");
+    std::fs::create_dir_all(f.production.join("projects")).unwrap();
+    std::fs::write(f.production.join("projects/app.txt"), "mine").unwrap();
+    std::fs::create_dir_all(f.production.join("php")).unwrap();
+    std::fs::write(f.production.join("php/php.ini"), "[PHP]
+extension=intl
+").unwrap();
+    let preview = f.work.join("cutover-wizard/promotion-preview/9.9.9");
+    std::fs::create_dir_all(preview.join("php")).unwrap();
+    std::fs::write(preview.join("php/php.ini"), "[PHP]
+;extension=intl
+").unwrap();
+    record_preview_fingerprint(&f);
+    xampp_toolbox::cutover_wizard::refresh_config_differences(&load_session(&f.work).unwrap()).unwrap();
+    let error = start_cutover(&f.work, None, &Secrets::default(), false, true)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("2 item(s)") && error.contains("need a decision"), "{error}");
+    leave_everything(&f);
+    let outcome = start_cutover(&f.work, None, &Secrets::default(), false, true).unwrap();
+    assert_eq!(outcome, CutoverOutcome::Rehearsed);
+}
+
+/// A session whose baseline was just captured, as the cutover step leaves it.
+fn captured_baseline(f: &Fixture, weak: bool, db_ok: bool) -> xampp_toolbox::cutover_wizard::CutoverWizardSession {
+    let mut session = load_session(&f.work).unwrap();
+    session.history.push(StepRecord {
+        step: WizardStepId::CaptureHealthBaseline,
+        outcome: StepOutcome::Completed,
+        at: Utc::now(),
+        summary: "fixture".into(),
+        report_path: None,
+    });
+    session.health_baseline_weak = weak;
+    session.health_baseline_db_ok = db_ok;
+    save_session(&mut session).unwrap();
+    session
+}
+
+fn run_accepting(f: &Fixture, accept: bool) -> AutopilotRun {
+    let mut run = load_run(&f.work).unwrap().unwrap();
+    run.inputs.accept_weak_baseline = accept;
+    run
+}
+
+#[test]
+fn a_weak_baseline_is_acknowledged_only_when_the_person_chose_to_go_ahead() {
+    let f = prepared("weak-baseline");
+    std::fs::create_dir_all(f.work.join("cutover-wizard")).unwrap();
+    xampp_toolbox::health::save_extra_health_urls(&f.work, &["http://127.0.0.1/app/".into()]).unwrap();
+
+    // No sites answered, MariaDB did, addresses listed: acknowledged if chosen.
+    let mut session = captured_baseline(&f, true, true);
+    assert!(!xampp_toolbox::autopilot::acknowledge_weak_baseline_if_chosen(&run_accepting(&f, false), &mut session));
+    assert!(!session.weak_baseline_acknowledged);
+    assert!(xampp_toolbox::autopilot::acknowledge_weak_baseline_if_chosen(&run_accepting(&f, true), &mut session));
+    assert!(session.weak_baseline_acknowledged);
+
+    // The sites answered but MariaDB didn't: acknowledged too, no addresses needed.
+    xampp_toolbox::health::save_extra_health_urls(&f.work, &[]).unwrap();
+    let mut session = captured_baseline(&f, false, false);
+    assert!(xampp_toolbox::autopilot::acknowledge_weak_baseline_if_chosen(&run_accepting(&f, true), &mut session));
+
+    // A sound baseline needs nothing.
+    let mut session = captured_baseline(&f, false, true);
+    assert!(!xampp_toolbox::autopilot::acknowledge_weak_baseline_if_chosen(&run_accepting(&f, true), &mut session));
+}
+
+#[test]
+fn the_choice_to_go_ahead_never_covers_a_broken_database_with_no_working_sites() {
+    let f = prepared("weak-and-down");
+    xampp_toolbox::health::save_extra_health_urls(&f.work, &["http://127.0.0.1/app/".into()]).unwrap();
+    // Nothing answered at all: not something to wave through.
+    let mut session = captured_baseline(&f, true, false);
+    assert!(!xampp_toolbox::autopilot::acknowledge_weak_baseline_if_chosen(&run_accepting(&f, true), &mut session));
+    assert!(!session.weak_baseline_acknowledged);
+}
+
+#[test]
+fn upgrade_preferences_are_saved_in_the_run_before_the_upgrade_starts() {
+    let f = prepared("preferences");
+    xampp_toolbox::autopilot::set_upgrade_preferences(
+        &f.work,
+        vec!["  http://127.0.0.1/app/ ".into(), "".into()],
+        true,
+    )
+    .unwrap();
+    let run = load_run(&f.work).unwrap().unwrap();
+    assert_eq!(run.inputs.extra_health_urls, ["http://127.0.0.1/app/"]);
+    assert!(run.inputs.accept_weak_baseline);
 }

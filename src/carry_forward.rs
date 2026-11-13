@@ -1,0 +1,1812 @@
+//! Carrying forward what a full upgrade would otherwise drop.
+//!
+//! The promoted install is the new vendor tree plus a few things carried from
+//! production. Everything else production has (extensions you enabled, an
+//! `Alias` for one of your sites, a character set in `my.ini`, a certificate
+//! folder, `php7/`) is left only in the rollback folder. The differences
+//! report lists those; this module turns each one into a *candidate* the
+//! person can decide on:
+//!
+//! * **Carry**: the item is added to the promotion preview, so the swap brings
+//!   it along (a setting is merged into the new file, a Windows file or folder
+//!   is copied in).
+//! * **Leave**: the person will handle it (or doesn't need it); the upgrade
+//!   may go ahead and the item stays in the rollback folder.
+//!
+//! Choices are saved in the work folder and applied every time the Assembly
+//! preview is built. Because a carried item is *in* the preview, the
+//! differences report simply stops listing it, so "what is still undecided"
+//! is whatever the next report still shows.
+//!
+//! Safety rules, all enforced here and not in the screens:
+//! * a setting is only carried where the new install can use it (an
+//!   extension needs its DLL in the new PHP; a Windows file a directive names
+//!   must exist, or be carried along with it; MariaDB options are limited to
+//!   a list of well-known ones, since an option a newer server doesn't know
+//!   stops it starting);
+//! * nothing carried overwrites a vendor file unless the person chose "use my
+//!   copy" for that exact file;
+//! * program binaries from the old install (`php\ext`, `apache\modules`)
+//!   are never carried: they belong to the old version;
+//! * links are refused, and a failed carry is reported, never half-applied.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Component, Path, PathBuf};
+
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+
+use crate::error::{MigrateError, Result};
+
+pub const DECISIONS_FILE: &str = "carry-decisions.json";
+const PLAN_FILE: &str = "carry-plan.json";
+const APPLIED_FILE: &str = "carry-applied.json";
+
+/// What the person chose for one candidate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Choice {
+    Carry,
+    Leave,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Decisions {
+    #[serde(default)]
+    pub choices: BTreeMap<String, Choice>,
+    #[serde(default)]
+    pub saved_at: Option<DateTime<Utc>>,
+}
+
+fn cutover_dir(work_root: &Path) -> PathBuf {
+    work_root.join("cutover-wizard")
+}
+
+pub fn decisions_path(work_root: &Path) -> PathBuf {
+    cutover_dir(work_root).join(DECISIONS_FILE)
+}
+
+/// No file: nothing decided. A file that can't be read is an error, so a
+/// damaged record is never taken for "no decisions".
+pub fn load_decisions(work_root: &Path) -> Result<Decisions> {
+    let path = decisions_path(work_root);
+    match std::fs::read(&path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| {
+            MigrateError::GateBlocked(format!(
+                "{} is damaged; delete it and choose again. Nothing was changed",
+                path.display()
+            ))
+        }),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Decisions::default()),
+        Err(e) => Err(MigrateError::GateBlocked(format!(
+            "{} can't be read ({e}); nothing was changed",
+            path.display()
+        ))),
+    }
+}
+
+pub fn save_decisions(work_root: &Path, decisions: &Decisions) -> Result<()> {
+    std::fs::create_dir_all(cutover_dir(work_root))?;
+    crate::safety_io::atomic_write(
+        &decisions_path(work_root),
+        &serde_json::to_vec_pretty(decisions)?,
+    )?;
+    Ok(())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    /// A `php.ini` setting (an extension, a limit).
+    PhpSetting,
+    /// A `my.ini` option.
+    DatabaseSetting,
+    /// One Apache directive.
+    ApacheDirective,
+    /// A whole `<VirtualHost>`, `<Directory>` or similar block.
+    ApacheBlock,
+    /// A file or folder only production has.
+    Content,
+    /// A file both installs have, where the person's copy differs.
+    ReplacedFile,
+}
+
+/// One thing the upgrade would drop, and what carrying it would do.
+#[derive(Debug, Clone, Serialize)]
+pub struct Candidate {
+    /// Stable across rebuilds of the preview: derived from the content, so a
+    /// changed production never keeps an old decision alive.
+    pub id: String,
+    pub kind: Kind,
+    /// The file it belongs to, relative to the install (forward slashes).
+    pub file: String,
+    pub title: String,
+    /// What exactly would be added (the lines, or what is copied).
+    pub detail: String,
+    pub carryable: bool,
+    /// Why it can't be carried (then only "leave" is possible).
+    pub why_not: Option<String>,
+    /// Candidates that are carried along with this one (a carried virtual
+    /// host brings the certificate files it names).
+    pub requires: Vec<String>,
+}
+
+enum Payload {
+    Ini {
+        file: String,
+        section: String,
+        key: String,
+        raw: String,
+        multi: bool,
+    },
+    Apache {
+        file: String,
+        parent: Vec<String>,
+        node: Node,
+    },
+    Content {
+        path: String,
+        replace: bool,
+    },
+}
+
+struct Planned {
+    candidate: Candidate,
+    payload: Payload,
+}
+
+// ------------------------------------------------------------------ Apache
+
+#[derive(Debug, Clone)]
+struct Node {
+    /// First logical line, whitespace collapsed and install roots folded.
+    head: String,
+    /// The construct's physical lines as written.
+    raw: Vec<String>,
+    start: usize,
+    end: usize,
+    /// `Some` for a block (`<VirtualHost ...>`), with its inner constructs.
+    children: Option<Vec<Node>>,
+}
+
+fn parse_apache(
+    text: &str,
+    normalize: &dyn Fn(&str) -> String,
+) -> std::result::Result<Vec<Node>, String> {
+    struct Frame {
+        head: String,
+        start: usize,
+        children: Vec<Node>,
+    }
+    let lines: Vec<&str> = text.lines().collect();
+    let mut stack: Vec<Frame> = Vec::new();
+    let mut top: Vec<Node> = Vec::new();
+    let mut i = 0;
+    while i < lines.len() {
+        let start = i;
+        let mut logical = lines[i].trim().to_string();
+        while logical.ends_with('\\') && i + 1 < lines.len() {
+            logical.pop();
+            logical = logical.trim_end().to_string();
+            i += 1;
+            logical.push(' ');
+            logical.push_str(lines[i].trim());
+        }
+        let end = i;
+        i += 1;
+        if logical.is_empty() || logical.starts_with('#') {
+            continue;
+        }
+        let head = normalize(&logical.split_whitespace().collect::<Vec<_>>().join(" "));
+        let raw = || lines[start..=end].iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        if logical.starts_with("</") {
+            let frame = stack
+                .pop()
+                .ok_or_else(|| format!("line {}: a closing tag with no opening one", start + 1))?;
+            let node = Node {
+                head: frame.head,
+                raw: lines[frame.start..=end].iter().map(|s| s.to_string()).collect(),
+                start: frame.start,
+                end,
+                children: Some(frame.children),
+            };
+            match stack.last_mut() {
+                Some(parent) => parent.children.push(node),
+                None => top.push(node),
+            }
+        } else if logical.starts_with('<') {
+            stack.push(Frame {
+                head,
+                start,
+                children: Vec::new(),
+            });
+        } else {
+            let node = Node {
+                head,
+                raw: raw(),
+                start,
+                end,
+                children: None,
+            };
+            match stack.last_mut() {
+                Some(parent) => parent.children.push(node),
+                None => top.push(node),
+            }
+        }
+    }
+    if let Some(open) = stack.last() {
+        return Err(format!("line {}: a block that is never closed", open.start + 1));
+    }
+    Ok(top)
+}
+
+struct Found {
+    parent: Vec<String>,
+    node: Node,
+}
+
+/// What `prod` has that `new` lacks, descending into blocks both have (so a
+/// block's own `Listen`-style lines are never duplicated by carrying the
+/// whole block).
+fn diff_nodes(prod: &[Node], new: &[Node], parent: &mut Vec<String>, out: &mut Vec<Found>) {
+    for p in prod {
+        match &p.children {
+            None => {
+                if !new.iter().any(|n| n.children.is_none() && n.head == p.head) {
+                    out.push(Found {
+                        parent: parent.clone(),
+                        node: p.clone(),
+                    });
+                }
+            }
+            Some(kids) => match new.iter().find(|n| n.children.is_some() && n.head == p.head) {
+                Some(twin) => {
+                    parent.push(p.head.clone());
+                    diff_nodes(kids, twin.children.as_deref().unwrap_or(&[]), parent, out);
+                    parent.pop();
+                }
+                None => out.push(Found {
+                    parent: parent.clone(),
+                    node: p.clone(),
+                }),
+            },
+        }
+    }
+}
+
+fn locate<'a>(nodes: &'a [Node], path: &[String]) -> Option<&'a Node> {
+    let (first, rest) = path.split_first()?;
+    let node = nodes
+        .iter()
+        .find(|n| n.children.is_some() && &n.head == first)?;
+    if rest.is_empty() {
+        Some(node)
+    } else {
+        locate(node.children.as_deref()?, rest)
+    }
+}
+
+fn eol_of(text: &str) -> &'static str {
+    if text.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    }
+}
+
+fn join_lines(lines: &[String], eol: &str, ends_with_newline: bool) -> String {
+    let mut out = lines.join(eol);
+    if ends_with_newline {
+        out.push_str(eol);
+    }
+    out
+}
+
+/// Text with `new_lines` inserted before physical line `at` (the end of the
+/// file when `at` is past the last line), keeping the file's line endings.
+fn insert_lines(text: &str, at: usize, new_lines: &[String]) -> String {
+    let eol = eol_of(text);
+    let ends = text.is_empty() || text.ends_with('\n');
+    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+    let at = at.min(lines.len());
+    for (offset, line) in new_lines.iter().enumerate() {
+        lines.insert(at + offset, line.clone());
+    }
+    join_lines(&lines, eol, ends || !text.ends_with('\n') && text.is_empty())
+}
+
+/// The production directive's lines as the promoted install needs them: its
+/// own roots in drive-qualified, forward-slash form (the stock `/xampp/...`
+/// form resolves on whatever drive is current).
+fn for_production(lines: &[String], production: &Path) -> Vec<String> {
+    let root = production.to_string_lossy().replace('\\', "/");
+    lines
+        .iter()
+        .map(|l| {
+            let rewritten = crate::path_rewrite::rewrite_known_roots(l, Some(production), &root).0;
+            crate::path_rewrite::rewrite_stock_drive_relative_root(&rewritten, &root)
+        })
+        .collect()
+}
+
+const CARRIED_NOTE: &str = "# carried over from your previous install by XAMPP Toolbox";
+
+fn apply_apache(
+    preview_text: &str,
+    found: &Found,
+    production: &Path,
+    normalize: &dyn Fn(&str) -> String,
+) -> std::result::Result<String, String> {
+    let nodes = parse_apache(preview_text, normalize)?;
+    let parent = if found.parent.is_empty() {
+        None
+    } else {
+        Some(locate(&nodes, &found.parent).ok_or("the block it belongs to isn't in the new file")?)
+    };
+    let scope: &[Node] = match parent {
+        Some(p) => p.children.as_deref().unwrap_or(&[]),
+        None => &nodes,
+    };
+    let raw = for_production(&found.node.raw, production);
+
+    // A single directive the new file has commented out: switch it on where
+    // it is, rather than adding a second copy.
+    if found.node.children.is_none() && raw.len() == 1 {
+        let (from, to) = match parent {
+            Some(p) => (p.start + 1, p.end),
+            None => (0, preview_text.lines().count()),
+        };
+        let lines: Vec<&str> = preview_text.lines().collect();
+        for (index, line) in lines.iter().enumerate().take(to).skip(from) {
+            let trimmed = line.trim();
+            let Some(rest) = trimmed.strip_prefix('#') else {
+                continue;
+            };
+            let rest = rest.trim_start_matches('#').trim();
+            if !rest.is_empty()
+                && normalize(&rest.split_whitespace().collect::<Vec<_>>().join(" ")) == found.node.head
+            {
+                let eol = eol_of(preview_text);
+                let ends = preview_text.ends_with('\n');
+                let mut all: Vec<String> = lines.iter().map(|s| s.to_string()).collect();
+                let indent: String = line.chars().take_while(|c| c.is_whitespace()).collect();
+                all[index] = format!("{indent}{}", raw[0].trim());
+                return Ok(join_lines(&all, eol, ends));
+            }
+        }
+    }
+
+    let mut block = vec![CARRIED_NOTE.to_string()];
+    block.extend(raw);
+    // LoadModule lines go with the other LoadModule lines.
+    let after_modules = (found.node.children.is_none()
+        && found.node.head.to_ascii_lowercase().starts_with("loadmodule "))
+    .then(|| {
+        scope
+            .iter()
+            .filter(|n| n.children.is_none() && n.head.to_ascii_lowercase().starts_with("loadmodule "))
+            .map(|n| n.end + 1)
+            .max()
+    })
+    .flatten();
+    let at = match (after_modules, parent) {
+        (Some(after), _) => after,
+        (None, Some(p)) => p.end,
+        (None, None) => preview_text.lines().count(),
+    };
+    Ok(insert_lines(preview_text, at, &block))
+}
+
+// --------------------------------------------------------------------- INI
+
+#[derive(Debug, Clone)]
+struct IniEntry {
+    section: String,
+    key: String,
+    value: String,
+    raw: String,
+}
+
+fn ini_key(key: &str) -> String {
+    key.trim().to_ascii_lowercase().replace('-', "_")
+}
+
+fn ini_entries(text: &str, normalize: &dyn Fn(&str) -> String) -> Vec<IniEntry> {
+    let mut out = Vec::new();
+    let mut section = String::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with(';') || trimmed.starts_with('#') {
+            continue;
+        }
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            section = trimmed[1..trimmed.len() - 1].trim().to_ascii_lowercase();
+            continue;
+        }
+        let (key, value) = match trimmed.split_once('=') {
+            Some((k, v)) => (k.trim(), v.trim()),
+            None => (trimmed, ""),
+        };
+        out.push(IniEntry {
+            section: section.clone(),
+            key: ini_key(key),
+            value: normalize(value).trim_matches('"').to_string(),
+            raw: trimmed.to_string(),
+        });
+    }
+    out
+}
+
+fn is_extension_key(key: &str) -> bool {
+    key == "extension" || key == "zend_extension"
+}
+
+/// Same extension spelled `gd`, `php_gd` or `php_gd.dll`.
+fn same_value(key: &str, a: &str, b: &str) -> bool {
+    if is_extension_key(key) {
+        crate::php_update::extensions::extension_key(a)
+            == crate::php_update::extensions::extension_key(b)
+    } else {
+        a.trim().eq_ignore_ascii_case(b.trim())
+    }
+}
+
+/// MariaDB options that are safe to carry to a newer server. One it doesn't
+/// know stops it starting, so anything not listed has to be added by hand
+/// (and tested) after the upgrade.
+const SAFE_MY_INI_OPTIONS: &[&str] = &[
+    "character_set_server",
+    "collation_server",
+    "default_character_set",
+    "character_set_client_handshake",
+    "skip_character_set_client_handshake",
+    "max_allowed_packet",
+    "net_buffer_length",
+    "innodb_buffer_pool_size",
+    "innodb_log_file_size",
+    "innodb_page_size",
+    "innodb_data_file_path",
+    "innodb_file_per_table",
+    "innodb_flush_log_at_trx_commit",
+    "innodb_lock_wait_timeout",
+    "sql_mode",
+    "max_connections",
+    "max_user_connections",
+    "wait_timeout",
+    "interactive_timeout",
+    "connect_timeout",
+    "lower_case_table_names",
+    "tmp_table_size",
+    "max_heap_table_size",
+    "key_buffer_size",
+    "table_open_cache",
+    "thread_cache_size",
+    "read_buffer_size",
+    "sort_buffer_size",
+    "join_buffer_size",
+    "bulk_insert_buffer_size",
+    "local_infile",
+    "skip_name_resolve",
+    "event_scheduler",
+    "time_zone",
+    "default_time_zone",
+    "explicit_defaults_for_timestamp",
+    "slow_query_log",
+    "long_query_time",
+];
+
+fn ini_candidates(
+    rel: &str,
+    production_text: &str,
+    preview_text: &str,
+    preview: &Path,
+    normalize: &dyn Fn(&str) -> String,
+) -> Vec<Planned> {
+    let prod = ini_entries(production_text, normalize);
+    let new = ini_entries(preview_text, normalize);
+    let is_php = rel.eq_ignore_ascii_case("php/php.ini");
+    let mut out = Vec::new();
+    let mut seen = BTreeSet::new();
+    for p in &prod {
+        let same_key = |e: &&IniEntry| e.section == p.section && e.key == p.key;
+        let new_values: Vec<&IniEntry> = new.iter().filter(same_key).collect();
+        if new_values.iter().any(|n| same_value(&p.key, &n.value, &p.value)) {
+            continue;
+        }
+        let prod_count = prod.iter().filter(|e| e.section == p.section && e.key == p.key).count();
+        let multi = is_extension_key(&p.key) || prod_count > 1 || new_values.len() > 1;
+        let shown = format!("[{}] {} = {}", p.section, p.key, p.value);
+        if !seen.insert(shown.clone()) {
+            continue;
+        }
+        let (title, kind) = if is_php {
+            let title = if is_extension_key(&p.key) {
+                format!("Enable PHP extension {}", p.value)
+            } else if !new_values.is_empty() && !multi {
+                format!(
+                    "php.ini: keep your {} (yours {}, the new install {})",
+                    p.key, p.value, new_values[0].value
+                )
+            } else {
+                format!("php.ini: {shown}")
+            };
+            (title, Kind::PhpSetting)
+        } else {
+            let title = if !new_values.is_empty() && !multi {
+                format!(
+                    "MariaDB: keep your {} (yours {}, the new install {})",
+                    p.key, p.value, new_values[0].value
+                )
+            } else {
+                format!("MariaDB setting: {shown}")
+            };
+            (title, Kind::DatabaseSetting)
+        };
+        let mut why_not = None;
+        if is_php && is_extension_key(&p.key) {
+            let name = p.value.trim();
+            let present = if name.contains(['/', '\\']) {
+                resolve_in_install(name, preview).is_some_and(|path| path.exists())
+            } else {
+                preview
+                    .join("php")
+                    .join("ext")
+                    .join(crate::php_update::prepare::extension_file_name(name))
+                    .is_file()
+            };
+            if !present {
+                why_not = Some(format!(
+                    "the new PHP doesn't have {} in its ext folder; get the build that matches the new PHP and enable it by hand",
+                    crate::php_update::prepare::extension_file_name(name)
+                ));
+            }
+        }
+        if !is_php && !SAFE_MY_INI_OPTIONS.contains(&p.key.as_str()) {
+            why_not = Some(
+                "this option can't be checked against the new MariaDB, and one it doesn't know stops it starting; add it by hand after the upgrade if you still need it"
+                    .into(),
+            );
+        }
+        out.push(Planned {
+            candidate: Candidate {
+                id: format!("ini|{rel}|{shown}"),
+                kind,
+                file: rel.to_string(),
+                title,
+                detail: p.raw.clone(),
+                carryable: why_not.is_none(),
+                why_not,
+                requires: Vec::new(),
+            },
+            payload: Payload::Ini {
+                file: rel.to_string(),
+                section: p.section.clone(),
+                key: p.key.clone(),
+                raw: p.raw.clone(),
+                multi,
+            },
+        });
+    }
+    out
+}
+
+/// `key = value` merged into `text`'s `[section]`.
+fn set_ini_value(text: &str, section: &str, key: &str, raw: &str, multi: bool, value: &str) -> String {
+    let eol = eol_of(text);
+    let ends = text.ends_with('\n');
+    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+    // Section ranges: [start of body, end exclusive).
+    let mut body: Option<(usize, usize)> = None;
+    let mut current: Option<usize> = None;
+    let mut cur_section = String::new();
+    for (i, line) in lines.iter().enumerate() {
+        let t = line.trim();
+        if t.starts_with('[') && t.ends_with(']') {
+            if let Some(start) = current.take() {
+                if cur_section == section {
+                    body = Some((start, i));
+                }
+            }
+            cur_section = t[1..t.len() - 1].trim().to_ascii_lowercase();
+            current = Some(i + 1);
+        }
+    }
+    if let Some(start) = current {
+        if cur_section == section && body.is_none() {
+            body = Some((start, lines.len()));
+        }
+    }
+    let Some((start, end)) = body else {
+        if !lines.is_empty() && !lines.last().is_some_and(|l| l.trim().is_empty()) {
+            lines.push(String::new());
+        }
+        lines.push(format!("[{section}]"));
+        lines.push(raw.to_string());
+        return join_lines(&lines, eol, true);
+    };
+    let key_of = |line: &str| -> Option<(bool, String, String)> {
+        let t = line.trim();
+        let (commented, t) = match t.strip_prefix([';', '#']) {
+            Some(rest) => (true, rest.trim_start_matches([';', '#']).trim()),
+            None => (false, t),
+        };
+        let (k, v) = t.split_once('=')?;
+        Some((commented, ini_key(k), v.trim().trim_matches('"').to_string()))
+    };
+    let mut last_active_same_key: Option<usize> = None;
+    let mut commented_same: Option<usize> = None;
+    let mut active_same: Option<usize> = None;
+    for (i, line) in lines.iter().enumerate().take(end).skip(start) {
+        let Some((commented, k, v)) = key_of(line) else {
+            continue;
+        };
+        if k != key {
+            continue;
+        }
+        if commented {
+            if multi && same_value(key, &v, value) || !multi {
+                commented_same.get_or_insert(i);
+            }
+        } else {
+            last_active_same_key = Some(i);
+            if !multi || same_value(key, &v, value) {
+                active_same.get_or_insert(i);
+            }
+        }
+    }
+    if multi {
+        if active_same.is_some() {
+            return text.to_string();
+        }
+        if let Some(i) = commented_same {
+            lines[i] = raw.to_string();
+        } else {
+            let at = last_active_same_key.map(|i| i + 1).unwrap_or_else(|| {
+                // End of the section's body, before its trailing blank lines.
+                let mut at = end;
+                while at > start && lines[at - 1].trim().is_empty() {
+                    at -= 1;
+                }
+                at
+            });
+            lines.insert(at, raw.to_string());
+        }
+    } else if let Some(i) = active_same {
+        lines[i] = raw.to_string();
+    } else if let Some(i) = commented_same {
+        lines.insert(i + 1, raw.to_string());
+    } else {
+        let mut at = end;
+        while at > start && lines[at - 1].trim().is_empty() {
+            at -= 1;
+        }
+        lines.insert(at, raw.to_string());
+    }
+    join_lines(&lines, eol, ends || text.is_empty())
+}
+
+// ----------------------------------------------------------------- Content
+
+/// A path as a config names it, inside the install: `{XAMPP}/x`, a path under
+/// the install root, or (for relative values) under Apache's folder.
+fn resolve_in_install(value: &str, root: &Path) -> Option<PathBuf> {
+    let value = value.trim().trim_matches('"').replace('\\', "/");
+    if let Some(rest) = value.strip_prefix("{XAMPP}/") {
+        return Some(root.join(rest));
+    }
+    let root_fwd = root.to_string_lossy().replace('\\', "/");
+    if value.len() > root_fwd.len()
+        && value[..root_fwd.len()].eq_ignore_ascii_case(&root_fwd)
+        && value.as_bytes()[root_fwd.len()] == b'/'
+    {
+        return Some(root.join(&value[root_fwd.len() + 1..]));
+    }
+    let bytes = value.as_bytes();
+    let absolute = value.starts_with('/') || (bytes.len() > 1 && bytes[1] == b':');
+    (!absolute).then(|| root.join("apache").join(value))
+}
+
+fn safe_relative(path: &str) -> bool {
+    let p = Path::new(path.trim_end_matches('/'));
+    !path.is_empty()
+        && !p.is_absolute()
+        && p.components().all(|c| matches!(c, Component::Normal(_)))
+}
+
+fn is_link(meta: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        meta.file_type().is_symlink() || meta.file_attributes() & 0x400 != 0
+    }
+    #[cfg(not(windows))]
+    {
+        meta.file_type().is_symlink()
+    }
+}
+
+fn content_candidate(path: &str, replace: bool) -> Planned {
+    let is_dir = path.ends_with('/');
+    let lower = path.to_ascii_lowercase();
+    // A binary from the old PHP or Apache belongs to that version.
+    let why_not = (lower.starts_with("php/ext/") || lower.starts_with("apache/modules/")).then(|| {
+        "this is a program file of the old version and won't work with the new one; get the build that matches the new version".to_string()
+    });
+    let title = if replace {
+        format!("Use your copy of {path} instead of the new version's")
+    } else if is_dir {
+        format!("Copy the folder {path} into the new install")
+    } else {
+        format!("Copy {path} into the new install")
+    };
+    Planned {
+        candidate: Candidate {
+            id: format!("{}|{path}", if replace { "replace" } else { "content" }),
+            kind: if replace { Kind::ReplacedFile } else { Kind::Content },
+            file: path.trim_end_matches('/').to_string(),
+            title,
+            detail: if replace {
+                "Your file overwrites the new install's. Pick this only if you changed it on purpose; a newer default is usually better.".into()
+            } else {
+                "Copied from your current install as it is now.".into()
+            },
+            carryable: why_not.is_none(),
+            why_not,
+            requires: Vec::new(),
+        },
+        payload: Payload::Content {
+            path: path.to_string(),
+            replace,
+        },
+    }
+}
+
+fn copy_tree(src: &Path, dst: &Path, replace: bool) -> Result<()> {
+    let meta = std::fs::symlink_metadata(src)?;
+    if is_link(&meta) {
+        return Err(MigrateError::GateBlocked(format!(
+            "{} is a link, which isn't copied",
+            src.display()
+        )));
+    }
+    let copy_file = |from: &Path, to: &Path| -> Result<()> {
+        if to.exists() && !replace {
+            return Err(MigrateError::GateBlocked(format!(
+                "{} already exists in the new install and isn't replaced",
+                to.display()
+            )));
+        }
+        if let Some(parent) = to.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        // A private key keeps its restricted permissions in the preview too.
+        if from.extension().is_some_and(|e| e.eq_ignore_ascii_case("key")) {
+            crate::safety_io::atomic_write_private(to, &std::fs::read(from)?)?;
+        } else {
+            std::fs::copy(from, to)?;
+        }
+        Ok(())
+    };
+    if !meta.is_dir() {
+        return copy_file(src, dst);
+    }
+    std::fs::create_dir_all(dst)?;
+    for entry in walkdir::WalkDir::new(src).min_depth(1).follow_links(false) {
+        crate::jobs::check_cancelled()?;
+        let entry = entry.map_err(|e| MigrateError::Other(e.to_string()))?;
+        let meta = entry.metadata().map_err(|e| MigrateError::Other(e.to_string()))?;
+        if is_link(&meta) {
+            return Err(MigrateError::GateBlocked(format!(
+                "{} is a link, which isn't copied",
+                entry.path().display()
+            )));
+        }
+        let rel = entry.path().strip_prefix(src).unwrap_or(entry.path());
+        let target = dst.join(rel);
+        if meta.is_dir() {
+            std::fs::create_dir_all(&target)?;
+        } else if meta.is_file() {
+            copy_file(entry.path(), &target)?;
+        }
+    }
+    Ok(())
+}
+
+// -------------------------------------------------------------------- Plan
+
+/// Directives whose value names a file or folder the new install must have.
+const FILE_DIRECTIVES: &[(&str, usize)] = &[
+    ("loadfile", 1),
+    ("loadmodule", 2),
+    ("include", 1),
+    ("includeoptional", 1),
+    ("sslcertificatefile", 1),
+    ("sslcertificatekeyfile", 1),
+    ("sslcertificatechainfile", 1),
+    ("sslcacertificatefile", 1),
+    ("phpinidir", 1),
+];
+
+fn words(line: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut chars = line.trim().chars().peekable();
+    while let Some(&c) = chars.peek() {
+        if c.is_whitespace() {
+            chars.next();
+        } else if c == '"' {
+            chars.next();
+            let mut w = String::new();
+            for ch in chars.by_ref() {
+                if ch == '"' {
+                    break;
+                }
+                w.push(ch);
+            }
+            out.push(w);
+        } else {
+            let mut w = String::new();
+            while let Some(&ch) = chars.peek() {
+                if ch.is_whitespace() {
+                    break;
+                }
+                w.push(ch);
+                chars.next();
+            }
+            out.push(w);
+        }
+    }
+    out
+}
+
+/// What a construct's file-naming directives need: problems (a file the new
+/// install won't have, and that isn't being carried), and the candidates it
+/// would carry along.
+fn path_needs(
+    node: &Node,
+    production: &Path,
+    preview: &Path,
+    content_ids: &[String],
+) -> (Vec<String>, Vec<String>) {
+    let mut problems = Vec::new();
+    let mut requires = Vec::new();
+    let mut leaves: Vec<&Node> = Vec::new();
+    fn collect<'a>(n: &'a Node, out: &mut Vec<&'a Node>) {
+        match &n.children {
+            Some(kids) => kids.iter().for_each(|k| collect(k, out)),
+            None => out.push(n),
+        }
+    }
+    collect(node, &mut leaves);
+    for leaf in leaves {
+        let parts = words(&leaf.head);
+        let Some(directive) = parts.first().map(|d| d.to_ascii_lowercase()) else {
+            continue;
+        };
+        let Some((_, index)) = FILE_DIRECTIVES.iter().find(|(d, _)| *d == directive) else {
+            continue;
+        };
+        let Some(value) = parts.get(*index) else {
+            continue;
+        };
+        let wildcard = value.contains(['*', '?']);
+        let target = if wildcard {
+            Path::new(value).parent().map(|p| p.to_string_lossy().into_owned())
+        } else {
+            Some(value.clone())
+        };
+        let Some(target) = target else { continue };
+        let Some(path) = resolve_in_install(&target, preview) else {
+            // Outside the install: must exist where it is.
+            if !Path::new(target.trim_matches('"')).exists() && !wildcard {
+                problems.push(format!("{} names {target}, which isn't there", parts[0]));
+            }
+            continue;
+        };
+        if path.exists() {
+            continue;
+        }
+        let rel = path
+            .strip_prefix(preview)
+            .map(|p| p.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_default();
+        let covering = content_ids.iter().find(|id| {
+            id.strip_prefix("content|").is_some_and(|p| {
+                rel.eq_ignore_ascii_case(p.trim_end_matches('/'))
+                    || (p.ends_with('/') && rel.to_ascii_lowercase().starts_with(&p.to_ascii_lowercase()))
+            })
+        });
+        match covering {
+            Some(id) => requires.push(id.clone()),
+            None => {
+                let _ = production;
+                problems.push(format!(
+                    "{} names {rel}, which the new install doesn't have",
+                    parts[0]
+                ));
+            }
+        }
+    }
+    requires.sort();
+    requires.dedup();
+    (problems, requires)
+}
+
+fn short_hash(text: &str) -> String {
+    crate::hash::sha256_bytes(text.as_bytes())
+        .chars()
+        .take(12)
+        .collect()
+}
+
+fn read_text(path: &Path) -> Option<String> {
+    std::fs::read_to_string(path).ok()
+}
+
+/// Everything the upgrade would drop, as candidates, found by comparing
+/// production with `preview` as it is now.
+fn plan_internal(production: &Path, preview: &Path) -> Result<Vec<Planned>> {
+    let differences = crate::config_diff::compare(production, preview);
+    let normalize = |t: &str| crate::config_diff::normalize_roots(t, production);
+    let mut planned: Vec<Planned> = Vec::new();
+
+    for path in differences
+        .content_only_in_current
+        .iter()
+        .chain(differences.files_only_in_current.iter())
+    {
+        planned.push(content_candidate(path, false));
+    }
+    for path in &differences.files_differing {
+        planned.push(content_candidate(path, true));
+    }
+    let content_ids: Vec<String> = planned
+        .iter()
+        .filter(|p| matches!(p.payload, Payload::Content { replace: false, .. }) && p.candidate.carryable)
+        .map(|p| p.candidate.id.clone())
+        .collect();
+
+    for rel in ["php/php.ini", "mysql/bin/my.ini"] {
+        let (Some(prod), Some(new)) = (
+            read_text(&production.join(rel)),
+            read_text(&preview.join(rel)),
+        ) else {
+            continue;
+        };
+        planned.extend(ini_candidates(rel, &prod, &new, preview, &normalize));
+    }
+
+    for f in differences.files.iter().filter(|f| f.file.starts_with("apache/conf/")) {
+        let (Some(prod), Some(new)) = (
+            read_text(&production.join(&f.file)),
+            read_text(&preview.join(&f.file)),
+        ) else {
+            continue;
+        };
+        let parsed = parse_apache(&prod, &normalize).and_then(|p| Ok((p, parse_apache(&new, &normalize)?)));
+        let (prod_nodes, new_nodes) = match parsed {
+            Ok(both) => both,
+            Err(why) => {
+                planned.push(Planned {
+                    candidate: Candidate {
+                        id: format!("apache|{}|unreadable", f.file),
+                        kind: Kind::ApacheBlock,
+                        file: f.file.clone(),
+                        title: format!("{}: your settings can't be compared", f.file),
+                        detail: why.clone(),
+                        carryable: false,
+                        why_not: Some(format!(
+                            "the file's structure couldn't be read ({why}); check it by hand after the upgrade"
+                        )),
+                        requires: Vec::new(),
+                    },
+                    payload: Payload::Content {
+                        path: f.file.clone(),
+                        replace: false,
+                    },
+                });
+                continue;
+            }
+        };
+        let mut found = Vec::new();
+        diff_nodes(&prod_nodes, &new_nodes, &mut Vec::new(), &mut found);
+        for item in found {
+            let is_block = item.node.children.is_some();
+            let (problems, requires) = path_needs(&item.node, production, preview, &content_ids);
+            let identity = format!("{}|{}", item.parent.join(">"), item.node.raw.join("\n"));
+            let head_shown = item.node.head.replace("{XAMPP}", "<XAMPP>");
+            let mut detail: Vec<&str> = item.node.raw.iter().map(String::as_str).take(30).collect();
+            if item.node.raw.len() > 30 {
+                detail.push("...");
+            }
+            let why_not = (!problems.is_empty()).then(|| problems.join("; "));
+            planned.push(Planned {
+                candidate: Candidate {
+                    id: format!("apache|{}|{}", f.file, short_hash(&identity)),
+                    kind: if is_block { Kind::ApacheBlock } else { Kind::ApacheDirective },
+                    file: f.file.clone(),
+                    title: if is_block {
+                        format!("{}: {head_shown} ({} lines)", f.file, item.node.raw.len())
+                    } else {
+                        format!("{}: {head_shown}", f.file)
+                    },
+                    detail: detail.join("\n"),
+                    carryable: why_not.is_none(),
+                    why_not,
+                    requires,
+                },
+                payload: Payload::Apache {
+                    file: f.file.clone(),
+                    parent: item.parent,
+                    node: item.node,
+                },
+            });
+        }
+    }
+    planned.sort_by(|a, b| a.candidate.id.cmp(&b.candidate.id));
+    planned.dedup_by(|a, b| a.candidate.id == b.candidate.id);
+    Ok(planned)
+}
+
+pub fn plan(production: &Path, preview: &Path) -> Result<Vec<Candidate>> {
+    Ok(plan_internal(production, preview)?
+        .into_iter()
+        .map(|p| p.candidate)
+        .collect())
+}
+
+// ------------------------------------------------------------------- Apply
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Skipped {
+    pub id: String,
+    pub title: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ApplyReport {
+    pub carried: Vec<String>,
+    pub skipped: Vec<Skipped>,
+}
+
+fn apply_planned(
+    planned: &[Planned],
+    decisions: &Decisions,
+    production: &Path,
+    preview: &Path,
+) -> ApplyReport {
+    let normalize = |t: &str| crate::config_diff::normalize_roots(t, production);
+    let by_id: BTreeMap<&str, &Planned> = planned
+        .iter()
+        .map(|p| (p.candidate.id.as_str(), p))
+        .collect();
+    let mut chosen: BTreeSet<String> = decisions
+        .choices
+        .iter()
+        .filter(|(_, c)| **c == Choice::Carry)
+        .map(|(id, _)| id.clone())
+        .filter(|id| by_id.contains_key(id.as_str()))
+        .collect();
+    // What a chosen item needs comes with it, whatever was chosen for that.
+    loop {
+        let needed: Vec<String> = chosen
+            .iter()
+            .filter_map(|id| by_id.get(id.as_str()))
+            .flat_map(|p| p.candidate.requires.clone())
+            .filter(|id| !chosen.contains(id) && by_id.contains_key(id.as_str()))
+            .collect();
+        if needed.is_empty() {
+            break;
+        }
+        chosen.extend(needed);
+    }
+    let mut report = ApplyReport::default();
+    let order = |p: &Planned| match p.payload {
+        Payload::Content { .. } => 0,
+        Payload::Ini { .. } => 1,
+        Payload::Apache { .. } => 2,
+    };
+    let mut selected: Vec<&Planned> = chosen.iter().filter_map(|id| by_id.get(id.as_str()).copied()).collect();
+    selected.sort_by_key(|p| (order(p), p.candidate.id.clone()));
+    for p in selected {
+        let skip = |report: &mut ApplyReport, reason: String| {
+            report.skipped.push(Skipped {
+                id: p.candidate.id.clone(),
+                title: p.candidate.title.clone(),
+                reason,
+            })
+        };
+        if !p.candidate.carryable {
+            skip(&mut report, p.candidate.why_not.clone().unwrap_or_default());
+            continue;
+        }
+        let outcome: std::result::Result<(), String> = match &p.payload {
+            Payload::Content { path, replace } => (|| {
+                if !safe_relative(path) {
+                    return Err("the path leaves the install".to_string());
+                }
+                let rel = path.trim_end_matches('/');
+                let (src, dst) = (production.join(rel), preview.join(rel));
+                let existed = dst.exists();
+                copy_tree(&src, &dst, *replace).map_err(|e| {
+                    if !existed {
+                        let _ = if dst.is_dir() {
+                            std::fs::remove_dir_all(&dst)
+                        } else {
+                            std::fs::remove_file(&dst)
+                        };
+                    }
+                    e.to_string()
+                })
+            })(),
+            Payload::Ini { file, section, key, raw, multi } => (|| {
+                let path = preview.join(file);
+                let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+                let raw_line = for_production(std::slice::from_ref(raw), production).remove(0);
+                let value = raw_line
+                    .split_once('=')
+                    .map(|(_, v)| v.trim().trim_matches('"').to_string())
+                    .unwrap_or_default();
+                let updated = set_ini_value(&text, section, key, &raw_line, *multi, &value);
+                crate::safety_io::atomic_write(&path, updated.as_bytes()).map_err(|e| e.to_string())
+            })(),
+            Payload::Apache { file, parent, node } => (|| {
+                let path = preview.join(file);
+                let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+                let found = Found {
+                    parent: parent.clone(),
+                    node: node.clone(),
+                };
+                let updated = apply_apache(&text, &found, production, &normalize)?;
+                crate::safety_io::atomic_write(&path, updated.as_bytes()).map_err(|e| e.to_string())
+            })(),
+        };
+        match outcome {
+            Ok(()) => report.carried.push(p.candidate.id.clone()),
+            Err(reason) => skip(&mut report, reason),
+        }
+    }
+    report
+}
+
+/// Run by Assembly preview, on the freshly built preview: records what there
+/// is to decide (before anything is carried), then applies the saved choices.
+pub fn assemble(work_root: &Path, production: &Path, preview: &Path) -> Result<ApplyReport> {
+    let planned = plan_internal(production, preview)?;
+    let candidates: Vec<&Candidate> = planned.iter().map(|p| &p.candidate).collect();
+    std::fs::create_dir_all(cutover_dir(work_root))?;
+    crate::safety_io::atomic_write(
+        &cutover_dir(work_root).join(PLAN_FILE),
+        &serde_json::to_vec_pretty(&candidates)?,
+    )?;
+    let decisions = load_decisions(work_root)?;
+    let report = apply_planned(&planned, &decisions, production, preview);
+    crate::safety_io::atomic_write(
+        &cutover_dir(work_root).join(APPLIED_FILE),
+        &serde_json::to_vec_pretty(&report)?,
+    )?;
+    crate::diagnostics::record(
+        "carry_forward_applied",
+        "cutover_wizard",
+        &format!(
+            "{} candidate(s); carried {}, skipped {}",
+            planned.len(),
+            report.carried.len(),
+            report.skipped.len()
+        ),
+    );
+    Ok(report)
+}
+
+// -------------------------------------------------------------------- View
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum State {
+    /// Nothing chosen yet.
+    Undecided,
+    /// Chosen, and in the preview now.
+    Carried,
+    /// Chosen to leave.
+    Left,
+    /// Chosen to carry, but it isn't in the preview (it couldn't be carried,
+    /// or the choice hasn't been applied yet).
+    NotApplied,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Item {
+    #[serde(flatten)]
+    pub candidate: Candidate,
+    pub state: State,
+    /// Why a chosen carry didn't happen.
+    pub problem: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PlanView {
+    pub items: Vec<Item>,
+    /// Items the upgrade would still drop without the person having said so.
+    pub unsettled: usize,
+}
+
+fn saved_plan(work_root: &Path) -> Result<Vec<Candidate>> {
+    #[derive(Deserialize)]
+    struct Saved {
+        id: String,
+        kind: String,
+        file: String,
+        title: String,
+        detail: String,
+        carryable: bool,
+        why_not: Option<String>,
+        #[serde(default)]
+        requires: Vec<String>,
+    }
+    let path = cutover_dir(work_root).join(PLAN_FILE);
+    let bytes = std::fs::read(&path).map_err(|_| {
+        MigrateError::GateBlocked(
+            "the preview hasn't been built, so there is nothing to decide yet".into(),
+        )
+    })?;
+    let saved: Vec<Saved> = serde_json::from_slice(&bytes).map_err(|_| {
+        MigrateError::GateBlocked(format!("{} is damaged; build the preview again", path.display()))
+    })?;
+    Ok(saved
+        .into_iter()
+        .map(|s| Candidate {
+            kind: match s.kind.as_str() {
+                "php_setting" => Kind::PhpSetting,
+                "database_setting" => Kind::DatabaseSetting,
+                "apache_directive" => Kind::ApacheDirective,
+                "apache_block" => Kind::ApacheBlock,
+                "replaced_file" => Kind::ReplacedFile,
+                _ => Kind::Content,
+            },
+            id: s.id,
+            file: s.file,
+            title: s.title,
+            detail: s.detail,
+            carryable: s.carryable,
+            why_not: s.why_not,
+            requires: s.requires,
+        })
+        .collect())
+}
+
+fn applied_report(work_root: &Path) -> ApplyReport {
+    std::fs::read(cutover_dir(work_root).join(APPLIED_FILE))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+/// What to show: every candidate found when the preview was built, and where
+/// each stands now.
+pub fn view(work_root: &Path, production: &Path, preview: &Path) -> Result<PlanView> {
+    let all = saved_plan(work_root)?;
+    let decisions = load_decisions(work_root)?;
+    let remaining: BTreeSet<String> = plan(production, preview)?.into_iter().map(|c| c.id).collect();
+    let applied = applied_report(work_root);
+    let mut unsettled = 0;
+    let items = all
+        .into_iter()
+        .map(|candidate| {
+            let choice = decisions.choices.get(&candidate.id).copied();
+            let still_there = remaining.contains(&candidate.id);
+            let (state, problem) = match (choice, still_there) {
+                (Some(Choice::Leave), _) => (State::Left, None),
+                (Some(Choice::Carry), false) => (State::Carried, None),
+                (Some(Choice::Carry), true) => (
+                    State::NotApplied,
+                    applied
+                        .skipped
+                        .iter()
+                        .find(|s| s.id == candidate.id)
+                        .map(|s| s.reason.clone()),
+                ),
+                (None, false) => (State::Carried, None),
+                (None, true) => (State::Undecided, None),
+            };
+            if matches!(state, State::Undecided | State::NotApplied) {
+                unsettled += 1;
+            }
+            Item {
+                candidate,
+                state,
+                problem,
+            }
+        })
+        .collect();
+    Ok(PlanView { items, unsettled })
+}
+
+/// The candidates the upgrade would still drop that nobody has said "leave"
+/// to: what keeps the automatic upgrade from starting.
+pub fn unsettled(work_root: &Path, production: &Path, preview: &Path) -> Result<Vec<Candidate>> {
+    let decisions = load_decisions(work_root)?;
+    Ok(plan(production, preview)?
+        .into_iter()
+        .filter(|c| decisions.choices.get(&c.id) != Some(&Choice::Leave))
+        .collect())
+}
+
+/// Saves `choices` (ids not in the last plan are dropped, a "carry" for
+/// something that can't be carried is refused) and rebuilds the preview with
+/// them, so the next view shows the result.
+pub fn apply_choices(work_root: &Path, choices: BTreeMap<String, Choice>) -> Result<PlanView> {
+    let mut session = crate::cutover_wizard::ensure_session(work_root)?;
+    if session.promote_live_completed {
+        return Err(MigrateError::GateBlocked(
+            "the new install has been swapped in, so the choices can't change now; the preview they apply to is spent"
+                .into(),
+        ));
+    }
+    let known = saved_plan(work_root)?;
+    let mut kept = BTreeMap::new();
+    for (id, choice) in choices {
+        let Some(candidate) = known.iter().find(|c| c.id == id) else {
+            continue;
+        };
+        if choice == Choice::Carry && !candidate.carryable {
+            return Err(MigrateError::GateBlocked(format!(
+                "\"{}\" can't be carried: {}. Nothing was changed",
+                candidate.title,
+                candidate.why_not.clone().unwrap_or_default()
+            )));
+        }
+        kept.insert(id, choice);
+    }
+    save_decisions(
+        work_root,
+        &Decisions {
+            choices: kept,
+            saved_at: Some(Utc::now()),
+        },
+    )?;
+    let ctx = crate::cutover_wizard::WizardContext {
+        allow_production_writes: false,
+        allow_production_reads: false,
+        authorization: None,
+        db_password: None,
+    };
+    crate::cutover_wizard::run_step_locked(
+        &mut session,
+        crate::cutover_wizard::WizardStepId::AssemblyPreview,
+        &ctx,
+    )?;
+    let preview = work_root
+        .join("cutover-wizard")
+        .join("promotion-preview")
+        .join(&session.staged_version);
+    view(work_root, &session.production_root, &preview)
+}
+
+/// The view for the saved session, for the screens.
+pub fn current_view(work_root: &Path) -> Result<PlanView> {
+    let session = crate::cutover_wizard::ensure_session(work_root)?;
+    let preview = work_root
+        .join("cutover-wizard")
+        .join("promotion-preview")
+        .join(&session.staged_version);
+    if !preview.is_dir() {
+        return Err(MigrateError::GateBlocked(
+            "the preview hasn't been built, so there is nothing to decide yet".into(),
+        ));
+    }
+    view(work_root, &session.production_root, &preview)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("xampp-carry-{tag}-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn write(root: &Path, rel: &str, text: &str, crlf: bool) {
+        let path = root.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let text = if crlf { text.replace('\n', "\r\n") } else { text.to_string() };
+        std::fs::write(path, text).unwrap();
+    }
+
+    /// The differences found on the VM, in miniature: production has what the
+    /// new vendor tree lacks (enabled extensions, a charset, an `Alias` for a
+    /// site, a custom HTTPS virtual host with its certificate, `php7/`).
+    fn fixture(crlf: bool) -> (PathBuf, PathBuf, PathBuf) {
+        let base = temp("tree");
+        let (prod, preview) = (base.join("prod"), base.join("preview"));
+        let p = prod.to_string_lossy().replace('\\', "/");
+
+        write(&prod, "php/php.ini", "[PHP]\nextension=curl\nextension=gd\nextension=intl\nextension=sqlite3\nextension=zip\nmemory_limit=128M\n[mail function]\nmail.mixed_lf_and_crlf=Off\n", crlf);
+        write(&preview, "php/php.ini", "[PHP]\nextension=curl\n;extension=gd\n;extension=intl\n;extension=sqlite3\n;extension=zip\nmemory_limit=128M\n[mail function]\n;mail.add_x_header=Off\n[mysqli]\nmysqli.reconnect=Off\n", crlf);
+        for dll in ["curl", "gd", "intl", "sqlite3", "zip"] {
+            write(&preview, &format!("php/ext/php_{dll}.dll"), "dll", false);
+        }
+
+        write(&prod, "mysql/bin/my.ini", "[client]\nport=3306\ndefault-character-set=utf8mb4\n[mysqld]\nport=3306\ncharacter-set-server=utf8mb4\ncollation-server=utf8mb4_general_ci\nquery_cache_size=16M\n", crlf);
+        write(&preview, "mysql/bin/my.ini", "[client]\nport=3306\n[mysqld]\nport=3306\n[mysqldump]\nquick\n", crlf);
+
+        write(&prod, "apache/conf/httpd.conf", "Listen 80\nLoadModule rewrite_module modules/mod_rewrite.so\nLoadModule version_module modules/mod_version.so\nInclude conf/extra/httpd-multilang-errordoc.conf\n", crlf);
+        write(&preview, "apache/conf/httpd.conf", "Listen 80\nLoadModule rewrite_module modules/mod_rewrite.so\n#LoadModule version_module modules/mod_version.so\n#Include conf/extra/httpd-multilang-errordoc.conf\n", crlf);
+        write(&preview, "apache/modules/mod_version.so", "so", false);
+        write(&prod, "apache/conf/extra/httpd-multilang-errordoc.conf", "# errordocs\n", false);
+        write(&preview, "apache/conf/extra/httpd-multilang-errordoc.conf", "# errordocs\n", false);
+
+        let xampp_conf = |alias: bool| {
+            let mut t = String::from("Alias /phpmyadmin \"{P}/phpMyAdmin/\"\n<Directory \"{P}/phpMyAdmin\">\n    AllowOverride AuthConfig\n</Directory>\n");
+            if alias {
+                t.push_str("Alias /amm \"{P}/htdocs/intopia/amm/public_html/\"\n<Directory \"{P}/htdocs/intopia/amm/public_html\">\n    AllowOverride All\n    Require all granted\n</Directory>\n");
+            }
+            t.replace("{P}", &p)
+        };
+        write(&prod, "apache/conf/extra/httpd-xampp.conf", &xampp_conf(true), crlf);
+        write(&preview, "apache/conf/extra/httpd-xampp.conf", &xampp_conf(false), crlf);
+        write(&prod, "htdocs/intopia/amm/public_html/index.php", "<?php", false);
+
+        let ssl = |custom: bool, stock_cache: bool| {
+            let cache = if stock_cache {
+                "SSLSessionCache \"shmcb:/xampp/apache/logs/ssl_scache(512000)\"".to_string()
+            } else {
+                format!("SSLSessionCache \"shmcb:{p}/apache/logs/ssl_scache(512000)\"")
+            };
+            let mut t = format!("Listen 443\n{cache}\n<VirtualHost _default_:443>\n    DocumentRoot \"{p}/htdocs\"\n    SSLEngine on\n    SSLCertificateFile \"conf/ssl.crt/server.crt\"\n</VirtualHost>\n");
+            if custom {
+                t.push_str("<VirtualHost *:443>\n    ServerName localhost\n    ServerAlias *.localost\n    SSLEngine on\n    SSLCertificateFile \"ssl/localhost/server.crt\"\n    SSLCertificateKeyFile \"ssl/localhost/server.key\"\n</VirtualHost>\n");
+            }
+            t
+        };
+        write(&prod, "apache/conf/extra/httpd-ssl.conf", &ssl(true, false), crlf);
+        write(&preview, "apache/conf/extra/httpd-ssl.conf", &ssl(false, true), crlf);
+        write(&prod, "apache/ssl/cert.conf", "[req]\n", false);
+        write(&prod, "apache/ssl/localhost/server.crt", "CERT", false);
+        write(&prod, "apache/ssl/localhost/server.key", "KEY", false);
+
+        write(&prod, "php7/php.exe", "old php", false);
+        write(&prod, "tenon-bulk.zip", "zip bytes", false);
+        (base, prod, preview)
+    }
+
+    fn by_title<'a>(plan: &'a [Candidate], needle: &str) -> &'a Candidate {
+        plan.iter()
+            .find(|c| c.title.contains(needle))
+            .unwrap_or_else(|| panic!("no candidate with {needle:?}: {:#?}", plan.iter().map(|c| &c.title).collect::<Vec<_>>()))
+    }
+
+    fn carry_all(plan: &[Candidate]) -> Decisions {
+        Decisions {
+            choices: plan
+                .iter()
+                .filter(|c| c.carryable)
+                .map(|c| (c.id.clone(), Choice::Carry))
+                .collect(),
+            saved_at: None,
+        }
+    }
+
+    #[test]
+    fn what_the_upgrade_would_drop_is_listed_with_what_carrying_each_needs() {
+        let (base, prod, preview) = fixture(false);
+        let plan = plan(&prod, &preview).unwrap();
+
+        // Files and folders.
+        for path in ["php7/", "tenon-bulk.zip", "apache/ssl/cert.conf", "apache/ssl/localhost/server.crt", "apache/ssl/localhost/server.key"] {
+            let c = plan.iter().find(|c| c.id == format!("content|{path}")).unwrap_or_else(|| panic!("{path}"));
+            assert!(c.carryable && c.kind == Kind::Content, "{path}");
+        }
+        // The settings.
+        assert!(by_title(&plan, "Enable PHP extension gd").carryable);
+        assert!(by_title(&plan, "Enable PHP extension zip").carryable);
+        assert!(by_title(&plan, "mail.mixed_lf_and_crlf").carryable);
+        assert!(by_title(&plan, "default_character_set = utf8mb4").carryable);
+        assert!(by_title(&plan, "character_set_server = utf8mb4").carryable);
+        let query_cache = by_title(&plan, "query_cache_size");
+        assert!(!query_cache.carryable, "an option that may not exist in the new MariaDB");
+        assert!(query_cache.why_not.as_deref().unwrap().contains("stops it starting"));
+        // Apache: the site's alias and its directory block, the module and the include.
+        assert!(by_title(&plan, "Alias /amm").carryable);
+        assert!(by_title(&plan, "<Directory \"<XAMPP>/htdocs/intopia/amm/public_html\">").carryable);
+        assert!(by_title(&plan, "LoadModule version_module").carryable);
+        assert!(by_title(&plan, "Include conf/extra/httpd-multilang-errordoc.conf").carryable);
+        // The HTTPS virtual host brings its certificate files with it.
+        let vhost = by_title(&plan, "<VirtualHost *:443>");
+        assert!(vhost.carryable && vhost.kind == Kind::ApacheBlock, "{vhost:?}");
+        assert_eq!(
+            vhost.requires,
+            ["content|apache/ssl/localhost/server.crt", "content|apache/ssl/localhost/server.key"]
+        );
+        // The same cache path spelled two ways is not a difference.
+        assert!(plan.iter().all(|c| !c.title.contains("SSLSessionCache")), "{:#?}", plan.iter().map(|c| &c.title).collect::<Vec<_>>());
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn carrying_everything_puts_it_in_the_preview_and_leaves_production_alone() {
+        for crlf in [false, true] {
+            let (base, prod, preview) = fixture(crlf);
+            let production_before = crate::config_diff::production_fingerprint(&prod).unwrap();
+            let planned = plan_internal(&prod, &preview).unwrap();
+            let candidates: Vec<Candidate> = planned.iter().map(|p| p.candidate.clone()).collect();
+            let report = apply_planned(&planned, &carry_all(&candidates), &prod, &preview);
+            assert!(report.skipped.is_empty(), "{:?}", report.skipped);
+
+            let read = |rel: &str| std::fs::read_to_string(preview.join(rel)).unwrap();
+            let eol = if crlf { "\r\n" } else { "\n" };
+            // php.ini: the commented extensions are switched on where they were, once.
+            let ini = read("php/php.ini");
+            for ext in ["gd", "intl", "sqlite3", "zip"] {
+                assert_eq!(ini.matches(&format!("\nextension={ext}")).count(), 1, "{ext}: {ini}");
+                assert!(!ini.contains(&format!(";extension={ext}")), "{ext}: {ini}");
+            }
+            assert!(ini.contains("mail.mixed_lf_and_crlf=Off"), "{ini}");
+            assert!(!ini.replace("\r\n", "").contains('\n') || !crlf, "line endings kept");
+            // my.ini: each option in its own group.
+            let my = read("mysql/bin/my.ini");
+            let client = my.split("[mysqld]").next().unwrap();
+            assert!(client.contains("default-character-set=utf8mb4"), "{my}");
+            let mysqld = my.split("[mysqld]").nth(1).unwrap().split("[mysqldump]").next().unwrap();
+            assert!(mysqld.contains("character-set-server=utf8mb4") && mysqld.contains("collation-server=utf8mb4_general_ci"), "{my}");
+            assert!(!my.contains("query_cache_size"), "the unchecked option is not carried");
+            // httpd.conf: switched on in place, no second copy.
+            let httpd = read("apache/conf/httpd.conf");
+            assert!(httpd.contains(&format!("{eol}LoadModule version_module modules/mod_version.so")), "{httpd}");
+            assert_eq!(httpd.matches("version_module").count(), 1, "{httpd}");
+            assert_eq!(httpd.matches("httpd-multilang-errordoc.conf").count(), 1, "{httpd}");
+            assert!(!httpd.contains("#Include conf/extra/httpd-multilang"), "{httpd}");
+            // httpd-xampp.conf: the alias and the directory block, once each.
+            let xampp = read("apache/conf/extra/httpd-xampp.conf");
+            assert_eq!(xampp.matches("Alias /amm").count(), 1, "{xampp}");
+            assert_eq!(xampp.matches("htdocs/intopia/amm/public_html\">").count(), 1, "{xampp}");
+            assert!(xampp.contains(CARRIED_NOTE), "{xampp}");
+            // httpd-ssl.conf: the custom host, and the files it names are there.
+            let ssl = read("apache/conf/extra/httpd-ssl.conf");
+            assert_eq!(ssl.matches("<VirtualHost *:443>").count(), 1, "{ssl}");
+            assert_eq!(ssl.matches("Listen 443").count(), 1, "no duplicate Listen: {ssl}");
+            assert_eq!(read("apache/ssl/localhost/server.crt"), "CERT");
+            assert_eq!(read("apache/ssl/localhost/server.key"), "KEY");
+            assert_eq!(read("php7/php.exe"), "old php");
+            assert_eq!(read("tenon-bulk.zip"), "zip bytes");
+            // Nothing is left to decide, and production is byte for byte as it was.
+            let remaining: Vec<String> = plan(&prod, &preview).unwrap().into_iter().map(|c| c.title).collect();
+            assert_eq!(remaining, ["MariaDB setting: [mysqld] query_cache_size = 16M"], "{remaining:?}");
+            assert_eq!(crate::config_diff::production_fingerprint(&prod).unwrap(), production_before);
+            std::fs::remove_dir_all(base).unwrap();
+        }
+    }
+
+    #[test]
+    fn choosing_a_virtual_host_carries_its_certificate_files_with_it() {
+        let (base, prod, preview) = fixture(false);
+        let planned = plan_internal(&prod, &preview).unwrap();
+        let vhost = planned.iter().find(|p| p.candidate.title.contains("<VirtualHost *:443>")).unwrap();
+        let mut decisions = Decisions::default();
+        decisions.choices.insert(vhost.candidate.id.clone(), Choice::Carry);
+        // The certificate files themselves were left, yet are carried along.
+        decisions.choices.insert("content|apache/ssl/localhost/server.crt".into(), Choice::Leave);
+        let report = apply_planned(&planned, &decisions, &prod, &preview);
+        assert!(report.skipped.is_empty(), "{:?}", report.skipped);
+        assert!(preview.join("apache/ssl/localhost/server.crt").is_file());
+        assert!(preview.join("apache/ssl/localhost/server.key").is_file());
+        assert!(!preview.join("php7").exists(), "only what was chosen");
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn what_cannot_be_carried_is_refused_and_nothing_is_half_applied() {
+        let (base, prod, preview) = fixture(false);
+        // An extension DLL from the old PHP, an old LoadFile, a missing DLL.
+        write(&prod, "php/ext/php_old.dll", "old build", false);
+        write(&prod, "apache/conf/extra/httpd-xampp.conf", &format!("{}\nLoadFile \"{}/php/libeay32.dll\"\n", std::fs::read_to_string(prod.join("apache/conf/extra/httpd-xampp.conf")).unwrap(), prod.to_string_lossy().replace('\\', "/")), false);
+        let current = std::fs::read_to_string(prod.join("php/php.ini")).unwrap();
+        std::fs::write(prod.join("php/php.ini"), format!("{current}extension=mysterious\n")).unwrap();
+        let plan = plan(&prod, &preview).unwrap();
+        let dll = by_title(&plan, "php/ext/php_old.dll");
+        assert!(!dll.carryable && dll.why_not.as_deref().unwrap().contains("old version"));
+        let load_file = by_title(&plan, "LoadFile");
+        assert!(!load_file.carryable && load_file.why_not.as_deref().unwrap().contains("libeay32.dll"), "{load_file:?}");
+        let mystery = by_title(&plan, "Enable PHP extension mysterious");
+        assert!(!mystery.carryable && mystery.why_not.as_deref().unwrap().contains("php_mysterious.dll"));
+
+        // Asking for them anyway is skipped with the reason, never applied.
+        let planned = plan_internal(&prod, &preview).unwrap();
+        let mut decisions = Decisions::default();
+        for c in [dll, load_file, mystery] {
+            decisions.choices.insert(c.id.clone(), Choice::Carry);
+        }
+        let report = apply_planned(&planned, &decisions, &prod, &preview);
+        assert!(report.carried.is_empty() && report.skipped.len() == 3, "{report:?}");
+        assert!(!preview.join("php/ext/php_old.dll").exists());
+        assert!(!std::fs::read_to_string(preview.join("php/php.ini")).unwrap().contains("mysterious"));
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn a_link_is_never_copied_into_the_preview() {
+        let (base, prod, preview) = fixture(false);
+        let target = base.join("elsewhere");
+        std::fs::create_dir_all(&target).unwrap();
+        write(&target, "secret.txt", "private", false);
+        // A junction inside a folder that would be carried.
+        let status = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(prod.join("php7").join("linked"))
+            .arg(&target)
+            .output();
+        if status.is_ok_and(|o| o.status.success()) {
+            let planned = plan_internal(&prod, &preview).unwrap();
+            let mut decisions = Decisions::default();
+            decisions.choices.insert("content|php7/".into(), Choice::Carry);
+            let report = apply_planned(&planned, &decisions, &prod, &preview);
+            assert!(report.carried.is_empty(), "{report:?}");
+            assert!(report.skipped[0].reason.contains("link"), "{report:?}");
+            assert!(!preview.join("php7").exists(), "the partial copy is removed");
+            assert!(!preview.join("php7/linked/secret.txt").exists());
+            let _ = std::process::Command::new("cmd")
+                .args(["/C", "rmdir"])
+                .arg(prod.join("php7").join("linked"))
+                .output();
+        }
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn leaving_an_item_settles_it_and_undecided_ones_stay_unsettled() {
+        let (base, prod, preview) = fixture(false);
+        let work = base.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let all = plan(&prod, &preview).unwrap();
+        assert_eq!(unsettled(&work, &prod, &preview).unwrap().len(), all.len());
+        let mut decisions = Decisions::default();
+        for c in &all {
+            decisions.choices.insert(c.id.clone(), Choice::Leave);
+        }
+        save_decisions(&work, &decisions).unwrap();
+        assert!(unsettled(&work, &prod, &preview).unwrap().is_empty());
+        // One more thing appears in production later: it is undecided.
+        write(&prod, "another-folder/file.txt", "x", false);
+        let left = unsettled(&work, &prod, &preview).unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].id, "content|another-folder/");
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn saved_choices_round_trip_and_a_damaged_file_is_never_read_as_no_choices() {
+        let work = temp("decisions");
+        assert!(load_decisions(&work).unwrap().choices.is_empty());
+        let mut decisions = Decisions::default();
+        decisions.choices.insert("content|php7/".into(), Choice::Carry);
+        decisions.choices.insert("content|tenon-bulk.zip".into(), Choice::Leave);
+        save_decisions(&work, &decisions).unwrap();
+        let loaded = load_decisions(&work).unwrap();
+        assert_eq!(loaded.choices, decisions.choices);
+        std::fs::write(decisions_path(&work), "{ truncated").unwrap();
+        let refused = load_decisions(&work).unwrap_err().to_string();
+        assert!(refused.contains("is damaged"), "{refused}");
+        std::fs::remove_dir_all(work).unwrap();
+    }
+
+    #[test]
+    fn apache_files_are_read_by_construct_not_by_line() {
+        let plain = |t: &str| t.to_string();
+        let nodes = parse_apache(
+            "Listen 80\n# comment\n<VirtualHost *:80>\n  ServerName a.test\n  <Directory \"/x\">\n    Require all granted\n  </Directory>\n</VirtualHost>\nAlias /a \\\n  \"/b\"\n",
+            &plain,
+        )
+        .unwrap();
+        assert_eq!(nodes.len(), 3);
+        assert_eq!(nodes[1].head, "<VirtualHost *:80>");
+        assert_eq!(nodes[1].children.as_ref().unwrap().len(), 2);
+        assert_eq!(nodes[2].head, "Alias /a \"/b\"", "a continued line is one directive");
+        assert_eq!((nodes[2].start, nodes[2].end), (8, 9));
+        assert!(parse_apache("<IfModule x>\nListen 80\n", &plain).is_err());
+        assert!(parse_apache("</IfModule>\n", &plain).is_err());
+
+        // A block both files have is compared inside, so a carried line
+        // lands in the new file's own block and nothing is duplicated.
+        let new = parse_apache("<Directory \"/x\">\n  Options None\n</Directory>\n", &plain).unwrap();
+        let old = parse_apache("<Directory \"/x\">\n  Options None\n  AllowOverride All\n</Directory>\n", &plain).unwrap();
+        let mut found = Vec::new();
+        diff_nodes(&old, &new, &mut Vec::new(), &mut found);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].parent, ["<Directory \"/x\">"]);
+        assert_eq!(found[0].node.head, "AllowOverride All");
+        let merged = apply_apache(
+            "<Directory \"/x\">\n  Options None\n</Directory>\n",
+            &found[0],
+            Path::new("C:/xampp"),
+            &plain,
+        )
+        .unwrap();
+        assert_eq!(merged.matches("<Directory").count(), 1, "{merged}");
+        assert!(merged.find("AllowOverride All").unwrap() < merged.find("</Directory>").unwrap(), "{merged}");
+    }
+
+    #[test]
+    fn ini_settings_are_merged_into_their_own_section() {
+        // A commented extension is switched on in place.
+        let text = "[PHP]\nextension=curl\n;extension=gd\n\n[Date]\n";
+        let out = set_ini_value(text, "php", "extension", "extension=gd", true, "gd");
+        assert_eq!(out, "[PHP]\nextension=curl\nextension=gd\n\n[Date]\n");
+        // One that isn't there goes after the last of its kind.
+        let out = set_ini_value("[PHP]\nextension=curl\nextension=zip\nx=1\n", "php", "extension", "extension=intl", true, "intl");
+        assert_eq!(out, "[PHP]\nextension=curl\nextension=zip\nextension=intl\nx=1\n");
+        // Already on: untouched.
+        let same = "[PHP]\nextension=php_gd.dll\n";
+        assert_eq!(set_ini_value(same, "php", "extension", "extension=gd", true, "gd"), same);
+        // A single value replaces the active one; a missing section is added.
+        assert_eq!(
+            set_ini_value("[PHP]\nmemory_limit=128M\n", "php", "memory_limit", "memory_limit=512M", false, "512M"),
+            "[PHP]\nmemory_limit=512M\n"
+        );
+        assert_eq!(
+            set_ini_value("[PHP]\nx=1\n", "mail function", "mail.log", "mail.log=\"c:/m.log\"", false, "c:/m.log"),
+            "[PHP]\nx=1\n\n[mail function]\nmail.log=\"c:/m.log\"\n"
+        );
+        // CRLF stays CRLF.
+        let crlf = set_ini_value("[client]\r\nport=3306\r\n", "client", "default_character_set", "default-character-set=utf8mb4", false, "utf8mb4");
+        assert_eq!(crlf, "[client]\r\nport=3306\r\ndefault-character-set=utf8mb4\r\n");
+    }
+
+    #[test]
+    fn choosing_and_rebuilding_walks_every_item_from_undecided_to_settled() {
+        let (base, prod, preview) = fixture(false);
+        let work = base.join("work");
+        // The preview as the vendor tree leaves it, kept to rebuild from.
+        let pristine = base.join("pristine");
+        copy_tree(&preview, &pristine, true).unwrap();
+        // First build: nothing chosen, everything is waiting for a decision.
+        let first = assemble(&work, &prod, &preview).unwrap();
+        assert!(first.carried.is_empty());
+        let before = view(&work, &prod, &preview).unwrap();
+        assert!(before.unsettled > 10 && before.items.iter().all(|i| i.state == State::Undecided));
+
+        // Carry what can be carried, leave the rest, then rebuild the preview
+        // from scratch (as Assembly preview does) with those choices.
+        let mut decisions = Decisions::default();
+        for item in &before.items {
+            let choice = if item.candidate.carryable { Choice::Carry } else { Choice::Leave };
+            decisions.choices.insert(item.candidate.id.clone(), choice);
+        }
+        save_decisions(&work, &decisions).unwrap();
+        // Assembly preview copies the staged tree over the preview afresh.
+        std::fs::remove_dir_all(&preview).unwrap();
+        copy_tree(&pristine, &preview, true).unwrap();
+        let report = assemble(&work, &prod, &preview).unwrap();
+        assert!(report.skipped.is_empty(), "{:?}", report.skipped);
+        let after = view(&work, &prod, &preview).unwrap();
+        assert_eq!(after.unsettled, 0, "{:#?}", after.items.iter().filter(|i| matches!(i.state, State::Undecided | State::NotApplied)).map(|i| &i.candidate.title).collect::<Vec<_>>());
+        assert!(after.items.iter().any(|i| i.state == State::Carried));
+        let left: Vec<&str> = after.items.iter().filter(|i| i.state == State::Left).map(|i| i.candidate.title.as_str()).collect();
+        assert_eq!(left, ["MariaDB setting: [mysqld] query_cache_size = 16M"]);
+        assert!(unsettled(&work, &prod, &preview).unwrap().iter().all(|c| c.title.contains("query_cache_size")));
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn choices_cannot_change_once_the_new_install_is_swapped_in() {
+        let base = temp("spent");
+        let (work, prod) = (base.join("work"), base.join("prod"));
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::create_dir_all(&prod).unwrap();
+        let mut session = crate::cutover_wizard::start_session(
+            work.clone(),
+            prod,
+            "9.9.9".into(),
+            base.join("old"),
+            false,
+        )
+        .unwrap();
+        session.promote_live_completed = true;
+        crate::cutover_wizard::save_session(&mut session).unwrap();
+        let refused = apply_choices(&work, BTreeMap::new()).unwrap_err().to_string();
+        assert!(refused.contains("swapped in") && refused.contains("can't change"), "{refused}");
+        assert!(!decisions_path(&work).exists(), "nothing was saved");
+        std::fs::remove_dir_all(base).unwrap();
+    }
+}
+

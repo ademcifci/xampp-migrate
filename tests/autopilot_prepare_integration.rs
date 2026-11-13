@@ -198,6 +198,7 @@ fn fixture(tag: &str) -> Fixture {
         keep_test_stack_running: false,
         rollback_on_http_regression: true,
         extra_health_urls: vec![],
+        accept_weak_baseline: false,
     };
     Fixture { root, inputs }
 }

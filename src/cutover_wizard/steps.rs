@@ -594,6 +594,11 @@ fn run_assembly_preview(session: &CutoverWizardSession) -> Result<StepRunReport>
         &session.production_root,
         &preview,
     )?);
+    // What the person chose to carry forward (settings, files, folders the
+    // new install wouldn't otherwise have); the choices are made on the
+    // review page and applied every time the preview is built.
+    let carry = crate::carry_forward::assemble(&session.work_root, &session.production_root, &preview)?;
+    carried_over.extend(carry.carried.iter().map(|id| format!("chosen: {id}")));
     let profile = load_profile(&session.work_root)?;
     let overlay_log = apply_htdocs_overlay(&session.work_root, &preview)?;
     ensure_production_configs(&preview, &session.work_root)?;
@@ -629,6 +634,7 @@ fn run_assembly_preview(session: &CutoverWizardSession) -> Result<StepRunReport>
         "preview_dir": preview,
         "production_configs_written": production_configs,
         "carried_over_from_production": carried_over,
+        "carry_choices_not_applied": carry.skipped,
         "config_differences": differences_path,
         "assembly_profile": profile,
         "htdocs_overlay_log": overlay_log,
@@ -2539,8 +2545,8 @@ fn weak_baseline_blocker(session: &CutoverWizardSession) -> Option<String> {
                 "MariaDB was not responding when the health baseline was captured, so the check after the swap \
                  can't show whether it comes back. Fix the database (or its port or address) and capture the \
                  baseline again, or acknowledge this (GUI: Accept weak baseline, or cutover wizard \
-                 acknowledge-weak-baseline) if MariaDB is up but listens where the probe can't reach it; the \
-                 automatic upgrade can't acknowledge, so use Advanced mode"
+                 acknowledge-weak-baseline; in the automatic upgrade, \"If my sites can't be checked \
+                 automatically\" on the upgrade page) if MariaDB is up but listens where the probe can't reach it"
                     .into(),
             );
         }
@@ -2556,8 +2562,8 @@ fn weak_baseline_blocker(session: &CutoverWizardSession) -> Option<String> {
     if !session.weak_baseline_acknowledged {
         return Some(
             "the health baseline had no working site URLs; acknowledge the weak baseline (GUI: Accept weak \
-             baseline, or cutover wizard acknowledge-weak-baseline; the automatic upgrade can't, so add site URLs \
-             that answer, or use Advanced mode) — post-cutover checks require every URL in health-probes.json to \
+             baseline, or cutover wizard acknowledge-weak-baseline; in the automatic upgrade, list the \
+             addresses under \"If my sites can't be checked automatically\" on the upgrade page and tick the box) — post-cutover checks require every URL in health-probes.json to \
              answer 2xx/3xx"
                 .into(),
         );
@@ -4053,7 +4059,7 @@ mod tests {
         session.health_baseline_db_ok = false;
         let refused = weak_baseline_blocker(&session).unwrap();
         assert!(
-            refused.contains("MariaDB was not responding") && refused.contains("Advanced mode"),
+            refused.contains("MariaDB was not responding") && refused.contains("can't be checked automatically"),
             "{refused}"
         );
         session.weak_baseline_acknowledged = true;
