@@ -1,26 +1,28 @@
 {
-    "version":  "1.0.4",
-    "generated_utc":  "2026-11-12T09:45:02.8472801Z",
+    "version":  "1.0.5",
+    "commit":  "9bb04c29c24f6aa67601c5b39835289e76cc4251",
+    "dirty":  false,
+    "generated_utc":  "2026-11-13T11:38:12.3384629Z",
     "artifacts":  [
                       {
-                          "name":  "xampp-toolbox-gui-1.0.4.exe",
-                          "sha256":  "799D937F9A8BFB00A430BCEF6153555CF5B20B5681FEC96A28F74BD506EEEFF4",
-                          "size_bytes":  18669056
+                          "name":  "xampp-toolbox-gui-1.0.5.exe",
+                          "sha256":  "F308A84F5D413F81FB25BCFECBF1C3E3031CE9BEED5ABCCDB8C9F115E7A398CA",
+                          "size_bytes":  19070464
                       },
                       {
-                          "name":  "XAMPP Toolbox_1.0.4_x64_en-US.msi",
-                          "sha256":  "304E7568B7748C9C439F556C9E8CC4D325508667AC464D7A58289B31F3FE4049",
-                          "size_bytes":  7077888
+                          "name":  "XAMPP Toolbox_1.0.5_x64_en-US.msi",
+                          "sha256":  "430762A7B54EDB7B0D23CC3E9AC861B4A9B90BE88E913873C673320CF471256F",
+                          "size_bytes":  7229440
                       },
                       {
-                          "name":  "XAMPP Toolbox_1.0.4_x64-setup.exe",
-                          "sha256":  "9135B49326FB2B8504F06BEB766E2D89BB86CC9ED8BDDAEEBF497C0332368496",
-                          "size_bytes":  4975361
+                          "name":  "XAMPP Toolbox_1.0.5_x64-setup.exe",
+                          "sha256":  "9EF9BF1266C8F44E06E2DD8AE05EBCC5EB766BE87F7FF52D99D4349A94EB9600",
+                          "size_bytes":  5073462
                       },
                       {
-                          "name":  "xampp-toolbox-1.0.4.exe",
-                          "sha256":  "E1F1049F5615249FD4106349995F828E164BEB952DFE6C5F21D77FB9D64932FE",
-                          "size_bytes":  9476096
+                          "name":  "xampp-toolbox-1.0.5.exe",
+                          "sha256":  "13DF5245B5E13A3E60F7C170F614DAB9180B2D581C422CA5E3EEC87245706F6E",
+                          "size_bytes":  9686016
                       }
                   ]
 }
