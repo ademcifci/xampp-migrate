@@ -1231,6 +1231,10 @@ pub struct PlanView {
     /// The preview exists but was built by a version without decisions, so
     /// there is no list yet: rebuilding it (Assembly preview) makes one.
     pub needs_rebuild: bool,
+    /// Worse: the staged tree itself was made by an older version (no
+    /// completion marker), so the new install can't be rebuilt from it. The
+    /// preparation has to be run again ("Start over").
+    pub needs_restart: bool,
 }
 
 fn saved_plan(work_root: &Path) -> Result<Vec<Candidate>> {
@@ -1327,6 +1331,7 @@ pub fn view(work_root: &Path, production: &Path, preview: &Path) -> Result<PlanV
         items,
         unsettled,
         needs_rebuild: false,
+        needs_restart: false,
     })
 }
 
@@ -1441,10 +1446,19 @@ pub fn current_view(work_root: &Path) -> Result<PlanView> {
         ));
     }
     if !cutover_dir(work_root).join(PLAN_FILE).is_file() {
+        // Rebuilding assembles the new install from the staged tree, which
+        // must be a finished stage; one from an older version isn't, and
+        // offering a rebuild that is refused would be a dead end.
+        let staged = work_root
+            .join("staged")
+            .join(format!("xampp-{}", session.staged_version))
+            .join("xampp");
+        let stage_ok = crate::stage::stage_is_complete(&staged);
         return Ok(PlanView {
             items: Vec::new(),
             unsettled: 0,
-            needs_rebuild: true,
+            needs_rebuild: stage_ok,
+            needs_restart: !stage_ok,
         });
     }
     view(work_root, &session.production_root, &preview)
@@ -1884,8 +1898,23 @@ mod tests {
         let preview = work.join("cutover-wizard").join("promotion-preview").join("9.9.9");
         std::fs::create_dir_all(&preview).unwrap();
 
+        // A staged tree from before completion markers: it can't be rebuilt
+        // from, so the answer is "start over", not a rebuild that is refused.
         let shown = current_view(&work).unwrap();
-        assert!(shown.needs_rebuild && shown.items.is_empty() && shown.unsettled == 0);
+        assert!(shown.needs_restart && !shown.needs_rebuild && shown.items.is_empty());
+
+        // A finished stage: rebuild is offered.
+        let stage = work.join("staged").join("xampp-9.9.9");
+        std::fs::create_dir_all(stage.join("xampp").join("php")).unwrap();
+        std::fs::write(stage.join("xampp").join("php").join("php.exe"), "php").unwrap();
+        std::fs::write(
+            stage.join(crate::stage::STAGE_MARKER),
+            r#"{"version":"9.9.9","archive_sha256":"00","entries":1,"completed_at":"2026-11-13T00:00:00Z"}"#,
+        )
+        .unwrap();
+        let shown = current_view(&work).unwrap();
+        assert!(shown.needs_rebuild && !shown.needs_restart && shown.items.is_empty());
+        assert_eq!(shown.unsettled, 0);
 
         // The rebuild itself needs a staged tree this test doesn't have; what
         // matters is that the missing list isn't what stops it.

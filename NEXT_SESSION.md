@@ -1,6 +1,10 @@
 # Pick-up notes: PHP-only update, Local HTTPS, Local domains
 
-## Pickup 2026-11-13 (latest): 1.0.6, rebuild offer for a preview from an older version
+## Pickup 2026-11-13 (latest): 1.0.7, a run prepared by 1.0.4 can't be rebuilt, so say "start over"
+
+On the VM the 1.0.6 "Rebuild the new install" button failed: Assembly preview refused the staged tree because it has no `stage-complete.json` (that marker arrived in 1.0.5; 1.0.4 staged without it). `carry_forward::current_view` now returns `needs_restart` instead of `needs_rebuild` when the staged tree isn't a finished stage; the Ready page explains it and offers **Start over** (locations page, inputs kept, backup reused), Next stays closed. Smoke test `testCarryRestartForOutdatedStage`. **Rule going forward:** a run prepared by an older build isn't resumable across releases that add new markers or checks; start a new preparation after installing a new version. 1.0.5 and 1.0.6 artifacts are superseded.
+
+## Pickup 2026-11-13: 1.0.6, rebuild offer for a preview from an older version
 
 The VM resumed a run prepared by 1.0.4 on the 1.0.5 build: the preview existed but had no `carry-plan.json`, so the Ready page showed a one-line "can't be listed yet" message, Next stayed enabled, and the upgrade gate refused the 18 items. Now `carry_forward::current_view` returns `needs_rebuild: true` for that case, the Ready page explains it and offers **Rebuild the new install** (re-runs Assembly preview from automatic mode, with no choices), Next stays disabled until the list exists, and `apply_choices` no longer refuses a missing list. Smoke test `testCarryRebuildForOlderPreview`. 1.0.5 was built and hash-recorded (`21f3525`) but not VM-qualified; 1.0.6 supersedes it.
 

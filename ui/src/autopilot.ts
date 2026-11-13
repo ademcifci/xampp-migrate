@@ -892,6 +892,13 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     return runPreparation(() => invoke<AutopilotRun>("autopilot_resume", { dbPassword: password() }));
   }
 
+  /** Same as the retry page's Start over: back to the locations page, inputs kept. */
+  async function startOverFromReady() {
+    if (!(await confirmStartOver())) return;
+    if (run) writeInputs(run.inputs);
+    showPage("locations");
+  }
+
   async function confirmStartOver(): Promise<boolean> {
     return await ask(
       "Start over? Preparation runs again from the beginning with the folders and options you choose. " +
@@ -950,6 +957,31 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
       }
       await renderCarry();
     };
+    if (view.needs_restart) {
+      // The staged tree predates completion markers, so the new install
+      // can't be rebuilt from it: preparation has to run again.
+      host.replaceChildren();
+      const p = document.createElement("p");
+      p.textContent =
+        "This preparation was made by an earlier version of XAMPP Toolbox and can't be continued: the staged " +
+        "XAMPP it built from isn't marked as finished. Start over to prepare again. Your backup is reused " +
+        "and your current XAMPP isn't touched.";
+      const again = document.createElement("button");
+      again.type = "button";
+      again.className = "primary-action";
+      again.id = "ap-carry-restart";
+      again.textContent = "Start over";
+      again.addEventListener("click", () => {
+        startOverFromReady().catch((e) => showError(String(e)));
+      });
+      const row = document.createElement("div");
+      row.className = "action-row";
+      row.appendChild(again);
+      host.append(p, row);
+      next.disabled = true;
+      hint.textContent = "Start over above before you can continue to the upgrade.";
+      return;
+    }
     if (view.needs_rebuild) {
       // The preview was assembled by a version without decisions, so there
       // is no list yet. Rebuilding it (same as Assembly preview) makes one.

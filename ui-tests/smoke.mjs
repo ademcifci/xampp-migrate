@@ -1364,6 +1364,22 @@ async function testCarryRebuildForOlderPreview(browser) {
   await page.close();
 }
 
+async function testCarryRestartForOutdatedStage(browser) {
+  console.log("Automatic upgrade: a staged tree from an older version can't be rebuilt, so start over");
+  const page = await openAutopilotPage(browser, {
+    ...readyRun,
+    elevated: true,
+    carry: { items: [], unsettled: 0, needs_rebuild: false, needs_restart: true },
+  });
+  await page.click("#ap-confirm-back");
+  await page.waitForTimeout(400);
+  check("the page says the preparation can't be continued", (await page.textContent("#ap-carry")).includes("can't be continued"));
+  check("no rebuild is offered", await page.locator("#ap-carry-rebuild").count() === 0);
+  check("Start over is offered", await page.isVisible("#ap-carry-restart"));
+  check("Next stays closed", await page.isDisabled("#ap-to-confirm"));
+  await page.close();
+}
+
 async function testUpgradeConfirmation(browser) {
   console.log("Automatic upgrade: confirm page, administrator rights, typed confirmation");
   let page = await openAutopilotPage(browser, { ...readyRun, elevated: false });
@@ -3958,6 +3974,7 @@ async function main() {
       await testTestSiteThatWontStart(browser);
       await testCarryDecisions(browser);
       await testCarryRebuildForOlderPreview(browser);
+      await testCarryRestartForOutdatedStage(browser);
       await testUpgradeConfirmation(browser);
       await testUpgradeRun(browser);
       await testUpgradeRehearsal(browser);
