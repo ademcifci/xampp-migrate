@@ -1,27 +1,27 @@
 {
-    "version":  "1.0.5",
-    "commit":  "9bb04c29c24f6aa67601c5b39835289e76cc4251",
+    "version":  "1.0.6",
+    "commit":  "ab1d0c8d29fdf11f531a69c76f213fda77cea92c",
     "dirty":  false,
-    "generated_utc":  "2026-11-13T11:38:12.3384629Z",
+    "generated_utc":  "2026-11-13T12:02:52.7230125Z",
     "artifacts":  [
                       {
-                          "name":  "xampp-toolbox-gui-1.0.5.exe",
-                          "sha256":  "F308A84F5D413F81FB25BCFECBF1C3E3031CE9BEED5ABCCDB8C9F115E7A398CA",
-                          "size_bytes":  19070464
+                          "name":  "xampp-toolbox-gui-1.0.6.exe",
+                          "sha256":  "2BB7EF93E6EAD5C8CE9BFBE27256054267D4498AF51282A1FD91C6A5B73B3DC1",
+                          "size_bytes":  19080704
                       },
                       {
-                          "name":  "XAMPP Toolbox_1.0.5_x64_en-US.msi",
-                          "sha256":  "430762A7B54EDB7B0D23CC3E9AC861B4A9B90BE88E913873C673320CF471256F",
+                          "name":  "XAMPP Toolbox_1.0.6_x64_en-US.msi",
+                          "sha256":  "9643BF831BA251C733272A9502D5CDC84B9D18F15E26267444FBF7185E692A6C",
                           "size_bytes":  7229440
                       },
                       {
-                          "name":  "XAMPP Toolbox_1.0.5_x64-setup.exe",
-                          "sha256":  "9EF9BF1266C8F44E06E2DD8AE05EBCC5EB766BE87F7FF52D99D4349A94EB9600",
-                          "size_bytes":  5073462
+                          "name":  "XAMPP Toolbox_1.0.6_x64-setup.exe",
+                          "sha256":  "4753C748D6CC0BD0510A0BBEBE92D46550CB62C5F597E5952267BAA2C04C8DC2",
+                          "size_bytes":  5074003
                       },
                       {
-                          "name":  "xampp-toolbox-1.0.5.exe",
-                          "sha256":  "13DF5245B5E13A3E60F7C170F614DAB9180B2D581C422CA5E3EEC87245706F6E",
+                          "name":  "xampp-toolbox-1.0.6.exe",
+                          "sha256":  "972328E5C31FD3249792A6DBCC6194FC17FC6F6E24B584B8CC92688F6B3ACA26",
                           "size_bytes":  9686016
                       }
                   ]
