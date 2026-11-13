@@ -105,6 +105,20 @@ impl ProductionAuthorization {
         .unwrap()
     }
 
+    /// A grant for `production_root` with no session, as the typed-folder
+    /// confirmation gives an elevated app before a session exists.
+    #[cfg(test)]
+    pub(crate) fn granted_for_install_for_test(production_root: &Path) -> Self {
+        Self::check_confirmation(
+            &production_root.to_string_lossy(),
+            production_root,
+            production_root.with_extension("old"),
+            None,
+            true,
+        )
+        .unwrap()
+    }
+
     pub fn covers(&self, session: &CutoverWizardSession) -> bool {
         self.session_created_at == session.created_at
             && self.production_root == session.production_root

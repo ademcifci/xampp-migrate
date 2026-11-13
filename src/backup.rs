@@ -774,12 +774,17 @@ pub fn latest_backup_dir(work_root: &Path) -> std::io::Result<Option<PathBuf>> {
     resolve_latest_backup(work_root, LatestBackupPolicy::PreferPointer)
 }
 
+/// A full-install backup's manifest (every database and the file copy),
+/// for this module's tests and others that need a backup on disk.
+#[cfg(test)]
+pub(crate) const EMPTY_MANIFEST_FOR_TESTS: &str = r#"{"schema_version":2,"created_at":"2026-01-01T00:00:00Z","xampp_root":"C:\\xampp","install_snapshot":{"root":"C:\\xampp","apache":null,"mysql":null,"php":null,"htdocs":"C:\\xampp\\htdocs","services":[],"detected_databases":[]},"databases":[],"excluded_databases":[],"notes":[],"scope":"all_databases","file_copy":{"tool":"robocopy","exit_code":1,"log_path":"robocopy.log","dirs_copied":0,"files_copied":0,"files_skipped":0,"files_failed":0}}"#;
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     /// A full-install backup's manifest (every database and the file copy).
-    const EMPTY_MANIFEST: &str = r#"{"schema_version":2,"created_at":"2026-01-01T00:00:00Z","xampp_root":"C:\\xampp","install_snapshot":{"root":"C:\\xampp","apache":null,"mysql":null,"php":null,"htdocs":"C:\\xampp\\htdocs","services":[],"detected_databases":[]},"databases":[],"excluded_databases":[],"notes":[],"scope":"all_databases","file_copy":{"tool":"robocopy","exit_code":1,"log_path":"robocopy.log","dirs_copied":0,"files_copied":0,"files_skipped":0,"files_failed":0}}"#;
+    const EMPTY_MANIFEST: &str = super::EMPTY_MANIFEST_FOR_TESTS;
 
     fn fake_install() -> crate::discover::XamppInstall {
         crate::discover::XamppInstall {

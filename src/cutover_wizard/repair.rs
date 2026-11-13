@@ -39,7 +39,7 @@ pub struct RepairCandidate {
 /// dump itself recorded: a bare "1932" elsewhere (a byte count, a hash, a
 /// database or path name) is not a diagnosis, so the code must follow the
 /// word "error" with no other number in between.
-fn is_corruption_signature(error: &str) -> bool {
+pub(crate) fn is_corruption_signature(error: &str) -> bool {
     static CODE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     let code = CODE.get_or_init(|| {
         regex::Regex::new(r"(?i)\berror\b[^0-9\r\n]{0,20}\b1932\b").expect("static regex")
@@ -107,9 +107,9 @@ pub fn stage_corrupt_db_actions(
     save_session(session)
 }
 
-struct RepairOutcome {
-    repaired: bool,
-    detail: String,
+pub(crate) struct RepairOutcome {
+    pub(crate) repaired: bool,
+    pub(crate) detail: String,
 }
 
 fn repair_binary(production_root: &Path) -> Result<PathBuf> {
@@ -343,7 +343,7 @@ pub(crate) fn require_repair_target(
 /// Runs `--auto-repair` against one database on production. Cancellable,
 /// same as the rehearsal tools in `mariadb_update::prepare` — a repair pass
 /// over a large database can run for a while.
-fn repair_database(
+pub(crate) fn repair_database(
     production_root: &Path,
     database: &str,
     password: Option<&str>,

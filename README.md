@@ -290,7 +290,7 @@ Details: [feature matrix](docs/FEATURE_MATRIX.md), [component progress](docs/COM
 - **Cutover wizard** defaults to dry-run on production; enable reads/writes only with explicit opt-in (see CUTOVER_WIZARD.md).
 - **One-shot `cutover execute`** remains blocked; use the wizard or automatic upgrade mode.
 - **Rollback path** defaults to a sibling folder next to your XAMPP install (e.g. `C:\xampp-original`), not a fixed drive letter. Override with `--rollback-root` or the GUI field (saved when you save settings).
-- **Excluding a corrupt database from a backup never excludes it from the upgrade.** The wizard's "Handle corrupt databases" step can mark a database's backup export as a confirmed, deliberate exclusion so the backup still counts as full for the gate/Promote — but the live upgrade still touches that database's files. If the upgrade damages it further, there is no backup to recover it from.
+- **Excluding a corrupt database from a backup never excludes it from the upgrade.** (The automatic upgrade offers the same repair-or-leave-out choice where its preparation stops; the rule is the same there.) The wizard's "Handle corrupt databases" step can mark a database's backup export as a confirmed, deliberate exclusion so the backup still counts as full for the gate/Promote — but the live upgrade still touches that database's files. If the upgrade damages it further, there is no backup to recover it from.
 
 ### Production access (CLI vs GUI)
 

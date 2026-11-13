@@ -214,8 +214,7 @@ upgrade and the wizard, and an upgrade-page option for sites that can't be check
   `shmcb:` prefix wasn't folded).
 - Automatic mode's refusals for dropped files and settings became decisions; its refusals for unreadable configs, the
   `my.ini` data-format options and a baseline nothing answered still stand.
-- **Not built:** repairing or excluding corrupt databases inside automatic mode. That is a destructive-adjacent choice (an
-  excluded database has no backup) that needs its own confirmation design; it stays in Advanced mode.
+- **Built in 1.0.11 (was "not built"):** failed database exports are decided on in automatic mode, where the preparation stopped (and on the Resume page). Every failed export is listed with its error; one that failed with table corruption can be repaired (administrator rights and the typed XAMPP folder, the server checked first) or left out of the backup (confirmed, recorded as a confirmed exclusion); anything else has to be fixed at its cause. Applying sets the export and the backup check to run again and resumes. `src/autopilot/failed_exports.rs`, `ui/src/failed-exports.ts`.
 - **Known limit:** the downtime estimate is measured when the preview is first built and isn't re-measured after choices
   add content to it (a large carried folder makes it low).
 - **Verify on the VM:** carry the 19 settings and 5 files from the VM's own report, promote, and confirm `httpd -t`

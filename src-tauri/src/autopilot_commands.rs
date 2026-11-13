@@ -411,6 +411,77 @@ pub async fn autopilot_carry_apply(
     .await
 }
 
+/// Database exports that failed in this preparation's backup, each with the
+/// error it recorded and whether repair or exclusion applies. Reads only.
+#[tauri::command]
+pub async fn autopilot_failed_exports(
+    app: AppHandle,
+) -> Result<Option<autopilot::FailedExportsView>, String> {
+    off_ui_thread(&app, |state| {
+        autopilot::failed_exports(&state.work_root()).map_err(map_err)
+    })
+    .await?
+}
+
+/// Read-only: whether the database server a repair would reach is positively
+/// this run's install (`verified`, `mismatch`, or `unverifiable`).
+#[tauri::command]
+pub async fn autopilot_check_repair_target(
+    app: AppHandle,
+    db_password: Option<String>,
+) -> Result<xampp_toolbox::cutover_wizard::RepairTargetStatus, String> {
+    let secrets = secrets(db_password);
+    off_ui_thread(&app, move |state| {
+        let run = autopilot::load_run(&state.work_root())
+            .map_err(map_err)?
+            .ok_or_else(|| "there's no automatic upgrade here".to_string())?;
+        let password = secrets
+            .db_password
+            .clone()
+            .or_else(|| std::env::var("XAMPP_TOOLBOX_DB_PASSWORD").ok());
+        Ok(xampp_toolbox::cutover_wizard::repair_target_status(
+            &run.inputs.production_root,
+            password.as_deref(),
+        ))
+    })
+    .await?
+}
+
+/// Applies the choices for the failed exports. A repair changes the live
+/// database, so it needs the typed folder (and administrator rights), which
+/// make the authorization here and nowhere else; an exclusion changes nothing
+/// in production. The preparation is then ready to resume.
+#[tauri::command]
+pub async fn autopilot_resolve_failed_exports(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    actions: Vec<xampp_toolbox::cutover_wizard::CorruptDbActionEntry>,
+    typed_path: Option<String>,
+    db_password: Option<String>,
+    run_id: Option<String>,
+) -> Result<autopilot::ResolveReport, String> {
+    let work_root = state.work_root();
+    ensure_shown_run(&work_root, run_id.as_deref())?;
+    let repairing = actions
+        .iter()
+        .any(|a| a.action == xampp_toolbox::cutover_wizard::CorruptDbAction::Repair);
+    let authorization = if repairing {
+        Some(resolve_production_authorization(
+            &state,
+            &work_root,
+            typed_path.as_deref().unwrap_or_default(),
+        )?)
+    } else {
+        None
+    };
+    let secrets = secrets(db_password);
+    run_job(app, &state, move || {
+        autopilot::resolve_failed_exports(&work_root, actions, authorization.as_ref(), &secrets)
+            .map_err(map_err)
+    })
+    .await
+}
+
 /// The same choices as the automatic upgrade's review page, for Advanced
 /// mode: saved in the work folder and applied whenever the preview is built,
 /// so a choice made in either mode shows in both.

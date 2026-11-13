@@ -1022,6 +1022,16 @@ async function autopilotMock(cmd, args, state) {
       state.cutover = { ...state.cutover, finalized_at: new Date().toISOString(), old_install_deleted: args.deleteOldInstall };
       state.currentRun = prepared();
       return state.currentRun;
+    case "autopilot_failed_exports":
+      return state.failedExports ?? null;
+    case "autopilot_check_repair_target":
+      return state.repairTarget ?? { status: "verified", detail: "" };
+    case "autopilot_resolve_failed_exports": {
+      state.resolveArgs = args;
+      const names = (action) => args.actions.filter((a) => a.action === action).map((a) => a.name);
+      state.failedExports = null;
+      return { repaired: names("repair"), still_broken: [], excluded: names("exclude") };
+    }
     case "autopilot_carry_plan":
       return state.carry ?? null;
     case "autopilot_carry_apply": {
@@ -1250,6 +1260,99 @@ async function testAutopilotResumeOnLaunch(browser) {
   check("resume sends the re-entered password", (await mockState(page)).resumeArgs?.dbPassword === "secret");
   check("resumed run reaches the test page", (await apTitle(page)) === "Try the test copy");
 
+  await page.close();
+}
+
+const failedExports = {
+  backup_dir: "D:\\xampp-toolbox-work\\backups\\20261114-000000",
+  items: [
+    { name: "shop", error: "mysqldump: Got error: 1932: \"Table 'shop.orders' doesn't exist in engine\"", can_repair: true },
+    { name: "crm", error: "mysqldump: Got error: 1932: \"Table 'crm.notes' doesn't exist in engine\"", can_repair: true },
+    { name: "big", error: "not enough free space is left on the work folder's drive to export big", can_repair: false },
+  ],
+  excluded: [],
+};
+const stoppedOnExports = {
+  launchRun: ["failed", ["done", "done", "failed", "pending", "pending"], { backup_databases: "3 database export(s) failed" }],
+  failedExports,
+};
+
+async function testFailedExportsDecidedInAutomaticMode(browser) {
+  console.log("Automatic upgrade: failed database exports are decided on without leaving automatic mode");
+  // Not elevated: leaving out works, repair is offered only after a restart.
+  let page = await openAutopilotPage(browser, { ...stoppedOnExports, elevated: false });
+  await page.waitForTimeout(300);
+  const section = "#ap-resume-failed-exports";
+  check("the failed exports are shown where the run stopped", await page.isVisible(section));
+  check("each damaged database gets its own choice", (await page.locator(`${section} fieldset`).count()) === 2);
+  check("the choice is named after the database", (await page.locator(`${section} legend`).first().textContent()).startsWith("shop"));
+  check("the export's own error is available", (await page.textContent(section)).includes("doesn't exist in engine"));
+  check("a failure that isn't damage is listed with its cause, without a choice", (await page.textContent(`${section} ul`)).includes("big: not enough free space"));
+  check("repair is off without administrator rights", await page.isDisabled(`${section} input[value=repair] >> nth=0`));
+  check("and the page says why", (await page.textContent(section)).includes("isn't running as administrator"));
+  check("no folder is asked for when repair isn't possible", (await page.locator(`${section} input[type=text]`).count()) === 0);
+
+  await page.click(`${section} button:has-text("Apply and continue preparing")`);
+  await page.waitForTimeout(200);
+  check("applying without a choice says which database needs one", (await page.textContent("#apr-export-0-error")).includes("Choose what to do with shop"));
+  check("the group is marked invalid", (await page.getAttribute(`${section} fieldset >> nth=0`, "aria-invalid")) === "true");
+  check("focus moves to the first group without a choice", (await focusedId(page)) === "apr-export-0-exclude");
+  check("nothing was sent", (await mockState(page)).resolveArgs === undefined);
+
+  await page.check("#apr-export-0-exclude");
+  await page.check("#apr-export-1-exclude");
+  await page.fill("#ap-resume-password", "secret");
+  await page.click(`${section} button:has-text("Apply and continue preparing")`);
+  await page.waitForTimeout(600);
+  let sent = (await mockState(page)).resolveArgs;
+  check("leaving out is confirmed first", await page.evaluate(() => window.__invokeLog.some((c) => c.cmd.startsWith("plugin:dialog|") && c.args?.title === "Leave out of the backup?" && String(c.args?.message).includes("shop, crm"))));
+  check("both exclusions are sent for the run shown", sent?.runId === "20261016-090000" && JSON.stringify(sent?.actions) === JSON.stringify([{ name: "shop", action: "exclude" }, { name: "crm", action: "exclude" }]));
+  check("no folder is sent for an exclusion", sent?.typedPath === null);
+  check("the preparation resumes afterwards", (await mockState(page)).resumeArgs?.dbPassword === "secret");
+  await page.close();
+
+  // Elevated: repair needs the folder typed, and the server is checked first.
+  page = await openAutopilotPage(browser, { ...stoppedOnExports, elevated: true });
+  await page.waitForTimeout(300);
+  check("repair is offered to an administrator", await page.isEnabled("#apr-export-0-repair"));
+  await page.check("#apr-export-0-repair");
+  await page.check("#apr-export-1-exclude");
+  await page.click(`${section} button:has-text("Apply and continue preparing")`);
+  await page.waitForTimeout(200);
+  check("a repair without the folder is refused on the page", (await page.textContent("#apr-export-path-error")).includes("Type the XAMPP folder"));
+  check("focus moves to the folder field", (await focusedId(page)) === "apr-export-path");
+  check("nothing was sent yet", (await mockState(page)).resolveArgs === undefined);
+
+  await page.fill("#apr-export-path", "D:\\xampp2");
+  await page.click(`${section} button:has-text("Apply and continue preparing")`);
+  await page.waitForTimeout(200);
+  check("a different folder is refused", (await page.textContent("#apr-export-path-error")).includes("doesn't match"));
+
+  await page.fill("#apr-export-path", "d:/xampp/");
+  await page.click(`${section} button:has-text("Apply and continue preparing")`);
+  await page.waitForTimeout(600);
+  sent = (await mockState(page)).resolveArgs;
+  check("the server a repair would reach is checked first", await page.evaluate(() => window.__invokeLog.some((c) => c.cmd === "autopilot_check_repair_target")));
+  check("repair and exclusion are sent as chosen", JSON.stringify(sent?.actions) === JSON.stringify([{ name: "shop", action: "repair" }, { name: "crm", action: "exclude" }]));
+  check("the typed folder goes with a repair", sent?.typedPath === "d:/xampp/");
+  await page.close();
+
+  // Another server on the port: refused before anything is sent.
+  page = await openAutopilotPage(browser, { ...stoppedOnExports, elevated: true, repairTarget: { status: "mismatch", detail: "port 3306 is served by E:\\other\\mysqld.exe" } });
+  await page.waitForTimeout(300);
+  await page.check("#apr-export-0-repair");
+  await page.check("#apr-export-1-repair");
+  await page.fill("#apr-export-path", "D:\\xampp");
+  await page.click(`${section} button:has-text("Apply and continue preparing")`);
+  await page.waitForTimeout(400);
+  check("a repair that would reach another server is refused", (await page.textContent("#apr-export-status")).includes("another database server answers"));
+  check("and nothing is sent", (await mockState(page)).resolveArgs === undefined);
+  await page.close();
+
+  // A run that stopped for another reason shows no such section.
+  page = await openAutopilotPage(browser, { launchRun: stoppedOnExports.launchRun });
+  await page.waitForTimeout(300);
+  check("no section when no export failed", await page.isHidden(section));
   await page.close();
 }
 
@@ -3972,6 +4075,7 @@ async function main() {
       await testAutopilotResumeOnLaunch(browser);
       await testCopiedRunOnLaunch(browser);
       await testTestSiteThatWontStart(browser);
+      await testFailedExportsDecidedInAutomaticMode(browser);
       await testCarryDecisions(browser);
       await testCarryRebuildForOlderPreview(browser);
       await testCarryRestartForOutdatedStage(browser);

@@ -43,7 +43,7 @@ fn backup_dir(run: &AutopilotRun) -> Result<PathBuf> {
     backup_dir_from_run(run)
 }
 
-fn backup_dir_from_run(run: &AutopilotRun) -> Result<PathBuf> {
+pub(super) fn backup_dir_from_run(run: &AutopilotRun) -> Result<PathBuf> {
     for task in [PrepareTask::BackupFiles, PrepareTask::BackupDatabases] {
         if let Some(path) = run
             .output_of(task)
@@ -58,7 +58,7 @@ fn backup_dir_from_run(run: &AutopilotRun) -> Result<PathBuf> {
     ))
 }
 
-fn backup_options(run: &AutopilotRun, secrets: &Secrets) -> crate::backup::BackupOptions {
+pub(super) fn backup_options(run: &AutopilotRun, secrets: &Secrets) -> crate::backup::BackupOptions {
     let i = &run.inputs;
     let password = secrets
         .db_password
@@ -68,11 +68,21 @@ fn backup_options(run: &AutopilotRun, secrets: &Secrets) -> crate::backup::Backu
         xampp_root: Some(i.production_root.clone()),
         work_root: i.work_root.clone(),
         databases: i.databases.clone(),
-        exclude_databases: i.exclude_databases.clone(),
+        // Databases excluded as confirmed corrupt are left out too; when
+        // they are the only exclusions the backup still counts as full.
+        exclude_databases: {
+            let mut all = i.exclude_databases.clone();
+            for name in &run.confirmed_corrupt_exclusions {
+                if !all.iter().any(|n| n.eq_ignore_ascii_case(name)) {
+                    all.push(name.clone());
+                }
+            }
+            all
+        },
         skip_file_copy: false,
         db_password: password,
         allow_partial_exports: i.allow_partial_backup,
-        confirmed_corrupt_exclusions: vec![],
+        confirmed_corrupt_exclusions: run.confirmed_corrupt_exclusions.clone(),
     }
 }
 
@@ -559,13 +569,18 @@ impl PrepareExecutor for RealExecutor {
                 )
             }
             PrepareTask::StartWizardSession => {
-                let session = start_session(
+                let mut session = start_session(
                     work.clone(),
                     prod.clone(),
                     version.clone(),
                     i.rollback_root.clone(),
                     i.preserve_acls,
                 )?;
+                // Shown by the wizard and the gates: what the backup leaves out.
+                if !run.confirmed_corrupt_exclusions.is_empty() {
+                    session.confirmed_corrupt_exclusions = run.confirmed_corrupt_exclusions.clone();
+                    crate::cutover_wizard::save_session(&mut session)?;
+                }
                 let profile = write_default_profile(work)?;
                 done(
                     "Cutover session started",

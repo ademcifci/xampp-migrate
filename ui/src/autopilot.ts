@@ -9,6 +9,13 @@ import { endOperation, reportAppError, tryBeginOperation } from "./operation-loc
 import { openHttpUrl } from "./safe-open";
 import { loadExtensionReconcile, renderExtensionPanel, repairExtensions } from "./php-extensions";
 import { renderCarryPanel, type CarryChoice, type CarryView } from "./carry";
+import {
+  describeResolve,
+  renderFailedExports,
+  type FailedExportsView,
+  type RepairTarget,
+  type ResolveReport,
+} from "./failed-exports";
 
 export type AutopilotInputs = {
   work_root: string;
@@ -877,6 +884,64 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     $("ap-run-outcome").hidden = false;
     text.setAttribute("tabindex", "-1");
     text.focus();
+    void renderFailedExportsSection("ap-failed-exports", "ap-retry-password", "ap");
+  }
+
+  /**
+   * Database exports that failed in this preparation's backup, decided on
+   * here (repair, or leave out of the backup) instead of in Advanced mode.
+   * Applying the choices sets the export to run again, then resumes.
+   */
+  async function renderFailedExportsSection(hostId: string, passwordId: string, idPrefix: string) {
+    const host = $(hostId);
+    host.hidden = true;
+    host.replaceChildren();
+    if (!run?.id || !(run.state === "failed" || run.state === "cancelled")) return;
+    let view: FailedExportsView | null = null;
+    try {
+      view = await invoke<FailedExportsView | null>("autopilot_failed_exports");
+    } catch {
+      // The stop message above still says what failed.
+      return;
+    }
+    if (!view || !Array.isArray(view.items) || !view.items.length) return;
+    const elevated = !!(await invoke<boolean>("get_elevation_status").catch(() => false));
+    const shownRun = run.id;
+    renderFailedExports(host, view, {
+      idPrefix,
+      expectedRoot: run.inputs.production_root,
+      elevated,
+      normalizePath,
+      ask,
+      checkRepairTarget: () => {
+        dbPassword = field(passwordId).value;
+        return invoke<RepairTarget>("autopilot_check_repair_target", { dbPassword: password() });
+      },
+      restartAsAdministrator: () => {
+        void relaunchElevated();
+      },
+      apply: async (actions, typedPath) => {
+        dbPassword = field(passwordId).value;
+        if (!setBusy(true, "Applying your choices…", false)) return;
+        let report: ResolveReport | null = null;
+        try {
+          report = await invoke<ResolveReport>("autopilot_resolve_failed_exports", {
+            actions,
+            typedPath,
+            dbPassword: password(),
+            runId: shownRun,
+          });
+        } catch (e) {
+          showError(String(e));
+        } finally {
+          setBusy(false);
+        }
+        if (!report) return;
+        $("ap-live").textContent = `${describeResolve(report)} Exporting the databases again.`;
+        await resumePreparation();
+      },
+    });
+    host.hidden = false;
   }
 
   async function startPreparation() {
@@ -1882,6 +1947,9 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
       const started = new Date(existing.created_at).toLocaleString();
       $("ap-resume-text").textContent = describeStop(`The automatic upgrade you started on ${started}`);
       showPage("resume", false);
+      // The same decisions as where the preparation stopped, so reopening
+      // the app (or restarting it as administrator) lands on them.
+      void renderFailedExportsSection("ap-resume-failed-exports", "ap-resume-password", "apr");
     },
 
     onProgress,

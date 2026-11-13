@@ -5,6 +5,7 @@
 
 mod cutover;
 mod executor;
+mod failed_exports;
 mod preflight;
 mod prepare;
 mod run;
@@ -19,6 +20,10 @@ pub use cutover::{
     ROLLBACK_TITLE,
 };
 pub use executor::RealExecutor;
+pub use failed_exports::{
+    failed_exports, resolve_failed_exports_with, FailedExport, FailedExportsView, RealRepairer, Repairer,
+    ResolveReport,
+};
 pub use preflight::{run_preflight, CheckStatus, PreflightCheck, PreflightReport};
 pub use prepare::{
     continue_after_tests_with, resume_prepare_with, run_belongs_elsewhere, start_prepare_with,
@@ -35,6 +40,17 @@ use crate::error::Result;
 
 pub fn start_prepare(inputs: AutopilotInputs, secrets: &Secrets) -> Result<PrepareOutcome> {
     start_prepare_with(inputs, secrets, &RealExecutor)
+}
+
+/// Applies the choices for database exports that failed (repair on
+/// production, or exclude), leaving the preparation ready to resume.
+pub fn resolve_failed_exports(
+    work_root: &Path,
+    actions: Vec<crate::cutover_wizard::CorruptDbActionEntry>,
+    authorization: Option<&ProductionAuthorization>,
+    secrets: &Secrets,
+) -> Result<ResolveReport> {
+    resolve_failed_exports_with(work_root, actions, authorization, secrets, &RealRepairer)
 }
 
 pub fn resume_prepare(work_root: &Path, secrets: &Secrets) -> Result<PrepareOutcome> {

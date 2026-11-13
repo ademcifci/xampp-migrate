@@ -1,6 +1,12 @@
 # Pick-up notes: PHP-only update, Local HTTPS, Local domains
 
-## Pickup 2026-11-14 (latest): 1.0.10, MSI only (the NSIS setup exe is no longer built)
+## Pickup 2026-11-14 (latest): 1.0.11, failed database exports decided on in automatic mode
+
+Asked for after the VM showed "Backup verify: one or more database exports failed verification" and the only route was Advanced mode. New `src/autopilot/failed_exports.rs`: `failed_exports` lists every failed export of the run's backup with its recorded error and `can_repair` (the mysqldump 1932 signature, as the wizard step uses); `resolve_failed_exports` repairs on production (needs a `ProductionAuthorization` for the run's install; reuses `cutover_wizard::repair::repair_database` and its server-identity check) or records an exclusion in the run's new `confirmed_corrupt_exclusions`, then sets Export databases and Verify the backup back to pending. `executor::backup_options` passes the exclusions, so the backup's scope is `FullExceptConfirmedCorrupt`. Commands `autopilot_failed_exports`, `autopilot_check_repair_target`, `autopilot_resolve_failed_exports`; page section `ui/src/failed-exports.ts`, shown on the stopped page and the Resume page. Tests: five in the library module, one smoke scenario (`testFailedExportsDecidedInAutomaticMode`).
+
+**Not known:** why the VM's export failed. No log came back. The new section shows each export's own error, so the next VM run will say whether it is real corruption or something else (free space, for one, since 1.0.5 checks room before each export). A non-corruption failure gets no repair or exclude choice by design. Advanced mode's confirm for an exclusion is a dialog, not a typed name; automatic mode matches it.
+
+## Pickup 2026-11-14: 1.0.10, MSI only (the NSIS setup exe is no longer built)
 
 Packaging change only; the app code is 1.0.9's. `tauri.conf.json` bundles `["msi"]`, `scripts\build-gui-release.ps1` copies and hashes three artifacts (desktop exe, MSI, CLI exe), and README, CLAUDE.md and docs/GUI.md say the MSI is the only installer. Reason: Defender quarantines the NSIS setup exe as `Behavior:Win32/DefenseEvasion.A!ml`, and Tauri has no other exe installer format. The VM steps under 1.0.9 below still apply; use the 1.0.10 MSI.
 

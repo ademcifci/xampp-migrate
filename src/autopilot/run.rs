@@ -264,6 +264,11 @@ pub struct AutopilotRun {
     /// The latest cutover attempt or rehearsal, once preparation is done.
     #[serde(default)]
     pub cutover: Option<CutoverRun>,
+    /// Databases left out of the backup because their export failed with
+    /// table corruption and the person chose to exclude them (see
+    /// `failed_exports`). The upgrade still touches their files.
+    #[serde(default)]
+    pub confirmed_corrupt_exclusions: Vec<String>,
 }
 
 impl AutopilotRun {
@@ -289,6 +294,7 @@ impl AutopilotRun {
             tests_reviewed: false,
             downtime_estimate: None,
             cutover: None,
+            confirmed_corrupt_exclusions: Vec::new(),
         }
     }
 
