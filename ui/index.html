@@ -2588,6 +2588,17 @@
 
     <footer class="diagnostic-footer">
       <p id="app-version-status" class="app-version-status"></p>
+      <section id="current-stack" class="current-stack" aria-labelledby="current-stack-title">
+        <h2 id="current-stack-title">Current stack</h2>
+        <p id="current-stack-root" class="field-hint" hidden></p>
+        <ul aria-label="Installed stack versions">
+          <li>XAMPP — Installed: <span id="current-stack-xampp">Not detected</span></li>
+          <li>PHP — Installed: <span id="current-stack-php">Not detected</span></li>
+          <li>MariaDB — Installed: <span id="current-stack-mariadb">Not detected</span></li>
+          <li>phpMyAdmin — Installed: <span id="current-stack-phpmyadmin">Not detected</span></li>
+        </ul>
+        <p id="current-stack-note" class="field-hint" role="status">Reading installed versions…</p>
+      </section>
       <p id="diagnostic-log-status" role="status">Starting diagnostic logging…</p>
       <details id="work-root-lock-details" class="work-root-lock-details">
         <summary>Work folder locked?</summary>

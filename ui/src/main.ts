@@ -1,4 +1,5 @@
 import { invoke, initDiagnostics, redactSessionSecrets } from "./diagnostics";
+import { initCurrentStack } from "./current-stack";
 import { listen } from "@tauri-apps/api/event";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { initAutopilot, type AutopilotRun } from "./autopilot";
@@ -2417,6 +2418,7 @@ function wireActions() {
 }
 
 initDiagnostics();
+initCurrentStack();
 initBrowse();
 initGuideNav();
 wireActions();

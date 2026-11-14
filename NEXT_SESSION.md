@@ -1,5 +1,19 @@
 # Pick-up notes: PHP-only update, Local HTTPS, Local domains
 
+## Pickup 2026-11-14: 2.0.1 release preparation
+
+Version identifiers are synchronized at 2.0.1 for the reviewed Current stack footer. It includes all 2.0.0 changes plus the shared installed-version display and its refresh/unknown-state handling. Source validation and the short review below passed. The standard clean-source release script will rerun its complete gate and generate the versioned MSI, desktop exe, CLI exe and manifest. VM acceptance remains open; no production stack or services are changed by this release build.
+
+## Pickup 2026-11-14: Current stack display (unreleased)
+
+The shared footer beside the Toolbox version now includes Current stack: selected installation path and installed XAMPP/PHP/MariaDB/phpMyAdmin versions on every screen. `current_stack` reads only the explicitly selected installation: XAMPP's bundle version from its readme header, PHP/MariaDB executable version resources, and phpMyAdmin package metadata. It never executes version probes, queries databases or infers the bundle version from a component. Unknown values display Not detected; unavailable inventory stays local to the panel. The display distinguishes installed files from running-service versions.
+
+Operation start marks the prior snapshot as awaiting refresh; operation end, saved settings changes and window focus refresh it. Stale asynchronous replies cannot restore an earlier install/version after a newer refresh. Background inventory does not reserve a job or take a mutation lock, so it cannot make an update refuse because of a footer refresh. The backend discards a read if a job started while it was running.
+
+Validation: workspace tests passed (887 core, 32 desktop and remaining suites), Clippy, frontend build, targeted and complete browser suites passed. An explicit read-only vendor test detected XAMPP 8.2.0, PHP 8.2.0, MariaDB 10.4.27 and phpMyAdmin 5.2.0 from actual vendor files without running their programs. Browser checks cover shared-screen presence, operation/settings refresh, stale replies, missing values, failure isolation and small-window layout. Logs/screenshots: `.local-work/current-stack-*`. No installer rebuild, version bump, commit or push is part of this feature task; the existing 2.0.0 MSI predates it.
+
+Short source-readiness review completed at the owner's request: no actionable/release-blocking finding established in this change. Rechecked explicit saved-root selection, bounded text parsing, executable version-resource reads without process launch, plain-text rendering, no new mutation locks/job reservations, operation/settings refresh invalidation and isolated error handling. Reviewed the passing targeted/full browser and workspace logs and the native metadata test evidence; unchanged tests were not redundantly rerun. Scope: saved selected installation and installed files, not unsaved form fields, prepared copies or live service health. No application behavior was changed during this review. The feature still requires inclusion in a fresh release build before its normal VM acceptance.
+
 ## Pickup 2026-11-14: 2.0.0 release candidate
 
 Version identifiers are synchronized at 2.0.0. This candidate includes the component-update pages, resolved rollback-path hint, editable local domains with optional compatibility mappings, and the preparation-resume credential correction. The readiness recheck and explicit native Apache/domain and MariaDB/PHP resume probes passed before the version bump; see [the report](docs/PRODUCTION-READINESS-LOCAL-DOMAINS-2026-11-14.md). The clean-source release script will rerun its full gate and generate the MSI, desktop exe, CLI exe and release manifest. Exact-candidate VM acceptance remains open; no install or production-stack mutation is part of this build.

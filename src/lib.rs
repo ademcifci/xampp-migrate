@@ -8,6 +8,7 @@ pub mod component_swap;
 pub mod component_version;
 pub mod config_diff;
 pub mod config_pack;
+pub mod current_stack;
 pub mod cutover;
 pub mod cutover_wizard;
 pub mod diagnostics;

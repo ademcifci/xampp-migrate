@@ -296,6 +296,13 @@ async function withMockedTauri(page, invokeHandler, initialState = {}) {
             window.__diagnosticEvents.push(args);
             return null;
           }
+          if (cmd === "app_version" && "stackSnapshot" in window.__mockState) return { version: "2.0.0", commit: "fixture" };
+          if (cmd === "current_stack" && "stackSnapshot" in window.__mockState) {
+            const snapshot = window.__mockState.stackSnapshot;
+            if (window.__mockState.holdStack) await new Promise(resolve => { window.__releaseStack = resolve; });
+            if (window.__mockState.stackError) throw window.__mockState.stackError;
+            return snapshot;
+          }
           if (cmd === "plugin:dialog|message") {
             let fromHandler = handler(cmd, args, window.__mockState);
             if (fromHandler != null && typeof fromHandler.then === "function") {
@@ -4078,6 +4085,55 @@ async function testLocalConfigurationRecovery(browser) {
   await goneAll.close();
 }
 
+async function testCurrentStackFooter(browser) {
+  console.log("Current stack: shared footer, installed versions and refresh after operations/settings");
+  const page = await browser.newPage({ viewport: { width: 1100, height: 760 } });
+  await withMockedTauri(page, sitesMock, { stackSnapshot: { root: "D:\\xampp", xampp: "8.2.0", php: "8.2.35", mariadb: "10.11.19", phpmyadmin: "5.2.3" } });
+  await page.goto(BASE_URL, { waitUntil: "networkidle" });
+  await page.locator("#current-stack-php").filter({ hasText: "8.2.35" }).waitFor();
+  check("panel is beside app identity and shows actual component versions", (await page.textContent("#app-version-status")).includes("v2.0.0") && (await page.textContent("#current-stack-xampp")) === "8.2.0" && (await page.textContent("#current-stack-mariadb")) === "10.11.19" && (await page.textContent("#current-stack-phpmyadmin")) === "5.2.3");
+  check("panel identifies the selected folder and distinguishes file versions from running services", (await page.textContent("#current-stack-root")) === "D:\\xampp" && (await page.textContent("#current-stack-note")).includes("running services may differ"));
+  for (const [open, back] of [["mode-sites", "sites-change-mode"], ["mode-https", "https-change-mode"], ["mode-settings", "settings-back"], ["mode-parts", "parts-back"]]) {
+    await page.click(`#${open}`);
+    check(`${open}: one shared stack panel remains visible`, await page.isVisible("#current-stack") && await page.locator("#current-stack").count() === 1);
+    await page.click(`#${back}`);
+  }
+  await page.locator("#current-stack").screenshot({ path: ".local-work/current-stack-footer-1100.png" });
+  await page.evaluate(async () => {
+    const lock = await import("/src/operation-lock.ts");
+    lock.tryBeginOperation();
+  });
+  check("an active operation marks the last snapshot as pending refresh", (await page.textContent("#current-stack-note")).includes("Operation in progress"));
+  await page.evaluate(async () => {
+    window.__mockState.stackSnapshot = { ...window.__mockState.stackSnapshot, php: "8.3.1" };
+    (await import("/src/operation-lock.ts")).endOperation();
+  });
+  await page.locator("#current-stack-php").filter({ hasText: "8.3.1" }).waitFor();
+  check("operation completion refreshes installed versions", (await page.textContent("#current-stack-note")).includes("Installed file versions"));
+  await page.evaluate(() => { window.__mockState.holdStack = true; window.dispatchEvent(new Event("toolbox:stack-refresh")); });
+  await page.waitForFunction(() => typeof window.__releaseStack === "function");
+  await page.evaluate(async () => {
+    window.__mockState.holdStack = false;
+    window.__mockState.stackSnapshot = { ...window.__mockState.stackSnapshot, root: "E:\\xampp", php: "8.4.1", phpmyadmin: null };
+    await (await import("/src/diagnostics.ts")).invoke("set_settings", { settings: {} });
+  });
+  await page.locator("#current-stack-php").filter({ hasText: "8.4.1" }).waitFor();
+  await page.evaluate(() => { window.__releaseStack(); });
+  await page.waitForTimeout(100);
+  check("settings changes replace the folder and ignore an older in-flight snapshot", (await page.textContent("#current-stack-root")) === "E:\\xampp" && (await page.textContent("#current-stack-php")) === "8.4.1");
+  check("missing metadata is not presented as an installed version", (await page.textContent("#current-stack-phpmyadmin")) === "Not detected");
+  await page.setViewportSize({ width: 600, height: 600 });
+  await page.locator("#current-stack").screenshot({ path: ".local-work/current-stack-footer-600.png" });
+  check("small-window stack panel stays within the viewport", await page.locator("#current-stack").evaluate(el => el.getBoundingClientRect().right <= window.innerWidth));
+  await page.evaluate(() => { window.__mockState.stackSnapshot = null; window.dispatchEvent(new Event("toolbox:stack-refresh")); });
+  await page.locator("#current-stack-note").filter({ hasText: "Choose a XAMPP installation" }).waitFor();
+  check("no selected install clears previous version values", (await page.textContent("#current-stack-php")) === "Not detected" && await page.isHidden("#current-stack-root"));
+  await page.evaluate(() => { window.__mockState.stackError = "selected folder unavailable"; window.dispatchEvent(new Event("toolbox:stack-refresh")); });
+  await page.locator("#current-stack-note").filter({ hasText: "Could not read" }).waitFor();
+  check("inventory failure is local to the panel", await page.isHidden("#app-global-error"));
+  await page.close();
+}
+
 async function testSiteEditingAndPaths(browser) {
   console.log("Local domains: path suggestions, edit preview, persistence and failed edits");
   const seed = (domain, folder, https = false) => ({ domain, folder, https, folder_exists: true, http_url: `http://${domain}/`, https_url: https ? `https://${domain}/` : null });
@@ -4364,6 +4420,8 @@ async function main() {
         await testPhpMyAdminStorageRepair(browser);
         await testPhpUpdateFlow(browser);
         await testPhpUpdateStopsAndRecovery(browser);
+      } else if (process.env.XM_TEST_SCENARIO === "current-stack") {
+        await testCurrentStackFooter(browser);
       } else if (process.env.XM_TEST_SCENARIO === "folders") {
         await testRollbackPathHint(browser);
         await testAutopilotClickThrough(browser);
@@ -4380,6 +4438,7 @@ async function main() {
         await testLocalConfigurationRecovery(browser);
       } else {
       await testPersistentDiagnostics(browser);
+      await testCurrentStackFooter(browser);
       await testFirstLaunchWithoutXamppRoot(browser);
       await testWizardRollbackRestartOnLaunch(browser);
       await testWizardStopRecoveryOnLaunch(browser);

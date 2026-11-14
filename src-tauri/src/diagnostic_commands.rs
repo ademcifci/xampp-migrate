@@ -16,6 +16,41 @@ pub fn app_version() -> AppVersion {
     }
 }
 
+/// Display-only inventory for the explicitly selected installation. Never
+/// auto-detect a different stack or start component/version probe processes.
+#[tauri::command]
+pub async fn current_stack(
+    state: tauri::State<'_, crate::state::AppState>,
+) -> Result<Option<xampp_toolbox::current_stack::CurrentStack>, String> {
+    if state.lock_current_job().is_some() {
+        return Err(
+            "An operation is running; stack versions will refresh when it finishes.".into(),
+        );
+    }
+    let Some(root) = state.xampp_root() else {
+        return Ok(None);
+    };
+    let snapshot = tauri::async_runtime::spawn_blocking(move || {
+        if !xampp_toolbox::discover::is_probable_xampp(&root) {
+            return Err(format!(
+                "The selected XAMPP folder is unavailable: {}",
+                root.display()
+            ));
+        }
+        Ok(Some(xampp_toolbox::current_stack::read(&root)))
+    })
+    .await
+    .map_err(|error| error.to_string())?;
+    // Display reads must not take an installation mutation lock and make a
+    // real update refuse. Discard a read if a job began while it was running.
+    if state.lock_current_job().is_some() {
+        return Err(
+            "An operation is running; stack versions will refresh when it finishes.".into(),
+        );
+    }
+    snapshot
+}
+
 #[tauri::command]
 pub fn diagnostic_status() -> Option<diagnostics::Status> {
     diagnostics::status()

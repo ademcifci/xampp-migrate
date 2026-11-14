@@ -90,6 +90,7 @@ export async function invoke<T>(command: string, args?: InvokeArgs, options?: In
     void refreshLogStatus();
     if (command === "set_settings") {
       void refreshWorkRootLockStatus();
+      window.dispatchEvent(new Event("toolbox:stack-refresh"));
     }
   }
 }
