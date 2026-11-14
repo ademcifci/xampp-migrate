@@ -849,16 +849,7 @@ impl CutoverExecutor for RealCutoverExecutor {
         // promote would leave only in the rollback folder refuses. The saved
         // report is recomputed first: one from an older build can list files
         // the current rules know aren't lost.
-        crate::cutover_wizard::refresh_config_differences(&session)?;
-        let differences = i
-            .work_root
-            .join("cutover-wizard")
-            .join("config-differences.json");
-        let report = std::fs::read(&differences)
-            .ok()
-            .and_then(|raw| {
-                serde_json::from_slice::<crate::config_diff::ConfigDifferences>(&raw).ok()
-            })
+        let report = crate::cutover_wizard::refresh_config_differences(&session)?
             .ok_or_else(|| {
                 MigrateError::GateBlocked(
                     "the differences report is missing or damaged; run preparation again".into(),

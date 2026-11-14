@@ -1055,8 +1055,8 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
       host.replaceChildren();
       const p = document.createElement("p");
       p.textContent =
-        "The new install was assembled by an earlier version of XAMPP Toolbox, before it could list what " +
-        "won't carry over. Rebuild it to see the list and decide. Your current XAMPP isn't touched.";
+        "The saved review is out of date because your current install changed or it was prepared by an earlier version " +
+        "of XAMPP Toolbox. Rebuild the new install to review the current settings and files. Your current XAMPP isn't touched.";
       const rebuild = document.createElement("button");
       rebuild.type = "button";
       rebuild.className = "primary-action";

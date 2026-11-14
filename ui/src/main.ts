@@ -1174,11 +1174,36 @@ async function renderWizardCarry(session: WizardSession | null) {
   } catch {
     view = null;
   }
-  if (!view || !Array.isArray(view.items) || !view.items.length) {
+  if (!view || !Array.isArray(view.items) || (!view.items.length && !view.needs_rebuild && !view.needs_restart)) {
     box.hidden = true;
     return;
   }
   box.hidden = false;
+  if (view.needs_rebuild || view.needs_restart) {
+    const panel = $("wizard-carry-panel");
+    panel.replaceChildren();
+    const note = document.createElement("p");
+    note.textContent = view.needs_restart
+      ? "This preparation can't be continued. Start a new preparation before reviewing what will carry over."
+      : "The saved review is out of date. Rebuild the new install to review the current settings and files.";
+    panel.appendChild(note);
+    if (view.needs_rebuild) {
+      const rebuild = document.createElement("button");
+      rebuild.type = "button";
+      rebuild.className = "primary-action";
+      rebuild.id = "wizard-carry-rebuild";
+      rebuild.textContent = "Rebuild the new install";
+      rebuild.addEventListener("click", () => {
+        void runAction("Rebuilding the new install…", async () => {
+          await invoke("cutover_wizard_carry_apply", { choices: {} });
+          await refreshWizardSession();
+          return { rebuilt: true };
+        });
+      });
+      panel.appendChild(rebuild);
+    }
+    return;
+  }
   renderCarryPanel($("wizard-carry-panel"), view, {
     idPrefix: "wz",
     onApply: async (choices) => {

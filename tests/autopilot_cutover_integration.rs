@@ -180,6 +180,7 @@ fn automatic_mode_refuses_content_it_would_leave_in_the_rollback_folder() {
     // the content has to exist: a folder only production has.
     std::fs::create_dir_all(f.production.join("projects")).unwrap();
     std::fs::write(f.production.join("projects/app.txt"), "mine").unwrap();
+    record_preview_fingerprint(&f);
     xampp_toolbox::cutover_wizard::refresh_config_differences(&load_session(&f.work).unwrap())
         .unwrap();
     let error = start_cutover(&f.work, None, &Secrets::default(), false, true)
@@ -201,6 +202,7 @@ fn automatic_mode_refuses_files_whose_production_copy_would_be_replaced() {
         std::fs::write(root.join("sendmail/sendmail.ini"), text).unwrap();
     }
     // Recorded as Assembly preview would have, so it isn't "gained since".
+    record_preview_fingerprint(&f);
     xampp_toolbox::cutover_wizard::refresh_config_differences(&load_session(&f.work).unwrap())
         .unwrap();
     let error = start_cutover(&f.work, None, &Secrets::default(), false, true)
@@ -239,6 +241,11 @@ fn automatic_mode_proceeds_when_only_review_listed_files_differ() {
 /// Records production as Assembly preview would have, after a test changed it,
 /// so the "production changed since the preview" guard isn't what refuses.
 fn record_preview_fingerprint(f: &Fixture) {
+    // Only Assembly preview establishes this baseline. A display refresh
+    // must not update it, even in a test fixture.
+    let preview = f.work.join("cutover-wizard/promotion-preview/9.9.9");
+    let report = xampp_toolbox::config_diff::compare(&f.production, &preview);
+    xampp_toolbox::config_diff::save(&report, &f.work.join("cutover-wizard/config-differences.json")).unwrap();
     let fingerprint = xampp_toolbox::config_diff::production_fingerprint(&f.production).unwrap();
     std::fs::write(
         f.work
@@ -348,6 +355,26 @@ fn leave_everything(f: &Fixture) {
             .insert(c.id, xampp_toolbox::carry_forward::Choice::Leave);
     }
     xampp_toolbox::carry_forward::save_decisions(&f.work, &decisions).unwrap();
+}
+
+#[test]
+fn reading_the_results_never_reuses_a_leave_decision_for_new_mail() {
+    let f = prepared("display-drift");
+    let preview = f.work.join("cutover-wizard/promotion-preview/9.9.9");
+    for root in [&f.production, &preview] {
+        std::fs::create_dir_all(root.join("MercuryMail")).unwrap();
+        std::fs::write(root.join("MercuryMail/mercury.ini"), "stock").unwrap();
+    }
+    let mail = f.production.join("MercuryMail/MAIL/user");
+    std::fs::create_dir_all(&mail).unwrap();
+    std::fs::write(mail.join("old.msg"), "old mail").unwrap();
+    record_preview_fingerprint(&f);
+    leave_everything(&f);
+    std::fs::write(mail.join("new.msg"), "new mail after review").unwrap();
+    xampp_toolbox::cutover_wizard::refresh_config_differences(&load_session(&f.work).unwrap()).unwrap();
+    let error = start_cutover(&f.work, None, &Secrets::default(), false, true).unwrap_err().to_string();
+    assert!(error.contains("contents changed") && error.contains("Nothing was stopped"), "{error}");
+    assert!(load_run(&f.work).unwrap().unwrap().cutover.is_none());
 }
 
 #[test]

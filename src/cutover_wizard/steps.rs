@@ -699,10 +699,9 @@ fn run_assembly_preview(session: &CutoverWizardSession) -> Result<StepRunReport>
     })
 }
 
-/// Recomputes the differences report against the current promotion preview
-/// and saves it, so what the screen shows and what the automatic upgrade
-/// checks never lag behind the comparison rules (a report saved by an older
-/// build kept listing vendor files as lost). `None` when no preview exists.
+/// Recomputes the display report against the current preview. The assembly
+/// report is an immutable drift baseline until Assembly preview runs again.
+/// `None` when no preview exists.
 pub fn refresh_config_differences(
     session: &CutoverWizardSession,
 ) -> Result<Option<crate::config_diff::ConfigDifferences>> {
@@ -715,7 +714,7 @@ pub fn refresh_config_differences(
         return Ok(None);
     }
     let differences = crate::config_diff::compare(&session.production_root, &preview);
-    crate::config_diff::save(&differences, &config_differences_path(session))?;
+    crate::config_diff::save(&differences, &session.work_root.join("cutover-wizard/config-differences-current.json"))?;
     crate::diagnostics::record(
         "config_differences_refreshed",
         "cutover_wizard",
@@ -3761,10 +3760,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&session.work_root);
     }
 
-    /// A report saved by an older build must not outlive the comparison rules:
-    /// refreshing replaces it with the current result for the same preview.
+    /// Current display rules must not rebase the assembly's drift evidence.
     #[test]
-    fn a_stale_saved_report_is_replaced_by_the_current_comparison() {
+    fn refreshing_the_display_preserves_the_saved_assembly_report() {
         let session = temp_session("refresh-report");
         assert!(refresh_config_differences(&session).unwrap().is_none(), "no preview yet");
         let preview = session
@@ -3789,7 +3787,40 @@ mod tests {
             &std::fs::read(config_differences_path(&session)).unwrap(),
         )
         .unwrap();
-        assert!(saved.files_differing.is_empty(), "{saved:?}");
+        assert_eq!(saved.files_differing, stale.files_differing);
+        let displayed: crate::config_diff::ConfigDifferences = serde_json::from_slice(
+            &std::fs::read(session.work_root.join("cutover-wizard/config-differences-current.json")).unwrap(),
+        ).unwrap();
+        assert!(displayed.files_differing.is_empty());
+        let _ = std::fs::remove_dir_all(&session.production_root);
+        let _ = std::fs::remove_dir_all(&session.work_root);
+    }
+
+    #[test]
+    fn opening_the_display_report_never_accepts_new_mail_in_an_omitted_folder() {
+        let mut session = temp_session("immutable-review");
+        session.history.push(completed(WizardStepId::AssemblyPreview, StepOutcome::Completed));
+        let preview = session.work_root.join("cutover-wizard/promotion-preview").join(&session.staged_version);
+        for root in [&session.production_root, &preview] {
+            std::fs::create_dir_all(root.join("MercuryMail")).unwrap();
+            std::fs::write(root.join("MercuryMail/mercury.ini"), "stock").unwrap();
+        }
+        let mail = session.production_root.join("MercuryMail/MAIL/user");
+        std::fs::create_dir_all(&mail).unwrap();
+        std::fs::write(mail.join("old.msg"), "old mail").unwrap();
+        let report = crate::config_diff::compare(&session.production_root, &preview);
+        crate::config_diff::save(&report, &config_differences_path(&session)).unwrap();
+        let baseline = std::fs::read(config_differences_path(&session)).unwrap();
+        let fingerprint = crate::config_diff::production_fingerprint(&session.production_root).unwrap();
+        crate::safety_io::atomic_write(&preview_fingerprint_path(&session), &serde_json::to_vec(&fingerprint).unwrap()).unwrap();
+        run_review_config_differences(&session).unwrap();
+        std::fs::write(mail.join("new.msg"), "new mail").unwrap();
+        for _ in 0..2 {
+            refresh_config_differences(&session).unwrap();
+            assert_eq!(std::fs::read(config_differences_path(&session)).unwrap(), baseline);
+            let refused = run_review_config_differences(&session).unwrap_err().to_string();
+            assert!(refused.contains("contents changed"), "{refused}");
+        }
         let _ = std::fs::remove_dir_all(&session.production_root);
         let _ = std::fs::remove_dir_all(&session.work_root);
     }

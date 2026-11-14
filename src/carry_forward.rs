@@ -1245,8 +1245,8 @@ pub struct PlanView {
     pub items: Vec<Item>,
     /// Items the upgrade would still drop without the person having said so.
     pub unsettled: usize,
-    /// The preview exists but was built by a version without decisions, so
-    /// there is no list yet: rebuilding it (Assembly preview) makes one.
+    /// The preview or saved candidate list is out of date. Assembly preview
+    /// must run again before deciding on the current settings and content.
     pub needs_rebuild: bool,
     /// Worse: the staged tree itself was made by an older version (no
     /// completion marker), so the new install can't be rebuilt from it. The
@@ -1308,9 +1308,17 @@ fn applied_report(work_root: &Path) -> ApplyReport {
 /// What to show: every candidate found when the preview was built, and where
 /// each stands now.
 pub fn view(work_root: &Path, production: &Path, preview: &Path) -> Result<PlanView> {
-    let all = saved_plan(work_root)?;
+    let mut all = saved_plan(work_root)?;
     let decisions = load_decisions(work_root)?;
-    let remaining: BTreeSet<String> = plan(production, preview)?.into_iter().map(|c| c.id).collect();
+    let current = plan(production, preview)?;
+    let remaining: BTreeSet<String> = current.iter().map(|c| c.id.clone()).collect();
+    // A fresh candidate must not be invisible while the upgrade gate asks
+    // for its decision. Rebuild first so choices refer to a saved plan.
+    let additions: Vec<Candidate> = current.into_iter()
+        .filter(|c| !all.iter().any(|old| old.id == c.id))
+        .collect();
+    let needs_rebuild = !additions.is_empty();
+    all.extend(additions);
     let applied = applied_report(work_root);
     let mut unsettled = 0;
     let items = all
@@ -1347,7 +1355,7 @@ pub fn view(work_root: &Path, production: &Path, preview: &Path) -> Result<PlanV
     Ok(PlanView {
         items,
         unsettled,
-        needs_rebuild: false,
+        needs_rebuild,
         needs_restart: false,
     })
 }
@@ -1397,11 +1405,49 @@ pub fn stale_carried_content(work_root: &Path, production: &Path, preview: &Path
 /// something that can't be carried is refused) and rebuilds the preview with
 /// them, so the next view shows the result.
 pub fn apply_choices(work_root: &Path, choices: BTreeMap<String, Choice>) -> Result<PlanView> {
+    crate::work_root_guard::assert_wizard_step_may_start(work_root)?;
+    let initial = crate::cutover_wizard::ensure_session(work_root)?;
+    crate::safety_io::separate(&initial.production_root, work_root)?;
+    let _production = crate::safety_io::operation_lock(&initial.production_root)?;
+    let _session = crate::cutover_wizard::lock::acquire_session_lock(work_root)?;
     let mut session = crate::cutover_wizard::ensure_session(work_root)?;
+    if session.created_at != initial.created_at || session.revision != initial.revision
+        || crate::safety_io::normalized(&session.work_root)? != crate::safety_io::normalized(work_root)?
+    {
+        return Err(MigrateError::GateBlocked(
+            "session changed or belongs to another work folder; reload before changing choices. Nothing was changed".into(),
+        ));
+    }
     if session.promote_live_completed {
         return Err(MigrateError::GateBlocked(
             "the new install has been swapped in, so the choices can't change now; the preview they apply to is spent"
                 .into(),
+        ));
+    }
+    crate::phpmyadmin_update::storage_repair::ensure_no_pending(work_root)?;
+    crate::component_swap::ensure_no_component_update_open(work_root)?;
+    if crate::cutover_wizard::recovery_pending(&session)? || session.accepted_at.is_some() {
+        return Err(MigrateError::GateBlocked(
+            "recover the upgrade or start a new session before changing choices. Nothing was changed".into(),
+        ));
+    }
+    if let Some(run) = crate::autopilot::load_run(work_root)? {
+        if run.cutover.as_ref().is_some_and(|c| !c.rehearsal && matches!(c.state,
+            crate::autopilot::CutoverState::Running | crate::autopilot::CutoverState::Interrupted
+            | crate::autopilot::CutoverState::NeedsRollback | crate::autopilot::CutoverState::SiteRegressions
+            | crate::autopilot::CutoverState::Completed))
+        {
+            return Err(MigrateError::GateBlocked(
+                "the upgrade has started; recover it before changing choices. Nothing was changed".into(),
+            ));
+        }
+    }
+    crate::install_registry::ensure_no_other_open_work(
+        &session.production_root, work_root, crate::install_registry::Scope::Upgrade,
+    )?;
+    if !crate::cutover_wizard::step_completed(&session, crate::cutover_wizard::WizardStepId::RunGates) {
+        return Err(MigrateError::GateBlocked(
+            "cutover pre-flight gates have not completed; run RunGates before changing choices. Nothing was changed".into(),
         ));
     }
     // No list yet (a preview built by an older version): nothing to
@@ -1447,7 +1493,11 @@ pub fn apply_choices(work_root: &Path, choices: BTreeMap<String, Choice>) -> Res
         .join("cutover-wizard")
         .join("promotion-preview")
         .join(&session.staged_version);
-    view(work_root, &session.production_root, &preview)
+    let mut shown = view(work_root, &session.production_root, &preview)?;
+    if crate::cutover_wizard::ensure_production_matches_preview(&session).is_err() {
+        shown.needs_rebuild = true;
+    }
+    Ok(shown)
 }
 
 /// The view for the saved session, for the screens.
@@ -1478,12 +1528,79 @@ pub fn current_view(work_root: &Path) -> Result<PlanView> {
             needs_restart: !stage_ok,
         });
     }
-    view(work_root, &session.production_root, &preview)
+    let mut shown = view(work_root, &session.production_root, &preview)?;
+    if crate::cutover_wizard::ensure_production_matches_preview(&session).is_err() {
+        shown.needs_rebuild = true;
+    }
+    Ok(shown)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_candidate_is_visible_and_requires_a_rebuild() {
+        let (base, prod, preview) = fixture(false);
+        let work = base.join("work");
+        assemble(&work, &prod, &preview).unwrap();
+        let before = view(&work, &prod, &preview).unwrap();
+        assert!(!before.needs_rebuild);
+        write(&prod, "new-project/file.txt", "new content", false);
+        let shown = view(&work, &prod, &preview).unwrap();
+        assert!(shown.needs_rebuild);
+        assert_eq!(shown.unsettled, before.unsettled + 1);
+        assert!(shown.items.iter().any(|i| i.candidate.id == "content|new-project/" && i.state == State::Undecided));
+        assert_eq!(shown.unsettled, unsettled(&work, &prod, &preview).unwrap().len());
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn choosing_refuses_shared_work_or_install_contention_before_any_write() {
+        let base = temp("choices-contention");
+        let (work, prod) = (base.join("work"), base.join("prod"));
+        std::fs::create_dir_all(&prod).unwrap();
+        crate::cutover_wizard::start_session(work.clone(), prod.clone(), "9.9.9".into(), base.join("old"), false).unwrap();
+        let session_path = crate::cutover_wizard::session_path(&work);
+        let before = std::fs::read(&session_path).unwrap();
+        for target in [&work, &prod] {
+            let target = target.clone();
+            let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+            let (done_tx, done_rx) = std::sync::mpsc::channel();
+            let holder = std::thread::spawn(move || {
+                let _lock = crate::safety_io::operation_lock(&target).unwrap();
+                ready_tx.send(()).unwrap();
+                done_rx.recv().unwrap();
+            });
+            ready_rx.recv().unwrap();
+            let result = apply_choices(&work, BTreeMap::new());
+            done_tx.send(()).unwrap();
+            holder.join().unwrap();
+            assert!(result.is_err());
+            assert!(!decisions_path(&work).exists());
+            assert_eq!(std::fs::read(&session_path).unwrap(), before);
+        }
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn choosing_refuses_component_or_storage_recovery_before_saving() {
+        let base = temp("choices-recovery");
+        let (work, prod) = (base.join("work"), base.join("prod"));
+        std::fs::create_dir_all(&prod).unwrap();
+        crate::cutover_wizard::start_session(work.clone(), prod, "9.9.9".into(), base.join("old"), false).unwrap();
+        for (rel, body) in [
+            ("php-update-journal.json", r#"{"step":"switched"}"#),
+            ("phpmyadmin-storage-repair.json", "broken recovery evidence"),
+        ] {
+            write(&work, rel, body, false);
+            let refused = apply_choices(&work, BTreeMap::new()).unwrap_err().to_string();
+            assert!(refused.contains("still open") || refused.contains("storage repair journal"), "{refused}");
+            assert!(!decisions_path(&work).exists());
+            std::fs::remove_file(work.join(rel)).unwrap();
+        }
+        std::fs::remove_dir_all(base).unwrap();
+    }
 
     fn temp(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("xampp-carry-{tag}-{:016x}", rand::random::<u64>()));

@@ -1,5 +1,13 @@
 # Pick-up notes: PHP-only update, Local HTTPS, Local domains
 
+## Pickup 2026-11-14 (latest): 1.0.16, readiness-review fixes
+
+R14-01 through R14-04 from [the new review](docs/PRODUCTION-READINESS-AUDIT-2026-11-14.md) are fixed. Carry choices take the production/work/session locks, reload the session under those locks, and check recovery/component/phase guards before saving or rebuilding. Display differences now go to `config-differences-current.json`; `config-differences.json` remains the assembly drift baseline. Newly discovered review items and production drift request a rebuild in both automatic and Advanced mode, including an empty older plan. Automatic failed-export repair holds the installation lock, refuses pending component/storage/wizard recovery, and checks/records installation ownership before calling the repairer.
+
+Validation: full `scripts/check.ps1 -IncludeUiSmoke` passed (874 core-library tests, 32 desktop tests, 13 automatic cutover integration tests, the remaining workspace suites, Clippy with warnings denied, frontend build, both dependency audits, packaging regression and browser smoke). New tests cover real mutex contention with no writes, pending recovery, a conflicting registered work folder, repeated display refresh after new mail arrives, view/gate consistency, and both rebuild screens. The original audit probes remain historical and intentionally assert old behavior; the normal regression suites validate the fixes now.
+
+The user requested commit, then a release build using `scripts/build-gui-release.ps1` without skips. The release manifest identifies the exact source commit and three artifacts. Production/VM sign-off is still open (R14-05/PR-07/A6-01). Start a fresh preparation for the VM acceptance run: a previous build may already have overwritten an older review baseline. Never modify `D:\xampp` during tests.
+
 ## Pickup 2026-11-14 (latest): 1.0.15, automatic preparation requires all databases
 
 The automatic wizard previously offered database exclusions and inherited Advanced backup exclusions, but its later Verify backup gate requires a full-install backup. It now lists databases without selection controls, starts with all databases, and keeps Advanced backup selections independent. Start over clears selections retained by older wizard versions. Backend validation rejects selected-database preparation before any task runs, including on Resume; confirmed corrupt exclusions remain supported through failed-export handling.

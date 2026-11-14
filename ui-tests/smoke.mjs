@@ -349,7 +349,7 @@ async function testVersionPicker(browser) {
   await page.close();
 }
 
-async function testWizardCarryPanel(browser) {
+async function testWizardCarryPanel(browser, needsRebuild = false) {
   console.log("Wizard: the same decisions as the automatic upgrade");
   const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
   page.on("pageerror", (err) => console.log("  [pageerror]", err.message));
@@ -380,17 +380,29 @@ async function testWizardCarryPanel(browser) {
         return state.carry;
       case "cutover_wizard_carry_apply":
         state.carryArgs = args;
-        state.carry = { items: state.carry.items.map((i) => ({ ...i, state: args.choices[i.id] === "carry" ? "carried" : "left" })), unsettled: 0 };
+        state.carry = state.carry.needs_rebuild
+          ? { items: state.items, unsettled: 1 }
+          : { items: state.carry.items.map((i) => ({ ...i, state: args.choices[i.id] === "carry" ? "carried" : "left" })), unsettled: 0 };
         return state.carry;
       default:
         return null;
     }
-  }, { carry: { items, unsettled: 1 } });
+  }, { carry: needsRebuild ? { items: [], unsettled: 1, needs_rebuild: true } : { items, unsettled: 1 }, items });
   await page.goto(BASE_URL, { waitUntil: "networkidle" });
   await page.waitForTimeout(300);
   await page.click('[data-tab="wizard"]');
   await page.waitForTimeout(400);
   check("the decisions are shown once the preview is built", await page.isVisible("#wizard-carry"));
+  if (needsRebuild) {
+    check("an empty stale review still offers a rebuild in Advanced", await page.isVisible("#wizard-carry-rebuild"));
+    check("the changed install is explained", (await page.textContent("#wizard-carry")).includes("out of date"));
+    await page.click("#wizard-carry-rebuild");
+    await page.waitForTimeout(500);
+    check("Advanced rebuild requests a fresh review", JSON.stringify((await mockState(page)).carryArgs?.choices) === "{}");
+    check("fresh candidates appear after rebuilding", (await page.locator("#wizard-carry fieldset").count()) === 2);
+    await page.close();
+    return;
+  }
   check("both items are listed", (await page.locator("#wizard-carry fieldset").count()) === 2);
   // Items are listed by group: PHP settings come before files.
   check("a choice made earlier is shown", await page.isChecked('#wizard-carry input[id$="-0-leave"]'));
@@ -1444,17 +1456,18 @@ async function testCarryDecisions(browser) {
   await page.close();
 }
 
-async function testCarryRebuildForOlderPreview(browser) {
+async function testCarryRebuildForOlderPreview(browser, changedInstall = false) {
   console.log("Automatic upgrade: a preview from an older version is rebuilt to list the decisions");
   const page = await openAutopilotPage(browser, {
     ...readyRun,
     elevated: true,
-    carry: { items: [], unsettled: 0, needs_rebuild: true },
+    carry: { items: changedInstall ? carryItems : [], unsettled: changedInstall ? 4 : 0, needs_rebuild: true },
     carryAfterRebuild: carryItems,
   });
   await page.click("#ap-confirm-back");
   await page.waitForTimeout(400);
   check("the page explains the list is missing", (await page.textContent("#ap-carry")).includes("earlier version"));
+  if (changedInstall) check("changes since preparation are explained", (await page.textContent("#ap-carry")).includes("current install changed"));
   check("a rebuild is offered", await page.isVisible("#ap-carry-rebuild"));
   check("Next waits for the rebuild", await page.isDisabled("#ap-to-confirm"));
   check("the hint says to rebuild", (await page.textContent("#ap-carry-hint")).includes("Rebuild the new install"));
@@ -4066,6 +4079,7 @@ async function main() {
       await testWizardConfirmDialog(browser);
       await testCompleteStepWarnsThatRollbackCloses(browser);
       await testWizardCarryPanel(browser);
+      await testWizardCarryPanel(browser, true);
       await testBackupPartialFailureSurfacing(browser);
       await testAuthorizeFlow(browser);
       await testJobProgressAndCancel(browser);
@@ -4079,6 +4093,7 @@ async function main() {
       await testFailedExportsDecidedInAutomaticMode(browser);
       await testCarryDecisions(browser);
       await testCarryRebuildForOlderPreview(browser);
+      await testCarryRebuildForOlderPreview(browser, true);
       await testCarryRestartForOutdatedStage(browser);
       await testUpgradeConfirmation(browser);
       await testUpgradeRun(browser);

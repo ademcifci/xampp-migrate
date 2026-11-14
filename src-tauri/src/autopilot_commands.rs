@@ -722,23 +722,25 @@ fn config_differences(work_root: &Path) -> Result<Option<serde_json::Value>, Str
     // The saved report may predate the current comparison rules: recompute it
     // from the preview so the screen and the upgrade's own checks agree. If
     // that can't be done, the saved report is shown as it is.
-    if let Some(session) = xampp_toolbox::cutover_wizard::load_session(work_root) {
-        if let Err(e) = xampp_toolbox::cutover_wizard::refresh_config_differences(&session) {
-            xampp_toolbox::diagnostics::record(
-                "config_differences_refresh_failed",
-                "autopilot_config_differences",
-                &e.to_string(),
-            );
-        }
-    }
-    let path = work_root
+    let baseline = work_root
         .join("cutover-wizard")
         .join("config-differences.json");
-    if !path.is_file() {
-        return Ok(None);
-    }
-    let raw = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
-    let diff: ConfigDifferences = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+    let fresh = xampp_toolbox::cutover_wizard::load_session(work_root)
+        .map(|session| xampp_toolbox::cutover_wizard::refresh_config_differences(&session))
+        .transpose();
+    let (diff, path) = match fresh {
+        Ok(Some(Some(diff))) => (diff, work_root.join("cutover-wizard/config-differences-current.json")),
+        other => {
+            if let Err(e) = other {
+                xampp_toolbox::diagnostics::record("config_differences_refresh_failed", "autopilot_config_differences", &e.to_string());
+            }
+            if !baseline.is_file() {
+                return Ok(None);
+            }
+            let raw = std::fs::read_to_string(&baseline).map_err(|e| e.to_string())?;
+            (serde_json::from_str::<ConfigDifferences>(&raw).map_err(|e| e.to_string())?, baseline)
+        }
+    };
     Ok(Some(serde_json::json!({
         "summary": diff.summary(),
         "not_carried_over": diff.not_carried_over_count(),

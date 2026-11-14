@@ -136,8 +136,20 @@ pub fn resolve_failed_exports_with(
     secrets: &Secrets,
     repairer: &dyn Repairer,
 ) -> Result<ResolveReport> {
+    crate::work_root_guard::assert_autopilot_may_start(work_root)?;
     let _lock = lock(work_root)?;
     let mut run = existing_run(work_root)?;
+    let _production = crate::safety_io::operation_lock(&run.inputs.production_root)?;
+    crate::safety_io::separate(&run.inputs.production_root, work_root)?;
+    crate::phpmyadmin_update::storage_repair::ensure_no_pending(work_root)?;
+    crate::component_swap::ensure_no_component_update_open(work_root)?;
+    if let Some(session) = crate::cutover_wizard::checked_session(work_root)? {
+        if crate::cutover_wizard::recovery_pending(&session)? {
+            return Err(MigrateError::GateBlocked(
+                "recover the pending upgrade before resolving failed exports. Nothing was changed".into(),
+            ));
+        }
+    }
     if run.cutover.as_ref().is_some_and(|c| !c.rehearsal) {
         return Err(MigrateError::GateBlocked(
             "the upgrade has started, so the backup can't change now. Nothing was changed".into(),
@@ -186,6 +198,11 @@ pub fn resolve_failed_exports_with(
              confirm. Nothing was changed"
                 .into(),
         ));
+    }
+    if repairing {
+        crate::install_registry::claim(
+            &run.inputs.production_root, work_root, crate::install_registry::Scope::Upgrade,
+        )?;
     }
 
     let password = secrets
@@ -353,6 +370,75 @@ mod tests {
 
     fn authorization(f: &Fixture) -> ProductionAuthorization {
         ProductionAuthorization::granted_for_install_for_test(&f.prod)
+    }
+
+    #[test]
+    fn repair_refuses_an_installation_owned_by_another_operation_without_calling_the_repairer() {
+        let f = fixture("repair-contention");
+        let fake = repairer(&[]);
+        let run_path = super::super::run::run_path(&f.work);
+        let before = std::fs::read(&run_path).unwrap();
+        let prod = f.prod.clone();
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let holder = std::thread::spawn(move || {
+            let _guard = crate::safety_io::operation_lock(&prod).unwrap();
+            ready_tx.send(()).unwrap();
+            done_rx.recv().unwrap();
+        });
+        ready_rx.recv().unwrap();
+        let result = resolve_failed_exports_with(
+            &f.work, vec![entry("shop", CorruptDbAction::Repair)],
+            Some(&authorization(&f)), &Secrets::default(), &fake,
+        );
+        done_tx.send(()).unwrap();
+        holder.join().unwrap();
+        assert!(result.unwrap_err().to_string().contains("another migration operation"));
+        assert!(fake.asked.borrow().is_empty());
+        assert_eq!(std::fs::read(&run_path).unwrap(), before);
+    }
+
+    #[test]
+    fn repair_refuses_component_and_storage_recovery_without_changing_the_run() {
+        let f = fixture("repair-pending");
+        let fake = repairer(&[]);
+        let run_path = super::super::run::run_path(&f.work);
+        let before = std::fs::read(&run_path).unwrap();
+        for (rel, body) in [
+            ("mariadb-update-journal.json", r#"{"step":"switched"}"#),
+            ("phpmyadmin-storage-repair.json", "unreadable repair"),
+        ] {
+            let path = f.work.join(rel);
+            std::fs::write(&path, body).unwrap();
+            let refused = resolve_failed_exports_with(
+                &f.work, vec![entry("shop", CorruptDbAction::Repair)],
+                Some(&authorization(&f)), &Secrets::default(), &fake,
+            ).unwrap_err().to_string();
+            assert!(refused.contains("still open") || refused.contains("storage repair journal"), "{refused}");
+            assert!(fake.asked.borrow().is_empty());
+            assert_eq!(std::fs::read(&run_path).unwrap(), before);
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+
+    #[test]
+    fn repair_checks_another_work_folders_recovery_under_the_installation_lock() {
+        let f = fixture("repair-other-work");
+        let fake = repairer(&[]);
+        let other = f.base.join("other-work");
+        std::fs::create_dir_all(&other).unwrap();
+        {
+            let _guard = crate::safety_io::operation_lock(&f.prod).unwrap();
+            crate::install_registry::claim(&f.prod, &other, crate::install_registry::Scope::Upgrade).unwrap();
+        }
+        std::fs::write(other.join("php-update-journal.json"), r#"{"step":"switched"}"#).unwrap();
+        let refused = resolve_failed_exports_with(
+            &f.work, vec![entry("shop", CorruptDbAction::Repair)],
+            Some(&authorization(&f)), &Secrets::default(), &fake,
+        ).unwrap_err().to_string();
+        assert!(refused.contains("unfinished update"), "{refused}");
+        assert!(fake.asked.borrow().is_empty());
+        assert_eq!(existing_run(&f.work).unwrap().record(PrepareTask::BackupDatabases).status, TaskStatus::Failed);
     }
 
     #[test]
