@@ -4,6 +4,8 @@ Date: 14 November 2026 (Australia/Sydney).
 
 **Verdict: ready for candidate VM acceptance; production readiness is not yet confirmed.** No new Critical or High production-code finding was established in the reviewed change. The standard gate passes, and a new probe against a real disposable MariaDB confirms the export-failure/repair-result/exclusion/verified-backup path. The current release artifacts do not contain this addition, and the previously open service-managed VM acceptance gate remains open.
 
+**Release follow-up:** 1.0.17 has now been built from clean source `c6ed5c39488b86d10b5072404aa9b435b0c22027` with `scripts/build-gui-release.ps1`, without skips. The complete gate passed again. All three artifacts match the updated manifest and their build outputs; the CLI reports 1.0.17. This closes the artifact-provenance gap described in the original review below: the new MSI contains the addition. The stale opt-in test and service-managed VM acceptance items remain open. Build log: `.local-work/release-1.0.17-build.log`.
+
 ## Candidate and scope
 
 Reviewed HEAD: `51bb24b` (release manifest for source `41b87da`, version 1.0.16), plus the uncommitted MariaDB-only repair/exclusion change. This is a change-focused review against the previous 11–14 November audit/remediation baseline, not another independent line-by-line audit of every unchanged mode.
