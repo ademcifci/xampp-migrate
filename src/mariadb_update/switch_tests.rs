@@ -711,6 +711,19 @@ fn backup_reuse_checks_every_sql_file_not_just_the_manifest() {
     }
     std::fs::remove_file(&sql).unwrap();
     assert!(!reusable_backup(&backup, &f.root, &expected));
+
+    // A confirmed corrupt exclusion may cover only that missing database;
+    // every included SQL file must still pass the same integrity check.
+    std::fs::write(&sql, contents).unwrap();
+    let mut manifest = manifest;
+    manifest.scope = crate::manifest::BackupScope::FullExceptConfirmedCorrupt;
+    manifest.excluded_databases = vec!["broken".into()];
+    manifest.save(&backup).unwrap();
+    let expected = ["shop".to_string(), "broken".to_string()].into_iter().collect();
+    assert!(!reusable_backup(&backup, &f.root, &expected));
+    assert!(reusable_backup_with_exclusions(&backup, &f.root, &expected, &["broken".into()]));
+    std::fs::write(&sql, vec![b'x'; contents.len()]).unwrap();
+    assert!(!reusable_backup_with_exclusions(&backup, &f.root, &expected, &["broken".into()]));
 }
 
 #[test]

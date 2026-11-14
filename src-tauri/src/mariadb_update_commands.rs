@@ -4,7 +4,9 @@
 //! stored.
 use std::path::PathBuf;
 use tauri::{AppHandle, State};
-use xampp_toolbox::mariadb_update::{inventory, prepare, release, switch, tablespaces};
+use xampp_toolbox::mariadb_update::{
+    failed_exports, inventory, prepare, release, switch, tablespaces,
+};
 
 use crate::commands::{
     component_allow_production_writes, explicit_xampp_root_setting, map_err, run_job,
@@ -155,6 +157,85 @@ pub async fn mariadb_switch(
             allow_production_writes: allow_writes,
             root_password: password.as_deref().filter(|p| !p.is_empty()),
         })
+        .map_err(map_err)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn mariadb_failed_exports(
+    state: State<'_, AppState>,
+    version: String,
+) -> Result<Option<xampp_toolbox::autopilot::FailedExportsView>, String> {
+    let root = explicit_xampp_root_setting(&state)?;
+    let work = state.work_root();
+    tauri::async_runtime::spawn_blocking(move || {
+        failed_exports::failed_exports(&root, &work, &version).map_err(map_err)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn mariadb_check_repair_target(
+    state: State<'_, AppState>,
+    password: Option<String>,
+) -> Result<xampp_toolbox::cutover_wizard::RepairTargetStatus, String> {
+    crate::commands::register_password(password.as_deref());
+    let root = explicit_xampp_root_setting(&state)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let password = password.or_else(|| std::env::var("XAMPP_TOOLBOX_DB_PASSWORD").ok());
+        xampp_toolbox::cutover_wizard::repair_target_status(
+            &root,
+            password.as_deref().filter(|p| !p.is_empty()),
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn mariadb_resolve_failed_exports(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    version: String,
+    backup_dir: PathBuf,
+    actions: Vec<xampp_toolbox::cutover_wizard::CorruptDbActionEntry>,
+    typed_path: Option<String>,
+    password: Option<String>,
+) -> Result<xampp_toolbox::autopilot::ResolveReport, String> {
+    crate::commands::register_password(password.as_deref());
+    let root = explicit_xampp_root_setting(&state)?;
+    let work = state.work_root();
+    let authorization = if actions
+        .iter()
+        .any(|a| a.action == xampp_toolbox::cutover_wizard::CorruptDbAction::Repair)
+    {
+        Some(
+            xampp_toolbox::cutover_wizard::ProductionAuthorization::by_confirmation_for_install(
+                typed_path.as_deref().unwrap_or_default(),
+                &root,
+                &work,
+            )
+            .map_err(map_err)?,
+        )
+    } else {
+        None
+    };
+    run_job(app, &state, move || {
+        let password = password.or_else(|| std::env::var("XAMPP_TOOLBOX_DB_PASSWORD").ok());
+        failed_exports::resolve_with(
+            failed_exports::ResolveOptions {
+                root: &root,
+                work: &work,
+                version: &version,
+                backup_dir: &backup_dir,
+                authorization: authorization.as_ref(),
+                password: password.as_deref().filter(|p| !p.is_empty()),
+            },
+            actions,
+            &xampp_toolbox::autopilot::RealRepairer,
+        )
         .map_err(map_err)
     })
     .await

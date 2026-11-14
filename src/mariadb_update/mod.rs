@@ -3,6 +3,7 @@
 //! production switch with rollback/finalize, tablespace repair, and the full
 //! upgrade's downgrade blocker.
 pub mod control;
+pub mod failed_exports;
 pub mod ini;
 pub mod inventory;
 pub mod prepare;

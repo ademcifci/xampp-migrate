@@ -1,6 +1,7 @@
 import { ask } from "@tauri-apps/plugin-dialog";
 import { invoke } from "./diagnostics";
 import { endOperation, tryBeginOperation } from "./operation-lock";
+import { describeResolve, renderFailedExports, type FailedExportsView, type RepairTarget, type ResolveReport } from "./failed-exports";
 
 type Finding = { level: "blocker" | "warning" | "info"; message: string };
 type Support =
@@ -399,6 +400,56 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
     updateSwitchButton();
   }
 
+  async function loadFailedExports() {
+    const host = $("mariadb-failed-exports");
+    host.hidden = true;
+    host.replaceChildren();
+    $("mariadb-export-result").hidden = true;
+    if (!marker) return;
+    const shown = marker;
+    try {
+      const view = await invoke<FailedExportsView | null>("mariadb_failed_exports", { version: shown.version });
+      if (!view || marker !== shown) return;
+      const result = $("mariadb-export-result");
+      result.hidden = !view.excluded.length;
+      if (view.excluded.length) result.textContent = `Confirmed exclusions from the SQL backup: ${view.excluded.join(", ")}. Their files are still included in the MariaDB upgrade. The previous MariaDB folder is kept for rollback.`;
+      if (!view.items.length) return;
+      const elevated = !!(await invoke<boolean>("get_elevation_status").catch(() => false));
+      renderFailedExports(host, view, {
+        idPrefix: "mdb", expectedRoot: shown.install_root, elevated,
+        applyLabel: "Apply choices", retryLabel: "Switch MariaDB again",
+        normalizePath: (path) => path.trim().replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase(),
+        ask,
+        checkRepairTarget: () => invoke<RepairTarget>("mariadb_check_repair_target", {
+          password: input("mariadb-switch-password").value || null,
+        }),
+        restartAsAdministrator: () => {
+          void invoke("relaunch_elevated").catch((e) => showError(`Couldn't restart as administrator: ${String(e)}`));
+        },
+        apply: async (actions, typedPath) => {
+          const password = input("mariadb-switch-password").value;
+          input("mariadb-switch-password").value = "";
+          try {
+            const report = await job("Applying choices for the failed exports…", true, () => invoke<ResolveReport>("mariadb_resolve_failed_exports", {
+              version: shown.version, backupDir: view.backup_dir, actions, typedPath, password: password || null,
+            }));
+            await loadFailedExports();
+            result.hidden = false;
+            result.textContent = `${describeResolve(report)} Enter the root password again if needed, then choose Switch MariaDB to make a fresh backup and retry. The switch stays blocked if any remaining export fails.`;
+            $("mariadb-ready").hidden = false;
+            reveal(result);
+          } catch (e) {
+            showError(`Couldn't apply the failed-export choices: ${String(e)}`);
+            await loadFailedExports();
+          }
+        },
+      });
+      host.hidden = false;
+    } catch (e) {
+      showError(`Couldn't read the failed exports: ${String(e)}`);
+    }
+  }
+
   function renderTasks(failedAt?: number) {
     $("mariadb-tasks").replaceChildren(...SWITCH_TASKS.map((title, i) => {
       const n = i + 1;
@@ -548,6 +599,7 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
     try {
       const m = await job(`Preparing MariaDB ${version}…`, true, () => invoke<Marker>("mariadb_prepare", { version, password: password || null }));
       renderReview(m);
+      await loadFailedExports();
       announce(m.ready ? "Preparation passed." : "Preparation finished with items that need attention.");
       reveal($(m.ready ? "mariadb-ready-title" : "mariadb-review-title"));
     } catch (err) {
@@ -567,6 +619,8 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
     const password = input("mariadb-switch-password").value;
     input("mariadb-switch-password").value = "";
     currentTask = 1;
+    $("mariadb-failed-exports").hidden = true;
+    $("mariadb-export-result").hidden = true;
     $("mariadb-switching").hidden = false;
     $("mariadb-ready").hidden = true;
     renderTasks();
@@ -604,7 +658,12 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
     } catch (err) {
       renderTasks(currentTask);
       showError(`The switch didn't start or stopped: ${String(err)}`);
-      await refreshStatus();
+      const s = await refreshStatus();
+      if (s && !s.journal && !s.rolled_back && !s.tablespace_repair && !s.error) {
+        $("mariadb-ready").hidden = false;
+        await loadFailedExports();
+        if (!$("mariadb-failed-exports").hidden) reveal($("mariadb-failed-exports"));
+      }
     }
   });
 
@@ -769,7 +828,7 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
       document.title = "Update MariaDB — XAMPP Toolbox";
       $("mariadb-title").focus();
       for (const id of ["mariadb-versions"]) $(id).hidden = false;
-      for (const id of ["mariadb-prepare", "mariadb-review", "mariadb-ready", "mariadb-switching", "mariadb-lifecycle", "mariadb-tablespaces-plan", "mariadb-tablespaces-result"]) $(id).hidden = true;
+      for (const id of ["mariadb-prepare", "mariadb-review", "mariadb-ready", "mariadb-switching", "mariadb-lifecycle", "mariadb-tablespaces-plan", "mariadb-tablespaces-result", "mariadb-failed-exports", "mariadb-export-result"]) $(id).hidden = true;
       tablespacePlan = null;
       tablespaceReport = null;
       $("mariadb-rollback-block").hidden = false;
@@ -795,6 +854,7 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
           if (m) {
             prepareVersion = m.version;
             renderReview(m);
+            await loadFailedExports();
           }
         } catch (e) {
           showError(`Could not load preparation for MariaDB ${ready}: ${String(e)}`);

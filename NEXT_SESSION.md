@@ -1,5 +1,13 @@
 # Pick-up notes: PHP-only update, Local HTTPS, Local domains
 
+## Pickup 2026-11-14: 1.0.17, MariaDB-only repair or exclude
+
+MariaDB-only switch failures now list their failed SQL exports and offer the same repair/exclusion controls as Automatic mode. Repairs use the existing server-identity check and require elevation and the typed installation folder. Only recorded corruption can be excluded, with explicit confirmation. Choices are bound to the installation/version/preparation, survive restart, and reset on a fresh preparation. Applying choices leaves the switch for an explicit retry; its backup must cover every remaining database and verify before MariaDB stops. The original MariaDB folder remains the physical rollback copy; exclusions affect SQL coverage only.
+
+Validation before release: complete `scripts/check.ps1 -IncludeUiSmoke` passed (879 core-library tests, 32 desktop tests, remaining workspace suites, Clippy, frontend build, dependency audits, packaging regression and browser smoke). The new opt-in `tests/readiness_mariadb_exports.rs` passed against copied XAMPP 8.2.0 MariaDB binaries and disposable data: actual error 1932, accurate failed repair, confirmed exclusion, accounts/grants in the remaining verified backup and intact healthy rows.
+
+Readiness review: [PRODUCTION-READINESS-RECHECK-2026-11-14.md](docs/PRODUCTION-READINESS-RECHECK-2026-11-14.md). Exact-MSI service-managed VM acceptance remains open. The older opt-in `real_stack` test currently fails at its stale one-database assertion (the backup correctly includes four with the vendor template), before import/restart validation; the default release gate does not enable it. No production data or services were changed during the review.
+
 ## Pickup 2026-11-14 (latest): 1.0.16, readiness-review fixes
 
 R14-01 through R14-04 from [the new review](docs/PRODUCTION-READINESS-AUDIT-2026-11-14.md) are fixed. Carry choices take the production/work/session locks, reload the session under those locks, and check recovery/component/phase guards before saving or rebuilding. Display differences now go to `config-differences-current.json`; `config-differences.json` remains the assembly drift baseline. Newly discovered review items and production drift request a rebuild in both automatic and Advanced mode, including an empty older plan. Automatic failed-export repair holds the installation lock, refuses pending component/storage/wizard recovery, and checks/records installation ownership before calling the repairer.

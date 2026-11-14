@@ -2222,8 +2222,26 @@ async function testMariaDbUpdateFlow(browser) {
           findings: [{ level: "info", message: "my.ini option renamed: key-buffer (now key_buffer_size)" }],
         };
       case "mariadb_prepared": return null;
+      case "get_elevation_status": return true;
+      case "mariadb_failed_exports": return state.failedBackup ? {
+        backup_dir: "D:\\w\\backups\\failed", excluded: state.exportExcluded || [],
+        items: ["shop", "old"].filter(n => !(state.exportExcluded || []).includes(n)).map(name => ({
+          name, can_repair: true, error: `Table '${name}.orders' doesn't exist in engine (1932)`,
+        })),
+      } : null;
+      case "mariadb_check_repair_target": return { status: "verified", detail: "" };
+      case "mariadb_resolve_failed_exports":
+        state.exportArgs = args;
+        state.exportExcluded = [...(state.exportExcluded || []), ...args.actions.filter(a => a.action === "exclude").map(a => a.name)];
+        return { repaired: [], still_broken: args.actions.filter(a => a.action === "repair").map(a => `${a.name} (still damaged)`), excluded: state.exportExcluded };
       case "mariadb_switch":
         state.switchArgs = args;
+        if (state.failBackupOnce) {
+          state.failBackupOnce = false;
+          state.failedBackup = true;
+          emit("Step 2 of 8: Backing up every database");
+          throw "the SQL backup before the switch didn't complete; nothing was stopped";
+        }
         for (const n of [1, 2, 3]) { emit(`Step ${n} of 8: task ${n}`); await sleep(); }
         while (state.holdAt3 && !state.cancelled) await sleep();
         state.cancelHonoured = !!state.cancelled;
@@ -2314,6 +2332,26 @@ async function testMariaDbUpdateFlow(browser) {
   await page.fill("#mariadb-switch-root", "D:\\xampp");
   await page.fill("#mariadb-switch-password", "root-secret");
   check("switch is enabled after both", await page.isEnabled("#mariadb-switch-run"));
+  await page.evaluate(() => { window.__mockState.failBackupOnce = true; });
+  await page.click("#mariadb-switch-run");
+  await page.waitForSelector("#mdb-export-0-repair", { state: "visible" });
+  check("backup failure exposes repair and exclude on the MariaDB page", await page.isVisible("#mariadb-ready") && await page.isVisible("#mariadb-failed-exports"));
+  await page.check("#mdb-export-0-repair");
+  await page.check("#mdb-export-1-exclude");
+  await page.click("#mariadb-failed-exports .primary-action");
+  check("repair requires the typed installation", await page.isVisible("#mdb-export-path-error") && !(await state(page)).exportArgs);
+  await page.fill("#mdb-export-path", "D:\\xampp");
+  await page.fill("#mariadb-switch-password", "repair-secret");
+  await page.click("#mariadb-failed-exports .primary-action");
+  await page.waitForTimeout(250);
+  check("repair sends the password and stale-backup token", (await state(page)).exportArgs?.password === "repair-secret" && (await state(page)).exportArgs?.backupDir === "D:\\w\\backups\\failed");
+  check("remaining damage and exclusions stay visible", (await page.textContent("#mariadb-export-result")).includes("still damaged") && (await page.textContent("#mariadb-export-result")).includes("old"));
+  check("exclusion was explicitly confirmed", await page.evaluate(() => window.__invokeLog.some(c => c.cmd === "plugin:dialog|message" && c.args.title === "Leave out of the backup?")));
+  await page.check("#mdb-export-0-exclude");
+  await page.click("#mariadb-failed-exports .primary-action");
+  await page.waitForTimeout(250);
+  check("applying choices offers retry without starting the switch", await page.isHidden("#mariadb-failed-exports") && await page.isVisible("#mariadb-ready") && !(await state(page)).journal);
+  await page.fill("#mariadb-switch-password", "root-secret");
   await page.evaluate(() => { window.__mockState.holdAt4 = true; });
   await page.click("#mariadb-switch-run");
   await page.waitForTimeout(200);

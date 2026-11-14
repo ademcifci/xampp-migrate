@@ -446,11 +446,26 @@ fn check_prepared_for_install(work: &Path, root: &Path, version: &str) -> Result
 /// Plan §5.5: an SQL backup of every database (including `phpmyadmin`) from
 /// the running server, unless a complete one of this install is under an hour
 /// old.
-fn ensure_backup(root: &Path, work: &Path, password: Option<&str>) -> Result<PathBuf> {
+fn ensure_backup(
+    root: &Path,
+    work: &Path,
+    password: Option<&str>,
+    marker: &PreparedMarker,
+) -> Result<PathBuf> {
     let listed = sql(root, "mysql.exe", password, &["-N", "-e", "SHOW DATABASES"])?;
     let expected = user_database_names(&listed);
+    let decisions = super::failed_exports::load(work, marker)?;
+    let excluded = decisions
+        .as_ref()
+        .map(|d| d.excluded.clone())
+        .unwrap_or_default();
+    if let Some(decisions) = &decisions {
+        if reusable_backup_with_exclusions(&decisions.backup_dir, root, &expected, &excluded) {
+            return Ok(decisions.backup_dir.clone());
+        }
+    }
     if let Some(latest) = super::inventory::latest_backup(work) {
-        if reusable_backup(&latest.path, root, &expected) {
+        if reusable_backup_with_exclusions(&latest.path, root, &expected, &excluded) {
             return Ok(latest.path);
         }
     }
@@ -463,22 +478,37 @@ fn ensure_backup(root: &Path, work: &Path, password: Option<&str>) -> Result<Pat
             )));
         }
     }
-    // Empty: the backup lists every database itself (the same set), so it
-    // records the all-databases scope.
+    // Empty selection: the backup lists every database itself. Only explicit
+    // corruption decisions for this preparation may narrow that scope.
     let (backup_dir, manifest) = crate::backup::run_backup(crate::backup::BackupOptions {
         xampp_root: Some(root.to_owned()),
         work_root: work.to_owned(),
         databases: Vec::new(),
-        exclude_databases: Vec::new(),
+        exclude_databases: excluded.clone(),
         skip_file_copy: true,
         db_password: password.map(str::to_owned),
         allow_partial_exports: false,
-        confirmed_corrupt_exclusions: vec![],
+        confirmed_corrupt_exclusions: excluded.clone(),
     })?;
-    if !manifest.is_complete() || !backup_covers_install(&manifest, &expected) {
-        return Err(MigrateError::GateBlocked(
-            "the SQL backup before the switch didn't complete; nothing was stopped".into(),
-        ));
+    super::failed_exports::record(work, marker, backup_dir.clone(), excluded.clone())?;
+    if !super::failed_exports::covers(&manifest, &expected, &excluded) {
+        let failures = manifest
+            .databases
+            .iter()
+            .filter(|d| !d.success)
+            .map(|d| {
+                format!(
+                    "{}: {}",
+                    d.name,
+                    d.error.as_deref().unwrap_or("export failed")
+                )
+            })
+            .collect::<Vec<_>>();
+        return Err(MigrateError::GateBlocked(format!(
+            "the SQL backup before the switch didn't complete; nothing was stopped. {}. Review the failed exports to repair or exclude corrupt databases, then retry. Details: {}",
+            if failures.is_empty() { "The backup doesn't cover the expected databases".into() } else { failures.join("; ") },
+            BackupManifest::failures_path(&backup_dir).display()
+        )));
     }
     let verified = crate::verify::verify_backup(&backup_dir);
     if !verified.integrity_ok || !verified.errors.is_empty() {
@@ -490,7 +520,17 @@ fn ensure_backup(root: &Path, work: &Path, password: Option<&str>) -> Result<Pat
     Ok(backup_dir)
 }
 
+#[cfg(test)]
 fn reusable_backup(path: &Path, root: &Path, expected: &BTreeSet<String>) -> bool {
+    reusable_backup_with_exclusions(path, root, expected, &[])
+}
+
+fn reusable_backup_with_exclusions(
+    path: &Path,
+    root: &Path,
+    expected: &BTreeSet<String>,
+    excluded: &[String],
+) -> bool {
     let Ok(manifest) = BackupManifest::load(path) else {
         return false;
     };
@@ -504,7 +544,7 @@ fn reusable_backup(path: &Path, root: &Path, expected: &BTreeSet<String>) -> boo
         || !manifest.is_complete()
         || age < chrono::Duration::zero()
         || age >= BACKUP_MAX_AGE
-        || !backup_covers_install(&manifest, expected)
+        || !super::failed_exports::covers(&manifest, expected, excluded)
     {
         return false;
     }
@@ -621,7 +661,8 @@ pub fn run_switch(opts: SwitchOptions) -> Result<SwitchReport> {
         2,
         "Backing up every database (a complete backup under an hour old is reused)",
     );
-    let backup_dir = ensure_backup(&root, &work, opts.root_password).map_err(cleanup_incoming)?;
+    let backup_dir =
+        ensure_backup(&root, &work, opts.root_password, &marker).map_err(cleanup_incoming)?;
     // Again after the backup: with the work folder on the install's drive,
     // the dumps use space the data copy (after the stop) needs.
     require_copy_space(&root, crate::disk::dir_size(&data)).map_err(cleanup_incoming)?;

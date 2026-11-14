@@ -19,6 +19,8 @@ export type RepairTarget = { status: "verified" | "mismatch" | "unverifiable"; d
 type AskOptions = { title: string; kind: "warning"; okLabel: string; cancelLabel: string };
 
 export type FailedExportsOptions = {
+  applyLabel?: string;
+  retryLabel?: string;
   /** Unique within the page; prefixes every id. */
   idPrefix: string;
   /** The XAMPP folder a repair must be confirmed with. */
@@ -63,7 +65,7 @@ export function renderFailedExports(host: HTMLElement, view: FailedExportsView, 
         "p",
         undefined,
         "These failed for a reason that repairing or leaving out doesn't fix. Sort out the cause shown for each, " +
-          "then choose Resume:",
+          `then choose ${options.retryLabel ?? "Resume"}:`,
       ),
     );
     const list = el("ul", "difference-list");
@@ -166,7 +168,7 @@ export function renderFailedExports(host: HTMLElement, view: FailedExportsView, 
   pathField.append(pathLabel, pathHint, pathInput, pathError);
   if (options.elevated) host.appendChild(pathField);
 
-  const apply = el("button", "primary-action", "Apply and continue preparing");
+  const apply = el("button", "primary-action", options.applyLabel ?? "Apply and continue preparing");
   apply.type = "button";
   const actionsRow = el("div", "action-row");
   actionsRow.appendChild(apply);
