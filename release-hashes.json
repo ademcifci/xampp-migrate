@@ -1,22 +1,22 @@
 {
-    "version":  "1.0.14",
-    "commit":  "472bf0902bf84c0112aeee2bb29e36034c1bae53",
+    "version":  "1.0.16",
+    "commit":  "41b87dac1b97b3d13023b136b9437ded6e396e9a",
     "dirty":  false,
-    "generated_utc":  "2026-11-14T00:09:57.5117768Z",
+    "generated_utc":  "2026-11-14T02:01:57.7088423Z",
     "artifacts":  [
                       {
-                          "name":  "xampp-toolbox-gui-1.0.14.exe",
-                          "sha256":  "4A6793E7561D9A265377DCD686DD59B301D2E24E258D9F94C8AEC2027A3C0821",
-                          "size_bytes":  19204096
+                          "name":  "xampp-toolbox-gui-1.0.16.exe",
+                          "sha256":  "EA054D704ED904A3A6825ABDEBC1DF8A0158B80C155CB223A6513BF871CC9216",
+                          "size_bytes":  19212288
                       },
                       {
-                          "name":  "XAMPP Toolbox_1.0.14_x64_en-US.msi",
-                          "sha256":  "1724642C487B627AA17FFF373DCFB719CC44A969AFC7B36D3777D90B568E5DBD",
+                          "name":  "XAMPP Toolbox_1.0.16_x64_en-US.msi",
+                          "sha256":  "BD975DC3C4AB5B0CFC1CBD05D55B0E650B03FA9E4FEFC4ADB34435513AC09523",
                           "size_bytes":  7270400
                       },
                       {
-                          "name":  "xampp-toolbox-1.0.14.exe",
-                          "sha256":  "A3D867990AD69291333F42347D6C583668C5B74874A27F9C61D8062EBED3907A",
+                          "name":  "xampp-toolbox-1.0.16.exe",
+                          "sha256":  "E18EDA0A252B1B613CB03C55F41EFFC5E99A890E5F46EED3FE423792996CA304",
                           "size_bytes":  9713664
                       }
                   ]

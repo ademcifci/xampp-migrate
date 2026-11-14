@@ -13,6 +13,8 @@ The original reproduction program is retained as historical evidence; its assert
 
 **Remediation validation:** the complete `scripts/check.ps1 -IncludeUiSmoke` gate passed on 1.0.16: 874 core tests, 32 desktop tests, 13 cutover integration tests and the remaining workspace suites; Clippy with warnings denied; frontend build; dependency audits; packaging regression; all UI smoke checks, including the new automatic/Advanced rebuild scenarios. Six previously allowed Rust advisory warnings remain. Log: `.local-work/fix-1.0.16-check.log`.
 
+**Release built:** clean source commit `41b87dac1b97b3d13023b136b9437ded6e396e9a`, using the required script without skips. The full gate passed again during that build. The updated [release manifest](../release-hashes.json) records 1.0.16 and all three artifacts. Independent SHA-256/size checks passed; the published desktop exe, CLI exe and MSI each match the corresponding `target/release` artifact. The CLI reports `xampp-toolbox 1.0.16`. No installation or VM acceptance was performed. Build log: `.local-work/release-1.0.16-build.log`.
+
 Reviewed source: **XAMPP Toolbox 1.0.15**, commit **802e8b6**. The worktree was clean at the start. This review adds documentation and an isolated reproduction program only; application code and release artifacts were not changed. No release was built, and no real XAMPP services, databases, hosts file or trusted root certificates were changed. The normal suite uses its private test certificate store.
 
 ## Scope and confidence
