@@ -6,6 +6,8 @@ Date: 14 November 2026 (Australia/Sydney).
 
 ## Candidate and scope
 
+**Release follow-up:** 2.0.0 was subsequently built from clean source `539e22ee64938d2c4f62a88a62dd775dd83cd9df` using `scripts/build-gui-release.ps1` without skips (exit 0). The full gate passed again. The updated manifest records that exact source, and all three release artifacts independently match the manifest and their build outputs by hash/size. The CLI reports 2.0.0. This closes the older-installer gap described in the review; exact-candidate service-managed VM acceptance remains open. Build log: `.local-work/release-2.0.0-build.log`.
+
 Feature source `e5a31ecd1e7dee0a28097680ac4e3b99f1d4f9d2`, committed and pushed before this review, plus preparation-resume correction `03807a20de05bf54cb0195e04ead0b90218a5e02`. Version fields remain 1.0.19; no installer was built or installed for this review. The existing release files still match their manifest hashes/sizes, but that manifest identifies the older source above.
 
 This is a change-focused recheck using the 11–14 November audits/remediation as the baseline, not a new independent line-by-line audit of every unchanged module. Reviewed the changes since the MariaDB repair/exclusion recheck: component page/navigation changes, local path hints, editable local domains, prefix detection/validation/rendering, their Tauri command boundaries, and interaction with Local HTTPS, configuration snapshots/recovery, hosts ownership and full-upgrade isolation. Rechecked the prior R14-01–04 fixes at their source boundaries and exercised the complete standard gate.
