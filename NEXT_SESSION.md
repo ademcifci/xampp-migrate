@@ -1,5 +1,11 @@
 # Pick-up notes: PHP-only update, Local HTTPS, Local domains
 
+## Pickup 2026-11-14: 1.0.19, resolved rollback-path hint
+
+Automatic upgrade's Folders page now shows the full rollback path below its input, using Tauri's existing path resolver and the app's actual working directory. This makes a relative value such as `xampp-original` visibly resolve to its real location (for example under Program Files). The hint refreshes on input and saved/suggested-value loading, ignores stale asynchronous replies, clears for an empty field and explains when resolution is unavailable. The entered value and backend path/update behavior remain unchanged.
+
+Release built from clean source `630124872ee93e563b6500432085e8a1d944b47d` using `scripts/build-gui-release.ps1` without skips. Its complete test/lint/build/audit/packaging/browser gate passed, including relative/absolute-path hint, stale-reply, empty-field and resolver-failure checks. All three artifacts in `release` independently match `release-hashes.json` and their `target/release` outputs by SHA-256 and size; the CLI reports 1.0.19. Logs: `.local-work/release-1.0.19-build.log` and `.local-work/release-1.0.19-build.stderr.log`. No live XAMPP update or MSI acceptance was performed.
+
 ## Pickup 2026-11-14: 1.0.18, component-update pages
 
 The component UX review is implemented: MariaDB and phpMyAdmin now use explicit task pages with stage indicators and installation/version context. Review, confirmation, repair, results and previous-version management replace the accumulating forms. PHP keeps its six-page controller with clearer preparation hierarchy and separate extension/restore/finalize views. Result pages retain extension attention and incomplete-check warnings. Native radios/checkboxes have aligned labels, selected/focus states and field/action spacing; shared failed-export radio rows also improve Automatic mode. Backend update, backup, repair and rollback code is unchanged.
