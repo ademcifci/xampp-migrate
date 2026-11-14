@@ -1,5 +1,15 @@
 # Pick-up notes: PHP-only update, Local HTTPS, Local domains
 
+## Pickup 2026-11-14: readiness recheck after local-domain editing
+
+The local-domain feature was committed/pushed as `e5a31ec`. The follow-up [readiness review](docs/PRODUCTION-READINESS-LOCAL-DOMAINS-2026-11-14.md) found one Medium preparation bug: resume after rebuilding the isolated database skipped WordPress account/authentication checks when a previously published wp-config.php existed, then offered a broken test site. Removed that shortcut; rehearsal revalidates credentials and republishes the checked pending copy. A new default regression passes. The optional real-stack test's stale all-database count and missing fixture pin/completion evidence were corrected; its actual import/HTTP/restart/lost-datadir-resume assertions now pass. No production gate was loosened.
+
+New opt-in `tests/readiness_local_domains.rs` passed with copied vendor Apache: HTTP/validated HTTPS root and aliased assets, name/folder edits, HTTPS disable, mapping removal and site removal. Scratch hosts and fixture certificates only; no real service, system hosts or trusted-root changes. Readiness is conditional on a fresh clean-source release build and the acknowledged exact-MSI VM acceptance. The current 1.0.19 installer predates both local-domain editing and the resume fix.
+
+The complete `scripts/check.ps1 -IncludeUiSmoke` gate passed again after the fix (exit 0): 886 core, 32 desktop, 18 automatic-preparation integration tests and remaining suites; Clippy, frontend build, both dependency audits, packaging regressions and all browser checks passed. Final log: `.local-work/readiness-local-domains-final-gate.log`. No release installer was rebuilt for this recheck.
+
+The preparation-resume correction and its regressions are committed as `03807a2`.
+
 ## Pickup 2026-11-14: local-domain editing and path compatibility (unreleased)
 
 Local domains now offers Edit for saved sites: domain, folder, HTTPS and optional compatibility URL paths, with original/proposed values on the confirmation page. Edits use the existing single durable configuration transaction and typed/elevated authorization; the old site is not removed in a separate step. Existing records default to no mappings. Configuration/restart failures restore the original Apache/hosts files and saved site state. Website files and databases are not rewritten.

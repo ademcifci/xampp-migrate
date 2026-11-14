@@ -8,6 +8,8 @@ Date: 14 November 2026 (Australia/Sydney).
 
 ## Candidate and scope
 
+Later follow-up: [the local-domain/component-page readiness review](PRODUCTION-READINESS-LOCAL-DOMAINS-2026-11-14.md) updates the optional real-stack fixture and closes the stale-assertion qualification item below. Running its remaining assertions exposed a genuine preparation-resume credential defect, fixed and verified there. The exact-MSI/service-managed VM qualification gate remains open.
+
 Reviewed HEAD: `51bb24b` (release manifest for source `41b87da`, version 1.0.16), plus the uncommitted MariaDB-only repair/exclusion change. This is a change-focused review against the previous 11–14 November audit/remediation baseline, not another independent line-by-line audit of every unchanged mode.
 
 Reviewed the new `src/mariadb_update/failed_exports.rs`, SQL-backup creation/reuse/coverage in `switch.rs`, the three new Tauri commands and their authorization/job handling, the MariaDB screen and shared failed-export controls, and the existing repair/server-identity and backup/verification implementations they call. Rechecked the R14-01–04 remediation boundaries in carry-forward, display comparisons and automatic failed-export repair. Exercised the whole workspace and browser suite, including the unchanged flows.
