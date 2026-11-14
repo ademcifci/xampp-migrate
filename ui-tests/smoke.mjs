@@ -1149,13 +1149,14 @@ async function testAutopilotClickThrough(browser) {
   await page.click("#ap-next");
   await page.waitForTimeout(300);
   check("Next goes to Options", (await apTitle(page)) === "Options");
-  check("found databases are offered, all ticked", (await page.$$eval('input[name="ap-db"]', (b) => b.filter((x) => x.checked).length)) === 2);
+  check("database list explains the full backup requirement", (await page.textContent("#ap-db-list-hint")).includes("All databases are required"));
+  check("database list cannot exclude databases", (await page.locator('input[name="ap-db"]').count()) === 0);
+  check("found databases are listed", (await page.locator("#ap-db-list > div").count()) === 2);
   await page.click("#ap-scan-wp");
   await page.waitForTimeout(300);
   check("catalog WordPress site ticked by default", await page.isChecked("#ap-wp-blog"));
   check("site outside the catalog can't be chosen", await page.isDisabled("#ap-wp-legacy"));
   check("pause for testing is on by default", await page.isChecked("#ap-keep-test-stack"));
-  await page.uncheck("#ap-db-blog");
 
   await page.click("#ap-next");
   await page.waitForTimeout(300);
@@ -1183,7 +1184,7 @@ async function testAutopilotClickThrough(browser) {
   await page.click("#ap-next");
   await page.waitForTimeout(400);
   const started = (await mockState(page)).startArgs;
-  check("start sends the chosen exclusions", JSON.stringify(started?.inputs?.exclude_databases) === '["blog"]');
+  check("start backs up every database", JSON.stringify(started?.inputs?.databases) === '[]' && JSON.stringify(started?.inputs?.exclude_databases) === '[]');
   check("start sends the chosen WordPress sites", JSON.stringify(started?.inputs?.wordpress_sites) === '["blog"]');
   check("start sends the password", started?.dbPassword === "pw");
 

@@ -163,6 +163,7 @@ pub enum PrepareOutcome {
 
 /// Fails if the inputs are unsafe to run with at all.
 pub fn validate_inputs(inputs: &AutopilotInputs) -> Result<()> {
+    validate_backup_selection(inputs)?;
     let block = |m: String| Err(MigrateError::GateBlocked(m));
     if !crate::disk::same_drive(&inputs.rollback_root, &inputs.production_root) {
         return block("the rollback folder must be on the same drive as the XAMPP folder".into());
@@ -226,6 +227,19 @@ pub fn validate_inputs(inputs: &AutopilotInputs) -> Result<()> {
         return block(format!(
             "\"{}\" isn't a built-in or pinned XAMPP release; pin it first",
             inputs.staged_version
+        ));
+    }
+    Ok(())
+}
+
+/// Automatic upgrades need the whole install. Corrupt-database decisions
+/// live separately on the run and are confirmed after an export fails.
+fn validate_backup_selection(inputs: &AutopilotInputs) -> Result<()> {
+    if !inputs.databases.is_empty() || !inputs.exclude_databases.is_empty() {
+        return Err(MigrateError::GateBlocked(
+            "automatic upgrades require a backup of all databases. Start over to prepare a full backup; \
+             if a corrupt database fails to export, use Repair or Exclude when preparation stops. \
+             Selected-database backups are available in Advanced mode".into(),
         ));
     }
     Ok(())
@@ -379,6 +393,7 @@ fn drive(
     secrets: &Secrets,
     exec: &dyn PrepareExecutor,
 ) -> Result<PrepareOutcome> {
+    validate_backup_selection(&run.inputs)?;
     crate::component_swap::ensure_no_full_upgrade_open_for(
         &run.inputs.work_root,
         "preparing an upgrade",

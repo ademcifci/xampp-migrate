@@ -1,6 +1,12 @@
 # Pick-up notes: PHP-only update, Local HTTPS, Local domains
 
-## Pickup 2026-11-14 (latest): 1.0.14, the new version's XAMPP dashboard is installed
+## Pickup 2026-11-14 (latest): 1.0.15, automatic preparation requires all databases
+
+The automatic wizard previously offered database exclusions and inherited Advanced backup exclusions, but its later Verify backup gate requires a full-install backup. It now lists databases without selection controls, starts with all databases, and keeps Advanced backup selections independent. Start over clears selections retained by older wizard versions. Backend validation rejects selected-database preparation before any task runs, including on Resume; confirmed corrupt exclusions remain supported through failed-export handling.
+
+Validation: all 17 preparation integration tests, 5 failed-export unit tests, the full browser smoke suite, frontend build, and desktop cargo check passed. No installer was built for this change. On the VM, install a new build and choose Start over; Resume intentionally retains the old run's backup path rather than adopting an unrelated newer backup.
+
+## Pickup 2026-11-14: 1.0.14, the new version's XAMPP dashboard is installed
 
 Asked for because `htdocs\dashboard` (XAMPP's own welcome pages) kept saying the old version after an upgrade: the whole production `htdocs` was mirrored over the new install's, at Assembly preview (from the backup) and again in Promote (from stopped production).
 

@@ -486,6 +486,9 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     }
     const i = current();
     i.production_root = field("ap-production-root").value.trim();
+    // Starting over also clears selections saved by older wizard versions.
+    i.databases = [];
+    i.exclude_databases = [];
     i.work_root = field("ap-work-root").value.trim();
     i.rollback_root = field("ap-rollback-root").value.trim();
     try {
@@ -598,13 +601,16 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     dbList.replaceChildren();
     if (databasesFound === null) {
       $("ap-db-list-hint").textContent =
-        "All databases are included. To choose, go back to Database and use Test connection.";
+        "All databases are included. Use Test connection on the Database page to see the list.";
     } else if (databasesFound.length === 0) {
       $("ap-db-list-hint").textContent = "There are no user databases to back up.";
     } else {
-      $("ap-db-list-hint").textContent = "Untick any you don't want backed up or tested.";
+      $("ap-db-list-hint").textContent =
+        "All databases are required for the upgrade backup. If a corrupt database cannot be exported, preparation will offer Repair or Exclude.";
       for (const db of databasesFound) {
-        dbList.appendChild(checkbox("ap-db", db, db, !i.exclude_databases.includes(db)));
+        const item = document.createElement("div");
+        item.textContent = db;
+        dbList.appendChild(item);
       }
     }
     const scanKey = `${i.production_root}\0${i.work_root}`;
@@ -680,12 +686,8 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
       return false;
     }
     const i = current();
-    if (databasesFound !== null) {
-      i.databases = [];
-      i.exclude_databases = Array.from(app.querySelectorAll<HTMLInputElement>('input[name="ap-db"]'))
-        .filter((b) => !b.checked)
-        .map((b) => b.value);
-    }
+    i.databases = [];
+    i.exclude_databases = [];
     i.wordpress_sites = Array.from(app.querySelectorAll<HTMLInputElement>('input[name="ap-wp"]'))
       .filter((b) => b.checked && !b.disabled)
       .map((b) => b.value);

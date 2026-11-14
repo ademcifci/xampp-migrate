@@ -449,6 +449,57 @@ fn a_second_run_cannot_start_while_one_holds_the_lock() {
 }
 
 #[test]
+fn selected_database_backups_are_rejected_before_preparation_or_resume() {
+    for selected in [true, false] {
+        let f = fixture("backup-selection");
+        let mut inputs = f.inputs.clone();
+        if selected {
+            inputs.databases = vec!["blog".into()];
+        } else {
+            inputs.exclude_databases = vec!["blog".into()];
+        }
+        let exec = FakeExecutor::default();
+        let err = start_prepare_with(inputs.clone(), &secrets(), &exec).unwrap_err();
+        assert!(err.to_string().contains("backup of all databases"), "{err}");
+        assert!(!run_path(&inputs.work_root).exists());
+
+        // A run saved by an older version must fail before repeating any work.
+        std::fs::create_dir_all(&inputs.work_root).unwrap();
+        let run = AutopilotRun::new(inputs.clone());
+        let path = run_path(&inputs.work_root);
+        let saved = serde_json::to_vec(&run).unwrap();
+        std::fs::write(&path, &saved).unwrap();
+        let err = resume_prepare_with(&inputs.work_root, &secrets(), &exec).unwrap_err();
+        assert!(err.to_string().contains("Start over"), "{err}");
+        assert!(exec.take_calls().is_empty());
+        assert_eq!(std::fs::read(path).unwrap(), saved);
+    }
+}
+
+#[test]
+fn confirmed_corrupt_exclusions_can_resume_full_preparation() {
+    let f = fixture("confirmed-backup-exclusion");
+    std::fs::create_dir_all(&f.inputs.work_root).unwrap();
+    let mut run = AutopilotRun::new(f.inputs.clone());
+    run.confirmed_corrupt_exclusions = vec!["broken".into()];
+    std::fs::write(
+        run_path(&f.inputs.work_root),
+        serde_json::to_vec(&run).unwrap(),
+    )
+    .unwrap();
+    let exec = FakeExecutor::default();
+    resume_prepare_with(&f.inputs.work_root, &secrets(), &exec).unwrap();
+    assert!(exec.take_calls().contains(&PrepareTask::BackupDatabases));
+    assert_eq!(
+        load_run(&f.inputs.work_root)
+            .unwrap()
+            .unwrap()
+            .confirmed_corrupt_exclusions,
+        ["broken"]
+    );
+}
+
+#[test]
 fn unsafe_inputs_are_rejected_before_anything_runs() {
     let f = fixture("inputs");
     let mut inside = f.inputs.clone();

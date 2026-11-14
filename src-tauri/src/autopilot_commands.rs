@@ -84,7 +84,7 @@ fn suggest_inputs(state: &AppState) -> AutopilotInputs {
         staged_version: s.staged_version.clone(),
         archive_path: (!archive.is_empty()).then(|| PathBuf::from(archive)),
         databases: Vec::new(),
-        exclude_databases: s.backup_exclude_databases.clone(),
+        exclude_databases: Vec::new(),
         allow_partial_backup: s.allow_partial_backup,
         wordpress_sites: Vec::new(),
         preserve_acls: s.preserve_promote_acls,
@@ -598,8 +598,7 @@ fn remember_inputs(state: &AppState, inputs: &AutopilotInputs) -> Result<(), Str
         .as_ref()
         .map(|p| p.display().to_string())
         .unwrap_or_default();
-    s.backup_databases = inputs.databases.clone();
-    s.backup_exclude_databases = inputs.exclude_databases.clone();
+    // Advanced mode's selected-database backup settings are independent.
     s.allow_partial_backup = inputs.allow_partial_backup;
     s.preserve_promote_acls = inputs.preserve_acls;
     // Same path as the settings page: guarded, and a folder change drops
