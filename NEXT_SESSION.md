@@ -1,5 +1,13 @@
 # Pick-up notes: PHP-only update, Local HTTPS, Local domains
 
+## Pickup 2026-11-14: 2.0.2 release preparation
+
+Version identifiers are synchronized at 2.0.2 to ship the orange toolbox/upgrade-badge icon. Existing 2.0.1 functionality is unchanged. The icon assets and editable SVG master are included; the standard clean-source release script will run its full test/audit/browser gate and package the desktop exe, MSI and CLI. No install or VM acceptance is part of this build.
+
+## Pickup 2026-11-14: toolbox app icon (unreleased)
+
+Replaced the generic Tauri icon with an orange toolbox and upgrade badge on an indigo tile, following the owner's toolbox direction. Editable master: `src-tauri/icons/source.svg`; desktop PNG/ICO/ICNS and Windows logo assets are regenerated with the installed Tauri icon CLI. Regeneration instructions are in `src-tauri/icons/README.md`. Verified referenced RGBA PNG dimensions, the ICO's 16/24/32/48/64/256 px entries and ICNS container; inspected the large and 32 px renderings. `cargo check -p xampp-toolbox-gui` and `git diff --check` passed. No application logic, version, release binaries or installer was changed; the icon appears in a future rebuild. Changes are uncommitted.
+
 ## Pickup 2026-11-14: 2.0.1 release preparation
 
 Version identifiers are synchronized at 2.0.1 for the reviewed Current stack footer. It includes all 2.0.0 changes plus the shared installed-version display and its refresh/unknown-state handling. Source validation and the short review below passed. The standard clean-source release script will rerun its complete gate and generate the versioned MSI, desktop exe, CLI exe and manifest. VM acceptance remains open; no production stack or services are changed by this release build.
