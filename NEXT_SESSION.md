@@ -1,5 +1,9 @@
 # Pick-up notes: PHP-only update, Local HTTPS, Local domains
 
+## Pickup 2026-11-14: 2.0.0 release candidate
+
+Version identifiers are synchronized at 2.0.0. This candidate includes the component-update pages, resolved rollback-path hint, editable local domains with optional compatibility mappings, and the preparation-resume credential correction. The readiness recheck and explicit native Apache/domain and MariaDB/PHP resume probes passed before the version bump; see [the report](docs/PRODUCTION-READINESS-LOCAL-DOMAINS-2026-11-14.md). The clean-source release script will rerun its full gate and generate the MSI, desktop exe, CLI exe and release manifest. Exact-candidate VM acceptance remains open; no install or production-stack mutation is part of this build.
+
 ## Pickup 2026-11-14: readiness recheck after local-domain editing
 
 The local-domain feature was committed/pushed as `e5a31ec`. The follow-up [readiness review](docs/PRODUCTION-READINESS-LOCAL-DOMAINS-2026-11-14.md) found one Medium preparation bug: resume after rebuilding the isolated database skipped WordPress account/authentication checks when a previously published wp-config.php existed, then offered a broken test site. Removed that shortcut; rehearsal revalidates credentials and republishes the checked pending copy. A new default regression passes. The optional real-stack test's stale all-database count and missing fixture pin/completion evidence were corrected; its actual import/HTTP/restart/lost-datadir-resume assertions now pass. No production gate was loosened.
