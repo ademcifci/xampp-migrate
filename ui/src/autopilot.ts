@@ -5,6 +5,7 @@
 
 import { invoke } from "./diagnostics";
 import { ask } from "@tauri-apps/plugin-dialog";
+import { resolve } from "@tauri-apps/api/path";
 import { endOperation, reportAppError, tryBeginOperation } from "./operation-lock";
 import { openHttpUrl } from "./safe-open";
 import { loadExtensionReconcile, renderExtensionPanel, repairExtensions } from "./php-extensions";
@@ -451,10 +452,32 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
 
   // ---- inputs ------------------------------------------------------------
 
+  let rollbackHintRequest = 0;
+  async function updateRollbackHint() {
+    const request = ++rollbackHintRequest;
+    const value = field("ap-rollback-root").value.trim();
+    const hint = $("ap-rollback-resolved");
+    hint.hidden = !value;
+    hint.textContent = "";
+    if (!value) return;
+    try {
+      const fullPath = await resolve(value);
+      if (request !== rollbackHintRequest) return;
+      hint.textContent = fullPath
+        ? `Full rollback path: ${fullPath}`
+        : "The full rollback path could not be determined. Enter a full path, such as C:\\xampp-original.";
+    } catch {
+      if (request !== rollbackHintRequest) return;
+      hint.textContent = "The full rollback path could not be determined. Enter a full path, such as C:\\xampp-original.";
+    }
+  }
+  field("ap-rollback-root").addEventListener("input", () => { void updateRollbackHint(); });
+
   function writeInputs(i: AutopilotInputs) {
     field("ap-production-root").value = i.production_root;
     field("ap-work-root").value = i.work_root;
     field("ap-rollback-root").value = i.rollback_root;
+    void updateRollbackHint();
     field("ap-archive").value = i.archive_path ?? "";
     field("ap-keep-test-stack").checked = i.keep_test_stack_running;
     field("ap-preserve-acls").checked = i.preserve_acls;

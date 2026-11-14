@@ -920,6 +920,13 @@ async function autopilotMock(cmd, args, state) {
   }
 
   switch (cmd) {
+    case "plugin:path|resolve": {
+      const value = args.paths[0];
+      const fixture = state.rollbackPaths?.[value];
+      if (fixture?.delay) await new Promise(resolve => setTimeout(resolve, fixture.delay));
+      if (fixture?.error) throw fixture.error;
+      return fixture?.path ?? value;
+    }
     case "get_settings":
       return {
         work_root: "D:\\xampp-toolbox-work", xampp_root: null, staged_version: "8.2.12",
@@ -1160,6 +1167,34 @@ async function clickThroughToPreflight(page) {
   await page.waitForTimeout(300);
   await page.click("#ap-next");
   await page.waitForTimeout(300);
+}
+
+async function testRollbackPathHint(browser) {
+  console.log("Automatic upgrade: rollback hint shows the path resolved by Tauri");
+  const page = await openAutopilotPage(browser, { rollbackPaths: {
+    "xampp-original": { path: "C:\\Program Files\\XAMPP Toolbox\\xampp-original" },
+    "slow-path": { path: "C:\\Program Files\\XAMPP Toolbox\\slow-path", delay: 300 },
+    "unavailable": { error: "current directory unavailable" },
+  } });
+  await page.click("#mode-auto");
+  await page.click("#ap-next");
+  await page.locator("#ap-rollback-resolved").filter({ hasText: "D:\\xampp-before-upgrade" }).waitFor();
+  check("prefilled rollback has its full path in the accessible hint", (await page.getAttribute("#ap-rollback-root", "aria-describedby")).includes("ap-rollback-resolved"));
+  await page.fill("#ap-rollback-root", "xampp-original");
+  await page.locator("#ap-rollback-resolved").filter({ hasText: "C:\\Program Files\\XAMPP Toolbox\\xampp-original" }).waitFor();
+  check("relative rollback shows the actual app-relative location without changing the field", await page.inputValue("#ap-rollback-root") === "xampp-original");
+  await page.fill("#ap-rollback-root", "slow-path");
+  await page.fill("#ap-rollback-root", "C:\\xampp-original");
+  await page.waitForTimeout(350);
+  check("editing to an absolute path replaces the hint and ignores an older reply", await page.textContent("#ap-rollback-resolved") === "Full rollback path: C:\\xampp-original");
+  await page.fill("#ap-rollback-root", "unavailable");
+  await page.locator("#ap-rollback-resolved").filter({ hasText: "could not be determined" }).waitFor();
+  check("resolution failure asks for a full path without guessing the location", !(await page.textContent("#ap-rollback-resolved")).includes("Program Files"));
+  await page.fill("#ap-rollback-root", "slow-path");
+  await page.fill("#ap-rollback-root", "");
+  await page.waitForTimeout(350);
+  check("clearing the field hides the hint even with a pending reply", await page.isHidden("#ap-rollback-resolved") && await page.textContent("#ap-rollback-resolved") === "");
+  await page.close();
 }
 
 async function testAutopilotClickThrough(browser) {
@@ -4267,6 +4302,9 @@ async function main() {
         await testPhpMyAdminStorageRepair(browser);
         await testPhpUpdateFlow(browser);
         await testPhpUpdateStopsAndRecovery(browser);
+      } else if (process.env.XM_TEST_SCENARIO === "folders") {
+        await testRollbackPathHint(browser);
+        await testAutopilotClickThrough(browser);
       } else if (process.env.XM_TEST_SCENARIO === "php-update") {
         await testPhpUpdateFlow(browser);
         await testPhpUpdateStopsAndRecovery(browser);
@@ -4292,6 +4330,7 @@ async function main() {
       await testJobProgressAndCancel(browser);
       await testSharedProgressPanelLayout(browser);
       await testAdvancedLayoutAndResults(browser);
+      await testRollbackPathHint(browser);
       await testAutopilotClickThrough(browser);
       await testAutopilotCancelAndResume(browser);
       await testAutopilotResumeOnLaunch(browser);
