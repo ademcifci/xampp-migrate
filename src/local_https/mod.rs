@@ -1994,6 +1994,7 @@ mod tests {
             domain: "shop.test".into(),
             folder: root.join("htdocs/shop"),
             https: true,
+            path_prefixes: Vec::new(),
             added_at: Utc::now(),
         };
         let text = conf::sites_conf(
@@ -2470,6 +2471,7 @@ mod tests {
             domain: "shop.test".into(),
             folder: root.join("htdocs/shop"),
             https: true,
+            path_prefixes: Vec::new(),
             added_at: Utc::now(),
         };
         let generated = conf::sites_conf(

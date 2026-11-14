@@ -15,6 +15,9 @@ pub struct Site {
     pub domain: String,
     pub folder: std::path::PathBuf,
     pub https: bool,
+    /// Optional old URL prefixes, each mapped only to this site's own folder.
+    #[serde(default)]
+    pub path_prefixes: Vec<String>,
     pub added_at: chrono::DateTime<chrono::Utc>,
 }
 
@@ -88,16 +91,26 @@ pub fn sites_conf(
     }
     for site in sites {
         let folder = apache_quoted_path(&fwd(&site.folder))?;
+        let prefixes = super::paths::validate_prefixes(&site.path_prefixes, &site.folder)?;
+        let aliases: String = prefixes
+            .iter()
+            .map(|prefix| {
+                format!(
+                    "    Alias \"{prefix}\" \"{}/\"\n",
+                    folder.trim_end_matches('/')
+                )
+            })
+            .collect();
         let dir = directory_block(&folder, !under(&site.folder, htdocs))?;
         out.push_str(&format!(
-            "<VirtualHost *:{}>\n    ServerName {}\n    DocumentRoot \"{folder}\"\n{dir}</VirtualHost>\n",
+            "<VirtualHost *:{}>\n    ServerName {}\n    DocumentRoot \"{folder}\"\n{aliases}{dir}</VirtualHost>\n",
             ports.http,
             site.domain,
         ));
         if let (true, Some(port), Some(cert)) = (site.https, ports.https, cert) {
             out.push_str(&format!(
                 "<VirtualHost *:{port}>\n    ServerName {}\n    DocumentRoot \"{folder}\"\n    SSLEngine on\n    \
-                 SSLCertificateFile \"{}\"\n    SSLCertificateKeyFile \"{}\"\n{dir}</VirtualHost>\n",
+                 SSLCertificateFile \"{}\"\n    SSLCertificateKeyFile \"{}\"\n{aliases}{dir}</VirtualHost>\n",
                 site.domain,
                 cert.crt,
                 cert.key,
@@ -176,8 +189,49 @@ mod tests {
                 domain.split('.').next().unwrap()
             )),
             https,
+            path_prefixes: Vec::new(),
             added_at: chrono::Utc::now(),
         }
+    }
+
+    #[test]
+    fn compatibility_aliases_keep_the_root_and_apply_to_both_protocols() {
+        let root =
+            std::env::temp_dir().join(format!("sites-conf-alias-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut site = site("dashboard.test", true);
+        site.folder = root.clone();
+        site.path_prefixes = vec!["/dashboard/".into()];
+        let text = sites_conf(
+            &[site],
+            &Ports {
+                http: 80,
+                https: Some(443),
+            },
+            Some(&CertFiles {
+                crt: "cert.pem".into(),
+                key: "key.pem".into(),
+            }),
+            &root.join("htdocs"),
+            false,
+        )
+        .unwrap();
+        assert_eq!(text.matches("Alias \"/dashboard/\"").count(), 2);
+        assert_eq!(
+            text.matches(&format!("DocumentRoot \"{}\"", fwd(&root)))
+                .count(),
+            2
+        );
+        assert!(!text.contains("Redirect"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn old_site_records_default_to_no_compatibility_paths() {
+        let mut value = serde_json::to_value(site("old.test", false)).unwrap();
+        value.as_object_mut().unwrap().remove("path_prefixes");
+        let restored: Site = serde_json::from_value(value).unwrap();
+        assert!(restored.path_prefixes.is_empty());
     }
 
     #[test]

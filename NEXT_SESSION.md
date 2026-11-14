@@ -1,5 +1,13 @@
 # Pick-up notes: PHP-only update, Local HTTPS, Local domains
 
+## Pickup 2026-11-14: local-domain editing and path compatibility (unreleased)
+
+Local domains now offers Edit for saved sites: domain, folder, HTTPS and optional compatibility URL paths, with original/proposed values on the confirmation page. Edits use the existing single durable configuration transaction and typed/elevated authorization; the old site is not removed in a separate step. Existing records default to no mappings. Configuration/restart failures restore the original Apache/hosts files and saved site state. Website files and databases are not rewritten.
+
+A bounded read-only scan suggests old URL prefixes when a missing root-relative asset resolves after stripping a prefix, with source-file/URL evidence. Nothing is selected automatically. Mappings go only to the chosen site folder in its HTTP/HTTPS vhosts; homepage stays at `/`, while navigation can retain the prefix. Generated URLs, application base URLs and redirects still need manual review. See [the updated Local domains plan](docs/LOCAL_DOMAINS_PLAN.md#8-editing-and-compatibility-paths-2026-11-14).
+
+Validation: workspace tests passed (886 core, 32 desktop and remaining suites), Clippy, frontend build, targeted add/edit/remove/recovery browser checks and the complete browser suite passed. The first sandboxed workspace run hit Windows process/private certificate-store access failures; the rerun with the same access used for release checks passed. Logs/screenshots are under ignored `.local-work/local-domains-*` and `.local-work/site-edit-*.png`. No release/version bump, commit, installer build, live Apache change or VM acceptance is included in this task.
+
 ## Pickup 2026-11-14: 1.0.19, resolved rollback-path hint
 
 Automatic upgrade's Folders page now shows the full rollback path below its input, using Tauri's existing path resolver and the app's actual working directory. This makes a relative value such as `xampp-original` visibly resolve to its real location (for example under Program Files). The hint refreshes on input and saved/suggested-value loading, ignores stale asynchronous replies, clears for an empty field and explains when resolution is unavailable. The entered value and backend path/update behavior remain unchanged.

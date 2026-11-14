@@ -23,17 +23,20 @@ pub async fn sites_status(state: State<'_, AppState>) -> Result<SitesStatus, Str
 
 /// What adding the site would mean, and what's in the way. Reads only.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn sites_check(
     state: State<'_, AppState>,
     domain: String,
     folder: String,
     https: bool,
     allow_outside_htdocs: bool,
+    replacing_domain: Option<String>,
+    path_prefixes: Option<Vec<String>>,
 ) -> Result<SiteCheck, String> {
     let root = explicit_xampp_root_setting(&state)?;
     let work_root = state.work_root();
     tauri::async_runtime::spawn_blocking(move || {
-        local_sites::check(
+        local_sites::check_configuration(
             Some(&root),
             &work_root,
             &domain,
@@ -41,6 +44,8 @@ pub async fn sites_check(
             https,
             None,
             allow_outside_htdocs,
+            replacing_domain.as_deref(),
+            &path_prefixes.unwrap_or_default(),
         )
         .map_err(map_err)
     })
@@ -69,23 +74,29 @@ pub async fn sites_add(
     scope: TrustScope,
     typed_path: String,
     allow_outside_htdocs: bool,
+    replacing_domain: Option<String>,
+    path_prefixes: Option<Vec<String>>,
 ) -> Result<AddReport, String> {
     let work_root = state.work_root();
     let root = install_root(&state)?;
     let allow_writes = component_allow_production_writes(&state, &work_root, &typed_path, &root)?;
     run_job(app, &state, move || {
-        local_sites::add(local_sites::AddOptions {
-            xampp_root: Some(&root),
-            work_root: &work_root,
-            domain,
-            folder: PathBuf::from(folder),
-            https,
-            scope,
-            allow_production_writes: allow_writes,
-            allow_outside_htdocs,
-            hosts_file: None,
-            skip_trust: false,
-        })
+        local_sites::save(
+            local_sites::AddOptions {
+                xampp_root: Some(&root),
+                work_root: &work_root,
+                domain,
+                folder: PathBuf::from(folder),
+                https,
+                scope,
+                allow_production_writes: allow_writes,
+                allow_outside_htdocs,
+                hosts_file: None,
+                skip_trust: false,
+            },
+            replacing_domain,
+            path_prefixes.unwrap_or_default(),
+        )
         .map_err(map_err)
     })
     .await

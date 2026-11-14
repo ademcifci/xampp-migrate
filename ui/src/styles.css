@@ -986,7 +986,19 @@ select[aria-invalid="true"] {
 /* Local domains: an address with Open and Remove buttons. */
 .site-row {
   align-items: center;
+  flex-wrap: wrap;
 }
+
+#sites-path-prefixes {
+  display: block; width: 100%; resize: vertical; min-height: 5rem;
+  padding: .65rem; border: 1px solid var(--input-border); border-radius: 8px;
+  font: inherit; color: var(--text); background: var(--card); margin-bottom: 1rem;
+}
+#sites-path-prefixes:focus-visible { outline: 3px solid var(--focus-ring); }
+#sites-path-suggestions li { padding: .75rem; border: 1px solid var(--border-subtle); border-radius: 8px; overflow-wrap: anywhere; }
+#sites-path-suggestions p { margin-top: 0; }
+#sites-path-options { margin-top: 1.5rem; }
+#sites-edit-cancel { margin-bottom: 1rem; }
 
 .site-row .check-body {
   overflow-wrap: anywhere;

@@ -594,7 +594,9 @@
             </div>
 
             <div id="sites-form" hidden>
-              <h3 class="block-title">Add a site</h3>
+              <p id="sites-editing" class="callout" hidden></p>
+              <button type="button" id="sites-edit-cancel" class="secondary" hidden>Cancel edit</button>
+              <h3 class="block-title" id="sites-form-title">Add a site</h3>
               <div class="field">
                 <label for="sites-folder">Folder <span class="req">(required)</span></label>
                 <p id="sites-folder-hint" class="field-hint">Choose one of your <code>htdocs</code> folders. To use a folder elsewhere under XAMPP, tick the option below.</p>
@@ -627,6 +629,14 @@
                 <label for="sites-https">Also over HTTPS</label>
               </div>
               <p id="sites-https-hint" class="field-hint checkbox-hint"></p>
+              <fieldset class="option-group" id="sites-path-options">
+                <legend>Compatibility paths (optional)</legend>
+                <p class="field-hint">Keep the homepage at the domain root. Map an old URL prefix to this same site folder so existing asset requests can work. Links containing that prefix still show it in the browser; application base URLs and redirects may need separate changes. Website files are not edited.</p>
+                <label for="sites-path-prefixes">Old URL paths, one per line</label>
+                <textarea id="sites-path-prefixes" rows="2" spellcheck="false" placeholder="/dashboard/" aria-describedby="sites-path-scan-note"></textarea>
+                <p id="sites-path-scan-note" class="field-hint"></p>
+                <ul id="sites-path-suggestions" class="check-list" aria-label="Suggested compatibility paths"></ul>
+              </fieldset>
               <fieldset class="option-group" id="sites-scope-group" hidden>
                 <legend>Who should trust the certificate</legend>
                 <div class="checkbox-row">
@@ -640,7 +650,7 @@
                 <p id="sites-scope-all-hint" class="field-hint checkbox-hint">Needs administrator rights.</p>
               </fieldset>
 
-              <h3 class="block-title">Before adding it</h3>
+              <h3 class="block-title" id="sites-review-title">Before adding it</h3>
               <p id="sites-check-status" class="result-line" role="status"></p>
               <ul id="sites-findings" class="check-list" aria-label="Findings"></ul>
               <div class="action-row">

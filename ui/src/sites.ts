@@ -14,6 +14,7 @@ type SiteStatus = {
   domain: string;
   folder: string;
   https: boolean;
+  path_prefixes?: string[];
   folder_exists: boolean;
   http_url: string;
   https_url: string | null;
@@ -40,6 +41,9 @@ type SiteCheck = {
   https_url: string | null;
   findings: { level: Level; message: string }[];
   ok: boolean;
+  path_prefixes?: string[];
+  path_suggestions?: { prefix: string; examples: string[] }[];
+  path_scan_note?: string;
 };
 
 type AddReport = {
@@ -97,6 +101,8 @@ export function initSites(host: SitesHost): Sites {
   let checked: SiteCheck | null = null;
   let action: "add" | "remove" | "recover" = "add";
   let removing: SiteStatus | null = null;
+  let editing: SiteStatus | null = null;
+  let pendingSave: { check: SiteCheck; https: boolean; prefixes: string[]; original: string | null; outside: boolean; scope: TrustScope } | null = null;
   /** The person typed the domain, so a new folder doesn't replace it. */
   let domainEdited = false;
   let busy = false;
@@ -164,7 +170,7 @@ export function initSites(host: SitesHost): Sites {
       endOperation();
     }
     busy = next;
-    app.querySelectorAll<HTMLInputElement | HTMLButtonElement | HTMLSelectElement>("button, input, select").forEach((el) => {
+    app.querySelectorAll<HTMLInputElement | HTMLButtonElement | HTMLSelectElement | HTMLTextAreaElement>("button, input, select, textarea").forEach((el) => {
       if (next && !el.disabled) {
         el.disabled = true;
         el.dataset.busyDisabled = "1";
@@ -201,18 +207,66 @@ export function initSites(host: SitesHost): Sites {
       open.setAttribute("aria-label", `Open ${address}`);
       open.addEventListener("click", () => void openHttpUrl(address).catch((e) => showError(String(e))));
       const remove = document.createElement("button");
+      const edit = document.createElement("button");
+      edit.type = "button";
+      edit.className = "secondary";
+      edit.textContent = "Edit";
+      edit.setAttribute("aria-label", `Edit ${site.domain}`);
+      edit.addEventListener("click", () => startEdit(site));
       remove.type = "button";
       remove.className = "secondary";
       remove.textContent = "Remove";
       remove.setAttribute("aria-label", `Remove ${site.domain}`);
       remove.addEventListener("click", () => void openConfirmRemove(site).catch((e) => showError(String(e))));
-      li.append(text, open, remove);
+      li.append(text, open, edit, remove);
       list.appendChild(li);
     }
     $("sites-current").hidden = !s.sites.length;
     $("sites-out-of-date-text").textContent = s.out_of_date ?? "";
     $("sites-out-of-date").hidden = !s.out_of_date;
     button("sites-recover").hidden = !s.configuration_recovery_pending;
+  }
+
+  function prefixes(): string[] {
+    return ($("sites-path-prefixes") as HTMLTextAreaElement).value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  }
+
+  function startEdit(site: SiteStatus) {
+    if (busy) return;
+    editing = site;
+    domainEdited = true;
+    field("sites-folder").value = site.folder;
+    field("sites-domain").value = site.domain;
+    field("sites-https").checked = site.https;
+    // Allow an existing HTTPS site to be changed to HTTP even if current
+    // HTTPS prerequisites have become unavailable; the backend checks both.
+    field("sites-https").disabled = false;
+    field("sites-outside-htdocs").checked = !normalizePath(site.folder).startsWith(`${normalizePath(status!.xampp_root!)}\\htdocs\\`);
+    ($("sites-path-prefixes") as HTMLTextAreaElement).value = (site.path_prefixes ?? []).join("\n");
+    $("sites-editing").textContent = `Editing ${site.domain}. The current site stays active until you review and apply the changes.`;
+    $("sites-editing").hidden = false;
+    button("sites-edit-cancel").hidden = false;
+    $("sites-form-title").textContent = "Edit this site";
+    $("sites-review-title").textContent = "Before applying changes";
+    $("sites-scope-group").hidden = !(site.https && !status?.certificate_set_up);
+    showPage("overview", "Edit local domain");
+    field("sites-domain").focus();
+    scheduleCheck(0);
+  }
+
+  function resetEditor() {
+    editing = null;
+    pendingSave = null;
+    checked = null;
+    domainEdited = false;
+    field("sites-domain").value = "";
+    field("sites-folder").value = "";
+    ($("sites-path-prefixes") as HTMLTextAreaElement).value = "";
+    $("sites-editing").hidden = true;
+    button("sites-edit-cancel").hidden = true;
+    $("sites-form-title").textContent = "Add a site";
+    $("sites-review-title").textContent = "Before adding it";
+    scheduleCheck(0);
   }
 
   function renderForm(s: SitesStatus) {
@@ -261,6 +315,26 @@ export function initSites(host: SitesHost): Sites {
   }
 
   function renderFindings(c: SiteCheck) {
+    $("sites-path-scan-note").textContent = c.path_scan_note ?? "Generated URLs and application base-URL settings need manual review.";
+    const suggestions = $("sites-path-suggestions");
+    suggestions.replaceChildren();
+    for (const suggestion of c.path_suggestions ?? []) {
+      const li = document.createElement("li");
+      const evidence = document.createElement("p");
+      evidence.textContent = `Possible original path ${suggestion.prefix}: ${suggestion.examples.join("; ")}`;
+      const use = document.createElement("button");
+      use.type = "button";
+      use.className = "secondary";
+      const selected = (c.path_prefixes ?? prefixes()).includes(suggestion.prefix);
+      use.textContent = selected ? `${suggestion.prefix} selected` : `Use ${suggestion.prefix}`;
+      use.disabled = selected;
+      use.addEventListener("click", () => {
+        ($("sites-path-prefixes") as HTMLTextAreaElement).value = [...prefixes(), suggestion.prefix].join("\n");
+        scheduleCheck(0);
+      });
+      li.append(evidence, use);
+      suggestions.append(li);
+    }
     const list = $("sites-findings");
     list.replaceChildren();
     for (const f of c.findings) {
@@ -283,6 +357,9 @@ export function initSites(host: SitesHost): Sites {
 
   function scheduleCheck(delay = 400) {
     window.clearTimeout(checkTimer);
+    ++checkSeq;
+    checked = null;
+    button("sites-to-confirm").hidden = true;
     checkTimer = window.setTimeout(() => void runCheck(), delay);
   }
 
@@ -298,6 +375,8 @@ export function initSites(host: SitesHost): Sites {
     if (!folder || !domain) {
       checked = null;
       $("sites-findings").replaceChildren();
+      $("sites-path-suggestions").replaceChildren();
+      $("sites-path-scan-note").textContent = "";
       $("sites-check-status").textContent = "Choose a folder and a domain.";
       button("sites-to-confirm").hidden = true;
       return;
@@ -308,6 +387,8 @@ export function initSites(host: SitesHost): Sites {
         folder,
         https: field("sites-https").checked,
         allowOutsideHtdocs: allowOutsideHtdocs(),
+        replacingDomain: editing?.domain ?? null,
+        pathPrefixes: prefixes(),
       });
       if (seq !== checkSeq) return;
       checked = c;
@@ -316,6 +397,7 @@ export function initSites(host: SitesHost): Sites {
         ? `${c.https_url ?? c.http_url} would open ${c.folder}.`
         : "This can't be added yet; see what stops it below.";
       button("sites-to-confirm").hidden = !c.ok;
+      button("sites-to-confirm").textContent = editing ? "Next: review changes" : "Next: ready to add";
     } catch (e) {
       if (seq !== checkSeq) return;
       checked = null;
@@ -344,6 +426,8 @@ export function initSites(host: SitesHost): Sites {
 
   async function openConfirmAdd() {
     clearErrors();
+    window.clearTimeout(checkTimer);
+    await runCheck();
     if (!checked?.ok) {
       setFieldError("sites-domain", "Choose a folder and a domain that can be added.");
       field("sites-domain").focus();
@@ -352,12 +436,22 @@ export function initSites(host: SitesHost): Sites {
     action = "add";
     const c = checked;
     const https = field("sites-https").checked;
-    showPage("confirm", "Ready to add the site");
+    pendingSave = { check: c, https, prefixes: c.path_prefixes ?? prefixes(), original: editing?.domain ?? null, outside: allowOutsideHtdocs(), scope: scope() };
+    showPage("confirm", editing ? "Ready to update the site" : "Ready to add the site");
     $("sites-confirm-lead").textContent = "This changes Apache's settings and the hosts file, and restarts Apache.";
     const dl = $("sites-confirm-summary");
     dl.replaceChildren();
     summaryRow(dl, "Address", c.https_url ?? c.http_url);
     summaryRow(dl, "Folder", c.folder);
+    if (editing) {
+      summaryRow(dl, "Previous domain", editing.domain);
+      summaryRow(dl, "Previous folder", editing.folder);
+      summaryRow(dl, "Previous HTTPS", editing.https ? "On" : "Off");
+      summaryRow(dl, "Previous compatibility paths", (editing.path_prefixes ?? []).join(", ") || "None");
+    }
+    summaryRow(dl, "New HTTPS", https ? "On" : "Off");
+    summaryRow(dl, "Compatibility paths", pendingSave.prefixes.join(", ") || "None");
+    if (pendingSave.prefixes.length) summaryRow(dl, "Mapping", `Each listed path maps to ${c.folder}. Homepage stays at /. Links may retain their original prefix.`);
     if (https) summaryRow(dl, "Also at", c.http_url);
     const steps: string[] = [];
     if (https) {
@@ -368,12 +462,13 @@ export function initSites(host: SitesHost): Sites {
       );
     }
     steps.push(
-      "Add the site to apache\\conf\\extra\\xampp-toolbox-sites.conf (a file this app owns), included from httpd.conf.",
-      `Add ${c.domain} to the Windows hosts file, in a block marked as this app's.`,
+      `${editing ? "Replace this site's entry in" : "Add the site to"} apache\\conf\\extra\\xampp-toolbox-sites.conf (a file this app owns), included from httpd.conf.`,
+      `Map ${c.domain} in the Windows hosts file, in a block marked as this app's.${editing && editing.domain !== c.domain ? ` Remove the previous ${editing.domain} mapping owned by this installation.` : ""}`,
+      "Keep website files unchanged. Application base URLs, generated links and redirects may need manual changes.",
       "Test Apache's configuration, restart Apache (a few seconds without your sites), and check Apache answers for the new name. If anything fails, the previous settings are put back.",
     );
     listItems($("sites-confirm-steps"), steps);
-    button("sites-go").textContent = "Add the site";
+    button("sites-go").textContent = editing ? "Apply site changes" : "Add the site";
     await showAuthorize();
   }
 
@@ -448,25 +543,29 @@ export function initSites(host: SitesHost): Sites {
   }
 
   async function add(typedPath: string) {
-    const c = checked!;
+    const pending = pendingSave;
+    if (!pending) { showError("Review the site configuration again before applying it."); return; }
+    const c = pending.check;
     if (!setBusy(true, `Adding ${c.domain}…`)) return;
     let report: AddReport;
     try {
       report = await invoke<AddReport>("sites_add", {
         domain: c.domain,
         folder: c.folder,
-        https: field("sites-https").checked,
-        scope: scope(),
+        https: pending.https,
+        scope: pending.scope,
         typedPath,
-        allowOutsideHtdocs: allowOutsideHtdocs(),
+        allowOutsideHtdocs: pending.outside,
+        replacingDomain: pending.original,
+        pathPrefixes: pending.prefixes,
       });
     } catch (e) {
       setBusy(false);
-      showError(`The site wasn't added: ${String(e)}`);
+      showError(`The site wasn't ${pending.original ? "updated" : "added"}: ${String(e)}`);
       return;
     }
     setBusy(false);
-    showPage("done", "Site added");
+    showPage("done", pending.original ? "Site updated" : "Site added");
     $("sites-done-lead").textContent = `${report.url} now opens ${c.folder}.`;
     const notes: string[] = [];
     if (report.certificate && !report.certificate.trusted) {
@@ -484,9 +583,7 @@ export function initSites(host: SitesHost): Sites {
     button("sites-open").textContent = `Open ${report.url}`;
     button("sites-open").dataset.url = report.url;
     button("sites-open").hidden = false;
-    field("sites-domain").value = "";
-    field("sites-folder").value = "";
-    domainEdited = false;
+    resetEditor();
     $("sites-done-lead").focus();
   }
 
@@ -502,6 +599,7 @@ export function initSites(host: SitesHost): Sites {
     }
     setBusy(false);
     showPage("done", "Site removed");
+    resetEditor();
     $("sites-done-lead").textContent = `${site.domain} no longer opens ${site.folder}. The folder wasn't touched.`;
     listItems($("sites-done-notes"), []);
     button("sites-open").hidden = true;
@@ -518,6 +616,13 @@ export function initSites(host: SitesHost): Sites {
     if (!busy) host.changeMode();
   });
   button("sites-recheck").addEventListener("click", guard(load));
+  button("sites-edit-cancel").addEventListener("click", guard(async () => {
+    if (busy) return;
+    resetEditor();
+    showPage("overview", "Local domains");
+    if (status) renderForm(status);
+  }));
+  $("sites-path-prefixes").addEventListener("input", () => scheduleCheck());
   button("sites-recover").addEventListener("click", guard(openConfirmRecovery));
   ($("sites-folder-pick") as HTMLSelectElement).addEventListener("change", (e) => {
     const value = (e.target as HTMLSelectElement).value;
@@ -556,6 +661,7 @@ export function initSites(host: SitesHost): Sites {
 
   return {
     async enter() {
+      resetEditor();
       showPage("overview", "Local domains");
       await load();
     },

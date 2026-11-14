@@ -39,5 +39,15 @@ Serves a folder at a name of its own: `D:\xampp\htdocs\mysite` at `http://mysite
 ## 7. Open
 
 - **On the VM:** add and remove for real (hosts file, Apache service), with and without HTTPS, and a WordPress folder.
-- Changing a site's folder or name (today: remove, then add).
+- VM acceptance for the edit and compatibility-path features described below.
 - Hosts with their own `ServerName` on the HTTP port in other files than `httpd-vhosts.conf` aren't considered for the default-site decision.
+
+## 8. Editing and compatibility paths (2026-11-14)
+
+Each saved domain has an **Edit** action. It loads the domain, folder, HTTPS setting and compatibility paths. **Cancel edit** leaves the current site untouched. The preview compares the original and proposed settings, requires elevation and a freshly typed installation folder, then applies a single replacement transaction. It does not remove the old site first. Existing ownership checks, operation locks, configuration test, restart, served-site checks and durable recovery cover edits. Other domains and unrelated hosts mappings are preserved; failures restore the prior configuration and saved site state. Older records default to no compatibility paths.
+
+The read-only static path check scans HTML, PHP source, CSS and JavaScript under the selected folder, without executing scripts. It looks for root-relative references that do not exist at their requested path but do match a file after removing an initial prefix. For example, `/dashboard/stylesheets/all.css` with a real `stylesheets/all.css` suggests `/dashboard/`. Findings include source filenames and example URLs. Nothing is selected automatically. The scan excludes hidden/dependency/cache/log directories and links, limits depth to four, and caps files, entries, bytes and reference checks. It reports inspection limits. WordPress URLs and `.htaccess` RewriteBase warnings remain in place; generated URLs, redirects and database/application base URLs need manual review.
+
+Optional compatibility paths are edited one per line. They map only to the chosen site's own folder using scoped Apache `Alias` directives in both HTTP and HTTPS hosts. The homepage remains `/`; existing navigation links may still display the old prefix. No website files or databases are rewritten. Paths are restricted to simple slash-separated letters, digits, hyphens and underscores; traversal, config injection, duplicate/nested mappings and mappings hiding existing filesystem content are refused. The configuration renderer revalidates persisted mappings whenever it rebuilds the managed file, including certificate renewal.
+
+Regression checks cover backward-compatible state loading, dashboard-style detection, config escaping/path validation, HTTP/HTTPS alias output, edit conflicts, restored files after configuration/restart failures, and the browser add/edit/cancel/confirmation/persistence/failure journey at desktop and smaller window sizes. These checks use disposable fixtures and a mocked browser backend; live service/MSI acceptance remains separate.

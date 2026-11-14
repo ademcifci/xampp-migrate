@@ -3914,6 +3914,8 @@ async function sitesMock(cmd, args, state) {
   state.calls = state.calls ?? [];
   state.calls.push({ cmd, args });
   switch (cmd) {
+    case "list_known_releases":
+      return [];
     case "get_settings":
       return {
         work_root: "D:\\xampp-toolbox-work", xampp_root: "D:\\xampp", staged_version: "8.2.12",
@@ -3945,17 +3947,22 @@ async function sitesMock(cmd, args, state) {
       const findings = [];
       if (args.domain === "mysite.test") findings.push({ level: "blocker", message: "Apache already has a site for mysite.test." });
       if (args.folder.endsWith("wp")) findings.push({ level: "warning", message: "This is a WordPress site." });
+      if ((args.pathPrefixes ?? []).includes("/../")) findings.push({ level: "blocker", message: "Use a URL path such as /dashboard/." });
       findings.push({ level: "info", message: `${args.folder} stays available at its current address too.` });
       return {
         domain: args.domain, folder: args.folder, http_url: `http://${args.domain}/`,
         https_url: args.https ? `https://${args.domain}/` : null, findings,
         ok: !findings.some((f) => f.level === "blocker"),
+        path_prefixes: args.pathPrefixes ?? [],
+        path_suggestions: args.folder.endsWith("dashboard") ? [{ prefix: "/dashboard/", examples: ["index.html: /dashboard/stylesheets/all.css"] }] : [],
+        path_scan_note: "Static check only; generated URLs and application base-URL settings require manual review.",
       };
     }
     case "get_elevation_status":
       return !!state.elevated;
     case "sites_add":
-      state.sites = [{ domain: args.domain, folder: args.folder, https: args.https, added_at: "2026-10-31T00:00:00Z",
+      if (state.failSave) throw "Apache rejected the edit; previous settings were restored.";
+      state.sites = [...(state.sites ?? []).filter(site => site.domain !== args.replacingDomain), { domain: args.domain, folder: args.folder, https: args.https, path_prefixes: args.pathPrefixes ?? [], added_at: "2026-10-31T00:00:00Z",
         folder_exists: true, http_url: `http://${args.domain}/`, https_url: args.https ? `https://${args.domain}/` : null }];
       return {
         url: args.https ? `https://${args.domain}/` : `http://${args.domain}/`, http_url: `http://${args.domain}/`,
@@ -4069,6 +4076,61 @@ async function testLocalConfigurationRecovery(browser) {
   check("trust-only cleanup for every account asks to restart as administrator",
     await goneAll.isVisible("#https-admin-needed") && await goneAll.isHidden("#https-go"));
   await goneAll.close();
+}
+
+async function testSiteEditingAndPaths(browser) {
+  console.log("Local domains: path suggestions, edit preview, persistence and failed edits");
+  const seed = (domain, folder, https = false) => ({ domain, folder, https, folder_exists: true, http_url: `http://${domain}/`, https_url: https ? `https://${domain}/` : null });
+  const page = await browser.newPage({ viewport: { width: 1100, height: 760 } });
+  await withMockedTauri(page, sitesMock, { elevated: true, sites: [seed("dashboard.test", "D:\\xampp\\htdocs\\dashboard", true), seed("other.test", "D:\\xampp\\htdocs\\other")] });
+  await page.goto(BASE_URL, { waitUntil: "networkidle" });
+  await page.click("#mode-sites");
+  await page.getByRole("button", { name: "Edit dashboard.test", exact: true }).click();
+  await page.locator("#sites-path-suggestions").filter({ hasText: "index.html: /dashboard/stylesheets/all.css" }).waitFor();
+  check("editing an older saved site loads folder, name and HTTPS with no implicit aliases", await page.inputValue("#sites-folder") === "D:\\xampp\\htdocs\\dashboard" && await page.inputValue("#sites-domain") === "dashboard.test" && await page.isChecked("#sites-https") && await page.inputValue("#sites-path-prefixes") === "");
+  check("suggestions show evidence and explain generated-URL limits", (await page.textContent("#sites-path-scan-note")).includes("generated URLs"));
+  await page.getByRole("button", { name: "Use /dashboard/", exact: true }).click();
+  await page.locator("#sites-to-confirm").waitFor();
+  check("a suggestion is selected only after an explicit click", await page.inputValue("#sites-path-prefixes") === "/dashboard/");
+  await page.fill("#sites-path-prefixes", "/../");
+  await page.locator("#sites-findings").filter({ hasText: "Use a URL path" }).waitFor();
+  check("invalid mapping blocks confirmation", await page.isHidden("#sites-to-confirm"));
+  await page.fill("#sites-path-prefixes", "/dashboard/");
+  await page.fill("#sites-domain", "dashboard2.test");
+  await page.fill("#sites-folder", "D:\\xampp\\htdocs\\My Site");
+  await page.uncheck("#sites-https");
+  await page.locator("#sites-to-confirm").waitFor();
+  await page.click("#sites-to-confirm");
+  check("edit preview shows both previous and proposed settings", (await page.textContent("#sites-title")) === "Ready to update the site" && (await page.textContent("#sites-confirm-summary")).includes("dashboard.test") && (await page.textContent("#sites-confirm-summary")).includes("dashboard2.test"));
+  check("preview keeps homepage at root and explains unchanged links", (await page.textContent("#sites-confirm-summary")).includes("Homepage stays at /") && (await page.textContent("#sites-confirm-steps")).includes("Keep website files unchanged"));
+  await page.screenshot({ path: ".local-work/site-edit-confirm-1100.png", fullPage: true });
+  await page.fill("#sites-confirm-path", "wrong");
+  await page.click("#sites-go");
+  check("edit requires the typed installation folder", !(await mockState(page)).calls.some(call => call.cmd === "sites_add"));
+  await page.fill("#sites-confirm-path", "D:\\xampp");
+  await page.click("#sites-go");
+  await page.locator("#sites-title").filter({ hasText: "Site updated" }).waitFor();
+  const saved = (await mockState(page)).sites;
+  check("save atomically identifies the original and keeps unrelated sites", saved.length === 2 && !saved.some(site => site.domain === "dashboard.test") && saved.some(site => site.domain === "other.test"));
+  check("edited folder, HTTPS and mapping persist", saved.some(site => site.domain === "dashboard2.test" && site.folder.endsWith("My Site") && site.https === false && site.path_prefixes[0] === "/dashboard/"));
+  await page.click("#sites-done-back");
+  await page.getByRole("button", { name: "Edit dashboard2.test", exact: true }).click();
+  check("returning to Edit loads persisted mappings", await page.inputValue("#sites-path-prefixes") === "/dashboard/");
+  await page.setViewportSize({ width: 900, height: 600 });
+  await page.screenshot({ path: ".local-work/site-edit-form-900.png", fullPage: true });
+  await page.fill("#sites-domain", "broken.test");
+  await page.locator("#sites-to-confirm").waitFor();
+  await page.click("#sites-to-confirm");
+  await page.evaluate(() => { window.__mockState.failSave = true; });
+  await page.fill("#sites-confirm-path", "D:\\xampp");
+  await page.click("#sites-go");
+  await page.locator("#sites-error").filter({ hasText: "previous settings were restored" }).waitFor();
+  check("failed edit leaves saved site intact and does not claim success", (await mockState(page)).sites.some(site => site.domain === "dashboard2.test") && (await page.textContent("#sites-title")) === "Ready to update the site");
+  await page.click("#sites-confirm-back");
+  const beforeCancel = (await mockState(page)).calls.filter(call => call.cmd === "sites_add").length;
+  await page.click("#sites-edit-cancel");
+  check("cancel edit makes no write and returns to Add", (await page.textContent("#sites-form-title")) === "Add a site" && (await mockState(page)).calls.filter(call => call.cmd === "sites_add").length === beforeCancel);
+  await page.close();
 }
 
 async function testSites(browser) {
@@ -4310,6 +4372,10 @@ async function main() {
         await testPhpUpdateStopsAndRecovery(browser);
       } else if (process.env.XM_TEST_SCENARIO === "component-layout") {
         await testComponentPageLayout(browser);
+      } else if (process.env.XM_TEST_SCENARIO === "local-domains") {
+        await testSiteEditingAndPaths(browser);
+        await testSites(browser);
+        await testLocalConfigurationRecovery(browser);
       } else if (process.env.XM_TEST_SCENARIO === "local-recovery") {
         await testLocalConfigurationRecovery(browser);
       } else {
@@ -4363,6 +4429,7 @@ async function main() {
       await testPhpUpdateStopsAndRecovery(browser);
       await testHttps(browser);
       await testSites(browser);
+      await testSiteEditingAndPaths(browser);
       await testLocalConfigurationRecovery(browser);
       await testRecoveryCopy(browser);
       }
