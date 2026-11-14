@@ -489,10 +489,10 @@ impl PrepareExecutor for RealExecutor {
                     crate::jobs::check_cancelled()?;
                     crate::jobs::report_progress(&format!("Rehearsing WordPress site {site}"));
                     let site_root = staged_xampp_root(work, version).join("htdocs").join(&site);
-                    if site_root.join("wp-config.php").is_file() {
-                        rehearsed.push(site.clone());
-                        continue;
-                    }
+                    // A published config is not proof its credentials still
+                    // work: resume may have rebuilt/reimported the isolated
+                    // database. Revalidate the pending copy against that
+                    // database, then publish the checked credentials again.
                     let pending = work.join("test-sites-pending").join(&site);
                     let outcome: std::result::Result<
                         (serde_json::Value, serde_json::Value),

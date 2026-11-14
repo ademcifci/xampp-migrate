@@ -181,8 +181,23 @@ fn real_export_fresh_import_credentials_rehearsal_and_restart() {
     })
     .unwrap()
     .1;
-    assert_eq!(manifest.databases.len(), 1);
-    assert!(manifest.databases[0].success);
+    // An all-databases backup also includes the vendor template's system
+    // databases. Qualify the coverage contract, not a fixture-specific count.
+    assert_eq!(
+        manifest.scope,
+        xampp_toolbox::manifest::BackupScope::AllDatabases
+    );
+    assert!(manifest.is_complete());
+    for required in ["mysql", "review_fixture"] {
+        assert!(
+            manifest
+                .databases
+                .iter()
+                .any(|database| database.name == required && database.success),
+            "missing successful export for {required}"
+        );
+    }
+    assert!(manifest.databases.iter().all(|database| database.success));
     let backup = xampp_toolbox::backup::latest_backup_dir(&work)
         .unwrap()
         .expect("backup dir should exist");
@@ -210,6 +225,37 @@ fn real_export_fresh_import_credentials_rehearsal_and_restart() {
         "fixture hello"
     );
     assert_eq!(test_db::mysql_query(&work, "fixture", "SELECT DEFAULT_COLLATION_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME='review_fixture';", None).unwrap(), "latin1_general_ci");
+    // This probe copies extracted vendor programs rather than qualifying
+    // release download/extraction. Seed their fixture-only pin and completion
+    // evidence so resume exercises lost-datadir recovery, not an unpinned or
+    // interrupted-stage refusal (both have separate regression coverage).
+    let fixture_hash = xampp_toolbox::hash::sha256_file(&stage.join("php/php.exe")).unwrap();
+    std::fs::write(
+        work.join("known-releases.json"),
+        serde_json::to_vec(&vec![xampp_toolbox::release::XamppRelease {
+            version: "fixture".into(),
+            zip_name: "fixture-not-downloaded.zip".into(),
+            download_url: "https://invalid.example/fixture-not-downloaded.zip".into(),
+            expected_sha256: fixture_hash.clone(),
+            zip_size_bytes: None,
+        }])
+        .unwrap(),
+    )
+    .unwrap();
+    std::fs::write(
+        stage
+            .parent()
+            .unwrap()
+            .join(xampp_toolbox::stage::STAGE_MARKER),
+        serde_json::to_vec(&xampp_toolbox::stage::StageMarker {
+            version: "fixture".into(),
+            archive_sha256: fixture_hash,
+            entries: 1,
+            completed_at: chrono::Utc::now(),
+        })
+        .unwrap(),
+    )
+    .unwrap();
     std::fs::write(
         work.join("wordpress-rollout-catalog.json"),
         r#"{"sites":{"site":{"database":"review_fixture","mysql_user":"fixture_site"}}}"#,
