@@ -60,6 +60,56 @@ async function waitForServer(url, timeoutMs) {
   throw new Error(`dev server at ${url} did not come up within ${timeoutMs}ms`);
 }
 
+// Functional scenarios can request an existing task after the component
+// layout changes. Follow real navigation buttons; never reveal DOM nodes or
+// invoke a backend operation to get there. Page-specific UX assertions below
+// separately verify which tasks are visible and where focus lands.
+async function openComponentTask(page, selector) {
+  if (!/^#(?:mariadb-|mdb-|phpmyadmin-|php-)/.test(selector)) return;
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const target = page.locator(selector).first();
+    if (!await target.count() || await target.isVisible()) return;
+    const disclosure = target.locator('xpath=ancestor::details[not(@open)][1]');
+    if (await disclosure.count() && await disclosure.isVisible()) {
+      await disclosure.locator('summary').first().click();
+      continue;
+    }
+    const context = await target.evaluate(el => {
+      const app = el.closest('.app');
+      const wrapper = el.closest('[data-component-page]');
+      return { app: app?.id, current: app?.dataset.currentPage, target: wrapper?.dataset.componentPage,
+        phpTask: el.closest('#php-rollback-section') ? 'rollback' : el.closest('#php-finalize-section') ? 'cleanup'
+          : el.closest('#php-finish-extensions') ? 'extensions' : null };
+    });
+    let nav;
+    if (context.app === 'php-app' && context.phpTask) nav = '#php-manage-' + context.phpTask;
+    if (context.app === 'mariadb-app') {
+      const direct = { version: 'mariadb-to-versions', tablespaces: 'mariadb-to-tablespaces', confirm: 'mariadb-review-next', rollback: 'mariadb-manage-rollback', cleanup: 'mariadb-manage-cleanup' };
+      const back = { version: 'mariadb-version-back', prepare: 'mariadb-prepare-back', review: 'mariadb-review-back', confirm: 'mariadb-confirm-back', exports: 'mariadb-export-back', rollback: 'mariadb-rollback-back', cleanup: 'mariadb-cleanup-back', tablespaces: 'mariadb-tablespaces-back' };
+      nav = context.current === 'exports' && context.target === 'confirm' ? '#mariadb-export-retry'
+        : direct[context.target] && await page.locator('#'+direct[context.target]).isVisible() ? '#'+direct[context.target]
+          : back[context.current] ? '#'+back[context.current] : null;
+    }
+    if (context.app === 'phpmyadmin-app') {
+      let task = context.target;
+      if (task === 'lifecycle') task = /phpmyadmin-(?:delete-old|finalize)/.test(selector) ? 'cleanup'
+        : /phpmyadmin-rollback/.test(selector) || (selector === '#phpmyadmin-confirm-root' && context.current === 'result') ? 'rollback'
+          : ['cleanup','rollback'].includes(context.current) ? context.current : 'confirm';
+      if (task === 'validation' && context.current === 'validation') {
+        const details = page.locator('#phpmyadmin-diagnostics');
+        if (!await details.getAttribute('open')) { await details.locator('summary').first().click(); return; }
+        return;
+      }
+      const direct = { version: 'phpmyadmin-to-versions', validation: 'phpmyadmin-review-next', repair: 'phpmyadmin-to-repair', rollback: 'phpmyadmin-manage-rollback', cleanup: 'phpmyadmin-manage-cleanup' };
+      const back = { version: 'phpmyadmin-version-back', review: 'phpmyadmin-review-back', validation: 'phpmyadmin-validation-back', repair: 'phpmyadmin-repair-back', confirm: 'phpmyadmin-lifecycle-back', result: 'phpmyadmin-lifecycle-back', rollback: 'phpmyadmin-lifecycle-back', cleanup: 'phpmyadmin-lifecycle-back', attention: 'phpmyadmin-lifecycle-back' };
+      nav = direct[task] && await page.locator('#'+direct[task]).isVisible() ? '#'+direct[task]
+        : back[context.current] ? '#'+back[context.current] : null;
+    }
+    if (!nav || !await page.locator(nav).isVisible() || !await page.locator(nav).isEnabled()) return;
+    await page.locator(nav).click();
+  }
+}
+
 async function testPersistentDiagnostics(browser) {
   console.log("Diagnostics: failed commands, structured failures, passwords and unavailable logging");
   const page = await browser.newPage();
@@ -1888,6 +1938,91 @@ async function testAdvancedLayoutAndResults(browser) {
   await page.close();
 }
 
+async function testComponentPageLayout(browser) {
+  console.log("Component UX: isolated pages, local credentials, form spacing and deliberate management");
+  const folder = path.join(repoRoot, '.local-work', 'component-pages');
+  await import('node:fs/promises').then(fs => fs.mkdir(folder, { recursive: true }));
+  for (const viewport of [{ width: 1100, height: 760 }, { width: 900, height: 600 }]) {
+    const page = await browser.newPage({ viewport });
+    await withMockedTauri(page, mariaDbUpdateMock, { online: true, pinned1011: true,
+      exportFailureNames: Array.from({length:15},(_,i)=>`database_${i+1}`) });
+    await page.goto(BASE_URL, { waitUntil: 'networkidle' });
+    await page.click('#mode-parts'); await page.click('#mode-mariadb');
+    const only = async (prefix, task) => page.evaluate(({ prefix, task }) => {
+      const app = document.getElementById(prefix+'-app');
+      return app.dataset.currentPage === task && app.querySelectorAll('[data-component-page]:not([hidden])').length === 1;
+    }, { prefix, task });
+    check(`${viewport.width}: MariaDB starts on one check page`, await only('mariadb','check') && await page.isHidden('#mariadb-versions'));
+    await page.click('#mariadb-to-versions');
+    await page.click('#mariadb-version-next');
+    check(`${viewport.width}: choosing a target replaces the release list`, await only('mariadb','prepare') && await page.isHidden('#mariadb-versions'));
+    await page.click('#mariadb-prepare-run');
+    await page.waitForFunction(()=>document.querySelector('#mariadb-app').dataset.currentPage==='review');
+    check(`${viewport.width}: review never exposes live confirmation`, await only('mariadb','review') && await page.isHidden('#mariadb-ready'));
+    const preparesBeforeBack = await page.evaluate(()=>window.__mockState.prepares.length);
+    await page.click('#mariadb-review-back');
+    await page.click('#mariadb-prepare-results-back');
+    check(`${viewport.width}: reviewing preparation again does not rerun it`, await only('mariadb','review') && await page.evaluate(()=>window.__mockState.prepares.length) === preparesBeforeBack);
+    await page.screenshot({path:path.join(folder,`mariadb-review-${viewport.width}.png`)});
+    await page.click('#mariadb-review-next');
+    check(`${viewport.width}: confirmation is its own page`, await only('mariadb','confirm') && await page.isHidden('#mariadb-review'));
+    await page.check('#mariadb-reviewed'); await page.fill('#mariadb-switch-root','D:\\xampp');
+    await page.evaluate(()=>window.__mockState.failBackupOnce=true);
+    await page.click('#mariadb-switch-run');
+    await page.waitForSelector('#mdb-export-14-exclude', {state:'visible'});
+    check(`${viewport.width}: 15 failures get a dedicated decision page`, await only('mariadb','exports') && await page.isHidden('#mariadb-switching') && await page.isHidden('#mariadb-ready'));
+    await page.screenshot({path:path.join(folder,`mariadb-radio-choices-${viewport.width}.png`)});
+    check(`${viewport.width}: repair credentials belong to this page`, await page.isVisible('#mariadb-export-password') && await page.isHidden('#mariadb-switch-password'));
+    const geometry = await page.evaluate(()=>{
+      const input=document.querySelector('#mdb-export-0-exclude').getBoundingClientRect();
+      const label=document.querySelector('label[for="mdb-export-0-exclude"]').getBoundingClientRect();
+      return {width:input.width, gap:label.left-input.right, aligned:Math.abs(label.top-input.top)<8};
+    });
+    check(`${viewport.width}: radio control is beside its clickable label`, geometry.width<=24 && geometry.gap>=6 && geometry.aligned);
+    await page.fill('#mariadb-export-password','repair-only-secret');
+    await page.check('#mdb-export-0-repair');
+    for(let i=1;i<15;i++) await page.check(`#mdb-export-${i}-exclude`);
+    await page.fill('#mdb-export-path','D:\\xampp');
+    await page.click('#mariadb-failed-exports .primary-action');
+    await page.waitForFunction(()=>!!window.__mockState.exportArgs);
+    await page.waitForFunction(()=>document.querySelector('#mariadb-main').dataset.busy==='false');
+    check(`${viewport.width}: repair uses and clears its own password`, await page.inputValue('#mariadb-export-password')==='' && await page.evaluate(()=>window.__mockState.exportArgs.password==='repair-only-secret'));
+    await page.screenshot({path:path.join(folder,`mariadb-decisions-${viewport.width}.png`)});
+    await page.click('#mariadb-export-retry');
+    check(`${viewport.width}: retry requires renewed review and typed confirmation`, await only('mariadb','confirm') && !await page.isChecked('#mariadb-reviewed') && await page.inputValue('#mariadb-switch-root')==='' && await page.isDisabled('#mariadb-switch-run'));
+    check(`${viewport.width}: retry displays the confirmed backup exclusions`, await page.isVisible('#mariadb-confirm-exclusions') && (await page.textContent('#mariadb-confirm-exclusions')).includes('database_15') && (await page.textContent('#mariadb-ready-facts')).includes('remaining databases'));
+    await page.close();
+
+    const pma = await browser.newPage({viewport});
+    await withMockedTauri(pma, phpMyAdminLifecycleMock, {});
+    await pma.goto(BASE_URL,{waitUntil:'networkidle'});
+    await pma.click('#mode-parts'); await pma.click('#mode-phpmyadmin');
+    await pma.click('#phpmyadmin-to-versions');
+    await pma.click('#phpmyadmin-version-next');
+    await pma.waitForFunction(()=>document.querySelector('#phpmyadmin-main').dataset.busy==='false');
+    check(`${viewport.width}: phpMyAdmin reviews files before validation`, await pma.isVisible('#phpmyadmin-prepare-review') && await pma.isHidden('#phpmyadmin-validate'));
+    await pma.click('#phpmyadmin-review-next');
+    check(`${viewport.width}: validation has local credentials and optional diagnostics`, await pma.isVisible('#phpmyadmin-storage-password') && await pma.isVisible('#phpmyadmin-validate') && await pma.isHidden('#phpmyadmin-web-check'));
+    await pma.screenshot({path:path.join(folder,`phpmyadmin-validation-${viewport.width}.png`)});
+    await pma.check('#phpmyadmin-skip-login');
+    await pma.click('#phpmyadmin-validate');
+    await pma.waitForFunction(()=>document.querySelector('#phpmyadmin-app').dataset.currentPage==='confirm');
+    check(`${viewport.width}: install confirmation hides repair and earlier tools`, await pma.isVisible('#phpmyadmin-switch') && await pma.isHidden('#phpmyadmin-storage-repair') && await pma.isHidden('#phpmyadmin-releases'));
+    await pma.check('#phpmyadmin-switch-reviewed'); await pma.fill('#phpmyadmin-confirm-root','D:\\fixture');
+    const spacing=await pma.evaluate(()=>document.querySelector('#phpmyadmin-switch').getBoundingClientRect().top-document.querySelector('#phpmyadmin-confirm-root').getBoundingClientRect().bottom);
+    check(`${viewport.width}: install button has space below the confirmation field`, spacing>=12);
+    await pma.screenshot({path:path.join(folder,`phpmyadmin-confirm-${viewport.width}.png`)});
+    await pma.click('#phpmyadmin-switch');
+    await pma.waitForFunction(()=>document.querySelector('#phpmyadmin-app').dataset.currentPage==='result');
+    check(`${viewport.width}: success hides old check and management forms`, await pma.isVisible('#phpmyadmin-result-done') && await pma.isHidden('#phpmyadmin-summary') && await pma.isHidden('#phpmyadmin-rollback') && await pma.isHidden('#phpmyadmin-finalize-options'));
+    await pma.click('#phpmyadmin-manage-cleanup');
+    check(`${viewport.width}: cleanup is deliberate and does not preselect deletion`, await pma.isVisible('#phpmyadmin-finalize') && !await pma.isChecked('#phpmyadmin-delete-old') && await pma.isHidden('#phpmyadmin-rollback'));
+    await pma.click('#phpmyadmin-lifecycle-back');
+    check(`${viewport.width}: returning to result does not finalize`, await pma.evaluate(()=>!window.__mockState.lastFinalize && window.__mockState.journal?.step==='switched'));
+    await pma.close();
+  }
+}
+
 async function testPhpCheck(browser) {
   console.log("Update PHP only: security note, read-only check, check again, errors");
   const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
@@ -1958,20 +2093,20 @@ async function testPhpCheck(browser) {
   check("outcome says not possible yet", (await page.textContent("#php-outcome")).includes("isn't possible until 1 problem(s)"));
   check("status announces completion", (await page.textContent("#php-status")) === "Check finished.");
 
-  await page.click("#php-recheck");
+  await openComponentTask(page, "#php-recheck"); await page.click("#php-recheck");
   await page.waitForTimeout(300);
   check("check again re-runs and updates", (await page.textContent("#php-outcome")).includes("is possible for this install"));
   check("two findings after the blocker is fixed", (await page.$$("#php-findings li")).length === 2);
 
   await page.evaluate(() => (window.__mockState.failNext = true));
-  await page.click("#php-recheck");
+  await openComponentTask(page, "#php-recheck"); await page.click("#php-recheck");
   await page.waitForTimeout(300);
   check("error summary shown when the check can't run", await page.isVisible("#php-error"));
   check("focus moves to the error summary", (await focusedId(page)) === "php-error");
   check("stale results hidden after an error", await page.isHidden("#php-results"));
   check("check again usable after an error", await page.isEnabled("#php-recheck"));
 
-  await page.click("#php-change-mode");
+  await openComponentTask(page, "#php-change-mode"); await page.click("#php-change-mode");
   await page.waitForTimeout(200);
   check("PHP Change mode returns to the component chooser", await page.isVisible("#parts-app"));
   await page.close();
@@ -2024,7 +2159,7 @@ async function testMariaDbCheck(browser) {
   check("MariaDB card is available", await page.isEnabled("#mode-mariadb"));
   await page.click("#mode-mariadb");
   await page.waitForTimeout(200);
-  check("MariaDB page title set", (await page.title()).startsWith("Update MariaDB"));
+  check("MariaDB page title set", (await page.title()).startsWith("Check MariaDB"));
   check("finished check moves focus to its status", (await focusedId(page)) === "mariadb-status");
   const summary = await page.textContent("#mariadb-summary");
   check("summary shows version and end of life", summary.includes("10.4.32") && summary.includes("Ended 2024-06-18"));
@@ -2035,16 +2170,16 @@ async function testMariaDbCheck(browser) {
   check("findings are labelled by level", (await page.textContent("#mariadb-findings")).startsWith("Warning:"));
   check("nothing is prepared or switched from the check alone", await page.isHidden("#mariadb-prepare") && await page.isHidden("#mariadb-ready") && await page.isHidden("#mariadb-lifecycle"));
   await page.evaluate(() => { window.__mockState.blocked = true; });
-  await page.click("#mariadb-check");
+  await openComponentTask(page, "#mariadb-check"); await page.click("#mariadb-check");
   await page.waitForTimeout(200);
   check("blocked check asks to resolve Needs attention", (await page.textContent("#mariadb-status")).includes("Needs attention") && (await page.textContent("#mariadb-findings")).includes("Needs attention: my.ini"));
   await page.evaluate(() => { window.__mockState.failCheck = true; });
-  await page.click("#mariadb-check");
+  await openComponentTask(page, "#mariadb-check"); await page.click("#mariadb-check");
   await page.waitForTimeout(200);
   check("check error is shown and focused", await page.isVisible("#mariadb-error") && (await focusedId(page)) === "mariadb-error");
   check("failed check clears stale results", (await page.textContent("#mariadb-summary")) === "");
   check("Check again is usable after an error", await page.isEnabled("#mariadb-check"));
-  await page.click("#mariadb-change-mode");
+  await openComponentTask(page, "#mariadb-change-mode"); await page.click("#mariadb-change-mode");
   await page.waitForTimeout(200);
   check("Change mode returns to the component chooser", (await focusedId(page)) === "parts-title" && await page.isHidden("#mariadb-app"));
   await page.close();
@@ -2100,9 +2235,10 @@ async function testMariaDbTablespaceRepair(browser) {
   await page.waitForTimeout(200);
   await page.click("#mode-mariadb");
   await page.waitForTimeout(300);
+  await openComponentTask(page, "#mariadb-to-tablespaces"); await page.click("#mariadb-to-tablespaces");
   check("the repair panel shows when files share an ID", await page.isVisible("#mariadb-tablespaces") && await page.isHidden("#mariadb-tablespaces-plan"));
-  await page.fill("#mariadb-tablespaces-password", "p#w");
-  await page.click("#mariadb-tablespaces-look");
+  await openComponentTask(page, "#mariadb-tablespaces-password"); await page.fill("#mariadb-tablespaces-password", "p#w");
+  await openComponentTask(page, "#mariadb-tablespaces-look"); await page.click("#mariadb-tablespaces-look");
   await page.waitForTimeout(200);
   const state = () => page.evaluate(() => window.__mockState);
   check("looking sends the password and clears its field", (await state()).planArgs?.password === "p#w" && (await page.inputValue("#mariadb-tablespaces-password")) === "");
@@ -2111,13 +2247,13 @@ async function testMariaDbTablespaceRepair(browser) {
   check("each file says what happens to it", planText.includes("In use, kept") && planText.includes("Imported again under the server's ID") && planText.includes("expects ID 912"));
   check("the restart is stated before repairing", (await page.textContent("#mariadb-tablespaces-note")).includes("restarts MariaDB once"));
   check("the plan's heading takes focus", (await focusedId(page)) === "mariadb-tablespaces-plan-title");
-  await page.fill("#mariadb-tablespaces-root", "D:\\other");
-  await page.click("#mariadb-tablespaces-run");
+  await openComponentTask(page, "#mariadb-tablespaces-root"); await page.fill("#mariadb-tablespaces-root", "D:\\other");
+  await openComponentTask(page, "#mariadb-tablespaces-run"); await page.click("#mariadb-tablespaces-run");
   await page.waitForTimeout(200);
   check("a wrong folder is refused and shown", await page.isVisible("#mariadb-error") && (await page.textContent("#mariadb-error")).includes("doesn't match") && !(await state()).repaired);
-  await page.fill("#mariadb-tablespaces-root", "D:\\xampp");
-  await page.fill("#mariadb-tablespaces-repair-password", "p#w");
-  await page.click("#mariadb-tablespaces-run");
+  await openComponentTask(page, "#mariadb-tablespaces-root"); await page.fill("#mariadb-tablespaces-root", "D:\\xampp");
+  await openComponentTask(page, "#mariadb-tablespaces-repair-password"); await page.fill("#mariadb-tablespaces-repair-password", "p#w");
+  await openComponentTask(page, "#mariadb-tablespaces-run"); await page.click("#mariadb-tablespaces-run");
   await page.waitForTimeout(300);
   const s = await state();
   check("the repair gets the files that were shown", s.repairArgs.expected.length === 2 && s.repairArgs.expected[1].action === "reimport" && s.repairArgs.password === "p#w");
@@ -2158,8 +2294,8 @@ async function testMariaDbTablespaceRepair(browser) {
     await recovery.waitForTimeout(300);
   }
   check("an unfinished repair offers recovery", await recovery.isVisible("#mariadb-tablespace-recovery"));
-  await recovery.fill("#mariadb-tablespace-recovery-root", "D:\\xampp");
-  await recovery.click("#mariadb-tablespace-recover");
+  await openComponentTask(recovery, "#mariadb-tablespace-recovery-root"); await recovery.fill("#mariadb-tablespace-recovery-root", "D:\\xampp");
+  await openComponentTask(recovery, "#mariadb-tablespace-recover"); await recovery.click("#mariadb-tablespace-recover");
   await recovery.waitForTimeout(300);
   check("the recovery outcome stays visible after the panel closes",
     await recovery.isHidden("#mariadb-tablespace-recovery") && await recovery.isVisible("#mariadb-tablespace-recovery-result")
@@ -2167,9 +2303,7 @@ async function testMariaDbTablespaceRepair(browser) {
   await recovery.close();
 }
 
-async function testMariaDbUpdateFlow(browser) {
-  console.log("MariaDB update: releases, pin, line-skip confirmation, prepare, task list, rollback, finalize, recovery");
-  const handler = async (cmd, args, state) => {
+const mariaDbUpdateMock = async (cmd, args, state) => {
     const sleep = () => new Promise((r) => setTimeout(r, 25));
     const emit = (payload) => window.__callbacks?.[state.progressHandler]?.({ event: "job-progress", id: 1, payload });
     const journal = (step, extra = {}) => ({
@@ -2225,7 +2359,7 @@ async function testMariaDbUpdateFlow(browser) {
       case "get_elevation_status": return true;
       case "mariadb_failed_exports": return state.failedBackup ? {
         backup_dir: "D:\\w\\backups\\failed", excluded: state.exportExcluded || [],
-        items: ["shop", "old"].filter(n => !(state.exportExcluded || []).includes(n)).map(name => ({
+        items: (state.exportFailureNames ?? ["shop", "old"]).filter(n => !(state.exportExcluded || []).includes(n)).map(name => ({
           name, can_repair: true, error: `Table '${name}.orders' doesn't exist in engine (1932)`,
         })),
       } : null;
@@ -2280,6 +2414,10 @@ async function testMariaDbUpdateFlow(browser) {
       default: return null;
     }
   };
+
+async function testMariaDbUpdateFlow(browser) {
+  console.log("MariaDB update: releases, pin, line-skip confirmation, prepare, task list, rollback, finalize, recovery");
+  const handler = mariaDbUpdateMock;
   const state = (page) => page.evaluate(() => window.__mockState);
   const page = await browser.newPage({ viewport: { width: 1000, height: 900 } });
   await withMockedTauri(page, handler, {});
@@ -2289,71 +2427,74 @@ async function testMariaDbUpdateFlow(browser) {
   await page.click("#mode-mariadb");
   await page.waitForTimeout(250);
   check("both target lines offered with a download action", (await page.$$("#mariadb-targets button[data-mariadb-action='pin']")).length === 2);
-  await page.click("#mariadb-refresh-releases");
+  await openComponentTask(page, "#mariadb-refresh-releases"); await page.click("#mariadb-refresh-releases");
   await page.waitForTimeout(200);
   check("online list shows the newest releases and refreshed dates", (await page.textContent("#mariadb-targets")).includes("newest release 10.11.19") && (await page.textContent("#mariadb-release-note")).includes("just refreshed"));
-  await page.click("#mariadb-targets button[data-mariadb-action='pin'][data-version='10.11.19']");
+  await openComponentTask(page, "#mariadb-targets button[data-mariadb-action='pin'][data-version='10.11.19']"); await page.click("#mariadb-targets button[data-mariadb-action='pin'][data-version='10.11.19']");
   await page.waitForTimeout(200);
   check("pinning sends the exact newest version", (await state(page)).pins?.[0] === "10.11.19");
   check("pinning says nothing was installed", (await page.textContent("#mariadb-status")).includes("Nothing was installed"));
-  await page.click("#mariadb-targets button[data-mariadb-action='pin'][data-version='11.8.9']");
+  await openComponentTask(page, "#mariadb-targets button[data-mariadb-action='pin'][data-version='11.8.9']"); await page.click("#mariadb-targets button[data-mariadb-action='pin'][data-version='11.8.9']");
   await page.waitForTimeout(200);
-  await page.click("#mariadb-targets button[data-mariadb-action='choose'][data-version='11.8.9']");
+  await openComponentTask(page, "#mariadb-targets button[data-mariadb-action='choose'][data-version='11.8.9']"); await page.click("#mariadb-targets button[data-mariadb-action='choose'][data-version='11.8.9']");
   await page.waitForTimeout(100);
   check("prepare heading receives focus", (await focusedId(page)) === "mariadb-prepare-title");
   const skipNotes = await page.textContent("#mariadb-skip-list");
   check("a line jump lists every line it passes", await page.isVisible("#mariadb-skip-notes") && ["10.5:", "10.6:", "10.11:", "11.x:", "11.8:"].every((l) => skipNotes.includes(l)));
   check("a line jump needs a second confirmation", await page.isDisabled("#mariadb-prepare-run"));
-  await page.check("#mariadb-skip-ack");
+  await openComponentTask(page, "#mariadb-skip-ack"); await page.check("#mariadb-skip-ack");
   check("the confirmation enables Prepare", await page.isEnabled("#mariadb-prepare-run"));
-  await page.click("#mariadb-targets button[data-mariadb-action='choose'][data-version='10.11.19']");
+  await openComponentTask(page, "#mariadb-targets button[data-mariadb-action='choose'][data-version='10.11.19']"); await page.click("#mariadb-targets button[data-mariadb-action='choose'][data-version='10.11.19']");
   await page.waitForTimeout(100);
   check("the default line needs no second confirmation", await page.isHidden("#mariadb-skip-notes") && await page.isEnabled("#mariadb-prepare-run"));
 
-  await page.fill("#mariadb-prepare-password", "root-secret");
+  await openComponentTask(page, "#mariadb-prepare-password"); await page.fill("#mariadb-prepare-password", "root-secret");
   await page.evaluate(() => { window.__mockState.holdPrepare = true; });
-  await page.click("#mariadb-prepare-run");
+  await openComponentTask(page, "#mariadb-prepare-run"); await page.click("#mariadb-prepare-run");
   await page.waitForTimeout(100);
   check("prepare clears the password when it starts", (await page.inputValue("#mariadb-prepare-password")) === "");
   check("prepare sends the password once", (await state(page)).prepares[0].password === "root-secret");
   check("prepare shows progress with Cancel", await page.isVisible("#mariadb-job-row") && await page.isEnabled("#mariadb-cancel"));
   check("navigation is locked while working", await page.isDisabled("#mariadb-change-mode"));
-  await page.click("#mariadb-cancel");
+  await openComponentTask(page, "#mariadb-cancel"); await page.click("#mariadb-cancel");
   await page.waitForTimeout(200);
   check("a cancelled prepare is reported", (await page.textContent("#mariadb-error")).includes("cancelled") && (await focusedId(page)) === "mariadb-error");
   await page.evaluate(() => { window.__mockState.holdPrepare = false; });
-  await page.click("#mariadb-prepare-run");
+  await openComponentTask(page, "#mariadb-prepare-run"); await page.click("#mariadb-prepare-run");
   await page.waitForTimeout(200);
-  check("a passed preparation focuses Ready to switch", (await focusedId(page)) === "mariadb-ready-title");
+  check("a passed preparation opens its review page", (await focusedId(page)) === "mariadb-review-title" && await page.isHidden("#mariadb-ready"));
   check("review shows the rehearsal and downtime", (await page.textContent("#mariadb-review-summary")).includes("2584 tables") && (await page.textContent("#mariadb-ready-facts")).includes("about 12 seconds"));
   check("ready facts warn that a later rollback loses writes", (await page.textContent("#mariadb-ready-facts")).includes("anything written after the switch is lost"));
   check("switch waits for review and the typed folder", await page.isDisabled("#mariadb-switch-run"));
-  await page.check("#mariadb-reviewed");
-  await page.fill("#mariadb-switch-root", "D:\\xampp");
-  await page.fill("#mariadb-switch-password", "root-secret");
+  await openComponentTask(page, "#mariadb-reviewed"); await page.check("#mariadb-reviewed");
+  await openComponentTask(page, "#mariadb-switch-root"); await page.fill("#mariadb-switch-root", "D:\\xampp");
+  await openComponentTask(page, "#mariadb-switch-password"); await page.fill("#mariadb-switch-password", "root-secret");
   check("switch is enabled after both", await page.isEnabled("#mariadb-switch-run"));
   await page.evaluate(() => { window.__mockState.failBackupOnce = true; });
-  await page.click("#mariadb-switch-run");
+  await openComponentTask(page, "#mariadb-switch-run"); await page.click("#mariadb-switch-run");
   await page.waitForSelector("#mdb-export-0-repair", { state: "visible" });
-  check("backup failure exposes repair and exclude on the MariaDB page", await page.isVisible("#mariadb-ready") && await page.isVisible("#mariadb-failed-exports"));
-  await page.check("#mdb-export-0-repair");
-  await page.check("#mdb-export-1-exclude");
-  await page.click("#mariadb-failed-exports .primary-action");
+  check("backup failure exposes repair and exclude on the MariaDB page", await page.isHidden("#mariadb-ready") && await page.isVisible("#mariadb-failed-exports"));
+  await openComponentTask(page, "#mdb-export-0-repair"); await page.check("#mdb-export-0-repair");
+  await openComponentTask(page, "#mdb-export-1-exclude"); await page.check("#mdb-export-1-exclude");
+  await openComponentTask(page, "#mariadb-failed-exports .primary-action"); await page.click("#mariadb-failed-exports .primary-action");
   check("repair requires the typed installation", await page.isVisible("#mdb-export-path-error") && !(await state(page)).exportArgs);
-  await page.fill("#mdb-export-path", "D:\\xampp");
-  await page.fill("#mariadb-switch-password", "repair-secret");
-  await page.click("#mariadb-failed-exports .primary-action");
+  await openComponentTask(page, "#mdb-export-path"); await page.fill("#mdb-export-path", "D:\\xampp");
+  await openComponentTask(page, "#mariadb-export-password"); await page.fill("#mariadb-export-password", "repair-secret");
+  await openComponentTask(page, "#mariadb-failed-exports .primary-action"); await page.click("#mariadb-failed-exports .primary-action");
   await page.waitForTimeout(250);
   check("repair sends the password and stale-backup token", (await state(page)).exportArgs?.password === "repair-secret" && (await state(page)).exportArgs?.backupDir === "D:\\w\\backups\\failed");
   check("remaining damage and exclusions stay visible", (await page.textContent("#mariadb-export-result")).includes("still damaged") && (await page.textContent("#mariadb-export-result")).includes("old"));
   check("exclusion was explicitly confirmed", await page.evaluate(() => window.__invokeLog.some(c => c.cmd === "plugin:dialog|message" && c.args.title === "Leave out of the backup?")));
-  await page.check("#mdb-export-0-exclude");
-  await page.click("#mariadb-failed-exports .primary-action");
+  await openComponentTask(page, "#mdb-export-0-exclude"); await page.check("#mdb-export-0-exclude");
+  await openComponentTask(page, "#mariadb-failed-exports .primary-action"); await page.click("#mariadb-failed-exports .primary-action");
   await page.waitForTimeout(250);
-  check("applying choices offers retry without starting the switch", await page.isHidden("#mariadb-failed-exports") && await page.isVisible("#mariadb-ready") && !(await state(page)).journal);
+  check("applying choices offers retry without starting the switch", await page.isHidden("#mariadb-ready") && await page.isVisible("#mariadb-export-retry") && !(await state(page)).journal);
+  await page.click("#mariadb-export-retry");
+  await page.check("#mariadb-reviewed");
+  await page.fill("#mariadb-switch-root", "D:\\xampp");
   await page.fill("#mariadb-switch-password", "root-secret");
   await page.evaluate(() => { window.__mockState.holdAt4 = true; });
-  await page.click("#mariadb-switch-run");
+  await openComponentTask(page, "#mariadb-switch-run"); await page.click("#mariadb-switch-run");
   await page.waitForTimeout(200);
   check("switch clears its password", (await page.inputValue("#mariadb-switch-password")) === "");
   check("the task list shows the database stop as current", (await page.textContent("#mariadb-tasks .task-running")).includes("Stop MariaDB cleanly"));
@@ -2366,24 +2507,24 @@ async function testMariaDbUpdateFlow(browser) {
   check("success focuses the result", (await focusedId(page)) === "mariadb-lifecycle-title" && (await page.textContent("#mariadb-lifecycle-title")).includes("10.11.19 is running"));
   check("all tasks are done", (await page.$$("#mariadb-tasks .task-done")).length === 8);
   check("rollback warns with the switch time and dumps first by default", (await page.textContent("#mariadb-rollback-warning")).includes("Anything written since then is lost") && await page.isChecked("#mariadb-dump-first"));
-  await page.fill("#mariadb-rollback-root", "D:\\xampp");
+  await openComponentTask(page, "#mariadb-rollback-root"); await page.fill("#mariadb-rollback-root", "D:\\xampp");
   // The new server is down: the requested dump can't be made, so the
   // rollback is refused and the page stays on the rollback step.
   await page.evaluate(() => { window.__mockState.newServerDown = true; });
-  await page.click("#mariadb-rollback-run");
+  await openComponentTask(page, "#mariadb-rollback-run"); await page.click("#mariadb-rollback-run");
   await page.waitForTimeout(200);
   check("a dump that can't be made refuses the rollback and says so",
     (await page.textContent("#mariadb-error")).includes("Nothing was rolled back") && await page.isVisible("#mariadb-rollback-block"));
   await page.evaluate(() => { window.__mockState.newServerDown = false; });
-  await page.click("#mariadb-rollback-run");
+  await openComponentTask(page, "#mariadb-rollback-run"); await page.click("#mariadb-rollback-run");
   await page.waitForTimeout(200);
   check("rollback sends dump-first and the typed folder", (await state(page)).rollbackArgs.dumpFirst === true && (await state(page)).rollbackArgs.typedPath === "D:\\xampp");
   check("rollback reports the dump and the kept folder", (await page.textContent("#mariadb-lifecycle-text")).includes("all-databases-mariadb-10.11.19.sql") && (await page.textContent("#mariadb-lifecycle-text")).includes("mysql-failed-"));
   check("rollback says the old-version copy has only the user databases",
     (await page.textContent("#mariadb-lifecycle-text")).includes("user-databases-for-mariadb-10.4.32.sql") && (await page.textContent("#mariadb-lifecycle-text")).includes("never the mysql system database"));
-  await page.check("#mariadb-delete-old");
-  await page.fill("#mariadb-finalize-root", "D:\\xampp");
-  await page.click("#mariadb-finalize-run");
+  await openComponentTask(page, "#mariadb-delete-old"); await page.check("#mariadb-delete-old");
+  await openComponentTask(page, "#mariadb-finalize-root"); await page.fill("#mariadb-finalize-root", "D:\\xampp");
+  await openComponentTask(page, "#mariadb-finalize-run"); await page.click("#mariadb-finalize-run");
   await page.waitForTimeout(200);
   check("finalize deletes with the typed folder", (await state(page)).finalizeArgs.deleteOld === true && (await page.textContent("#mariadb-lifecycle-text")).includes("Deleted"));
   await page.close();
@@ -2393,11 +2534,11 @@ async function testMariaDbUpdateFlow(browser) {
   await failing.goto(BASE_URL, { waitUntil: "networkidle" });
   await failing.click("#mode-parts"); await failing.waitForTimeout(150);
   await failing.click("#mode-mariadb"); await failing.waitForTimeout(250);
-  await failing.click("#mariadb-targets button[data-mariadb-action='choose'][data-version='10.11.19']");
-  await failing.click("#mariadb-prepare-run"); await failing.waitForTimeout(200);
-  await failing.check("#mariadb-reviewed");
-  await failing.fill("#mariadb-switch-root", "D:\\xampp");
-  await failing.click("#mariadb-switch-run"); await failing.waitForTimeout(400);
+  await openComponentTask(failing, "#mariadb-targets button[data-mariadb-action='choose'][data-version='10.11.19']"); await failing.click("#mariadb-targets button[data-mariadb-action='choose'][data-version='10.11.19']");
+  await openComponentTask(failing, "#mariadb-prepare-run"); await failing.click("#mariadb-prepare-run"); await failing.waitForTimeout(200);
+  await openComponentTask(failing, "#mariadb-reviewed"); await failing.check("#mariadb-reviewed");
+  await openComponentTask(failing, "#mariadb-switch-root"); await failing.fill("#mariadb-switch-root", "D:\\xampp");
+  await openComponentTask(failing, "#mariadb-switch-run"); await failing.click("#mariadb-switch-run"); await failing.waitForTimeout(400);
   check("a failed switch says the old MariaDB is back, with the reason", (await failing.textContent("#mariadb-lifecycle-text")).includes("is back") && (await failing.textContent("#mariadb-lifecycle-text")).includes("login failed"));
   check("the task where it failed is marked", (await failing.$$("#mariadb-tasks .task-failed")).length === 1);
   await failing.close();
@@ -2410,10 +2551,10 @@ async function testMariaDbUpdateFlow(browser) {
     (window.__invokeLog || []).some((c) => c.cmd === "plugin:dialog|message" && c.args?.title === "Resume MariaDB update?"));
   check("an interrupted update is offered on launch", offered && await recovering.isVisible("#mariadb-app"));
   check("an interrupted update opens on recovery", (await recovering.textContent("#mariadb-lifecycle-title")).includes("didn't finish") && (await focusedId(recovering)) === "mariadb-lifecycle-title");
-  check("recovery offers rollback, not finalize or new versions", await recovering.isVisible("#mariadb-rollback-run") && await recovering.isHidden("#mariadb-finalize-block") && await recovering.isHidden("#mariadb-versions"));
-  await recovering.fill("#mariadb-rollback-root", "D:\\xampp");
-  await recovering.uncheck("#mariadb-dump-first");
-  await recovering.click("#mariadb-rollback-run");
+  check("recovery offers its own restore page, not cleanup or new versions", await recovering.isVisible("#mariadb-manage-rollback") && await recovering.isHidden("#mariadb-manage-cleanup") && await recovering.isHidden("#mariadb-versions"));
+  await openComponentTask(recovering, "#mariadb-rollback-root"); await recovering.fill("#mariadb-rollback-root", "D:\\xampp");
+  await openComponentTask(recovering, "#mariadb-dump-first"); await recovering.uncheck("#mariadb-dump-first");
+  await openComponentTask(recovering, "#mariadb-rollback-run"); await recovering.click("#mariadb-rollback-run");
   await recovering.waitForTimeout(200);
   check("a rollback before the swap doesn't claim a new folder is kept",
     (await recovering.textContent("#mariadb-lifecycle-text")).includes("no new folder to keep") && !(await recovering.textContent("#mariadb-lifecycle-text")).includes("the XAMPP folder"));
@@ -2440,7 +2581,7 @@ async function testMariaDbUpdateFlow(browser) {
   await undone.waitForTimeout(300);
   check("a rolled-back update offers finalize for its failed copy, not rollback or new versions",
     (await undone.textContent("#mariadb-lifecycle-text")).includes("mysql-failed-10.11.19-20261031")
-      && await undone.isVisible("#mariadb-finalize-block") && await undone.isHidden("#mariadb-rollback-block")
+      && await undone.isVisible("#mariadb-manage-cleanup") && await undone.isHidden("#mariadb-manage-rollback")
       && await undone.isHidden("#mariadb-versions"));
   await undone.close();
 
@@ -2537,46 +2678,46 @@ async function testComponentChooserAndPhpMyAdmin(browser) {
   check("phpMyAdmin summary shows cookie auth and secret length", (await page.textContent("#phpmyadmin-summary")).includes("Set, 32 bytes"));
   check("release list includes PHP compatibility", (await page.textContent("#phpmyadmin-releases")).includes(">=7.2,<8.4"));
   await page.evaluate(() => { window.__mockState.holdPin = true; });
-  await page.click("#phpmyadmin-releases button[data-artifact-action='pin']");
+  await openComponentTask(page, "#phpmyadmin-releases button[data-artifact-action='pin']"); await page.click("#phpmyadmin-releases button[data-artifact-action='pin']");
   await page.waitForTimeout(100);
   check("pinning disables navigation and offers cancellation", await page.isDisabled("#phpmyadmin-change-mode") && await page.isVisible("#phpmyadmin-cancel"));
   await page.evaluate(() => { window.__mockState.holdPin = false; });
   await page.waitForTimeout(200);
   check("pin uses the selected exact version", await page.evaluate(() => window.__mockState.lastPinVersion === "5.2.3"));
-  check("verified pin changes the action to extraction", await page.isVisible("#phpmyadmin-releases button[data-artifact-action='download']"));
+  check("verified pin enables preparation and keeps extraction available in cache tools", await page.isEnabled("#phpmyadmin-version-next") && await page.locator("#phpmyadmin-releases button[data-artifact-action='download']").count() > 0);
   check("pinning reports success without claiming installation", (await page.textContent("#phpmyadmin-status")).includes("verified and pinned"));
-  await page.click("#phpmyadmin-releases button[data-artifact-action='download']");
+  await openComponentTask(page, "#phpmyadmin-releases button[data-artifact-action='download']"); await page.click("#phpmyadmin-releases button[data-artifact-action='download']");
   await page.waitForTimeout(200);
   check("download uses the pinned exact version", await page.evaluate(() => window.__mockState.lastDownloadVersion === "5.2.3"));
   check("extraction shows the work-folder path", (await page.textContent("#phpmyadmin-status")).includes("phpmyadmin-staged"));
-  await page.check("#phpmyadmin-fix-cookie-secret");
-  await page.check("#phpmyadmin-offline");
-  await page.click("#phpmyadmin-releases button[data-artifact-action='prepare']");
+  await openComponentTask(page, "#phpmyadmin-fix-cookie-secret"); await page.check("#phpmyadmin-fix-cookie-secret");
+  await openComponentTask(page, "#phpmyadmin-offline"); await page.check("#phpmyadmin-offline");
+  await openComponentTask(page, "#phpmyadmin-releases button[data-artifact-action='prepare']"); await page.click("#phpmyadmin-releases button[data-artifact-action='prepare']");
   await page.waitForTimeout(200);
   check("prepare sends explicit fix and offline choices", await page.evaluate(() => window.__mockState.lastPrepare.fixCookieSecret && window.__mockState.lastPrepare.offline && !window.__mockState.lastPrepare.allowUnsupportedPhp));
   check("prepared-file review receives focus", (await focusedId(page)) === "phpmyadmin-prepare-title");
   check("review reports applied fixes and blocks switching", (await page.textContent("#phpmyadmin-prepare-summary")).includes("cookie-secret") && (await page.textContent("#phpmyadmin-prepare-summary")).includes("Blocked pending runtime validation"));
   check("review lists patches left behind", (await page.textContent("#phpmyadmin-prepare-files")).includes("index.php"));
   check("review distinguishes optional CLI omissions", (await page.textContent("#phpmyadmin-prepare-files")).includes("Optional command-line helpers omitted") && (await page.textContent("#phpmyadmin-prepare-files")).includes("vendor/bin/example-cli-tool"));
-  await page.click("#phpmyadmin-web-check");
+  await openComponentTask(page, "#phpmyadmin-web-check"); await page.click("#phpmyadmin-web-check");
   await page.waitForTimeout(200);
   check("page check uses the prepared version", await page.evaluate(() => window.__mockState.lastWebCheck.version === "5.2.3"));
   check("page check does not claim storage or authenticated login", (await page.textContent("#phpmyadmin-web-result")).includes("remain unchecked") && (await page.textContent("#phpmyadmin-status")).includes("switching remains blocked"));
   await page.evaluate(() => { window.__mockState.failWebCheck = true; });
-  await page.click("#phpmyadmin-web-check");
+  await openComponentTask(page, "#phpmyadmin-web-check"); await page.click("#phpmyadmin-web-check");
   await page.waitForTimeout(200);
   check("failed page check clears previous success", await page.isHidden("#phpmyadmin-web-result") && (await page.textContent("#phpmyadmin-error")).includes("Apache did not start"));
   await page.evaluate(() => { window.__mockState.failWebCheck = false; window.__mockState.holdWebCheck = true; });
-  await page.click("#phpmyadmin-web-check");
+  await openComponentTask(page, "#phpmyadmin-web-check"); await page.click("#phpmyadmin-web-check");
   await page.waitForTimeout(100);
   check("page check freezes controls while cancellable", await page.isDisabled("#phpmyadmin-change-mode") && await page.isDisabled("#phpmyadmin-web-check") && await page.isVisible("#phpmyadmin-cancel"));
-  await page.click("#phpmyadmin-cancel");
+  await openComponentTask(page, "#phpmyadmin-cancel"); await page.click("#phpmyadmin-cancel");
   await page.waitForTimeout(200);
   check("cancelled page check leaves no stale success", await page.isHidden("#phpmyadmin-web-result") && await page.isEnabled("#phpmyadmin-web-check"));
   await page.evaluate(() => { window.__mockState.cancelPma = false; window.__mockState.holdWebCheck = false; });
-  await page.fill("#phpmyadmin-storage-password", "ephemeral-test-password");
+  await openComponentTask(page, "#phpmyadmin-storage-password"); await page.fill("#phpmyadmin-storage-password", "ephemeral-test-password");
   await page.evaluate(() => { window.__mockState.holdStorage = true; });
-  await page.click("#phpmyadmin-storage-check");
+  await openComponentTask(page, "#phpmyadmin-storage-check"); await page.click("#phpmyadmin-storage-check");
   await page.waitForTimeout(100);
   check("storage password is cleared as soon as the check starts", await page.inputValue("#phpmyadmin-storage-password") === "");
   check("storage check receives the version and transient fallback password", await page.evaluate(() => window.__mockState.lastStorageCheck.version === "5.2.3" && window.__mockState.lastStorageCheck.rootPassword === "ephemeral-test-password"));
@@ -2586,60 +2727,60 @@ async function testComponentChooserAndPhpMyAdmin(browser) {
   check("storage result reports the control account and table count", (await page.textContent("#phpmyadmin-storage-result")).includes("19 tables checked") && (await page.textContent("#phpmyadmin-storage-result")).includes("control account verified"));
   check("storage pass still blocks switching and never displays the password", (await page.textContent("#phpmyadmin-status")).includes("switching is blocked") && !(await page.textContent("#phpmyadmin-main")).includes("ephemeral-test-password"));
   await page.evaluate(() => { window.__mockState.missingStorage = true; });
-  await page.click("#phpmyadmin-storage-check");
+  await openComponentTask(page, "#phpmyadmin-storage-check"); await page.click("#phpmyadmin-storage-check");
   await page.waitForTimeout(200);
   check("missing storage tables are shown as findings rather than success", (await page.textContent("#phpmyadmin-storage-result")).includes("Storage needs attention") && (await page.textContent("#phpmyadmin-storage-result")).includes("pma__bookmark"));
   check("blank password sends no guessed root credential", await page.evaluate(() => window.__mockState.lastStorageCheck.rootPassword === null));
   await page.evaluate(() => { window.__mockState.missingStorage = false; window.__mockState.failStorage = true; });
-  await page.click("#phpmyadmin-storage-check");
+  await openComponentTask(page, "#phpmyadmin-storage-check"); await page.click("#phpmyadmin-storage-check");
   await page.waitForTimeout(200);
   check("failed storage check clears stale evidence", await page.isHidden("#phpmyadmin-storage-result") && (await page.textContent("#phpmyadmin-error")).includes("endpoint requires manual review"));
   await page.evaluate(() => { window.__mockState.failStorage = false; window.__mockState.holdStorage = true; });
-  await page.click("#phpmyadmin-storage-check");
+  await openComponentTask(page, "#phpmyadmin-storage-check"); await page.click("#phpmyadmin-storage-check");
   await page.waitForTimeout(100);
-  await page.click("#phpmyadmin-cancel");
+  await openComponentTask(page, "#phpmyadmin-cancel"); await page.click("#phpmyadmin-cancel");
   await page.waitForTimeout(200);
   check("cancelled storage check leaves no stale result and re-enables controls", await page.isHidden("#phpmyadmin-storage-result") && await page.isEnabled("#phpmyadmin-storage-check"));
   await page.evaluate(() => { window.__mockState.cancelPma = false; window.__mockState.holdStorage = false; });
   await page.evaluate(() => { window.__mockState.failPrepare = true; });
-  await page.click("#phpmyadmin-releases button[data-artifact-action='prepare']");
+  await openComponentTask(page, "#phpmyadmin-releases button[data-artifact-action='prepare']"); await page.click("#phpmyadmin-releases button[data-artifact-action='prepare']");
   await page.waitForTimeout(200);
   check("failed prepare clears stale review and names the problem", await page.isHidden("#phpmyadmin-prepare-review") && (await page.textContent("#phpmyadmin-error")).includes("vendor files"));
   await page.evaluate(() => { window.__mockState.failPrepare = false; window.__mockState.holdPrepare = true; });
-  await page.click("#phpmyadmin-releases button[data-artifact-action='prepare']");
+  await openComponentTask(page, "#phpmyadmin-releases button[data-artifact-action='prepare']"); await page.click("#phpmyadmin-releases button[data-artifact-action='prepare']");
   await page.waitForTimeout(100);
   check("preparation freezes its options and can be cancelled", await page.isDisabled("#phpmyadmin-fix-cookie-secret") && await page.isVisible("#phpmyadmin-cancel"));
-  await page.click("#phpmyadmin-cancel");
+  await openComponentTask(page, "#phpmyadmin-cancel"); await page.click("#phpmyadmin-cancel");
   await page.waitForTimeout(200);
   check("cancelled preparation leaves no completed review", await page.isHidden("#phpmyadmin-prepare-review") && await page.isEnabled("#phpmyadmin-check"));
   await page.evaluate(() => { window.__mockState.cancelPma = false; window.__mockState.holdPrepare = false; });
   await page.evaluate(() => { window.__mockState.failDownload = true; });
-  await page.click("#phpmyadmin-releases button[data-artifact-action='download']");
+  await openComponentTask(page, "#phpmyadmin-releases button[data-artifact-action='download']"); await page.click("#phpmyadmin-releases button[data-artifact-action='download']");
   await page.waitForTimeout(200);
   check("archive verification failure is surfaced", (await page.textContent("#phpmyadmin-error")).includes("checksum mismatch"));
   await page.evaluate(() => { window.__mockState.pmaPinned = false; window.__mockState.failPin = true; });
-  await page.click("#phpmyadmin-check");
+  await openComponentTask(page, "#phpmyadmin-check"); await page.click("#phpmyadmin-check");
   await page.waitForTimeout(200);
-  await page.click("#phpmyadmin-releases button[data-artifact-action='pin']");
+  await openComponentTask(page, "#phpmyadmin-releases button[data-artifact-action='pin']"); await page.click("#phpmyadmin-releases button[data-artifact-action='pin']");
   await page.waitForTimeout(200);
   check("hash disagreement never claims a trusted pin", (await page.textContent("#phpmyadmin-error")).includes("disagree") && !(await page.textContent("#phpmyadmin-status")).includes("verified and pinned"));
   await page.evaluate(() => { window.__mockState.failPin = false; window.__mockState.holdPin = true; });
-  await page.click("#phpmyadmin-releases button[data-artifact-action='pin']");
+  await openComponentTask(page, "#phpmyadmin-releases button[data-artifact-action='pin']"); await page.click("#phpmyadmin-releases button[data-artifact-action='pin']");
   await page.waitForTimeout(100);
-  await page.click("#phpmyadmin-cancel");
+  await openComponentTask(page, "#phpmyadmin-cancel"); await page.click("#phpmyadmin-cancel");
   await page.waitForTimeout(200);
   check("cancelled pin leaves controls usable and does not pin", await page.isEnabled("#phpmyadmin-check") && await page.evaluate(() => !window.__mockState.pmaPinned));
   check("cancellation hides the cancel control", await page.isHidden("#phpmyadmin-cancel"));
-  await page.click("#phpmyadmin-refresh-releases");
+  await openComponentTask(page, "#phpmyadmin-refresh-releases"); await page.click("#phpmyadmin-refresh-releases");
   await page.waitForTimeout(200);
   check("offline release list survives a refresh failure", (await page.textContent("#phpmyadmin-releases")).includes("5.2.3"));
   check("refresh failure is explained", (await page.textContent("#phpmyadmin-error")).includes("recorded list is still available"));
   await page.evaluate(() => { window.__mockState.failCheck = true; });
-  await page.click("#phpmyadmin-check");
+  await openComponentTask(page, "#phpmyadmin-check"); await page.click("#phpmyadmin-check");
   await page.waitForTimeout(200);
   check("failed check clears stale summary", (await page.textContent("#phpmyadmin-summary")) === "");
   check("failed check moves focus to its error", (await focusedId(page)) === "phpmyadmin-error");
-  await page.click("#phpmyadmin-change-mode");
+  await openComponentTask(page, "#phpmyadmin-change-mode"); await page.click("#phpmyadmin-change-mode");
   check("phpMyAdmin returns to component chooser", await page.isVisible("#parts-app"));
   await page.click("#parts-back");
   check("component Back returns to first chooser", await page.isVisible("#mode-app"));
@@ -2724,13 +2865,13 @@ async function testPhpMyAdminProgressVisibility(browser) {
   await withMockedTauri(page, phpMyAdminLifecycleMock, { longPage: true, holdPrepare: true });
   await page.goto(BASE_URL, { waitUntil: "networkidle" });
   await page.click("#mode-parts"); await page.click("#mode-phpmyadmin");
-  await page.click("#phpmyadmin-releases button[data-artifact-action='prepare']");
+  await openComponentTask(page, "#phpmyadmin-releases button[data-artifact-action='prepare']"); await page.click("#phpmyadmin-releases button[data-artifact-action='prepare']");
   await page.waitForFunction(() => document.querySelector("#phpmyadmin-status").textContent.includes("Comparing installed"));
   const visibleInViewport = async (selector) => {
     const box = await page.locator(selector).boundingBox();
     return !!box && box.y >= 0 && box.y + box.height <= 680 && box.x >= 0 && box.x + box.width <= 1000;
   };
-  check("action can start below the original status area", await page.evaluate(() => window.scrollY > 500));
+  check("preparing replaces release actions and the old check surface", await page.isHidden("#phpmyadmin-releases") && await page.isHidden("#phpmyadmin-summary") && await page.isVisible('#phpmyadmin-progress'));
   check("live progress and Cancel stay inside the viewport", await visibleInViewport("#phpmyadmin-feedback") && await visibleInViewport("#phpmyadmin-cancel"));
   await page.evaluate(() => window.scrollTo(0, 0));
   check("progress remains visible after scrolling elsewhere", await visibleInViewport("#phpmyadmin-feedback"));
@@ -2745,7 +2886,7 @@ async function testPhpMyAdminProgressVisibility(browser) {
   }));
   check("summary uses a compact label/value grid", await page.$eval("#phpmyadmin-prepare-summary", e => getComputedStyle(e).display === "grid"));
   await page.evaluate(() => { window.__mockState.holdStorage = true; window.__mockState.storageDenied = true; });
-  await page.click("#phpmyadmin-storage-check");
+  await openComponentTask(page, "#phpmyadmin-storage-check"); await page.click("#phpmyadmin-storage-check");
   await page.waitForFunction(() => document.querySelector("#phpmyadmin-status").textContent.includes("Checking configuration-storage access"));
   check("storage progress and Cancel are visible from the lower action", await visibleInViewport("#phpmyadmin-feedback") && await visibleInViewport("#phpmyadmin-cancel"));
   await page.evaluate(() => { window.__mockState.holdStorage = false; });
@@ -2756,16 +2897,15 @@ async function testPhpMyAdminProgressVisibility(browser) {
   await page.evaluate(() => document.querySelector("#phpmyadmin-validate").click());
   check("known storage failure does not call validation", await page.evaluate(() => !window.__mockState.lastValidation));
   await page.evaluate(() => { window.__mockState.storageDenied = false; });
-  await page.click("#phpmyadmin-storage-check");
+  await openComponentTask(page, "#phpmyadmin-storage-check"); await page.click("#phpmyadmin-storage-check");
   await page.waitForFunction(() => document.querySelector("#phpmyadmin-main").dataset.busy === "false");
   check("a passing storage recheck restores validation", await page.isEnabled("#phpmyadmin-validate"));
   await page.evaluate(() => { window.__mockState.preparationBlocked = true; });
-  await page.click("#phpmyadmin-releases button[data-artifact-action='prepare']");
+  await openComponentTask(page, "#phpmyadmin-releases button[data-artifact-action='prepare']"); await page.click("#phpmyadmin-releases button[data-artifact-action='prepare']");
   await page.waitForFunction(() => document.querySelector("#phpmyadmin-main").dataset.busy === "false");
   check("preparation blockers receive focus directly", (await focusedId(page)) === "phpmyadmin-prepare-findings-title");
-  check("preparation blockers disable validation with a review action", await page.isDisabled("#phpmyadmin-validate") && await page.isVisible("#phpmyadmin-review-blockers"));
-  await page.click("#phpmyadmin-review-blockers");
-  check("review action returns directly to preparation findings", (await focusedId(page)) === "phpmyadmin-prepare-findings-title");
+  check("preparation blockers keep the operator on review", await page.isDisabled("#phpmyadmin-review-next") && await page.isHidden("#phpmyadmin-validate"));
+  check("blocked review keeps the preparation findings visible", await page.isVisible("#phpmyadmin-prepare-findings") && (await focusedId(page)) === "phpmyadmin-prepare-findings-title");
   const preparationLog = await page.evaluate(() => window.__diagnosticEvents.filter(e => e.operation === "phpmyadmin_prepare" && e.event === "command_result").at(-1));
   check("persistent diagnostics contain the preparation blocker", preparationLog.message.includes("Installed vendor files need manual review"));
   await page.screenshot({ path: path.join(repoRoot, ".local-work", "phpmyadmin-preparation-findings.png") });
@@ -2778,22 +2918,23 @@ async function testPhpMyAdminStorageRepair(browser) {
   await withMockedTauri(page, phpMyAdminLifecycleMock, { storageDenied: true });
   await page.goto(BASE_URL, { waitUntil: "networkidle" });
   await page.click("#mode-parts"); await page.click("#mode-phpmyadmin");
-  await page.click("#phpmyadmin-releases button[data-artifact-action='prepare']");
+  await openComponentTask(page, "#phpmyadmin-releases button[data-artifact-action='prepare']"); await page.click("#phpmyadmin-releases button[data-artifact-action='prepare']");
   await page.waitForFunction(() => document.querySelector("#phpmyadmin-main").dataset.busy === "false");
-  await page.click("#phpmyadmin-storage-check");
+  await openComponentTask(page, "#phpmyadmin-storage-check"); await page.click("#phpmyadmin-storage-check");
   await page.waitForFunction(() => document.querySelector("#phpmyadmin-main").dataset.busy === "false");
-  check("failed storage offers an in-app repair", await page.isVisible("#phpmyadmin-storage-repair"));
+  check("failed storage offers a dedicated repair page", await page.isVisible("#phpmyadmin-to-repair"));
+  await openComponentTask(page, "#phpmyadmin-to-repair"); await page.click("#phpmyadmin-to-repair");
   check("repair approval names its configured account and database", (await page.textContent("#phpmyadmin-repair-target")).includes("fixture-control") && (await page.textContent("#phpmyadmin-repair-target")).includes("fixture-storage"));
-  await page.click("#phpmyadmin-repair-run");
+  await openComponentTask(page, "#phpmyadmin-repair-run"); await page.click("#phpmyadmin-repair-run");
   check("repair needs explicit permission approval", await page.evaluate(() => !window.__mockState.lastRepair));
-  await page.check("#phpmyadmin-repair-approved");
-  await page.fill("#phpmyadmin-repair-root", "wrong");
-  await page.click("#phpmyadmin-repair-run");
+  await openComponentTask(page, "#phpmyadmin-repair-approved"); await page.check("#phpmyadmin-repair-approved");
+  await openComponentTask(page, "#phpmyadmin-repair-root"); await page.fill("#phpmyadmin-repair-root", "wrong");
+  await openComponentTask(page, "#phpmyadmin-repair-run"); await page.click("#phpmyadmin-repair-run");
   check("repair needs the exact folder", await page.evaluate(() => !window.__mockState.lastRepair));
-  await page.fill("#phpmyadmin-repair-root", "D:\\fixture");
-  await page.fill("#phpmyadmin-repair-password", "fixture-private-root");
+  await openComponentTask(page, "#phpmyadmin-repair-root"); await page.fill("#phpmyadmin-repair-root", "D:\\fixture");
+  await openComponentTask(page, "#phpmyadmin-repair-password"); await page.fill("#phpmyadmin-repair-password", "fixture-private-root");
   await page.evaluate(() => { window.__mockState.holdRepair = true; });
-  await page.click("#phpmyadmin-repair-run");
+  await openComponentTask(page, "#phpmyadmin-repair-run"); await page.click("#phpmyadmin-repair-run");
   await page.waitForFunction(() => !!window.__mockState.lastRepair);
   check("repair clears the password immediately", await page.inputValue("#phpmyadmin-repair-password") === "");
   check("repair keeps Cancel unavailable after writes begin", await page.isDisabled("#phpmyadmin-cancel"));
@@ -2801,60 +2942,60 @@ async function testPhpMyAdminStorageRepair(browser) {
   await page.evaluate(() => { window.__mockState.holdRepair = false; });
   await page.waitForFunction(() => document.querySelector("#phpmyadmin-main").dataset.busy === "false");
   check("repair recheck restores validation", await page.isEnabled("#phpmyadmin-validate"));
-  check("repair result receives focus", await focusedId(page) === "phpmyadmin-repair-result");
-  await page.locator("#phpmyadmin-storage-repair").screenshot({ path: path.join(repoRoot, ".local-work", "phpmyadmin-storage-repair.png") });
+  check("repair result receives focus", await focusedId(page) === "phpmyadmin-validation-repair-result");
+  await page.locator("#phpmyadmin-validation-repair-result").screenshot({ path: path.join(repoRoot, ".local-work", "phpmyadmin-storage-repair.png") });
   check("repair credentials are excluded from persistent diagnostic messages", await page.evaluate(() =>
     window.__diagnosticEvents.some(e => e.operation === "phpmyadmin_repair_storage" && e.event === "command_result")
       && !window.__diagnosticEvents.some(e => e.message.includes("fixture-private-root"))));
   await page.evaluate(() => { window.__mockState.storageDenied = true; window.__mockState.repairCorrupt = true; });
-  await page.click("#phpmyadmin-storage-check");
+  await openComponentTask(page, "#phpmyadmin-storage-check"); await page.click("#phpmyadmin-storage-check");
   await page.waitForFunction(() => document.querySelector("#phpmyadmin-main").dataset.busy === "false");
-  await page.check("#phpmyadmin-repair-approved");
-  await page.fill("#phpmyadmin-repair-root", "D:\\fixture");
-  await page.click("#phpmyadmin-repair-run");
+  await openComponentTask(page, "#phpmyadmin-repair-approved"); await page.check("#phpmyadmin-repair-approved");
+  await openComponentTask(page, "#phpmyadmin-repair-root"); await page.fill("#phpmyadmin-repair-root", "D:\\fixture");
+  await openComponentTask(page, "#phpmyadmin-repair-run"); await page.click("#phpmyadmin-repair-run");
   await page.waitForFunction(() => document.querySelector("#phpmyadmin-main").dataset.busy === "false");
   check("privilege corruption asks for separate recovery approval", (await page.textContent("#phpmyadmin-repair-result")).includes("Approve backup/offline") && await page.isDisabled("#phpmyadmin-validate"));
-  await page.check("#phpmyadmin-repair-approved"); await page.check("#phpmyadmin-repair-offline");
-  await page.fill("#phpmyadmin-repair-root", "D:\\fixture");
-  await page.click("#phpmyadmin-repair-run");
+  await openComponentTask(page, "#phpmyadmin-repair-approved"); await page.check("#phpmyadmin-repair-approved"); await openComponentTask(page, "#phpmyadmin-repair-offline"); await page.check("#phpmyadmin-repair-offline");
+  await openComponentTask(page, "#phpmyadmin-repair-root"); await page.fill("#phpmyadmin-repair-root", "D:\\fixture");
+  await openComponentTask(page, "#phpmyadmin-repair-run"); await page.click("#phpmyadmin-repair-run");
   await page.waitForFunction(() => document.querySelector("#phpmyadmin-main").dataset.busy === "false");
   check("approved recovery is sent and retained backup shown", await page.evaluate(() => window.__mockState.lastRepair.allowOfflineRepair) && (await page.textContent("#phpmyadmin-repair-result")).includes("Backup retained"));
   check("recovery approvals are cleared after use", !await page.isChecked("#phpmyadmin-repair-approved") && !await page.isChecked("#phpmyadmin-repair-offline"));
   await page.evaluate(() => { window.__mockState.storageDenied = true; window.__mockState.repairNoDamage = true; });
-  await page.click("#phpmyadmin-storage-check");
+  await openComponentTask(page, "#phpmyadmin-storage-check"); await page.click("#phpmyadmin-storage-check");
   await page.waitForFunction(() => document.querySelector("#phpmyadmin-main").dataset.busy === "false");
-  await page.check("#phpmyadmin-repair-approved"); await page.check("#phpmyadmin-repair-offline");
-  await page.fill("#phpmyadmin-repair-root", "D:\\fixture");
-  await page.click("#phpmyadmin-repair-run");
+  await openComponentTask(page, "#phpmyadmin-repair-approved"); await page.check("#phpmyadmin-repair-approved"); await openComponentTask(page, "#phpmyadmin-repair-offline"); await page.check("#phpmyadmin-repair-offline");
+  await openComponentTask(page, "#phpmyadmin-repair-root"); await page.fill("#phpmyadmin-repair-root", "D:\\fixture");
+  await openComponentTask(page, "#phpmyadmin-repair-run"); await page.click("#phpmyadmin-repair-run");
   await page.waitForFunction(() => document.querySelector("#phpmyadmin-main").dataset.busy === "false");
   check("a clean offline check keeps validation blocked and reports unresolved storage", await page.isDisabled("#phpmyadmin-validate") && (await page.textContent("#phpmyadmin-status")).includes("Storage remains unresolved"));
   check("no-damage outcome keeps its backup visible without requesting another offline cycle", (await page.textContent("#phpmyadmin-repair-result")).includes("found no damage") && (await page.textContent("#phpmyadmin-repair-result")).includes("Backup retained") && !(await page.textContent("#phpmyadmin-status")).includes("Approve offline"));
   await page.evaluate(() => { window.__mockState.storageDenied = true; window.__mockState.repairNoDamage = false; window.__mockState.repairCorrupt = false; window.__mockState.schemaChanged = true; });
-  await page.click("#phpmyadmin-storage-check");
+  await openComponentTask(page, "#phpmyadmin-storage-check"); await page.click("#phpmyadmin-storage-check");
   await page.waitForFunction(() => document.querySelector("#phpmyadmin-main").dataset.busy === "false");
-  await page.check("#phpmyadmin-repair-approved");
-  await page.fill("#phpmyadmin-repair-root", "D:\\fixture");
-  await page.click("#phpmyadmin-repair-run");
+  await openComponentTask(page, "#phpmyadmin-repair-approved"); await page.check("#phpmyadmin-repair-approved");
+  await openComponentTask(page, "#phpmyadmin-repair-root"); await page.fill("#phpmyadmin-repair-root", "D:\\fixture");
+  await openComponentTask(page, "#phpmyadmin-repair-run"); await page.click("#phpmyadmin-repair-run");
   await page.waitForFunction(() => document.querySelector("#phpmyadmin-main").dataset.busy === "false");
   check("repair shows required schema review without pretending it was acknowledged", await page.isVisible("#phpmyadmin-schema-review") && !await page.isChecked("#phpmyadmin-schema-reviewed"));
   check("successful repair focuses the remaining schema review", await focusedId(page) === "phpmyadmin-schema-title" && (await page.textContent("#phpmyadmin-schema-summary")).includes("repair passed"));
   check("both verified release definitions are available in the app", (await page.textContent("#phpmyadmin-schema-source")).includes("id INT") && (await page.textContent("#phpmyadmin-schema-target")).includes("id BIGINT"));
-  await page.fill("#phpmyadmin-storage-password", "fixture-login-retained");
-  await page.click("#phpmyadmin-validate");
+  await openComponentTask(page, "#phpmyadmin-storage-password"); await page.fill("#phpmyadmin-storage-password", "fixture-login-retained");
+  await openComponentTask(page, "#phpmyadmin-validate"); await page.click("#phpmyadmin-validate");
   await page.waitForFunction(() => document.querySelector("#phpmyadmin-main").dataset.busy === "false");
   check("missing review is handled before calling validation", await page.evaluate(() => !window.__mockState.lastValidation));
   check("required review preserves the unused login password", await page.inputValue("#phpmyadmin-storage-password") === "fixture-login-retained");
   check("required review is explained without a failed-operation banner", (await page.textContent("#phpmyadmin-status")).includes("review is required") && await page.isHidden("#phpmyadmin-error"));
-  await page.check("#phpmyadmin-schema-reviewed");
-  await page.click("#phpmyadmin-validate");
+  await openComponentTask(page, "#phpmyadmin-schema-reviewed"); await page.check("#phpmyadmin-schema-reviewed");
+  await openComponentTask(page, "#phpmyadmin-validate"); await page.click("#phpmyadmin-validate");
   await page.waitForFunction(() => document.querySelector("#phpmyadmin-main").dataset.busy === "false");
   check("explicit review is passed to validation and used credentials are cleared", await page.evaluate(() => window.__mockState.lastValidation.acknowledgeSchemaChange === true && window.__mockState.lastValidation.password === "fixture-login-retained") && await page.inputValue("#phpmyadmin-storage-password") === "");
   check("release SQL is excluded from session diagnostics", await page.evaluate(() => window.__diagnosticEvents.filter(e => e.operation === "phpmyadmin_schema_review").every(e => !e.message.includes("CREATE TABLE"))));
   await page.evaluate(() => { window.__mockState.storageDenied = true; window.__mockState.failSchemaReview = true; window.__mockState.ready = false; });
-  await page.click("#phpmyadmin-storage-check");
+  await openComponentTask(page, "#phpmyadmin-storage-check"); await page.click("#phpmyadmin-storage-check");
   await page.waitForFunction(() => document.querySelector("#phpmyadmin-main").dataset.busy === "false");
-  await page.check("#phpmyadmin-repair-approved"); await page.fill("#phpmyadmin-repair-root", "D:\\fixture");
-  await page.click("#phpmyadmin-repair-run");
+  await openComponentTask(page, "#phpmyadmin-repair-approved"); await page.check("#phpmyadmin-repair-approved"); await openComponentTask(page, "#phpmyadmin-repair-root"); await page.fill("#phpmyadmin-repair-root", "D:\\fixture");
+  await openComponentTask(page, "#phpmyadmin-repair-run"); await page.click("#phpmyadmin-repair-run");
   await page.waitForFunction(() => document.querySelector("#phpmyadmin-main").dataset.busy === "false");
   check("a comparison failure preserves the successful repair outcome", (await page.textContent("#phpmyadmin-error")).includes("Storage repair passed") && (await page.textContent("#phpmyadmin-repair-result")).includes("Storage passed"));
   await page.close();
@@ -2869,9 +3010,9 @@ async function testPhpMyAdminStorageRepair(browser) {
   check("interrupted repair reopens without preparing again", (await recovery.textContent("#phpmyadmin-repair-result")).includes("Interrupted storage repair"));
   check("pending repair prevents offering a stale switch", await recovery.isHidden("#phpmyadmin-switch"));
   check("pending repair offers putting the database back", await recovery.isVisible("#phpmyadmin-repair-recover"));
-  await recovery.fill("#phpmyadmin-repair-root", "D:\\fixture");
-  await recovery.fill("#phpmyadmin-repair-password", "recover-fixture-pass");
-  await recovery.click("#phpmyadmin-repair-recover");
+  await openComponentTask(recovery, "#phpmyadmin-repair-root"); await recovery.fill("#phpmyadmin-repair-root", "D:\\fixture");
+  await openComponentTask(recovery, "#phpmyadmin-repair-password"); await recovery.fill("#phpmyadmin-repair-password", "recover-fixture-pass");
+  await openComponentTask(recovery, "#phpmyadmin-repair-recover"); await recovery.click("#phpmyadmin-repair-recover");
   await recovery.waitForFunction(() => (window.__mockState?.lastRecover ?? null) !== null);
   check("putting the database back sends the folder and password, then clears them", await recovery.evaluate(() =>
     window.__mockState.lastRecover.typedPath === "D:\\fixture" && window.__mockState.lastRecover.password === "recover-fixture-pass")
@@ -2898,38 +3039,38 @@ async function testPhpMyAdminLifecycle(browser) {
   await withMockedTauri(page, phpMyAdminLifecycleMock, {});
   await page.goto(BASE_URL, { waitUntil: "networkidle" });
   await page.click("#mode-parts"); await page.click("#mode-phpmyadmin"); await page.waitForTimeout(200);
-  await page.click("#phpmyadmin-releases button[data-artifact-action='prepare']"); await page.waitForTimeout(200);
+  await openComponentTask(page, "#phpmyadmin-releases button[data-artifact-action='prepare']"); await page.click("#phpmyadmin-releases button[data-artifact-action='prepare']"); await page.waitForTimeout(200);
   await page.evaluate(() => { window.__mockState.showMissing = true; });
-  await page.click("#phpmyadmin-storage-check"); await page.waitForTimeout(200);
+  await openComponentTask(page, "#phpmyadmin-storage-check"); await page.click("#phpmyadmin-storage-check"); await page.waitForTimeout(200);
   check("missing-table creation shows reviewable CREATE statements", await page.isVisible("#phpmyadmin-create-options") && (await page.textContent("#phpmyadmin-storage-result")).includes("CREATE TABLE IF NOT EXISTS"));
-  await page.click("#phpmyadmin-create-tables");
+  await openComponentTask(page, "#phpmyadmin-create-tables"); await page.click("#phpmyadmin-create-tables");
   check("schema changes require explicit review", await page.evaluate(() => !window.__mockState.lastCreate));
-  await page.check("#phpmyadmin-create-reviewed"); await page.fill("#phpmyadmin-create-root", "wrong"); await page.click("#phpmyadmin-create-tables");
+  await openComponentTask(page, "#phpmyadmin-create-reviewed"); await page.check("#phpmyadmin-create-reviewed"); await openComponentTask(page, "#phpmyadmin-create-root"); await page.fill("#phpmyadmin-create-root", "wrong"); await openComponentTask(page, "#phpmyadmin-create-tables"); await page.click("#phpmyadmin-create-tables");
   check("schema changes require the correct folder", await page.evaluate(() => !window.__mockState.lastCreate));
-  await page.fill("#phpmyadmin-create-root", "D:\\fixture"); await page.fill("#phpmyadmin-storage-password", "schema-fixture-pass"); await page.click("#phpmyadmin-create-tables"); await page.waitForTimeout(200);
+  await openComponentTask(page, "#phpmyadmin-create-root"); await page.fill("#phpmyadmin-create-root", "D:\\fixture"); await openComponentTask(page, "#phpmyadmin-storage-password"); await page.fill("#phpmyadmin-storage-password", "schema-fixture-pass"); await openComponentTask(page, "#phpmyadmin-create-tables"); await page.click("#phpmyadmin-create-tables"); await page.waitForTimeout(200);
   check("schema creation sends transient credentials only after review and confirmation", await page.evaluate(() => window.__mockState.lastCreate.typedPath === "D:\\fixture" && window.__mockState.lastCreate.password === "schema-fixture-pass") && await page.inputValue("#phpmyadmin-storage-password") === "");
-  await page.fill("#phpmyadmin-storage-password", "validation-fixture-pass");
-  await page.click("#phpmyadmin-validate"); await page.waitForTimeout(250);
+  await openComponentTask(page, "#phpmyadmin-storage-password"); await page.fill("#phpmyadmin-storage-password", "validation-fixture-pass");
+  await openComponentTask(page, "#phpmyadmin-validate"); await page.click("#phpmyadmin-validate"); await page.waitForTimeout(250);
   check("validation password is transient and skipping is explicit", await page.inputValue("#phpmyadmin-storage-password") === "" && await page.evaluate(() => window.__mockState.lastValidation.password === "validation-fixture-pass" && !window.__mockState.lastValidation.allowSkippedLogin));
   check("validated update offers installation and shows warnings", await page.isVisible("#phpmyadmin-switch") && (await page.textContent("#phpmyadmin-validation-warnings")).includes("configuration findings"));
-  await page.click("#phpmyadmin-switch");
+  await openComponentTask(page, "#phpmyadmin-switch"); await page.click("#phpmyadmin-switch");
   check("unreviewed switch is refused without invoking backend", (await page.textContent("#phpmyadmin-error")).includes("Review the preparation") && await page.evaluate(() => !window.__mockState.lastSwitch));
-  await page.check("#phpmyadmin-switch-reviewed"); await page.fill("#phpmyadmin-confirm-root", "wrong"); await page.click("#phpmyadmin-switch");
+  await openComponentTask(page, "#phpmyadmin-switch-reviewed"); await page.check("#phpmyadmin-switch-reviewed"); await openComponentTask(page, "#phpmyadmin-confirm-root"); await page.fill("#phpmyadmin-confirm-root", "wrong"); await openComponentTask(page, "#phpmyadmin-switch"); await page.click("#phpmyadmin-switch");
   check("wrong folder cannot switch", (await focusedId(page)) === "phpmyadmin-confirm-root" && await page.evaluate(() => !window.__mockState.lastSwitch));
-  await page.fill("#phpmyadmin-confirm-root", "D:\\fixture"); await page.fill("#phpmyadmin-switch-password", "switch-fixture-pass");
+  await openComponentTask(page, "#phpmyadmin-confirm-root"); await page.fill("#phpmyadmin-confirm-root", "D:\\fixture"); await openComponentTask(page, "#phpmyadmin-switch-password"); await page.fill("#phpmyadmin-switch-password", "switch-fixture-pass");
   await page.evaluate(() => { window.__mockState.holdSwitch = true; });
-  await page.click("#phpmyadmin-switch"); await page.waitForTimeout(120);
+  await openComponentTask(page, "#phpmyadmin-switch"); await page.click("#phpmyadmin-switch"); await page.waitForTimeout(120);
   check("switch clears password and folder, and disables cancellation past renames", await page.inputValue("#phpmyadmin-switch-password") === "" && await page.inputValue("#phpmyadmin-confirm-root") === "" && await page.isDisabled("#phpmyadmin-cancel"));
   check("switch has automatic rollback enabled", await page.evaluate(() => window.__mockState.lastSwitch.autoRollback && window.__mockState.lastSwitch.typedPath === "D:\\fixture"));
   await page.evaluate(() => { window.__mockState.releaseSwitch = true; }); await page.waitForTimeout(250);
-  check("finished update offers rollback and finalize", await page.isVisible("#phpmyadmin-rollback") && await page.isVisible("#phpmyadmin-finalize") && (await page.textContent("#phpmyadmin-lifecycle-title")).includes("updated"));
+  check("finished update offers separate rollback and cleanup pages", await page.isVisible("#phpmyadmin-manage-rollback") && await page.isVisible("#phpmyadmin-manage-cleanup") && await page.isHidden("#phpmyadmin-rollback") && (await page.textContent("#phpmyadmin-lifecycle-title")).includes("updated"));
   check("retained copy deletion defaults off", !(await page.isChecked("#phpmyadmin-delete-old")));
-  await page.fill("#phpmyadmin-confirm-root", "D:\\fixture"); await page.click("#phpmyadmin-rollback"); await page.waitForTimeout(250);
-  check("rollback reports restored files and keeps finalization", (await page.textContent("#phpmyadmin-lifecycle-title")).includes("restored") && await page.isHidden("#phpmyadmin-rollback") && await page.isVisible("#phpmyadmin-finalize"));
-  await page.check("#phpmyadmin-delete-old"); await page.click("#phpmyadmin-finalize");
+  await openComponentTask(page, "#phpmyadmin-confirm-root"); await page.fill("#phpmyadmin-confirm-root", "D:\\fixture"); await openComponentTask(page, "#phpmyadmin-rollback"); await page.click("#phpmyadmin-rollback"); await page.waitForTimeout(250);
+  check("rollback reports restored files and keeps cleanup available", (await page.textContent("#phpmyadmin-lifecycle-title")).includes("restored") && await page.isHidden("#phpmyadmin-rollback") && await page.isVisible("#phpmyadmin-manage-cleanup"));
+  await openComponentTask(page, "#phpmyadmin-delete-old"); await page.check("#phpmyadmin-delete-old"); await openComponentTask(page, "#phpmyadmin-finalize"); await page.click("#phpmyadmin-finalize");
   check("deletion needs the typed folder again", await page.evaluate(() => !window.__mockState.lastFinalize));
-  await page.fill("#phpmyadmin-confirm-root", "D:\\fixture"); await page.click("#phpmyadmin-finalize"); await page.waitForTimeout(250);
-  check("finalization deletes only when explicitly ticked and clears lifecycle", await page.evaluate(() => window.__mockState.lastFinalize.deleteOld) && await page.isHidden("#phpmyadmin-lifecycle"));
+  await openComponentTask(page, "#phpmyadmin-confirm-root"); await page.fill("#phpmyadmin-confirm-root", "D:\\fixture"); await openComponentTask(page, "#phpmyadmin-finalize"); await page.click("#phpmyadmin-finalize"); await page.waitForTimeout(250);
+  check("finalization deletes only when explicitly ticked and shows the closed result", await page.evaluate(() => window.__mockState.lastFinalize.deleteOld) && (await page.textContent("#phpmyadmin-lifecycle-title")).includes("closed") && await page.isHidden("#phpmyadmin-manage-cleanup"));
   await page.close();
 
   const recovery = await browser.newPage({ viewport: { width: 1000, height: 900 } });
@@ -2945,8 +3086,8 @@ async function testPhpMyAdminLifecycle(browser) {
   );
   check("interrupted phpMyAdmin update reopens automatically", (await recovery.textContent("#phpmyadmin-lifecycle-title")).includes("Recover"));
   check("unfinished update cannot be finalized or re-prepared", await recovery.isHidden("#phpmyadmin-finalize-options") && await recovery.isDisabled("#phpmyadmin-check"));
-  await recovery.fill("#phpmyadmin-confirm-root", "D:\\fixture"); await recovery.click("#phpmyadmin-rollback"); await recovery.waitForTimeout(250);
-  await recovery.click("#phpmyadmin-finalize"); await recovery.waitForTimeout(250);
+  await openComponentTask(recovery, "#phpmyadmin-confirm-root"); await recovery.fill("#phpmyadmin-confirm-root", "D:\\fixture"); await openComponentTask(recovery, "#phpmyadmin-rollback"); await recovery.click("#phpmyadmin-rollback"); await recovery.waitForTimeout(250);
+  await openComponentTask(recovery, "#phpmyadmin-finalize"); await recovery.click("#phpmyadmin-finalize"); await recovery.waitForTimeout(250);
   check("recovered update can finalize while retaining its failed copy", await recovery.evaluate(() => window.__mockState.lastFinalize.deleteOld === false));
   await recovery.close();
   const failed = await browser.newPage({ viewport: { width: 1000, height: 900 } });
@@ -2987,6 +3128,7 @@ async function phpUpdateMock(cmd, args, state) {
     state.launchJournal = null;
   }
   switch (cmd) {
+    case "php_extension_reconcile": return state.extensionReport ?? null;
     case "get_settings":
       return {
         work_root: "D:\\xampp-toolbox-work", xampp_root: "D:\\xampp", staged_version: "8.2.12",
@@ -3108,7 +3250,9 @@ async function testPhpUpdateFlow(browser) {
   console.log("Update PHP only: choose, pin, prepare, switch, roll back, finalize");
   const page = await browser.newPage({ viewport: { width: 1000, height: 900 } });
   page.on("pageerror", (err) => console.log("  [pageerror]", err.message));
-  await withMockedTauri(page, phpUpdateMock, { pinned: [], previousDir: "D:\\xampp\\php-previous-8.2.12-2" });
+  await withMockedTauri(page, phpUpdateMock, { pinned: [], previousDir: "D:\\xampp\\php-previous-8.2.12-2",
+    extensionReport: { mode: "php_post", old_php_root: "D:\\xampp\\php-previous", new_php_root: "D:\\xampp\\php", read_only: false,
+      items: [{ ini_value: "gd", dll: "php_gd.dll", kind: "extension", status: "available_to_enable", repair_source: "already_present", repair_note: null }] } });
   await page.goto(BASE_URL, { waitUntil: "networkidle" });
   await page.waitForTimeout(300);
 
@@ -3119,7 +3263,7 @@ async function testPhpUpdateFlow(browser) {
   check("no prepared build, no ready note", await page.isHidden("#php-ready-note"));
   check("step badge counts six steps", (await page.textContent("#php-step-badge")) === "Step 1 of 6");
 
-  await page.click("#php-to-version");
+  await openComponentTask(page, "#php-to-version"); await page.click("#php-to-version");
   await page.waitForTimeout(300);
   check("version page shown", (await phpTitle(page)) === "Choose a PHP version");
   check("four versions listed", (await page.$$("#php-version-list input[type=radio]")).length === 4);
@@ -3132,14 +3276,14 @@ async function testPhpUpdateFlow(browser) {
     (await page.getAttribute("#php-version-list input[value='8.2.35-1']", "aria-describedby")) ===
       (await page.$eval("#php-version-list input[value='8.2.35-1'] + label", (l) => l.htmlFor)) + "-hint");
   check("no line warning on the current line", await page.isHidden("#php-line-warning"));
-  await page.check("#php-version-list input[value='8.4.27-1']");
+  await openComponentTask(page, "#php-version-list input[value='8.4.27-1']"); await page.check("#php-version-list input[value='8.4.27-1']");
   check("line warning on another line", await page.isVisible("#php-line-warning"));
   check("line warning names both versions",
     (await page.textContent("#php-line-warning-text")).includes("PHP 8.4 is a different release line from the PHP 8.2.12"));
-  await page.check("#php-version-list input[value='8.2.35-1']");
+  await openComponentTask(page, "#php-version-list input[value='8.2.35-1']"); await page.check("#php-version-list input[value='8.2.35-1']");
   check("line warning gone again", await page.isHidden("#php-line-warning"));
 
-  await page.click("#php-to-prepare");
+  await openComponentTask(page, "#php-to-prepare"); await page.click("#php-to-prepare");
   await page.waitForTimeout(400);
   const dialogs = await page.evaluate(() => window.__mockState.dialogs ?? []);
   check("download asked first (not pinned)", dialogs.length === 1 && dialogs[0].includes("Download PHP 8.2.35-1"));
@@ -3155,7 +3299,7 @@ async function testPhpUpdateFlow(browser) {
   check("test server result summarised", (await page.textContent("#php-prepare-summary")).includes("Ran PHP 8.2.35 at http://127.0.0.1:8080/"));
   check("Next shown when ready", await page.isVisible("#php-to-confirm"));
 
-  await page.click("#php-to-confirm");
+  await openComponentTask(page, "#php-to-confirm"); await page.click("#php-to-confirm");
   await page.waitForTimeout(300);
   check("confirm page shown", (await phpTitle(page)) === "Ready to switch");
   check("not administrator: restart offered", await page.isVisible("#php-admin-needed"));
@@ -3164,31 +3308,31 @@ async function testPhpUpdateFlow(browser) {
   check("summary makes deletion optional", (await page.textContent("#php-confirm-summary")).includes("kept unless you choose to delete it"));
 
   await page.evaluate(() => (window.__mockState.elevated = true));
-  await page.click("#php-confirm-back");
+  await openComponentTask(page, "#php-confirm-back"); await page.click("#php-confirm-back");
   await page.waitForTimeout(200);
   check("back returns to the prepare results", (await phpTitle(page)) === "Prepare the new PHP" && (await page.isVisible("#php-prepare-results")));
-  await page.click("#php-to-confirm");
+  await openComponentTask(page, "#php-to-confirm"); await page.click("#php-to-confirm");
   await page.waitForTimeout(300);
   check("administrator: switch form shown", await page.isVisible("#php-authorize"));
   check("auto-rollback on by default", await page.isChecked("#php-auto-rollback"));
 
-  await page.click("#php-switch-now");
+  await openComponentTask(page, "#php-switch-now"); await page.click("#php-switch-now");
   await page.waitForTimeout(200);
   check("unreviewed: error shown", await page.isVisible("#php-reviewed-error"));
   check("empty path: error shown", await page.isVisible("#php-confirm-path-error"));
   check("focus moves to the first problem", (await focusedId(page)) === "php-reviewed");
   check("nothing switched yet", !(await lastCall(page, "php_switch")));
 
-  await page.check("#php-reviewed");
-  await page.fill("#php-confirm-path", "D:\\xampp2");
-  await page.click("#php-switch-now");
+  await openComponentTask(page, "#php-reviewed"); await page.check("#php-reviewed");
+  await openComponentTask(page, "#php-confirm-path"); await page.fill("#php-confirm-path", "D:\\xampp2");
+  await openComponentTask(page, "#php-switch-now"); await page.click("#php-switch-now");
   await page.waitForTimeout(200);
   check("wrong path refused in the page", (await page.textContent("#php-confirm-path-error")).includes("That doesn't match"));
   check("wrong path marked invalid", (await page.getAttribute("#php-confirm-path", "aria-invalid")) === "true");
 
   await page.evaluate(() => (window.__mockState.holdSwitch = true));
-  await page.fill("#php-confirm-path", "d:/XAMPP/");
-  await page.click("#php-switch-now");
+  await openComponentTask(page, "#php-confirm-path"); await page.fill("#php-confirm-path", "d:/XAMPP/");
+  await openComponentTask(page, "#php-switch-now"); await page.click("#php-switch-now");
   await page.waitForTimeout(300);
   check("switching page shown", (await phpTitle(page)) === "Switching PHP");
   check("past Stopping Apache: can't cancel", await page.isDisabled("#php-cancel"));
@@ -3199,27 +3343,35 @@ async function testPhpUpdateFlow(browser) {
     sw?.args.typedPath === "d:/XAMPP/" && sw?.args.autoRollback === true && sw?.args.version === "8.2.35-1");
   check("typed path cleared once used", (await page.inputValue("#php-confirm-path")) === "");
   await page.evaluate(() => (window.__mockState.releaseSwitch = true));
-  await page.waitForTimeout(400);
+  await page.waitForFunction(()=>document.querySelector('#php-app').dataset.management==='result'
+    && getComputedStyle(document.querySelector('#php-rollback-section')).display==='none'
+    && !document.querySelector('#php-manage-rollback').hidden);
 
   check("finished page shown", (await phpTitle(page)) === "PHP updated");
   check("website PHP before and after shown",
     (await page.textContent("#php-finish-summary")).includes("Website PHP after8.2.35"));
-  check("rollback offered", await page.isVisible("#php-rollback-section"));
-  check("finalize offered", await page.isVisible("#php-finalize-section"));
+  check("rollback offered separately", await page.isVisible("#php-manage-rollback") && await page.isHidden("#php-rollback-section"));
+  check("cleanup offered separately", await page.isVisible("#php-manage-cleanup") && await page.isHidden("#php-finalize-section"));
+  await page.waitForFunction(()=>document.querySelector('#php-extension-status').textContent.includes('1 PHP extension'));
+  check("extension attention remains visible on the short result page", await page.isVisible('#php-extension-status'));
+  await page.click('#php-manage-extensions');
+  check("extension management replaces rollback and cleanup forms", await page.isVisible('#php-finish-extensions') && await page.isHidden('#php-rollback-section') && await page.isHidden('#php-finalize-section'));
+  await page.click('#php-management-back');
+  await page.screenshot({path:path.join(repoRoot,'.local-work','component-pages','php-result.png')});
   check("delete path is this update's suffixed backup", (await page.textContent("#php-delete-old-path")) === "D:\\xampp\\php-previous-8.2.12-2");
 
-  await page.fill("#php-rollback-path", "D:\\xampp");
-  await page.click("#php-rollback-go");
+  await openComponentTask(page, "#php-rollback-path"); await page.fill("#php-rollback-path", "D:\\xampp");
+  await openComponentTask(page, "#php-rollback-go"); await page.click("#php-rollback-go");
   await page.waitForTimeout(400);
   check("rollback called with the typed path", (await lastCall(page, "php_rollback"))?.args.typedPath === "D:\\xampp");
   check("rolled back page", (await phpTitle(page)) === "Switch undone");
   check("no second rollback offered", await page.isHidden("#php-rollback-section"));
-  check("finalize offered after rollback", await page.isVisible("#php-finalize-section"));
+  check("cleanup offered after rollback", await page.isVisible("#php-manage-cleanup"));
   check("delete path is the failed PHP", (await page.textContent("#php-delete-old-path")) === "D:\\xampp\\php-failed-20261030");
 
-  await page.check("#php-delete-old");
-  await page.fill("#php-finalize-path", "D:\\xampp");
-  await page.click("#php-finalize");
+  await openComponentTask(page, "#php-delete-old"); await page.check("#php-delete-old");
+  await openComponentTask(page, "#php-finalize-path"); await page.fill("#php-finalize-path", "D:\\xampp");
+  await openComponentTask(page, "#php-finalize"); await page.click("#php-finalize");
   await page.waitForTimeout(300);
   check("deleting asks first", (await page.evaluate(() => window.__mockState.dialogs.at(-1))).includes("can't be undone"));
   const fin = await lastCall(page, "php_finalize");
@@ -3242,36 +3394,36 @@ async function testPhpUpdateStopsAndRecovery(browser) {
   await page.waitForTimeout(300);
   check("prepared build offered on the check page", (await page.textContent("#php-ready-note-text")).includes("PHP 8.2.35-1 is already prepared"));
 
-  await page.click("#php-to-version");
+  await openComponentTask(page, "#php-to-version"); await page.click("#php-to-version");
   await page.waitForTimeout(300);
-  await page.check("#php-version-list input[value='8.4.27-1']");
-  await page.click("#php-to-prepare");
+  await openComponentTask(page, "#php-version-list input[value='8.4.27-1']"); await page.check("#php-version-list input[value='8.4.27-1']");
+  await openComponentTask(page, "#php-to-prepare"); await page.click("#php-to-prepare");
   await page.waitForTimeout(300);
   const dialogs = await page.evaluate(() => window.__mockState.dialogs ?? []);
   check("line change asks for confirmation", dialogs.length === 1 && dialogs[0].includes("PHP 8.4 is a different release line"));
   check("pinned build isn't downloaded again", !(await lastCall(page, "php_pin_release")));
   check("cancel offered while preparing", await page.isVisible("#php-cancel"));
   check("progress shown", (await page.textContent("#php-job-progress")).includes("Extracting the new PHP"));
-  await page.click("#php-cancel");
+  await openComponentTask(page, "#php-cancel"); await page.click("#php-cancel");
   await page.waitForTimeout(300);
   check("cancelled prepare says so", (await page.textContent("#php-prepare-outcome")).includes("stopped: cancelled by user"));
   check("no Next after a cancelled prepare", await page.isHidden("#php-to-confirm"));
   check("prepare again offered", await page.isVisible("#php-prepare-again"));
   check("progress row hidden after", await page.isHidden("#php-job-row"));
 
-  await page.click("#php-prepare-back");
+  await openComponentTask(page, "#php-prepare-back"); await page.click("#php-prepare-back");
   await page.waitForTimeout(300);
   check("the choice is kept", (await page.$eval("#php-version-list input:checked", (i) => i.value)) === "8.4.27-1");
-  await page.click("#php-version-back");
-  await page.click("#php-ready-continue");
+  await openComponentTask(page, "#php-version-back"); await page.click("#php-version-back");
+  await openComponentTask(page, "#php-ready-continue"); await page.click("#php-ready-continue");
   await page.waitForTimeout(300);
   check("ready note goes straight to Ready to switch", (await phpTitle(page)) === "Ready to switch");
   check("for the prepared build", (await page.textContent("#php-confirm-summary")).includes("New PHP8.2.35-1"));
 
   await page.evaluate(() => (window.__mockState.refuseSwitch = "a PHP update is already waiting to be finalized"));
-  await page.check("#php-reviewed");
-  await page.fill("#php-confirm-path", "D:\\xampp");
-  await page.click("#php-switch-now");
+  await openComponentTask(page, "#php-reviewed"); await page.check("#php-reviewed");
+  await openComponentTask(page, "#php-confirm-path"); await page.fill("#php-confirm-path", "D:\\xampp");
+  await openComponentTask(page, "#php-switch-now"); await page.click("#php-switch-now");
   await page.waitForTimeout(300);
   check("refused switch says nothing changed",
     (await page.textContent("#php-switch-outcome-text")).includes("didn't happen: a PHP update is already waiting to be finalized. Your XAMPP wasn't changed."));
@@ -3286,7 +3438,7 @@ async function testPhpUpdateStopsAndRecovery(browser) {
   await page.waitForTimeout(100);
   check("unwritable logs are reported visibly", (await page.textContent("#diagnostic-log-status")).includes("Diagnostic logging failed: Access denied"));
   await page.evaluate(() => { window.__mockState.logError = null; });
-  await page.click("#php-switch-back");
+  await openComponentTask(page, "#php-switch-back"); await page.click("#php-switch-back");
   await page.waitForTimeout(300);
   check("back to Ready to switch", (await phpTitle(page)) === "Ready to switch");
 
@@ -3294,9 +3446,9 @@ async function testPhpUpdateStopsAndRecovery(browser) {
     window.__mockState.refuseSwitch = null;
     window.__mockState.failSwitch = true;
   });
-  await page.check("#php-reviewed");
-  await page.fill("#php-confirm-path", "D:\\xampp");
-  await page.click("#php-switch-now");
+  await openComponentTask(page, "#php-reviewed"); await page.check("#php-reviewed");
+  await openComponentTask(page, "#php-confirm-path"); await page.fill("#php-confirm-path", "D:\\xampp");
+  await openComponentTask(page, "#php-switch-now"); await page.click("#php-switch-now");
   await page.waitForTimeout(400);
   check("failed switch rolled back: page says so", (await phpTitle(page)) === "Switch undone");
   check("failed switch: reason shown",
@@ -3314,7 +3466,7 @@ async function testPhpUpdateStopsAndRecovery(browser) {
     return app && !app.hidden;
   }, { timeout: 10000 });
   check("unfinished switch opens on launch", await page.isVisible("#php-app"));
-  check("titled as stopped part-way", (await phpTitle(page)) === "The switch stopped part-way");
+  check("interrupted switch opens directly on recovery", (await phpTitle(page)) === "Restore previous PHP");
   check("says where it stopped and why",
     (await page.textContent("#php-finish-lead")).includes("stopped after the new PHP was put in place: Apache didn't start"));
   check("rollback offered", await page.isVisible("#php-rollback-section"));
@@ -4103,7 +4255,24 @@ async function main() {
       process.env.XM_TEST_CHROMIUM_PATH ? { executablePath: process.env.XM_TEST_CHROMIUM_PATH } : {},
     );
     try {
-      if (process.env.XM_TEST_SCENARIO === "local-recovery") {
+      if (process.env.XM_TEST_SCENARIO === "components") {
+        await testComponentPageLayout(browser);
+        await testPhpCheck(browser);
+        await testMariaDbCheck(browser);
+        await testMariaDbTablespaceRepair(browser);
+        await testMariaDbUpdateFlow(browser);
+        await testComponentChooserAndPhpMyAdmin(browser);
+        await testPhpMyAdminProgressVisibility(browser);
+        await testPhpMyAdminLifecycle(browser);
+        await testPhpMyAdminStorageRepair(browser);
+        await testPhpUpdateFlow(browser);
+        await testPhpUpdateStopsAndRecovery(browser);
+      } else if (process.env.XM_TEST_SCENARIO === "php-update") {
+        await testPhpUpdateFlow(browser);
+        await testPhpUpdateStopsAndRecovery(browser);
+      } else if (process.env.XM_TEST_SCENARIO === "component-layout") {
+        await testComponentPageLayout(browser);
+      } else if (process.env.XM_TEST_SCENARIO === "local-recovery") {
         await testLocalConfigurationRecovery(browser);
       } else {
       await testPersistentDiagnostics(browser);
@@ -4143,6 +4312,7 @@ async function main() {
       await testAutoRollbackAndRecovery(browser);
       await testKeepDespiteSiteCheck(browser);
       await testPhpCheck(browser);
+      await testComponentPageLayout(browser);
       await testMariaDbCheck(browser);
       await testMariaDbTablespaceRepair(browser);
       await testMariaDbUpdateFlow(browser);

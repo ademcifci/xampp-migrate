@@ -1552,3 +1552,70 @@ button.danger-outline:disabled {
 .carry-choice legend { font-weight: 600; padding: 0 0.25rem; }
 .carry-detail pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0.25rem 0; background: var(--surface-muted); padding: 0.5rem; border-radius: 4px; }
 .carry-problem { color: var(--danger, #b42318); }
+
+/* Component updates: one task at a time, with the same form rhythm. */
+[data-component-page][hidden] { display: none !important; }
+.component-stage-header { margin-bottom: 1.1rem; }
+.component-stage { margin: 0 0 .65rem; color: var(--text-muted); font-size: .82rem; font-weight: 600; }
+.component-context { color: var(--text-muted); font-size: .85rem; overflow-wrap: anywhere; padding-bottom: .8rem; margin: -.25rem 0 1rem; border-bottom: 1px solid var(--border-subtle); }
+.component-release { list-style: none; padding: .65rem; margin-bottom: .8rem; border: 1px solid var(--border-subtle); border-radius: 10px; }
+.component-release > details { margin: .25rem .65rem; font-size: .85rem; }
+:is(#mariadb-targets, #phpmyadmin-releases) { padding: 0; }
+.component-stages { display: flex; gap: .35rem; list-style: none; padding: 0; margin: 0; }
+.component-stages li { flex: 1; border-top: 3px solid var(--border-subtle); padding-top: .4rem; color: var(--text-muted); font-size: .78rem; }
+.component-stages li.is-complete { border-color: #86b7a0; }
+.component-stages li[aria-current] { border-color: var(--primary); color: var(--primary); font-weight: 700; }
+.component-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; margin-top: 1.5rem; padding-top: 1rem; border-top: 1px solid var(--border-subtle); }
+.component-actions button { margin: 0; }
+:is(#mariadb-app, #phpmyadmin-app) [data-component-page] > section { margin-top: 0; }
+:is(#mariadb-app, #phpmyadmin-app) [data-component-page] > section > h3:first-child { margin-top: .4rem; }
+:is(#php-app, #mariadb-app, #phpmyadmin-app) :is(input, select, textarea) + button { margin-top: 1rem; }
+:is(#php-app, #mariadb-app, #phpmyadmin-app) :is(input:not([type="radio"]):not([type="checkbox"]), select, textarea) + label { margin-top: 1.1rem; }
+:is(#php-app, #mariadb-app, #phpmyadmin-app) fieldset > button:last-child { margin-top: 1rem; }
+:is(#php-app, #mariadb-app, #phpmyadmin-app) .field { margin-bottom: 1.25rem; }
+:is(#php-app, #mariadb-app, #phpmyadmin-app) .field input { min-height: 2.75rem; }
+:is(#php-app, #mariadb-app, #phpmyadmin-app) details { margin-block: .85rem; }
+:is(#php-app, #mariadb-app, #phpmyadmin-app) summary { cursor: pointer; padding-block: .35rem; }
+:is(#php-app, #mariadb-app, #phpmyadmin-app) input:is([type="radio"], [type="checkbox"]) {
+  appearance: auto; display: inline-block; width: 1.15rem; height: 1.15rem;
+  min-height: 0; flex: 0 0 1.15rem; padding: 0; margin: .2rem 0 0;
+  accent-color: var(--primary); cursor: pointer;
+}
+:is(#php-app, #mariadb-app, #phpmyadmin-app) input:is([type="radio"], [type="checkbox"]):disabled { cursor: not-allowed; opacity: .6; }
+.radio-row { display: flex; align-items: flex-start; gap: .65rem; padding: .6rem .7rem; border: 1px solid transparent; border-radius: 8px; margin-block: .25rem; }
+.radio-row input[type="radio"] { display: inline-block; width: 1.15rem; height: 1.15rem; flex: 0 0 1.15rem; padding: 0; margin: .2rem 0 0; accent-color: var(--primary); }
+.radio-row label { flex: 1; margin: 0; font-weight: 500; cursor: pointer; }
+.radio-row:hover { background: var(--surface-muted); }
+.radio-row:has(input:checked) { background: var(--primary-soft); border-color: #a5a1e8; }
+.radio-row:has(input:focus-visible) { outline: 2px solid var(--primary); outline-offset: 2px; }
+.radio-row input:disabled + label { color: var(--text-muted); cursor: not-allowed; }
+:is(#php-app, #mariadb-app, #phpmyadmin-app) :is(.checkbox-row, label:has(> input[type="checkbox"])) {
+  display: flex; align-items: flex-start; gap: .65rem; border: 1px solid transparent;
+  border-radius: 8px; padding: .55rem .65rem; margin: .4rem 0; font-weight: 500; cursor: pointer;
+}
+:is(#php-app, #mariadb-app, #phpmyadmin-app) :is(.checkbox-row, label:has(> input[type="checkbox"])):has(input:checked) {
+  border-color: var(--border-subtle); background: #f6f5ff;
+}
+:is(#php-app, #mariadb-app, #phpmyadmin-app) .checkbox-row label { margin: 0; cursor: pointer; }
+#mariadb-failed-exports { display: grid; gap: .65rem; }
+#mariadb-failed-exports .carry-choice { padding: .55rem .65rem; }
+#mariadb-failed-exports .action-row { margin-top: .75rem; }
+#phpmyadmin-validation-options { margin-top: 1.25rem; }
+#phpmyadmin-confirm-folder { margin-bottom: 1.25rem; }
+
+/* The phpMyAdmin lifecycle is driven by one persisted journal. Its visible
+   controls belong to distinct pages without changing journal semantics. */
+#phpmyadmin-app:not([data-current-page="confirm"]) :is(#phpmyadmin-switch-options, #phpmyadmin-switch) { display: none; }
+#phpmyadmin-app:not([data-current-page="rollback"]) #phpmyadmin-rollback { display: none; }
+#phpmyadmin-app:not([data-current-page="cleanup"]) #phpmyadmin-finalize-options { display: none; }
+#phpmyadmin-app:is([data-current-page="result"], [data-current-page="attention"], [data-current-page="updating"]) #phpmyadmin-confirm-folder { display: none; }
+#phpmyadmin-app:not([data-current-page="result"]) #phpmyadmin-result-actions { display: none; }
+#phpmyadmin-app:is([data-current-page="result"], [data-current-page="updating"]) #phpmyadmin-lifecycle-back { display: none; }
+#php-app[data-management="result"] :is(#php-finish-extensions, #php-rollback-section, #php-finalize-section) { display: none; }
+#php-app[data-management="extensions"] :is(#php-finish-lead, #php-finish-summary, #php-rollback-section, #php-finalize-section, #php-result-actions) { display: none; }
+#php-app[data-management="rollback"] :is(#php-finish-summary, #php-finish-extensions, #php-finalize-section, #php-result-actions) { display: none; }
+#php-app[data-management="cleanup"] :is(#php-finish-lead, #php-finish-summary, #php-finish-extensions, #php-rollback-section, #php-result-actions) { display: none; }
+#php-app:not([data-management="result"]) #php-extension-status { display: none; }
+@media (forced-colors: active) {
+  .radio-row:has(input:checked) { border-color: Highlight; }
+}

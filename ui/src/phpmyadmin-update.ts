@@ -1,5 +1,6 @@
 import { invoke } from "./diagnostics";
 import { endOperation, reportAppError, tryBeginOperation } from "./operation-lock";
+import { ComponentPages } from "./component-pages";
 
 type Finding = { level: "blocker" | "warning" | "info"; message: string };
 type CheckReport = {
@@ -60,6 +61,100 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
   let schemaReviewRequired: boolean | null = null;
   let schemaReviewKey: string | null = null;
   let completionTarget: HTMLElement | null = null;
+  let releaseSelection = "";
+  let recommendedVersion: string | null = null;
+  let releaseChoices: { version: string; pinned?: boolean }[] = [];
+  const pages = new ComponentPages("phpmyadmin", {
+    check: { title: "Check phpMyAdmin", stage: 0 },
+    version: { title: "Choose a phpMyAdmin version", stage: 1 },
+    review: { title: "Review the prepared phpMyAdmin", stage: 2 },
+    validation: { title: "Validate the phpMyAdmin update", stage: 3 },
+    repair: { title: "Repair configuration-storage access", stage: 3 },
+    confirm: { title: "Confirm phpMyAdmin installation", stage: 4, container: "lifecycle" },
+    updating: { title: "Installing phpMyAdmin", stage: 4, container: "lifecycle" },
+    result: { title: "phpMyAdmin update result", stage: 5, container: "lifecycle" },
+    rollback: { title: "Restore previous phpMyAdmin", stage: 5, container: "lifecycle" },
+    cleanup: { title: "Close the phpMyAdmin update", stage: 5, container: "lifecycle" },
+    attention: { title: "phpMyAdmin needs attention", stage: 3, container: "lifecycle" },
+  }, ["Check", "Version", "Prepare", "Validate", "Install", "Result"]);
+  function go(page: string) {
+    if (pages.page !== page && ["confirm", "rollback", "cleanup"].includes(page)) {
+      ($("phpmyadmin-confirm-root") as HTMLInputElement).value = "";
+    }
+    pages.show(page);
+    completionTarget = $("phpmyadmin-title");
+    const confirmation = $("phpmyadmin-confirm-folder").querySelector("label")!;
+    confirmation.textContent = page === "rollback" ? "Type the XAMPP folder to restore the previous phpMyAdmin"
+      : page === "cleanup" ? "Type the XAMPP folder to delete the retained copy"
+        : "Type the XAMPP folder to confirm installation";
+  }
+  const navigate = (id: string, page: string) => $(id).addEventListener("click", () => {
+    if (busy || (repairPending && page !== "repair")) return;
+    $("phpmyadmin-error").hidden = true;
+    $("phpmyadmin-status").textContent = "";
+    go(page);
+  });
+  navigate("phpmyadmin-to-versions", "version");
+  navigate("phpmyadmin-version-back", "check");
+  navigate("phpmyadmin-validation-back", "review");
+  navigate("phpmyadmin-repair-back", "validation");
+  navigate("phpmyadmin-to-repair", "repair");
+  navigate("phpmyadmin-manage-rollback", "rollback");
+  navigate("phpmyadmin-manage-cleanup", "cleanup");
+  $("phpmyadmin-review-back").addEventListener("click", () => {
+    if (busy) return;
+    $("phpmyadmin-error").hidden = true;
+    $("phpmyadmin-status").textContent = "";
+    // Re-preparing a version is explicit; the next preparation replaces all
+    // frontend validation evidence, as it did before page navigation.
+    go("version");
+  });
+  $("phpmyadmin-review-next").addEventListener("click", () => {
+    if (busy || !preparedVersion || !preparationEligible) return;
+    $("phpmyadmin-error").hidden = true;
+    $("phpmyadmin-status").textContent = "";
+    go("validation");
+  });
+  $("phpmyadmin-lifecycle-back").addEventListener("click", () => {
+    if (busy) return;
+    $("phpmyadmin-error").hidden = true;
+    $("phpmyadmin-status").textContent = "";
+    if (!lifecycle?.journal && !lifecycle?.error && !preparedVersion) { void check(); return; }
+    go(lifecycle?.journal || lifecycle?.error ? "result" : "validation");
+  });
+  $("phpmyadmin-result-done").addEventListener("click", () => { if (!busy) $("phpmyadmin-change-mode").click(); });
+
+  // Keep the credentials and authoritative validation action together.
+  // Separate read-only diagnostic tools remain available without competing
+  // with the main progression through the update.
+  const validationPage = document.querySelector<HTMLElement>('#phpmyadmin-app [data-component-page="validation"]')!;
+  const credentials = document.createElement("div");
+  credentials.className = "field";
+  const password = $("phpmyadmin-storage-password");
+  const passwordLabel = validationPage.querySelector('label[for="phpmyadmin-storage-password"]')!;
+  const passwordHint = password.nextElementSibling!;
+  passwordLabel.textContent = "Database root password for validation";
+  passwordHint.textContent = "Used for this operation only and cleared when it starts. Re-enter it after running a diagnostic check if needed.";
+  credentials.append(passwordLabel, password, passwordHint);
+  const validationOptions = $("phpmyadmin-validation-options");
+  const lead = validationPage.querySelector(".lead")!;
+  lead.after(credentials, validationOptions);
+  const diagnostics = document.createElement("details");
+  diagnostics.id = "phpmyadmin-diagnostics";
+  diagnostics.className = "details-block";
+  const diagnosticsTitle = document.createElement("summary");
+  diagnosticsTitle.textContent = "Troubleshoot page and storage checks";
+  diagnostics.append(diagnosticsTitle);
+  for (const child of [...validationPage.children]) {
+    if (child === lead || child === credentials || child === validationOptions || child.classList.contains("component-actions")) continue;
+    diagnostics.append(child);
+  }
+  validationOptions.after(diagnostics);
+  const repairSummary = document.createElement("p");
+  repairSummary.id = "phpmyadmin-validation-repair-result";
+  repairSummary.className = "callout safe-banner";
+  repairSummary.hidden = true;
+  lead.after(repairSummary);
 
   function reveal(element: HTMLElement) {
     element.setAttribute("tabindex", "-1");
@@ -119,10 +214,18 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     $("phpmyadmin-review-blockers").hidden = !preparedVersion || preparationEligible;
     ($("phpmyadmin-change-mode") as HTMLButtonElement).disabled = working && value;
     for (const button of $("phpmyadmin-releases").querySelectorAll<HTMLButtonElement>("button")) button.disabled = value || !!lifecycle?.journal || !!lifecycle?.error || (button.dataset.requiresCheck === "true" && !canPrepare);
+    for (const radio of $("phpmyadmin-releases").querySelectorAll<HTMLInputElement>("input")) radio.disabled = value || !!lifecycle?.journal || !!lifecycle?.error;
     for (const option of $("phpmyadmin-prepare-options").querySelectorAll<HTMLInputElement>("input")) option.disabled = value;
     $("phpmyadmin-cancel").hidden = !working;
     ($("phpmyadmin-cancel") as HTMLButtonElement).disabled = false;
-    if (!value) reveal(!$("phpmyadmin-error").hidden ? $("phpmyadmin-error") : completionTarget ?? $("phpmyadmin-status"));
+    for (const nav of document.querySelectorAll<HTMLButtonElement>("#phpmyadmin-app .component-actions button")) nav.disabled = value;
+    ($("phpmyadmin-review-next") as HTMLButtonElement).disabled = value || !preparedVersion || !preparationEligible;
+    ($("phpmyadmin-repair-back") as HTMLButtonElement).disabled = value || repairPending;
+    ($("phpmyadmin-version-next") as HTMLButtonElement).disabled = value || !releaseSelection || !canPrepare || !!lifecycle?.journal || !!lifecycle?.error;
+    if (!value) {
+      const target = !$("phpmyadmin-error").hidden ? $("phpmyadmin-error") : completionTarget;
+      reveal(target?.getClientRects().length ? target : $("phpmyadmin-title"));
+    }
     return true;
   }
   function error(message: string) {
@@ -132,6 +235,8 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     $("phpmyadmin-relaunch").hidden = !/access is denied|permission denied|os error 5|requires administrator/i.test(message);
   }
   function render(report: CheckReport) {
+    recommendedVersion = report.latest_compatible_version;
+    pages.context(lifecycle?.xampp_root, report.installed_version);
     canPrepare = report.configuration_supported;
     $("phpmyadmin-unsupported-option").hidden = !!report.latest_compatible_version || !report.website_php;
     $("phpmyadmin-summary").replaceChildren();
@@ -162,11 +267,25 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
   async function releases(online: boolean, current: number) {
     const list = await invoke<ReleaseList>("phpmyadmin_list_releases", { online });
     if (current !== generation) return;
+    releaseChoices = list.releases;
+    if (!releaseChoices.some((release) => release.version === releaseSelection)) releaseSelection = list.releases.find((release) => release.version === recommendedVersion)?.version ?? list.releases[0]?.version ?? "";
     $("phpmyadmin-release-date").textContent = `Compatibility information recorded ${list.recorded}.`;
     $("phpmyadmin-releases").replaceChildren();
     for (const release of list.releases) {
       const item = document.createElement("li");
-      item.textContent = `${release.version} — PHP ${release.php_versions}; MySQL/MariaDB ${release.mysql_versions}${release.date ? `; released ${release.date}` : ""}.`;
+      item.className = "component-release";
+      const row = document.createElement("div"); row.className = "radio-row";
+      const radio = document.createElement("input"); radio.type = "radio";
+      radio.name = "phpmyadmin-release"; radio.value = release.version;
+      radio.id = `phpmyadmin-release-${release.version.replace(/\./g, "-")}`;
+      radio.checked = release.version === releaseSelection;
+      radio.addEventListener("change", () => { releaseSelection = release.version; });
+      const label = document.createElement("label"); label.htmlFor = radio.id;
+      label.textContent = `${release.version}${release.version === recommendedVersion ? " (recommended)" : ""} — PHP ${release.php_versions}; MySQL/MariaDB ${release.mysql_versions}${release.date ? `; released ${release.date}` : ""}.`;
+      row.append(radio, label); item.append(row);
+      const tools = document.createElement("details");
+      const toolsTitle = document.createElement("summary"); toolsTitle.textContent = "Download and cache tools";
+      tools.append(toolsTitle);
       const state = document.createElement("p");
       state.textContent = release.pinned ? "Pinned (trusted)" : "Not pinned";
       const action = document.createElement("button");
@@ -177,7 +296,7 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
       action.dataset.artifactAction = release.pinned ? "download" : "pin";
       action.dataset.version = release.version;
       action.addEventListener("click", () => void artifact(release.version, !!release.pinned));
-      item.append(state, action);
+      tools.append(state, action);
       if (release.pinned) {
         const prepare = document.createElement("button");
         prepare.type = "button";
@@ -188,38 +307,56 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
         prepare.dataset.requiresCheck = "true";
         prepare.disabled = busy || !canPrepare;
         prepare.addEventListener("click", () => void prepareFiles(release.version));
-        item.append(prepare);
+        tools.append(prepare);
       }
+      item.append(tools);
       $("phpmyadmin-releases").append(item);
     }
   }
   async function artifact(version: string, pinned: boolean) {
-    if (busy) return;
+    if (busy) return false;
     const current = generation;
     working = true;
-    if (!setBusy(true)) return;
+    if (!setBusy(true)) return false;
     $("phpmyadmin-prepare-review").hidden = true;
     ($("phpmyadmin-storage-password") as HTMLInputElement).value = "";
     $("phpmyadmin-error").hidden = true;
     $("phpmyadmin-status").textContent = pinned ? "Verifying and extracting phpMyAdmin…" : "Verifying the official phpMyAdmin release…";
     try {
       const report = await invoke<{ pinned?: boolean; extracted_dir?: string }>(pinned ? "phpmyadmin_download" : "phpmyadmin_pin_release", { version });
-      if (current !== generation) return;
+      if (current !== generation) return false;
       try { await releases(false, current); }
       catch (e) { error(`The release operation finished, but the list could not be refreshed. ${String(e)}`); }
       $("phpmyadmin-status").textContent = pinned
         ? `Verified phpMyAdmin ${version} files extracted to ${report.extracted_dir}. XAMPP has not been changed.`
         : report.pinned ? `phpMyAdmin ${version} verified and pinned. XAMPP has not been changed.` : "The archive was verified but was not pinned.";
+      return pinned || !!report.pinned;
     } catch (e) {
       if (current === generation) {
         $("phpmyadmin-status").textContent = "The download or verification did not finish. XAMPP has not been changed.";
         error(String(e));
       }
+      return false;
     } finally {
       if (current === generation) { working = false; setBusy(false); }
     }
   }
+  $("phpmyadmin-version-next").addEventListener("click", async () => {
+    if (busy || !releaseSelection || !canPrepare) return;
+    const version = releaseSelection;
+    const pinned = releaseChoices.find((release) => release.version === version)?.pinned;
+    if (!pinned) {
+      if (($("phpmyadmin-offline") as HTMLInputElement).checked) {
+        error("This release has not been verified in the cache. Clear cached-archives-only or choose an already verified release.");
+        return;
+      }
+      if (!await artifact(version, false)) return;
+    }
+    await prepareFiles(version);
+  });
   function renderPreparation(report: PrepareReport) {
+    repairSummary.hidden = true;
+    pages.context(lifecycle?.xampp_root, report.from_version, report.target_version);
     schemaReviewRequired = report.storage_sql_changed;
     schemaReviewKey = null;
     $("phpmyadmin-schema-review").hidden = true;
@@ -227,6 +364,7 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     preparationEligible = report.validation_eligible ?? !report.findings.some(f => f.level === "blocker");
     storagePassed = null;
     $("phpmyadmin-prepare-review").hidden = false;
+    go("review");
     const summary = $("phpmyadmin-prepare-summary");
     summary.replaceChildren();
     for (const [label, value] of [
@@ -285,6 +423,7 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     const allowUnsupportedPhp = !$("phpmyadmin-unsupported-option").hidden && ($("phpmyadmin-allow-unsupported") as HTMLInputElement).checked;
     $("phpmyadmin-error").hidden = true;
     $("phpmyadmin-prepare-review").hidden = true;
+    go("review");
     $("phpmyadmin-status").textContent = "Preparing phpMyAdmin files in the work folder…";
     try {
       const report = await invoke<PrepareReport>("phpmyadmin_prepare", { version, offline, fixCookieSecret, fixes: { cookieAuth: fixCookieAuth, retiredSettings: fixRetiredSettings }, allowUnsupportedPhp });
@@ -304,6 +443,7 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
   }
   async function check() {
     if (busy || repairPending) return;
+    go("check");
     if (!setBusy(true)) return;
     const current = ++generation;
     canPrepare = false;
@@ -376,6 +516,7 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     const report = await invoke<PhpMyAdminStatus | null>("phpmyadmin_status");
     if (!report) return; // Older mocked backends have no lifecycle state.
     lifecycle = report;
+    pages.context(report.xampp_root, report.installed_version, preparedVersion);
     const repair = await invoke<StorageRepairStatus | null>("phpmyadmin_storage_repair_status");
     repairPending = !!repair && !["complete", "abandoned"].includes(repair.step);
     $("phpmyadmin-repair-recover-block").hidden = !repairPending;
@@ -412,6 +553,20 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
       canPrepare = false;
       $("phpmyadmin-prepare-review").hidden = true;
     }
+    $("phpmyadmin-manage-rollback").hidden = !journal || journal.step === "rolled_back" || !!report.error;
+    $("phpmyadmin-manage-cleanup").hidden = !journal || !["switched", "rolled_back"].includes(journal.step) || !!report.error;
+    $("phpmyadmin-manage-rollback").textContent = journal?.step === "switched" ? "Restore previous phpMyAdmin" : "Recover previous phpMyAdmin";
+    if (repairPending) go("repair");
+    else if (journal && !["switched", "rolled_back"].includes(journal.step) && !report.error) go("rollback");
+    else if (journal || report.error) go("result");
+    else if (switchVersion && (!preparedVersion || switchVersion === preparedVersion)) go("confirm");
+    else if (notReady.length && !preparedVersion) go("attention");
+    else if (["updating", "rollback", "cleanup", "result"].includes(pages.page)) {
+      go("result");
+      $("phpmyadmin-lifecycle").hidden = false;
+      $("phpmyadmin-lifecycle-title").textContent = "phpMyAdmin update closed";
+      $("phpmyadmin-lifecycle-summary").textContent = "The update record has been archived. Review the operation result above for retained or deleted files.";
+    }
   }
   function confirmedFolder(): string | null {
     const input = $("phpmyadmin-confirm-root") as HTMLInputElement;
@@ -430,7 +585,7 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     catch (e) { error(String(e)); $("phpmyadmin-status").textContent = "The operation did not finish. Review the result and recovery state."; }
     finally {
       try { await refreshLifecycle(); } catch (e) { error(`Could not refresh recovery state: ${String(e)}`); }
-      if (!$("phpmyadmin-lifecycle").hidden) completionTarget = $("phpmyadmin-lifecycle-title");
+      if (["confirm", "result", "attention"].includes(pages.page)) completionTarget = $("phpmyadmin-lifecycle-title");
       working = false; uncancellable = false; setBusy(false);
     }
   }
@@ -473,6 +628,9 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     const input = $("phpmyadmin-switch-password") as HTMLInputElement; const password = input.value || null; input.value = "";
     const autoRollback = ($("phpmyadmin-auto-rollback") as HTMLInputElement).checked;
     ($("phpmyadmin-confirm-root") as HTMLInputElement).value = "";
+    go("updating");
+    $("phpmyadmin-lifecycle-title").textContent = "Installing the validated update";
+    $("phpmyadmin-lifecycle-summary").textContent = "Installation and health checks are in progress. The previous copy is retained for rollback.";
     void lifecycleJob("Checking the baseline before installing phpMyAdmin…", async () => {
       const result = await invoke<{ outcome: string; reason: string | null }>("phpmyadmin_switch", { version, typedPath, password, autoRollback });
       if (result.reason && /access is denied|permission denied|os error 5/i.test(result.reason)) error(result.reason);
@@ -518,8 +676,8 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
       const report = await invoke<StorageReport>("phpmyadmin_storage_check", { version, rootPassword });
       if (current !== generation) return;
       storagePassed = report.storage_passed;
-      if (!report.storage_passed) await showStorageRepair(version);
-      else $("phpmyadmin-storage-repair").hidden = true;
+      if (!report.storage_passed) await showStorageRepair(version, false);
+      else { $("phpmyadmin-storage-repair").hidden = true; $("phpmyadmin-to-repair").hidden = true; }
       const summary = document.createElement("p");
       summary.textContent = !report.storage_configured ? "Storage is not configured; no database connection was made."
         : report.storage_passed ? `Storage passed: ${report.checked_tables} tables checked; database ${report.database_version ?? "unknown"}; ${report.control_user_checked ? "control account verified" : "no separate control account verified"}.`
@@ -551,7 +709,8 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
         details.append(title, list); result.append(details);
       }
       result.hidden = false;
-      completionTarget = result;
+      diagnostics.open = true;
+      completionTarget = pages.page === "repair" ? $("phpmyadmin-storage-repair-title") : result;
       $("phpmyadmin-status").textContent = "Storage check finished. Preserved-configuration and authenticated login validation remain required; switching is blocked.";
     } catch (e) {
       if (current === generation) {
@@ -561,11 +720,13 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
       }
     } finally { if (current === generation) { working = false; setBusy(false); } }
   });
-  async function showStorageRepair(version: string) {
+  async function showStorageRepair(version: string, open = true) {
     const current = generation;
     repairVersion = version;
     repairPreviewReady = false;
     $("phpmyadmin-storage-repair").hidden = false;
+    $("phpmyadmin-to-repair").hidden = false;
+    if (open) go("repair");
     $("phpmyadmin-repair-target").textContent = `XAMPP folder: ${lifecycle?.xampp_root ?? "see installation status"}. Prepared release: ${version}.`;
     ($("phpmyadmin-repair-approved") as HTMLInputElement).checked = false;
     ($("phpmyadmin-repair-offline") as HTMLInputElement).checked = false;
@@ -615,6 +776,12 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
       output.textContent = result.message + (result.backup_dir ? ` Backup retained: ${result.backup_dir}.` : "")
         + (result.storage ? result.storage.storage_passed ? " Storage passed. Run validation before installing." : " Storage still needs attention; run the storage check to review remaining findings." : "");
       output.hidden = false; completionTarget = output;
+      if (storagePassed && !result.needs_privilege_repair) {
+        repairSummary.textContent = output.textContent;
+        repairSummary.hidden = false;
+        go("validation");
+        completionTarget = repairSummary;
+      }
       if (storagePassed && schemaReviewRequired && !($("phpmyadmin-schema-reviewed") as HTMLInputElement).checked) {
         output.textContent += " Storage-schema review is still required before validation.";
         $("phpmyadmin-schema-summary").textContent = "Storage access repair passed. " + $("phpmyadmin-schema-summary").textContent;
@@ -687,7 +854,7 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     catch (e) { if (current === generation) error(`Could not refresh releases. The recorded list is still available. ${String(e)}`); }
     finally { if (current === generation) setBusy(false); }
   });
-  $("phpmyadmin-review-blockers").addEventListener("click", () => reveal($("phpmyadmin-prepare-findings-title")));
+  $("phpmyadmin-review-blockers").addEventListener("click", () => { go("review"); reveal($("phpmyadmin-prepare-findings-title")); });
   return {
     onProgress(message: string) {
       if (working) {
@@ -701,6 +868,7 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
       try { await refreshLifecycle(); } catch (e) { error(String(e)); }
       if (repairPending) { setBusy(false); reveal($("phpmyadmin-repair-result")); return; }
       if (lifecycle?.journal || lifecycle?.error) { $("phpmyadmin-lifecycle-title").focus(); setBusy(false); return; }
+      if (switchVersion || lifecycle?.not_ready?.length) { setBusy(false); return; }
       await check();
     },
   };

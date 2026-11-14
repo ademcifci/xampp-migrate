@@ -216,6 +216,22 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
   let jobStartedAt = 0;
   let jobMessage = "";
   let jobTimer: number | undefined;
+  $("php-change-mode").textContent = "Back to components";
+  $("php-prepare-results").before($("php-prepare-outcome"));
+  function manage(view: "result" | "extensions" | "rollback" | "cleanup") {
+    app.dataset.management = view;
+    $("php-management-back").hidden = view === "result";
+    const title = view === "result" ? pageTitle("finish") : view === "extensions" ? "Check PHP extensions"
+      : view === "rollback" ? "Restore previous PHP" : "Close the PHP update";
+    $("php-title").textContent = title;
+    document.title = `${title} — ${APP_TITLE}`;
+    $("php-title").focus({ preventScroll: true });
+    app.scrollIntoView({ block: "start", behavior: "instant" });
+  }
+  $("php-result-done").addEventListener("click", () => { if (!busy) $("php-change-mode").click(); });
+  for (const [id, view] of [["php-manage-extensions", "extensions"], ["php-manage-rollback", "rollback"], ["php-manage-cleanup", "cleanup"], ["php-management-back", "result"]] as const) {
+    $(id).addEventListener("click", () => { if (!busy) manage(view); });
+  }
 
   // ---- page plumbing ----------------------------------------------------
 
@@ -695,6 +711,7 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
           ),
           "Apache doesn't look in PHP's folder for these, and its own copies are older or missing. The switch " +
             "adds LoadFile lines for them to httpd-xampp.conf, and putting the old PHP back removes them.",
+          true,
         ),
       );
     }
@@ -863,6 +880,12 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
     showPage("finish", moveFocus);
     const j = status?.journal;
     if (!j) return;
+    app.dataset.management = "result";
+    $("php-management-back").hidden = true;
+    $("php-result-actions").hidden = false;
+    $("php-manage-extensions").hidden = j.step !== "switched";
+    $("php-manage-rollback").hidden = j.step === "rolled_back";
+    $("php-manage-cleanup").hidden = !["switched", "rolled_back"].includes(j.step);
     const dl = $("php-finish-summary");
     dl.replaceChildren();
     summaryRow(dl, "XAMPP folder", j.xampp_root);
@@ -905,7 +928,10 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
     }
     $("php-finish-lead").textContent = lead;
     const extHost = $("php-finish-extensions");
+    const extensionStatus = $("php-extension-status");
+    extensionStatus.hidden = j.step !== "switched";
     if (j.step === "switched" && j.xampp_root && j.previous_dir) {
+      extensionStatus.textContent = "Checking the PHP extension comparison…";
       extHost.hidden = false;
       void (async () => {
         const report = await loadExtensionReconcile(
@@ -914,6 +940,13 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
           "php_post",
           false,
         );
+        const current = status?.journal;
+        if (!current || current.step !== "switched" || current.xampp_root !== j.xampp_root || current.to_version !== j.to_version) return;
+        const attention = report?.items.filter((item) => item.status !== "already_enabled").length;
+        extensionStatus.textContent = attention === undefined
+          ? "The extension comparison was unavailable. Check PHP extensions before closing the update."
+          : attention ? `${attention} PHP extension(s) need review. Open Check PHP extensions before closing the update.`
+            : "The compared PHP extensions are enabled in the new version.";
         renderExtensionPanel(extHost, report, {
           readOnly: false,
           applyPathExpected: j.xampp_root,
@@ -967,6 +1000,7 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
     }
     $("php-finalized").hidden = true;
     button("php-finish-check").hidden = j.step !== "rolled_back";
+    if (!["switched", "rolled_back"].includes(j.step)) manage("rollback");
   }
 
   async function rollBack() {
@@ -1035,6 +1069,12 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
     parts.push(`The record of this update is in ${result.journal_archived_to}.`);
     $("php-finalized").textContent = parts.join(" ");
     $("php-finalized").hidden = false;
+    app.dataset.management = "result";
+    $("php-management-back").hidden = true;
+    $("php-manage-extensions").hidden = true;
+    $("php-extension-status").hidden = true;
+    $("php-manage-rollback").hidden = true;
+    $("php-manage-cleanup").hidden = true;
     button("php-finish-check").hidden = false;
     $("php-finalized").focus();
     lastSwitch = null;

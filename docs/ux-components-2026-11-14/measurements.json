@@ -1,0 +1,296 @@
+﻿[
+    {
+        "name":  "mariadb-tablespace-plan",
+        "width":  1100,
+        "viewport":  760,
+        "height":  2006,
+        "scrollY":  994
+    },
+    {
+        "name":  "mariadb-tablespace-plan",
+        "width":  900,
+        "viewport":  600,
+        "height":  2006,
+        "scrollY":  0
+    },
+    {
+        "name":  "mariadb-recovery-finished",
+        "width":  1100,
+        "viewport":  760,
+        "height":  998,
+        "scrollY":  98
+    },
+    {
+        "name":  "mariadb-recovery-finished",
+        "width":  900,
+        "viewport":  600,
+        "height":  998,
+        "scrollY":  0
+    },
+    {
+        "name":  "mariadb-check",
+        "width":  1100,
+        "viewport":  760,
+        "height":  1365,
+        "scrollY":  0
+    },
+    {
+        "name":  "mariadb-check",
+        "width":  900,
+        "viewport":  600,
+        "height":  1365,
+        "scrollY":  0
+    },
+    {
+        "name":  "mariadb-prepared",
+        "width":  1100,
+        "viewport":  760,
+        "height":  2439,
+        "scrollY":  1539
+    },
+    {
+        "name":  "mariadb-prepared",
+        "width":  900,
+        "viewport":  600,
+        "height":  2439,
+        "scrollY":  0
+    },
+    {
+        "name":  "mariadb-failed-exports",
+        "width":  1100,
+        "viewport":  760,
+        "height":  3703,
+        "scrollY":  2237
+    },
+    {
+        "name":  "mariadb-failed-exports",
+        "width":  900,
+        "viewport":  600,
+        "height":  3703,
+        "scrollY":  0
+    },
+    {
+        "name":  "mariadb-after-choices",
+        "width":  1100,
+        "viewport":  760,
+        "height":  3563,
+        "scrollY":  2663
+    },
+    {
+        "name":  "mariadb-after-choices",
+        "width":  900,
+        "viewport":  600,
+        "height":  3563,
+        "scrollY":  0
+    },
+    {
+        "name":  "mariadb-finished",
+        "width":  1100,
+        "viewport":  760,
+        "height":  2514,
+        "scrollY":  1342
+    },
+    {
+        "name":  "mariadb-finished",
+        "width":  900,
+        "viewport":  600,
+        "height":  2514,
+        "scrollY":  0
+    },
+    {
+        "name":  "pma-prepared-options",
+        "width":  1100,
+        "viewport":  760,
+        "height":  2750,
+        "scrollY":  1295
+    },
+    {
+        "name":  "pma-prepared-options",
+        "width":  900,
+        "viewport":  600,
+        "height":  2750,
+        "scrollY":  0
+    },
+    {
+        "name":  "pma-prepared",
+        "width":  1100,
+        "viewport":  760,
+        "height":  2750,
+        "scrollY":  1295
+    },
+    {
+        "name":  "pma-prepared",
+        "width":  900,
+        "viewport":  600,
+        "height":  2750,
+        "scrollY":  0
+    },
+    {
+        "name":  "pma-missing-tables",
+        "width":  1100,
+        "viewport":  760,
+        "height":  3555,
+        "scrollY":  1898
+    },
+    {
+        "name":  "pma-missing-tables",
+        "width":  900,
+        "viewport":  600,
+        "height":  3555,
+        "scrollY":  0
+    },
+    {
+        "name":  "pma-confirm",
+        "width":  1100,
+        "viewport":  760,
+        "height":  3516,
+        "scrollY":  2516
+    },
+    {
+        "name":  "pma-confirm",
+        "width":  900,
+        "viewport":  600,
+        "height":  3516,
+        "scrollY":  0
+    },
+    {
+        "name":  "pma-finished",
+        "width":  1100,
+        "viewport":  760,
+        "height":  2317,
+        "scrollY":  1317
+    },
+    {
+        "name":  "pma-finished",
+        "width":  900,
+        "viewport":  600,
+        "height":  2317,
+        "scrollY":  0
+    },
+    {
+        "name":  "pma-repair",
+        "width":  1100,
+        "viewport":  760,
+        "height":  3287,
+        "scrollY":  1898
+    },
+    {
+        "name":  "pma-repair",
+        "width":  900,
+        "viewport":  600,
+        "height":  3287,
+        "scrollY":  0
+    },
+    {
+        "name":  "pma-schema-review",
+        "width":  1100,
+        "viewport":  760,
+        "height":  3385,
+        "scrollY":  1952
+    },
+    {
+        "name":  "pma-schema-review",
+        "width":  900,
+        "viewport":  600,
+        "height":  3385,
+        "scrollY":  0
+    },
+    {
+        "name":  "php-check",
+        "width":  1100,
+        "viewport":  760,
+        "height":  941,
+        "scrollY":  0
+    },
+    {
+        "name":  "php-check",
+        "width":  900,
+        "viewport":  600,
+        "height":  941,
+        "scrollY":  0
+    },
+    {
+        "name":  "php-version",
+        "width":  1100,
+        "viewport":  760,
+        "height":  950,
+        "scrollY":  0
+    },
+    {
+        "name":  "php-version",
+        "width":  900,
+        "viewport":  600,
+        "height":  950,
+        "scrollY":  0
+    },
+    {
+        "name":  "php-prepared",
+        "width":  1100,
+        "viewport":  760,
+        "height":  1336,
+        "scrollY":  436
+    },
+    {
+        "name":  "php-prepared",
+        "width":  900,
+        "viewport":  600,
+        "height":  1336,
+        "scrollY":  0
+    },
+    {
+        "name":  "php-confirm",
+        "width":  1100,
+        "viewport":  760,
+        "height":  1442,
+        "scrollY":  0
+    },
+    {
+        "name":  "php-confirm",
+        "width":  900,
+        "viewport":  600,
+        "height":  1442,
+        "scrollY":  0
+    },
+    {
+        "name":  "php-finished",
+        "width":  1100,
+        "viewport":  760,
+        "height":  1222,
+        "scrollY":  0
+    },
+    {
+        "name":  "php-finished",
+        "width":  900,
+        "viewport":  600,
+        "height":  1222,
+        "scrollY":  0
+    },
+    {
+        "name":  "php-rolled-back",
+        "width":  1100,
+        "viewport":  760,
+        "height":  887,
+        "scrollY":  0
+    },
+    {
+        "name":  "php-rolled-back",
+        "width":  900,
+        "viewport":  600,
+        "height":  887,
+        "scrollY":  0
+    },
+    {
+        "name":  "mariadb-15-failures",
+        "width":  1100,
+        "viewport":  760,
+        "height":  5754,
+        "scrollY":  2213
+    },
+    {
+        "name":  "mariadb-15-failures",
+        "width":  900,
+        "viewport":  600,
+        "height":  5754,
+        "scrollY":  0
+    }
+]

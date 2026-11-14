@@ -121,7 +121,7 @@
             <h3>phpMyAdmin</h3>
             <p id="parts-phpmyadmin-version">Installed version not checked.</p>
             <p>Check your configuration and PHP compatibility, and see available releases.</p>
-            <button type="button" id="mode-phpmyadmin" class="secondary">Check phpMyAdmin</button>
+            <button type="button" id="mode-phpmyadmin" class="secondary">Update phpMyAdmin only</button>
           </li>
         </ul>
       </main>
@@ -135,15 +135,20 @@
       <main id="mariadb-main" class="auto-main">
         <section class="card auto-card" aria-labelledby="mariadb-title">
           <h2 id="mariadb-title" class="page-title" tabindex="-1">Check MariaDB</h2>
-          <p>This check reads files and the server's version only. It doesn't connect to MariaDB or change anything.</p>
+
           <progress id="mariadb-progress" aria-label="Check in progress" hidden></progress>
           <p id="mariadb-status" role="status" aria-live="polite" tabindex="-1"></p>
           <div id="mariadb-error" class="error-summary" role="alert" aria-live="assertive" tabindex="-1" hidden></div>
+          <div data-component-page="check">
+          <p>This check reads files and the server's version only. It doesn't change anything.</p>
           <dl id="mariadb-summary"></dl>
           <h3 id="mariadb-findings-title">Findings</h3>
           <ul id="mariadb-findings" aria-labelledby="mariadb-findings-title"></ul>
           <button type="button" id="mariadb-check" class="secondary">Check again</button>
 
+          <div class="component-actions"><button id="mariadb-to-versions" type="button">Choose a version</button><button id="mariadb-to-tablespaces" type="button" class="secondary" hidden>Resolve database file conflicts</button></div>
+          </div>
+          <div data-component-page="tablespaces" hidden>
           <section id="mariadb-tablespaces" hidden aria-labelledby="mariadb-tablespaces-title">
             <h3 id="mariadb-tablespaces-title" tabindex="-1">Repair files that share an ID</h3>
             <p>Some InnoDB files in your data folder share a tablespace ID, so preparing can't copy your databases. Usually one file in each group was copied in from another install, and its table can't be opened now.</p>
@@ -171,21 +176,29 @@
             </div>
           </section>
 
+          <div class="component-actions"><button id="mariadb-tablespaces-back" type="button" class="secondary">Back to check</button></div>
+          </div>
+          <div data-component-page="version" hidden>
           <section id="mariadb-versions" aria-labelledby="mariadb-targets-title">
             <h3 id="mariadb-targets-title" tabindex="-1">Versions you can move to</h3>
             <p>Downloading checks the official zip against both SHA-256 values mariadb.org publishes before it's trusted. Nothing in your XAMPP folder changes.</p>
             <p id="mariadb-release-note"></p>
             <ul id="mariadb-targets" aria-labelledby="mariadb-targets-title"></ul>
+            <div class="component-actions"><button id="mariadb-version-next" type="button">Continue with selected version</button></div>
+            <button type="button" id="mariadb-refresh-releases" class="secondary">Check mariadb.org for the newest releases</button>
+          </section>
+
+          <div class="component-actions"><button id="mariadb-version-back" type="button" class="secondary">Back to check</button></div>
+          </div>
+          <div data-component-page="prepare" hidden>
+          <section id="mariadb-prepare" hidden aria-labelledby="mariadb-prepare-title">
+            <h3 id="mariadb-prepare-title" tabindex="-1">Prepare</h3>
             <div id="mariadb-skip-notes" hidden>
               <p>Moving more than one line ahead works in one step, but these change on the way:</p>
               <ul id="mariadb-skip-list"></ul>
               <label><input type="checkbox" id="mariadb-skip-ack" /> I've read what changes and want to move more than one line ahead.</label>
             </div>
-            <button type="button" id="mariadb-refresh-releases" class="secondary">Check mariadb.org for the newest releases</button>
-          </section>
 
-          <section id="mariadb-prepare" hidden aria-labelledby="mariadb-prepare-title">
-            <h3 id="mariadb-prepare-title" tabindex="-1">Prepare</h3>
             <p>Preparing builds the new MariaDB in your work folder and rehearses the whole upgrade on a copy of your databases, taken by MariaDB's own backup tool while it keeps running. Writes to MyISAM and Aria tables pause for a few seconds while they're copied. Nothing in your XAMPP folder changes.</p>
             <label for="mariadb-prepare-password">MariaDB root password (leave empty if root has none)</label>
             <input id="mariadb-prepare-password" type="password" autocomplete="off" spellcheck="false" />
@@ -193,15 +206,22 @@
             <button type="button" id="mariadb-prepare-run">Prepare</button>
           </section>
 
+          <div class="component-actions"><button id="mariadb-prepare-results-back" type="button" class="secondary" hidden>Return to preparation review</button><button id="mariadb-prepare-back" type="button" class="secondary">Choose another version</button></div>
+          </div>
+          <div data-component-page="review" hidden>
           <section id="mariadb-review" hidden aria-labelledby="mariadb-review-title">
             <h3 id="mariadb-review-title" tabindex="-1">Preparation review</h3>
             <dl id="mariadb-review-summary"></dl>
             <ul id="mariadb-review-findings"></ul>
           </section>
 
+          <div class="component-actions"><button id="mariadb-review-next" type="button">Continue to confirmation</button><button id="mariadb-review-back" type="button" class="secondary">Back to preparation</button></div>
+          </div>
+          <div data-component-page="confirm" hidden>
           <section id="mariadb-ready" hidden aria-labelledby="mariadb-ready-title">
             <h3 id="mariadb-ready-title" tabindex="-1">Ready to switch</h3>
             <ul id="mariadb-ready-facts"></ul>
+            <p id="mariadb-confirm-exclusions" class="callout" hidden></p>
             <label><input type="checkbox" id="mariadb-reviewed" /> I've reviewed the preparation. I understand that websites show database errors while MariaDB is switched, and that putting the old MariaDB back later loses anything written after the switch.</label>
             <label><input type="checkbox" id="mariadb-auto-rollback" checked /> Put the old MariaDB back automatically if anything fails.</label>
             <label for="mariadb-switch-root">Type your XAMPP folder to confirm</label>
@@ -212,15 +232,25 @@
             <button type="button" id="mariadb-switch-run">Switch MariaDB</button>
           </section>
 
+          <div class="component-actions"><button id="mariadb-confirm-back" type="button" class="secondary">Back to review</button></div>
+          </div>
+          <div data-component-page="exports" hidden>
+          <p class="lead">Resolve the failed backup before retrying the switch. MariaDB is still running.</p>
+          <div class="field"><label for="mariadb-export-password">MariaDB root password for repair</label><p class="field-hint">Used for this repair only. Re-enter it on the switch confirmation if needed.</p><input id="mariadb-export-password" type="password" autocomplete="off" /></div>
           <section id="mariadb-failed-exports" hidden></section>
           <p id="mariadb-export-result" role="status" hidden></p>
+          <div class="component-actions"><button id="mariadb-export-retry" type="button">Review switch retry</button><button id="mariadb-export-back" type="button" class="secondary">Back to review</button></div>
+          </div>
 
+          <div data-component-page="updating" hidden>
           <section id="mariadb-switching" hidden aria-labelledby="mariadb-switching-title">
             <h3 id="mariadb-switching-title" tabindex="-1">Switching MariaDB</h3>
             <p id="mariadb-task-count"></p>
             <ol id="mariadb-tasks" class="task-list" aria-label="Switch tasks"></ol>
           </section>
 
+          </div>
+          <div data-component-page="recovery" hidden>
           <section id="mariadb-tablespace-recovery" hidden aria-labelledby="mariadb-tablespace-recovery-title">
             <h3 id="mariadb-tablespace-recovery-title" tabindex="-1">A tablespace repair didn't finish</h3>
             <p id="mariadb-tablespace-recovery-text"></p>
@@ -231,10 +261,16 @@
             <button type="button" id="mariadb-tablespace-recover">Put the files back and start MariaDB</button>
           </section>
           <p id="mariadb-tablespace-recovery-result" role="status" hidden></p>
+          </div>
+          <div data-component-page="result" hidden>
           <section id="mariadb-lifecycle" hidden aria-labelledby="mariadb-lifecycle-title">
             <h3 id="mariadb-lifecycle-title" tabindex="-1">MariaDB update</h3>
             <p id="mariadb-lifecycle-text"></p>
             <dl id="mariadb-lifecycle-summary"></dl>
+          </section>
+          <div class="component-actions"><button id="mariadb-result-done" type="button">Back to components</button><button id="mariadb-manage-rollback" type="button" class="secondary">Restore previous MariaDB</button><button id="mariadb-manage-cleanup" type="button" class="secondary">Close update / manage retained files</button></div>
+          </div>
+          <div data-component-page="rollback" hidden>
             <div id="mariadb-rollback-block">
               <h4>Put the old MariaDB back</h4>
               <p id="mariadb-rollback-warning"></p>
@@ -245,16 +281,20 @@
               <input id="mariadb-rollback-password" type="password" autocomplete="off" spellcheck="false" />
               <button type="button" id="mariadb-rollback-run" class="secondary">Put my old MariaDB back</button>
             </div>
+          <div class="component-actions"><button id="mariadb-rollback-back" type="button" class="secondary">Back to result</button></div>
+          </div>
+          <div data-component-page="cleanup" hidden>
             <div id="mariadb-finalize-block">
               <h4>Finalize</h4>
-              <p>Finalizing ends this update. Deleting the old folder as well ends the rollback window.</p>
+              <p>Closing this update ends the app's rollback option. Retained files are kept for manual recovery unless you also choose to delete them.</p>
               <label><input type="checkbox" id="mariadb-delete-old" /> Delete the kept MariaDB folder (<code>mysql-previous-*</code>).</label>
               <p class="field-hint">That folder is the physical rollback copy. Users and grants are in the SQL backup under <code>backups\</code> (including the <code>mysql</code> system database), not in the deleted folder. If you keep it, delete it by hand before the next MariaDB update: only one previous version is kept.</p>
               <label for="mariadb-finalize-root">Type your XAMPP folder to delete it</label>
               <input id="mariadb-finalize-root" type="text" autocomplete="off" spellcheck="false" />
               <button type="button" id="mariadb-finalize-run" class="secondary">Finalize</button>
             </div>
-          </section>
+          <div class="component-actions"><button id="mariadb-cleanup-back" type="button" class="secondary">Back to result</button></div>
+          </div>
 
           <div id="mariadb-job-row" class="job-row" hidden>
             <progress class="operation-progressbar" aria-label="Operation in progress"></progress>
@@ -275,7 +315,7 @@
       <main id="phpmyadmin-main" class="auto-main">
         <section class="card auto-card" aria-labelledby="phpmyadmin-title">
           <h2 id="phpmyadmin-title" class="page-title" tabindex="-1">Check phpMyAdmin</h2>
-          <p>This check reads your configuration without running it. Password values are never shown.</p>
+
           <div id="phpmyadmin-feedback" aria-label="phpMyAdmin operation status">
           <progress id="phpmyadmin-progress" aria-label="Operation in progress" hidden></progress>
           <p id="phpmyadmin-status" role="status" aria-live="polite" tabindex="-1"></p>
@@ -283,9 +323,14 @@
           <div id="phpmyadmin-error" class="error-summary" tabindex="-1" hidden></div>
           <button id="phpmyadmin-relaunch" type="button" class="secondary" hidden>Restart as administrator</button>
           </div>
+          <div data-component-page="check">
+          <p>This check reads your configuration without running it. Password values are never shown.</p>
           <dl id="phpmyadmin-summary"></dl>
           <ul id="phpmyadmin-findings"></ul>
           <button type="button" id="phpmyadmin-check" class="secondary">Check again</button>
+          <div class="component-actions"><button id="phpmyadmin-to-versions" type="button">Choose a version</button></div>
+          </div>
+          <div data-component-page="version" hidden>
           <h3>Available releases</h3>
           <p>Pinning downloads the official ZIP, verifies both published SHA-256 values, and records it as trusted. Download and extract checks it again and puts the files in your work folder. XAMPP stays as it is.</p>
           <p id="phpmyadmin-release-date"></p>
@@ -298,7 +343,11 @@
             <label id="phpmyadmin-unsupported-option" hidden><input type="checkbox" id="phpmyadmin-allow-unsupported" /> I understand that no recorded phpMyAdmin release supports this website's PHP, and want to prepare an unsupported version for review.</label>
           </fieldset>
           <ul id="phpmyadmin-releases"></ul>
+          <div class="component-actions"><button id="phpmyadmin-version-next" type="button">Prepare selected version</button></div>
           <button type="button" id="phpmyadmin-refresh-releases" class="secondary">Refresh releases online</button>
+          <div class="component-actions"><button id="phpmyadmin-version-back" type="button" class="secondary">Back to check</button></div>
+          </div>
+          <div data-component-page="review" hidden>
           <section id="phpmyadmin-prepare-review" hidden aria-labelledby="phpmyadmin-prepare-title">
             <h3 id="phpmyadmin-prepare-title" tabindex="-1">File preparation review</h3>
             <p id="phpmyadmin-install-root"></p>
@@ -307,6 +356,11 @@
             <h4 id="phpmyadmin-prepare-findings-title" tabindex="-1">Preparation findings</h4>
             <ul id="phpmyadmin-prepare-findings"></ul>
             <div id="phpmyadmin-prepare-files"></div>
+          </section>
+          <div class="component-actions"><button id="phpmyadmin-review-next" type="button">Continue to validation</button><button id="phpmyadmin-review-back" type="button" class="secondary">Choose another version</button></div>
+          </div>
+          <div data-component-page="validation" hidden>
+          <p class="lead">Validate the prepared configuration, storage access and login before installing. Separate diagnostic checks are available below if you need to investigate a failure.</p>
             <p>The release page check starts temporary Apache on port 8189 with a generated configuration and no database credentials. It checks the login page and assets; storage and authenticated login still need validation.</p>
             <button id="phpmyadmin-web-check" class="secondary" type="button">Check release page</button>
             <p id="phpmyadmin-web-result" role="status" tabindex="-1" hidden></p>
@@ -340,7 +394,9 @@
               <label><input id="phpmyadmin-schema-reviewed" type="checkbox" /> If storage SQL changed, I have reviewed the release SQL and existing schema. The tool must not ALTER existing tables.</label>
               <button id="phpmyadmin-validate" type="button">Validate prepared update</button>
             </fieldset>
-          </section>
+          <div class="component-actions"><button id="phpmyadmin-validation-back" type="button" class="secondary">Back to review</button><button id="phpmyadmin-to-repair" type="button" class="secondary" hidden>Repair storage access</button></div>
+          </div>
+          <div data-component-page="repair" hidden>
           <section id="phpmyadmin-storage-repair" hidden aria-labelledby="phpmyadmin-storage-repair-title">
             <h3 id="phpmyadmin-storage-repair-title" tabindex="-1">Repair configuration-storage access</h3>
             <p>The app verifies the existing control account that matches the configured TCP connection, checks the database-grant table, then grants SELECT, INSERT, UPDATE and DELETE only on the configured storage database. It does not change passwords or create users.</p>
@@ -360,6 +416,9 @@
             </div>
             <p id="phpmyadmin-repair-result" role="status" tabindex="-1" hidden></p>
           </section>
+          <div class="component-actions"><button id="phpmyadmin-repair-back" type="button" class="secondary">Back to validation</button></div>
+          </div>
+          <div data-component-page="lifecycle" hidden>
           <section id="phpmyadmin-lifecycle" hidden aria-labelledby="phpmyadmin-lifecycle-title">
             <h3 id="phpmyadmin-lifecycle-title" tabindex="-1"></h3>
             <p id="phpmyadmin-lifecycle-summary"></p>
@@ -378,10 +437,14 @@
             <button id="phpmyadmin-switch" type="button" hidden>Install validated phpMyAdmin</button>
             <button id="phpmyadmin-rollback" type="button" class="secondary" hidden>Put my previous phpMyAdmin back</button>
             <div id="phpmyadmin-finalize-options" hidden>
+              <p>Closing this update ends the app's rollback option. The retained copy is kept for manual recovery unless you choose permanent deletion.</p>
               <label><input id="phpmyadmin-delete-old" type="checkbox" /> Delete the retained previous/failed copy permanently. This removes the rollback copy and its saved configuration.</label>
               <button id="phpmyadmin-finalize" type="button" class="secondary">Finalize update</button>
             </div>
           </section>
+          <div class="component-actions" id="phpmyadmin-result-actions"><button id="phpmyadmin-result-done" type="button">Back to components</button><button id="phpmyadmin-manage-rollback" type="button" class="secondary">Restore previous phpMyAdmin</button><button id="phpmyadmin-manage-cleanup" type="button" class="secondary">Close update / manage retained files</button></div>
+          <div class="component-actions"><button id="phpmyadmin-lifecycle-back" type="button" class="secondary">Back</button></div>
+          </div>
         </section>
       </main>
     </div>
@@ -1003,6 +1066,8 @@
           <div class="php-page" data-php-page="finish" hidden>
             <p id="php-finish-lead" class="lead"></p>
             <dl id="php-finish-summary" class="summary-list"></dl>
+            <p id="php-extension-status" class="callout" role="status" hidden></p>
+            <div class="component-actions" id="php-result-actions"><button id="php-result-done" type="button">Back to components</button><button id="php-manage-extensions" type="button" class="secondary">Check PHP extensions</button><button id="php-manage-rollback" type="button" class="secondary">Restore previous PHP</button><button id="php-manage-cleanup" type="button" class="secondary">Close update / manage retained files</button></div>
             <div id="php-finish-extensions" class="extension-panel" hidden></div>
 
             <div id="php-rollback-section" hidden>
@@ -1055,6 +1120,7 @@
               </div>
             </div>
 
+            <div class="component-actions"><button id="php-management-back" type="button" class="secondary" hidden>Back to result</button></div>
             <p id="php-finalized" class="result-line" tabindex="-1" hidden></p>
             <div class="action-row">
               <button type="button" id="php-finish-check" class="secondary" hidden>Check PHP again</button>

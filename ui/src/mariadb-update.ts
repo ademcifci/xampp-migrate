@@ -1,6 +1,7 @@
 import { ask } from "@tauri-apps/plugin-dialog";
 import { invoke } from "./diagnostics";
 import { endOperation, tryBeginOperation } from "./operation-lock";
+import { ComponentPages } from "./component-pages";
 import { describeResolve, renderFailedExports, type FailedExportsView, type RepairTarget, type ResolveReport } from "./failed-exports";
 
 type Finding = { level: "blocker" | "warning" | "info"; message: string };
@@ -158,6 +159,65 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
   let currentTask = 0;
   let tablespacePlan: RepairPlan | null = null;
   let tablespaceReport: RepairReport | null = null;
+  let releaseLine = "";
+  let confirmedExclusions: string[] = [];
+  const exportCredentials = $("mariadb-export-password").closest<HTMLElement>(".field")!;
+  const pages = new ComponentPages("mariadb", {
+    check: { title: "Check MariaDB", stage: 0 },
+    tablespaces: { title: "Resolve database file conflicts", stage: 0 },
+    version: { title: "Choose a MariaDB version", stage: 1 },
+    prepare: { title: "Prepare and rehearse MariaDB", stage: 2 },
+    review: { title: "Review the MariaDB preparation", stage: 2 },
+    confirm: { title: "Confirm the MariaDB switch", stage: 3 },
+    exports: { title: "Resolve failed database backups", stage: 3 },
+    updating: { title: "Switching MariaDB", stage: 4 },
+    recovery: { title: "Recover the database file repair", stage: 5 },
+    result: { title: "MariaDB update result", stage: 5 },
+    rollback: { title: "Restore previous MariaDB", stage: 5 },
+    cleanup: { title: "Close the MariaDB update", stage: 5 },
+  }, ["Check", "Version", "Prepare", "Confirm", "Update", "Result"]);
+  function go(page: string) {
+    $("mariadb-status").textContent = "";
+    pages.show(page);
+  }
+  const navigate = (id: string, page: string) => $(id).addEventListener("click", () => {
+    if (busy) return;
+    $("mariadb-error").hidden = true;
+    go(page);
+  });
+  navigate("mariadb-to-versions", "version");
+  navigate("mariadb-to-tablespaces", "tablespaces");
+  navigate("mariadb-tablespaces-back", "check");
+  navigate("mariadb-version-back", "check");
+  navigate("mariadb-prepare-back", "version");
+  $("mariadb-prepare-results-back").addEventListener("click", () => { if (!busy && marker) go("review"); });
+  navigate("mariadb-review-back", "prepare");
+  navigate("mariadb-confirm-back", "review");
+  navigate("mariadb-export-back", "review");
+  navigate("mariadb-manage-rollback", "rollback");
+  navigate("mariadb-manage-cleanup", "cleanup");
+  navigate("mariadb-rollback-back", "result");
+  navigate("mariadb-cleanup-back", "result");
+  for (const id of ["mariadb-review-next", "mariadb-export-retry"]) {
+    $(id).addEventListener("click", () => {
+      if (busy || !marker?.ready) return;
+      input("mariadb-switch-password").value = "";
+      input("mariadb-switch-root").value = "";
+      input("mariadb-reviewed").checked = false;
+      $("mariadb-ready").hidden = false;
+      const scope = $("mariadb-confirm-exclusions");
+      scope.hidden = !confirmedExclusions.length;
+      scope.textContent = confirmedExclusions.length
+        ? `Confirmed exclusions from this SQL backup: ${confirmedExclusions.join(", ")}. Their files still participate in the upgrade; this SQL backup cannot restore them. The original MariaDB folder is retained for whole-server rollback until you close the update.` : "";
+      const backupFact = $("mariadb-ready-facts").querySelectorAll("li")[1];
+      if (backupFact) backupFact.textContent = confirmedExclusions.length
+        ? "The remaining databases must export completely and the SQL backup must verify before MariaDB stops."
+        : "An SQL backup of every database is taken first, unless a complete one is under an hour old.";
+      go("confirm");
+      updateSwitchButton();
+    });
+  }
+  $("mariadb-result-done").addEventListener("click", () => { if (!busy) $("mariadb-change-mode").click(); });
 
   function reveal(element: HTMLElement) {
     element.setAttribute("tabindex", "-1");
@@ -202,6 +262,9 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
     if (!value) {
       updatePrepareButton();
       updateSwitchButton();
+      button("mariadb-to-versions").disabled = !check?.update_supported;
+      button("mariadb-review-next").disabled = !marker?.ready;
+      updateReleaseAction();
     }
   }
 
@@ -234,6 +297,8 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
 
   function renderCheck(report: MariaDbCheckReport) {
     check = report;
+    pages.context(report.xampp_root, report.installed_version);
+    $("mariadb-to-tablespaces").hidden = !report.tablespace_clashes.length && !tablespaceReport;
     $("mariadb-summary").replaceChildren();
     row("mariadb-summary", "Installed MariaDB", report.installed_version ?? "Unknown");
     row("mariadb-summary", "Security support", supportText(report.support));
@@ -302,6 +367,7 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
     const list = $("mariadb-targets");
     list.replaceChildren();
     const targets = check?.targets ?? [];
+    if (!targets.some((t) => t.line === releaseLine)) releaseLine = targets.find((t) => t.default)?.line ?? targets[0]?.line ?? "";
     if (!targets.length) {
       const li = document.createElement("li");
       li.textContent = check?.installed_version ? "No newer long-term line is known to this build." : "Unknown until the installed version can be read.";
@@ -310,12 +376,26 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
     for (const target of targets) {
       const choice = choices?.lines.find((l) => l.line === target.line);
       const li = document.createElement("li");
-      const text = document.createElement("p");
+      li.className = "component-release";
+      const radioRow = document.createElement("div");
+      radioRow.className = "radio-row";
+      const radio = document.createElement("input");
+      radio.type = "radio"; radio.name = "mariadb-release"; radio.value = target.line;
+      radio.id = `mariadb-line-${target.line.replace(/\./g, "-")}`;
+      radio.checked = target.line === releaseLine;
+      radio.addEventListener("change", () => { releaseLine = target.line; updateReleaseAction(); });
+      const text = document.createElement("label");
+      text.htmlFor = radio.id;
       const notes = [target.default ? "recommended: the smallest change from older versions" : "", target.skips_lines ? "skips one or more lines" : ""].filter(Boolean);
       const latest = choice?.latest ? `; newest release ${choice.latest}${choice.latest_date ? ` (${choice.latest_date})` : ""}` : "";
       const pinned = choice?.pinned.length ? `; downloaded and verified: ${choice.pinned.join(", ")}` : "";
       text.textContent = `MariaDB ${target.line}, supported until ${target.end_of_life}${latest}${pinned}${notes.length ? ` (${notes.join("; ")})` : ""}`;
-      li.append(text);
+      radioRow.append(radio, text);
+      li.append(radioRow);
+      const tools = document.createElement("details");
+      const toolsTitle = document.createElement("summary");
+      toolsTitle.textContent = "Download and cached-version tools";
+      tools.append(toolsTitle);
       const pin = document.createElement("button");
       pin.type = "button";
       pin.className = "secondary";
@@ -323,21 +403,40 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
       pin.dataset.version = choice?.latest ?? target.line;
       pin.textContent = `Download and verify MariaDB ${choice?.latest ?? target.line}`;
       pin.hidden = !!choice?.latest && choice.pinned.includes(choice.latest);
-      li.append(pin);
+      tools.append(pin);
       if (choice?.pinned.length) {
         const prep = document.createElement("button");
         prep.type = "button";
         prep.dataset.mariadbAction = "choose";
         prep.dataset.version = choice.pinned[0];
         prep.textContent = `Prepare MariaDB ${choice.pinned[0]}`;
-        li.append(prep);
+        tools.append(prep);
       }
+      li.append(tools);
       list.append(li);
     }
     $("mariadb-release-note").textContent = choices
       ? `Support dates recorded ${choices.support_recorded}${choices.support_refreshed ? " (just refreshed from mariadb.org)" : ""}.`
       : "";
+    updateReleaseAction();
   }
+  function updateReleaseAction() {
+    const release = choices?.lines.find((line) => line.line === releaseLine);
+    const pinned = release?.pinned.length;
+    button("mariadb-version-next").textContent = pinned ? "Continue with selected version" : "Download and verify selected version";
+    button("mariadb-version-next").disabled = busy || !releaseLine || !check?.update_supported;
+  }
+  $("mariadb-version-next").addEventListener("click", async () => {
+    if (busy || !releaseLine || !check?.update_supported) return;
+    const release = choices?.lines.find((line) => line.line === releaseLine);
+    const cached = release?.latest && release.pinned.includes(release.latest) ? release.latest : release?.pinned[0];
+    if (cached) { choose(cached); return; }
+    try {
+      const report = await job("Downloading and verifying the selected MariaDB…", true, () => invoke<{version: string}>("mariadb_pin_release", { version: release?.latest ?? releaseLine }));
+      await loadReleases(false);
+      choose(report.version);
+    } catch (e) { showError(`Could not download the selected MariaDB: ${String(e)}`); }
+  });
 
   function renderSkipNotes() {
     const target = selectedTarget();
@@ -371,6 +470,9 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
 
   function renderReview(m: Marker) {
     marker = m;
+    $("mariadb-prepare-results-back").hidden = false;
+    button("mariadb-review-next").disabled = busy || !m.ready;
+    pages.context(m.install_root, m.from_version, m.version);
     $("mariadb-review").hidden = false;
     $("mariadb-review-summary").replaceChildren();
     const r = m.rehearsal;
@@ -398,6 +500,7 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
       }));
     }
     updateSwitchButton();
+    go("review");
   }
 
   async function loadFailedExports() {
@@ -410,33 +513,36 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
     try {
       const view = await invoke<FailedExportsView | null>("mariadb_failed_exports", { version: shown.version });
       if (!view || marker !== shown) return;
+      confirmedExclusions = view.excluded;
       const result = $("mariadb-export-result");
       result.hidden = !view.excluded.length;
       if (view.excluded.length) result.textContent = `Confirmed exclusions from the SQL backup: ${view.excluded.join(", ")}. Their files are still included in the MariaDB upgrade. The previous MariaDB folder is kept for rollback.`;
       if (!view.items.length) return;
       const elevated = !!(await invoke<boolean>("get_elevation_status").catch(() => false));
       renderFailedExports(host, view, {
+        credentialField: exportCredentials,
         idPrefix: "mdb", expectedRoot: shown.install_root, elevated,
         applyLabel: "Apply choices", retryLabel: "Switch MariaDB again",
         normalizePath: (path) => path.trim().replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase(),
         ask,
         checkRepairTarget: () => invoke<RepairTarget>("mariadb_check_repair_target", {
-          password: input("mariadb-switch-password").value || null,
+          password: input("mariadb-export-password").value || null,
         }),
         restartAsAdministrator: () => {
           void invoke("relaunch_elevated").catch((e) => showError(`Couldn't restart as administrator: ${String(e)}`));
         },
         apply: async (actions, typedPath) => {
-          const password = input("mariadb-switch-password").value;
-          input("mariadb-switch-password").value = "";
+          const password = input("mariadb-export-password").value;
+          input("mariadb-export-password").value = "";
           try {
             const report = await job("Applying choices for the failed exports…", true, () => invoke<ResolveReport>("mariadb_resolve_failed_exports", {
               version: shown.version, backupDir: view.backup_dir, actions, typedPath, password: password || null,
             }));
             await loadFailedExports();
             result.hidden = false;
-            result.textContent = `${describeResolve(report)} Enter the root password again if needed, then choose Switch MariaDB to make a fresh backup and retry. The switch stays blocked if any remaining export fails.`;
+            result.textContent = `${describeResolve(report)} Review the switch retry to confirm the backup scope and re-enter credentials. Any remaining failed export still blocks the switch.`;
             $("mariadb-ready").hidden = false;
+            go("exports");
             reveal(result);
           } catch (e) {
             showError(`Couldn't apply the failed-export choices: ${String(e)}`);
@@ -445,6 +551,7 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
         },
       });
       host.hidden = false;
+      go("exports");
     } catch (e) {
       showError(`Couldn't read the failed exports: ${String(e)}`);
     }
@@ -471,8 +578,10 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
   }
 
   function renderLifecycle(s: Status, note?: string) {
+    pages.context(s.xampp_root, s.installed_version);
     const repair = s.tablespace_repair ?? null;
     $("mariadb-tablespace-recovery").hidden = !repair;
+    if (repair) go("recovery");
     if (repair) {
       $("mariadb-tablespace-recovery-text").textContent = repair.step === "restarted"
         ? `MariaDB was restarted without some files before the repair stopped. Copies of every file are in ${repair.backup_dir}. Recovering makes sure MariaDB runs and closes the repair.`
@@ -509,6 +618,10 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
     $("mariadb-versions").hidden = true;
     $("mariadb-prepare").hidden = true;
     $("mariadb-ready").hidden = true;
+    $("mariadb-manage-rollback").hidden = undone;
+    $("mariadb-manage-rollback").textContent = finished ? "Restore previous MariaDB" : "Recover previous MariaDB";
+    $("mariadb-manage-cleanup").hidden = !finished && !undone;
+    go("result");
   }
 
   async function refreshStatus(): Promise<Status | null> {
@@ -559,11 +672,16 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
 
   function choose(version: string) {
     prepareVersion = version;
+    marker = null;
+    $("mariadb-prepare-results-back").hidden = true;
+    confirmedExclusions = [];
+    pages.context(check?.xampp_root, check?.installed_version, version);
     $("mariadb-prepare").hidden = false;
     $("mariadb-prepare-title").textContent = `Prepare MariaDB ${version}`;
     input("mariadb-skip-ack").checked = false;
     renderSkipNotes();
     updatePrepareButton();
+    go("prepare");
     reveal($("mariadb-prepare-title"));
   }
 
@@ -596,12 +714,15 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
     const version = prepareVersion;
     const password = input("mariadb-prepare-password").value;
     input("mariadb-prepare-password").value = "";
+    marker = null;
+    $("mariadb-prepare-results-back").hidden = true;
+    button("mariadb-review-next").disabled = true;
     try {
       const m = await job(`Preparing MariaDB ${version}…`, true, () => invoke<Marker>("mariadb_prepare", { version, password: password || null }));
       renderReview(m);
       await loadFailedExports();
       announce(m.ready ? "Preparation passed." : "Preparation finished with items that need attention.");
-      reveal($(m.ready ? "mariadb-ready-title" : "mariadb-review-title"));
+      if (pages.page === "review") reveal($("mariadb-review-title"));
     } catch (err) {
       showError(`Could not prepare MariaDB ${version}: ${String(err)}`);
     }
@@ -624,6 +745,7 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
     $("mariadb-switching").hidden = false;
     $("mariadb-ready").hidden = true;
     renderTasks();
+    go("updating");
     reveal($("mariadb-switching-title"));
     let failedAt: number | undefined;
     try {
@@ -654,6 +776,7 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
         $("mariadb-finalize-block").hidden = report.journal.step !== "rolled_back";
       }
       announce(note);
+      go("result");
       reveal($("mariadb-lifecycle-title"));
     } catch (err) {
       renderTasks(currentTask);
@@ -661,6 +784,7 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
       const s = await refreshStatus();
       if (s && !s.journal && !s.rolled_back && !s.tablespace_repair && !s.error) {
         $("mariadb-ready").hidden = false;
+        go("confirm");
         await loadFailedExports();
         if (!$("mariadb-failed-exports").hidden) reveal($("mariadb-failed-exports"));
       }
@@ -685,6 +809,9 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
       $("mariadb-rollback-block").hidden = true;
       $("mariadb-finalize-block").hidden = false;
       announce(`MariaDB ${report.journal.from_version} is back.`);
+      $("mariadb-manage-rollback").hidden = true;
+      $("mariadb-manage-cleanup").hidden = false;
+      go("result");
       reveal($("mariadb-lifecycle-title"));
     } catch (err) {
       showError(`Could not put the old MariaDB back: ${String(err)}`);
@@ -726,6 +853,9 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
       $("mariadb-rollback-block").hidden = true;
       $("mariadb-finalize-block").hidden = true;
       announce("MariaDB update finalized.");
+      $("mariadb-manage-rollback").hidden = true;
+      $("mariadb-manage-cleanup").hidden = true;
+      go("result");
       reveal($("mariadb-lifecycle-title"));
     } catch (err) {
       showError(`Could not finalize: ${String(err)}`);
@@ -738,6 +868,7 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
     try {
       const plan = await job("Asking MariaDB which files it uses…", false, () => invoke<RepairPlan>("mariadb_tablespace_plan", { password: password || null }));
       renderTablespacePlan(plan);
+      go("tablespaces");
       announce(`${plan.files.length} files share an ID.`);
       reveal($("mariadb-tablespaces-plan-title"));
     } catch (err) {
@@ -758,6 +889,7 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
       announce(report.message);
       $("mariadb-tablespace-recovery-result").textContent = report.message;
       $("mariadb-tablespace-recovery-result").hidden = false;
+      go("recovery");
     } catch (e) {
       if (String(e) !== "Error: busy") showError(String(e));
     } finally {
@@ -776,6 +908,7 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
       }));
       renderTablespaceReport(report);
       await runCheck();
+      go("tablespaces");
       const failed = report.outcomes.filter((o) => !o.done).length;
       announce(failed || report.remaining.length ? "The repair finished, but not every file was repaired." : "The repair finished.");
       reveal($("mariadb-tablespaces-result-title"));
@@ -796,7 +929,8 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
   $("mariadb-check").addEventListener("click", () => void runCheck());
   $("mariadb-change-mode").addEventListener("click", () => {
     if (working) return;
-    for (const id of ["mariadb-prepare-password", "mariadb-switch-password", "mariadb-rollback-password", "mariadb-tablespaces-password", "mariadb-tablespaces-repair-password"]) input(id).value = "";
+    document.querySelectorAll<HTMLInputElement>('#mariadb-app input[type="password"]').forEach((field) => { field.value = ""; });
+    exportCredentials.querySelector("input")!.value = "";
     generation++;
     setBusy(false);
     options.changeMode();
@@ -825,7 +959,7 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
       }
     },
     async enter() {
-      document.title = "Update MariaDB — XAMPP Toolbox";
+      go("check");
       $("mariadb-title").focus();
       for (const id of ["mariadb-versions"]) $(id).hidden = false;
       for (const id of ["mariadb-prepare", "mariadb-review", "mariadb-ready", "mariadb-switching", "mariadb-lifecycle", "mariadb-tablespaces-plan", "mariadb-tablespaces-result", "mariadb-failed-exports", "mariadb-export-result"]) $(id).hidden = true;
@@ -838,6 +972,12 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
       // can be switched, rolled back or finalized until it's restored.
       if (s?.error && s.xampp_root) {
         $("mariadb-versions").hidden = true;
+        go("result");
+        $("mariadb-lifecycle").hidden = false;
+        $("mariadb-lifecycle-title").textContent = "Recovery needs manual attention";
+        $("mariadb-lifecycle-text").textContent = s.error;
+        $("mariadb-manage-rollback").hidden = true;
+        $("mariadb-manage-cleanup").hidden = true;
         showError(s.error);
         return;
       }

@@ -19,6 +19,8 @@ export type RepairTarget = { status: "verified" | "mismatch" | "unverifiable"; d
 type AskOptions = { title: string; kind: "warning"; okLabel: string; cancelLabel: string };
 
 export type FailedExportsOptions = {
+  /** Optional operation-local credentials, displayed beside confirmation. */
+  credentialField?: HTMLElement;
   applyLabel?: string;
   retryLabel?: string;
   /** Unique within the page; prefixes every id. */
@@ -144,6 +146,7 @@ export function renderFailedExports(host: HTMLElement, view: FailedExportsView, 
     host.append(note, row);
   }
 
+  if (options.credentialField) host.appendChild(options.credentialField);
   // Only a repair is confirmed with the folder; the field says so.
   const pathField = el("div", "field");
   const pathId = `${prefix}-export-path`;

@@ -1,5 +1,11 @@
 # Pick-up notes: PHP-only update, Local HTTPS, Local domains
 
+## Pickup 2026-11-14: 1.0.18, component-update pages
+
+The component UX review is implemented: MariaDB and phpMyAdmin now use explicit task pages with stage indicators and installation/version context. Review, confirmation, repair, results and previous-version management replace the accumulating forms. PHP keeps its six-page controller with clearer preparation hierarchy and separate extension/restore/finalize views. Result pages retain extension attention and incomplete-check warnings. Native radios/checkboxes have aligned labels, selected/focus states and field/action spacing; shared failed-export radio rows also improve Automatic mode. Backend update, backup, repair and rollback code is unchanged.
+
+Frontend build, component-specific browser checks, the complete UI browser suite and `git diff --check` passed before the version bump. New coverage checks page isolation, local repair credentials, exclusion review on retry, returning without re-preparing, deliberate previous-version management and form layout at 1100×760 and 900×600. See [the UX review and implementation follow-up](docs/UX-REVIEW-COMPONENT-UPDATES-2026-11-14.md). Release build validation will be recorded after the standard clean-source build. No live XAMPP update or MSI acceptance run has been performed for these changes.
+
 ## Pickup 2026-11-14: 1.0.17, MariaDB-only repair or exclude
 
 MariaDB-only switch failures now list their failed SQL exports and offer the same repair/exclusion controls as Automatic mode. Repairs use the existing server-identity check and require elevation and the typed installation folder. Only recorded corruption can be excluded, with explicit confirmation. Choices are bound to the installation/version/preparation, survive restart, and reset on a fresh preparation. Applying choices leaves the switch for an explicit retry; its backup must cover every remaining database and verify before MariaDB stops. The original MariaDB folder remains the physical rollback copy; exclusions affect SQL coverage only.
