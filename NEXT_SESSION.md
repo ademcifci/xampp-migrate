@@ -4,6 +4,8 @@
 
 Version identifiers are synchronized at 2.0.1 for the reviewed Current stack footer. It includes all 2.0.0 changes plus the shared installed-version display and its refresh/unknown-state handling. Source validation and the short review below passed. The standard clean-source release script will rerun its complete gate and generate the versioned MSI, desktop exe, CLI exe and manifest. VM acceptance remains open; no production stack or services are changed by this release build.
 
+Source committed/pushed as `9799256684b0b96b5f49f7387439e0e6b1308c18`, then built successfully from that clean commit with `scripts/build-gui-release.ps1` without skips (exit 0). The complete gate passed again. `release-hashes.json` records 2.0.1 and that source commit. Independent hash/size checks confirmed all three artifacts in `release` match the manifest and their `target/release` outputs; the CLI reports `xampp-toolbox 2.0.1`. Build log: `.local-work/release-2.0.1-build.log`. This MSI includes Current stack; no install or VM acceptance was performed.
+
 ## Pickup 2026-11-14: Current stack display (unreleased)
 
 The shared footer beside the Toolbox version now includes Current stack: selected installation path and installed XAMPP/PHP/MariaDB/phpMyAdmin versions on every screen. `current_stack` reads only the explicitly selected installation: XAMPP's bundle version from its readme header, PHP/MariaDB executable version resources, and phpMyAdmin package metadata. It never executes version probes, queries databases or infers the bundle version from a component. Unknown values display Not detected; unavailable inventory stays local to the panel. The display distinguishes installed files from running-service versions.
