@@ -58,6 +58,28 @@ try {
     try { Get-BuildProvenance $notRepo | Out-Null } catch { $failed = $true }
     if (-not $failed) { throw 'A folder with no git commit was accepted as a build source' }
     Write-Host 'Build provenance regression passed: commit recorded, dirty tree refused, -AllowDirty explicit.'
+
+    # An Inno compiler failure must not publish an earlier setup executable.
+    $innoOut = Join-Path $fixturePath 'inno-output'
+    New-Item -ItemType Directory -Path $innoOut | Out-Null
+    $payload = Join-Path $fixturePath 'payload.msi'
+    [System.IO.File]::WriteAllText($payload, 'MSI fixture; never installed')
+    $oldSetup = Join-Path $innoOut 'XAMPP-Toolbox-2.0.3-x64-setup.exe'
+    [System.IO.File]::WriteAllText($oldSetup, 'old setup fixture')
+    $compiler = Join-Path $fixturePath 'ISCC.cmd'
+    $innoBuild = Join-Path $PSScriptRoot '..\installer\build-inno-setup.ps1'
+    foreach ($code in @(42, 0)) {
+        [System.IO.File]::WriteAllText($compiler, "@exit /b $code`r`n")
+        $message = ''
+        try { & $innoBuild -MsiPath $payload -Version '2.0.3' -OutDir $innoOut -CompilerPath $compiler }
+        catch { $message = $_.Exception.Message }
+        $expected = if ($code -eq 42) { '*compiler failed with exit code 42*' } else { '*did not produce*' }
+        if ($message -notlike $expected) { throw "Unexpected Inno failure: $message" }
+        if ([System.IO.File]::ReadAllText($oldSetup) -ne 'old setup fixture') { throw 'Failed packaging replaced an existing setup' }
+        if (@(Get-ChildItem -LiteralPath $innoOut -Directory -Filter '.inno-*').Count) { throw 'Inno scratch directory was not cleaned up' }
+    }
+    $global:LASTEXITCODE = 0
+    Write-Host 'Inno regression passed: compiler failures and missing output refuse stale setup files; scratch cleaned up.'
 } finally {
     Set-Location -LiteralPath $originalLocation
     # Resolved target was checked above and belongs solely to this test.

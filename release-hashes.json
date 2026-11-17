@@ -1,23 +1,34 @@
 {
-    "version":  "2.0.3",
-    "commit":  "c5fa5546111d9002e0f35bb8a70a302c9d833c68",
-    "dirty":  false,
-    "generated_utc":  "2026-11-17T08:54:56.7978765Z",
-    "artifacts":  [
-                      {
-                          "name":  "xampp-toolbox-gui-2.0.3.exe",
-                          "sha256":  "9E28A630A908464CA3FFA82B381208B62D191C59B54413D0149DAA91E398C546",
-                          "size_bytes":  19390464
-                      },
-                      {
-                          "name":  "XAMPP Toolbox_2.0.3_x64_en-US.msi",
-                          "sha256":  "2D928CA8BB1EDE24C8FF0AB8034982353217CFE696359EB7DB209EB656D4D43B",
-                          "size_bytes":  7319552
-                      },
-                      {
-                          "name":  "xampp-toolbox-2.0.3.exe",
-                          "sha256":  "5ACD2CD392A2D307627F0CA5D5B628658AAAD8C1E2E55358869F5B98598895D8",
-                          "size_bytes":  9766400
-                      }
-                  ]
+  "version": "2.0.3",
+  "commit": "c5fa5546111d9002e0f35bb8a70a302c9d833c68",
+  "dirty": false,
+  "generated_utc": "2026-11-17T08:54:56.7978765Z",
+  "artifacts": [
+    {
+      "name": "xampp-toolbox-gui-2.0.3.exe",
+      "sha256": "9E28A630A908464CA3FFA82B381208B62D191C59B54413D0149DAA91E398C546",
+      "size_bytes": 19390464
+    },
+    {
+      "name": "XAMPP Toolbox_2.0.3_x64_en-US.msi",
+      "sha256": "2D928CA8BB1EDE24C8FF0AB8034982353217CFE696359EB7DB209EB656D4D43B",
+      "size_bytes": 7319552
+    },
+    {
+      "name": "xampp-toolbox-2.0.3.exe",
+      "sha256": "5ACD2CD392A2D307627F0CA5D5B628658AAAD8C1E2E55358869F5B98598895D8",
+      "size_bytes": 9766400
+    },
+    {
+      "name": "XAMPP-Toolbox-2.0.3-x64-setup.exe",
+      "sha256": "B4DB9A9A06E378DB10DB566763205EE24E4C6755C40BA23A496557703FFEB174",
+      "size_bytes": 9145595,
+      "embedded_msi_sha256": "2D928CA8BB1EDE24C8FF0AB8034982353217CFE696359EB7DB209EB656D4D43B",
+      "packaged_utc": "2026-11-17T09:22:22.112445+00:00",
+      "packaging_recipe_sha256": {
+        "installer/xampp-toolbox.iss": "B21DD430E25914BAE74B3C9E532BF3F0BC3FC92EDA74DE07A2374C4B738FF086",
+        "installer/build-inno-setup.ps1": "0AC05DA7CDA161DDCE02FF02D2D2027C6CB3C1D57F01BAACAA31F9D51F9B708D"
+      }
+    }
+  ]
 }

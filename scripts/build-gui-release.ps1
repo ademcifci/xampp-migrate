@@ -1,8 +1,5 @@
-# Build GUI + the MSI installer into the repo's target\ and copy to release\.
-# The NSIS setup exe is no longer built (tauri.conf.json bundles "msi" only):
-# Windows Defender quarantined a correct, hash-matched one as
-# Behavior:Win32/DefenseEvasion.A!ml, and no other exe installer format is
-# available from Tauri. See README "Antivirus false positives".
+# Build GUI + MSI into target\, then wrap that MSI with Inno Setup.
+# The NSIS installer remains disabled. See README "Antivirus false positives".
 # Runs the full test gate (scripts/check.ps1 -IncludeUiSmoke) before building.
 # Writes release-hashes.json at the repo root (tracked in git; release\ is not).
 #
@@ -44,6 +41,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "tauri build failed with exit code $LASTEXITCODE" }
 
     powershell.exe -NoProfile -File (Join-Path $root "installer\build-release.ps1") -OutDir $OutDir
+    if ($LASTEXITCODE -ne 0) { throw "CLI build failed with exit code $LASTEXITCODE" }
 
     $rel = Join-Path $target "release"
     $ver = (Get-Content (Join-Path $root "package.json") -Raw | ConvertFrom-Json).version
@@ -73,10 +71,14 @@ try {
     }
     Copy-Item -LiteralPath $msi.FullName -Destination $OutDir -Force
 
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root "installer\build-inno-setup.ps1") -MsiPath $msi.FullName -Version $ver -OutDir $OutDir
+    if ($LASTEXITCODE -ne 0) { throw "Inno Setup packaging failed with exit code $LASTEXITCODE" }
+
     $artifactNames = @(
         "xampp-toolbox-gui-$ver.exe",
         $msi.Name,
-        "xampp-toolbox-$ver.exe"
+        "xampp-toolbox-$ver.exe",
+        "XAMPP-Toolbox-$ver-x64-setup.exe"
     )
     $artifacts = [System.Collections.Generic.List[object]]::new()
     Write-Host ""
