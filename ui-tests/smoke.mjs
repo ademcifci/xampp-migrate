@@ -1109,7 +1109,9 @@ async function autopilotMock(cmd, args, state) {
       return { repaired: names("repair"), still_broken: [], excluded: names("exclude") };
     }
     case "autopilot_carry_plan":
-      return state.carry ?? null;
+      if (state.carryDelay) await new Promise((resolve) => setTimeout(resolve, state.carryDelay));
+      if (state.carryError) throw state.carryError;
+      return state.carry === undefined ? { items: [], unsettled: 0 } : state.carry;
     case "autopilot_carry_apply": {
       state.carryArgs = args;
       const choices = args.choices;
@@ -1521,8 +1523,9 @@ const carryItems = [
 async function testCarryDecisions(browser) {
   console.log("Automatic upgrade: decide what the new install would drop");
   const page = await openAutopilotPage(browser, { ...readyRun, elevated: true, carry: { items: carryItems, unsettled: carryItems.length } });
-  await page.click("#ap-confirm-back");
   await page.waitForTimeout(400);
+  check("reopening a prepared run goes straight to its pending review", (await apTitle(page)) === "Test results");
+  check("no upgrade was attempted before deciding", !(await mockState(page)).upgradeArgs);
   check("the results page lists the items to decide", (await page.locator("#ap-carry fieldset").count()) === 4);
   check("items are grouped by what they are", (await page.locator("#ap-carry summary").allTextContents()).some((t) => t.startsWith("Sites and Apache settings (1)")));
   check("Next waits for the decisions", await page.isDisabled("#ap-to-confirm"));
@@ -1545,6 +1548,9 @@ async function testCarryDecisions(browser) {
   check("Next opens once everything is decided", await page.isEnabled("#ap-to-confirm"));
   check("the hint is gone", (await page.textContent("#ap-carry-hint")) === "");
   check("the applied state is shown", (await page.textContent("#ap-carry-status")).includes("Your choices are applied"));
+  await page.click("#ap-to-confirm");
+  await page.locator("#ap-upgrade:enabled").waitFor();
+  check("applying the decisions allows confirmation", (await apTitle(page)) === "Ready to upgrade");
   await page.close();
 }
 
@@ -1556,7 +1562,6 @@ async function testCarryRebuildForOlderPreview(browser, changedInstall = false) 
     carry: { items: changedInstall ? carryItems : [], unsettled: changedInstall ? 4 : 0, needs_rebuild: true },
     carryAfterRebuild: carryItems,
   });
-  await page.click("#ap-confirm-back");
   await page.waitForTimeout(400);
   check("the page explains the list is missing", (await page.textContent("#ap-carry")).includes("earlier version"));
   if (changedInstall) check("changes since preparation are explained", (await page.textContent("#ap-carry")).includes("current install changed"));
@@ -1580,13 +1585,37 @@ async function testCarryRestartForOutdatedStage(browser) {
     elevated: true,
     carry: { items: [], unsettled: 0, needs_rebuild: false, needs_restart: true },
   });
-  await page.click("#ap-confirm-back");
   await page.waitForTimeout(400);
   check("the page says the preparation can't be continued", (await page.textContent("#ap-carry")).includes("can't be continued"));
   check("no rebuild is offered", await page.locator("#ap-carry-rebuild").count() === 0);
   check("Start over is offered", await page.isVisible("#ap-carry-restart"));
   check("Next stays closed", await page.isDisabled("#ap-to-confirm"));
   await page.close();
+}
+
+async function testCarryLoadingAndFailure(browser) {
+  console.log("Automatic upgrade: review must load before continuing");
+  const page = await openAutopilotPage(browser, { ...readyRun, elevated: true });
+  await page.evaluate(() => { window.__mockState.carryDelay = 1200; });
+  await page.click("#ap-confirm-back");
+  check("Next stays disabled while the review loads", await page.isDisabled("#ap-to-confirm"));
+  await page.locator("#ap-to-confirm:enabled").waitFor();
+  await page.evaluate((items) => { window.__mockState.carry = { items, unsettled: 4 }; }, carryItems);
+  await page.click("#ap-to-confirm");
+  check("Upgrade stays disabled while checking the review", await page.isDisabled("#ap-upgrade"));
+  await page.locator("#ap-carry fieldset").first().waitFor();
+  check("new decisions discovered at confirmation return to review", (await apTitle(page)) === "Test results");
+  check("checking the review never starts an upgrade", !(await mockState(page)).upgradeArgs);
+  await page.close();
+
+  for (const state of [{ carry: null }, { carryError: "review unavailable" }]) {
+    const failed = await openAutopilotPage(browser, { ...readyRun, elevated: true, ...state });
+    if (await failed.isVisible("#ap-confirm-back")) await failed.click("#ap-confirm-back");
+    await failed.waitForTimeout(200);
+    check("a missing or failed review keeps Next disabled", await failed.isDisabled("#ap-to-confirm"));
+    check("the review failure explains how to retry", (await failed.textContent("#ap-carry-hint")).includes("try again"));
+    await failed.close();
+  }
 }
 
 async function testUpgradeConfirmation(browser) {
@@ -4436,6 +4465,16 @@ async function main() {
         await testLocalConfigurationRecovery(browser);
       } else if (process.env.XM_TEST_SCENARIO === "local-recovery") {
         await testLocalConfigurationRecovery(browser);
+      } else if (process.env.XM_TEST_SCENARIO === "carry-review") {
+        await testCarryDecisions(browser);
+        await testCarryRebuildForOlderPreview(browser);
+        await testCarryRebuildForOlderPreview(browser, true);
+        await testCarryRestartForOutdatedStage(browser);
+        await testCarryLoadingAndFailure(browser);
+        await testUpgradeConfirmation(browser);
+        await testUpgradeRun(browser);
+        await testUpgradeRehearsal(browser);
+        await testUpgradeFailures(browser);
       } else {
       await testPersistentDiagnostics(browser);
       await testCurrentStackFooter(browser);
@@ -4466,6 +4505,7 @@ async function main() {
       await testCarryRebuildForOlderPreview(browser);
       await testCarryRebuildForOlderPreview(browser, true);
       await testCarryRestartForOutdatedStage(browser);
+      await testCarryLoadingAndFailure(browser);
       await testUpgradeConfirmation(browser);
       await testUpgradeRun(browser);
       await testUpgradeRehearsal(browser);

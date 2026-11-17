@@ -141,9 +141,12 @@ pub fn downgrade_blocker(current_root: &Path, staged_root: &Path) -> Option<Stri
 pub fn downgrade_message(installed: &MariaDbVersion, staged: &MariaDbVersion) -> Option<String> {
     (staged < installed).then(|| {
         format!(
-            "This install runs MariaDB {installed}, but the staged XAMPP includes MariaDB {staged}. The full \
-             upgrade copies your data folder, and the older server can't open data a newer MariaDB has \
-             upgraded. Don't run the full upgrade on this install."
+            "Full XAMPP upgrade blocked: your installed MariaDB {installed} is newer than the MariaDB \
+             {staged} included in this XAMPP package. The full upgrade would replace your database \
+             server with that older version, which can't safely use your upgraded database files. \
+             The full upgrade doesn't automatically keep your separately updated MariaDB. \
+             Return to the main menu and choose 'Update part of XAMPP' to update PHP, MariaDB or \
+             phpMyAdmin individually. Each component update keeps the other components as they are."
         )
     })
 }
@@ -230,9 +233,11 @@ mod tests {
 
     #[test]
     fn only_an_older_staged_server_blocks() {
-        assert!(downgrade_message(&v("11.8.9"), &v("10.4.32"))
-            .unwrap()
-            .contains("Don't run the full upgrade"));
+        let message = downgrade_message(&v("11.8.9"), &v("10.4.32")).unwrap();
+        assert!(message.contains("Full XAMPP upgrade blocked"));
+        assert!(message.contains("installed MariaDB 11.8.9"));
+        assert!(message.contains("MariaDB 10.4.32 included in this XAMPP package"));
+        assert!(message.contains("Update part of XAMPP"));
         assert!(downgrade_message(&v("10.4.33"), &v("10.4.32")).is_some());
         assert!(downgrade_message(&v("10.4.32"), &v("10.4.32")).is_none());
         assert!(downgrade_message(&v("10.4.11"), &v("10.4.32")).is_none());

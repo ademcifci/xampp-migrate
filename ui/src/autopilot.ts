@@ -1022,6 +1022,8 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     const host = $("ap-carry");
     const hint = $("ap-carry-hint");
     const next = button("ap-to-confirm");
+    next.disabled = true;
+    hint.textContent = "Checking the settings and files to review…";
     let view: CarryView | null = null;
     try {
       view = await invoke<CarryView | null>("autopilot_carry_plan");
@@ -1032,8 +1034,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
       host.appendChild(p);
     }
     if (!view || !Array.isArray(view.items)) {
-      // The upgrade itself still refuses what nobody has decided, with its own message.
-      hint.textContent = "";
+      hint.textContent = "The review couldn't be loaded. Return to this page to try again before upgrading.";
       return;
     }
     const apply = async (choices: Record<string, CarryChoice>, label: string) => {
@@ -1299,6 +1300,17 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
   }
 
   async function renderConfirm() {
+    // Reopening a prepared run (including an elevated relaunch) enters here
+    // directly. Check the saved review before offering the upgrade form.
+    button("ap-upgrade").disabled = true;
+    $("ap-authorize").hidden = true;
+    $("ap-admin-needed").hidden = true;
+    const carry = await invoke<CarryView | null>("autopilot_carry_plan");
+    if (page !== "confirm") return;
+    if (!carry || !Array.isArray(carry.items) || carry.needs_restart || carry.needs_rebuild || carry.unsettled > 0) {
+      showPage("results");
+      return;
+    }
     await loadCutoverTitles();
     const i = current();
     const dl = $("ap-confirm-summary");
@@ -1318,6 +1330,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     $("ap-confirm-path-expected").textContent = i.production_root;
     field("ap-upgrade-password").value = dbPassword;
     await showAdminOrForm("ap-admin-needed", "ap-authorize");
+    button("ap-upgrade").disabled = false;
     void refreshConfirmExtensions();
   }
 
