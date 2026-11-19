@@ -18,6 +18,10 @@ pub struct Site {
     /// Optional old URL prefixes, each mapped only to this site's own folder.
     #[serde(default)]
     pub path_prefixes: Vec<String>,
+    /// Let other devices on the network open this site. Off by default: the
+    /// site is then served to this computer only.
+    #[serde(default)]
+    pub lan: bool,
     pub added_at: chrono::DateTime<chrono::Utc>,
 }
 
@@ -46,30 +50,28 @@ pub fn apache_quoted_path(path: &str) -> Result<String> {
     Ok(path.to_string())
 }
 
-/// `local_only`: a folder outside htdocs. Stock XAMPP listens on every
-/// interface, so such a folder is only served to this computer.
-fn directory_block(folder: &str, local_only: bool) -> Result<String> {
+/// A managed site is served to this computer only (`Require local`) unless
+/// the operator turned on LAN access for it: the vhosts bind every
+/// interface, so LAN peers must not reach a site by default.
+/// No `Indexes`/`ExecCGI`/`Includes`; `AllowOverride All` stays for `.htaccess`.
+fn directory_block(folder: &str, lan: bool) -> Result<String> {
     let folder = apache_quoted_path(folder)?;
-    let require = if local_only {
-        "Require local"
-    } else {
-        "Require all granted"
-    };
+    let require = if lan { "Require all granted" } else { "Require local" };
     Ok(format!(
-        "    <Directory \"{folder}\">\n        Options Indexes FollowSymLinks Includes ExecCGI\n        \
-         AllowOverride All\n        {require}\n    </Directory>\n"
+        "    <Directory \"{folder}\">
+        Options FollowSymLinks
+        AllowOverride All
+        {require}
+    </Directory>
+"
     ))
-}
-
-fn under(folder: &std::path::Path, htdocs: &std::path::Path) -> bool {
-    crate::services::path_is_strictly_under_root(folder, htdocs).unwrap_or(false)
 }
 
 /// The whole sites file. `default_htdocs`: when Apache has no other
 /// virtual host on the HTTP port, the first one listed becomes the default
 /// for every name, so `localhost` (serving `htdocs`) goes first to keep
-/// `http://localhost/` as it was. Sites outside `htdocs` are served to this
-/// computer only.
+/// `http://localhost/` as it was. Every site is served to this
+/// computer only unless its `lan` option is on.
 pub fn sites_conf(
     sites: &[Site],
     ports: &Ports,
@@ -101,7 +103,7 @@ pub fn sites_conf(
                 )
             })
             .collect();
-        let dir = directory_block(&folder, !under(&site.folder, htdocs))?;
+        let dir = directory_block(&folder, site.lan)?;
         out.push_str(&format!(
             "<VirtualHost *:{}>\n    ServerName {}\n    DocumentRoot \"{folder}\"\n{aliases}{dir}</VirtualHost>\n",
             ports.http,
@@ -190,6 +192,7 @@ mod tests {
             )),
             https,
             path_prefixes: Vec::new(),
+            lan: false,
             added_at: chrono::Utc::now(),
         }
     }
@@ -267,7 +270,11 @@ mod tests {
                 .count(),
             1
         );
-        assert_eq!(text.matches("Require all granted").count(), 3);
+        assert_eq!(text.matches("Require all granted").count(), 0);
+        assert_eq!(text.matches("Require local").count(), 3);
+        assert!(
+            !text.contains("Indexes") && !text.contains("ExecCGI") && !text.contains("Includes")
+        );
         let no_default = sites_conf(
             &[site("a.test", false)],
             &Ports {
@@ -284,7 +291,7 @@ mod tests {
     }
 
     #[test]
-    fn a_folder_outside_htdocs_is_served_to_this_computer_only() {
+    fn every_managed_folder_is_served_to_this_computer_only() {
         let mut outside = site("tools.test", false);
         outside.folder = PathBuf::from(r"D:\xampp\projects\tools");
         let ports = Ports {
@@ -306,7 +313,47 @@ mod tests {
         );
         let shop = &text[text.find("ServerName shop.test").unwrap()
             ..text.find("ServerName tools.test").unwrap()];
-        assert!(shop.contains("Require all granted"), "{text}");
+        assert!(
+            shop.contains("Require local") && !shop.contains("Require all granted"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn only_a_site_with_lan_access_turned_on_is_open_to_the_network() {
+        let mut open = site("open.test", true);
+        open.lan = true;
+        let ports = Ports {
+            http: 80,
+            https: Some(443),
+        };
+        let cert = CertFiles {
+            crt: "cert.pem".into(),
+            key: "key.pem".into(),
+        };
+        let text = sites_conf(
+            &[open, site("closed.test", true)],
+            &ports,
+            Some(&cert),
+            Path::new(r"D:\xampp\htdocs"),
+            false,
+        )
+        .unwrap();
+        let split = text.find("ServerName closed.test").unwrap();
+        let (open_part, closed_part) = text.split_at(split);
+        // Both the HTTP and the HTTPS virtual host of each site follow its setting.
+        assert_eq!(open_part.matches("Require all granted").count(), 2, "{text}");
+        assert_eq!(open_part.matches("Require local").count(), 0, "{text}");
+        assert_eq!(closed_part.matches("Require local").count(), 2, "{text}");
+        assert_eq!(closed_part.matches("Require all granted").count(), 0, "{text}");
+    }
+
+    #[test]
+    fn a_site_saved_before_the_lan_option_loads_as_this_computer_only() {
+        let old = r#"{"domain":"a.test","folder":"D:\\xampp\\htdocs\\a","https":false,
+            "added_at":"2026-01-01T00:00:00Z"}"#;
+        let site: Site = serde_json::from_str(old).unwrap();
+        assert!(!site.lan);
     }
 
     #[test]

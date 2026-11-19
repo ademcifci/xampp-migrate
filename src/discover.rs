@@ -1,4 +1,3 @@
-use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -147,7 +146,7 @@ fn run_version_cmd(exe: &Path) -> String {
             }
             cmd.arg("-v");
         }
-        cmd.output()
+        crate::platform::output_with_timeout(&mut cmd, crate::platform::PROBE_TIMEOUT)
     });
     match output {
         Ok(out) => {
@@ -171,11 +170,10 @@ fn run_version_cmd(exe: &Path) -> String {
 }
 
 fn list_xampp_services(root: &Path) -> Vec<ServiceInfo> {
-    let needle = root.to_string_lossy().to_lowercase();
     list_services_via_sc()
         .unwrap_or_default()
         .into_iter()
-        .filter(|s| s.image_path.to_lowercase().contains(&needle))
+        .filter(|s| crate::services::service_runs_from(s, root))
         .collect()
 }
 
@@ -198,10 +196,12 @@ pub fn list_services_via_sc() -> std::io::Result<Vec<ServiceInfo>> {
 }
 
 fn list_services_via_cim() -> std::io::Result<Vec<ServiceInfo>> {
-    let output = crate::platform::powershell(
-        "Get-CimInstance Win32_Service | Select-Object Name,State,PathName | ConvertTo-Json -Compress",
-    )
-    .output()?;
+    let output = crate::platform::output_with_timeout(
+        &mut crate::platform::powershell(
+            "Get-CimInstance Win32_Service | Select-Object Name,State,PathName | ConvertTo-Json -Compress",
+        ),
+        crate::platform::PROBE_TIMEOUT,
+    )?;
     if !output.status.success() {
         return Err(std::io::Error::other(
             "powershell Get-CimInstance Win32_Service failed",
@@ -395,12 +395,19 @@ fn list_services_via_scm() -> std::io::Result<Vec<ServiceInfo>> {
 }
 
 fn xampp_root_from_image_path(image_path: &str) -> Option<PathBuf> {
-    let lower = image_path.to_lowercase();
-    if !lower.contains("xampp") {
-        return None;
-    }
-    let re = Regex::new(r"(?i)([a-z]:\\[^\\]+\\xampp)").ok()?;
-    re.find(image_path).map(|m| PathBuf::from(m.as_str()))
+    // ASCII lowercasing keeps byte offsets valid for slicing the original.
+    let lower = image_path.to_ascii_lowercase();
+    ["\\apache\\bin\\httpd.exe", "\\mysql\\bin\\mysqld.exe", "\\mysql\\bin\\mariadbd.exe"]
+        .iter()
+        .filter_map(|suffix| lower.find(suffix))
+        .min()
+        .and_then(|i| {
+            let root = image_path[..i].trim().trim_start_matches('"');
+            // A drive letter or UNC share, then at least one folder.
+            let b = root.as_bytes();
+            let rooted = (b.len() > 3 && b[1] == b':' && b[2] == b'\\') || root.starts_with("\\\\");
+            rooted.then(|| PathBuf::from(root))
+        })
 }
 
 /// Lists user databases via local mysql client. Requires reachable server and credentials.
@@ -465,6 +472,7 @@ fn list_server_databases_with_password(root: &Path, password: Option<&str>) -> R
     let mut cmd = crate::platform::command(&mysql);
     let _client_defaults = crate::production_endpoints::configure_client(&mut cmd, root, password)?;
     cmd.args([
+        "--connect-timeout=10",
         "-N",
         "-B",
         // Names come back as UTF-8, not in the console's code page.
@@ -473,8 +481,7 @@ fn list_server_databases_with_password(root: &Path, password: Option<&str>) -> R
         "SHOW DATABASES;",
     ]);
 
-    let output = cmd
-        .output()
+    let output = crate::platform::output_with_timeout(&mut cmd, crate::platform::PROBE_TIMEOUT)
         .map_err(|e| MigrateError::ToolMissing(e.to_string()))?;
     if !output.status.success() {
         let stdout = String::from_utf8_lossy(&output.stdout);
@@ -617,6 +624,45 @@ pub fn wp_site_root_relative(htdocs: &Path, top_folder: &str) -> Option<PathBuf>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Audit L12: the root is derived from the program path at any depth.
+    #[test]
+    fn root_is_derived_from_a_service_path_at_any_depth() {
+        let root = |p: &str| xampp_root_from_image_path(p);
+        assert_eq!(
+            root(r#""C:\xampp\apache\bin\httpd.exe" -k runservice"#),
+            Some(PathBuf::from(r"C:\xampp"))
+        );
+        assert_eq!(
+            root(r#""D:\Dev\Tools\My Stack\mysql\bin\mysqld.exe" --defaults-file=x"#),
+            Some(PathBuf::from(r"D:\Dev\Tools\My Stack"))
+        );
+        assert_eq!(
+            root(r"D:\a\b\c\d\apache\bin\HTTPD.EXE -k runservice"),
+            Some(PathBuf::from(r"D:\a\b\c\d"))
+        );
+        assert_eq!(root(r"C:\Windows\System32\svchost.exe -k x"), None);
+        assert_eq!(root(r"\apache\bin\httpd.exe"), None);
+    }
+
+    /// Audit L11: a sibling folder sharing the root's prefix is not part of it.
+    #[test]
+    fn service_listing_ignores_sibling_folders() {
+        let svc = |p: &str| ServiceInfo {
+            name: "s".into(),
+            state: "Running".into(),
+            image_path: p.into(),
+        };
+        let root = Path::new(r"C:\xampp");
+        assert!(crate::services::service_runs_from(
+            &svc(r#""C:\xampp\mysql\bin\mysqld.exe" --x"#),
+            root
+        ));
+        assert!(!crate::services::service_runs_from(
+            &svc(r#""C:\xampp-old\mysql\bin\mysqld.exe" --x"#),
+            root
+        ));
+    }
 
     /// Audit 2026-11-06: an empty or partial listing must not become a
     /// "complete" backup holding no database data.

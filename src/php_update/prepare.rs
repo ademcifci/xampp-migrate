@@ -611,7 +611,11 @@ fn fill_missing(from: &Path, to: &Path) -> Result<usize> {
         if entry.file_type().is_dir() {
             std::fs::create_dir_all(&dest)?;
         } else if !dest.exists() {
-            std::fs::copy(entry.path(), &dest)?;
+            crate::component_swap::copy_with_retry(
+                entry.path(),
+                &dest,
+                crate::component_swap::FILE_LOCK_TIMEOUT,
+            )?;
             added += 1;
         }
     }
@@ -629,7 +633,7 @@ pub(crate) fn copy_tree(from: &Path, to: &Path) -> Result<()> {
         )));
     }
     if meta.is_file() {
-        std::fs::copy(from, to)?;
+        crate::component_swap::copy_with_retry(from, to, crate::component_swap::FILE_LOCK_TIMEOUT)?;
         return Ok(());
     }
     for entry in walkdir::WalkDir::new(from) {
@@ -652,7 +656,11 @@ pub(crate) fn copy_tree(from: &Path, to: &Path) -> Result<()> {
             if let Some(parent) = dest.parent() {
                 std::fs::create_dir_all(parent)?;
             }
-            std::fs::copy(entry.path(), &dest)?;
+            crate::component_swap::copy_with_retry(
+                entry.path(),
+                &dest,
+                crate::component_swap::FILE_LOCK_TIMEOUT,
+            )?;
         }
     }
     Ok(())

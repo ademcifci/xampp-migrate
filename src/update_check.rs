@@ -91,9 +91,9 @@ pub fn check(current: &str) -> Result<UpdateCheck> {
     }
     compare(
         current,
-        &response
-            .bytes()
-            .map_err(|e| MigrateError::Other(e.to_string()))?,
+        crate::safety_io::read_text_limited(response, crate::safety_io::MAX_METADATA_BYTES)
+            .map_err(|e| MigrateError::Other(e.to_string()))?
+            .as_bytes(),
     )
 }
 

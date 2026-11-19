@@ -27,7 +27,7 @@ use xampp_toolbox::plan::MigrationPlan;
 use xampp_toolbox::prepare::{run_prepare, PrepareOptions};
 use xampp_toolbox::rehearse::{run_rehearsal, RehearseOptions};
 use xampp_toolbox::release::load_known_releases;
-use xampp_toolbox::release_discovery::{fetch_available_versions, pin_version};
+use xampp_toolbox::release_discovery::{fetch_available_versions, pin_version_expecting};
 use xampp_toolbox::stage::{run_stage, staged_xampp_root, StageOptions};
 use xampp_toolbox::test_db::{
     import_backup_sql, init_test_database, start_test_database, stop_test_database,
@@ -223,6 +223,10 @@ enum SitesCommands {
         folder: PathBuf,
         #[arg(long)]
         https: bool,
+        /// Let other devices on the network open this site too (default:
+        /// this computer only)
+        #[arg(long)]
+        lan: bool,
         /// With --https, when Local HTTPS hasn't made a certificate yet:
         /// trust it for every account (administrator)
         #[arg(long)]
@@ -725,6 +729,10 @@ enum ReleaseCommands {
         /// (pin trusts the locally computed SHA256 only).
         #[arg(long)]
         without_feed_md5: bool,
+        /// A SHA-256 you obtained independently of SourceForge. The pin is
+        /// refused unless the download matches it.
+        #[arg(long)]
+        expected_sha256: Option<String>,
     },
 }
 
@@ -2453,10 +2461,18 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                 version,
                 approve,
                 without_feed_md5,
+                expected_sha256,
             } => {
-                let report = pin_version(&work_root, &version, approve, without_feed_md5)?;
+                let report = pin_version_expecting(
+                    &work_root,
+                    &version,
+                    approve,
+                    without_feed_md5,
+                    expected_sha256.as_deref(),
+                )?;
                 println!("Archive: {}", report.archive_path.display());
                 println!("SHA256:  {}", report.sha256);
+                println!("Trust:   {}", report.trust_note);
                 println!(
                     "SourceForge MD5 cross-check: {}",
                     if report.sourceforge_md5_matched {
@@ -2969,6 +2985,7 @@ fn run_sites(
             domain,
             folder,
             https,
+            lan,
             all_users,
             no_trust,
             hosts_file,
@@ -2989,6 +3006,7 @@ fn run_sites(
                 domain,
                 folder,
                 https,
+                lan,
                 scope: if all_users {
                     TrustScope::AllUsers
                 } else {

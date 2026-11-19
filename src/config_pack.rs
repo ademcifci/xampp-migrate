@@ -78,7 +78,7 @@ pub fn build_config_package(opts: ConfigPackageOptions) -> Result<ConfigPackageR
         if !src.is_file() {
             continue;
         }
-        let text = std::fs::read_to_string(&src).map_err(MigrateError::from)?;
+        let (text, enc) = crate::error::read_text_file(&src)?;
         if *rel == crate::isolate::PHPMYADMIN_CONFIG
             && text.contains(crate::isolate::PHPMYADMIN_ISOLATED_NOTE)
         {
@@ -94,7 +94,8 @@ pub fn build_config_package(opts: ConfigPackageOptions) -> Result<ConfigPackageR
         if let Some(parent) = dest.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        std::fs::write(&dest, adjusted)?;
+        std::fs::write(&dest, enc.encode(&adjusted)?)
+            .map_err(|e| MigrateError::io_at(&dest, &e))?;
         files_written.push(rel.replace('\\', "/"));
 
         // phpMyAdmin's config.inc.php legitimately may contain no absolute
@@ -173,11 +174,17 @@ fn adjust_ini_extensions(text: &str, rel: &str, target: &str) -> String {
         return text.to_string();
     }
     let ext_dir = format!("{}/php/ext", target.trim_end_matches('/'));
-    let mut lines: Vec<String> = text.lines().map(String::from).collect();
+    // Keep the file's own line endings, trailing newline and BOM.
+    let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let (bom, body) = match text.strip_prefix('\u{feff}') {
+        Some(rest) => ("\u{feff}", rest),
+        None => ("", text),
+    };
+    let had_trailing_newline = body.ends_with('\n');
+    let mut lines: Vec<String> = body.lines().map(String::from).collect();
     let mut saw_extension_dir = false;
     for line in &mut lines {
-        let t = line.trim();
-        if t.starts_with("extension_dir") {
+        if line.trim().starts_with("extension_dir") {
             *line = format!("extension_dir = \"{}\"", ext_dir);
             saw_extension_dir = true;
         }
@@ -185,7 +192,11 @@ fn adjust_ini_extensions(text: &str, rel: &str, target: &str) -> String {
     if !saw_extension_dir {
         lines.push(format!("extension_dir = \"{}\"", ext_dir));
     }
-    lines.join("\r\n")
+    let mut out = format!("{bom}{}", lines.join(eol));
+    if had_trailing_newline || !saw_extension_dir {
+        out.push_str(eol);
+    }
+    out
 }
 
 #[cfg(test)]
@@ -253,6 +264,43 @@ mod tests {
     // `.replace("port=3307", "port=3306")` matches neither.
     const ISOLATED_MY_INI: &str =
         "[client]\r\nport            = 3307\r\n[mysqld]\r\nport= 3307\r\n";
+
+    #[test]
+    fn extension_dir_edit_keeps_line_endings_newline_and_bom() {
+        let ini = "php\\php.ini";
+        let crlf = adjust_ini_extensions("\u{feff}extension_dir=\"x\"\r\na=1\r\n", ini, "C:/xampp");
+        assert_eq!(crlf, "\u{feff}extension_dir = \"C:/xampp/php/ext\"\r\na=1\r\n");
+        let lf = adjust_ini_extensions("a=1\nextension_dir=\"x\"", ini, "C:/xampp");
+        assert_eq!(lf, "a=1\nextension_dir = \"C:/xampp/php/ext\"");
+        let added = adjust_ini_extensions("a=1\n", ini, "C:/xampp");
+        assert_eq!(added, "a=1\nextension_dir = \"C:/xampp/php/ext\"\n");
+    }
+
+    #[test]
+    fn an_ansi_php_ini_is_packaged_with_its_bytes_intact() {
+        let base = std::env::temp_dir().join(format!(
+            "config-pack-ansi-{:016x}",
+            rand::random::<u64>()
+        ));
+        let work = base.join("work");
+        let staged = crate::stage::staged_xampp_root(&work, "8.2.12");
+        std::fs::create_dir_all(staged.join("php")).unwrap();
+        // 0xE9 is "e acute" in Windows-1252 and invalid UTF-8.
+        std::fs::write(
+            staged.join("php/php.ini"),
+            b"; caf\xE9\r\nextension_dir=\"C:/xampp/php/ext\"\r\n",
+        )
+        .unwrap();
+        let report = build_config_package(ConfigPackageOptions {
+            work_root: work,
+            staged_version: "8.2.12".into(),
+            target_xampp_root: base.join("xampp").display().to_string(),
+        })
+        .unwrap();
+        let bytes = std::fs::read(report.package_dir.join("php\\php.ini")).unwrap();
+        assert!(bytes.starts_with(b"; caf\xE9\r\n"), "{bytes:?}");
+        std::fs::remove_dir_all(base).unwrap();
+    }
 
     #[test]
     fn reverts_test_port_regardless_of_surrounding_whitespace() {

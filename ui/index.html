@@ -629,6 +629,11 @@
                 <label for="sites-https">Also over HTTPS</label>
               </div>
               <p id="sites-https-hint" class="field-hint checkbox-hint"></p>
+              <div class="checkbox-row">
+                <input id="sites-lan" type="checkbox" aria-describedby="sites-lan-hint" />
+                <label for="sites-lan">Let other devices on my network open this site</label>
+              </div>
+              <p id="sites-lan-hint" class="field-hint checkbox-hint">Off by default: the site opens only on this computer. Turn it on to reach it from a phone or another PC by this computer's address. Anyone on the same network can then open it, so use it only on a network you trust.</p>
               <fieldset class="option-group" id="sites-path-options">
                 <legend>Compatibility paths (optional)</legend>
                 <p class="field-hint">Keep the homepage at the domain root. Map an old URL prefix to this same site folder so existing asset requests can work. Links containing that prefix still show it in the browser; application base URLs and redirects may need separate changes. Website files are not edited.</p>

@@ -461,11 +461,13 @@ fn ensure_backup(
         .unwrap_or_default();
     if let Some(decisions) = &decisions {
         if reusable_backup_with_exclusions(&decisions.backup_dir, root, &expected, &excluded) {
+            report_backup_reuse(&decisions.backup_dir);
             return Ok(decisions.backup_dir.clone());
         }
     }
     if let Some(latest) = super::inventory::latest_backup(work) {
         if reusable_backup_with_exclusions(&latest.path, root, &expected, &excluded) {
+            report_backup_reuse(&latest.path);
             return Ok(latest.path);
         }
     }
@@ -518,6 +520,21 @@ fn ensure_backup(
         )));
     }
     Ok(backup_dir)
+}
+
+/// A reused backup can be up to `BACKUP_MAX_AGE` older than the switch, so
+/// writes since then are not in it: say how old it is.
+fn backup_reuse_message(age: chrono::Duration) -> String {
+    format!(
+        "Reusing the SQL backup taken {} minutes ago; changes made to the databases since then are not in it",
+        age.num_minutes().max(0)
+    )
+}
+
+fn report_backup_reuse(path: &Path) {
+    if let Ok(manifest) = BackupManifest::load(path) {
+        crate::jobs::report_progress(&backup_reuse_message(Utc::now() - manifest.created_at));
+    }
 }
 
 #[cfg(test)]
@@ -751,7 +768,7 @@ pub fn run_switch(opts: SwitchOptions) -> Result<SwitchReport> {
             crate::platform::command(root.join("mysql").join("bin").join("mariadb-upgrade.exe"));
         let _defaults =
             crate::production_endpoints::configure_client(&mut upgrade, &root, opts.root_password)?;
-        prepare::run(&mut upgrade)
+        prepare::run_with_timeout(&mut upgrade, prepare::UPGRADE_TIMEOUT)
             .map_err(|e| MigrateError::GateBlocked(format!("mariadb-upgrade failed: {e}")))?;
         task(7, "Restarting MariaDB after the upgrade");
         control.stop()?;
@@ -928,6 +945,9 @@ fn verify_rollback_source(
     journal: &SwitchJournal,
     version_of: &dyn Fn(&Path) -> Option<String>,
 ) -> Result<()> {
+    // A finalize that crashed after setting the folder aside but before
+    // archiving the journal: put it back under its own name first.
+    component_swap::restore_set_aside(&journal.previous_dir)?;
     let source = if journal.previous_dir.exists() {
         journal.previous_dir.clone()
     } else {
@@ -1187,7 +1207,7 @@ fn dump_to(root: &Path, password: Option<&str>, selection: &[String], file: &Pat
         ])
         .arg(format!("--result-file={}", file.display()))
         .args(selection);
-    prepare::run(&mut command)?;
+    prepare::run_with_timeout(&mut command, prepare::DUMP_TIMEOUT)?;
     crate::jobs::require_complete_dump(file)
 }
 
@@ -1402,23 +1422,60 @@ pub fn finalize(
     discard_newer_writes: bool,
 ) -> Result<FinalizeReport> {
     let delete = delete_old.then_some((typed_path, allow_production_writes));
-    finalize_with_version(
+    finalize_checked(
         xampp_root,
         work_root,
         delete,
         discard_newer_writes,
         &|root| super::installed_version(root).map(|v| v.to_string()),
+        Some(&|root| sql(root, "mysql.exe", None, &["-N", "-e", "SELECT VERSION()"])),
     )
 }
 
-/// `delete`: the typed folder and production-write authorization, when the
-/// old folder is to be deleted.
+type ProbeFn = dyn Fn(&Path) -> Result<String>;
+
+/// The live server answers a trivial query with the finished version. An
+/// "Access denied" reply still proves the new server is up and answering
+/// (this entry point isn't given the root password).
+fn probe_new_server(
+    root: &Path,
+    to_version: &str,
+    probe: &dyn Fn(&Path) -> Result<String>,
+) -> Result<()> {
+    match probe(root) {
+        Ok(v) if super::version_reported_matches_target(to_version, v.trim()) => Ok(()),
+        Ok(v) => Err(MigrateError::GateBlocked(format!(
+            "the running MariaDB reports {} instead of {to_version}; the previous MariaDB was not deleted and rollback is still available",
+            v.trim()
+        ))),
+        Err(e) if e.to_string().contains("Access denied") => Ok(()),
+        Err(e) => Err(MigrateError::GateBlocked(format!(
+            "the new MariaDB {to_version} isn't running and answering ({e}); the previous MariaDB was not deleted and rollback is still available. Start MariaDB and finalize again"
+        ))),
+    }
+}
+
+/// Tests: the same finalization without the live-server probe.
+#[cfg(test)]
 fn finalize_with_version(
     xampp_root: Option<&Path>,
     work_root: &Path,
     delete: Option<(Option<&str>, bool)>,
     discard_newer_writes: bool,
     version_of: &dyn Fn(&Path) -> Option<String>,
+) -> Result<FinalizeReport> {
+    finalize_checked(xampp_root, work_root, delete, discard_newer_writes, version_of, None)
+}
+
+/// `delete`: the typed folder and production-write authorization, when the
+/// old folder is to be deleted.
+fn finalize_checked(
+    xampp_root: Option<&Path>,
+    work_root: &Path,
+    delete: Option<(Option<&str>, bool)>,
+    discard_newer_writes: bool,
+    version_of: &dyn Fn(&Path) -> Option<String>,
+    probe: Option<&ProbeFn>,
 ) -> Result<FinalizeReport> {
     let root = std::path::absolute(crate::php_update::inventory::resolve_xampp_root(
         xampp_root,
@@ -1451,6 +1508,9 @@ fn finalize_with_version(
     };
     if version_of(&root).as_deref() != Some(expected.as_str()) {
         return Err(MigrateError::GateBlocked(format!("live MariaDB does not match the finished journal ({expected}); recover before finalizing")));
+    }
+    if let (true, SwitchStep::Switched, Some(probe)) = (delete_old, journal.step, probe) {
+        probe_new_server(&root, &journal.to_version, probe)?;
     }
     let old = match journal.step {
         SwitchStep::Switched => Some(journal.previous_dir.clone()),

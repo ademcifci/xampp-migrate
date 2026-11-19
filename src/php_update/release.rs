@@ -150,8 +150,7 @@ fn http_get_text(url: &str) -> Result<String> {
             response.status()
         )));
     }
-    response
-        .text()
+    crate::safety_io::read_text_limited(response, crate::safety_io::MAX_METADATA_BYTES)
         .map_err(|e| MigrateError::Other(format!("couldn't read {url}: {e}")))
 }
 

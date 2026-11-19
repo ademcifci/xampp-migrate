@@ -670,11 +670,62 @@ fn client(exe: &Path, port: u16, creds: Option<&MysqlClientDefaults>) -> Command
 /// Runs a client; stdout on success, a short error otherwise. Exit codes are
 /// what count: 11.4+ clients warn on stderr for a passwordless root (M0).
 pub(crate) fn run(command: &mut Command) -> Result<String> {
-    let out = command
+    run_with_timeout(command, CLIENT_TIMEOUT)
+}
+
+/// Wall-clock limit for the short clients (SELECT, SET, SHUTDOWN, mysqladmin).
+pub(crate) const CLIENT_TIMEOUT: Duration = Duration::from_secs(120);
+/// Limit for mariadb-upgrade on the live server after the switch.
+pub(crate) const UPGRADE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+/// Limit for a mysqldump of the whole server.
+pub(crate) const DUMP_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+
+/// [`run`] with an explicit deadline: the child is killed when it passes and
+/// the call fails, so a hung client can't freeze an uncancellable step.
+/// Output is drained on threads so a chatty client can't block on a full pipe.
+pub(crate) fn run_with_timeout(command: &mut Command, limit: Duration) -> Result<String> {
+    let mut child = command
         .stdin(Stdio::null())
-        .output()
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .map_err(|e| MigrateError::ToolMissing(e.to_string()))?;
-    outcome(out.status, &out.stdout, &out.stderr)
+    fn drain<R: std::io::Read + Send + 'static>(pipe: Option<R>) -> std::thread::JoinHandle<Vec<u8>> {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            if let Some(mut pipe) = pipe {
+                let _ = pipe.read_to_end(&mut bytes);
+            }
+            bytes
+        })
+    }
+    let stdout = drain(child.stdout.take());
+    let stderr = drain(child.stderr.take());
+    let started = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Ok(status),
+            Ok(None) if started.elapsed() >= limit => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break Err(MigrateError::Other(format!(
+                    "the database tool did not finish within {} seconds and was stopped",
+                    limit.as_secs()
+                )));
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break Err(MigrateError::from(e));
+            }
+        }
+    };
+    let (stdout, stderr) = (
+        stdout.join().unwrap_or_default(),
+        stderr.join().unwrap_or_default(),
+    );
+    outcome(status?, &stdout, &stderr)
 }
 
 fn outcome(status: std::process::ExitStatus, stdout: &[u8], stderr: &[u8]) -> Result<String> {
@@ -1470,6 +1521,25 @@ pub(crate) fn baseline_logins(
 #[cfg(test)]
 mod tests {
     #[cfg(windows)]
+    #[test]
+    fn a_hung_client_is_killed_at_the_deadline() {
+        let started = std::time::Instant::now();
+        let err = run_with_timeout(
+            crate::platform::command("ping.exe").args(["-n", "30", "127.0.0.1"]),
+            Duration::from_millis(500),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("did not finish"), "{err}");
+        assert!(started.elapsed() < Duration::from_secs(10));
+        let out = run_with_timeout(
+            crate::platform::command("cmd.exe").args(["/c", "echo ok"]),
+            Duration::from_secs(30),
+        )
+        .unwrap();
+        assert_eq!(out.trim(), "ok");
+    }
+
     #[test]
     fn a_rehearsal_tool_ends_on_cancel_and_otherwise_returns_its_output() {
         use std::sync::atomic::Ordering;

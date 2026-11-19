@@ -186,6 +186,23 @@ pub fn directory_id(path: &Path) -> io::Result<String> {
     Ok(format!("{}:{}", metadata.dev(), metadata.ino()))
 }
 
+/// Largest release-metadata body (feed, JSON list, hash file) we will read.
+pub const MAX_METADATA_BYTES: u64 = 8 * 1024 * 1024;
+
+/// Reads at most `limit` bytes of `reader` as text; errors when there is more.
+pub fn read_text_limited(reader: impl io::Read, limit: u64) -> io::Result<String> {
+    use io::Read;
+    let mut bytes = Vec::new();
+    reader.take(limit + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("the response is larger than {limit} bytes"),
+        ));
+    }
+    String::from_utf8(bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+}
+
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     atomic_write_with(path, bytes, false)
 }
@@ -535,9 +552,14 @@ pub(crate) mod tests {
         }
     }
 
+    #[test]
+    fn limited_text_reads_refuse_oversized_bodies() {
+        assert_eq!(read_text_limited(&b"abc"[..], 3).unwrap(), "abc");
+        assert!(read_text_limited(&b"abcd"[..], 3).is_err());
+    }
+
     /// Audit 2026-11-06: server.key took the install folder's inherited
     /// permissions (often "Authenticated Users: Modify").
-    #[cfg(windows)]
     #[test]
     fn a_private_write_is_readable_only_by_system_admins_and_this_account() {
         let dir =

@@ -76,6 +76,7 @@ pub async fn sites_add(
     allow_outside_htdocs: bool,
     replacing_domain: Option<String>,
     path_prefixes: Option<Vec<String>>,
+    lan: Option<bool>,
 ) -> Result<AddReport, String> {
     let work_root = state.work_root();
     let root = install_root(&state)?;
@@ -88,6 +89,7 @@ pub async fn sites_add(
                 domain,
                 folder: PathBuf::from(folder),
                 https,
+                lan: lan.unwrap_or(false),
                 scope,
                 allow_production_writes: allow_writes,
                 allow_outside_htdocs,

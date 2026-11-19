@@ -802,6 +802,9 @@ fn rollback_steps(
 ) -> Result<()> {
     let root = journal.xampp_root.clone();
     let php = root.join("php");
+    // A finalize that crashed after setting the folder aside leaves it under a
+    // deleting-* name; put it back so the rollback can use it.
+    crate::component_swap::restore_set_aside(&journal.previous_dir)?;
     if journal.previous_dir.exists() {
         // Legacy journals have no hash; the retained folder is checked after
         // it returns to its normal path, where php -v uses its own files.

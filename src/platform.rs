@@ -81,6 +81,68 @@ pub fn powershell(script: &str) -> Command {
     cmd
 }
 
+/// Default hard limit for WMI/PowerShell and client probes.
+pub const PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// `Command::output` with a hard timeout. Output is drained on threads so a
+/// chatty child can't block on a full pipe; on timeout, or when the current
+/// job is cancelled, the child is killed. Timeout is `ErrorKind::TimedOut`,
+/// cancellation `ErrorKind::Interrupted`. stdin is closed.
+pub fn output_with_timeout(
+    cmd: &mut Command,
+    timeout: std::time::Duration,
+) -> std::io::Result<std::process::Output> {
+    use std::io::Read;
+    use std::process::Stdio;
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = cmd.spawn()?;
+    fn drain(pipe: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<Vec<u8>> {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(mut p) = pipe {
+                let _ = p.read_to_end(&mut buf);
+            }
+            buf
+        })
+    }
+    let out = drain(child.stdout.take());
+    let err = drain(child.stderr.take());
+    let deadline = std::time::Instant::now() + timeout;
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        let failure = if crate::jobs::cancel_requested() {
+            Some(std::io::Error::new(
+                std::io::ErrorKind::Interrupted,
+                "cancelled",
+            ))
+        } else if std::time::Instant::now() >= deadline {
+            Some(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                format!("timed out after {}s", timeout.as_secs()),
+            ))
+        } else {
+            None
+        };
+        if let Some(e) = failure {
+            let _ = child.kill();
+            let _ = child.wait();
+            // Pipes close with the child; a grandchild holding them open must
+            // not block the caller, so the readers are left to finish alone.
+            return Err(e);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    Ok(std::process::Output {
+        status,
+        stdout: out.join().unwrap_or_default(),
+        stderr: err.join().unwrap_or_default(),
+    })
+}
+
 /// Windows' own programs this tool runs by bare name, and where each sits
 /// under the system folder. Windows looks in the running program's own
 /// folder before System32, so a `powershell.exe` placed next to a CLI copy
@@ -163,6 +225,28 @@ mod tests {
             r"D:\x\sc.exe",
             "paths are left alone"
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn output_with_timeout_kills_a_hung_child_and_returns_output() {
+        use std::time::{Duration, Instant};
+        let start = Instant::now();
+        let err = super::output_with_timeout(
+            super::command("ping.exe").args(["-n", "30", "127.0.0.1"]),
+            Duration::from_millis(500),
+        )
+        .expect_err("must time out");
+        assert_eq!(err.kind(), std::io::ErrorKind::TimedOut);
+        assert!(start.elapsed() < Duration::from_secs(10));
+
+        let out = super::output_with_timeout(
+            super::command("cmd.exe").args(["/C", "echo hi"]),
+            Duration::from_secs(30),
+        )
+        .unwrap();
+        assert!(out.status.success());
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "hi");
     }
 
     #[cfg(windows)]

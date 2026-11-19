@@ -243,6 +243,7 @@ pub(crate) fn work_path(work: &Path, relative: &str) -> Result<PathBuf> {
 
 fn client() -> Result<reqwest::blocking::Client> {
     reqwest::blocking::Client::builder()
+        .https_only(true)
         .redirect(reqwest::redirect::Policy::none())
         .timeout(std::time::Duration::from_secs(300))
         .build()

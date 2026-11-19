@@ -144,6 +144,11 @@ function supportText(support: Support | null): string {
 
 const LEVEL_LABEL = { blocker: "Needs attention", warning: "Warning", info: "Information" } as const;
 
+function backupAge(createdAt: string): string {
+  const minutes = Math.max(0, Math.round((Date.now() - new Date(createdAt).getTime()) / 60000));
+  return minutes < 90 ? `${minutes} min old` : `${Math.round(minutes / 60)} h old`;
+}
+
 export function initMariaDbUpdate(options: { changeMode(): void }) {
   const $ = (id: string) => document.getElementById(id)!;
   const input = (id: string) => $(id) as HTMLInputElement;
@@ -212,7 +217,7 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
       const backupFact = $("mariadb-ready-facts").querySelectorAll("li")[1];
       if (backupFact) backupFact.textContent = confirmedExclusions.length
         ? "The remaining databases must export completely and the SQL backup must verify before MariaDB stops."
-        : "An SQL backup of every database is taken first, unless a complete one is under an hour old.";
+        : "An SQL backup of every database is taken first, unless a complete one is under an hour old; a reused backup does not include changes made since it was taken.";
       go("confirm");
       updateSwitchButton();
     });
@@ -313,7 +318,7 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
       row("mariadb-summary", "Databases", `${d.databases}: ${d.innodb_tables} InnoDB, ${d.myisam_tables} MyISAM and ${d.aria_tables} Aria tables`);
     }
     row("mariadb-summary", "Latest backup", report.latest_backup
-      ? `${new Date(report.latest_backup.created_at).toLocaleString()} (${report.latest_backup.complete ? "complete" : "partial"})`
+      ? `${new Date(report.latest_backup.created_at).toLocaleString()}, ${backupAge(report.latest_backup.created_at)} (${report.latest_backup.complete ? "complete" : "partial"}); a backup under an hour old is reused and misses newer changes`
       : "None in the work folder");
     findings("mariadb-findings", report.findings);
     $("mariadb-status").textContent = report.update_supported
@@ -489,7 +494,7 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
       button("mariadb-switch-run").textContent = `Switch to MariaDB ${m.version}`;
       const facts = [
         `Websites show database errors for about ${m.estimated_downtime_seconds} seconds while MariaDB is stopped, copied, upgraded and started.`,
-        "An SQL backup of every database is taken first, unless a complete one is under an hour old.",
+        "An SQL backup of every database is taken first, unless a complete one is under an hour old; a reused backup does not include changes made since it was taken.",
         "The current MariaDB and its data are kept untouched. You can put them back, but anything written after the switch is lost.",
         "On a real install this needs administrator rights.",
       ];

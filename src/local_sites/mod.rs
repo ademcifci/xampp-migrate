@@ -688,6 +688,9 @@ pub struct AddOptions<'a> {
     pub domain: String,
     pub folder: PathBuf,
     pub https: bool,
+    /// Serve the site to other devices on the network too (default: this
+    /// computer only).
+    pub lan: bool,
     /// For the certificate, when Local HTTPS hasn't made one yet.
     pub scope: TrustScope,
     pub allow_production_writes: bool,
@@ -783,6 +786,7 @@ pub fn save(
         folder: opts.folder.clone(),
         https: opts.https,
         path_prefixes: checked.path_prefixes.clone(),
+        lan: opts.lan,
         added_at: chrono::Utc::now(),
     };
     let mut sites = sites_for(work_root, &root);
@@ -1236,6 +1240,7 @@ mod tests {
                 folder: root.join("htdocs/shop"),
                 https: false,
                 path_prefixes: vec![],
+                lan: false,
                 added_at: chrono::Utc::now(),
             }];
             std::fs::write(
@@ -1375,6 +1380,7 @@ mod tests {
                 domain: site.domain.clone(),
                 folder: site.folder.clone(),
                 https: false,
+                lan: false,
                 scope: TrustScope::CurrentUser,
                 allow_production_writes: false,
                 allow_outside_htdocs: false,
@@ -1749,6 +1755,7 @@ mod tests {
             folder: a.join("htdocs/shop"),
             https: false,
             path_prefixes: Vec::new(),
+            lan: false,
             added_at: chrono::Utc::now(),
         };
         save_state(
@@ -1766,6 +1773,7 @@ mod tests {
             domain: "other.test".into(),
             folder: b.join("htdocs/shop"),
             https: false,
+            lan: false,
             scope: TrustScope::CurrentUser,
             allow_production_writes: true,
             allow_outside_htdocs: false,

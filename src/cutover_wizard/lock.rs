@@ -133,9 +133,22 @@ fn lock_is_stale(path: &Path) -> bool {
         return true;
     };
     let Ok(pid) = contents.trim().parse::<u32>() else {
-        return true;
+        // The holder creates the file and then writes its PID: a brand-new
+        // empty file is a holder mid-write, not a stale lock.
+        return !(contents.trim().is_empty() && modified_within(path, EMPTY_LOCK_GRACE));
     };
     !pid_is_running(pid) || (pid != std::process::id() && holder_is_another_program(pid))
+}
+
+/// How long an empty lock file is presumed to be mid-write by its creator.
+const EMPTY_LOCK_GRACE: Duration = Duration::from_secs(5);
+
+fn modified_within(path: &Path, window: Duration) -> bool {
+    std::fs::metadata(path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok())
+        .is_some_and(|age| age < window)
 }
 
 /// After a crash Windows may give the recorded PID to an unrelated program,
@@ -258,6 +271,25 @@ mod tests {
         )
         .expect("garbage contents should be treated as stale, not as a live lock");
         drop(lock);
+        let _ = std::fs::remove_dir_all(&work_root);
+    }
+
+    #[test]
+    fn a_just_created_empty_lock_is_live_but_an_old_one_is_stale() {
+        let work_root = temp_work_root("empty");
+        std::fs::create_dir_all(&work_root).unwrap();
+        let path = work_root.join(LOCK_FILE);
+        std::fs::write(&path, "").unwrap();
+        assert!(!lock_file_stale(&path), "creator may be mid-write");
+        assert!(lock_held_by_foreign_process(&path));
+        let old = std::time::SystemTime::now() - Duration::from_secs(60);
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        assert!(lock_file_stale(&path), "an old empty file is a crashed holder");
         let _ = std::fs::remove_dir_all(&work_root);
     }
 

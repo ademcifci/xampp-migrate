@@ -331,6 +331,41 @@ pub fn set_aside_for_deletion(dir: &Path) -> Result<SetAside> {
     })
 }
 
+/// A `xampp-toolbox-deleting-<name>-<16 hex>` sibling that
+/// `set_aside_for_deletion(dir)` left behind (a crash between the rename and
+/// the journal archive), if there is exactly one such folder.
+pub fn find_set_aside(dir: &Path) -> Option<PathBuf> {
+    let name = dir.file_name()?.to_string_lossy().into_owned();
+    let prefix = format!("{DELETING_PREFIX}{name}-");
+    let mut found = std::fs::read_dir(dir.parent()?)
+        .ok()?
+        .filter_map(|e| e.ok())
+        .filter(|e| {
+            let n = e.file_name().to_string_lossy().into_owned();
+            n.strip_prefix(&prefix)
+                .is_some_and(|rest| rest.len() == 16 && rest.bytes().all(|b| b.is_ascii_hexdigit()))
+                && e.file_type().is_ok_and(|t| t.is_dir())
+        })
+        .map(|e| e.path());
+    let first = found.next()?;
+    found.next().is_none().then_some(first)
+}
+
+/// When `dir` is missing but a folder set aside for it exists, renames it
+/// back so a rollback finds its retained copy. True if it did.
+pub fn restore_set_aside(dir: &Path) -> Result<bool> {
+    if dir.exists() {
+        return Ok(false);
+    }
+    match find_set_aside(dir) {
+        Some(doomed) => {
+            rename_with_retry(&doomed, dir, SET_ASIDE_TIMEOUT)?;
+            Ok(true)
+        }
+        None => Ok(false),
+    }
+}
+
 /// Finalize's last step: `close` archives or removes the journal, then the
 /// set-aside folder is deleted. If `close` fails the folder goes back under
 /// its own name first, so the journal that's still open points at a whole
@@ -654,6 +689,22 @@ mod tests {
             leftover_dirs(&root).is_empty(),
             "the set-aside folder was deleted"
         );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_set_aside_folder_left_by_a_crash_is_found_and_renamed_back() {
+        let root =
+            std::env::temp_dir().join(format!("xampp-set-aside-{:016x}", rand::random::<u64>()));
+        let previous = root.join("mysql-previous-10.4.32");
+        std::fs::create_dir_all(&previous).unwrap();
+        std::fs::write(previous.join("marker"), "old").unwrap();
+        let _crashed_before_close = set_aside_for_deletion(&previous).unwrap();
+        assert!(!previous.exists());
+        assert!(find_set_aside(&previous).is_some());
+        assert!(restore_set_aside(&previous).unwrap());
+        assert_eq!(std::fs::read_to_string(previous.join("marker")).unwrap(), "old");
+        assert!(!restore_set_aside(&previous).unwrap());
         std::fs::remove_dir_all(root).unwrap();
     }
 

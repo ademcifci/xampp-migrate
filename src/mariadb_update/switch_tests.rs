@@ -987,3 +987,50 @@ fn needs_rollback_outcomes_say_whether_the_server_is_running() {
     assert!(server_state_phrase(&State(Some(false))).contains("MariaDB is stopped, so sites that use it are down"));
     assert!(server_state_phrase(&State(None)).contains("can't be told"));
 }
+
+#[test]
+fn finalize_refuses_to_delete_the_previous_mariadb_unless_the_new_one_answers() {
+    let f = Fixture::new();
+    f.mysql_folder("mysql", "10.11.19", "new");
+    f.mysql_folder("mysql-previous-10.4.32", "10.4.32", "old");
+    for dir in ["apache", "php", "htdocs"] {
+        std::fs::create_dir_all(f.root.join(dir)).unwrap();
+    }
+    f.journal(SwitchStep::Switched).save(&f.work).unwrap();
+    let typed = f.root.to_string_lossy().into_owned();
+    let delete = Some((Some(typed.as_str()), true));
+    let version = |root: &Path| std::fs::read_to_string(root.join("mysql/VERSION")).ok();
+    let down = |_: &Path| -> Result<String> { Err(MigrateError::Other("can't connect".into())) };
+    let refused = finalize_checked(Some(&f.root), &f.work, delete, false, &version, Some(&down))
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("rollback is still available"), "{refused}");
+    assert!(f.root.join("mysql-previous-10.4.32").is_dir() && journal_path(&f.work).exists());
+    let wrong = |_: &Path| Ok("10.4.32-MariaDB
+".to_string());
+    assert!(finalize_checked(Some(&f.root), &f.work, delete, false, &version, Some(&wrong)).is_err());
+    let up = |_: &Path| Ok("10.11.19-MariaDB
+".to_string());
+    let done =
+        finalize_checked(Some(&f.root), &f.work, delete, false, &version, Some(&up)).unwrap();
+    assert_eq!(done.deleted, [f.root.join("mysql-previous-10.4.32")]);
+}
+
+#[test]
+fn rollback_source_check_restores_a_folder_set_aside_by_a_crashed_finalize() {
+    let f = Fixture::new();
+    f.mysql_folder("mysql", "10.11.19", "new");
+    f.mysql_folder("mysql-previous-10.4.32", "10.4.32", "old");
+    let journal = f.journal(SwitchStep::Switched);
+    component_swap::set_aside_for_deletion(&journal.previous_dir).unwrap();
+    assert!(!journal.previous_dir.exists());
+    let version = |dir: &Path| std::fs::read_to_string(dir.join("VERSION")).ok();
+    verify_rollback_source(&journal, &version).unwrap();
+    assert!(journal.previous_dir.join("data").is_dir());
+}
+
+#[test]
+fn a_reused_backup_message_states_its_age() {
+    let m = backup_reuse_message(chrono::Duration::minutes(47));
+    assert!(m.contains("47 minutes ago") && m.contains("not in it"), "{m}");
+}

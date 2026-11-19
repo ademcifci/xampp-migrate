@@ -818,14 +818,16 @@ pub async fn pin_release_cmd(
     version: String,
     approve: bool,
     without_feed_md5: bool,
+    expected_sha256: Option<String>,
 ) -> Result<serde_json::Value, String> {
     let work_root = state.work_root();
     run_job(app, &state, move || {
-        let report = xampp_toolbox::release_discovery::pin_version(
+        let report = xampp_toolbox::release_discovery::pin_version_expecting(
             &work_root,
             &version,
             approve,
             without_feed_md5,
+            expected_sha256.as_deref(),
         )
         .map_err(map_err)?;
         serde_json::to_value(&report).map_err(|e| e.to_string())

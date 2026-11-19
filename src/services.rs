@@ -175,12 +175,16 @@ pub fn services_running_from(root: &Path) -> Result<Vec<String>> {
 fn services_from_list(services: &[crate::discover::ServiceInfo], root: &Path) -> Vec<String> {
     services
         .iter()
-        .filter(|s| {
-            service_executable_lenient(&s.image_path)
-                .is_some_and(|exe| path_is_strictly_under_root(&exe, root).unwrap_or(false))
-        })
+        .filter(|s| service_runs_from(s, root))
         .map(|s| s.name.clone())
         .collect()
+}
+
+/// True when the service's program is strictly under `root` (a sibling such
+/// as `C:\xampp-old` is not).
+pub(crate) fn service_runs_from(service: &crate::discover::ServiceInfo, root: &Path) -> bool {
+    service_executable_lenient(&service.image_path)
+        .is_some_and(|exe| path_is_strictly_under_root(&exe, root).unwrap_or(false))
 }
 
 /// For "does any service run from this folder": an unquoted path with
@@ -406,6 +410,15 @@ pub fn mysqld_process_running() -> bool {
     }
 }
 
+/// Runs a PowerShell script with a hard timeout (a stalled WMI repository
+/// must not hang the UI) that also honours job cancellation.
+fn powershell_output(script: &str) -> std::io::Result<std::process::Output> {
+    crate::platform::output_with_timeout(
+        &mut crate::platform::powershell(script),
+        crate::platform::PROBE_TIMEOUT,
+    )
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MysqldProcess {
     pub pid: u32,
@@ -415,10 +428,9 @@ pub struct MysqldProcess {
 /// Running `mysqld.exe` instances with executable paths when Windows
 /// exposes them.
 pub fn list_mysqld_processes() -> Result<Vec<MysqldProcess>> {
-    let out = crate::platform::powershell(
+    let out = powershell_output(
         "Get-CimInstance Win32_Process -Filter \"Name='mysqld.exe'\" | ForEach-Object { Write-Output (\"{0}`t{1}\" -f $_.ProcessId, $_.ExecutablePath) }",
     )
-    .output()
         .map_err(|e| MigrateError::Other(format!(
             "could not verify whether mysqld.exe is still running (failed to run PowerShell: {e}); \
              stop MariaDB manually and retry"
@@ -465,10 +477,9 @@ pub(crate) fn path_is_strictly_under_root(child: &Path, root: &Path) -> Result<b
 
 /// (PID, executable) of every process whose executable is under `root`.
 pub fn processes_under(root: &Path) -> Result<Vec<(u32, String)>> {
-    let out = crate::platform::powershell(
+    let out = powershell_output(
         "Get-CimInstance Win32_Process | ForEach-Object { Write-Output (\"{0}`t{1}\" -f $_.ProcessId, $_.ExecutablePath) }",
     )
-    .output()
         .map_err(|e| MigrateError::Other(format!("could not list running processes (failed to run PowerShell: {e})")))?;
     if !out.status.success() {
         return Err(MigrateError::Other(
@@ -509,10 +520,9 @@ pub(crate) fn path_unreadable(path: &str) -> bool {
 /// ruled out; one that isn't a service, or whose program can't be read
 /// unambiguously, still counts.
 pub fn database_processes_under(root: &Path) -> Result<Vec<u32>> {
-    let out = crate::platform::powershell(
+    let out = powershell_output(
         "$ErrorActionPreference='Stop'; Get-CimInstance Win32_Process -Filter \"Name='mysqld.exe' OR Name='mariadbd.exe'\" | ForEach-Object { Write-Output (\"{0}`t{1}\" -f $_.ProcessId, $_.ExecutablePath) }",
     )
-    .output()
     .map_err(|e| MigrateError::Other(format!("could not list MariaDB processes (failed to run PowerShell: {e})")))?;
     if !out.status.success() {
         return Err(MigrateError::Other(
@@ -528,10 +538,9 @@ pub fn database_processes_under(root: &Path) -> Result<Vec<u32>> {
     // Only needed when a path was hidden; failing to list services leaves
     // those processes counted.
     let services = if hidden {
-        crate::platform::powershell(
+        powershell_output(
             "$ErrorActionPreference='Stop'; Get-CimInstance Win32_Service -Filter \"ProcessId > 0\" | ForEach-Object { Write-Output (\"{0}`t{1}\" -f $_.ProcessId, $_.PathName) }",
         )
-        .output()
         .ok()
         .filter(|o| o.status.success())
         .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())

@@ -526,6 +526,9 @@ fn restore(journal: &mut Journal, work: &Path) -> Result<()> {
     let live = root.join("phpMyAdmin");
     let previous = journal.previous_dir();
     let failed = journal.failed_dir();
+    // A finalize that crashed after setting the old folder aside leaves it
+    // under a deleting-* name; put it back so it can be restored.
+    crate::component_swap::restore_set_aside(&previous)?;
     // An incoming copy that never replaced anything goes first: when the
     // drive is full (the copy itself may have filled it), the journal write
     // below can't succeed until that space is back.

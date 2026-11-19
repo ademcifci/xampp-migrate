@@ -51,8 +51,7 @@ pub fn fetch_available_versions() -> Result<Vec<DiscoveredRelease>> {
         )));
     }
 
-    let body = response
-        .text()
+    let body = crate::safety_io::read_text_limited(response, crate::safety_io::MAX_METADATA_BYTES)
         .map_err(|e| MigrateError::Other(format!("release feed read failed: {e}")))?;
 
     parse_feed(&body)
@@ -118,7 +117,52 @@ pub struct PinReport {
     pub archive_bytes: u64,
     pub sha256: String,
     pub sourceforge_md5_matched: bool,
+    /// True only when the caller supplied an independently obtained SHA-256
+    /// and it matched the download.
+    #[serde(default)]
+    pub sha256_verified_independently: bool,
     pub pinned: bool,
+    /// Plain-language statement of what the pin does and does not prove.
+    #[serde(default)]
+    pub trust_note: String,
+}
+
+/// What a pin proves, for the CLI, GUI and logs.
+pub fn pin_trust_note(
+    feed_md5_matched: bool,
+    independent_sha256: bool,
+    feed_md5_overridden: bool,
+) -> String {
+    if independent_sha256 {
+        return "The SHA-256 was computed locally from the download and matches the SHA-256 you                 supplied from an independent source."
+            .into();
+    }
+    let md5 = if feed_md5_matched {
+        "it was only cross-checked against the MD5 in the SourceForge feed, which comes from the          same host as the file"
+    } else if feed_md5_overridden {
+        "the feed published no MD5 and you chose to pin without one, so nothing cross-checked it"
+    } else {
+        "the feed published no MD5, so nothing cross-checked it"
+    };
+    format!(
+        "Unverified first pin: the SHA-256 was computed locally from this download (trust on          first use); {md5}. It only guards later re-downloads."
+    )
+}
+
+/// Rejects `expected` unless it is 64 hex digits equal to `actual`.
+pub fn check_expected_sha256(expected: &str, actual: &str) -> Result<()> {
+    let expected = expected.trim();
+    if expected.len() != 64 || !expected.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(MigrateError::GateBlocked(
+            "The expected SHA-256 must be 64 hexadecimal characters.".into(),
+        ));
+    }
+    if !expected.eq_ignore_ascii_case(actual) {
+        return Err(MigrateError::GateBlocked(format!(
+            "The download's SHA-256 ({actual}) does not match the expected SHA-256 you supplied              ({expected}); refusing to pin."
+        )));
+    }
+    Ok(())
 }
 
 /// Downloads `version`'s ZIP (if not already present at
@@ -150,6 +194,18 @@ pub fn pin_version(
     version: &str,
     approve: bool,
     allow_without_feed_md5: bool,
+) -> Result<PinReport> {
+    pin_version_expecting(work_root, version, approve, allow_without_feed_md5, None)
+}
+
+/// Like [`pin_version`], with an optional SHA-256 obtained independently of
+/// the download host; when given, it must match before anything is pinned.
+pub fn pin_version_expecting(
+    work_root: &Path,
+    version: &str,
+    approve: bool,
+    allow_without_feed_md5: bool,
+    expected_sha256: Option<&str>,
 ) -> Result<PinReport> {
     let _operation = crate::work_root_guard::assert_independent_work_root_access(
         work_root,
@@ -200,7 +256,24 @@ pub fn pin_version(
         None => false,
     };
 
-    pin_approve_allowed(sourceforge_md5_matched, approve, allow_without_feed_md5)?;
+    let independent = match expected_sha256.map(str::trim).filter(|e| !e.is_empty()) {
+        Some(expected) => {
+            check_expected_sha256(expected, &sha256)?;
+            true
+        }
+        None => false,
+    };
+    // An independently verified hash replaces the feed-MD5 requirement.
+    pin_approve_allowed(
+        sourceforge_md5_matched || independent,
+        approve,
+        allow_without_feed_md5,
+    )?;
+    let trust_note = pin_trust_note(
+        sourceforge_md5_matched,
+        independent,
+        allow_without_feed_md5 && !sourceforge_md5_matched,
+    );
 
     let pinned = if approve {
         release::pin_release(
@@ -224,7 +297,9 @@ pub fn pin_version(
         archive_bytes,
         sha256,
         sourceforge_md5_matched,
+        sha256_verified_independently: independent,
         pinned,
+        trust_note,
     })
 }
 
@@ -239,6 +314,17 @@ fn read_header(path: &Path, len: usize) -> std::io::Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn expected_sha256_must_match_and_notes_are_explicit() {
+        let h = "a".repeat(64);
+        assert!(check_expected_sha256(&h.to_uppercase(), &h).is_ok());
+        assert!(check_expected_sha256(&"b".repeat(64), &h).is_err());
+        assert!(check_expected_sha256("abc", &h).is_err());
+        assert!(pin_trust_note(true, false, false).contains("only cross-checked"));
+        assert!(pin_trust_note(false, false, true).contains("without one"));
+        assert!(pin_trust_note(false, true, false).contains("independent"));
+    }
 
     const SAMPLE_FEED: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 <rss><channel>

@@ -160,7 +160,7 @@ impl MysqlClientDefaults {
             "{base}{separator}[{group}]\npassword={}\n",
             quoted_option_value(password)
         );
-        crate::safety_io::atomic_write(&path, body.as_bytes())?;
+        crate::safety_io::atomic_write_private(&path, body.as_bytes())?;
         Ok(Self { path })
     }
 }

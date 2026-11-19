@@ -432,6 +432,7 @@ function setFormControlsDisabled(disabled: boolean) {
 
 let jobStartedAt = 0;
 let jobMessage = "";
+let lastJobEndedAt = 0;
 let jobTimer: number | undefined;
 
 function formatElapsed(ms: number): string {
@@ -449,6 +450,9 @@ function renderJobProgress() {
 // the first time a running action reports progress.
 function onJobProgress(message: string) {
   if (!busy) return;
+  // Events carry no job id: a late event from the job that just finished
+  // must not overwrite the new job's message.
+  if (Date.now() - jobStartedAt < 250 && Date.now() - lastJobEndedAt < 2000) return;
   jobMessage = message;
   $("job-row").hidden = false;
   $("btn-cancel-job").hidden = false;
@@ -473,6 +477,9 @@ function setBusy(next: boolean, label = "") {
     }, 500);
   } else {
     window.clearInterval(jobTimer);
+    lastJobEndedAt = Date.now();
+    jobMessage = "";
+    $("btn-cancel-job").hidden = true;
     $("job-row").hidden = true;
   }
   setFormControlsDisabled(next);
@@ -671,8 +678,9 @@ async function pinApproveFlags(
 ): Promise<{ proceed: boolean; withoutFeedMd5: boolean }> {
   if (
     !(await confirmApply(
-      `Download XAMPP ${version} and pin its hash so Stage will trust it? The hash is computed from this ` +
-        `download, so it only guards later re-downloads; SourceForge's MD5 is a cross-check from the same host.`,
+      `Download XAMPP ${version} and pin its hash so Stage will trust it? This is an unverified first pin: ` +
+        `the SHA-256 is computed locally from this download (trust on first use) and is only cross-checked ` +
+        `against the MD5 in the SourceForge feed, which comes from the same host. It only guards later re-downloads.`,
     ))
   ) {
     return { proceed: false, withoutFeedMd5: false };
@@ -683,7 +691,7 @@ async function pinApproveFlags(
   }
   if (entry && !entry.sourceforge_md5) {
     const ok = await confirmApply(
-      `SourceForge did not publish an MD5 for XAMPP ${version}. Pin on the locally computed SHA256 only if you have verified this is the official build. Continue?`,
+      `SourceForge did not publish an MD5 for XAMPP ${version}, so nothing will cross-check the download. The SHA-256 would be computed locally and pinned on trust alone. Continue only if you have verified this is the official build.`,
     );
     return { proceed: ok, withoutFeedMd5: ok };
   }
@@ -2011,7 +2019,8 @@ function wireActions() {
   $("btn-db-stop").addEventListener("click", () =>
     runAction("Stopping test MariaDB…", async () => {
       await invoke("run_db_stop_cmd");
-      return "Stop signal sent.";
+      // The backend waits for the process to exit and fails if it did not.
+      return "Test MariaDB stopped (confirmed: the process has exited).";
     }),
   );
   $("btn-db-import").addEventListener("click", () =>

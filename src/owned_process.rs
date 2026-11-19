@@ -225,9 +225,11 @@ pub struct OwnedProcess {
 /// number is interpolated into the PowerShell program. An error means the
 /// listing itself failed, not that nothing is listening.
 pub(crate) fn listening_pids(port: u16) -> std::io::Result<Vec<u32>> {
-    let out = crate::platform::command("powershell.exe")
-        .args(["-NoProfile", "-NonInteractive", "-Command", &format!("@(Get-NetTCPConnection -State Listen -LocalPort {port} -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique) -join ','")])
-        .output()?;
+    let out = crate::platform::output_with_timeout(
+        crate::platform::command("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &format!("@(Get-NetTCPConnection -State Listen -LocalPort {port} -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique) -join ','")]),
+        crate::platform::PROBE_TIMEOUT,
+    )?;
     if !out.status.success() {
         return Err(std::io::Error::other("the listener lookup failed"));
     }
@@ -308,12 +310,17 @@ impl OwnedProcess {
         }
         // All interpolation is numeric; no executable/config text enters
         // the PowerShell program. Check the listener before protocol shutdown.
-        crate::platform::command("powershell.exe")
-            .args(["-NoProfile", "-NonInteractive", "-Command", &format!("@(Get-NetTCPConnection -State Listen -LocalPort {port} -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique) -join ','")])
-            .output().is_ok_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).trim() == self.pid.to_string())
+        crate::platform::output_with_timeout(
+            crate::platform::command("powershell.exe")
+                .args(["-NoProfile", "-NonInteractive", "-Command", &format!("@(Get-NetTCPConnection -State Listen -LocalPort {port} -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique) -join ','")]),
+            crate::platform::PROBE_TIMEOUT,
+        ).is_ok_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).trim() == self.pid.to_string())
     }
     pub fn stop(&self) -> crate::Result<()> {
-        if !self.matches() {
+        // An identity query that fails for any reason other than "process
+        // gone" (e.g. access denied for an elevated process) is an error: the
+        // process may still be running.
+        if !self.matches_checked()? {
             return Ok(());
         }
         #[cfg(windows)]
@@ -335,9 +342,14 @@ impl OwnedProcess {
                 )
             };
             if handle.is_null() {
-                return Err(std::io::Error::last_os_error().into());
+                let e = std::io::Error::last_os_error();
+                // Exited between the identity check and now.
+                if e.raw_os_error() == Some(87) {
+                    return Ok(());
+                }
+                return Err(e.into());
             }
-            let result = if self.matches() {
+            let result = if self.matches_checked().unwrap_or(true) {
                 unsafe { TerminateProcess(handle, 1) }
             } else {
                 1

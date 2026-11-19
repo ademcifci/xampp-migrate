@@ -276,8 +276,8 @@ pub fn run_validate(
         if !file.is_file() {
             continue;
         }
-        let text = match std::fs::read_to_string(&file) {
-            Ok(text) => text,
+        let text = match crate::error::read_text_file(&file) {
+            Ok((text, _)) => text,
             Err(e) => {
                 problems.push(format!(
                     "{} can't be read to check its paths: {e}",
@@ -301,30 +301,46 @@ pub fn run_validate(
 
     problems.extend(stage_isolation_problems(&stage));
 
-    let apache_text = std::fs::read_to_string(&httpd_conf).unwrap_or_default();
-    let mysql_text = std::fs::read_to_string(&my_conf).unwrap_or_default();
-
-    if !apache_text.contains("Listen 127.0.0.1:8080") {
-        problems.push("Apache Listen 127.0.0.1:8080 not found".into());
+    let apache_text = match crate::error::read_text_file(&httpd_conf) {
+        Ok((text, _)) => Some(text),
+        Err(e) => {
+            problems.push(format!("can't read Apache config: {e}"));
+            None
+        }
+    };
+    let mysql_text = match crate::error::read_text_file(&my_conf) {
+        Ok((text, _)) => Some(text),
+        Err(e) => {
+            problems.push(format!("can't read MariaDB config: {e}"));
+            None
+        }
+    };
+    // An unreadable file already has its own problem above; don't add a
+    // misleading "not found" on top of it.
+    if let Some(apache_text) = &apache_text {
+        if !apache_text.contains("Listen 127.0.0.1:8080") {
+            problems.push("Apache Listen 127.0.0.1:8080 not found".into());
+        }
+        let expected_root = stage.join("apache").to_string_lossy().replace('\\', "/");
+        if !apache_text.contains(&format!("ServerRoot \"{}\"", expected_root)) {
+            problems.push("Apache ServerRoot does not match staged apache directory".into());
+        }
     }
-    if !Regex::new(r"(?m)^\s*port\s*=\s*3307\s*$")
-        .unwrap()
-        .is_match(&mysql_text)
-    {
-        problems.push("MariaDB port=3307 not found in my.ini".into());
-    }
-    if !Regex::new(r"(?mi)^\s*bind-address\s*=\s*127\.0\.0\.1\s*$")
-        .unwrap()
-        .is_match(&mysql_text)
-    {
-        problems.push(
-            "MariaDB bind-address=127.0.0.1 not found (active, uncommented) in my.ini".into(),
-        );
-    }
-
-    let expected_root = stage.join("apache").to_string_lossy().replace('\\', "/");
-    if !apache_text.contains(&format!("ServerRoot \"{}\"", expected_root)) {
-        problems.push("Apache ServerRoot does not match staged apache directory".into());
+    if let Some(mysql_text) = &mysql_text {
+        if !Regex::new(r"(?m)^\s*port\s*=\s*3307\s*$")
+            .unwrap()
+            .is_match(mysql_text)
+        {
+            problems.push("MariaDB port=3307 not found in my.ini".into());
+        }
+        if !Regex::new(r"(?mi)^\s*bind-address\s*=\s*127\.0\.0\.1\s*$")
+            .unwrap()
+            .is_match(mysql_text)
+        {
+            problems.push(
+                "MariaDB bind-address=127.0.0.1 not found (active, uncommented) in my.ini".into(),
+            );
+        }
     }
 
     let syntax = apache_config_test(&stage, &httpd_conf);
@@ -388,22 +404,23 @@ fn overlay_production_apache_php_configs(stage: &Path, production_root: &Path) -
 }
 
 pub(crate) fn rewrite_xampp_paths(path: &Path, old_root: &Path, new_root: &Path) -> Result<()> {
-    let content = std::fs::read_to_string(path).map_err(MigrateError::from)?;
+    let (content, enc) = crate::error::read_text_file(path)?;
     let new_fwd = new_root.to_string_lossy().replace('\\', "/");
     let (out, _substitutions) =
         crate::path_rewrite::rewrite_known_roots(&content, Some(old_root), &new_fwd);
     let out = crate::path_rewrite::rewrite_stock_drive_relative_root(&out, &new_fwd);
-    crate::safety_io::atomic_write(path, out.as_bytes()).map_err(MigrateError::from)?;
+    crate::safety_io::atomic_write(path, &enc.encode(&out)?)
+        .map_err(|e| MigrateError::io_at(path, &e))?;
     Ok(())
 }
 
 pub(crate) fn patch_httpd_conf(path: &Path, stage: &Path) -> Result<()> {
-    let text = std::fs::read_to_string(path).map_err(MigrateError::from)?;
+    let (text, enc) = crate::error::read_text_file(path)?;
     let apache_root = stage.join("apache").to_string_lossy().replace('\\', "/");
 
     let mut out = text;
-    let srv = Regex::new(r"(?m)^\s*Define\s+SRVROOT\s+[^\r\n]+$").unwrap();
-    let root = Regex::new(r"(?m)^\s*ServerRoot\s+[^\r\n]+$").unwrap();
+    let srv = Regex::new(r"(?m)^[ \t]*Define[ \t]+SRVROOT[ \t]+[^\r\n]+(\r?)$").unwrap();
+    let root = Regex::new(r"(?m)^[ \t]*ServerRoot[ \t]+[^\r\n]+(\r?)$").unwrap();
     let listen = Regex::new(r"(?m)^\s*Listen\s+80\s*$").unwrap();
     let server_name = Regex::new(r"(?m)^\s*ServerName\s+localhost:80\s*$").unwrap();
     let ssl_inc = Regex::new(r"(?m)^\s*Include\s+conf/extra/httpd-ssl\.conf\s*$").unwrap();
@@ -412,10 +429,16 @@ pub(crate) fn patch_httpd_conf(path: &Path, stage: &Path) -> Result<()> {
         Regex::new(r#"(?m)^[ \t]*Include[ \t]+"?conf/extra/httpd-ajp\.conf"?[ \t]*(\r?)$"#).unwrap();
 
     out = srv
-        .replace_all(&out, format!("Define SRVROOT \"{}\"", apache_root))
+        .replace_all(
+            &out,
+            |c: &regex::Captures| format!("Define SRVROOT \"{}\"{}", apache_root, &c[1]),
+        )
         .to_string();
     out = root
-        .replace_all(&out, format!("ServerRoot \"{}\"", apache_root))
+        .replace_all(
+            &out,
+            |c: &regex::Captures| format!("ServerRoot \"{}\"{}", apache_root, &c[1]),
+        )
         .to_string();
     out = listen
         .replace_all(&out, "Listen 127.0.0.1:8080")
@@ -443,20 +466,22 @@ pub(crate) fn patch_httpd_conf(path: &Path, stage: &Path) -> Result<()> {
         )
         .to_string();
 
-    crate::safety_io::atomic_write(path, out.as_bytes()).map_err(MigrateError::from)?;
+    crate::safety_io::atomic_write(path, &enc.encode(&out)?)
+        .map_err(|e| MigrateError::io_at(path, &e))?;
     Ok(())
 }
 
 pub(crate) fn patch_my_ini(path: &Path) -> Result<()> {
-    let text = std::fs::read_to_string(path).map_err(MigrateError::from)?;
+    let (text, enc) = crate::error::read_text_file(path)?;
     let out = patch_my_ini_text(&text)?;
-    crate::safety_io::atomic_write(path, out.as_bytes()).map_err(MigrateError::from)?;
+    crate::safety_io::atomic_write(path, &enc.encode(&out)?)
+        .map_err(|e| MigrateError::io_at(path, &e))?;
     Ok(())
 }
 
 fn patch_my_ini_text(text: &str) -> Result<String> {
-    let port = Regex::new(r"(?m)^(\s*port\s*=\s*)3306\s*$").unwrap();
-    let text = port.replace_all(text, "${1}3307").to_string();
+    let port = Regex::new(r"(?m)^(\s*port\s*=\s*)3306[ \t]*(\r?)$").unwrap();
+    let text = port.replace_all(text, "${1}3307${2}").to_string();
 
     // Stock XAMPP ships bind-address commented out (e.g. `# bind-address="127.0.0.1"`,
     // `# bind-address = ::1`), so a regex anchored on an active directive never
@@ -466,15 +491,26 @@ fn patch_my_ini_text(text: &str) -> Result<String> {
     let bind_line = Regex::new(r"(?mi)^[ \t]*#?[ \t]*bind-address\s*=.*\r?\n?").unwrap();
     let text = bind_line.replace_all(&text, "").to_string();
 
-    let mysqld_header = Regex::new(r"(?m)^\[mysqld\]\s*$").unwrap();
-    if !mysqld_header.is_match(&text) {
-        return Err(MigrateError::Other(
-            "my.ini missing [mysqld] section; cannot set bind-address".into(),
-        ));
+    // MariaDB's server also reads [server] and [mariadb], so a my.ini with
+    // only those still gets the directive (first match of the best section).
+    let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let cr = if eol == "\r\n" { "\r" } else { "" };
+    for section in ["mysqld", "server", "mariadb"] {
+        let header = Regex::new(&format!(r"(?m)^\[{section}\][ \t]*\r?$")).unwrap();
+        if let Some(m) = header.find(&text) {
+            // The match ends before the line's `\n`; the new line goes in
+            // between, using the file's own line ending.
+            let head = text[..m.end()].trim_end_matches('\r');
+            let rest = &text[m.end()..];
+            let tail_cr = if rest.is_empty() { "" } else { cr };
+            return Ok(format!(
+                "{head}{eol}bind-address = 127.0.0.1{tail_cr}{rest}"
+            ));
+        }
     }
-    Ok(mysqld_header
-        .replace(&text, "[mysqld]\r\nbind-address = 127.0.0.1")
-        .to_string())
+    Err(MigrateError::Other(
+        "my.ini has no [mysqld], [server] or [mariadb] section; cannot set bind-address".into(),
+    ))
 }
 
 fn apache_config_test(stage: &Path, httpd_conf: &Path) -> Result<(i32, Vec<String>)> {
@@ -709,6 +745,39 @@ $cfg['Servers'][2] = $cfg['Servers'][1];
     // Verbatim shape of a real stock XAMPP my.ini: bind-address is shipped
     // commented out, in two variants (IPv4 and IPv6), under [mysqld].
     const STOCK_MY_INI: &str = "[client]\r\nport            = 3306\r\nsocket          = \"D:/xampp/mysql/mysql.sock\"\r\n\r\n[mysqld]\r\nport= 3306\r\nsocket = \"D:/xampp/mysql/mysql.sock\"\r\n# bind-address=\"127.0.0.1\" \r\n# bind-address = ::1          # for ipv6\r\ndatadir = \"D:/xampp/mysql/data\"\r\n";
+
+    #[test]
+    fn my_ini_patch_uses_the_files_line_ending_and_accepts_mariadb_sections() {
+        let lf = patch_my_ini_text("[mysqld]\nport=3306\n").unwrap();
+        assert_eq!(lf, "[mysqld]\nbind-address = 127.0.0.1\nport=3307\n");
+        let mariadb = patch_my_ini_text("[client]\r\nport=3306\r\n[mariadb]\r\nx=1\r\n").unwrap();
+        assert!(mariadb.contains("[mariadb]\r\nbind-address = 127.0.0.1\r\nx=1\r\n"), "{mariadb}");
+        assert!(!mariadb.replace("\r\n", "").contains('\n'));
+        let none = patch_my_ini_text("[client]\nport=3306\n").unwrap_err().to_string();
+        assert!(none.contains("[mysqld]"), "{none}");
+    }
+
+    #[test]
+    fn dollar_in_a_path_and_ansi_configs_survive_isolation_patches() {
+        let dir = std::env::temp_dir().join(format!("isolate-ansi-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let conf = dir.join("httpd.conf");
+        std::fs::write(&conf, b"# caf\xE9\r\nDefine SRVROOT \"C:/xampp/apache\"\r\nServerRoot \"C:/xampp/apache\"\r\n").unwrap();
+        let stage = dir.join("Work$data").join("stage");
+        patch_httpd_conf(&conf, &stage).unwrap();
+        let bytes = std::fs::read(&conf).unwrap();
+        let expected_root = stage.join("apache").to_string_lossy().replace('\\', "/");
+        let expected = format!(
+            "# caf\u{e9}\r\nDefine SRVROOT \"{expected_root}\"\r\nServerRoot \"{expected_root}\"\r\n"
+        );
+        let want: Vec<u8> = expected.chars().map(|c| c as u32 as u8).collect();
+        assert_eq!(bytes, want);
+        // A non-text-clean read error names the file.
+        let missing = dir.join("nope.ini");
+        let err = patch_my_ini(&missing).unwrap_err().to_string();
+        assert!(err.contains("nope.ini"), "{err}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn activates_bind_address_despite_commented_stock_lines() {
