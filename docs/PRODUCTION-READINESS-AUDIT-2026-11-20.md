@@ -38,7 +38,7 @@ Verification after the fixes:
 | M2 | Fixed | `platform::output_with_timeout` (60 s, kills the child, honours cancel) in `services.rs`, `owned_process.rs` and `discover.rs`. The mysql client also gets `--connect-timeout`. |
 | M3 | Fixed | `copy_tree` uses `copy_with_retry`. |
 | M4 | Partly fixed | A first pin now states that its SHA-256 was computed locally. The CLI has `--expected-sha256`, and the Tauri command accepts the same value. I did not add a GUI input field, and I did not add pinned hashes for new releases, because that needs an independent source. |
-| M5 | Fixed, with a gap | Every managed vhost now gets `Require local` and no `Indexes`, `ExecCGI` or `Includes`. A per-site LAN opt-in is not built. It would need a field on `Site` plus a UI toggle. |
+| M5 | Fixed | Every managed vhost now gets `Require local` and no `Indexes`, `ExecCGI` or `Includes`. A per-site opt-in lets other devices on the network open a site: `Site.lan`, CLI `--lan`, and a checkbox on the add/edit form. Saved sites without the field load as this-computer-only. |
 | M6 | Fixed | Finalize probes `SELECT VERSION()` before deleting the old datadir. If the server answers "Access denied", it counts as running and the version is not checked. |
 | M7 | Fixed | New `read_text_file` falls back to Windows-1252 losslessly, and read errors now name the file. The isolate paths and config-pack use it. Other config readers (for example `path_rewrite` callers and `production_config`) still read strictly. |
 | L1 | Fixed | `component_swap::restore_set_aside` runs at the start of the MariaDB, PHP and phpMyAdmin rollbacks. It scans for the `xampp-toolbox-deleting-*` sibling instead of adding a journal field. |
