@@ -19,6 +19,7 @@ pub mod error;
 pub mod file_inventory;
 pub mod hash;
 pub mod health;
+pub mod htdocs_links;
 pub mod install_registry;
 pub mod isolate;
 pub mod jobs;

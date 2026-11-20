@@ -548,6 +548,10 @@ fn copy_xampp_files(
         .map_err(|e| std::io::Error::other(e.to_string()))?;
     crate::jobs::require_robocopy_integrity(&copy, "backup file copy")
         .map_err(|e| std::io::Error::other(e.to_string()))?;
+    // robocopy /XJ left these out; their folders were copied at the real
+    // path. Recorded so the restore guide can say how to make them again.
+    let (htdocs_links, _) = crate::htdocs_links::scan(&xampp_root.join("htdocs"))
+        .map_err(|e| std::io::Error::other(e.to_string()))?;
     Ok(FileCopySummary {
         tool: "robocopy".into(),
         exit_code: copy.exit_code,
@@ -559,6 +563,7 @@ fn copy_xampp_files(
         files_copied: copy.files_copied,
         files_skipped: copy.files_skipped,
         files_failed: copy.files_failed,
+        htdocs_links,
     })
 }
 
@@ -838,6 +843,7 @@ mod tests {
                 files_copied: None,
                 files_skipped: None,
                 files_failed: Some(0),
+                htdocs_links: Vec::new(),
             }),
         );
         assert_eq!(

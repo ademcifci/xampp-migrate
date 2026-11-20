@@ -42,10 +42,10 @@ fn htdocs_limit_message(kind: HtdocsReconcileLimitKind, limit: usize, path: &Pat
         HtdocsReconcileLimitKind::FileCount => "file count",
     };
     format!(
-        "{HTDOCS_RECONCILE_LIMIT_PREFIX} htdocs reconcile {what} limit ({limit}) exceeded at {}; \
-         narrow the tree under production htdocs, re-run Assembly preview, and review the assembly \
-         manifest. Raising XAMPP_TOOLBOX_HTDOCS_RECONCILE_DEPTH or XAMPP_TOOLBOX_HTDOCS_RECONCILE_MAX_FILES \
-         weakens promote safety and is a last resort.",
+        "{HTDOCS_RECONCILE_LIMIT_PREFIX} htdocs reconcile {what} limit ({limit}) exceeded at {}. \
+         Raise it in Settings → Promote / htdocs reconcile limits (the command-line tool reads \
+         XAMPP_TOOLBOX_HTDOCS_RECONCILE_DEPTH and XAMPP_TOOLBOX_HTDOCS_RECONCILE_MAX_FILES), or move \
+         unused sites out of htdocs, then re-run Assembly preview.",
         path.display()
     )
 }
@@ -79,6 +79,10 @@ pub fn scan_htdocs_for_promote(
         }
         max_depth_seen = max_depth_seen.max(depth);
         if entry.path_is_symlink() {
+            // Not followed, so its content is counted once, at the real path.
+            if crate::htdocs_links::internal_link(htdocs, entry.path()).is_some() {
+                continue;
+            }
             return Err(std::io::Error::other(format!(
                 "{HTDOCS_RECONCILE_LIMIT_PREFIX} reparse/symlink under htdocs needs explicit review: {}",
                 entry.path().display()
@@ -137,6 +141,19 @@ impl FileInventory {
         max_depth: usize,
         max_files: usize,
     ) -> std::io::Result<Self> {
+        Self::capture_walk(root, max_depth, max_files, false)
+    }
+
+    /// `carry_htdocs_links`: `root` is an `htdocs`, and a link in it to
+    /// another of its folders is passed over (its content is listed through
+    /// the real path; the promote makes the link again). Any other link is
+    /// refused either way.
+    fn capture_walk(
+        root: &Path,
+        max_depth: usize,
+        max_files: usize,
+        carry_htdocs_links: bool,
+    ) -> std::io::Result<Self> {
         let mut files = Vec::new();
         // Hashing a large tree takes minutes; without a line now and then the
         // log and the progress panel look stuck (the promote's htdocs check
@@ -161,6 +178,11 @@ impl FileInventory {
                 )));
             }
             if entry.path_is_symlink() {
+                if carry_htdocs_links
+                    && crate::htdocs_links::internal_link(root, entry.path()).is_some()
+                {
+                    continue;
+                }
                 return Err(std::io::Error::other(format!(
                     "reparse/symlink entry needs explicit review: {}",
                     entry.path().display()
@@ -212,7 +234,7 @@ impl FileInventory {
             );
         }
         crate::jobs::report_progress("Checking the copied htdocs against production (hashing production's files)");
-        let prod = Self::capture_limited(production_htdocs, max_depth, max_files)?;
+        let prod = Self::capture_walk(production_htdocs, max_depth, max_files, true)?;
         crate::jobs::report_progress("Checking the copied htdocs against production (hashing the copy)");
         let preview = Self::capture_limited(preview_htdocs, max_depth, max_files)?;
         // Matched by path without regard to case, as Windows does: a folder
@@ -457,6 +479,7 @@ fn quick_listing(
     root: &Path,
     max_depth: usize,
     max_files: usize,
+    carry_htdocs_links: bool,
 ) -> std::io::Result<std::collections::HashMap<String, QuickEntry>> {
     let mut files = std::collections::HashMap::new();
     for entry in walkdir::WalkDir::new(root).min_depth(1) {
@@ -470,6 +493,10 @@ fn quick_listing(
             )));
         }
         if entry.path_is_symlink() {
+            if carry_htdocs_links && crate::htdocs_links::internal_link(root, entry.path()).is_some()
+            {
+                continue;
+            }
             return Err(std::io::Error::other(format!(
                 "reparse/symlink entry needs explicit review: {}",
                 entry.path().display()
@@ -524,8 +551,8 @@ fn quick_htdocs_missing_from_preview(
     crate::jobs::report_progress(
         "Checking the copied htdocs against production (sizes and dates only, as chosen in Settings)",
     );
-    let prod = quick_listing(production_htdocs, max_depth, max_files)?;
-    let preview = quick_listing(preview_htdocs, max_depth, max_files)?;
+    let prod = quick_listing(production_htdocs, max_depth, max_files, true)?;
+    let preview = quick_listing(preview_htdocs, max_depth, max_files, false)?;
     let mut missing: Vec<PathBuf> = prod
         .iter()
         .filter(|(key, (_, bytes, modified))| match preview.get(*key) {
@@ -645,8 +672,14 @@ pub fn full_snapshot_inventory_requested() -> bool {
         .unwrap_or(false)
 }
 
-pub const HTDOCS_RECONCILE_DEFAULT_DEPTH: usize = 12;
-pub const HTDOCS_RECONCILE_DEFAULT_MAX_FILES: usize = 100_000;
+/// Depth costs nothing by itself (every walk is iterative), so the default
+/// is the cap: real `node_modules` and Laravel `vendor` trees pass 12 levels.
+pub const HTDOCS_RECONCILE_DEFAULT_DEPTH: usize = 64;
+/// Bounds the outage the promote's htdocs check adds, and its memory (about
+/// 0.5 KB per file across both listings). A developer's htdocs with a few
+/// Node or Composer projects is commonly several hundred thousand files; the
+/// downtime estimate includes this check, so its cost shows beforehand.
+pub const HTDOCS_RECONCILE_DEFAULT_MAX_FILES: usize = 1_000_000;
 /// Upper bounds for values saved from the GUI settings (env is not capped).
 pub const HTDOCS_RECONCILE_MAX_DEPTH_CAP: usize = 64;
 pub const HTDOCS_RECONCILE_MAX_FILES_CAP: usize = 2_000_000;
@@ -719,7 +752,7 @@ pub fn validate_htdocs_reconcile_settings(depth: usize, max_files: usize) -> Res
     Ok(())
 }
 
-/// Defaults: depth 12, max 100_000 files. Override with
+/// Defaults: depth 64, max 1,000,000 files. Override with
 /// `XAMPP_TOOLBOX_HTDOCS_RECONCILE_DEPTH` / `XAMPP_TOOLBOX_HTDOCS_RECONCILE_MAX_FILES`, or GUI
 /// settings when env is unset.
 pub fn htdocs_reconcile_limits() -> (usize, usize) {

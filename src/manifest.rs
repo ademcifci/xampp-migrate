@@ -52,6 +52,10 @@ pub struct FileCopySummary {
     pub files_copied: Option<u64>,
     pub files_skipped: Option<u64>,
     pub files_failed: Option<u64>,
+    /// Links inside htdocs to another htdocs folder: not copied (their
+    /// content is, through the real path), so recorded here to make again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub htdocs_links: Vec<crate::htdocs_links::HtdocsLink>,
 }
 
 /// Which databases a backup set out to export.
@@ -184,8 +188,11 @@ impl BackupManifest {
             "- Restore into the same MariaDB version this backup came from (above).".into(),
             "- MariaDB must be running. Stop Apache in the XAMPP Control Panel, so your sites".into(),
             "  don't write while you restore.".into(),
-            "- Restoring a database replaces its tables. Anything written since this backup".into(),
-            "  is lost. If in doubt, make a fresh backup first.".into(),
+            "- Restoring a database replaces the tables in this backup with their backed-up".into(),
+            "  contents. Anything written to them since is lost. Tables created after the".into(),
+            "  backup (by a plugin installed since, say) are left as they are. To get a".into(),
+            "  database exactly as it was, drop it first (DROP DATABASE name;), then restore.".into(),
+            "  If in doubt, make a fresh backup first.".into(),
             String::new(),
             "1. Your databases".into(),
             "-----------------".into(),
@@ -240,12 +247,27 @@ impl BackupManifest {
             "3. Files".into(),
             "--------".into(),
         ]);
-        if self.file_copy.is_some() {
+        if let Some(copy) = &self.file_copy {
             lines.extend([
                 "The files folder is a copy of your XAMPP folder, without mysql\\data. Copy back".into(),
                 "only what you need, such as a site from files\\htdocs or a config from".into(),
                 "files\\apache\\conf. Don't copy the whole folder over a working XAMPP.".into(),
             ]);
+            if !copy.htdocs_links.is_empty() {
+                lines.extend([
+                    String::new(),
+                    "Links in htdocs (such as npm workspace links) aren't in the copy: what they".into(),
+                    "point to is, as a normal folder. After copying a site back, make its links".into(),
+                    "again from Command Prompt (only the ones inside the site you restored):".into(),
+                    String::new(),
+                ]);
+                for link in &copy.htdocs_links {
+                    lines.push(format!(
+                        "  {}",
+                        crate::htdocs_links::mklink_line(&self.xampp_root, link)
+                    ));
+                }
+            }
         } else {
             lines.push("This backup has no file copy.".into());
         }
@@ -440,6 +462,42 @@ mod tests {
         assert!(guide.contains("- crm: left out of this backup"), "{guide}");
         assert!(!guide.contains("database-0002.sql"), "{guide}");
         assert!(guide.contains("Not in this backup. Recreate any accounts"), "{guide}");
+    }
+
+    #[test]
+    fn the_restore_guide_says_newer_tables_stay_and_how_to_start_clean() {
+        let guide = manifest(vec![record("shop", "sql/database-0001.sql", true)]).restore_guide(3306);
+        assert!(guide.contains("Tables created after the"), "{guide}");
+        assert!(guide.contains("DROP DATABASE name;"), "{guide}");
+        assert!(!guide.contains("Restoring a database replaces its tables"), "{guide}");
+    }
+
+    #[test]
+    fn the_restore_guide_lists_the_htdocs_links_to_make_again() {
+        let mut m = manifest(vec![record("shop", "sql/database-0001.sql", true)]);
+        m.file_copy = Some(FileCopySummary {
+            tool: "robocopy".into(),
+            exit_code: 1,
+            log_path: PathBuf::from("robocopy.log"),
+            dirs_copied: Some(1),
+            files_copied: Some(1),
+            files_skipped: Some(0),
+            files_failed: Some(0),
+            htdocs_links: vec![crate::htdocs_links::HtdocsLink {
+                path: PathBuf::from(r"app\node_modules\@me\shared"),
+                target: PathBuf::from(r"app\packages\shared"),
+            }],
+        });
+        let guide = m.restore_guide(3306);
+        assert!(
+            guide.contains(
+                r#"  mklink /J "C:\xampp\htdocs\app\node_modules\@me\shared" "C:\xampp\htdocs\app\packages\shared""#
+            ),
+            "{guide}"
+        );
+        // Without links, no such section.
+        m.file_copy.as_mut().unwrap().htdocs_links.clear();
+        assert!(!m.restore_guide(3306).contains("mklink"));
     }
 
     #[test]

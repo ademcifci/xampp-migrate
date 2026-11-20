@@ -53,7 +53,21 @@ pub fn load(work_root: &str) -> Option<AppSettings> {
     // Production opt-ins live in memory only, even if the file was edited.
     settings.allow_production_cutover = false;
     settings.allow_production_readonly_access = false;
+    migrate_old_htdocs_defaults(&mut settings);
     Some(settings)
+}
+
+/// Before 2.0.11 the defaults were depth 12 and 100,000 files, and every
+/// settings file stored them whether or not anyone chose them. That exact
+/// pair is read as "the default", so the new defaults apply; any other
+/// value someone set is kept.
+fn migrate_old_htdocs_defaults(settings: &mut AppSettings) {
+    if settings.htdocs_reconcile_depth == 12 && settings.htdocs_reconcile_max_files == 100_000 {
+        settings.htdocs_reconcile_depth =
+            xampp_toolbox::file_inventory::HTDOCS_RECONCILE_DEFAULT_DEPTH;
+        settings.htdocs_reconcile_max_files =
+            xampp_toolbox::file_inventory::HTDOCS_RECONCILE_DEFAULT_MAX_FILES;
+    }
 }
 
 /// Settings exactly as written to disk: without the in-memory-only
@@ -147,6 +161,43 @@ mod tests {
         let loaded = load(&work).unwrap();
         assert_eq!(loaded.htdocs_reconcile_depth, 24);
         assert_eq!(loaded.htdocs_reconcile_max_files, 250_000);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_old_default_htdocs_limits_saved_by_earlier_versions_become_the_new_defaults() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("xampp-toolbox-settings-old-htdocs-{nanos}"));
+        let work = dir.to_string_lossy().to_string();
+        let old = AppSettings {
+            work_root: work.clone(),
+            htdocs_reconcile_depth: 12,
+            htdocs_reconcile_max_files: 100_000,
+            ..AppSettings::default()
+        };
+        save(&work, &old).unwrap();
+        let loaded = load(&work).unwrap();
+        assert_eq!(
+            loaded.htdocs_reconcile_depth,
+            xampp_toolbox::file_inventory::HTDOCS_RECONCILE_DEFAULT_DEPTH
+        );
+        assert_eq!(
+            loaded.htdocs_reconcile_max_files,
+            xampp_toolbox::file_inventory::HTDOCS_RECONCILE_DEFAULT_MAX_FILES
+        );
+        // A value someone chose is kept, even if one half matches.
+        let chosen = AppSettings {
+            htdocs_reconcile_depth: 12,
+            htdocs_reconcile_max_files: 300_000,
+            ..old
+        };
+        save(&work, &chosen).unwrap();
+        let loaded = load(&work).unwrap();
+        assert_eq!(loaded.htdocs_reconcile_depth, 12);
+        assert_eq!(loaded.htdocs_reconcile_max_files, 300_000);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

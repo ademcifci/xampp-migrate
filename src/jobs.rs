@@ -457,6 +457,7 @@ fn scan_copy_source_symlinks(
         return Ok(());
     }
     const SHALLOW_DEPTH: usize = 3;
+    let htdocs = crate::htdocs_links::htdocs_of(source);
     let walker = walkdir::WalkDir::new(source)
         .max_depth(SHALLOW_DEPTH)
         .into_iter()
@@ -464,7 +465,13 @@ fn scan_copy_source_symlinks(
     for entry in walker {
         check_cancelled()?;
         let entry = entry.map_err(|e| MigrateError::Other(e.to_string()))?;
-        if entry.path_is_symlink() {
+        // robocopy /XJ leaves these out; the backup records them and the
+        // promote makes them again (`htdocs_links`).
+        let carried = htdocs.as_deref().is_some_and(|h| {
+            entry.path().starts_with(h)
+                && crate::htdocs_links::internal_link(h, entry.path()).is_some()
+        });
+        if entry.path_is_symlink() && !carried {
             return Err(MigrateError::GateBlocked(format!(
                 "copy source contains a junction/symlink requiring manual review: {}",
                 entry.path().display()
@@ -610,6 +617,7 @@ pub fn robocopy_xampp_files_scoped(
 /// `limit` are returned.
 pub fn production_links(root: &Path, limit: usize) -> Result<Vec<PathBuf>> {
     let excluded = xampp_copy_exclusions(root)?;
+    let htdocs = root.join("htdocs");
     let mut found = Vec::new();
     // Every depth robocopy copies: /XJ skips a junction wherever it is,
     // without counting it as failed, so a deeper one would silently leave
@@ -630,7 +638,12 @@ pub fn production_links(root: &Path, limit: usize) -> Result<Vec<PathBuf>> {
         for entry in walker {
             check_cancelled()?;
             let entry = entry.map_err(|e| MigrateError::Other(e.to_string()))?;
-            if entry.path_is_symlink() && !found.iter().any(|f| f == entry.path()) {
+            // A link inside htdocs to another htdocs folder is carried
+            // (`htdocs_links`): its content is copied through the real path.
+            let carried = entry.path_is_symlink()
+                && entry.path().starts_with(&htdocs)
+                && crate::htdocs_links::internal_link(&htdocs, entry.path()).is_some();
+            if entry.path_is_symlink() && !carried && !found.iter().any(|f| f == entry.path()) {
                 found.push(entry.path().to_path_buf());
                 if found.len() >= limit {
                     return Ok(found);

@@ -14,6 +14,23 @@ use super::run::{assembled_wordpress_sites, AutopilotRun, DowntimeEstimate, Secr
 /// Fixed allowance for stopping and starting both services.
 const SERVICE_STOP_START_SECS: u64 = 90;
 
+/// Bytes the promote reads to check htdocs while production is stopped: both
+/// trees in full, or nothing to speak of with the quick check.
+fn htdocs_check_bytes(htdocs_bytes: u64) -> u64 {
+    htdocs_check_bytes_for(
+        crate::file_inventory::quick_htdocs_promote_check_requested(),
+        htdocs_bytes,
+    )
+}
+
+fn htdocs_check_bytes_for(quick: bool, htdocs_bytes: u64) -> u64 {
+    if quick {
+        0
+    } else {
+        2 * htdocs_bytes
+    }
+}
+
 /// Runs each task with the same library calls the GUI and CLI use.
 pub struct RealExecutor;
 
@@ -618,15 +635,23 @@ impl PrepareExecutor for RealExecutor {
                 // Cutover copies the preview into production once, and the
                 // datadir twice (cold snapshot, then restore).
                 let bytes_to_copy = preview_bytes + 2 * datadir_bytes;
-                let estimated_seconds =
-                    SERVICE_STOP_START_SECS + (bytes_to_copy as f64 / rate).ceil() as u64;
+                // While stopped, the promote also reads every htdocs file
+                // twice (production and the copy) to check it, unless the
+                // quick check (sizes and dates) is on. Counted at the copy
+                // rate, which is the slower of the two.
+                let htdocs_check_bytes =
+                    htdocs_check_bytes(crate::disk::dir_size(&prod.join("htdocs")));
+                let estimated_seconds = SERVICE_STOP_START_SECS
+                    + ((bytes_to_copy + htdocs_check_bytes) as f64 / rate).ceil() as u64;
                 let estimate = DowntimeEstimate {
                     bytes_to_copy,
+                    htdocs_check_bytes,
                     measured_bytes_per_sec: rate,
                     estimated_seconds,
                     note:
-                        "Rough: based on how fast the preview copy ran, plus a fixed allowance for \
-                           stopping and starting services. Copying to another drive can be slower."
+                        "Rough: based on how fast the preview copy ran, including the check of every \
+                           htdocs file while your sites are stopped, plus a fixed allowance for stopping \
+                           and starting services. Copying to another drive can be slower."
                             .into(),
                 };
                 done(
@@ -756,4 +781,13 @@ fn verify_site_copy(
         .map_err(|e| {
             format!("the copy doesn't match the backup it was made from, so it was removed ({e})")
         })
+}
+
+#[cfg(test)]
+mod htdocs_estimate_tests {
+    #[test]
+    fn the_full_htdocs_check_reads_both_trees_and_the_quick_one_none() {
+        assert_eq!(super::htdocs_check_bytes_for(false, 5_000), 10_000);
+        assert_eq!(super::htdocs_check_bytes_for(true, 5_000), 0);
+    }
 }

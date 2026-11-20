@@ -53,7 +53,11 @@ pub fn backup_services(work_root: &Path, service_names: &[String]) -> Result<Ser
         let q_out = run_sc(&["query", name])?;
         std::fs::write(&qc, &qc_out)?;
         std::fs::write(&state, &q_out)?;
-        let image = extract_image_path(&qc_out);
+        // The text files are a readable record only: `sc qc` labels are
+        // translated with the Windows display language, so the command
+        // line comes from the service control manager.
+        let image = crate::discover::service_image_path(name)
+            .unwrap_or_else(|_| extract_image_path(&qc_out));
         entries.push(ServiceBackupEntry {
             name: name.clone(),
             sc_qc_path: qc,
@@ -333,13 +337,50 @@ fn extract_image_path(sc_qc: &str) -> String {
 /// own exit code only reflects whether a stop/start request was accepted,
 /// not whether the service actually got there, so callers must poll this
 /// instead of trusting `Command::status()` alone.
+#[cfg(test)]
 fn state_matches(sc_query_output: &str, want_running: bool) -> bool {
+    code_matches(sc_state_code(sc_query_output), want_running)
+}
+
+fn code_matches(code: Option<u32>, want_running: bool) -> bool {
     let target = if want_running {
         SERVICE_RUNNING
     } else {
         SERVICE_STOPPED
     };
-    sc_state_code(sc_query_output) == Some(target)
+    code == Some(target)
+}
+
+/// A service's current state code, from the service control manager. Not
+/// from `sc query` text: its `STATE` label is translated with the Windows
+/// display language (it lives in `sc.exe.mui`), so on many machines there's
+/// no `STATE` line to read. The text is only a fallback for when the
+/// manager can't be asked, and is read only where it's in English.
+fn current_state(name: &str) -> Result<u32> {
+    current_state_with(
+        || crate::discover::service_current_state(name),
+        || run_sc(&["query", name]),
+        name,
+    )
+}
+
+fn current_state_with(
+    api: impl FnOnce() -> std::io::Result<u32>,
+    sc_text: impl FnOnce() -> Result<String>,
+    name: &str,
+) -> Result<u32> {
+    let api_error = match api() {
+        Ok(code) => return Ok(code),
+        Err(e) => e,
+    };
+    sc_text()
+        .ok()
+        .and_then(|out| sc_state_code(&out))
+        .ok_or_else(|| {
+            MigrateError::GateBlocked(format!(
+                "couldn't read the state of the {name} service ({api_error})"
+            ))
+        })
 }
 
 // SCM `dwCurrentState` values, as `sc query` prints them in its STATE field.
@@ -367,30 +408,39 @@ fn sc_state_code(sc_query_output: &str) -> Option<u32> {
 /// RUNNING or STOPPED now. Anything else (pending, paused, unreadable) is
 /// an error: callers must not treat an unknown state as either.
 pub fn service_running(name: &str) -> Result<bool> {
-    let out = run_sc(&["query", name])?;
-    service_running_from(&out).ok_or_else(|| {
+    running_from_code(current_state(name)?).ok_or_else(|| {
         MigrateError::GateBlocked(format!(
             "service {name} is neither running nor stopped right now; wait for it to settle, then try again"
         ))
     })
 }
 
+#[cfg(test)]
 fn service_running_from(sc_query_output: &str) -> Option<bool> {
-    match sc_state_code(sc_query_output)? {
+    running_from_code(sc_state_code(sc_query_output)?)
+}
+
+fn running_from_code(code: u32) -> Option<bool> {
+    match code {
         SERVICE_RUNNING => Some(true),
         SERVICE_STOPPED => Some(false),
         _ => None,
     }
 }
 
-/// The service is still on its way to the state `state_matches` waits for.
+/// The service is still on its way to the state `code_matches` waits for.
+#[cfg(test)]
 fn state_pending(sc_query_output: &str, want_running: bool) -> bool {
+    code_pending(sc_state_code(sc_query_output), want_running)
+}
+
+fn code_pending(code: Option<u32>, want_running: bool) -> bool {
     let pending = if want_running {
         SERVICE_START_PENDING
     } else {
         SERVICE_STOP_PENDING
     };
-    sc_state_code(sc_query_output) == Some(pending)
+    code == Some(pending)
 }
 
 /// True if `tasklist` output lists `image_name` as a running process.
@@ -827,10 +877,9 @@ fn rollback_block_from(
 /// Production MariaDB Windows service must report STOPPED before a datadir copy or tree swap.
 pub fn assert_production_mariadb_service_stopped(production_root: &Path) -> Result<()> {
     let (_, mysql) = resolve_production_services(production_root)?;
-    let out = run_sc(&["query", &mysql])?;
-    if !state_matches(&out, false) {
+    if !code_matches(Some(current_state(&mysql)?), false) {
         return Err(MigrateError::GateBlocked(format!(
-            "production MariaDB service ({mysql}) must be STOPPED according to sc.exe before continuing"
+            "production MariaDB service ({mysql}) must be stopped before continuing; Windows reports it isn't"
         )));
     }
     Ok(())
@@ -915,19 +964,33 @@ pub fn wait_for_service_state_patiently(
     timeout: Duration,
     pending_limit: Duration,
 ) -> Result<()> {
+    wait_for_state_with(
+        || current_state(name).ok(),
+        name,
+        want_running,
+        timeout,
+        pending_limit,
+        Duration::from_millis(500),
+    )
+}
+
+/// The wait itself, reading the state from `state` (`None`: couldn't tell).
+fn wait_for_state_with(
+    mut state: impl FnMut() -> Option<u32>,
+    name: &str,
+    want_running: bool,
+    timeout: Duration,
+    pending_limit: Duration,
+    poll: Duration,
+) -> Result<()> {
     let start = Instant::now();
     let mut reported = start;
     loop {
-        let out = run_sc(&["query", name]).ok();
-        if out
-            .as_deref()
-            .is_some_and(|o| state_matches(o, want_running))
-        {
+        let code = state();
+        if code_matches(code, want_running) {
             return Ok(());
         }
-        let pending = out
-            .as_deref()
-            .is_some_and(|o| state_pending(o, want_running));
+        let pending = code_pending(code, want_running);
         if pending && reported.elapsed() >= Duration::from_secs(30) {
             reported = Instant::now();
             crate::jobs::report_progress(&format!(
@@ -947,7 +1010,7 @@ pub fn wait_for_service_state_patiently(
                 "service {name} did not reach {target} within {timeout:?}"
             )));
         }
-        std::thread::sleep(Duration::from_millis(500));
+        std::thread::sleep(poll);
     }
 }
 
@@ -955,6 +1018,86 @@ pub fn wait_for_service_state_patiently(
 mod tests {
     use super::*;
     use crate::discover::ServiceInfo;
+
+    #[test]
+    fn the_wait_reads_the_state_code_not_sc_text() {
+        // Pending, then stopped: no `sc query` text is involved at all, so a
+        // translated STATE label can't stall the wait.
+        let mut codes = [SERVICE_STOP_PENDING, SERVICE_STOP_PENDING, SERVICE_STOPPED].into_iter();
+        wait_for_state_with(
+            || codes.next(),
+            "mysql",
+            false,
+            Duration::from_secs(5),
+            Duration::from_secs(5),
+            Duration::from_millis(1),
+        )
+        .unwrap();
+        let mut codes = [SERVICE_START_PENDING, SERVICE_RUNNING].into_iter();
+        wait_for_state_with(
+            || codes.next(),
+            "Apache2.4",
+            true,
+            Duration::from_secs(5),
+            Duration::from_secs(5),
+            Duration::from_millis(1),
+        )
+        .unwrap();
+    }
+
+    /// The real service manager, read-only, on a service every Windows runs.
+    #[cfg(windows)]
+    #[test]
+    fn the_service_manager_reports_a_running_service_and_its_command_line() {
+        assert_eq!(crate::discover::service_current_state("RpcSs").unwrap(), SERVICE_RUNNING);
+        assert!(crate::discover::service_image_path("RpcSs")
+            .unwrap()
+            .to_ascii_lowercase()
+            .contains("svchost.exe"));
+        assert!(crate::discover::service_current_state("xampp-toolbox-no-such-service").is_err());
+    }
+
+    #[test]
+    fn the_wait_fails_at_its_timeout_when_the_state_cant_be_read() {
+        let err = wait_for_state_with(
+            || None,
+            "mysql",
+            false,
+            Duration::from_millis(20),
+            Duration::from_secs(60),
+            Duration::from_millis(1),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("did not reach STOPPED"), "{err}");
+    }
+
+    #[test]
+    fn the_state_comes_from_the_service_manager_before_any_sc_text() {
+        // The service manager answers: the text isn't read at all.
+        let state = current_state_with(
+            || Ok(SERVICE_RUNNING),
+            || panic!("sc text must not be read when the service manager answers"),
+            "mysql",
+        )
+        .unwrap();
+        assert_eq!(state, SERVICE_RUNNING);
+        // The manager can't be asked: English text still works as a fallback.
+        let state = current_state_with(
+            || Err(std::io::Error::other("access denied")),
+            || Ok("        STATE              : 1  STOPPED".into()),
+            "mysql",
+        )
+        .unwrap();
+        assert_eq!(state, SERVICE_STOPPED);
+        // Neither: an error naming the service, never a guessed state.
+        let err = current_state_with(
+            || Err(std::io::Error::other("access denied")),
+            || Ok("        STATUS             : 1  STOPPED".into()),
+            "mysql",
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("mysql") && err.to_string().contains("access denied"), "{err}");
+    }
 
     #[test]
     fn cutover_ignores_foreign_servers_but_blocks_ours_and_unreadable_paths() {

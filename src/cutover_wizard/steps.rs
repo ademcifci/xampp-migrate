@@ -656,7 +656,7 @@ fn run_assembly_preview(session: &CutoverWizardSession) -> Result<StepRunReport>
     let htdocs_note = match htdocs_scan.risk_label() {
         "over_limit" => format!(
             " WARNING: production htdocs exceeds promote reconcile limits ({} files, depth {}); \
-             fix htdocs or promote will fail — see {}",
+             raise them in Settings → Promote / htdocs reconcile limits, or promote will refuse — see {}",
             htdocs_scan.file_count,
             htdocs_scan.max_depth_seen,
             manifest_path.display()
@@ -1420,11 +1420,28 @@ fn run_promote_tree(
         }
         Some(_) => {}
     }
+    // Links inside htdocs to another htdocs folder (workspace links) aren't
+    // copied (robocopy /XJ); they're made again in the new install. Read from
+    // the live, stopped htdocs now, before it's renamed away. Any other link
+    // was refused by the checks above; refuse it here too rather than drop it.
+    let (htdocs_links, uncarried) = crate::htdocs_links::scan(&prod_htdocs)?;
+    if !uncarried.is_empty() {
+        return Err(MigrateError::GateBlocked(format!(
+            "htdocs holds links the upgrade can't carry (they point outside htdocs or back to a folder \
+             holding them): {}; nothing was changed",
+            uncarried
+                .iter()
+                .take(5)
+                .map(|p| p.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        )));
+    }
     // Past the rename, stopping halfway is worse than finishing: the copies
     // below ignore cancel requests. A panic becomes an error, so the caller
     // records the failure and (in the automatic upgrade) rolls back.
     crate::jobs::uncancellable_guarded(|| {
-        promote_after_rename(session, &preview, &db_snapshot, planned)
+        promote_after_rename(session, &preview, &db_snapshot, &htdocs_links, planned)
     })
 }
 
@@ -1446,6 +1463,7 @@ fn promote_after_rename(
     session: &mut CutoverWizardSession,
     preview: &std::path::Path,
     db_snapshot: &std::path::Path,
+    htdocs_links: &[crate::htdocs_links::HtdocsLink],
     planned: Vec<String>,
 ) -> Result<StepRunReport> {
     let prod = session.production_root.clone();
@@ -1509,6 +1527,17 @@ fn promote_after_rename(
         ),
         "restore mysql/data from cold snapshot",
     )?;
+    // Before the marker goes: a link that can't be made leaves the promote
+    // incomplete, so it's rolled back like any other failed copy.
+    if !htdocs_links.is_empty() {
+        crate::jobs::report_progress(&format!(
+            "Making {} htdocs link(s) again in the new install",
+            htdocs_links.len()
+        ));
+        crate::htdocs_links::recreate(&prod.join("htdocs"), htdocs_links).map_err(|e| {
+            incomplete_error(session, "making the htdocs links again", e.to_string())
+        })?;
+    }
     crate::component_swap::remove_file_with_retry(
         &promote_incomplete_marker_path(session),
         crate::component_swap::FILE_LOCK_TIMEOUT,
@@ -1525,7 +1554,12 @@ fn promote_after_rename(
         step: WizardStepId::PromoteTree,
         skipped: false,
         summary: format!(
-            "Production tree swapped using promotion preview; mysql/data restored from cold snapshot (snapshot captured {snapshot_age})"
+            "Production tree swapped using promotion preview; mysql/data restored from cold snapshot (snapshot captured {snapshot_age}){}",
+            if htdocs_links.is_empty() {
+                String::new()
+            } else {
+                format!("; {} htdocs link(s) made again", htdocs_links.len())
+            }
         ),
         dry_run: false,
         report_path: None,
@@ -1792,10 +1826,12 @@ fn missing_htdocs_entries(
     prod_htdocs: &std::path::Path,
     preview_htdocs: &std::path::Path,
 ) -> Vec<String> {
+    // A carried link isn't copied; the promote makes it again afterwards.
     let list_entries = |p: &std::path::Path| -> std::collections::BTreeSet<String> {
         std::fs::read_dir(p)
             .map(|it| {
                 it.filter_map(|e| e.ok())
+                    .filter(|e| crate::htdocs_links::internal_link(p, &e.path()).is_none())
                     .filter_map(|e| e.file_name().into_string().ok())
                     .collect()
             })
@@ -4088,7 +4124,7 @@ mod tests {
         std::fs::create_dir_all(&session.work_root).unwrap();
         let preview = session.work_root.join("preview");
         let snapshot = session.work_root.join("snapshot");
-        assert!(promote_after_rename(&mut session, &preview, &snapshot, vec![]).is_err());
+        assert!(promote_after_rename(&mut session, &preview, &snapshot, &[], vec![]).is_err());
         assert!(!marker_path(&session).exists());
         assert!(!session.promote_live_completed);
         let _ = std::fs::remove_dir_all(&session.work_root);

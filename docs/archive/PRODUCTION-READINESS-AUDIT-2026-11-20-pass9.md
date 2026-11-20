@@ -34,8 +34,8 @@ The safety-critical code (promote, rollback, finalize, journals, credential hand
 **Left out on purpose.**
 
 - Testing on a disposable VM. You've said that's your job.
-- Items in [ACCEPTED-RISKS.md](ACCEPTED-RISKS.md): AR-1 first-pin trust, AR-2 the update check tied to one repo, and AR-3 manual-only CI.
-- The decision not to sign releases, and the `chrono` replacement already planned in [CHRONO_REPLACEMENT_PLAN.md](CHRONO_REPLACEMENT_PLAN.md).
+- Items in [ACCEPTED-RISKS.md](../ACCEPTED-RISKS.md): AR-1 first-pin trust, AR-2 the update check tied to one repo, and AR-3 manual-only CI.
+- The decision not to sign releases, and the `chrono` replacement already planned in [CHRONO_REPLACEMENT_PLAN.md](../CHRONO_REPLACEMENT_PLAN.md).
 - The phpMyAdmin, tablespace-repair and storage-repair panic guards that pass 7 deferred (recorded in `NEXT_SESSION.md`).
 - Full support for custom ports in the full upgrade. That's out of launch scope, and pass 8 H1 dealt with the messaging.
 

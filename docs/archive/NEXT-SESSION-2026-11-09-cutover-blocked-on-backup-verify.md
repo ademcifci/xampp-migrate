@@ -20,7 +20,7 @@ with a **NO_GO**:
 ```
 Run the pre-flight gates: phase gate blocked: pre-flight gates NO_GO
 (Backup verify: one or more database exports failed verification);
-see C:\Users\Adem\AppData\Local\xampp-toolbox-work\reports\CutoverGates-20261109-210425\gates-report.json
+see %LOCALAPPDATA%\xampp-toolbox-work\reports\CutoverGates-20261109-210425\gates-report.json
 ```
 
 Full gates report pasted into the conversation on 2026-11-09 — the only

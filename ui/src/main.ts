@@ -13,8 +13,9 @@ import { summarize, type Summary, type SummaryItem } from "./advanced-results";
 import { endOperation, reportAppError, tryBeginOperation } from "./operation-lock";
 import { renderCarryPanel, type CarryView } from "./carry";
 
-const HTDOCS_RECONCILE_DEFAULT_DEPTH = 12;
-const HTDOCS_RECONCILE_DEFAULT_MAX_FILES = 100_000;
+// Keep in step with file_inventory.rs.
+const HTDOCS_RECONCILE_DEFAULT_DEPTH = 64;
+const HTDOCS_RECONCILE_DEFAULT_MAX_FILES = 1_000_000;
 
 type AppSettings = {
   work_root: string;

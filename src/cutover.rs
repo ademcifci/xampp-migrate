@@ -718,8 +718,11 @@ fn link_blocker(production_root: &Path, what: &str, when: &str) -> Option<String
     match crate::jobs::production_links(production_root, SHOWN) {
         Ok(found) if found.is_empty() => None,
         Ok(found) => Some(format!(
-            "{what} junctions or symbolic links, and these are in your XAMPP folder: {}{}. \
-             Replace them with real folders, or move them out, {when}.",
+            "{what} these junctions or symbolic links in your XAMPP folder: {}{}. Links inside htdocs that \
+             point to another folder in the same htdocs (such as npm, Yarn or pnpm workspace links) are \
+             fine and are made again after the copy; these point outside htdocs, sit outside htdocs, or \
+             point back to a folder that holds them. Move what they point to into htdocs, or remove \
+             them, {when}.",
             found
                 .iter()
                 .map(|p| p.display().to_string())
@@ -747,10 +750,16 @@ pub fn htdocs_limit_blocker(production_root: &Path) -> Option<String> {
 fn htdocs_limit_blocker_with(production_root: &Path, depth: usize, files: usize) -> Option<String> {
     match crate::file_inventory::scan_htdocs_for_promote(&production_root.join("htdocs"), depth, files) {
         Ok(scan) if scan.risk_label() == "over_limit" => Some(format!(
-            "htdocs is larger than the full upgrade can check while your sites are stopped (limits: {files} files, \
-             {depth} folder levels; {}). Move unused sites or dependency folders such as node_modules out of htdocs, \
-             or raise XAMPP_TOOLBOX_HTDOCS_RECONCILE_MAX_FILES / XAMPP_TOOLBOX_HTDOCS_RECONCILE_DEPTH",
-            if scan.over_file_limit { format!("more than {files} files") } else { format!("deeper than {depth} levels") }
+            "htdocs is larger than the full upgrade is set to check while your sites are stopped: {}. \
+             Raise the limit in Settings → Promote / htdocs reconcile limits (up to 2,000,000 files and \
+             64 levels; a larger htdocs means a longer outage, which the downtime estimate shows), or \
+             move sites you no longer use out of htdocs. The command-line tool reads \
+             XAMPP_TOOLBOX_HTDOCS_RECONCILE_MAX_FILES and XAMPP_TOOLBOX_HTDOCS_RECONCILE_DEPTH",
+            if scan.over_file_limit {
+                format!("more than {files} files (the limit is {files})")
+            } else {
+                format!("deeper than {depth} folder levels (the limit is {depth})")
+            }
         )),
         Ok(_) => None,
         Err(e) => Some(format!("couldn't check htdocs before the upgrade: {e}")),
@@ -830,6 +839,58 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// npm/pnpm workspace links: inside htdocs, to another htdocs folder.
+    #[cfg(windows)]
+    #[test]
+    fn workspace_junctions_inside_htdocs_dont_block_the_upgrade_or_the_backup() {
+        let root = fake_production("workspace-links");
+        let htdocs = root.join("htdocs");
+        let pkg = htdocs.join(r"site\packages\shared");
+        std::fs::create_dir_all(&pkg).unwrap();
+        std::fs::write(pkg.join("index.js"), "module.exports = 1;\n").unwrap();
+        let scope = htdocs.join(r"site\node_modules\@me");
+        std::fs::create_dir_all(&scope).unwrap();
+        // A top-level one too: the promote's entry check must pass over it.
+        for (at, to) in [(scope.join("shared"), pkg.clone()), (htdocs.join("shared-top"), pkg.clone())] {
+            let made = crate::platform::command("cmd.exe")
+                .args(["/C", "mklink", "/J"])
+                .arg(&at)
+                .arg(&to)
+                .status()
+                .expect("mklink /J");
+            assert!(made.success(), "junction fixture");
+        }
+        assert_eq!(production_link_blocker(&root), None);
+        assert_eq!(backup_link_blocker(&root), None);
+        assert_eq!(htdocs_limit_blocker(&root), None);
+        // The promote's checks against a copy that lacks the links (robocopy
+        // /XJ leaves them out) find nothing missing.
+        let copy = root.with_file_name(format!(
+            "{}-copy",
+            root.file_name().unwrap().to_string_lossy()
+        ));
+        let copied_pkg = copy.join(r"htdocs\site\packages\shared");
+        std::fs::create_dir_all(&copied_pkg).unwrap();
+        std::fs::copy(pkg.join("index.js"), copied_pkg.join("index.js")).unwrap();
+        let missing = crate::file_inventory::FileInventory::htdocs_missing_from_preview(
+            &htdocs,
+            &copy.join("htdocs"),
+            64,
+            1_000,
+        )
+        .unwrap();
+        assert!(missing.is_empty(), "{missing:?}");
+        // And they're made again in the copy.
+        let (links, other) = crate::htdocs_links::scan(&htdocs).unwrap();
+        assert!(other.is_empty(), "{other:?}");
+        assert_eq!(links.len(), 2);
+        crate::htdocs_links::recreate(&copy.join("htdocs"), &links).unwrap();
+        assert!(copy.join(r"htdocs\site\node_modules\@me\shared\index.js").is_file());
+        assert!(copy.join(r"htdocs\shared-top\index.js").is_file());
+        let _ = std::fs::remove_dir_all(&copy);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[cfg(windows)]
     #[test]
     fn junctions_anywhere_the_upgrade_copies_are_reported() {
@@ -897,12 +958,13 @@ mod tests {
             std::fs::write(site.join(format!("f{n}.php")), b"x").unwrap();
         }
         assert_eq!(htdocs_limit_blocker_with(&root, 12, 10), None);
-        assert!(htdocs_limit_blocker_with(&root, 12, 3)
-            .unwrap()
-            .contains("more than 3 files"));
+        let files = htdocs_limit_blocker_with(&root, 12, 3).unwrap();
+        assert!(files.contains("more than 3 files"), "{files}");
+        // The way through is named where a GUI user can find it.
+        assert!(files.contains("Settings → Promote / htdocs reconcile limits"), "{files}");
         assert!(htdocs_limit_blocker_with(&root, 2, 100)
             .unwrap()
-            .contains("deeper than 2 levels"));
+            .contains("deeper than 2 folder levels"));
         let _ = std::fs::remove_dir_all(&root);
     }
 

@@ -9,7 +9,7 @@ Some selected WordPress sites return 404 on the isolated test stack. The user kn
 The affected installation is on another machine. Its work folder is:
 
 ```text
-C:\Users\Adem\AppData\Local\xampp-toolbox-work
+%LOCALAPPDATA%\xampp-toolbox-work
 ```
 
 The user's earlier diagnostic log identified installed app version 2.0.2, commit `26a332fc94e0`, and production XAMPP at `C:\xampp`. Confirm the current version if needed; the user subsequently reinstalled.
@@ -35,13 +35,13 @@ This is a confirmed mismatch in the code: assembled does not imply published. It
 File:
 
 ```text
-C:\Users\Adem\AppData\Local\xampp-toolbox-work\autopilot-run.json
+%LOCALAPPDATA%\xampp-toolbox-work\autopilot-run.json
 ```
 
 Ask for the following PowerShell output and the site folder names that return 404:
 
 ```powershell
-$r = Get-Content -Raw 'C:\Users\Adem\AppData\Local\xampp-toolbox-work\autopilot-run.json' | ConvertFrom-Json
+$r = Get-Content -Raw "$env:LOCALAPPDATA\xampp-toolbox-work\autopilot-run.json" | ConvertFrom-Json
 $r.tasks |
     Where-Object { $_.task -in @('assemble_test_sites', 'word_press_rehearsal') } |
     ConvertTo-Json -Depth 15

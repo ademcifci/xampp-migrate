@@ -111,6 +111,9 @@ pub enum RunState {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DowntimeEstimate {
     pub bytes_to_copy: u64,
+    /// Read to check htdocs while stopped (0 with the quick check).
+    #[serde(default)]
+    pub htdocs_check_bytes: u64,
     pub measured_bytes_per_sec: f64,
     pub estimated_seconds: u64,
     pub note: String,

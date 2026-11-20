@@ -2090,16 +2090,17 @@
             <details class="details-block">
               <summary>Promote / htdocs reconcile limits</summary>
               <p class="field-hint">
-                Before promote, the wizard scans production <code>htdocs</code> (file count and folder depth).
-                Defaults match a full tree check while sites are stopped. Raising the limits weakens that safety check.
+                While your sites are stopped, the full upgrade checks every file in <code>htdocs</code> against the new
+                install. More files means a longer outage; the downtime estimate includes this check. The defaults
+                (1,000,000 files, 64 levels) suit most developer machines.
               </p>
               <div class="field">
                 <label for="htdocs-reconcile-max-files">Maximum files under htdocs</label>
-                <input id="htdocs-reconcile-max-files" type="number" inputmode="numeric" min="1" max="2000000" step="1000" value="100000" aria-describedby="htdocs-reconcile-limits-hint" />
+                <input id="htdocs-reconcile-max-files" type="number" inputmode="numeric" min="1" max="2000000" step="1000" value="1000000" aria-describedby="htdocs-reconcile-limits-hint" />
               </div>
               <div class="field">
                 <label for="htdocs-reconcile-depth">Maximum folder depth under htdocs</label>
-                <input id="htdocs-reconcile-depth" type="number" inputmode="numeric" min="1" max="64" step="1" value="12" aria-describedby="htdocs-reconcile-limits-hint" />
+                <input id="htdocs-reconcile-depth" type="number" inputmode="numeric" min="1" max="64" step="1" value="64" aria-describedby="htdocs-reconcile-limits-hint" />
               </div>
               <p id="htdocs-reconcile-limits-hint" class="field-hint">
                 Saved with <strong>Save settings</strong> for this work folder. The command-line tool still uses

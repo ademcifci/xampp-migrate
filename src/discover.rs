@@ -376,6 +376,90 @@ unsafe fn service_binary_path(
     path
 }
 
+/// One service's `dwCurrentState` (1 stopped … 4 running, as `SERVICE_*`)
+/// from the service control manager. Not `sc query`: its field labels come
+/// from `sc.exe.mui` and are translated with the Windows display language,
+/// so a parsed `STATE` line isn't there on every machine.
+#[cfg(windows)]
+pub fn service_current_state(name: &str) -> std::io::Result<u32> {
+    use windows_sys::Win32::System::Services::{
+        CloseServiceHandle, OpenSCManagerW, OpenServiceW, QueryServiceStatusEx,
+        SC_MANAGER_CONNECT, SC_STATUS_PROCESS_INFO, SERVICE_QUERY_STATUS, SERVICE_STATUS_PROCESS,
+    };
+    let wide: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
+    // SAFETY: null machine and database names mean the local active database.
+    let scm = unsafe { OpenSCManagerW(std::ptr::null(), std::ptr::null(), SC_MANAGER_CONNECT) };
+    if scm.is_null() {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: `scm` is open and `wide` is NUL-terminated.
+    let service = unsafe { OpenServiceW(scm, wide.as_ptr(), SERVICE_QUERY_STATUS) };
+    if service.is_null() {
+        let e = std::io::Error::last_os_error();
+        unsafe { CloseServiceHandle(scm) };
+        return Err(e);
+    }
+    // SAFETY: zeroed is a valid SERVICE_STATUS_PROCESS (plain integers).
+    let mut status: SERVICE_STATUS_PROCESS = unsafe { std::mem::zeroed() };
+    let mut needed = 0u32;
+    // SAFETY: the buffer is one SERVICE_STATUS_PROCESS and its size is passed.
+    let ok = unsafe {
+        QueryServiceStatusEx(
+            service,
+            SC_STATUS_PROCESS_INFO,
+            (&mut status as *mut SERVICE_STATUS_PROCESS).cast(),
+            std::mem::size_of::<SERVICE_STATUS_PROCESS>() as u32,
+            &mut needed,
+        )
+    };
+    let result = if ok == 0 {
+        Err(std::io::Error::last_os_error())
+    } else {
+        Ok(status.dwCurrentState)
+    };
+    unsafe {
+        CloseServiceHandle(service);
+        CloseServiceHandle(scm);
+    }
+    result
+}
+
+#[cfg(not(windows))]
+pub fn service_current_state(_name: &str) -> std::io::Result<u32> {
+    Err(std::io::Error::other(
+        "Windows services are only available on Windows",
+    ))
+}
+
+/// One service's configured command line from the service control manager
+/// (Unicode, untranslated), or an error when the service can't be opened.
+#[cfg(windows)]
+pub fn service_image_path(name: &str) -> std::io::Result<String> {
+    use windows_sys::Win32::System::Services::{CloseServiceHandle, OpenSCManagerW, SC_MANAGER_CONNECT};
+    let wide: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
+    // SAFETY: null machine and database names mean the local active database.
+    let scm = unsafe { OpenSCManagerW(std::ptr::null(), std::ptr::null(), SC_MANAGER_CONNECT) };
+    if scm.is_null() {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: `scm` is open and `wide` is NUL-terminated.
+    let path = unsafe { service_binary_path(scm, wide.as_ptr()) };
+    unsafe { CloseServiceHandle(scm) };
+    if path.trim().is_empty() {
+        return Err(std::io::Error::other(format!(
+            "couldn't read the command line of the {name} service"
+        )));
+    }
+    Ok(path)
+}
+
+#[cfg(not(windows))]
+pub fn service_image_path(_name: &str) -> std::io::Result<String> {
+    Err(std::io::Error::other(
+        "Windows services are only available on Windows",
+    ))
+}
+
 /// # Safety
 /// `p` is null or a NUL-terminated UTF-16 string.
 #[cfg(windows)]
