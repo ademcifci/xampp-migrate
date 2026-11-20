@@ -1572,6 +1572,7 @@
           <div class="auto-page" data-auto-page="finish" hidden>
             <p id="ap-finish-lead" class="lead"></p>
             <dl id="ap-finish-summary" class="summary-list"></dl>
+            <p id="ap-finish-support" class="callout warning-notice" role="note" hidden></p>
             <div id="ap-finish-extensions" class="extension-panel"></div>
             <div id="ap-finalize-form">
               <h3 class="block-title">Finalize</h3>
@@ -2219,7 +2220,8 @@
                 <span class="seq-num" aria-hidden="true">1</span>
                 <div class="task-body">
                   <button type="button" id="btn-backup" class="secondary" aria-describedby="btn-backup-desc">Run backup</button>
-                  <p id="btn-backup-desc" class="task-desc">Exports every database to SQL and copies your XAMPP files (not the live database folder). Large installs take a while; you can cancel.</p>
+                  <p id="btn-backup-desc" class="task-desc">Exports every database to SQL and copies your XAMPP files (not the live database folder). Large installs take a while; you can cancel. Each backup folder has a HOW-TO-RESTORE.txt with the steps for that backup.</p>
+                  <button type="button" id="btn-open-backup" class="secondary">Open backup folder</button>
                 </div>
               </li>
               <li>

@@ -2,13 +2,7 @@
 
 Short reference for running upgrades safely. For the full automatic flow see [AUTOMATED_MODE_PLAN.md](AUTOMATED_MODE_PLAN.md) and [GUI.md](GUI.md).
 
-Production qualification is still open: the [sixth-audit finding ledger](PASS6-FINDINGS-2026-11-05.md)
-tracks unresolved recovery-copy endpoint, backup completeness, HTTPS/hosts,
-automatic recovery and other findings. Read it with the
-[recommended launch gate and support-profile options](PRODUCTION-LAUNCH-GATE.md)
-and [current fix progress](PASS6-FIX-PROGRESS-2026-11-05.md) before treating any
-flow below as qualified for production. In particular, standalone backup
-coverage and a restore drill remain unqualified (BAK F2/F7–F9/F13).
+Release qualification on a disposable VM, including a restore drill, is still open; see the checklist in [PRODUCTION-LAUNCH-GATE.md](PRODUCTION-LAUNCH-GATE.md).
 
 ## Supported installs
 
@@ -19,6 +13,8 @@ coverage and a restore drill remain unqualified (BAK F2/F7–F9/F13).
 **Sleep, restart and sign-out.** While an operation runs, the app keeps Windows awake and asks it not to shut down, restart or sign out (Windows shows "XAMPP Toolbox is still working" on its shutdown screen). A forced restart still ends the app. If that happens, reopen it: the recover screen picks up where the operation stopped. Plug a laptop in, and don't schedule a Windows Update restart during a full upgrade. The CLI keeps Windows awake too, but can't ask Windows to hold a shutdown.
 
 **Close what's open inside the folder.** A full upgrade renames the whole XAMPP folder, and the PHP and MariaDB updates rename `php` or `mysql`. Windows refuses while any program has something open inside it: a terminal (Command Prompt, PowerShell, Git Bash) whose current folder is there, a code editor with a project in `htdocs`, a File Explorer window, or a sync app such as OneDrive or Dropbox. Close or pause them before you start. If the swap is refused anyway, production isn't changed. The automatic upgrade and the PHP and MariaDB switches start the services again; the wizard's Promote says in its message how to start them.
+
+**The site check reads PHP errors.** After a PHP, phpMyAdmin or full upgrade, the app loads the pages that loaded before. A page that now shows a PHP fatal or parse error counts as broken even though XAMPP answers it with HTTP 200, in PHP's own format or Xdebug's, and triggers the automatic rollback. Only the first 256 KiB of each page is read. See [HEALTH_CHECKS.md](HEALTH_CHECKS.md).
 
 **Don't install a new XAMPP Toolbox while it's running an operation.** The Inno Setup installer refuses while one runs; the MSI can't check, so wait for the operation to finish first.
 
@@ -207,10 +203,10 @@ A backup exports **every database** the server lists except `information_schema`
 
 ### Restoring a standalone backup by hand
 
-The tool has no "restore production from backup" command. This is the qualified manual route. Practise it on a disposable copy first (see the launch gate's restore proof).
+The tool has no "restore production from backup" command. Every backup folder holds a **`HOW-TO-RESTORE.txt`** with the steps below, filled in for that backup: the MariaDB version it came from, the XAMPP folder, the database port, the exact `mysql.exe` line for each database file, and which databases it doesn't hold. It's written with the manifest, so it always matches it. The backup result in the app and the CLI names it; **Open backup folder** on the Backup step opens the folder, and the confirmation before **Also delete my old install** says where it is. Practise the restore on a disposable copy first (see the launch gate's restore proof).
 
 1. **Restore into the same MariaDB version.** Each `sql\database-NNNN.sql` file is a complete `mysqldump --databases` export (it creates the database). The manifest (`backup-manifest.json`) maps each file to its database name. Stop Apache so sites don't write meanwhile.
-2. **User data:** for each database except `mysql`, run `mysql.exe -u root -p < sql\database-NNNN.sql` from the install's `mysql\bin`. The file drops and recreates that database's tables, so anything written since the backup is lost; take a fresh backup first if in doubt.
+2. **User data:** open Command Prompt (not PowerShell, which has no `<` redirection) in the backup folder. For each database except `mysql`, run `"<XAMPP>\mysql\bin\mysql.exe" --protocol=tcp --port=<port> -u root -p < "sql\database-NNNN.sql"`; `HOW-TO-RESTORE.txt` has each line ready. The file drops and recreates that database's tables, so anything written since the backup is lost; take a fresh backup first if in doubt.
 3. **Accounts and grants (`mysql`):** import it only into the *same* MariaDB series it came from, then run `FLUSH PRIVILEGES;`. Importing it into a different version can damage the system tables: on another version, recreate the accounts instead (`SHOW GRANTS FOR ...` on the old server, or by hand).
 4. **Files:** `files\` is a copy of the install without `mysql\data`. Copy back only what you need (a site under `files\htdocs`, a config under `files\apache\conf`), not the whole tree over a live install.
 5. Start the services and check the sites and data.

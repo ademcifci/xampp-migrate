@@ -43,16 +43,19 @@ stopping after completing phpMyAdmin; no subsequent feature work is implied.
 | Assembly preview preload anchor matched against the production root the preview config was rewritten to (1.0.3) | Done (not yet verified on the VM) |
 | Wizard pre-flight gates (blocking `NO_GO`), health baseline + post-cutover health check steps | Done |
 | `health-probes.json` optional `body_contains` per URL | Done |
+| Site check counts a page that now shows a PHP fatal or parse error behind HTTP 200 as a regression (PHP's own format and Xdebug's; HEALTH_CHECKS.md) | Done (2.0.9; Xdebug format 2.0.10) |
 | Admin-rights checks for live service steps; GUI Restart as administrator | Done |
 | Progress + Cancel for backup, stage, pin, wizard steps (safe cancel points; partial outputs cleaned up) | Done |
 | Robocopy `files_failed` enforced on backup, assembly preview, promote (`require_robocopy_integrity`) | Done (v0.7.3) |
-| GitHub Actions CI (`windows-latest`, `scripts/check.ps1`) | Done (v0.7.3) |
+| GitHub Actions CI (`windows-latest`, `scripts/check.ps1`) | Done (v0.7.3); manual-only for now (ACCEPTED-RISKS AR-3, see "Remote CI" below) |
 | Automatic upgrade: preparation-phase orchestrator (`src/autopilot/`) | Done |
 | Code signing of release binaries (CLI, desktop app, installers) | Not planned: releases ship unsigned, with SHA-256 hashes (decided 2026-10-16, confirmed 2026-11-06 with the signing hook removed; AUTOMATED_MODE_PLAN.md Q8). Unsigned builds trigger antivirus false positives (ESET "ML/Augur"); see README, "Antivirus false positives" |
 | Automatic upgrade: installer-style GUI, pages 1–8 (mode chooser, folders, version, database, options, pre-flight checks, preparing, test results) + Resume page | Done |
 | Automatic upgrade: cutover (pages 9–10): typed confirmation + administrator, rehearsal, live run with services restarted on an early failure, point-of-no-return handling | Done, but not yet run live (M6) |
 | Automatic upgrade: auto-rollback after a failed swap (incl. health regressions), Put my old XAMPP back / Recover after a crash, Finished page with Finalize (optional delete of the old install) | Done, but not yet run live (M6) |
-| Pre-flight checks: folders (incl. rollback on the same drive), ports, Windows services, admin rights, audit, disk space (staged-tree size from pin/staged/archive when known) | Done (`autopilot::run_preflight`) |
+| Pre-flight checks: folders (incl. rollback on the same drive), ports, Windows services, admin rights, audit, disk space (staged-tree size from pin/staged/archive when known), PHP and MariaDB security-support warnings, PHP/MariaDB/phpMyAdmin downgrade checks | Done (`autopilot::run_preflight`) |
+| Finished page names an out-of-support PHP or MariaDB in the new XAMPP and the component mode that fixes it | Done (2.0.10) |
+| Every backup folder holds a generated `HOW-TO-RESTORE.txt`; GUI **Open backup folder**; the old-install delete confirmation names the backup | Done (2.0.10); restore drill is a launch-gate item |
 | Work-root exclusivity (`autopilot-run.lock` vs wizard lock cross-check) | Done (`work_root_guard`) |
 | Scoped `mysqld` gate + post-stop quiescence before cold snapshot | Done (`services::cutover_mysqld_block_reason`, `wait_for_production_mariadb_quiescence`) |
 | `latest-backup.json` pointer; automatic cutover stops test stack first; optional rollback on HTTP regression only | Done |

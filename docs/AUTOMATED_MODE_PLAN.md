@@ -43,7 +43,7 @@ Decisions taken: **Q1** yes (GUI only; the CLI keeps the env var), **Q2** yes, a
 - **Failure after the swap** (Q2): with **put it back automatically** ticked on page 9 (the default), the orchestrator runs the wizard's Rollback production straight away, using the same authorization, and checks the sites against the baseline again. The run ends `RolledBack`, and page 9 can try again. This includes the post-cutover health check finding regressions: §3.6 counts that as a failure, so a working new install with one broken site is rolled back too.
 - **Without auto-rollback, or if the rollback itself fails**, the run is `NeedsRollback`. Page 10 offers **Put my old XAMPP back**, which needs the typed path and administrator rights again. The cutover wizard's Rollback production still works too. A new attempt is refused until it's put back.
 - **A crash mid-cutover** loads as `Interrupted`, and page 10 offers **Recover**. `recover_with` decides from the disk, not the run file: if production was renamed (session flag or promote marker), it rolls back; if not, it only starts the services again.
-- **Page 11, Finished**: the health check result, then **Finalize**. Until then the old install stays put and rollback works. **Also delete my old install** is off by default, asks again, and is refused unless the folder looks like XAMPP and doesn't overlap the XAMPP or work folders.
+- **Page 11, Finished**: the health check result, a note when the new XAMPP's PHP or MariaDB is out of security support (naming the component mode that fixes it), then **Finalize**. Until then the old install stays put and rollback works. **Also delete my old install** is off by default, asks again, and is refused unless the folder looks like XAMPP and doesn't overlap the XAMPP or work folders.
 - **The pause-for-testing page** lists the test URLs as text to copy rather than links: the app has no opener plugin, so links wouldn't open the system browser.
 
 ### Next: M6, a real rehearsal on a Windows VM
@@ -210,7 +210,7 @@ After Start production, the only verification is `sc query` (service running) pl
 **Add:**
 
 - **Baseline capture** during preparation (production still live): HTTP status and title for `http://localhost/` and each detected site, plus a DB connect check on 3306.
-- **Post-cutover check**: the same requests against new production, compared to the baseline. Any regression from 2xx to 5xx/connection-refused marks the cutover **failed**, which triggers the rollback policy (§6.2).
+- **Post-cutover check**: the same requests against new production, compared to the baseline. Any regression (2xx to 5xx or connection refused, a changed redirect, or a page that now shows a PHP fatal or parse error behind HTTP 200; see [HEALTH_CHECKS.md](HEALTH_CHECKS.md)) marks the cutover **failed**, which triggers the rollback policy (§6.2).
 
 ---
 

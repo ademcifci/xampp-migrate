@@ -2,7 +2,7 @@
 
 ## Backups
 
-New backups use manifest version 2. SQL exports include database creation SQL and the source database's character set/collation. File backups include a SHA-256 inventory. Verification checks the inventory as well as successful SQL exports; file counts alone no longer establish integrity.
+New backups use manifest version 2. SQL exports include database creation SQL and the source database's character set/collation. File backups include a SHA-256 inventory. Verification checks the inventory as well as successful SQL exports; file counts alone no longer establish integrity. Each time the manifest is saved, `HOW-TO-RESTORE.txt` is rewritten beside it from the manifest: manual restore steps for that backup (there is no restore command; see [OPERATOR.md](OPERATOR.md), "Restoring a standalone backup by hand").
 
 Older backups remain on disk and their manifests remain readable. A backup without a file inventory cannot satisfy file-integrity verification. Legacy SQL exports without schema creation metadata cannot be imported automatically into a fresh isolated server. Create a fresh backup for automatic migration rather than modifying an old manifest or manufacturing an inventory to make it pass.
 

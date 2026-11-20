@@ -25,7 +25,9 @@ pub use failed_exports::{
     failed_exports, resolve_failed_exports_with, FailedExport, FailedExportsView, RealRepairer, Repairer,
     ResolveReport,
 };
-pub use preflight::{run_preflight, CheckStatus, PreflightCheck, PreflightReport};
+pub use preflight::{
+    component_support_notes, run_preflight, CheckStatus, PreflightCheck, PreflightReport,
+};
 pub use prepare::{
     continue_after_tests_with, resume_prepare_with, run_belongs_elsewhere, start_prepare_with,
     start_test_site_with, validate_inputs, PrepareExecutor, PrepareOutcome, PrepareTask,

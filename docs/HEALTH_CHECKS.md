@@ -31,7 +31,26 @@ Legacy `{ "urls": ["http://..."] }` is still read. Optional `body_contains` requ
 
 - **Capture health baseline** (while production is still live) saves `cutover-wizard/health-baseline.json`.
 - **Health check** after services start re-probes the same URLs and compares to the baseline.
-- A **regression** is a URL that returned 2xx/3xx in the baseline but does not now, or DB was responding before and is not now.
+- A **regression** is any of these:
+  - a URL that answered 2xx/3xx in the baseline doesn't now;
+  - a redirect now goes somewhere else, or the local page it leads to stopped loading;
+  - a page that loaded cleanly now **shows a PHP fatal or parse error**, even with HTTP 200;
+  - MariaDB answered before and doesn't now.
+
+  A page that was already failing in the baseline (including one already showing a PHP error) isn't compared.
+
+The same comparison drives the PHP update's and the phpMyAdmin update's automatic rollback, not only the full upgrade.
+
+### PHP errors behind an HTTP 200
+
+XAMPP ships `display_errors = On`. With that setting, PHP prints a fatal error into the page and still answers **200**, so the status alone can't tell. For every 2xx page the probe also reads the body (the first 256 KiB) and records `php_error` when it finds PHP's error text:
+
+- `<b>Fatal error</b>:` or `<b>Parse error</b>:` (`html_errors` on, PHP's default for the web server);
+- `Fatal error:` or `Parse error:` at the start of a line (`html_errors` off, and Xdebug's text mode);
+- `PHP Fatal error:` or `PHP Parse error:` (log-style output);
+- Xdebug's error table, `( ! )</span> Fatal error:` or `( ! )</span> Parse error:` (Xdebug 3's default `develop` mode).
+
+Warnings, notices and deprecations don't count; they don't stop the page. An error after the first 256 KiB of a page isn't seen. Baselines saved before 2.0.9 have no `php_error` value and still load; their pages are compared by status only.
 
 If the baseline captured **no** successful HTTP URLs, the summary warns that auto-rollback on site checks may not be meaningful.
 

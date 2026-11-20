@@ -651,6 +651,7 @@ async function testBackupPartialFailureSurfacing(browser) {
               backup_dir: "D:\\xampp-toolbox-work\\backups\\20260101-000000",
               summary: "PARTIAL BACKUP",
               failed_exports: 2,
+              restore_guide: "D:\\xampp-toolbox-work\\backups\\20260101-000000\\HOW-TO-RESTORE.txt",
             };
           case "run_latest_backup_path":
             return "D:\\xampp-toolbox-work\\backups\\20260101-000000";
@@ -677,6 +678,10 @@ async function testBackupPartialFailureSurfacing(browser) {
     const outputText = await page.textContent("#output");
     if (allowPartial) {
       check(`${label}: result surfaced in output`, outputText.includes("PARTIAL BACKUP"));
+      check(
+        `${label}: the result points to the restore steps`,
+        ((await page.textContent("#results-region")) ?? "").includes("HOW-TO-RESTORE.txt"),
+      );
     } else {
       check(`${label}: failure surfaced in output, not silently swallowed`, outputText.includes("database export(s) failed"));
     }
@@ -1094,7 +1099,11 @@ async function autopilotMock(cmd, args, state) {
       state.currentRun = prepared();
       return state.currentRun;
     case "autopilot_finalize_notice":
-      return state.finalizeNotice ?? { left: [], left_error: null, retained: [] };
+      return state.finalizeNotice ?? { left: [], left_error: null, retained: [], backup_dir: null };
+    case "autopilot_support_notes":
+      return [
+        "MariaDB 10.4.32 is end of life: MariaDB 10.4 stopped getting security fixes on 2024-06-18. Use Update MariaDB only to move to a supported long-term release.",
+      ];
     case "autopilot_finalize":
       state.finalizeArgs = args;
       state.cutover = { ...state.cutover, finalized_at: new Date().toISOString(), old_install_deleted: args.deleteOldInstall };
@@ -1694,6 +1703,8 @@ async function testUpgradeRun(browser) {
   check("success reported", (await page.textContent("#ap-finish-lead")).includes("8.2.12 is installed and running"));
   check("success includes the health check", (await page.textContent("#ap-finish-summary")).includes("No regressions"));
   check("success says where the old install is", (await page.textContent("#ap-finish-summary")).includes("D:\\xampp-before-upgrade"));
+  await page.waitForSelector("#ap-finish-support:not([hidden])");
+  check("an end-of-life MariaDB in the new XAMPP is pointed out", (await page.textContent("#ap-finish-support")).includes("Update MariaDB only"));
   check("deleting the old install is off by default", !(await page.isChecked("#ap-delete-old")));
 
   await page.click("#ap-finalize");
@@ -1752,11 +1763,12 @@ async function testFinalizeDeletingOldInstall(browser) {
   check("a kept component copy blocks deleting the old install", (await kept.textContent("#ap-error-text")).includes("mysql-previous-10.4.32-ab12"));
   check("nothing is finalized while a kept copy is there", !(await mockState(kept)).finalizeArgs);
   await kept.evaluate(() => {
-    window.__mockState.finalizeNotice = { left: ["sendmail/: Folder only your install has"], left_error: null, retained: [] };
+    window.__mockState.finalizeNotice = { left: ["sendmail/: Folder only your install has"], left_error: null, retained: [], backup_dir: "D:\\xampp-toolbox-work\\backups\\20260101-000000" };
   });
   await kept.click("#ap-finalize");
   await kept.waitForFunction(() => window.__mockState?.finalizeArgs?.deleteOldInstall === true);
   check("the delete confirmation lists what was left behind", await kept.evaluate(() => window.__invokeLog.some(c => c.cmd === "plugin:dialog|message" && String(c.args?.message).includes("sendmail/: Folder only your install has"))));
+  check("the delete confirmation points to the backup's restore steps", await kept.evaluate(() => window.__invokeLog.some(c => c.cmd === "plugin:dialog|message" && String(c.args?.message).includes("backups\\20260101-000000") && String(c.args?.message).includes("HOW-TO-RESTORE.txt"))));
   await kept.close();
 }
 

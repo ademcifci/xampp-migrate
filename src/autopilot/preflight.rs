@@ -153,6 +153,9 @@ pub fn run_preflight(inputs: &AutopilotInputs, secrets: &Secrets) -> Result<Pref
     if let Some(check) = php_security_check(inputs) {
         checks.push(check);
     }
+    if let Some(check) = mariadb_security_check(inputs) {
+        checks.push(check);
+    }
     if let Some(check) = php_downgrade_check(inputs) {
         checks.push(check);
     }
@@ -556,6 +559,46 @@ fn php_security_check(inputs: &AutopilotInputs) -> Option<PreflightCheck> {
              Update PHP only installs a fixed PHP."
         ),
     ))
+}
+
+/// The same warning for MariaDB: XAMPP 8.2.12, the newest release, still
+/// ships MariaDB 10.4, which stopped getting security fixes in June 2024.
+fn mariadb_security_check(inputs: &AutopilotInputs) -> Option<PreflightCheck> {
+    let version = crate::mariadb_update::installed_version(&inputs.production_root)?;
+    let note = crate::mariadb_update::support::support_note(
+        &version,
+        &inputs.work_root,
+        chrono::Local::now().date_naive(),
+    )?;
+    Some(PreflightCheck::new(
+        "mariadb_security",
+        "MariaDB security fixes",
+        CheckStatus::Warn,
+        format!(
+            "{note} Upgrading XAMPP doesn't fix this if the new XAMPP ships the same MariaDB line; \
+             Update MariaDB only moves to a supported long-term release."
+        ),
+    ))
+}
+
+/// After a full upgrade: one sentence for each of the install's PHP and
+/// MariaDB that is out of security support, behind its line's fixes, or
+/// close to its end of life, naming the mode that fixes it. Empty when
+/// both are fine or can't be read.
+pub fn component_support_notes(
+    root: &std::path::Path,
+    work_root: &std::path::Path,
+    today: chrono::NaiveDate,
+) -> Vec<String> {
+    let php = crate::php_update::inventory::installed_php_version(root)
+        .and_then(|v| crate::php_update::support::security_note(&v, work_root, today))
+        .map(|note| format!("{note} Use Update PHP only to install a fixed PHP."));
+    let mariadb = crate::mariadb_update::installed_version(root)
+        .and_then(|v| crate::mariadb_update::support::support_note(&v, work_root, today))
+        .map(|note| {
+            format!("{note} Use Update MariaDB only to move to a supported long-term release.")
+        });
+    php.into_iter().chain(mariadb).collect()
 }
 
 /// After a PHP-only update, the install's PHP can be newer than the XAMPP
@@ -978,5 +1021,21 @@ mod tests {
         let report = run_preflight(&inputs, &Secrets::default()).unwrap();
         assert_eq!(report.checks.len(), 1);
         assert!(report.blocked());
+    }
+}
+
+#[cfg(test)]
+mod support_note_tests {
+    #[test]
+    fn an_install_without_readable_php_or_mariadb_gets_no_support_notes() {
+        let root = std::env::temp_dir().join(format!(
+            "xampp-support-notes-{:016x}",
+            rand::random::<u64>()
+        ));
+        std::fs::create_dir_all(root.join("php")).unwrap();
+        std::fs::create_dir_all(root.join("mysql").join("bin")).unwrap();
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 20).unwrap();
+        assert!(super::component_support_notes(&root, &root, today).is_empty());
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

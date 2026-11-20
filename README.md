@@ -12,7 +12,7 @@ Production changes use journals and retained copies to support recovery. Release
 
 The desktop app also has a sixth, non-operational **Settings** screen: every field of the shared settings struct on one page, in addition to (not instead of) where each already appears in Advanced mode. See [docs/GUI.md](docs/GUI.md).
 
-Production qualification remains open. See the [recommended launch gate](docs/PRODUCTION-LAUNCH-GATE.md), [2026-11-05 audit backlog](docs/PASS6-FINDINGS-2026-11-05.md) and its [fix progress](docs/PASS6-FIX-PROGRESS-2026-11-05.md) (an earlier series than the 2026-11-20 readiness audits listed in [docs/README.md](docs/README.md)) for required safety work, possible support limits, deferrable improvements and VM checks.
+Release qualification on a disposable VM, including a restore drill, is still open; see the checklist in [docs/PRODUCTION-LAUNCH-GATE.md](docs/PRODUCTION-LAUNCH-GATE.md). Every finding from the audits so far is fixed or recorded in [docs/ACCEPTED-RISKS.md](docs/ACCEPTED-RISKS.md); the latest audit is listed in [docs/README.md](docs/README.md).
 
 ## Requirements
 
@@ -166,7 +166,7 @@ xampp-toolbox stage --work-root $work --archive-path 'D:\Downloads\xampp-windows
 | `detect` | JSON install snapshot |
 | `audit` | Read-only audit report |
 | `plan` | Write `migration-plan.json` |
-| `backup` | SQL dumps + Robocopy files |
+| `backup` | SQL dumps + Robocopy files; writes `HOW-TO-RESTORE.txt` (restore steps for that backup) into the backup folder |
 | `verify [--quick]` | Full verification hashes every backed-up file. `--quick` compares paths, sizes and modification times with the last full verification (changed files are re-hashed) and reports it as a quick check, not fresh proof. Routine resumes and eligibility checks use the quick form; the GUI Verify button is the full form. Same-size corruption that keeps its timestamp is found only by a full verification. |
 | `release list` / `release list --online` | Pinned (trusted) versions / live SourceForge list |
 | `php check` / `release` / `download` / `prepare` / `switch` / `rollback` / `finalize` / `status` | PHP-only update: check, pin and verify a windows.php.net build, prepare and try it under a test Apache, swap it in with automatic rollback ([PHP plan](docs/PHP_ONLY_MODE_PLAN.md)) |

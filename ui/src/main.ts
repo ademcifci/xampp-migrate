@@ -1956,6 +1956,19 @@ function wireActions() {
       }
     }),
   );
+  $("btn-open-backup").addEventListener("click", async () => {
+    try {
+      if (!input("backup-path").value.trim()) await refreshLatestBackupPath();
+      const dir = input("backup-path").value.trim();
+      if (!dir) {
+        reportAppError("There's no backup yet. Run backup first.");
+        return;
+      }
+      await invoke("open_backup_folder", { dir });
+    } catch (e) {
+      reportAppError(`Couldn't open the backup folder: ${String(e)}`);
+    }
+  });
   $("btn-verify").addEventListener("click", () =>
     runAction("Verifying…", () => invoke("run_verify_cmd", { backupPath: backupPath() })),
   );

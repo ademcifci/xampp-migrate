@@ -1063,6 +1063,10 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
             })?;
             println!("Backup folder: {}", backup_dir.display());
             println!("Summary: {}", manifest.summary_label());
+            println!(
+                "To restore from it: {}",
+                xampp_toolbox::manifest::BackupManifest::restore_guide_path(&backup_dir).display()
+            );
             let failed = manifest.databases.iter().filter(|d| !d.success).count();
             if failed > 0 {
                 eprintln!(

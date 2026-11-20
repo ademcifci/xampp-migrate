@@ -729,6 +729,17 @@ fn findings(r: &PhpCheckReport, today: NaiveDate) -> Vec<PhpFinding> {
                     "This PHP is a 32-bit build. Only 64-bit builds are supported.".into(),
                 );
             }
+            if cli
+                .zend_extensions
+                .iter()
+                .chain(&cli.extensions)
+                .any(|e| e.eq_ignore_ascii_case("xdebug"))
+            {
+                add(
+                    FindingLevel::Info,
+                    "Xdebug is loaded, so PHP errors appear in Xdebug's format. The site check after the switch reads that format too.".into(),
+                );
+            }
             if !cli.startup_messages.is_empty() {
                 add(
                     FindingLevel::Warning,
@@ -1003,6 +1014,43 @@ LoadModule php_module "D:/xampp/php/php8apache2_4.dll"
             production_cli_path_problems(Path::new(r"D:\xampp82"), &current).len(),
             2
         );
+    }
+
+    #[test]
+    fn loaded_xdebug_is_noted_without_blocking_the_update() {
+        let report = |cli: PhpCli| PhpCheckReport {
+            created_at: Utc::now(),
+            xampp_root: PathBuf::from(r"D:\xampp"),
+            php_dir: PathBuf::from(r"D:\xampp\php"),
+            cli: Some(cli),
+            cli_error: None,
+            apache: ApacheWiring {
+                kind: WiringKind::Standard,
+                config_file: None,
+                module_name: None,
+                module_path: None,
+                load_files: Vec::new(),
+                php_ini_dir: None,
+            },
+            apache_service: Some("Apache2.4".into()),
+            apache_service_error: None,
+            website: Vec::new(),
+            website_php: None,
+            security: None,
+            phpmyadmin_version: None,
+            findings: Vec::new(),
+            update_supported: false,
+        };
+        let today = NaiveDate::from_ymd_opt(2026, 11, 20).unwrap();
+        let note = |f: &[PhpFinding]| {
+            f.iter()
+                .find(|f| f.message.contains("Xdebug is loaded"))
+                .map(|f| matches!(f.level, FindingLevel::Info))
+        };
+        let mut with = cli_fixture();
+        with.zend_extensions = vec!["Xdebug".into()];
+        assert_eq!(note(&findings(&report(with), today)), Some(true));
+        assert_eq!(note(&findings(&report(cli_fixture()), today)), None);
     }
 
     #[test]

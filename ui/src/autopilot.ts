@@ -89,7 +89,7 @@ export type AutopilotRun = {
 type TaskTitle = { id: string; title: string };
 
 /** What deleting the old install would also delete (autopilot_finalize_notice). */
-type FinalizeNotice = { left: string[]; left_error: string | null; retained: string[] };
+type FinalizeNotice = { left: string[]; left_error: string | null; retained: string[]; backup_dir: string | null };
 
 type CheckStatus = "pass" | "warn" | "fail";
 type PreflightCheck = { id: string; title: string; status: CheckStatus; detail: string };
@@ -1571,6 +1571,22 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
           "more; delete it when you no longer need it.";
     }
     void refreshFinishExtensions();
+    void refreshFinishSupport();
+  }
+
+  /** The newest XAMPP can still ship an end-of-life MariaDB or an old PHP:
+   *  say so, and name the mode that fixes it. */
+  async function refreshFinishSupport() {
+    const el = $("ap-finish-support");
+    el.hidden = true;
+    el.textContent = "";
+    try {
+      const notes = await invoke<string[]>("autopilot_support_notes");
+      el.textContent = notes.join(" ");
+      el.hidden = notes.length === 0;
+    } catch {
+      // Only a pointer to the component modes; the finish page stands without it.
+    }
   }
 
   /** The "Leave" choices the delete would remove with the old install. */
@@ -1611,7 +1627,11 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
       const ok = await ask(
         `Delete your old install at ${current().rollback_root}? This can't be undone, and you won't be ` +
           "able to roll back afterwards." +
-          finalizeLeftNote(notice),
+          finalizeLeftNote(notice) +
+          (notice.backup_dir
+            ? `\n\nAfter this, your backup is the only copy of the old install. It's in ${notice.backup_dir}; ` +
+              "to restore from it, open HOW-TO-RESTORE.txt in that folder."
+            : ""),
         { title: "Delete the old install?", kind: "warning", okLabel: "Delete it", cancelLabel: "Cancel" },
       );
       if (!ok) return;

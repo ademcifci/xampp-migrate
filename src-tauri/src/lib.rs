@@ -131,6 +131,7 @@ pub fn run() {
             commands::run_cutover_gates,
             commands::run_cutover_plan,
             commands::run_backup_cmd,
+            commands::open_backup_folder,
             commands::run_latest_backup_path,
             commands::run_verify_cmd,
             commands::list_known_releases,
@@ -236,6 +237,7 @@ pub fn run() {
             autopilot_commands::autopilot_accept_site_regressions,
             autopilot_commands::autopilot_finalize,
             autopilot_commands::autopilot_finalize_notice,
+            autopilot_commands::autopilot_support_notes,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

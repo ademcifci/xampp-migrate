@@ -387,7 +387,7 @@ Every production write needs the typed-path authorization and administrator righ
 
 - **Extensions not in the official zip** (xdebug, sqlsrv, imagick, ionCube) are the most likely blocker. The check names them, but the user has to find matching builds.
 - **VC++ runtime:** vs17 PHP builds (8.4+) need runtime 14.30 or later. XAMPP 8.2.12's Apache is itself a VS17 build, so most machines already have it (§0). `httpd -t` catches a missing runtime before the switch, but the fix (installing the redistributable) is outside the app.
-- **Application compatibility on line changes** can't be checked automatically. A health check passing means pages load, not that every plugin works.
+- **Application compatibility on line changes** can't be checked automatically. A health check passing means pages load without a PHP fatal or parse error (in PHP's or Xdebug's format; see [HEALTH_CHECKS.md](HEALTH_CHECKS.md)), not that every plugin works.
 - **Downgrade by a later full upgrade** (§5.8) if the warning is ignored.
 - **Antivirus** may lock or quarantine new DLLs, or block the rename. The switch fails before or at the rename, and rollback handles anything after it.
 - **Nothing here has run against a real install yet.** P6 is the only real proof, as M6 is for the automatic upgrade.

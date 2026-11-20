@@ -739,9 +739,35 @@ pub async fn run_backup_cmd(
             "backup_dir": dir,
             "summary": manifest.summary_label(),
             "failed_exports": failed_exports,
+            "restore_guide": xampp_toolbox::manifest::BackupManifest::restore_guide_path(&backup_dir)
+                .display()
+                .to_string(),
         }))
     })
     .await
+}
+
+/// Opens a backup folder in Explorer, where its `HOW-TO-RESTORE.txt` is.
+/// Only a folder inside the work folder that holds a backup manifest.
+#[tauri::command]
+pub fn open_backup_folder(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    dir: String,
+) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    let dir = PathBuf::from(dir.trim());
+    let inside = xampp_toolbox::backup::backup_dir_within_work_root(&state.work_root(), &dir)
+        .map_err(|e| format!("couldn't check {}: {e}", dir.display()))?;
+    if !inside || !xampp_toolbox::manifest::BackupManifest::path_in(&dir).is_file() {
+        return Err(format!(
+            "{} isn't a backup in this work folder (it has no backup-manifest.json)",
+            dir.display()
+        ));
+    }
+    app.opener()
+        .open_path(dir.to_string_lossy(), None::<&str>)
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]

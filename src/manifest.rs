@@ -30,6 +30,9 @@ impl WorkspaceLayout {
     }
 }
 
+/// Plain-text restore steps written into every backup folder.
+pub const RESTORE_GUIDE_FILE: &str = "HOW-TO-RESTORE.txt";
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DatabaseExportRecord {
     pub name: String,
@@ -114,7 +117,174 @@ impl BackupManifest {
             .collect::<Vec<_>>();
         let fail_json = serde_json::to_string_pretty(&failures)?;
         crate::safety_io::atomic_write(&Self::failures_path(backup_dir), fail_json.as_bytes())?;
+        // Written with every manifest, so the steps always match what the
+        // backup holds. The app has no restore command, and the installed
+        // app ships no other documentation, so this is where a person
+        // looking at the backup folder finds out what to do with it.
+        let port = crate::production_endpoints::parse_mariadb_endpoint(&self.xampp_root).port;
+        crate::safety_io::atomic_write(
+            &Self::restore_guide_path(backup_dir),
+            self.restore_guide(port).as_bytes(),
+        )?;
         Ok(())
+    }
+
+    pub fn restore_guide_path(backup_dir: &Path) -> PathBuf {
+        backup_dir.join(RESTORE_GUIDE_FILE)
+    }
+
+    /// Plain-text restore steps for this backup (CRLF, for Notepad), with
+    /// its own folder, MariaDB version, port and file-to-database table.
+    pub fn restore_guide(&self, port: u16) -> String {
+        let root = self.xampp_root.display();
+        let mysql = format!(r#""{root}\mysql\bin\mysql.exe""#);
+        let version = self
+            .install_snapshot
+            .mysql
+            .as_ref()
+            .map(|c| c.version_hint.trim())
+            .filter(|v| !v.is_empty())
+            .unwrap_or("not recorded (check mysql\\bin\\mysqld.exe --version on the old install)");
+        let holds = match self.scope {
+            BackupScope::AllDatabases => {
+                "every database except information_schema, performance_schema and sys"
+            }
+            BackupScope::FullExceptConfirmedCorrupt => {
+                "every database except information_schema, performance_schema, sys and the damaged ones listed at the end"
+            }
+            BackupScope::SelectedDatabases => "only the databases listed below (not a full backup)",
+            BackupScope::Unrecorded => {
+                "the databases listed below (an older backup: accounts and grants weren't included)"
+            }
+        };
+        let client = format!("{mysql} --protocol=tcp --port={port} -u root -p");
+        let mut lines: Vec<String> = vec![
+            "How to restore this XAMPP Toolbox backup".into(),
+            "=========================================".into(),
+            String::new(),
+            format!("Made:          {}", self.created_at.format("%Y-%m-%d %H:%M UTC")),
+            format!("XAMPP folder:  {root}"),
+            format!("MariaDB:       {version}"),
+            format!("Database port: {port}"),
+            format!("Databases:     {holds}"),
+            format!(
+                "Files:         {}",
+                if self.file_copy.is_some() {
+                    "a copy of the XAMPP folder without mysql\\data, in the files folder"
+                } else {
+                    "not included"
+                }
+            ),
+            String::new(),
+            "XAMPP Toolbox has no \"restore from backup\" command. Follow these steps by hand.".into(),
+            "If you can, practise on a spare copy of XAMPP first.".into(),
+            String::new(),
+            "Before you start".into(),
+            "----------------".into(),
+            "- Restore into the same MariaDB version this backup came from (above).".into(),
+            "- MariaDB must be running. Stop Apache in the XAMPP Control Panel, so your sites".into(),
+            "  don't write while you restore.".into(),
+            "- Restoring a database replaces its tables. Anything written since this backup".into(),
+            "  is lost. If in doubt, make a fresh backup first.".into(),
+            String::new(),
+            "1. Your databases".into(),
+            "-----------------".into(),
+            "Open Command Prompt (not PowerShell) in this folder, the one holding this file.".into(),
+            "For each database you want back, run the line shown for it. At the password".into(),
+            "prompt, type MariaDB's root password, or just press Enter if root has none".into(),
+            "(XAMPP's default).".into(),
+            String::new(),
+        ];
+        let restorable: Vec<&DatabaseExportRecord> = self
+            .databases
+            .iter()
+            .filter(|d| d.success && !d.name.eq_ignore_ascii_case("mysql"))
+            .collect();
+        if restorable.is_empty() {
+            lines.push("This backup holds no database exports apart from accounts and grants.".into());
+        }
+        for d in &restorable {
+            lines.push(format!("{}:", d.name));
+            lines.push(format!(
+                "  {client} < \"{}\"",
+                d.sql_file.display().to_string().replace('/', "\\")
+            ));
+        }
+        lines.extend([
+            String::new(),
+            "2. Accounts and passwords (the mysql database)".into(),
+            "----------------------------------------------".into(),
+        ]);
+        match self
+            .databases
+            .iter()
+            .find(|d| d.success && d.name.eq_ignore_ascii_case("mysql"))
+        {
+            Some(d) => lines.extend([
+                "Skip this unless you need the accounts back. Import it only into the same".into(),
+                "MariaDB series it came from (the version above). On another version it can".into(),
+                "damage the system tables: recreate the accounts by hand instead.".into(),
+                String::new(),
+                format!(
+                    "  {client} < \"{}\"",
+                    d.sql_file.display().to_string().replace('/', "\\")
+                ),
+                format!("  {client} -e \"FLUSH PRIVILEGES;\""),
+            ]),
+            None => lines.push(
+                "Not in this backup. Recreate any accounts your sites use by hand.".into(),
+            ),
+        }
+        lines.extend([
+            String::new(),
+            "3. Files".into(),
+            "--------".into(),
+        ]);
+        if self.file_copy.is_some() {
+            lines.extend([
+                "The files folder is a copy of your XAMPP folder, without mysql\\data. Copy back".into(),
+                "only what you need, such as a site from files\\htdocs or a config from".into(),
+                "files\\apache\\conf. Don't copy the whole folder over a working XAMPP.".into(),
+            ]);
+        } else {
+            lines.push("This backup has no file copy.".into());
+        }
+        lines.extend([
+            String::new(),
+            "4. Finish".into(),
+            "---------".into(),
+            "Start Apache again, then check your sites and data.".into(),
+        ]);
+        let failed: Vec<&DatabaseExportRecord> =
+            self.databases.iter().filter(|d| !d.success).collect();
+        if !failed.is_empty() || !self.excluded_databases.is_empty() {
+            lines.extend([
+                String::new(),
+                "Not in this backup".into(),
+                "------------------".into(),
+            ]);
+            for d in failed {
+                lines.push(format!(
+                    "- {}: the export failed ({})",
+                    d.name,
+                    d.error.as_deref().unwrap_or("no reason recorded")
+                ));
+            }
+            for name in &self.excluded_databases {
+                lines.push(format!("- {name}: left out of this backup"));
+            }
+        }
+        lines.extend([
+            String::new(),
+            "About consistency".into(),
+            "-----------------".into(),
+            "Each InnoDB database was exported as one consistent snapshot. MyISAM and Aria".into(),
+            "tables aren't transactional: if something wrote to them during the backup, the".into(),
+            "export can mix older and newer rows, and each database was exported at a".into(),
+            "slightly different moment.".into(),
+            String::new(),
+        ]);
+        lines.join("\r\n")
     }
 
     pub fn load(backup_dir: &Path) -> Result<Self, String> {
@@ -189,4 +359,100 @@ pub enum FindingSeverity {
     Info,
     Warn,
     Blocker,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record(name: &str, file: &str, success: bool) -> DatabaseExportRecord {
+        DatabaseExportRecord {
+            name: name.into(),
+            sql_file: PathBuf::from(file),
+            bytes: 1,
+            sha256: String::new(),
+            success,
+            error: (!success).then(|| "mysqldump exited with 2".into()),
+        }
+    }
+
+    fn manifest(databases: Vec<DatabaseExportRecord>) -> BackupManifest {
+        let root = PathBuf::from(r"C:\xampp");
+        BackupManifest {
+            schema_version: BackupManifest::SCHEMA_VERSION,
+            created_at: Utc::now(),
+            xampp_root: root.clone(),
+            install_snapshot: XamppInstall {
+                root: root.clone(),
+                apache: None,
+                mysql: Some(crate::discover::ComponentInfo {
+                    path: root.join(r"mysql\bin\mysqld.exe"),
+                    version_hint: "mysqld.exe  Ver 10.4.32-MariaDB for Win64".into(),
+                }),
+                php: None,
+                htdocs: root.join("htdocs"),
+                services: Vec::new(),
+                detected_databases: Vec::new(),
+                database_discovery_error: None,
+            },
+            databases,
+            excluded_databases: Vec::new(),
+            file_copy: None,
+            notes: Vec::new(),
+            scope: BackupScope::AllDatabases,
+        }
+    }
+
+    #[test]
+    fn the_restore_guide_names_each_database_file_the_version_and_the_port() {
+        let m = manifest(vec![
+            record("mysql", "sql/database-0001.sql", true),
+            record("shop", "sql/database-0002.sql", true),
+        ]);
+        let guide = m.restore_guide(3307);
+        assert!(guide.contains("10.4.32-MariaDB"), "{guide}");
+        assert!(guide.contains(r"C:\xampp"), "{guide}");
+        assert!(
+            guide.contains(
+                r#"shop:
+  "C:\xampp\mysql\bin\mysql.exe" --protocol=tcp --port=3307 -u root -p < "sql\database-0002.sql""#
+                    .replace('\n', "\r\n")
+                    .as_str()
+            ),
+            "{guide}"
+        );
+        // Accounts get their own, guarded step, not the per-database list.
+        assert!(!guide.contains("mysql:\r\n"), "{guide}");
+        assert!(guide.contains("FLUSH PRIVILEGES"), "{guide}");
+        assert!(guide.contains("This backup has no file copy."), "{guide}");
+        assert!(!guide.contains("Not in this backup\r\n"), "{guide}");
+    }
+
+    #[test]
+    fn the_restore_guide_says_which_databases_a_partial_backup_lacks() {
+        let mut m = manifest(vec![
+            record("shop", "sql/database-0001.sql", true),
+            record("blog", "sql/database-0002.sql", false),
+        ]);
+        m.excluded_databases = vec!["crm".into()];
+        let guide = m.restore_guide(3306);
+        assert!(guide.contains("- blog: the export failed (mysqldump exited with 2)"), "{guide}");
+        assert!(guide.contains("- crm: left out of this backup"), "{guide}");
+        assert!(!guide.contains("database-0002.sql"), "{guide}");
+        assert!(guide.contains("Not in this backup. Recreate any accounts"), "{guide}");
+    }
+
+    #[test]
+    fn saving_a_manifest_writes_the_restore_guide_beside_it() {
+        let dir = std::env::temp_dir().join(format!(
+            "xampp-toolbox-restore-guide-{:016x}",
+            rand::random::<u64>()
+        ));
+        let m = manifest(vec![record("shop", "sql/database-0001.sql", true)]);
+        m.save(&dir).unwrap();
+        let guide = std::fs::read_to_string(BackupManifest::restore_guide_path(&dir)).unwrap();
+        assert!(guide.starts_with("How to restore this XAMPP Toolbox backup\r\n"));
+        assert!(guide.contains("database-0001.sql"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

@@ -348,6 +348,25 @@ pub async fn autopilot_finalize_notice(
     .await?
 }
 
+/// After a completed upgrade: out-of-support notes for the PHP and MariaDB
+/// now in production (read-only; empty when both are fine).
+#[tauri::command]
+pub async fn autopilot_support_notes(app: AppHandle) -> Result<Vec<String>, String> {
+    off_ui_thread(&app, |state| {
+        let run = autopilot::load_run(&state.work_root()).map_err(map_err)?;
+        Ok(run
+            .map(|run| {
+                autopilot::component_support_notes(
+                    &run.inputs.production_root,
+                    &state.work_root(),
+                    chrono::Local::now().date_naive(),
+                )
+            })
+            .unwrap_or_default())
+    })
+    .await?
+}
+
 #[tauri::command]
 pub async fn autopilot_finalize(
     app: AppHandle,

@@ -216,6 +216,9 @@ export function summarize(result: unknown): Summary {
             ]
           : []),
         ...pathItems(r),
+        ...(typeof r.restore_guide === "string" && r.restore_guide
+          ? [{ text: `To restore from this backup, follow ${r.restore_guide}. The app has no restore command.` }]
+          : []),
       ],
     };
   }

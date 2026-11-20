@@ -784,6 +784,9 @@ pub struct FinalizeNotice {
     /// Copies kept by earlier component updates inside the old install;
     /// deleting is refused while there are any.
     pub retained: Vec<String>,
+    /// The latest full backup, if one is recorded: after the delete it's the
+    /// only way back, and it holds `HOW-TO-RESTORE.txt`.
+    pub backup_dir: Option<String>,
 }
 
 /// Read-only: what the old install holds beyond the old XAMPP itself.
@@ -802,10 +805,18 @@ pub fn finalize_notice(work_root: &Path) -> Result<FinalizeNotice> {
     } else {
         Vec::new()
     };
+    let backup_dir = crate::backup::resolve_latest_backup_migrate(
+        work_root,
+        crate::backup::LatestBackupPolicy::PointerOnly,
+    )
+    .ok()
+    .flatten()
+    .map(|d| d.display().to_string());
     Ok(FinalizeNotice {
         left,
         left_error,
         retained,
+        backup_dir,
     })
 }
 

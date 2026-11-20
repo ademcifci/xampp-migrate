@@ -76,7 +76,11 @@ pub struct HttpProbe {
 
 /// What PHP prints for an error that stops the script, with `html_errors`
 /// on (`<b>Fatal error</b>:`) or off (`Fatal error: ` on its own line, or
-/// `PHP Fatal error:` from the CLI-style log format).
+/// `PHP Fatal error:` from the CLI-style log format). Xdebug (its default
+/// `develop` mode) replaces PHP's HTML display with a table headed
+/// `( ! )</span> Fatal error: …`; its text mode starts the message on a new
+/// line, which the plain markers already cover. Warnings and notices use the
+/// same `( ! )</span>` prefix, so the marker includes the error kind.
 const PHP_ERROR_MARKERS: &[&str] = &[
     "<b>Fatal error</b>:",
     "<b>Parse error</b>:",
@@ -84,6 +88,8 @@ const PHP_ERROR_MARKERS: &[&str] = &[
     "\nParse error: ",
     "PHP Fatal error:",
     "PHP Parse error:",
+    "( ! )</span> Fatal error:",
+    "( ! )</span> Parse error:",
 ];
 
 /// Whether a page's (bounded) body shows a PHP fatal or parse error.
@@ -853,6 +859,28 @@ mod bounded_tests {
         assert!(!shows_php_error("<br />\n<b>Warning</b>:  Undefined variable $x"));
         assert!(!shows_php_error("<b>Deprecated</b>:  Creation of dynamic property"));
         assert!(!shows_php_error("<p>How to fix a fatal error in PHP</p>"));
+    }
+
+    /// Xdebug 3's HTML error table (`develop` mode, `html_errors` on), laid
+    /// out as Xdebug's `html_formats` print it.
+    const XDEBUG_FATAL: &str = "<br />\n<font size='1'><table class='xdebug-error xe-uncaught-error' dir='ltr' border='1' cellspacing='0' cellpadding='1'>\n<tr><th align='left' bgcolor='#f57900' colspan=\"5\"><span style='background-color: #cc0000; color: #fce94f; font-size: x-large;'>( ! )</span> Fatal error: Uncaught Error: Call to undefined function create_function() in C:\\xampp\\htdocs\\a\\index.php on line <i>3</i></th></tr>\n";
+
+    #[test]
+    fn xdebug_error_tables_are_recognised_but_its_warnings_are_not() {
+        assert!(shows_php_error(XDEBUG_FATAL));
+        assert!(shows_php_error(
+            &XDEBUG_FATAL.replace("Fatal error: Uncaught Error: Call to undefined function create_function()", "Parse error: syntax error, unexpected token \"}\"")
+        ));
+        // Xdebug's text mode starts the message on its own line.
+        assert!(shows_php_error(
+            "<p>Hi</p>\nFatal error: Uncaught Error: Call to undefined function each() in C:\\xampp\\htdocs\\a\\index.php on line 3\n"
+        ));
+        assert!(!shows_php_error(
+            &XDEBUG_FATAL.replace("Fatal error: Uncaught Error", "Warning: Undefined variable $x")
+        ));
+        assert!(!shows_php_error(
+            &XDEBUG_FATAL.replace("Fatal error: Uncaught Error", "Deprecated: Creation of dynamic property")
+        ));
     }
 
     #[test]

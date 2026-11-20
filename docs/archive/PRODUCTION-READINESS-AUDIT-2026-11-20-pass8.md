@@ -29,9 +29,9 @@ The safety-critical code (promote, rollback, finalize, switches, backups, creden
 **Left out on purpose.**
 
 - Testing on a disposable VM (install, upgrade, a real switch, rollback, antivirus scans including the Inno exe, clicking through the built app). You've said that's your job.
-- Items in [ACCEPTED-RISKS.md](ACCEPTED-RISKS.md): AR-1 first-pin trust, AR-2 the update check tied to one repo, and AR-3 manual-only CI.
+- Items in [ACCEPTED-RISKS.md](../ACCEPTED-RISKS.md): AR-1 first-pin trust, AR-2 the update check tied to one repo, and AR-3 manual-only CI.
 - The decision not to sign releases.
-- The `chrono` replacement, which is already planned in [CHRONO_REPLACEMENT_PLAN.md](CHRONO_REPLACEMENT_PLAN.md).
+- The `chrono` replacement, which is already planned in [CHRONO_REPLACEMENT_PLAN.md](../CHRONO_REPLACEMENT_PLAN.md).
 - The missing panic guards on the phpMyAdmin switch and finalize, tablespace repair and storage repair. Pass 7 M2 judged these could wait, and `NEXT_SESSION.md` records the decision.
 - Full support for custom ports (carrying them through the full upgrade, a GUI port picker). The 2026-11-05 backlog put this out of launch scope. H1 is not a request to build it. H1 is about where the app refuses and what it tells the user when it does.
 
