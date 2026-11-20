@@ -17,6 +17,7 @@ Audits and reviews must **not** report anything listed here as a finding. They m
 - **Decided:** 2026-11-20 by the owner. Status: accepted.
 - **What it is:** `src/update_check.rs` hard-codes `ademcifci/xampp-migrate` for the releases API and the release-page prefix. If the repository is renamed or moved, the check fails closed with a message that says so. Nothing is downloaded or run.
 - **Why accepted:** there are no automatic updates, and none are planned in the short term. The check only tells the user a newer version exists.
+- **Shipped hidden:** the owner decided on 2026-11-21 that there won't be an updater until much later, so the first releases ship with **Check for updates** hidden (`UPDATE_CHECK_ENABLED = false` in `ui/src/diagnostics.ts`). Don't report the hidden button as a finding. Turning it on is a code change for a later version, which gets its own VM qualification.
 - **Re-open only if:** the repository moves, or automatic updates are planned.
 
 ## AR-3. CI runs only by hand

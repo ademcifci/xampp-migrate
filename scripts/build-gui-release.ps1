@@ -70,6 +70,14 @@ try {
                 "($($pair[0])) - refusing to write release-hashes.json"
         }
     }
+    # installer\build-release.ps1 also leaves an unversioned xampp-toolbox.exe
+    # here. It isn't in release-hashes.json, so a release uploaded from this
+    # folder would include a file with no published hash (pass 17 L3); the
+    # versioned copy just checked is the one that ships.
+    $cliAlias = Join-Path $OutDir "xampp-toolbox.exe"
+    if (Test-Path -LiteralPath $cliAlias) {
+        Remove-Item -LiteralPath $cliAlias -Force
+    }
 
     $msi = Get-ChildItem (Join-Path $rel "bundle\msi") -Filter "XAMPP Toolbox_${ver}_*.msi" | Select-Object -First 1
     if (-not $msi) {
@@ -137,6 +145,13 @@ try {
     [System.IO.File]::WriteAllText($hashesFile, $json, [System.Text.UTF8Encoding]::new($false))
     Write-Host ""
     Write-Host "Wrote $(Split-Path -Leaf $hashesFile) (commit this with release builds)" -ForegroundColor Green
+    # Only what release-hashes.json records may be published: name anything
+    # else here (an earlier version's files) so it isn't uploaded with them.
+    $unrecorded = @(Get-ChildItem -LiteralPath $OutDir -File | Where-Object { $artifactNames -notcontains $_.Name })
+    if ($unrecorded.Count -gt 0) {
+        Write-Warning ("$OutDir holds files release-hashes.json doesn't record; move them to 'release archive' " +
+            "before publishing: " + (($unrecorded | ForEach-Object Name) -join ", "))
+    }
 } finally {
     Pop-Location
 }

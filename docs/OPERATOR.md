@@ -119,16 +119,22 @@ A backup holds everything needed to rebuild your sites, and so everything an int
 
 The Cold DB snapshot (`mysql-data-recovery`) holds the same data as raw files.
 
-From 2.0.16, each new backup folder under `backups\`, and the `mysql-data-recovery` folder, can be opened only by SYSTEM, Administrators and the account that made it. Everything copied into them inherits that.
+Other work-folder folders hold copies of your databases too:
+- `phpmyadmin-storage-backups\`: the whole `mysql\data` folder, kept after each phpMyAdmin storage repair
+- `mariadb-rehearsal\`: every database, kept when a rehearsal fails or is cancelled, or with `--keep-rehearsal`
+- `mariadb-tablespace-repairs\`: the `.ibd` files a tablespace repair moved aside
+- `isolated-mariadb\`: Automatic mode's test MariaDB, loaded from a backup
+
+From 2.0.16, each new backup folder under `backups\`, and the `mysql-data-recovery` folder, can be opened only by SYSTEM, Administrators and the account that made it. From 2.0.17 the same goes for each new folder in the list above. Everything copied into them inherits that.
 - **Why it matters:** with the default work folder (`%LOCALAPPDATA%\xampp-toolbox-work`) your backups were already private. A work folder you choose elsewhere, such as `D:\xampp-toolbox-work`, takes its drive's permissions, and a drive root usually lets every account on the computer read what's in it.
 - **Drives without permissions:** a FAT32 or exFAT drive (many USB disks) has no permissions to set, so any account can read a backup there. Use an NTFS drive for the work folder if other people sign in to this computer.
-- **Backups from 2.0.15 or earlier** keep the permissions they were made with. To make one private, run this in a terminal, with the backup folder's path:
+- **Backups from 2.0.15 or earlier, and the other copies above from 2.0.16 or earlier,** keep the permissions they were made with. To make one private, run this in a terminal, with the folder's path:
 
   ```
   icacls "D:\xampp-toolbox-work\backups\20261121-101500-000000" /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "%USERNAME%:(OI)(CI)F"
   ```
 
-  In PowerShell, write `"${env:USERNAME}:(OI)(CI)F"` for the last part instead. Run it on the backup folder itself; the files inside follow it.
+  In PowerShell, write `"${env:USERNAME}:(OI)(CI)F"` for the last part instead. Run it on the folder itself; the files inside follow it.
 
 ## Freeing space in the work folder
 

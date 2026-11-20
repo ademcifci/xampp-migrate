@@ -239,6 +239,21 @@ pub fn restrict_dir_to_owner_and_admins(path: &Path) -> io::Result<()> {
     restrict_with_inheritance(path, "OICI")
 }
 
+/// Creates `path` (with its parents) and makes it private, as
+/// [`restrict_dir_to_owner_and_admins`] does: for a work-folder copy of
+/// production data, before anything is copied in. Without it the copy takes
+/// the work folder's permissions, which at a drive root let every account
+/// read it. `what` names the folder in the error.
+pub fn create_private_dir(path: &Path, what: &str) -> io::Result<()> {
+    std::fs::create_dir_all(path)?;
+    restrict_dir_to_owner_and_admins(path).map_err(|e| {
+        io::Error::other(format!(
+            "couldn't make {what} ({}) private ({e}); nothing was copied into it",
+            path.display()
+        ))
+    })
+}
+
 /// Whether the volume holding `path` stores file permissions; `None` if
 /// that can't be read (the caller then tries, and reports a failure).
 #[cfg(windows)]
@@ -671,6 +686,28 @@ pub(crate) mod tests {
         for path in ["sql/early.sql", "files", "files/deep/later.key"] {
             assert_private(&dir.join(path));
         }
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    /// Pass 18 L1: the work folder's other copies of production data (storage
+    /// repair, rehearsal, tablespace repair, the isolated test MariaDB) are
+    /// made private when they're created, like backups.
+    #[cfg(windows)]
+    #[test]
+    fn a_new_private_copy_folder_is_private_with_its_contents() {
+        let base =
+            std::env::temp_dir().join(format!("xampp-private-copy-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir_all(&base).unwrap();
+        grant_users_read(&base);
+        let dir = base.join("mariadb-rehearsal").join("mariadb-10.11.9");
+        create_private_dir(&dir, "the rehearsal copy").unwrap();
+        std::fs::create_dir_all(dir.join("data/mysql")).unwrap();
+        std::fs::write(dir.join("data/mysql/user.MAD"), b"hashes").unwrap();
+        for path in [dir.as_path(), &dir.join("data/mysql/user.MAD")] {
+            assert_private(path);
+        }
+        // Calling it on an existing folder is fine (a resumed run).
+        create_private_dir(&dir, "the rehearsal copy").unwrap();
         std::fs::remove_dir_all(base).unwrap();
     }
 

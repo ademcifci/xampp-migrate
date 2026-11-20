@@ -69,7 +69,8 @@ pub fn init_test_database(
 
     let live_canon = std::fs::canonicalize(&live_data).ok();
     let target_parent = target.parent().unwrap();
-    std::fs::create_dir_all(target_parent)?;
+    // It's loaded from the backup's SQL export: as private as the backup.
+    crate::safety_io::create_private_dir(target_parent, "the isolated test MariaDB's folder")?;
 
     if let Some(live) = live_canon {
         if let Ok(t) = std::fs::canonicalize(target_parent) {

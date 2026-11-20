@@ -1077,6 +1077,8 @@ fn rehearse(
     }
     let data = dir.join("data");
     let tmp = dir.join("tmp");
+    // mariabackup copies every database here, and a failed rehearsal keeps it.
+    crate::safety_io::create_private_dir(&dir, "the rehearsal's copy folder")?;
     std::fs::create_dir_all(&tmp)?;
     let creds = options
         .root_password

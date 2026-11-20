@@ -1193,6 +1193,8 @@ impl Runtime for RealRuntime<'_, '_> {
         reject_links(&source)?;
         let inventory = FileInventory::capture(&source)?;
         let data = destination.join("data");
+        // The whole data folder, `mysql.user`'s password hashes included.
+        crate::safety_io::create_private_dir(destination, "the storage repair's backup folder")?;
         std::fs::create_dir_all(&data)?;
         for entry in walkdir::WalkDir::new(&source).min_depth(1) {
             let entry =

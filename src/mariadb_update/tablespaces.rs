@@ -186,6 +186,15 @@ pub(crate) fn clashes_message(clashes: &[Clash]) -> Option<String> {
 /// What to do with each clashing file. Asks the running server which file it
 /// uses for each table; reads only.
 pub fn plan(xampp_root: Option<&Path>, password: Option<&str>) -> Result<RepairPlan> {
+    plan_with_names(xampp_root, password).map(|(plan, _)| plan)
+}
+
+/// `plan`, with the names the server decoded for it (the repair imports
+/// under those).
+fn plan_with_names(
+    xampp_root: Option<&Path>,
+    password: Option<&str>,
+) -> Result<(RepairPlan, ServerNames)> {
     let root = super::resolve_root(xampp_root)?;
     let data = root.join("mysql").join("data");
     let control = super::control::for_install(&root)?;
@@ -201,18 +210,26 @@ pub fn plan(xampp_root: Option<&Path>, password: Option<&str>) -> Result<RepairP
     } else {
         server_tablespaces(&root, password)?
     };
-    let files = decide(&found, &dictionary, |rel| {
+    let encoded: Vec<String> = found
+        .iter()
+        .flat_map(|c| c.files.iter().map(|f| encoded_name(f)))
+        .collect();
+    let names = server_decoded_names(&root, password, encoded.iter().map(String::as_str));
+    let files = decide(&found, &dictionary, &names, |rel| {
         std::fs::metadata(data.join(rel))
             .map(|m| m.len())
             .unwrap_or(0)
     });
     let restart_needed = files.iter().any(|f| f.action == Action::Reimport);
-    Ok(RepairPlan {
-        xampp_root: root,
-        server: control.describe(),
-        files,
-        restart_needed,
-    })
+    Ok((
+        RepairPlan {
+            xampp_root: root,
+            server: control.describe(),
+            files,
+            restart_needed,
+        },
+        names,
+    ))
 }
 
 /// Table name (lower case, as InnoDB writes it on Windows) → tablespace ID.
@@ -248,13 +265,14 @@ fn encoded_name(file: &str) -> String {
 fn decide(
     clashes: &[Clash],
     dictionary: &BTreeMap<String, u32>,
+    server: &ServerNames,
     bytes: impl Fn(&str) -> u64,
 ) -> Vec<PlannedFile> {
     let mut out = Vec::new();
     for clash in clashes {
         for file in &clash.files {
             let inner = encoded_name(file);
-            let table = sql_names(&inner).map(|(schema, table)| format!("{schema}.{table}"));
+            let table = names_of(&inner, server).map(|(schema, table)| format!("{schema}.{table}"));
             let server_space_id = dictionary.get(&inner.to_ascii_lowercase()).copied();
             let shown = table.clone().unwrap_or_else(|| inner.clone());
             let (action, reason) = if inner.to_ascii_lowercase().contains("#p#") {
@@ -310,16 +328,102 @@ fn sql_names(encoded: &str) -> Option<(String, String)> {
     Some((decode(schema)?, decode(table)?))
 }
 
+/// Names `sql_names` can't read, decoded by the server: `schema/table` in
+/// file name encoding → SQL names. Keyed as `encoded_name` gives them.
+type ServerNames = BTreeMap<String, (String, String)>;
+
+/// `sql_names`, then the server's decoding.
+fn names_of(encoded: &str, server: &ServerNames) -> Option<(String, String)> {
+    sql_names(encoded).or_else(|| server.get(encoded).cloned())
+}
+
+/// Accented letters are written as `@` and two characters (`café` is
+/// `caf@0p`, `straße` is `stra@1je`), from a table only the server has, so
+/// it decodes them: `CONVERT(_filename'…' USING utf8mb4)`. A name is kept
+/// only if it encodes back to exactly the same text, so a sequence the
+/// server doesn't know (it returns `?`) is never read as a name. Only the
+/// encoding's own characters go into the query; `#sql-` leftovers and
+/// partitions stay unread. A name the server can't decode stays unread too.
+fn server_decoded_names<'a>(
+    root: &Path,
+    password: Option<&str>,
+    encoded: impl IntoIterator<Item = &'a str>,
+) -> ServerNames {
+    let mut out = ServerNames::new();
+    for name in encoded {
+        if sql_names(name).is_some() || out.contains_key(name) {
+            continue;
+        }
+        if !server_decodable(name) {
+            continue;
+        }
+        let Some((schema, table)) = name.split_once('/') else {
+            continue;
+        };
+        let part = |p: &str| {
+            format!(
+                "HEX(CONVERT(_filename'{p}' USING utf8mb4)), \
+                 CAST(CONVERT(CONVERT(_filename'{p}' USING utf8mb4) USING filename) AS BINARY) = BINARY '{p}'"
+            )
+        };
+        let query = format!("SELECT {}, {}", part(schema), part(table));
+        let Ok(listed) = super::switch::sql(root, "mysql.exe", password, &["-N", "-B", "-e", &query])
+        else {
+            continue;
+        };
+        if let Some(names) = parse_server_names(&listed) {
+            out.insert(name.to_owned(), names);
+        }
+    }
+    out
+}
+
+/// One `HEX(schema) round-trips HEX(table) round-trips` row; `None` unless
+/// both decode to non-empty UTF-8 and both round-trip.
+fn parse_server_names(listed: &str) -> Option<(String, String)> {
+    let fields: Vec<&str> = listed.trim().split('\t').map(str::trim).collect();
+    let [schema, schema_ok, table, table_ok] = fields.as_slice() else {
+        return None;
+    };
+    let decode = |hex_text: &str| {
+        String::from_utf8(hex::decode(hex_text).ok()?)
+            .ok()
+            .filter(|s| !s.is_empty())
+    };
+    (*schema_ok == "1" && *table_ok == "1")
+        .then(|| Some((decode(schema)?, decode(table)?)))
+        .flatten()
+}
+
 /// The SQL for an `.ibd` file's table, from the file name itself: the
 /// `schema.table` shown to the person can't be split back when either name
 /// contains a dot (`@002e`), and the wrong split would DISCARD another table.
-fn quoted_table_of(file: &str) -> Option<String> {
-    let (schema, name) = sql_names(&encoded_name(file))?;
-    Some(format!(
+fn quoted_table_of(file: &str, server: &ServerNames) -> Option<String> {
+    let (schema, name) = names_of(&encoded_name(file), server)?;
+    Some(quote_table(&schema, &name))
+}
+
+fn quote_table(schema: &str, name: &str) -> String {
+    format!(
         "`{}`.`{}`",
         schema.replace('`', "``"),
         name.replace('`', "``")
-    ))
+    )
+}
+
+/// Whether `server_decoded_names` would send this `schema/table` name to the
+/// server: only the encoding's own characters. `#sql-` leftovers and
+/// partitions never are, so they can never be read.
+fn server_decodable(encoded: &str) -> bool {
+    let safe = |part: &str| {
+        !part.is_empty()
+            && part
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '@')
+    };
+    encoded
+        .split_once('/')
+        .is_some_and(|(schema, table)| safe(schema) && safe(table))
 }
 
 /// The files that leave the data folder for `f`: its `.ibd`, and for an
@@ -393,6 +497,11 @@ pub struct RepairJournal {
     /// discarded with its data only in the copy. Recovery retries them.
     #[serde(default)]
     pub pending_reimports: Vec<String>,
+    /// The SQL names each pending re-import ran under (file → schema,
+    /// table), so recovery uses exactly those and doesn't ask the server to
+    /// decode them again. Journals from before 2.0.17 don't have it.
+    #[serde(default)]
+    pub pending_names: BTreeMap<String, (String, String)>,
 }
 
 impl RepairJournal {
@@ -499,7 +608,7 @@ pub fn repair(options: &RepairOptions) -> Result<RepairReport> {
     }
 
     progress("Checking the files again");
-    let plan = plan(Some(&root), options.root_password)?;
+    let (plan, names) = plan_with_names(Some(&root), options.root_password)?;
     if plan.files != options.expected {
         return Err(MigrateError::GateBlocked("The files or the server changed since you looked. Look at the files again, then repair.".into()));
     }
@@ -543,6 +652,7 @@ pub fn repair(options: &RepairOptions) -> Result<RepairReport> {
         .join(REPAIRS_DIR)
         .join(Utc::now().format("%Y%m%d-%H%M%S").to_string());
     progress("Copying the files to the work folder");
+    crate::safety_io::create_private_dir(&backup_dir, "the tablespace repair's copy folder")?;
     let mut taken = Vec::new();
     for f in &chosen {
         for rel in files_of(f, &data) {
@@ -564,6 +674,7 @@ pub fn repair(options: &RepairOptions) -> Result<RepairReport> {
         step: RepairStep::Copied,
         updated_at: Utc::now(),
         pending_reimports: Vec::new(),
+        pending_names: BTreeMap::new(),
     };
     crate::component_swap::archive_history(&work, &work.join(JOURNAL_FILE))?;
     journal.set(&work, RepairStep::Copied)?;
@@ -589,14 +700,19 @@ pub fn repair(options: &RepairOptions) -> Result<RepairReport> {
     let mut outcomes = Vec::new();
     for f in &chosen {
         let outcome = match f.action {
-            Action::Reimport => match quoted_table_of(&f.file) {
-                Some(sql_table) => {
+            Action::Reimport => match names_of(&encoded_name(&f.file), &names) {
+                Some((schema, table)) => {
+                    let sql_table = quote_table(&schema, &table);
                     progress(&format!("Importing {} again", f.table.as_deref().unwrap_or(&f.file)));
                     journal.pending_reimports.push(f.file.clone());
+                    // Recovery re-imports under these names, not a second
+                    // decode that could fail where this one worked.
+                    journal.pending_names.insert(f.file.clone(), (schema, table));
                     journal.set(&work, RepairStep::Restarted)?;
                     let (done, detail, resolved) = reimport(&root, options.root_password, &sql_table, &data.join(&f.file), &backup_dir.join("files").join(&f.file));
                     if resolved {
                         journal.pending_reimports.retain(|p| p != &f.file);
+                        journal.pending_names.remove(&f.file);
                         journal.set(&work, RepairStep::Restarted)?;
                     }
                     (done, detail)
@@ -767,15 +883,87 @@ pub fn recover(
         super::switch::db_control(&root, typed_root, allow_production_writes, root_password)?;
     let data = root.join("mysql").join("data");
     let copies = journal.backup_dir.join("files");
-    let retry = |file: &str| -> (bool, String, bool) {
-        match quoted_table_of(file) {
-            Some(table) => reimport(
-                &root,
-                root_password,
-                &table,
-                &data.join(file),
-                &copies.join(file),
+    // Only asked once MariaDB is started (in `recover_with`), so the server
+    // can decode a name the journal doesn't record.
+    let decode = |encoded: &str| server_decoded_names(&root, root_password, [encoded]);
+    let tables = PendingTables::new(journal.pending_names.clone(), &decode);
+    let check = |statement: &str| {
+        super::switch::sql(&root, "mysql.exe", root_password, &["-N", "-B", "-e", statement])
+    };
+    let import = |file: &str, table: &str| {
+        reimport(&root, root_password, table, &data.join(file), &copies.join(file))
+    };
+    let probe = |file: &str| tables.probe(file, &check);
+    let retry = |file: &str| tables.retry(file, &copies, &import);
+    crate::jobs::uncancellable(|| {
+        recover_with(&work, &mut journal, control.as_ref(), &probe, &retry)
+    })
+}
+
+/// Each interrupted re-import's table, decided once per recovery and used by
+/// both the check and the retry. A server lookup that failed for the check
+/// and worked for the retry would let the retry DISCARD a table the check
+/// never saw, deleting writes made to it since the import.
+struct PendingTables<'a> {
+    /// Names the repair recorded (`RepairJournal::pending_names`).
+    recorded: BTreeMap<String, (String, String)>,
+    decode: &'a dyn Fn(&str) -> ServerNames,
+    decided: std::cell::RefCell<BTreeMap<String, Option<String>>>,
+}
+
+impl<'a> PendingTables<'a> {
+    fn new(
+        recorded: BTreeMap<String, (String, String)>,
+        decode: &'a dyn Fn(&str) -> ServerNames,
+    ) -> Self {
+        Self {
+            recorded,
+            decode,
+            decided: Default::default(),
+        }
+    }
+
+    /// The quoted SQL table: the recorded name, else read from the file
+    /// name (by the server when it has to be). The first answer sticks.
+    fn table(&self, file: &str) -> Option<String> {
+        if let Some(decided) = self.decided.borrow().get(file) {
+            return decided.clone();
+        }
+        let table = match self.recorded.get(file) {
+            Some((schema, name)) => Some(quote_table(schema, name)),
+            None => quoted_table_of(file, &(self.decode)(&encoded_name(file))),
+        };
+        self.decided
+            .borrow_mut()
+            .insert(file.to_owned(), table.clone());
+        table
+    }
+
+    /// `check` runs a statement. A name only the server can decode, which it
+    /// didn't, is unknown: the table may hold newer writes. Only a name that
+    /// can never be read (a `#sql-` leftover, a partition) is unusable, and
+    /// `retry` then says to import it by hand.
+    fn probe(&self, file: &str, check: &dyn Fn(&str) -> Result<String>) -> TableState {
+        match self.table(file) {
+            Some(table) => table_state(check(&format!("CHECK TABLE {table}"))),
+            None if server_decodable(&encoded_name(file)) => TableState::Unknown(
+                "its table name needs MariaDB to decode it, and MariaDB didn't. If this keeps happening, \
+                 import it by hand from the copy"
+                    .into(),
             ),
+            None => TableState::Unusable,
+        }
+    }
+
+    /// `import(file, quoted table)` re-imports it.
+    fn retry(
+        &self,
+        file: &str,
+        copies: &Path,
+        import: &dyn Fn(&str, &str) -> (bool, String, bool),
+    ) -> (bool, String, bool) {
+        match self.table(file) {
+            Some(table) => import(file, &table),
             None => (
                 false,
                 format!(
@@ -785,22 +973,7 @@ pub fn recover(
                 false,
             ),
         }
-    };
-    let probe = |file: &str| -> TableState {
-        match quoted_table_of(file) {
-            Some(table) => table_state(super::switch::sql(
-                &root,
-                "mysql.exe",
-                root_password,
-                &["-N", "-B", "-e", &format!("CHECK TABLE {table}")],
-            )),
-            // `retry` says why it can't be imported.
-            None => TableState::Unusable,
-        }
-    };
-    crate::jobs::uncancellable(|| {
-        recover_with(&work, &mut journal, control.as_ref(), &probe, &retry)
-    })
+    }
 }
 
 /// What an interrupted re-import's table is like now, before anything is
@@ -894,6 +1067,7 @@ fn recover_with(
             };
             if resolved {
                 journal.pending_reimports.retain(|p| p != &file);
+                journal.pending_names.remove(&file);
                 journal.set(work, RepairStep::Restarted)?;
             }
             retried.push(format!("{file}: {detail}"));
@@ -1071,6 +1245,7 @@ mod tests {
             step: RepairStep::Copied,
             updated_at: Utc::now(),
             pending_reimports: Vec::new(),
+            pending_names: BTreeMap::new(),
         };
         (
             base,
@@ -1131,6 +1306,99 @@ mod tests {
         );
         assert_eq!(std::fs::read(&live).unwrap(), b"ibd bytes + a newer row");
         assert!(open_repair(&work).unwrap().is_none());
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn a_name_lookup_that_fails_once_never_lets_recovery_discard_the_table() {
+        let (base, mut journal, db) = repair_fixture();
+        let work = base.join("work");
+        let copies = base.join("work/repairs/files");
+        let live = journal.taken[0].0.clone();
+        // A journal from before 2.0.17: no recorded name. The import had
+        // finished and a site has written to the table since.
+        journal.pending_reimports = vec!["shop/caf@0p.ibd".into()];
+        journal.set(&work, RepairStep::Restarted).unwrap();
+        std::fs::write(&live, b"ibd bytes + a newer row").unwrap();
+
+        // The first lookup fails (a busy server), every later one works.
+        let lookups = std::cell::Cell::new(0);
+        let flaky = |encoded: &str| {
+            lookups.set(lookups.get() + 1);
+            let mut names = ServerNames::new();
+            if lookups.get() > 1 {
+                names.insert(encoded.to_owned(), ("shop".into(), "café".into()));
+            }
+            names
+        };
+        let tables = PendingTables::new(BTreeMap::new(), &flaky);
+        let no_check = |sql: &str| -> Result<String> { panic!("{sql} ran without a decoded name") };
+        let no_import = |file: &str, table: &str| -> (bool, String, bool) {
+            panic!("{file} was re-imported as {table}: DISCARD would delete the live file")
+        };
+        let probe = |file: &str| tables.probe(file, &no_check);
+        let retry = |file: &str| tables.retry(file, &copies, &no_import);
+        let error = recover_with(&work, &mut journal, &db, &probe, &retry)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(
+            error.contains("can't be told") && error.contains("shop/caf@0p.ibd"),
+            "{error}"
+        );
+        assert_eq!(lookups.get(), 1, "the name is decided once");
+        assert_eq!(std::fs::read(&live).unwrap(), b"ibd bytes + a newer row");
+        assert!(open_repair(&work).unwrap().is_some(), "the repair stays open");
+
+        // The name the repair recorded is used as is: no lookup at all.
+        journal.pending_names.insert(
+            "shop/caf@0p.ibd".into(),
+            ("shop".into(), "café".into()),
+        );
+        let no_lookup = |encoded: &str| -> ServerNames { panic!("asked the server for {encoded}") };
+        let tables = PendingTables::new(journal.pending_names.clone(), &no_lookup);
+        let check = |sql: &str| {
+            assert_eq!(sql, "CHECK TABLE `shop`.`café`");
+            Ok("shop.café\tcheck\tstatus\tOK\n".to_string())
+        };
+        let probe = |file: &str| tables.probe(file, &check);
+        let retry = |file: &str| tables.retry(file, &copies, &no_import);
+        let report = recover_with(&work, &mut journal, &db, &probe, &retry).unwrap();
+        assert!(report.message.contains("already been imported"), "{}", report.message);
+        assert!(journal.pending_names.is_empty());
+        assert!(open_repair(&work).unwrap().is_none());
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn only_a_name_that_can_never_be_read_counts_as_unusable() {
+        let nothing = |_: &str| ServerNames::new();
+        let tables = PendingTables::new(BTreeMap::new(), &nothing);
+        let no_check = |sql: &str| -> Result<String> { panic!("{sql}") };
+        assert!(matches!(
+            tables.probe(r"shop\#sql-1a2b_3.ibd", &no_check),
+            TableState::Unusable
+        ));
+        assert!(matches!(
+            tables.probe(r"shop\t#P#p0.ibd", &no_check),
+            TableState::Unusable
+        ));
+        assert!(matches!(
+            tables.probe(r"shop\caf@0p.ibd", &no_check),
+            TableState::Unknown(_)
+        ));
+        let (done, detail, resolved) =
+            tables.retry(r"shop\#sql-1a2b_3.ibd", Path::new("copies"), &|_, t| panic!("{t}"));
+        assert!(!done && !resolved && detail.contains("by hand"), "{detail}");
+    }
+
+    #[test]
+    fn a_journal_without_recorded_names_still_loads() {
+        let (base, journal, _) = repair_fixture();
+        let mut value = serde_json::to_value(&journal).unwrap();
+        value.as_object_mut().unwrap().remove("pending_names");
+        let old: RepairJournal = serde_json::from_value(value).unwrap();
+        assert!(old.pending_names.is_empty());
         std::fs::remove_dir_all(base).unwrap();
     }
 
@@ -1343,7 +1611,7 @@ mod tests {
         .into_iter()
         .map(|(n, s)| (n.to_owned(), s))
         .collect();
-        let plan = decide(&clashes, &dictionary, |_| 100);
+        let plan = decide(&clashes, &dictionary, &ServerNames::new(), |_| 100);
         let actions: Vec<(&str, Action, Option<&str>)> = plan
             .iter()
             .map(|f| (f.file.as_str(), f.action, f.table.as_deref()))
@@ -1388,20 +1656,107 @@ mod tests {
         assert_eq!(sql_names("shop/#sql-1a2b_3"), None);
         assert_eq!(sql_names("odd/@0g"), None);
         assert_eq!(sql_names("loose"), None);
+        // Accented letters use two-character codes only the server knows.
+        assert_eq!(sql_names("shop/caf@0p"), None);
+        let none = ServerNames::new();
         assert_eq!(
-            quoted_table_of(r"crm\assessments.ibd").as_deref(),
+            quoted_table_of(r"crm\assessments.ibd", &none).as_deref(),
             Some("`crm`.`assessments`")
         );
         // A dot in a name must not move the split: `my.db`.`t`, not `my`.`db.t`.
         assert_eq!(
-            quoted_table_of(r"my@002edb\t.ibd").as_deref(),
+            quoted_table_of(r"my@002edb\t.ibd", &none).as_deref(),
             Some("`my.db`.`t`")
         );
         assert_eq!(
-            quoted_table_of(r"s\a@002eb.ibd").as_deref(),
+            quoted_table_of(r"s\a@002eb.ibd", &none).as_deref(),
             Some("`s`.`a.b`")
         );
-        assert_eq!(quoted_table_of(r"shop\#sql-1a2b_3.ibd"), None);
+        assert_eq!(quoted_table_of(r"shop\#sql-1a2b_3.ibd", &none), None);
+        assert_eq!(quoted_table_of(r"shop\caf@0p.ibd", &none), None);
+        let server: ServerNames =
+            [("shop/caf@0p".to_owned(), ("shop".to_owned(), "café".to_owned()))].into();
+        assert_eq!(
+            quoted_table_of(r"shop\caf@0p.ibd", &server).as_deref(),
+            Some("`shop`.`café`")
+        );
+    }
+
+    /// Pass 17 L1: what the server returns for `caf@0p` (`café`) and
+    /// `shop@002d@0p` (`shop-é`), checked against MariaDB 10.11.
+    #[test]
+    fn server_decoded_names_need_utf8_and_an_exact_round_trip() {
+        assert_eq!(
+            parse_server_names("73686F702DC3A9\t1\t636166C3A9\t1\n"),
+            Some(("shop-é".into(), "café".into()))
+        );
+        // An unknown sequence comes back as `?` and doesn't round-trip.
+        assert_eq!(parse_server_names("73686F70\t1\t783F7A7A\t0\n"), None);
+        assert_eq!(parse_server_names("\t1\t636166C3A9\t1"), None, "empty name");
+        assert_eq!(parse_server_names("FF\t1\t636166C3A9\t1"), None, "not UTF-8");
+        assert_eq!(parse_server_names("73686F70\t1\t636166C3A9"), None, "short row");
+        assert_eq!(parse_server_names(""), None);
+    }
+
+    /// Asks a disposable server (never production) to decode real names.
+    /// The root holds `mysql\bin\mysql.exe` and a `mysql\bin\my.ini` naming
+    /// its port; root has no password.
+    #[test]
+    #[ignore = "needs XAMPP_TOOLBOX_TEST_MARIADB_ROOT: a disposable MariaDB, running, reads only"]
+    fn a_real_server_decodes_accented_names() {
+        let root = PathBuf::from(
+            std::env::var_os("XAMPP_TOOLBOX_TEST_MARIADB_ROOT")
+                .expect("set XAMPP_TOOLBOX_TEST_MARIADB_ROOT"),
+        );
+        let names = server_decoded_names(
+            &root,
+            None,
+            [
+                "shop@002d@0p/caf@0p",
+                "shop/stra@1je",
+                "shop/@4g@2wk_@2n@2w",
+                "shop/x@zz",
+                "shop/#sql-1a2b_3",
+                "crm/plain",
+            ],
+        );
+        assert_eq!(
+            names.get("shop@002d@0p/caf@0p"),
+            Some(&("shop-é".to_owned(), "café".to_owned()))
+        );
+        assert_eq!(
+            names.get("shop/stra@1je"),
+            Some(&("shop".to_owned(), "straße".to_owned()))
+        );
+        assert_eq!(
+            names.get("shop/@4g@2wk_@2n@2w"),
+            Some(&("shop".to_owned(), "şık_ğı".to_owned()))
+        );
+        assert!(!names.contains_key("shop/x@zz"), "unknown code: unread");
+        assert!(!names.contains_key("shop/#sql-1a2b_3"), "never sent");
+        assert!(!names.contains_key("crm/plain"), "read locally, not asked");
+    }
+
+    #[test]
+    fn an_accented_table_decoded_by_the_server_is_reimported_not_left_to_a_person() {
+        let clashes = vec![Clash {
+            space_id: 5,
+            files: vec![r"shop\caf@0p.ibd".into(), r"shop\stra@1je.ibd".into()],
+        }];
+        let dictionary: BTreeMap<String, u32> =
+            [("shop/caf@0p".to_owned(), 9), ("shop/stra@1je".to_owned(), 5)].into();
+        let without = decide(&clashes, &dictionary, &ServerNames::new(), |_| 1);
+        assert_eq!(without[0].action, Action::Manual, "unread name: by hand");
+        let server: ServerNames = [
+            ("shop/caf@0p".to_owned(), ("shop".to_owned(), "café".to_owned())),
+            ("shop/stra@1je".to_owned(), ("shop".to_owned(), "straße".to_owned())),
+        ]
+        .into();
+        let with = decide(&clashes, &dictionary, &server, |_| 1);
+        assert_eq!(with[0].action, Action::Reimport);
+        assert_eq!(with[0].table.as_deref(), Some("shop.café"));
+        assert_eq!(with[1].action, Action::Keep);
+        assert_eq!(with[1].table.as_deref(), Some("shop.straße"));
     }
 
     #[test]
