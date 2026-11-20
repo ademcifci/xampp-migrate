@@ -195,7 +195,7 @@ Nothing here adds to the VM checklist in `NEXT_SESSION.md`. If L1 is fixed, add 
 
 ## Remediation status
 
-All three findings are fixed in source for **2.0.16**. The version is bumped in both Cargo manifests, both lockfile app entries, `package.json`, `package-lock.json` and `tauri.conf.json`. `THIRD-PARTY-NOTICES.txt` was regenerated and is unchanged. **Not yet committed or built:** the next step is a commit, then `scripts\build-gui-release.ps1`.
+All three findings are fixed in source for **2.0.16**. The version is bumped in both Cargo manifests, both lockfile app entries, `package.json`, `package-lock.json` and `tauri.conf.json`. `THIRD-PARTY-NOTICES.txt` was regenerated and is unchanged. Committed and pushed as **`2f84870`**, then built through `scripts\build-gui-release.ps1` with its full gate (1,099 tests passed, 18 ignored; all UI smoke checks passed). `release-hashes.json` records that commit, `dirty: false` and `msi_payload_matches_exe: true`, and all five artifact hashes were recomputed and match.
 
 | ID | Status | Change |
 | --- | --- | --- |
