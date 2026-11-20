@@ -564,9 +564,75 @@ fn content_differences(production_root: &Path, preview_root: &Path) -> ContentDi
         scan_shared_folder(production_root, preview_root, &top, &mut nested, &mut out);
     }
     out.only_in_current.extend(nested);
+    apache_conf_files_differing(production_root, preview_root, &mut out);
     let extensions = extensions_only_in(production_root, preview_root, &mut out.unreadable);
     out.only_in_current.extend(extensions);
     out
+}
+
+/// Settings and key files under `apache\conf` besides the `.conf` files
+/// (which are compared setting by setting in [`compare`]): certificates,
+/// keys, `openssl.cnf`, `mime.types`, `magic`.
+const APACHE_CONF_KEY_EXTENSIONS: &[&str] = &[
+    "crt", "key", "pem", "cer", "der", "crl", "csr", "cnf", "types", "p12", "pfx",
+];
+const APACHE_CONF_KEY_NAMES: &[&str] = &["magic", "mime.types"];
+
+fn is_apache_conf_key_file(name: &str) -> bool {
+    APACHE_CONF_KEY_NAMES.contains(&name.to_ascii_lowercase().as_str())
+        || extension_in(name, APACHE_CONF_KEY_EXTENSIONS)
+}
+
+/// Files under `apache\conf` both trees have, that aren't `.conf` files, whose
+/// name marks them as settings or keys and whose production copy differs: a
+/// hand-installed `ssl.crt\server.crt` / `ssl.key\server.key` (a trusted
+/// localhost certificate) or an edited `mime.types`. The promote would use the
+/// new install's stock copy, so they're listed as differing, which offers
+/// "use my copy". Unreadable listings are reported by [`compare`] already.
+fn apache_conf_files_differing(
+    production_root: &Path,
+    preview_root: &Path,
+    out: &mut ContentDifferences,
+) {
+    let dir = production_root.join(APACHE_CONF_DIR);
+    if !dir.is_dir() {
+        return;
+    }
+    for entry in walkdir::WalkDir::new(&dir)
+        .min_depth(1)
+        .sort_by_file_name()
+        .into_iter()
+        .flatten()
+    {
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy();
+        if !is_apache_conf_key_file(&name) {
+            continue;
+        }
+        let Ok(rel) = entry.path().strip_prefix(production_root) else {
+            continue;
+        };
+        let rel_lower = rel
+            .to_string_lossy()
+            .replace('/', "\\")
+            .to_ascii_lowercase();
+        if CARRIED_OVER.iter().any(|c| c.eq_ignore_ascii_case(&rel_lower)) {
+            continue;
+        }
+        let new = preview_root.join(rel);
+        if !new.is_file() {
+            // Only production has it: listed by `compare` as left behind.
+            continue;
+        }
+        let shown = rel.to_string_lossy().replace('\\', "/");
+        match same_content(entry.path(), &new, production_root) {
+            Ok(true) => {}
+            Ok(false) => out.differing.push(shown),
+            Err(e) => out.unreadable.push(format!("{shown} ({e})")),
+        }
+    }
 }
 
 fn scan_shared_folder(
@@ -969,6 +1035,44 @@ mod tests {
         let p = root.join(rel);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(p, text).unwrap();
+    }
+
+    #[test]
+    fn differing_certificates_and_keys_under_apache_conf_are_listed_identical_ones_are_not() {
+        let root = temp_root("apachekeys");
+        let (prod, preview) = (root.join("prod"), root.join("preview"));
+        write(&prod, "apache/conf/ssl.crt/server.crt", "MY CERT");
+        write(&preview, "apache/conf/ssl.crt/server.crt", "STOCK CERT");
+        write(&prod, "apache/conf/ssl.key/server.key", "MY KEY");
+        write(&preview, "apache/conf/ssl.key/server.key", "STOCK KEY");
+        write(&prod, "apache/conf/magic", "0 string edited");
+        write(&preview, "apache/conf/magic", "0 string stock");
+        write(&prod, "apache/conf/openssl.cnf", "[req]\n");
+        write(&preview, "apache/conf/openssl.cnf", "[req]\n");
+        write(&prod, "apache/conf/ssl.csr/server.csr", "SAME");
+        write(&preview, "apache/conf/ssl.csr/server.csr", "SAME");
+        // Not a settings or key file: not listed even though it differs.
+        write(&prod, "apache/conf/readme.txt", "mine");
+        write(&preview, "apache/conf/readme.txt", "stock");
+
+        let d = compare(&prod, &preview);
+        assert_eq!(
+            d.files_differing,
+            [
+                "apache/conf/magic",
+                "apache/conf/ssl.crt/server.crt",
+                "apache/conf/ssl.key/server.key",
+            ],
+        );
+        assert!(d.files_only_in_current.is_empty(), "{:?}", d.files_only_in_current);
+        // Recorded as reviewed: nothing new; a later certificate change is.
+        assert!(content_added_since(&prod, &preview, &d).is_empty());
+        write(&prod, "apache/conf/ssl.csr/server.csr", "CHANGED");
+        assert_eq!(
+            content_added_since(&prod, &preview, &d),
+            ["apache/conf/ssl.csr/server.csr"]
+        );
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

@@ -85,6 +85,9 @@ pub struct PhpPrepareReport {
     /// Enabled extension DLLs the official build lacks, copied from the
     /// current `php\ext` (same release line only).
     pub copied_extensions: Vec<String>,
+    /// Enabled extensions php.ini loads by a full path outside the PHP
+    /// folder. They stay where they are; the tests below load them.
+    pub outside_extensions: Vec<String>,
     pub missing_extension_files: Vec<String>,
     pub cli: Option<inventory::PhpCli>,
     pub cli_error: Option<String>,
@@ -198,14 +201,23 @@ pub fn run_php_prepare(opts: PrepareOptions) -> Result<PhpPrepareReport> {
         test_ini(&production_ini, &old_php, &prepared, &test_dir),
     )?;
 
-    let enabled = enabled_extensions(&production_ini);
+    let all_enabled = enabled_extensions(&production_ini);
+    // One loaded by a full path outside the PHP folder isn't part of the
+    // update: PHP keeps loading it from there.
+    let (outside_extensions, enabled): (Vec<String>, Vec<String>) = all_enabled
+        .iter()
+        .cloned()
+        .partition(|e| loaded_from_outside(e, &old_php));
     let ext_dir = prepared.join("ext");
     // Extensions windows.php.net doesn't ship (Xdebug, sqlsrv, imagick,
     // APCu, Redis…): within one release line (8.2.x to 8.2.y) the old DLL is
     // built for the same API, so it's copied into the new build. The tests
     // below then load it like every other extension. Across lines it isn't.
     let same_line = match (
-        current.cli.as_ref().and_then(|c| PhpVersion::parse(&c.version)),
+        current
+            .cli
+            .as_ref()
+            .and_then(|c| PhpVersion::parse(&c.version)),
         release.php_version(),
     ) {
         (Some(old), Some(new)) => super::extensions::versions_allow_old_ext_copy(&old, &new),
@@ -336,8 +348,9 @@ pub fn run_php_prepare(opts: PrepareOptions) -> Result<PhpPrepareReport> {
         test_dir,
         carried_over,
         left_behind,
-        enabled_extensions: enabled,
+        enabled_extensions: all_enabled,
         copied_extensions,
+        outside_extensions,
         missing_extension_files,
         cli,
         cli_error,
@@ -705,10 +718,27 @@ pub(crate) fn enabled_extensions(ini: &str) -> Vec<String> {
         .collect()
 }
 
+/// An `extension=` value that is a full path (`C:\tools\php_x.dll`,
+/// `C:/tools/php_x.dll` or `\\server\…`) to a file that exists outside the
+/// PHP folder `old_php`. PHP loads it from there before and after the
+/// update, so it isn't looked for in `ext`.
+fn loaded_from_outside(value: &str, old_php: &Path) -> bool {
+    let path = Path::new(value);
+    if !path.is_absolute() || !path.is_file() {
+        return false;
+    }
+    let canonical = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    !canonical(path).starts_with(canonical(old_php))
+}
+
 /// Copies each enabled extension's DLL that `new_ext` lacks and `old_ext`
 /// has. Never replaces a file the new build ships. Returns the file names
 /// copied, sorted and without repeats.
-fn copy_missing_extensions(enabled: &[String], old_ext: &Path, new_ext: &Path) -> Result<Vec<String>> {
+fn copy_missing_extensions(
+    enabled: &[String],
+    old_ext: &Path,
+    new_ext: &Path,
+) -> Result<Vec<String>> {
     let mut copied = BTreeSet::new();
     for file in enabled.iter().map(|e| extension_file_name(e)) {
         let from = old_ext.join(&file);
@@ -718,7 +748,10 @@ fn copy_missing_extensions(enabled: &[String], old_ext: &Path, new_ext: &Path) -
         }
         std::fs::create_dir_all(new_ext)?;
         std::fs::copy(&from, &to).map_err(|e| {
-            MigrateError::Other(format!("couldn't copy {} into the new PHP: {e}", from.display()))
+            MigrateError::Other(format!(
+                "couldn't copy {} into the new PHP: {e}",
+                from.display()
+            ))
         })?;
         copied.insert(file);
     }
@@ -1507,14 +1540,12 @@ fn run_test_server(
         Err(e) => return failed(format!("couldn't start {}: {e}", httpd.display())),
     };
     let result = (|| -> std::result::Result<TestPage, String> {
-        crate::apache_smoke::wait_until_port_busy(port, Duration::from_secs(30)).map_err(
-            |_| {
-                format!(
-                    "the test web server didn't start; see {}",
-                    test_dir.join("logs").join("error.log").display()
-                )
-            },
-        )?;
+        crate::apache_smoke::wait_until_port_busy(port, Duration::from_secs(30)).map_err(|_| {
+            format!(
+                "the test web server didn't start; see {}",
+                test_dir.join("logs").join("error.log").display()
+            )
+        })?;
         let owned = crate::owned_process::OwnedProcess::capture(child.id(), httpd, conf)
             .map_err(|e| e.to_string())?;
         if !owned.owns_port(port) {
@@ -1600,6 +1631,19 @@ fn findings(
                  in the same release line: {}. The tests below loaded them with the new PHP.",
                 release.version,
                 r.copied_extensions.join(", ")
+            ),
+        );
+    }
+    if !r.outside_extensions.is_empty() {
+        add(
+            FindingLevel::Info,
+            format!(
+                "php.ini loads these from outside the PHP folder, so they stay where they are and are used with \
+                 PHP {} too: {}. The tests below loaded them with the new PHP. If one is built for another PHP \
+                 release line, it won't load: replace it with a build for PHP {} (thread safe, x64).",
+                release.version,
+                r.outside_extensions.join(", "),
+                release.version
             ),
         );
     }
@@ -2068,9 +2112,49 @@ session.save_path = "\xampp\tmp"
         .collect();
         let copied = super::copy_missing_extensions(&enabled, &old, &new).unwrap();
         assert_eq!(copied, vec!["php_sqlsrv.dll", "php_xdebug.dll"]);
-        assert_eq!(std::fs::read(new.join("php_xdebug.dll")).unwrap(), b"old xdebug");
-        assert_eq!(std::fs::read(new.join("php_curl.dll")).unwrap(), b"new curl");
+        assert_eq!(
+            std::fs::read(new.join("php_xdebug.dll")).unwrap(),
+            b"old xdebug"
+        );
+        assert_eq!(
+            std::fs::read(new.join("php_curl.dll")).unwrap(),
+            b"new curl"
+        );
         assert!(!new.join("php_redis.dll").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A DLL php.ini loads by full path from outside the PHP folder stays
+    /// where it is; one by full path inside it, a missing file, or a bare
+    /// name is looked for in `ext` as before.
+    #[test]
+    fn an_extension_loaded_from_outside_the_php_folder_isnt_looked_for_in_ext() {
+        let root = std::env::temp_dir().join(format!(
+            "xampp-toolbox-test-php-outside-{:016x}",
+            rand::random::<u64>()
+        ));
+        let php = root.join("xampp").join("php");
+        let tools = root.join("tools");
+        std::fs::create_dir_all(php.join("ext")).unwrap();
+        std::fs::create_dir_all(&tools).unwrap();
+        std::fs::write(tools.join("php_xdebug.dll"), b"x").unwrap();
+        std::fs::write(php.join("ext").join("php_redis.dll"), b"x").unwrap();
+        let outside = tools.join("php_xdebug.dll");
+        assert!(super::loaded_from_outside(&outside.to_string_lossy(), &php));
+        assert!(super::loaded_from_outside(
+            &outside.to_string_lossy().replace('\\', "/"),
+            &php
+        ));
+        assert!(!super::loaded_from_outside(
+            &php.join("ext").join("php_redis.dll").to_string_lossy(),
+            &php
+        ));
+        assert!(!super::loaded_from_outside(
+            &tools.join("php_gone.dll").to_string_lossy(),
+            &php
+        ));
+        assert!(!super::loaded_from_outside("xdebug", &php));
+        assert!(!super::loaded_from_outside("php_xdebug.dll", &php));
         let _ = std::fs::remove_dir_all(&root);
     }
 

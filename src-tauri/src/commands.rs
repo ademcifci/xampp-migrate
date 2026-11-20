@@ -1590,7 +1590,7 @@ pub fn cutover_wizard_confirm_service_registrations(
 /// `ReviewServiceRegistrations`, which `RunGates` doesn't require anyway
 /// (see `require_preflight_gates`). Does not change `current_step` tracking
 /// beyond what `run_step_with_options`/`record_step` already do on their own
-/// (advances only on a successful, non-skipped, non-dry-run outcome).
+/// (advances on any outcome other than Failed, including skips and dry runs).
 #[tauri::command]
 pub async fn cutover_wizard_run_step_forced(
     app: AppHandle,

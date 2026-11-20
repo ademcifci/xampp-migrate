@@ -44,7 +44,7 @@ pub fn init_test_database(
     if target.exists()
         && seed_marker.exists()
         && !isolated_test_db_is_running(work_root)
-        && is_port_free(TEST_DB_PORT)
+        && crate::ports::port_holder(TEST_DB_PORT).is_none()
     {
         if !crate::safety_io::normalized(&target)?.starts_with(crate::safety_io::normalized(&root)?)
         {

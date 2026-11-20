@@ -263,14 +263,16 @@ pub(crate) fn isolation_problems(
         if !seen.insert(crate::safety_io::normalized(&file)?) {
             continue;
         }
-        let mut text = std::fs::read_to_string(&file)?;
+        // An ANSI (Windows-1252) config is read and written back as such.
+        let (mut text, encoding) = crate::error::read_text_file(&file)?;
         if !file
             .extension()
             .is_some_and(|x| x.eq_ignore_ascii_case("conf"))
             && text.lines().any(|l| rewrite(l) != l)
         {
             text = text.lines().map(|l| rewrite(l) + "\n").collect();
-            std::fs::write(&file, &text)?;
+            std::fs::write(&file, encoding.encode(&text)?)
+                .map_err(|e| MigrateError::io_at(&file, &e))?;
         }
         let name = file
             .strip_prefix(dest)
@@ -481,6 +483,7 @@ pub(crate) const PHP_PATH_SETTINGS: &[&str] = &[
     "include_path",
     "sendmail_path",
     "opcache.file_cache",
+    "opcache.error_log",
     "xdebug.log",
     "xdebug.output_dir",
     "mail.log",
@@ -489,7 +492,9 @@ pub(crate) const PHP_PATH_SETTINGS: &[&str] = &[
 
 /// [`reaches_outside`] for a PHP setting's value: `include_path` is a
 /// `;`-separated list, `sendmail_path` a command whose program is its first
-/// word; `error_log` may be `syslog`.
+/// word; `error_log` may be `syslog`. `session.save_path` may be `N;path` or
+/// `N;MODE;path`, where PHP writes to the part after the last `;`.
+/// `auto_prepend_file` / `auto_append_file` set to `none` name no file.
 fn setting_reaches_outside(
     inside: &dyn Fn(&Path) -> bool,
     relative_to: &Path,
@@ -499,6 +504,10 @@ fn setting_reaches_outside(
     let items: Vec<String> = match name {
         "include_path" => value.split(';').map(|i| i.trim().to_string()).collect(),
         "sendmail_path" => split_args(value).into_iter().take(1).collect(),
+        "session.save_path" => vec![value.rsplit(';').next().unwrap_or_default().trim().to_string()],
+        "auto_prepend_file" | "auto_append_file" if value.trim().eq_ignore_ascii_case("none") => {
+            return None
+        }
         _ => vec![value.trim().to_string()],
     };
     items
@@ -548,6 +557,126 @@ pub(crate) fn php_ini_problems(ini: &str, dest: &Path) -> Vec<String> {
                 .map(|why| format!("php.ini {key} {why} ({value})"))
         })
         .collect()
+}
+
+/// What the `.htaccess` files under `root` would make a test copy at `dest`
+/// read, run or write outside itself. With `AllowOverride All`, a site's
+/// `php_value` / `php_admin_value` / `php_flag` lines apply under mod_php
+/// (Wordfence's "Extended Protection" adds `php_value auto_prepend_file`
+/// naming production's site), and a `ProxyPass` hands requests to another
+/// server. The same rules as the copy's Apache configuration
+/// ([`isolation_problems`]) apply. Each problem names the file and line.
+///
+/// `published_at` is where `root` is (or will be) served from: relative
+/// values resolve against the matching folder there. The walk never follows
+/// links or junctions and stops at the htdocs depth and file-count limits
+/// ([`crate::file_inventory::htdocs_reconcile_limits`]); a folder that
+/// can't be listed, or limits that stop the walk, are problems too, so an
+/// unchecked `.htaccess` never passes.
+pub(crate) fn htaccess_problems(root: &Path, published_at: &Path, dest: &Path) -> Vec<String> {
+    let (max_depth, max_files) = crate::file_inventory::htdocs_reconcile_limits();
+    htaccess_problems_within(root, published_at, dest, max_depth, max_files)
+}
+
+fn htaccess_problems_within(
+    root: &Path,
+    published_at: &Path,
+    dest: &Path,
+    max_depth: usize,
+    max_files: usize,
+) -> Vec<String> {
+    let inside = |p: &Path| crate::services::path_is_strictly_under_root(p, dest).unwrap_or(false);
+    let mut problems = Vec::new();
+    if !root.is_dir() {
+        return problems;
+    }
+    let mut seen = 0usize;
+    for entry in walkdir::WalkDir::new(root).follow_links(false) {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(e) => {
+                let at = e
+                    .path()
+                    .map_or_else(|| root.display().to_string(), |p| p.display().to_string());
+                problems.push(format!(
+                    "{at} can't be listed to check its .htaccess files ({e})"
+                ));
+                continue;
+            }
+        };
+        seen += 1;
+        if seen > max_files || entry.depth() > max_depth {
+            problems.push(format!(
+                "{} holds more than the htdocs limits (depth {max_depth}, {max_files} files), so not \
+                 every .htaccess in it could be checked; raise the limits in Settings, or move \
+                 folders out of the test copy's htdocs",
+                root.display()
+            ));
+            break;
+        }
+        if !entry.file_type().is_file()
+            || !entry
+                .file_name()
+                .to_string_lossy()
+                .eq_ignore_ascii_case(".htaccess")
+        {
+            continue;
+        }
+        let file = entry.path();
+        let served_dir = file
+            .parent()
+            .and_then(|d| d.strip_prefix(root).ok())
+            .map_or_else(|| published_at.to_path_buf(), |rel| published_at.join(rel));
+        let text = match crate::error::read_text_file(file) {
+            Ok((text, _)) => text,
+            Err(e) => {
+                problems.push(format!("{} can't be read to check it ({e})", file.display()));
+                continue;
+            }
+        };
+        problems.extend(htaccess_text_problems(&text, &file.display().to_string(), &served_dir, &inside));
+    }
+    problems
+}
+
+/// [`htaccess_problems`] for one file's text; `name` labels the file.
+fn htaccess_text_problems(
+    text: &str,
+    name: &str,
+    served_dir: &Path,
+    inside: &dyn Fn(&Path) -> bool,
+) -> Vec<String> {
+    let mut problems = Vec::new();
+    for (index, line) in text.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let (directive, args) = line
+            .split_once(char::is_whitespace)
+            .map_or((line, ""), |(d, a)| (d, a.trim()));
+        let at = format!("{name} line {}", index + 1);
+        match directive.to_ascii_lowercase().as_str() {
+            "php_value" | "php_admin_value" | "php_flag" | "php_admin_flag" => {
+                let parts = split_args(args);
+                let setting = parts.first().map(|n| n.to_ascii_lowercase()).unwrap_or_default();
+                if PHP_PATH_SETTINGS.contains(&setting.as_str()) {
+                    let value = parts.get(1).cloned().unwrap_or_default();
+                    if let Some(why) = setting_reaches_outside(inside, served_dir, &setting, &value) {
+                        problems.push(format!("{at}: {directive} {setting} {why} ({value})"));
+                    }
+                }
+            }
+            "proxypass" | "proxypassmatch"
+                if split_args(args).last().map(String::as_str) != Some("!") => {
+                problems.push(format!(
+                    "{at}: {directive} hands requests to another server ({args})"
+                ));
+            }
+            _ => {}
+        }
+    }
+    problems
 }
 
 /// Whitespace-separated arguments, a double-quoted one kept whole.
@@ -1343,6 +1472,41 @@ mod tests {
                 "{problems}"
             );
         }
+        std::fs::remove_dir_all(dest).unwrap();
+    }
+
+    #[test]
+    fn a_session_save_path_with_levels_and_the_opcache_error_log_are_checked() {
+        let dest = std::env::temp_dir().join(format!(
+            "xampp-ini-levels-{:016x}",
+            rand::random::<u64>()
+        ));
+        std::fs::create_dir_all(dest.join("php")).unwrap();
+        let fwd = dest.display().to_string().replace('\\', "/");
+        // PHP writes to the part after the last `;`.
+        for value in ["2;E:/sessions", "2;600;E:/sessions"] {
+            let ini = format!("[Session]\nsession.save_path = \"{value}\"\n");
+            let problems = php_ini_problems(&ini, &dest).join("\n");
+            assert!(
+                problems.contains("php.ini session.save_path reaches outside"),
+                "{value}: {problems}"
+            );
+        }
+        for value in [format!("2;{fwd}/tmp"), format!("2;600;{fwd}/tmp")] {
+            let ini = format!("[Session]\nsession.save_path = \"{value}\"\n");
+            assert!(php_ini_problems(&ini, &dest).is_empty(), "{value}");
+        }
+        let opcache = php_ini_problems("[opcache]\nopcache.error_log = E:/live/opcache.log\n", &dest)
+            .join("\n");
+        assert!(
+            opcache.contains("php.ini opcache.error_log reaches outside"),
+            "{opcache}"
+        );
+        assert!(php_ini_problems(
+            &format!("[opcache]\nopcache.error_log = \"{fwd}/php/logs/opcache.log\"\n"),
+            &dest
+        )
+        .is_empty());
         std::fs::remove_dir_all(dest).unwrap();
     }
 

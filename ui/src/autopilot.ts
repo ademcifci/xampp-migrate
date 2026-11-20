@@ -77,6 +77,7 @@ type CutoverRun = {
 };
 
 export type AutopilotRun = {
+  runtime_active?: boolean;
   id: string;
   created_at: string;
   inputs: AutopilotInputs;
@@ -365,7 +366,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
    *  disabled are re-enabled after, so permanently disabled ones stay so. */
   function setBusy(next: boolean, label = "", cancellable = true): boolean {
     if (next) {
-      if (busy) return true;
+      if (busy) return false;
       if (!tryBeginOperation()) {
         reportAppError("Wait for the current step to finish.");
         return false;
@@ -848,6 +849,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
   /** Runs a preparation call, then shows where the run ended up. */
   async function runPreparation(call: () => Promise<AutopilotRun>) {
     if (!setBusy(true, "Starting…")) return;
+    let handedOff = false;
     try {
       await loadTaskTitles();
       if (page !== "preparing") showPage("preparing");
@@ -863,17 +865,23 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
       }
       // Replace client-side progress guesses with the saved task states.
       if (run?.id) {
-        const fresh = await invoke<AutopilotRun | null>("autopilot_get_run");
-        if (fresh) run = fresh;
+        try {
+          const fresh = await invoke<AutopilotRun | null>("autopilot_get_run");
+          if (fresh) run = fresh;
+        } catch (e) {
+          error = `Couldn't reload progress: ${String(e)}. Reload this page to check before retrying.`;
+        }
       }
       if (!error && run && (run.state === "paused_for_tests" || run.state === "ready_for_review")) {
+        setBusy(false);
+        handedOff = true;
         showPage("results");
         return;
       }
       renderTasks();
       showOutcome(error);
     } finally {
-      setBusy(false);
+      if (!handedOff) setBusy(false);
     }
   }
 
@@ -982,7 +990,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
   }
 
   function resumePreparation() {
-    return runPreparation(() => invoke<AutopilotRun>("autopilot_resume", { dbPassword: password() }));
+    return runPreparation(() => invoke<AutopilotRun>("autopilot_resume", { dbPassword: password(), runId: run?.id ?? null }));
   }
 
   /** Same as the retry page's Start over: back to the locations page, inputs kept. */
@@ -1004,16 +1012,27 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
 
   /** The test site may have stopped (a reboot while paused); start it. */
   async function ensureTestSite() {
+    if (!setBusy(true, "Checking the test copy", false)) return;
     const status = $("ap-test-site-status");
     status.textContent = "Starting the test site…";
     button("ap-retry-test-site").hidden = true;
     try {
-      await invoke<string>("autopilot_start_test_site");
+      const redo = await invoke<string[]>("autopilot_tests_to_redo", { runId: run?.id ?? null });
+      button("ap-continue-tests").textContent = redo.length
+        ? "Rebuild the test copy and try again"
+        : "I've tried the test copy — continue";
+      if (redo.length) {
+        status.textContent = "The test stack needs rebuilding before you can try it again. Rebuild it, or skip testing below.";
+        return;
+      }
+      await invoke<string>("autopilot_start_test_site", { runId: run?.id ?? null });
       status.textContent = "The test site is running.";
     } catch (e) {
       status.textContent =
-        `The test site couldn't start: ${String(e)}. Try again, or continue without testing.`;
+        `The test site couldn't start: ${String(e)}. Try again, or choose Skip testing below.`;
       button("ap-retry-test-site").hidden = false;
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -1558,6 +1577,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     summaryRow(dl, "Old install", c?.old_install_deleted ? "Deleted" : i.rollback_root);
     $("ap-delete-old-path").textContent = i.rollback_root;
     const finalized = !!c?.finalized_at;
+    button("ap-finish-rollback").hidden = finalized;
     $("ap-finalize-form").hidden = finalized;
     const note = $("ap-finalized");
     note.hidden = !finalized;
@@ -1745,7 +1765,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
         case "rolled_back": {
           const rb = c.rollback;
           text =
-            `The upgrade stopped at ${where}: ${sentence(stop?.rec.message)} ` +
+            (stop ? `The upgrade stopped at ${where}: ${sentence(stop.rec.message)} ` : "") +
             `${rb?.automatic ? "Your old XAMPP was put back automatically" : "Your old XAMPP was put back"} and ` +
             `is running. ${sentence(rb?.health)}` +
             (rb?.displaced
@@ -1799,6 +1819,19 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
 
   // ---- wiring ------------------------------------------------------------
 
+  // Reserve the action before opening a confirmation dialog. Only its owner
+  // may continue or release the reservation after an awaited dialog.
+  let confirmationPending = false;
+  async function confirmedAction(action: () => Promise<void>) {
+    if (busy || confirmationPending) return;
+    confirmationPending = true;
+    try {
+      await action();
+    } finally {
+      confirmationPending = false;
+    }
+  }
+
   async function next() {
     clearErrors();
     let ok = true;
@@ -1828,13 +1861,17 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
 
   app.querySelectorAll<HTMLButtonElement>(".ap-browse").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      const picked = await invoke<string | null>("pick_folder");
-      if (picked) field(btn.dataset.target!).value = picked;
+      try {
+        const picked = await invoke<string | null>("pick_folder");
+        if (picked) field(btn.dataset.target!).value = picked;
+      } catch (e) { showError(`Couldn't choose a folder: ${String(e)}`); }
     });
   });
   button("ap-pick-archive").addEventListener("click", async () => {
-    const picked = await invoke<string | null>("pick_zip_file");
-    if (picked) field("ap-archive").value = picked;
+    try {
+      const picked = await invoke<string | null>("pick_zip_file");
+      if (picked) field("ap-archive").value = picked;
+    } catch (e) { showError(`Couldn't choose an archive: ${String(e)}`); }
   });
 
   button("ap-versions-online").addEventListener("click", async () => {
@@ -1898,11 +1935,16 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
   button("ap-cancel").addEventListener("click", async () => {
     const cancelBtn = button("ap-cancel");
     cancelBtn.disabled = true;
+    try {
     const asked = await invoke<boolean>("cancel_job");
     jobMessage = asked ? "Cancelling… (stops at the next safe point)" : "Nothing to cancel";
     renderJobProgress();
     if (!asked && busy) {
       cancelBtn.disabled = false;
+    }
+    } catch (e) {
+      cancelBtn.disabled = false;
+      showError(`Couldn't cancel: ${String(e)}`);
     }
   });
 
@@ -1945,8 +1987,17 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
 
   button("ap-continue-tests").addEventListener("click", () => {
     runPreparation(() =>
-      invoke<AutopilotRun>("autopilot_continue_after_tests", { dbPassword: password() }),
+      invoke<AutopilotRun>("autopilot_continue_after_tests", { dbPassword: password(), runId: run?.id ?? null }),
     ).catch((e) => showError(String(e)));
+  });
+  button("ap-skip-tests").addEventListener("click", () => {
+    confirmedAction(async () => {
+      if (!(await ask("Continue without trying your sites on the test copy? Testing will be recorded as skipped.",
+        { title: "Skip testing?", kind: "warning", okLabel: "Skip testing", cancelLabel: "Cancel" }))) return;
+      await runPreparation(() => invoke<AutopilotRun>("autopilot_continue_after_tests", {
+        dbPassword: password(), runId: run?.id ?? null, skipTesting: true,
+      }));
+    }).catch((e) => showError(String(e)));
   });
   button("ap-open-wizard").addEventListener("click", () => host.openCutoverWizard());
   button("ap-retry-test-site").addEventListener("click", () => {
@@ -1958,10 +2009,10 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     relaunchElevated().catch((e) => showError(String(e)));
   });
   button("ap-upgrade").addEventListener("click", () => {
-    upgrade().catch((e) => showError(String(e)));
+    confirmedAction(upgrade).catch((e) => showError(String(e)));
   });
   button("ap-rehearse").addEventListener("click", () => {
-    runCutover(() => invoke<AutopilotRun>("autopilot_rehearse_cutover"), true).catch((e) =>
+    runCutover(() => invoke<AutopilotRun>("autopilot_rehearse_cutover", { runId: run?.id ?? null }), true).catch((e) =>
       showError(String(e)),
     );
   });
@@ -1969,16 +2020,23 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
   button("ap-cutover-wizard").addEventListener("click", () => host.openCutoverWizard());
   button("ap-cutover-recovery").addEventListener("click", () => host.openRecovery());
   button("ap-cutover-keep").addEventListener("click", () => {
-    keepDespiteSiteCheck().catch((e) => showError(String(e)));
+    confirmedAction(keepDespiteSiteCheck).catch((e) => showError(String(e)));
   });
   button("ap-recover-relaunch").addEventListener("click", () => {
     relaunchElevated().catch((e) => showError(String(e)));
   });
   button("ap-recover-go").addEventListener("click", () => {
-    recover().catch((e) => showError(String(e)));
+    confirmedAction(recover).catch((e) => showError(String(e)));
   });
   button("ap-finalize").addEventListener("click", () => {
-    finalize().catch((e) => showError(String(e)));
+    confirmedAction(finalize).catch((e) => showError(String(e)));
+  });
+  button("ap-finish-rollback").addEventListener("click", () => {
+    showPage("upgrading");
+    showCutoverOutcome(null, false);
+    $("ap-recover").hidden = false;
+    $("ap-recover-path-expected").textContent = current().production_root;
+    showAdminOrForm("ap-recover-admin", "ap-recover-form").catch((e) => showError(String(e)));
   });
   field("ap-delete-old").addEventListener("change", () => {
     $("ap-finalize-path-row").hidden = !field("ap-delete-old").checked;
@@ -1989,6 +2047,13 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
 
   const self: Autopilot = {
     async enter() {
+      if (busy) return;
+      const fresh = await invoke<AutopilotRun | null>("autopilot_get_run");
+      if (fresh) {
+        await self.openRun(fresh);
+        return;
+      }
+      run = null;
       if (!inputs) {
         inputs = await invoke<AutopilotInputs>("autopilot_suggest_inputs");
         writeInputs(inputs);
@@ -2001,6 +2066,28 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
       run = existing;
       inputs = { ...existing.inputs };
       writeInputs(inputs);
+      if (existing.runtime_active) {
+        await loadCutoverTitles();
+        showPage(existing.cutover?.state === "running" ? "upgrading" : "preparing", false);
+        if (page === "upgrading") {
+          renderCutoverTasks();
+          showCutoverOutcome(null, false);
+        } else renderTasks();
+        if (!setBusy(true, "The automatic upgrade is still running", false)) return;
+        const refreshActiveRun = async () => {
+          try {
+            const fresh = await invoke<AutopilotRun | null>("autopilot_get_run");
+            if (!fresh) throw new Error("The active run file is missing");
+            setBusy(false);
+            await self.openRun(fresh);
+          } catch (e) {
+            showError(`Couldn't reload the active run: ${String(e)}. Checking again; wait before changing anything.`);
+            window.setTimeout(refreshActiveRun, 2000);
+          }
+        };
+        window.setTimeout(refreshActiveRun, 1000);
+        return;
+      }
       // A run copied or moved here from another work folder can't be
       // continued from here (the backend refuses every action on it), so
       // say so up front rather than offering Resume.

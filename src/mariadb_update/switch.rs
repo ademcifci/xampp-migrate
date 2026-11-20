@@ -254,12 +254,19 @@ pub struct SwitchReport {
     pub journal: SwitchJournal,
 }
 
+/// Asks the client for UTF-8 replies. 10.4's client otherwise answers in
+/// latin1, so `café` would read back as something no other listing (the
+/// backup's, which asks for utf8mb4) matches.
+pub(crate) const UTF8_CLIENT: &str = "--default-character-set=utf8mb4";
+
 /// Runs a client from `<root>\mysql\bin` against the install's own endpoint.
+/// The reply is UTF-8, decoded strictly (see [`prepare::run_utf8`]).
 pub(crate) fn sql(root: &Path, exe: &str, password: Option<&str>, args: &[&str]) -> Result<String> {
     let mut command = crate::platform::command(root.join("mysql").join("bin").join(exe));
     let _defaults = crate::production_endpoints::configure_client(&mut command, root, password)?;
+    command.arg(UTF8_CLIENT);
     command.args(args);
-    prepare::run(&mut command)
+    prepare::run_utf8(&mut command)
 }
 
 /// A data folder as a comparison key: slash style, case, a trailing
@@ -285,8 +292,9 @@ pub(crate) fn sql_at(
     args: &[&str],
 ) -> Result<String> {
     let (mut command, _defaults) = client_at(root, exe, endpoint, password)?;
+    command.arg(UTF8_CLIENT);
     command.args(args);
-    prepare::run(&mut command)
+    prepare::run_utf8(&mut command)
 }
 
 /// `root`'s client program, set up for `endpoint` only. Keep the guard until

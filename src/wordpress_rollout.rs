@@ -617,6 +617,7 @@ pub fn prepare_rollout_http(
         ))
     })?;
     confined_path_defines(&content, &site_dir)?;
+    confined_htaccess(work_root, staged_version, site, &site_dir)?;
     if content.contains("XAMPP_ROLLOUT_GUARD_BEGIN")
         && site_dir
             .join("wp-content/mu-plugins/xampp-isolated-http-guard.php")
@@ -949,6 +950,30 @@ fn staged_wp_config(work_root: &Path, staged_version: &str, site: &str) -> Resul
         return Err(MigrateError::Other(format!("missing {}", path.display())));
     }
     Ok(path)
+}
+
+/// Refuses a test site whose `.htaccess` files would make the test stack
+/// read, run or write outside it once published to the staged `htdocs`
+/// (Wordfence's "Extended Protection" `php_value auto_prepend_file` names
+/// production's `wordfence-waf.php`, which writes production's `wflogs`).
+/// `site_dir` is the copy as it is now (the pending copy or the published
+/// one); paths are judged where it is served from.
+fn confined_htaccess(work: &Path, version: &str, site: &str, site_dir: &Path) -> Result<()> {
+    let stage = staged_xampp_root(work, version);
+    let published_at = stage.join("htdocs").join(site);
+    let problems =
+        crate::php_update::test_instance::htaccess_problems(site_dir, &published_at, &stage);
+    if problems.is_empty() {
+        return Ok(());
+    }
+    Err(MigrateError::GateBlocked(format!(
+        "this site's .htaccess would make the test copy read, run or write outside itself: {}. \
+         Each is the test copy's own file (production's is never edited): delete that line, or point \
+         it at the same file inside the test copy, then try again. Wordfence's \"Extended \
+         Protection\" adds an auto_prepend_file line like this; without it the test copy simply runs \
+         without Wordfence's firewall",
+        problems.join("; ")
+    )))
 }
 
 fn test_site_root(work: &Path, version: &str, site: &str) -> PathBuf {

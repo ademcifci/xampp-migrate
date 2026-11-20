@@ -188,7 +188,7 @@ pub fn start_cutover_with(
     run.inputs.rollback_on_http_regression = rollback_on_http_regression;
     save_run(&mut run)?;
     crate::health::save_extra_health_urls(&run.inputs.work_root, &run.inputs.extra_health_urls)?;
-    run.cutover = Some(CutoverRun::new(
+    run.begin_cutover(CutoverRun::new(
         rehearsal,
         auto_rollback && !rehearsal,
         rollback_on_http_regression,
@@ -828,8 +828,10 @@ pub fn set_upgrade_preferences(
     extra_health_urls: Vec<String>,
     accept_weak_baseline: bool,
 ) -> Result<()> {
-    let mut run = super::run::load_run(work_root)?
-        .ok_or_else(|| MigrateError::GateBlocked("there's no automatic upgrade to start".into()))?;
+    // Same lock and ownership check as every other change to the run: a run
+    // file copied here from another work folder is refused, not rewritten.
+    let _lock = lock(work_root)?;
+    let mut run = existing_run(work_root)?;
     // Refused only where a new attempt would be refused too: after an attempt
     // that failed, was cancelled, was rolled back or was recovered, the next
     // attempt takes its preferences from the page again.
@@ -943,7 +945,7 @@ impl CutoverExecutor for RealCutoverExecutor {
         if !undecided.is_empty() {
             let shown: Vec<String> = undecided.iter().map(|c| c.title.clone()).collect();
             return Err(MigrateError::GateBlocked(format!(
-                "{} item(s) from your current install need a decision before the upgrade: {}. Open the review page                  and choose, for each, to carry it into the new install or to handle it yourself. Nothing was stopped",
+                "{} item(s) from your current install need a decision before the upgrade: {}. Open the review page and choose, for each, to carry it into the new install or to handle it yourself. Nothing was stopped",
                 undecided.len(),
                 crate::config_diff::short_list(&shown)
             )));

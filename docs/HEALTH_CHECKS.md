@@ -29,8 +29,8 @@ Legacy `{ "urls": ["http://..."] }` is still read. Optional `body_contains` requ
 
 ## Baseline and regression
 
-- **Capture health baseline** (while production is still live) saves `cutover-wizard/health-baseline.json`.
-- **Health check** after services start re-probes the same URLs and compares to the baseline.
+- **Capture health baseline** (while production is still live) saves `cutover-wizard/health-baseline.json`, with the wizard session that captured it and the capture time. Stop production services requires this step to have run live in the session. It is refused once the promote has changed production, or while production's services are stopped for the upgrade.
+- **Health check** after services start re-probes the same URLs and compares to the baseline. It refuses a baseline from another session, one saved by an older version (no session recorded; capture it again before the next stop), or one captured after production was last stopped. After a promote, Start production services must have run live since the promote.
 - A **regression** is any of these:
   - a URL that answered 2xx/3xx in the baseline doesn't now;
   - a redirect now goes somewhere else, or the local page it leads to stopped loading;

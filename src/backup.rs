@@ -398,12 +398,89 @@ fn require_server_is_the_installs(
     Ok(Some(reported))
 }
 
+/// Each database's data and index size as the server reports it. Counts
+/// InnoDB tables kept in the shared `ibdata1` too, which a folder size misses.
+pub(crate) const DATABASE_SIZES_SQL: &str = "SELECT TABLE_SCHEMA, COALESCE(SUM(DATA_LENGTH + INDEX_LENGTH), 0) \
+     FROM information_schema.TABLES GROUP BY TABLE_SCHEMA";
+
+/// [`DATABASE_SIZES_SQL`] from the install's server; `None` if it can't be
+/// read, and the folder sizes are used instead.
+fn server_database_sizes(
+    root: &Path,
+    password: Option<&str>,
+) -> Option<std::collections::HashMap<String, u64>> {
+    let endpoint = crate::production_endpoints::parse_mariadb_endpoint(root);
+    let listed = crate::mariadb_update::switch::sql_at(
+        root,
+        "mysql.exe",
+        &endpoint,
+        password,
+        &["-N", "-B", "-e", DATABASE_SIZES_SQL],
+    )
+    .ok()?;
+    parse_database_sizes(&listed)
+}
+
+/// `name<TAB>bytes` lines; `None` if any line isn't.
+fn parse_database_sizes(listed: &str) -> Option<std::collections::HashMap<String, u64>> {
+    listed
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|line| {
+            let (name, bytes) = line.rsplit_once('\t')?;
+            Some((name.trim().to_owned(), bytes.trim().parse::<u64>().ok()?))
+        })
+        .collect()
+}
+
+/// The folder MariaDB keeps `name` in under the data folder: ASCII letters,
+/// digits and `_` as they are, any other ASCII character as `@00XX` (`my-site`
+/// is `my@002dsite`). `None` for a non-ASCII name, whose encoding isn't
+/// reproduced here.
+fn mariadb_folder_name(name: &str) -> Option<String> {
+    let mut out = String::with_capacity(name.len());
+    for c in name.chars() {
+        if c.is_ascii_alphanumeric() || c == '_' {
+            out.push(c);
+        } else if c.is_ascii() {
+            out.push_str(&format!("@{:04x}", c as u32));
+        } else {
+            return None;
+        }
+    }
+    Some(out)
+}
+
 /// A text dump with `--hex-blob` can be about twice the size of the
-/// database's files, so that is what is reserved for it.
-fn export_estimate(datadir: &Path, name: &str) -> u64 {
-    crate::disk::checked_dir_size(&datadir.join(name))
-        .unwrap_or(0)
-        .saturating_mul(2)
+/// database's data, so that is what is reserved for it. The server's own
+/// figure (data plus indexes) is used when it was read; otherwise the size of
+/// the database's folder. A database neither gives a size for is estimated
+/// by the whole data folder, so the check can't pass on a zero.
+fn export_estimate(
+    sizes: Option<&std::collections::HashMap<String, u64>>,
+    datadir: &Path,
+    name: &str,
+) -> u64 {
+    let reported = sizes.and_then(|sizes| {
+        sizes.get(name).copied().or_else(|| {
+            sizes
+                .iter()
+                .find(|(n, _)| n.eq_ignore_ascii_case(name))
+                .map(|(_, b)| *b)
+        })
+    });
+    if let Some(bytes) = reported {
+        return bytes.saturating_mul(2);
+    }
+    let folder = mariadb_folder_name(name)
+        .map(|n| datadir.join(n))
+        .filter(|dir| dir.is_dir());
+    match folder {
+        Some(dir) => crate::disk::checked_dir_size(&dir)
+            .unwrap_or(0)
+            .saturating_mul(2),
+        None => crate::disk::checked_dir_size(datadir).unwrap_or(0),
+    }
 }
 
 /// Room for one more export, checked just before it starts: the work
@@ -441,6 +518,9 @@ fn export_databases(
         .or_else(|| std::env::var("XAMPP_TOOLBOX_DB_PASSWORD").ok());
     let server_datadir = require_server_is_the_installs(&install.root, password.as_deref())?;
     let datadir = PathBuf::from(crate::phpmyadmin_update::schema::expected_data_dir(&install.root));
+    let sizes = server_datadir
+        .as_ref()
+        .and_then(|_| server_database_sizes(&install.root, password.as_deref()));
 
     // Everything the server has, not discovery's user-database view: a
     // backup without `mysql` loses every account and grant.
@@ -480,7 +560,7 @@ fn export_databases(
         let sql_file = sql_dir.join(format!("database-{i:04}.sql"));
         if let Err(e) = check_export_space(
             crate::disk::free_space(&opts.work_root),
-            export_estimate(&datadir, &name),
+            export_estimate(sizes.as_ref(), &datadir, &name),
             &name,
         ) {
             records.push(DatabaseExportRecord {
@@ -1265,13 +1345,43 @@ mod tests {
     }
 
     #[test]
+    fn each_export_is_sized_by_the_servers_figures_or_its_encoded_folder_never_zero() {
+        let datadir = std::env::temp_dir().join(format!("xampp-export-names-{:016x}", rand::random::<u64>()));
+        // MariaDB keeps `my-site` in `my@002dsite` and `my site` in `my@0020site`.
+        std::fs::create_dir_all(datadir.join("my@002dsite")).unwrap();
+        std::fs::write(datadir.join("my@002dsite/t.ibd"), vec![0u8; 300]).unwrap();
+        std::fs::create_dir_all(datadir.join("my@0020site")).unwrap();
+        std::fs::write(datadir.join("my@0020site/t.ibd"), vec![0u8; 100]).unwrap();
+        std::fs::write(datadir.join("ibdata1"), vec![0u8; 600]).unwrap();
+        assert_eq!(mariadb_folder_name("my-site").as_deref(), Some("my@002dsite"));
+        assert_eq!(mariadb_folder_name("a.b c").as_deref(), Some("a@002eb@0020c"));
+        assert_eq!(mariadb_folder_name("café"), None);
+
+        // Without the server's figures: the encoded folder, doubled.
+        assert_eq!(export_estimate(None, &datadir, "my-site"), 600);
+        assert_eq!(export_estimate(None, &datadir, "my site"), 200);
+        // A folder that can't be found: the whole data folder, not zero.
+        assert_eq!(export_estimate(None, &datadir, "café"), 1000);
+        assert_eq!(export_estimate(None, &datadir, "gone"), 1000);
+
+        // With them: data plus indexes as the server reports, doubled for hex.
+        let sizes = parse_database_sizes("café\t5000\nmy-site\t70\n").unwrap();
+        assert_eq!(export_estimate(Some(&sizes), &datadir, "café"), 10_000);
+        assert_eq!(export_estimate(Some(&sizes), &datadir, "MY-SITE"), 140);
+        // A database with no tables isn't in the reply: its folder is used.
+        assert_eq!(export_estimate(Some(&sizes), &datadir, "my site"), 200);
+        assert!(parse_database_sizes("shop\tnot a number\n").is_none());
+        assert!(DATABASE_SIZES_SQL.contains("DATA_LENGTH + INDEX_LENGTH"));
+        std::fs::remove_dir_all(&datadir).unwrap();
+    }
+
+    #[test]
     fn a_database_is_exported_only_if_the_drive_still_has_room_for_it() {
         // Blob-heavy dumps can double: the estimate is twice the files.
         let datadir = std::env::temp_dir().join(format!("xampp-export-estimate-{:016x}", rand::random::<u64>()));
         std::fs::create_dir_all(datadir.join("shop")).unwrap();
         std::fs::write(datadir.join("shop/data.ibd"), vec![0u8; 1000]).unwrap();
-        assert_eq!(export_estimate(&datadir, "shop"), 2000);
-        assert_eq!(export_estimate(&datadir, "missing"), 0);
+        assert_eq!(export_estimate(None, &datadir, "shop"), 2000);
         std::fs::remove_dir_all(&datadir).unwrap();
 
         let estimate = 4 << 30;

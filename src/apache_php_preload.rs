@@ -34,7 +34,9 @@ pub fn apply_with_config_root(xampp_root: &Path, config_root: &Path) -> Result<V
         );
         return Ok(Vec::new());
     }
-    let ini = std::fs::read_to_string(php.join("php.ini"))?;
+    // Either may be ANSI (Windows-1252, older Notepad): read as such, and
+    // the config written back the same way. Errors name the file.
+    let (ini, _) = crate::error::read_text_file(&php.join("php.ini"))?;
     let extension_files: Vec<String> = enabled_extensions(&ini)
         .iter()
         .map(|e| extension_file_name(e))
@@ -54,7 +56,7 @@ pub fn apply_with_config_root(xampp_root: &Path, config_root: &Path) -> Result<V
         );
         return Ok(Vec::new());
     }
-    let before = std::fs::read_to_string(&conf)?;
+    let (before, encoding) = crate::error::read_text_file(&conf)?;
     rec(
         "reconcile_started",
         &format!(
@@ -96,7 +98,11 @@ pub fn apply_with_config_root(xampp_root: &Path, config_root: &Path) -> Result<V
         ),
     );
     if after != before {
-        crate::safety_io::atomic_write(&conf, after.as_bytes())?;
+        let bytes = encoding.encode(&after).map_err(|e| {
+            crate::error::MigrateError::Other(format!("{}: {e}", conf.display()))
+        })?;
+        crate::safety_io::atomic_write(&conf, &bytes)
+            .map_err(|e| crate::error::MigrateError::io_at(&conf, &e))?;
     }
     Ok(preloads)
 }

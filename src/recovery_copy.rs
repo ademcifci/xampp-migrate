@@ -349,8 +349,9 @@ pub fn export(work: &Path, databases: &[String], password: Option<&str>) -> Resu
     Ok(ExportReport { dir, files })
 }
 
-/// The data size the copy's server reports for each database: the estimate
-/// for its SQL export, as the backup estimates exports by data size.
+/// The data and index size the copy's server reports for each database,
+/// doubled: the estimate for its SQL export, which `--hex-blob` can make about
+/// twice the data's size (the backup estimates the same way).
 fn database_sizes(
     work: &Path,
     source: &Source,
@@ -360,11 +361,7 @@ fn database_sizes(
         work,
         source,
         password,
-        &[
-            "-N",
-            "-e",
-            "SELECT TABLE_SCHEMA, COALESCE(SUM(DATA_LENGTH), 0) FROM information_schema.TABLES GROUP BY TABLE_SCHEMA",
-        ],
+        &["-N", "-B", "-e", crate::backup::DATABASE_SIZES_SQL],
     )
     .map_err(|e| {
         MigrateError::GateBlocked(format!(
@@ -388,7 +385,7 @@ fn parse_database_sizes(listed: &str) -> Result<std::collections::HashMap<String
                 "the recovery copy reported a database size that can't be read ({line:?}); nothing was exported"
             )));
         };
-        sizes.insert(name, bytes);
+        sizes.insert(name, bytes.saturating_mul(2));
     }
     Ok(sizes)
 }
@@ -1285,8 +1282,10 @@ mod tests {
     #[test]
     fn exports_are_budgeted_against_measured_free_space_before_they_start() {
         let sizes = parse_database_sizes("shop\t1048576\r\nmy db\t0\nmysql\t2048\n").unwrap();
-        assert_eq!(sizes["shop"], 1 << 20);
+        // Data plus indexes, doubled for --hex-blob.
+        assert_eq!(sizes["shop"], 2 << 20);
         assert_eq!(sizes["my db"], 0);
+        assert!(crate::backup::DATABASE_SIZES_SQL.contains("SUM(DATA_LENGTH + INDEX_LENGTH)"));
         assert!(parse_database_sizes("shop\tNULL\n").is_err());
         assert!(parse_database_sizes("garbled\n").is_err());
         assert!(parse_database_sizes("").unwrap().is_empty());

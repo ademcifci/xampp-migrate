@@ -29,14 +29,14 @@ pub use preflight::{
     component_support_notes, run_preflight, CheckStatus, PreflightCheck, PreflightReport,
 };
 pub use prepare::{
-    continue_after_tests_with, resume_prepare_with, run_belongs_elsewhere, start_prepare_with,
-    start_test_site_with, validate_inputs, PrepareExecutor, PrepareOutcome, PrepareTask,
-    TaskResult,
+    continue_after_tests_with, resume_prepare_with, run_belongs_elsewhere,
+    skip_tests_with, start_prepare_with, start_test_site_with, tasks_to_redo_before_tests_with,
+    validate_inputs, PrepareExecutor, PrepareOutcome, PrepareTask, TaskResult,
 };
 pub use run::{
-    assembled_wordpress_sites, load_run, run_path, AutopilotInputs, AutopilotRun, CutoverRecord,
-    CutoverRun, CutoverState, DowntimeEstimate, RollbackRecord, RunState, Secrets, TaskRecord,
-    TaskStatus,
+    assembled_wordpress_sites, load_run, load_run_view, run_in_progress, run_path,
+    AutopilotInputs, AutopilotRun, CutoverRecord, CutoverRun, CutoverState, DowntimeEstimate,
+    RollbackRecord, RunState, Secrets, TaskRecord, TaskStatus,
 };
 
 use crate::error::Result;
@@ -66,6 +66,16 @@ pub fn start_test_site(work_root: &Path) -> Result<String> {
 
 pub fn continue_after_tests(work_root: &Path, secrets: &Secrets) -> Result<PrepareOutcome> {
     continue_after_tests_with(work_root, secrets, &RealExecutor)
+}
+
+/// Goes on without trying the sites on the test copy (recorded as skipped).
+pub fn skip_tests(work_root: &Path, secrets: &Secrets) -> Result<PrepareOutcome> {
+    skip_tests_with(work_root, secrets, &RealExecutor)
+}
+
+/// Read-only: what continuing from the test pause would run again first.
+pub fn tasks_to_redo_before_tests(work_root: &Path) -> Result<Vec<PrepareTask>> {
+    tasks_to_redo_before_tests_with(work_root, &RealExecutor)
 }
 
 /// `None` rehearses (every production step dry-runs); `Some` upgrades.

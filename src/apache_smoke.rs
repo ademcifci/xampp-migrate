@@ -99,8 +99,11 @@ pub fn apache_smoke_test(work_root: &Path, staged_version: &str) -> Result<Smoke
     let stage = staged_xampp_root(work_root, staged_version);
     let _ = crate::apache_php_preload::apply(&stage);
     let (httpd, apache_dir, conf) = staged_apache(work_root, staged_version)?;
-    if !is_port_free(8080) {
-        return Err(MigrateError::Other("port 8080 is already in use".into()));
+    if let Some(holder) = crate::ports::port_holder(8080) {
+        return Err(MigrateError::Other(format!(
+            "{}; the test web server needs it",
+            crate::ports::port_in_use_message(8080, &holder)
+        )));
     }
 
     let doc_root = document_root_from_httpd(&conf, &stage);
@@ -127,15 +130,31 @@ pub fn apache_smoke_test(work_root: &Path, staged_version: &str) -> Result<Smoke
     }
     std::fs::write(&test_file, &token)?;
 
-    let mut child = spawn_staged_apache(&httpd, &apache_dir, &conf)?;
+    let mut child = match spawn_staged_apache(&httpd, &apache_dir, &conf) {
+        Ok(child) => child,
+        Err(e) => {
+            std::fs::remove_file(&test_file).ok();
+            return Err(e);
+        }
+    };
+    // Ends with this app however it ends (a crash included), and its
+    // identity is taken before any wait, so it can't be left running
+    // untracked holding 8080 and the staged files.
+    let started = crate::owned_process::end_with_this_process(&child)
+        .map_err(|e| {
+            MigrateError::Other(format!(
+                "couldn't tie the test web server to this app, so it was stopped: {e}"
+            ))
+        })
+        .and_then(|()| crate::owned_process::OwnedProcess::capture(child.id(), &httpd, &conf));
 
-    let wait_result = wait_until_port_busy(8080, Duration::from_secs(45));
-    let result = wait_result.and_then(|_| {
-        let owned = crate::owned_process::OwnedProcess::capture(child.id(), &httpd, &conf)?;
+    let result = started.and_then(|owned| {
+        wait_until_port_busy(8080, Duration::from_secs(45))?;
         if !owned.owns_port(8080) {
-            return Err(MigrateError::Other(
-                "something else is listening on 8080, not the staged Apache child".into(),
-            ));
+            return Err(MigrateError::Other(format!(
+                "port 8080 isn't served by the staged Apache this tool started ({})",
+                listeners_on(8080)
+            )));
         }
         let url = format!("http://127.0.0.1:8080/{token}.txt");
         let client = reqwest::blocking::Client::builder()
@@ -234,24 +253,65 @@ pub fn start_test_apache(work_root: &Path, staged_version: &str) -> Result<u32> 
     let stage = staged_xampp_root(work_root, staged_version);
     let _ = crate::apache_php_preload::apply(&stage);
     let (httpd, apache_dir, conf) = staged_apache(work_root, staged_version)?;
-    if !is_port_free(8080) {
-        return Err(MigrateError::GateBlocked(
-            "port 8080 is in use by something else; stop it so the test site can start".into(),
-        ));
+    if let Some(holder) = crate::ports::port_holder(8080) {
+        return Err(MigrateError::GateBlocked(format!(
+            "{}; the test site needs it",
+            crate::ports::port_in_use_message(8080, &holder)
+        )));
     }
     let child = spawn_staged_apache(&httpd, &apache_dir, &conf)?;
-    keep_child_only_if(child, |pid| {
-        wait_until_port_busy(8080, Duration::from_secs(30))?;
-        let owned = crate::owned_process::OwnedProcess::capture(pid, &httpd, &conf)?;
-        if !owned.owns_port(8080) {
-            return Err(MigrateError::GateBlocked(
-                "test HTTP listener is not owned by the child".into(),
-            ));
+    // Until the server is up and recorded it ends with this app (a crash
+    // included); its identity is saved before the wait for its listener.
+    let until_committed = match crate::owned_process::EndsWithThisProcessUntilCommitted::tie(&child)
+    {
+        Ok(guard) => guard,
+        Err(e) => {
+            return keep_child_only_if(child, |_| {
+                Err(MigrateError::Other(format!(
+                    "couldn't tie the test site's web server to this app while it starts, so it was stopped: {e}"
+                )))
+            })
         }
-        owned.save(&pid_file.with_extension("json"))?;
+    };
+    let identity = pid_file.with_extension("json");
+    let started = keep_child_only_if(child, |pid| {
+        let owned = crate::owned_process::OwnedProcess::capture(pid, &httpd, &conf)?;
+        owned.save(&identity)?;
         crate::safety_io::atomic_write(&pid_file, pid.to_string().as_bytes())?;
-        Ok(())
-    })
+        wait_until_port_busy(8080, Duration::from_secs(30))?;
+        if !owned.owns_port(8080) {
+            return Err(MigrateError::GateBlocked(format!(
+                "port 8080 isn't served by the test site's web server this tool started ({})",
+                listeners_on(8080)
+            )));
+        }
+        until_committed.commit().map_err(|e| {
+            MigrateError::Other(format!(
+                "couldn't let the test site keep running after this app closes, so it was stopped: {e}"
+            ))
+        })
+    });
+    if started.is_err() {
+        // The child was ended and reaped: its record names no live server.
+        std::fs::remove_file(&identity).ok();
+        std::fs::remove_file(&pid_file).ok();
+    }
+    started
+}
+
+/// What listens on `port`, for a message: PIDs and program names.
+fn listeners_on(port: u16) -> String {
+    match crate::owned_process::listening_pids(port) {
+        Ok(pids) if pids.is_empty() => "nothing is listening on it".into(),
+        Ok(pids) => format!(
+            "listening: {}",
+            pids.iter()
+                .map(|p| crate::ports::describe_pid(*p))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        Err(e) => format!("the listening programs couldn't be listed: {e}"),
+    }
 }
 
 /// Runs `commit` (readiness checks, recording ownership) for a just-started

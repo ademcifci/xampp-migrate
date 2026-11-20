@@ -685,7 +685,6 @@ impl PrepareExecutor for RealExecutor {
     fn stop_manual_testing(&self, run: &AutopilotRun) -> Result<()> {
         crate::apache_smoke::stop_test_apache(&run.inputs.work_root)
     }
-
     fn still_valid(&self, task: PrepareTask, run: &AutopilotRun) -> bool {
         let staged = staged_xampp_root(&run.inputs.work_root, &run.inputs.staged_version);
         use PrepareTask::*;

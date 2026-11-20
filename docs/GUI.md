@@ -1,5 +1,9 @@
 # XAMPP Toolbox — Tauri desktop app
 
+From 2.0.13, Automatic mode reloads the saved run whenever you return to it. A run still held by a live job is shown as running, with actions disabled until polling confirms it finished; it is not offered for recovery. F5, Ctrl+R and the WebView context menu are disabled to keep progress attached. Upgrade, Recover, Keep and Finalize ignore duplicate clicks while their confirmation or job is pending.
+
+On the test pause, **Skip testing** explicitly records that testing was skipped. If a reboot stopped the test database, **Rebuild the test copy and try again** rebuilds the missing results before pausing again. **Finished** offers **Put my old XAMPP back** with the same typed-folder confirmation until Finalize ends the rollback window. A rollback completed in Advanced mode is reflected when returning to Automatic mode.
+
 ## Prerequisites
 
 - Windows 10/11

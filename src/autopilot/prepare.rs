@@ -320,15 +320,72 @@ pub fn continue_after_tests_with(
     secrets: &Secrets,
     exec: &dyn PrepareExecutor,
 ) -> Result<PrepareOutcome> {
+    leave_test_pause(work_root, secrets, exec, false)
+}
+
+/// The operator goes on without trying the sites on the test copy (it
+/// wouldn't start, say). The pause is recorded as skipped, never as checked,
+/// and stays skipped if earlier tasks have to run again first.
+pub fn skip_tests_with(
+    work_root: &Path,
+    secrets: &Secrets,
+    exec: &dyn PrepareExecutor,
+) -> Result<PrepareOutcome> {
+    leave_test_pause(work_root, secrets, exec, true)
+}
+
+fn leave_test_pause(
+    work_root: &Path,
+    secrets: &Secrets,
+    exec: &dyn PrepareExecutor,
+    skip: bool,
+) -> Result<PrepareOutcome> {
     let _lock = lock(work_root)?;
     let mut run = existing_run(work_root)?;
+    // Only a run waiting at the test pause: anything else would be recorded
+    // as tested without anyone having looked at it.
+    if run.state != RunState::PausedForTests {
+        return Err(MigrateError::GateBlocked(
+            "this preparation isn't waiting for you to try the test copy any more; reload to see where it is. Nothing was changed"
+                .into(),
+        ));
+    }
     let _production = crate::safety_io::operation_lock(&run.inputs.production_root)?;
     crate::component_swap::ensure_no_full_upgrade_open_for(work_root, "continuing preparation")?;
     crate::phpmyadmin_update::storage_repair::ensure_no_pending(work_root)?;
     exec.stop_manual_testing(&run)?;
-    run.tests_reviewed = true;
+    if skip {
+        run.tests_skipped = true;
+        run.tests_reviewed = false;
+    } else {
+        run.tests_reviewed = true;
+    }
     save_run(&mut run)?;
     drive(&mut run, secrets, exec)
+}
+
+/// Read-only: the finished tasks before the test pause whose results are
+/// gone (the test database after a reboot, say), so continuing would run
+/// them again first, and then pause again for testing.
+pub fn tasks_to_redo_before_tests_with(
+    work_root: &Path,
+    exec: &dyn PrepareExecutor,
+) -> Result<Vec<PrepareTask>> {
+    let run = existing_run(work_root)?;
+    let mut redo = Vec::new();
+    for &task in PrepareTask::all_in_order() {
+        if task == PrepareTask::PauseForManualTesting {
+            break;
+        }
+        let finished = matches!(
+            run.record(task).status,
+            TaskStatus::Done | TaskStatus::Skipped
+        );
+        if !redo.is_empty() || !finished || !exec.still_valid(task, &run) {
+            redo.push(task);
+        }
+    }
+    Ok(redo)
 }
 
 pub(super) fn lock(work_root: &Path) -> Result<crate::cutover_wizard::lock::SessionLock> {
@@ -414,6 +471,15 @@ fn drive(
         if task == PrepareTask::PauseForManualTesting {
             if !run.inputs.keep_test_stack_running {
                 set_finished(run, task, TaskStatus::Skipped, "not requested".into());
+                continue;
+            }
+            if run.tests_skipped {
+                set_finished(
+                    run,
+                    task,
+                    TaskStatus::Skipped,
+                    "you chose to go on without trying the sites on the test copy".into(),
+                );
                 continue;
             }
             if run.tests_reviewed {
@@ -527,4 +593,147 @@ fn set_finished(run: &mut AutopilotRun, task: PrepareTask, status: TaskStatus, m
     rec.status = status;
     rec.finished_at = Some(Utc::now());
     rec.message = message;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::{Cell, RefCell};
+    use std::collections::HashSet;
+    use std::path::PathBuf;
+
+    /// Never touches a real service or file outside the fixture.
+    #[derive(Default)]
+    struct FakeExecutor {
+        calls: RefCell<Vec<PrepareTask>>,
+        invalid: RefCell<HashSet<PrepareTask>>,
+        site_fails: Cell<bool>,
+    }
+
+    impl PrepareExecutor for FakeExecutor {
+        fn execute(
+            &self,
+            task: PrepareTask,
+            _run: &AutopilotRun,
+            _secrets: &Secrets,
+        ) -> Result<TaskResult> {
+            self.calls.borrow_mut().push(task);
+            Ok(TaskResult {
+                message: "ok".into(),
+                ..TaskResult::default()
+            })
+        }
+        fn still_valid(&self, task: PrepareTask, _run: &AutopilotRun) -> bool {
+            !self.invalid.borrow().contains(&task)
+        }
+        fn start_manual_testing(&self, _run: &AutopilotRun) -> Result<String> {
+            if self.site_fails.get() {
+                return Err(MigrateError::Other("port 8080 is in use".into()));
+            }
+            Ok("test site running".into())
+        }
+    }
+
+    struct Fixture {
+        root: PathBuf,
+        inputs: AutopilotInputs,
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    impl Fixture {
+        fn work(&self) -> &Path {
+            &self.inputs.work_root
+        }
+        fn run(&self) -> AutopilotRun {
+            load_run(self.work()).unwrap().unwrap()
+        }
+    }
+
+    /// Paused for testing, with the fake executor.
+    fn paused(tag: &str, exec: &FakeExecutor) -> Fixture {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("xampp-toolbox-prepare-{tag}-{nanos}"));
+        let production_root = root.join("xampp");
+        std::fs::create_dir_all(&production_root).unwrap();
+        let inputs = AutopilotInputs {
+            work_root: root.join("work"),
+            production_root,
+            rollback_root: root.join("xampp-original"),
+            staged_version: "8.2.12".into(),
+            archive_path: None,
+            databases: vec![],
+            exclude_databases: vec![],
+            allow_partial_backup: false,
+            wordpress_sites: vec![],
+            preserve_acls: false,
+            keep_test_stack_running: true,
+            rollback_on_http_regression: true,
+            extra_health_urls: vec![],
+            accept_weak_baseline: false,
+        };
+        let f = Fixture { root, inputs };
+        let outcome = start_prepare_with(f.inputs.clone(), &Secrets::default(), exec).unwrap();
+        assert_eq!(outcome, PrepareOutcome::PausedForTests);
+        exec.calls.borrow_mut().clear();
+        f
+    }
+
+    /// M7 (pass 13): Continue acts only on a run waiting at the test pause.
+    #[test]
+    fn continue_after_tests_is_refused_unless_the_run_is_paused_for_tests() {
+        let exec = FakeExecutor::default();
+        let f = paused("continue-gate", &exec);
+        for state in [RunState::ReadyForReview, RunState::Failed, RunState::Preparing] {
+            let mut run = f.run();
+            run.state = state;
+            save_run(&mut run).unwrap();
+            let err = continue_after_tests_with(f.work(), &Secrets::default(), &exec).unwrap_err();
+            assert!(err.to_string().contains("isn't waiting"), "{err}");
+            assert!(skip_tests_with(f.work(), &Secrets::default(), &exec).is_err());
+            assert!(!f.run().tests_reviewed && !f.run().tests_skipped);
+        }
+        assert!(exec.calls.borrow().is_empty());
+    }
+
+    /// L9 (pass 13): skipping the test is recorded as skipped (not "you
+    /// confirmed"), and stays skipped when the test database has to be
+    /// rebuilt first, so it doesn't land back on the test pause.
+    #[test]
+    fn skipping_the_test_pause_is_recorded_as_skipped_even_after_a_rebuild() {
+        let exec = FakeExecutor::default();
+        let f = paused("skip", &exec);
+        // After a reboot: the test database isn't running any more.
+        exec.invalid.borrow_mut().insert(PrepareTask::StartTestDb);
+        exec.site_fails.set(true);
+        let redo = tasks_to_redo_before_tests_with(f.work(), &exec).unwrap();
+        assert_eq!(redo.first(), Some(&PrepareTask::StartTestDb));
+        assert_eq!(redo.last(), Some(&PrepareTask::WordPressRehearsal));
+        assert!(!redo.contains(&PrepareTask::InitTestDb));
+
+        let outcome = skip_tests_with(f.work(), &Secrets::default(), &exec).unwrap();
+        assert_eq!(outcome, PrepareOutcome::ReadyForReview);
+        assert!(exec.calls.borrow().contains(&PrepareTask::ImportTestDb));
+        let run = f.run();
+        let pause = run.record(PrepareTask::PauseForManualTesting);
+        assert_eq!(pause.status, TaskStatus::Skipped);
+        assert!(pause.message.contains("without trying"), "{}", pause.message);
+        assert!(run.tests_skipped && !run.tests_reviewed);
+    }
+
+    #[test]
+    fn nothing_is_redone_when_the_test_copy_is_intact() {
+        let exec = FakeExecutor::default();
+        let f = paused("redo-none", &exec);
+        assert!(tasks_to_redo_before_tests_with(f.work(), &exec)
+            .unwrap()
+            .is_empty());
+    }
 }

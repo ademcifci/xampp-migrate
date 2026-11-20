@@ -44,8 +44,7 @@ pub fn write_production_configs(
         if !src.is_file() {
             continue;
         }
-        let text = std::fs::read_to_string(&src)
-            .map_err(|e| MigrateError::Other(format!("failed to read {}: {e}", src.display())))?;
+        let (text, encoding) = crate::error::read_text_file(&src)?;
         if *rel == crate::isolate::PHPMYADMIN_CONFIG
             && text.contains(crate::isolate::PHPMYADMIN_ISOLATED_NOTE)
         {
@@ -58,7 +57,7 @@ pub fn write_production_configs(
         if let Some(parent) = dest.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        std::fs::write(&dest, out)?;
+        std::fs::write(&dest, encoding.encode(&out)?)?;
         written.push(rel.replace('\\', "/"));
     }
     crate::diagnostics::record(

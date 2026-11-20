@@ -6,7 +6,7 @@ use crate::backup::{resolve_latest_backup, LatestBackupPolicy};
 use crate::discover::{discover, list_services_via_sc};
 use crate::error::Result;
 use crate::manifest::WorkspaceLayout;
-use crate::ports::is_port_free;
+use crate::ports::port_holder;
 use crate::stage::staged_xampp_root;
 use crate::verify::{verify_backup, VerifyReport};
 
@@ -144,14 +144,12 @@ pub fn run_rehearsal(opts: RehearseOptions) -> Result<RehearsalReport> {
         (8080, "test Apache"),
         (3307, "test MariaDB"),
     ] {
-        let free = is_port_free(port);
         checks.push(check(
             format!("Port {} ({})", port, label),
             CheckStatus::Info,
-            if free {
-                "free on 127.0.0.1".to_string()
-            } else {
-                "in use on 127.0.0.1".to_string()
+            match port_holder(port) {
+                None => "free (nothing listens on it on any address)".to_string(),
+                Some(holder) => format!("in use by {holder}"),
             },
         ));
     }

@@ -246,8 +246,10 @@ pub fn autopilot_list_cutover_tasks() -> Vec<CutoverTaskTitle> {
 pub async fn autopilot_rehearse_cutover(
     app: AppHandle,
     state: State<'_, AppState>,
+    run_id: Option<String>,
 ) -> Result<AutopilotRun, String> {
     let work_root = state.work_root();
+    ensure_shown_run(&work_root, run_id.as_deref())?;
     run_job(app, &state, move || {
         autopilot::start_cutover(&work_root, None, &Secrets::default(), false, true)
             .map_err(map_err)?;
@@ -397,9 +399,16 @@ pub async fn autopilot_finalize(
 
 /// The run in the current work folder, if any: drives the Resume page.
 #[tauri::command]
-pub async fn autopilot_get_run(app: AppHandle) -> Result<Option<AutopilotRun>, String> {
+pub async fn autopilot_get_run(app: AppHandle) -> Result<Option<serde_json::Value>, String> {
     off_ui_thread(&app, |state| {
-        autopilot::load_run(&state.work_root()).map_err(map_err)
+        autopilot::load_run_view(&state.work_root())
+            .map_err(map_err)?
+            .map(|(run, active)| {
+                let mut value = serde_json::to_value(run).map_err(|e| e.to_string())?;
+                value["runtime_active"] = active.into();
+                Ok(value)
+            })
+            .transpose()
     })
     .await?
 }
@@ -701,8 +710,10 @@ pub async fn autopilot_resume(
     app: AppHandle,
     state: State<'_, AppState>,
     db_password: Option<String>,
+    run_id: Option<String>,
 ) -> Result<AutopilotRun, String> {
     let work_root = state.work_root();
+    ensure_shown_run(&work_root, run_id.as_deref())?;
     let secrets = secrets(db_password);
     run_job(app, &state, move || {
         autopilot::resume_prepare(&work_root, &secrets).map_err(map_err)?;
@@ -717,8 +728,10 @@ pub async fn autopilot_resume(
 pub async fn autopilot_start_test_site(
     app: AppHandle,
     state: State<'_, AppState>,
+    run_id: Option<String>,
 ) -> Result<String, String> {
     let work_root = state.work_root();
+    ensure_shown_run(&work_root, run_id.as_deref())?;
     run_job(app, &state, move || {
         autopilot::start_test_site(&work_root).map_err(map_err)
     })
@@ -730,14 +743,35 @@ pub async fn autopilot_continue_after_tests(
     app: AppHandle,
     state: State<'_, AppState>,
     db_password: Option<String>,
+    run_id: Option<String>,
+    skip_testing: Option<bool>,
 ) -> Result<AutopilotRun, String> {
     let work_root = state.work_root();
+    ensure_shown_run(&work_root, run_id.as_deref())?;
     let secrets = secrets(db_password);
     run_job(app, &state, move || {
-        autopilot::continue_after_tests(&work_root, &secrets).map_err(map_err)?;
+        if skip_testing.unwrap_or(false) {
+            autopilot::skip_tests(&work_root, &secrets).map_err(map_err)?;
+        } else {
+            autopilot::continue_after_tests(&work_root, &secrets).map_err(map_err)?;
+        }
         reload(&work_root)
     })
     .await
+}
+
+/// Checks whether continuing would rebuild the test stack first.
+#[tauri::command]
+pub async fn autopilot_tests_to_redo(
+    app: AppHandle,
+    run_id: Option<String>,
+) -> Result<Vec<autopilot::PrepareTask>, String> {
+    off_ui_thread(&app, move |state| {
+        let work = state.work_root();
+        ensure_shown_run(&work, run_id.as_deref())?;
+        autopilot::tasks_to_redo_before_tests(&work).map_err(map_err)
+    })
+    .await?
 }
 
 /// The report Assembly preview writes: what the new install won't carry
@@ -760,16 +794,26 @@ fn config_differences(work_root: &Path) -> Result<Option<serde_json::Value>, Str
         .map(|session| xampp_toolbox::cutover_wizard::refresh_config_differences(&session))
         .transpose();
     let (diff, path) = match fresh {
-        Ok(Some(Some(diff))) => (diff, work_root.join("cutover-wizard/config-differences-current.json")),
+        Ok(Some(Some(diff))) => (
+            diff,
+            work_root.join("cutover-wizard/config-differences-current.json"),
+        ),
         other => {
             if let Err(e) = other {
-                xampp_toolbox::diagnostics::record("config_differences_refresh_failed", "autopilot_config_differences", &e.to_string());
+                xampp_toolbox::diagnostics::record(
+                    "config_differences_refresh_failed",
+                    "autopilot_config_differences",
+                    &e.to_string(),
+                );
             }
             if !baseline.is_file() {
                 return Ok(None);
             }
             let raw = std::fs::read_to_string(&baseline).map_err(|e| e.to_string())?;
-            (serde_json::from_str::<ConfigDifferences>(&raw).map_err(|e| e.to_string())?, baseline)
+            (
+                serde_json::from_str::<ConfigDifferences>(&raw).map_err(|e| e.to_string())?,
+                baseline,
+            )
         }
     };
     Ok(Some(serde_json::json!({

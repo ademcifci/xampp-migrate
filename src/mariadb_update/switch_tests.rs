@@ -579,6 +579,51 @@ fn partial_backup_manifest_is_not_reused() {
 }
 
 #[test]
+fn a_non_ascii_database_name_reads_back_as_the_backup_lists_it() {
+    use crate::discover::XamppInstall;
+    use crate::manifest::{BackupManifest, DatabaseExportRecord};
+    // The client is asked for UTF-8 (10.4 would otherwise answer in latin1).
+    assert_eq!(UTF8_CLIENT, "--default-character-set=utf8mb4");
+    let listed = prepare::decode_utf8_reply("café\nmysql\ninformation_schema\n".as_bytes().to_vec()).unwrap();
+    let expected = user_database_names(&listed);
+    assert!(expected.contains("café"), "{expected:?}");
+    let root = PathBuf::from(r"C:\xampp");
+    let record = |name: &str| DatabaseExportRecord {
+        name: name.into(),
+        sql_file: PathBuf::from("sql/database-0000.sql"),
+        bytes: 1,
+        sha256: String::new(),
+        success: true,
+        error: None,
+    };
+    let manifest = BackupManifest {
+        schema_version: BackupManifest::SCHEMA_VERSION,
+        created_at: Utc::now(),
+        xampp_root: root.clone(),
+        install_snapshot: XamppInstall {
+            root: root.clone(),
+            apache: None,
+            mysql: None,
+            php: None,
+            htdocs: root.join("htdocs"),
+            services: vec![],
+            detected_databases: vec![],
+            database_discovery_error: None,
+        },
+        databases: vec![record("café"), record("mysql")],
+        excluded_databases: vec![],
+        file_copy: None,
+        notes: vec![],
+        scope: crate::manifest::BackupScope::AllDatabases,
+    };
+    assert!(backup_covers_install(&manifest, &expected));
+
+    // A latin1 reply is an error naming the problem, not `caf\u{FFFD}`.
+    let latin1 = prepare::decode_utf8_reply(b"caf\xe9\n".to_vec()).unwrap_err().to_string();
+    assert!(latin1.contains("isn't valid UTF-8") && latin1.contains("offset 3"), "{latin1}");
+}
+
+#[test]
 fn compatibility_dump_changes_only_collation_syntax_and_preserves_raw_data() {
     let f = Fixture::new();
     let full = f.work.join("full.sql");

@@ -745,7 +745,9 @@ fn content_candidate(path: &str, replace: bool) -> Planned {
             kind: if replace { Kind::ReplacedFile } else { Kind::Content },
             file: path.trim_end_matches('/').to_string(),
             title,
-            detail: if replace {
+            detail: if replace && is_certificate_or_key(&lower) {
+                "Your certificate or key differs from the one the new XAMPP ships. If you installed your own (for example a trusted certificate for https://localhost), keep yours; otherwise HTTPS serves the new version's stock certificate.".into()
+            } else if replace {
                 "Your file overwrites the new install's. Pick this only if you changed it on purpose; a newer default is usually better.".into()
             } else {
                 "Copied from your current install as it is now.".into()
@@ -759,6 +761,13 @@ fn content_candidate(path: &str, replace: bool) -> Planned {
             replace,
         },
     }
+}
+
+/// A certificate or private key (by extension), lower-cased path.
+fn is_certificate_or_key(lower: &str) -> bool {
+    lower
+        .rsplit_once('.')
+        .is_some_and(|(_, ext)| matches!(ext, "crt" | "key" | "pem" | "cer" | "der" | "p12" | "pfx"))
 }
 
 fn copy_tree(src: &Path, dst: &Path, replace: bool) -> Result<()> {
@@ -1793,6 +1802,38 @@ mod tests {
             assert_eq!(crate::config_diff::production_fingerprint(&prod).unwrap(), production_before);
             std::fs::remove_dir_all(base).unwrap();
         }
+    }
+
+    #[test]
+    fn a_hand_installed_localhost_certificate_is_offered_and_carried_over_the_stock_one() {
+        let base = temp("stockcert");
+        let (prod, preview) = (base.join("prod"), base.join("preview"));
+        write(&prod, "apache/conf/ssl.crt/server.crt", "MY TRUSTED CERT", false);
+        write(&prod, "apache/conf/ssl.key/server.key", "MY KEY", false);
+        write(&preview, "apache/conf/ssl.crt/server.crt", "STOCK CERT", false);
+        write(&preview, "apache/conf/ssl.key/server.key", "STOCK KEY", false);
+        // Identical in both: nothing to decide.
+        write(&prod, "apache/conf/mime.types", "text/html html\n", false);
+        write(&preview, "apache/conf/mime.types", "text/html html\n", false);
+
+        let planned = plan_internal(&prod, &preview).unwrap();
+        let ids: Vec<&str> = planned.iter().map(|p| p.candidate.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            ["replace|apache/conf/ssl.crt/server.crt", "replace|apache/conf/ssl.key/server.key"],
+        );
+        for p in &planned {
+            assert!(p.candidate.carryable && p.candidate.kind == Kind::ReplacedFile, "{:?}", p.candidate);
+            assert!(p.candidate.detail.contains("https://localhost"), "{}", p.candidate.detail);
+        }
+        let candidates: Vec<Candidate> = planned.iter().map(|p| p.candidate.clone()).collect();
+        let report = apply_planned(&planned, &carry_all(&candidates), &prod, &preview);
+        assert!(report.skipped.is_empty(), "{:?}", report.skipped);
+        let read = |rel: &str| std::fs::read_to_string(preview.join(rel)).unwrap();
+        assert_eq!(read("apache/conf/ssl.crt/server.crt"), "MY TRUSTED CERT");
+        assert_eq!(read("apache/conf/ssl.key/server.key"), "MY KEY");
+        assert!(plan_internal(&prod, &preview).unwrap().is_empty());
+        std::fs::remove_dir_all(base).unwrap();
     }
 
     #[test]

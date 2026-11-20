@@ -45,51 +45,127 @@ impl StartupChild {
 pub(crate) fn end_with_this_process(child: &std::process::Child) -> std::io::Result<()> {
     #[cfg(windows)]
     {
-        use std::os::windows::io::AsRawHandle;
-        use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
-        use windows_sys::Win32::System::JobObjects::{
-            AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
-            SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-        };
         static JOB: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
         // One job for the process lifetime; its handle is never closed, so
         // Windows closes it (ending every child in it) when this process ends.
-        let job = *JOB.get_or_init(|| unsafe {
-            let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
-            if job.is_null() {
-                return 0;
-            }
-            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
-            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-            let set = SetInformationJobObject(
-                job,
-                JobObjectExtendedLimitInformation,
-                &info as *const _ as *const core::ffi::c_void,
-                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
-            );
-            if set == 0 {
-                CloseHandle(job);
-                return 0;
-            }
-            job as usize
-        });
+        let job = *JOB.get_or_init(|| kill_on_close_job().unwrap_or(0));
         if job == 0 {
             return Err(std::io::Error::other(
                 "couldn't create a job object to end helper servers with this app",
             ));
         }
-        // SAFETY: both handles are valid for the call; the child's is owned by `child`.
-        if unsafe { AssignProcessToJobObject(job as HANDLE, child.as_raw_handle() as HANDLE) } == 0
-        {
-            return Err(std::io::Error::last_os_error());
-        }
-        Ok(())
+        assign_to_job(job, child)
     }
     #[cfg(not(windows))]
     {
         let _ = child;
         Ok(())
+    }
+}
+
+/// A new job object that ends every process in it when its last handle
+/// closes (this process's exit or crash included).
+#[cfg(windows)]
+fn kill_on_close_job() -> std::io::Result<usize> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::JobObjects::CreateJobObjectW;
+    // SAFETY: plain Win32 calls on a handle this function owns.
+    unsafe {
+        let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+        if job.is_null() {
+            return Err(std::io::Error::last_os_error());
+        }
+        if let Err(e) = set_kill_on_close(job as usize, true) {
+            CloseHandle(job);
+            return Err(e);
+        }
+        Ok(job as usize)
+    }
+}
+
+#[cfg(windows)]
+fn set_kill_on_close(job: usize, kill: bool) -> std::io::Result<()> {
+    use windows_sys::Win32::Foundation::HANDLE;
+    use windows_sys::Win32::System::JobObjects::{
+        JobObjectExtendedLimitInformation, SetInformationJobObject,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    };
+    // SAFETY: `info` outlives the call and `job` is a live job handle.
+    unsafe {
+        let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+        info.BasicLimitInformation.LimitFlags = if kill {
+            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        } else {
+            0
+        };
+        if SetInformationJobObject(
+            job as HANDLE,
+            JobObjectExtendedLimitInformation,
+            &info as *const _ as *const core::ffi::c_void,
+            std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        ) == 0
+        {
+            return Err(std::io::Error::last_os_error());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn assign_to_job(job: usize, child: &std::process::Child) -> std::io::Result<()> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::HANDLE;
+    use windows_sys::Win32::System::JobObjects::AssignProcessToJobObject;
+    // SAFETY: both handles are valid for the call; the child's is owned by `child`.
+    if unsafe { AssignProcessToJobObject(job as HANDLE, child.as_raw_handle() as HANDLE) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// Ties a server that should keep running after this app closes (once it
+/// is up and recorded) to this process only while it starts: a crash, kill
+/// or sign-out before [`EndsWithThisProcessUntilCommitted::commit`] ends it
+/// with the app, so no untracked server is left holding its port and files.
+/// Dropping the guard without committing ends the server too.
+pub(crate) struct EndsWithThisProcessUntilCommitted {
+    #[cfg(windows)]
+    job: usize,
+}
+
+impl EndsWithThisProcessUntilCommitted {
+    pub fn tie(child: &std::process::Child) -> std::io::Result<Self> {
+        #[cfg(windows)]
+        {
+            let job = kill_on_close_job()?;
+            let guard = Self { job };
+            assign_to_job(job, child)?;
+            Ok(guard)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = child;
+            Ok(Self {})
+        }
+    }
+
+    /// The server is up and recorded: from now on it outlives this app.
+    pub fn commit(self) -> std::io::Result<()> {
+        #[cfg(windows)]
+        set_kill_on_close(self.job, false)?;
+        Ok(()) // Drop closes the job handle; nothing in it is ended now.
+    }
+}
+
+impl Drop for EndsWithThisProcessUntilCommitted {
+    fn drop(&mut self) {
+        // SAFETY: the guard owns this handle and closes it once.
+        #[cfg(windows)]
+        unsafe {
+            windows_sys::Win32::Foundation::CloseHandle(
+                self.job as windows_sys::Win32::Foundation::HANDLE,
+            );
+        };
     }
 }
 
@@ -120,6 +196,48 @@ mod startup_tests {
         let _ = child.kill();
         let _ = child.wait();
         tied.unwrap();
+    }
+
+    fn long_ping() -> std::process::Child {
+        crate::platform::command("ping.exe")
+            .args(["-n", "60", "127.0.0.1"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap()
+    }
+
+    fn exits_within(child: &mut std::process::Child, ms: u64) -> bool {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+        while std::time::Instant::now() < deadline {
+            if child.try_wait().unwrap().is_some() {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        false
+    }
+
+    #[test]
+    fn an_uncommitted_server_ends_with_its_guard_and_a_committed_one_does_not() {
+        // Not committed: closing the job (as a crash would) ends the child.
+        let mut child = long_ping();
+        let guard = EndsWithThisProcessUntilCommitted::tie(&child).unwrap();
+        drop(guard);
+        let ended = exits_within(&mut child, 5000);
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(ended, "an uncommitted server must end with the job");
+
+        // Committed: the job's handle closes but the server keeps running.
+        let mut child = long_ping();
+        let guard = EndsWithThisProcessUntilCommitted::tie(&child).unwrap();
+        guard.commit().unwrap();
+        let ended = exits_within(&mut child, 1000);
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(!ended, "a committed server must keep running");
     }
 
     #[test]

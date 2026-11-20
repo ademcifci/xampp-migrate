@@ -959,7 +959,7 @@ async function autopilotMock(cmd, args, state) {
     case "cutover_wizard_list_steps":
       return [];
     case "autopilot_get_run":
-      return state.currentRun ?? null;
+      return state.currentRun ? { ...state.currentRun, runtime_active: !!state.runtimeActive } : null;
     case "autopilot_run_folder_mismatch":
       return state.movedFrom && state.currentRun
         ? { saved_work_root: state.movedFrom, current_work_root: "D:\\xampp-toolbox-work-copy" }
@@ -1017,6 +1017,7 @@ async function autopilotMock(cmd, args, state) {
       return state.currentRun;
     case "autopilot_continue_after_tests":
       state.continued = true;
+      state.continueArgs = args;
       state.currentRun = makeRun("ready_for_review", ["done", "done", "done", "done", "done"], smokeOk);
       return state.currentRun;
     case "autopilot_list_cutover_tasks":
@@ -1083,6 +1084,8 @@ async function autopilotMock(cmd, args, state) {
       state.siteStarts = (state.siteStarts || 0) + 1;
       if (state.siteFails) throw new Error("port 8080 is in use by something else");
       return "test site running at http://127.0.0.1:8080/";
+    case "autopilot_tests_to_redo":
+      return state.testsToRedo ?? [];
     case "autopilot_recover":
       state.recoverArgs = args;
       state.cutover = {
@@ -1521,6 +1524,40 @@ async function testTestSiteThatWontStart(browser) {
   await page.close();
 }
 
+async function testAutomaticRunSafeguards(browser) {
+  console.log("Automatic upgrade: active reload, explicit skipped testing, finished rollback");
+  let page = await openAutopilotPage(browser, {
+    launchRun: ["ready_for_review", ["done", "done", "done", "done", "skipped"]],
+    launchCutover: ["running", "dddddrpppp", { ponr: true }],
+    runtimeActive: true,
+    elevated: true,
+  });
+  check("an active run stays running when reopened", (await apTitle(page)) === "Upgrading");
+  check("an active run offers no recovery", await page.isHidden("#ap-recover"));
+  check("an active run holds the page lock", await page.isDisabled("#ap-change-mode"));
+  await page.evaluate(() => {
+    window.__mockState.runtimeActive = false;
+    window.__mockState.currentRun.cutover.state = "completed";
+  });
+  await page.waitForFunction(() => document.querySelector("#ap-title").textContent === "Finished");
+  check("completion is picked up by polling", await page.isVisible("#ap-finish-rollback"));
+  await page.click("#ap-finish-rollback");
+  check("a finished upgrade offers typed rollback", await page.isVisible("#ap-recover-path"));
+  await page.close();
+
+  page = await openAutopilotPage(browser, {
+    launchRun: ["paused_for_tests", ["done", "done", "done", "done", "pending"]],
+    testsToRedo: ["start_test_db", "import_databases"],
+  });
+  check("a lost test stack offers rebuilding", (await page.textContent("#ap-continue-tests")).includes("Rebuild"));
+  check("a lost test stack isn't started as if ready", !(await mockState(page)).siteStarts);
+  await page.click("#ap-skip-tests");
+  await page.waitForFunction(() => window.__mockState.continued);
+  const args = (await mockState(page)).continueArgs;
+  check("skipping testing is explicit and names the shown run", args.skipTesting === true && args.runId === "20261016-090000");
+  await page.close();
+}
+
 // Opens straight on page 9: a run that finished preparation.
 const readyRun = { launchRun: ["ready_for_review", ["done", "done", "done", "done", "skipped"]] };
 
@@ -1680,10 +1717,17 @@ async function testUpgradeRun(browser) {
   const page = await openAutopilotPage(browser, { ...readyRun, elevated: true, release: false });
   await page.check("#ap-reviewed");
   await page.fill("#ap-confirm-path", "D:\\xampp");
-  await page.click("#ap-upgrade");
+  await page.evaluate(() => {
+    const button = document.querySelector("#ap-upgrade");
+    button.click();
+    button.click();
+  });
   await page.waitForTimeout(400);
 
   check("upgrading page shown", (await apTitle(page)) === "Upgrading");
+  check("a double click submits one upgrade", await page.evaluate(() => window.__invokeLog.filter(c => c.cmd === "autopilot_upgrade").length === 1));
+  check("a double click opens one confirmation", await page.evaluate(() => window.__invokeLog.filter(c => c.cmd === "plugin:dialog|message" && String(c.args?.message).startsWith("Upgrade now?")).length === 1));
+  check("a duplicate action doesn't release the page lock", await page.isDisabled("#ap-change-mode"));
   check("it's step 10 of 11", (await page.textContent("#ap-step-badge")) === "Step 10 of 11");
   check("the typed folder is cleared", (await page.inputValue("#ap-confirm-path")) === "");
   check("the swap is marked in progress", (await page.textContent("#ap-cutover-tasks li[aria-current=step]"))?.includes("Swap in the new version"));
@@ -4538,6 +4582,7 @@ async function main() {
       await testAutopilotResumeOnLaunch(browser);
       await testCopiedRunOnLaunch(browser);
       await testTestSiteThatWontStart(browser);
+      await testAutomaticRunSafeguards(browser);
       await testFailedExportsDecidedInAutomaticMode(browser);
       await testCarryDecisions(browser);
       await testCarryRebuildForOlderPreview(browser);

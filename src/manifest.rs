@@ -161,7 +161,10 @@ impl BackupManifest {
                 "the databases listed below (an older backup: accounts and grants weren't included)"
             }
         };
-        let client = format!("{mysql} --protocol=tcp --port={port} -u root -p");
+        // The dumps are written with --hex-blob, so a row with a large binary
+        // value becomes one INSERT twice its size. Stock XAMPP's my.ini allows
+        // 1 MB packets; the client's own limit is raised on its command line.
+        let client = format!("{mysql} --protocol=tcp --port={port} -u root -p --max-allowed-packet=1G");
         let mut lines: Vec<String> = vec![
             "How to restore this XAMPP Toolbox backup".into(),
             "=========================================".into(),
@@ -185,7 +188,8 @@ impl BackupManifest {
             String::new(),
             "Before you start".into(),
             "----------------".into(),
-            "- Restore into the same MariaDB version this backup came from (above).".into(),
+            "- Your databases (step 1) can go into the same MariaDB version this backup came".into(),
+            "  from (above) or a newer one. Only the accounts (step 2) need the same version.".into(),
             "- MariaDB must be running. Stop Apache in the XAMPP Control Panel, so your sites".into(),
             "  don't write while you restore.".into(),
             "- Restoring a database replaces the tables in this backup with their backed-up".into(),
@@ -200,6 +204,16 @@ impl BackupManifest {
             "For each database you want back, run the line shown for it. At the password".into(),
             "prompt, type MariaDB's root password, or just press Enter if root has none".into(),
             "(XAMPP's default).".into(),
+            String::new(),
+            "First, once, let the server accept large rows. Binary data (images or files".into(),
+            "stored in a table) is written as hex, so one row can exceed XAMPP's default".into(),
+            "1 MB limit, and the import would stop half-way with \"Got a packet bigger than".into(),
+            "'max_allowed_packet'\" or \"MySQL server has gone away\". This lasts until MariaDB".into(),
+            "restarts; run it again if you restart it before you finish:".into(),
+            String::new(),
+            format!("  {client} -e \"SET GLOBAL max_allowed_packet=1073741824;\""),
+            String::new(),
+            "Then, for each database:".into(),
             String::new(),
         ];
         let restorable: Vec<&DatabaseExportRecord> = self
@@ -437,7 +451,7 @@ mod tests {
         assert!(
             guide.contains(
                 r#"shop:
-  "C:\xampp\mysql\bin\mysql.exe" --protocol=tcp --port=3307 -u root -p < "sql\database-0002.sql""#
+  "C:\xampp\mysql\bin\mysql.exe" --protocol=tcp --port=3307 -u root -p --max-allowed-packet=1G < "sql\database-0002.sql""#
                     .replace('\n', "\r\n")
                     .as_str()
             ),
@@ -448,6 +462,29 @@ mod tests {
         assert!(guide.contains("FLUSH PRIVILEGES"), "{guide}");
         assert!(guide.contains("This backup has no file copy."), "{guide}");
         assert!(!guide.contains("Not in this backup\r\n"), "{guide}");
+    }
+
+    #[test]
+    fn the_restore_guide_raises_the_packet_limit_before_the_first_import() {
+        let guide = manifest(vec![record("shop", "sql/database-0001.sql", true)]).restore_guide(3306);
+        let set_global = guide
+            .find(r#"-u root -p --max-allowed-packet=1G -e "SET GLOBAL max_allowed_packet=1073741824;""#)
+            .unwrap_or_else(|| panic!("{guide}"));
+        let first_import = guide.find("< \"sql\\database-0001.sql\"").unwrap();
+        assert!(set_global < first_import, "{guide}");
+        assert!(guide.contains("lasts until MariaDB\r\nrestarts"), "{guide}");
+    }
+
+    #[test]
+    fn the_restore_guide_limits_the_same_version_rule_to_the_accounts() {
+        let guide = manifest(vec![
+            record("mysql", "sql/database-0001.sql", true),
+            record("shop", "sql/database-0002.sql", true),
+        ])
+        .restore_guide(3306);
+        assert!(!guide.contains("- Restore into the same MariaDB version"), "{guide}");
+        assert!(guide.contains("or a newer one. Only the accounts (step 2) need the same version."), "{guide}");
+        assert!(guide.contains("Import it only into the same"), "{guide}");
     }
 
     #[test]

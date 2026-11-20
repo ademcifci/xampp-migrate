@@ -120,6 +120,17 @@ pub fn run_isolate(
     patch_httpd_conf(&httpd_conf, &stage)?;
     patch_my_ini(&stage.join("mysql\\bin\\my.ini"))?;
     isolate_phpmyadmin(&stage, &backup_dir)?;
+    // Into a file whose pristine copy was saved above, so production's
+    // configs (rebuilt from those copies) never get this block.
+    let xampp_conf_rel = "apache\\conf\\extra\\httpd-xampp.conf";
+    let lock_target = if stage.join(xampp_conf_rel).is_file()
+        && backup_dir.join(xampp_conf_rel).is_file()
+    {
+        stage.join(xampp_conf_rel)
+    } else {
+        httpd_conf.clone()
+    };
+    lock_php_auto_includes(&lock_target)?;
 
     // Belt-and-suspenders: the generic root rewrite above should already
     // have moved `DocumentRoot` inside the stage, but a vendor build whose
@@ -181,6 +192,14 @@ pub fn run_isolate(
 /// XAMPP roots are rewritten, so an `Alias`, log, `session.save_path` or
 /// `auto_prepend_file` somewhere else would otherwise stay live.
 pub(crate) fn stage_isolation_problems(stage: &Path) -> Vec<String> {
+    let mut problems = stage_config_problems(stage);
+    problems.extend(stage_htaccess_problems(stage));
+    problems
+}
+
+/// [`stage_isolation_problems`] from the stage's Apache configuration and
+/// `php.ini`.
+fn stage_config_problems(stage: &Path) -> Vec<String> {
     let allowed = vec!["127.0.0.1:8080".to_string()];
     let mut problems = match crate::php_update::test_instance::isolation_problems(
         &stage.join("apache"),
@@ -191,28 +210,72 @@ pub(crate) fn stage_isolation_problems(stage: &Path) -> Vec<String> {
         Ok(found) => found,
         Err(e) => vec![format!("the staged Apache configuration can't be checked: {e}")],
     };
-    match std::fs::read_to_string(stage.join("php").join("php.ini")) {
-        Ok(ini) => problems.extend(crate::php_update::test_instance::php_ini_problems(
-            &ini, stage,
-        )),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => problems.push(format!("the staged php.ini can't be read: {e}")),
+    // An ANSI (Windows-1252) php.ini is read as such, not refused.
+    let ini = stage.join("php").join("php.ini");
+    if ini.is_file() {
+        match crate::error::read_text_file(&ini) {
+            Ok((text, _)) => problems.extend(
+                crate::php_update::test_instance::php_ini_problems(&text, stage),
+            ),
+            Err(e) => problems.push(format!("the staged php.ini can't be read: {e}")),
+        }
     }
     problems
+}
+
+/// Every `.htaccess` the test Apache would serve from: the staged `htdocs`,
+/// and the `DocumentRoot` when it is another folder inside the stage (one
+/// outside the stage is refused on its own). A site copied in for testing
+/// keeps its `.htaccess`, whose `php_value` lines apply under mod_php.
+fn stage_htaccess_problems(stage: &Path) -> Vec<String> {
+    let htdocs = stage.join("htdocs");
+    let mut roots = vec![htdocs.clone()];
+    let doc_root = crate::apache_smoke::document_root_from_httpd(
+        &stage.join("apache").join("conf").join("httpd.conf"),
+        stage,
+    );
+    if crate::apache_smoke::document_root_inside_stage(&doc_root, stage)
+        && !crate::apache_smoke::document_root_inside_stage(&doc_root, &htdocs)
+        && !crate::apache_smoke::document_root_inside_stage(&htdocs, &doc_root)
+    {
+        roots.push(doc_root);
+    }
+    roots
+        .iter()
+        .flat_map(|root| crate::php_update::test_instance::htaccess_problems(root, root, stage))
+        .collect()
 }
 
 /// Refuses (before anything is started or written) while the test stack
 /// could still reach live resources.
 pub(crate) fn require_isolated_stage(stage: &Path) -> Result<()> {
-    let problems = stage_isolation_problems(stage);
-    if problems.is_empty() {
+    let config = stage_config_problems(stage);
+    let htaccess = stage_htaccess_problems(stage);
+    if config.is_empty() && htaccess.is_empty() {
         return Ok(());
     }
+    let mut parts = Vec::new();
+    if !config.is_empty() {
+        parts.push(format!(
+            "the test stack would still reach outside itself: {}. These come from your current \
+             httpd-xampp.conf / php.ini (production is never edited): point them inside XAMPP, or remove \
+             them, then prepare again",
+            config.join("; ")
+        ));
+    }
+    if !htaccess.is_empty() {
+        parts.push(format!(
+            "the test stack would still reach outside itself through a site's .htaccess: {}. Each is \
+             the test copy's own file (production's is never edited). Open it, and delete that line \
+             or point it at the same file inside the test copy, then try again. Wordfence's \
+             \"Extended Protection\" adds an auto_prepend_file line like this; without it the test \
+             copy simply runs without Wordfence's firewall",
+            htaccess.join("; ")
+        ));
+    }
     Err(MigrateError::GateBlocked(format!(
-        "the test stack would still reach outside itself: {}. These come from your current \
-         httpd-xampp.conf / php.ini (production is never edited): point them inside XAMPP, or remove \
-         them, then prepare again. Nothing was started",
-        problems.join("; ")
+        "{}. Nothing was started",
+        parts.join(". ")
     )))
 }
 
@@ -466,6 +529,43 @@ pub(crate) fn patch_httpd_conf(path: &Path, stage: &Path) -> Result<()> {
         )
         .to_string();
 
+    crate::safety_io::atomic_write(path, &enc.encode(&out)?)
+        .map_err(|e| MigrateError::io_at(path, &e))?;
+    Ok(())
+}
+
+/// First line of the block [`lock_php_auto_includes`] appends.
+pub(crate) const PHP_AUTO_INCLUDES_LOCKED_NOTE: &str =
+    "# xampp-toolbox isolated test stack: no auto_prepend_file / auto_append_file";
+
+/// Appends to `path` (the stage's `httpd-xampp.conf`, which loads mod_php)
+/// a block that sets `auto_prepend_file` and `auto_append_file` to `none`
+/// with `php_admin_value`, which a site's `.htaccess` can't override. A
+/// copied site's `php_value auto_prepend_file` (Wordfence's "Extended
+/// Protection" names production's `wordfence-waf.php`) then runs nothing.
+/// One `<IfModule>` per mod_php name (PHP 8, 7, 5), so Apache starts
+/// whichever is loaded, or none. Keeps the file's encoding and line endings;
+/// a second call changes nothing.
+pub(crate) fn lock_php_auto_includes(path: &Path) -> Result<()> {
+    let (text, enc) = crate::error::read_text_file(path)?;
+    if text.contains(PHP_AUTO_INCLUDES_LOCKED_NOTE) {
+        return Ok(());
+    }
+    let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let mut out = text;
+    if !out.is_empty() && !out.ends_with('\n') {
+        out.push_str(eol);
+    }
+    out.push_str(PHP_AUTO_INCLUDES_LOCKED_NOTE);
+    out.push_str(eol);
+    out.push_str("# (a site's .htaccess can't override php_admin_value; production keeps its own file)");
+    out.push_str(eol);
+    for module in ["php_module", "php7_module", "php5_module"] {
+        out.push_str(&format!("<IfModule {module}>{eol}"));
+        out.push_str(&format!("    php_admin_value auto_prepend_file none{eol}"));
+        out.push_str(&format!("    php_admin_value auto_append_file none{eol}"));
+        out.push_str(&format!("</IfModule>{eol}"));
+    }
     crate::safety_io::atomic_write(path, &enc.encode(&out)?)
         .map_err(|e| MigrateError::io_at(path, &e))?;
     Ok(())
@@ -1025,6 +1125,148 @@ $cfg['Servers'][2] = $cfg['Servers'][1];
         .unwrap();
         assert_eq!(stage_isolation_problems(&stage), Vec::<String>::new());
         require_isolated_stage(&stage).unwrap();
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    /// Wordfence's "Extended Protection" block, as it writes it on Apache
+    /// mod_php, naming the production site's `wordfence-waf.php`.
+    fn wordfence_htaccess(waf: &str) -> String {
+        format!(
+            "# BEGIN WordPress\r\nRewriteEngine On\r\n# END WordPress\r\n\r\n# Wordfence WAF\r\n\
+             <IfModule mod_php.c>\r\n\tphp_value auto_prepend_file '{waf}'\r\n</IfModule>\r\n\
+             <Files \".user.ini\">\r\nRequire all denied\r\n</Files>\r\n# END Wordfence WAF\r\n"
+        )
+    }
+
+    #[test]
+    fn a_copied_sites_wordfence_htaccess_naming_production_is_refused_before_apache_starts() {
+        let (base, work, stage) = stage_reaching_outside("wordfence");
+        let stage_fwd = stage.display().to_string().replace('\\', "/");
+        // Configs that stay inside: only the site's .htaccess reaches out.
+        std::fs::write(
+            stage.join("apache/conf/extra/httpd-xampp.conf"),
+            format!("Alias /projects \"{stage_fwd}/htdocs/projects\"\n"),
+        )
+        .unwrap();
+        std::fs::write(stage.join("php/php.ini"), "[PHP]\n").unwrap();
+        let site = stage.join("htdocs").join("shop");
+        std::fs::create_dir_all(&site).unwrap();
+        let htaccess = site.join(".htaccess");
+        std::fs::write(
+            &htaccess,
+            wordfence_htaccess("D:\\xampp\\htdocs\\shop/wordfence-waf.php"),
+        )
+        .unwrap();
+
+        let problems = stage_isolation_problems(&stage).join("\n");
+        assert!(
+            problems.contains(&format!("{} line 7", htaccess.display()))
+                && problems.contains("php_value auto_prepend_file reaches outside the copy")
+                && problems.contains("wordfence-waf.php"),
+            "{problems}"
+        );
+        let refused = require_isolated_stage(&stage).unwrap_err().to_string();
+        assert!(
+            refused.contains("through a site's .htaccess")
+                && refused.contains(&htaccess.display().to_string())
+                && refused.contains("delete that line")
+                && refused.contains("Nothing was started"),
+            "{refused}"
+        );
+        // The test Apache refuses before it would spawn httpd.exe.
+        let error = crate::apache_smoke::start_test_apache(&work, "9.9.9")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("through a site's .htaccess"), "{error}");
+        assert!(!crate::apache_smoke::test_apache_is_running(&work));
+
+        // The same line naming the test copy's own file passes.
+        std::fs::write(
+            &htaccess,
+            wordfence_htaccess(&format!("{}/wordfence-waf.php", site.display())),
+        )
+        .unwrap();
+        assert_eq!(stage_isolation_problems(&stage), Vec::<String>::new());
+        require_isolated_stage(&stage).unwrap();
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn php_auto_includes_are_locked_for_the_test_stack_only() {
+        let base = std::env::temp_dir().join(format!("xampp-iso-lock-{:016x}", rand::random::<u64>()));
+        let work = base.join("work");
+        let production = base.join("production");
+        let stage = staged_xampp_root(&work, "fixture");
+        let backup = isolation_backup_dir(&work, "fixture");
+        let rel = "apache\\conf\\extra\\httpd-xampp.conf";
+        let stock: &[u8] = b"# caf\xE9\r\nLoadModule php_module \"C:/xampp/php/php8apache2_4.dll\"\r\n<IfModule php_module>\r\n    PHPINIDir \"C:/xampp/php\"\r\n</IfModule>";
+        for root in [&stage, &backup] {
+            std::fs::create_dir_all(root.join("apache/conf/extra")).unwrap();
+            std::fs::write(root.join(rel), stock).unwrap();
+        }
+        let conf = stage.join(rel);
+        lock_php_auto_includes(&conf).unwrap();
+        let once = std::fs::read(&conf).unwrap();
+        lock_php_auto_includes(&conf).unwrap();
+        assert_eq!(std::fs::read(&conf).unwrap(), once, "a second call changes nothing");
+        assert!(once.starts_with(stock), "the original text and its encoding are kept");
+        let (text, _) = crate::error::read_text_file(&conf).unwrap();
+        assert!(!text.replace("\r\n", "").contains('\n'), "CRLF kept: {text:?}");
+        for module in ["php_module", "php7_module", "php5_module"] {
+            assert!(
+                text.contains(&format!(
+                    "<IfModule {module}>\r\n    php_admin_value auto_prepend_file none\r\n    \
+                     php_admin_value auto_append_file none\r\n</IfModule>"
+                )),
+                "{text}"
+            );
+        }
+
+        // The isolation check accepts the block.
+        let stage_fwd = stage.display().to_string().replace('\\', "/");
+        std::fs::write(
+            stage.join("apache/conf/httpd.conf"),
+            format!(
+                "ServerRoot \"{stage_fwd}/apache\"\nListen 127.0.0.1:8080\n\
+                 DocumentRoot \"{stage_fwd}/htdocs\"\nInclude conf/extra/httpd-xampp.conf\n"
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            &conf,
+            format!(
+                "<IfModule php_module>\n    PHPINIDir \"{stage_fwd}/php\"\n</IfModule>\n"
+            ),
+        )
+        .unwrap();
+        lock_php_auto_includes(&conf).unwrap();
+        assert_eq!(stage_isolation_problems(&stage), Vec::<String>::new());
+
+        // Production's configs come from the pristine copy: no block.
+        let preview = base.join("preview");
+        std::fs::create_dir_all(&production).unwrap();
+        crate::production_config::write_production_configs(&work, "fixture", &preview, &production)
+            .unwrap();
+        let promoted = std::fs::read(preview.join(rel)).unwrap();
+        let promoted = String::from_utf8_lossy(&promoted);
+        assert!(!promoted.contains(PHP_AUTO_INCLUDES_LOCKED_NOTE), "{promoted}");
+        assert!(!promoted.contains("php_admin_value"), "{promoted}");
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn an_ansi_php_ini_is_checked_not_refused() {
+        let (base, _work, stage) = stage_reaching_outside("ansi-ini");
+        let stage_fwd = stage.display().to_string().replace('\\', "/");
+        std::fs::write(
+            stage.join("apache/conf/extra/httpd-xampp.conf"),
+            format!("Alias /projects \"{stage_fwd}/htdocs/projects\"\n"),
+        )
+        .unwrap();
+        let mut ini = b"[PHP]\r\n; caf\xE9 (Windows-1252)\r\n".to_vec();
+        ini.extend_from_slice(format!("error_log = \"{stage_fwd}/php/logs/php_error_log\"\r\n").as_bytes());
+        std::fs::write(stage.join("php/php.ini"), &ini).unwrap();
+        assert_eq!(stage_isolation_problems(&stage), Vec::<String>::new());
         std::fs::remove_dir_all(base).unwrap();
     }
 

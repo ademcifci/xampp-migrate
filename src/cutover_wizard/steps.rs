@@ -862,11 +862,111 @@ fn health_baseline_path(session: &CutoverWizardSession) -> PathBuf {
         .join("health-baseline.json")
 }
 
+/// `health-baseline.json` as the wizard writes it: the snapshot plus which
+/// session captured it, and when. The extra fields sit beside the snapshot's
+/// own, so `health::load` still reads the file.
+#[derive(Serialize, Deserialize)]
+struct SessionHealthBaseline {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    session_created_at: Option<chrono::DateTime<Utc>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    captured_at: Option<chrono::DateTime<Utc>>,
+    #[serde(flatten)]
+    snapshot: crate::health::HealthSnapshot,
+}
+
+fn save_session_baseline(
+    session: &CutoverWizardSession,
+    snapshot: &crate::health::HealthSnapshot,
+) -> Result<PathBuf> {
+    let path = health_baseline_path(session);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let bound = SessionHealthBaseline {
+        session_created_at: Some(session.created_at),
+        captured_at: Some(snapshot.taken_at),
+        snapshot: snapshot.clone(),
+    };
+    crate::safety_io::atomic_write(&path, serde_json::to_string_pretty(&bound)?.as_bytes())?;
+    Ok(path)
+}
+
+/// This session's health baseline, or why it can't be used (a sentence
+/// without advice; each caller says what to do). With `stopped_at`, the
+/// baseline must also have been captured before that stop.
+fn session_baseline(
+    session: &CutoverWizardSession,
+    stopped_at: Option<chrono::DateTime<Utc>>,
+) -> std::result::Result<crate::health::HealthSnapshot, String> {
+    let path = health_baseline_path(session);
+    let raw = std::fs::read(&path).map_err(|e| {
+        format!(
+            "there is no health baseline from before the cutover ({} can't be read: {e})",
+            path.display()
+        )
+    })?;
+    let baseline: SessionHealthBaseline = serde_json::from_slice(&raw)
+        .map_err(|e| format!("the health baseline {} is damaged ({e})", path.display()))?;
+    let (Some(owner), Some(captured_at)) = (baseline.session_created_at, baseline.captured_at)
+    else {
+        return Err(format!(
+            "the health baseline {} was saved by an older version of XAMPP Toolbox and doesn't record which wizard \
+             session captured it, so it may describe a different moment than this upgrade",
+            path.display()
+        ));
+    };
+    if owner != session.created_at {
+        return Err(format!(
+            "the health baseline {} was captured by an earlier wizard session, not this one, so it may not show how \
+             your sites worked just before this upgrade",
+            path.display()
+        ));
+    }
+    if stopped_at.is_some_and(|stopped| captured_at >= stopped) {
+        return Err(format!(
+            "the health baseline {} was captured after production was last stopped, so it doesn't show how your \
+             sites worked before the upgrade",
+            path.display()
+        ));
+    }
+    Ok(baseline.snapshot)
+}
+
+/// A baseline captured once the promote has changed production, or while
+/// production's services are stopped for the upgrade, would record the new
+/// install or sites that are down, and Health check would then pass whatever
+/// the upgrade broke.
+fn capture_baseline_blocker(session: &CutoverWizardSession) -> Result<Option<String>> {
+    if promote_changed_production(session) {
+        return Ok(Some(
+            "The new install has already replaced production, so a baseline captured now would describe the new \
+             install instead of the one you had, and Health check couldn't see anything the upgrade broke. Run \
+             Health check (it uses the baseline captured before the stop), or roll back production. Nothing was \
+             captured"
+                .into(),
+        ));
+    }
+    if super::maintenance::pending(session)? {
+        return Ok(Some(
+            "Production's services are stopped for the upgrade, so a baseline captured now would show your sites as \
+             down. Carry on with the upgrade (Health check uses the baseline captured before the stop), or bring the \
+             original install back with Start production services or Rollback production and capture the baseline \
+             again before the next stop. Nothing was captured"
+                .into(),
+        ));
+    }
+    Ok(None)
+}
+
 fn run_capture_health_baseline(
     session: &mut CutoverWizardSession,
     dry_run_reads: bool,
     reads_ok: bool,
 ) -> Result<StepRunReport> {
+    if let Some(reason) = capture_baseline_blocker(session)? {
+        return Err(MigrateError::GateBlocked(reason));
+    }
     crate::health::require_readable_probe_file(&session.work_root)?;
     let planned = crate::health::health_targets(&session.production_root, &session.work_root)
         .into_iter()
@@ -885,8 +985,7 @@ fn run_capture_health_baseline(
     require_reads(reads_ok, "Capture health baseline")?;
     crate::jobs::report_progress("Checking production sites and MariaDB");
     let snapshot = crate::health::capture(&session.production_root, &session.work_root);
-    let path = health_baseline_path(session);
-    crate::health::save(&snapshot, &path)?;
+    let path = save_session_baseline(session, &snapshot)?;
     session.health_baseline_weak = snapshot.weak_http_baseline;
     session.health_baseline_db_ok = snapshot.db.responding;
     session.weak_baseline_acknowledged = false;
@@ -939,7 +1038,17 @@ fn run_health_check(
     dry_run_reads: bool,
     reads_ok: bool,
 ) -> Result<StepRunReport> {
-    if !step_completed(session, WizardStepId::StartProductionServices) {
+    if !completed_since_promote(session, WizardStepId::StartProductionServices) {
+        // The new install is in place but hasn't been started since: checking
+        // now would test whatever was running before the promote.
+        if session.promote_live_completed {
+            return Err(MigrateError::GateBlocked(
+                "Start production services hasn't run live since the new install was promoted, so there's \
+                 nothing to check yet. Run Start production services (with production access enabled), then \
+                 Health check"
+                    .into(),
+            ));
+        }
         // Production wasn't started (live) by this session, so there's no
         // cutover result to check.
         return Ok(StepRunReport {
@@ -965,10 +1074,16 @@ fn run_health_check(
     }
     require_reads(reads_ok, "Post-cutover health check")?;
     crate::health::require_readable_probe_file(&session.work_root)?;
-    let baseline_path = health_baseline_path(session);
-    let baseline = crate::health::load(&baseline_path).map_err(|e| {
+    let baseline = session_baseline(
+        session,
+        last_completed_at(session, WizardStepId::StopProductionServices),
+    )
+    .map_err(|reason| {
         MigrateError::GateBlocked(format!(
-            "no health baseline from before the cutover ({e}); check the sites by hand"
+            "{reason}. The health check can't use it to show whether the upgrade broke anything. Check your sites \
+             by hand. The upgrade can't be marked complete without a passing health check, so if you want to \
+             finish it, roll back production, then run the upgrade again from Capture health baseline (before \
+             Stop production services)"
         ))
     })?;
     // Services report "running" before every site is ready, so a regression
@@ -1264,6 +1379,11 @@ fn run_promote_tree(
     // Re-checked here, not just at Assembly preview: the preview may predate
     // this check or have been edited since.
     ensure_production_configs(&preview, &session.work_root)?;
+    // Checked before the stop too, but a php.ini, my.ini or vhost edit (or a
+    // carried file changed) while the services were stopped would otherwise
+    // be left only in the rollback folder.
+    ensure_production_matches_preview(session)
+        .map_err(|e| MigrateError::GateBlocked(format!("{e}. Nothing was promoted")))?;
     // Production services are stopped earlier in the wizard sequence, so the
     // live htdocs tree is quiesced here — resync it into the preview so the
     // promoted content always matches what was actually live at cutover time,
@@ -2407,12 +2527,51 @@ fn restore_rollback_files(session: &CutoverWizardSession) -> Result<PathBuf> {
     Ok(journal.displaced)
 }
 
+/// The session-state part of `check_before_stop`: a live health baseline
+/// from this session (Health check compares against it, and it's the only
+/// automatic check before the upgrade is accepted), a current config
+/// review and a free rollback folder (Promote refuses without them, which
+/// would waste the outage).
+fn check_before_stop_session(session: &CutoverWizardSession) -> Result<()> {
+    if !step_completed(session, WizardStepId::CaptureHealthBaseline) {
+        return Err(MigrateError::GateBlocked(
+            "Capture health baseline hasn't run live in this session (a dry run or a skipped run doesn't count), so \
+             after the upgrade there'd be nothing to compare your sites against. Enable production access, run \
+             Capture health baseline, then stop production. Nothing was stopped"
+                .into(),
+        ));
+    }
+    session_baseline(session, None).map_err(|reason| {
+        MigrateError::GateBlocked(format!(
+            "{reason}. Run Capture health baseline again, then stop production. Nothing was stopped"
+        ))
+    })?;
+    if !config_review_is_current(session) {
+        return Err(MigrateError::GateBlocked(
+            "the configuration differences for the current preview haven't been reviewed, and Promote would refuse \
+             with your sites already down. Run Review config differences (after the latest Assembly preview), then \
+             stop production. Nothing was stopped"
+                .into(),
+        ));
+    }
+    if session.rollback_root.exists() {
+        return Err(MigrateError::GateBlocked(format!(
+            "the rollback folder {} already exists, and Promote needs it free to move your current install there. \
+             Move or rename that folder (it may hold an earlier install you want to keep), then stop production. \
+             Nothing was stopped",
+            session.rollback_root.display()
+        )));
+    }
+    Ok(())
+}
+
 /// What would fail later in the window, checked before anything stops so
 /// the downtime isn't wasted.
 fn check_before_stop(session: &CutoverWizardSession, ctx: &WizardContext) -> Result<()> {
     crate::jobs::report_progress(
         "Checking read access, disk space, rollback volume and backup before stopping production",
     );
+    check_before_stop_session(session)?;
     let (_, reads_ok) = ctx.resolve_access(session);
     check_before_stop_resources(
         session,
@@ -4205,7 +4364,7 @@ mod tests {
             apache_listen_endpoints: Vec::new(),
             mariadb_endpoint_note: None,
         };
-        crate::health::save(&baseline, &health_baseline_path(&session)).unwrap();
+        save_session_baseline(&session, &baseline).unwrap();
         let report = run_health_check(&session, false, true).unwrap();
         assert!(!report.skipped && !report.dry_run);
         assert!(
@@ -4213,6 +4372,156 @@ mod tests {
             "{}",
             report.summary
         );
+        let _ = std::fs::remove_dir_all(&session.work_root);
+    }
+
+    fn quiet_snapshot(taken_at: chrono::DateTime<Utc>) -> crate::health::HealthSnapshot {
+        crate::health::HealthSnapshot {
+            taken_at,
+            http: Vec::new(),
+            db: crate::health::DbProbe {
+                host: None,
+                port: closed_port(),
+                responding: false,
+                detail: String::new(),
+            },
+            weak_http_baseline: false,
+            apache_listen_endpoints: Vec::new(),
+            mariadb_endpoint_note: None,
+        }
+    }
+
+    fn record_at(step: WizardStepId, at: chrono::DateTime<Utc>) -> crate::cutover_wizard::session::StepRecord {
+        let mut record = completed(step, StepOutcome::Completed);
+        record.at = at;
+        record
+    }
+
+    #[test]
+    fn stop_refuses_without_a_live_baseline_from_this_session() {
+        let mut session = temp_session("stop-baseline");
+        session.rollback_root = session.work_root.join("rollback");
+        let ctx = WizardContext {
+            allow_production_writes: true,
+            allow_production_reads: true,
+            authorization: None,
+            db_password: None,
+        };
+        let refused = |session: &CutoverWizardSession| {
+            let error = check_before_stop(session, &ctx).unwrap_err().to_string();
+            assert!(error.contains("Nothing was stopped"), "{error}");
+            error
+        };
+        assert!(refused(&session).contains("hasn't run live"));
+        // A dry run moves the wizard on but is no baseline.
+        session.history.push(completed(
+            WizardStepId::CaptureHealthBaseline,
+            StepOutcome::DryRun,
+        ));
+        assert!(refused(&session).contains("hasn't run live"));
+        session.history.push(completed(
+            WizardStepId::CaptureHealthBaseline,
+            StepOutcome::Completed,
+        ));
+        assert!(refused(&session).contains("no health baseline"));
+        // A file another session (or an older version) left behind.
+        let mut other = session.clone();
+        other.created_at = session.created_at - chrono::Duration::days(3);
+        save_session_baseline(&other, &quiet_snapshot(other.created_at)).unwrap();
+        assert!(refused(&session).contains("earlier wizard session"));
+        crate::health::save(&quiet_snapshot(Utc::now()), &health_baseline_path(&session)).unwrap();
+        let old = refused(&session);
+        assert!(old.contains("older version") && old.contains("Capture health baseline again"), "{old}");
+        save_session_baseline(&session, &quiet_snapshot(Utc::now())).unwrap();
+        // Promote's own refusals are checked before the stop too (L1).
+        assert!(refused(&session).contains("haven't been reviewed"));
+        session.history.extend([
+            completed(WizardStepId::AssemblyPreview, StepOutcome::Completed),
+            completed(WizardStepId::ReviewConfigDifferences, StepOutcome::Completed),
+        ]);
+        std::fs::create_dir_all(&session.rollback_root).unwrap();
+        assert!(refused(&session).contains("rollback folder"));
+        std::fs::remove_dir_all(&session.rollback_root).unwrap();
+        check_before_stop_session(&session).unwrap();
+        let _ = std::fs::remove_dir_all(&session.work_root);
+    }
+
+    #[test]
+    fn health_check_refuses_a_baseline_from_another_session_or_after_the_stop() {
+        let mut session = temp_session("health-foreign-baseline");
+        let now = Utc::now();
+        session.history.extend([
+            record_at(WizardStepId::StopProductionServices, now - chrono::Duration::minutes(1)),
+            record_at(WizardStepId::StartProductionServices, now),
+        ]);
+        let refused = |session: &CutoverWizardSession| {
+            run_health_check(session, false, true).unwrap_err().to_string()
+        };
+        crate::health::save(
+            &quiet_snapshot(now - chrono::Duration::minutes(5)),
+            &health_baseline_path(&session),
+        )
+        .unwrap();
+        assert!(refused(&session).contains("older version"));
+        let mut other = session.clone();
+        other.created_at = session.created_at - chrono::Duration::days(3);
+        save_session_baseline(&other, &quiet_snapshot(now - chrono::Duration::minutes(5))).unwrap();
+        let foreign = refused(&session);
+        assert!(
+            foreign.contains("earlier wizard session") && foreign.contains("roll back"),
+            "{foreign}"
+        );
+        save_session_baseline(&session, &quiet_snapshot(now)).unwrap();
+        assert!(refused(&session).contains("after production was last stopped"));
+        save_session_baseline(&session, &quiet_snapshot(now - chrono::Duration::minutes(5))).unwrap();
+        let report = run_health_check(&session, false, true).unwrap();
+        assert!(report.summary.contains("No regressions"), "{}", report.summary);
+        let _ = std::fs::remove_dir_all(&session.work_root);
+    }
+
+    #[test]
+    fn health_check_needs_a_start_since_the_promote() {
+        let mut session = temp_session("health-start-before-promote");
+        let now = Utc::now();
+        session.promote_live_completed = true;
+        session.history.extend([
+            record_at(WizardStepId::StartProductionServices, now - chrono::Duration::minutes(2)),
+            record_at(WizardStepId::PromoteTree, now - chrono::Duration::minutes(1)),
+        ]);
+        let error = run_health_check(&session, false, true).unwrap_err().to_string();
+        assert!(error.contains("since the new install was promoted"), "{error}");
+        let _ = std::fs::remove_dir_all(&session.work_root);
+    }
+
+    #[test]
+    fn capturing_a_baseline_after_the_promote_is_refused() {
+        let mut session = temp_session("capture-after-promote");
+        std::fs::create_dir_all(&session.work_root).unwrap();
+        session.promote_live_completed = true;
+        for (dry_run, reads_ok) in [(true, false), (false, true)] {
+            let error = run_capture_health_baseline(&mut session, dry_run, reads_ok)
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("already replaced production"), "{error}");
+        }
+        assert!(!health_baseline_path(&session).exists());
+        // Stopped for the upgrade but not promoted yet: still refused.
+        session.promote_live_completed = false;
+        let now = Utc::now();
+        session.history.push(record_at(
+            WizardStepId::StopProductionServices,
+            now - chrono::Duration::minutes(2),
+        ));
+        let error = run_capture_health_baseline(&mut session, true, false)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("stopped for the upgrade"), "{error}");
+        // Once the original install is running again, it can be captured.
+        session.history.push(record_at(
+            WizardStepId::StartProductionServices,
+            now - chrono::Duration::minutes(1),
+        ));
+        assert!(run_capture_health_baseline(&mut session, true, false).unwrap().dry_run);
         let _ = std::fs::remove_dir_all(&session.work_root);
     }
 

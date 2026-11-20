@@ -710,6 +710,29 @@ pub(crate) const DUMP_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 /// the call fails, so a hung client can't freeze an uncancellable step.
 /// Output is drained on threads so a chatty client can't block on a full pipe.
 pub(crate) fn run_with_timeout(command: &mut Command, limit: Duration) -> Result<String> {
+    run_with_timeout_bytes(command, limit).map(|out| String::from_utf8_lossy(&out).into_owned())
+}
+
+/// [`run`] for a client whose reply holds names (databases, tables) that are
+/// compared or used again: asked for UTF-8 with `--default-character-set`,
+/// and decoded strictly, so a reply in another character set is an error
+/// that says so rather than a name with `\u{FFFD}` in it.
+pub(crate) fn run_utf8(command: &mut Command) -> Result<String> {
+    let bytes = run_with_timeout_bytes(command, CLIENT_TIMEOUT)?;
+    decode_utf8_reply(bytes)
+}
+
+pub(crate) fn decode_utf8_reply(bytes: Vec<u8>) -> Result<String> {
+    String::from_utf8(bytes).map_err(|e| {
+        MigrateError::Other(format!(
+            "the MariaDB client's reply isn't valid UTF-8 (first bad byte at offset {}), so the \
+             database or table names in it can't be read reliably",
+            e.utf8_error().valid_up_to()
+        ))
+    })
+}
+
+fn run_with_timeout_bytes(command: &mut Command, limit: Duration) -> Result<Vec<u8>> {
     let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -742,12 +765,16 @@ pub(crate) fn run_with_timeout(command: &mut Command, limit: Duration) -> Result
         crate::platform::collect_pipe(stdout),
         crate::platform::collect_pipe(stderr),
     );
-    outcome(status?, &stdout, &stderr)
+    outcome_bytes(status?, stdout, &stderr)
 }
 
 fn outcome(status: std::process::ExitStatus, stdout: &[u8], stderr: &[u8]) -> Result<String> {
+    outcome_bytes(status, stdout.to_vec(), stderr).map(|out| String::from_utf8_lossy(&out).into_owned())
+}
+
+fn outcome_bytes(status: std::process::ExitStatus, stdout: Vec<u8>, stderr: &[u8]) -> Result<Vec<u8>> {
     if status.success() {
-        Ok(String::from_utf8_lossy(stdout).into_owned())
+        Ok(stdout)
     } else {
         let err = String::from_utf8_lossy(stderr);
         Err(MigrateError::Other(

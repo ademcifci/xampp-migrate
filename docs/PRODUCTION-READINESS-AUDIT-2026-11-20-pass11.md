@@ -108,7 +108,7 @@ The 2.0.10 changes (the Xdebug markers, `HOW-TO-RESTORE.txt`, **Open backup fold
   | Junctions | 9 | 0 allowed |
 
   All 9 junctions are ordinary developer tooling, and every one points to another folder *inside the same `htdocs`*:
-  - 5 created by npm workspaces (`intopia-web-scan\node_modules\@intopia\* → apps\…, packages\…`)
+  - 5 created by npm workspaces (`<project>\node_modules\@<scope>\* → apps\…, packages\…`)
   - 4 created in Claude Code agent worktrees (`.claude\worktrees\agent-…\node_modules → …\node_modules`)
 
   These numbers aren't unusual. One Laravel or React project with `node_modules` and `vendor` is often 30,000 to 80,000 files, and a stock Laravel 11 framework tree already goes 12 to 13 levels deep below the project folder. Any npm, Yarn or pnpm workspace creates junctions on Windows, and pnpm builds all of `node_modules` from them.

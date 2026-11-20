@@ -262,11 +262,21 @@ pub struct AutopilotRun {
     pub tasks: Vec<TaskRecord>,
     #[serde(default)]
     pub tests_reviewed: bool,
+    /// The person chose to go on without trying the sites on the test copy
+    /// (the pause is recorded as skipped, not as checked). Kept when earlier
+    /// tasks run again: it's their decision, not a result of those tasks.
+    #[serde(default)]
+    pub tests_skipped: bool,
     #[serde(default)]
     pub downtime_estimate: Option<DowntimeEstimate>,
     /// The latest cutover attempt or rehearsal, once preparation is done.
     #[serde(default)]
     pub cutover: Option<CutoverRun>,
+    /// Earlier live attempts that a later attempt or rehearsal replaced in
+    /// `cutover`, oldest first. A rolled-back attempt keeps the folder the
+    /// new version was moved to (and its data) here.
+    #[serde(default)]
+    pub earlier_cutovers: Vec<CutoverRun>,
     /// Databases left out of the backup because their export failed with
     /// table corruption and the person chose to exclude them (see
     /// `failed_exports`). The upgrade still touches their files.
@@ -295,10 +305,29 @@ impl AutopilotRun {
                 })
                 .collect(),
             tests_reviewed: false,
+            tests_skipped: false,
             downtime_estimate: None,
             cutover: None,
+            earlier_cutovers: Vec::new(),
             confirmed_corrupt_exclusions: Vec::new(),
         }
+    }
+
+    /// Starts a new cutover attempt or rehearsal, keeping a live attempt it
+    /// replaces in `earlier_cutovers` (its rollback record says where the
+    /// new version, and anything saved on it, was moved).
+    pub(crate) fn begin_cutover(&mut self, next: CutoverRun) {
+        if let Some(previous) = self.cutover.take() {
+            if !previous.rehearsal {
+                self.earlier_cutovers.push(previous);
+            }
+        }
+        self.cutover = Some(next);
+    }
+
+    /// Whether a live upgrade was ever started for this run.
+    pub fn live_attempt_made(&self) -> bool {
+        self.cutover.as_ref().is_some_and(|c| !c.rehearsal) || !self.earlier_cutovers.is_empty()
     }
 
     pub fn record(&self, task: PrepareTask) -> &TaskRecord {
@@ -421,6 +450,27 @@ fn migrate_legacy_backup_task(value: &mut serde_json::Value) {
 /// Loads the run, turning any task left `Running` (the process died
 /// mid-task) into `Failed` so a resume re-runs it.
 pub fn load_run(work_root: &Path) -> Result<Option<AutopilotRun>> {
+    load_run_settled(work_root, true)
+}
+
+/// True while a live process (this one or another) holds the run's lock:
+/// a preparation, cutover, recovery or other action on it is under way.
+pub fn run_in_progress(work_root: &Path) -> bool {
+    crate::cutover_wizard::lock::lock_file_held_by_live_process(
+        &work_root.join(crate::work_root_guard::AUTOPILOT_LOCK_FILE),
+    )
+}
+
+/// The run as the screens should show it, and whether an action on it is
+/// still running. While one is, a task or cutover marked `Running` really
+/// is running: it is shown as such, not as interrupted by a crash (which is
+/// what `load_run` assumes, and still does once the lock is released).
+pub fn load_run_view(work_root: &Path) -> Result<Option<(AutopilotRun, bool)>> {
+    let running = run_in_progress(work_root);
+    Ok(load_run_settled(work_root, !running)?.map(|run| (run, running)))
+}
+
+fn load_run_settled(work_root: &Path, settle: bool) -> Result<Option<AutopilotRun>> {
     let path = run_path(work_root);
     if !path.is_file() {
         return Ok(None);
@@ -456,6 +506,11 @@ pub fn load_run(work_root: &Path) -> Result<Option<AutopilotRun>> {
     if added_task && !run.cutover.as_ref().is_some_and(|c| !c.rehearsal) {
         run.state = RunState::Failed;
         run.tests_reviewed = false;
+    }
+    if !settle {
+        // An action holds the run: what it marked running is running, and
+        // a rollback it's doing must not be second-guessed mid-way.
+        return Ok(Some(run));
     }
     for r in run
         .tasks
@@ -542,4 +597,118 @@ pub fn save_run(run: &mut AutopilotRun) -> Result<()> {
     value["schema_version"] = serde_json::json!(2);
     crate::safety_io::atomic_write(&path, &serde_json::to_vec_pretty(&value)?)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn inputs(work: &Path) -> AutopilotInputs {
+        AutopilotInputs {
+            work_root: work.to_path_buf(),
+            production_root: work.join("xampp"),
+            rollback_root: work.join("xampp-old"),
+            staged_version: "9.9.9".into(),
+            archive_path: None,
+            databases: vec![],
+            exclude_databases: vec![],
+            allow_partial_backup: false,
+            wordpress_sites: vec![],
+            preserve_acls: false,
+            keep_test_stack_running: false,
+            rollback_on_http_regression: true,
+            extra_health_urls: vec![],
+            accept_weak_baseline: false,
+        }
+    }
+
+    fn temp_work(tag: &str) -> PathBuf {
+        let work = std::env::temp_dir().join(format!(
+            "xampp-run-{tag}-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&work).unwrap();
+        work
+    }
+
+    /// M5 (pass 13): while the run's lock is held by a live process (a
+    /// reloaded page, with the job still going), the screens see the run as
+    /// running, not as interrupted by a crash. Once the lock is gone, the
+    /// crash-time conversion applies as before.
+    #[test]
+    fn a_run_whose_lock_is_held_is_shown_running_not_interrupted() {
+        let work = temp_work("view");
+        let mut run = AutopilotRun::new(inputs(&work));
+        run.state = RunState::ReadyForReview;
+        let mut c = CutoverRun::new(false, true, true);
+        c.record_mut(CutoverTask::PromoteTree).status = TaskStatus::Running;
+        run.cutover = Some(c);
+        save_run(&mut run).unwrap();
+
+        let lock = work.join(crate::work_root_guard::AUTOPILOT_LOCK_FILE);
+        std::fs::write(&lock, std::process::id().to_string()).unwrap();
+        assert!(run_in_progress(&work));
+        let (shown, running) = load_run_view(&work).unwrap().unwrap();
+        assert!(running);
+        let c = shown.cutover.unwrap();
+        assert_eq!(c.state, CutoverState::Running);
+        assert_eq!(c.record(CutoverTask::PromoteTree).status, TaskStatus::Running);
+
+        std::fs::remove_file(&lock).unwrap();
+        let (shown, running) = load_run_view(&work).unwrap().unwrap();
+        assert!(!running);
+        let c = shown.cutover.unwrap();
+        assert_eq!(c.state, CutoverState::Interrupted);
+        assert_eq!(c.record(CutoverTask::PromoteTree).status, TaskStatus::Failed);
+        // load_run itself always settles.
+        std::fs::write(&lock, std::process::id().to_string()).unwrap();
+        assert_eq!(
+            load_run(&work).unwrap().unwrap().cutover.unwrap().state,
+            CutoverState::Interrupted
+        );
+        std::fs::remove_dir_all(work).unwrap();
+    }
+
+    /// L11 (pass 13): a rehearsal after a rolled-back upgrade keeps the
+    /// upgrade's record, with the folder its new version was moved to.
+    #[test]
+    fn a_new_cutover_keeps_the_live_attempt_it_replaces() {
+        let work = temp_work("earlier");
+        let mut run = AutopilotRun::new(inputs(&work));
+        assert!(!run.live_attempt_made());
+        let mut live = CutoverRun::new(false, true, true);
+        live.state = CutoverState::RolledBack;
+        live.rollback = Some(RollbackRecord {
+            automatic: true,
+            status: TaskStatus::Done,
+            started_at: Utc::now(),
+            finished_at: None,
+            message: String::new(),
+            health: String::new(),
+            displaced: Some(work.join("displaced")),
+        });
+        run.begin_cutover(live);
+        assert!(run.earlier_cutovers.is_empty());
+        run.begin_cutover(CutoverRun::new(true, false, true));
+        assert_eq!(run.earlier_cutovers.len(), 1);
+        assert!(run.live_attempt_made());
+        // A rehearsal replaced by another isn't kept.
+        run.begin_cutover(CutoverRun::new(true, false, true));
+        assert_eq!(run.earlier_cutovers.len(), 1);
+        save_run(&mut run).unwrap();
+        let loaded = load_run(&work).unwrap().unwrap();
+        assert_eq!(
+            loaded.earlier_cutovers[0]
+                .rollback
+                .as_ref()
+                .unwrap()
+                .displaced
+                .as_deref(),
+            Some(work.join("displaced").as_path())
+        );
+        std::fs::remove_dir_all(work).unwrap();
+    }
 }

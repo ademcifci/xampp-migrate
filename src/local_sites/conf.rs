@@ -57,7 +57,11 @@ pub fn apache_quoted_path(path: &str) -> Result<String> {
 /// No `Indexes`/`ExecCGI`/`Includes`; `AllowOverride All` stays for `.htaccess`.
 fn directory_block(folder: &str, local_only: bool) -> Result<String> {
     let folder = apache_quoted_path(folder)?;
-    let require = if local_only { "Require local" } else { "Require all granted" };
+    let require = if local_only {
+        "Require local"
+    } else {
+        "Require all granted"
+    };
     Ok(format!(
         "    <Directory \"{folder}\">
         Options FollowSymLinks
@@ -134,9 +138,59 @@ pub fn sites_conf(
                 site.domain
             ));
         }
+        // A junction directly under htdocs that leads to the folder (or to a
+        // folder holding it) is another such address: Apache matches
+        // <Directory> by the path it served, not the junction's target.
+        if site.local_only {
+            for route in htdocs_routes_to(&site.folder, htdocs) {
+                let route = apache_quoted_path(&fwd(&route))?;
+                out.push_str(&format!(
+                    "# {} is for this computer only, so is the link to its folder in htdocs\n\
+                     <Directory \"{route}\">\n    Require local\n</Directory>\n",
+                    site.domain
+                ));
+            }
+        }
         out.push('\n');
     }
     Ok(out)
+}
+
+/// Paths under `htdocs` that reach `folder` through a link (junction or
+/// directory symlink) directly in `htdocs`: `htdocs\proj` for a link to the
+/// folder itself, `htdocs\projects\shop` for a link to its parent. Only the
+/// top level of `htdocs` is looked at, so writing the file stays quick on a
+/// large `htdocs`; that is where such links are made by hand.
+pub(crate) fn htdocs_routes_to(
+    folder: &std::path::Path,
+    htdocs: &std::path::Path,
+) -> Vec<std::path::PathBuf> {
+    let Ok(target) = std::fs::canonicalize(folder) else {
+        return Vec::new();
+    };
+    let Ok(entries) = std::fs::read_dir(htdocs) else {
+        return Vec::new();
+    };
+    let mut routes = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let is_link = std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink());
+        if !is_link {
+            continue;
+        }
+        let Ok(reached) = std::fs::canonicalize(&path) else {
+            continue;
+        };
+        if let Ok(rest) = target.strip_prefix(&reached) {
+            routes.push(if rest.as_os_str().is_empty() {
+                path
+            } else {
+                path.join(rest)
+            });
+        }
+    }
+    routes.sort();
+    routes
 }
 
 /// The response header each managed site adds, so the served-site check can
@@ -332,7 +386,10 @@ mod tests {
             false,
         )
         .unwrap();
-        assert!(text.contains("Require all granted") && !text.contains("Require local"), "{text}");
+        assert!(
+            text.contains("Require all granted") && !text.contains("Require local"),
+            "{text}"
+        );
     }
 
     #[test]
@@ -360,13 +417,27 @@ mod tests {
         // Both the HTTP and the HTTPS virtual host of each site follow its
         // setting, and a restricted folder inside htdocs is restricted
         // outside the virtual hosts too (its http://<pc>/<folder>/ address).
-        assert_eq!(restricted_part.matches("Require local").count(), 3, "{text}");
-        assert!(
-            restricted_part.contains("<Directory \"D:/xampp/htdocs/restricted\">\n    Require local\n</Directory>"),
+        assert_eq!(
+            restricted_part.matches("Require local").count(),
+            3,
             "{text}"
         );
-        assert_eq!(restricted_part.matches("Require all granted").count(), 0, "{text}");
-        assert_eq!(open_part.matches("Require all granted").count(), 2, "{text}");
+        assert!(
+            restricted_part.contains(
+                "<Directory \"D:/xampp/htdocs/restricted\">\n    Require local\n</Directory>"
+            ),
+            "{text}"
+        );
+        assert_eq!(
+            restricted_part.matches("Require all granted").count(),
+            0,
+            "{text}"
+        );
+        assert_eq!(
+            open_part.matches("Require all granted").count(),
+            2,
+            "{text}"
+        );
         assert_eq!(open_part.matches("Require local").count(), 0, "{text}");
     }
 
@@ -377,19 +448,85 @@ mod tests {
         let mut outside = site("outside.test", false);
         outside.folder = PathBuf::from(r"D:\projects\outside");
         outside.local_only = true;
-        let ports = Ports { http: 80, https: None };
-        let text = sites_conf(&[outside], &ports, None, Path::new(r"D:\xampp\htdocs"), false).unwrap();
+        let ports = Ports {
+            http: 80,
+            https: None,
+        };
+        let text = sites_conf(
+            &[outside],
+            &ports,
+            None,
+            Path::new(r"D:\xampp\htdocs"),
+            false,
+        )
+        .unwrap();
         assert_eq!(text.matches("Require local").count(), 1, "{text}");
+    }
+
+    /// A folder outside htdocs that a junction in htdocs leads to (directly,
+    /// or through its parent) has that address restricted too.
+    #[cfg(windows)]
+    #[test]
+    fn a_junction_in_htdocs_to_a_restricted_folder_is_restricted_too() {
+        let base =
+            std::env::temp_dir().join(format!("xt-sites-junction-{:016x}", rand::random::<u64>()));
+        let htdocs = base.join("htdocs");
+        let projects = base.join("projects");
+        let shop = projects.join("shop");
+        std::fs::create_dir_all(&htdocs).unwrap();
+        std::fs::create_dir_all(&shop).unwrap();
+        std::fs::create_dir_all(htdocs.join("plain")).unwrap();
+        crate::htdocs_links::make_junction(&htdocs.join("shoplink"), &shop).unwrap();
+        crate::htdocs_links::make_junction(&htdocs.join("projects"), &projects).unwrap();
+
+        let mut restricted = site("shop.test", false);
+        restricted.folder = shop.clone();
+        restricted.local_only = true;
+        let ports = Ports {
+            http: 80,
+            https: None,
+        };
+        let text = sites_conf(&[restricted.clone()], &ports, None, &htdocs, false).unwrap();
+        // The vhost's own rule plus one for each route through htdocs; the
+        // plain folder isn't a route.
+        assert_eq!(text.matches("Require local").count(), 3, "{text}");
+        assert!(
+            text.contains("/htdocs/shoplink\">\n    Require local\n</Directory>"),
+            "{text}"
+        );
+        assert!(
+            text.contains("/htdocs/projects/shop\">\n    Require local\n</Directory>"),
+            "{text}"
+        );
+        assert!(!text.contains("/htdocs/plain"), "{text}");
+
+        // An open site gets none.
+        restricted.local_only = false;
+        let open = sites_conf(&[restricted], &ports, None, &htdocs, false).unwrap();
+        assert_eq!(open.matches("Require local").count(), 0, "{open}");
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     /// Every virtual host marks its answers, so the served check can tell
     /// them from another host's.
     #[test]
     fn each_virtual_host_marks_its_responses_with_its_name() {
-        let ports = Ports { http: 80, https: Some(443) };
-        let cert = CertFiles { crt: "cert.pem".into(), key: "key.pem".into() };
-        let text = sites_conf(&[site("shop.test", true)], &ports, Some(&cert), Path::new(r"D:\xampp\htdocs"), false)
-            .unwrap();
+        let ports = Ports {
+            http: 80,
+            https: Some(443),
+        };
+        let cert = CertFiles {
+            crt: "cert.pem".into(),
+            key: "key.pem".into(),
+        };
+        let text = sites_conf(
+            &[site("shop.test", true)],
+            &ports,
+            Some(&cert),
+            Path::new(r"D:\xampp\htdocs"),
+            false,
+        )
+        .unwrap();
         let marker = "<IfModule headers_module>\n        Header always set X-Xampp-Toolbox-Site \"shop.test\"\n    </IfModule>";
         assert_eq!(text.matches(marker).count(), 2, "{text}");
     }
@@ -398,19 +535,25 @@ mod tests {
     /// doesn't stop the config from being written again.
     #[test]
     fn a_saved_prefix_that_now_hides_a_folder_doesnt_block_writing_the_config() {
-        let base = std::env::temp_dir().join(format!("xt-sites-prefix-{:016x}", rand::random::<u64>()));
+        let base =
+            std::env::temp_dir().join(format!("xt-sites-prefix-{:016x}", rand::random::<u64>()));
         let mut saved = site("a.test", false);
         saved.folder = base.join("a");
         saved.path_prefixes = vec!["/dashboard/".into()];
         std::fs::create_dir_all(saved.folder.join("dashboard")).unwrap();
-        let ports = Ports { http: 80, https: None };
+        let ports = Ports {
+            http: 80,
+            https: None,
+        };
         let text = sites_conf(&[saved.clone()], &ports, None, &base.join("htdocs"), false).unwrap();
         assert!(text.contains("Alias \"/dashboard/\""), "{text}");
         assert_eq!(
             super::super::paths::overlapping_prefixes(&["/dashboard/".into()], &saved.folder),
             vec!["/dashboard/".to_string()]
         );
-        assert!(super::super::paths::validate_prefixes(&saved.path_prefixes, &saved.folder).is_err());
+        assert!(
+            super::super::paths::validate_prefixes(&saved.path_prefixes, &saved.folder).is_err()
+        );
         let _ = std::fs::remove_dir_all(&base);
     }
 

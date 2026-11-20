@@ -5,10 +5,78 @@ use crate::production_endpoints::{
     is_endpoint_free, is_endpoint_in_use, parse_apache_listen_endpoints, parse_mariadb_endpoint,
 };
 
-/// Returns true if nothing is accepting TCP connections on 127.0.0.1 for this port.
+/// Returns true if 127.0.0.1:`port` can be bound right now. Quick, so it
+/// suits polling for a server this tool just started; it misses a listener
+/// on `0.0.0.0`, `[::]` or `[::1]`, so before starting a server use
+/// [`port_holder`] (or [`assert_ports_free`]) instead.
 pub fn is_port_free(port: u16) -> bool {
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     TcpListener::bind(addr).is_ok()
+}
+
+/// What holds TCP `port`: `None` only when nothing listens on it on any
+/// address (IPv4 or IPv6, loopback or not). Otherwise a description that
+/// names the program(s) listening (PID and program name when Windows gives
+/// it). A listing that fails counts as in use, so a server is never started
+/// on a port that couldn't be checked.
+pub fn port_holder(port: u16) -> Option<String> {
+    port_holder_from(port, crate::owned_process::listening_pids(port), is_port_free(port))
+}
+
+fn port_holder_from(
+    port: u16,
+    listing: std::io::Result<Vec<u32>>,
+    loopback_bindable: bool,
+) -> Option<String> {
+    match listing {
+        Ok(pids) if pids.is_empty() => (!loopback_bindable).then(|| {
+            format!(
+                "a program Windows doesn't list (127.0.0.1:{port} can't be bound); check with \
+                 `netstat -ano | findstr :{port}`"
+            )
+        }),
+        Ok(pids) => Some(
+            pids.iter()
+                .map(|pid| describe_pid(*pid))
+                .collect::<Vec<_>>()
+                .join(", "),
+        ),
+        Err(e) => Some(format!(
+            "an unknown program: the list of listening programs couldn't be read ({e}), so the port \
+             is treated as in use; check with `netstat -ano | findstr :{port}`"
+        )),
+    }
+}
+
+/// `PID 1234 (node.exe)`, or `PID 1234` when the name can't be read.
+pub(crate) fn describe_pid(pid: u32) -> String {
+    let name = crate::owned_process::executable_path_for_pid(pid)
+        .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+        .or_else(|| image_name_from_tasklist(pid));
+    match name {
+        Some(name) => format!("PID {pid} ({name})"),
+        None => format!("PID {pid}"),
+    }
+}
+
+/// The image name `tasklist` reports, for a process this one can't open
+/// (an elevated or system process such as PID 4, Windows' HTTP service).
+fn image_name_from_tasklist(pid: u32) -> Option<String> {
+    let out = crate::platform::output_with_timeout(
+        crate::platform::command("tasklist.exe").args([
+            "/FI",
+            &format!("PID eq {pid}"),
+            "/FO",
+            "CSV",
+            "/NH",
+        ]),
+        crate::platform::PROBE_TIMEOUT,
+    )
+    .ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let line = text.lines().find(|l| l.starts_with('"'))?;
+    let name = line.trim_start_matches('"').split('"').next()?.trim();
+    (!name.is_empty()).then(|| name.to_string())
 }
 
 pub fn is_production_mariadb_listening(production_root: &Path) -> bool {
@@ -33,11 +101,55 @@ pub fn is_production_apache_listening(production_root: &Path) -> bool {
         .any(is_endpoint_in_use)
 }
 
+/// Refuses when anything listens on one of `ports`, on any address (see
+/// [`port_holder`]), naming what holds it.
 pub fn assert_ports_free(ports: &[u16]) -> Result<(), String> {
     for port in ports {
-        if !is_port_free(*port) {
-            return Err(format!("port {} is already in use on 127.0.0.1", port));
+        if let Some(holder) = port_holder(*port) {
+            return Err(port_in_use_message(*port, &holder));
         }
     }
     Ok(())
+}
+
+/// "port N is already in use by …; stop it, then try again".
+pub fn port_in_use_message(port: u16, holder: &str) -> String {
+    format!("port {port} is already in use by {holder}; stop that program (or free the port), then try again")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_listener_on_any_address_holds_the_port_and_is_named() {
+        // `[::]` alone: a 127.0.0.1 bind would still succeed on it.
+        let Ok(listener) = TcpListener::bind("[::]:0") else {
+            return; // No IPv6 on this machine.
+        };
+        let port = listener.local_addr().unwrap().port();
+        let holder = port_holder(port).expect("a listener on [::] holds the port");
+        assert!(
+            holder.contains(&format!("PID {}", std::process::id())),
+            "{holder}"
+        );
+        let exe = std::env::current_exe().unwrap();
+        let name = exe.file_name().unwrap().to_string_lossy().to_string();
+        assert!(holder.contains(&name), "{holder}");
+        let refused = assert_ports_free(&[port]).unwrap_err();
+        assert!(refused.contains(&format!("port {port}")) && refused.contains(&name), "{refused}");
+        drop(listener);
+        assert_eq!(port_holder(port), None);
+    }
+
+    #[test]
+    fn a_listing_that_fails_counts_as_in_use() {
+        let failed = port_holder_from(8080, Err(std::io::Error::other("timed out")), true)
+            .expect("fail closed");
+        assert!(failed.contains("couldn't be read") && failed.contains("timed out"), "{failed}");
+        assert_eq!(port_holder_from(8080, Ok(vec![]), true), None);
+        assert!(port_holder_from(8080, Ok(vec![]), false).is_some());
+        let named = port_holder_from(8080, Ok(vec![std::process::id()]), true).unwrap();
+        assert!(named.starts_with(&format!("PID {}", std::process::id())), "{named}");
+    }
 }
