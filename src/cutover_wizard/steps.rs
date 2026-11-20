@@ -2031,6 +2031,15 @@ fn run_cold_db_snapshot(
         &session.production_root,
     )?;
     std::fs::create_dir_all(&dest)?;
+    // The data files hold every account's password hash: keep the copy as
+    // private as a backup (see `backup::new_backup_dir`). Promote copies it
+    // back with /COPY:DAT, so production's own permissions apply there.
+    crate::safety_io::restrict_dir_to_owner_and_admins(&dest).map_err(|e| {
+        MigrateError::GateBlocked(format!(
+            "couldn't make {} private ({e}); nothing was copied",
+            dest.display()
+        ))
+    })?;
     let log = session
         .work_root
         .join("cutover-wizard")

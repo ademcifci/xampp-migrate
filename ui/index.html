@@ -7,7 +7,6 @@
     <link rel="stylesheet" href="/src/styles.css" />
   </head>
   <body>
-    <h1 class="visually-hidden" id="app-title">XAMPP Toolbox</h1>
     <a class="skip-link" id="skip-link" href="#mode-main">Skip to main content</a>
 
     <p id="elevated-relaunch-notice" class="callout warning-notice" role="status" hidden>
@@ -20,7 +19,7 @@
     <div class="app narrow-app" id="mode-app">
       <header class="app-header">
         <div class="brand">
-          <p class="brand-title">XAMPP Toolbox</p>
+          <h1 class="brand-title">XAMPP Toolbox</h1>
           <p class="subtitle">Upgrade XAMPP without putting your current install at risk.</p>
         </div>
       </header>
@@ -99,7 +98,7 @@
 
     <div class="app narrow-app" id="parts-app" hidden>
       <header class="app-header">
-        <div class="brand"><p class="brand-title">XAMPP Toolbox</p><p class="subtitle">Update part of XAMPP</p></div>
+        <div class="brand"><h1 class="brand-title">XAMPP Toolbox</h1><p class="subtitle">Update part of XAMPP</p></div>
         <button type="button" id="parts-back" class="secondary">Back</button>
       </header>
       <main id="parts-main" class="mode-main">
@@ -130,7 +129,7 @@
 
     <div class="app narrow-app" id="mariadb-app" hidden>
       <header class="app-header">
-        <div class="brand"><p class="brand-title">XAMPP Toolbox</p><p class="subtitle">Update MariaDB</p></div>
+        <div class="brand"><h1 class="brand-title">XAMPP Toolbox</h1><p class="subtitle">Update MariaDB</p></div>
         <button type="button" id="mariadb-change-mode" class="secondary">Change mode</button>
       </header>
       <main id="mariadb-main" class="auto-main">
@@ -314,7 +313,7 @@
 
     <div class="app narrow-app" id="phpmyadmin-app" hidden>
       <header class="app-header">
-        <div class="brand"><p class="brand-title">XAMPP Toolbox</p><p class="subtitle">Update phpMyAdmin</p></div>
+        <div class="brand"><h1 class="brand-title">XAMPP Toolbox</h1><p class="subtitle">Update phpMyAdmin</p></div>
         <button type="button" id="phpmyadmin-change-mode" class="secondary">Change mode</button>
       </header>
       <main id="phpmyadmin-main" class="auto-main">
@@ -458,7 +457,7 @@
     <div class="app narrow-app" id="recovery-app" hidden>
       <header class="app-header">
         <div class="brand">
-          <p class="brand-title">XAMPP Toolbox</p>
+          <h1 class="brand-title">XAMPP Toolbox</h1>
           <p class="subtitle">Get data back after a rollback</p>
         </div>
         <div class="header-meta">
@@ -562,7 +561,7 @@
     <div class="app narrow-app" id="sites-app" hidden>
       <header class="app-header">
         <div class="brand">
-          <p class="brand-title">XAMPP Toolbox</p>
+          <h1 class="brand-title">XAMPP Toolbox</h1>
           <p class="subtitle">Local domains</p>
         </div>
         <div class="header-meta">
@@ -728,7 +727,7 @@
     <div class="app narrow-app" id="https-app" hidden>
       <header class="app-header">
         <div class="brand">
-          <p class="brand-title">XAMPP Toolbox</p>
+          <h1 class="brand-title">XAMPP Toolbox</h1>
           <p class="subtitle">Local HTTPS</p>
         </div>
         <div class="header-meta">
@@ -915,7 +914,7 @@
     <div class="app narrow-app" id="php-app" hidden>
       <header class="app-header">
         <div class="brand">
-          <p class="brand-title">XAMPP Toolbox</p>
+          <h1 class="brand-title">XAMPP Toolbox</h1>
           <p class="subtitle">Update PHP only</p>
         </div>
         <div class="header-meta">
@@ -1167,7 +1166,7 @@
     <div class="app narrow-app" id="auto-app" hidden>
       <header class="app-header">
         <div class="brand">
-          <p class="brand-title">XAMPP Toolbox</p>
+          <h1 class="brand-title">XAMPP Toolbox</h1>
           <p class="subtitle">Automatic upgrade</p>
         </div>
         <div class="header-meta">
@@ -1226,7 +1225,8 @@
               <label for="ap-work-root">Work folder <span class="req">(required)</span></label>
               <p id="ap-work-root-hint" class="field-hint">
                 Backups, the downloaded version, and the test copy go here. It needs plenty of free
-                space and must be outside the XAMPP folder.
+                space and must be outside the XAMPP folder. Nothing in it is deleted automatically;
+                each backup is a few gigabytes. Use an NTFS drive if other people sign in to this computer.
               </p>
               <div class="path-row">
                 <input id="ap-work-root" type="text" spellcheck="false" autocomplete="off" required
@@ -1655,7 +1655,7 @@
     <div class="app narrow-app" id="settings-app" hidden>
       <header class="app-header">
         <div class="brand">
-          <p class="brand-title">XAMPP Toolbox</p>
+          <h1 class="brand-title">XAMPP Toolbox</h1>
           <p class="subtitle">All migration/cutover settings, in one place.</p>
         </div>
         <div class="header-meta">
@@ -1849,7 +1849,7 @@
     <div class="app narrow-app" id="wizard-steps-app" hidden>
       <header class="app-header">
         <div class="brand">
-          <p class="brand-title">XAMPP Toolbox</p>
+          <h1 class="brand-title">XAMPP Toolbox</h1>
           <p class="subtitle">Force one cutover-wizard step to run, regardless of the session's current step.</p>
         </div>
         <div class="header-meta">
@@ -1961,7 +1961,7 @@
     <div class="app guide-app" id="advanced-app" hidden>
       <header class="app-header">
         <div class="brand">
-          <p class="brand-title">XAMPP Toolbox</p>
+          <h1 class="brand-title">XAMPP Toolbox</h1>
           <p class="subtitle">Follow the steps below — production stays safe until you explicitly enable cutover.</p>
         </div>
         <div class="header-meta">
@@ -1989,7 +1989,7 @@
           <section class="step-panel" data-guide-step="setup">
               <div class="field">
                 <label for="work-root">Work root</label>
-                <p id="work-root-hint" class="field-hint">Backups, reports, the downloaded version and the test copy go here. It must be outside the XAMPP folder.</p>
+                <p id="work-root-hint" class="field-hint">Backups, reports, the downloaded version and the test copy go here. It must be outside the XAMPP folder. Nothing in it is deleted automatically; each backup is a few gigabytes. Use an NTFS drive if other people sign in to this computer.</p>
                 <div class="path-row">
                   <input id="work-root" type="text" spellcheck="false" autocomplete="off" aria-describedby="work-root-hint" />
                   <button type="button" class="browse secondary" data-target="work-root" aria-label="Browse for the work root folder">Browse…</button>

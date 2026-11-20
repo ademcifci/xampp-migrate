@@ -110,13 +110,50 @@ Adding or removing a local domain reads the system **hosts** file as UTF-8 or UT
 
 When the app edits `hosts`, `httpd.conf`, `php.ini`, `my.ini` and similar files, it writes a complete new file next to the old one and renames it into place, so a crash can never leave a half-written config. The new file takes the **permissions its folder passes down** and is owned by the account that ran the app (usually Administrators, because the app runs elevated). It does not keep the old file's own access list, owner, or hidden/system attributes. On stock XAMPP and a stock `hosts` file that changes nothing, because they inherit. If you have locked one of these files to a particular account, re-apply that after the app edits it. A read-only file is refused before anything is changed.
 
+## Who can read your backups
+
+A backup holds everything needed to rebuild your sites, and so everything an intruder would want:
+- every database as SQL, including the `mysql` system database with its users' password hashes
+- every `wp-config.php` and its database password
+- the Local HTTPS private key (`apache\conf\ssl.key\server.key`)
+
+The Cold DB snapshot (`mysql-data-recovery`) holds the same data as raw files.
+
+From 2.0.16, each new backup folder under `backups\`, and the `mysql-data-recovery` folder, can be opened only by SYSTEM, Administrators and the account that made it. Everything copied into them inherits that.
+- **Why it matters:** with the default work folder (`%LOCALAPPDATA%\xampp-toolbox-work`) your backups were already private. A work folder you choose elsewhere, such as `D:\xampp-toolbox-work`, takes its drive's permissions, and a drive root usually lets every account on the computer read what's in it.
+- **Drives without permissions:** a FAT32 or exFAT drive (many USB disks) has no permissions to set, so any account can read a backup there. Use an NTFS drive for the work folder if other people sign in to this computer.
+- **Backups from 2.0.15 or earlier** keep the permissions they were made with. To make one private, run this in a terminal, with the backup folder's path:
+
+  ```
+  icacls "D:\xampp-toolbox-work\backups\20261121-101500-000000" /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "%USERNAME%:(OI)(CI)F"
+  ```
+
+  In PowerShell, write `"${env:USERNAME}:(OI)(CI)F"` for the last part instead. Run it on the backup folder itself; the files inside follow it.
+
+## Freeing space in the work folder
+
+Nothing in the work folder is deleted automatically. Every backup is a full copy of your XAMPP folder (apart from `mysql\data`) plus an SQL export of every database. That's usually a few gigabytes, and a new one is made by:
+- each full upgrade
+- each MariaDB update (it needs a complete SQL backup less than an hour old)
+- each **Back up** you run yourself
+
+When the drive runs short, the next backup refuses to start and says how much space it needs. To free space safely, first finish what's open: no PHP, MariaDB or phpMyAdmin update should be waiting to be finalized or rolled back (its page shows **Finalize** and **Roll back** while it is), and no full upgrade should be unfinished. Then:
+
+- **Keep** the backup that `latest-backup.json` in the work folder names (its `path`). The full upgrade's Assembly preview and Promote use that one, and they refuse if it's gone.
+- **Keep** the newest backup taken before a MariaDB update you finalized with **Delete the kept MariaDB folder** ticked: it's now the only copy of the old server's users and grants.
+- **Delete** older folders under `backups\` once you're sure you won't restore from them. Each has a `HOW-TO-RESTORE.txt` if you want to check what's in it first.
+- **Delete** `mysql-data-recovery` once a full upgrade is finalized. It is the Cold DB snapshot, and the next full upgrade takes a new one.
+- **Delete** a staged copy of a new XAMPP version (under `staged\`) if you no longer plan to install it.
+
+Delete with Explorer or a terminal while XAMPP Toolbox is closed.
+
 ## Before you uninstall the app
 
 The installer removes the app, not what it set up. Do these first, inside the app:
 
 1. Remove every local domain, then Local HTTPS. Removing the last domain takes the app's block out of `hosts` and removes the Apache include and the site config file. Removing Local HTTPS puts the config lines back, restarts Apache, removes the local authority from Windows and deletes the certificate files.
 2. Uninstall XAMPP Toolbox from Installed apps.
-3. Delete the work folder (`%LOCALAPPDATA%\xampp-toolbox-work`, or the one you chose) once you no longer need its backups. It can be many gigabytes and is never removed automatically.
+3. Delete the work folder (`%LOCALAPPDATA%\xampp-toolbox-work`, or the one you chose) once you no longer need its backups. It can be many gigabytes and is never removed automatically. To keep some backups and free the rest, see [Freeing space in the work folder](#freeing-space-in-the-work-folder).
 
 If you uninstall first, nothing breaks: the authority's private key was never written to disk and it is limited to your chosen names, so a leftover entry cannot sign anything, and it expires with the certificate (397 days). Remove stray lines from `hosts` by hand, between the `# xampp-toolbox local domains` marker lines.
 

@@ -74,6 +74,8 @@ These aren't code-signed, and antivirus products may flag them: ESET's machine-l
 | Tauri shell + IPC | `src-tauri/` |
 | Migration engine | `src/` (`xampp-toolbox` library) + CLI `xampp-toolbox.exe` |
 
+The work folder is never emptied automatically, and both of its fields (Automatic mode and Settings) say so. From 2.0.16 each backup folder and the Cold DB snapshot can be opened only by SYSTEM, Administrators and the account that made them. What to keep and what to delete when space runs short is in [OPERATOR.md § Freeing space in the work folder](OPERATOR.md#freeing-space-in-the-work-folder).
+
 Settings persist to `{work-root}/xampp-toolbox-ui-settings.json` (MariaDB password is **not** saved). Backup DB filters, skip-file-copy, stage ZIP path, skip-backup-check, service names, promote/htdocs reconcile limits, full cold DB snapshot inventory, and allow-remote health URLs are saved with **Save settings**, and also before an Advanced action if you've edited the form. From 2.0.12, a form nobody has edited isn't saved back. Opening Advanced or Run-a-step reloads the form from the saved settings, so folders the automatic upgrade saved aren't undone by an older copy of the form. Matching `XAMPP_TOOLBOX_*` environment variables override saved values when set at launch. All of the same fields are also reachable from the **Settings** mode card (see above).
 
 IPC commands (Rust → UI):

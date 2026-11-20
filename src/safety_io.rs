@@ -220,6 +220,68 @@ pub fn atomic_write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
 /// Administrators and the current account only (inheritance removed).
 #[cfg(windows)]
 pub fn restrict_to_owner_and_admins(path: &Path) -> io::Result<()> {
+    restrict_with_inheritance(path, "")
+}
+
+/// [`restrict_to_owner_and_admins`] for a folder: the same three entries,
+/// inherited by everything created or copied into it afterwards (robocopy
+/// `/COPY:DAT` included), and applied to anything already inside. Call it
+/// on a new, empty folder, before secrets are copied in.
+///
+/// On a drive without permissions at all (FAT32, exFAT: a USB disk chosen as
+/// the work folder) there is nothing to set, so it does nothing rather than
+/// refuse; any account can read such a drive whatever this does.
+#[cfg(windows)]
+pub fn restrict_dir_to_owner_and_admins(path: &Path) -> io::Result<()> {
+    if volume_keeps_acls(path) == Some(false) {
+        return Ok(());
+    }
+    restrict_with_inheritance(path, "OICI")
+}
+
+/// Whether the volume holding `path` stores file permissions; `None` if
+/// that can't be read (the caller then tries, and reports a failure).
+#[cfg(windows)]
+fn volume_keeps_acls(path: &Path) -> Option<bool> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{GetVolumeInformationW, GetVolumePathNameW};
+    // winnt.h; its windows-sys module (`System_SystemServices`) isn't enabled.
+    const FILE_PERSISTENT_ACLS: u32 = 0x0000_0008;
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let mut volume = vec![0u16; 1024];
+    let mut flags = 0u32;
+    // SAFETY: NUL-terminated input; the output buffer's length is passed,
+    // and every other out-pointer is either null (not wanted) or `flags`.
+    unsafe {
+        if GetVolumePathNameW(wide.as_ptr(), volume.as_mut_ptr(), volume.len() as u32) == 0 {
+            return None;
+        }
+        if GetVolumeInformationW(
+            volume.as_ptr(),
+            std::ptr::null_mut(),
+            0,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut flags,
+            std::ptr::null_mut(),
+            0,
+        ) == 0
+        {
+            return None;
+        }
+    }
+    Some(flags & FILE_PERSISTENT_ACLS != 0)
+}
+
+#[cfg(not(windows))]
+pub fn restrict_dir_to_owner_and_admins(path: &Path) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))
+}
+
+/// `ace_flags` is SDDL: empty for a file, `OICI` for a folder's children.
+#[cfg(windows)]
+fn restrict_with_inheritance(path: &Path, ace_flags: &str) -> io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Foundation::{CloseHandle, LocalFree, HANDLE};
     use windows_sys::Win32::Security::Authorization::{
@@ -265,7 +327,8 @@ pub fn restrict_to_owner_and_admins(path: &Path) -> io::Result<()> {
         LocalFree(text.cast());
         sid
     };
-    let sddl: Vec<u16> = format!("D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;{user_sid})")
+    let f = ace_flags;
+    let sddl: Vec<u16> = format!("D:P(A;{f};FA;;;SY)(A;{f};FA;;;BA)(A;{f};FA;;;{user_sid})")
         .encode_utf16()
         .chain([0])
         .collect();
@@ -556,6 +619,66 @@ pub(crate) mod tests {
     fn limited_text_reads_refuse_oversized_bodies() {
         assert_eq!(read_text_limited(&b"abc"[..], 3).unwrap(), "abc");
         assert!(read_text_limited(&b"abcd"[..], 3).is_err());
+    }
+
+    /// Gives the local Users group inheritable read access to `dir`, as a
+    /// drive root's default permissions do, and checks it took.
+    #[cfg(windows)]
+    pub(crate) fn grant_users_read(dir: &Path) {
+        let out = std::process::Command::new("icacls")
+            .arg(dir)
+            .args(["/grant", "*S-1-5-32-545:(OI)(CI)R"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "icacls: {out:?}");
+        let probe = dir.join(format!("probe-{:016x}", rand::random::<u64>()));
+        std::fs::write(&probe, b"x").unwrap();
+        assert!(
+            dacl_sddl(&probe).contains(";;;BU)"),
+            "the setup must let Users read: {}",
+            dacl_sddl(&probe)
+        );
+        std::fs::remove_file(probe).unwrap();
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn assert_private(path: &Path) {
+        let sddl = dacl_sddl(path);
+        for broad in [";;;AU)", ";;;BU)", ";;;WD)", ";;;IU)"] {
+            assert!(!sddl.contains(broad), "{broad} in {sddl} ({})", path.display());
+        }
+        assert!(sddl.contains(";;;SY)") && sddl.contains(";;;BA)"), "{sddl}");
+    }
+
+    /// Pass 16 L1: a private folder passes its permissions to what's created
+    /// in it later, and to what was already inside (a resumed backup).
+    #[cfg(windows)]
+    #[test]
+    fn a_private_folder_keeps_new_and_existing_contents_private() {
+        let base =
+            std::env::temp_dir().join(format!("xampp-private-dir-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir_all(&base).unwrap();
+        grant_users_read(&base);
+        let dir = base.join("backup");
+        std::fs::create_dir_all(dir.join("sql")).unwrap();
+        std::fs::write(dir.join("sql/early.sql"), b"before").unwrap();
+        restrict_dir_to_owner_and_admins(&dir).unwrap();
+        let sddl = dacl_sddl(&dir);
+        assert!(sddl.starts_with("D:P"), "inheritance from the drive removed: {sddl}");
+        assert_eq!(sddl.matches("(A;OICI;FA;;;").count(), 3, "{sddl}");
+        std::fs::create_dir_all(dir.join("files/deep")).unwrap();
+        std::fs::write(dir.join("files/deep/later.key"), b"after").unwrap();
+        for path in ["sql/early.sql", "files", "files/deep/later.key"] {
+            assert_private(&dir.join(path));
+        }
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_volume_of_a_temp_folder_is_known_to_keep_permissions() {
+        // The CI and build machines use NTFS for %TEMP%; FAT can't be made here.
+        assert_eq!(volume_keeps_acls(&std::env::temp_dir()), Some(true));
     }
 
     /// Audit 2026-11-06: server.key took the install folder's inherited

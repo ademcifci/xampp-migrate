@@ -71,13 +71,24 @@ fn begin_backup_session(opts: &BackupOptions) -> std::io::Result<BackupSession> 
     })
 }
 
-/// New timestamped folder under `work_root/backups/`.
+/// New timestamped folder under `work_root/backups/`, readable only by
+/// SYSTEM, Administrators and this account. A backup holds the HTTPS private
+/// key (written privately in the install), every database's SQL and
+/// `wp-config.php` passwords; without this the copies would take the work
+/// folder's permissions, which at a drive root let every account read them.
 pub fn new_backup_dir(work_root: &Path) -> std::io::Result<PathBuf> {
     let layout = WorkspaceLayout::new(work_root.to_path_buf());
     layout.ensure_dirs()?;
     let stamp = Utc::now().format("%Y%m%d-%H%M%S-%f");
     let backup_dir = layout.backups.join(stamp.to_string());
     std::fs::create_dir_all(&backup_dir)?;
+    if let Err(e) = crate::safety_io::restrict_dir_to_owner_and_admins(&backup_dir) {
+        let _ = std::fs::remove_dir(&backup_dir);
+        return Err(std::io::Error::other(format!(
+            "couldn't make the backup folder {} private ({e}); nothing was backed up",
+            backup_dir.display()
+        )));
+    }
     Ok(backup_dir)
 }
 
@@ -1423,5 +1434,38 @@ mod tests {
             "{:?}",
             manifest.notes
         );
+    }
+
+    /// Pass 16 L1: with the work folder at a drive root, robocopy's
+    /// `/COPY:DAT` copy of server.key took the root's "Users: Read".
+    #[cfg(windows)]
+    #[test]
+    fn what_robocopy_copies_into_a_new_backup_is_private() {
+        use crate::safety_io::tests::{assert_private, dacl_sddl, grant_users_read};
+        let base =
+            std::env::temp_dir().join(format!("xampp-backup-acl-{:016x}", rand::random::<u64>()));
+        let work = base.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        grant_users_read(&work);
+        let source = base.join("xampp");
+        let key_dir = source.join("apache/conf/ssl.key");
+        std::fs::create_dir_all(&key_dir).unwrap();
+        std::fs::write(key_dir.join("server.key"), b"fake key").unwrap();
+
+        let dir = new_backup_dir(&work).unwrap();
+        assert!(dacl_sddl(&dir).starts_with("D:P"), "{}", dacl_sddl(&dir));
+        let copy = crate::jobs::robocopy_mirror(
+            &source,
+            &dir.join("files"),
+            &base.join("robocopy.log"),
+        )
+        .unwrap();
+        crate::jobs::require_robocopy_integrity(&copy, "test copy").unwrap();
+        assert_private(&dir.join("files/apache/conf/ssl.key/server.key"));
+        assert!(
+            dacl_sddl(&work.join("backups")).contains(";;;BU)"),
+            "only the backup itself is restricted, not the work folder"
+        );
+        std::fs::remove_dir_all(base).unwrap();
     }
 }
