@@ -167,7 +167,7 @@ Every fix here changes code. Bump the version and rebuild with `scripts\build-gu
 
 ## Remediation status
 
-All five findings are fixed in source for **2.0.14**. The version is bumped in both Cargo manifests, both lockfile app entries, `package.json`, `package-lock.json` and `tauri.conf.json`. Not committed, and no release built yet: run `scripts\build-gui-release.ps1` before testing 2.0.14 on the VM.
+All five findings are fixed in source for **2.0.14**. The version is bumped in both Cargo manifests, both lockfile app entries, `package.json`, `package-lock.json` and `tauri.conf.json`. Committed and pushed as **`e6f8b59`**, then built through `scripts\build-gui-release.ps1` with its full gate (1,095 tests passed, 18 ignored; all UI smoke checks passed). `release-hashes.json` records that commit, `dirty: false` and `msi_payload_matches_exe: true`, and all five artifact hashes were recomputed and match.
 
 | ID | Status | Change |
 | --- | --- | --- |
