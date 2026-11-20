@@ -208,7 +208,7 @@ For the VM run, it's worth adding:
 
 ## Remediation status (after the audit)
 
-All seven findings are fixed, and the version is bumped to **2.0.9** in `Cargo.toml`, `src-tauri/Cargo.toml`, `tauri.conf.json`, `package.json`, `package-lock.json` and `Cargo.lock`. `THIRD-PARTY-NOTICES.txt` was regenerated and is unchanged. **Not committed, and 2.0.9 is not built yet.** `release\` still holds 2.0.8.
+All seven findings are fixed, and the version is bumped to **2.0.9** in `Cargo.toml`, `src-tauri/Cargo.toml`, `tauri.conf.json`, `package.json`, `package-lock.json` and `Cargo.lock`. `THIRD-PARTY-NOTICES.txt` was regenerated and is unchanged. The fixes are committed (`81f723f`), and 2.0.9 is built from that commit with `scripts\build-gui-release.ps1`. `release-hashes.json` records `dirty: false` and `"msi_payload_matches_exe": true`, and both portable exes are byte-identical to `target\release`.
 
 Verification, with a scratch `CARGO_TARGET_DIR` and nothing in `D:\xampp` touched:
 

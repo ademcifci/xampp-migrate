@@ -4,7 +4,7 @@ Short on purpose. The full log up to 2026-11-20 is in [docs/archive/NEXT-SESSION
 
 ## Where things stand (2026-11-20)
 
-- The source is at version **2.0.9**, with the [pass 9](docs/PRODUCTION-READINESS-AUDIT-2026-11-20-pass9.md) fixes (see its "Remediation status"). **2.0.9 isn't built yet:** build it with `scripts\build-gui-release.ps1` before the VM run. `release\` and `release-hashes.json` still hold 2.0.8 (commit `0952623`).
+- Version **2.0.9** is built (commit `81f723f`) with the [pass 9](docs/PRODUCTION-READINESS-AUDIT-2026-11-20-pass9.md) fixes (see its "Remediation status"). `release-hashes.json` matches the files in `release\` and records `"msi_payload_matches_exe": true`. It ships the MSI, the Inno Setup exe, the desktop exe, the CLI exe and `THIRD-PARTY-NOTICES.txt`. The 2.0.8 files moved to `release archive\`.
 - Pass 8's fixes are in 2.0.8, pass 7's in 2.0.7, and pass 6's in 2.0.6 (listed below). Any further code change needs a version bump and a rebuild with `scripts\build-gui-release.ps1` before the next test or publish.
 - Accepted and deferred items are in [docs/ACCEPTED-RISKS.md](docs/ACCEPTED-RISKS.md). Do not report them as findings.
 

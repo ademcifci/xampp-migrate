@@ -1,29 +1,29 @@
 {
-    "version":  "2.0.8",
-    "commit":  "0952623ed044a189f860a61d7ad13183385b7940",
+    "version":  "2.0.9",
+    "commit":  "81f723fca946c5ddad45645f15e1c01dbd6a68a4",
     "dirty":  false,
     "msi_payload_matches_exe":  true,
-    "generated_utc":  "2026-11-20T08:01:02.0201212Z",
+    "generated_utc":  "2026-11-20T08:51:22.2175075Z",
     "artifacts":  [
                       {
-                          "name":  "xampp-toolbox-gui-2.0.8.exe",
-                          "sha256":  "3195E20AB3D5AEEE0230A8CFE8AB3A2E9E59FDC6EDEA87397FE206AD18364C94",
-                          "size_bytes":  19500032
+                          "name":  "xampp-toolbox-gui-2.0.9.exe",
+                          "sha256":  "E0B776944BB0888E34E5CD11D6B0F47815CC0A673AB3F5CF8BE220E1C727A09A",
+                          "size_bytes":  19510272
                       },
                       {
-                          "name":  "XAMPP Toolbox_2.0.8_x64_en-US.msi",
-                          "sha256":  "99363631173ABAF461C1D6DDFBEB729EE0AE32147AD6C9B37EFC05E7CC5EA662",
-                          "size_bytes":  7446528
+                          "name":  "XAMPP Toolbox_2.0.9_x64_en-US.msi",
+                          "sha256":  "277C913D7A8C36D977BC28859F88E4CEC1531DCA9DC437E7A84B4F4D733D950F",
+                          "size_bytes":  7454720
                       },
                       {
-                          "name":  "xampp-toolbox-2.0.8.exe",
-                          "sha256":  "0E9258FF2177CD4FBB8D589B3F764D9778B9ACDAE0B941F3F3D9F952931BE419",
-                          "size_bytes":  9860096
+                          "name":  "xampp-toolbox-2.0.9.exe",
+                          "sha256":  "A73F6C4ED324A3C325B2EA734342C29667E3CAE6FEAFB93AC0A12EF360CE778D",
+                          "size_bytes":  9867264
                       },
                       {
-                          "name":  "XAMPP-Toolbox-2.0.8-x64-setup.exe",
-                          "sha256":  "1EF785571B67FE09DB639430E6C34DA8B2759FE699A1D2DE3D1C7D1CFFDA70D0",
-                          "size_bytes":  9272882
+                          "name":  "XAMPP-Toolbox-2.0.9-x64-setup.exe",
+                          "sha256":  "C1CE3B795FB0C475E495BFBD3A187237282FECECDB92A0AF874E893A59E2093C",
+                          "size_bytes":  9282731
                       },
                       {
                           "name":  "THIRD-PARTY-NOTICES.txt",
