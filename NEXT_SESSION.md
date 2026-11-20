@@ -2,7 +2,7 @@
 
 Short on purpose. The full log up to 2026-11-20 is in [docs/archive/NEXT-SESSION-HISTORY-2026-11-20.md](docs/archive/NEXT-SESSION-HISTORY-2026-11-20.md). Current documents are listed in [docs/README.md](docs/README.md).
 
-## Pass 17 fixed (2.0.17, not built yet)
+## Pass 17 and 18 built (2.0.17)
 
 All three [pass 17](docs/PRODUCTION-READINESS-AUDIT-2026-11-21-pass17.md#remediation-status) findings are fixed in source, all LOW, and the version is **2.0.17** in every manifest and lockfile entry:
 - **L1:** the tablespace-clash repair asks the server to decode accented table names (`caf@0p` is `café`) instead of leaving them to be repaired by hand.
@@ -13,7 +13,17 @@ All three [pass 17](docs/PRODUCTION-READINESS-AUDIT-2026-11-21-pass17.md#remedia
 - **M1:** tablespace recovery decides each table name once (recorded in the journal at repair time) and treats a failed server decode as "can't tell", so a one-off lookup failure can't let it re-import over a good table.
 - **L1:** the storage-repair backup, the rehearsal copy, the tablespace-repair copies and `isolated-mariadb` are private when created (`safety_io::create_private_dir`); OPERATOR.md lists them.
 
-Third-party notices are current. **Next:** commit, then build 2.0.17 with `scripts\build-gui-release.ps1` and use that MSI for the VM run. `release\` should then hold exactly the five recorded files.
+Third-party notices are current.
+
+The source was committed as **`d00f594`** (not pushed yet), then built with `scripts\build-gui-release.ps1` and its full gate:
+- `release-hashes.json` records that commit, `dirty: false` and `msi_payload_matches_exe: true`.
+- All five artifact hashes and sizes were recomputed and match.
+- The desktop and CLI executables match `target\release`, and the shipped notices match the committed file.
+- Gate: **1,002 library tests passed** (plus the integration suites, all passing); clippy, UI build, notices, audits (0 vulnerabilities, 7 allowed warnings), the packaging regressions and all UI smoke checks passed.
+- The new unrecorded-file warning flagged the 2.0.16 artifacts; they moved to `release archive`, so `release\` holds exactly the five recorded files.
+- Build log: sibling scratch folder `xampp-migrate-scratch/release-2.0.17.log`.
+
+Use the 2.0.17 MSI for the VM run.
 
 VM check added by pass 17: make a table named `café` in a test database, give it a tablespace clash, and open the tablespace repair. It should show `<db>.café` with **Reimport** and finish with CHECK TABLE OK.
 
@@ -36,7 +46,7 @@ The source was committed and pushed as **`2f84870`**, then built with `scripts\b
 - The 2.0.15 artifacts moved to `release archive`.
 - Build log: sibling scratch folder `xampp-migrate-scratch/release-2.0.16.log`.
 
-Pass 17 supersedes this build: use the 2.0.17 MSI once it's built.
+Superseded by 2.0.17; its artifacts are in `release archive`.
 
 VM check added by pass 16: put the work folder at a drive root (e.g. `D:\xampp-toolbox-work`) on an install with Local HTTPS set up, back up, and run `icacls` on the backup's `files\apache\conf\ssl.key\server.key`. It should list only SYSTEM, Administrators and your account. Then open the backup with **Open backup folder** and check Explorer opens it without asking for permission.
 
@@ -77,7 +87,8 @@ All four temporary worktrees were removed after verifying their patch backups. O
 
 ## Where things stand (2026-11-21)
 
-- Version **2.0.16** is built from commit **`2f84870`** with all [pass 16](docs/PRODUCTION-READINESS-AUDIT-2026-11-21-pass16.md) fixes. `release-hashes.json` matches the files in `release`, records `dirty: false` and `msi_payload_matches_exe: true`. VM qualification is still open.
+- Version **2.0.17** is built from commit **`d00f594`** with all [pass 17](docs/PRODUCTION-READINESS-AUDIT-2026-11-21-pass17.md) and [pass 18](docs/PRODUCTION-READINESS-AUDIT-2026-11-21-pass18.md) fixes. `release-hashes.json` matches the files in `release`, records `dirty: false` and `msi_payload_matches_exe: true`. VM qualification is still open.
+- Version **2.0.16** (commit `2f84870`) contains the [pass 16](docs/PRODUCTION-READINESS-AUDIT-2026-11-21-pass16.md) fixes. Its artifacts are in `release archive`; its hash record remains in git history (`79c3b78`).
 - Version **2.0.15** (commit `8d02489`) is built from commit **`8d02489`** with all [pass 15](docs/PRODUCTION-READINESS-AUDIT-2026-11-21-pass15.md) fixes. `release-hashes.json` matches the files in `release`, records `dirty: false` and `msi_payload_matches_exe: true`. It ships the MSI, Inno Setup exe, desktop exe, CLI exe and third-party notices. VM qualification is still open.
 - Version **2.0.14** (commit `e6f8b59`) contains the [pass 14](docs/PRODUCTION-READINESS-AUDIT-2026-11-20-pass14.md) fixes. Its artifacts are in `release archive`; its hash record remains in git history (`4439f91`).
 - Version **2.0.13** (commit `1f69aad`) contains the [pass 13](docs/PRODUCTION-READINESS-AUDIT-2026-11-20-pass13.md) fixes. Its artifacts are in `release archive`; its hash record remains in git history (`2725a29`).
@@ -90,7 +101,7 @@ All four temporary worktrees were removed after verifying their patch backups. O
 
 - **Release qualification on a disposable VM** (owner's task): see the checklist in [docs/PRODUCTION-LAUNCH-GATE.md](docs/PRODUCTION-LAUNCH-GATE.md). That includes scanning the Inno exe with Defender, and clicking through every screen of the built app with the dev tools console open (it now runs under a stricter CSP: `base-uri 'none'`, `form-action 'none'`).
 - **Replace `chrono`** in a later version: [docs/CHRONO_REPLACEMENT_PLAN.md](docs/CHRONO_REPLACEMENT_PLAN.md).
-- **Pass 7 to 14, 16 and 17 fixes need the VM run** (pass 15 adds none; the pass 16 and 17 checks are in their sections above). Use the 2.0.17 MSI once it's built (until then, `release` holds 2.0.16).
+- **Pass 7 to 14 and 16 to 18 fixes need the VM run** (pass 15 adds none; the pass 16 to 18 checks are in their sections above). Use the built 2.0.17 MSI in `release`.
   - Pass 14 (in 2.0.14):
     - **Proxy:** set `HTTP_PROXY` and `HTTPS_PROXY` for the account to an address that doesn't exist (`http://10.255.255.1:3128`), then run a PHP switch, a rehearsal and an Add local domain. Each should behave as it does without the variables. Then set a proxy only in Windows Settings: **Check online** for versions should go through it.
     - **MariaDB switch:** run a MariaDB switch with automatic rollback on and a large WordPress site; the progress line may show "checking again", and a page that loads on the second try must not roll back.
