@@ -5,7 +5,7 @@ Short on purpose. The full log up to 2026-11-20 is in [docs/archive/NEXT-SESSION
 ## Where things stand (2026-11-20)
 
 - Version 2.0.6 is built (commit `c647d53`), and `release-hashes.json` matches the files in `release\`. It ships the MSI, the Inno Setup exe (kept by the owner's decision; the MSI is still the primary installer), the desktop exe and the CLI exe.
-- The latest audit is [pass 6](docs/PRODUCTION-READINESS-AUDIT-2026-11-20-pass6.md). Its code changes (below) are **not built into any release yet**. Bump the version and rebuild with `scripts\build-gui-release.ps1` before the next test or publish.
+- The latest audit is [pass 6](docs/PRODUCTION-READINESS-AUDIT-2026-11-20-pass6.md). Its fixes are in 2.0.6 (listed below). Any further code change needs a version bump and a rebuild with `scripts\build-gui-release.ps1` before the next test or publish.
 - Accepted and deferred items are in [docs/ACCEPTED-RISKS.md](docs/ACCEPTED-RISKS.md). Do not report them as findings.
 
 ## Open
