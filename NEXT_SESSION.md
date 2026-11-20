@@ -4,8 +4,7 @@ Short on purpose. The full log up to 2026-11-20 is in [docs/archive/NEXT-SESSION
 
 ## Where things stand (2026-11-20)
 
-- **2.0.11** holds the [pass 11](docs/PRODUCTION-READINESS-AUDIT-2026-11-20-pass11.md) fixes (see its "Remediation status"): service state from the Windows API instead of translated `sc.exe` text, carried `htdocs` workspace links, and the larger `htdocs` limits. The version is bumped and `scripts\check.ps1 -IncludeUiSmoke` passes, but it is **not yet committed or built**. Commit, then build with `scripts\build-gui-release.ps1`, so `release-hashes.json` records the commit with `dirty: false`.
-- Version **2.0.10** is the latest build (commit `f202b68`), with the [pass 10](docs/PRODUCTION-READINESS-AUDIT-2026-11-20-pass10.md) fixes. `release-hashes.json` matches the files in `release\`, records `dirty: false` and `"msi_payload_matches_exe": true`. It ships the MSI, the Inno Setup exe, the desktop exe, the CLI exe and `THIRD-PARTY-NOTICES.txt`. The 2.0.9 files moved to `release archive\`.
+- Version **2.0.11** is built (commit `0836c38`) with the [pass 11](docs/PRODUCTION-READINESS-AUDIT-2026-11-20-pass11.md) fixes (see its "Remediation status"): service state from the Windows API instead of translated `sc.exe` text, carried `htdocs` workspace links, and the larger `htdocs` limits. `release-hashes.json` matches the files in `release\`, records `dirty: false` and `"msi_payload_matches_exe": true`. It ships the MSI, the Inno Setup exe, the desktop exe, the CLI exe and `THIRD-PARTY-NOTICES.txt`. The 2.0.10 files moved to `release archive\`.
 - Pass 10's fixes are in 2.0.10, pass 9's in 2.0.9, pass 8's in 2.0.8, pass 7's in 2.0.7, and pass 6's in 2.0.6 (listed below). Any further code change needs a version bump and a rebuild with `scripts\build-gui-release.ps1` before the next test or publish.
 - Accepted and deferred items are in [docs/ACCEPTED-RISKS.md](docs/ACCEPTED-RISKS.md). Do not report them as findings.
 
