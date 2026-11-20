@@ -317,18 +317,33 @@ pub fn replace_define_value(content: &str, name: &str, new_value: &str) -> Optio
     Some(out)
 }
 
+/// Whether the code defines `name` anywhere: a `define('NAME', …)` call
+/// wherever it sits (a one-line `if (!defined(…)) define(…);` counts), or a
+/// top-level `const NAME =`. Commented-out code, including `/* … */`
+/// blocks, doesn't count.
 pub fn has_define(source: &str, name: &str) -> bool {
-    // The `regex` crate does not support lookaround, so the "not a comment"
-    // check is done per-line in Rust instead of via a `(?!...)` lookahead.
-    let pattern = format!("(?i)^\\s*define\\s*\\(\\s*['\"]{name}['\"]");
-    let re = match Regex::new(&pattern) {
-        Ok(re) => re,
-        Err(_) => return false,
-    };
-    source.lines().any(|line| {
-        let t = line.trim_start();
-        !(t.starts_with("//") || t.starts_with('#') || t.starts_with("/*")) && re.is_match(line)
-    })
+    !define_value_sources(source, name).is_empty() || const_declared(source, name)
+}
+
+/// The value of every active `define('NAME', …)` call: `Some(text)` for a
+/// plain PHP string literal (escapes resolved, as `wp_define` reads it),
+/// `None` for anything this can't read exactly (an expression, a constant,
+/// `getenv()`, concatenation).
+pub fn define_literals(source: &str, name: &str) -> Vec<Option<String>> {
+    define_value_sources(source, name)
+        .iter()
+        .map(|raw| {
+            let (value, _, end) = php_string_literal(raw, 0)?;
+            raw[end + 1..].trim().is_empty().then_some(value)
+        })
+        .collect()
+}
+
+/// `const NAME = …;` outside comments, which defines the constant as
+/// `define()` does.
+pub fn const_declared(source: &str, name: &str) -> bool {
+    let pattern = format!("(?i)\\bconst\\s+{}\\s*=", regex::escape(name));
+    Regex::new(&pattern).is_ok_and(|re| re.is_match(&without_comments(source)))
 }
 
 /// Escapes a value for use inside a single-quoted MySQL string literal or

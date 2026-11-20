@@ -9,7 +9,32 @@ pub struct PathSuggestion {
     pub examples: Vec<String>,
 }
 
+/// For a new or edited site: valid, distinct, and not hiding a real file or
+/// folder in the site.
 pub fn validate_prefixes(prefixes: &[String], folder: &Path) -> Result<Vec<String>> {
+    let out = validate_prefix_syntax(prefixes)?;
+    if !overlapping_prefixes(&out, folder).is_empty() {
+        return Err(MigrateError::GateBlocked("A compatibility path overlaps an existing file or folder, or its location could not be checked. Choose another path to avoid hiding site content.".into()));
+    }
+    Ok(out)
+}
+
+/// The prefixes (normalised, as `validate_prefix_syntax` returns them)
+/// that a real file or folder in `folder` now sits at, or whose place
+/// can't be checked. A saved site's prefix can come to overlap when the
+/// site gains that folder later.
+pub fn overlapping_prefixes(normalized: &[String], folder: &Path) -> Vec<String> {
+    normalized
+        .iter()
+        .filter(|p| !matches!(folder.join(p.trim_matches('/')).try_exists(), Ok(false)))
+        .cloned()
+        .collect()
+}
+
+/// Valid and distinct, without looking at the site's files: used when the
+/// config is written again for sites already saved, so a folder one site
+/// gained later doesn't stop every other site from being changed.
+pub fn validate_prefix_syntax(prefixes: &[String]) -> Result<Vec<String>> {
     let invalid = |message: &str| MigrateError::GateBlocked(message.into());
     if prefixes.len() > 8 {
         return Err(invalid("Use at most eight compatibility paths."));
@@ -39,11 +64,6 @@ pub fn validate_prefixes(prefixes: &[String], folder: &Path) -> Result<Vec<Strin
             return Err(invalid(
                 "Compatibility paths must be distinct and must not contain one another.",
             ));
-        }
-        let existing = folder.join(parts.join("/"));
-        match existing.try_exists() {
-            Ok(false) => {},
-            _ => return Err(invalid("A compatibility path overlaps an existing file or folder, or its location could not be checked. Choose another path to avoid hiding site content.")),
         }
         out.push(normalized);
     }

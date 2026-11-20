@@ -82,6 +82,9 @@ pub struct PhpPrepareReport {
     /// behind on purpose.
     pub left_behind: Vec<String>,
     pub enabled_extensions: Vec<String>,
+    /// Enabled extension DLLs the official build lacks, copied from the
+    /// current `php\ext` (same release line only).
+    pub copied_extensions: Vec<String>,
     pub missing_extension_files: Vec<String>,
     pub cli: Option<inventory::PhpCli>,
     pub cli_error: Option<String>,
@@ -197,6 +200,22 @@ pub fn run_php_prepare(opts: PrepareOptions) -> Result<PhpPrepareReport> {
 
     let enabled = enabled_extensions(&production_ini);
     let ext_dir = prepared.join("ext");
+    // Extensions windows.php.net doesn't ship (Xdebug, sqlsrv, imagick,
+    // APCu, Redis…): within one release line (8.2.x to 8.2.y) the old DLL is
+    // built for the same API, so it's copied into the new build. The tests
+    // below then load it like every other extension. Across lines it isn't.
+    let same_line = match (
+        current.cli.as_ref().and_then(|c| PhpVersion::parse(&c.version)),
+        release.php_version(),
+    ) {
+        (Some(old), Some(new)) => super::extensions::versions_allow_old_ext_copy(&old, &new),
+        _ => false,
+    };
+    let copied_extensions = if same_line {
+        copy_missing_extensions(&enabled, &old_php.join("ext"), &ext_dir)?
+    } else {
+        Vec::new()
+    };
     let missing_extension_files: Vec<String> = enabled
         .iter()
         .map(|e| extension_file_name(e))
@@ -318,6 +337,7 @@ pub fn run_php_prepare(opts: PrepareOptions) -> Result<PhpPrepareReport> {
         carried_over,
         left_behind,
         enabled_extensions: enabled,
+        copied_extensions,
         missing_extension_files,
         cli,
         cli_error,
@@ -683,6 +703,26 @@ pub(crate) fn enabled_extensions(ini: &str) -> Vec<String> {
                 .filter(|v| !v.is_empty())
         })
         .collect()
+}
+
+/// Copies each enabled extension's DLL that `new_ext` lacks and `old_ext`
+/// has. Never replaces a file the new build ships. Returns the file names
+/// copied, sorted and without repeats.
+fn copy_missing_extensions(enabled: &[String], old_ext: &Path, new_ext: &Path) -> Result<Vec<String>> {
+    let mut copied = BTreeSet::new();
+    for file in enabled.iter().map(|e| extension_file_name(e)) {
+        let from = old_ext.join(&file);
+        let to = new_ext.join(&file);
+        if to.exists() || !from.is_file() {
+            continue;
+        }
+        std::fs::create_dir_all(new_ext)?;
+        std::fs::copy(&from, &to).map_err(|e| {
+            MigrateError::Other(format!("couldn't copy {} into the new PHP: {e}", from.display()))
+        })?;
+        copied.insert(file);
+    }
+    Ok(copied.into_iter().collect())
 }
 
 /// The DLL an `extension=` value names: `curl` → `php_curl.dll`,
@@ -1552,16 +1592,39 @@ fn findings(
     let mut add = |level, message: String| out.push(PhpFinding { level, message });
     let target = release.php_version();
 
-    if !r.missing_extension_files.is_empty() {
+    if !r.copied_extensions.is_empty() {
         add(
-            FindingLevel::Blocker,
+            FindingLevel::Info,
             format!(
-                "php.ini turns on extensions this PHP build doesn't include: {}. Get builds of them for PHP {} \
-                 (thread safe, x64), or turn them off in php.ini, then prepare again.",
-                r.missing_extension_files.join(", "),
-                release.version
+                "Copied from your current PHP, because the official build doesn't include them and PHP {} is \
+                 in the same release line: {}. The tests below loaded them with the new PHP.",
+                release.version,
+                r.copied_extensions.join(", ")
             ),
         );
+    }
+    if !r.missing_extension_files.is_empty() {
+        let message = if r.line_change {
+            format!(
+                "php.ini turns on extensions the official PHP {} build doesn't include, and your current \
+                 copies are built for another release line, so they can't be used: {}. To update: turn them \
+                 off in php.ini (put a ; in front of each line), prepare and switch, then download builds \
+                 made for PHP {} (thread safe, x64) from the extension's own site, put them in php\\ext and \
+                 turn them on again.",
+                release.version,
+                r.missing_extension_files.join(", "),
+                release.version
+            )
+        } else {
+            format!(
+                "php.ini turns on extensions that neither the official PHP {} build nor your current php\\ext \
+                 folder has: {}. Turn them off in php.ini (put a ; in front of each line), or put the missing \
+                 files in php\\ext, then prepare again.",
+                release.version,
+                r.missing_extension_files.join(", ")
+            )
+        };
+        add(FindingLevel::Blocker, message);
     }
     match (&r.cli, &r.cli_error) {
         (Some(cli), _) => {
@@ -1971,6 +2034,44 @@ session.save_path = "\xampp\tmp"
             Path::new(r"C:\work\new"),
         );
         assert!(!replaced);
+    }
+
+    /// Xdebug and sqlsrv aren't in the official zip: copied from the old
+    /// `ext`; one the new build ships is never replaced, and one neither
+    /// has stays missing.
+    #[test]
+    fn enabled_extensions_missing_from_the_new_build_are_copied_from_the_old_ext() {
+        let root = std::env::temp_dir().join(format!(
+            "xampp-toolbox-test-php-extcopy-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let old = root.join("old");
+        let new = root.join("new");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::create_dir_all(&new).unwrap();
+        std::fs::write(old.join("php_xdebug.dll"), b"old xdebug").unwrap();
+        std::fs::write(old.join("php_sqlsrv.dll"), b"old sqlsrv").unwrap();
+        std::fs::write(old.join("php_curl.dll"), b"old curl").unwrap();
+        std::fs::write(new.join("php_curl.dll"), b"new curl").unwrap();
+        let enabled: Vec<String> = [
+            r"C:\xampp\php\ext\php_xdebug.dll",
+            "sqlsrv",
+            "curl",
+            "redis",
+            "sqlsrv",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let copied = super::copy_missing_extensions(&enabled, &old, &new).unwrap();
+        assert_eq!(copied, vec!["php_sqlsrv.dll", "php_xdebug.dll"]);
+        assert_eq!(std::fs::read(new.join("php_xdebug.dll")).unwrap(), b"old xdebug");
+        assert_eq!(std::fs::read(new.join("php_curl.dll")).unwrap(), b"new curl");
+        assert!(!new.join("php_redis.dll").exists());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

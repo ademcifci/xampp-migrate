@@ -463,6 +463,29 @@ pub fn configure_site_db(
         .join(format!("ConfigureSiteDbUser-{stamp}"));
     std::fs::create_dir_all(&report_dir)?;
 
+    let new_pw = generate_password();
+    let new_user = &spec.mysql_user;
+    let db = &spec.database;
+
+    // The new wp-config.php is made and linted before any account exists,
+    // so a value this can't rewrite (DB_PASSWORD from getenv(), say)
+    // refuses with nothing created. The preview runs the same check.
+    let mut new_content = content.clone();
+    for (key, val) in [
+        ("DB_HOST", TEST_DB_HOST),
+        ("DB_USER", new_user.as_str()),
+        ("DB_PASSWORD", new_pw.as_str()),
+    ] {
+        new_content = replace_define_value(&new_content, key, val).ok_or_else(|| {
+            MigrateError::GateBlocked(format!(
+                "wp-config.php sets {key} in a way this can't rewrite (it must be a plain quoted value); \
+                 nothing was created or changed. Set it by hand, or make it a plain value and try again"
+            ))
+        })?;
+    }
+    let stage = staged_xampp_root(work_root, staged_version);
+    php_lint(&stage, &new_content)?;
+
     if !approve {
         let report = ConfigureDbReport {
             site: site.to_string(),
@@ -479,10 +502,6 @@ pub fn configure_site_db(
         )?;
         return Ok(report);
     }
-
-    let new_pw = generate_password();
-    let new_user = &spec.mysql_user;
-    let db = &spec.database;
 
     let account = mysql_account(new_user);
     crate::safety_io::atomic_write(&ownership_path, &serde_json::to_vec(&expected_owner)?)?;
@@ -534,21 +553,18 @@ pub fn configure_site_db(
         )));
     }
 
-    let mut new_content = content.clone();
-    for (key, val) in [
-        ("DB_HOST", TEST_DB_HOST),
-        ("DB_USER", new_user.as_str()),
-        ("DB_PASSWORD", new_pw.as_str()),
-    ] {
-        new_content = replace_define_value(&new_content, key, val)
-            .ok_or_else(|| MigrateError::Other(format!("replace {key} failed")))?;
-    }
-
-    let stage = staged_xampp_root(work_root, staged_version);
-    php_lint(&stage, &new_content)?;
-
     std::fs::write(report_dir.join("wp-config.php.before"), &bytes)?;
-    std::fs::write(&config, &new_content)?;
+    if let Err(e) = crate::safety_io::atomic_write(&config, new_content.as_bytes()) {
+        // Don't leave an account behind that no wp-config.php names.
+        let drop_sql = format!("DROP USER IF EXISTS {account};");
+        if mysql_query(work_root, staged_version, &drop_sql, root_password).is_ok() {
+            let _ = std::fs::remove_file(&ownership_path);
+        }
+        return Err(MigrateError::Other(format!(
+            "couldn't write {}: {e}; the test MySQL account was removed again and wp-config.php is unchanged",
+            config.display()
+        )));
+    }
 
     let report = ConfigureDbReport {
         site: site.to_string(),
@@ -686,10 +702,15 @@ define('DISALLOW_FILE_EDIT', true);
 "
     );
 
-    let new_raw = if let Some(rest) = content.strip_prefix("<?php") {
-        format!("<?php\r\n{block}{rest}")
-    } else {
-        return Err(MigrateError::Other("nonstandard wp-config header".into()));
+    let new_raw = match php_open_tag_end(&content) {
+        Some(end) => format!("{}\r\n{block}{}", &content[..end], &content[end..]),
+        None => {
+            return Err(MigrateError::Other(
+                "wp-config.php doesn't start with a <?php tag, so the test settings can't be added to it; \
+                 review it by hand"
+                    .into(),
+            ))
+        }
     };
 
     let stage = staged_xampp_root(work_root, staged_version);
@@ -723,6 +744,27 @@ add_filter('pre_http_request', function ($pre) {
     Ok(report)
 }
 
+/// The byte just past the opening `<?php` tag, allowing what PHP and
+/// Windows editors allow before and in it: a UTF-8 BOM, leading
+/// whitespace, and any letter case (`<?PHP`). PHP needs whitespace (or the
+/// end) right after the tag. Everything before the returned offset is kept
+/// as it was.
+fn php_open_tag_end(content: &str) -> Option<usize> {
+    let body = content.strip_prefix('\u{feff}').unwrap_or(content);
+    let trimmed = body.trim_start();
+    let start = content.len() - trimmed.len();
+    let tag = trimmed.get(..5)?;
+    if !tag.eq_ignore_ascii_case("<?php") {
+        return None;
+    }
+    let end = start + 5;
+    match content[end..].chars().next() {
+        None => Some(end),
+        Some(c) if c.is_whitespace() => Some(end),
+        Some(_) => None,
+    }
+}
+
 /// Constants that move where WordPress reads and writes files. In a test
 /// copy, an absolute value still names production's folders.
 const PATH_DEFINES: [&str; 7] = [
@@ -743,32 +785,47 @@ fn confined_path_defines(content: &str, site_dir: &Path) -> Result<()> {
     confined_abspath(content)?;
     confined_includes(content)?;
     for key in PATH_DEFINES {
-        if !has_define(content, key) {
-            continue;
-        }
-        let Some(found) = wp_define(content, key) else {
-            return Err(MigrateError::GateBlocked(format!(
+        let expression = || {
+            MigrateError::GateBlocked(format!(
                 "wp-config.php sets {key} with an expression this can't check; the test site could write into \
                  production's files. Review it by hand"
-            )));
+            ))
         };
-        let value = found.value.trim();
-        let rooted = value.starts_with(['/', '\\']) || value.as_bytes().get(1) == Some(&b':');
-        let escapes = value.split(['/', '\\']).any(|part| part == "..");
-        let inside = if rooted {
-            !escapes
-                && crate::services::path_is_strictly_under_root(Path::new(value), site_dir)
-                    .unwrap_or(false)
-        } else {
-            key == "UPLOADS" && !escapes && !value.is_empty()
-        };
-        if !inside {
-            return Err(MigrateError::GateBlocked(format!(
-                "wp-config.php sets {key} to {value:?}, outside the test site {}; the test site would use production's \
-                 files. Review it by hand",
-                site_dir.display()
-            )));
+        // `const KEY = …` defines it too, and isn't read here.
+        if crate::wp_config::const_declared(content, key) {
+            return Err(expression());
         }
+        // Every define, wherever it sits: a one-line
+        // `if (!defined('KEY')) define('KEY', …);` counts as much as one at
+        // the start of a line, and whichever runs first wins.
+        for found in crate::wp_config::define_literals(content, key) {
+            let Some(found) = found else {
+                return Err(expression());
+            };
+            confined_path_value(key, found.trim(), site_dir)?;
+        }
+    }
+    Ok(())
+}
+
+/// An absolute path strictly under `site_dir`, or (for `UPLOADS`, which
+/// WordPress reads relative to the site) a relative path without `..`.
+fn confined_path_value(key: &str, value: &str, site_dir: &Path) -> Result<()> {
+    let rooted = value.starts_with(['/', '\\']) || value.as_bytes().get(1) == Some(&b':');
+    let escapes = value.split(['/', '\\']).any(|part| part == "..");
+    let inside = if rooted {
+        !escapes
+            && crate::services::path_is_strictly_under_root(Path::new(value), site_dir)
+                .unwrap_or(false)
+    } else {
+        key == "UPLOADS" && !escapes && !value.is_empty()
+    };
+    if !inside {
+        return Err(MigrateError::GateBlocked(format!(
+            "wp-config.php sets {key} to {value:?}, outside the test site {}; the test site would use production's \
+             files. Review it by hand",
+            site_dir.display()
+        )));
     }
     Ok(())
 }
@@ -1292,6 +1349,57 @@ mod tests {
             .contains("expression"));
         // A commented-out define doesn't count.
         confined_path_defines("<?php\n// define('WP_TEMP_DIR', 'D:/xampp/tmp');\n", site).unwrap();
+    }
+
+    /// A path constant defined anywhere on a line (not only at its start),
+    /// or with `const`, is checked: each of these would point the test site
+    /// at production's files.
+    #[test]
+    fn path_constants_defined_mid_line_or_with_const_are_checked() {
+        let site = Path::new(r"D:\work\staged\xampp-9.9.9\xampp\htdocs\shop");
+        for refused in [
+            "<?php\nif (!defined('WP_CONTENT_DIR')) define('WP_CONTENT_DIR', 'D:/xampp/htdocs/shop/wp-content');\n",
+            "<?php\ndefined('WP_PLUGIN_DIR') || define('WP_PLUGIN_DIR', 'D:/xampp/htdocs/shop/wp-content/plugins');\n",
+            "<?php define('WPMU_PLUGIN_DIR', 'D:/xampp/htdocs/shop/wp-content/mu-plugins');\n",
+            // A safe one first doesn't excuse a later one.
+            "<?php\ndefine('WP_CONTENT_DIR', 'D:/work/staged/xampp-9.9.9/xampp/htdocs/shop/c');\n\
+             if (true) define('WP_CONTENT_DIR', 'D:/xampp/htdocs/shop/wp-content');\n",
+            "<?php\nconst WP_CONTENT_DIR = 'D:/xampp/htdocs/shop/wp-content';\n",
+            "<?php\nif (!defined('UPLOADS')) define('UPLOADS', getenv('UPLOADS'));\n",
+        ] {
+            assert!(confined_path_defines(refused, site).is_err(), "{refused}");
+        }
+        confined_path_defines(
+            "<?php\nif (!defined('WP_CONTENT_DIR')) define('WP_CONTENT_DIR', 'D:/work/staged/xampp-9.9.9/xampp/htdocs/shop/c');\n",
+            site,
+        )
+        .unwrap();
+    }
+
+    /// A define inside a `/* … */` block is commented out: neither checked
+    /// nor reported as an expression this can't read.
+    #[test]
+    fn a_define_inside_a_block_comment_is_ignored() {
+        let site = Path::new(r"D:\work\staged\xampp-9.9.9\xampp\htdocs\shop");
+        let config = "<?php\n/*\n  Old settings:\n  define('WP_CONTENT_DIR', 'D:/xampp/htdocs/shop/wp-content');\n*/\n";
+        confined_path_defines(config, site).unwrap();
+        assert!(!crate::wp_config::has_define(config, "WP_CONTENT_DIR"));
+        assert!(crate::wp_config::has_define(
+            "<?php\nif (!defined('WP_HOME')) define('WP_HOME', 'http://x');\n",
+            "WP_HOME"
+        ));
+    }
+
+    #[test]
+    fn the_opening_tag_may_have_a_bom_whitespace_or_capitals() {
+        assert_eq!(php_open_tag_end("<?php\r\ndefine('A', 1);"), Some(5));
+        assert_eq!(php_open_tag_end("\u{feff}<?php\ndefine('A', 1);"), Some(8));
+        assert_eq!(php_open_tag_end("<?PHP\n"), Some(5));
+        assert_eq!(php_open_tag_end("\r\n  <?php\n"), Some(9));
+        assert_eq!(php_open_tag_end("<?php"), Some(5));
+        assert_eq!(php_open_tag_end("<?phpx"), None);
+        assert_eq!(php_open_tag_end("<html><?php\n"), None);
+        assert_eq!(php_open_tag_end(""), None);
     }
 
     #[test]

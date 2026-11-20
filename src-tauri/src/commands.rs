@@ -1466,6 +1466,7 @@ pub async fn cutover_wizard_run_current(
     app: AppHandle,
     state: State<'_, AppState>,
     db_password: Option<String>,
+    expected_step: String,
 ) -> Result<serde_json::Value, String> {
     let s = state.lock_settings().clone();
     let authorization = state.lock_authorization().clone();
@@ -1475,10 +1476,31 @@ pub async fn cutover_wizard_run_current(
         let ctx = wizard_ctx_from_parts(&s, authorization, password);
         let mut session = ensure_session(&work_root).map_err(map_err)?;
         let step = session.current_step;
+        // The page confirmed one step (with that step's own dialog). If the
+        // session has moved on since (a second click, another window),
+        // running the new current step would skip its confirmation.
+        current_step_matches(&step, &expected_step)?;
         let report = run_step(&mut session, step, &ctx).map_err(map_err)?;
         Ok(step_response(report, &session, &ctx))
     })
     .await
+}
+
+/// The session's current step is the one the page confirmed (by its id as
+/// the page sees it, e.g. `health_check`).
+fn current_step_matches<T: Serialize>(step: &T, expected: &str) -> Result<(), String> {
+    let actual = serde_json::to_value(step)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_string))
+        .unwrap_or_default();
+    if actual == expected {
+        Ok(())
+    } else {
+        Err(format!(
+            "The wizard's current step is now \"{actual}\", not \"{expected}\", which you confirmed; nothing was run. \
+             Check the current step and run it again."
+        ))
+    }
 }
 
 /// Read-only: databases the latest backup's verify report flags with the
@@ -1798,6 +1820,18 @@ pub fn break_work_root_lock_cmd(
 
 #[cfg(test)]
 mod tests {
+    /// A step confirmed on the page runs only while it's still the current
+    /// one: after a fast step moves on, a second click can't run the next
+    /// step (Complete, say) without that step's own confirmation.
+    #[test]
+    fn the_wizard_runs_only_the_step_the_page_confirmed() {
+        use xampp_toolbox::cutover_wizard::WizardStepId;
+        assert!(super::current_step_matches(&WizardStepId::HealthCheck, "health_check").is_ok());
+        let err = super::current_step_matches(&WizardStepId::Complete, "health_check").unwrap_err();
+        assert!(err.contains("complete") && err.contains("nothing was run"), "{err}");
+        assert!(super::current_step_matches(&WizardStepId::Complete, "").is_err());
+    }
+
     #[test]
     fn a_wizard_session_for_another_install_doesnt_decide_component_authorization() {
         let base = std::env::temp_dir().join(format!(

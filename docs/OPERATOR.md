@@ -16,6 +16,8 @@ Release qualification on a disposable VM, including a restore drill, is still op
 
 **The site check reads PHP errors.** After a PHP, phpMyAdmin or full upgrade, the app loads the pages that loaded before. A page that now shows a PHP fatal or parse error counts as broken even though XAMPP answers it with HTTP 200, in PHP's own format or Xdebug's, and triggers the automatic rollback. Only the first 256 KiB of each page is read. See [HEALTH_CHECKS.md](HEALTH_CHECKS.md).
 
+**Extensions PHP's official build doesn't include** (Xdebug, sqlsrv, imagick, APCu, Redis). A PHP update within one release line (8.2.x to 8.2.y) copies an enabled one's DLL from your current `php\ext` into the new PHP, and its tests load it like the others (2.0.12). A line change (8.2 to 8.3) can't use the old DLL: turn the extension off in `php.ini`, update, then put a build made for the new line in `php\ext` and turn it on again.
+
 **Don't install a new XAMPP Toolbox while it's running an operation.** The Inno Setup installer refuses while one runs; the MSI can't check, so wait for the operation to finish first.
 
 ## One work-root, one orchestrator
@@ -145,7 +147,7 @@ Right before its rename, promote checks that the XAMPP drive has room for the pr
 
 Before promote, the wizard reconciles production `htdocs` against the promotion preview, file by file, while your sites are stopped (by default up to **1,000,000** files and **64** folder levels). A larger `htdocs` means a longer outage; the full upgrade's downtime estimate includes this check (both trees read in full, or almost nothing with the quick sizes-and-dates check). Pre-flight refuses an `htdocs` over the limits before anything stops. Raise them under **Settings → Promote / htdocs reconcile limits** (saved per work folder; up to 2,000,000 files and 64 levels), or set `XAMPP_TOOLBOX_HTDOCS_RECONCILE_MAX_FILES` and `XAMPP_TOOLBOX_HTDOCS_RECONCILE_DEPTH`, which win when set at launch. Settings saved by versions before 2.0.11 with the old defaults (12 levels, 100,000 files) are read as the new defaults.
 
-**Links in `htdocs`.** A junction or folder symlink inside `htdocs` that points to another folder in the same `htdocs` (what npm, Yarn and pnpm workspaces and git worktrees make on Windows) is carried: it isn't copied, since its folder is copied at the real path; a backup records it (and `HOW-TO-RESTORE.txt` gives the `mklink /J` line for it); the promote makes it again in the new install before finishing, and a failure there counts as an incomplete promote. Any other link (pointing outside `htdocs`, outside `htdocs` itself, or back to a folder that holds it) is still refused before anything changes.
+**Links in `htdocs`.** A junction or folder symlink inside `htdocs` that points to another folder in the same `htdocs` (what npm, Yarn and pnpm workspaces and git worktrees make on Windows) is carried: it isn't copied, since its folder is copied at the real path; a backup records it (and `HOW-TO-RESTORE.txt` gives the `mklink /J` line for it); the promote makes it again in the new install before finishing, and a failure there counts as an incomplete promote. From 2.0.12 the promote makes each junction directly through Windows, not by running `cmd /C mklink`, so folder names containing `&`, `^` or `%` work. With `cmd`, these broke the command after the sites were already stopped. Any other link (pointing outside `htdocs`, outside `htdocs` itself, or back to a folder that holds it) is still refused before anything changes.
 
 ## Robocopy and backups
 
@@ -175,6 +177,8 @@ With Apache and MariaDB stopped, the promote copies production `htdocs` into the
 ## WordPress rollout catalog
 
 On the automatic upgrade **Options** step, each discovered WordPress folder is added to `wordpress-rollout-catalog.json` in the **work folder** (database name from `wp-config.php`, plus a generated `wp_*` MySQL user for the test copy). Existing catalog entries are never overwritten. Sites whose `DB_NAME` cannot be read as a simple `define()` literal stay disabled until you edit that JSON by hand.
+
+**What keeps a test copy off production's files.** Before a test copy's `wp-config.php` is changed, every definition of `ABSPATH` and of the path constants (`WP_CONTENT_DIR`, `UPLOADS`, `WP_PLUGIN_DIR`, `WPMU_PLUGIN_DIR`, `WP_TEMP_DIR`, `WPCACHEHOME`, `WP_LANG_DIR`) must stay inside the copy. That includes one on the same line as an `if (!defined(…))` check, and one declared with `const` (2.0.12; before that, only a `define` at the start of a line was checked). A value that isn't a plain quoted path is refused for review by hand. Commented-out code, including `/* … */` blocks, is ignored. **Configure DB** rewrites and lints the new `wp-config.php` before it creates the test MySQL account, so a `DB_PASSWORD` it can't rewrite (from `getenv()`, say) refuses with nothing created. If the file can't then be written, the account is removed again. A `wp-config.php` starting with a byte-order mark, blank lines or `<?PHP` is accepted.
 
 **Check the test web server** writes a small file under Apache’s configured `DocumentRoot` (not always `htdocs` if configs were customized). If that probe fails but you selected WordPress sites to rehearse, preparation continues anyway — rehearsal hits the real site URLs under `http://127.0.0.1:8080/<folder>/`.
 

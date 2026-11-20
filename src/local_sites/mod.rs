@@ -350,6 +350,10 @@ pub struct SiteCheck {
     pub path_prefixes: Vec<String>,
     pub path_suggestions: Vec<paths::PathSuggestion>,
     pub path_scan_note: String,
+    /// The network setting a new site gets unless the operator changes it:
+    /// this computer only for any folder whose real location is outside
+    /// `htdocs` (a link under `htdocs` included), as `default_local_only`.
+    pub default_local_only: bool,
 }
 
 /// What adding the site would mean, and what stands in its way. Reads only.
@@ -562,8 +566,8 @@ pub fn check_configuration(
             Ok(true) => {}
             // A junction or link under htdocs to a project kept elsewhere
             // (HTTPS #10): supported when the target isn't one of XAMPP's
-            // own folders or the work folder. Apache serves it to this
-            // computer only, as any folder outside htdocs.
+            // own folders or the work folder. Its network default is this
+            // computer only, as for any folder outside htdocs.
             Ok(false) if lexically_under(folder, &root.join("htdocs")) => {
                 if let Some(reason) = protected_folder_reason(&root, work_root, folder) {
                     add(Level::Blocker, reason);
@@ -572,8 +576,9 @@ pub fn check_configuration(
                     add(
                         Level::Warning,
                         format!(
-                            "{} is a link to {target}. Apache serves that folder's files for this name, to this computer \
-                             only. Moving or retargeting the link changes what the site serves.",
+                            "{} is a link to {target}. Apache serves that folder's files for this name. Unless you let \
+                             other devices open it, only this computer can, at this name and at its htdocs address. \
+                             Moving or retargeting the link changes what the site serves.",
                             folder.display()
                         ),
                     );
@@ -704,6 +709,31 @@ pub fn check_configuration(
             Vec::new()
         }
     };
+    // Saved sites whose compatibility path now sits on a real folder (one
+    // the site gained since). Not a blocker for this site: the old path
+    // keeps working, but it hides that folder.
+    for saved in sites_for(work_root, &root) {
+        if replacing_domain.as_deref().is_some_and(|d| d.eq_ignore_ascii_case(&saved.domain)) {
+            continue;
+        }
+        let Ok(prefixes) = paths::validate_prefix_syntax(&saved.path_prefixes) else {
+            continue;
+        };
+        let hidden = paths::overlapping_prefixes(&prefixes, &saved.folder);
+        if !hidden.is_empty() {
+            add(
+                Level::Warning,
+                format!(
+                    "{}'s compatibility path {} now hides a folder of the same name in {}. Edit {} to remove \
+                     the path if you want that folder served.",
+                    saved.domain,
+                    hidden.join(", "),
+                    saved.folder.display(),
+                    saved.domain
+                ),
+            );
+        }
+    }
     let scan_allowed = !findings.iter().any(|f| matches!(f.level, Level::Blocker));
     let (path_suggestions, path_scan_note) = if scan_allowed {
         paths::scan(folder)
@@ -715,6 +745,7 @@ pub fn check_configuration(
     };
     let ok = !findings.iter().any(|f| matches!(f.level, Level::Blocker));
     Ok(SiteCheck {
+        default_local_only: default_local_only(&root, folder),
         http_url: url("http", &domain, ports.http),
         https_url: https.then(|| site_url.clone()),
         domain,
@@ -1104,6 +1135,9 @@ fn check_served(
             site.domain
         )));
     }
+    let headers_loaded = std::fs::read_to_string(root.join(r"apache\conf\httpd.conf"))
+        .map(|c| headers_module_loaded(&c))
+        .unwrap_or(true);
     let mut targets = vec![("http", ports.http, None)];
     if site.https {
         targets.push(("https", ports.https.unwrap_or(443), authority));
@@ -1127,7 +1161,7 @@ fn check_served(
             .build()
             .map_err(|e| MigrateError::Other(e.to_string()))?;
         let address = url(scheme, &site.domain, port);
-        client.get(&address).send().map_err(|e| {
+        let response = client.get(&address).send().map_err(|e| {
             let mut detail = e.to_string();
             let mut source = std::error::Error::source(&e);
             while let Some(s) = source {
@@ -1136,8 +1170,49 @@ fn check_served(
             }
             MigrateError::GateBlocked(format!("Apache didn't answer at {address}: {detail}"))
         })?;
+        let marker = response
+            .headers()
+            .get(conf::SITE_MARKER_HEADER)
+            .map(|v| v.to_str().unwrap_or_default().to_string());
+        answered_by_this_site(&site.domain, &address, marker.as_deref(), headers_loaded)?;
     }
     Ok(())
+}
+
+/// Whether `mod_headers` is loaded by an active line of `httpd.conf` (stock
+/// XAMPP loads it). Without it the generated sites can't add their marker.
+fn headers_module_loaded(httpd_conf: &str) -> bool {
+    httpd_conf.lines().map(str::trim).any(|l| {
+        let lower = l.to_ascii_lowercase();
+        lower.starts_with("loadmodule") && lower.split_whitespace().nth(1) == Some("headers_module")
+    })
+}
+
+/// The response came from this site's own virtual host: it carries the
+/// marker the generated config adds. Another host (one bound to
+/// `127.0.0.1:80` in httpd-vhosts.conf, or the same name defined elsewhere)
+/// answers without it. When `mod_headers` isn't loaded no site can add it,
+/// so an answer is all that can be checked.
+fn answered_by_this_site(
+    domain: &str,
+    address: &str,
+    marker: Option<&str>,
+    headers_loaded: bool,
+) -> Result<()> {
+    match marker {
+        Some(m) if m.eq_ignore_ascii_case(domain) => Ok(()),
+        Some(other) => Err(MigrateError::GateBlocked(format!(
+            "{address} was answered by the site for {other}, not {domain}. Another virtual host is catching this \
+             name; look for a <VirtualHost 127.0.0.1:…> or a second ServerName {domain} in Apache's config"
+        ))),
+        None if !headers_loaded => Ok(()),
+        None => Err(MigrateError::GateBlocked(format!(
+            "Apache answered at {address}, but not from the site this app set up for {domain}. Another virtual \
+             host is answering first: look in apache\\conf\\extra\\httpd-vhosts.conf (and any other included \
+             file) for a <VirtualHost 127.0.0.1:…> or <VirtualHost localhost:…>, or a ServerName or ServerAlias \
+             {domain}, and change it to *:… or remove it"
+        ))),
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1267,6 +1342,26 @@ mod tests {
         assert!(!super::default_local_only(root, Path::new(r"D:\xampp\htdocs")));
         assert!(super::default_local_only(root, Path::new(r"D:\projects\shop")));
         assert!(super::default_local_only(root, Path::new(r"D:\xampp\htdocs-old\shop")));
+    }
+
+    /// The served check accepts only an answer carrying this site's marker,
+    /// unless no site can add one (mod_headers not loaded).
+    #[test]
+    fn the_served_check_needs_this_sites_answer() {
+        let a = "http://shop.test/";
+        assert!(super::answered_by_this_site("shop.test", a, Some("shop.test"), true).is_ok());
+        assert!(super::answered_by_this_site("shop.test", a, Some("SHOP.test"), true).is_ok());
+        let other = super::answered_by_this_site("shop.test", a, Some("old.test"), true)
+            .unwrap_err()
+            .to_string();
+        assert!(other.contains("old.test"), "{other}");
+        let none = super::answered_by_this_site("shop.test", a, None, true).unwrap_err().to_string();
+        assert!(none.contains("VirtualHost 127.0.0.1"), "{none}");
+        assert!(super::answered_by_this_site("shop.test", a, None, false).is_ok());
+        assert!(super::headers_module_loaded(
+            "LoadModule alias_module modules/mod_alias.so\nLoadModule headers_module modules/mod_headers.so\n"
+        ));
+        assert!(!super::headers_module_loaded("#LoadModule headers_module modules/mod_headers.so\n"));
     }
 
     #[test]

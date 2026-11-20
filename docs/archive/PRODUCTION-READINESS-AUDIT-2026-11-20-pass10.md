@@ -36,8 +36,8 @@ The safety-critical paths are sound, and I re-read them with the typical XAMPP m
 **Left out on purpose.**
 
 - Testing on a disposable VM, including the restore drill. You've said that's your job.
-- Items in [ACCEPTED-RISKS.md](ACCEPTED-RISKS.md): AR-1 first-pin trust, AR-2 the update check tied to one repo, and AR-3 manual-only CI.
-- The decision not to sign releases, and the `chrono` replacement already planned in [CHRONO_REPLACEMENT_PLAN.md](CHRONO_REPLACEMENT_PLAN.md).
+- Items in [ACCEPTED-RISKS.md](../ACCEPTED-RISKS.md): AR-1 first-pin trust, AR-2 the update check tied to one repo, and AR-3 manual-only CI.
+- The decision not to sign releases, and the `chrono` replacement already planned in [CHRONO_REPLACEMENT_PLAN.md](../CHRONO_REPLACEMENT_PLAN.md).
 - The phpMyAdmin, tablespace-repair and storage-repair panic guards that pass 7 deferred (recorded in `NEXT_SESSION.md`).
 - Full support for custom ports in the full upgrade (out of launch scope; pass 8 H1 dealt with the messaging).
 - The optional parts pass 9 left out: `php -l` before a PHP switch, and the Restart Manager probe for open handles.
@@ -127,9 +127,9 @@ The safety-critical paths are sound, and I re-read them with the typical XAMPP m
 ### L1. The user docs still describe the app as unqualified, with open findings that are now closed
 
 - **Where:** `docs/OPERATOR.md` lines 5 to 11, and `README.md` line 15.
-- **What:** `OPERATOR.md` opens by saying the sixth-audit ledger "tracks unresolved recovery-copy endpoint, backup completeness, HTTPS/hosts, automatic recovery and other findings", and that "standalone backup coverage and a restore drill remain unqualified (BAK F2/F7–F9/F13)". The ledger it points to ([PASS6-FIX-PROGRESS-2026-11-05.md](PASS6-FIX-PROGRESS-2026-11-05.md) line 7) records 141 of 141 implemented, 0 open, and BAK F2/F7–F9/F13 as done in `444f344` and `a178432`. Only VM qualification and the restore drill remain. `README.md` line 15 sends readers to the same backlog "for required safety work".
+- **What:** `OPERATOR.md` opens by saying the sixth-audit ledger "tracks unresolved recovery-copy endpoint, backup completeness, HTTPS/hosts, automatic recovery and other findings", and that "standalone backup coverage and a restore drill remain unqualified (BAK F2/F7–F9/F13)". The ledger it points to ([PASS6-FIX-PROGRESS-2026-11-05.md](../PASS6-FIX-PROGRESS-2026-11-05.md) line 7) records 141 of 141 implemented, 0 open, and BAK F2/F7–F9/F13 as done in `444f344` and `a178432`. Only VM qualification and the restore drill remain. `README.md` line 15 sends readers to the same backlog "for required safety work".
 - **Why it matters:** these are the first paragraphs a user or reviewer reads. As written, they say the app isn't safe to use, and the evidence they point to says otherwise. Fine for an internal repo, but wrong for a public release.
-- **Fix:** replace both paragraphs with one sentence: "Release qualification on a disposable VM is still open; see the checklist in [PRODUCTION-LAUNCH-GATE.md](PRODUCTION-LAUNCH-GATE.md)." Remove it when the VM run passes.
+- **Fix:** replace both paragraphs with one sentence: "Release qualification on a disposable VM is still open; see the checklist in [PRODUCTION-LAUNCH-GATE.md](../PRODUCTION-LAUNCH-GATE.md)." Remove it when the VM run passes.
 
 ### L2. A full upgrade can leave an out-of-support component, and the success screen doesn't say so
 

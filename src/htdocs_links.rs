@@ -138,27 +138,123 @@ pub fn recreate(htdocs: &Path, links: &[HtdocsLink]) -> Result<()> {
         if let Some(parent) = at.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        // Backslashes only: mklink reads a forward slash as a switch.
-        let output = crate::platform::output_with_timeout(
-            crate::platform::command("cmd.exe")
-                .args(["/C", "mklink", "/J"])
-                .arg(&at)
-                .arg(&target),
-            crate::platform::SHORT_TIMEOUT,
-        )
-        .map_err(|e| MigrateError::ToolMissing(e.to_string()))?;
-        if !output.status.success()
-            || internal_link(htdocs, &at).is_none_or(|l| l.target != link.target)
-        {
+        // Made through the file system, not `cmd /C mklink`: cmd would read
+        // `&`, `^` or `%NAME%` in a folder name as its own syntax.
+        let made = make_junction(&at, &target);
+        if made.is_err() || internal_link(htdocs, &at).is_none_or(|l| l.target != link.target) {
+            let detail = match made {
+                Err(e) => e.to_string(),
+                Ok(()) => "it points somewhere else".into(),
+            };
             return Err(MigrateError::GateBlocked(format!(
-                "couldn't make the link {} -> {} again: {}",
+                "couldn't make the link {} -> {} again: {detail}",
                 at.display(),
                 target.display(),
-                String::from_utf8_lossy(&output.stderr).trim()
             )));
         }
     }
     Ok(())
+}
+
+/// The name a junction stores for `target`: `\??\` and the absolute DOS
+/// path (`\??\D:\xampp\htdocs\app`). A `\\?\` prefix is swapped for
+/// `\??\`; a network path is refused (a junction can't point at a share).
+fn junction_substitute(target: &Path) -> std::io::Result<(String, String)> {
+    let absolute = std::path::absolute(target)?;
+    let text = absolute.to_string_lossy().into_owned();
+    let print = text.strip_prefix(r"\\?\").unwrap_or(&text).to_string();
+    let bytes = print.as_bytes();
+    let drive_rooted = bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && bytes[2] == b'\\';
+    if !drive_rooted {
+        return Err(std::io::Error::other(format!(
+            "a junction needs a folder on a local drive, not {print}"
+        )));
+    }
+    Ok((format!(r"\??\{print}"), print))
+}
+
+/// The `REPARSE_DATA_BUFFER` for a mount point (junction) to `target`.
+fn junction_buffer(target: &Path) -> std::io::Result<Vec<u8>> {
+    let (substitute, print) = junction_substitute(target)?;
+    let sub: Vec<u16> = substitute.encode_utf16().collect();
+    let prn: Vec<u16> = print.encode_utf16().collect();
+    let sub_bytes = sub.len() * 2;
+    let prn_bytes = prn.len() * 2;
+    // Both names, each followed by a NUL.
+    let path_bytes = sub_bytes + 2 + prn_bytes + 2;
+    // Offsets and lengths (4 × u16) come before the names.
+    let data_len = 8 + path_bytes;
+    if data_len > u16::MAX as usize || 8 + data_len > 16 * 1024 {
+        return Err(std::io::Error::other("the folder path is too long for a junction"));
+    }
+    const IO_REPARSE_TAG_MOUNT_POINT: u32 = 0xA000_0003;
+    let mut buf = Vec::with_capacity(8 + data_len);
+    buf.extend_from_slice(&IO_REPARSE_TAG_MOUNT_POINT.to_le_bytes());
+    buf.extend_from_slice(&(data_len as u16).to_le_bytes());
+    buf.extend_from_slice(&0u16.to_le_bytes());
+    buf.extend_from_slice(&0u16.to_le_bytes()); // substitute name offset
+    buf.extend_from_slice(&(sub_bytes as u16).to_le_bytes());
+    buf.extend_from_slice(&((sub_bytes + 2) as u16).to_le_bytes()); // print name offset
+    buf.extend_from_slice(&(prn_bytes as u16).to_le_bytes());
+    for unit in sub.iter().chain(&[0]).chain(&prn).chain(&[0]) {
+        buf.extend_from_slice(&unit.to_le_bytes());
+    }
+    Ok(buf)
+}
+
+/// Makes a junction at `at` (which mustn't exist) pointing to `target`. A
+/// junction needs no special rights, unlike a directory symlink.
+#[cfg(windows)]
+pub fn make_junction(at: &Path, target: &Path) -> std::io::Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+    };
+    use windows_sys::Win32::System::IO::DeviceIoControl;
+    // From winioctl.h (Win32_System_Ioctl isn't otherwise needed).
+    const FSCTL_SET_REPARSE_POINT: u32 = 0x0009_00A4;
+
+    let buffer = junction_buffer(target)?;
+    std::fs::create_dir(at)?;
+    let result = (|| {
+        let dir = std::fs::OpenOptions::new()
+            .write(true)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(at)?;
+        let mut returned = 0u32;
+        // SAFETY: the handle is open for writing; the buffer is a complete
+        // REPARSE_DATA_BUFFER and its length is passed; no output buffer.
+        let ok = unsafe {
+            DeviceIoControl(
+                dir.as_raw_handle() as _,
+                FSCTL_SET_REPARSE_POINT,
+                buffer.as_ptr().cast(),
+                buffer.len() as u32,
+                std::ptr::null_mut(),
+                0,
+                &mut returned,
+                std::ptr::null_mut(),
+            )
+        };
+        if ok == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(())
+    })();
+    if result.is_err() {
+        // The empty folder made above, never anything else.
+        let _ = std::fs::remove_dir(at);
+    }
+    result
+}
+
+#[cfg(not(windows))]
+pub fn make_junction(_at: &Path, _target: &Path) -> std::io::Result<()> {
+    Err(std::io::Error::other("junctions are only available on Windows"))
 }
 
 /// The `mklink` line that makes `link` again inside the XAMPP folder at
@@ -262,6 +358,44 @@ mod tests {
         // Deleting the folder removes the link, never what it points to.
         std::fs::remove_dir_all(htdocs.join(r"app\node_modules")).unwrap();
         assert!(htdocs.join(r"app\packages\shared\index.js").is_file());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// cmd syntax in a folder name (`&`, `^`, `%NAME%`) and no space to
+    /// make anything quote it: the link is still made, at the right place.
+    #[test]
+    fn links_under_folders_with_cmd_characters_are_made_again() {
+        let base = temp("cmdchars");
+        let htdocs = base.join("htdocs");
+        for odd in ["R&D", "100%PATH%", "a^b", "caf\u{e9}"] {
+            let pkg = htdocs.join(odd).join(r"packages\shared");
+            std::fs::create_dir_all(&pkg).unwrap();
+            std::fs::write(pkg.join("index.js"), "x").unwrap();
+            let links = vec![HtdocsLink {
+                path: PathBuf::from(odd).join(r"node_modules\@me\shared"),
+                target: PathBuf::from(odd).join(r"packages\shared"),
+            }];
+            recreate(&htdocs, &links).unwrap();
+            let made = htdocs.join(odd).join(r"node_modules\@me\shared");
+            assert!(made.join("index.js").is_file(), "{odd}");
+            assert_eq!(internal_link(&htdocs, &made).unwrap().target, links[0].target, "{odd}");
+        }
+        // Nothing stray was made beside them.
+        let mut names: Vec<String> = std::fs::read_dir(&htdocs)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(names, vec!["100%PATH%", "R&D", "a^b", "caf\u{e9}"]);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_failed_junction_leaves_no_folder_behind() {
+        let base = temp("unc");
+        let at = base.join("link");
+        assert!(make_junction(&at, Path::new(r"\\server\share\x")).is_err());
+        assert!(!at.exists());
         let _ = std::fs::remove_dir_all(&base);
     }
 

@@ -161,6 +161,10 @@ const APP_TITLE = "XAMPP Toolbox";
 
 /** Last saved work root (from disk), not the live form field — keys progress marks. */
 let savedWorkRoot = "";
+/// The form as `writeForm` (or the last save) left it. Other screens change
+/// the settings behind the form (Automatic mode saves its folders), so a
+/// form nobody has edited since must never be saved back over them.
+let formBaseline: string | null = null;
 
 const PRODUCTION_ACCESS_HELP =
   "Allow production changes using one path: (A) Restart as administrator, then type your exact XAMPP folder when prompted (cutover wizard Authorize, or at each PHP/MariaDB/phpMyAdmin/Local HTTPS/Local domains step) — no environment variables needed. (B) Cutover wizard alternative only: enable Allow production cutover writes, set XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1 before starting the app, save settings — both checkbox and env are required. Read-only production checks: enable Allow reading production or set XAMPP_TOOLBOX_ALLOW_PRODUCTION_READS=1 before launch, or use path (A).";
@@ -780,6 +784,7 @@ function writeForm(s: AppSettings) {
   updateRiskySettingsNotice();
   updateXamppRootWarning();
   void updateOperatorSettingsEffectiveHints();
+  formBaseline = JSON.stringify(readForm());
 }
 
 // `writeForm()` sets each original field's `.value`/`.checked` directly, so
@@ -1325,9 +1330,21 @@ function wpLiveScan(): boolean {
 
 async function saveSettings() {
   const settings = readForm();
+  const json = JSON.stringify(settings);
+  // Unedited since it was filled: saving would only put back what the form
+  // was loaded with, undoing anything saved elsewhere since.
+  if (json === formBaseline) return;
   await invoke("set_settings", { settings });
+  formBaseline = json;
   savedWorkRoot = settings.work_root;
   await updateOperatorSettingsEffectiveHints();
+}
+
+/// Fills the form again from the saved settings when the operator enters a
+/// screen that acts on them, unless they have unsaved edits in it.
+function reloadFormIfUnedited() {
+  if (formBaseline !== null && JSON.stringify(readForm()) !== formBaseline) return;
+  loadSettings().catch((e) => reportRefreshError("Could not load settings", e));
 }
 
 async function refreshLatestBackupPath() {
@@ -1555,7 +1572,17 @@ const MODE_ROOTS: Record<Mode, { app: string; main: string }> = {
 
 // Each mode is its own screen; only one is in the page at a time. Focus
 // moves to the new screen's heading, except on launch.
+let currentMode: Mode | null = null;
+
 function showMode(mode: Mode, moveFocus = true) {
+  const entering = mode !== currentMode;
+  currentMode = mode;
+  // Advanced and Run-a-step save the form before they act: show (and so
+  // save) what is saved now, not what the form held when it was last
+  // filled. Automatic mode may have changed the folders since.
+  if (entering && (mode === "advanced" || mode === "wizardSteps")) {
+    reloadFormIfUnedited();
+  }
   for (const [m, ids] of Object.entries(MODE_ROOTS)) {
     $(ids.app).hidden = m !== mode;
   }
@@ -1916,7 +1943,7 @@ function wireActions() {
       if (install?.root) {
         input("xampp-root").value = install.root;
         updateXamppRootWarning();
-        return `${install.root} detected — click Save settings to use this folder for production changes.`;
+        return `${install.root} detected and filled in. It's saved, and used for production changes, when you click Save settings or run the next step here.`;
       }
       return install;
     }),
@@ -2219,19 +2246,39 @@ function wireActions() {
     }
     return true;
   }
+  // One Run click at a time: a second click while the first one's dialog
+  // is open would confirm the same step twice and run whatever comes next.
+  let wizardRunOpen = false;
   $("btn-wizard-run").addEventListener("click", async () => {
-    try { await saveSettings(); } catch (e) { reportAppError(String(e)); return; }
-    const session = await invoke<WizardSession | null>("cutover_wizard_get_session");
-    const steps = await invoke<WizardStepDesc[]>("cutover_wizard_list_steps");
-    const stepId = session?.current_step ?? "";
-    const current = steps.find((s) => s.id === stepId);
-    if (!(await confirmStepRun(current))) return;
-    if (!(await stageActivePanelSelections(stepId, ADVANCED_PANEL_IDS, dbPassword()))) return;
-    await runAction("Running wizard step…", async () => {
-      const result = await invoke("cutover_wizard_run_current", { dbPassword: dbPassword() });
-      await refreshWizardSession();
-      return result;
-    });
+    if (wizardRunOpen) return;
+    wizardRunOpen = true;
+    try {
+      let stepId = "";
+      let current: WizardStepDesc | undefined;
+      try {
+        await saveSettings();
+        const session = await invoke<WizardSession | null>("cutover_wizard_get_session");
+        const steps = await invoke<WizardStepDesc[]>("cutover_wizard_list_steps");
+        stepId = session?.current_step ?? "";
+        current = steps.find((s) => s.id === stepId);
+      } catch (e) {
+        reportAppError(String(e));
+        return;
+      }
+      if (!(await confirmStepRun(current))) return;
+      if (!(await stageActivePanelSelections(stepId, ADVANCED_PANEL_IDS, dbPassword()))) return;
+      await runAction("Running wizard step…", async () => {
+        // The server refuses if the current step is no longer this one.
+        const result = await invoke("cutover_wizard_run_current", {
+          dbPassword: dbPassword(),
+          expectedStep: stepId,
+        });
+        await refreshWizardSession();
+        return result;
+      });
+    } finally {
+      wizardRunOpen = false;
+    }
   });
   $("btn-corrupt-db-refresh").addEventListener("click", () =>
     runAction("Refreshing corrupt-database list…", async () => {
@@ -2251,9 +2298,13 @@ function wireActions() {
   // "Run a step out of sequence" screen: self-contained, always forces the
   // picked step regardless of the session's actual current step.
   $("jump-step-select").addEventListener("change", async () => {
-    const steps = await invoke<WizardStepDesc[]>("cutover_wizard_list_steps");
-    updateJumpRunButton(steps);
-    await renderJumpExtraPanels(($("jump-step-select") as HTMLSelectElement).value);
+    try {
+      const steps = await invoke<WizardStepDesc[]>("cutover_wizard_list_steps");
+      updateJumpRunButton(steps);
+      await renderJumpExtraPanels(($("jump-step-select") as HTMLSelectElement).value);
+    } catch (e) {
+      reportAppError(String(e));
+    }
   });
   $("btn-jump-goto-authorize").addEventListener("click", () => {
     const details = $("jump-access-block") as HTMLDetailsElement;
@@ -2285,7 +2336,13 @@ function wireActions() {
     const select = $("jump-step-select") as HTMLSelectElement;
     const stepId = select.value;
     if (!stepId) return;
-    const steps = await invoke<WizardStepDesc[]>("cutover_wizard_list_steps");
+    let steps: WizardStepDesc[];
+    try {
+      steps = await invoke<WizardStepDesc[]>("cutover_wizard_list_steps");
+    } catch (e) {
+      reportAppError(String(e));
+      return;
+    }
     const chosen = steps.find((s) => s.id === stepId);
     if (!(await confirmStepRun(chosen))) return;
     if (!(await stageActivePanelSelections(stepId, JUMP_PANEL_IDS, jumpDbPassword()))) return;
@@ -2342,8 +2399,14 @@ function wireActions() {
     })),
   );
   $("btn-wizard-rollback").addEventListener("click", async () => {
-    try { await saveSettings(); } catch (e) { reportAppError(String(e)); return; }
-    const session = await invoke<WizardSession | null>("cutover_wizard_get_session");
+    let session: WizardSession | null;
+    try {
+      await saveSettings();
+      session = await invoke<WizardSession | null>("cutover_wizard_get_session");
+    } catch (e) {
+      reportAppError(String(e));
+      return;
+    }
     const restartOriginal = !!session?.production_stop_pending && !session.rollback_restart_pending;
     const ok = await confirmApply(
       restartOriginal ? "Restart the original production services and abandon this maintenance window? The original files stay in place. A fresh baseline, stop and cold snapshot will be required before promoting again." :

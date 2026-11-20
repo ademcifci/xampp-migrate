@@ -860,7 +860,19 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
     } finally {
       setBusy(false);
     }
-    await refreshStatus();
+    const fresh = await refreshStatus();
+    if (error && !fresh) {
+      // The switch failed and its state can't be read now, so whether it
+      // changed anything isn't known: don't say it didn't.
+      $("php-switch-outcome-text").textContent =
+        `The switch stopped: ${error}. Its current state couldn't be read, so it isn't known whether your XAMPP ` +
+        "was changed. Reopen PHP update to see the status, and roll back from there if it offers to.";
+      $("php-switch-outcome").hidden = false;
+      announce("The switch stopped, and its state couldn't be read.");
+      $("php-switch-outcome-text").setAttribute("tabindex", "-1");
+      $("php-switch-outcome-text").focus();
+      return;
+    }
     if (error && !openJournal()) {
       // Stopped before anything changed (refused, or cancelled before
       // Apache was stopped).

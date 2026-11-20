@@ -45,6 +45,9 @@ type SiteCheck = {
   path_prefixes?: string[];
   path_suggestions?: { prefix: string; examples: string[] }[];
   path_scan_note?: string;
+  /// The network default for this folder, following links (see
+  /// local_sites::default_local_only).
+  default_local_only?: boolean;
 };
 
 type AddReport = {
@@ -398,6 +401,13 @@ export function initSites(host: SitesHost): Sites {
       });
       if (seq !== checkSeq) return;
       checked = c;
+      // The backend follows links: a junction under htdocs to a folder
+      // elsewhere is this computer only by default, though its path looks
+      // like it's inside htdocs. Its answer wins over the guess made from
+      // the typed path, unless the operator has set the box themselves.
+      if (!networkTouched && !editing && typeof c.default_local_only === "boolean") {
+        field("sites-allow-network").checked = !c.default_local_only;
+      }
       renderFindings(c);
       $("sites-check-status").textContent = c.ok
         ? `${c.https_url ?? c.http_url} would open ${c.folder}.`

@@ -94,7 +94,10 @@ pub fn sites_conf(
     }
     for site in sites {
         let folder = apache_quoted_path(&fwd(&site.folder))?;
-        let prefixes = super::paths::validate_prefixes(&site.path_prefixes, &site.folder)?;
+        // Syntax only: whether a prefix hides a real folder is checked when
+        // the site is added or edited, and reported (not refused) for sites
+        // already saved, so one site can't block changes to the others.
+        let prefixes = super::paths::validate_prefix_syntax(&site.path_prefixes)?;
         let aliases: String = prefixes
             .iter()
             .map(|prefix| {
@@ -105,23 +108,45 @@ pub fn sites_conf(
             })
             .collect();
         let dir = directory_block(&folder, site.local_only)?;
+        let marker = site_marker(&site.domain);
         out.push_str(&format!(
-            "<VirtualHost *:{}>\n    ServerName {}\n    DocumentRoot \"{folder}\"\n{aliases}{dir}</VirtualHost>\n",
+            "<VirtualHost *:{}>\n    ServerName {}\n    DocumentRoot \"{folder}\"\n{marker}{aliases}{dir}</VirtualHost>\n",
             ports.http,
             site.domain,
         ));
         if let (true, Some(port), Some(cert)) = (site.https, ports.https, cert) {
             out.push_str(&format!(
                 "<VirtualHost *:{port}>\n    ServerName {}\n    DocumentRoot \"{folder}\"\n    SSLEngine on\n    \
-                 SSLCertificateFile \"{}\"\n    SSLCertificateKeyFile \"{}\"\n{aliases}{dir}</VirtualHost>\n",
+                 SSLCertificateFile \"{}\"\n    SSLCertificateKeyFile \"{}\"\n{marker}{aliases}{dir}</VirtualHost>\n",
                 site.domain,
                 cert.crt,
                 cert.key,
             ));
         }
+        // A folder inside htdocs is also served by the default host at
+        // http://<this computer>/<folder>/, which stock XAMPP opens to the
+        // network. For a this-computer-only site, restrict the folder itself
+        // (outside any virtual host), so every route to it is local.
+        if site.local_only && super::lexically_under(&site.folder, htdocs) {
+            out.push_str(&format!(
+                "# {} is for this computer only, so is its folder at http://<this computer>/…/\n\
+                 <Directory \"{folder}\">\n    Require local\n</Directory>\n",
+                site.domain
+            ));
+        }
         out.push('\n');
     }
     Ok(out)
+}
+
+/// The response header each managed site adds, so the served-site check can
+/// tell its answer from another virtual host's.
+pub const SITE_MARKER_HEADER: &str = "X-Xampp-Toolbox-Site";
+
+fn site_marker(domain: &str) -> String {
+    format!(
+        "    <IfModule headers_module>\n        Header always set {SITE_MARKER_HEADER} \"{domain}\"\n    </IfModule>\n"
+    )
 }
 
 /// `httpd.conf` with the include added at the end (once), or removed.
@@ -332,11 +357,61 @@ mod tests {
         .unwrap();
         let split = text.find("ServerName open.test").unwrap();
         let (restricted_part, open_part) = text.split_at(split);
-        // Both the HTTP and the HTTPS virtual host of each site follow its setting.
-        assert_eq!(restricted_part.matches("Require local").count(), 2, "{text}");
+        // Both the HTTP and the HTTPS virtual host of each site follow its
+        // setting, and a restricted folder inside htdocs is restricted
+        // outside the virtual hosts too (its http://<pc>/<folder>/ address).
+        assert_eq!(restricted_part.matches("Require local").count(), 3, "{text}");
+        assert!(
+            restricted_part.contains("<Directory \"D:/xampp/htdocs/restricted\">\n    Require local\n</Directory>"),
+            "{text}"
+        );
         assert_eq!(restricted_part.matches("Require all granted").count(), 0, "{text}");
         assert_eq!(open_part.matches("Require all granted").count(), 2, "{text}");
         assert_eq!(open_part.matches("Require local").count(), 0, "{text}");
+    }
+
+    /// A folder outside htdocs has no other address, so its virtual hosts'
+    /// own `Require local` is enough.
+    #[test]
+    fn a_restricted_folder_outside_htdocs_gets_no_extra_block() {
+        let mut outside = site("outside.test", false);
+        outside.folder = PathBuf::from(r"D:\projects\outside");
+        outside.local_only = true;
+        let ports = Ports { http: 80, https: None };
+        let text = sites_conf(&[outside], &ports, None, Path::new(r"D:\xampp\htdocs"), false).unwrap();
+        assert_eq!(text.matches("Require local").count(), 1, "{text}");
+    }
+
+    /// Every virtual host marks its answers, so the served check can tell
+    /// them from another host's.
+    #[test]
+    fn each_virtual_host_marks_its_responses_with_its_name() {
+        let ports = Ports { http: 80, https: Some(443) };
+        let cert = CertFiles { crt: "cert.pem".into(), key: "key.pem".into() };
+        let text = sites_conf(&[site("shop.test", true)], &ports, Some(&cert), Path::new(r"D:\xampp\htdocs"), false)
+            .unwrap();
+        let marker = "<IfModule headers_module>\n        Header always set X-Xampp-Toolbox-Site \"shop.test\"\n    </IfModule>";
+        assert_eq!(text.matches(marker).count(), 2, "{text}");
+    }
+
+    /// A folder a saved site gained after its compatibility path was set
+    /// doesn't stop the config from being written again.
+    #[test]
+    fn a_saved_prefix_that_now_hides_a_folder_doesnt_block_writing_the_config() {
+        let base = std::env::temp_dir().join(format!("xt-sites-prefix-{:016x}", rand::random::<u64>()));
+        let mut saved = site("a.test", false);
+        saved.folder = base.join("a");
+        saved.path_prefixes = vec!["/dashboard/".into()];
+        std::fs::create_dir_all(saved.folder.join("dashboard")).unwrap();
+        let ports = Ports { http: 80, https: None };
+        let text = sites_conf(&[saved.clone()], &ports, None, &base.join("htdocs"), false).unwrap();
+        assert!(text.contains("Alias \"/dashboard/\""), "{text}");
+        assert_eq!(
+            super::super::paths::overlapping_prefixes(&["/dashboard/".into()], &saved.folder),
+            vec!["/dashboard/".to_string()]
+        );
+        assert!(super::super::paths::validate_prefixes(&saved.path_prefixes, &saved.folder).is_err());
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

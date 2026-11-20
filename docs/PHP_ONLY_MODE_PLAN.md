@@ -105,7 +105,7 @@ Still open from §5.8 and P4:
 1. Extract the pinned build, then copy XAMPP's extras in from the old `php` folder: top-level entries only the old folder has, except the old build's top-level `.dll`, `.exe` and `.lib` files; plus, inside folders both have (except `ext`, `lib`, `dev`), files only the old one has. Never overwrites.
 2. Copy production's `php.ini` unchanged into the prepared folder (its `\xampp\php\...` paths become right once the folder is renamed to `php`).
 3. Write a **test `php.ini`**: every reference to the old `php` folder (absolute, or drive-relative `\xampp\php`) points at the prepared folder, and logs, sessions, uploads and temp files go to `php-test\`.
-4. Check every enabled extension has a DLL in the new `ext`.
+4. Check every enabled extension has a DLL in the new `ext`. Within one release line (8.2.x to 8.2.y), an enabled DLL the official zip lacks (Xdebug, sqlsrv, imagick, APCu, Redis) is first copied from the current `ext` (2.0.12); steps 5 and 7 then prove it loads.
 5. Run the new `php.exe` with the test `php.ini` from `php-test\`: no startup messages, the expected version, and every module the current PHP loads.
 6. Compare the Visual C++ runtime with what the build needs.
 7. `httpd -t`, then start a test Apache on 127.0.0.1:8080 and load a test page: PHP must run as `apache2handler`, at the expected version, with every extension the current PHP loads.
@@ -229,7 +229,7 @@ What's in XAMPP's `php` folder besides the official PHP files, and has to come a
 | `php.ini` | Merged (§5.3). Never replaced with the zip's sample ini. |
 | `PEAR\` / `pear\`, `pear.bat`, `pear.ini` | Copied across (XAMPP extras). |
 | `extras\`, `browscap\`, `cfg\`, `logs\`, `tmp\` | Copied across if present. |
-| Extension DLLs in `ext\` that aren't in the new zip (xdebug, sqlsrv, imagick, …) | **Blocker** if enabled in `php.ini`; listed and named. The user supplies a build for the new PHP or turns the extension off. Never copied blindly: an old DLL won't load in a new PHP. |
+| Extension DLLs in `ext\` that aren't in the new zip (xdebug, sqlsrv, imagick, …) | **Same release line** (8.2.x to 8.2.y): an enabled one is copied into the new `ext` and listed in the report (2.0.12); the startup and test-server checks load it like any other. A file the new build ships is never replaced. **Line change:** **Blocker** if enabled in `php.ini`, listed and named, because a DLL built for another line won't load. The message gives the steps that work: turn it off, update, then put a build for the new line in `php\ext` and turn it on again. Before 2.0.12 even a same-line update was blocked, with advice to "get builds" that had nowhere to go. |
 | Anything else only in the old folder | Listed in the review; must be acknowledged. |
 
 The list is worked out by comparing the old folder with the new zip's file list, so it doesn't rely on a hard-coded idea of what XAMPP ships.
@@ -385,7 +385,7 @@ Every production write needs the typed-path authorization and administrator righ
 
 ## 10. Risks
 
-- **Extensions not in the official zip** (xdebug, sqlsrv, imagick, ionCube) are the most likely blocker. The check names them, but the user has to find matching builds.
+- **Extensions not in the official zip** (xdebug, sqlsrv, imagick, ionCube) are the most likely blocker on a line change. Within a line the current DLLs are carried (2.0.12). Across lines the check names them, but the user has to find matching builds.
 - **VC++ runtime:** vs17 PHP builds (8.4+) need runtime 14.30 or later. XAMPP 8.2.12's Apache is itself a VS17 build, so most machines already have it (§0). `httpd -t` catches a missing runtime before the switch, but the fix (installing the redistributable) is outside the app.
 - **Application compatibility on line changes** can't be checked automatically. A health check passing means pages load without a PHP fatal or parse error (in PHP's or Xdebug's format; see [HEALTH_CHECKS.md](HEALTH_CHECKS.md)), not that every plugin works.
 - **Downgrade by a later full upgrade** (§5.8) if the warning is ignored.
