@@ -309,7 +309,8 @@ fn download(url: &str, dest: &Path, https_only: bool) -> Result<()> {
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let client = reqwest::blocking::Client::builder()
+    // download client: proxy wanted
+    let mut builder = reqwest::blocking::Client::builder()
         .https_only(https_only)
         .redirect(reqwest::redirect::Policy::limited(10))
         // The blocking client times the headers and then each body read on
@@ -317,7 +318,14 @@ fn download(url: &str, dest: &Path, https_only: bool) -> Result<()> {
         // fine, while a stalled connection fails (and Cancel takes effect)
         // within a minute instead of blocking a read for an hour.
         .connect_timeout(Duration::from_secs(30))
-        .timeout(Duration::from_secs(60))
+        .timeout(Duration::from_secs(60));
+    if !https_only {
+        // Only tests' servers on this computer get plain HTTP. A proxy (from
+        // the environment or Windows Settings) would answer for them instead
+        // (pass 15 L1), so they're reached directly.
+        builder = builder.no_proxy();
+    }
+    let client = builder
         .build()
         .map_err(|e| MigrateError::Other(e.to_string()))?;
     let mut response = client

@@ -242,6 +242,7 @@ pub(crate) fn work_path(work: &Path, relative: &str) -> Result<PathBuf> {
 }
 
 fn client() -> Result<reqwest::blocking::Client> {
+    // download client: proxy wanted
     reqwest::blocking::Client::builder()
         .https_only(true)
         .redirect(reqwest::redirect::Policy::none())

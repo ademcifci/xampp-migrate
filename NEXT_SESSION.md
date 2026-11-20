@@ -2,6 +2,22 @@
 
 Short on purpose. The full log up to 2026-11-20 is in [docs/archive/NEXT-SESSION-HISTORY-2026-11-20.md](docs/archive/NEXT-SESSION-HISTORY-2026-11-20.md). Current documents are listed in [docs/README.md](docs/README.md).
 
+## Pass 15 fixed in source (2.0.15), not yet committed or built
+
+All three [pass 15](docs/PRODUCTION-READINESS-AUDIT-2026-11-21-pass15.md#remediation-status) findings are fixed, all LOW, and the version is **2.0.15** in every manifest and lockfile entry:
+- **L1:** the downloader's test path doesn't use a proxy.
+- **L2:** a stricter check that local HTTP clients don't use a proxy.
+- **L3:** README and OPERATOR docs, plus `rust-version = "1.90"`.
+
+Third-party notices were regenerated and are unchanged. `scripts\check.ps1 -IncludeUiSmoke` passed: **1,096 tests passed, 18 ignored**, plus clippy, UI build, notices, audits, the packaging regression and all UI smoke checks.
+
+Next:
+1. Commit and push.
+2. Build with `scripts\build-gui-release.ps1`, which moves the 2.0.14 artifacts to `release archive`.
+3. Use the 2.0.15 MSI for the VM run.
+
+Pass 15 adds no VM checks.
+
 ## Pass 14 built (2.0.14)
 
 All five [pass 14](docs/PRODUCTION-READINESS-AUDIT-2026-11-20-pass14.md#remediation-status) findings are fixed, and the version is **2.0.14** in every manifest and lockfile entry. `reqwest` now has `system-proxy`, which added `windows-registry`; third-party notices were regenerated.

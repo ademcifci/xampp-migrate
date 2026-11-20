@@ -31,6 +31,7 @@ pub struct DiscoveredRelease {
 }
 
 pub fn fetch_available_versions() -> Result<Vec<DiscoveredRelease>> {
+    // download client: proxy wanted
     let client = reqwest::blocking::Client::builder()
         // The feed's MD5 checks the download, so it must not come over HTTP.
         .https_only(true)

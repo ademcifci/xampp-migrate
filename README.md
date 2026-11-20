@@ -18,7 +18,7 @@ Release qualification on a disposable VM, including a restore drill, is still op
 
 - **Windows only** — the CLI and desktop app do not build on Linux/macOS.
 - Windows 10/11
-- [Rust](https://rustup.rs/) 1.75+ (to build)
+- [Rust](https://rustup.rs/) 1.90 or later (to build; Tauri's minimum, and the `rust-version` in `Cargo.toml`)
 - A **standard Windows XAMPP** install (`apache`, `mysql`, `php`, `htdocs`) with **Apache and MariaDB registered as Windows services** for that folder (stock or renamed service names are fine). The XAMPP installer doesn't register them: open the XAMPP Control Panel as administrator and tick the **Service** box next to Apache and MySQL. The PHP-only update needs only the Apache service. **Portable XAMPP is not supported.**
 - For the **full upgrade**: XAMPP's standard ports (Apache 80 and 443, MariaDB 3306). Pre-flight refuses other ports before anything is prepared. The PHP, MariaDB and phpMyAdmin updates keep whatever ports you use; if your Apache uses 8080 or your MariaDB uses 3307, their test servers move to the next free port.
 - For database listing/backup: MariaDB/MySQL running and credentials via the `XAMPP_TOOLBOX_DB_PASSWORD` env var (no `--db-password` CLI flag, so the password never sits in plaintext in this process's own command line)
@@ -93,11 +93,30 @@ You don't need to restore the quarantined file; the next build recreates it.
 
 **Installers:** releases include the MSI and an Inno Setup EXE that runs that same MSI. The EXE uses Windows Installer for files, upgrades, shortcuts and uninstall; it adds no separate uninstall entry. Inno Setup 6 is required on the build machine. See [Inno Setup packaging](installer/README.md). The MSI is the primary installer; the EXE is a supported convenience wrapper around it (kept by the owner's decision, 2026-11-20). The previous NSIS installer remains disabled after a Defender detection on a clean VM; the Inno EXE is a different format and still needs VM installation and antivirus qualification.
 
-## Install (local)
+## Install
+
+### From a release
+
+1. From the [releases page](https://github.com/ademcifci/xampp-migrate/releases), download **`XAMPP Toolbox_<version>_x64_en-US.msi`**. This is the recommended installer. `XAMPP-Toolbox-<version>-x64-setup.exe` installs the same MSI, so download it only if you'd rather run an `.exe`.
+2. **Check the download before you run it.** In PowerShell, in the folder you saved it to:
+
+   ```powershell
+   Get-FileHash -Algorithm SHA256 '.\XAMPP Toolbox_<version>_x64_en-US.msi'
+   ```
+
+   Compare the result with the SHA-256 in the release notes. The same values are in `release-hashes.json` at that release's commit. If they don't match, delete the file and don't run it.
+3. The installers aren't code-signed. Windows SmartScreen will say it **doesn't recognise the publisher**. Once the hash matches, choose **More info**, then **Run anyway**. An antivirus product may also flag it. Report that to the vendor as a false positive rather than turning your antivirus off (see [Antivirus false positives](#antivirus-false-positives)).
+4. The MSI installs for all users under Program Files and asks for administrator approval.
+
+To upgrade, let any running job finish, close XAMPP Toolbox, then run the newer MSI. Before uninstalling, read [Before you uninstall the app](docs/OPERATOR.md#before-you-uninstall-the-app).
+
+### From source (CLI only)
 
 ```powershell
 cargo install --path . --force
 ```
+
+See [Build](#build) for the desktop app and the [release build procedure](#release-build-procedure-required) for installers.
 
 ## Recommended workflow
 
@@ -282,7 +301,7 @@ Before the first release:
 - releases published where the app's **Check for updates** can see them; the button is hidden until then (`UPDATE_CHECK_ENABLED` in `ui/src/diagnostics.ts`)
 - CI back on for pushes and pull requests
 
-Details: [feature matrix](docs/FEATURE_MATRIX.md), [component progress](docs/archive/COMPONENT_UPDATES_PROGRESS.md), [automatic upgrade plan](docs/AUTOMATED_MODE_PLAN.md), [phpMyAdmin guide](docs/PHPMYADMIN_UPDATE_GUIDE.md), and the latest readiness audit, [pass 13 with 2.0.13 remediation status](docs/PRODUCTION-READINESS-AUDIT-2026-11-20-pass13.md).
+Details: [feature matrix](docs/FEATURE_MATRIX.md), [component progress](docs/archive/COMPONENT_UPDATES_PROGRESS.md), [automatic upgrade plan](docs/AUTOMATED_MODE_PLAN.md), [phpMyAdmin guide](docs/PHPMYADMIN_UPDATE_GUIDE.md), and the readiness audits (the latest is listed in [docs/README.md](docs/README.md)).
 
 ## Safety
 

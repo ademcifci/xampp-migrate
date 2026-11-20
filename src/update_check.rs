@@ -65,6 +65,7 @@ fn compare(current: &str, body: &[u8]) -> Result<UpdateCheck> {
 
 /// `current` is the running build's version (`CARGO_PKG_VERSION`).
 pub fn check(current: &str) -> Result<UpdateCheck> {
+    // download client: proxy wanted
     let client = reqwest::blocking::Client::builder()
         .https_only(true)
         .timeout(Duration::from_secs(15))

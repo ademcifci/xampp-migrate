@@ -27,6 +27,7 @@ pub struct ReleaseList {
 
 pub fn list(online: bool) -> Result<ReleaseList> {
     let mut list: ReleaseList = if online {
+        // download client: proxy wanted
         let client = reqwest::blocking::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .timeout(std::time::Duration::from_secs(20))

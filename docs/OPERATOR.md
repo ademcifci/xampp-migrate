@@ -104,7 +104,7 @@ Rolling back a full upgrade restores the old install as it was at the cutover, i
 
 ## Local domains and the hosts file
 
-Adding or removing a local domain reads the system **hosts** file as UTF-8 or UTF-16 only. If the file uses another encoding, the app blocks the change with an error — save the file as UTF-8 (Notepad: **Save as** → **UTF-8**) before continuing. A snapshot of the original hosts bytes is kept under `work-root/production-snapshots/` before the first change.
+Adding or removing a local domain reads the system **hosts** file as UTF-8 or UTF-16 only. If the file uses another encoding, the app blocks the change with an error — save the file as UTF-8 (Notepad: **Save as** → **UTF-8**) before continuing. Before each change, the app saves a snapshot of the hosts file and Apache's configs under `work-root/production-snapshots/`, and puts them back if the change fails or is interrupted. The snapshot is **deleted as soon as the change finishes or is recovered**, because it can hold a copy of the HTTPS private key. It isn't a lasting backup of your hosts file: to undo a domain later, remove it in the app, or keep your own copy of `hosts` before you start.
 
 ## Permissions on files the app edits
 

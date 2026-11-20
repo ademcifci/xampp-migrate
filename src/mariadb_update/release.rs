@@ -180,6 +180,7 @@ pub fn parse_sha256sums(text: &str) -> BTreeMap<String, String> {
 }
 
 fn http_get_text(url: &str) -> Result<String> {
+    // download client: proxy wanted
     let client = reqwest::blocking::Client::builder()
         // Release lists and hashes vouch for downloads: never over HTTP,
         // redirects included.
