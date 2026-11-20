@@ -1,29 +1,29 @@
 {
-    "version":  "2.0.14",
-    "commit":  "e6f8b593dd1f04a542c36459fb1d6a48ae828c71",
+    "version":  "2.0.15",
+    "commit":  "8d0248992ca0da5db115377ee75c487c98f3c1bf",
     "dirty":  false,
     "msi_payload_matches_exe":  true,
-    "generated_utc":  "2026-11-20T12:58:40.9020134Z",
+    "generated_utc":  "2026-11-20T13:29:37.9530166Z",
     "artifacts":  [
                       {
-                          "name":  "xampp-toolbox-gui-2.0.14.exe",
-                          "sha256":  "4C81F70C387AD1A0A00228F303B7FE2CC18FFD3CAC6CA63D97C6B851239F094B",
+                          "name":  "xampp-toolbox-gui-2.0.15.exe",
+                          "sha256":  "BA44F03F6F3DFFC306961F0087ADB08FADC436E25799C13695E27EB553F1A53A",
                           "size_bytes":  19792896
                       },
                       {
-                          "name":  "XAMPP Toolbox_2.0.14_x64_en-US.msi",
-                          "sha256":  "91B36ADF8CFD37A0E0109B9EEE406626D64AB70930643985E6C46EEAF931FCAB",
+                          "name":  "XAMPP Toolbox_2.0.15_x64_en-US.msi",
+                          "sha256":  "CE9DF437A76498E38124B5A4F3D8DF3DA2F5FC4C450178214ABE28E0C3FCE309",
                           "size_bytes":  7553024
                       },
                       {
-                          "name":  "xampp-toolbox-2.0.14.exe",
-                          "sha256":  "D0747F56F65883905500A8B043F70EFB681B81E14760999618C44E66821E3D67",
+                          "name":  "xampp-toolbox-2.0.15.exe",
+                          "sha256":  "DFF33571733A237D5A38783BC8034CA11CD7DA5A82C3E133A84FE1E62793E734",
                           "size_bytes":  10031104
                       },
                       {
-                          "name":  "XAMPP-Toolbox-2.0.14-x64-setup.exe",
-                          "sha256":  "F942DBE039E500427F484A0E7D342FA7F8F48A09449D701FE87EC5BFAAECE465",
-                          "size_bytes":  9383837
+                          "name":  "XAMPP-Toolbox-2.0.15-x64-setup.exe",
+                          "sha256":  "4822EBCC44A285D3AB56495CB256E9027624DF1E9B19A0207DE5EDBBD990A8D6",
+                          "size_bytes":  9383794
                       },
                       {
                           "name":  "THIRD-PARTY-NOTICES.txt",

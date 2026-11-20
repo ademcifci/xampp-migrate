@@ -2,21 +2,24 @@
 
 Short on purpose. The full log up to 2026-11-20 is in [docs/archive/NEXT-SESSION-HISTORY-2026-11-20.md](docs/archive/NEXT-SESSION-HISTORY-2026-11-20.md). Current documents are listed in [docs/README.md](docs/README.md).
 
-## Pass 15 fixed in source (2.0.15), not yet committed or built
+## Pass 15 built (2.0.15)
 
 All three [pass 15](docs/PRODUCTION-READINESS-AUDIT-2026-11-21-pass15.md#remediation-status) findings are fixed, all LOW, and the version is **2.0.15** in every manifest and lockfile entry:
 - **L1:** the downloader's test path doesn't use a proxy.
 - **L2:** a stricter check that local HTTP clients don't use a proxy.
 - **L3:** README and OPERATOR docs, plus `rust-version = "1.90"`.
 
-Third-party notices were regenerated and are unchanged. `scripts\check.ps1 -IncludeUiSmoke` passed: **1,096 tests passed, 18 ignored**, plus clippy, UI build, notices, audits, the packaging regression and all UI smoke checks.
+Third-party notices were regenerated and are unchanged.
 
-Next:
-1. Commit and push.
-2. Build with `scripts\build-gui-release.ps1`, which moves the 2.0.14 artifacts to `release archive`.
-3. Use the 2.0.15 MSI for the VM run.
+The source was committed and pushed as **`8d02489`**, then built with `scripts\build-gui-release.ps1` and its full gate:
+- `release-hashes.json` records that commit, `dirty: false` and `msi_payload_matches_exe: true`.
+- All five artifact hashes were recomputed and match.
+- The desktop and CLI executables match `target\release`, the unversioned CLI alias matches the versioned CLI, and the shipped notices match the committed file.
+- Gate: **1,096 Rust tests passed, 18 ignored**; clippy, UI build, notices, audits (0 vulnerabilities), the packaging regression and all UI smoke checks passed.
+- The 2.0.14 artifacts moved to `release archive`.
+- Build log: sibling scratch folder `xampp-migrate-scratch/release-2.0.15.log`.
 
-Pass 15 adds no VM checks.
+Pass 15 adds no VM checks. Use the 2.0.15 MSI for the VM run.
 
 ## Pass 14 built (2.0.14)
 
@@ -36,7 +39,8 @@ All four temporary worktrees were removed after verifying their patch backups. O
 
 ## Where things stand (2026-11-20)
 
-- Version **2.0.14** is built from commit **`e6f8b59`** with all [pass 14](docs/PRODUCTION-READINESS-AUDIT-2026-11-20-pass14.md) fixes. `release-hashes.json` matches the files in `release`, records `dirty: false` and `msi_payload_matches_exe: true`. It ships the MSI, Inno Setup exe, desktop exe, CLI exe and third-party notices. VM qualification is still open.
+- Version **2.0.15** is built from commit **`8d02489`** with all [pass 15](docs/PRODUCTION-READINESS-AUDIT-2026-11-21-pass15.md) fixes. `release-hashes.json` matches the files in `release`, records `dirty: false` and `msi_payload_matches_exe: true`. It ships the MSI, Inno Setup exe, desktop exe, CLI exe and third-party notices. VM qualification is still open.
+- Version **2.0.14** (commit `e6f8b59`) contains the [pass 14](docs/PRODUCTION-READINESS-AUDIT-2026-11-20-pass14.md) fixes. Its artifacts are in `release archive`; its hash record remains in git history (`4439f91`).
 - Version **2.0.13** (commit `1f69aad`) contains the [pass 13](docs/PRODUCTION-READINESS-AUDIT-2026-11-20-pass13.md) fixes. Its artifacts are in `release archive`; its hash record remains in git history (`2725a29`).
 - Version **2.0.12** (commit `7355616`) contains the [pass 12](docs/PRODUCTION-READINESS-AUDIT-2026-11-20-pass12.md) fixes. Its artifacts are in `release archive`; its hash record remains in git history (`94ee874`).
 - Version **2.0.11** (commit `0836c38`) had the [pass 11](docs/PRODUCTION-READINESS-AUDIT-2026-11-20-pass11.md) fixes (see its "Remediation status"): service state from the Windows API instead of translated `sc.exe` text, carried `htdocs` workspace links, and the larger `htdocs` limits.
@@ -47,7 +51,7 @@ All four temporary worktrees were removed after verifying their patch backups. O
 
 - **Release qualification on a disposable VM** (owner's task): see the checklist in [docs/PRODUCTION-LAUNCH-GATE.md](docs/PRODUCTION-LAUNCH-GATE.md). That includes scanning the Inno exe with Defender, and clicking through every screen of the built app with the dev tools console open (it now runs under a stricter CSP: `base-uri 'none'`, `form-action 'none'`).
 - **Replace `chrono`** in a later version: [docs/CHRONO_REPLACEMENT_PLAN.md](docs/CHRONO_REPLACEMENT_PLAN.md).
-- **Pass 7 to 14 fixes need the VM run.** Use the built 2.0.14 MSI in `release`.
+- **Pass 7 to 14 fixes need the VM run** (pass 15 adds none). Use the built 2.0.15 MSI in `release`.
   - Pass 14 (in 2.0.14):
     - **Proxy:** set `HTTP_PROXY` and `HTTPS_PROXY` for the account to an address that doesn't exist (`http://10.255.255.1:3128`), then run a PHP switch, a rehearsal and an Add local domain. Each should behave as it does without the variables. Then set a proxy only in Windows Settings: **Check online** for versions should go through it.
     - **MariaDB switch:** run a MariaDB switch with automatic rollback on and a large WordPress site; the progress line may show "checking again", and a page that loads on the second try must not roll back.

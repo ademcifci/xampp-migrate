@@ -156,7 +156,7 @@ L1 and L2 change code, so bump the version and rebuild with `scripts\build-gui-r
 
 ## Remediation status
 
-All three findings are fixed in source for **2.0.15**. The version is bumped in both Cargo manifests, both lockfile app entries, `package.json`, `package-lock.json` and `tauri.conf.json`. `THIRD-PARTY-NOTICES.txt` was regenerated and is unchanged. Not yet committed or built into a release.
+All three findings are fixed in source for **2.0.15**. The version is bumped in both Cargo manifests, both lockfile app entries, `package.json`, `package-lock.json` and `tauri.conf.json`. `THIRD-PARTY-NOTICES.txt` was regenerated and is unchanged. Committed and pushed as **`8d02489`**, then built through `scripts\build-gui-release.ps1` with its full gate (1,096 tests passed, 18 ignored; all UI smoke checks passed). `release-hashes.json` records that commit, `dirty: false` and `msi_payload_matches_exe: true`, and all five artifact hashes were recomputed and match.
 
 | ID | Status | Change |
 | --- | --- | --- |
