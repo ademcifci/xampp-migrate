@@ -58,6 +58,9 @@ function Assert-SameBuildExceptBundleMarker([string]$Bundled, [string]$Built, [s
 # Unpacks an MSI with an administrative install (no elevation, nothing
 # registered) and returns the folder. The caller removes it.
 function Expand-MsiPayload([string]$Msi) {
+    # msiexec can't open a path with `..` in it (exit 1619), and the
+    # release folder's default is `scripts\..\release`.
+    $Msi = [System.IO.Path]::GetFullPath($Msi)
     $folder = Join-Path ([System.IO.Path]::GetTempPath()) ('xampp-toolbox-msi-check-' + [guid]::NewGuid().ToString('N'))
     $process = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\msiexec.exe') `
         -ArgumentList @('/a', "`"$Msi`"", '/qn', "TARGETDIR=`"$folder`"") -Wait -PassThru

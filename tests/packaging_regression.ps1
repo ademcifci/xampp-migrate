@@ -76,7 +76,14 @@ try {
         catch { $message = $_.Exception.Message }
         if ($message -notlike $case[2]) { throw "MSI payload check accepted or misreported '$($case[0])': $message" }
     }
-    Write-Host 'MSI payload regression passed: only the bundle-type marker may differ.'
+    # msiexec refuses a path with `..` (1619); the release build passes one.
+    $fakeMsi = Join-Path $fixturePath 'not-an.msi'
+    [System.IO.File]::WriteAllText($fakeMsi, 'not an MSI')
+    $message = ''
+    try { Expand-MsiPayload (Join-Path $fixturePath '..\' | Join-Path -ChildPath ((Split-Path -Leaf $fixturePath) + '\not-an.msi')) | Out-Null }
+    catch { $message = $_.Exception.Message }
+    if ($message -notlike "*Couldn't unpack $fakeMsi *") { throw "Expand-MsiPayload didn't normalize the MSI path: $message" }
+    Write-Host 'MSI payload regression passed: only the bundle-type marker may differ; MSI paths are normalized.'
 
     # An Inno compiler failure must not publish an earlier setup executable.
     $innoOut = Join-Path $fixturePath 'inno-output'
