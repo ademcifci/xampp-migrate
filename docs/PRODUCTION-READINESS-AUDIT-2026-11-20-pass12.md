@@ -302,7 +302,7 @@ Every fix here changes code. Bump the version and rebuild with `scripts\build-gu
 
 All twelve findings are fixed in the working tree. The version is bumped to **2.0.12** in `Cargo.toml`, `src-tauri/Cargo.toml`, `tauri.conf.json`, `package.json`, `package-lock.json` and `Cargo.lock` (the app's own two entries only). `THIRD-PARTY-NOTICES.txt` was regenerated and is unchanged. `Cargo.toml` gains the `Win32_System_IO` feature of `windows-sys` (already a dependency) for M5.
 
-**Not yet committed or built:** commit, then run `scripts\build-gui-release.ps1`, so `release-hashes.json` records the commit with `dirty: false`.
+**Built** from commit `7355616` with `scripts\build-gui-release.ps1`, which reran the gate: 1,067 tests passed, 0 failed. `release-hashes.json` records `dirty: false` and `"msi_payload_matches_exe": true`, and `xampp-toolbox-gui-2.0.12.exe` is byte-identical to `target\release\xampp-toolbox-gui.exe`.
 
 Verification, with a scratch `CARGO_TARGET_DIR`, nothing in `D:\xampp` changed: `scripts\check.ps1 -IncludeUiSmoke`, run from `D:\`, passed every step.
 
