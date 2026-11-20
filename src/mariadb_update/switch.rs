@@ -726,7 +726,8 @@ pub fn run_switch(opts: SwitchOptions) -> Result<SwitchReport> {
     let mut version_after = None;
     let mut regressions = Vec::new();
     let mut baseline_tables = BTreeSet::new();
-    let result = crate::jobs::uncancellable(|| {
+    // Guarded: a panic after the stop becomes an error, so the rollback below runs.
+    let result = crate::jobs::uncancellable_guarded(|| {
         // Step 4: slow shutdown, clean.
         task(4, &format!(
             "Stopping {} (websites show database errors until it's back); cancellation is now disabled",

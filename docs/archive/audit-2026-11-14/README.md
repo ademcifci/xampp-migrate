@@ -24,3 +24,5 @@ PROBE 3: review view shows zero items/zero unsettled while the upgrade gate requ
 ```
 
 The root application's full gate passed separately. See the [review report](../PRODUCTION-READINESS-AUDIT-2026-11-14.md) for findings, scope and qualification limits.
+
+> Note (2026-11-20): the `Cargo.toml` and `Cargo.lock` that built `reproduce.rs` were removed from the tree so dependency scanners stop reading a lock file for crates that no longer ship. The defects were fixed long ago; the source is kept as a record. To run it again, make a package named `readiness-audit-2026-11-14` with `[workspace]` and a `[[bin]]` pointing at `reproduce.rs`, plus a path dependency on this repo.

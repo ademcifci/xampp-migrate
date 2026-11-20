@@ -42,16 +42,23 @@ Apache Friends or SourceForge publish a SHA-256 or signature for the `.zip`.
 
 ## Recommending or testing an install
 
-The **MSI** (`XAMPP Toolbox_<ver>_x64_en-US.msi`) is the only installer.
+Two installers ship, and both are built by `scripts\build-gui-release.ps1`:
+the **MSI** (`XAMPP Toolbox_<ver>_x64_en-US.msi`) and the **Inno Setup exe**
+(`XAMPP-Toolbox-<ver>-x64-setup.exe`), a thin bootstrapper that extracts and
+runs that same MSI. The owner decided on 2026-11-20 to keep the Inno exe. The
+MSI stays the primary, recommended installer, and the one to test first.
+
 The **NSIS** `_setup.exe` is no longer built (decided 2026-11-14;
 `tauri.conf.json` bundles `msi` only), and Tauri offers no other exe
-installer format. Do not add it back, or another self-extracting exe
-installer, without being asked. Why: confirmed 2026-11-09, a correctly-built,
-hash-matched NSIS installer was quarantined by Windows Defender as
-`Behavior:Win32/DefenseEvasion.A!ml` on a clean VM; the MSI from the same
-build, same source, installed clean on the same VM. See
+installer format. Do not add NSIS back, or any other self-extracting exe
+installer beyond the Inno one, without being asked. Why: confirmed
+2026-11-09, a correctly-built, hash-matched NSIS installer was quarantined by
+Windows Defender as `Behavior:Win32/DefenseEvasion.A!ml` on a clean VM; the
+MSI from the same build, same source, installed clean on the same VM. See
 [README.md § Antivirus false positives](README.md#antivirus-false-positives)
 for the full writeup — this is believed to be a false positive tied to the
 NSIS self-extracting-stub format itself, not this app's code, so don't
 re-investigate it as an app bug without new evidence (e.g. the MSI also
-getting flagged, which hasn't happened).
+getting flagged, which hasn't happened). The Inno exe is a different format
+and has not been scanned on a clean Defender VM; if it is flagged, report that
+as a finding about the Inno exe, not as a reason to touch the MSI.

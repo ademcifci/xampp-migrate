@@ -142,6 +142,27 @@ pub fn uncancellable<R>(f: impl FnOnce() -> R) -> R {
     f()
 }
 
+/// [`uncancellable`] for a section that has already stopped a service or
+/// moved a folder and whose caller turns an `Err` into a rollback. A panic
+/// inside it would otherwise unwind straight past that rollback and leave
+/// the service down; here it becomes an ordinary error, so the caller's
+/// rollback runs. The panic itself is still logged by the panic hook.
+pub fn uncancellable_guarded<T>(f: impl FnOnce() -> Result<T>) -> Result<T> {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| uncancellable(f))) {
+        Ok(result) => result,
+        Err(payload) => {
+            let what = payload
+                .downcast_ref::<&str>()
+                .map(|s| (*s).to_owned())
+                .or_else(|| payload.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "unknown cause".to_owned());
+            Err(MigrateError::Other(format!(
+                "the app hit an internal error ({what}) part-way through the change"
+            )))
+        }
+    }
+}
+
 pub fn report_progress(message: &str) {
     crate::diagnostics::record("progress", "job", message);
     CURRENT_JOB.with(|j| {
@@ -1221,6 +1242,19 @@ mod tests {
         assert_eq!(console_break(true, true), ConsoleBreak::StillFinishing);
         // Other tests run sections in parallel, so only "at least this one".
         uncancellable(|| assert!(NO_RETURN_DEPTH.load(Ordering::SeqCst) > 0));
+    }
+
+    #[test]
+    fn a_panic_in_a_guarded_section_becomes_an_error_and_resets_the_counters() {
+        let result: Result<()> = uncancellable_guarded(|| panic!("boom"));
+        let message = result.unwrap_err().to_string();
+        assert!(message.contains("boom"), "{message}");
+        assert_eq!(
+            UNCANCELLABLE_DEPTH.with(|d| d.get()),
+            0,
+            "this thread is cancellable again"
+        );
+        assert_eq!(uncancellable_guarded(|| Ok(7)).unwrap(), 7);
     }
 
     #[test]

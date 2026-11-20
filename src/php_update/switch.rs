@@ -359,7 +359,8 @@ pub fn run_php_switch(opts: SwitchOptions) -> Result<SwitchReport> {
     let mut regressions = Vec::new();
     // Past the last cancellation point: from the stop on, the switch runs to
     // the end or rolls back.
-    let result = crate::jobs::uncancellable(|| -> Result<()> {
+    // Guarded: a panic after the stop becomes an error, so the rollback below runs.
+    let result = crate::jobs::uncancellable_guarded(|| -> Result<()> {
         crate::jobs::report_progress(&format!("Stopping {}", control.describe()));
         control.stop()?;
         journal.set(work_root, SwitchStep::ApacheStopped)?;
