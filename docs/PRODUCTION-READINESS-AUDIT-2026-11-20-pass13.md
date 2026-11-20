@@ -349,7 +349,9 @@ Every fix here changes code. Bump the version and rebuild with `scripts\build-gu
 
 ## Remediation status
 
-All nineteen findings are addressed for **2.0.13**. The owner requested committing and pushing the source, followed by a release build through `scripts\build-gui-release.ps1` with its full gate enabled. Build results will be recorded here after verification. App versions are updated in both Cargo manifests, both lockfile app entries, package.json and tauri.conf.json. Third-party notices were regenerated (unchanged).
+All nineteen findings are addressed for **2.0.13**, committed and pushed as **`1f69aad`**, then built through `scripts\build-gui-release.ps1` with its full gate enabled. App versions are updated in both Cargo manifests, both lockfile app entries, package.json and tauri.conf.json. Third-party notices were regenerated (unchanged).
+
+The release script's complete gate passed: 1,091 Rust tests, clippy, UI build, notices, audits, packaging regressions and all Playwright smoke checks. The first build attempt stopped at a Playwright navigation timeout; Chromium was refreshed and the entire script reran successfully. `release-hashes.json` now records commit `1f69aaddc7633028aca1f9b6f8984e132493fedb`, `dirty: false` and `msi_payload_matches_exe: true`. All five artifact hashes and sizes were verified against the files in `release`, and the desktop and CLI executables match `target\release`. The MSI installs this build's desktop app and notices. The 2.0.12 artifacts moved to `release archive`. Successful build log: sibling scratch folder `xampp-migrate-scratch/pass13-resume/release-2.0.13-retry.log`.
 
 | ID | Status | Change |
 | --- | --- | --- |

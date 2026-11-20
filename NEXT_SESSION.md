@@ -2,20 +2,20 @@
 
 Short on purpose. The full log up to 2026-11-20 is in [docs/archive/NEXT-SESSION-HISTORY-2026-11-20.md](docs/archive/NEXT-SESSION-HISTORY-2026-11-20.md). Current documents are listed in [docs/README.md](docs/README.md).
 
-## Pass 13 completed in source (2.0.13)
+## Pass 13 built (2.0.13)
 
 The four detached worktrees were merged into the main tree, and unfinished Automatic mode fixes were completed here. All nineteen findings are covered in the [pass 13 remediation table](docs/PRODUCTION-READINESS-AUDIT-2026-11-20-pass13.md#remediation-status). The app version is **2.0.13**; third-party notices were regenerated and are unchanged.
 
-The owner requested documentation updates, commit, push and a release build. The source changes are ready for that commit; build 2.0.13 only through `scripts\build-gui-release.ps1`, with its full gate enabled. Record the resulting build commit and hashes here after verification. Patch backups of all four worktrees are in the sibling scratch folder `xampp-migrate-scratch/pass13-resume`.
+The source was committed and pushed as **`1f69aad`**, then built with `scripts\build-gui-release.ps1` and its full gate enabled. `release-hashes.json` records that commit, `dirty: false` and `msi_payload_matches_exe: true`. All five artifact hashes and sizes were verified, and the published desktop/CLI executables match `target\release`; the unversioned CLI alias matches too. The 2.0.12 artifacts moved to `release archive`. Patch backups of all four worktrees remain in the sibling scratch folder `xampp-migrate-scratch/pass13-resume`.
 
-Verification complete: **1,091 Rust tests passed, 18 ignored**; clippy with warnings denied, UI typecheck/build, notices, npm/cargo audits and packaging regressions passed. The full gate's UI run lost its local Vite server, so the entire Playwright suite was rerun standalone and **all UI smoke checks passed**. Logs are in `xampp-migrate-scratch/pass13-resume/gate-verified.log` and `ui-verified.log` (sibling scratch folder). The first sandboxed run hit Windows API restrictions; the completed checks ran outside the sandbox. No real XAMPP files or services were changed.
+Release verification: **1,091 Rust tests passed, 18 ignored**; clippy with warnings denied, UI typecheck/build, notices, npm/cargo audits, packaging regressions and **all UI smoke checks passed** in the release script's full gate. The first build attempt stopped on a Playwright navigation timeout; Chromium was refreshed and the complete script reran successfully. The successful build log is `xampp-migrate-scratch/pass13-resume/release-2.0.13-retry.log` (sibling scratch folder). Earlier source-verification logs remain there too. No real XAMPP files or services were changed.
 
 All four temporary worktrees were removed after verifying their patch backups. Only the main worktree remains.
 
 ## Where things stand (2026-11-20)
 
-- Version **2.0.13** contains all pass 13 fixes. The owner has requested commit, push and release build; the build and its full gate are next, followed by recording the verified artifact hashes.
-- Version **2.0.12** is built (commit `7355616`) with the [pass 12](docs/PRODUCTION-READINESS-AUDIT-2026-11-20-pass12.md) fixes (see its "Remediation status"). `release-hashes.json` matches the files in `release\`, records `dirty: false` and `"msi_payload_matches_exe": true`. It ships the MSI, the Inno Setup exe, the desktop exe, the CLI exe and `THIRD-PARTY-NOTICES.txt`. The 2.0.11 files moved to `release archive\`.
+- Version **2.0.13** is built from commit **`1f69aad`** with all [pass 13](docs/PRODUCTION-READINESS-AUDIT-2026-11-20-pass13.md) fixes. `release-hashes.json` matches the files in `release`, records `dirty: false` and `msi_payload_matches_exe: true`. It ships the MSI, Inno Setup exe, desktop exe, CLI exe and third-party notices. VM qualification is still open.
+- Version **2.0.12** (commit `7355616`) contains the [pass 12](docs/PRODUCTION-READINESS-AUDIT-2026-11-20-pass12.md) fixes. Its artifacts are in `release archive`; its hash record remains in git history (`94ee874`).
 - Version **2.0.11** (commit `0836c38`) had the [pass 11](docs/PRODUCTION-READINESS-AUDIT-2026-11-20-pass11.md) fixes (see its "Remediation status"): service state from the Windows API instead of translated `sc.exe` text, carried `htdocs` workspace links, and the larger `htdocs` limits.
 - Pass 10's fixes are in 2.0.10, pass 9's in 2.0.9, pass 8's in 2.0.8, pass 7's in 2.0.7, and pass 6's in 2.0.6 (listed below). Any further code change needs a version bump and a rebuild with `scripts\build-gui-release.ps1` before the next test or publish.
 - Accepted and deferred items are in [docs/ACCEPTED-RISKS.md](docs/ACCEPTED-RISKS.md). Do not report them as findings.
@@ -24,8 +24,8 @@ All four temporary worktrees were removed after verifying their patch backups. O
 
 - **Release qualification on a disposable VM** (owner's task): see the checklist in [docs/PRODUCTION-LAUNCH-GATE.md](docs/PRODUCTION-LAUNCH-GATE.md). That includes scanning the Inno exe with Defender, and clicking through every screen of the built app with the dev tools console open (it now runs under a stricter CSP: `base-uri 'none'`, `form-action 'none'`).
 - **Replace `chrono`** in a later version: [docs/CHRONO_REPLACEMENT_PLAN.md](docs/CHRONO_REPLACEMENT_PLAN.md).
-- **Pass 7 to 13 fixes need the VM run.** Use the 2.0.13 MSI after the owner requests and completes its release build.
-  - Pass 13 (source 2.0.13; not built):
+- **Pass 7 to 13 fixes need the VM run.** Use the built 2.0.13 MSI in `release`.
+  - Pass 13 (in 2.0.13):
     - **Wizard baseline:** try Stop after a dry-run baseline, and after replacing the baseline with one from another session: both should refuse. After Promote, forcing Capture health baseline should refuse. Health should require a live Start since Promote.
     - **Wordfence:** rehearse a WordPress site with Extended Protection and a production auto_prepend_file path in .htaccess. The test Apache should refuse with the file and line; production's WAF logs must stay unchanged.
     - **Custom HTTPS:** replace the stock server.crt and server.key with a mkcert pair. Review should list both and offer to carry them; choosing Carry should preserve localhost HTTPS after the full upgrade.
