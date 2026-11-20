@@ -217,10 +217,11 @@ pub fn installed_php_version(xampp_root: &Path) -> Option<PhpVersion> {
     if !exe.is_file() {
         return None;
     }
-    let out = crate::platform::command(&exe)
-        .args(["-d", "log_errors=0", "-v"])
-        .output()
-        .ok()?;
+    let out = crate::platform::output_with_timeout(
+        crate::platform::command(&exe).args(["-d", "log_errors=0", "-v"]),
+        crate::platform::SHORT_TIMEOUT,
+    )
+    .ok()?;
     PhpVersion::from_php_v(&String::from_utf8_lossy(&out.stdout))
 }
 

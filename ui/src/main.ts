@@ -1980,6 +1980,7 @@ function wireActions() {
         version,
         approve: true,
         withoutFeedMd5,
+        expectedSha256: (document.getElementById("expected-sha256") as HTMLInputElement | null)?.value.trim() || null,
       });
       await loadVersionOptions(true);
       return result;

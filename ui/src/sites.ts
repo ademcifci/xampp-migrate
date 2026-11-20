@@ -14,7 +14,7 @@ type SiteStatus = {
   domain: string;
   folder: string;
   https: boolean;
-  lan?: boolean;
+  local_only?: boolean;
   path_prefixes?: string[];
   folder_exists: boolean;
   http_url: string;
@@ -103,7 +103,7 @@ export function initSites(host: SitesHost): Sites {
   let action: "add" | "remove" | "recover" = "add";
   let removing: SiteStatus | null = null;
   let editing: SiteStatus | null = null;
-  let pendingSave: { check: SiteCheck; https: boolean; lan: boolean; prefixes: string[]; original: string | null; outside: boolean; scope: TrustScope } | null = null;
+  let pendingSave: { check: SiteCheck; https: boolean; localOnly: boolean; prefixes: string[]; original: string | null; outside: boolean; scope: TrustScope } | null = null;
   /** The person typed the domain, so a new folder doesn't replace it. */
   let domainEdited = false;
   let busy = false;
@@ -239,7 +239,7 @@ export function initSites(host: SitesHost): Sites {
     field("sites-folder").value = site.folder;
     field("sites-domain").value = site.domain;
     field("sites-https").checked = site.https;
-    field("sites-lan").checked = site.lan === true;
+    field("sites-local-only").checked = site.local_only === true;
     // Allow an existing HTTPS site to be changed to HTTP even if current
     // HTTPS prerequisites have become unavailable; the backend checks both.
     field("sites-https").disabled = false;
@@ -263,7 +263,7 @@ export function initSites(host: SitesHost): Sites {
     domainEdited = false;
     field("sites-domain").value = "";
     field("sites-folder").value = "";
-    field("sites-lan").checked = false;
+    field("sites-local-only").checked = false;
     ($("sites-path-prefixes") as HTMLTextAreaElement).value = "";
     $("sites-editing").hidden = true;
     button("sites-edit-cancel").hidden = true;
@@ -439,7 +439,7 @@ export function initSites(host: SitesHost): Sites {
     action = "add";
     const c = checked;
     const https = field("sites-https").checked;
-    pendingSave = { check: c, https, lan: field("sites-lan").checked, prefixes: c.path_prefixes ?? prefixes(), original: editing?.domain ?? null, outside: allowOutsideHtdocs(), scope: scope() };
+    pendingSave = { check: c, https, localOnly: field("sites-local-only").checked, prefixes: c.path_prefixes ?? prefixes(), original: editing?.domain ?? null, outside: allowOutsideHtdocs(), scope: scope() };
     showPage("confirm", editing ? "Ready to update the site" : "Ready to add the site");
     $("sites-confirm-lead").textContent = "This changes Apache's settings and the hosts file, and restarts Apache.";
     const dl = $("sites-confirm-summary");
@@ -450,11 +450,11 @@ export function initSites(host: SitesHost): Sites {
       summaryRow(dl, "Previous domain", editing.domain);
       summaryRow(dl, "Previous folder", editing.folder);
       summaryRow(dl, "Previous HTTPS", editing.https ? "On" : "Off");
-      summaryRow(dl, "Previous network access", editing.lan ? "Other devices on the network" : "This computer only");
+      summaryRow(dl, "Previous network access", editing.local_only ? "This computer only" : "Other devices on the network");
       summaryRow(dl, "Previous compatibility paths", (editing.path_prefixes ?? []).join(", ") || "None");
     }
     summaryRow(dl, "New HTTPS", https ? "On" : "Off");
-    summaryRow(dl, "Network access", pendingSave.lan ? "Other devices on the network can open this site" : "This computer only");
+    summaryRow(dl, "Network access", pendingSave.localOnly ? "This computer only" : "Other devices on the network can open this site");
     summaryRow(dl, "Compatibility paths", pendingSave.prefixes.join(", ") || "None");
     if (pendingSave.prefixes.length) summaryRow(dl, "Mapping", `Each listed path maps to ${c.folder}. Homepage stays at /. Links may retain their original prefix.`);
     if (https) summaryRow(dl, "Also at", c.http_url);
@@ -558,7 +558,7 @@ export function initSites(host: SitesHost): Sites {
         domain: c.domain,
         folder: c.folder,
         https: pending.https,
-        lan: pending.lan,
+        localOnly: pending.localOnly,
         scope: pending.scope,
         typedPath,
         allowOutsideHtdocs: pending.outside,

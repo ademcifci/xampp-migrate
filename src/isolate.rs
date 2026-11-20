@@ -516,16 +516,17 @@ fn patch_my_ini_text(text: &str) -> Result<String> {
 fn apache_config_test(stage: &Path, httpd_conf: &Path) -> Result<(i32, Vec<String>)> {
     let httpd = stage.join("apache\\bin\\httpd.exe");
     let apache_dir = stage.join("apache");
-    let output = crate::platform::command(&httpd)
-        .args([
+    let output = crate::platform::output_with_timeout(
+        crate::platform::command(&httpd).args([
             "-d",
             &apache_dir.to_string_lossy(),
             "-f",
             &httpd_conf.to_string_lossy(),
             "-t",
-        ])
-        .output()
-        .map_err(|e| MigrateError::ToolMissing(e.to_string()))?;
+        ]),
+        crate::platform::SHORT_TIMEOUT,
+    )
+    .map_err(|e| MigrateError::ToolMissing(e.to_string()))?;
 
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -543,10 +544,12 @@ fn processes_under_tree(root: &Path) -> Result<bool> {
         root_str = stripped.to_string();
     }
     let root_str = format!("{}\\", root_str.trim_end_matches('\\'));
-    let output = crate::platform::powershell(
-        "Get-CimInstance Win32_Process | Select-Object -ExpandProperty ExecutablePath",
+    let output = crate::platform::output_with_timeout(
+        &mut crate::platform::powershell(
+            "Get-CimInstance Win32_Process | Select-Object -ExpandProperty ExecutablePath",
+        ),
+        crate::platform::PROBE_TIMEOUT,
     )
-    .output()
     .map_err(|e| MigrateError::ToolMissing(e.to_string()))?;
     if !output.status.success() {
         return Err(MigrateError::Other(

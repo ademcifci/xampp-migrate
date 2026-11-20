@@ -254,10 +254,11 @@ pub fn service_backup_exists(work_root: &Path) -> bool {
 /// timeout minutes later.
 pub(crate) fn request_service_state(name: &str, start: bool) -> Result<()> {
     let action = if start { "start" } else { "stop" };
-    let output = crate::platform::command("sc.exe")
-        .args([action, name])
-        .output()
-        .map_err(|e| MigrateError::ToolMissing(e.to_string()))?;
+    let output = crate::platform::output_with_timeout(
+        crate::platform::command("sc.exe").args([action, name]),
+        crate::platform::SHORT_TIMEOUT,
+    )
+    .map_err(|e| MigrateError::ToolMissing(e.to_string()))?;
     service_request_result(
         name,
         start,
@@ -286,10 +287,11 @@ fn service_request_result(name: &str, start: bool, code: Option<i32>, text: &str
 }
 
 fn run_sc(args: &[&str]) -> Result<String> {
-    let output = crate::platform::command("sc.exe")
-        .args(args)
-        .output()
-        .map_err(|e| MigrateError::ToolMissing(e.to_string()))?;
+    let output = crate::platform::output_with_timeout(
+        crate::platform::command("sc.exe").args(args),
+        crate::platform::SHORT_TIMEOUT,
+    )
+    .map_err(|e| MigrateError::ToolMissing(e.to_string()))?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     if !output.status.success() {
@@ -399,10 +401,10 @@ fn tasklist_reports_running(tasklist_csv_output: &str, image_name: &str) -> bool
 /// check — the whole point is to block an unsafe cold copy, not to
 /// optimistically allow one past a step that errored out.
 pub fn mysqld_process_running() -> bool {
-    match crate::platform::command("tasklist.exe")
-        .args(["/FI", "IMAGENAME eq mysqld.exe", "/FO", "CSV", "/NH"])
-        .output()
-    {
+    match crate::platform::output_with_timeout(
+        crate::platform::command("tasklist.exe").args(["/FI", "IMAGENAME eq mysqld.exe", "/FO", "CSV", "/NH"]),
+        crate::platform::SHORT_TIMEOUT,
+    ) {
         Ok(out) if out.status.success() => {
             tasklist_reports_running(&String::from_utf8_lossy(&out.stdout), "mysqld.exe")
         }

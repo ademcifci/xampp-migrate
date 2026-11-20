@@ -18,10 +18,10 @@ pub struct Site {
     /// Optional old URL prefixes, each mapped only to this site's own folder.
     #[serde(default)]
     pub path_prefixes: Vec<String>,
-    /// Let other devices on the network open this site. Off by default: the
-    /// site is then served to this computer only.
+    /// Serve this site to this computer only (`Require local`). Off by
+    /// default, like stock XAMPP: other devices on the network can open it.
     #[serde(default)]
-    pub lan: bool,
+    pub local_only: bool,
     pub added_at: chrono::DateTime<chrono::Utc>,
 }
 
@@ -50,13 +50,13 @@ pub fn apache_quoted_path(path: &str) -> Result<String> {
     Ok(path.to_string())
 }
 
-/// A managed site is served to this computer only (`Require local`) unless
-/// the operator turned on LAN access for it: the vhosts bind every
-/// interface, so LAN peers must not reach a site by default.
+/// Like stock XAMPP, a managed site is open to every device that can reach
+/// this computer, unless the operator restricted it (`local_only`) to this
+/// computer (`Require local`).
 /// No `Indexes`/`ExecCGI`/`Includes`; `AllowOverride All` stays for `.htaccess`.
-fn directory_block(folder: &str, lan: bool) -> Result<String> {
+fn directory_block(folder: &str, local_only: bool) -> Result<String> {
     let folder = apache_quoted_path(folder)?;
-    let require = if lan { "Require all granted" } else { "Require local" };
+    let require = if local_only { "Require local" } else { "Require all granted" };
     Ok(format!(
         "    <Directory \"{folder}\">
         Options FollowSymLinks
@@ -71,7 +71,7 @@ fn directory_block(folder: &str, lan: bool) -> Result<String> {
 /// virtual host on the HTTP port, the first one listed becomes the default
 /// for every name, so `localhost` (serving `htdocs`) goes first to keep
 /// `http://localhost/` as it was. Every site is served to this
-/// computer only unless its `lan` option is on.
+/// open to the network unless its `local_only` option is on.
 pub fn sites_conf(
     sites: &[Site],
     ports: &Ports,
@@ -103,7 +103,7 @@ pub fn sites_conf(
                 )
             })
             .collect();
-        let dir = directory_block(&folder, site.lan)?;
+        let dir = directory_block(&folder, site.local_only)?;
         out.push_str(&format!(
             "<VirtualHost *:{}>\n    ServerName {}\n    DocumentRoot \"{folder}\"\n{aliases}{dir}</VirtualHost>\n",
             ports.http,
@@ -192,7 +192,7 @@ mod tests {
             )),
             https,
             path_prefixes: Vec::new(),
-            lan: false,
+            local_only: false,
             added_at: chrono::Utc::now(),
         }
     }
@@ -270,8 +270,8 @@ mod tests {
                 .count(),
             1
         );
-        assert_eq!(text.matches("Require all granted").count(), 0);
-        assert_eq!(text.matches("Require local").count(), 3);
+        assert_eq!(text.matches("Require local").count(), 0);
+        assert_eq!(text.matches("Require all granted").count(), 3);
         assert!(
             !text.contains("Indexes") && !text.contains("ExecCGI") && !text.contains("Includes")
         );
@@ -291,7 +291,7 @@ mod tests {
     }
 
     #[test]
-    fn every_managed_folder_is_served_to_this_computer_only() {
+    fn every_managed_folder_is_open_unless_restricted() {
         let mut outside = site("tools.test", false);
         outside.folder = PathBuf::from(r"D:\xampp\projects\tools");
         let ports = Ports {
@@ -306,23 +306,13 @@ mod tests {
             false,
         )
         .unwrap();
-        let tools = &text[text.find("ServerName tools.test").unwrap()..];
-        assert!(
-            tools.contains("Require local") && !tools.contains("Require all granted"),
-            "{text}"
-        );
-        let shop = &text[text.find("ServerName shop.test").unwrap()
-            ..text.find("ServerName tools.test").unwrap()];
-        assert!(
-            shop.contains("Require local") && !shop.contains("Require all granted"),
-            "{text}"
-        );
+        assert!(text.contains("Require all granted") && !text.contains("Require local"), "{text}");
     }
 
     #[test]
-    fn only_a_site_with_lan_access_turned_on_is_open_to_the_network() {
-        let mut open = site("open.test", true);
-        open.lan = true;
+    fn only_a_site_restricted_to_this_computer_gets_require_local() {
+        let mut restricted = site("restricted.test", true);
+        restricted.local_only = true;
         let ports = Ports {
             http: 80,
             https: Some(443),
@@ -332,28 +322,28 @@ mod tests {
             key: "key.pem".into(),
         };
         let text = sites_conf(
-            &[open, site("closed.test", true)],
+            &[restricted, site("open.test", true)],
             &ports,
             Some(&cert),
             Path::new(r"D:\xampp\htdocs"),
             false,
         )
         .unwrap();
-        let split = text.find("ServerName closed.test").unwrap();
-        let (open_part, closed_part) = text.split_at(split);
+        let split = text.find("ServerName open.test").unwrap();
+        let (restricted_part, open_part) = text.split_at(split);
         // Both the HTTP and the HTTPS virtual host of each site follow its setting.
+        assert_eq!(restricted_part.matches("Require local").count(), 2, "{text}");
+        assert_eq!(restricted_part.matches("Require all granted").count(), 0, "{text}");
         assert_eq!(open_part.matches("Require all granted").count(), 2, "{text}");
         assert_eq!(open_part.matches("Require local").count(), 0, "{text}");
-        assert_eq!(closed_part.matches("Require local").count(), 2, "{text}");
-        assert_eq!(closed_part.matches("Require all granted").count(), 0, "{text}");
     }
 
     #[test]
-    fn a_site_saved_before_the_lan_option_loads_as_this_computer_only() {
+    fn a_site_with_no_access_setting_is_open() {
         let old = r#"{"domain":"a.test","folder":"D:\\xampp\\htdocs\\a","https":false,
             "added_at":"2026-01-01T00:00:00Z"}"#;
         let site: Site = serde_json::from_str(old).unwrap();
-        assert!(!site.lan);
+        assert!(!site.local_only);
     }
 
     #[test]

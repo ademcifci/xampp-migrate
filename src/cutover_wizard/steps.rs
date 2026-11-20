@@ -56,10 +56,12 @@ fn sc_exit_ok(code: Option<i32>) -> bool {
 
 fn run_sc(args: &[&str]) -> Result<()> {
     let label = format!("sc.exe {}", args.join(" "));
-    let status = crate::platform::command("sc.exe")
-        .args(args)
-        .status()
-        .map_err(|e| MigrateError::GateBlocked(format!("{label} failed: {e}")))?;
+    let status = crate::platform::output_with_timeout(
+        crate::platform::command("sc.exe").args(args),
+        crate::platform::SHORT_TIMEOUT,
+    )
+    .map(|o| o.status)
+    .map_err(|e| MigrateError::GateBlocked(format!("{label} failed: {e}")))?;
     if !sc_exit_ok(status.code()) {
         return Err(MigrateError::GateBlocked(format!(
             "{label} returned exit code {}",
@@ -1918,10 +1920,11 @@ fn run_validate_production(
             "httpd.exe not found under production root".into(),
         ));
     }
-    let output = crate::platform::command(&httpd)
-        .args(["-t", "-f", &conf.to_string_lossy()])
-        .output()
-        .map_err(|e| MigrateError::ToolMissing(e.to_string()))?;
+    let output = crate::platform::output_with_timeout(
+        crate::platform::command(&httpd).args(["-t", "-f", &conf.to_string_lossy()]),
+        crate::platform::SHORT_TIMEOUT,
+    )
+    .map_err(|e| MigrateError::ToolMissing(e.to_string()))?;
     let ok = output.status.success();
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);

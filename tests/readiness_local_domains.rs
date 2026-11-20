@@ -168,7 +168,7 @@ fn dashboard_aliases_and_domain_edits_work_over_real_http_and_https() {
         domain: domain.into(),
         folder,
         https,
-        lan: false,
+        local_only: false,
         scope: TrustScope::CurrentUser,
         allow_production_writes: false,
         allow_outside_htdocs: false,

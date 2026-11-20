@@ -134,18 +134,18 @@ pub fn pin_trust_note(
     feed_md5_overridden: bool,
 ) -> String {
     if independent_sha256 {
-        return "The SHA-256 was computed locally from the download and matches the SHA-256 you                 supplied from an independent source."
+        return "The SHA-256 was computed locally from the download and matches the SHA-256 you supplied from an independent source."
             .into();
     }
     let md5 = if feed_md5_matched {
-        "it was only cross-checked against the MD5 in the SourceForge feed, which comes from the          same host as the file"
+        "it was only cross-checked against the MD5 in the SourceForge feed, which comes from the same host as the file"
     } else if feed_md5_overridden {
         "the feed published no MD5 and you chose to pin without one, so nothing cross-checked it"
     } else {
         "the feed published no MD5, so nothing cross-checked it"
     };
     format!(
-        "Unverified first pin: the SHA-256 was computed locally from this download (trust on          first use); {md5}. It only guards later re-downloads."
+        "Unverified first pin: the SHA-256 was computed locally from this download (trust on first use); {md5}. It only guards later re-downloads."
     )
 }
 
@@ -159,7 +159,7 @@ pub fn check_expected_sha256(expected: &str, actual: &str) -> Result<()> {
     }
     if !expected.eq_ignore_ascii_case(actual) {
         return Err(MigrateError::GateBlocked(format!(
-            "The download's SHA-256 ({actual}) does not match the expected SHA-256 you supplied              ({expected}); refusing to pin."
+            "The download's SHA-256 ({actual}) does not match the expected SHA-256 you supplied ({expected}); refusing to pin."
         )));
     }
     Ok(())

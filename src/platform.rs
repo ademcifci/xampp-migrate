@@ -81,8 +81,34 @@ pub fn powershell(script: &str) -> Command {
     cmd
 }
 
+/// Hard limit for quick Windows tools (`sc`, `tasklist`, `httpd -t`, `php -v`).
+pub const SHORT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// Default hard limit for WMI/PowerShell and client probes.
 pub const PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Reads a child's pipe to the end on its own thread.
+pub(crate) fn drain_pipe<R: std::io::Read + Send + 'static>(
+    pipe: Option<R>,
+) -> std::sync::mpsc::Receiver<Vec<u8>> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut p) = pipe {
+            let _ = p.read_to_end(&mut buf);
+        }
+        let _ = tx.send(buf);
+    });
+    rx
+}
+
+/// What [`drain_pipe`] read. After the child has exited the pipe normally
+/// closes at once; a grandchild that inherited it must not hold the caller
+/// up, so the wait is bounded and whatever arrived later is dropped.
+pub(crate) fn collect_pipe(rx: std::sync::mpsc::Receiver<Vec<u8>>) -> Vec<u8> {
+    rx.recv_timeout(std::time::Duration::from_secs(5))
+        .unwrap_or_default()
+}
 
 /// `Command::output` with a hard timeout. Output is drained on threads so a
 /// chatty child can't block on a full pipe; on timeout, or when the current
@@ -92,23 +118,13 @@ pub fn output_with_timeout(
     cmd: &mut Command,
     timeout: std::time::Duration,
 ) -> std::io::Result<std::process::Output> {
-    use std::io::Read;
     use std::process::Stdio;
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut child = cmd.spawn()?;
-    fn drain(pipe: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<Vec<u8>> {
-        std::thread::spawn(move || {
-            let mut buf = Vec::new();
-            if let Some(mut p) = pipe {
-                let _ = p.read_to_end(&mut buf);
-            }
-            buf
-        })
-    }
-    let out = drain(child.stdout.take());
-    let err = drain(child.stderr.take());
+    let out = drain_pipe(child.stdout.take());
+    let err = drain_pipe(child.stderr.take());
     let deadline = std::time::Instant::now() + timeout;
     let status = loop {
         if let Some(status) = child.try_wait()? {
@@ -138,8 +154,8 @@ pub fn output_with_timeout(
     };
     Ok(std::process::Output {
         status,
-        stdout: out.join().unwrap_or_default(),
-        stderr: err.join().unwrap_or_default(),
+        stdout: collect_pipe(out),
+        stderr: collect_pipe(err),
     })
 }
 

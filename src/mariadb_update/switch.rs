@@ -1435,7 +1435,8 @@ pub fn finalize(
 type ProbeFn = dyn Fn(&Path) -> Result<String>;
 
 /// The live server answers a trivial query with the finished version. An
-/// "Access denied" reply still proves the new server is up and answering
+/// "Access denied" reply proves something answers, and a MariaDB process
+/// running from this install must exist too
 /// (this entry point isn't given the root password).
 fn probe_new_server(
     root: &Path,
@@ -1448,7 +1449,18 @@ fn probe_new_server(
             "the running MariaDB reports {} instead of {to_version}; the previous MariaDB was not deleted and rollback is still available",
             v.trim()
         ))),
-        Err(e) if e.to_string().contains("Access denied") => Ok(()),
+        // Access denied (finalize isn't given the root password): the server
+        // answered, so also require a database process running from the new
+        // install, which an old or foreign server on the port would not be.
+        Err(e) if e.to_string().contains("Access denied") => {
+            match crate::services::database_processes_under(root) {
+                Ok(pids) if !pids.is_empty() => Ok(()),
+                _ => Err(MigrateError::GateBlocked(format!(
+                    "something answered on the database port, but no MariaDB from {} is running; the previous MariaDB was not deleted and rollback is still available. Start the new MariaDB and finalize again",
+                    root.display()
+                ))),
+            }
+        }
         Err(e) => Err(MigrateError::GateBlocked(format!(
             "the new MariaDB {to_version} isn't running and answering ({e}); the previous MariaDB was not deleted and rollback is still available. Start MariaDB and finalize again"
         ))),

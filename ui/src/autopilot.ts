@@ -1818,7 +1818,12 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     }
     if (!setBusy(true, `Downloading XAMPP ${version}…`)) return;
     try {
-      await invoke("pin_release_cmd", { version, approve: true, withoutFeedMd5 });
+      await invoke("pin_release_cmd", {
+        version,
+        approve: true,
+        withoutFeedMd5,
+        expectedSha256: field("ap-expected-sha256").value.trim() || null,
+      });
       await loadVersions(true);
     } catch (e) {
       setFieldError("ap-version", `Couldn't pin ${version}: ${String(e)}`);

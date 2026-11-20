@@ -33,9 +33,49 @@ pub fn load_state(work_root: &Path) -> Option<SitesState> {
 }
 
 pub fn checked_state(work_root: &Path) -> Result<Option<SitesState>> {
-    Ok(crate::safety_io::read_optional_json(
-        &work_root.join(STATE_FILE),
-    )?)
+    let path = work_root.join(STATE_FILE);
+    let Some(mut value) = crate::safety_io::read_optional_json::<serde_json::Value>(&path)? else {
+        return Ok(None);
+    };
+    migrate_legacy_access(&mut value);
+    serde_json::from_value(value)
+        .map(Some)
+        .map_err(|e| MigrateError::Other(format!("{}: {e}", path.display())))
+}
+
+/// Older saved sites have no `local_only` field. Keep the access each had:
+/// a state written by a build with the short-lived `lan` option maps to its
+/// opposite; one from before any option existed was open to the network
+/// inside `htdocs` and this-computer-only outside it. An upgrade must not
+/// change who can reach a site.
+fn migrate_legacy_access(state: &mut serde_json::Value) {
+    let Some(htdocs) = state
+        .get("xampp_root")
+        .and_then(|r| r.as_str())
+        .map(|r| Path::new(r).join("htdocs"))
+    else {
+        return;
+    };
+    let Some(sites) = state.get_mut("sites").and_then(|s| s.as_array_mut()) else {
+        return;
+    };
+    for site in sites {
+        let Some(map) = site.as_object_mut() else { continue };
+        if map.contains_key("local_only") {
+            continue;
+        }
+        let local_only = match map.get("lan").and_then(|l| l.as_bool()) {
+            Some(lan) => !lan,
+            None => !map
+                .get("folder")
+                .and_then(|f| f.as_str())
+                .is_some_and(|f| {
+                    crate::services::path_is_strictly_under_root(Path::new(f), &htdocs)
+                        .unwrap_or(false)
+                }),
+        };
+        map.insert("local_only".into(), serde_json::Value::Bool(local_only));
+    }
 }
 
 /// The XAMPP folder local domains apply to: settings/discovery, checked against
@@ -688,9 +728,9 @@ pub struct AddOptions<'a> {
     pub domain: String,
     pub folder: PathBuf,
     pub https: bool,
-    /// Serve the site to other devices on the network too (default: this
-    /// computer only).
-    pub lan: bool,
+    /// Serve the site to this computer only (default: open to the network,
+    /// like stock XAMPP).
+    pub local_only: bool,
     /// For the certificate, when Local HTTPS hasn't made one yet.
     pub scope: TrustScope,
     pub allow_production_writes: bool,
@@ -786,7 +826,7 @@ pub fn save(
         folder: opts.folder.clone(),
         https: opts.https,
         path_prefixes: checked.path_prefixes.clone(),
-        lan: opts.lan,
+        local_only: opts.local_only,
         added_at: chrono::Utc::now(),
     };
     let mut sites = sites_for(work_root, &root);
@@ -1182,6 +1222,24 @@ pub fn remove(
 #[cfg(test)]
 mod tests {
     #[test]
+    fn a_site_saved_by_an_older_build_keeps_the_access_it_had() {
+        let mut state = serde_json::json!({
+            "xampp_root": "D:/xampp",
+            "sites": [
+                {"domain":"in.test","folder":"D:/xampp/htdocs/in","https":false,"added_at":"2026-01-01T00:00:00Z"},
+                {"domain":"out.test","folder":"D:/work/out","https":false,"added_at":"2026-01-01T00:00:00Z"},
+                {"domain":"lan-on.test","folder":"D:/work/a","https":false,"lan":true,"added_at":"2026-01-01T00:00:00Z"},
+                {"domain":"lan-off.test","folder":"D:/xampp/htdocs/b","https":false,"lan":false,"added_at":"2026-01-01T00:00:00Z"},
+                {"domain":"new.test","folder":"D:/xampp/htdocs/c","https":false,"local_only":true,"added_at":"2026-01-01T00:00:00Z"}
+            ]
+        });
+        super::migrate_legacy_access(&mut state);
+        let loaded: super::SitesState = serde_json::from_value(state).unwrap();
+        let local_only: Vec<bool> = loaded.sites.iter().map(|s| s.local_only).collect();
+        assert_eq!(local_only, vec![false, true, false, true, true]);
+    }
+
+    #[test]
     fn an_added_name_windows_doesnt_resolve_here_is_a_warning() {
         use std::net::IpAddr;
         let hosts = Path::new(r"C:\Windows\System32\drivers\etc\hosts");
@@ -1240,7 +1298,7 @@ mod tests {
                 folder: root.join("htdocs/shop"),
                 https: false,
                 path_prefixes: vec![],
-                lan: false,
+                local_only: false,
                 added_at: chrono::Utc::now(),
             }];
             std::fs::write(
@@ -1380,7 +1438,7 @@ mod tests {
                 domain: site.domain.clone(),
                 folder: site.folder.clone(),
                 https: false,
-                lan: false,
+                local_only: false,
                 scope: TrustScope::CurrentUser,
                 allow_production_writes: false,
                 allow_outside_htdocs: false,
@@ -1755,7 +1813,7 @@ mod tests {
             folder: a.join("htdocs/shop"),
             https: false,
             path_prefixes: Vec::new(),
-            lan: false,
+            local_only: false,
             added_at: chrono::Utc::now(),
         };
         save_state(
@@ -1773,7 +1831,7 @@ mod tests {
             domain: "other.test".into(),
             folder: b.join("htdocs/shop"),
             https: false,
-            lan: false,
+            local_only: false,
             scope: TrustScope::CurrentUser,
             allow_production_writes: true,
             allow_outside_htdocs: false,

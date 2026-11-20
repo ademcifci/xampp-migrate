@@ -690,17 +690,8 @@ pub(crate) fn run_with_timeout(command: &mut Command, limit: Duration) -> Result
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| MigrateError::ToolMissing(e.to_string()))?;
-    fn drain<R: std::io::Read + Send + 'static>(pipe: Option<R>) -> std::thread::JoinHandle<Vec<u8>> {
-        std::thread::spawn(move || {
-            let mut bytes = Vec::new();
-            if let Some(mut pipe) = pipe {
-                let _ = pipe.read_to_end(&mut bytes);
-            }
-            bytes
-        })
-    }
-    let stdout = drain(child.stdout.take());
-    let stderr = drain(child.stderr.take());
+    let stdout = crate::platform::drain_pipe(child.stdout.take());
+    let stderr = crate::platform::drain_pipe(child.stderr.take());
     let started = Instant::now();
     let status = loop {
         match child.try_wait() {
@@ -722,8 +713,8 @@ pub(crate) fn run_with_timeout(command: &mut Command, limit: Duration) -> Result
         }
     };
     let (stdout, stderr) = (
-        stdout.join().unwrap_or_default(),
-        stderr.join().unwrap_or_default(),
+        crate::platform::collect_pipe(stdout),
+        crate::platform::collect_pipe(stderr),
     );
     outcome(status?, &stdout, &stderr)
 }

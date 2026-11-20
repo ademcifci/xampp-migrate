@@ -1995,7 +1995,7 @@ mod tests {
             folder: root.join("htdocs/shop"),
             https: true,
             path_prefixes: Vec::new(),
-            lan: false,
+            local_only: false,
             added_at: Utc::now(),
         };
         let text = conf::sites_conf(
@@ -2473,7 +2473,7 @@ mod tests {
             folder: root.join("htdocs/shop"),
             https: true,
             path_prefixes: Vec::new(),
-            lan: false,
+            local_only: false,
             added_at: Utc::now(),
         };
         let generated = conf::sites_conf(

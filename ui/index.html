@@ -630,10 +630,10 @@
               </div>
               <p id="sites-https-hint" class="field-hint checkbox-hint"></p>
               <div class="checkbox-row">
-                <input id="sites-lan" type="checkbox" aria-describedby="sites-lan-hint" />
-                <label for="sites-lan">Let other devices on my network open this site</label>
+                <input id="sites-local-only" type="checkbox" aria-describedby="sites-local-only-hint" />
+                <label for="sites-local-only">Only this computer can open this site</label>
               </div>
-              <p id="sites-lan-hint" class="field-hint checkbox-hint">Off by default: the site opens only on this computer. Turn it on to reach it from a phone or another PC by this computer's address. Anyone on the same network can then open it, so use it only on a network you trust.</p>
+              <p id="sites-local-only-hint" class="field-hint checkbox-hint">Off by default, like XAMPP: other devices on your network (a phone, another PC, WSL or a VM) can open the site by this computer's address. Turn it on to refuse everything except this computer, for example on a network you don't trust.</p>
               <fieldset class="option-group" id="sites-path-options">
                 <legend>Compatibility paths (optional)</legend>
                 <p class="field-hint">Keep the homepage at the domain root. Map an old URL prefix to this same site folder so existing asset requests can work. Links containing that prefix still show it in the browser; application base URLs and redirects may need separate changes. Website files are not edited.</p>
@@ -1256,6 +1256,13 @@
                 <button type="button" id="ap-pin-version" class="secondary">Pin selected version</button>
               </div>
               <p id="ap-version-error" class="field-error" hidden></p>
+              <label for="ap-expected-sha256">Expected SHA-256 for a new release (optional)</label>
+              <p id="ap-expected-sha256-hint" class="field-hint">
+                Without this, pinning a new release only trusts the file as downloaded (the feed's MD5
+                comes from the same host). Paste a SHA-256 from an independent source to have it checked first.
+              </p>
+              <input id="ap-expected-sha256" type="text" spellcheck="false" autocomplete="off"
+                aria-describedby="ap-expected-sha256-hint" />
             </div>
             <div class="field">
               <label for="ap-archive">Local XAMPP ZIP (optional)</label>
@@ -1991,6 +1998,9 @@
                     <button type="button" class="secondary" id="btn-refresh-versions">Refresh online</button>
                     <button type="button" class="secondary" id="btn-pin-version">Pin selected</button>
                 </div>
+                <label for="expected-sha256">Expected SHA-256 for a new release (optional)</label>
+                <p id="expected-sha256-hint" class="field-hint">Without this, pinning only trusts the file as downloaded (the feed's MD5 comes from the same host). Paste a SHA-256 from an independent source to have it checked first.</p>
+                <input id="expected-sha256" type="text" spellcheck="false" autocomplete="off" aria-describedby="expected-sha256-hint" />
               </div>
               <div class="field">
                 <label for="rollback-root">Rollback path</label>
