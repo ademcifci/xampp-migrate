@@ -1,6 +1,6 @@
 # Plan: move off `chrono` (medium term)
 
-Status: planned, not started. Owner decision 2026-11-20: plan now, do in a future version. Source: [pass 6 audit](PRODUCTION-READINESS-AUDIT-2026-11-20-pass6.md), L3.
+Status: planned, not started. Owner decision 2026-11-20: plan now, do in a future version. Source: [pass 6 audit](archive/PRODUCTION-READINESS-AUDIT-2026-11-20-pass6.md), L3.
 
 ## Why
 

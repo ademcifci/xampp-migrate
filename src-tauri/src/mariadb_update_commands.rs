@@ -98,7 +98,8 @@ pub async fn mariadb_prepare(
             xampp_root: Some(&root),
             work_root: &work,
             version: &version,
-            rehearsal_port: prepare::DEFAULT_REHEARSAL_PORT,
+            // 3307, or the next free port when this XAMPP's MariaDB uses 3307.
+            rehearsal_port: None,
             keep_rehearsal: false,
             root_password: password.as_deref().filter(|p| !p.is_empty()),
         })

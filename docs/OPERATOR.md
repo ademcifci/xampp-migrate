@@ -14,6 +14,10 @@ coverage and a restore drill remain unqualified (BAK F2/F7–F9/F13).
 
 **Standard Windows XAMPP only** — Apache and MariaDB must be registered as Windows services whose binaries live under your production folder (service names may differ from `Apache2.4` / `mysql`). **Portable XAMPP is not supported**; there is no manual service workaround in this tool.
 
+**Ports.** The full upgrade needs XAMPP's standard ports (Apache 80 and 443, MariaDB 3306), because the new version's configs use them; its pre-flight refuses other ports before anything is prepared. The PHP, MariaDB and phpMyAdmin updates keep your ports. If your Apache uses 8080, the PHP update's test web server uses the next free port; if your MariaDB uses 3307, the MariaDB update's rehearsal does the same.
+
+**Sleep, restart and sign-out.** While an operation runs, the app keeps Windows awake and asks it not to shut down, restart or sign out (Windows shows "XAMPP Toolbox is still working" on its shutdown screen). A forced restart still ends the app. If that happens, reopen it: the recover screen picks up where the operation stopped. Plug a laptop in, and don't schedule a Windows Update restart during a full upgrade.
+
 ## One work-root, one orchestrator
 
 Only one process should mutate a work-root at a time. While an **automatic upgrade** holds `autopilot-run.lock`, or a **cutover wizard** step holds `cutover-wizard-session.lock`, other backup/stage/wizard commands on that work-root are refused with a clear error. Stale locks (dead PID) are removed automatically.

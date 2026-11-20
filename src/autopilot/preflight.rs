@@ -323,33 +323,126 @@ pub fn port_checks_for_production(
     };
 
     let is_free = |p: u16| crate::ports::is_port_free(p);
+    let apache_ports = production_apache_ports(production_root);
+    let test_ports = test_ports_check(&is_free, ours, &apache_ports, db_ep.port);
+    let standard_ports = standard_ports_check(&apache_ports, db_ep.port);
 
+    vec![production_db, production_web, test_ports, standard_ports]
+}
+
+/// XAMPP's own ports: Apache on 80 (and 443 with its SSL config), MariaDB on
+/// 3306. The full upgrade promotes the new version's configs, which use these.
+pub const STANDARD_APACHE_PORTS: &[u16] = &[80, 443];
+pub const STANDARD_MARIADB_PORT: u16 = 3306;
+/// What the full upgrade's test copy listens on.
+const TEST_WEB_PORTS: &[u16] = &[8080, 8443];
+const TEST_DB_PORT: u16 = 3307;
+
+fn production_apache_ports(production_root: &Path) -> Vec<u16> {
+    let mut ports: Vec<u16> = crate::production_endpoints::parse_apache_listen_endpoints(production_root)
+        .iter()
+        .map(|e| e.port)
+        .collect();
+    ports.sort_unstable();
+    ports.dedup();
+    ports
+}
+
+/// Production's ports that aren't XAMPP's own, described for the operator.
+/// Empty when production uses only the standard ports.
+pub(crate) fn custom_production_ports(apache_ports: &[u16], db_port: u16) -> Vec<String> {
+    let mut out: Vec<String> = apache_ports
+        .iter()
+        .filter(|p| !STANDARD_APACHE_PORTS.contains(p))
+        .map(|p| format!("Apache on {p}"))
+        .collect();
+    if db_port != STANDARD_MARIADB_PORT {
+        out.push(format!("MariaDB on {db_port}"));
+    }
+    out
+}
+
+/// The full upgrade doesn't carry custom ports (the pre-stop check refuses
+/// them), so say so before an hour of preparation instead of after it.
+fn standard_ports_check(apache_ports: &[u16], db_port: u16) -> PreflightCheck {
+    let custom = custom_production_ports(apache_ports, db_port);
+    if custom.is_empty() {
+        return PreflightCheck::new(
+            "standard_ports",
+            "XAMPP's standard ports",
+            CheckStatus::Pass,
+            "Apache and MariaDB use XAMPP's standard ports, which the new version keeps",
+        );
+    }
+    PreflightCheck::new(
+        "standard_ports",
+        "XAMPP's standard ports",
+        CheckStatus::Fail,
+        format!(
+            "Your XAMPP uses {}. The full upgrade needs XAMPP's standard ports (Apache 80 and 443, \
+             MariaDB 3306), because the new version's configs use them. Either set your XAMPP back \
+             to those ports, or update PHP, MariaDB and phpMyAdmin one at a time from the start \
+             screen: those updates keep your ports.",
+            custom.join(" and ")
+        ),
+    )
+}
+
+/// The test copy's ports must be free, except where this tool's own leftover
+/// test stack holds them. A port production itself uses is named as such:
+/// stopping it would stop the user's own server.
+fn test_ports_check(
+    is_free: &dyn Fn(u16) -> bool,
+    ours: OurTestStack,
+    production_apache_ports: &[u16],
+    production_db_port: u16,
+) -> PreflightCheck {
+    let mut production_owned: Vec<String> = TEST_WEB_PORTS
+        .iter()
+        .filter(|p| production_apache_ports.contains(p))
+        .map(|p| format!("your Apache uses {p}"))
+        .collect();
+    if production_db_port == TEST_DB_PORT {
+        production_owned.push(format!("your MariaDB uses {TEST_DB_PORT}"));
+    }
+    if !production_owned.is_empty() {
+        return PreflightCheck::new(
+            "test_ports",
+            "Ports for the test copy",
+            CheckStatus::Fail,
+            format!(
+                "The test copy of the new version runs on 8080, 8443 and 3307, and {}. Don't stop \
+                 your server for this: the full upgrade only supports XAMPP's standard ports (see \
+                 the check below).",
+                production_owned.join(" and ")
+            ),
+        );
+    }
     // Our test site listens on 8080 only, so it can't explain a busy 8443.
-    let busy: Vec<String> = [8080u16, 8443]
+    let busy: Vec<String> = TEST_WEB_PORTS
         .iter()
         .filter(|p| !is_free(**p) && !(**p == 8080 && ours.web))
         .map(|p| p.to_string())
         .collect();
-    let db_busy = !is_free(3307);
-    let our_test_db_running = ours.database;
-    let test_ports = if !busy.is_empty() {
+    let db_busy = !is_free(TEST_DB_PORT);
+    if !busy.is_empty() {
         PreflightCheck::new(
             "test_ports",
             "Ports for the test copy",
             CheckStatus::Fail,
             format!(
-                "Port(s) {} are in use. The test copy of the new version runs on 8080, 8443 and \
-                 3307; stop whatever is using them and run the checks again.",
+                "Port(s) {} are in use by another program (not your XAMPP). The test copy of the \
+                 new version runs on 8080, 8443 and 3307; stop that program and run the checks again.",
                 busy.join(", ")
             ),
         )
-    } else if db_busy && !our_test_db_running {
+    } else if db_busy && !ours.database {
         PreflightCheck::new(
             "test_ports",
             "Ports for the test copy",
             CheckStatus::Fail,
-            "Port 3307 is in use by something other than this tool's test database. Stop it \
-             and run the checks again.",
+            "Port 3307 is in use by another program (not your XAMPP, and not this tool's test \
+             database). Stop that program and run the checks again.",
         )
     } else if db_busy || !is_free(8080) {
         PreflightCheck::new(
@@ -366,9 +459,7 @@ pub fn port_checks_for_production(
             CheckStatus::Pass,
             "8080, 8443 and 3307 are free",
         )
-    };
-
-    vec![production_db, production_web, test_ports]
+    }
 }
 
 #[cfg(test)]
@@ -405,48 +496,7 @@ fn port_checks(is_free: &dyn Fn(u16) -> bool, ours: OurTestStack) -> Vec<Preflig
             "Port 80 is in use, as expected while the current Apache is running",
         )
     };
-    let busy: Vec<String> = [8080u16, 8443]
-        .iter()
-        .filter(|p| !is_free(**p) && !(**p == 8080 && ours.web))
-        .map(|p| p.to_string())
-        .collect();
-    let db_busy = !is_free(3307);
-    let our_test_db_running = ours.database;
-    let test_ports = if !busy.is_empty() {
-        PreflightCheck::new(
-            "test_ports",
-            "Ports for the test copy",
-            CheckStatus::Fail,
-            format!(
-                "Port(s) {} are in use. The test copy of the new version runs on 8080, 8443 and \
-                 3307; stop whatever is using them and run the checks again.",
-                busy.join(", ")
-            ),
-        )
-    } else if db_busy && !our_test_db_running {
-        PreflightCheck::new(
-            "test_ports",
-            "Ports for the test copy",
-            CheckStatus::Fail,
-            "Port 3307 is in use by something other than this tool's test database. Stop it \
-             and run the checks again.",
-        )
-    } else if db_busy || !is_free(8080) {
-        PreflightCheck::new(
-            "test_ports",
-            "Ports for the test copy",
-            CheckStatus::Pass,
-            "The test copy from an earlier run is still using some of its ports; it will be \
-             stopped first.",
-        )
-    } else {
-        PreflightCheck::new(
-            "test_ports",
-            "Ports for the test copy",
-            CheckStatus::Pass,
-            "8080, 8443 and 3307 are free",
-        )
-    };
+    let test_ports = test_ports_check(is_free, ours, &[80, 443], STANDARD_MARIADB_PORT);
     vec![production_db, production_web, test_ports]
 }
 
@@ -780,6 +830,64 @@ mod tests {
             status_of(&port_checks(&both, web), "test_ports"),
             CheckStatus::Fail
         );
+    }
+
+    #[test]
+    fn production_mariadb_on_3307_is_named_not_reported_as_a_stranger() {
+        // Production MariaDB on 3307 and Apache on 80: both busy.
+        let busy = |p: u16| ![80, 3307].contains(&p);
+        let c = test_ports_check(&busy, OurTestStack::default(), &[80, 443], 3307);
+        assert_eq!(c.status, CheckStatus::Fail);
+        assert!(c.detail.contains("your MariaDB uses 3307"), "{}", c.detail);
+        assert!(!c.detail.contains("Stop it"), "{}", c.detail);
+        assert!(c.detail.contains("Don't stop"), "{}", c.detail);
+    }
+
+    #[test]
+    fn production_apache_on_8080_is_named_not_reported_as_a_stranger() {
+        let busy = |p: u16| ![8080, 3306].contains(&p);
+        let c = test_ports_check(&busy, OurTestStack::default(), &[8080], 3306);
+        assert_eq!(c.status, CheckStatus::Fail);
+        assert!(c.detail.contains("your Apache uses 8080"), "{}", c.detail);
+        assert!(!c.detail.contains("stop that program"), "{}", c.detail);
+    }
+
+    #[test]
+    fn custom_production_ports_block_preflight_and_name_the_ports() {
+        let pass = standard_ports_check(&[80, 443], 3306);
+        assert_eq!(pass.status, CheckStatus::Pass);
+        // SSL turned off is still standard.
+        assert_eq!(standard_ports_check(&[80], 3306).status, CheckStatus::Pass);
+        let c = standard_ports_check(&[443, 8080], 3307);
+        assert_eq!(c.status, CheckStatus::Fail);
+        assert!(
+            c.detail.contains("Apache on 8080") && c.detail.contains("MariaDB on 3307"),
+            "{}",
+            c.detail
+        );
+        assert!(!c.detail.contains("Apache on 443"), "{}", c.detail);
+        assert_eq!(
+            status_of(
+                &[standard_ports_check(&[81], 3306)],
+                "standard_ports"
+            ),
+            CheckStatus::Fail
+        );
+    }
+
+    #[test]
+    fn custom_ports_in_a_production_folder_are_read_from_its_configs() {
+        let root = std::env::temp_dir().join(format!("xampp-preflight-ports-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir_all(root.join("apache/conf")).unwrap();
+        std::fs::create_dir_all(root.join("mysql/bin")).unwrap();
+        std::fs::write(root.join("apache/conf/httpd.conf"), "Listen 8080\n").unwrap();
+        std::fs::write(root.join("mysql/bin/my.ini"), "[mysqld]\nport=3307\n").unwrap();
+        let apache = production_apache_ports(&root);
+        let db = crate::production_endpoints::parse_mariadb_endpoint(&root).port;
+        assert_eq!(apache, vec![8080]);
+        assert_eq!(db, 3307);
+        assert_eq!(standard_ports_check(&apache, db).status, CheckStatus::Fail);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

@@ -1,6 +1,6 @@
 [package]
 name = "xampp-toolbox-gui"
-version = "2.0.7"
+version = "2.0.8"
 description = "XAMPP Toolbox desktop assistant"
 authors = ["XAMPP Toolbox"]
 edition = "2021"
@@ -28,6 +28,8 @@ tauri-plugin-opener = "2"
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.60", features = [
     "Win32_Foundation",
+    "Win32_System_Power",
+    "Win32_System_Shutdown",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }

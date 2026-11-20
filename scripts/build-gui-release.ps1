@@ -37,6 +37,12 @@ try {
         Write-Warning "Skipping tests (-SkipTests). Do not ship builds produced this way."
     }
 
+    # The MSI bundles this file, so it must match the locked dependencies
+    # (check.ps1 runs this too, but not with -SkipTests).
+    node scripts/third-party-notices.mjs --check
+    if ($LASTEXITCODE -ne 0) { throw "THIRD-PARTY-NOTICES.txt is out of date or a license isn't allowed" }
+    $notices = Join-Path $root "THIRD-PARTY-NOTICES.txt"
+
     npm.cmd run tauri:build
     if ($LASTEXITCODE -ne 0) { throw "tauri build failed with exit code $LASTEXITCODE" }
 
@@ -70,6 +76,25 @@ try {
         throw "the MSI for version $ver was not found under $rel\bundle\msi"
     }
     Copy-Item -LiteralPath $msi.FullName -Destination $OutDir -Force
+    $msiCopy = Join-Path $OutDir $msi.Name
+    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $msi.FullName).Hash -ne (Get-FileHash -Algorithm SHA256 -LiteralPath $msiCopy).Hash) {
+        throw "published $msiCopy does not match the MSI it was just copied from ($($msi.FullName))"
+    }
+
+    # What the MSI installs must be what this run built: the app (apart from
+    # Tauri's bundle-type marker) and the license notices.
+    $unpacked = Expand-MsiPayload $msiCopy
+    try {
+        Assert-SameBuildExceptBundleMarker -Bundled (Find-MsiFile $unpacked "xampp-toolbox-gui.exe" $msi.Name) -Built $gui -Label "the app inside $($msi.Name)"
+        $bundledNotices = Find-MsiFile $unpacked "THIRD-PARTY-NOTICES.txt" $msi.Name
+        if ((Get-FileHash -Algorithm SHA256 -LiteralPath $bundledNotices).Hash -ne (Get-FileHash -Algorithm SHA256 -LiteralPath $notices).Hash) {
+            throw "THIRD-PARTY-NOTICES.txt inside $($msi.Name) differs from the one in the repo"
+        }
+    } finally {
+        Remove-Item -LiteralPath $unpacked -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    Write-Host "Checked $($msi.Name): it installs this build's app and license notices." -ForegroundColor Green
+    Copy-Item -LiteralPath $notices -Destination $OutDir -Force
 
     powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root "installer\build-inno-setup.ps1") -MsiPath $msi.FullName -Version $ver -OutDir $OutDir
     if ($LASTEXITCODE -ne 0) { throw "Inno Setup packaging failed with exit code $LASTEXITCODE" }
@@ -78,7 +103,8 @@ try {
         "xampp-toolbox-gui-$ver.exe",
         $msi.Name,
         "xampp-toolbox-$ver.exe",
-        "XAMPP-Toolbox-$ver-x64-setup.exe"
+        "XAMPP-Toolbox-$ver-x64-setup.exe",
+        "THIRD-PARTY-NOTICES.txt"
     )
     $artifacts = [System.Collections.Generic.List[object]]::new()
     Write-Host ""
@@ -102,6 +128,8 @@ try {
         version       = $ver
         commit        = $provenance.commit
         dirty         = $provenance.dirty
+        # Checked above: the MSI's app is this build's (bundle-type marker aside).
+        msi_payload_matches_exe = $true
         generated_utc = [DateTime]::UtcNow.ToString("o")
         artifacts     = $artifacts
     }

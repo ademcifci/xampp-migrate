@@ -39,12 +39,15 @@ const MAX_REHEARSAL_LOG_BYTES: u64 = 16 << 20;
 /// (`sys` is added by the upgrade).
 const SERVER_SCHEMAS: &[&str] = &["mysql", "performance_schema", "information_schema", "sys"];
 
+#[derive(Clone, Copy)]
 pub struct PrepareOptions<'a> {
     pub xampp_root: Option<&'a Path>,
     pub work_root: &'a Path,
     /// A pinned version or line.
     pub version: &'a str,
-    pub rehearsal_port: u16,
+    /// `None`: [`DEFAULT_REHEARSAL_PORT`], or the next free port when this
+    /// install's MariaDB itself uses that one (see [`choose_rehearsal_port`]).
+    pub rehearsal_port: Option<u16>,
     /// Keep the rehearsal's copy of the data (it's a full copy of every database).
     pub keep_rehearsal: bool,
     /// The install's MariaDB root password, if it has one. Used for this run only.
@@ -181,10 +184,19 @@ pub fn prepare(options: &PrepareOptions) -> Result<PreparedMarker> {
         )));
     }
     recover_rehearsal(&root, &work, &to.to_string())?;
+    let production_port = check.port.unwrap_or(3306);
+    let rehearsal_port = options.rehearsal_port.unwrap_or_else(|| {
+        choose_rehearsal_port(production_port, &crate::ports::is_port_free)
+    });
+    let resolved = PrepareOptions {
+        rehearsal_port: Some(rehearsal_port),
+        ..*options
+    };
+    let options = &resolved;
     if let Some(reason) = rehearsal_port_problem(
-        options.rehearsal_port,
-        check.port.unwrap_or(3306),
-        crate::ports::is_port_free(options.rehearsal_port),
+        rehearsal_port,
+        production_port,
+        crate::ports::is_port_free(rehearsal_port),
     ) {
         return Err(MigrateError::GateBlocked(reason));
     }
@@ -558,11 +570,25 @@ impl RehearsalServer {
     }
 }
 
+/// The rehearsal port when none was given: 3307, unless this install's own
+/// MariaDB uses it (a common setup when another MySQL holds 3306). Then the
+/// first free port from 3308 that isn't production's, or 3308 if none is
+/// free, so the usual "port in use" refusal names it.
+pub fn choose_rehearsal_port(production_port: u16, is_free: &dyn Fn(u16) -> bool) -> u16 {
+    if production_port != DEFAULT_REHEARSAL_PORT {
+        return DEFAULT_REHEARSAL_PORT;
+    }
+    (DEFAULT_REHEARSAL_PORT + 1..=DEFAULT_REHEARSAL_PORT + 92)
+        .find(|p| *p != production_port && is_free(*p))
+        .unwrap_or(DEFAULT_REHEARSAL_PORT + 1)
+}
+
 /// A crash may leave a tracked rehearsal. Reconcile before reusing its port,
 /// binaries or data. Never send SQL to an endpoint based only on its port.
-/// The rehearsal needs a fixed, free loopback port of its own (the app uses
-/// 3307; the CLI can choose another). Refused before anything is copied,
-/// saying what usually holds it.
+/// The rehearsal needs a free loopback port of its own (the app uses 3307,
+/// or the next free one when this install's MariaDB uses 3307; the CLI can
+/// choose another). Refused before anything is copied, saying what usually
+/// holds it.
 fn rehearsal_port_problem(port: u16, production_port: u16, free: bool) -> Option<String> {
     if port < 1024 {
         return Some(format!(
@@ -571,15 +597,15 @@ fn rehearsal_port_problem(port: u16, production_port: u16, free: bool) -> Option
     }
     if port == production_port {
         return Some(format!(
-            "this install's MariaDB uses port {port}, which the rehearsal needs; from the command line, prepare with \
-             --rehearsal-port and another free port. Nothing was copied"
+            "this install's MariaDB uses port {port}, so the rehearsal can't use it; prepare with another free \
+             rehearsal port (from the command line, --rehearsal-port). Nothing was copied"
         ));
     }
     (!free).then(|| {
         format!(
             "port {port} is in use, so the rehearsal server can't start. It's often the app's own isolated test \
-             MariaDB (stop it on the staging page) or another MySQL/MariaDB; stop it, or from the command line \
-             prepare with --rehearsal-port and another free port. Nothing was copied"
+             MariaDB (stop it on the staging page) or a MySQL/MariaDB that isn't this XAMPP's; stop that one, or \
+             from the command line prepare with --rehearsal-port and another free port. Nothing was copied"
         )
     })
 }
@@ -1030,7 +1056,7 @@ fn rehearse(
         .map(MysqlClientDefaults::write)
         .transpose()?;
     let old_bin = root.join("mysql").join("bin");
-    let port = options.rehearsal_port;
+    let port = options.rehearsal_port.unwrap_or(DEFAULT_REHEARSAL_PORT);
     let result = (|| -> Result<()> {
         // a. The copy, by the running server's own mariabackup.
         progress("Copying your databases with mariabackup (writes to MyISAM/Aria tables pause briefly; it gives up rather than wait behind a long query)");
@@ -1578,11 +1604,28 @@ mod tests {
     }
 
     #[test]
+    fn the_rehearsal_moves_off_3307_only_when_production_uses_it() {
+        let all_free = |_: u16| true;
+        assert_eq!(choose_rehearsal_port(3306, &all_free), 3307);
+        assert_eq!(choose_rehearsal_port(3310, &all_free), 3307);
+        assert_eq!(choose_rehearsal_port(3307, &all_free), 3308);
+        let busy_3308 = |p: u16| p != 3308;
+        assert_eq!(choose_rehearsal_port(3307, &busy_3308), 3309);
+        let none_free = |_: u16| false;
+        assert_eq!(choose_rehearsal_port(3307, &none_free), 3308);
+        // The chosen port passes the check the prepare runs next.
+        assert_eq!(
+            rehearsal_port_problem(choose_rehearsal_port(3307, &all_free), 3307, true),
+            None
+        );
+    }
+
+    #[test]
     fn the_rehearsal_port_must_be_free_and_not_productions() {
         assert_eq!(rehearsal_port_problem(3307, 3306, true), None);
-        assert!(rehearsal_port_problem(3307, 3307, true)
-            .unwrap()
-            .contains("uses port 3307"));
+        let own = rehearsal_port_problem(3307, 3307, true).unwrap();
+        assert!(own.contains("uses port 3307"), "{own}");
+        assert!(!own.contains("stop"), "{own}");
         assert!(rehearsal_port_problem(3307, 3306, false)
             .unwrap()
             .contains("isolated test"));

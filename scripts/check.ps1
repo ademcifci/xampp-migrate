@@ -47,6 +47,9 @@ function Step([string]$Name, [scriptblock]$Action) {
 Step "cargo test (workspace)" { cargo test --workspace }
 Step "cargo clippy (workspace, deny warnings)" { cargo clippy --workspace --all-targets -- -D warnings }
 Step "UI typecheck + build" { npm.cmd run build }
+# The installer bundles THIRD-PARTY-NOTICES.txt; it must match Cargo.lock and
+# package-lock.json, and every dependency's license must be on the allow-list.
+Step "Third-party notices current, licenses allowed" { node scripts/third-party-notices.mjs --check }
 # Dependency advisories (PR-08). Same commands as the CI `dependencies` job;
 # CI is manual-only, so the local release gate must carry them. Needs network
 # and `cargo install cargo-audit --locked` once. -SkipAudit is for offline

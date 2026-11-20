@@ -487,6 +487,7 @@ function setBusy(next: boolean, label = "") {
     const id = (b as HTMLButtonElement).id;
     if (id === "btn-cancel-job") return;
     if (id === "open-diagnostic-logs") return;
+    if (id === "open-third-party-notices") return;
     if (id === "work-root-lock-refresh") return;
     if (id === "work-root-lock-break") return;
     (b as HTMLButtonElement).disabled = next;

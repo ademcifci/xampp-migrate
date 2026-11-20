@@ -135,13 +135,19 @@ pub(crate) async fn run_job_after<T: Send + 'static>(
         return Err(e);
     }
     xampp_toolbox::diagnostics::record("job_started", operation, "");
-    let result = tauri::async_runtime::spawn_blocking(move || with_job(ctrl, f))
-        .await
-        .map_err(|e| e.to_string());
+    crate::power::set_job_running(&app, true);
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let _awake = crate::power::KeepAwake::new();
+        with_job(ctrl, f)
+    })
+    .await
+    .map_err(|e| e.to_string());
     let mut current = state.lock_current_job();
     if current.as_ref().is_some_and(|c| Arc::ptr_eq(c, &flag)) {
         *current = None;
     }
+    drop(current);
+    crate::power::set_job_running(&app, false);
     let result = result.and_then(|r| r);
     match &result {
         Ok(_) => xampp_toolbox::diagnostics::record(

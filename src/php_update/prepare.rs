@@ -28,6 +28,8 @@ use super::PhpVersion;
 use crate::error::{MigrateError, Result};
 
 const TEST_DIR: &str = "php-test";
+/// The test web server's port, unless this install's Apache uses it
+/// (see [`choose_test_port`]).
 const TEST_PORT: u16 = 8080;
 const TEST_PAGE: &str = "xampp-toolbox-php-test.php";
 const TEST_PAGE_SOURCE: &str = "<?php\nheader('Content-Type: application/json');\n\
@@ -254,6 +256,7 @@ pub fn run_php_prepare(opts: PrepareOptions) -> Result<PhpPrepareReport> {
     crate::jobs::report_progress("Checking Apache can load the new PHP");
     let httpd = root.join("apache").join("bin").join("httpd.exe");
     let conf_path = test_dir.join("httpd-test.conf");
+    let test_port = choose_test_port(&production_apache_ports(&root), &crate::ports::is_port_free);
     let extension_files: Vec<String> = enabled.iter().map(|e| extension_file_name(e)).collect();
     let shared_dlls = shared_dlls(
         &root.join("apache").join("bin"),
@@ -272,7 +275,7 @@ pub fn run_php_prepare(opts: PrepareOptions) -> Result<PhpPrepareReport> {
             &root.join("apache"),
             &prepared,
             &test_dir,
-            TEST_PORT,
+            test_port,
             &apache_plan.test_preloads,
         ),
     )?;
@@ -281,8 +284,10 @@ pub fn run_php_prepare(opts: PrepareOptions) -> Result<PhpPrepareReport> {
 
     let test_server = if opts.run_test_server && apache_config_test.as_ref().is_some_and(|t| t.ok) {
         crate::jobs::check_cancelled()?;
-        crate::jobs::report_progress("Trying the new PHP on a test web server (127.0.0.1:8080)");
-        Some(run_test_server(&httpd, &env, &conf_path))
+        crate::jobs::report_progress(&format!(
+            "Trying the new PHP on a test web server (127.0.0.1:{test_port})"
+        ));
+        Some(run_test_server(&httpd, &env, &conf_path, test_port))
     } else {
         None
     };
@@ -1401,9 +1406,35 @@ struct TestPage {
     extensions: Vec<String>,
 }
 
-fn run_test_server(httpd: &Path, env: &inventory::ProbeEnv, conf: &Path) -> TestServerOutcome {
+fn production_apache_ports(root: &Path) -> Vec<u16> {
+    crate::production_endpoints::parse_apache_listen_endpoints(root)
+        .iter()
+        .map(|e| e.port)
+        .collect()
+}
+
+/// 8080, unless this install's own Apache listens there (a common setup when
+/// something else holds port 80). Then the first free port from 8081 that
+/// Apache doesn't use, or 8081 if none is free, so the "in use" message
+/// names it. A busy 8080 that isn't production's keeps 8080: it's usually
+/// the automatic upgrade's test site, which the message tells the user to stop.
+fn choose_test_port(production_ports: &[u16], is_free: &dyn Fn(u16) -> bool) -> u16 {
+    if !production_ports.contains(&TEST_PORT) {
+        return TEST_PORT;
+    }
+    (TEST_PORT + 1..=TEST_PORT + 99)
+        .find(|p| !production_ports.contains(p) && is_free(*p))
+        .unwrap_or(TEST_PORT + 1)
+}
+
+fn run_test_server(
+    httpd: &Path,
+    env: &inventory::ProbeEnv,
+    conf: &Path,
+    port: u16,
+) -> TestServerOutcome {
     let test_dir = env.cwd;
-    let url = format!("http://127.0.0.1:{TEST_PORT}/{TEST_PAGE}");
+    let url = format!("http://127.0.0.1:{port}/{TEST_PAGE}");
     let failed = |detail: String| TestServerOutcome {
         url: url.clone(),
         ok: false,
@@ -1412,9 +1443,10 @@ fn run_test_server(httpd: &Path, env: &inventory::ProbeEnv, conf: &Path) -> Test
         extensions: Vec::new(),
         detail: Some(detail),
     };
-    if !crate::ports::is_port_free(TEST_PORT) {
+    if !crate::ports::is_port_free(port) {
         return failed(format!(
-            "port {TEST_PORT} is already in use (the automatic upgrade's test site, or another program); stop it and prepare again"
+            "port {port} is already in use by a program that isn't this XAMPP's Apache (often the automatic \
+             upgrade's test site); stop that program and prepare again"
         ));
     }
     let mut child = match crate::platform::command(httpd)
@@ -1435,7 +1467,7 @@ fn run_test_server(httpd: &Path, env: &inventory::ProbeEnv, conf: &Path) -> Test
         Err(e) => return failed(format!("couldn't start {}: {e}", httpd.display())),
     };
     let result = (|| -> std::result::Result<TestPage, String> {
-        crate::apache_smoke::wait_until_port_busy(TEST_PORT, Duration::from_secs(30)).map_err(
+        crate::apache_smoke::wait_until_port_busy(port, Duration::from_secs(30)).map_err(
             |_| {
                 format!(
                     "the test web server didn't start; see {}",
@@ -1445,9 +1477,9 @@ fn run_test_server(httpd: &Path, env: &inventory::ProbeEnv, conf: &Path) -> Test
         )?;
         let owned = crate::owned_process::OwnedProcess::capture(child.id(), httpd, conf)
             .map_err(|e| e.to_string())?;
-        if !owned.owns_port(TEST_PORT) {
+        if !owned.owns_port(port) {
             return Err(format!(
-                "something else is listening on {TEST_PORT}, not the test web server"
+                "something else is listening on {port}, not the test web server"
             ));
         }
         let client = reqwest::blocking::Client::builder()
@@ -1757,6 +1789,19 @@ fn findings(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_test_web_server_moves_off_8080_only_when_production_apache_uses_it() {
+        let all_free = |_: u16| true;
+        assert_eq!(super::choose_test_port(&[80, 443], &all_free), 8080);
+        assert_eq!(super::choose_test_port(&[8080], &all_free), 8081);
+        assert_eq!(super::choose_test_port(&[8080, 8081], &all_free), 8082);
+        let busy_8081 = |p: u16| p != 8081;
+        assert_eq!(super::choose_test_port(&[8080], &busy_8081), 8082);
+        assert_eq!(super::choose_test_port(&[8080], &|_| false), 8081);
+        // A busy 8080 that isn't production's stays: the message names it.
+        assert_eq!(super::choose_test_port(&[80], &|p| p != 8080), 8080);
+    }
+
     use super::*;
 
     #[test]

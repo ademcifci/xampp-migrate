@@ -732,7 +732,7 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
     prepared = null;
     showPage("prepare");
     $("php-prepare-lead").textContent =
-      `Preparing PHP ${version} in the work folder and testing it on port 8080. Your XAMPP isn't ` +
+      `Preparing PHP ${version} in the work folder and testing it on a test web server (port 8080, or the next free port if your Apache uses 8080). Your XAMPP isn't ` +
       "changed, and you can cancel at any time.";
     $("php-prepare-results").hidden = true;
     $("php-prepare-outcome").textContent = "";

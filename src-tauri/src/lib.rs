@@ -6,6 +6,7 @@ mod https_commands;
 mod mariadb_update_commands;
 mod php_update_commands;
 mod phpmyadmin_update_commands;
+mod power;
 mod recovery_copy_commands;
 mod settings_store;
 mod sites_commands;
@@ -42,6 +43,13 @@ pub fn run() {
             validated_autopilot_production: std::sync::Mutex::new(None),
             current_job: std::sync::Mutex::new(None),
         })
+        .setup(|app| {
+            use tauri::Manager;
+            if let Some(window) = app.get_webview_window("main") {
+                power::install(&window);
+            }
+            Ok(())
+        })
         .on_window_event(|window, event| {
             // Closing ends the process and every job in it: a switch could stop
             // half-way with Apache or MariaDB down.
@@ -71,6 +79,7 @@ pub fn run() {
             diagnostic_commands::diagnostic_status,
             diagnostic_commands::diagnostic_event,
             diagnostic_commands::open_diagnostic_folder,
+            diagnostic_commands::open_third_party_notices,
             diagnostic_commands::check_for_update,
             phpmyadmin_update_commands::phpmyadmin_check,
             phpmyadmin_update_commands::phpmyadmin_list_releases,

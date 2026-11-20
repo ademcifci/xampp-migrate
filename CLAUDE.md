@@ -24,8 +24,15 @@ Before reporting a release build done, verify and report:
 - `release-hashes.json` at the repo root was updated by this run.
 - `SHA256(release\xampp-toolbox-gui-<ver>.exe)` equals
   `SHA256(target\release\xampp-toolbox-gui.exe)`.
-- All three artifact names and SHA-256 values from `release-hashes.json`
-  (the desktop exe, the MSI and the CLI exe).
+- All artifact names and SHA-256 values from `release-hashes.json`
+  (the desktop exe, the MSI, the CLI exe, the Inno setup exe and
+  `THIRD-PARTY-NOTICES.txt`), and that it records
+  `"msi_payload_matches_exe": true` (the script unpacks the MSI and checks
+  its app against `target\release`, allowing only Tauri's bundle-type marker).
+
+If `Cargo.lock` or `package-lock.json` changes, run
+`node scripts/third-party-notices.mjs` and commit `THIRD-PARTY-NOTICES.txt`;
+the release build refuses a stale copy.
 
 If a freshly built installer still gets flagged as a virus after following
 this procedure, don't assume it's the baseline unsigned-binary AV noise

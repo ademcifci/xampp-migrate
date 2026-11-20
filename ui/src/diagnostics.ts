@@ -221,6 +221,14 @@ export function initDiagnostics() {
       if (label) label.textContent = `Could not open logs: ${String(error)}`;
     }
   });
+  document.getElementById("open-third-party-notices")?.addEventListener("click", async () => {
+    const label = document.getElementById("third-party-notices-status");
+    if (label) label.textContent = "";
+    try { await invoke("open_third_party_notices"); }
+    catch (error) {
+      if (label) label.textContent = `Could not open the license notices: ${String(error)}`;
+    }
+  });
   initWorkRootLockPanel();
   // Store the failure category, not arbitrary browser errors which may contain
   // input values, response text or configuration data.

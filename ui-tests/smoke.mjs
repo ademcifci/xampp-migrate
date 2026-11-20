@@ -3528,6 +3528,8 @@ async function testPhpUpdateStopsAndRecovery(browser) {
   check("persistent diagnostic file is visible", (await page.textContent("#diagnostic-log-status")).includes("session-test.jsonl"));
   await page.click("#open-diagnostic-logs");
   check("logs folder can be opened", !!(await lastCall(page, "open_diagnostic_folder")));
+  await page.click("#open-third-party-notices");
+  check("license notices can be opened", !!(await lastCall(page, "open_third_party_notices")));
   await page.evaluate(() => { window.__mockState.logError = "Access denied"; });
   await page.click("#open-diagnostic-logs");
   await page.waitForTimeout(100);

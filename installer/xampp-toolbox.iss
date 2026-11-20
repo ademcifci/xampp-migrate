@@ -57,6 +57,12 @@ begin
     SW_SHOWNORMAL, ewWaitUntilTerminated, ExitCode) then
     RaiseException('Windows Installer could not start: ' + SysErrorMessage(ExitCode));
   Log(Format('Windows Installer exit code: %d', [ExitCode]));
+  if ExitCode = 1602 then
+    RaiseException('XAMPP Toolbox installation was cancelled. Nothing was installed.');
+  if ExitCode = 1618 then
+    RaiseException('Another installation is running. Wait for it to finish, then run this setup again.');
+  if ExitCode = 1638 then
+    RaiseException('Another version of XAMPP Toolbox is already installed. Uninstall it from Settings > Apps, then run this setup again.');
   if (ExitCode <> 0) and (ExitCode <> 3010) and (ExitCode <> 1641) then
     RaiseException(Format('XAMPP Toolbox installation failed (Windows Installer code %d).', [ExitCode]));
   RestartNeeded := (ExitCode = 3010) or (ExitCode = 1641);

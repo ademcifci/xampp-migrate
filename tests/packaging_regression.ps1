@@ -59,6 +59,25 @@ try {
     if (-not $failed) { throw 'A folder with no git commit was accepted as a build source' }
     Write-Host 'Build provenance regression passed: commit recorded, dirty tree refused, -AllowDirty explicit.'
 
+    # The MSI's app may differ from the build only by Tauri's bundle-type marker.
+    $built = Join-Path $fixturePath 'built.exe'
+    $bundled = Join-Path $fixturePath 'bundled.exe'
+    [System.IO.File]::WriteAllText($built, 'head __TAURI_BUNDLE_TYPE_VAR_UNK tail')
+    [System.IO.File]::WriteAllText($bundled, 'head __TAURI_BUNDLE_TYPE_VAR_MSI tail')
+    Assert-SameBuildExceptBundleMarker -Bundled $bundled -Built $built -Label 'fixture MSI app'
+    foreach ($case in @(
+            @('head __TAURI_BUNDLE_TYPE_VAR_MSI tall', 'head __TAURI_BUNDLE_TYPE_VAR_UNK tail', '*by more than*'),
+            @('head __TAURI_BUNDLE_TYPE_VAR_UNK tail', 'head __TAURI_BUNDLE_TYPE_VAR_UNK tail', '*by more than*'),
+            @('head tail', 'head tail', '*has 0 Tauri bundle-type markers*'))) {
+        [System.IO.File]::WriteAllText($bundled, $case[0])
+        [System.IO.File]::WriteAllText($built, $case[1])
+        $message = ''
+        try { Assert-SameBuildExceptBundleMarker -Bundled $bundled -Built $built -Label 'fixture MSI app' }
+        catch { $message = $_.Exception.Message }
+        if ($message -notlike $case[2]) { throw "MSI payload check accepted or misreported '$($case[0])': $message" }
+    }
+    Write-Host 'MSI payload regression passed: only the bundle-type marker may differ.'
+
     # An Inno compiler failure must not publish an earlier setup executable.
     $innoOut = Join-Path $fixturePath 'inno-output'
     New-Item -ItemType Directory -Path $innoOut | Out-Null

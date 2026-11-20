@@ -24,7 +24,7 @@ Written for the app's owner. The stated use is one person with unrestricted acce
 
 ## Scope
 
-**Left out on purpose.** Testing on a disposable VM (install, upgrade, a real MariaDB switch, rollback, antivirus scan, clicking through the UI) is yours to do, and I have not raised it as a finding. Where a finding below needs that kind of run to confirm, it says so in one clause. Items in [ACCEPTED-RISKS.md](ACCEPTED-RISKS.md) (AR-1 first-pin trust, AR-2 update check tied to one repo, AR-3 manual-only CI) are not findings. Not signing releases is also a standing decision and is not raised.
+**Left out on purpose.** Testing on a disposable VM (install, upgrade, a real MariaDB switch, rollback, antivirus scan, clicking through the UI) is yours to do, and I have not raised it as a finding. Where a finding below needs that kind of run to confirm, it says so in one clause. Items in [ACCEPTED-RISKS.md](../ACCEPTED-RISKS.md) (AR-1 first-pin trust, AR-2 update check tied to one repo, AR-3 manual-only CI) are not findings. Not signing releases is also a standing decision and is not raised.
 
 **Checked by running things.** I used a scratch `CARGO_TARGET_DIR` inside this session's scratchpad, so the repo's `target\` and `D:\xampp` were not touched.
 
@@ -128,7 +128,7 @@ Verification: `cargo test --workspace` 1,017 passed, 0 failed, 18 ignored (one n
 | M1 | Fix | Fixed | New `jobs::uncancellable_guarded` catches a panic inside the section and returns it as an ordinary error, so the existing rollback runs. Used for the MariaDB switch (`mariadb_update/switch.rs`) and the PHP switch (`php_update/switch.rs`). One unit test covers the helper (a panic becomes an error and the cancellation counters reset). **No test drives a whole switch through a panic**, because that needs a prepared stage and, for MariaDB, a real server; that belongs in your VM run. Other `uncancellable` sections (phpMyAdmin switch and finalize, tablespace repair, wizard promote and rollback) are not wrapped; see `NEXT_SESSION.md`. |
 | L1 | Note only | Done | `docs/OPERATOR.md`, "Permissions on files the app edits". Code unchanged. |
 | L2 | Fix | Fixed | `src-tauri/tauri.conf.json`: added `base-uri 'none'; form-action 'none'`. The UI has no `<form>` element. Not run in the built app. |
-| L3 | Plan for later | Planned | [CHRONO_REPLACEMENT_PLAN.md](CHRONO_REPLACEMENT_PLAN.md). |
+| L3 | Plan for later | Planned | [CHRONO_REPLACEMENT_PLAN.md](../CHRONO_REPLACEMENT_PLAN.md). |
 | L4 | Recommendation | Done | Removed the archived `Cargo.toml` and `Cargo.lock` from `docs/archive/audit-2026-11-14/` (note added to its README). The 940-line `NEXT_SESSION.md` moved to `docs/archive/NEXT-SESSION-HISTORY-2026-11-20.md`, and a short new `NEXT_SESSION.md` replaces it. |
 | L5 | Fix | Done | `docs/OPERATOR.md`, "Before you uninstall the app". |
 

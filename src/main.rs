@@ -357,8 +357,10 @@ enum MariaDbCommands {
     Prepare {
         /// Version (10.11.19) or line (10.11) of a pinned release
         version: String,
-        #[arg(long, default_value_t = 3307)]
-        rehearsal_port: u16,
+        /// Port for the rehearsal server (default 3307, or the next free
+        /// port when this install's MariaDB uses 3307)
+        #[arg(long)]
+        rehearsal_port: Option<u16>,
         /// Keep the rehearsal's full copy of the data in the work folder
         #[arg(long)]
         keep_rehearsal: bool,
