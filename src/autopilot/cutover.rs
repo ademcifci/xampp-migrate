@@ -251,8 +251,13 @@ fn drive(run: &mut AutopilotRun, ctx: &WizardContext, exec: &dyn CutoverExecutor
         let snapshot = run.clone();
         let result = if passed {
             // Past the point of no return, stopping halfway is worse than
-            // finishing: validate, start, and check regardless of Cancel.
-            crate::jobs::uncancellable(|| exec.run_step(step, &snapshot, ctx))
+            // finishing: validate, start, and check regardless of Cancel. A
+            // panic becomes an error, so `fail` still rolls back.
+            crate::jobs::uncancellable_guarded(|| exec.run_step(step, &snapshot, ctx))
+        } else if task == CutoverTask::PromoteTree && !rehearsal {
+            // The promote crosses the point of no return part-way: a panic
+            // inside it must still reach `fail` and its rollback.
+            crate::jobs::catch_panic(|| exec.run_step(step, &snapshot, ctx))
         } else {
             exec.run_step(step, &snapshot, ctx)
         };
@@ -447,7 +452,8 @@ fn roll_back(
     persist_recovery(run, &mut persistence_errors);
     crate::jobs::report_progress(ROLLBACK_TITLE);
     let snapshot = run.clone();
-    let result = crate::jobs::uncancellable(|| {
+    // A panic is recorded as a failed rollback (NeedsRollback), not lost.
+    let result = crate::jobs::uncancellable_guarded(|| {
         exec.run_step(WizardStepId::RollbackProduction, &snapshot, ctx)
     })
     .and_then(|report| {
@@ -463,7 +469,7 @@ fn roll_back(
     match result {
         Ok(report) => {
             crate::jobs::report_progress(ROLLBACK_HEALTH_TITLE);
-            let health = match crate::jobs::uncancellable(|| exec.health_after_rollback(run)) {
+            let health = match crate::jobs::uncancellable_guarded(|| exec.health_after_rollback(run)) {
                 Ok(summary) => summary,
                 Err(e) => format!("Couldn't check the sites after the rollback: {e}"),
             };
@@ -701,6 +707,24 @@ pub fn finalize_with(
                     old.display()
                 )));
             }
+            // Copies an earlier component update kept aren't in any backup:
+            // this folder is their only copy (an upgrade from before the
+            // promote refused them can have moved them here).
+            let retained = crate::component_swap::retained_component_dirs(&old)?;
+            if !retained.is_empty() {
+                let names: Vec<String> =
+                    retained.iter().map(|d| d.display().to_string()).collect();
+                return Err(MigrateError::GateBlocked(format!(
+                    "not deleting {}: it holds {} kept from an earlier PHP, MariaDB or phpMyAdmin update \
+                     that no backup includes ({}). Move {} out of that folder, or delete {} yourself, then \
+                     delete the old install again. Nothing was changed",
+                    old.display(),
+                    if retained.len() == 1 { "a copy" } else { "copies" },
+                    names.join(", "),
+                    if retained.len() == 1 { "it" } else { "them" },
+                    if retained.len() == 1 { "it" } else { "them" },
+                )));
+            }
             delete_path = Some(old);
         }
     }
@@ -748,6 +772,41 @@ pub fn finalize_with(
         })?;
     }
     Ok(())
+}
+
+/// What deleting the old install would also delete, for its confirmation.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct FinalizeNotice {
+    /// Items the person chose to leave in the carry review ("file: title").
+    pub left: Vec<String>,
+    /// Why `left` couldn't be read, if it couldn't.
+    pub left_error: Option<String>,
+    /// Copies kept by earlier component updates inside the old install;
+    /// deleting is refused while there are any.
+    pub retained: Vec<String>,
+}
+
+/// Read-only: what the old install holds beyond the old XAMPP itself.
+pub fn finalize_notice(work_root: &Path) -> Result<FinalizeNotice> {
+    let run = existing_run(work_root)?;
+    let (left, left_error) = match crate::carry_forward::left_items(work_root) {
+        Ok(left) => (left, None),
+        Err(e) => (Vec::new(), Some(e.to_string())),
+    };
+    let old = &run.inputs.rollback_root;
+    let retained = if old.is_dir() {
+        crate::component_swap::retained_component_dirs(old)?
+            .iter()
+            .map(|d| d.display().to_string())
+            .collect()
+    } else {
+        Vec::new()
+    };
+    Ok(FinalizeNotice {
+        left,
+        left_error,
+        retained,
+    })
 }
 
 /// Records, before the upgrade starts, the addresses that must answer
@@ -1039,6 +1098,9 @@ mod tests {
         /// The health check fails this way: `Some(http_only)`.
         health_failure: Cell<Option<bool>>,
         fail_restart: Cell<bool>,
+        /// Panic (instead of returning an error) when this step runs.
+        panic_at: Cell<Option<WizardStepId>>,
+        panic_rollback: Cell<bool>,
         #[cfg(windows)]
         fail_persist_at: Cell<Option<WizardStepId>>,
         #[cfg(windows)]
@@ -1083,6 +1145,11 @@ mod tests {
                 let mut session = load_session(&_run.inputs.work_root).unwrap();
                 session.promote_live_completed = true;
                 crate::cutover_wizard::save_session(&mut session)?;
+            }
+            if self.panic_at.get() == Some(step)
+                || (step == WizardStepId::RollbackProduction && self.panic_rollback.get())
+            {
+                panic!("{step:?} hit a bug");
             }
             if let Some(http_only) = self
                 .health_failure
@@ -1311,6 +1378,50 @@ mod tests {
         )
         .unwrap_err();
         assert!(again.to_string().contains("roll back"), "{again}");
+    }
+
+    #[test]
+    fn a_panic_inside_the_promote_after_its_rename_still_rolls_back() {
+        let f = fixture("promote-panic");
+        let exec = FakeExecutor::default();
+        exec.promote_renames.set(true);
+        exec.panic_at.set(Some(WizardStepId::PromoteTree));
+        let err = start_cutover_with(&f.work(), Some(f.auth.clone()), None, true, true, &exec)
+            .unwrap_err();
+        assert!(err.to_string().contains("internal error"), "{err}");
+        let c = f.cutover();
+        assert!(c.point_of_no_return_passed);
+        assert!(rolled_back(&exec));
+        assert_eq!(c.state, CutoverState::RolledBack);
+        assert_eq!(c.record(CutoverTask::PromoteTree).status, TaskStatus::Failed);
+    }
+
+    #[test]
+    fn a_panic_after_the_swap_still_rolls_back() {
+        let f = fixture("after-swap-panic");
+        let exec = FakeExecutor::default();
+        exec.promote_renames.set(true);
+        exec.panic_at.set(Some(WizardStepId::ValidateProduction));
+        start_cutover_with(&f.work(), Some(f.auth.clone()), None, true, true, &exec).unwrap_err();
+        let c = f.cutover();
+        assert!(rolled_back(&exec));
+        assert_eq!(c.state, CutoverState::RolledBack);
+        assert_eq!(exec.restarts.get(), 0);
+    }
+
+    #[test]
+    fn a_panic_during_the_rollback_is_recorded_as_needing_a_rollback() {
+        let f = fixture("rollback-panic");
+        let exec = FakeExecutor::default();
+        exec.promote_renames.set(true);
+        exec.fail_at.set(Some(WizardStepId::ValidateProduction));
+        exec.panic_rollback.set(true);
+        let err = start_cutover_with(&f.work(), Some(f.auth.clone()), None, true, true, &exec)
+            .unwrap_err();
+        assert!(err.to_string().contains("internal error"), "{err}");
+        let c = f.cutover();
+        assert_eq!(c.state, CutoverState::NeedsRollback);
+        assert_eq!(c.rollback.as_ref().unwrap().status, TaskStatus::Failed);
     }
 
     #[test]
@@ -1867,6 +1978,35 @@ mod tests {
             crate::component_swap::leftover_dirs(old.parent().unwrap()).is_empty(),
             "the set-aside copy was deleted"
         );
+    }
+
+    #[test]
+    fn deleting_the_old_install_refuses_while_it_holds_a_kept_component_copy() {
+        let f = fixture("finalize-retained");
+        let old = f.run().inputs.rollback_root;
+        start_cutover_with(
+            &f.work(),
+            Some(f.auth.clone()),
+            None,
+            true,
+            true,
+            &FakeExecutor::default(),
+        )
+        .unwrap();
+        fake_xampp(&old);
+        let kept = old.join("mysql-previous-10.4.32-ab12");
+        std::fs::create_dir_all(kept.join("data")).unwrap();
+        let notice = finalize_notice(&f.work()).unwrap();
+        assert_eq!(notice.retained.len(), 1, "{notice:?}");
+        let prod = f.run().inputs.production_root.to_string_lossy().into_owned();
+        let err = finalize_with(&f.work(), true, Some(&prod)).unwrap_err();
+        assert!(err.to_string().contains("mysql-previous-10.4.32-ab12"), "{err}");
+        assert!(kept.is_dir());
+        assert!(f.cutover().finalized_at.is_none(), "nothing was finalized");
+
+        std::fs::remove_dir_all(&kept).unwrap();
+        finalize_with(&f.work(), true, Some(&prod)).unwrap();
+        assert!(!old.exists());
     }
 
     #[test]

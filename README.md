@@ -12,7 +12,7 @@ Production changes use journals and retained copies to support recovery. Release
 
 The desktop app also has a sixth, non-operational **Settings** screen: every field of the shared settings struct on one page, in addition to (not instead of) where each already appears in Advanced mode. See [docs/GUI.md](docs/GUI.md).
 
-Production qualification remains open. See the [recommended launch gate](docs/PRODUCTION-LAUNCH-GATE.md), [sixth-audit backlog](docs/PASS6-FINDINGS-2026-11-05.md) and [fix progress](docs/PASS6-FIX-PROGRESS-2026-11-05.md) for required safety work, possible support limits, deferrable improvements and VM checks.
+Production qualification remains open. See the [recommended launch gate](docs/PRODUCTION-LAUNCH-GATE.md), [2026-11-05 audit backlog](docs/PASS6-FINDINGS-2026-11-05.md) and its [fix progress](docs/PASS6-FIX-PROGRESS-2026-11-05.md) (an earlier series than the 2026-11-20 readiness audits listed in [docs/README.md](docs/README.md)) for required safety work, possible support limits, deferrable improvements and VM checks.
 
 ## Requirements
 

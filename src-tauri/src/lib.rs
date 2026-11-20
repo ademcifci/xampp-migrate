@@ -226,6 +226,7 @@ pub fn run() {
             autopilot_commands::autopilot_recover,
             autopilot_commands::autopilot_accept_site_regressions,
             autopilot_commands::autopilot_finalize,
+            autopilot_commands::autopilot_finalize_notice,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

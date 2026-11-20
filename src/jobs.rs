@@ -148,7 +148,14 @@ pub fn uncancellable<R>(f: impl FnOnce() -> R) -> R {
 /// the service down; here it becomes an ordinary error, so the caller's
 /// rollback runs. The panic itself is still logged by the panic hook.
 pub fn uncancellable_guarded<T>(f: impl FnOnce() -> Result<T>) -> Result<T> {
-    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| uncancellable(f))) {
+    catch_panic(|| uncancellable(f))
+}
+
+/// Runs `f`, turning a panic into an ordinary error, for a step that may
+/// cross a point of no return part-way (the full upgrade's promote) and
+/// whose caller must then roll back. Cancellation stays as `f` sets it.
+pub fn catch_panic<T>(f: impl FnOnce() -> Result<T>) -> Result<T> {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
         Ok(result) => result,
         Err(payload) => {
             let what = payload

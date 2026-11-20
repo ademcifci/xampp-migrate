@@ -71,8 +71,8 @@ fn directory_block(folder: &str, local_only: bool) -> Result<String> {
 /// The whole sites file. `default_htdocs`: when Apache has no other
 /// virtual host on the HTTP port, the first one listed becomes the default
 /// for every name, so `localhost` (serving `htdocs`) goes first to keep
-/// `http://localhost/` as it was. Every site is served to this
-/// open to the network unless its `local_only` option is on.
+/// `http://localhost/` as it was. Every site is open to the network unless
+/// its `local_only` option is on (then only this computer can open it).
 pub fn sites_conf(
     sites: &[Site],
     ports: &Ports,

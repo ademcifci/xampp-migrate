@@ -88,6 +88,9 @@ export type AutopilotRun = {
 
 type TaskTitle = { id: string; title: string };
 
+/** What deleting the old install would also delete (autopilot_finalize_notice). */
+type FinalizeNotice = { left: string[]; left_error: string | null; retained: string[] };
+
 type CheckStatus = "pass" | "warn" | "fail";
 type PreflightCheck = { id: string; title: string; status: CheckStatus; detail: string };
 type PreflightResult = { checks: PreflightCheck[]; blocked: boolean; warnings: number };
@@ -1570,6 +1573,18 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     void refreshFinishExtensions();
   }
 
+  /** The "Leave" choices the delete would remove with the old install. */
+  function finalizeLeftNote(notice: FinalizeNotice): string {
+    if (notice.left_error) {
+      return `\n\nYour carry decisions couldn't be read (${notice.left_error}), so anything you chose to leave ` +
+        "can't be listed. It is in the old install and in your backup.";
+    }
+    if (notice.left.length === 0) return "";
+    const shown = notice.left.slice(0, 5).map((item) => `• ${item}`).join("\n");
+    const more = notice.left.length > 5 ? `\n…and ${notice.left.length - 5} more` : "";
+    return `\n\nIt also deletes what you chose to leave in it (copies stay in your backup):\n${shown}${more}`;
+  }
+
   async function finalize() {
     const deleteOld = field("ap-delete-old").checked;
     if (deleteOld) {
@@ -1578,9 +1593,25 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
         field("ap-finalize-path").focus();
         return;
       }
+      let notice: FinalizeNotice;
+      try {
+        notice = await invoke<FinalizeNotice>("autopilot_finalize_notice");
+      } catch (e) {
+        showError(`Couldn't check what the old install holds: ${String(e)}`);
+        return;
+      }
+      if (notice.retained.length > 0) {
+        showError(
+          `Your old install holds ${notice.retained.length === 1 ? "a copy" : "copies"} kept from an earlier ` +
+            `PHP, MariaDB or phpMyAdmin update that no backup includes: ${notice.retained.join(", ")}. ` +
+            "Move them out of that folder (or delete them yourself), then delete the old install. Nothing was changed.",
+        );
+        return;
+      }
       const ok = await ask(
         `Delete your old install at ${current().rollback_root}? This can't be undone, and you won't be ` +
-          "able to roll back afterwards.",
+          "able to roll back afterwards." +
+          finalizeLeftNote(notice),
         { title: "Delete the old install?", kind: "warning", okLabel: "Delete it", cancelLabel: "Cancel" },
       );
       if (!ok) return;

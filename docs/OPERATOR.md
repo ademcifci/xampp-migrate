@@ -67,6 +67,10 @@ Before cutover, a **baseline** probes `http://localhost[:port]/` and top-level `
 
 See [HEALTH_CHECKS.md](HEALTH_CHECKS.md) for detail.
 
+### Copies kept by earlier component updates
+
+Finalizing a PHP, MariaDB or phpMyAdmin update without deleting the old folder leaves it in your XAMPP folder as `php-previous-*`, `mysql-previous-*` or `phpMyAdmin-previous-*`. A rolled-back switch can leave a `*-failed-*` folder the same way. Backups leave these folders out. A full upgrade refuses to start (pre-flight, the checks before production is stopped, and Promote) while any of them is there, because it would move them into the rollback folder, and deleting the old install would then delete the only copy. Move them out of the XAMPP folder, or delete them with that component's Finalize, then start the upgrade. For the same reason, **Also delete my old install** refuses while the old install still holds one (an upgrade made with an earlier version may have moved one there), and its confirmation lists what you chose to **Leave** in the carry review. Those items go with the old install, though your backup still has them.
+
 ### Getting data back after a rollback
 
 Rolling back a full upgrade restores the old install as it was at the cutover, including `mysql\data` and `htdocs`. Whatever the sites wrote on the new version (posts, comments, orders, uploads) isn't brought back, and nothing merges it automatically. It isn't deleted either: the new install is moved to a folder next to your XAMPP named `xampp-displaced-promoted-<random>`. The rollback result shows the exact path, and nothing removes that folder; delete it yourself once you've recovered what you need.

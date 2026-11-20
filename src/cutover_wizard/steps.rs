@@ -275,10 +275,11 @@ pub(crate) fn run_step_locked(
             )
         }
         // Never interrupt a rollback: a half-restored production is the
-        // worst state this tool can leave behind.
-        WizardStepId::RollbackProduction => {
-            crate::jobs::uncancellable(|| run_rollback_production(session, !writes_ok, writes_ok))
-        }
+        // worst state this tool can leave behind. A panic becomes an error,
+        // so the failure is recorded and recovery is offered.
+        WizardStepId::RollbackProduction => crate::jobs::uncancellable_guarded(|| {
+            run_rollback_production(session, !writes_ok, writes_ok)
+        }),
         WizardStepId::Complete => run_complete(session, !writes_ok),
     };
     let report = match result {
@@ -1224,6 +1225,7 @@ fn run_promote_tree(
             rollback.display()
         )));
     }
+    ensure_no_retained_component_copies(prod)?;
     if !preview.is_dir() || !step_completed(session, WizardStepId::AssemblyPreview) {
         // The directory alone isn't enough: a failed or cancelled preview
         // copy leaves a partial tree behind.
@@ -1419,8 +1421,25 @@ fn run_promote_tree(
         Some(_) => {}
     }
     // Past the rename, stopping halfway is worse than finishing: the copies
-    // below ignore cancel requests.
-    crate::jobs::uncancellable(|| promote_after_rename(session, &preview, &db_snapshot, planned))
+    // below ignore cancel requests. A panic becomes an error, so the caller
+    // records the failure and (in the automatic upgrade) rolls back.
+    crate::jobs::uncancellable_guarded(|| {
+        promote_after_rename(session, &preview, &db_snapshot, planned)
+    })
+}
+
+/// A copy an earlier PHP, MariaDB or phpMyAdmin update kept in the install
+/// isn't backed up and isn't in the preview: the promote would leave it only
+/// in the rollback folder, and deleting the old install would delete it.
+fn ensure_no_retained_component_copies(production_root: &std::path::Path) -> Result<()> {
+    let dirs = crate::component_swap::retained_component_dirs(production_root)?;
+    if dirs.is_empty() {
+        Ok(())
+    } else {
+        Err(MigrateError::GateBlocked(
+            crate::component_swap::retained_component_dirs_message(&dirs),
+        ))
+    }
 }
 
 fn promote_after_rename(
@@ -2366,6 +2385,8 @@ fn check_before_stop(session: &CutoverWizardSession, ctx: &WizardContext) -> Res
     )
     .map_err(|e| MigrateError::GateBlocked(format!("{e}; nothing was stopped")))?;
     ensure_production_matches_preview(session)
+        .map_err(|e| MigrateError::GateBlocked(format!("{e}; nothing was stopped")))?;
+    ensure_no_retained_component_copies(&session.production_root)
         .map_err(|e| MigrateError::GateBlocked(format!("{e}; nothing was stopped")))?;
     if let Some(reason) = weak_baseline_blocker(session) {
         return Err(MigrateError::GateBlocked(format!(
@@ -3427,6 +3448,23 @@ mod tests {
     /// Session with a unique scratch `work_root` under the OS temp dir, so
     /// marker-file tests don't collide with each other or with a real
     /// work-root. Callers are responsible for cleaning it up.
+    #[test]
+    fn promote_refuses_while_production_holds_a_kept_component_copy() {
+        let mut session = temp_session("promote-retained");
+        session.history.push(completed(
+            WizardStepId::StopProductionServices,
+            StepOutcome::Completed,
+        ));
+        let kept = session.production_root.join("php-previous-8.2.12-ab12");
+        std::fs::create_dir_all(&kept).unwrap();
+        let err = run_promote_tree(&mut session, false, true).unwrap_err();
+        assert!(err.to_string().contains("php-previous-8.2.12-ab12"), "{err}");
+        assert!(kept.is_dir() && session.production_root.is_dir(), "nothing moved");
+        assert!(!session.promote_live_completed);
+        let _ = std::fs::remove_dir_all(&session.production_root);
+        let _ = std::fs::remove_dir_all(&session.work_root);
+    }
+
     pub(super) fn temp_session(tag: &str) -> CutoverWizardSession {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)

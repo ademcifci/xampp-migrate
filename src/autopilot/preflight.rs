@@ -78,6 +78,9 @@ pub fn run_preflight(inputs: &AutopilotInputs, secrets: &Secrets) -> Result<Pref
     if let Some(check) = leftover_old_install_check(&inputs.rollback_root) {
         checks.push(check);
     }
+    if let Some(check) = retained_component_copies_check(&inputs.production_root) {
+        checks.push(check);
+    }
     checks.push(PreflightCheck::new(
         "production_reads",
         "Production folder access",
@@ -211,6 +214,26 @@ fn leftover_old_install_check(rollback_root: &Path) -> Option<PreflightCheck> {
             message,
         )
     })
+}
+
+/// Copies an earlier component update kept inside the install. They aren't
+/// backed up and would end up only in the rollback folder, so they block
+/// (the promote refuses them too).
+fn retained_component_copies_check(production_root: &Path) -> Option<PreflightCheck> {
+    let detail = match crate::component_swap::retained_component_dirs(production_root) {
+        Ok(dirs) if dirs.is_empty() => return None,
+        Ok(dirs) => crate::component_swap::retained_component_dirs_message(&dirs),
+        Err(e) => format!(
+            "couldn't list {} to look for copies kept by earlier updates ({e})",
+            production_root.display()
+        ),
+    };
+    Some(PreflightCheck::new(
+        "retained_component_copies",
+        "Copies kept by earlier updates",
+        CheckStatus::Fail,
+        detail,
+    ))
 }
 
 fn folders_check(inputs: &AutopilotInputs) -> PreflightCheck {
@@ -655,6 +678,25 @@ mod tests {
             check.detail
         );
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn copies_kept_by_earlier_component_updates_block_the_upgrade() {
+        let root = std::env::temp_dir().join(format!(
+            "xampp-retained-copies-{:016x}",
+            rand::random::<u64>()
+        ));
+        std::fs::create_dir_all(root.join("mysql")).unwrap();
+        std::fs::create_dir_all(root.join("php-incoming-8.2.1")).unwrap();
+        assert!(retained_component_copies_check(&root).is_none());
+        std::fs::create_dir_all(root.join("mysql-previous-10.4.32-ab12")).unwrap();
+        std::fs::create_dir_all(root.join("phpMyAdmin-failed-5.2.2-cd34")).unwrap();
+        let check = retained_component_copies_check(&root).unwrap();
+        assert_eq!(check.status, CheckStatus::Fail);
+        assert!(check.detail.contains("mysql-previous-10.4.32-ab12"), "{}", check.detail);
+        assert!(check.detail.contains("phpMyAdmin-failed-5.2.2-cd34"), "{}", check.detail);
+        assert!(!check.detail.contains("php-incoming"), "{}", check.detail);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     fn status_of(checks: &[PreflightCheck], id: &str) -> CheckStatus {

@@ -408,6 +408,45 @@ pub fn incoming_leftovers(root: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Copies a PHP, MariaDB or phpMyAdmin update kept beside the live folder
+/// (`*-previous-*` after a finalize that kept it, `*-failed-*` after a
+/// rollback). Backups leave them out, so a full upgrade must not move them
+/// into the rollback folder, where deleting the old install would delete the
+/// only copy. An unreadable install folder is an error, never "none"; a
+/// missing one holds nothing (the callers refuse it on their own terms).
+pub fn retained_component_dirs(root: &Path) -> Result<Vec<PathBuf>> {
+    let mut out = Vec::new();
+    if !root.exists() {
+        return Ok(out);
+    }
+    for prefix in [
+        "php-previous-",
+        "php-failed-",
+        "mysql-previous-",
+        "mysql-failed-",
+        "phpmyadmin-previous-",
+        "phpmyadmin-failed-",
+    ] {
+        out.extend(previous_dirs(root, prefix)?);
+    }
+    out.sort();
+    Ok(out)
+}
+
+/// Why a full upgrade can't go ahead while `dirs` (from
+/// [`retained_component_dirs`]) are in the install folder.
+pub fn retained_component_dirs_message(dirs: &[PathBuf]) -> String {
+    let names: Vec<String> = dirs.iter().map(|d| d.display().to_string()).collect();
+    format!(
+        "the XAMPP folder still holds {} kept from an earlier PHP, MariaDB or phpMyAdmin update: {}. Backups \
+         leave these out, and the full upgrade would move them into the rollback folder, so deleting the old \
+         install afterwards would delete the only copy. Move them out of the XAMPP folder, or delete them \
+         (that component's Finalize, with \"delete the old folder\"), then try again",
+        if dirs.len() == 1 { "a copy" } else { "copies" },
+        names.join(", ")
+    )
+}
+
 /// The checks' warning about `leftover_dirs` and incoming copies, if any.
 pub fn leftover_warning(root: &Path) -> Option<String> {
     let mut parts = Vec::new();

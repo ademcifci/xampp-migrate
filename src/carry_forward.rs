@@ -1500,6 +1500,22 @@ pub fn apply_choices(work_root: &Path, choices: BTreeMap<String, Choice>) -> Res
     Ok(shown)
 }
 
+/// What the person chose to leave (so it stays only in the rollback folder),
+/// as "file: title", from the saved plan. For the warning before the old
+/// install is deleted. No plan saved: nothing was offered, so nothing left.
+pub fn left_items(work_root: &Path) -> Result<Vec<String>> {
+    if !cutover_dir(work_root).join(PLAN_FILE).is_file() {
+        return Ok(Vec::new());
+    }
+    let plan = saved_plan(work_root)?;
+    let decisions = load_decisions(work_root)?;
+    Ok(plan
+        .into_iter()
+        .filter(|c| decisions.choices.get(&c.id) == Some(&Choice::Leave))
+        .map(|c| format!("{}: {}", c.file, c.title))
+        .collect())
+}
+
 /// The view for the saved session, for the screens.
 pub fn current_view(work_root: &Path) -> Result<PlanView> {
     let session = crate::cutover_wizard::ensure_session(work_root)?;

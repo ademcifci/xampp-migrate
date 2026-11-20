@@ -100,16 +100,16 @@ Verification: `cargo test --workspace` 1,016 passed, 0 failed, 18 ignored; `carg
 | --- | --- | --- |
 | M1 | Fixed | `src/mariadb_update/switch.rs`: the switch now records the old server's table count in the journal (`baseline_table_count`, optional so older journals still load). `finalize` takes the root password, and before deleting the old folder reads `SELECT VERSION()` and counts tables with the switch's own query. It refuses when the new server holds fewer tables than the old one did, when the tables can't be counted, or when the typed password is refused; it reports the counts when they agree. More tables than before is normal. With no password the old weaker check remains and its message still says the data was not checked. The finalize page has a root password field (`ui/index.html`, `ui/src/mariadb-update.ts`), the Tauri command takes `password` and the CLI reads `XAMPP_TOOLBOX_DB_PASSWORD`. Four new or reworked unit tests. **Not tested against a real MariaDB**; that belongs to the H2 VM run. |
 | L1 | Fixed | `release\archive\` moved to `release archive\` at the repo root, outside `release\`. `release\` now holds only the five current files. `release\xampp-toolbox.exe` stays because `installer\build-release.ps1` rewrites it on every build; it is still not in the manifest. |
-| L2 | Accepted | Recorded as AR-2 in [ACCEPTED-RISKS.md](ACCEPTED-RISKS.md). No automatic updates are planned in the short term. |
+| L2 | Accepted | Recorded as AR-2 in [ACCEPTED-RISKS.md](../ACCEPTED-RISKS.md). No automatic updates are planned in the short term. |
 | L3 | Fixed | Passes 1 to 4 moved to `docs/archive/` with `git mv`; `docs/README.md` and `ACCEPTED-RISKS.md` links updated. The launch gate has a current status line. |
-| L4 | Noted | Recorded as AR-3 in [ACCEPTED-RISKS.md](ACCEPTED-RISKS.md). |
+| L4 | Noted | Recorded as AR-3 in [ACCEPTED-RISKS.md](../ACCEPTED-RISKS.md). |
 | L5 | Noted | Do it during the H2 VM run. |
 
 **Release consequence:** the code changed after the 2.0.4 files were built, so `release-hashes.json` no longer describes the code in the repo. Bump the version and rebuild with `scripts\build-gui-release.ps1` before any VM run or publishing. Nothing here is committed.
 
 ## Accepted, not a finding
 
-The first pin of a new XAMPP release is trust on first use. The owner deferred this on 2026-11-20 until a reliable hash source exists. See [ACCEPTED-RISKS.md](ACCEPTED-RISKS.md) (AR-1). An earlier draft of this report rated it MEDIUM and listed it as M2; it is removed from the counts.
+The first pin of a new XAMPP release is trust on first use. The owner deferred this on 2026-11-20 until a reliable hash source exists. See [ACCEPTED-RISKS.md](../ACCEPTED-RISKS.md) (AR-1). An earlier draft of this report rated it MEDIUM and listed it as M2; it is removed from the counts.
 
 ## Checked and found sound
 

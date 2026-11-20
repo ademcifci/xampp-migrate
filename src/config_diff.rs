@@ -226,8 +226,16 @@ pub fn compare(production_root: &Path, preview_root: &Path) -> ConfigDifferences
     }
 
     let mut files_only_in_current = Vec::new();
-    let current_confs = relative_files(&production_root.join(APACHE_CONF_DIR));
-    let new_confs = relative_files(&preview_root.join(APACHE_CONF_DIR));
+    let current_confs = relative_files(
+        &production_root.join(APACHE_CONF_DIR),
+        production_root,
+        &mut not_compared.borrow_mut(),
+    );
+    let new_confs = relative_files(
+        &preview_root.join(APACHE_CONF_DIR),
+        preview_root,
+        &mut not_compared.borrow_mut(),
+    );
     for rel in &current_confs {
         let full_rel = format!("{APACHE_CONF_DIR}\\{rel}");
         if !new_confs.contains(rel) {
@@ -556,8 +564,8 @@ fn content_differences(production_root: &Path, preview_root: &Path) -> ContentDi
         scan_shared_folder(production_root, preview_root, &top, &mut nested, &mut out);
     }
     out.only_in_current.extend(nested);
-    out.only_in_current
-        .extend(extensions_only_in(production_root, preview_root));
+    let extensions = extensions_only_in(production_root, preview_root, &mut out.unreadable);
+    out.only_in_current.extend(extensions);
     out
 }
 
@@ -735,11 +743,15 @@ fn top_level_only_in(production_root: &Path, preview_root: &Path) -> Vec<String>
 }
 
 /// Files under `php\ext` / `apache\modules` only production has.
-fn extensions_only_in(production_root: &Path, preview_root: &Path) -> Vec<String> {
+fn extensions_only_in(
+    production_root: &Path,
+    preview_root: &Path,
+    unreadable: &mut Vec<String>,
+) -> Vec<String> {
     let mut out = Vec::new();
     for dir in ["php\\ext", "apache\\modules"] {
-        let new = relative_files(&preview_root.join(dir));
-        for rel in relative_files(&production_root.join(dir)) {
+        let new = relative_files(&preview_root.join(dir), preview_root, unreadable);
+        for rel in relative_files(&production_root.join(dir), production_root, unreadable) {
             if !new.iter().any(|n| n.eq_ignore_ascii_case(&rel)) {
                 out.push(format!(
                     "{}/{}",
@@ -814,18 +826,35 @@ pub fn production_drift(
         .collect())
 }
 
-fn relative_files(dir: &Path) -> BTreeSet<String> {
-    walkdir::WalkDir::new(dir)
-        .into_iter()
-        .filter_map(|e| e.ok())
-        .filter(|e| e.file_type().is_file())
-        .filter_map(|e| {
-            e.path()
-                .strip_prefix(dir)
-                .ok()
-                .map(|p| p.to_string_lossy().to_string())
-        })
-        .collect()
+/// Files under `dir`, relative to it. What couldn't be read is added to
+/// `unreadable` (forward slashes, relative to `report_root`), never skipped
+/// silently: it would otherwise be left in the rollback folder unlisted. A
+/// missing `dir` has no files.
+fn relative_files(dir: &Path, report_root: &Path, unreadable: &mut Vec<String>) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    if !dir.exists() {
+        return out;
+    }
+    for entry in walkdir::WalkDir::new(dir) {
+        match entry {
+            Ok(e) if e.file_type().is_file() => {
+                if let Ok(rel) = e.path().strip_prefix(dir) {
+                    out.insert(rel.to_string_lossy().to_string());
+                }
+            }
+            Ok(_) => {}
+            Err(e) => {
+                let path = e.path().unwrap_or(dir);
+                let shown = path
+                    .strip_prefix(report_root)
+                    .unwrap_or(path)
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                unreadable.push(format!("{shown} (couldn't be read: {e})"));
+            }
+        }
+    }
+    out
 }
 
 /// Active `key = value` lines per `[section]`. Repeated keys (php.ini's

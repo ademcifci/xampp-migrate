@@ -336,6 +336,18 @@ pub async fn autopilot_accept_site_regressions(
     .await
 }
 
+/// What deleting the old install would also delete (read-only), for the
+/// finalize confirmation.
+#[tauri::command]
+pub async fn autopilot_finalize_notice(
+    app: AppHandle,
+) -> Result<autopilot::FinalizeNotice, String> {
+    off_ui_thread(&app, |state| {
+        autopilot::finalize_notice(&state.work_root()).map_err(map_err)
+    })
+    .await?
+}
+
 #[tauri::command]
 pub async fn autopilot_finalize(
     app: AppHandle,

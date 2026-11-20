@@ -15,7 +15,8 @@ use std::path::Path;
 use crate::cutover_wizard::ProductionAuthorization;
 
 pub use cutover::{
-    acknowledge_weak_baseline_if_chosen, set_upgrade_preferences, accept_site_regressions_with, finalize_with, recover_with, start_cutover_with, CutoverExecutor,
+    acknowledge_weak_baseline_if_chosen, set_upgrade_preferences, accept_site_regressions_with, finalize_notice, finalize_with, recover_with, start_cutover_with, CutoverExecutor,
+    FinalizeNotice,
     CutoverOutcome, CutoverTask, RealCutoverExecutor, RecoverOutcome, ROLLBACK_HEALTH_TITLE,
     ROLLBACK_TITLE,
 };

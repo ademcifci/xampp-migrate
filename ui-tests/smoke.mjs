@@ -1093,6 +1093,8 @@ async function autopilotMock(cmd, args, state) {
       state.cutover.tasks = state.cutover.tasks.map((t) => (t.task === "complete" ? { ...t, status: "done" } : t));
       state.currentRun = prepared();
       return state.currentRun;
+    case "autopilot_finalize_notice":
+      return state.finalizeNotice ?? { left: [], left_error: null, retained: [] };
     case "autopilot_finalize":
       state.finalizeArgs = args;
       state.cutover = { ...state.cutover, finalized_at: new Date().toISOString(), old_install_deleted: args.deleteOldInstall };
@@ -1734,6 +1736,28 @@ async function testFinalizeDeletingOldInstall(browser) {
   check("deleted note shown", (await page.textContent("#ap-finalized")).includes("was deleted"));
   check("summary says the old install is gone", (await page.textContent("#ap-finish-summary")).includes("Deleted"));
   await page.close();
+
+  console.log("Automatic upgrade: deleting the old install names what goes with it");
+  const kept = await openAutopilotPage(browser, {
+    ...readyRun,
+    launchCutover: ["completed", "dddddddddd", { messages: { health_check: "No regressions" }, ponr: true }],
+  });
+  await kept.evaluate(() => {
+    window.__mockState.finalizeNotice = { left: [], left_error: null, retained: ["D:\\xampp-before-upgrade\\mysql-previous-10.4.32-ab12"] };
+  });
+  await kept.check("#ap-delete-old");
+  await kept.fill("#ap-finalize-path", "D:\\xampp");
+  await kept.click("#ap-finalize");
+  await kept.waitForSelector("#ap-error:not([hidden])");
+  check("a kept component copy blocks deleting the old install", (await kept.textContent("#ap-error-text")).includes("mysql-previous-10.4.32-ab12"));
+  check("nothing is finalized while a kept copy is there", !(await mockState(kept)).finalizeArgs);
+  await kept.evaluate(() => {
+    window.__mockState.finalizeNotice = { left: ["sendmail/: Folder only your install has"], left_error: null, retained: [] };
+  });
+  await kept.click("#ap-finalize");
+  await kept.waitForFunction(() => window.__mockState?.finalizeArgs?.deleteOldInstall === true);
+  check("the delete confirmation lists what was left behind", await kept.evaluate(() => window.__invokeLog.some(c => c.cmd === "plugin:dialog|message" && String(c.args?.message).includes("sendmail/: Folder only your install has"))));
+  await kept.close();
 }
 
 async function testKeepDespiteSiteCheck(browser) {
