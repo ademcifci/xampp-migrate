@@ -24,6 +24,8 @@ These are **111 report IDs**, including overlapping causes and compound findings
 
 ## Must-address work packages
 
+**Status 2026-11-20:** the latest readiness audit is [PRODUCTION-READINESS-AUDIT-2026-11-20-pass5.md](PRODUCTION-READINESS-AUDIT-2026-11-20-pass5.md). Its open items are the Inno installer decision and the VM qualification below. The release qualification checklist is still entirely open.
+
 **Status 2026-11-07:** two release-readiness code audits after the backlog closed found 2 High and 12 Medium issues (plus Lows), all now fixed with regression tests; see "Release-readiness audits" in the [progress document](PASS6-FIX-PROGRESS-2026-11-05.md). One operator-visible change: Local HTTPS no longer certifies one-word names such as `nas` (use `nas.lan`). The code is complete for launch scope; the release qualification checklist below is still entirely open.
 
 **Status 2026-11-06:** all eight packages are implemented for launch scope and ticked below; each tick means code and local regression tests, not qualification. See the [progress document](PASS6-FIX-PROGRESS-2026-11-05.md) for commits and tests. Residual subparts deliberately left to the L/D contracts or VM work: HTTPS #4 refuses a stopped or pending Apache instead of preserving it through a change; AP #6 follows HTTP redirects to local HTTPS but doesn't probe HTTPS-only sites directly; PMA F9 a/b/d (GUI port picker, status reasons, forward resume) and AP #10 wording beyond (a)–(d) stay L/D; ENT F2's registry-wide launch discovery stays optional under the enforced fixed-folder flow; WIZ F2/F10, MDB F10 and PREP F10 needed no further code, only qualification. The release qualification checklist below is still entirely open.

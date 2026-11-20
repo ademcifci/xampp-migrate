@@ -825,11 +825,14 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
 
   $("mariadb-finalize-run").addEventListener("click", async () => {
     const deleteOld = input("mariadb-delete-old").checked;
+    const password = input("mariadb-finalize-password").value;
+    input("mariadb-finalize-password").value = "";
     const finalize = (discardNewerWrites: boolean) =>
       job("Finalizing the MariaDB update…", false, () => invoke<FinalizeReport>("mariadb_finalize", {
         deleteOld,
         typedPath: deleteOld ? input("mariadb-finalize-root").value : null,
         discardNewerWrites,
+        password: password || null,
       }));
     try {
       let report: FinalizeReport;

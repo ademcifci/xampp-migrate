@@ -352,7 +352,9 @@ pub async fn mariadb_finalize(
     delete_old: bool,
     typed_path: Option<String>,
     discard_newer_writes: Option<bool>,
+    password: Option<String>,
 ) -> Result<switch::FinalizeReport, String> {
+    crate::commands::register_password(password.as_deref());
     let work = state.work_root();
     let root = match switch::load_journal(&work).map_err(map_err)? {
         Some(j) => j.xampp_root,
@@ -373,6 +375,7 @@ pub async fn mariadb_finalize(
             typed_path.as_deref(),
             allowed,
             discard_newer_writes.unwrap_or(false),
+            password.as_deref().filter(|p| !p.is_empty()),
         )
         .map_err(map_err)
     })

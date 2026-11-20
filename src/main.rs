@@ -392,6 +392,8 @@ enum MariaDbCommands {
     /// End a finished update; --delete-old deletes the previous (or failed)
     /// MariaDB folder, which ends the rollback window. On a real install that
     /// also needs --approve and XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1.
+    /// Before deleting it checks the live server's version and table count;
+    /// a root password, if set, comes from XAMPP_TOOLBOX_DB_PASSWORD.
     Finalize {
         #[arg(long)]
         delete_old: bool,
@@ -1710,6 +1712,10 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                     confirm_root.as_deref(),
                     production_writes_allowed(approve),
                     discard_newer_writes,
+                    std::env::var("XAMPP_TOOLBOX_DB_PASSWORD")
+                        .ok()
+                        .filter(|p| !p.is_empty())
+                        .as_deref(),
                 )?;
                 println!("{}", serde_json::to_string_pretty(&report)?);
             }

@@ -291,6 +291,9 @@
               <p class="field-hint">That folder is the physical rollback copy. Users and grants are in the SQL backup under <code>backups\</code> (including the <code>mysql</code> system database), not in the deleted folder. If you keep it, delete it by hand before the next MariaDB update: only one previous version is kept.</p>
               <label for="mariadb-finalize-root">Type your XAMPP folder to delete it</label>
               <input id="mariadb-finalize-root" type="text" autocomplete="off" spellcheck="false" />
+              <label for="mariadb-finalize-password">MariaDB root password (leave empty if root has none)</label>
+              <p class="field-hint" id="mariadb-finalize-password-hint">Before deleting the old folder, the app checks the new server's version and that it still holds every table. Without the password it can only confirm that the server answers.</p>
+              <input id="mariadb-finalize-password" type="password" autocomplete="off" spellcheck="false" aria-describedby="mariadb-finalize-password-hint" />
               <button type="button" id="mariadb-finalize-run" class="secondary">Finalize</button>
             </div>
           <div class="component-actions"><button id="mariadb-cleanup-back" type="button" class="secondary">Back to result</button></div>

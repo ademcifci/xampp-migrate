@@ -33,6 +33,13 @@ this procedure, don't assume it's the baseline unsigned-binary AV noise
 `cargo clean --release` (same `CARGO_TARGET_DIR`), then rerun
 `scripts\build-gui-release.ps1` end to end before investigating further.
 
+## Audits and reviews
+
+Read [docs/ACCEPTED-RISKS.md](docs/ACCEPTED-RISKS.md) first. Do not report an
+item listed there as a finding, and do not propose building it unprompted. For
+example, trust on first use for a new XAMPP release's hash is deferred until
+Apache Friends or SourceForge publish a SHA-256 or signature for the `.zip`.
+
 ## Recommending or testing an install
 
 The **MSI** (`XAMPP Toolbox_<ver>_x64_en-US.msi`) is the only installer.

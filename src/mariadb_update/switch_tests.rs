@@ -125,6 +125,7 @@ impl Fixture {
             switched_at: None,
             updated_at: Utc::now(),
             new_server_ran: Some(false),
+            baseline_table_count: None,
         }
     }
 
@@ -988,6 +989,11 @@ fn needs_rollback_outcomes_say_whether_the_server_is_running() {
     assert!(server_state_phrase(&State(None)).contains("can't be told"));
 }
 
+/// A live-server check whose version and table count are fixed answers.
+fn live<'a>(version: &'a ProbeFn<'a>, tables: &'a CountFn<'a>, password_given: bool) -> LiveCheck<'a> {
+    LiveCheck { version, tables, password_given }
+}
+
 #[test]
 fn finalize_refuses_to_delete_the_previous_mariadb_unless_the_new_one_answers() {
     let f = Fixture::new();
@@ -1000,19 +1006,21 @@ fn finalize_refuses_to_delete_the_previous_mariadb_unless_the_new_one_answers() 
     let typed = f.root.to_string_lossy().into_owned();
     let delete = Some((Some(typed.as_str()), true));
     let version = |root: &Path| std::fs::read_to_string(root.join("mysql/VERSION")).ok();
+    let tables = |_: &Path| -> Result<usize> { Ok(12) };
     let down = |_: &Path| -> Result<String> { Err(MigrateError::Other("can't connect".into())) };
-    let refused = finalize_checked(Some(&f.root), &f.work, delete, false, &version, Some(&down))
+    let check = live(&down, &tables, false);
+    let refused = finalize_checked(Some(&f.root), &f.work, delete, false, &version, Some(&check))
         .unwrap_err()
         .to_string();
     assert!(refused.contains("rollback is still available"), "{refused}");
     assert!(f.root.join("mysql-previous-10.4.32").is_dir() && journal_path(&f.work).exists());
-    let wrong = |_: &Path| Ok("10.4.32-MariaDB
-".to_string());
-    assert!(finalize_checked(Some(&f.root), &f.work, delete, false, &version, Some(&wrong)).is_err());
-    let up = |_: &Path| Ok("10.11.19-MariaDB
-".to_string());
+    let wrong = |_: &Path| Ok("10.4.32-MariaDB\n".to_string());
+    let check = live(&wrong, &tables, false);
+    assert!(finalize_checked(Some(&f.root), &f.work, delete, false, &version, Some(&check)).is_err());
+    let up = |_: &Path| Ok("10.11.19-MariaDB\n".to_string());
+    let check = live(&up, &tables, false);
     let done =
-        finalize_checked(Some(&f.root), &f.work, delete, false, &version, Some(&up)).unwrap();
+        finalize_checked(Some(&f.root), &f.work, delete, false, &version, Some(&check)).unwrap();
     assert_eq!(done.deleted, [f.root.join("mysql-previous-10.4.32")]);
 }
 
@@ -1038,16 +1046,60 @@ fn a_reused_backup_message_states_its_age() {
 #[test]
 fn the_finalize_check_says_what_it_confirmed() {
     let root = Path::new(r"C:\no-such-xampp");
-    let confirmed = probe_new_server(root, "10.11.19", &|_| Ok("10.11.19-MariaDB\n".into())).unwrap();
-    assert!(confirmed.contains("reported version 10.11.19"), "{confirmed}");
+    let up = |_: &Path| Ok("10.11.19-MariaDB\n".to_string());
+    let tables = |_: &Path| -> Result<usize> { Ok(12) };
+    let confirmed = probe_new_server(root, "10.11.19", Some(12), &live(&up, &tables, true)).unwrap();
+    assert!(confirmed.contains("reported version 10.11.19") && confirmed.contains("12 tables"), "{confirmed}");
 
-    let wrong = probe_new_server(root, "10.11.19", &|_| Ok("10.6.4-MariaDB".into())).unwrap_err();
+    let old = |_: &Path| Ok("10.6.4-MariaDB".to_string());
+    let wrong = probe_new_server(root, "10.11.19", Some(12), &live(&old, &tables, true)).unwrap_err();
     assert!(wrong.to_string().contains("rollback is still available"), "{wrong}");
 
     // An access-denied reply alone proves nothing without a MariaDB process
     // under this install.
-    let denied = probe_new_server(root, "10.11.19", &|_| {
+    let denied_probe = |_: &Path| -> Result<String> {
         Err(MigrateError::Other("ERROR 1045 (28000): Access denied for user 'root'".into()))
-    });
+    };
+    let denied = probe_new_server(root, "10.11.19", Some(12), &live(&denied_probe, &tables, false));
     assert!(denied.is_err());
+}
+
+#[test]
+fn finalize_refuses_when_the_new_server_holds_fewer_tables_than_the_old_one_did() {
+    let root = Path::new(r"C:\no-such-xampp");
+    let up = |_: &Path| Ok("10.11.19-MariaDB\n".to_string());
+    let fewer = |_: &Path| -> Result<usize> { Ok(9) };
+    let refused = probe_new_server(root, "10.11.19", Some(12), &live(&up, &fewer, true))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        refused.contains("9 tables") && refused.contains("12") && refused.contains("rollback is still available"),
+        "{refused}"
+    );
+
+    // More tables than before is normal (sites keep working).
+    let more = |_: &Path| -> Result<usize> { Ok(15) };
+    assert!(probe_new_server(root, "10.11.19", Some(12), &live(&up, &more, true)).is_ok());
+
+    // An older journal has no baseline: the count is reported, not compared.
+    let note = probe_new_server(root, "10.11.19", None, &live(&up, &fewer, true)).unwrap();
+    assert!(note.contains("could not be compared"), "{note}");
+
+    // A table count that can't be read blocks the delete.
+    let broken = |_: &Path| -> Result<usize> { Err(MigrateError::Other("lost connection".into())) };
+    let refused = probe_new_server(root, "10.11.19", Some(12), &live(&up, &broken, true)).unwrap_err();
+    assert!(refused.to_string().contains("couldn't be counted"), "{refused}");
+}
+
+#[test]
+fn finalize_names_a_refused_root_password() {
+    let root = Path::new(r"C:\no-such-xampp");
+    let denied = |_: &Path| -> Result<String> {
+        Err(MigrateError::Other("ERROR 1045 (28000): Access denied for user 'root'".into()))
+    };
+    let tables = |_: &Path| -> Result<usize> { Ok(1) };
+    let refused = probe_new_server(root, "10.11.19", Some(1), &live(&denied, &tables, true))
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("refused the root password"), "{refused}");
 }

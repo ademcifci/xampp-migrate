@@ -131,6 +131,11 @@ pub struct SwitchJournal {
     /// saved must not read as "never ran"), and older journals lack it.
     #[serde(default)]
     pub new_server_ran: Option<bool>,
+    /// How many user and system tables the old server held just before it was
+    /// stopped. Finalize compares the live server against it before deleting
+    /// the only rollback copy. Older journals lack it.
+    #[serde(default)]
+    pub baseline_table_count: Option<usize>,
 }
 
 impl SwitchJournal {
@@ -711,6 +716,7 @@ pub fn run_switch(opts: SwitchOptions) -> Result<SwitchReport> {
         switched_at: None,
         updated_at: Utc::now(),
         new_server_ran: Some(false),
+        baseline_table_count: None,
     };
     // A rolled-back switch that wasn't finalized: keep its record (and where
     // its failed copy is) instead of overwriting it.
@@ -728,6 +734,7 @@ pub fn run_switch(opts: SwitchOptions) -> Result<SwitchReport> {
         ));
         let shutdown = super::shutdown::UpgradeShutdown::begin(&root, opts.root_password)?;
         let stopped = tables(&root, opts.root_password).and_then(|listed| {
+            journal.baseline_table_count = Some(listed.len());
             baseline_tables = listed;
             control.stop()
         });
@@ -1424,46 +1431,85 @@ pub fn finalize(
     typed_path: Option<&str>,
     allow_production_writes: bool,
     discard_newer_writes: bool,
+    root_password: Option<&str>,
 ) -> Result<FinalizeReport> {
     let delete = delete_old.then_some((typed_path, allow_production_writes));
+    let check = LiveCheck {
+        version: &|root| sql(root, "mysql.exe", root_password, &["-N", "-e", "SELECT VERSION()"]),
+        tables: &|root| tables(root, root_password).map(|t| t.len()),
+        password_given: root_password.is_some(),
+    };
     finalize_checked(
         xampp_root,
         work_root,
         delete,
         discard_newer_writes,
         &|root| super::installed_version(root).map(|v| v.to_string()),
-        Some(&|root| sql(root, "mysql.exe", None, &["-N", "-e", "SELECT VERSION()"])),
+        Some(&check),
     )
 }
 
-type ProbeFn = dyn Fn(&Path) -> Result<String>;
+type ProbeFn<'a> = dyn Fn(&Path) -> Result<String> + 'a;
+type CountFn<'a> = dyn Fn(&Path) -> Result<usize> + 'a;
 
-/// The live server answers a trivial query with the finished version. An
-/// "Access denied" reply proves something answers, and a MariaDB process
-/// running from this install must exist too
-/// (this entry point isn't given the root password).
+/// What finalize asks the live server before it deletes the rollback copy.
+struct LiveCheck<'a> {
+    version: &'a ProbeFn<'a>,
+    /// Every table outside the system schemas, counted with the same query
+    /// the switch used for its baseline.
+    tables: &'a CountFn<'a>,
+    /// The operator typed a root password, so "Access denied" means it was
+    /// wrong, not that none was given.
+    password_given: bool,
+}
+
+/// The live server answers a trivial query with the finished version and
+/// still holds every table the old server held. Without the root password an
+/// "Access denied" reply only proves something answers, and a MariaDB process
+/// running from this install must exist too; that weaker result says so and
+/// is the only case where the data goes unchecked.
 fn probe_new_server(
     root: &Path,
     to_version: &str,
-    probe: &dyn Fn(&Path) -> Result<String>,
+    baseline_tables: Option<usize>,
+    check: &LiveCheck,
 ) -> Result<String> {
-    match probe(root) {
-        Ok(v) if super::version_reported_matches_target(to_version, v.trim()) => Ok(format!(
-            "The running MariaDB answered and reported version {}.",
-            v.trim()
-        )),
+    match (check.version)(root) {
+        Ok(v) if super::version_reported_matches_target(to_version, v.trim()) => {
+            let version = v.trim();
+            let now = (check.tables)(root).map_err(|e| {
+                MigrateError::GateBlocked(format!(
+                    "the running MariaDB reported version {version} but its tables couldn't be counted ({e}); the previous MariaDB was not deleted and rollback is still available"
+                ))
+            })?;
+            match baseline_tables {
+                Some(before) if now < before => Err(MigrateError::GateBlocked(format!(
+                    "the running MariaDB holds {now} tables but the old one held {before} when it was stopped; the previous MariaDB was not deleted and rollback is still available.                      If you dropped tables on purpose since the switch, finalize without deleting the old folder and remove it by hand"
+                ))),
+                Some(before) => Ok(format!(
+                    "The running MariaDB answered, reported version {version} and holds {now} tables (the old one held {before} when it was stopped)."
+                )),
+                None => Ok(format!(
+                    "The running MariaDB answered, reported version {version} and holds {now} tables. This update's journal didn't record the old table count, so the count could not be compared."
+                )),
+            }
+        }
         Ok(v) => Err(MigrateError::GateBlocked(format!(
             "the running MariaDB reports {} instead of {to_version}; the previous MariaDB was not deleted and rollback is still available",
             v.trim()
         ))),
-        // Access denied (finalize isn't given the root password): the server
-        // answered, so also require a database process running from the new
-        // install, which an old or foreign server on the port would not be.
+        Err(e) if e.to_string().contains("Access denied") && check.password_given => {
+            Err(MigrateError::GateBlocked(
+                "MariaDB refused the root password you typed; the previous MariaDB was not deleted and rollback is still available. Check the password and finalize again, or finalize without deleting the old folder".into(),
+            ))
+        }
+        // Access denied with no password given: the server answered, so also
+        // require a database process running from the new install, which an
+        // old or foreign server on the port would not be.
         Err(e) if e.to_string().contains("Access denied") => {
             match crate::services::database_processes_under(root) {
                 Ok(pids) if !pids.is_empty() => Ok(
-                    "A MariaDB running from this install answered on its port, but it needs the root \
-                     password, so its version and your data were not checked."
+                    "A MariaDB running from this install answered on its port, but it needs the root                      password, so its version and your data were not checked."
                         .to_string(),
                 ),
                 _ => Err(MigrateError::GateBlocked(format!(
@@ -1498,7 +1544,7 @@ fn finalize_checked(
     delete: Option<(Option<&str>, bool)>,
     discard_newer_writes: bool,
     version_of: &dyn Fn(&Path) -> Option<String>,
-    probe: Option<&ProbeFn>,
+    probe: Option<&LiveCheck>,
 ) -> Result<FinalizeReport> {
     let root = std::path::absolute(crate::php_update::inventory::resolve_xampp_root(
         xampp_root,
@@ -1534,7 +1580,12 @@ fn finalize_checked(
     }
     let server_check = match (delete_old, journal.step, probe) {
         (true, SwitchStep::Switched, Some(probe)) => {
-            Some(probe_new_server(&root, &journal.to_version, probe)?)
+            Some(probe_new_server(
+                &root,
+                &journal.to_version,
+                journal.baseline_table_count,
+                probe,
+            )?)
         }
         _ => None,
     };
