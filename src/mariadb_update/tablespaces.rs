@@ -1320,8 +1320,8 @@ mod tests {
             Clash {
                 space_id: 5,
                 files: vec![
-                    r"a11ybytes2017\bytes_options.ibd".into(),
-                    r"amm\assessments.ibd".into(),
+                    r"blogdb2017\blog_options.ibd".into(),
+                    r"crm\assessments.ibd".into(),
                     r"straydb\t.ibd".into(),
                 ],
             },
@@ -1335,8 +1335,8 @@ mod tests {
             },
         ];
         let dictionary: BTreeMap<String, u32> = [
-            ("a11ybytes2017/bytes_options", 5),
-            ("amm/assessments", 6),
+            ("blogdb2017/blog_options", 5),
+            ("crm/assessments", 6),
             ("shop/orders#p#p0", 7),
             ("my@002ddb/t", 11),
         ]
@@ -1352,14 +1352,14 @@ mod tests {
             actions,
             [
                 (
-                    r"a11ybytes2017\bytes_options.ibd",
+                    r"blogdb2017\blog_options.ibd",
                     Action::Keep,
-                    Some("a11ybytes2017.bytes_options")
+                    Some("blogdb2017.blog_options")
                 ),
                 (
-                    r"amm\assessments.ibd",
+                    r"crm\assessments.ibd",
                     Action::Reimport,
-                    Some("amm.assessments")
+                    Some("crm.assessments")
                 ),
                 (r"straydb\t.ibd", Action::MoveOut, Some("straydb.t")),
                 (r"shop\orders#P#p0.ibd", Action::Manual, None),
@@ -1378,8 +1378,8 @@ mod tests {
     #[test]
     fn file_names_decode_to_sql_names_or_nothing() {
         assert_eq!(
-            sql_names("amm/assessments"),
-            Some(("amm".into(), "assessments".into()))
+            sql_names("crm/assessments"),
+            Some(("crm".into(), "assessments".into()))
         );
         assert_eq!(
             sql_names("my@002ddb/t@0020x"),
@@ -1389,8 +1389,8 @@ mod tests {
         assert_eq!(sql_names("odd/@0g"), None);
         assert_eq!(sql_names("loose"), None);
         assert_eq!(
-            quoted_table_of(r"amm\assessments.ibd").as_deref(),
-            Some("`amm`.`assessments`")
+            quoted_table_of(r"crm\assessments.ibd").as_deref(),
+            Some("`crm`.`assessments`")
         );
         // A dot in a name must not move the split: `my.db`.`t`, not `my`.`db.t`.
         assert_eq!(
@@ -1406,9 +1406,9 @@ mod tests {
 
     #[test]
     fn check_table_passes_only_on_ok_without_errors() {
-        assert!(check_passed("amm.assessments\tcheck\tstatus\tOK\n"));
-        assert!(!check_passed("amm.other\tcheck\tWarning\tInnoDB: The B-tree of index PRIMARY is corrupted.\namm.other\tcheck\terror\tCorrupt\n"));
-        assert!(!check_passed("amm.x\tcheck\tError\tTable 'amm.x' doesn't exist in engine\namm.x\tcheck\tstatus\tOperation failed\n"));
+        assert!(check_passed("crm.assessments\tcheck\tstatus\tOK\n"));
+        assert!(!check_passed("crm.other\tcheck\tWarning\tInnoDB: The B-tree of index PRIMARY is corrupted.\namm.other\tcheck\terror\tCorrupt\n"));
+        assert!(!check_passed("crm.x\tcheck\tError\tTable 'crm.x' doesn't exist in engine\namm.x\tcheck\tstatus\tOperation failed\n"));
         assert!(!check_passed(""));
     }
 

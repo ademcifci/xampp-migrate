@@ -501,28 +501,27 @@ fn port_checks(is_free: &dyn Fn(u16) -> bool, ours: OurTestStack) -> Vec<Preflig
 }
 
 pub fn services_check(services: &[ServiceInfo], production_root: &Path) -> PreflightCheck {
-    let names = crate::services::resolve_services_from_list(services, production_root)
-        .map(|(apache, mysql)| vec![apache, mysql])
-        .unwrap_or_default();
-    if names.is_empty() {
-        PreflightCheck::new(
-            "services",
-            "Windows services",
-            CheckStatus::Fail,
-            format!(
-                "No Windows services run from {}. Portable XAMPP is not supported — use the standard \
-                 Windows XAMPP installer so Apache and MariaDB are registered as services for this \
-                 folder. Unrelated stock service names are never used.",
-                production_root.display()
-            ),
-        )
-    } else {
-        PreflightCheck::new(
+    // The error names which service is missing (or ambiguous) and how to fix
+    // it; a generic "none found" would hide that.
+    match crate::services::resolve_services_from_list(services, production_root) {
+        Ok((apache, mysql)) => PreflightCheck::new(
             "services",
             "Windows services",
             CheckStatus::Pass,
-            format!("Found {}", names.join(", ")),
-        )
+            format!("Found {apache}, {mysql}"),
+        ),
+        Err(e) => {
+            let reason = match e {
+                crate::error::MigrateError::GateBlocked(reason) => reason,
+                other => other.to_string(),
+            };
+            PreflightCheck::new(
+                "services",
+                "Windows services",
+                CheckStatus::Fail,
+                format!("{reason}. Unrelated stock service names are never used."),
+            )
+        }
     }
 }
 
@@ -915,6 +914,12 @@ mod tests {
             services_check(&services, Path::new(r"E:\xampp")).status,
             CheckStatus::Fail
         );
+        // Only Apache registered: MySQL is named, with the Control Panel fix.
+        let half = services_check(&services[..1], Path::new(r"D:\xampp"));
+        assert_eq!(half.status, CheckStatus::Fail);
+        assert!(half.detail.starts_with("MySQL isn't installed"), "{}", half.detail);
+        assert!(half.detail.contains("Service column"), "{}", half.detail);
+        assert!(!half.detail.contains("No Windows services"), "{}", half.detail);
     }
 
     #[test]

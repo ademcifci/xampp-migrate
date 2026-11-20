@@ -11,7 +11,7 @@ Build against the current debug library after running the workspace gate. These 
 ```powershell
 $auditLib = Get-ChildItem target/debug/deps/libxampp_toolbox-*.rlib |
     Sort-Object LastWriteTime -Descending | Select-Object -First 1
-$auditNative = @('-L', 'native=C:/Users/ademc/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/windows_x86_64_msvc-0.53.1/lib')
+$auditNative = @('-L', "native=$env:USERPROFILE/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/windows_x86_64_msvc-0.53.1/lib")
 Get-ChildItem target/debug/build/ring-*/out -Directory | ForEach-Object {
     $auditNative += @('-L', "native=$($_.FullName)")
 }

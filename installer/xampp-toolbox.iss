@@ -28,6 +28,10 @@ Uninstallable=no
 DisableDirPage=yes
 DisableProgramGroupPage=yes
 DisableWelcomePage=no
+; Exists while XAMPP Toolbox (app or CLI) runs an operation
+; (xampp_toolbox::keep_awake::OPERATION_MUTEX): setup waits rather than
+; replace the app mid-switch.
+AppMutex=XAMPPToolbox.OperationRunning
 CloseApplications=no
 RestartApplications=no
 Compression=lzma2

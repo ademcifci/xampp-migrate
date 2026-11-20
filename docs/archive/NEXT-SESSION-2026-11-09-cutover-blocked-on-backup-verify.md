@@ -79,11 +79,9 @@ To get past this gate, pick one:
    change to `cutover.rs`'s gate, not a quick fix, and changes what "safe
    cutover" means for this tool. Needs explicit discussion before touching it.
 
-The 16 affected databases (from the latest verify report):
-`a11ybytes2017`, `a11ycamp2018`, `a11ymelb`, `agov`, `anchor`,
-`blindspe_wp37`, `cake_timesheet`, `cmsbox_projectpier`, `cmsbox_wp`,
-`magento`, `rcw_noac`, `rcw_wsd`, `scljefcc_joomla25`, `scljefcc_wordpress`,
-`statusnet`, `usability_db`.
+The 16 affected databases are listed in the latest verify report (names
+redacted here before publication: they were real projects on the development
+machine).
 
 ## Also worth a look next session
 

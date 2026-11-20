@@ -15,35 +15,8 @@ static JOB_RUNNING: AtomicBool = AtomicBool::new(false);
 /// The main window's handle, once [`install`] has run.
 static MAIN_WINDOW: AtomicIsize = AtomicIsize::new(0);
 
-/// Held on the job's worker thread for as long as the job runs. The
-/// execution state is per thread, and the worker pool reuses threads, so the
-/// drop (which also runs on a panic) clears it again.
-pub(crate) struct KeepAwake(());
-
-impl KeepAwake {
-    pub(crate) fn new() -> Self {
-        #[cfg(windows)]
-        {
-            use windows_sys::Win32::System::Power::{
-                SetThreadExecutionState, ES_CONTINUOUS, ES_SYSTEM_REQUIRED,
-            };
-            // SAFETY: plain flag call with no pointers.
-            unsafe { SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED) };
-        }
-        KeepAwake(())
-    }
-}
-
-impl Drop for KeepAwake {
-    fn drop(&mut self) {
-        #[cfg(windows)]
-        {
-            use windows_sys::Win32::System::Power::{SetThreadExecutionState, ES_CONTINUOUS};
-            // SAFETY: plain flag call with no pointers.
-            unsafe { SetThreadExecutionState(ES_CONTINUOUS) };
-        }
-    }
-}
+// Keeping Windows awake is `xampp_toolbox::keep_awake`, shared with the CLI;
+// the job runner holds it on the worker thread.
 
 /// Whether Windows' "may the session end?" query should get a no.
 fn refuse_end_session(message: u32, job_running: bool) -> bool {
@@ -152,13 +125,5 @@ mod tests {
         assert!(!refuse_end_session(WM_QUERYENDSESSION, false));
         assert!(!refuse_end_session(WM_ENDSESSION, true));
         assert!(!refuse_end_session(WM_CLOSE, true));
-    }
-
-    #[test]
-    fn keep_awake_can_be_taken_and_released_repeatedly() {
-        for _ in 0..3 {
-            let guard = KeepAwake::new();
-            drop(guard);
-        }
     }
 }

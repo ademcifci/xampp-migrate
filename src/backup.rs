@@ -1167,7 +1167,7 @@ mod tests {
     #[test]
     fn accepts_ordinary_database_names() {
         assert!(is_safe_db_name("wp_clone_test"));
-        assert!(is_safe_db_name("a11ybytes"));
+        assert!(is_safe_db_name("blogdb"));
         // Legal names the old byte limit and ".." rule refused.
         assert!(is_safe_db_name("a..b"));
         assert!(is_safe_db_name("café"));

@@ -12,11 +12,15 @@ coverage and a restore drill remain unqualified (BAK F2/F7–F9/F13).
 
 ## Supported installs
 
-**Standard Windows XAMPP only** — Apache and MariaDB must be registered as Windows services whose binaries live under your production folder (service names may differ from `Apache2.4` / `mysql`). **Portable XAMPP is not supported**; there is no manual service workaround in this tool.
+**Standard Windows XAMPP only** — Apache and MariaDB must be registered as Windows services whose binaries live under your production folder (service names may differ from `Apache2.4` / `mysql`). The XAMPP installer doesn't register these services by itself. To add them, open the XAMPP Control Panel as administrator (right-click › Run as administrator), stop Apache and MySQL, tick the box in the **Service** column next to each, and start them again. The PHP-only update needs only the Apache service. **Portable XAMPP is not supported** (on a USB stick, or unpacked from the `.zip` or `.7z`); there is no manual service workaround in this tool.
 
 **Ports.** The full upgrade needs XAMPP's standard ports (Apache 80 and 443, MariaDB 3306), because the new version's configs use them; its pre-flight refuses other ports before anything is prepared. The PHP, MariaDB and phpMyAdmin updates keep your ports. If your Apache uses 8080, the PHP update's test web server uses the next free port; if your MariaDB uses 3307, the MariaDB update's rehearsal does the same.
 
-**Sleep, restart and sign-out.** While an operation runs, the app keeps Windows awake and asks it not to shut down, restart or sign out (Windows shows "XAMPP Toolbox is still working" on its shutdown screen). A forced restart still ends the app. If that happens, reopen it: the recover screen picks up where the operation stopped. Plug a laptop in, and don't schedule a Windows Update restart during a full upgrade.
+**Sleep, restart and sign-out.** While an operation runs, the app keeps Windows awake and asks it not to shut down, restart or sign out (Windows shows "XAMPP Toolbox is still working" on its shutdown screen). A forced restart still ends the app. If that happens, reopen it: the recover screen picks up where the operation stopped. Plug a laptop in, and don't schedule a Windows Update restart during a full upgrade. The CLI keeps Windows awake too, but can't ask Windows to hold a shutdown.
+
+**Close what's open inside the folder.** A full upgrade renames the whole XAMPP folder, and the PHP and MariaDB updates rename `php` or `mysql`. Windows refuses while any program has something open inside it: a terminal (Command Prompt, PowerShell, Git Bash) whose current folder is there, a code editor with a project in `htdocs`, a File Explorer window, or a sync app such as OneDrive or Dropbox. Close or pause them before you start. If the swap is refused anyway, production isn't changed. The automatic upgrade and the PHP and MariaDB switches start the services again; the wizard's Promote says in its message how to start them.
+
+**Don't install a new XAMPP Toolbox while it's running an operation.** The Inno Setup installer refuses while one runs; the MSI can't check, so wait for the operation to finish first.
 
 ## One work-root, one orchestrator
 

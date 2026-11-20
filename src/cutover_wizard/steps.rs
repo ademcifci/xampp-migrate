@@ -1013,7 +1013,7 @@ fn run_health_check(
         step: WizardStepId::HealthCheck,
         skipped: false,
         summary: format!(
-            "No regressions: {} of {} URL(s) answering, MariaDB {}",
+            "No regressions: {} of {} URL(s) answering without a PHP error, MariaDB {}",
             current.responding_urls(),
             current.http.len(),
             if current.db.responding {
@@ -4157,6 +4157,7 @@ mod tests {
                 body_contains_match: None,
                 redirect_to: None,
                 redirect_status: None,
+                php_error: None,
             }],
             db: crate::health::DbProbe {
                 host: None,

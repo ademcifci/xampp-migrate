@@ -596,8 +596,8 @@ pub fn scan_wordpress_sites(htdocs: &Path) -> Vec<PathBuf> {
 }
 
 /// Path from `htdocs` to the WordPress root (directory containing `wp-config.php`)
-/// for the install whose top-level folder name is `top_folder` (e.g. `a11ymelb/public`
-/// when `wp-config.php` lives under `htdocs/a11ymelb/public/`). When several installs
+/// for the install whose top-level folder name is `top_folder` (e.g. `eventsite/public`
+/// when `wp-config.php` lives under `htdocs/eventsite/public/`). When several installs
 /// share the same top folder, picks the shallowest `wp-config.php`, matching catalog sync.
 pub fn wp_site_root_relative(htdocs: &Path, top_folder: &str) -> Option<PathBuf> {
     if !htdocs.is_dir() {
@@ -764,12 +764,12 @@ mod tests {
     #[test]
     fn wp_site_root_relative_finds_nested_wp_config() {
         let htdocs = temp_dir("wp-root-rel").join("htdocs");
-        std::fs::create_dir_all(htdocs.join("a11ymelb/public")).unwrap();
-        std::fs::write(htdocs.join("a11ymelb/public/wp-config.php"), "").unwrap();
+        std::fs::create_dir_all(htdocs.join("eventsite/public")).unwrap();
+        std::fs::write(htdocs.join("eventsite/public/wp-config.php"), "").unwrap();
 
         assert_eq!(
-            wp_site_root_relative(&htdocs, "a11ymelb").unwrap(),
-            PathBuf::from("a11ymelb/public")
+            wp_site_root_relative(&htdocs, "eventsite").unwrap(),
+            PathBuf::from("eventsite/public")
         );
         assert!(wp_site_root_relative(&htdocs, "missing").is_none());
 

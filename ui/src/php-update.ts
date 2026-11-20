@@ -902,7 +902,7 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
       const checks: string[] = [];
       if (lastSwitch?.website_version_checked) checks.push("the website reported the new version");
       const pages = lastSwitch?.pages_compared ?? 0;
-      if (pages > 0) checks.push(`the ${pages} page(s) that loaded before still load`);
+      if (pages > 0) checks.push(`the ${pages} page(s) that loaded before still load without a PHP error`);
       // The check results live only in this session's switch report; after a
       // relaunch nothing is known about them, so don't claim either way.
       lead = `Your XAMPP now runs PHP ${j.to_version}. ` +

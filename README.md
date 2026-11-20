@@ -19,7 +19,7 @@ Production qualification remains open. See the [recommended launch gate](docs/PR
 - **Windows only** — the CLI and desktop app do not build on Linux/macOS.
 - Windows 10/11
 - [Rust](https://rustup.rs/) 1.75+ (to build)
-- A **standard Windows XAMPP** install (`apache`, `mysql`, `php`, `htdocs`) with **Apache and MariaDB registered as Windows services** for that folder (stock or renamed service names are fine). **Portable XAMPP is not supported.**
+- A **standard Windows XAMPP** install (`apache`, `mysql`, `php`, `htdocs`) with **Apache and MariaDB registered as Windows services** for that folder (stock or renamed service names are fine). The XAMPP installer doesn't register them: open the XAMPP Control Panel as administrator and tick the **Service** box next to Apache and MySQL. The PHP-only update needs only the Apache service. **Portable XAMPP is not supported.**
 - For the **full upgrade**: XAMPP's standard ports (Apache 80 and 443, MariaDB 3306). Pre-flight refuses other ports before anything is prepared. The PHP, MariaDB and phpMyAdmin updates keep whatever ports you use; if your Apache uses 8080 or your MariaDB uses 3307, their test servers move to the next free port.
 - For database listing/backup: MariaDB/MySQL running and credentials via the `XAMPP_TOOLBOX_DB_PASSWORD` env var (no `--db-password` CLI flag, so the password never sits in plaintext in this process's own command line)
 - Network access for `stage` download (or supply `--archive-path`)

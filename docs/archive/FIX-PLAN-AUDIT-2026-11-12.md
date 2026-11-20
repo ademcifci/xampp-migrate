@@ -218,7 +218,7 @@ upgrade and the wizard, and an upgrade-page option for sites that can't be check
 - **Known limit:** the downtime estimate is measured when the preview is first built and isn't re-measured after choices
   add content to it (a large carried folder makes it low).
 - **Verify on the VM:** carry the 19 settings and 5 files from the VM's own report, promote, and confirm `httpd -t`
-  passes, Apache starts, `/amm` and the extensions work. Directives that depend on a module the new `httpd.conf` doesn't
+  passes, Apache starts, the carried alias and the extensions work. Directives that depend on a module the new `httpd.conf` doesn't
   load (a `Header` line without `mod_headers`) are not caught before the swap; the promote's `httpd -t` check rolls back.
 - **Re-check (2026-11-13, after the feature landed):** the full gate passed (852 library tests, workspace clippy with
   warnings denied, UI typecheck, both audits, packaging regression, UI smoke). One gap in the new code was found and

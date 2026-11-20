@@ -148,12 +148,10 @@ pub(crate) fn find_owned_service(
         .collect();
     match matches.len() {
         1 => Ok(matches[0].name.clone()),
-        0 => Err(MigrateError::GateBlocked(format!(
-            "expected one Windows service running {} from {}; found none. Portable XAMPP is not \
-             supported — use the standard Windows XAMPP installer so Apache and MariaDB are \
-             registered as services for this folder",
-            expected.display(),
-            production_root.display()
+        0 => Err(MigrateError::GateBlocked(not_registered_message(
+            production_root,
+            relative,
+            &expected,
         ))),
         n => Err(MigrateError::GateBlocked(format!(
             "expected one verified service for {}, found {n} ambiguous registrations; fix duplicate \
@@ -161,6 +159,22 @@ pub(crate) fn find_owned_service(
             expected.display()
         ))),
     }
+}
+
+/// What to tell the user when `relative`'s program has no service. The XAMPP
+/// installer doesn't register services: they're added by ticking the Service
+/// box in the XAMPP Control Panel, so say that rather than "reinstall".
+fn not_registered_message(production_root: &Path, relative: &str, expected: &Path) -> String {
+    let component = if relative == MYSQLD_EXE { "MySQL" } else { "Apache" };
+    format!(
+        "{component} isn't installed as a Windows service for {root} (no service runs {exe}). The XAMPP \
+         installer doesn't do this by itself. Open the XAMPP Control Panel as administrator (right-click it, \
+         Run as administrator), stop {component}, tick the box in the Service column next to {component}, \
+         and start it again; do the same for the other one if it isn't ticked. Then run the checks again. \
+         Portable XAMPP (on a USB stick, or unpacked from the .zip or .7z) isn't supported",
+        root = production_root.display(),
+        exe = expected.display(),
+    )
 }
 
 /// Windows services whose program is inside `root`. A real install has
@@ -1131,12 +1145,25 @@ mod tests {
     }
 
     #[test]
-    fn missing_services_message_states_portable_is_not_supported() {
-        let err = resolve_services_from_list(&[], Path::new(r"D:\xampp")).unwrap_err();
-        assert!(
-            err.to_string().contains("Portable XAMPP is not supported"),
-            "{err}"
-        );
+    fn missing_services_message_says_how_to_register_them_not_to_reinstall() {
+        let err = resolve_services_from_list(&[], Path::new(r"D:\xampp"))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("Apache isn't installed as a Windows service"), "{err}");
+        assert!(err.contains("XAMPP Control Panel") && err.contains("Service column"), "{err}");
+        assert!(err.contains("Portable XAMPP"), "{err}");
+        assert!(!err.contains("installer so"), "{err}");
+
+        // Apache registered, MySQL not: MySQL is the one named.
+        let apache_only = [crate::discover::ServiceInfo {
+            name: "Apache2.4".into(),
+            state: "RUNNING".into(),
+            image_path: r#""D:\xampp\apache\bin\httpd.exe" -k runservice"#.into(),
+        }];
+        let err = resolve_services_from_list(&apache_only, Path::new(r"D:\xampp"))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("MySQL isn't installed as a Windows service"), "{err}");
     }
 
     #[test]
@@ -1149,7 +1176,7 @@ mod tests {
         std::fs::create_dir_all(root.join("mysql").join("bin")).unwrap();
         let msg = production_services_blocker(&root).expect("should block");
         assert!(
-            msg.contains("Portable XAMPP") || msg.contains("found none"),
+            msg.contains("XAMPP Control Panel") && msg.contains("Portable XAMPP"),
             "{msg}"
         );
         let _ = std::fs::remove_dir_all(root);

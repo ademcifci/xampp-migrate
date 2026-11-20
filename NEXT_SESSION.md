@@ -4,15 +4,16 @@ Short on purpose. The full log up to 2026-11-20 is in [docs/archive/NEXT-SESSION
 
 ## Where things stand (2026-11-20)
 
-- Version **2.0.8** is built (commit `0952623`) with the [pass 8](docs/PRODUCTION-READINESS-AUDIT-2026-11-20-pass8.md) fixes (see its "Remediation status"). `release-hashes.json` matches the files in `release\` and records `"msi_payload_matches_exe": true`. It ships the MSI, the Inno Setup exe, the desktop exe, the CLI exe and `THIRD-PARTY-NOTICES.txt`. The 2.0.7 files moved to `release archive\`.
-- Pass 7's fixes are in 2.0.7, and pass 6's are in 2.0.6 (listed below). Any further code change needs a version bump and a rebuild with `scripts\build-gui-release.ps1` before the next test or publish.
+- The source is at version **2.0.9**, with the [pass 9](docs/PRODUCTION-READINESS-AUDIT-2026-11-20-pass9.md) fixes (see its "Remediation status"). **2.0.9 isn't built yet:** build it with `scripts\build-gui-release.ps1` before the VM run. `release\` and `release-hashes.json` still hold 2.0.8 (commit `0952623`).
+- Pass 8's fixes are in 2.0.8, pass 7's in 2.0.7, and pass 6's in 2.0.6 (listed below). Any further code change needs a version bump and a rebuild with `scripts\build-gui-release.ps1` before the next test or publish.
 - Accepted and deferred items are in [docs/ACCEPTED-RISKS.md](docs/ACCEPTED-RISKS.md). Do not report them as findings.
 
 ## Open
 
 - **Release qualification on a disposable VM** (owner's task): see the checklist in [docs/PRODUCTION-LAUNCH-GATE.md](docs/PRODUCTION-LAUNCH-GATE.md). That includes scanning the Inno exe with Defender, and clicking through every screen of the built app with the dev tools console open (it now runs under a stricter CSP: `base-uri 'none'`, `form-action 'none'`).
 - **Replace `chrono`** in a later version: [docs/CHRONO_REPLACEMENT_PLAN.md](docs/CHRONO_REPLACEMENT_PLAN.md).
-- **Pass 7 and pass 8 fixes need the VM run.** Use the 2.0.8 MSI once it's built.
+- **Pass 7, 8 and 9 fixes need the VM run.** Use the 2.0.9 MSI once it's built.
+  - Pass 9 (in 2.0.9): install XAMPP with its default installer (no services); pre-flight and the PHP update should name the missing service and give the Control Panel steps. Add a call to a removed function (`each()`, `create_function()`) to a plain PHP page that loaded before, run a PHP update, and confirm it rolls back with "shows a PHP fatal error". Leave a terminal open in `htdocs` during a switch and read the refusal. Start the Inno setup exe while a job runs: it should ask you to close XAMPP Toolbox first.
   - Pass 7 (in 2.0.7): the full upgrade is panic-guarded, it refuses kept `*-previous-*` / `*-failed-*` component copies, the old-install delete lists "Leave" items, and unreadable files are reported in the config review.
   - Pass 8 (in 2.0.8): try a VM install with MariaDB on 3307 and Apache on 8080. The full-upgrade pre-flight should refuse at once, naming the ports. The MariaDB rehearsal should move to 3308, and PHP's test web server to 8081. Check that "Open-source licenses" in the footer opens the installed notices. Start a long job and try a Windows restart: the shutdown screen should list XAMPP Toolbox with its reason.
 - Still unguarded against panics: the phpMyAdmin switch and finalize, tablespace repair and storage repair. Each keeps a journal its recover screen reads, and none stops both services. Extend `uncancellable_guarded` to them if a panic ever shows up there.

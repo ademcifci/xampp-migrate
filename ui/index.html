@@ -27,9 +27,10 @@
       <main id="mode-main" class="mode-main">
         <h2 id="mode-title" class="page-title" tabindex="-1">What do you want to do?</h2>
         <p class="callout warning-notice portable-xampp-note" role="note">
-          <strong>Portable XAMPP is not supported.</strong>
-          Apache and MariaDB must be registered as Windows services for your install folder. USB or
-          “portable” XAMPP is not detected reliably and can’t be upgraded safely with this tool.
+          <strong>Apache and MySQL must be installed as Windows services.</strong>
+          The XAMPP installer doesn’t do this by itself: open the XAMPP Control Panel as administrator
+          and tick the box in the Service column next to Apache and MySQL. Portable XAMPP (on a USB
+          stick, or unpacked from the .zip or .7z) isn’t supported.
         </p>
         <ul class="mode-choices">
           <li class="card mode-choice">
@@ -228,6 +229,7 @@
             <input id="mariadb-switch-root" type="text" autocomplete="off" spellcheck="false" />
             <label for="mariadb-switch-password">MariaDB root password (leave empty if root has none)</label>
             <input id="mariadb-switch-password" type="password" autocomplete="off" spellcheck="false" />
+            <p class="callout open-handles-note" role="note">First close any terminal, code editor or File Explorer window that's open inside the <code>mysql</code> folder: Windows won't let it be swapped while one has something open there.</p>
             <p id="mariadb-switch-blocked" class="error-summary" hidden></p>
             <button type="button" id="mariadb-switch-run">Switch MariaDB</button>
           </section>
@@ -1056,6 +1058,10 @@
                   aria-required="true" aria-describedby="php-confirm-path-hint php-confirm-path-error" />
                 <p id="php-confirm-path-error" class="field-error" hidden></p>
               </div>
+              <p class="callout open-handles-note" role="note">
+                First close any terminal, code editor or File Explorer window that's open inside the
+                <code>php</code> folder: Windows won't let it be swapped while one has something open there.
+              </p>
               <div class="action-row">
                 <button type="button" id="php-switch-now" class="danger">Switch PHP now</button>
               </div>
@@ -1467,6 +1473,12 @@
                 <label for="ap-accept-weak">Go ahead even if the automatic check can't confirm my sites or MariaDB first</label>
               </div>
             </details>
+            <p class="callout open-handles-note" role="note">
+              Before you start, close any terminal (Command Prompt, PowerShell, Git Bash), code editor
+              or File Explorer window that's open inside your XAMPP folder, and pause OneDrive or
+              Dropbox if they sync it. Windows won't let the folder be swapped while one of them has
+              something open inside it.
+            </p>
             <div class="checkbox-row">
               <input id="ap-reviewed" type="checkbox" aria-describedby="ap-reviewed-error" />
               <label for="ap-reviewed">I've reviewed the settings that won't carry over</label>

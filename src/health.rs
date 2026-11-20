@@ -65,6 +65,34 @@ pub struct HttpProbe {
     /// self-signed, and only the status is compared).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub redirect_status: Option<u16>,
+    /// For a 2xx page: whether its body shows a PHP fatal or parse error.
+    /// XAMPP ships `display_errors = On`, and with that PHP answers 200 even
+    /// when the script died, so the status alone can't tell. `None`: not a
+    /// 2xx page, the body couldn't be read, or a baseline from before this
+    /// was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub php_error: Option<bool>,
+}
+
+/// What PHP prints for an error that stops the script, with `html_errors`
+/// on (`<b>Fatal error</b>:`) or off (`Fatal error: ` on its own line, or
+/// `PHP Fatal error:` from the CLI-style log format).
+const PHP_ERROR_MARKERS: &[&str] = &[
+    "<b>Fatal error</b>:",
+    "<b>Parse error</b>:",
+    "\nFatal error: ",
+    "\nParse error: ",
+    "PHP Fatal error:",
+    "PHP Parse error:",
+];
+
+/// Whether a page's (bounded) body shows a PHP fatal or parse error.
+pub(crate) fn shows_php_error(body: &str) -> bool {
+    let body = body.replace("\r\n", "\n");
+    let at_start = |m: &str| body.starts_with(m.trim_start_matches('\n'));
+    PHP_ERROR_MARKERS
+        .iter()
+        .any(|m| body.contains(m) || at_start(m))
 }
 
 /// Optional entries in `cutover-wizard/health-probes.json` (in addition to legacy `urls`).
@@ -215,7 +243,7 @@ fn follow_once(
 }
 
 fn probe_passes(probe: &HttpProbe) -> bool {
-    if !is_ok_status(probe.status) {
+    if !is_ok_status(probe.status) || probe.php_error == Some(true) {
         return false;
     }
     match &probe.required_body_contains {
@@ -655,6 +683,7 @@ pub fn probe_http(targets: &[HttpProbeTarget]) -> Vec<HttpProbe> {
                     body_contains_match: None,
                     redirect_to: None,
                     redirect_status: None,
+                    php_error: None,
                 })
                 .collect()
         }
@@ -679,10 +708,18 @@ pub fn probe_http(targets: &[HttpProbeTarget]) -> Vec<HttpProbe> {
                             )
                         })
                         .flatten();
+                    // One bounded read serves both the operator's substring
+                    // and the PHP error check (2xx pages only).
+                    let body = (t.body_contains.is_some() || is_success(status))
+                        .then(|| bounded_body_text(resp).ok())
+                        .flatten();
                     let body_match = t
                         .body_contains
                         .as_ref()
-                        .map(|needle| bounded_body_contains(resp, needle).unwrap_or(false));
+                        .map(|needle| body.as_deref().is_some_and(|b| b.contains(needle.as_str())));
+                    let php_error = is_success(status)
+                        .then(|| body.as_deref().map(shows_php_error))
+                        .flatten();
                     let redirect_status = match (&target, &follower) {
                         (Some(target), Some(follower)) if is_local_target(target, t) => {
                             follow_once(follower, target, t)
@@ -698,6 +735,7 @@ pub fn probe_http(targets: &[HttpProbeTarget]) -> Vec<HttpProbe> {
                         body_contains_match: body_match,
                         redirect_to: target.map(|u| u.to_string()),
                         redirect_status,
+                        php_error,
                     }
                 }
                 Err(e) => HttpProbe {
@@ -709,6 +747,7 @@ pub fn probe_http(targets: &[HttpProbeTarget]) -> Vec<HttpProbe> {
                     body_contains_match: None,
                     redirect_to: None,
                     redirect_status: None,
+                    php_error: None,
                 },
             }
         })
@@ -717,12 +756,17 @@ pub fn probe_http(targets: &[HttpProbeTarget]) -> Vec<HttpProbe> {
 
 /// Search only the bounded prefix. The reader never buffers the remainder,
 /// including for responses without Content-Length (chunked transfer).
-fn bounded_body_contains(reader: impl Read, needle: &str) -> std::io::Result<bool> {
+fn bounded_body_text(reader: impl Read) -> std::io::Result<String> {
     let mut bytes = Vec::new();
     reader
         .take(MAX_HTTP_BODY_BYTES as u64)
         .read_to_end(&mut bytes)?;
-    Ok(String::from_utf8_lossy(&bytes).contains(needle))
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+#[cfg(test)]
+fn bounded_body_contains(reader: impl Read, needle: &str) -> std::io::Result<bool> {
+    Ok(bounded_body_text(reader)?.contains(needle))
 }
 
 #[cfg(test)]
@@ -739,6 +783,7 @@ mod bounded_tests {
             body_contains_match: None,
             redirect_to: redirect_to.map(str::to_owned),
             redirect_status,
+            php_error: None,
         }
     }
 
@@ -793,6 +838,72 @@ mod bounded_tests {
         failed.url = "http://127.0.0.1/b/".into();
         assert_eq!(passing_probe_count(&[probe(200, None, None), failed]), 1);
         assert_eq!(passing_probe_count(&[]), 0);
+    }
+
+    #[test]
+    fn php_error_text_is_recognised_with_html_errors_on_or_off() {
+        assert!(shows_php_error(
+            "<br />\n<b>Fatal error</b>:  Uncaught Error: Call to undefined function create_function() in C:\\xampp\\htdocs\\a\\index.php:3"
+        ));
+        assert!(shows_php_error("<b>Parse error</b>:  syntax error, unexpected token"));
+        assert!(shows_php_error("Fatal error: Uncaught TypeError: count()"));
+        assert!(shows_php_error("<p>Hi</p>\r\nFatal error: Allowed memory size"));
+        assert!(shows_php_error("PHP Parse error:  syntax error"));
+        // Warnings and notices don't stop the page; prose isn't an error.
+        assert!(!shows_php_error("<br />\n<b>Warning</b>:  Undefined variable $x"));
+        assert!(!shows_php_error("<b>Deprecated</b>:  Creation of dynamic property"));
+        assert!(!shows_php_error("<p>How to fix a fatal error in PHP</p>"));
+    }
+
+    #[test]
+    fn a_page_that_now_shows_a_php_fatal_error_is_a_regression() {
+        let with = |php_error: Option<bool>| {
+            let mut p = probe(200, None, None);
+            p.php_error = php_error;
+            p
+        };
+        let r = regressions_http_probes(&[with(Some(false))], &[with(Some(true))]);
+        assert!(
+            r.len() == 1 && r[0].contains("HTTP 200 but the page shows a PHP fatal error"),
+            "{r:?}"
+        );
+        // Already broken before the update: not compared, so not a regression.
+        assert!(regressions_http_probes(&[with(Some(true))], &[with(Some(true))]).is_empty());
+        assert_eq!(passing_probe_count(&[with(Some(true)), with(Some(false))]), 1);
+        // Still clean, or unknown (body unreadable): fine.
+        assert!(regressions_http_probes(&[with(Some(false))], &[with(Some(false))]).is_empty());
+        assert!(regressions_http_probes(&[with(Some(false))], &[with(None)]).is_empty());
+    }
+
+    #[test]
+    fn a_baseline_saved_before_the_php_error_check_still_loads() {
+        let old = r#"{"url":"http://127.0.0.1/a/","status":200,"error":null}"#;
+        let p: HttpProbe = serde_json::from_str(old).unwrap();
+        assert_eq!(p.php_error, None);
+        assert!(probe_passes(&p));
+        assert!(!serde_json::to_string(&p).unwrap().contains("php_error"));
+    }
+
+    #[test]
+    fn a_served_page_with_a_fatal_error_and_http_200_fails_the_probe() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut request = [0; 2048];
+            let _ = socket.read(&mut request);
+            let body = "<br />\n<b>Fatal error</b>:  Uncaught Error: Call to undefined function each()";
+            let _ = write!(
+                socket,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        });
+        let probes = probe_http(&[HttpProbeTarget::with_url(url)]);
+        server.join().unwrap();
+        assert_eq!(probes[0].status, Some(200));
+        assert_eq!(probes[0].php_error, Some(true));
+        assert!(!probe_passes(&probes[0]));
     }
 
     #[test]
@@ -1062,6 +1173,10 @@ pub(crate) fn regressions_http_probes(
                     Some(s) => format!("HTTP {s}"),
                     None => p.error.clone().unwrap_or_else(|| "not checked".into()),
                 },
+                Some(p) if p.php_error == Some(true) => format!(
+                    "HTTP {} but the page shows a PHP fatal error",
+                    p.status.unwrap_or_default()
+                ),
                 Some(p) if p.required_body_contains.is_some() => {
                     "body no longer contains the required substring".into()
                 }
@@ -1236,6 +1351,7 @@ mod tests {
                     body_contains_match: None,
                     redirect_to: None,
                     redirect_status: None,
+                    php_error: None,
                 })
                 .collect(),
             db: DbProbe {

@@ -91,7 +91,10 @@ fn direct_include_paths(httpd_conf_text: &str, apache_root: &Path) -> Vec<PathBu
         let path_str = t
             .strip_prefix("IncludeOptional")
             .or_else(|| t.strip_prefix("Include"))
-            .map(str::trim);
+            .map(str::trim)
+            // Stock XAMPP quotes some: `Include "conf/extra/httpd-xampp.conf"`.
+            .map(|p| p.strip_prefix('"').and_then(|p| p.strip_suffix('"')).unwrap_or(p))
+            .filter(|p| !p.is_empty());
         if let Some(path_str) = path_str {
             if path_str.contains('*') || path_str.contains('?') {
                 continue;
@@ -563,6 +566,26 @@ mod tests {
         assert!(apache.iter().any(|e| e.port == 443));
         let conf = endpoint_confidence(&root);
         assert!(!conf.apache_includes_unresolved);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn parses_listen_from_a_quoted_include_as_stock_xampp_writes_them() {
+        let root = std::env::temp_dir().join(format!(
+            "xampp-toolbox-endpoints-quoted-{:016x}",
+            rand::random::<u64>()
+        ));
+        write(&root, "apache\\conf\\extra\\httpd-xampp.conf", "Listen 8081\r\n");
+        write(
+            &root,
+            "apache\\conf\\httpd.conf",
+            "Listen 80\r\nInclude \"conf/extra/httpd-xampp.conf\"\r\nInclude \"\"\r\n",
+        );
+        let ports: Vec<u16> = parse_apache_listen_endpoints(&root)
+            .iter()
+            .map(|e| e.port)
+            .collect();
+        assert!(ports.contains(&80) && ports.contains(&8081), "{ports:?}");
         let _ = std::fs::remove_dir_all(&root);
     }
 }

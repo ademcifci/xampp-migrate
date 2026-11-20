@@ -164,30 +164,30 @@ fn clashing_tablespaces_are_kept_moved_or_reimported_and_mariabackup_works_again
     f.db().start().unwrap();
 
     // Tables in creation order, so their IDs are X, X+1, X+2.
-    f.sql("CREATE DATABASE amm; CREATE TABLE amm.assessments (id INT PRIMARY KEY, score INT, note VARCHAR(50)) ENGINE=InnoDB; \
-           INSERT INTO amm.assessments VALUES (1, 90, 'kept'), (2, 75, 'kept'), (3, 60, 'kept');
-           CREATE DATABASE a11ybytes2017; CREATE TABLE a11ybytes2017.bytes_options (id INT PRIMARY KEY, v VARCHAR(50)) ENGINE=InnoDB; \
-           INSERT INTO a11ybytes2017.bytes_options VALUES (1, 'in use');
+    f.sql("CREATE DATABASE crm; CREATE TABLE crm.assessments (id INT PRIMARY KEY, score INT, note VARCHAR(50)) ENGINE=InnoDB; \
+           INSERT INTO crm.assessments VALUES (1, 90, 'kept'), (2, 75, 'kept'), (3, 60, 'kept');
+           CREATE DATABASE blogdb2017; CREATE TABLE blogdb2017.blog_options (id INT PRIMARY KEY, v VARCHAR(50)) ENGINE=InnoDB; \
+           INSERT INTO blogdb2017.blog_options VALUES (1, 'in use');
            CREATE DATABASE mismatch; CREATE TABLE mismatch.other (id INT PRIMARY KEY, x VARCHAR(10)) ENGINE=InnoDB;").unwrap();
     let saved = base.join("saved");
     f.restart_with(|| {
         copy(
-            &f.data("amm/assessments.ibd"),
+            &f.data("crm/assessments.ibd"),
             &saved.join("assessments.ibd"),
         );
         copy(
-            &f.data("amm/assessments.frm"),
+            &f.data("crm/assessments.frm"),
             &saved.join("assessments.frm"),
         );
     });
     // Recreated, so the server now records a new ID for it.
-    f.sql("DROP TABLE amm.assessments; CREATE TABLE amm.assessments (id INT PRIMARY KEY, score INT, note VARCHAR(50)) ENGINE=InnoDB").unwrap();
+    f.sql("DROP TABLE crm.assessments; CREATE TABLE crm.assessments (id INT PRIMARY KEY, score INT, note VARCHAR(50)) ENGINE=InnoDB").unwrap();
     f.restart_with(|| {
         // ID X three times: the table's own old file (recoverable), a file
         // over another table (doesn't match it), and a stray with its .frm.
         copy(
             &saved.join("assessments.ibd"),
-            &f.data("amm/assessments.ibd"),
+            &f.data("crm/assessments.ibd"),
         );
         copy(
             &saved.join("assessments.ibd"),
@@ -197,12 +197,12 @@ fn clashing_tablespaces_are_kept_moved_or_reimported_and_mariabackup_works_again
         copy(&saved.join("assessments.frm"), &f.data("straydb/t.frm"));
         // ID X+1 twice: the file in use and a stray copy of it.
         copy(
-            &f.data("a11ybytes2017/bytes_options.ibd"),
+            &f.data("blogdb2017/blog_options.ibd"),
             &f.data("stray2/u.ibd"),
         );
     });
     assert!(
-        f.sql("SELECT * FROM amm.assessments")
+        f.sql("SELECT * FROM crm.assessments")
             .unwrap_err()
             .contains("doesn't exist in engine"),
         "the clash makes the table unusable"
@@ -218,10 +218,10 @@ fn clashing_tablespaces_are_kept_moved_or_reimported_and_mariabackup_works_again
     assert_eq!(
         actions,
         [
-            (r"amm\assessments.ibd", Action::Reimport),
+            (r"crm\assessments.ibd", Action::Reimport),
             (r"mismatch\other.ibd", Action::Reimport),
             (r"straydb\t.ibd", Action::MoveOut),
-            (r"a11ybytes2017\bytes_options.ibd", Action::Keep),
+            (r"blogdb2017\blog_options.ibd", Action::Keep),
             (r"stray2\u.ibd", Action::MoveOut),
         ]
     );
@@ -250,7 +250,7 @@ fn clashing_tablespaces_are_kept_moved_or_reimported_and_mariabackup_works_again
     assert_eq!(
         done,
         [
-            (r"amm\assessments.ibd", true),
+            (r"crm\assessments.ibd", true),
             (r"mismatch\other.ibd", false),
             (r"straydb\t.ibd", true),
             (r"stray2\u.ibd", true)
@@ -261,13 +261,13 @@ fn clashing_tablespaces_are_kept_moved_or_reimported_and_mariabackup_works_again
     assert!(report.remaining.is_empty(), "{:?}", report.remaining);
 
     assert_eq!(
-        f.sql("SELECT note FROM amm.assessments ORDER BY id")
+        f.sql("SELECT note FROM crm.assessments ORDER BY id")
             .unwrap(),
         "kept\nkept\nkept",
         "recovered from its file"
     );
     assert_eq!(
-        f.sql("SELECT v FROM a11ybytes2017.bytes_options").unwrap(),
+        f.sql("SELECT v FROM blogdb2017.blog_options").unwrap(),
         "in use",
         "the file in use is untouched"
     );
@@ -290,7 +290,7 @@ fn clashing_tablespaces_are_kept_moved_or_reimported_and_mariabackup_works_again
         r"straydb\t.frm",
         r"stray2\u.ibd",
         r"mismatch\other.ibd",
-        r"amm\assessments.ibd",
+        r"crm\assessments.ibd",
     ] {
         assert!(
             report.backup_dir.join("files").join(kept).is_file(),

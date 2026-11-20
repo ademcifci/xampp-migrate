@@ -22,6 +22,7 @@ pub mod health;
 pub mod install_registry;
 pub mod isolate;
 pub mod jobs;
+pub mod keep_awake;
 pub mod local_config;
 pub mod local_https;
 pub mod local_sites;

@@ -505,8 +505,9 @@ fn still_in_use(path: &Path, timeout: Duration, e: std::io::Error) -> MigrateErr
     }
     MigrateError::Other(format!(
         "{} is still in use after waiting {} s ({e}). A program has a file or folder inside it open: \
-         a command prompt or PowerShell whose current folder is inside it, a running php.exe, mysql.exe or mysqld.exe, \
-         an editor, Explorer, or antivirus. Close it and run the step or recovery again",
+         a command prompt, PowerShell or Git Bash whose current folder is inside it, a running php.exe, mysql.exe or \
+         mysqld.exe, a code editor with a project open there, a File Explorer window, a sync app such as OneDrive or \
+         Dropbox, or antivirus. Close or pause it and run the step or recovery again",
         path.display(),
         timeout.as_secs()
     ))

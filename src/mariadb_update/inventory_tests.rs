@@ -394,11 +394,11 @@ fn ibd_files_sharing_a_tablespace_id_block_preparing() {
         blockers(&f.inspect()).is_empty(),
         "zero-filled files carry no ID"
     );
-    for dir in ["a11ybytes2017", "amm"] {
+    for dir in ["blogdb2017", "crm"] {
         std::fs::create_dir_all(f.root.join("mysql/data").join(dir)).unwrap();
     }
     std::fs::write(
-        f.root.join("mysql/data/a11ybytes2017/bytes_options.ibd"),
+        f.root.join("mysql/data/blogdb2017/blog_options.ibd"),
         ibd_with_space_id(475),
     )
     .unwrap();
@@ -410,7 +410,7 @@ fn ibd_files_sharing_a_tablespace_id_block_preparing() {
     assert!(blockers(&f.inspect()).is_empty(), "distinct IDs are fine");
 
     std::fs::write(
-        f.root.join("mysql/data/amm/assessments.ibd"),
+        f.root.join("mysql/data/crm/assessments.ibd"),
         ibd_with_space_id(475),
     )
     .unwrap();
@@ -418,7 +418,7 @@ fn ibd_files_sharing_a_tablespace_id_block_preparing() {
     let b = blockers(&report);
     assert_eq!(b.len(), 1, "{b:?}");
     assert!(
-        b[0].contains(r"a11ybytes2017\bytes_options.ibd and amm\assessments.ibd (ID 475)"),
+        b[0].contains(r"blogdb2017\blog_options.ibd and crm\assessments.ibd (ID 475)"),
         "{}",
         b[0]
     );
@@ -428,8 +428,8 @@ fn ibd_files_sharing_a_tablespace_id_block_preparing() {
         [super::super::tablespaces::Clash {
             space_id: 475,
             files: vec![
-                r"a11ybytes2017\bytes_options.ibd".into(),
-                r"amm\assessments.ibd".into()
+                r"blogdb2017\blog_options.ibd".into(),
+                r"crm\assessments.ibd".into()
             ],
         }]
     );

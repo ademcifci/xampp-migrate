@@ -979,6 +979,10 @@ fn main() -> anyhow::Result<()> {
     }
     let operation = names.last().map(|s| s.as_ref()).unwrap_or("cli");
     xampp_toolbox::diagnostics::record("command_started", "cli", operation);
+    // Keeps Windows awake for the command, and makes the Inno installer
+    // wait for it (AppMutex). A console has no window, so it can't ask
+    // Windows to hold a shutdown the way the desktop app does.
+    let _operation = xampp_toolbox::keep_awake::OperationGuard::new();
     let result = xampp_toolbox::jobs::with_job(xampp_toolbox::jobs::console_job(), || {
         run_cli(cli, work_root)
     });

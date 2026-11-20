@@ -1991,11 +1991,11 @@ mod tests {
         let out = "[00] 2026-11-01 00:20:22 Connecting to MySQL server host: 127.0.0.1, user: root, password: set, port: 3306\n\
             [00] 2026-11-01 00:20:22 Using server version 10.4.11-MariaDB\n\
             2026-11-01  0:20:22 0 [Warning] InnoDB: Allocated tablespace ID 30 for 2020_recreateweb/wp_commentmeta, old maximum was 0\n\
-            2026-11-01  0:20:22 0 [ERROR] InnoDB: Attempted to open a previously opened tablespace. Previous tablespace a11ybytes2017/bytes_options at filepath: .\\a11ybytes2017\\bytes_options.ibd uses space ID: 475. Cannot open filepath: .\\amm\\assessments.ibd which uses the same space ID.\n\
-            [00] FATAL ERROR: 2026-11-01 00:20:22 Failed to not validate first page of the file amm/assessments, error 42\n";
+            2026-11-01  0:20:22 0 [ERROR] InnoDB: Attempted to open a previously opened tablespace. Previous tablespace blogdb2017/blog_options at filepath: .\\blogdb2017\\blog_options.ibd uses space ID: 475. Cannot open filepath: .\\crm\\assessments.ibd which uses the same space ID.\n\
+            [00] FATAL ERROR: 2026-11-01 00:20:22 Failed to not validate first page of the file crm/assessments, error 42\n";
         assert_eq!(
             mariabackup_errors(out),
-            "InnoDB: Attempted to open a previously opened tablespace. Previous tablespace a11ybytes2017/bytes_options at filepath: .\\a11ybytes2017\\bytes_options.ibd uses space ID: 475. Cannot open filepath: .\\amm\\assessments.ibd which uses the same space ID. | 2026-11-01 00:20:22 Failed to not validate first page of the file amm/assessments, error 42"
+            "InnoDB: Attempted to open a previously opened tablespace. Previous tablespace blogdb2017/blog_options at filepath: .\\blogdb2017\\blog_options.ibd uses space ID: 475. Cannot open filepath: .\\crm\\assessments.ibd which uses the same space ID. | 2026-11-01 00:20:22 Failed to not validate first page of the file crm/assessments, error 42"
         );
         assert_eq!(mariabackup_errors("a\nb\n\nc\nd\ne\n"), "b | c | d | e");
     }

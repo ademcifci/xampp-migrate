@@ -1657,13 +1657,13 @@ mod tests {
         let xampp_conf = |alias: bool| {
             let mut t = String::from("Alias /phpmyadmin \"{P}/phpMyAdmin/\"\n<Directory \"{P}/phpMyAdmin\">\n    AllowOverride AuthConfig\n</Directory>\n");
             if alias {
-                t.push_str("Alias /amm \"{P}/htdocs/intopia/amm/public_html/\"\n<Directory \"{P}/htdocs/intopia/amm/public_html\">\n    AllowOverride All\n    Require all granted\n</Directory>\n");
+                t.push_str("Alias /crm \"{P}/htdocs/agency/crm/public_html/\"\n<Directory \"{P}/htdocs/agency/crm/public_html\">\n    AllowOverride All\n    Require all granted\n</Directory>\n");
             }
             t.replace("{P}", &p)
         };
         write(&prod, "apache/conf/extra/httpd-xampp.conf", &xampp_conf(true), crlf);
         write(&preview, "apache/conf/extra/httpd-xampp.conf", &xampp_conf(false), crlf);
-        write(&prod, "htdocs/intopia/amm/public_html/index.php", "<?php", false);
+        write(&prod, "htdocs/agency/crm/public_html/index.php", "<?php", false);
 
         let ssl = |custom: bool, stock_cache: bool| {
             let cache = if stock_cache {
@@ -1725,8 +1725,8 @@ mod tests {
         assert!(!query_cache.carryable, "an option that may not exist in the new MariaDB");
         assert!(query_cache.why_not.as_deref().unwrap().contains("stops it starting"));
         // Apache: the site's alias and its directory block, the module and the include.
-        assert!(by_title(&plan, "Alias /amm").carryable);
-        assert!(by_title(&plan, "<Directory \"<XAMPP>/htdocs/intopia/amm/public_html\">").carryable);
+        assert!(by_title(&plan, "Alias /crm").carryable);
+        assert!(by_title(&plan, "<Directory \"<XAMPP>/htdocs/agency/crm/public_html\">").carryable);
         assert!(by_title(&plan, "LoadModule version_module").carryable);
         assert!(by_title(&plan, "Include conf/extra/httpd-multilang-errordoc.conf").carryable);
         // The HTTPS virtual host brings its certificate files with it.
@@ -1776,8 +1776,8 @@ mod tests {
             assert!(!httpd.contains("#Include conf/extra/httpd-multilang"), "{httpd}");
             // httpd-xampp.conf: the alias and the directory block, once each.
             let xampp = read("apache/conf/extra/httpd-xampp.conf");
-            assert_eq!(xampp.matches("Alias /amm").count(), 1, "{xampp}");
-            assert_eq!(xampp.matches("htdocs/intopia/amm/public_html\">").count(), 1, "{xampp}");
+            assert_eq!(xampp.matches("Alias /crm").count(), 1, "{xampp}");
+            assert_eq!(xampp.matches("htdocs/agency/crm/public_html\">").count(), 1, "{xampp}");
             assert!(xampp.contains(CARRIED_NOTE), "{xampp}");
             // httpd-ssl.conf: the custom host, and the files it names are there.
             let ssl = read("apache/conf/extra/httpd-ssl.conf");

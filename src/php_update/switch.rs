@@ -1712,6 +1712,7 @@ mod tests {
             body_contains_match: None,
             redirect_to: None,
             redirect_status: None,
+            php_error: None,
         }
     }
 

@@ -137,7 +137,9 @@ pub(crate) async fn run_job_after<T: Send + 'static>(
     xampp_toolbox::diagnostics::record("job_started", operation, "");
     crate::power::set_job_running(&app, true);
     let result = tauri::async_runtime::spawn_blocking(move || {
-        let _awake = crate::power::KeepAwake::new();
+        // No sleep, and the Inno installer waits (its AppMutex) until the
+        // job ends.
+        let _operation = xampp_toolbox::keep_awake::OperationGuard::new();
         with_job(ctrl, f)
     })
     .await

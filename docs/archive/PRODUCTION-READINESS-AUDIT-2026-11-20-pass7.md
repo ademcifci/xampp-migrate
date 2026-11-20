@@ -24,7 +24,7 @@ Written for the app's owner. The use case is one person with unrestricted access
 
 ## Scope
 
-**Left out on purpose.** Testing on a disposable VM (install, upgrade, a real switch, rollback, antivirus scans including the Inno exe, clicking through the built app) is your job, and it isn't raised here. Items in [ACCEPTED-RISKS.md](ACCEPTED-RISKS.md) (AR-1 first-pin trust, AR-2 update check tied to one repo, AR-3 manual-only CI) and the decision not to sign releases aren't raised either. The `chrono` replacement is already planned in [CHRONO_REPLACEMENT_PLAN.md](CHRONO_REPLACEMENT_PLAN.md).
+**Left out on purpose.** Testing on a disposable VM (install, upgrade, a real switch, rollback, antivirus scans including the Inno exe, clicking through the built app) is your job, and it isn't raised here. Items in [ACCEPTED-RISKS.md](../ACCEPTED-RISKS.md) (AR-1 first-pin trust, AR-2 update check tied to one repo, AR-3 manual-only CI) and the decision not to sign releases aren't raised either. The `chrono` replacement is already planned in [CHRONO_REPLACEMENT_PLAN.md](../CHRONO_REPLACEMENT_PLAN.md).
 
 **Checked by running things.** I used a scratch `CARGO_TARGET_DIR` in the session scratchpad, so neither the repo's `target\` nor `D:\xampp` was touched.
 
@@ -109,7 +109,7 @@ Written for the app's owner. The use case is one person with unrestricted access
 
 - **Where:**
   - `docs/PRODUCTION-LAUNCH-GATE.md` line 27: "Status 2026-11-20: the latest readiness audit is … pass5".
-  - `README.md` line 15: "[sixth-audit backlog](docs/PASS6-FINDINGS-2026-11-05.md)", which is not the same document as `PRODUCTION-READINESS-AUDIT-2026-11-20-pass6.md`.
+  - `README.md` line 15: "[sixth-audit backlog](../PASS6-FINDINGS-2026-11-05.md)", which is not the same document as `PRODUCTION-READINESS-AUDIT-2026-11-20-pass6.md`.
   - `src/local_sites/conf.rs` lines 74 to 75: the doc comment on `sites_conf` has a garbled sentence ("Every site is served to this open to the network unless…").
 - **Fix:**
   - Point the launch gate's status line at this pass (or say "the latest pass listed in docs/README.md", so it stops going stale).

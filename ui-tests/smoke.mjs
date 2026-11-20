@@ -1516,7 +1516,7 @@ async function testTestSiteThatWontStart(browser) {
 const readyRun = { launchRun: ["ready_for_review", ["done", "done", "done", "done", "skipped"]] };
 
 const carryItems = [
-  { id: "apache|apache/conf/extra/httpd-xampp.conf|aaaaaaaaaaaa", kind: "apache_directive", file: "apache/conf/extra/httpd-xampp.conf", title: "apache/conf/extra/httpd-xampp.conf: Alias /amm \"<XAMPP>/htdocs/amm/\"", detail: "Alias /amm \"D:/xampp/htdocs/amm/\"", carryable: true, why_not: null, requires: [], state: "undecided", problem: null },
+  { id: "apache|apache/conf/extra/httpd-xampp.conf|aaaaaaaaaaaa", kind: "apache_directive", file: "apache/conf/extra/httpd-xampp.conf", title: "apache/conf/extra/httpd-xampp.conf: Alias /crm \"<XAMPP>/htdocs/crm/\"", detail: "Alias /crm \"D:/xampp/htdocs/crm/\"", carryable: true, why_not: null, requires: [], state: "undecided", problem: null },
   { id: "ini|php/php.ini|[php] extension = gd", kind: "php_setting", file: "php/php.ini", title: "Enable PHP extension gd", detail: "extension=gd", carryable: true, why_not: null, requires: [], state: "undecided", problem: null },
   { id: "ini|mysql/bin/my.ini|[mysqld] query_cache_size = 16M", kind: "database_setting", file: "mysql/bin/my.ini", title: "MariaDB setting: [mysqld] query_cache_size = 16M", detail: "query_cache_size=16M", carryable: false, why_not: "this option can't be checked against the new MariaDB", requires: [], state: "undecided", problem: null },
   { id: "content|php7/", kind: "content", file: "php7", title: "Copy the folder php7/ into the new install", detail: "Copied from your current install as it is now.", carryable: true, why_not: null, requires: [], state: "undecided", problem: null },
@@ -2285,8 +2285,8 @@ async function testMariaDbTablespaceRepair(browser) {
   const page = await browser.newPage({ viewport: { width: 1000, height: 900 } });
   await withMockedTauri(page, async (cmd, args, state) => {
     const files = [
-      { file: "a11ybytes2017\\bytes_options.ibd", space_id: 475, bytes: 98304, table: "a11ybytes2017.bytes_options", server_space_id: 475, action: "keep", reason: "The server uses this file for a11ybytes2017.bytes_options. It stays as it is." },
-      { file: "amm\\assessments.ibd", space_id: 475, bytes: 114688, table: "amm.assessments", server_space_id: 912, action: "reimport", reason: "The server expects ID 912 for amm.assessments, so the table can't be opened now. The file is imported again under that ID, then checked." },
+      { file: "blogdb2017\\blog_options.ibd", space_id: 475, bytes: 98304, table: "blogdb2017.blog_options", server_space_id: 475, action: "keep", reason: "The server uses this file for blogdb2017.blog_options. It stays as it is." },
+      { file: "crm\\assessments.ibd", space_id: 475, bytes: 114688, table: "crm.assessments", server_space_id: 912, action: "reimport", reason: "The server expects ID 912 for crm.assessments, so the table can't be opened now. The file is imported again under that ID, then checked." },
     ];
     switch (cmd) {
       case "get_settings": return {
@@ -2319,7 +2319,7 @@ async function testMariaDbTablespaceRepair(browser) {
         state.repaired = true;
         return {
           backup_dir: "D:\\xampp-toolbox-work\\mariadb-tablespace-repairs\\20261101-010203", restarted: true, remaining: [],
-          outcomes: [{ file: "amm\\assessments.ibd", table: "amm.assessments", action: "reimport", done: true, detail: "Imported under the server's ID; CHECK TABLE reports OK." }],
+          outcomes: [{ file: "crm\\assessments.ibd", table: "crm.assessments", action: "reimport", done: true, detail: "Imported under the server's ID; CHECK TABLE reports OK." }],
         };
       case "cutover_wizard_list_steps": return [];
       default: return null;
@@ -2353,7 +2353,7 @@ async function testMariaDbTablespaceRepair(browser) {
   const s = await state();
   check("the repair gets the files that were shown", s.repairArgs.expected.length === 2 && s.repairArgs.expected[1].action === "reimport" && s.repairArgs.password === "p#w");
   check("the repair password field is cleared", (await page.inputValue("#mariadb-tablespaces-repair-password")) === "");
-  check("the result lists what happened and where the copies are", (await page.textContent("#mariadb-tablespaces-outcomes")).includes("amm.assessments: repaired") && (await page.textContent("#mariadb-tablespaces-backup")).includes("mariadb-tablespace-repairs"));
+  check("the result lists what happened and where the copies are", (await page.textContent("#mariadb-tablespaces-outcomes")).includes("crm.assessments: repaired") && (await page.textContent("#mariadb-tablespaces-backup")).includes("mariadb-tablespace-repairs"));
   check("the check runs again and the blocker is gone", s.checks >= 2 && !(await page.textContent("#mariadb-findings")).includes("Needs attention"));
   check("the result stays visible and takes focus", await page.isVisible("#mariadb-tablespaces-result") && (await focusedId(page)) === "mariadb-tablespaces-result-title");
   await page.close();
