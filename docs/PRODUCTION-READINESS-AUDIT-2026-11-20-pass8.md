@@ -149,7 +149,7 @@ H1, M1 and L1 change code or the bundle, so bump the version and rebuild with `s
 
 ## Remediation status (after the audit)
 
-All four findings are fixed, and the version is bumped to **2.0.8**: `Cargo.toml`, `src-tauri/Cargo.toml`, `tauri.conf.json`, `package.json`, `package-lock.json` and `Cargo.lock` all say so. Nothing is committed. 2.0.8 isn't built: `release\` and `release-hashes.json` still hold 2.0.7. `build-gui-release.ps1` refuses a dirty tree, so the build needs a commit first.
+All four findings are fixed, and the version is bumped to **2.0.8**: `Cargo.toml`, `src-tauri/Cargo.toml`, `tauri.conf.json`, `package.json`, `package-lock.json` and `Cargo.lock` all say so. The fixes are committed (`735933b`), and 2.0.8 is built from `0952623`. The first build attempt failed at the new MSI check: msiexec can't open a path containing `..`, and the release folder's default is `scripts\..\release`. Nothing was published by that attempt. `0952623` normalises the path and adds a regression case, and the rebuild passed every check. `release-hashes.json` lists all five release files and records `"msi_payload_matches_exe": true`.
 
 Verification: `scripts\check.ps1 -IncludeUiSmoke`, run from `D:\` with a scratch `CARGO_TARGET_DIR`, passed every step.
 

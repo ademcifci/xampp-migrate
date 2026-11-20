@@ -4,7 +4,7 @@ Short on purpose. The full log up to 2026-11-20 is in [docs/archive/NEXT-SESSION
 
 ## Where things stand (2026-11-20)
 
-- The source is at **2.0.8** with the [pass 8](docs/PRODUCTION-READINESS-AUDIT-2026-11-20-pass8.md) fixes (see its "Remediation status"), but **2.0.8 isn't built yet**: `release\` and `release-hashes.json` still hold 2.0.7 (commit `aea3286`). Commit the changes, then build with `scripts\build-gui-release.ps1`. That build now also checks that the MSI's app matches `target\release`, and it ships `THIRD-PARTY-NOTICES.txt`.
+- Version **2.0.8** is built (commit `0952623`) with the [pass 8](docs/PRODUCTION-READINESS-AUDIT-2026-11-20-pass8.md) fixes (see its "Remediation status"). `release-hashes.json` matches the files in `release\` and records `"msi_payload_matches_exe": true`. It ships the MSI, the Inno Setup exe, the desktop exe, the CLI exe and `THIRD-PARTY-NOTICES.txt`. The 2.0.7 files moved to `release archive\`.
 - Pass 7's fixes are in 2.0.7, and pass 6's are in 2.0.6 (listed below). Any further code change needs a version bump and a rebuild with `scripts\build-gui-release.ps1` before the next test or publish.
 - Accepted and deferred items are in [docs/ACCEPTED-RISKS.md](docs/ACCEPTED-RISKS.md). Do not report them as findings.
 
