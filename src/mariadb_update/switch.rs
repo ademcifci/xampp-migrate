@@ -31,6 +31,35 @@ const INCOMING_PREFIX: &str = "mysql-incoming-";
 /// Kept on top of the data folder's size on the install's drive.
 const FREE_SPACE_MARGIN: u64 = 1 << 30;
 const RENAME_TIMEOUT: Duration = Duration::from_secs(30);
+/// Pages are compared up to this many times after the new server starts
+/// (its InnoDB buffer pool is cold, so a big site's first page can be slow),
+/// as the PHP switch does: one slow answer mustn't roll back a good upgrade.
+const POST_START_HTTP_ATTEMPTS: u32 = if cfg!(test) { 3 } else { 6 };
+const POST_START_HTTP_DELAY: Duration = Duration::from_secs(if cfg!(test) { 0 } else { 2 });
+
+/// The pages that loaded before the switch and still fail after up to
+/// `attempts` checks, `delay` apart. Empty as soon as one check finds none.
+fn http_regressions_after_restart(
+    baseline: &[crate::health::HttpProbe],
+    mut probe: impl FnMut() -> Vec<crate::health::HttpProbe>,
+    attempts: u32,
+    delay: Duration,
+) -> Vec<String> {
+    let mut regressions = Vec::new();
+    for attempt in 1..=attempts.max(1) {
+        if attempt > 1 {
+            crate::jobs::report_progress(&format!(
+                "Some pages didn't load yet; checking again ({attempt} of {attempts})"
+            ));
+            std::thread::sleep(delay);
+        }
+        regressions = crate::health::regressions_http_probes(baseline, &probe());
+        if regressions.is_empty() {
+            break;
+        }
+    }
+    regressions
+}
 /// Plan Q5: a backup younger than this is reused.
 const BACKUP_MAX_AGE: chrono::Duration = chrono::Duration::hours(1);
 
@@ -842,9 +871,11 @@ pub fn run_switch(opts: SwitchOptions) -> Result<SwitchReport> {
                 ))
             })?;
         }
-        regressions = crate::health::regressions_http_probes(
+        regressions = http_regressions_after_restart(
             &baseline_http,
-            &crate::health::probe_http(&targets),
+            || crate::health::probe_http(&targets),
+            POST_START_HTTP_ATTEMPTS,
+            POST_START_HTTP_DELAY,
         );
         if !regressions.is_empty() {
             return Err(MigrateError::GateBlocked(format!(

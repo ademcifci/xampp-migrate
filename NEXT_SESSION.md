@@ -2,6 +2,10 @@
 
 Short on purpose. The full log up to 2026-11-20 is in [docs/archive/NEXT-SESSION-HISTORY-2026-11-20.md](docs/archive/NEXT-SESSION-HISTORY-2026-11-20.md). Current documents are listed in [docs/README.md](docs/README.md).
 
+## Pass 14 fixed in source (2.0.14, not built yet)
+
+All five [pass 14](docs/PRODUCTION-READINESS-AUDIT-2026-11-20-pass14.md#remediation-status) findings are fixed in the working tree, and the version is **2.0.14** in every manifest and lockfile entry. `reqwest` now has `system-proxy`, which added `windows-registry`; third-party notices were regenerated. Not committed, and no release built yet: commit, then run `scripts\build-gui-release.ps1` before any VM test of 2.0.14. The `release` folder still holds 2.0.13.
+
 ## Pass 13 built (2.0.13)
 
 The four detached worktrees were merged into the main tree, and unfinished Automatic mode fixes were completed here. All nineteen findings are covered in the [pass 13 remediation table](docs/PRODUCTION-READINESS-AUDIT-2026-11-20-pass13.md#remediation-status). The app version is **2.0.13**; third-party notices were regenerated and are unchanged.
@@ -14,6 +18,7 @@ All four temporary worktrees were removed after verifying their patch backups. O
 
 ## Where things stand (2026-11-20)
 
+- Version **2.0.14** has the [pass 14](docs/PRODUCTION-READINESS-AUDIT-2026-11-20-pass14.md) fixes in source only (see the top of this file): not committed or built yet.
 - Version **2.0.13** is built from commit **`1f69aad`** with all [pass 13](docs/PRODUCTION-READINESS-AUDIT-2026-11-20-pass13.md) fixes. `release-hashes.json` matches the files in `release`, records `dirty: false` and `msi_payload_matches_exe: true`. It ships the MSI, Inno Setup exe, desktop exe, CLI exe and third-party notices. VM qualification is still open.
 - Version **2.0.12** (commit `7355616`) contains the [pass 12](docs/PRODUCTION-READINESS-AUDIT-2026-11-20-pass12.md) fixes. Its artifacts are in `release archive`; its hash record remains in git history (`94ee874`).
 - Version **2.0.11** (commit `0836c38`) had the [pass 11](docs/PRODUCTION-READINESS-AUDIT-2026-11-20-pass11.md) fixes (see its "Remediation status"): service state from the Windows API instead of translated `sc.exe` text, carried `htdocs` workspace links, and the larger `htdocs` limits.
@@ -24,7 +29,12 @@ All four temporary worktrees were removed after verifying their patch backups. O
 
 - **Release qualification on a disposable VM** (owner's task): see the checklist in [docs/PRODUCTION-LAUNCH-GATE.md](docs/PRODUCTION-LAUNCH-GATE.md). That includes scanning the Inno exe with Defender, and clicking through every screen of the built app with the dev tools console open (it now runs under a stricter CSP: `base-uri 'none'`, `form-action 'none'`).
 - **Replace `chrono`** in a later version: [docs/CHRONO_REPLACEMENT_PLAN.md](docs/CHRONO_REPLACEMENT_PLAN.md).
-- **Pass 7 to 13 fixes need the VM run.** Use the built 2.0.13 MSI in `release`.
+- **Pass 7 to 14 fixes need the VM run.** Use the 2.0.14 MSI once it is built (2.0.13 is in `release` until then).
+  - Pass 14 (in 2.0.14):
+    - **Proxy:** set `HTTP_PROXY` and `HTTPS_PROXY` for the account to an address that doesn't exist (`http://10.255.255.1:3128`), then run a PHP switch, a rehearsal and an Add local domain. Each should behave as it does without the variables. Then set a proxy only in Windows Settings: **Check online** for versions should go through it.
+    - **MariaDB switch:** run a MariaDB switch with automatic rollback on and a large WordPress site; the progress line may show "checking again", and a page that loads on the second try must not roll back.
+    - **Right-click:** in the typed-folder field and a path field, right-click Paste should work; right-clicking empty page space should show no menu.
+    - **Certificate pair:** with a mkcert `server.crt`/`server.key` installed, choose "keep mine" for one and "use the new one" for the other: saving should refuse and name both files.
   - Pass 13 (in 2.0.13):
     - **Wizard baseline:** try Stop after a dry-run baseline, and after replacing the baseline with one from another session: both should refuse. After Promote, forcing Capture health baseline should refuse. Health should require a live Start since Promote.
     - **Wordfence:** rehearse a WordPress site with Extended Protection and a production auto_prepend_file path in .htaccess. The test Apache should refuse with the file and line; production's WAF logs must stay unchanged.

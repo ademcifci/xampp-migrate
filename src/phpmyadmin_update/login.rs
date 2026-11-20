@@ -67,8 +67,7 @@ pub(crate) fn probe(
 }
 
 fn client() -> Result<Client> {
-    Client::builder()
-        .no_proxy()
+    crate::local_http::client_builder()
         .cookie_store(true)
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(15))

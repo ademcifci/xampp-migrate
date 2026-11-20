@@ -1143,7 +1143,7 @@ fn check_served(
         targets.push(("https", ports.https.unwrap_or(443), authority));
     }
     for (scheme, port, authority) in targets {
-        let mut builder = reqwest::blocking::Client::builder()
+        let mut builder = crate::local_http::client_builder()
             .resolve(
                 &site.domain,
                 std::net::SocketAddr::from(([127, 0, 0, 1], port)),

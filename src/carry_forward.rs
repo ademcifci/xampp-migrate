@@ -1480,6 +1480,9 @@ pub fn apply_choices(work_root: &Path, choices: BTreeMap<String, Choice>) -> Res
         }
         kept.insert(id, choice);
     }
+    if let Some(reason) = split_certificate_pair(&known, &kept) {
+        return Err(MigrateError::GateBlocked(format!("{reason}. Nothing was changed")));
+    }
     save_decisions(
         work_root,
         &Decisions {
@@ -1507,6 +1510,52 @@ pub fn apply_choices(work_root: &Path, choices: BTreeMap<String, Choice>) -> Res
         shown.needs_rebuild = true;
     }
     Ok(shown)
+}
+
+/// The replaced file a "replace|" candidate id names, lower-cased.
+fn replaced_file(id: &str) -> Option<String> {
+    id.strip_prefix("replace|").map(|p| p.replace('\\', "/").to_ascii_lowercase())
+}
+
+/// A certificate and its private key (same file name, `.crt`/`.cer` and
+/// `.key`, both offered as replaced files) where one is carried and the
+/// other explicitly left. Apache won't start with a mismatched pair, so the
+/// upgrade would end in a failed start and a rollback. An undecided half is
+/// allowed while choosing: the upgrade refuses undecided items anyway.
+fn split_certificate_pair(
+    known: &[Candidate],
+    choices: &BTreeMap<String, Choice>,
+) -> Option<String> {
+    let stem_ext = |file: &str| -> Option<(String, String)> {
+        let name = file.rsplit('/').next()?;
+        let (stem, ext) = name.rsplit_once('.')?;
+        Some((stem.to_owned(), ext.to_owned()))
+    };
+    for cert in known {
+        let Some(cert_file) = replaced_file(&cert.id) else { continue };
+        let Some((stem, ext)) = stem_ext(&cert_file) else { continue };
+        if !matches!(ext.as_str(), "crt" | "cer") {
+            continue;
+        }
+        for key in known {
+            let Some(key_file) = replaced_file(&key.id) else { continue };
+            if stem_ext(&key_file) != Some((stem.clone(), "key".into())) {
+                continue;
+            }
+            let (c, k) = (choices.get(&cert.id), choices.get(&key.id));
+            let split = matches!(
+                (c, k),
+                (Some(Choice::Carry), Some(Choice::Leave)) | (Some(Choice::Leave), Some(Choice::Carry))
+            );
+            if split {
+                return Some(format!(
+                    "{cert_file} and {key_file} are a certificate and its key: keep both of yours or use both of the \
+                     new install's. Apache won't start with one from each, so the upgrade would roll back"
+                ));
+            }
+        }
+    }
+    None
 }
 
 /// What the person chose to leave (so it stays only in the rollback folder),
@@ -1802,6 +1851,45 @@ mod tests {
             assert_eq!(crate::config_diff::production_fingerprint(&prod).unwrap(), production_before);
             std::fs::remove_dir_all(base).unwrap();
         }
+    }
+
+    /// Pass 14 L3: carrying a certificate without its key (or the key
+    /// without the certificate) is refused; both, neither, or one still
+    /// undecided is fine.
+    #[test]
+    fn a_certificate_and_its_key_cant_be_split() {
+        let base = temp("certpair");
+        let (prod, preview) = (base.join("prod"), base.join("preview"));
+        write(&prod, "apache/conf/ssl.crt/server.crt", "MY CERT", false);
+        write(&prod, "apache/conf/ssl.key/server.key", "MY KEY", false);
+        write(&preview, "apache/conf/ssl.crt/server.crt", "STOCK CERT", false);
+        write(&preview, "apache/conf/ssl.key/server.key", "STOCK KEY", false);
+        let known: Vec<Candidate> = plan_internal(&prod, &preview)
+            .unwrap()
+            .into_iter()
+            .map(|p| p.candidate)
+            .collect();
+        let (crt, key) = (
+            "replace|apache/conf/ssl.crt/server.crt".to_string(),
+            "replace|apache/conf/ssl.key/server.key".to_string(),
+        );
+        let pick = |c: Option<Choice>, k: Option<Choice>| {
+            let mut m = BTreeMap::new();
+            if let Some(c) = c {
+                m.insert(crt.clone(), c);
+            }
+            if let Some(k) = k {
+                m.insert(key.clone(), k);
+            }
+            split_certificate_pair(&known, &m)
+        };
+        let refused = pick(Some(Choice::Carry), Some(Choice::Leave)).unwrap();
+        assert!(refused.contains("server.crt") && refused.contains("server.key"), "{refused}");
+        assert!(pick(Some(Choice::Leave), Some(Choice::Carry)).is_some());
+        assert!(pick(Some(Choice::Carry), Some(Choice::Carry)).is_none());
+        assert!(pick(Some(Choice::Leave), Some(Choice::Leave)).is_none());
+        assert!(pick(Some(Choice::Carry), None).is_none());
+        std::fs::remove_dir_all(base).unwrap();
     }
 
     #[test]

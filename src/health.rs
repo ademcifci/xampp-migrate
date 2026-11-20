@@ -663,13 +663,13 @@ fn percent_encode_segment(s: &str) -> String {
 }
 
 pub fn probe_http(targets: &[HttpProbeTarget]) -> Vec<HttpProbe> {
-    let client = reqwest::blocking::Client::builder()
+    let client = crate::local_http::client_builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(HTTP_TIMEOUT)
         .build();
     // Only for following a redirect on this machine (local HTTPS is
     // self-signed); never for the probe itself.
-    let follower = reqwest::blocking::Client::builder()
+    let follower = crate::local_http::client_builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(HTTP_TIMEOUT)
         .danger_accept_invalid_certs(true)
@@ -1030,7 +1030,7 @@ mod bounded_tests {
                     let _ = socket.write_all(&body);
                 }
             });
-            let response = reqwest::blocking::get(&url).unwrap();
+            let response = crate::local_http::client_builder().build().unwrap().get(&url).send().unwrap();
             assert!(bounded_body_contains(response, "needle").unwrap());
             server.join().unwrap();
         }

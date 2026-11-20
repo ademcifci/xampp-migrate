@@ -10,7 +10,23 @@ document.addEventListener("keydown", (event) => {
     event.preventDefault();
   }
 }, true);
-document.addEventListener("contextmenu", (event) => event.preventDefault());
+// The page's own menu (with Reload) stays off, but fields and selected text
+// keep Cut, Copy and Paste (pass 14 L2): typed-folder confirmations, paths
+// and error text are often pasted or copied.
+document.addEventListener("contextmenu", (event) => {
+  if (allowsEditMenu(event.target) || (window.getSelection()?.toString() ?? "") !== "") return;
+  event.preventDefault();
+});
+
+function allowsEditMenu(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  const field = target.closest("input, textarea, [contenteditable]");
+  if (!field) return false;
+  if (field instanceof HTMLInputElement) {
+    return !["button", "checkbox", "radio", "submit", "reset", "file", "range", "color", "image"].includes(field.type);
+  }
+  return !(field instanceof HTMLElement && field.getAttribute("contenteditable") === "false");
+}
 import { initPhpUpdate, type PhpUpdateStatus } from "./php-update";
 import { initPhpMyAdminUpdate } from "./phpmyadmin-update";
 import { initMariaDbUpdate } from "./mariadb-update";

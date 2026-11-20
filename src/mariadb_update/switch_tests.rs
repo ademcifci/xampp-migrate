@@ -1148,3 +1148,46 @@ fn finalize_names_a_refused_root_password() {
         .to_string();
     assert!(refused.contains("refused the root password"), "{refused}");
 }
+
+fn page(status: Option<u16>) -> crate::health::HttpProbe {
+    serde_json::from_value(serde_json::json!({
+        "url": "http://localhost/shop/",
+        "status": status,
+    }))
+    .unwrap()
+}
+
+/// Pass 14 L1: a page that's slow once after the restart (a cold buffer
+/// pool) is checked again instead of rolling back a good upgrade; one that
+/// keeps failing is still reported after the last attempt.
+#[test]
+fn pages_are_checked_again_after_the_restart_before_reporting_a_regression() {
+    let baseline = vec![page(Some(200))];
+    let mut answers = vec![vec![page(Some(200))], vec![page(None)]];
+    let mut calls = 0;
+    let found = http_regressions_after_restart(
+        &baseline,
+        || {
+            calls += 1;
+            answers.pop().unwrap()
+        },
+        3,
+        Duration::ZERO,
+    );
+    assert!(found.is_empty(), "{found:?}");
+    assert_eq!(calls, 2);
+
+    let mut calls = 0;
+    let found = http_regressions_after_restart(
+        &baseline,
+        || {
+            calls += 1;
+            vec![page(Some(500))]
+        },
+        3,
+        Duration::ZERO,
+    );
+    assert_eq!(calls, 3);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].contains("http://localhost/shop/"), "{found:?}");
+}

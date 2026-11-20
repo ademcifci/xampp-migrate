@@ -616,7 +616,7 @@ pub(crate) fn require_production_paths(root: &Path) -> Result<()> {
 }
 
 pub(crate) fn probe_website(targets: &[crate::health::HttpProbeTarget]) -> Vec<WebsiteProbe> {
-    let client = match reqwest::blocking::Client::builder()
+    let client = match crate::local_http::client_builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(WEBSITE_PROBE_TIMEOUT)
         .build()

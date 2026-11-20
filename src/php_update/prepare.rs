@@ -1553,7 +1553,7 @@ fn run_test_server(
                 "something else is listening on {port}, not the test web server"
             ));
         }
-        let client = reqwest::blocking::Client::builder()
+        let client = crate::local_http::client_builder()
             .timeout(Duration::from_secs(15))
             .build()
             .map_err(|e| e.to_string())?;

@@ -25,6 +25,7 @@ pub mod isolate;
 pub mod jobs;
 pub mod keep_awake;
 pub mod local_config;
+pub mod local_http;
 pub mod local_https;
 pub mod local_sites;
 pub mod manifest;

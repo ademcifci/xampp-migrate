@@ -174,8 +174,7 @@ fn run(
         }
         let base = reqwest::Url::parse(&format!("http://127.0.0.1:{}/", options.port)).unwrap();
         let report = if prepared {
-            let client = reqwest::blocking::Client::builder()
-                .no_proxy()
+            let client = crate::local_http::client_builder()
                 .redirect(reqwest::redirect::Policy::none())
                 .timeout(Duration::from_secs(10))
                 .build()
@@ -360,8 +359,7 @@ fn check_pages(
     expected_php: &str,
     version: &str,
 ) -> Result<WebCheckReport> {
-    let client = reqwest::blocking::Client::builder()
-        .no_proxy()
+    let client = crate::local_http::client_builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(10))
         .build()

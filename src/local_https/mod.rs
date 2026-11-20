@@ -1075,7 +1075,7 @@ fn verify_routes(
 fn check_served(port: u16, authority_der: &[u8], name: &str) -> Result<()> {
     let authority = reqwest::Certificate::from_der(authority_der)
         .map_err(|e| MigrateError::Other(e.to_string()))?;
-    let client = reqwest::blocking::Client::builder()
+    let client = crate::local_http::client_builder()
         .tls_built_in_root_certs(false)
         .add_root_certificate(authority)
         .resolve(name, std::net::SocketAddr::from(([127, 0, 0, 1], port)))

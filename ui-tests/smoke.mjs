@@ -159,6 +159,24 @@ async function testFirstLaunchWithoutXamppRoot(browser) {
   await page.waitForTimeout(300);
   check("no error banner before an XAMPP folder is chosen", await page.isHidden("#app-global-error"));
   check("mode chooser shown", await page.isVisible("#mode-title"));
+  // Pass 14 L2: the page's menu (with Reload) stays off; fields keep theirs.
+  const menus = await page.evaluate(() => {
+    const opens = (el) => el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    const text = document.createElement("input");
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    const area = document.createElement("textarea");
+    document.body.append(text, box, area);
+    const result = { page: opens(document.body), text: opens(text), box: opens(box), area: opens(area) };
+    text.remove(); box.remove(); area.remove();
+    const f5 = new KeyboardEvent("keydown", { key: "F5", bubbles: true, cancelable: true });
+    result.reload = document.dispatchEvent(f5);
+    return result;
+  });
+  check("right-click on the page shows no menu", menus.page === false);
+  check("right-click in a text field or text area keeps Cut/Copy/Paste", menus.text === true && menus.area === true);
+  check("right-click on a checkbox shows no menu", menus.box === false);
+  check("F5 is still blocked", menus.reload === false);
   await page.close();
 }
 

@@ -157,7 +157,7 @@ pub fn apache_smoke_test(work_root: &Path, staged_version: &str) -> Result<Smoke
             )));
         }
         let url = format!("http://127.0.0.1:8080/{token}.txt");
-        let client = reqwest::blocking::Client::builder()
+        let client = crate::local_http::client_builder()
             .timeout(Duration::from_secs(15))
             .build()
             .map_err(|e| MigrateError::Other(e.to_string()))?;
