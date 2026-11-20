@@ -1401,6 +1401,10 @@ pub struct FinalizeReport {
     pub deleted: Vec<PathBuf>,
     pub kept: Vec<PathBuf>,
     pub journal_archived_to: PathBuf,
+    /// What the live check before deleting the old MariaDB confirmed, in the
+    /// words the app shows. `None` when nothing was checked (kept, not
+    /// deleted, or a rolled-back update).
+    pub server_check: Option<String>,
 }
 
 /// Ends an update (switched or rolled back): archives the journal to
@@ -1442,9 +1446,12 @@ fn probe_new_server(
     root: &Path,
     to_version: &str,
     probe: &dyn Fn(&Path) -> Result<String>,
-) -> Result<()> {
+) -> Result<String> {
     match probe(root) {
-        Ok(v) if super::version_reported_matches_target(to_version, v.trim()) => Ok(()),
+        Ok(v) if super::version_reported_matches_target(to_version, v.trim()) => Ok(format!(
+            "The running MariaDB answered and reported version {}.",
+            v.trim()
+        )),
         Ok(v) => Err(MigrateError::GateBlocked(format!(
             "the running MariaDB reports {} instead of {to_version}; the previous MariaDB was not deleted and rollback is still available",
             v.trim()
@@ -1454,7 +1461,11 @@ fn probe_new_server(
         // install, which an old or foreign server on the port would not be.
         Err(e) if e.to_string().contains("Access denied") => {
             match crate::services::database_processes_under(root) {
-                Ok(pids) if !pids.is_empty() => Ok(()),
+                Ok(pids) if !pids.is_empty() => Ok(
+                    "A MariaDB running from this install answered on its port, but it needs the root \
+                     password, so its version and your data were not checked."
+                        .to_string(),
+                ),
                 _ => Err(MigrateError::GateBlocked(format!(
                     "something answered on the database port, but no MariaDB from {} is running; the previous MariaDB was not deleted and rollback is still available. Start the new MariaDB and finalize again",
                     root.display()
@@ -1521,9 +1532,12 @@ fn finalize_checked(
     if version_of(&root).as_deref() != Some(expected.as_str()) {
         return Err(MigrateError::GateBlocked(format!("live MariaDB does not match the finished journal ({expected}); recover before finalizing")));
     }
-    if let (true, SwitchStep::Switched, Some(probe)) = (delete_old, journal.step, probe) {
-        probe_new_server(&root, &journal.to_version, probe)?;
-    }
+    let server_check = match (delete_old, journal.step, probe) {
+        (true, SwitchStep::Switched, Some(probe)) => {
+            Some(probe_new_server(&root, &journal.to_version, probe)?)
+        }
+        _ => None,
+    };
     let old = match journal.step {
         SwitchStep::Switched => Some(journal.previous_dir.clone()),
         _ => journal.failed_dir.clone(),
@@ -1580,6 +1594,7 @@ fn finalize_checked(
         deleted,
         kept,
         journal_archived_to: archived,
+        server_check,
     })
 }
 

@@ -89,7 +89,7 @@ pub async fn sites_add(
                 domain,
                 folder: PathBuf::from(folder),
                 https,
-                local_only: local_only.unwrap_or(false),
+                local_only,
                 scope,
                 allow_production_writes: allow_writes,
                 allow_outside_htdocs,

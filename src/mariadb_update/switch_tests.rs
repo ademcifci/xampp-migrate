@@ -1034,3 +1034,20 @@ fn a_reused_backup_message_states_its_age() {
     let m = backup_reuse_message(chrono::Duration::minutes(47));
     assert!(m.contains("47 minutes ago") && m.contains("not in it"), "{m}");
 }
+
+#[test]
+fn the_finalize_check_says_what_it_confirmed() {
+    let root = Path::new(r"C:\no-such-xampp");
+    let confirmed = probe_new_server(root, "10.11.19", &|_| Ok("10.11.19-MariaDB\n".into())).unwrap();
+    assert!(confirmed.contains("reported version 10.11.19"), "{confirmed}");
+
+    let wrong = probe_new_server(root, "10.11.19", &|_| Ok("10.6.4-MariaDB".into())).unwrap_err();
+    assert!(wrong.to_string().contains("rollback is still available"), "{wrong}");
+
+    // An access-denied reply alone proves nothing without a MariaDB process
+    // under this install.
+    let denied = probe_new_server(root, "10.11.19", &|_| {
+        Err(MigrateError::Other("ERROR 1045 (28000): Access denied for user 'root'".into()))
+    });
+    assert!(denied.is_err());
+}

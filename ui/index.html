@@ -630,10 +630,10 @@
               </div>
               <p id="sites-https-hint" class="field-hint checkbox-hint"></p>
               <div class="checkbox-row">
-                <input id="sites-local-only" type="checkbox" aria-describedby="sites-local-only-hint" />
-                <label for="sites-local-only">Only this computer can open this site</label>
+                <input id="sites-allow-network" type="checkbox" aria-describedby="sites-allow-network-hint" />
+                <label for="sites-allow-network">Let other devices on the network open this site</label>
               </div>
-              <p id="sites-local-only-hint" class="field-hint checkbox-hint">Off by default, like XAMPP: other devices on your network (a phone, another PC, WSL or a VM) can open the site by this computer's address. Turn it on to refuse everything except this computer, for example on a network you don't trust.</p>
+              <p id="sites-allow-network-hint" class="field-hint checkbox-hint">Like XAMPP: a site inside htdocs starts ticked, so a phone, another PC, WSL or a VM can open it by this computer's address. A folder outside htdocs starts unticked, so only this computer can open it. Tick it only on a network you trust, and keep files like .git or .env out of the folder.</p>
               <fieldset class="option-group" id="sites-path-options">
                 <legend>Compatibility paths (optional)</legend>
                 <p class="field-hint">Keep the homepage at the domain root. Map an old URL prefix to this same site folder so existing asset requests can work. Links containing that prefix still show it in the browser; application base URLs and redirects may need separate changes. Website files are not edited.</p>

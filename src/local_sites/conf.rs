@@ -18,8 +18,9 @@ pub struct Site {
     /// Optional old URL prefixes, each mapped only to this site's own folder.
     #[serde(default)]
     pub path_prefixes: Vec<String>,
-    /// Serve this site to this computer only (`Require local`). Off by
-    /// default, like stock XAMPP: other devices on the network can open it.
+    /// Serve this site to this computer only (`Require local`). New sites
+    /// default to this for a folder outside `htdocs` (stock XAMPP serves
+    /// nothing else); inside `htdocs` other devices can open it, as in XAMPP.
     #[serde(default)]
     pub local_only: bool,
     pub added_at: chrono::DateTime<chrono::Utc>,

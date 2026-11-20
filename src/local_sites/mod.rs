@@ -49,13 +49,13 @@ pub fn checked_state(work_root: &Path) -> Result<Option<SitesState>> {
 /// inside `htdocs` and this-computer-only outside it. An upgrade must not
 /// change who can reach a site.
 fn migrate_legacy_access(state: &mut serde_json::Value) {
-    let Some(htdocs) = state
+    // Without the install folder a site can't be placed inside or outside
+    // htdocs, so it is restricted: wrongly closing a site is recoverable,
+    // wrongly opening one is not.
+    let htdocs = state
         .get("xampp_root")
         .and_then(|r| r.as_str())
-        .map(|r| Path::new(r).join("htdocs"))
-    else {
-        return;
-    };
+        .map(|r| Path::new(r).join("htdocs"));
     let Some(sites) = state.get_mut("sites").and_then(|s| s.as_array_mut()) else {
         return;
     };
@@ -66,13 +66,12 @@ fn migrate_legacy_access(state: &mut serde_json::Value) {
         }
         let local_only = match map.get("lan").and_then(|l| l.as_bool()) {
             Some(lan) => !lan,
-            None => !map
-                .get("folder")
-                .and_then(|f| f.as_str())
-                .is_some_and(|f| {
-                    crate::services::path_is_strictly_under_root(Path::new(f), &htdocs)
+            None => !htdocs.as_deref().is_some_and(|htdocs| {
+                map.get("folder").and_then(|f| f.as_str()).is_some_and(|f| {
+                    crate::services::path_is_strictly_under_root(Path::new(f), htdocs)
                         .unwrap_or(false)
-                }),
+                })
+            }),
         };
         map.insert("local_only".into(), serde_json::Value::Bool(local_only));
     }
@@ -170,6 +169,12 @@ fn url(scheme: &str, domain: &str, port: u16) -> String {
         ("http", 80) | ("https", 443) => format!("{scheme}://{domain}/"),
         _ => format!("{scheme}://{domain}:{port}/"),
     }
+}
+
+/// Stock XAMPP serves `htdocs` to the network and nothing else, so a site
+/// outside it is this-computer-only unless the operator opens it.
+pub fn default_local_only(root: &Path, folder: &Path) -> bool {
+    !folder_under_htdocs(root, folder).unwrap_or(false)
 }
 
 fn folder_under_htdocs(root: &Path, folder: &Path) -> Result<bool> {
@@ -728,9 +733,10 @@ pub struct AddOptions<'a> {
     pub domain: String,
     pub folder: PathBuf,
     pub https: bool,
-    /// Serve the site to this computer only (default: open to the network,
-    /// like stock XAMPP).
-    pub local_only: bool,
+    /// `Some(true)`: serve the site to this computer only. `Some(false)`:
+    /// open it to the network. `None`: like stock XAMPP, open inside `htdocs`
+    /// and this computer only for any folder outside it (see `default_local_only`).
+    pub local_only: Option<bool>,
     /// For the certificate, when Local HTTPS hasn't made one yet.
     pub scope: TrustScope,
     pub allow_production_writes: bool,
@@ -826,7 +832,9 @@ pub fn save(
         folder: opts.folder.clone(),
         https: opts.https,
         path_prefixes: checked.path_prefixes.clone(),
-        local_only: opts.local_only,
+        local_only: opts
+            .local_only
+            .unwrap_or_else(|| default_local_only(&root, &opts.folder)),
         added_at: chrono::Utc::now(),
     };
     let mut sites = sites_for(work_root, &root);
@@ -1240,6 +1248,42 @@ mod tests {
     }
 
     #[test]
+    fn a_saved_state_without_its_install_folder_restricts_sites() {
+        let mut state = serde_json::json!({
+            "sites": [
+                {"domain": "a.test", "folder": "D:/xampp/htdocs/a", "https": false, "added_at": "2026-01-01T00:00:00Z"},
+                {"domain": "b.test", "folder": "D:/xampp/htdocs/b", "https": false, "lan": true, "added_at": "2026-01-01T00:00:00Z"}
+            ]
+        });
+        super::migrate_legacy_access(&mut state);
+        assert_eq!(state["sites"][0]["local_only"], true);
+        assert_eq!(state["sites"][1]["local_only"], false, "an explicit old choice is kept");
+    }
+
+    #[test]
+    fn a_site_outside_htdocs_is_this_computer_only_unless_opened() {
+        let root = Path::new(r"D:\xampp");
+        assert!(!super::default_local_only(root, Path::new(r"D:\xampp\htdocs\shop")));
+        assert!(!super::default_local_only(root, Path::new(r"D:\xampp\htdocs")));
+        assert!(super::default_local_only(root, Path::new(r"D:\projects\shop")));
+        assert!(super::default_local_only(root, Path::new(r"D:\xampp\htdocs-old\shop")));
+    }
+
+    #[test]
+    fn an_add_that_says_nothing_about_access_follows_the_folder() {
+        let root = Path::new(r"D:\xampp");
+        let inside = Path::new(r"D:\xampp\htdocs\shop");
+        let outside = Path::new(r"D:\projects\shop");
+        let resolve = |explicit: Option<bool>, folder: &Path| {
+            explicit.unwrap_or_else(|| super::default_local_only(root, folder))
+        };
+        assert!(!resolve(None, inside));
+        assert!(resolve(None, outside));
+        assert!(!resolve(Some(false), outside), "ticking the box opens an outside folder");
+        assert!(resolve(Some(true), inside));
+    }
+
+    #[test]
     fn an_added_name_windows_doesnt_resolve_here_is_a_warning() {
         use std::net::IpAddr;
         let hosts = Path::new(r"C:\Windows\System32\drivers\etc\hosts");
@@ -1438,7 +1482,7 @@ mod tests {
                 domain: site.domain.clone(),
                 folder: site.folder.clone(),
                 https: false,
-                local_only: false,
+                local_only: Some(false),
                 scope: TrustScope::CurrentUser,
                 allow_production_writes: false,
                 allow_outside_htdocs: false,
@@ -1831,7 +1875,7 @@ mod tests {
             domain: "other.test".into(),
             folder: b.join("htdocs/shop"),
             https: false,
-            local_only: false,
+            local_only: Some(false),
             scope: TrustScope::CurrentUser,
             allow_production_writes: true,
             allow_outside_htdocs: false,

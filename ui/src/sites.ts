@@ -103,6 +103,7 @@ export function initSites(host: SitesHost): Sites {
   let action: "add" | "remove" | "recover" = "add";
   let removing: SiteStatus | null = null;
   let editing: SiteStatus | null = null;
+  let networkTouched = false;
   let pendingSave: { check: SiteCheck; https: boolean; localOnly: boolean; prefixes: string[]; original: string | null; outside: boolean; scope: TrustScope } | null = null;
   /** The person typed the domain, so a new folder doesn't replace it. */
   let domainEdited = false;
@@ -239,7 +240,8 @@ export function initSites(host: SitesHost): Sites {
     field("sites-folder").value = site.folder;
     field("sites-domain").value = site.domain;
     field("sites-https").checked = site.https;
-    field("sites-local-only").checked = site.local_only === true;
+    field("sites-allow-network").checked = site.local_only !== true;
+    networkTouched = true;
     // Allow an existing HTTPS site to be changed to HTTP even if current
     // HTTPS prerequisites have become unavailable; the backend checks both.
     field("sites-https").disabled = false;
@@ -263,7 +265,8 @@ export function initSites(host: SitesHost): Sites {
     domainEdited = false;
     field("sites-domain").value = "";
     field("sites-folder").value = "";
-    field("sites-local-only").checked = false;
+    networkTouched = false;
+    applyNetworkDefault();
     ($("sites-path-prefixes") as HTMLTextAreaElement).value = "";
     $("sites-editing").hidden = true;
     button("sites-edit-cancel").hidden = true;
@@ -410,7 +413,23 @@ export function initSites(host: SitesHost): Sites {
     }
   }
 
+  // Like stock XAMPP: htdocs is open to the network, any other folder is
+  // this computer only until the operator ticks the box.
+  function insideHtdocs(folder: string): boolean {
+    const root = status?.xampp_root;
+    if (!root || !folder.trim()) return false;
+    const htdocs = `${normalizePath(root)}\\htdocs`;
+    const path = normalizePath(folder);
+    return path === htdocs || path.startsWith(`${htdocs}\\`);
+  }
+
+  function applyNetworkDefault() {
+    if (networkTouched) return;
+    field("sites-allow-network").checked = insideHtdocs(field("sites-folder").value);
+  }
+
   function folderChanged() {
+    applyNetworkDefault();
     if (!domainEdited) field("sites-domain").value = suggestDomain(field("sites-folder").value);
     scheduleCheck();
   }
@@ -439,7 +458,7 @@ export function initSites(host: SitesHost): Sites {
     action = "add";
     const c = checked;
     const https = field("sites-https").checked;
-    pendingSave = { check: c, https, localOnly: field("sites-local-only").checked, prefixes: c.path_prefixes ?? prefixes(), original: editing?.domain ?? null, outside: allowOutsideHtdocs(), scope: scope() };
+    pendingSave = { check: c, https, localOnly: !field("sites-allow-network").checked, prefixes: c.path_prefixes ?? prefixes(), original: editing?.domain ?? null, outside: allowOutsideHtdocs(), scope: scope() };
     showPage("confirm", editing ? "Ready to update the site" : "Ready to add the site");
     $("sites-confirm-lead").textContent = "This changes Apache's settings and the hosts file, and restarts Apache.";
     const dl = $("sites-confirm-summary");
@@ -638,6 +657,7 @@ export function initSites(host: SitesHost): Sites {
   });
   field("sites-folder").addEventListener("input", folderChanged);
   field("sites-outside-htdocs").addEventListener("change", () => scheduleCheck());
+  field("sites-allow-network").addEventListener("change", () => { networkTouched = true; });
   button("sites-browse").addEventListener("click", guard(async () => {
     const picked = await invoke<string | null>("pick_folder");
     if (picked) {

@@ -223,10 +223,15 @@ enum SitesCommands {
         folder: PathBuf,
         #[arg(long)]
         https: bool,
-        /// Serve this site to this computer only (default: open to the
-        /// network, like stock XAMPP)
-        #[arg(long)]
+        /// Serve this site to this computer only. The default, like stock
+        /// XAMPP: open to the network inside htdocs, this computer only
+        /// for a folder outside it
+        #[arg(long, conflicts_with = "allow_network")]
         local_only: bool,
+        /// Let other devices on the network open this site (needed to open
+        /// a folder outside htdocs)
+        #[arg(long)]
+        allow_network: bool,
         /// With --https, when Local HTTPS hasn't made a certificate yet:
         /// trust it for every account (administrator)
         #[arg(long)]
@@ -2986,6 +2991,7 @@ fn run_sites(
             folder,
             https,
             local_only,
+            allow_network,
             all_users,
             no_trust,
             hosts_file,
@@ -3006,7 +3012,13 @@ fn run_sites(
                 domain,
                 folder,
                 https,
-                local_only,
+                local_only: if local_only {
+                    Some(true)
+                } else if allow_network {
+                    Some(false)
+                } else {
+                    None
+                },
                 scope: if all_users {
                     TrustScope::AllUsers
                 } else {

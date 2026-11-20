@@ -86,7 +86,7 @@ function rollbackDumpText(report: RollbackReport): string {
     : " There were no databases of your own to copy for the old version.";
   return ` The full dump from the new MariaDB is in ${report.dump}.${old}`;
 }
-type FinalizeReport = { deleted: string[]; kept: string[] };
+type FinalizeReport = { deleted: string[]; kept: string[]; server_check?: string | null };
 
 /** Must match `SWITCH_TASKS` and `LAST_CANCELLABLE_TASK` in
  *  src/mariadb_update/switch.rs: progress arrives as "Step <n> of 8: ...". */
@@ -853,7 +853,7 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
       }
       $("mariadb-lifecycle-title").textContent = "MariaDB update finalized";
       $("mariadb-lifecycle-text").textContent = report.deleted.length
-        ? `Deleted ${report.deleted.join(", ")}. The SQL backup under backups\\ (including mysql) still holds users and grants.`
+        ? `Deleted ${report.deleted.join(", ")}. ${report.server_check ? `${report.server_check} ` : ""}The SQL backup under backups\\ (including mysql) still holds users and grants.`
         : `Nothing was deleted${report.kept.length ? `; ${report.kept.join(", ")} is kept. Delete it by hand when you no longer need it; the next MariaDB update needs it gone` : ""}.`;
       $("mariadb-rollback-block").hidden = true;
       $("mariadb-finalize-block").hidden = true;
