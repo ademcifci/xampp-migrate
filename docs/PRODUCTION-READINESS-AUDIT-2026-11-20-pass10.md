@@ -173,7 +173,7 @@ The safety-critical paths are sound, and I re-read them with the typical XAMPP m
 2. **At the same time, since it's text only:** L1.
 3. **When convenient:** L2 and M2 part 3.
 
-M1 and M2 change code, so bump the version and rebuild with `scripts\build-gui-release.ps1` before the build you take to the VM, as `CLAUDE.md` requires. (Done apart from the build; see "Remediation status".)
+M1 and M2 change code, so bump the version and rebuild with `scripts\build-gui-release.ps1` before the build you take to the VM, as `CLAUDE.md` requires. (Done; see "Remediation status".)
 
 For the VM run, it's worth adding:
 
@@ -182,7 +182,7 @@ For the VM run, it's worth adding:
 
 ## Remediation status (after the audit)
 
-All four findings are fixed, and the version is bumped to **2.0.10** in `Cargo.toml`, `src-tauri/Cargo.toml`, `tauri.conf.json`, `package.json`, `package-lock.json` and `Cargo.lock`. `THIRD-PARTY-NOTICES.txt` was regenerated and is unchanged. **Not yet committed or built:** commit, then build 2.0.10 with `scripts\build-gui-release.ps1` before the VM run, as `CLAUDE.md` requires.
+All four findings are fixed, and the version is bumped to **2.0.10** in `Cargo.toml`, `src-tauri/Cargo.toml`, `tauri.conf.json`, `package.json`, `package-lock.json` and `Cargo.lock`. `THIRD-PARTY-NOTICES.txt` was regenerated and is unchanged. The fixes are committed (`f202b68`), and 2.0.10 is built from that commit with `scripts\build-gui-release.ps1`. `release-hashes.json` records `dirty: false` and `"msi_payload_matches_exe": true`, and both portable exes are byte-identical to `target\release`.
 
 Verification, with a scratch `CARGO_TARGET_DIR`, nothing in `D:\xampp` touched: `scripts\check.ps1 -IncludeUiSmoke`, run from `D:\`, passed every step.
 
