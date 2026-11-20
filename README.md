@@ -281,7 +281,7 @@ Before the first release:
 - releases published where the app's **Check for updates** can see them; the button is hidden until then (`UPDATE_CHECK_ENABLED` in `ui/src/diagnostics.ts`)
 - CI back on for pushes and pull requests
 
-Details: [feature matrix](docs/FEATURE_MATRIX.md), [component progress](docs/COMPONENT_UPDATES_PROGRESS.md), [automatic upgrade plan](docs/AUTOMATED_MODE_PLAN.md), [phpMyAdmin guide](docs/PHPMYADMIN_UPDATE_GUIDE.md), and the latest review, [REVIEW-2026-11-05](docs/REVIEW-2026-11-05.md).
+Details: [feature matrix](docs/FEATURE_MATRIX.md), [component progress](docs/archive/COMPONENT_UPDATES_PROGRESS.md), [automatic upgrade plan](docs/AUTOMATED_MODE_PLAN.md), [phpMyAdmin guide](docs/PHPMYADMIN_UPDATE_GUIDE.md), and the latest review, [REVIEW-2026-11-05](docs/archive/REVIEW-2026-11-05.md).
 
 ## Safety
 

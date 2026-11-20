@@ -5,10 +5,10 @@ XAMPP Toolbox changes live XAMPP installs: swaps PHP/MariaDB/phpMyAdmin folders,
 edits Apache configs and the hosts file, trusts certificates, stops/starts Windows services. A bug can take
 sites down or lose data. Your job: find every issue that is STILL THERE in your scope. Not confirm it's good.
 
-This is the sixth audit pass. Previous passes: docs/REVIEW-2026-11-05-full-audit.md (read its sections for your
-area first: findings 1-20, coverage map, "files not read"), docs/REVIEW-2026-11-05.md, docs/REVIEW-2026-11-02.md,
-docs/INDEPENDENT-*-2026-11-02.md, docs/CURRENT-CODE-REVIEW-2026-11-02.md, docs/review-2026-11-01/REVIEW.md,
-docs/REVIEW-2026-10-31.md, docs/review-2026-10-17/REVIEW.md, docs/AUDIT.md, docs/PRODUCTION_READINESS_FIXES.md,
+This is the sixth audit pass. Previous passes: docs/archive/REVIEW-2026-11-05-full-audit.md (read its sections for your
+area first: findings 1-20, coverage map, "files not read"), docs/archive/REVIEW-2026-11-05.md, docs/archive/REVIEW-2026-11-02.md,
+docs/INDEPENDENT-*-2026-11-02.md, docs/archive/CURRENT-CODE-REVIEW-2026-11-02.md, docs/archive/review-2026-11-01/REVIEW.md,
+docs/archive/REVIEW-2026-10-31.md, docs/archive/review-2026-10-17/REVIEW.md, docs/archive/AUDIT.md, docs/archive/PRODUCTION_READINESS_FIXES.md,
 docs/*FIX-PLAN*.md. Grep them for your files/paths. All findings there are claimed fixed at HEAD (97baaa9).
 
 ## Hard rules

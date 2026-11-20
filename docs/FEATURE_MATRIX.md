@@ -15,7 +15,7 @@
 | MariaDB updater (check, prepare, switch, tablespace repair, rollback, finalize; GUI + CLI) | Implemented; exercise on a copy before production |
 
 See the [phpMyAdmin guide](PHPMYADMIN_UPDATE_GUIDE.md) and
-[completion/handoff record](COMPONENT_UPDATES_PROGRESS.md). The user requested
+[completion/handoff record](archive/COMPONENT_UPDATES_PROGRESS.md). The user requested
 stopping after completing phpMyAdmin; no subsequent feature work is implied.
 
 ## Current capabilities (1.0.x; last reviewed 2026-11-13)

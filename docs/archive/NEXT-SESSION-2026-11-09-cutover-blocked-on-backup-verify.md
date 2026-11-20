@@ -3,7 +3,7 @@ step (repair via `mariadb-check`/`mysqlcheck --auto-repair`, or exclude with an
 explicit confirmation that still counts as a full backup —
 `BackupScope::FullExceptConfirmedCorrupt`) and a `ReviewServiceRegistrations`
 step, both running before the pre-flight gates. See
-[docs/CUTOVER_WIZARD.md § Corrupt databases and service registrations](CUTOVER_WIZARD.md#corrupt-databases-and-service-registrations)
+[docs/CUTOVER_WIZARD.md § Corrupt databases and service registrations](../CUTOVER_WIZARD.md#corrupt-databases-and-service-registrations)
 for how to use them, including from a session Automatic upgrade already
 advanced past them (CLI `--step <name> --force-step`, or the GUI's "View/run
 a step out of sequence" under Advanced → Cutover wizard → More tools). This

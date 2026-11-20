@@ -15,7 +15,7 @@ $auditNative = @('-L', 'native=C:/Users/ademc/.cargo/registry/src/index.crates.i
 Get-ChildItem target/debug/build/ring-*/out -Directory | ForEach-Object {
     $auditNative += @('-L', "native=$($_.FullName)")
 }
-rustc --edition=2021 docs/audit-2026-11-11/reproduce.rs `
+rustc --edition=2021 docs/archive/audit-2026-11-11/reproduce.rs `
     --extern "xampp_toolbox=$($auditLib.FullName)" `
     -L dependency=target/debug/deps @auditNative `
     -o .local-work/audit-2026-11-11-probe.exe

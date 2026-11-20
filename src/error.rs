@@ -1,7 +1,7 @@
 use thiserror::Error;
 
 /// Error-handling convention across this crate (noted as a low-priority
-/// consistency item in docs/AUDIT.md — documented rather than refactored,
+/// consistency item in docs/archive/AUDIT.md — documented rather than refactored,
 /// since unifying three call sites' error types isn't worth the churn for
 /// a tool with one real consumer, the CLI/GUI in this same workspace):
 ///

@@ -59,7 +59,7 @@ OK means source traced, not VM-qualified. N/A cases cite why they have no corres
 
 ## Earlier fixes re-checked
 
-The original report `docs/results-2026-11-05/02-mariadb-switch.md` was read in full; current fix ledger and release-readiness sections were read. This checks the changed symptom and direct tests, not every dependency of the 141-ID backlog.
+The original report `docs/archive/results-2026-11-05/02-mariadb-switch.md` was read in full; current fix ledger and release-readiness sections were read. This checks the changed symptom and direct tests, not every dependency of the 141-ID backlog.
 
 | Prior ID | Current evidence | Test / other-cause result |
 |---|---|---|

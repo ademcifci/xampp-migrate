@@ -51,7 +51,7 @@ pub fn scan_wordpress_sites(
     // Shared with discover::scan_wordpress_sites (audit/plan's lightweight
     // site count) so the two can no longer disagree about which installs
     // exist just because one of them only walked htdocs's immediate
-    // children — see docs/AUDIT.md finding D.
+    // children — see docs/archive/AUDIT.md finding D.
     let (configs, scan_errors) = crate::discover::find_wp_config_paths(htdocs);
 
     let mut sites = Vec::new();

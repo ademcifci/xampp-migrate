@@ -1,8 +1,8 @@
 # Component updates — progress
 
 Current pickup (2026-11-05): the full ten-report sixth audit remains open.
-Use the [reconciled finding ledger](PASS6-FINDINGS-2026-11-05.md) and
-[fix progress](PASS6-FIX-PROGRESS-2026-11-05.md) for current status, validation
+Use the [reconciled finding ledger](../PASS6-FINDINGS-2026-11-05.md) and
+[fix progress](../PASS6-FIX-PROGRESS-2026-11-05.md) for current status, validation
 and implementation order. The branch, milestone and release-build notes
 below are historical; passing those gates is not production qualification.
 
@@ -19,7 +19,7 @@ not Trusted Root.
 This release adds the MariaDB-only update: check, verified release download,
 prepare with a rehearsal on a backup copy, switch, rollback with dump-first,
 recovery and finalize, in the CLI and the app. Details and qualification are in
-[MARIADB_ONLY_MODE_PLAN.md](MARIADB_ONLY_MODE_PLAN.md) §0.1–§0.6.
+[MARIADB_ONLY_MODE_PLAN.md](../MARIADB_ONLY_MODE_PLAN.md) §0.1–§0.6.
 
 - **Before the build:** workspace tests (470), Clippy with warnings denied,
   the frontend build, the full UI smoke suite (583 checks) and the packaging
@@ -145,7 +145,7 @@ installing them:
 | `nsis/XAMPP Toolbox_0.10.7_x64-setup.exe` | 4138258 | `7889DF5160DF58941D1F340A70DBE0D28D22B66351C541CCA269E5993D40FDA5` |
 
 The CLI and GUI now cover the full supported-layout flow. Read the
-[user guide](PHPMYADMIN_UPDATE_GUIDE.md) for exact commands, permissions and
+[user guide](../PHPMYADMIN_UPDATE_GUIDE.md) for exact commands, permissions and
 manual-review cases. The implementation adds:
 
 - Preserved-configuration runtime validation in a disposable copy, cookie-store
@@ -541,7 +541,7 @@ retained folder were left intact. Added session JSONL diagnostics shared by the
 desktop and CLI: command names, progress, cancellations, errors, selected
 structured outcomes and panic-hook messages, with secret redaction, 2 MiB file
 rotation and 30-day retention. The footer shows the current path and opens its
-folder; write failures are visible. See [diagnostics](DIAGNOSTICS.md).
+folder; write failures are visible. See [diagnostics](../DIAGNOSTICS.md).
 
 Both unsigned x64 installers were rebuilt. MSI and executable version metadata
 were verified as `0.10.1` without running either installer. No production XAMPP
@@ -573,7 +573,7 @@ still block a new switch. Legacy journal paths remain supported.
 Recovery restores this update's copy, and finalization keeps it unless deletion
 is explicitly chosen; other retained versions are untouched. Archive filenames
 are unique so rapid finalizations retain distinct records. See the updated
-[PHP plan](PHP_ONLY_MODE_PLAN.md) and [diagnostics guide](DIAGNOSTICS.md).
+[PHP plan](../PHP_ONLY_MODE_PLAN.md) and [diagnostics guide](../DIAGNOSTICS.md).
 
 Both unsigned x64 installers were rebuilt and their version metadata/hashes
 verified without installing them. No real XAMPP folders, databases or services

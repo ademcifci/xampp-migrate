@@ -28,13 +28,13 @@ Short source-readiness review completed at the owner's request: no actionable/re
 
 ## Pickup 2026-11-14: 2.0.0 release candidate
 
-Version identifiers are synchronized at 2.0.0. This candidate includes the component-update pages, resolved rollback-path hint, editable local domains with optional compatibility mappings, and the preparation-resume credential correction. The readiness recheck and explicit native Apache/domain and MariaDB/PHP resume probes passed before the version bump; see [the report](docs/PRODUCTION-READINESS-LOCAL-DOMAINS-2026-11-14.md). The clean-source release script will rerun its full gate and generate the MSI, desktop exe, CLI exe and release manifest. Exact-candidate VM acceptance remains open; no install or production-stack mutation is part of this build.
+Version identifiers are synchronized at 2.0.0. This candidate includes the component-update pages, resolved rollback-path hint, editable local domains with optional compatibility mappings, and the preparation-resume credential correction. The readiness recheck and explicit native Apache/domain and MariaDB/PHP resume probes passed before the version bump; see [the report](docs/archive/PRODUCTION-READINESS-LOCAL-DOMAINS-2026-11-14.md). The clean-source release script will rerun its full gate and generate the MSI, desktop exe, CLI exe and release manifest. Exact-candidate VM acceptance remains open; no install or production-stack mutation is part of this build.
 
 Release built successfully from clean source `539e22ee64938d2c4f62a88a62dd775dd83cd9df` using `scripts/build-gui-release.ps1` without skips (exit 0). Its complete gate passed again. `release-hashes.json` records 2.0.0 and that source commit. Independent SHA-256/size checks confirmed the desktop exe, MSI and CLI exe match the manifest and their `target/release` outputs; the CLI reports `xampp-toolbox 2.0.0`. Build log: `.local-work/release-2.0.0-build.log`. The new MSI contains the domain functionality and resume fix. Installation/VM acceptance has not been performed.
 
 ## Pickup 2026-11-14: readiness recheck after local-domain editing
 
-The local-domain feature was committed/pushed as `e5a31ec`. The follow-up [readiness review](docs/PRODUCTION-READINESS-LOCAL-DOMAINS-2026-11-14.md) found one Medium preparation bug: resume after rebuilding the isolated database skipped WordPress account/authentication checks when a previously published wp-config.php existed, then offered a broken test site. Removed that shortcut; rehearsal revalidates credentials and republishes the checked pending copy. A new default regression passes. The optional real-stack test's stale all-database count and missing fixture pin/completion evidence were corrected; its actual import/HTTP/restart/lost-datadir-resume assertions now pass. No production gate was loosened.
+The local-domain feature was committed/pushed as `e5a31ec`. The follow-up [readiness review](docs/archive/PRODUCTION-READINESS-LOCAL-DOMAINS-2026-11-14.md) found one Medium preparation bug: resume after rebuilding the isolated database skipped WordPress account/authentication checks when a previously published wp-config.php existed, then offered a broken test site. Removed that shortcut; rehearsal revalidates credentials and republishes the checked pending copy. A new default regression passes. The optional real-stack test's stale all-database count and missing fixture pin/completion evidence were corrected; its actual import/HTTP/restart/lost-datadir-resume assertions now pass. No production gate was loosened.
 
 New opt-in `tests/readiness_local_domains.rs` passed with copied vendor Apache: HTTP/validated HTTPS root and aliased assets, name/folder edits, HTTPS disable, mapping removal and site removal. Scratch hosts and fixture certificates only; no real service, system hosts or trusted-root changes. Readiness is conditional on a fresh clean-source release build and the acknowledged exact-MSI VM acceptance. The current 1.0.19 installer predates both local-domain editing and the resume fix.
 
@@ -60,7 +60,7 @@ Release built from clean source `630124872ee93e563b6500432085e8a1d944b47d` using
 
 The component UX review is implemented: MariaDB and phpMyAdmin now use explicit task pages with stage indicators and installation/version context. Review, confirmation, repair, results and previous-version management replace the accumulating forms. PHP keeps its six-page controller with clearer preparation hierarchy and separate extension/restore/finalize views. Result pages retain extension attention and incomplete-check warnings. Native radios/checkboxes have aligned labels, selected/focus states and field/action spacing; shared failed-export radio rows also improve Automatic mode. Backend update, backup, repair and rollback code is unchanged.
 
-Frontend build, component-specific browser checks, the complete UI browser suite and `git diff --check` passed before the version bump. New coverage checks page isolation, local repair credentials, exclusion review on retry, returning without re-preparing, deliberate previous-version management and form layout at 1100×760 and 900×600. See [the UX review and implementation follow-up](docs/UX-REVIEW-COMPONENT-UPDATES-2026-11-14.md). Release build validation will be recorded after the standard clean-source build. No live XAMPP update or MSI acceptance run has been performed for these changes.
+Frontend build, component-specific browser checks, the complete UI browser suite and `git diff --check` passed before the version bump. New coverage checks page isolation, local repair credentials, exclusion review on retry, returning without re-preparing, deliberate previous-version management and form layout at 1100×760 and 900×600. See [the UX review and implementation follow-up](docs/archive/UX-REVIEW-COMPONENT-UPDATES-2026-11-14.md). Release build validation will be recorded after the standard clean-source build. No live XAMPP update or MSI acceptance run has been performed for these changes.
 
 Release built from clean source `53517c4c52b326b8aed12e2c8fca5fafff1c9029` using `scripts/build-gui-release.ps1` without skips. The complete gate passed: workspace tests (879 core-library and 32 desktop tests plus remaining suites), Clippy, frontend build, dependency audits, packaging regression and all browser smoke checks. `release-hashes.json` records 1.0.18 and that source commit. Independent SHA-256/size checks confirmed all three artifacts in `release` match the manifest and their `target/release` outputs; the CLI reports 1.0.18. Build log: `.local-work/release-1.0.18-build.log`. No installation or VM acceptance was performed. The outer PowerShell log-redirection wrapper reported exit 1 from native stderr formatting; the child script completed packaging and wrote the manifest, with no failed gate or build command in the log.
 
@@ -70,13 +70,13 @@ MariaDB-only switch failures now list their failed SQL exports and offer the sam
 
 Validation before release: complete `scripts/check.ps1 -IncludeUiSmoke` passed (879 core-library tests, 32 desktop tests, remaining workspace suites, Clippy, frontend build, dependency audits, packaging regression and browser smoke). The new opt-in `tests/readiness_mariadb_exports.rs` passed against copied XAMPP 8.2.0 MariaDB binaries and disposable data: actual error 1932, accurate failed repair, confirmed exclusion, accounts/grants in the remaining verified backup and intact healthy rows.
 
-Readiness review: [PRODUCTION-READINESS-RECHECK-2026-11-14.md](docs/PRODUCTION-READINESS-RECHECK-2026-11-14.md). Exact-MSI service-managed VM acceptance remains open. The older opt-in `real_stack` test currently fails at its stale one-database assertion (the backup correctly includes four with the vendor template), before import/restart validation; the default release gate does not enable it. No production data or services were changed during the review.
+Readiness review: [PRODUCTION-READINESS-RECHECK-2026-11-14.md](docs/archive/PRODUCTION-READINESS-RECHECK-2026-11-14.md). Exact-MSI service-managed VM acceptance remains open. The older opt-in `real_stack` test currently fails at its stale one-database assertion (the backup correctly includes four with the vendor template), before import/restart validation; the default release gate does not enable it. No production data or services were changed during the review.
 
 Release built from clean source `c6ed5c39488b86d10b5072404aa9b435b0c22027` using `scripts/build-gui-release.ps1` without skips. Its complete gate passed again. `release-hashes.json` records 1.0.17 and that source commit; independent hash/size checks confirmed the desktop exe, CLI exe and MSI in `release` match their `target/release` outputs. The CLI reports `xampp-toolbox 1.0.17`. Build log: `.local-work/release-1.0.17-build.log`. The new MSI contains repair/exclusion; installation and VM acceptance have not been performed.
 
 ## Pickup 2026-11-14 (latest): 1.0.16, readiness-review fixes
 
-R14-01 through R14-04 from [the new review](docs/PRODUCTION-READINESS-AUDIT-2026-11-14.md) are fixed. Carry choices take the production/work/session locks, reload the session under those locks, and check recovery/component/phase guards before saving or rebuilding. Display differences now go to `config-differences-current.json`; `config-differences.json` remains the assembly drift baseline. Newly discovered review items and production drift request a rebuild in both automatic and Advanced mode, including an empty older plan. Automatic failed-export repair holds the installation lock, refuses pending component/storage/wizard recovery, and checks/records installation ownership before calling the repairer.
+R14-01 through R14-04 from [the new review](docs/archive/PRODUCTION-READINESS-AUDIT-2026-11-14.md) are fixed. Carry choices take the production/work/session locks, reload the session under those locks, and check recovery/component/phase guards before saving or rebuilding. Display differences now go to `config-differences-current.json`; `config-differences.json` remains the assembly drift baseline. Newly discovered review items and production drift request a rebuild in both automatic and Advanced mode, including an empty older plan. Automatic failed-export repair holds the installation lock, refuses pending component/storage/wizard recovery, and checks/records installation ownership before calling the repairer.
 
 Validation: full `scripts/check.ps1 -IncludeUiSmoke` passed (874 core-library tests, 32 desktop tests, 13 automatic cutover integration tests, the remaining workspace suites, Clippy with warnings denied, frontend build, both dependency audits, packaging regression and browser smoke). New tests cover real mutex contention with no writes, pending recovery, a conflicting registered work folder, repeated display refresh after new mail arrives, view/gate consistency, and both rebuild screens. The original audit probes remain historical and intentionally assert old behavior; the normal regression suites validate the fixes now.
 
@@ -151,29 +151,29 @@ The VM resumed a run prepared by 1.0.4 on the 1.0.5 build: the preview existed b
 
 ## Pickup 2026-11-13: 1.0.5 release candidate for the VM run
 
-Version bumped to **1.0.5** (Cargo.toml, src-tauri/Cargo.toml, tauri.conf.json, package.json, Cargo.lock). Since 0d7b103: the pre-stop drift check now refuses when a carried file or folder changed in production after the preview was built (`carry_forward::stale_carried_content`, "(changed since it was carried)"); an item marked "leave" but carried along with a virtual host that needs it shows as carried; the upgrade's progress line counts down from the downtime estimate ("about N min left", "under a minute left", then "taking longer than estimated, still running"; no countdown during a rehearsal). The re-check of the carry-forward code is recorded at the end of [docs/FIX-PLAN-AUDIT-2026-11-12.md](docs/FIX-PLAN-AUDIT-2026-11-12.md).
+Version bumped to **1.0.5** (Cargo.toml, src-tauri/Cargo.toml, tauri.conf.json, package.json, Cargo.lock). Since 0d7b103: the pre-stop drift check now refuses when a carried file or folder changed in production after the preview was built (`carry_forward::stale_carried_content`, "(changed since it was carried)"); an item marked "leave" but carried along with a virtual host that needs it shows as carried; the upgrade's progress line counts down from the downtime estimate ("about N min left", "under a minute left", then "taking longer than estimated, still running"; no countdown during a rehearsal). The re-check of the carry-forward code is recorded at the end of [docs/archive/FIX-PLAN-AUDIT-2026-11-12.md](docs/archive/FIX-PLAN-AUDIT-2026-11-12.md).
 
 **Next:** install the 1.0.5 **MSI** on the VM; run the PR-07 matrix, the carry-forward scenario (carry the VM report's 19 settings and 5 files, promote, confirm `httpd -t`, Apache start, `/amm`, extensions, HTTPS vhost) and one drift check (edit a carried file in production after the preview; the upgrade must refuse). Bring the logs back to `vm-logs/`. If all pass, 1.0.5 is production ready; the audit's A6-01 closes.
 
 ## Pickup 2026-11-13: carry-forward decisions in automatic and Advanced mode
 
-Prompted by the VM refusal (5 files, 19 settings the new install would drop; log and `config-differences.json` in `vm-logs/`). New `src/carry_forward.rs` plus `ui/src/carry.ts`: every item the upgrade would drop is a decision (carry into the new install, or leave it and handle it yourself), saved in `cutover-wizard\carry-decisions.json`, applied each time Assembly preview builds, shown in both modes. Automatic mode's `check_ready` now refuses only undecided items. Also: `SSLSessionCache` comparison noise fixed; upgrade-page option "If my sites can't be checked automatically" (extra health URLs + accept a weak baseline). Behaviour, the never-carried list and limits: [docs/CUTOVER_WIZARD.md](docs/CUTOVER_WIZARD.md#carrying-settings-and-files-forward) and the follow-up section of [docs/FIX-PLAN-AUDIT-2026-11-12.md](docs/FIX-PLAN-AUDIT-2026-11-12.md). Gate passes (`check.ps1 -IncludeUiSmoke`).
+Prompted by the VM refusal (5 files, 19 settings the new install would drop; log and `config-differences.json` in `vm-logs/`). New `src/carry_forward.rs` plus `ui/src/carry.ts`: every item the upgrade would drop is a decision (carry into the new install, or leave it and handle it yourself), saved in `cutover-wizard\carry-decisions.json`, applied each time Assembly preview builds, shown in both modes. Automatic mode's `check_ready` now refuses only undecided items. Also: `SSLSessionCache` comparison noise fixed; upgrade-page option "If my sites can't be checked automatically" (extra health URLs + accept a weak baseline). Behaviour, the never-carried list and limits: [docs/CUTOVER_WIZARD.md](docs/CUTOVER_WIZARD.md#carrying-settings-and-files-forward) and the follow-up section of [docs/archive/FIX-PLAN-AUDIT-2026-11-12.md](docs/archive/FIX-PLAN-AUDIT-2026-11-12.md). Gate passes (`check.ps1 -IncludeUiSmoke`).
 
 **Not built:** corrupt-database repair/exclusion inside automatic mode (stays in Advanced). **Known limit:** downtime estimate isn't re-measured after choices add content. **Next on the VM:** carry the VM report's items, promote, confirm `httpd -t`, Apache start, `/amm`, extensions, HTTPS vhost; then the PR-07 matrix.
 
 ## Pickup 2026-11-13 (later): audit remediation implemented, VM matrix next
 
-All 31 code findings of [docs/PRODUCTION-READINESS-AUDIT-2026-11-12.md](docs/PRODUCTION-READINESS-AUDIT-2026-11-12.md) are fixed with regression tests (batches 1 to 10 of [docs/FIX-PLAN-AUDIT-2026-11-12.md](docs/FIX-PLAN-AUDIT-2026-11-12.md); its "Implementation notes" list the deviations). Gate: `scripts\check.ps1 -IncludeUiSmoke` passes (839 library tests, Clippy, audits, UI smoke). **Not released:** version is still 1.0.4 and the 1.0.4 artifacts do not contain these fixes.
+All 31 code findings of [docs/archive/PRODUCTION-READINESS-AUDIT-2026-11-12.md](docs/archive/PRODUCTION-READINESS-AUDIT-2026-11-12.md) are fixed with regression tests (batches 1 to 10 of [docs/archive/FIX-PLAN-AUDIT-2026-11-12.md](docs/archive/FIX-PLAN-AUDIT-2026-11-12.md); its "Implementation notes" list the deviations). Gate: `scripts\check.ps1 -IncludeUiSmoke` passes (839 library tests, Clippy, audits, UI smoke). **Not released:** version is still 1.0.4 and the 1.0.4 artifacts do not contain these fixes.
 
 **Next:** (1) bump the version if shipping, then build only via `scriptsuild-gui-release.ps1` (it now refuses a dirty tree, so commit first); (2) install the **MSI** on the VM and run the PR-07 matrix plus the VM items in the plan's batch 11; (3) bring back `vm-logs/session-*.jsonl` and the rehearsal report. Run the UI smoke suite from an uppercase-drive path (`D:\...`), or one HTTPS check fails from the environment.
 
 ## Pickup 2026-11-13: production-readiness audit finished (Areas 4 to 6, verdict)
 
-[docs/PRODUCTION-READINESS-AUDIT-2026-11-12.md](docs/PRODUCTION-READINESS-AUDIT-2026-11-12.md) is complete: Areas 4 (HTTPS/domains/hosts/transactions/elevation), 5 (Tauri/CLI entry points, jobs, settings, diagnostics) and 6 (build/release/deps/gate/docs) appended, plus a consolidated ranked table and a release verdict. Source unchanged since the 11-12 validation record (HEAD 8edca9c differs from b214224 by the audit doc only); `cargo audit` and `npm audit` re-run clean on 2026-11-13; local `release\` artifacts match `release-hashes.json`. Audit doc edits are **uncommitted**.
+[docs/archive/PRODUCTION-READINESS-AUDIT-2026-11-12.md](docs/archive/PRODUCTION-READINESS-AUDIT-2026-11-12.md) is complete: Areas 4 (HTTPS/domains/hosts/transactions/elevation), 5 (Tauri/CLI entry points, jobs, settings, diagnostics) and 6 (build/release/deps/gate/docs) appended, plus a consolidated ranked table and a release verdict. Source unchanged since the 11-12 validation record (HEAD 8edca9c differs from b214224 by the audit doc only); `cargo audit` and `npm audit` re-run clean on 2026-11-13; local `release\` artifacts match `release-hashes.json`. Audit doc edits are **uncommitted**.
 
 Totals: 0 Critical, 1 High (A2-01), 10 Medium, 20 Low. New Mediums: **A4-01** (`local_https::apply`, `local_sites::add/remove` don't call `reject_stale_work_root_install`; only the Tauri layer does, so the CLI can retarget a work folder at a second install and retire the first install's authority), **A5-01** (`php_extension_apply`/`php_extension_repair` use `spawn_blocking`, not `run_job`: no job slot, cancel, close guard or job log; library takes no operation lock), **A6-01** (release gate never executes vendor binaries; PR-07 VM matrix still open).
 
-**Fix plan:** [docs/FIX-PLAN-AUDIT-2026-11-12.md](docs/FIX-PLAN-AUDIT-2026-11-12.md), eleven batches in order; batch 11 is the VM matrix.
+**Fix plan:** [docs/archive/FIX-PLAN-AUDIT-2026-11-12.md](docs/archive/FIX-PLAN-AUDIT-2026-11-12.md), eleven batches in order; batch 11 is the VM matrix.
 
 **Verdict:** not releasable until A2-01 is fixed and the PR-07 VM matrix is run on a build with the fixes. Suggested fix order before the next build: A2-01, A4-01, A5-01 with A3-01, A1-01, A2-02, A2-03; then `scripts\check.ps1 -IncludeUiSmoke`, release build via `scriptsuild-gui-release.ps1` only, VM matrix on the MSI.
 
@@ -192,7 +192,7 @@ ehearsal-report.json`. Do not fix `NO_GO` or the skipped sites without that evid
 
 ## Pickup 2026-11-11 (latest, evening): production-readiness audit remediation, PR-01 to PR-05 fixed
 
-Source: [docs/PRODUCTION-READINESS-AUDIT-2026-11-11.md](docs/PRODUCTION-READINESS-AUDIT-2026-11-11.md) (its new "Remediation status" table is the authoritative checklist). All changes are **uncommitted working-tree edits** on branch `feature/gui-htdocs-reconcile-limits` at `b327b6e` (17 modified files; the audit report and `docs/audit-2026-11-11/` are also still untracked, so commit those too). No release built; the 1.0.3 artifacts do **not** contain these fixes. Gate run: `cargo test --workspace` (802 core-library tests pass), `cargo clippy --workspace --all-targets -- -D warnings` clean, UI build and Playwright smoke passed after the PR-03 GUI change. **Not run:** `scripts\check.ps1` end to end, the UI build/smoke after the PR-04 change (Rust-only), any vendor/VM test. Verified each audit claim against source first, and ran the audit's `reproduce.rs` on the unfixed source: all five probes reproduced identically to `reproduction.log`.
+Source: [docs/archive/PRODUCTION-READINESS-AUDIT-2026-11-11.md](docs/archive/PRODUCTION-READINESS-AUDIT-2026-11-11.md) (its new "Remediation status" table is the authoritative checklist). All changes are **uncommitted working-tree edits** on branch `feature/gui-htdocs-reconcile-limits` at `b327b6e` (17 modified files; the audit report and `docs/archive/audit-2026-11-11/` are also still untracked, so commit those too). No release built; the 1.0.3 artifacts do **not** contain these fixes. Gate run: `cargo test --workspace` (802 core-library tests pass), `cargo clippy --workspace --all-targets -- -D warnings` clean, UI build and Playwright smoke passed after the PR-03 GUI change. **Not run:** `scripts\check.ps1` end to end, the UI build/smoke after the PR-04 change (Rust-only), any vendor/VM test. Verified each audit claim against source first, and ran the audit's `reproduce.rs` on the unfixed source: all five probes reproduced identically to `reproduction.log`.
 
 **Decisions made by the owner** (apply these, do not re-ask): PR-01 a Windows mtime+size quick check is acceptable for routine checks (disclosed; full verification is the explicit action). PR-03 operator override prompt for an *unverifiable* server (never for a positive mismatch). PR-04 reject external resources rather than relocate them. PR-06 fingerprint folder contents.
 
@@ -202,10 +202,10 @@ Source: [docs/PRODUCTION-READINESS-AUDIT-2026-11-11.md](docs/PRODUCTION-READINES
 - **PR-01** `verify.rs`: `VERIFY_CACHE_VERSION` 2, `file_meta` baseline, `quick_files_check`, `verify_backup` (routine/quick when a baseline exists), `verify_backup_full` (CLI `verify` default, `--quick` opts out; GUI Verify). `VerifyReport.check_kind` / `last_full_verification`; UI line in `ui/src/advanced-results.ts`. Old caches (version 1) force one full check.
 - **PR-03** `cutover_wizard/repair.rs` (`judge_target`, `check_repair_target`, `require_repair_target`, `repair_target_status`), `owned_process::listening_pids`, `CorruptDbActionEntry.allow_unverified_server`, CLI `--allow-unverified-server`, Tauri `cutover_wizard_check_repair_target` and the "Repair anyway" dialog in `ui/src/main.ts` (`stageActivePanelSelections` now takes the password).
 - **PR-04** `php_update/test_instance.rs`: external-resource directives refuse creation (`reaches_outside`, `split_args`, `PHP_PATH_SETTINGS`); the copy's `php.ini` goes through `prepare::test_ini`.
-- Docs updated: README (verify, repair flag, test-instance rows), `docs/CUTOVER_WIZARD.md` (candidates + repair identity), the audit report's remediation table, `docs/audit-2026-11-11/README.md`.
+- Docs updated: README (verify, repair flag, test-instance rows), `docs/CUTOVER_WIZARD.md` (candidates + repair identity), the audit report's remediation table, `docs/archive/audit-2026-11-11/README.md`.
 
 **Next, in order**
-1. **PR-06** `config_diff.rs` (`content_added_since` ~261, the "whole folder only production has" branch ~524): bind review to a recursive content fingerprint of summarized folders so add/change/delete under them invalidates review (pre-stop/pre-promote must detect it). The reproduction is the last probe still live in `docs/audit-2026-11-11/reproduce.rs` (MercuryMail/MAIL/user + new.msg).
+1. **PR-06** `config_diff.rs` (`content_added_since` ~261, the "whole folder only production has" branch ~524): bind review to a recursive content fingerprint of summarized folders so add/change/delete under them invalidates review (pre-stop/pre-promote must detect it). The reproduction is the last probe still live in `docs/archive/audit-2026-11-11/reproduce.rs` (MercuryMail/MAIL/user + new.msg).
 2. **PR-08**: add `npm audit` and `cargo audit --target-os windows --target-arch x86_64` to `scripts\check.ps1` (or require a recorded CI `dependencies` run for the release commit); CI stays manual-only until release.
 3. **PR-01 remainder**: verify backup content as it is read for restore/use; a mismatch must not leave a partial restore reported as success. Locate the restore/consumption paths first (not yet looked at).
 4. **PR-07** (manual, needs the disposable VM): the matrix in the audit (full/component upgrades, interrupted recovery, rollback after new writes, restore incl. accounts/grants, custom drive/folder, low space, locked files, competing local servers), tied to source/artifact hashes. This also covers the real-Apache checks deferred from PR-02/PR-04 and the two-live-servers repair check from PR-03.
@@ -245,7 +245,7 @@ Released **1.0.3** (1.0.1 and 1.0.2 were intermediate builds). Committed on `fea
 
 ## Pickup 2026-11-10: backup-verify blocker confirmed resolved end-to-end; new, unrelated blocker next
 
-Confirmed from the VM's own log: the corrupt-database/backup-verify saga below is **done** — `autopilot_resume` sailed through pre-flight gates, cutover plan, service backup, and stopping the test database. It then hit a **new, unrelated** failure at Assembly preview: `httpd-xampp.conf has no LoadFile line for this installation's php8ts.dll`. Traced but not fixed (explicitly deferred to next session) — see [docs/NEXT-SESSION-2026-11-10-assembly-preview-blocked-on-loadfile-anchor.md](docs/NEXT-SESSION-2026-11-10-assembly-preview-blocked-on-loadfile-anchor.md) for the root-cause hypothesis (`src/php_update/preload.rs:93-146`'s insertion logic needs an existing `php8ts.dll` LoadFile line to anchor on, which a fresh XAMPP 8.2.0 ZIP's own `httpd-xampp.conf` may never have had) and what to check first (download the pinned 8.2.0 ZIP and look).
+Confirmed from the VM's own log: the corrupt-database/backup-verify saga below is **done** — `autopilot_resume` sailed through pre-flight gates, cutover plan, service backup, and stopping the test database. It then hit a **new, unrelated** failure at Assembly preview: `httpd-xampp.conf has no LoadFile line for this installation's php8ts.dll`. Traced but not fixed (explicitly deferred to next session) — see [docs/archive/NEXT-SESSION-2026-11-10-assembly-preview-blocked-on-loadfile-anchor.md](docs/archive/NEXT-SESSION-2026-11-10-assembly-preview-blocked-on-loadfile-anchor.md) for the root-cause hypothesis (`src/php_update/preload.rs:93-146`'s insertion logic needs an existing `php8ts.dll` LoadFile line to anchor on, which a fresh XAMPP 8.2.0 ZIP's own `httpd-xampp.conf` may never have had) and what to check first (download the pinned 8.2.0 ZIP and look).
 
 ## Pickup 2026-11-10 (continued): found and fixed why repair/exclude kept producing "Backup verify" NO_GO on the VM
 
@@ -257,7 +257,7 @@ Fixed: `wizard_ctx_from_parts` now takes an explicit `db_password: Option<String
 
 Version bumped to **1.0.0** (from 0.13.17) across Cargo/npm/Tauri manifests; full release build (tests, Clippy, UI build/smoke, packaging regression, installers) passed and `release-hashes.json` is current.
 
-Addresses the backup-verify corruption blocker from `docs/NEXT-SESSION-2026-11-09-cutover-blocked-on-backup-verify.md` (now marked resolved): two new cutover-wizard steps, `ReviewServiceRegistrations` and `HandleCorruptDatabases`, run before the pre-flight gates. The latter lets you repair (`mariadb-check`/`mysqlcheck --auto-repair`, best-effort — reliably fixes MyISAM/Aria, often not InnoDB dictionary-mismatch corruption) or explicitly exclude each database that fails backup verification with the mysqldump 1932 signature; a new `BackupScope::FullExceptConfirmedCorrupt` lets such a backup still count as full-install for the gate/Promote without touching the gate's own check code, and without affecting any other `exclude_databases` entry point (Autopilot, the manual Prepare page). Excluding never excludes that database from the live upgrade itself. Details and CLI examples: [docs/CUTOVER_WIZARD.md § Corrupt databases and service registrations](docs/CUTOVER_WIZARD.md#corrupt-databases-and-service-registrations).
+Addresses the backup-verify corruption blocker from `docs/archive/NEXT-SESSION-2026-11-09-cutover-blocked-on-backup-verify.md` (now marked resolved): two new cutover-wizard steps, `ReviewServiceRegistrations` and `HandleCorruptDatabases`, run before the pre-flight gates. The latter lets you repair (`mariadb-check`/`mysqlcheck --auto-repair`, best-effort — reliably fixes MyISAM/Aria, often not InnoDB dictionary-mismatch corruption) or explicitly exclude each database that fails backup verification with the mysqldump 1932 signature; a new `BackupScope::FullExceptConfirmedCorrupt` lets such a backup still count as full-install for the gate/Promote without touching the gate's own check code, and without affecting any other `exclude_databases` entry point (Autopilot, the manual Prepare page). Excluding never excludes that database from the live upgrade itself. Details and CLI examples: [docs/CUTOVER_WIZARD.md § Corrupt databases and service registrations](docs/CUTOVER_WIZARD.md#corrupt-databases-and-service-registrations).
 
 Automatic upgrade's own preparation phase calls the pre-flight gate directly and can reach it with the session's `current_step` sitting somewhere other than these two new steps. Added a "run a step regardless of current step" override — CLI `cutover wizard run --step <name> --force-step` (already existed) plus the missing CLI commands to stage the repair/exclude choices and service-registration confirmations (`corrupt-db-candidates`, `stage-corrupt-db-actions`, `service-registrations`, `confirm-service-registrations`), and a new GUI equivalent backed by `cutover_wizard_run_step_forced`. Confirmed starting a new wizard session to work around this would desync Autopilot's own progress tracking (same session file) — don't do that; the force-step path doesn't touch `current_step` or reset anything.
 
@@ -273,9 +273,9 @@ Fixed two Playwright smoke-test regressions the Settings screen introduced (an u
 
 Next: the user's own VM run (real production XAMPP, ~90 databases, several with genuine table corruption) is mid-cutover via Automatic upgrade — they're applying the force-step workaround there now. Not yet done: wiring repair/exclude directly into Autopilot's own task list (so it doesn't need the Advanced-mode detour at all) — explicitly deferred, user said CLI/GUI force-step is enough for now.
 
-## Pickup 2026-11-07: seventh audit (docs/results-2026-11-07) fixed
+## Pickup 2026-11-07: seventh audit (docs/archive/results-2026-11-07) fixed
 
-All 34 findings in `docs/results-2026-11-07/` were valid and are fixed, one commit each with a regression test, merged into this branch (not pushed). Triaged for the actual audience (one admin upgrading their own dev XAMPP): normal-use breakage first (WIZ-N2 nested/customised vendor-folder files, AP-A02 Start over, PREP7-4 nested scan, PREP7-1 portless my.ini, PHP-A01 prepend/append, AP-A01 ABSPATH), then crash-window data loss, then UX/hardening. Full gate passed with `-IncludeUiSmoke` and the PHP protocol test: 762 lib tests + integration suites, Clippy, UI build, packaging, 709 UI smoke checks.
+All 34 findings in `docs/archive/results-2026-11-07/` were valid and are fixed, one commit each with a regression test, merged into this branch (not pushed). Triaged for the actual audience (one admin upgrading their own dev XAMPP): normal-use breakage first (WIZ-N2 nested/customised vendor-folder files, AP-A02 Start over, PREP7-4 nested scan, PREP7-1 portless my.ini, PHP-A01 prepend/append, AP-A01 ABSPATH), then crash-window data loss, then UX/hardening. Full gate passed with `-IncludeUiSmoke` and the PHP protocol test: 762 lib tests + integration suites, Clippy, UI build, packaging, 709 UI smoke checks.
 
 Operator-visible changes worth knowing: automatic mode now refuses (sends you to Advanced) when shared non-program folders such as sendmail/MercuryMail hold production-only or changed files; staging needs extracted size + 512 MB free before replacing the old stage; phpMyAdmin switch needs incoming size + 256 MB; PHP prepare disables auto_prepend/append on its test server and warns; a fixed-path ABSPATH site is skipped in rehearsal; trusting an older Local HTTPS authority lacking DNS/IPv4/IPv6 limits is refused (set up HTTPS again); test DB import/query refuse unless this work folder's own server is running; copied work-folder runs refuse to resume.
 
@@ -303,7 +303,7 @@ Next: the launch gate's **release qualification checklist** on a disposable VM (
 
 ## Pickup 2026-11-05: sixth audit fixes in progress
 
-All ten reviewer scopes are now in `docs/results-2026-11-05/`. Reports
+All ten reviewer scopes are now in `docs/archive/results-2026-11-05/`. Reports
 04/06/08/09 arrived in `e3e4f36`; report 07 is the descriptively named wizard
 report. Start with the [recommended production launch gate](docs/PRODUCTION-LAUNCH-GATE.md),
 then the [reconciled finding ledger](docs/PASS6-FINDINGS-2026-11-05.md) and
@@ -544,7 +544,7 @@ recovery on launch. It's covered by Playwright with a mocked backend.
 
 **0.11.0 is built** (2026-11-01). Both unsigned x64 installers (MSI and
 NSIS) are in `target/release/bundle/`, with their versions and hashes
-verified; see `docs/COMPONENT_UPDATES_PROGRESS.md`. **Next:**
+verified; see `docs/archive/COMPONENT_UPDATES_PROGRESS.md`. **Next:**
 
 - click through the real app against a test instance
   (`php test-instance create --db-port 3308`, then point the app's XAMPP
@@ -578,7 +578,7 @@ and packaging regression passed for 0.10.9. No production database, service or
 HTTP endpoint was queried or changed by this work.
 Both unsigned 0.10.9 x64 MSI/NSIS installers were built and their embedded
 versions and SHA-256 hashes verified without installing them. See the artifact
-table in `docs/COMPONENT_UPDATES_PROGRESS.md`. A schema-review prompt alone does
+table in `docs/archive/COMPONENT_UPDATES_PROGRESS.md`. A schema-review prompt alone does
 not require rerunning database repair.
 
 **0.10.8 storage recovery:** the user confirmed all 19 storage tables now pass on
@@ -615,7 +615,7 @@ shows the exact configured account, storage database and TCP endpoint before
 enabling the action; that preview is not persisted to diagnostic logs.
 Both unsigned 0.10.8 x64 installers were built and their embedded versions and
 SHA-256 hashes verified without installation. Artifact details are in
-`docs/COMPONENT_UPDATES_PROGRESS.md`. The user's already-passing installation
+`docs/archive/COMPONENT_UPDATES_PROGRESS.md`. The user's already-passing installation
 can proceed to **Validate prepared update**; repair is offered on failed checks
 or pending recovery, and never runs automatically against a passing installation.
 
@@ -643,7 +643,7 @@ Workspace tests, Clippy, the frontend build, full GUI smoke suite and packaging
 regression passed. Release version fields are synchronized at 0.10.7.
 Both unsigned x64 MSI/NSIS installers were built and their embedded versions and
 SHA-256 hashes verified without installation. See the 0.10.7 artifact table in
-`docs/COMPONENT_UPDATES_PROGRESS.md`. Install either bundle, re-run the storage
+`docs/archive/COMPONENT_UPDATES_PROGRESS.md`. Install either bundle, re-run the storage
 check and send its numeric findings or new session log.
 
 **0.10.6:** the supplied `phpmyadmin-prepare.json` identified the exact preparation
@@ -773,13 +773,13 @@ No real XAMPP services, database data, hosts file or Trusted Root were changed.
 
 **Stop point requested by the user:** finish phpMyAdmin, update the docs, then
 stop. Do not start MariaDB work automatically. Separate VM/installer acceptance
-remains pending. See [component progress](docs/COMPONENT_UPDATES_PROGRESS.md)
+remains pending. See [component progress](docs/archive/COMPONENT_UPDATES_PROGRESS.md)
 for the final check results and remaining qualification scope.
 
 ## Component features implemented (2026-10-31)
 
 Current branch: **`feature/component-updates`**, from safety commit `49c4ae8`.
-Read [docs/COMPONENT_UPDATES_PROGRESS.md](docs/COMPONENT_UPDATES_PROGRESS.md) first.
+Read [docs/archive/COMPONENT_UPDATES_PROGRESS.md](docs/archive/COMPONENT_UPDATES_PROGRESS.md) first.
 The first increment adds the two-level chooser, a read-only phpMyAdmin check
 in the CLI and GUI, recorded/online release listing, shared versions/ranges
 and swap mechanics, a cross-component journal guard, and backup exclusions
@@ -829,7 +829,7 @@ block an unsupported-PHP override.
 
 ## Pickup review (2026-10-31)
 
-The review fixes are implemented on **`fix/component-update-safety`**, before any new modes. See [docs/REVIEW-2026-10-31.md](docs/REVIEW-2026-10-31.md), especially its resolution section. PHP recovery reconciles completed folder renames and persists Apache's backup before mutation; prepared PHP and its incoming copy are hash-checked, with source-config drift rejected; HTTP checks include client errors and body failures. Full upgrades preserve the user's phpMyAdmin config, staged phpMyAdmin uses the isolated database, and process-list failures no longer imply dead lock holders. `sys` is excluded from database listing, and phpMyAdmin warnings use dated upstream PHP ranges on patch updates as well as line changes.
+The review fixes are implemented on **`fix/component-update-safety`**, before any new modes. See [docs/archive/REVIEW-2026-10-31.md](docs/archive/REVIEW-2026-10-31.md), especially its resolution section. PHP recovery reconciles completed folder renames and persists Apache's backup before mutation; prepared PHP and its incoming copy are hash-checked, with source-config drift rejected; HTTP checks include client errors and body failures. Full upgrades preserve the user's phpMyAdmin config, staged phpMyAdmin uses the isolated database, and process-list failures no longer imply dead lock holders. `sys` is excluded from database listing, and phpMyAdmin warnings use dated upstream PHP ranges on patch updates as well as line changes.
 
 **Previously prepared PHP must be prepared again:** older markers have no file hashes and are refused. Compatibility metadata is an offline snapshot of phpmyadmin.net's `version.json`, recorded 2026-10-31; it warns for unknown versions and needs refreshing until release discovery is built. N0 research remains next in the feature plan. No production settings changed.
 

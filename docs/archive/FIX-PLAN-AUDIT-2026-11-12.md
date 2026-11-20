@@ -208,7 +208,7 @@ Deviations from the plan above, and what to know before the VM run:
 Prompted by a VM run where the automatic upgrade refused with 5 files and 19 settings that the new install would drop.
 Built as `src/carry_forward.rs` (plan, apply, decisions), a shared screen panel (`ui/src/carry.ts`) used by the automatic
 upgrade and the wizard, and an upgrade-page option for sites that can't be checked automatically. See
-[CUTOVER_WIZARD.md](CUTOVER_WIZARD.md#carrying-settings-and-files-forward) for how it behaves and what is never carried.
+[CUTOVER_WIZARD.md](../CUTOVER_WIZARD.md#carrying-settings-and-files-forward) for how it behaves and what is never carried.
 
 - The comparison no longer lists `SSLSessionCache "shmcb:/xampp/..."` as a difference (the stock-root form after a
   `shmcb:` prefix wasn't folded).

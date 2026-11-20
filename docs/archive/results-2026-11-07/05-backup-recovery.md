@@ -8,7 +8,7 @@ Production code read in full: `src/backup.rs` (1-632), `src/production_backup.rs
 
 Relevant entry points/guards read in part: CLI backup/stage/isolate/validate/config-package/recovery-copy arms in `src/main.rs`; matching commands in `src-tauri/src/commands.rs`; `src/autopilot/executor.rs:150-245,600-630`; `src/discover.rs:397-491`; `src/manifest.rs:85-119`; `src/php_update/prepare.rs:604-639`; `src/platform.rs:20-43`. Full shared service/cutover/work-root modules were read in the preceding wizard review (report 07). Full main/commands and remaining autopilot state-machine review belong to the coordinator.
 
-Tests: inspected test names across every assigned Rust module and selected failure-test bodies, including recovery-copy endpoint/config cases and config-difference content cases. Did not read every test body. Earlier report `docs/results-2026-11-05/09-backup-staging-recovery-copy.md` and associated BAK fix references were rechecked; out-of-scope prior fixes are explicitly qualified below.
+Tests: inspected test names across every assigned Rust module and selected failure-test bodies, including recovery-copy endpoint/config cases and config-difference content cases. Did not read every test body. Earlier report `docs/archive/results-2026-11-05/09-backup-staging-recovery-copy.md` and associated BAK fix references were rechecked; out-of-scope prior fixes are explicitly qualified below.
 
 ## 2. COVERAGE ROWS
 

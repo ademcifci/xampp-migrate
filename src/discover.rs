@@ -536,7 +536,7 @@ const WP_SCAN_SKIP_DIRS: &[&str] = &[
 /// audit/plan's lightweight count) and `wordpress::scan_wordpress_sites`
 /// (full per-site inspection, for `wordpress scan`/rollout), so the two no
 /// longer disagree about which installs exist just because one walked only
-/// htdocs's immediate children (see docs/AUDIT.md finding D). A directory
+/// htdocs's immediate children (see docs/archive/AUDIT.md finding D). A directory
 /// symlink/junction loop can't make this run forever: `visited` tracks
 /// canonicalized directories already queued.
 pub fn find_wp_config_paths(htdocs: &Path) -> (Vec<PathBuf>, Vec<String>) {
@@ -732,7 +732,7 @@ mod tests {
 
     #[test]
     fn scan_wordpress_sites_finds_nested_installs_not_just_immediate_children() {
-        // Regression test for docs/AUDIT.md finding D: this used to only
+        // Regression test for docs/archive/AUDIT.md finding D: this used to only
         // check htdocs's immediate children, so a site nested a level
         // deeper (a common layout: htdocs/clients/acme/wp-config.php)
         // would never show up in audit/plan's count, even though the

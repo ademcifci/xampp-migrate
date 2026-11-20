@@ -1,6 +1,6 @@
 //! Exercises `stage` end to end against a fake ZIP fixture built in-process
 //! (no network download, no real XAMPP build) — the kind of integration
-//! coverage flagged as missing in docs/AUDIT.md ("None against temp dirs,
+//! coverage flagged as missing in docs/archive/AUDIT.md ("None against temp dirs,
 //! fake ZIPs, or mocked sc/robocopy").
 
 use std::fs::File;

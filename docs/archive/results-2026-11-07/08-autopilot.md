@@ -10,7 +10,7 @@ Test modules read selectively: `cutover.rs` test inventory and recovery/finaliza
 
 Relevant dependencies read in part: `src/test_db.rs:277–345`; `src/work_root_guard.rs:62–159`; `src-tauri/src/commands.rs:327–421`; `src/cutover_wizard/steps.rs:598–634,1747–1799,1931–2171,2261–2283,2301–2425`. Previous area work read component-swap and PHP/PMA callers. Shared wizard, health, staging, backup, discovery, install-registry and process helpers were not independently reread in full for this row; coordinator/other area reports own those implementations. Do not infer full dependency coverage from Automatic wrapper coverage.
 
-Prior material: full `docs/results-2026-11-05/08-autopilot.md` and audit brief; relevant AP/M2–M8 entries in `PASS6-FIX-PROGRESS-2026-11-05.md`, `PASS6-FINDINGS-2026-11-05.md`, `PRODUCTION-LAUNCH-GATE.md`; Automatic scope in `REVIEW-2026-11-07.md`.
+Prior material: full `docs/archive/results-2026-11-05/08-autopilot.md` and audit brief; relevant AP/M2–M8 entries in `PASS6-FIX-PROGRESS-2026-11-05.md`, `PASS6-FINDINGS-2026-11-05.md`, `PRODUCTION-LAUNCH-GATE.md`; Automatic scope in `REVIEW-2026-11-07.md`.
 
 ## 2. Coverage rows
 

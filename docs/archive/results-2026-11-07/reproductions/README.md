@@ -7,9 +7,9 @@ Run from the repository root on Windows. These deliberately assert the **current
 The audit executed the Rust sources with rustc against the newest existing gate-built xampp_toolbox library (2026-11-07 00:16), plus its already compiled dependencies. The later HEAD a610a00 is formatting only. The coordinator reran both compiled fixtures and the Node fixture successfully. The standalone Cargo manifest provides a portable way to compile the same sources against the checked-out application; that additional Cargo route was metadata-validated but not executed during the audit.
 
 ```powershell
-cargo run --offline --manifest-path docs/results-2026-11-07/reproductions/Cargo.toml --bin shared-repro
-cargo run --offline --manifest-path docs/results-2026-11-07/reproductions/Cargo.toml --bin https-repro
-node docs/results-2026-11-07/reproductions/entry-repro.mjs
+cargo run --offline --manifest-path docs/archive/results-2026-11-07/reproductions/Cargo.toml --bin shared-repro
+cargo run --offline --manifest-path docs/archive/results-2026-11-07/reproductions/Cargo.toml --bin https-repro
+node docs/archive/results-2026-11-07/reproductions/entry-repro.mjs
 ```
 
 The offline Cargo route needs the dependencies already cached. The Node fixture uses the repository's installed TypeScript package and reads the current UI function/module source. Normal Node/TypeScript errors are failures to run the fixture, not evidence that a finding disappeared.

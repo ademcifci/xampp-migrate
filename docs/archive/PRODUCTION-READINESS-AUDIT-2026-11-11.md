@@ -53,7 +53,7 @@ No Critical finding is asserted. The absence of a finding at that level is not p
 
 ### PR-01 — HIGH: cached verification stops checking the backed-up file contents
 
-**Code:** [src/verify.rs](../src/verify.rs), `cache_matches` at line 43, `backup_still_verified` at line 79, cache acceptance in `verify_backup` at lines 323–330, and `recheck_copied_files` at line 422. Consumers include [src/cutover.rs](../src/cutover.rs):284, [src/stage.rs](../src/stage.rs):93 and [src/autopilot/executor.rs](../src/autopilot/executor.rs):658.
+**Code:** [src/verify.rs](../../src/verify.rs), `cache_matches` at line 43, `backup_still_verified` at line 79, cache acceptance in `verify_backup` at lines 323–330, and `recheck_copied_files` at line 422. Consumers include [src/cutover.rs](../../src/cutover.rs):284, [src/stage.rs](../../src/stage.rs):93 and [src/autopilot/executor.rs](../../src/autopilot/executor.rs):658.
 
 After a successful verification, `verify-cache.json` fingerprints the manifest and inventory JSON. Subsequent checks recount files/directories, but do not compare the backed-up files' sizes or hashes with that inventory when the cache matches. A truncated or changed file leaves both JSON fingerprints and the counts unchanged. Even an explicit Verify can therefore report success on the damaged backup.
 
@@ -79,7 +79,7 @@ A quick check cannot reliably detect same-size corruption when modification time
 
 ### PR-02 — HIGH: production-config rewriting misses the forward-slash drive-relative form
 
-**Code:** [src/production_config.rs](../src/production_config.rs):78–89 and :125–163; [src/path_rewrite.rs](../src/path_rewrite.rs):25–43 and :279; [src/cutover_wizard/steps.rs](../src/cutover_wizard/steps.rs):579–598 and :1224.
+**Code:** [src/production_config.rs](../../src/production_config.rs):78–89 and :125–163; [src/path_rewrite.rs](../../src/path_rewrite.rs):25–43 and :279; [src/cutover_wizard/steps.rs](../../src/cutover_wizard/steps.rs):579–598 and :1224.
 
 The recent isolation fix added `rewrite_stock_drive_relative_root`, but `to_production_config` calls only `rewrite_known_roots`. Assembly prefers pristine vendor configs, which can contain quoted filesystem paths such as `DocumentRoot "/xampp/htdocs"`. The production guard checks drive-relative references using a helper that enumerates backslash forms only.
 
@@ -100,7 +100,7 @@ PROMOTION PROBLEMS: []
 
 ### PR-03 — HIGH: new database repair trusts a configured endpoint as server identity
 
-**Code:** [src/cutover_wizard/repair.rs](../src/cutover_wizard/repair.rs):140–175 and :270–283; [src/cutover_wizard/steps.rs](../src/cutover_wizard/steps.rs):161–167; [src/production_endpoints.rs](../src/production_endpoints.rs), `configure_client` / `configure_client_for`.
+**Code:** [src/cutover_wizard/repair.rs](../../src/cutover_wizard/repair.rs):140–175 and :270–283; [src/cutover_wizard/steps.rs](../../src/cutover_wizard/steps.rs):161–167; [src/production_endpoints.rs](../../src/production_endpoints.rs), `configure_client` / `configure_client_for`.
 
 `repair_database` selects the client binary under the chosen install and supplies the configured host/port, then executes `--auto-repair --databases <name>`. It does not verify the responding server's datadir or process ownership. `HandleCorruptDatabases` deliberately runs before `RunGates`, so later cutover service/target checks cannot protect this mutation.
 
@@ -108,7 +108,7 @@ PROMOTION PROBLEMS: []
 
 The missing identity check and call order are confirmed in source. No real second server was started and no repair was issued during this review. The outcome depends on B's available databases, credentials and table engines. This is still a wrong-target mutation risk for a legitimate owner with several local stacks.
 
-The phpMyAdmin create-tables path already checks `CURRENT_USER()`, `@@datadir` and `@@port` on the connection before CREATE in [storage_create.php](../src/phpmyadmin_update/storage_create.php):21–25; that earlier fix does not cover this new repair route.
+The phpMyAdmin create-tables path already checks `CURRENT_USER()`, `@@datadir` and `@@port` on the connection before CREATE in [storage_create.php](../../src/phpmyadmin_update/storage_create.php):21–25; that earlier fix does not cover this new repair route.
 
 **Correction:** bind repair to the selected server using validated running-process/service and server metadata evidence, with protection against reconnection to another instance. Refuse unavailable/ambiguous identity before sending mutating commands. Do not rely solely on a separate metadata probe whose connection can be replaced before mysqlcheck connects.
 
@@ -116,7 +116,7 @@ The phpMyAdmin create-tables path already checks `CURRENT_USER()`, `@@datadir` a
 
 ### PR-04 — HIGH: the PHP test-instance isolation fix checks includes/listeners but leaves live data references
 
-**Code:** [src/php_update/test_instance.rs](../src/php_update/test_instance.rs):119–180, `isolation_problems` at :226–348, and the instance start/controller path. CLI entry: [src/main.rs](../src/main.rs):2362–2395.
+**Code:** [src/php_update/test_instance.rs](../../src/php_update/test_instance.rs):119–180, `isolation_problems` at :226–348, and the instance start/controller path. CLI entry: [src/main.rs](../../src/main.rs):2362–2395.
 
 Creation rewrites references to the source install, checks the include graph/ServerRoot/listeners, and writes a usable marker. External resources intentionally outside that install are not relocated or rejected. The validator ignores `Alias`, `DocumentRoot`, `CustomLog` and PHP bootstrap settings. `php.ini` is copied with root substitution rather than the separate PHP preparation path's test overrides.
 
@@ -136,7 +136,7 @@ No Apache/PHP server was started by this probe. On a real start, Apache would us
 
 ### PR-05 — MEDIUM: a byte count or hash containing `1932` is treated as database corruption
 
-**Code:** [src/cutover_wizard/repair.rs](../src/cutover_wizard/repair.rs):37–63; [src/verify.rs](../src/verify.rs):230–269.
+**Code:** [src/cutover_wizard/repair.rs](../../src/cutover_wizard/repair.rs):37–63; [src/verify.rs](../../src/verify.rs):230–269.
 
 `is_corruption_signature` accepts any verification-detail string containing `1932`. The candidate list also includes ordinary verification failures: wrong export sizes, wrong hashes and file errors. These are not server diagnoses.
 
@@ -154,7 +154,7 @@ This falsely offers production repair or the confirmed-corrupt exclusion mechani
 
 ### PR-06 — MEDIUM: directory-level review entries hide later additions
 
-**Code:** [src/config_diff.rs](../src/config_diff.rs):261–278 and :517–531; [src/cutover_wizard/steps.rs](../src/cutover_wizard/steps.rs):749–779.
+**Code:** [src/config_diff.rs](../../src/config_diff.rs):261–278 and :517–531; [src/cutover_wizard/steps.rs](../../src/cutover_wizard/steps.rs):749–779.
 
 When a folder exists only in production, the comparison records one folder entry and skips its descendants. `content_added_since` compares those display entries, without an inventory of the files they summarize.
 
@@ -168,7 +168,7 @@ The new install can leave the newer content only in the retained old tree withou
 
 ### PR-07 — MEDIUM: passing release checks are not current vendor/VM qualification
 
-**Evidence:** [NEXT_SESSION.md](../NEXT_SESSION.md), latest pickup and its open VM tasks; [PRODUCTION-LAUNCH-GATE.md](PRODUCTION-LAUNCH-GATE.md); [tests/real_stack.rs](../tests/real_stack.rs):74; [scripts/check.ps1](../scripts/check.ps1):48–55.
+**Evidence:** [NEXT_SESSION.md](../../NEXT_SESSION.md), latest pickup and its open VM tasks; [PRODUCTION-LAUNCH-GATE.md](../PRODUCTION-LAUNCH-GATE.md); [tests/real_stack.rs](../../tests/real_stack.rs):74; [scripts/check.ps1](../../scripts/check.ps1):48–55.
 
 The repository records partial VM investigation and recent fixes, but not a completed qualification of 1.0.3 across full upgrade, component switches and interrupted recovery. The latest pickup explicitly leaves new-release VM checks open. The ordinary gate omits the vendor test unless `-RealStackVendorRoot` is supplied, and neither it nor this audit executes the complete real-service/power-loss matrix.
 
@@ -178,7 +178,7 @@ This is an evidence gap, not an assertion that every untested path is broken. Fo
 
 ### PR-08 — LOW: security/CI checks can go stale between manual runs
 
-**Code:** [.github/workflows/ci.yml](../.github/workflows/ci.yml), trigger configuration and `dependencies` job; [scripts/check.ps1](../scripts/check.ps1):35–55; [scripts/build-gui-release.ps1](../scripts/build-gui-release.ps1):25–30.
+**Code:** [.github/workflows/ci.yml](../../.github/workflows/ci.yml), trigger configuration and `dependencies` job; [scripts/check.ps1](../../scripts/check.ps1):35–55; [scripts/build-gui-release.ps1](../../scripts/build-gui-release.ps1):25–30.
 
 CI runs on `workflow_dispatch` only. The required local release gate runs tests/lint/build/packaging/smoke, but not npm/Rust dependency audits. A release can therefore satisfy the documented gate while its dependency audit evidence is stale. This audit's dependency scans passed, so no current vulnerability is claimed here.
 

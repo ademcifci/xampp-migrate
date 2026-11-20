@@ -8,7 +8,7 @@ This review used application source, tests, manifests, packaging configuration, 
 
 **1. P1 — New runs can replace recovery state for an unfinished live upgrade. Reproduced.**
 
-Locations: [wizard session creation](../src/cutover_wizard/session.rs#L217), [automatic preparation](../src/autopilot/prepare.rs#L216), [automatic resume](../src/autopilot/prepare.rs#L233).
+Locations: [wizard session creation](../../src/cutover_wizard/session.rs#L217), [automatic preparation](../../src/autopilot/prepare.rs#L216), [automatic resume](../../src/autopilot/prepare.rs#L233).
 
 `start_session` refuses an incomplete-promotion marker, but does not refuse an existing, successfully promoted session that has not been accepted or rolled back. It writes a fresh session with `promote_live_completed = false` and a newly selected rollback path. This is reachable through the desktop `cutover_wizard_start` command as well as the CLI.
 
@@ -22,7 +22,7 @@ Separately, `start_prepare_with` saves a new automatic run without checking the 
 
 **2. P1 — Component mutations miss an incomplete promotion that the wizard detects. Reproduced.**
 
-Locations: [shared full-upgrade guard](../src/component_swap.rs#L108), [wizard's disk-aware detection](../src/cutover_wizard/steps.rs#L1063), [promotion checkpoint](../src/cutover_wizard/steps.rs#L978).
+Locations: [shared full-upgrade guard](../../src/component_swap.rs#L108), [wizard's disk-aware detection](../../src/cutover_wizard/steps.rs#L1063), [promotion checkpoint](../../src/cutover_wizard/steps.rs#L978).
 
 For a standalone wizard session, `open_full_upgrade` tests only `session.promote_live_completed && session.accepted_at.is_none()`. Promotion writes its intent marker, renames production, then saves the promoted flag. A crash or failed save between the rename and checkpoint leaves the older session with the flag false. The wizard already treats the surviving marker and rollback directory as evidence that production changed; the shared component guard does not use that evidence.
 
@@ -36,7 +36,7 @@ There is a related fail-open case: `load_session` returns `None` for missing, un
 
 **3. P2 — Local domains for one installation erase another installation's hosts mappings. Reproduced.**
 
-Locations: [global hosts markers](../src/local_sites/hosts.rs#L8), [block replacement](../src/local_sites/hosts.rs#L127), [per-install domain list passed to it](../src/local_sites/mod.rs#L537).
+Locations: [global hosts markers](../../src/local_sites/hosts.rs#L8), [block replacement](../../src/local_sites/hosts.rs#L127), [per-install domain list passed to it](../../src/local_sites/mod.rs#L537).
 
 All installations use the same begin/end marker in the system hosts file. Each add/remove operation replaces the entire block with only the sites from its current work folder. The install registry is keyed by installation, so two different installations do not conflict there.
 
@@ -48,7 +48,7 @@ The probe generated a block for `site-a.test`, then applied the second installat
 
 **4. P2 — Failed test-server startup can leave a running, untracked child. Reproduced for Apache; same pattern traced in MariaDB.**
 
-Locations: [Apache child identity persistence](../src/php_update/test_instance.rs#L351), [Apache readiness failure](../src/php_update/test_instance.rs#L353), [MariaDB child identity persistence](../src/mariadb_update/control.rs#L186). Compare the cleanup already implemented in [recovery-copy launch](../src/recovery_copy.rs#L429).
+Locations: [Apache child identity persistence](../../src/php_update/test_instance.rs#L351), [Apache readiness failure](../../src/php_update/test_instance.rs#L353), [MariaDB child identity persistence](../../src/mariadb_update/control.rs#L186). Compare the cleanup already implemented in [recovery-copy launch](../../src/recovery_copy.rs#L429).
 
 After spawning Apache, `OwnedProcess::capture(...)?` and `process.save(...)?` can return before the child is cleaned up. Dropping `Child` does not terminate the process. The Apache readiness-timeout path also returns without stopping its child. MariaDB's instance startup has the same capture/save gap, although some later failures do stop the process.
 
@@ -60,7 +60,7 @@ The probe launched a purpose-built disposable HTTP-server executable and forced 
 
 **5. P2 — Configuration changes can succeed before their management state fails to save. Source-traced.**
 
-Locations: [Local domains add](../src/local_sites/mod.rs#L495), [Local domains remove](../src/local_sites/mod.rs#L668), [HTTPS state checkpoint](../src/local_https/mod.rs#L614), [production snapshots](../src/production_backup.rs#L33).
+Locations: [Local domains add](../../src/local_sites/mod.rs#L495), [Local domains remove](../../src/local_sites/mod.rs#L668), [HTTPS state checkpoint](../../src/local_https/mod.rs#L614), [production snapshots](../../src/production_backup.rs#L33).
 
 The Local domains write/restart transaction finishes before `local-sites.json` is saved. If that save fails, the command reports failure while Apache and hosts already contain the new domain. On retry, the old state supplies the domain list, so a subsequent operation can discard the live domain. Removal has the reverse inconsistency; deleting the last state file also discards errors.
 
@@ -74,7 +74,7 @@ The persistent production snapshots are useful for manual recovery, but there is
 
 **6. P2 — Failed certificate trust removal archives the only active retry state. Source-traced.**
 
-Location: [Local HTTPS removal](../src/local_https/mod.rs#L835).
+Location: [Local HTTPS removal](../../src/local_https/mod.rs#L835).
 
 When `store::remove` fails, removal records a `trust_error` but still moves `local-https.json` into reports. `load_state` subsequently finds no active setup, so the normal remove action cannot retry removal of the still-trusted authority. The archived record preserves the public authority bytes for manual intervention, but the app has discarded its active cleanup responsibility.
 
@@ -84,7 +84,7 @@ When `store::remove` fails, removal records a `trust_error` but still moves `loc
 
 **7. P2 — Health checks apply their body-size limit after downloading the entire body. Source-traced.**
 
-Location: [HTTP body matching](../src/health.rs#L402).
+Location: [HTTP body matching](../../src/health.rs#L402).
 
 For a probe with a required body string, `resp.bytes()` buffers the full response, then `bytes.len().min(MAX_HTTP_BODY_BYTES)` limits only the slice searched. The declared 256 KiB limit therefore does not bound the download or memory allocation. A large local response can exhaust memory during the post-promotion health check, interrupting the process at a particularly sensitive point. The HTTP timeout limits duration, not the number of bytes received within it.
 
@@ -100,7 +100,7 @@ For a probe with a required body string, `resp.bytes()` buffers the full respons
 - Initial `cargo test --workspace --offline`: the library reported 487 passed, two failed, nine ignored. The failures were private Windows certificate-store access denied and PowerShell process enumeration failure in the sandbox. Neither is evidence, on its own, of an application defect.
 - Re-running the workspace while excluding those two environment-sensitive tests: 546 passed across the reported suites, 11 ignored, two intentionally excluded. The subprocess lock test also runs its own nested test invocation. No remaining suite failed.
 - Packaging failure regression: passed using a process-local PowerShell execution-policy override; it verified build failure propagation, refusal to copy a stale executable, and working-directory restoration.
-- Disposable probes confirmed findings 1–4. [Probe source](../.local-work/independent-review/probe.rs), [helper source](../.local-work/independent-review/child.rs), and [recorded results](../.local-work/independent-review/results.txt) are retained under the ignored local-work directory. Findings 5–7 are traced from the error paths; their live failure injection remains to be added.
+- Disposable probes confirmed findings 1–4. [Probe source](../../.local-work/independent-review/probe.rs), [helper source](../../.local-work/independent-review/child.rs), and [recorded results](../../.local-work/independent-review/results.txt) are retained under the ignored local-work directory. Findings 5–7 are traced from the error paths; their live failure injection remains to be added.
 - No real-stack/vendor-dependent ignored qualification, VM end-to-end run, installer acceptance, or current vulnerability-database audit was completed. The new report is the only tracked-file change; probes/logs/build output remain ignored.
 
 **What is already solid in the inspected code**

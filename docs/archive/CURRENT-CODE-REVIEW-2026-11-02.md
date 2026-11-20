@@ -12,7 +12,7 @@ No subagents were used. No application source was changed. No production databas
 
 ### 1. P1 — Full upgrades do not establish an upgrade-safe MariaDB shutdown
 
-**Locations:** [pre-stop checks](../src/cutover_wizard/steps.rs#L1553), [service stop](../src/cutover_wizard/steps.rs#L688), [cold snapshot](../src/cutover_wizard/steps.rs#L1255). Source-traced; vendor failure injection was not run.
+**Locations:** [pre-stop checks](../../src/cutover_wizard/steps.rs#L1553), [service stop](../../src/cutover_wizard/steps.rs#L688), [cold snapshot](../../src/cutover_wizard/steps.rs#L1255). Source-traced; vendor failure injection was not run.
 
 The full upgrade's series-change precheck executes `SELECT 1` to prove the root login. It then stops the Windows services and checks that the process/port are gone. Neither the stop nor cold snapshot checks `innodb_fast_shutdown` or verifies a successful engine shutdown in the new portion of the MariaDB log. The snapshot is subsequently copied into the newer engine's data directory.
 
@@ -28,7 +28,7 @@ Primary references: [MariaDB SHUTDOWN](https://mariadb.com/docs/server/reference
 
 ### 2. P2 — Standalone wizard rollback drops restart responsibility before services restart
 
-**Locations:** [rollback](../src/cutover_wizard/steps.rs#L1384), [checkpoint before restart](../src/cutover_wizard/steps.rs#L1447), [pending-state predicate](../src/cutover_wizard/steps.rs#L1070). Reproduced with injected service failures.
+**Locations:** [rollback](../../src/cutover_wizard/steps.rs#L1384), [checkpoint before restart](../../src/cutover_wizard/steps.rs#L1447), [pending-state predicate](../../src/cutover_wizard/steps.rs#L1070). Reproduced with injected service failures.
 
 After restoring the old tree, `run_rollback_production` saves `promote_live_completed=false` and removes the incomplete-promotion marker **before** starting MariaDB and Apache. If a start fails, it returns an error. On retry, the function sees no live promotion and returns `Skipped` before attempting either start. The restore journal already says `restored=true`, so the shared pending-state guard also permits independent changes.
 
@@ -40,7 +40,7 @@ The probe restored disposable directories using the current rollback implementat
 
 ### 3. P2 — Cross-work-folder protection ignores journal read failures
 
-**Location:** [install-registry state scan](../src/install_registry.rs#L128), especially line 132. Reproduced through the public registry API.
+**Location:** [install-registry state scan](../../src/install_registry.rs#L128), especially line 132. Reproduced through the public registry API.
 
 `open_state` uses `let Ok(raw) = std::fs::read(...) else { continue; }` for component journals. Every read error is treated like a missing journal, including permission errors, sharing violations and other I/O failures. This contradicts the intended rule that unreadable recovery state blocks another work folder. Invalid JSON blocks correctly once the bytes can be read; an inability to read them does not.
 
@@ -54,7 +54,7 @@ The LocalConfig branch also uses `load_state(...)->Option` for HTTPS/domains, wh
 
 ### 4. P2 — MariaDB rehearsal servers still lack complete lifetime cleanup
 
-**Locations:** [rehearsal server](../src/mariadb_update/prepare.rs#L317), [identity capture](../src/mariadb_update/prepare.rs#L336), [shutdown](../src/mariadb_update/prepare.rs#L363), [error cleanup](../src/mariadb_update/prepare.rs#L638). Shutdown failure reproduced; capture failure source-traced.
+**Locations:** [rehearsal server](../../src/mariadb_update/prepare.rs#L317), [identity capture](../../src/mariadb_update/prepare.rs#L336), [shutdown](../../src/mariadb_update/prepare.rs#L363), [error cleanup](../../src/mariadb_update/prepare.rs#L638). Shutdown failure reproduced; capture failure source-traced.
 
 The new `StartupChild` guard protects the test-instance launchers, but `RehearsalServer` still drops its original `Child` after identity capture and has no cleanup `Drop`. Its consuming `stop(self, ...)` returns immediately if setting/verifying slow shutdown or invoking `mysqladmin shutdown` fails. Dropping `OwnedProcess` does not stop the server.
 
@@ -68,7 +68,7 @@ A probe compiled the current `RehearsalServer`, `client` and `run` implementatio
 
 ### 5. P2 — MariaDB rollback reads its journal before taking operation locks
 
-**Location:** [component rollback](../src/mariadb_update/switch.rs#L599): journal read at line 602, locks at line 609. Source-traced concurrency defect; no live race test was run.
+**Location:** [component rollback](../../src/mariadb_update/switch.rs#L599): journal read at line 602, locks at line 609. Source-traced concurrency defect; no live race test was run.
 
 `rollback` loads and accepts an open journal, then calls `db_control`, which can enumerate Windows services, and only afterward takes the install/work locks. Another process can finalize the update during that interval. The first process subsequently acquires the now-free locks and uses its stale in-memory journal without rereading it.
 
@@ -80,7 +80,7 @@ If finalization retained the old folder, rollback can resurrect the archived jou
 
 ### 6. P2 — phpMyAdmin storage mutations omit the same-work-folder full-upgrade guard
 
-**Locations:** [create missing tables](../src/phpmyadmin_update/schema.rs#L10), [repair storage](../src/phpmyadmin_update/storage_repair.rs#L224). Source-traced; no production SQL was issued.
+**Locations:** [create missing tables](../../src/phpmyadmin_update/schema.rs#L10), [repair storage](../../src/phpmyadmin_update/storage_repair.rs#L224). Source-traced; no production SQL was issued.
 
 Both functions check other component journals and call the install registry. Neither calls `ensure_no_full_upgrade_open_for`. The registry deliberately skips its own work folder, and `ensure_no_other_update` does not inspect full-upgrade state. Consequently these functions can reach production mutation while an unaccepted or interrupted full upgrade in that same workspace remains open, provided their preparation/runtime checks pass.
 

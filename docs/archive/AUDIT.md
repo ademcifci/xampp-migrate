@@ -1,6 +1,6 @@
 # Fresh audit: xampp-toolbox (v0.7.2 baseline; see v0.7.3 for robocopy/pin/CI follow-ups)
 
-> **Superseded for planning:** See the 2026-10-17 audit in project chat and [OPERATOR.md](OPERATOR.md) / [HEALTH_CHECKS.md](HEALTH_CHECKS.md) for current behavior (work-root locks, scoped mysqld, health rollback options, `latest-backup.json`, ~210 tests). This file is kept for historical finding IDs and the 2026-10-14 fix pass.
+> **Superseded for planning:** See the 2026-10-17 audit in project chat and [OPERATOR.md](../OPERATOR.md) / [HEALTH_CHECKS.md](../HEALTH_CHECKS.md) for current behavior (work-root locks, scoped mysqld, health rollback options, `latest-backup.json`, ~210 tests). This file is kept for historical finding IDs and the 2026-10-14 fix pass.
 
 **Date:** 2026-10-14  
 **Scope:** CLI library and binary, Tauri GUI, `tests/`, `scripts/check.ps1`, and primary docs.  

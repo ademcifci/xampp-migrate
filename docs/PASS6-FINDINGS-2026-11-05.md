@@ -1,10 +1,10 @@
 # Sixth audit: reconciled finding ledger and next-session triage
 
-Reconciled after the four additional reports and consolidated review arrived in `e3e4f36`. The implementation under review is still `63c24e1` (latest implementation batch `dac83d1`); `e3e4f36` adds documentation only. No application fixes or new test runs were performed during this reconciliation. See [fix progress](PASS6-FIX-PROGRESS-2026-11-05.md) for the ten implementation batches and their validation, and [the consolidated review](REVIEW-2026-11-05-sixth-pass.md) for severity and audit evidence.
+Reconciled after the four additional reports and consolidated review arrived in `e3e4f36`. The implementation under review is still `63c24e1` (latest implementation batch `dac83d1`); `e3e4f36` adds documentation only. No application fixes or new test runs were performed during this reconciliation. See [fix progress](PASS6-FIX-PROGRESS-2026-11-05.md) for the ten implementation batches and their validation, and [the consolidated review](archive/REVIEW-2026-11-05-sixth-pass.md) for severity and audit evidence.
 
 For production-launch decisions, use the [recommended launch gate](PRODUCTION-LAUNCH-GATE.md): eight must-address work packages cover 61 unresolved report IDs; 32 other IDs can use enforced/qualified launch limits and 18 residual improvements may wait. Those dispositions do not close audit findings or assume features have been disabled. This ledger preserves the complete backlog, rather than requiring every enhancement before launch.
 
-All ten reviewer scopes are present. Report 07 is [the descriptively named cutover-wizard report](results-2026-11-05/Audit%20pass%206%20full-upgrade%20cutover%20wizard%20%28Advanced%20mode%29.md); no separate `07-*.md` is needed. The original reviewer reports remain unchanged.
+All ten reviewer scopes are present. Report 07 is [the descriptively named cutover-wizard report](archive/results-2026-11-05/Audit%20pass%206%20full-upgrade%20cutover%20wizard%20%28Advanced%20mode%29.md); no separate `07-*.md` is needed. The original reviewer reports remain unchanged.
 
 ## Counting and status rules
 
@@ -73,7 +73,7 @@ All four reports were read in full, including their coverage, untested branches 
 
 ### 04: phpMyAdmin update
 
-Source: [04-phpmyadmin.md](results-2026-11-05/04-phpmyadmin.md). The storage-repair fixes do not close these component-update findings.
+Source: [04-phpmyadmin.md](archive/results-2026-11-05/04-phpmyadmin.md). The storage-repair fixes do not close these component-update findings.
 
 | ID | Status | Remaining work |
 | --- | --- | --- |
@@ -89,7 +89,7 @@ Source: [04-phpmyadmin.md](results-2026-11-05/04-phpmyadmin.md). The storage-rep
 
 ### 06: HTTPS, domains, hosts and local transactions
 
-Source: [06-local-https-domains-hosts.md](results-2026-11-05/06-local-https-domains-hosts.md). Earlier transaction/trust fixes and the PHP config-reader fix do not close these separate paths.
+Source: [06-local-https-domains-hosts.md](archive/results-2026-11-05/06-local-https-domains-hosts.md). Earlier transaction/trust fixes and the PHP config-reader fix do not close these separate paths.
 
 | ID | Status | Remaining work |
 | --- | --- | --- |
@@ -118,7 +118,7 @@ Source: [06-local-https-domains-hosts.md](results-2026-11-05/06-local-https-doma
 
 ### 08: automatic full upgrade
 
-Source: [08-autopilot.md](results-2026-11-05/08-autopilot.md).
+Source: [08-autopilot.md](archive/results-2026-11-05/08-autopilot.md).
 
 | ID | Status | Remaining work |
 | --- | --- | --- |
@@ -137,7 +137,7 @@ Source: [08-autopilot.md](results-2026-11-05/08-autopilot.md).
 
 ### 09: backup, staging and recovery copy
 
-Source: [09-backup-staging-recovery-copy.md](results-2026-11-05/09-backup-staging-recovery-copy.md).
+Source: [09-backup-staging-recovery-copy.md](archive/results-2026-11-05/09-backup-staging-recovery-copy.md).
 
 | ID | Status | Remaining work |
 | --- | --- | --- |

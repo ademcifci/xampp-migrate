@@ -73,7 +73,7 @@ Safety is mostly preserved; operators can be misled by messaging or status APIs.
 
 8. **Corrupt UI settings file** — `settings_store::load` treats bad JSON like “no file”; `load_or_create` writes fresh defaults. Safe, but can silently reset paths (production-write flags are correctly stripped on load).
 
-9. **Unsigned binaries / AV** — Documented in [README.md](../README.md); still a support risk for release builds without exclusion guidance.
+9. **Unsigned binaries / AV** — Documented in [README.md](../../README.md); still a support risk for release builds without exclusion guidance.
 
 10. **Monolithic UI** — Very large `ui/index.html` plus multi-module TypeScript; workable today (skip link, live regions, no `innerHTML`, CSP on Tauri shell), but harder to review over time.
 

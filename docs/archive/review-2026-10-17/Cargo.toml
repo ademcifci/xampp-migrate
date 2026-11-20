@@ -7,7 +7,7 @@ publish = false
 [workspace]
 
 [dependencies]
-xampp-migrate = { path = "../xampp-migrate" }
+xampp-migrate = { path = "../../../xampp-migrate" }
 serde_json = "1"
 
 [[bin]]

@@ -488,6 +488,36 @@ fn check_zip_safety_limits(entry_count: usize, total_uncompressed: u64) -> Resul
     Ok(())
 }
 
+/// Why a ZIP entry name can't be written safely on Windows, if it can't.
+/// Rejects the same names the phpMyAdmin archive check does: empty or dot
+/// parts, a trailing dot or space, control characters, `\ : < > " | ? *`
+/// (`:` would write an alternate data stream) and device names such as
+/// `NUL` or `COM1`, with or without an extension. A trailing `/` marks a
+/// folder and is ignored.
+pub(crate) fn zip_entry_name_problem(name: &str) -> Option<&'static str> {
+    for part in name.strip_suffix('/').unwrap_or(name).split('/') {
+        if part.is_empty() || part == "." || part == ".." {
+            return Some("an empty or relative path part");
+        }
+        if part.ends_with(['.', ' ']) {
+            return Some("a name ending in a dot or space");
+        }
+        if part.chars().any(|c| {
+            c.is_control() || matches!(c, '\\' | ':' | '<' | '>' | '"' | '|' | '?' | '*')
+        }) {
+            return Some("a character Windows doesn't allow in a name");
+        }
+        let stem = part.split('.').next().unwrap_or("").to_ascii_uppercase();
+        let numbered = stem.len() == 4
+            && (stem.starts_with("COM") || stem.starts_with("LPT"))
+            && stem.as_bytes()[3].is_ascii_digit();
+        if matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL") || numbered {
+            return Some("a Windows device name");
+        }
+    }
+    None
+}
+
 pub(crate) fn extract_zip(archive: &Path, dest: &Path) -> Result<()> {
     let file = crate::component_swap::retry_io_value(
         crate::component_swap::FILE_LOCK_TIMEOUT,
@@ -495,7 +525,8 @@ pub(crate) fn extract_zip(archive: &Path, dest: &Path) -> Result<()> {
     )
     .map_err(|e| archive_locked_hint(archive, e))?;
     let mut zip = zip::ZipArchive::new(file).map_err(|e| MigrateError::Other(e.to_string()))?;
-    declared_totals(&mut zip)?;
+    let (_, declared_total) = declared_totals(&mut zip)?;
+    let mut written_total: u64 = 0;
 
     let count = zip.len();
     for i in 0..count {
@@ -510,6 +541,11 @@ pub(crate) fn extract_zip(archive: &Path, dest: &Path) -> Result<()> {
             .name()
             .map_err(|e| MigrateError::Other(e.to_string()))?
             .into_owned();
+        if let Some(problem) = zip_entry_name_problem(&raw_name) {
+            return Err(MigrateError::Other(format!(
+                "unsafe ZIP entry path: {raw_name} ({problem})"
+            )));
+        }
         let name = raw_name.replace('/', std::path::MAIN_SEPARATOR_STR);
         let rel = Path::new(&name);
         if rel.is_absolute()
@@ -544,7 +580,18 @@ pub(crate) fn extract_zip(archive: &Path, dest: &Path) -> Result<()> {
                 || File::create(&out),
             )
             .map_err(|e| archive_locked_hint(&out, e))?;
-            copy(&mut entry, &mut outfile).map_err(MigrateError::from)?;
+            // The sizes in a ZIP are the file's own claim. Stop at one byte
+            // past what this entry declared, and at the archive's declared
+            // total, so a lying entry can't write more than was checked.
+            let declared = entry.size();
+            let written = copy(&mut (&mut entry).take(declared.saturating_add(1)), &mut outfile)
+                .map_err(MigrateError::from)?;
+            written_total = written_total.saturating_add(written);
+            if written > declared || written_total > declared_total {
+                return Err(MigrateError::Other(format!(
+                    "ZIP entry {raw_name} is larger than the archive declares; refusing to extract"
+                )));
+            }
         }
     }
     Ok(())
@@ -661,6 +708,86 @@ mod tests {
             std::fs::read(stage_parent.join("xampp/php/php.exe")).unwrap(),
             vec![b'n'; 4096]
         );
+        std::fs::remove_dir_all(work).unwrap();
+    }
+
+    #[test]
+    fn zip_entry_names_windows_cannot_hold_safely_are_named_and_ordinary_ones_pass() {
+        for bad in [
+            "xampp/a.txt:stream",
+            "xampp/nul",
+            "xampp/aux.txt",
+            "xampp/COM1.log",
+            "xampp/lpt9",
+            "xampp/name.",
+            "xampp/name ",
+            "xampp//twice",
+            "xampp/./x",
+            "xampp/../x",
+            "xampp/a\\b",
+            "xampp/a*b",
+            "xampp/a\u{1}b",
+        ] {
+            assert!(zip_entry_name_problem(bad).is_some(), "{bad} should be refused");
+        }
+        for good in [
+            "xampp/",
+            "xampp/php/php.exe",
+            "xampp/Program Files/x.dll",
+            "xampp/.htaccess",
+            "xampp/console.php",
+            "xampp/COM10.txt",
+            "xampp/mysql/share/charsets/Index.xml",
+        ] {
+            assert_eq!(zip_entry_name_problem(good), None, "{good} should pass");
+        }
+    }
+
+    #[test]
+    fn extraction_refuses_an_entry_that_would_write_a_data_stream_and_writes_nothing_else_after_it() {
+        use std::io::Write;
+        let work =
+            std::env::temp_dir().join(format!("xampp-extract-name-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir_all(&work).unwrap();
+        let archive = work.join("a.zip");
+        let mut zip = zip::ZipWriter::new(File::create(&archive).unwrap());
+        let options = zip::write::SimpleFileOptions::default();
+        zip.start_file("xampp/ok.txt", options).unwrap();
+        zip.write_all(b"fine").unwrap();
+        zip.start_file("xampp/ok.txt:hidden", options).unwrap();
+        zip.write_all(b"stream").unwrap();
+        zip.start_file("xampp/after.txt", options).unwrap();
+        zip.write_all(b"never").unwrap();
+        zip.finish().unwrap();
+        let dest = work.join("out");
+        std::fs::create_dir_all(&dest).unwrap();
+
+        let err = extract_zip(&archive, &dest).unwrap_err().to_string();
+        assert!(err.contains("unsafe ZIP entry path") && err.contains("ok.txt:hidden"), "{err}");
+        assert!(!dest.join("xampp").join("after.txt").exists());
+        std::fs::remove_dir_all(work).unwrap();
+    }
+
+    #[test]
+    fn an_ordinary_archive_still_extracts_in_full() {
+        use std::io::Write;
+        let work =
+            std::env::temp_dir().join(format!("xampp-extract-ok-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir_all(&work).unwrap();
+        let archive = work.join("a.zip");
+        let mut zip = zip::ZipWriter::new(File::create(&archive).unwrap());
+        let options = zip::write::SimpleFileOptions::default();
+        zip.add_directory("xampp/php/", options).unwrap();
+        zip.start_file("xampp/php/php.exe", options).unwrap();
+        zip.write_all(&[b'x'; 10_000]).unwrap();
+        zip.start_file("xampp/empty.txt", options).unwrap();
+        zip.finish().unwrap();
+        let dest = work.join("out");
+        std::fs::create_dir_all(&dest).unwrap();
+
+        extract_zip(&archive, &dest).unwrap();
+        assert_eq!(std::fs::read(dest.join("xampp/php/php.exe")).unwrap().len(), 10_000);
+        assert!(dest.join("xampp/empty.txt").is_file());
         std::fs::remove_dir_all(work).unwrap();
     }
 
