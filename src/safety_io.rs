@@ -759,6 +759,77 @@ pub(crate) mod tests {
         }
     }
 
+    /// Compare trustee identities, not SDDL's account-dependent spellings.
+    /// Windows may serialize the built-in Administrator's SID as `LA`.
+    #[cfg(windows)]
+    fn private_file_trustees(sddl: &str) -> Vec<String> {
+        use windows_sys::Win32::{
+            Foundation::LocalFree,
+            Security::{
+                Authorization::{
+                    ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+                },
+                GetAce, GetSecurityDescriptorDacl, ACCESS_ALLOWED_ACE, ACL, PSECURITY_DESCRIPTOR,
+            },
+            Storage::FileSystem::FILE_ALL_ACCESS,
+        };
+        let wide: Vec<u16> = sddl.encode_utf16().chain([0]).collect();
+        // SAFETY: Windows allocates the descriptor. Each ACE and SID is read
+        // while it remains allocated, then the descriptor is freed.
+        unsafe {
+            let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+            assert_ne!(
+                ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                    wide.as_ptr(),
+                    SDDL_REVISION_1,
+                    &mut descriptor,
+                    std::ptr::null_mut(),
+                ),
+                0,
+                "{sddl}"
+            );
+            let (mut present, mut defaulted) = (0, 0);
+            let mut dacl: *mut ACL = std::ptr::null_mut();
+            assert_ne!(
+                GetSecurityDescriptorDacl(descriptor, &mut present, &mut dacl, &mut defaulted),
+                0
+            );
+            assert!(present != 0 && !dacl.is_null(), "{sddl}");
+            let mut trustees = Vec::new();
+            for index in 0..u32::from((*dacl).AceCount) {
+                let mut entry = std::ptr::null_mut();
+                assert_ne!(GetAce(dacl, index, &mut entry), 0);
+                let ace = entry.cast::<ACCESS_ALLOWED_ACE>();
+                assert_eq!(
+                    (*ace).Header.AceType,
+                    0,
+                    "must be ACCESS_ALLOWED_ACE_TYPE: {sddl}"
+                );
+                assert_eq!((*ace).Header.AceFlags, 0, "no inherited ACEs: {sddl}");
+                assert_eq!((*ace).Mask, FILE_ALL_ACCESS, "{sddl}");
+                trustees.push(sid_text(std::ptr::addr_of_mut!((*ace).SidStart).cast()).unwrap());
+            }
+            LocalFree(descriptor);
+            trustees.sort();
+            trustees
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn private_file_acl_checks_accept_the_ci_administrator_alias() {
+        let alias = private_file_trustees("D:PAI(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;LA)");
+        let administrator = alias
+            .iter()
+            .find(|sid| sid.starts_with("S-1-5-21-") && sid.ends_with("-500"))
+            .expect("LA resolves to the built-in Administrator account");
+        let numeric = private_file_trustees(&format!(
+            "D:P(A;;FA;;;S-1-5-18)(A;;FA;;;S-1-5-32-544)(A;;FA;;;{administrator})"
+        ));
+        assert_eq!(alias, numeric);
+        assert_eq!(alias.len(), 3);
+    }
+
     #[test]
     fn limited_text_reads_refuse_oversized_bodies() {
         assert_eq!(read_text_limited(&b"abc"[..], 3).unwrap(), "abc");
@@ -871,10 +942,13 @@ pub(crate) mod tests {
         let sddl = dacl_sddl(&key);
         assert!(sddl.starts_with("D:P"), "inheritance removed: {sddl}");
         assert_eq!(sddl.matches("(A;").count(), 3, "{sddl}");
-        assert!(
-            sddl.contains(";;;SY)") && sddl.contains(";;;BA)") && sddl.contains(";;;S-1-5-"),
-            "{sddl}"
-        );
+        let mut expected = vec![
+            "S-1-5-18".to_owned(),
+            "S-1-5-32-544".to_owned(),
+            current_user_sid().unwrap(),
+        ];
+        expected.sort();
+        assert_eq!(private_file_trustees(&sddl), expected, "{sddl}");
         for broad in [";;;AU)", ";;;BU)", ";;;WD)", ";;;IU)"] {
             assert!(!sddl.contains(broad), "{broad} in {sddl}");
         }

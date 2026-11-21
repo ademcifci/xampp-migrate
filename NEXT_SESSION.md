@@ -1,5 +1,20 @@
 # Pick-up notes
 
+## CI follow-up: private-file ACL test and SID aliases
+
+The reported 2.0.19 CI failure returned
+`D:PAI(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;LA)`. The test incorrectly required a
+literal `S-1-5-...` trustee. Windows can serialize the built-in Administrator
+as [`LA`](https://learn.microsoft.com/en-us/windows/win32/secauthz/sid-strings).
+
+The test now resolves the DACL's ACEs to numeric SIDs and compares the exact
+trustees with SYSTEM, Administrators and the current process account. It
+also verifies full-access masks and the absence of inherited ACE flags.
+A regression covers the exact CI descriptor and its numeric equivalent.
+All 12 focused `safety_io` tests and clippy with warnings denied passed
+locally; the correction is confined to test code. The 2.0.20 release below
+retains its recorded build provenance.
+
 ## Pass 20 remediated and built (2.0.20)
 
 [Pass 20](docs/PRODUCTION-READINESS-AUDIT-2026-11-21-pass20.md#remediation-in-2020)
