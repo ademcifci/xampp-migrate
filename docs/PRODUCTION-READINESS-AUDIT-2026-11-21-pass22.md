@@ -163,3 +163,10 @@ Both findings are corrected in source. The original audit above records the beha
 - **M2:** Direct response-body read failures now populate `HttpProbe.error` and fail the shared health comparison, including without a required substring. Older stored baselines remain compatible; timeout and body bounds are unchanged.
 
 Validation before the source commit: all 16 local-site configuration tests passed, the direct-response regression passed for premature EOF, incomplete chunked transfer, and body timeout, and all three opt-in disposable Apache tests passed. The new Apache test covers nested domains in either order, HTTP/HTTPS, compatibility aliases, changing the public root to a junction route, unrelated public content, local access, and project-specific denials. Logs are `.local-work/pass22-sites.log` and `.local-work/pass22-apache.log`. The release script runs the complete test, lint, UI, dependency-audit, and packaging gate before building.
+
+
+### Release verification
+
+2.0.22 was built from clean source commit `3009c9be2f63e03d099b7622a92486eb1cb66e87` using the required release script, without skipping its gate. The full workspace test run outside the restricted sandbox passed: **1,123 passed, zero failed, 22 ignored, 14 filtered across binaries**. The five environment-limited tests from the original audit passed in that run. Clippy, UI build, all UI smoke checks, notices, dependency audits, and packaging regressions passed. npm reported zero vulnerabilities; cargo retained seven allowed informational warnings.
+
+The build regenerated `release-hashes.json` with `dirty: false` and `msi_payload_matches_exe: true`. All five release hashes and sizes were independently checked; the GUI and CLI match their `target/release` outputs, the license notices match source, and the CLI reports 2.0.22. The release script extracted and checked the MSI payload. See [the build notes and artifact hashes](../NEXT_SESSION.md#2022-built-and-verified) and [release-hashes.json](../release-hashes.json). Build log: `.local-work/release-2.0.22/build.log`.
