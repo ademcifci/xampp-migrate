@@ -1,6 +1,45 @@
 # Pick-up notes
 
-## 2.0.30 built and verified; pass 31 fixes are source-only
+## 2.0.33 built and verified (current)
+
+Source commit: `8356184fae9f3d3ad331a7bc7e8d9e4412ea3dbe` (clean). Contains
+the fixes from [pass 31](docs/PRODUCTION-READINESS-AUDIT-2026-11-21-pass31.md)
+(junctioned `mysql\data`, `mysql` or `php` refused before anything stops;
+unrecorded files moved out of `release/`),
+[pass 32](docs/PRODUCTION-READINESS-AUDIT-2026-11-21-pass32.md) (60-minute
+`mariadb-upgrade` limit in the full upgrade) and
+[pass 33](docs/PRODUCTION-READINESS-AUDIT-2026-11-21-pass33.md) (service
+registrations matched on a folder boundary; a failed service listing is an
+error, not "no services").
+
+Built with `scripts/build-gui-release.ps1`, without `-SkipTests` or
+`-AllowDirty`, using the repo's `target` directory. `release-hashes.json`
+records 2.0.33, commit `8356184`, `dirty: false` and
+`msi_payload_matches_exe: true`. All five hashes were recomputed and match;
+the portable GUI and CLI match `target/release` byte for byte; the CLI
+reports `xampp-toolbox 2.0.33`. `release/` holds exactly the five files
+below; the build script moved the 2.0.30 files to
+`release archive/superseded-2.0.33-20261121-210558/`. Build log:
+`.local-work/release-2.0.33/build.log`. Nothing was pushed, published or
+installed.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| `xampp-toolbox-gui-2.0.33.exe` | `6954D3892F981FBF69C478C0C3D6BDC95383E1CF43052C096A737250489E2080` |
+| `XAMPP Toolbox_2.0.33_x64_en-US.msi` | `7079F05D79605685C6894E28F5F0DA72D1D2D43103FCDC16B74E32FE314E3381` |
+| `xampp-toolbox-2.0.33.exe` | `C5A4172AD37EFAC7137867B224E55A422CD7336383E3C8E2067B6AC91206B532` |
+| `XAMPP-Toolbox-2.0.33-x64-setup.exe` | `4EBBC05B6B9DF329E67323F575528851D381942E946A00C95597FC170928B132` |
+| `THIRD-PARTY-NOTICES.txt` | `B6901CE27A328E93EC65928C108EF56E05E7EFDCE050392A31CB0B412CBE2648` |
+
+Gate (release build): clippy clean; 1,169 Rust tests passed, 0 failed,
+22 ignored; all UI smoke checks passed; build provenance, version agreement,
+MSI payload, Inno and packaging regressions passed; npm audit 0
+vulnerabilities; cargo audit the same 7 allowed warnings.
+
+Still open before publishing: the VM qualification in
+[PRODUCTION-LAUNCH-GATE.md](docs/PRODUCTION-LAUNCH-GATE.md), MSI first.
+
+## 2.0.30 built and verified (history; superseded by 2.0.33)
 
 Shipped build: source commit `9cd4f614cc6744c916b8b038f14179dcaadac59d` (clean),
 recorded in `release-hashes.json` with `dirty: false` and
@@ -20,7 +59,7 @@ Gate on 2.0.30 (pass 31): clippy clean, 1,162 Rust tests passed, 0 failed,
 22 ignored; UI smoke and packaging regression passed; npm audit 0
 vulnerabilities; cargo audit the same 7 allowed warnings.
 
-**Pass 31 fixes are in the working tree only, not in the 2.0.30 binaries.**
+**Pass 31 and 32 fixes were not in the 2.0.30 binaries; they shipped in 2.0.33.**
 [Pass 31](docs/PRODUCTION-READINESS-AUDIT-2026-11-21-pass31.md) M1 and L1
 (a `mysql\data`, `mysql` or `php` folder that is a junction is refused before
 anything stops) and L2 (the build script now moves unrecorded files out of
