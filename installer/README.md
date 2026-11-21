@@ -1,6 +1,9 @@
 # Inno Setup EXE
 
-Install Inno Setup 6 on the build machine (or put `ISCC.exe` on PATH).
+Install **Inno Setup 7.1.1 (64-bit)** on the build machine. The packaging script
+prefers Inno Setup 7 under Program Files, even if PATH points at an older
+side-by-side installation. If Inno 7 isn't installed, it checks PATH and then
+the legacy Inno Setup 6 location. `-CompilerPath` overrides discovery.
 `scripts/build-gui-release.ps1` builds the desktop app, CLI and MSI, then
 packages that exact MSI as `XAMPP-Toolbox-<version>-x64-setup.exe` and includes
 the setup EXE in `release-hashes.json`.

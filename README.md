@@ -91,7 +91,7 @@ You don't need to restore the quarantined file; the next build recreates it.
 
 `scripts\build-gui-release.ps1` runs `scripts\check.ps1 -IncludeUiSmoke` before building. The MSI installs for all users (Program Files), so the app it relaunches as administrator can't be replaced by a standard user.
 
-**Installers:** releases include the MSI and an Inno Setup EXE that runs that same MSI. The EXE uses Windows Installer for files, upgrades, shortcuts and uninstall; it adds no separate uninstall entry. Inno Setup 6 is required on the build machine. See [Inno Setup packaging](installer/README.md). The MSI is the primary installer; the EXE is a supported convenience wrapper around it (kept by the owner's decision, 2026-11-20). The previous NSIS installer remains disabled after a Defender detection on a clean VM; the Inno EXE is a different format and still needs VM installation and antivirus qualification.
+**Installers:** releases include the MSI and an Inno Setup EXE that runs that same MSI. The EXE uses Windows Installer for files, upgrades, shortcuts and uninstall; it adds no separate uninstall entry. Inno Setup 7.1.1 (64-bit) is the recommended compiler on the build machine. See [Inno Setup packaging](installer/README.md). The MSI is the primary installer; the EXE is a supported convenience wrapper around it (kept by the owner's decision, 2026-11-20). The previous NSIS installer remains disabled after a Defender detection on a clean VM; the Inno EXE is a different format and still needs VM installation and antivirus qualification.
 
 ## Install
 

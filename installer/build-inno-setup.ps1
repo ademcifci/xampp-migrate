@@ -10,13 +10,25 @@ if (-not $OutDir) { $OutDir = Join-Path $PSScriptRoot '..\release' }
 $msi = (Resolve-Path -LiteralPath $MsiPath).Path
 if ([System.IO.Path]::GetExtension($msi) -ne '.msi') { throw 'Expected an MSI package' }
 if (-not $CompilerPath) {
-    $command = Get-Command ISCC.exe -ErrorAction SilentlyContinue
-    if ($command) { $CompilerPath = $command.Source }
-    else { $CompilerPath = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe' }
+    # Prefer Inno 7 even when PATH still points at an older side-by-side install.
+    foreach ($base in @($env:ProgramFiles, ${env:ProgramFiles(x86)})) {
+        if (-not $base) { continue }
+        $candidate = Join-Path $base 'Inno Setup 7\ISCC.exe'
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) {
+            $CompilerPath = $candidate
+            break
+        }
+    }
+    if (-not $CompilerPath) {
+        $command = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+        if ($command) { $CompilerPath = $command.Source }
+        else { $CompilerPath = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe' }
+    }
 }
 if (-not (Test-Path -LiteralPath $CompilerPath -PathType Leaf)) {
-    throw 'Install Inno Setup 6 or pass -CompilerPath pointing to ISCC.exe.'
+    throw 'Install Inno Setup 7 (recommended: 7.1.1) or pass -CompilerPath pointing to ISCC.exe.'
 }
+Write-Host "Inno Setup compiler: $CompilerPath"
 New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
 $output = (Resolve-Path -LiteralPath $OutDir).Path
 $setup = Join-Path $output "XAMPP-Toolbox-$Version-x64-setup.exe"
