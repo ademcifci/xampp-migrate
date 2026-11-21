@@ -1,6 +1,27 @@
 # Pick-up notes
 
-## 2.0.34 built and verified (current)
+## To do before the next build: make the code rustfmt-clean
+
+The owner decided on 2026-11-21 to do this before the next version is built.
+2.0.35 was deliberately built without it. Nothing checks formatting today, so
+`cargo fmt --all -- --check` reports differences in 56 files: about 1,700
+lines added and 650 removed, all layout only. Do it as the first change of the
+next version:
+
+1. Run `cargo fmt --all`.
+2. Run clippy and the full test suite. rustfmt changes layout only, so they
+   must pass unchanged.
+3. Commit it **on its own** ("Apply cargo fmt"), with nothing else in the
+   commit.
+4. Add that commit's full hash to `.git-blame-ignore-revs` (create it) and
+   commit that, so `git blame` skips the reformat.
+5. Add `cargo fmt --all -- --check` to `scripts/check.ps1` and to
+   `.github/workflows/ci.yml`, so it can't drift again.
+
+Expect every release hash to change in that version. Panic messages carry line
+numbers, and reformatting moves them.
+
+## 2.0.34 built and verified (history; superseded by 2.0.35)
 
 Source commit: `c23d5e2716485e84c2b73efe871ff2f680dfb2c9` (clean). It contains
 the fixes from [pass 34](docs/PRODUCTION-READINESS-AUDIT-2026-11-21-pass34.md):

@@ -29,3 +29,12 @@ by pass 19 L6. The historical deferral and its re-open condition follow.
 - **Decided:** 2026-11-20 by the owner. Status: deferred.
 - **What it is:** `.github/workflows/ci.yml` has only the manual `workflow_dispatch` trigger. Tests run locally through `scripts\check.ps1`.
 - **Re-open when:** a public release is tagged or outside changes are accepted. Restore the `push` and `pull_request` triggers then.
+
+## AR-4. The CLI doesn't ask Windows to hold a shutdown
+
+- **Decided:** 2026-11-21 by the owner. Status: accepted for now.
+- **What it is:** the desktop app refuses `WM_QUERYENDSESSION` while a job runs and registers a shutdown reason (`src-tauri/src/power.rs`). The CLI only keeps Windows awake (`keep_awake::OperationGuard`). A Windows Update restart, sign-out or restart from another session ends a running CLI command within seconds, including during a step past a point of no return. Raised as [pass 35 L2](PRODUCTION-READINESS-AUDIT-2026-11-21-pass35.md#l2-the-cli-has-no-shutdown-guard-and-operatormd-says-it-cant-have-one-which-isnt-quite-right).
+- **Why accepted:** the desktop app, the main interface, is protected. Journalled recovery (the recover screen, CLI `status` and `rollback`) covers an interrupted run. [OPERATOR.md](OPERATOR.md) says the CLI doesn't hold a shutdown and warns against scheduling a Windows Update restart during a full upgrade.
+- **Re-open if:** the CLI is promoted for unattended or scheduled runs, or the owner asks.
+- **Design if it is ever wanted:** move the window subclass from `power.rs` into the library. The CLI then creates a hidden top-level window (not `HWND_MESSAGE`, which misses the broadcast) on a thread with its own message loop, held inside `OperationGuard`, and refuses `WM_QUERYENDSESSION` with `ShutdownBlockReasonCreate` while a job runs.
+- **Code:** `src/jobs.rs` (`console_job`), `src/keep_awake.rs`, `src-tauri/src/power.rs`.

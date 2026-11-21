@@ -341,6 +341,16 @@ fn verify_archive(path: &Path, expected_sha256: &str, archive_bytes: u64) -> Res
     Ok(())
 }
 
+/// Renames the verified download into place. Antivirus often opens a file
+/// the moment it is closed (and `verify_archive` has just closed it), so a
+/// sharing violation is waited out as `jobs::download` does, rather than
+/// failing a good download.
+fn move_into_place(part: &Path, path: &Path) -> std::io::Result<()> {
+    crate::component_swap::retry_io_value(crate::component_swap::FILE_LOCK_TIMEOUT, || {
+        std::fs::rename(part, path)
+    })
+}
+
 fn ensure_archive(
     work: &Path,
     version: &str,
@@ -395,8 +405,10 @@ fn ensure_archive(
             .write(true)
             .create_new(true)
             .open(&part)?;
+        let total = response.content_length();
         let mut buffer = vec![0; 256 * 1024];
         let mut size = 0u64;
+        let mut last_report = std::time::Instant::now();
         loop {
             crate::jobs::check_cancelled()?;
             let n = response.read(&mut buffer)?;
@@ -410,12 +422,16 @@ fn ensure_archive(
                 ));
             }
             file.write_all(&buffer[..n])?;
+            if last_report.elapsed() >= crate::jobs::DOWNLOAD_PROGRESS_INTERVAL {
+                last_report = std::time::Instant::now();
+                crate::jobs::report_progress(&crate::jobs::download_progress_message(size, total));
+            }
         }
         file.sync_all()?;
         drop(file);
         verify_archive(&part, hash, bytes)?;
         crate::jobs::check_cancelled()?;
-        std::fs::rename(&part, &path)?;
+        move_into_place(&part, &path)?;
         Ok(())
     })();
     if result.is_err() {

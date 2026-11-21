@@ -10,7 +10,7 @@ strip = true
 
 [package]
 name = "xampp-toolbox"
-version = "2.0.34"
+version = "2.0.35"
 edition = "2021"
 # Tauri's minimum; the workspace is checked to build with exactly this.
 rust-version = "1.90"

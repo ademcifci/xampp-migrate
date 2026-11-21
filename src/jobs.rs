@@ -302,6 +302,19 @@ pub fn download_file(url: &str, dest: &Path) -> Result<()> {
 /// Larger than any XAMPP (about 200 MB) or PHP (about 35 MB) archive.
 const MAX_DOWNLOAD_BYTES: u64 = 1 << 30;
 
+/// How often a download reports how far it has got.
+pub(crate) const DOWNLOAD_PROGRESS_INTERVAL: Duration = Duration::from_millis(500);
+
+/// "Downloading: N of M MB", or "Downloading: N MB" when the server didn't
+/// say how large the file is. Shared by every download in the app.
+pub(crate) fn download_progress_message(done: u64, total: Option<u64>) -> String {
+    let mb = |b: u64| b as f64 / (1024.0 * 1024.0);
+    match total {
+        Some(t) => format!("Downloading: {:.0} of {:.0} MB", mb(done), mb(t)),
+        None => format!("Downloading: {:.0} MB", mb(done)),
+    }
+}
+
 /// `download_file`, with plain HTTP allowed only for tests' local servers.
 fn download(url: &str, dest: &Path, https_only: bool) -> Result<()> {
     use std::io::{Read, Write};
@@ -372,13 +385,9 @@ fn download(url: &str, dest: &Path, https_only: bool) -> Result<()> {
                 )));
             }
             file.write_all(&buf[..n])?;
-            if last_report.elapsed() >= Duration::from_millis(500) {
+            if last_report.elapsed() >= DOWNLOAD_PROGRESS_INTERVAL {
                 last_report = std::time::Instant::now();
-                let mb = |b: u64| b as f64 / (1024.0 * 1024.0);
-                report_progress(&match total {
-                    Some(t) => format!("Downloading: {:.0} of {:.0} MB", mb(done), mb(t)),
-                    None => format!("Downloading: {:.0} MB", mb(done)),
-                });
+                report_progress(&download_progress_message(done, total));
             }
         }
         file.flush()?;
@@ -1547,6 +1556,17 @@ mod tests {
         assert_eq!(std::fs::read(&dest).unwrap(), b"PK\x03\x04payload");
         assert!(!dest.with_extension("zip.part").exists());
         let _ = std::fs::remove_dir_all(dest.parent().unwrap());
+    }
+
+    /// Pass 35 L1: every download (phpMyAdmin's too) words progress the same.
+    #[test]
+    fn download_progress_names_the_size_when_the_server_gives_it() {
+        let mb = 1024 * 1024;
+        assert_eq!(
+            download_progress_message(5 * mb, Some(15 * mb)),
+            "Downloading: 5 of 15 MB"
+        );
+        assert_eq!(download_progress_message(5 * mb, None), "Downloading: 5 MB");
     }
 
     /// Audit 2026-11-06: a server could fill the drive before the hash check.

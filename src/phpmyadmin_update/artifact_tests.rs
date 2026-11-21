@@ -449,3 +449,31 @@ fn official_baseline_release_matrix_qualifies_multiple_archive_generations() {
         );
     }
 }
+
+/// Pass 35 L1: antivirus holding the just-verified download must not fail
+/// it; the rename waits, as `jobs::download` does.
+#[cfg(windows)]
+#[test]
+fn a_verified_download_held_open_by_another_program_still_moves_into_place() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = std::env::temp_dir().join(format!("xampp-pma-move-{:016x}", rand::random::<u64>()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (part, path) = (dir.join("phpMyAdmin.zip.part"), dir.join("phpMyAdmin.zip"));
+    std::fs::write(&part, b"PK\x03\x04archive").unwrap();
+    // Opened with no sharing at all, as a scanner can: the rename fails
+    // with a sharing violation until it lets go.
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&part)
+        .unwrap();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        drop(held);
+    });
+    move_into_place(&part, &path).unwrap();
+    release.join().unwrap();
+    assert!(!part.exists());
+    assert_eq!(std::fs::read(&path).unwrap(), b"PK\x03\x04archive");
+    let _ = std::fs::remove_dir_all(&dir);
+}
