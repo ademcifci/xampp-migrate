@@ -127,7 +127,7 @@ pub fn sites_conf(
         let location = if site.local_only {
             local_location("/")
         } else {
-            String::new()
+            managed_route_restrictions(site, sites)?
         };
         let marker = site_marker(&site.domain);
         out.push_str(&format!(
@@ -179,6 +179,52 @@ pub fn sites_conf(
 /// cannot replace the network restriction. Keep project denials intact.
 fn local_location(path: &str) -> String {
     format!("    <Location \"{path}\">\n        AuthMerging And\n        Require local\n    </Location>\n")
+}
+
+/// A public domain can also serve a restricted site's folder, directly or
+/// through links. Its URL space starts at its own document root, not htdocs.
+/// Include compatibility aliases, and merge after project authorization.
+fn managed_route_restrictions(site: &Site, sites: &[Site]) -> Result<String> {
+    if !sites.iter().any(|s| s.local_only) {
+        return Ok(String::new());
+    }
+    let root = crate::safety_io::normalized(&site.folder)?;
+    let links = htdocs_links(&site.folder, 250_000)?;
+    let mut routes = Vec::new();
+    for restricted in sites.iter().filter(|s| s.local_only) {
+        let target = crate::safety_io::normalized(&restricted.folder)?;
+        if let Ok(relative) = target.strip_prefix(&root) {
+            routes.push(site.folder.join(relative));
+        } else if root.starts_with(&target) {
+            // A public domain rooted inside a protected site exposes all of it.
+            routes.push(site.folder.clone());
+        }
+        routes.extend(htdocs_routes_to(&restricted.folder, &links)?);
+    }
+    let mut urls = Vec::new();
+    let mut prefixes = super::paths::validate_prefix_syntax(&site.path_prefixes)?;
+    prefixes.push("/".into());
+    for route in routes {
+        let relative = route.strip_prefix(&site.folder).map_err(|_| {
+            MigrateError::GateBlocked("restricted site route is outside its document root".into())
+        })?;
+        let relative = fwd(relative);
+        for prefix in &prefixes {
+            urls.push(
+                format!("{prefix}{relative}")
+                    .trim_end_matches('/')
+                    .to_owned(),
+            );
+        }
+    }
+    urls.sort();
+    urls.dedup();
+    Ok(urls.into_iter().map(|url| {
+        let pattern = if url.is_empty() { "^/".into() } else {
+            format!("(?i)^{}(?:/|$)", regex::escape(&url))
+        };
+        format!("    <LocationMatch \"{pattern}\">\n        AuthMerging And\n        Require local\n    </LocationMatch>\n")
+    }).collect())
 }
 
 fn htdocs_location(folder: &std::path::Path, htdocs: &std::path::Path) -> Result<String> {
@@ -413,6 +459,55 @@ mod tests {
         value.as_object_mut().unwrap().remove("path_prefixes");
         let restored: Site = serde_json::from_value(value).unwrap();
         assert!(restored.path_prefixes.is_empty());
+    }
+
+    #[test]
+    fn public_parent_domains_restrict_nested_sites_and_compatibility_aliases_in_both_orders() {
+        let base =
+            std::env::temp_dir().join(format!("xt-nested-sites-{:016x}", rand::random::<u64>()));
+        let htdocs = base.join("htdocs");
+        let parent = htdocs.join("workspace");
+        let private = parent.join("private-shop");
+        std::fs::create_dir_all(&private).unwrap();
+        let mut restricted = site("private.test", true);
+        restricted.folder = private;
+        restricted.local_only = true;
+        let mut public = site("workspace.test", true);
+        public.folder = parent;
+        public.path_prefixes = vec!["/legacy/".into()];
+        let ports = Ports {
+            http: 80,
+            https: Some(443),
+        };
+        let cert = CertFiles {
+            crt: "cert.pem".into(),
+            key: "key.pem".into(),
+        };
+        for sites in [
+            vec![restricted.clone(), public.clone()],
+            vec![public.clone(), restricted.clone()],
+        ] {
+            let text = sites_conf(&sites, &ports, Some(&cert), &htdocs, true).unwrap();
+            for vhost in text
+                .split("<VirtualHost ")
+                .filter(|v| v.contains("ServerName workspace.test"))
+            {
+                let vhost = vhost.split("</VirtualHost>").next().unwrap();
+                assert!(vhost.contains("(?i)^/private\\-shop(?:/|$)"), "{vhost}");
+                assert!(
+                    vhost.contains("(?i)^/legacy/private\\-shop(?:/|$)"),
+                    "{vhost}"
+                );
+                assert!(vhost.contains("AuthMerging And"));
+            }
+        }
+        // Changing the public root into the protected site protects its entire URL space.
+        public.folder = restricted.folder.join("public");
+        std::fs::create_dir_all(&public.folder).unwrap();
+        let text = managed_route_restrictions(&public, &[restricted, public.clone()]).unwrap();
+        assert!(text.contains("<LocationMatch \"^/\">"), "{text}");
+        assert!(text.contains("(?i)^/legacy(?:/|$)"), "{text}");
+        std::fs::remove_dir_all(base).unwrap();
     }
 
     #[test]

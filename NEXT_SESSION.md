@@ -1,5 +1,11 @@
 # Pick-up notes
 
+## 2.0.22 source prepared
+
+Pass 22 findings are corrected: nested local-only sites are protected through other managed domains and compatibility aliases, and direct HTTP body-read failures now fail upgrade health checks. All manifests and application lock entries are 2.0.22. The audit report includes remediation details.
+
+Focused health/local-site regressions and all three disposable Apache authorization/redirect tests passed. Build only with `scripts/build-gui-release.ps1`, without `-SkipTests` or `-AllowDirty`, after committing this source. The release gate must run outside the restricted sandbox so process/service enumeration and the private certificate-store test can execute.
+
 ## 2.0.21 built and verified
 
 Source commit: `2295f9a4b443134046a7144a8f9edc1709552551` (clean).

@@ -751,9 +751,17 @@ pub fn probe_http(targets: &[HttpProbeTarget]) -> Vec<HttpProbe> {
                         .flatten();
                     // One bounded read serves both the operator's substring
                     // and the PHP error check (2xx pages only).
-                    let body = (t.body_contains.is_some() || is_success(status))
-                        .then(|| bounded_body_text(resp).ok())
-                        .flatten();
+                    let (body, body_error) = if t.body_contains.is_some() || is_success(status) {
+                        match bounded_body_text(resp) {
+                            Ok(body) => (Some(body), None),
+                            Err(e) => (
+                                None,
+                                Some(format!("response body could not be checked: {e}")),
+                            ),
+                        }
+                    } else {
+                        (None, None)
+                    };
                     let body_match = t
                         .body_contains
                         .as_ref()
@@ -778,7 +786,8 @@ pub fn probe_http(targets: &[HttpProbeTarget]) -> Vec<HttpProbe> {
                         url: t.url.clone(),
                         host_header: t.host_header.clone(),
                         status,
-                        error: followed.as_ref().and_then(|r| r.error.clone()),
+                        error: body_error
+                            .or_else(|| followed.as_ref().and_then(|r| r.error.clone())),
                         required_body_contains: t.body_contains.clone(),
                         body_contains_match: body_match,
                         redirect_to: target.map(|u| u.to_string()),
@@ -893,13 +902,21 @@ mod bounded_tests {
         assert!(shows_php_error(
             "<br />\n<b>Fatal error</b>:  Uncaught Error: Call to undefined function create_function() in C:\\xampp\\htdocs\\a\\index.php:3"
         ));
-        assert!(shows_php_error("<b>Parse error</b>:  syntax error, unexpected token"));
+        assert!(shows_php_error(
+            "<b>Parse error</b>:  syntax error, unexpected token"
+        ));
         assert!(shows_php_error("Fatal error: Uncaught TypeError: count()"));
-        assert!(shows_php_error("<p>Hi</p>\r\nFatal error: Allowed memory size"));
+        assert!(shows_php_error(
+            "<p>Hi</p>\r\nFatal error: Allowed memory size"
+        ));
         assert!(shows_php_error("PHP Parse error:  syntax error"));
         // Warnings and notices don't stop the page; prose isn't an error.
-        assert!(!shows_php_error("<br />\n<b>Warning</b>:  Undefined variable $x"));
-        assert!(!shows_php_error("<b>Deprecated</b>:  Creation of dynamic property"));
+        assert!(!shows_php_error(
+            "<br />\n<b>Warning</b>:  Undefined variable $x"
+        ));
+        assert!(!shows_php_error(
+            "<b>Deprecated</b>:  Creation of dynamic property"
+        ));
         assert!(!shows_php_error("<p>How to fix a fatal error in PHP</p>"));
     }
 
@@ -910,19 +927,22 @@ mod bounded_tests {
     #[test]
     fn xdebug_error_tables_are_recognised_but_its_warnings_are_not() {
         assert!(shows_php_error(XDEBUG_FATAL));
-        assert!(shows_php_error(
-            &XDEBUG_FATAL.replace("Fatal error: Uncaught Error: Call to undefined function create_function()", "Parse error: syntax error, unexpected token \"}\"")
-        ));
+        assert!(shows_php_error(&XDEBUG_FATAL.replace(
+            "Fatal error: Uncaught Error: Call to undefined function create_function()",
+            "Parse error: syntax error, unexpected token \"}\""
+        )));
         // Xdebug's text mode starts the message on its own line.
         assert!(shows_php_error(
             "<p>Hi</p>\nFatal error: Uncaught Error: Call to undefined function each() in C:\\xampp\\htdocs\\a\\index.php on line 3\n"
         ));
-        assert!(!shows_php_error(
-            &XDEBUG_FATAL.replace("Fatal error: Uncaught Error", "Warning: Undefined variable $x")
-        ));
-        assert!(!shows_php_error(
-            &XDEBUG_FATAL.replace("Fatal error: Uncaught Error", "Deprecated: Creation of dynamic property")
-        ));
+        assert!(!shows_php_error(&XDEBUG_FATAL.replace(
+            "Fatal error: Uncaught Error",
+            "Warning: Undefined variable $x"
+        )));
+        assert!(!shows_php_error(&XDEBUG_FATAL.replace(
+            "Fatal error: Uncaught Error",
+            "Deprecated: Creation of dynamic property"
+        )));
     }
 
     #[test]
@@ -939,7 +959,10 @@ mod bounded_tests {
         );
         // Already broken before the update: not compared, so not a regression.
         assert!(regressions_http_probes(&[with(Some(true))], &[with(Some(true))]).is_empty());
-        assert_eq!(passing_probe_count(&[with(Some(true)), with(Some(false))]), 1);
+        assert_eq!(
+            passing_probe_count(&[with(Some(true)), with(Some(false))]),
+            1
+        );
         // Still clean, or unknown (body unreadable): fine.
         assert!(regressions_http_probes(&[with(Some(false))], &[with(Some(false))]).is_empty());
         assert!(regressions_http_probes(&[with(Some(false))], &[with(None)]).is_empty());
@@ -962,7 +985,8 @@ mod bounded_tests {
             let (mut socket, _) = listener.accept().unwrap();
             let mut request = [0; 2048];
             let _ = socket.read(&mut request);
-            let body = "<br />\n<b>Fatal error</b>:  Uncaught Error: Call to undefined function each()";
+            let body =
+                "<br />\n<b>Fatal error</b>:  Uncaught Error: Call to undefined function each()";
             let _ = write!(
                 socket,
                 "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -1120,6 +1144,52 @@ mod bounded_tests {
                 .unwrap();
             assert!(bounded_body_contains(response, "needle").unwrap());
             server.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn incomplete_direct_responses_are_health_regressions_without_a_body_match() {
+        for failure in ["length", "chunked", "timeout"] {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}/", listener.local_addr().unwrap());
+            let server = std::thread::spawn(move || {
+                let (mut socket, _) = listener.accept().unwrap();
+                socket
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                let mut request = [0; 2048];
+                assert!(socket.read(&mut request).unwrap() > 0);
+                if failure == "chunked" {
+                    socket.write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n20\r\npartial").unwrap();
+                } else {
+                    socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\nConnection: close\r\n\r\n<b>Fatal error</b>: fixture").unwrap();
+                }
+                if failure == "timeout" {
+                    std::thread::sleep(HTTP_TIMEOUT + Duration::from_secs(1));
+                }
+            });
+            let target = HttpProbeTarget {
+                url: url.clone(),
+                host_header: None,
+                body_contains: None,
+            };
+            let after = probe_http(&[target]);
+            server.join().unwrap();
+            let mut before = probe(200, None, None);
+            before.url = url;
+            before.php_error = Some(false);
+            assert_eq!(after[0].status, Some(200), "{failure}: {after:?}");
+            assert!(after[0]
+                .error
+                .as_deref()
+                .unwrap()
+                .contains("response body could not be checked"));
+            assert!(!probe_passes(&after[0]), "{failure}: {after:?}");
+            assert_eq!(
+                regressions_http_probes(&[before], &after).len(),
+                1,
+                "{failure}"
+            );
         }
     }
 }
@@ -1681,7 +1751,10 @@ mod tests {
 
     #[test]
     fn sites_in_an_included_conf_of_the_operators_own_are_probed() {
-        let root = std::env::temp_dir().join(format!("xampp-health-includes-{:016x}", rand::random::<u64>()));
+        let root = std::env::temp_dir().join(format!(
+            "xampp-health-includes-{:016x}",
+            rand::random::<u64>()
+        ));
         let conf = root.join("apache").join("conf");
         std::fs::create_dir_all(conf.join("extra")).unwrap();
         std::fs::create_dir_all(conf.join("sites.d")).unwrap();
@@ -1699,12 +1772,25 @@ mod tests {
         std::fs::write(conf.join("extra/nested.conf"), "ServerName nested.test\n").unwrap();
         std::fs::write(conf.join("sites.d/a.conf"), "ServerName blog.test:8080\n").unwrap();
         std::fs::write(conf.join("sites.d/a.txt"), "ServerName ignored.test\n").unwrap();
-        std::fs::write(conf.join("extra/httpd-ssl.conf"), "ServerName www.example.com:443\n").unwrap();
-        std::fs::write(conf.join("extra/commented.conf"), "ServerName commented.test\n").unwrap();
+        std::fs::write(
+            conf.join("extra/httpd-ssl.conf"),
+            "ServerName www.example.com:443\n",
+        )
+        .unwrap();
+        std::fs::write(
+            conf.join("extra/commented.conf"),
+            "ServerName commented.test\n",
+        )
+        .unwrap();
         let names = vhost_server_names(&root);
         assert_eq!(
             names,
-            ["blog.test:8080", "nested.test", "shop.test", "www.shop.test"],
+            [
+                "blog.test:8080",
+                "nested.test",
+                "shop.test",
+                "www.shop.test"
+            ],
             "{names:?}"
         );
         std::fs::remove_dir_all(root).unwrap();
@@ -1712,11 +1798,16 @@ mod tests {
 
     #[test]
     fn an_include_loop_is_followed_once() {
-        let root = std::env::temp_dir().join(format!("xampp-health-loop-{:016x}", rand::random::<u64>()));
+        let root =
+            std::env::temp_dir().join(format!("xampp-health-loop-{:016x}", rand::random::<u64>()));
         let conf = root.join("apache").join("conf");
         std::fs::create_dir_all(&conf).unwrap();
         std::fs::write(conf.join("httpd.conf"), "Include conf/a.conf\n").unwrap();
-        std::fs::write(conf.join("a.conf"), "ServerName a.test\nInclude conf/httpd.conf\n").unwrap();
+        std::fs::write(
+            conf.join("a.conf"),
+            "ServerName a.test\nInclude conf/httpd.conf\n",
+        )
+        .unwrap();
         assert_eq!(vhost_server_names(&root), ["a.test"]);
         std::fs::remove_dir_all(root).unwrap();
     }

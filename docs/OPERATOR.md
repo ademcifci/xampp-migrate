@@ -271,3 +271,10 @@ The tool has no "restore production from backup" command. Every backup folder ho
 ## After code changes
 
 Run `.\scripts\check.ps1 -IncludeUiSmoke`, then your manual **M6** VM rehearsal ([AUTOMATED_MODE_PLAN.md](AUTOMATED_MODE_PLAN.md) § Next).
+
+
+### Local-only sites with overlapping folders
+
+A site marked **This computer only** stays restricted when another app-managed domain serves its folder, including through a parent document root, a compatibility path, or a junction. The restriction takes precedence over that other domain's network-access option; unrelated content in the public domain stays accessible. Regenerating Local domains configuration applies these rules to existing saved sites.
+
+These generated URL restrictions cover app-managed domains and routes below the default `htdocs` root. If you manually configure additional virtual hosts or aliases outside those managed routes, configure and verify their access rules too; the app does not classify arbitrary Apache directives.
