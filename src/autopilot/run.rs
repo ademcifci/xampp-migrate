@@ -580,6 +580,7 @@ fn reconcile_with_wizard_rollback(run: &mut AutopilotRun) {
         &i.work_root,
         &i.production_root,
         &i.rollback_root,
+        c.started_at,
     ) {
         c.state = CutoverState::RolledBack;
         if c.services_note.is_empty() {

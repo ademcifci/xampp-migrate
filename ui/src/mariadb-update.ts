@@ -53,6 +53,8 @@ type Marker = {
 type Journal = {
   xampp_root: string; from_version: string; to_version: string; previous_dir: string; failed_dir: string | null;
   backup_dir: string | null; step: string; message: string | null; switched_at: string | null;
+  /** false: the new server never started, so its folder holds no newer writes. */
+  new_server_ran?: boolean | null;
 };
 type Status = {
   xampp_root: string; installed_version: string | null; journal: Journal | null; previous_dirs: string[];
@@ -149,7 +151,11 @@ function backupAge(createdAt: string): string {
   return minutes < 90 ? `${minutes} min old` : `${Math.round(minutes / 60)} h old`;
 }
 
-export function initMariaDbUpdate(options: { changeMode(): void }) {
+export function initMariaDbUpdate(options: {
+  changeMode(): void;
+  /** Opens the recovery copy screen with `from` as its source. */
+  openRecoveryCopy(from: string): void;
+}) {
   const $ = (id: string) => document.getElementById(id)!;
   const input = (id: string) => $(id) as HTMLInputElement;
   const button = (id: string) => $(id) as HTMLButtonElement;
@@ -201,6 +207,10 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
   navigate("mariadb-export-back", "review");
   navigate("mariadb-manage-rollback", "rollback");
   navigate("mariadb-manage-cleanup", "cleanup");
+  $("mariadb-failed-recovery-start").addEventListener("click", () => {
+    const from = $("mariadb-failed-recovery").dataset.from;
+    if (!busy && from) options.openRecoveryCopy(from);
+  });
   navigate("mariadb-rollback-back", "result");
   navigate("mariadb-cleanup-back", "result");
   for (const id of ["mariadb-review-next", "mariadb-export-retry"]) {
@@ -608,6 +618,16 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
       : undone
         ? `The update to MariaDB ${j.to_version} was undone. ${j.failed_dir ? `The new folder is kept in ${j.failed_dir}; finalize to delete it or keep it.` : "Finalize to close it."}`
         : `It stopped at "${j.step.replace(/_/g, " ")}"${j.message ? `: ${j.message}` : ""}. Put the old MariaDB back to recover.`);
+    // Writes made after the switch stay only in the kept folder: offer the
+    // in-app way to export them (pass 30 M4).
+    const failedHoldsWrites = undone && !!j.failed_dir && !!j.switched_at && j.new_server_ran !== false;
+    $("mariadb-failed-recovery").hidden = !failedHoldsWrites;
+    if (failedHoldsWrites && j.failed_dir) {
+      $("mariadb-failed-recovery").dataset.from = j.failed_dir;
+      $("mariadb-failed-recovery-text").textContent = `Anything written to MariaDB ${j.to_version} after the switch is only in ${j.failed_dir}. To keep it, start a recovery copy of that folder and export the databases you need before you finalize and delete it.`;
+    } else {
+      delete $("mariadb-failed-recovery").dataset.from;
+    }
     $("mariadb-lifecycle-summary").replaceChildren();
     row("mariadb-lifecycle-summary", "Installed MariaDB", s.installed_version ?? "Unknown");
     if (j.switched_at) row("mariadb-lifecycle-summary", "Switched", new Date(j.switched_at).toLocaleString());
@@ -616,7 +636,7 @@ export function initMariaDbUpdate(options: { changeMode(): void }) {
       row("mariadb-lifecycle-summary", "Reminder", `The switch was ${s.days_since_switch} days ago. Putting the old MariaDB back now would lose everything written since then.`);
     }
     $("mariadb-rollback-warning").textContent = j.switched_at
-      ? `This puts MariaDB ${j.from_version} and its data from ${new Date(j.switched_at).toLocaleString()} back. Anything written since then is lost, apart from what's in the dump.`
+      ? `This puts MariaDB ${j.from_version} and its data from ${new Date(j.switched_at).toLocaleString()} back. Anything written since then won't be in the restored server, apart from what's in the dump; it stays in the kept new folder until you finalize.`
       : `This puts MariaDB ${j.from_version} and its original data back.`;
     $("mariadb-finalize-block").hidden = !finished && !undone;
     $("mariadb-rollback-block").hidden = undone;

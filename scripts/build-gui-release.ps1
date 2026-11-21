@@ -23,6 +23,9 @@ if ($root.Path -match '\.claude[\\/]worktrees[\\/]') {
 . (Join-Path $PSScriptRoot "release-guards.ps1")
 $provenance = Get-BuildProvenance $root.Path
 Assert-CleanTree $provenance -AllowDirty:$AllowDirty
+# Before anything is built: a version bump that missed a file would ship a CLI
+# and About view that report the old version (pass 30 L11).
+$null = Assert-VersionsAgree $root.Path
 $target = Join-Path $root "target"
 $env:CARGO_TARGET_DIR = $target
 $hashesFile = Join-Path $root "release-hashes.json"

@@ -696,11 +696,50 @@ pub fn production_datadir_blocker(production_root: &Path) -> Option<String> {
 
 /// Junctions or symlinks in production that the full upgrade's copies refuse.
 pub fn production_link_blocker(production_root: &Path) -> Option<String> {
-    link_blocker(
-        production_root,
-        "the full upgrade doesn't copy",
-        "before upgrading",
-    )
+    root_link_blocker(production_root, "XAMPP folder").or_else(|| {
+        link_blocker(
+            production_root,
+            "the full upgrade doesn't copy",
+            "before upgrading",
+        )
+    })
+}
+
+/// Whether `path` itself is a junction, symbolic link or other reparse
+/// point (not what it points to).
+pub fn is_link(path: &Path) -> bool {
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    if meta.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+    #[cfg(not(windows))]
+    false
+}
+
+/// A production folder (or the folder a rollback copy goes into) that is
+/// itself a link: the free-space check follows it to the target's drive, but
+/// promote renames the link and writes a real folder in its place, so the
+/// sites and databases would silently move to the link's drive, and finalize
+/// would delete only the link (pass 30 L2).
+pub fn root_link_blocker(path: &Path, what: &str) -> Option<String> {
+    is_link(path).then(|| {
+        format!(
+            "the {what} {} is a junction or symbolic link. The full upgrade renames folders, so it would move the \
+             link rather than the install it points to; run it on the real folder ({}) instead",
+            path.display(),
+            crate::safety_io::normalized(path)
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|_| "where the link points".into())
+        )
+    })
 }
 
 /// The same for a file backup: robocopy skips links without counting them
@@ -837,6 +876,32 @@ mod tests {
             .unwrap()
             .contains("E:/mariadb-data"));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Pass 30 L2: a production folder that is itself a junction is refused;
+    /// the real folder it points to is not.
+    #[cfg(windows)]
+    #[test]
+    fn a_production_folder_that_is_itself_a_junction_is_refused() {
+        let real = fake_production("root-junction");
+        let link = real.with_file_name(format!(
+            "{}-link",
+            real.file_name().unwrap().to_string_lossy()
+        ));
+        let made = crate::platform::command("cmd.exe")
+            .args(["/C", "mklink", "/J"])
+            .arg(&link)
+            .arg(&real)
+            .status()
+            .expect("mklink /J");
+        assert!(made.success(), "junction fixture");
+        assert!(is_link(&link) && !is_link(&real));
+        let reason = production_link_blocker(&link).expect("the junction is refused");
+        assert!(reason.contains("junction or symbolic link"), "{reason}");
+        assert_eq!(production_link_blocker(&real), None);
+        // Removing a junction removes only the link.
+        std::fs::remove_dir(&link).unwrap();
+        let _ = std::fs::remove_dir_all(&real);
     }
 
     /// npm/pnpm workspace links: inside htdocs, to another htdocs folder.

@@ -298,7 +298,7 @@ impl CheckReport {
         if option(&["log-error"]).is_none_or(str::is_empty) {
             self.add(
                 Level::Blocker,
-                "my.ini doesn't name an error log. Add log_error = \"mysql_error.log\" under [mysqld] (XAMPP's                  default) and restart MariaDB; the update proves a clean shutdown from that log.",
+                "my.ini doesn't name an error log. Add log_error = \"mysql_error.log\" under [mysqld] (XAMPP's default) and restart MariaDB; the update proves a clean shutdown from that log.",
             );
         }
         // Exact name: XAMPP's own my.ini sets log_bin_trust_function_creators.
@@ -595,7 +595,13 @@ pub fn data_outside_datadir(root: &Path) -> Vec<String> {
 }
 
 pub(crate) fn external_tablespace_blocker(root: &Path) -> Option<String> {
-    let data = root.join("mysql/data");
+    external_tablespace_blocker_in(&root.join("mysql/data"))
+}
+
+/// [`external_tablespace_blocker`] for a data folder given directly, such as
+/// the `data` of a bare MariaDB folder a switch kept as `mysql-failed-*`.
+pub(crate) fn external_tablespace_blocker_in(data: &Path) -> Option<String> {
+    let data = data.to_path_buf();
     if !data.exists() {
         return None;
     }

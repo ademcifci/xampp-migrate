@@ -32,6 +32,47 @@ function Assert-CleanTree($Provenance, [switch]$AllowDirty) {
     }
 }
 
+# Every place that carries the app's version, as "<file>: <version>". The CLI,
+# diagnostics and About view report the root crate's version, the MSI takes
+# tauri.conf.json's and the release file names take package.json's, so a bump
+# that misses one ships builds that disagree about what they are (pass 30 L11).
+function Get-VersionSources([string]$Root) {
+    $read = { param($rel) Get-Content -LiteralPath (Join-Path $Root $rel) -Raw }
+    $sources = [ordered]@{}
+    $sources['package.json'] = ((& $read 'package.json') | ConvertFrom-Json).version
+    # Windows PowerShell's ConvertFrom-Json can't read the lock file's empty
+    # "" key, so these two are matched as text.
+    $lock = & $read 'package-lock.json'
+    $m = [regex]::Match($lock, '(?m)^  "version":\s*"([^"]+)"')
+    $sources['package-lock.json'] = if ($m.Success) { $m.Groups[1].Value } else { $null }
+    $m = [regex]::Match($lock, '"packages":\s*\{\s*"":\s*\{[^{}]*?"version":\s*"([^"]+)"')
+    $sources['package-lock.json (packages."")'] = if ($m.Success) { $m.Groups[1].Value } else { $null }
+    $sources['src-tauri/tauri.conf.json'] = ((& $read 'src-tauri\tauri.conf.json') | ConvertFrom-Json).version
+    foreach ($toml in @('Cargo.toml', 'src-tauri\Cargo.toml')) {
+        $m = [regex]::Match((& $read $toml), '(?ms)^\[package\][^\[]*?^version\s*=\s*"([^"]+)"')
+        $sources[$toml.Replace('\', '/')] = if ($m.Success) { $m.Groups[1].Value } else { $null }
+    }
+    $cargoLock = & $read 'Cargo.lock'
+    foreach ($crate in @('xampp-toolbox', 'xampp-toolbox-gui')) {
+        $m = [regex]::Match($cargoLock, '(?m)^name = "' + [regex]::Escape($crate) + '"\r?\nversion = "([^"]+)"')
+        $sources["Cargo.lock ($crate)"] = if ($m.Success) { $m.Groups[1].Value } else { $null }
+    }
+    $sources
+}
+
+# Refuses a build whose version sources disagree, and returns the one version.
+function Assert-VersionsAgree([string]$Root) {
+    $sources = Get-VersionSources $Root
+    # A version that couldn't be read counts as its own (wrong) value.
+    $distinct = @($sources.Values | ForEach-Object { if ($_) { [string]$_ } else { '<missing>' } } | Sort-Object -Unique)
+    if ($distinct.Count -ne 1 -or $distinct[0] -eq '<missing>') {
+        $list = ($sources.GetEnumerator() | ForEach-Object { "$($_.Key): $($_.Value)" }) -join '; '
+        throw "The version numbers don't agree, so the builds would report different versions: $list. " +
+            "Bump every one of them (run cargo update -p xampp-toolbox -p xampp-toolbox-gui --offline and npm install --package-lock-only for the lock files)."
+    }
+    $distinct[0]
+}
+
 # The MSI must carry the binary this run built and tested (see CLAUDE.md: a
 # published installer once held a different binary from the tested one).
 # Tauri's bundler patches one marker in the copy it bundles, so the build's

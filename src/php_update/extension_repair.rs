@@ -288,6 +288,9 @@ fn guard_live_php(
     let root_lock = crate::safety_io::operation_lock(xampp_root)?;
     let work_lock = crate::safety_io::operation_lock(work_root)?;
     crate::component_swap::ensure_no_other_update(work_root, crate::component_swap::Component::Php)?;
+    // A full-upgrade rollback would silently undo these edits to php.ini,
+    // the extension DLLs and httpd-xampp.conf (pass 30 L5).
+    crate::component_swap::ensure_no_full_upgrade_open_for(work_root, "changing PHP extensions")?;
     require_repairable_php_state(
         crate::php_update::switch::load_journal(work_root)?.map(|j| j.step),
     )?;

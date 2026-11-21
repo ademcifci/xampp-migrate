@@ -2684,7 +2684,7 @@ async function testMariaDbUpdateFlow(browser) {
   check("switch sends the typed folder, auto-rollback and password", switchArgs.typedPath === "D:\\xampp" && switchArgs.autoRollback === true && switchArgs.password === "root-secret");
   check("success focuses the result", (await focusedId(page)) === "mariadb-lifecycle-title" && (await page.textContent("#mariadb-lifecycle-title")).includes("10.11.19 is running"));
   check("all tasks are done", (await page.$$("#mariadb-tasks .task-done")).length === 8);
-  check("rollback warns with the switch time and dumps first by default", (await page.textContent("#mariadb-rollback-warning")).includes("Anything written since then is lost") && await page.isChecked("#mariadb-dump-first"));
+  check("rollback warns with the switch time and dumps first by default", (await page.textContent("#mariadb-rollback-warning")).includes("won't be in the restored server") && await page.isChecked("#mariadb-dump-first"));
   await openComponentTask(page, "#mariadb-rollback-root"); await page.fill("#mariadb-rollback-root", "D:\\xampp");
   // The new server is down: the requested dump can't be made, so the
   // rollback is refused and the page stays on the rollback step.
@@ -2761,6 +2761,16 @@ async function testMariaDbUpdateFlow(browser) {
     (await undone.textContent("#mariadb-lifecycle-text")).includes("mysql-failed-10.11.19-20261031")
       && await undone.isVisible("#mariadb-manage-cleanup") && await undone.isHidden("#mariadb-manage-rollback")
       && await undone.isHidden("#mariadb-versions"));
+  // Pass 30 M4: writes made after the switch are only in the failed folder,
+  // and the page offers the recovery copy that can read it.
+  check("a rolled-back update points to a recovery copy of its failed folder",
+    await undone.isVisible("#mariadb-failed-recovery-start")
+      && (await undone.textContent("#mariadb-failed-recovery-text")).includes("mysql-failed-10.11.19-20261031"));
+  await undone.click("#mariadb-failed-recovery-start");
+  await undone.waitForTimeout(300);
+  check("the recovery copy opens with the failed folder filled in",
+    await undone.isVisible("#recovery-app")
+      && (await undone.inputValue("#recovery-from")) === "D:\\xampp\\mysql-failed-10.11.19-20261031");
   await undone.close();
 
   const unreadable = await browser.newPage({ viewport: { width: 1000, height: 900 } });

@@ -59,6 +59,23 @@ try {
     if (-not $failed) { throw 'A folder with no git commit was accepted as a build source' }
     Write-Host 'Build provenance regression passed: commit recorded, dirty tree refused, -AllowDirty explicit.'
 
+    # Pass 30 L11: every version source must agree before a release build.
+    $versions = Join-Path $fixturePath 'versions'
+    New-Item -ItemType Directory -Path (Join-Path $versions 'src-tauri') -Force | Out-Null
+    $repoRoot = Join-Path $PSScriptRoot '..'
+    foreach ($f in @('package.json', 'package-lock.json', 'Cargo.toml', 'Cargo.lock', 'src-tauri\Cargo.toml', 'src-tauri\tauri.conf.json')) {
+        Copy-Item -LiteralPath (Join-Path $repoRoot $f) -Destination (Join-Path $versions $f)
+    }
+    $current = Assert-VersionsAgree $versions
+    if ($current -notmatch '^\d+\.\d+\.\d+$') { throw "Version sources didn't yield one version: $current" }
+    $rootToml = Join-Path $versions 'Cargo.toml'
+    $text = [System.IO.File]::ReadAllText($rootToml)
+    [System.IO.File]::WriteAllText($rootToml, $text.Replace("version = `"$current`"", 'version = "0.0.1"'))
+    $message = ''
+    try { Assert-VersionsAgree $versions | Out-Null } catch { $message = $_.Exception.Message }
+    if ($message -notlike "*don't agree*Cargo.toml: 0.0.1*") { throw "A missed version bump was not refused: $message" }
+    Write-Host 'Version agreement regression passed: a bump that misses a file is refused.'
+
     # The MSI's app may differ from the build only by Tauri's bundle-type marker.
     $built = Join-Path $fixturePath 'built.exe'
     $bundled = Join-Path $fixturePath 'bundled.exe'

@@ -1653,7 +1653,10 @@ const phpUpdate = initPhpUpdate({
 });
 
 const phpMyAdminUpdate = initPhpMyAdminUpdate({ changeMode() { openParts(); } });
-const mariaDbUpdate = initMariaDbUpdate({ changeMode() { openParts(); } });
+const mariaDbUpdate = initMariaDbUpdate({
+  changeMode() { openParts(); },
+  openRecoveryCopy(from: string) { openRecovery(from); },
+});
 let partsGeneration = 0;
 function openParts() {
   showMode("parts");
@@ -1690,9 +1693,9 @@ const recovery = initRecovery({
   },
 });
 
-function openRecovery() {
+function openRecovery(from?: string) {
   showMode("recovery");
-  recovery.enter().catch((e) => setStatusMessage(String(e), "error"));
+  recovery.enter(from).catch((e) => setStatusMessage(String(e), "error"));
 }
 
 /** Offered only once a rollback is recorded or a copy exists. Quiet on any
@@ -1768,8 +1771,8 @@ function initModes() {
   $("btn-wizard-goto-steps").addEventListener("click", () => showMode("wizardSteps"));
   $("mode-php-note-check").addEventListener("click", openParts);
   void showPhpSecurityNote();
-  $("mode-recovery").addEventListener("click", openRecovery);
-  $("btn-wizard-recovery").addEventListener("click", openRecovery);
+  $("mode-recovery").addEventListener("click", () => openRecovery());
+  $("btn-wizard-recovery").addEventListener("click", () => openRecovery());
   void showRecoveryEntryPoints();
   $("advanced-change-mode").addEventListener("click", () => showMode("choose"));
 }

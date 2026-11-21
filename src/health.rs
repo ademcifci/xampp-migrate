@@ -73,6 +73,14 @@ pub struct HttpProbe {
     /// was recorded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub php_error: Option<bool>,
+    /// For an HTTPS page on this computer: the SHA-256 of the certificate
+    /// it was served with. Probes to this computer don't check certificates
+    /// (local ones are self-signed), so a site that comes back with a
+    /// different certificate, such as XAMPP's stock one after the site's own
+    /// wasn't carried across, still answers 200; comparing this is how the
+    /// health check notices (pass 30 L3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub certificate_sha256: Option<String>,
 }
 
 /// What PHP prints for an error that stops the script, with `html_errors`
@@ -749,6 +757,7 @@ pub fn probe_http(targets: &[HttpProbeTarget]) -> Vec<HttpProbe> {
                     redirect_to: None,
                     redirect_status: None,
                     php_error: None,
+                    certificate_sha256: None,
                 })
                 .collect()
         }
@@ -765,7 +774,8 @@ pub fn probe_http(targets: &[HttpProbeTarget]) -> Vec<HttpProbe> {
                 let mut builder = crate::local_http::client_builder()
                     .redirect(reqwest::redirect::Policy::none())
                     .timeout(HTTP_TIMEOUT)
-                    .danger_accept_invalid_certs(true);
+                    .danger_accept_invalid_certs(true)
+                    .tls_info(true);
                 if let Some((name, addr)) = plan.resolve {
                     builder = builder.resolve(&name, addr);
                 }
@@ -787,6 +797,11 @@ pub fn probe_http(targets: &[HttpProbeTarget]) -> Vec<HttpProbe> {
             match req.send() {
                 Ok(resp) => {
                     let status = Some(resp.status().as_u16());
+                    let certificate_sha256 = resp
+                        .extensions()
+                        .get::<reqwest::tls::TlsInfo>()
+                        .and_then(|info| info.peer_certificate())
+                        .map(crate::hash::sha256_bytes);
                     let target = is_redirect(status)
                         .then(|| {
                             redirect_target(
@@ -841,6 +856,7 @@ pub fn probe_http(targets: &[HttpProbeTarget]) -> Vec<HttpProbe> {
                         redirect_to: target.map(|u| u.to_string()),
                         redirect_status: followed.as_ref().and_then(|r| r.status),
                         php_error: followed.as_ref().map_or(php_error, |r| r.php_error),
+                        certificate_sha256,
                     }
                 }
                 Err(e) => HttpProbe {
@@ -853,6 +869,7 @@ pub fn probe_http(targets: &[HttpProbeTarget]) -> Vec<HttpProbe> {
                     redirect_to: None,
                     redirect_status: None,
                     php_error: None,
+                    certificate_sha256: None,
                 },
             }
         })
@@ -942,7 +959,29 @@ mod bounded_tests {
             redirect_to: redirect_to.map(str::to_owned),
             redirect_status,
             php_error: None,
+            certificate_sha256: None,
         }
+    }
+
+    #[test]
+    fn a_changed_https_certificate_is_a_warning_not_a_regression() {
+        let with_cert = |cert: Option<&str>| HttpProbe {
+            certificate_sha256: cert.map(str::to_owned),
+            ..probe(200, None, None)
+        };
+        let a = "a".repeat(64);
+        let b = "b".repeat(64);
+        let before = [with_cert(Some(&a))];
+        let changed = [with_cert(Some(&b))];
+        assert!(regressions_http_probes(&before, &changed).is_empty());
+        let warnings = certificate_changes(&before, &changed);
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("different HTTPS certificate"), "{warnings:?}");
+        assert!(certificate_changes(&before, &[with_cert(Some(&a.to_uppercase()))]).is_empty());
+        // A baseline from before fingerprints, or a plain HTTP page, has
+        // nothing to compare.
+        assert!(certificate_changes(&[with_cert(None)], &changed).is_empty());
+        assert!(certificate_changes(&before, &[with_cert(None)]).is_empty());
     }
 
     #[test]
@@ -1539,6 +1578,39 @@ pub(crate) fn regressions_http_probes(
     out
 }
 
+/// HTTPS pages on this computer that now answer with a different
+/// certificate than at baseline. A warning, not a regression: the page still
+/// loads for the probe, but browsers may now refuse it, for example when the
+/// site's own certificate wasn't carried across and XAMPP's stock one is
+/// served instead (pass 30 L3). A baseline taken before fingerprints were
+/// recorded has nothing to compare.
+pub fn certificate_changes(baseline: &[HttpProbe], current: &[HttpProbe]) -> Vec<String> {
+    baseline
+        .iter()
+        .filter_map(|before| {
+            let was = before.certificate_sha256.as_deref()?;
+            let key = probe_key(before);
+            let now = current
+                .iter()
+                .find(|p| probe_key(p) == key)?
+                .certificate_sha256
+                .as_deref()?;
+            if was.eq_ignore_ascii_case(now) {
+                return None;
+            }
+            let label = match &before.host_header {
+                Some(h) => format!("{} (Host: {})", before.url, h),
+                None => before.url.clone(),
+            };
+            Some(format!(
+                "{label}: answers with a different HTTPS certificate than before the upgrade, so browsers may \
+                 warn about or refuse it. If the site had its own certificate, carry apache\\conf\\ssl.crt and \
+                 ssl.key across (or set up Local HTTPS again)"
+            ))
+        })
+        .collect()
+}
+
 pub fn regressions_db(baseline: &HealthSnapshot, current: &HealthSnapshot) -> Vec<String> {
     let mut out = Vec::new();
     if baseline.db.responding && !current.db.responding {
@@ -1697,6 +1769,7 @@ mod tests {
                     redirect_to: None,
                     redirect_status: None,
                     php_error: None,
+                    certificate_sha256: None,
                 })
                 .collect(),
             db: DbProbe {

@@ -480,22 +480,55 @@ fn same_path(a: &Path, b: &Path) -> bool {
     }
 }
 
-/// The source must be a stopped XAMPP tree that is neither the live install
-/// nor overlapping the work folder.
+/// The source's MariaDB folder (the one holding `bin` and `data`). A source
+/// is either a XAMPP tree (`<from>\mysql`), such as the install a full-upgrade
+/// rollback moved aside, or a bare MariaDB folder (`<from>` itself), such as
+/// the `mysql-failed-*` folder a MariaDB switch rollback keeps (pass 30 M4).
+fn source_mysql(from: &Path) -> PathBuf {
+    if is_bare_mariadb_folder(from) {
+        from.to_path_buf()
+    } else {
+        from.join("mysql")
+    }
+}
+
+fn is_bare_mariadb_folder(from: &Path) -> bool {
+    !from.join("mysql").join("bin").join("mysqld.exe").is_file()
+        && from.join("bin").join("mysqld.exe").is_file()
+        && from.join("data").is_dir()
+}
+
+/// A folder a MariaDB switch rollback kept beside the live one: a bare
+/// MariaDB folder named `mysql-failed-*` directly inside the live install.
+/// It is no part of the running install, and the recovery copy only reads it
+/// (it must also be stopped), so it may be copied from there.
+fn is_kept_failed_mariadb(from: &Path, production: &Path) -> bool {
+    let named = from
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.to_ascii_lowercase().starts_with("mysql-failed-"));
+    named
+        && is_bare_mariadb_folder(from)
+        && from.parent().is_some_and(|parent| same_path(parent, production))
+}
+
+/// The source must be a stopped XAMPP tree (or kept MariaDB folder) that is
+/// neither the live install nor overlapping the work folder.
 fn check_source(from: &Path, work: &Path, production: Option<&Path>) -> Result<()> {
     check_source_layout(from, work, production)?;
     check_source_stopped(from)?;
     check_source_datadir(&source_ini_text(from)?, from, production)?;
-    check_data_confined(from)
+    check_data_confined(&source_mysql(from))
 }
 
-/// Every table must live inside `<root>\mysql\data`. An `.isl` pointer
+/// Every table must live inside the MariaDB folder's `data`. An `.isl` pointer
 /// (DATA DIRECTORY), a `.sym` database link or a linked folder keeps files
 /// elsewhere; a copy carries only the pointer, so a server started on the
 /// copy would open, and could write to, the original files. Checked before
 /// copying and again before every start of an existing copy.
-fn check_data_confined(xampp_root: &Path) -> Result<()> {
-    let Some(problem) = crate::mariadb_update::inventory::external_tablespace_blocker(xampp_root)
+fn check_data_confined(mysql: &Path) -> Result<()> {
+    let Some(problem) =
+        crate::mariadb_update::inventory::external_tablespace_blocker_in(&mysql.join("data"))
     else {
         return Ok(());
     };
@@ -510,17 +543,18 @@ fn check_data_confined(xampp_root: &Path) -> Result<()> {
 }
 
 fn check_source_layout(from: &Path, work: &Path, production: Option<&Path>) -> Result<()> {
-    let bin = from.join("mysql").join("bin");
-    if !bin.join("mysqld.exe").is_file() || !from.join("mysql").join("data").is_dir() {
+    let mysql = source_mysql(from);
+    if !mysql.join("bin").join("mysqld.exe").is_file() || !mysql.join("data").is_dir() {
         return Err(MigrateError::GateBlocked(format!(
-            "{} doesn't look like a XAMPP folder (no mysql\\bin\\mysqld.exe or mysql\\data)",
+            "{} doesn't look like a XAMPP folder or a MariaDB folder (no mysql\\bin\\mysqld.exe and mysql\\data, \
+             or bin\\mysqld.exe and data)",
             from.display()
         )));
     }
     crate::safety_io::paths_must_not_overlap(from, work).map_err(|e| {
         MigrateError::GateBlocked(format!("the source and the work folder overlap: {e}"))
     })?;
-    if let Some(production) = production {
+    if let Some(production) = production.filter(|p| !is_kept_failed_mariadb(from, p)) {
         crate::safety_io::paths_must_not_overlap(from, production).map_err(|_| {
             MigrateError::GateBlocked(format!(
                 "{} is (or overlaps) the live XAMPP; the recovery copy only reads a moved-aside install",
@@ -570,7 +604,7 @@ fn check_source_stopped(from: &Path) -> Result<()> {
 /// The moved-aside `my.ini`; absent means MariaDB's defaults. One that exists
 /// but can't be read would hide a data folder or format setting.
 fn source_ini_text(from: &Path) -> Result<String> {
-    let path = from.join("mysql").join("bin").join("my.ini");
+    let path = source_mysql(from).join("bin").join("my.ini");
     match std::fs::read(&path) {
         Ok(bytes) => String::from_utf8(bytes).map_err(|_| {
             MigrateError::GateBlocked(format!(
@@ -596,11 +630,12 @@ fn check_source_datadir(ini_text: &str, from: &Path, production: Option<&Path>) 
     else {
         return Ok(());
     };
+    let mysql = source_mysql(from);
     let named = Path::new(&datadir);
     let resolved = if named.is_absolute() {
         named.to_path_buf()
     } else {
-        from.join("mysql").join(named)
+        mysql.join(named)
     };
     let standard = |root: &Path| {
         same_datadir(
@@ -608,13 +643,20 @@ fn check_source_datadir(ini_text: &str, from: &Path, production: Option<&Path>) 
             &root.join("mysql").join("data"),
         )
     };
-    if standard(from) || production.is_some_and(standard) {
+    // A bare MariaDB folder ran as `<install>\mysql` before it was set aside,
+    // so its my.ini names that install's `mysql\data`, which stands for its
+    // own `data` (as the live root does for a moved-aside install).
+    let ran_as = is_bare_mariadb_folder(from).then(|| from.parent()).flatten();
+    if same_datadir(&fwd(&lexically_clean(&resolved)), &mysql.join("data"))
+        || production.is_some_and(standard)
+        || ran_as.is_some_and(standard)
+    {
         return Ok(());
     }
     Err(MigrateError::GateBlocked(format!(
-        "the moved-aside my.ini keeps its data in {datadir}, not {}\\mysql\\data; the recovery copy only copies that \
+        "the moved-aside my.ini keeps its data in {datadir}, not {}; the recovery copy only copies that \
          folder. Recover by hand (docs/OPERATOR.md){}",
-        from.display(),
+        mysql.join("data").display(),
         if production.is_none() { ", or name the live install with --xampp-root if that's where it pointed" } else { "" }
     )))
 }
@@ -637,7 +679,7 @@ fn lexically_clean(path: &Path) -> PathBuf {
 fn copy(from: &Path, work: &Path, port: u16) -> Result<()> {
     let original = source_ini_text(from)?;
     let carried = data_format_options(&original)?;
-    let source_mysql = from.join("mysql");
+    let source_mysql = source_mysql(from);
     let needed = crate::disk::checked_dir_size(&source_mysql).map_err(|e| {
         MigrateError::GateBlocked(format!(
             "{} can't be measured ({e}); nothing was copied",
@@ -678,7 +720,7 @@ fn build_copy(
     carried: &[(&str, String)],
     partial: &Path,
 ) -> Result<()> {
-    let source_mysql = from.join("mysql");
+    let source_mysql = source_mysql(from);
     std::fs::create_dir_all(partial)?;
     crate::jobs::report_progress(&format!(
         "Copying {} into the work folder",
@@ -821,7 +863,7 @@ fn running(work: &Path, port: u16) -> Result<Option<u32>> {
 }
 
 fn launch(work: &Path, port: u16) -> Result<u32> {
-    check_data_confined(&root(work))?;
+    check_data_confined(&root(work).join("mysql"))?;
     check_generated_ini(&std::fs::read_to_string(ini(work))?, &root(work))?;
     crate::ports::assert_ports_free(&[port]).map_err(MigrateError::GateBlocked)?;
     crate::jobs::report_progress(&format!("Starting the recovery copy on 127.0.0.1:{port}"));
@@ -1394,6 +1436,53 @@ mod tests {
             check_source_layout(&from, &from.join("work"), None).is_err(),
             "work inside the source"
         );
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    /// Pass 30 M4: the folder a MariaDB switch rollback keeps beside the live
+    /// one (bin and data at its top) is a source the copy accepts, even
+    /// though it sits inside the live install; nothing else there is.
+    #[test]
+    fn the_failed_mariadb_folder_a_switch_rollback_kept_can_be_copied() {
+        let base = std::env::temp_dir().join(format!(
+            "xampp-recovery-failed-{:016x}",
+            rand::random::<u64>()
+        ));
+        let live = base.join("xampp");
+        let from = live.join("mysql-failed-11.4.5-20261121-120000");
+        let work = base.join("work");
+        std::fs::create_dir_all(from.join("bin")).unwrap();
+        std::fs::create_dir_all(from.join("data/shop")).unwrap();
+        std::fs::create_dir_all(live.join("mysql/bin")).unwrap();
+        std::fs::create_dir_all(live.join("mysql/data")).unwrap();
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::write(from.join("bin/mysqld.exe"), b"").unwrap();
+        std::fs::write(live.join("mysql/bin/mysqld.exe"), b"").unwrap();
+        // It ran as the live install's mysql, so its my.ini names that.
+        let live_data = fwd(&live.join("mysql/data"));
+        std::fs::write(
+            from.join("bin/my.ini"),
+            format!("[mysqld]\ndatadir=\"{live_data}\"\n"),
+        )
+        .unwrap();
+        std::fs::write(from.join("data/shop/orders.ibd"), b"newer rows").unwrap();
+
+        check_source(&from, &work, Some(&live)).unwrap();
+        check_source(&from, &work, None).unwrap();
+        // Other folders inside the live install stay refused.
+        let renamed = live.join("mysql-old");
+        std::fs::create_dir_all(renamed.join("bin")).unwrap();
+        std::fs::create_dir_all(renamed.join("data")).unwrap();
+        std::fs::write(renamed.join("bin/mysqld.exe"), b"").unwrap();
+        assert!(check_source_layout(&renamed, &work, Some(&live)).is_err());
+        assert!(check_source_layout(&live.join("mysql"), &work, Some(&live)).is_err());
+
+        copy(&from, &work, DEFAULT_PORT).unwrap();
+        assert_eq!(
+            std::fs::read(root(&work).join("mysql/data/shop/orders.ibd")).unwrap(),
+            b"newer rows"
+        );
+        check_generated_ini(&std::fs::read_to_string(ini(&work)).unwrap(), &root(&work)).unwrap();
         std::fs::remove_dir_all(base).unwrap();
     }
 

@@ -722,7 +722,18 @@ pub fn run_switch(opts: SwitchOptions) -> Result<SwitchReport> {
         )));
     }
     let data = root.join("mysql").join("data");
-    let data_bytes = crate::disk::dir_size(&data);
+    // A space gate must not count an unreadable file as zero bytes, or the
+    // copy runs out of disk while MariaDB is stopped (pass 30 L7).
+    let measure_data = || {
+        crate::disk::checked_dir_size(&data).map_err(|e| {
+            MigrateError::GateBlocked(format!(
+                "the data folder {} can't be measured ({e}), so it can't be told whether there's room to copy it; \
+                 nothing was stopped",
+                data.display()
+            ))
+        })
+    };
+    let data_bytes = measure_data()?;
     require_copy_space(&root, data_bytes + inventory.total_bytes)?;
 
     // Steps 3-4: incoming copy and backup while MariaDB keeps running.
@@ -750,7 +761,9 @@ pub fn run_switch(opts: SwitchOptions) -> Result<SwitchReport> {
         ensure_backup(&root, &work, opts.root_password, &marker).map_err(cleanup_incoming)?;
     // Again after the backup: with the work folder on the install's drive,
     // the dumps use space the data copy (after the stop) needs.
-    require_copy_space(&root, crate::disk::dir_size(&data)).map_err(cleanup_incoming)?;
+    measure_data()
+        .and_then(|bytes| require_copy_space(&root, bytes))
+        .map_err(cleanup_incoming)?;
     task(3, "Recording website pages before the switch");
     let targets = crate::health::health_targets(&root, &work).map_err(cleanup_incoming)?;
     let baseline_http = crate::health::probe_http(&targets);
@@ -841,8 +854,14 @@ pub fn run_switch(opts: SwitchOptions) -> Result<SwitchReport> {
             crate::platform::command(root.join("mysql").join("bin").join("mariadb-upgrade.exe"));
         let _defaults =
             crate::production_endpoints::configure_client(&mut upgrade, &root, opts.root_password)?;
-        prepare::run_with_timeout(&mut upgrade, prepare::UPGRADE_TIMEOUT)
-            .map_err(|e| MigrateError::GateBlocked(format!("mariadb-upgrade failed: {e}")))?;
+        let upgrade_limit = prepare::live_upgrade_timeout(marker.rehearsal.timings.upgrade_ms);
+        prepare::run_with_timeout(&mut upgrade, upgrade_limit).map_err(|e| {
+            MigrateError::GateBlocked(format!(
+                "mariadb-upgrade failed (allowed {} minutes, from the rehearsal's {} s): {e}",
+                upgrade_limit.as_secs().div_ceil(60),
+                marker.rehearsal.timings.upgrade_ms / 1000
+            ))
+        })?;
         task(7, "Restarting MariaDB after the upgrade");
         control.stop()?;
         let log_from = log_len(&error_log(&root));
@@ -1171,7 +1190,9 @@ fn plan_dump(
 ) -> Result<DumpPlan> {
     if !dump_first {
         return Ok(DumpPlan::Skip(
-            "You rolled back without one, so anything written to the new MariaDB since the switch is lost".into(),
+            "You rolled back without one, so anything written to the new MariaDB since the switch isn't in the restored \
+             server. It stays in the new server's folder (kept as mysql-failed-...) until you finalize; start a recovery \
+             copy of that folder to export it".into(),
         ));
     }
     // Before the swap the server running is still the old one, on the
@@ -1284,15 +1305,21 @@ fn dump_to(root: &Path, password: Option<&str>, selection: &[String], file: &Pat
             "--default-character-set=utf8mb4",
         ])
         .args(selection);
-    dump_command(&mut command, file, prepare::DUMP_TIMEOUT)
+    // No time limit, as for normal backups: a large install's dump can take
+    // longer than any fixed limit, and one that ran out would refuse the
+    // rollback the same way every time (pass 30 L1). Nothing has been rolled
+    // back yet, so Cancel still stops it, and the disk reserve still applies.
+    crate::jobs::dump_command_into(&mut command, crate::recovery_output::Output::new(file)?, None)
 }
 
 /// Stream SQL through the capacity-limited writer, keeping stderr drained and
 /// cancellation/timeout active even when the server stops producing output.
+#[cfg(test)]
 fn dump_command(command: &mut std::process::Command, file: &Path, timeout: Duration) -> Result<()> {
     dump_command_into(command, crate::recovery_output::Output::new(file)?, timeout)
 }
 
+#[cfg(test)]
 fn dump_command_into(
     command: &mut std::process::Command,
     output: crate::recovery_output::Output,
@@ -1602,7 +1629,7 @@ fn probe_new_server(
             })?;
             match baseline_tables {
                 Some(before) if now < before => Err(MigrateError::GateBlocked(format!(
-                    "the running MariaDB holds {now} tables but the old one held {before} when it was stopped; the previous MariaDB was not deleted and rollback is still available.                      If you dropped tables on purpose since the switch, finalize without deleting the old folder and remove it by hand"
+                    "the running MariaDB holds {now} tables but the old one held {before} when it was stopped; the previous MariaDB was not deleted and rollback is still available. If you dropped tables on purpose since the switch, finalize without deleting the old folder and remove it by hand"
                 ))),
                 Some(before) => Ok(format!(
                     "The running MariaDB answered, reported version {version} and holds {now} tables (the old one held {before} when it was stopped)."
@@ -1627,7 +1654,7 @@ fn probe_new_server(
         Err(e) if e.to_string().contains("Access denied") => {
             match crate::services::database_processes_under(root) {
                 Ok(pids) if !pids.is_empty() => Ok(
-                    "A MariaDB running from this install answered on its port, but it needs the root                      password, so its version and your data were not checked."
+                    "A MariaDB running from this install answered on its port, but it needs the root password, so its version and your data were not checked."
                         .to_string(),
                 ),
                 _ => Err(MigrateError::GateBlocked(format!(
@@ -1737,10 +1764,12 @@ fn finalize_checked(
         {
             return Err(MigrateError::GateBlocked(format!(
                 "the new MariaDB ran (or may have) before the rollback, so {} may hold writes made after {} that the restored \
-                 server doesn't have. Export what you need from it first (start it as a recovery copy), then \
+                 server doesn't have. Export what you need from it first: start a recovery copy of that folder (GUI: Start a \
+                 recovery copy of this folder; CLI: recovery-copy start --from \"{}\"), then \
                  finalize again confirming you're discarding them, or finalize without deleting it; nothing was deleted",
                 dir.display(),
-                journal.switched_at.map(|t| t.to_rfc3339()).unwrap_or_else(|| "the swap".into())
+                journal.switched_at.map(|t| t.to_rfc3339()).unwrap_or_else(|| "the swap".into()),
+                dir.display()
             )));
         }
         if delete_old && inside && ours {

@@ -26,7 +26,7 @@ Repackaging the real `release` folder checks the MSI against
 `release-hashes.json` first and refuses one that differs. It then updates the
 setup EXE's hash there and writes a `bootstrapper_repackage` entry (compiler
 version, embedded MSI SHA-256, commit). Commit that file with the new EXE; don't
-edit it by hand. A full build by `scriptsuild-gui-release.ps1` passes `-Fresh`,
+edit it by hand. A full build by `scripts/build-gui-release.ps1` passes `-Fresh`,
 which skips the check because that run just built the MSI.
 
 Silent installation supports Inno Setup's `/VERYSILENT /SUPPRESSMSGBOXES

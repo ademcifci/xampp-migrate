@@ -81,7 +81,7 @@ pub fn check(current: &str) -> Result<UpdateCheck> {
         })?;
     if response.status() == reqwest::StatusCode::NOT_FOUND {
         return Err(MigrateError::Other(
-            "no published XAMPP Toolbox release was found at github.com/ademcifci/xampp-migrate.              Either none is published yet, or the project moved to another repository,              in which case this build's update check needs updating"
+            "no published XAMPP Toolbox release was found at github.com/ademcifci/xampp-migrate. Either none is published yet, or the project moved to another repository, in which case this build's update check needs updating"
                 .into(),
         ));
     }

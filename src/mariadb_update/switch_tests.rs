@@ -297,7 +297,7 @@ fn a_requested_dump_that_cannot_be_made_refuses_the_rollback() {
     }
     // Not asked for: never refused, and still explained.
     match plan_dump(false, Switched, true, false).unwrap() {
-        DumpPlan::Skip(reason) => assert!(reason.contains("lost")),
+        DumpPlan::Skip(reason) => assert!(reason.contains("mysql-failed-") && reason.contains("recovery copy"), "{reason}"),
         DumpPlan::Dump => panic!("dumped without being asked"),
     }
 }

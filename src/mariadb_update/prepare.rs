@@ -313,7 +313,12 @@ pub fn prepare(options: &PrepareOptions) -> Result<PreparedMarker> {
     findings.push(Finding {
         level: Level::Info,
         message: if ready {
-            format!("Ready to switch. The databases would be unavailable for about {estimated_downtime_seconds} seconds.")
+            format!(
+                "Ready to switch. The databases would be unavailable for about {estimated_downtime_seconds} seconds. \
+                 mariadb-upgrade took {} s on the copy, so the switch gives it up to {} minutes before rolling back.",
+                t.upgrade_ms / 1000,
+                live_upgrade_timeout(t.upgrade_ms).as_secs().div_ceil(60)
+            )
         } else {
             "Not ready to switch: resolve the items marked Needs attention and prepare again.".into()
         },
@@ -709,10 +714,17 @@ pub(crate) fn run(command: &mut Command) -> Result<String> {
 
 /// Wall-clock limit for the short clients (SELECT, SET, SHUTDOWN, mysqladmin).
 pub(crate) const CLIENT_TIMEOUT: Duration = Duration::from_secs(120);
-/// Limit for mariadb-upgrade on the live server after the switch.
+/// The least time mariadb-upgrade gets on the live server after the switch.
 pub(crate) const UPGRADE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
-/// Limit for a mysqldump of the whole server.
-pub(crate) const DUMP_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+
+/// The limit for mariadb-upgrade on the live server: at least
+/// [`UPGRADE_TIMEOUT`], and three times what the rehearsal on a full copy of
+/// the same data took. A fixed limit would kill a large install's upgrade
+/// part-way and roll back on every attempt, though the rehearsal had shown
+/// how long it needs (pass 30 M3).
+pub(crate) fn live_upgrade_timeout(rehearsal_upgrade_ms: u64) -> Duration {
+    UPGRADE_TIMEOUT.max(Duration::from_millis(rehearsal_upgrade_ms.saturating_mul(3)))
+}
 
 /// [`run`] with an explicit deadline: the child is killed when it passes and
 /// the call fails, so a hung client can't freeze an uncancellable step.
@@ -1579,6 +1591,21 @@ pub(crate) fn baseline_logins(
 
 #[cfg(test)]
 mod tests {
+    /// Pass 30 M3.
+    #[test]
+    fn the_live_upgrade_limit_grows_with_the_rehearsal() {
+        use super::{live_upgrade_timeout, UPGRADE_TIMEOUT};
+        use std::time::Duration;
+        assert_eq!(live_upgrade_timeout(0), UPGRADE_TIMEOUT);
+        assert_eq!(live_upgrade_timeout(5 * 60 * 1000), UPGRADE_TIMEOUT);
+        // A 40-minute rehearsal gets two hours, not the 30-minute floor.
+        assert_eq!(
+            live_upgrade_timeout(40 * 60 * 1000),
+            Duration::from_secs(120 * 60)
+        );
+        assert_eq!(live_upgrade_timeout(u64::MAX), Duration::from_millis(u64::MAX));
+    }
+
     #[cfg(windows)]
     #[test]
     fn a_hung_client_is_killed_at_the_deadline() {

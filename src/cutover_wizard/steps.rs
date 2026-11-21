@@ -1124,11 +1124,20 @@ fn run_health_check(
     {
         return Err(MigrateError::HealthCheckFailed { http_only, message });
     }
+    // A changed HTTPS certificate isn't a regression (the page still loads),
+    // but browsers may now refuse the site, so it's reported (pass 30 L3).
+    let certificate_changes =
+        crate::health::certificate_changes(&baseline.http, &current.http);
+    let certificate_note = if certificate_changes.is_empty() {
+        String::new()
+    } else {
+        format!(". Warning: {}", certificate_changes.join("; "))
+    };
     Ok(StepRunReport {
         step: WizardStepId::HealthCheck,
         skipped: false,
         summary: format!(
-            "No regressions: {} of {} URL(s) answering without a PHP error, MariaDB {}",
+            "No regressions: {} of {} URL(s) answering without a PHP error, MariaDB {}{certificate_note}",
             current.responding_urls(),
             current.http.len(),
             if current.db.responding {
@@ -2388,10 +2397,17 @@ pub fn rollback_restart_pending(session: &CutoverWizardSession) -> Result<bool> 
 /// production is the old install again. Read from the wizard's own records,
 /// so a rollback run in Advanced mode (or one whose automatic run state was
 /// never saved) is seen by the automatic upgrade too.
+/// Whether the wizard put the old install back after the upgrade attempt that
+/// started at `attempt_started_at`. A rollback of an earlier attempt in the
+/// same session leaves its journal in place, so on its own it says nothing
+/// about a later attempt that stopped production again (pass 30 M1): that
+/// rollback must be dated within this attempt, and no stop may still be
+/// waiting for its restart.
 pub fn production_rolled_back(
     work_root: &std::path::Path,
     production_root: &std::path::Path,
     rollback_root: &std::path::Path,
+    attempt_started_at: chrono::DateTime<chrono::Utc>,
 ) -> bool {
     let Some(session) = super::session::load_session(work_root) else {
         return false;
@@ -2405,11 +2421,19 @@ pub fn production_rolled_back(
     else {
         return false;
     };
+    let this_attempt = journal.session.updated_at >= attempt_started_at
+        || session.history.iter().any(|record| {
+            record.step == WizardStepId::RollbackProduction
+                && matches!(record.outcome, StepOutcome::Completed)
+                && record.at >= attempt_started_at
+        });
     journal.restored
         && journal.session.created_at == session.created_at
+        && this_attempt
         && journal.services_restarted(&session)
         && !session.promote_live_completed
         && !session.rollback_root.exists()
+        && !super::maintenance::pending(&session).unwrap_or(true)
 }
 
 pub fn rolled_back_displaced(work_root: &std::path::Path) -> Option<(PathBuf, PathBuf)> {
@@ -4362,6 +4386,7 @@ mod tests {
                 redirect_to: None,
                 redirect_status: None,
                 php_error: None,
+                certificate_sha256: None,
             }],
             db: crate::health::DbProbe {
                 host: None,

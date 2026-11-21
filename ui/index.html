@@ -268,6 +268,10 @@
             <h3 id="mariadb-lifecycle-title" tabindex="-1">MariaDB update</h3>
             <p id="mariadb-lifecycle-text"></p>
             <dl id="mariadb-lifecycle-summary"></dl>
+            <div id="mariadb-failed-recovery" hidden>
+              <p id="mariadb-failed-recovery-text"></p>
+              <button type="button" id="mariadb-failed-recovery-start" class="secondary">Start a recovery copy of this folder</button>
+            </div>
           </section>
           <div class="component-actions"><button id="mariadb-result-done" type="button">Back to components</button><button id="mariadb-manage-rollback" type="button" class="secondary">Restore previous MariaDB</button><button id="mariadb-manage-cleanup" type="button" class="secondary">Close update / manage retained files</button></div>
           </div>
@@ -490,11 +494,12 @@
           <!-- Before a copy exists -->
           <div id="recovery-source" hidden>
             <div class="field">
-              <label for="recovery-from">Moved-aside XAMPP folder <span class="req">(required)</span></label>
+              <label for="recovery-from">Moved-aside XAMPP or MariaDB folder <span class="req">(required)</span></label>
               <p id="recovery-from-hint" class="field-hint">
                 The folder Rollback production moved the new version to, usually named
                 <code>xampp-displaced-promoted-…</code> next to your XAMPP. Filled in when this work
-                folder recorded the rollback.
+                folder recorded the rollback. After a MariaDB update was undone, it is the kept
+                <code>mysql-failed-…</code> folder inside your XAMPP.
               </p>
               <input id="recovery-from" type="text" spellcheck="false" autocomplete="off" required
                 aria-required="true" aria-describedby="recovery-from-hint recovery-from-error" />

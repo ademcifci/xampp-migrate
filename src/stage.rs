@@ -220,7 +220,7 @@ pub fn run_stage(opts: StageOptions) -> Result<StageReport> {
     let archive_sha256 = sha256_file(&archive).map_err(|e| archive_locked_hint(&archive, e))?;
     if !archive_sha256.eq_ignore_ascii_case(&release.expected_sha256) {
         return Err(MigrateError::Other(format!(
-            "ZIP SHA256 mismatch. Expected {} but got {}. Do not extract. Delete {} and run this again              to download a fresh copy; the same file is reused until you do.",
+            "ZIP SHA256 mismatch. Expected {} but got {}. Do not extract. Delete {} and run this again to download a fresh copy; the same file is reused until you do.",
             release.expected_sha256,
             archive_sha256,
             archive.display()

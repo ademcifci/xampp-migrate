@@ -40,7 +40,7 @@ use crate::error::{MigrateError, Result};
 pub const JOURNAL_FILE: &str = "php-update-journal.json";
 const BACKUP_DIR: &str = "php-update-backup";
 const PREVIOUS_PREFIX: &str = "php-previous-";
-const RENAME_TIMEOUT: Duration = Duration::from_secs(30);
+const RENAME_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 30 });
 const PREPARED_FILE_CHECK: &str = "php8apache2_4.dll";
 /// Website PHP is read from the first few health targets, as in the check.
 const WEBSITE_PROBES: usize = 4;
@@ -815,13 +815,40 @@ fn rollback_journal(
     work_root: &Path,
     control: &dyn ApacheControl,
 ) -> Result<()> {
-    crate::jobs::uncancellable(|| rollback_steps(journal, work_root, control))
+    crate::jobs::uncancellable(|| rollback_steps(journal, work_root, control, false))
+}
+
+/// A rollback the operator asked for, of a PHP that may be working fine.
+/// Unlike the automatic one after a failed switch, it must not trade a
+/// working site for a stopped one: anything that would keep the folders from
+/// being renamed refuses it before Apache is stopped, a first rename that
+/// still fails starts Apache again on the PHP that is still in place, and
+/// every error says whether Apache runs (pass 30 M2).
+fn rollback_journal_manual(
+    journal: &mut SwitchJournal,
+    work_root: &Path,
+    control: &dyn ApacheControl,
+) -> Result<()> {
+    let php = journal.xampp_root.join("php");
+    for dir in [&php, &journal.previous_dir] {
+        if dir.exists() {
+            if let Some(reason) = crate::services::component_program_block_reason(dir, &[]) {
+                return Err(MigrateError::GateBlocked(format!(
+                    "{reason}; nothing was stopped or rolled back"
+                )));
+            }
+        }
+    }
+    crate::jobs::uncancellable(|| rollback_steps(journal, work_root, control, true)).map_err(
+        |e| MigrateError::GateBlocked(format!("{e}. {}", apache_state_phrase(control))),
+    )
 }
 
 fn rollback_steps(
     journal: &mut SwitchJournal,
     work_root: &Path,
     control: &dyn ApacheControl,
+    restart_if_untouched: bool,
 ) -> Result<()> {
     let root = journal.xampp_root.clone();
     let php = root.join("php");
@@ -878,8 +905,19 @@ fn rollback_steps(
         ));
         journal.failed_dir = Some(failed.clone());
         journal.save(work_root)?;
-        crate::component_swap::rename_with_retry(&php, &failed, RENAME_TIMEOUT)
-            .map_err(with_stop)?;
+        if let Err(e) = crate::component_swap::rename_with_retry(&php, &failed, RENAME_TIMEOUT) {
+            // Nothing was moved: the PHP Apache ran on is still in place.
+            // A manual rollback puts the sites back up on it.
+            if restart_if_untouched && stop_error.is_none() && php.join("php.exe").is_file() {
+                crate::jobs::report_progress("Rollback couldn't move PHP; starting Apache again");
+                let restarted = match control.start() {
+                    Ok(()) => "Nothing was rolled back; Apache was started again on the PHP that is still in place".to_string(),
+                    Err(start) => format!("Nothing was rolled back, and starting Apache again failed: {start}"),
+                };
+                return Err(MigrateError::GateBlocked(format!("{e}. {restarted}")));
+            }
+            return Err(with_stop(e));
+        }
     }
     if !php.exists() && journal.previous_dir.exists() {
         crate::component_swap::rename_with_retry(&journal.previous_dir, &php, RENAME_TIMEOUT)
@@ -933,7 +971,7 @@ pub fn rollback(
         )));
     }
     let control = apache_control_confirmed(&root, typed_root, allow_production_writes)?;
-    rollback_journal(&mut journal, work_root, control.as_ref())?;
+    rollback_journal_manual(&mut journal, work_root, control.as_ref())?;
     Ok(journal)
 }
 
@@ -1532,6 +1570,39 @@ mod tests {
         );
     }
 
+    /// Pass 30 M2: a manual rollback whose first rename is blocked by an open
+    /// file leaves the working new PHP in place and starts Apache again,
+    /// instead of leaving the sites down.
+    #[cfg(windows)]
+    #[test]
+    fn a_manual_rollback_that_cant_move_php_starts_apache_again() {
+        let f = RecoveryFixture::new();
+        let mut j = f.journal(SwitchStep::Switched);
+        f.swap_without_recording(&j);
+        // Something still has a file inside the new php folder open.
+        let held = std::fs::File::open(f.root.join("php/php.exe")).unwrap();
+        let control = FakeApache::default();
+        let error = rollback_journal_manual(&mut j, &f.work, &control)
+            .unwrap_err()
+            .to_string();
+        drop(held);
+        assert!(error.contains("Apache was started again"), "{error}");
+        assert!(error.contains("fixture Apache is running"), "{error}");
+        assert_eq!(control.starts.get(), 1);
+        assert_eq!(
+            std::fs::read_to_string(f.root.join("php/php.exe")).unwrap(),
+            "new PHP",
+            "the PHP Apache ran on stays in place"
+        );
+        assert!(j.previous_dir.join("php.exe").is_file());
+        // With the handle closed, the same rollback goes through.
+        rollback_journal_manual(&mut j, &f.work, &control).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(f.root.join("php/php.exe")).unwrap(),
+            "old PHP"
+        );
+    }
+
     #[test]
     fn rollback_refuses_before_stopping_when_an_edited_config_cant_be_reconciled() {
         let f = RecoveryFixture::new();
@@ -1813,6 +1884,7 @@ mod tests {
             redirect_to: None,
             redirect_status: None,
             php_error: None,
+            certificate_sha256: None,
         }
     }
 

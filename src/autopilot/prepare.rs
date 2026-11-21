@@ -180,6 +180,17 @@ pub fn validate_inputs(inputs: &AutopilotInputs) -> Result<()> {
             inputs.rollback_root.display()
         ));
     }
+    // Promote renames these; a link would be moved instead of the install,
+    // and the new install written to another drive (pass 30 L2).
+    if let Some(problem) = crate::cutover::root_link_blocker(&inputs.production_root, "XAMPP folder")
+        .or_else(|| {
+            inputs.rollback_root.parent().and_then(|parent| {
+                crate::cutover::root_link_blocker(parent, "folder the rollback copy goes in")
+            })
+        })
+    {
+        return block(problem);
+    }
     if crate::safety_io::path_is_strictly_nested(&inputs.work_root, &inputs.production_root)
         .map_err(|e| MigrateError::GateBlocked(e.to_string()))?
     {

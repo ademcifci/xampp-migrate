@@ -426,3 +426,47 @@ These came up in review, but I couldn't confirm them, or they look intentional:
 2. **Before the first public release:** M1 and M2, then M4 and L1 together (both are about recovering newer MariaDB writes), then M3.
 3. **Then the rest:** L2, L5 to L9 and L11, in any order.
 4. **Finally:** bump the version and build through `scripts\build-gui-release.ps1` as usual.
+
+## Remediation (2.0.30)
+
+All 17 findings have a fix. Where the code can be tested, each also has a regression test. They ship in **2.0.30**, together with the pass-29 fixes, and still need VM qualification.
+
+| ID | Fix | Test |
+| --- | --- | --- |
+| M1 | `production_rolled_back` now takes the run's `started_at`. It counts a rollback only if it is dated within this attempt (by the journal's session snapshot, or by a `RollbackProduction` record), and only if no stop is still waiting for its restart (`maintenance::pending`). ([steps.rs](../src/cutover_wizard/steps.rs), [run.rs](../src/autopilot/run.rs)) | `an_earlier_rollback_does_not_hide_a_later_attempt_that_left_production_stopped`. It fails without the fix. |
+| M2 | A manual PHP rollback (`rollback_journal_manual`) first checks `component_program_block_reason` on `php` and on the kept folder, and refuses with "nothing was stopped". If the first rename still fails while the PHP is intact, it starts Apache again on that PHP. Every error now carries `apache_state_phrase`. The automatic rollback is unchanged. ([php_update/switch.rs](../src/php_update/switch.rs)) | `a_manual_rollback_that_cant_move_php_starts_apache_again` (Windows: an open handle blocks the rename). The test build's rename wait is now 1 s. |
+| M3 | The live `mariadb-upgrade` limit is `max(30 min, 3 × rehearsal upgrade time)` (`live_upgrade_timeout`). The readiness text and the failure message both state the limit. ([prepare.rs](../src/mariadb_update/prepare.rs), [switch.rs](../src/mariadb_update/switch.rs)) | `the_live_upgrade_limit_grows_with_the_rehearsal` |
+| M4 | The recovery copy accepts a bare MariaDB folder (`bin` and `data` at the top). It also accepts a `mysql-failed-*` folder directly inside the live install. Any other folder that overlaps the live install is still refused, and the source must still be stopped. The MariaDB result page offers **Start a recovery copy of this folder**, which opens the recovery screen with that folder filled in. The finalize refusal names both the GUI and the CLI route. OPERATOR.md is updated. ([recovery_copy.rs](../src/recovery_copy.rs), [inventory.rs](../src/mariadb_update/inventory.rs), [mariadb-update.ts](../ui/src/mariadb-update.ts), [recovery-copy.ts](../ui/src/recovery-copy.ts)) | `the_failed_mariadb_folder_a_switch_rollback_kept_can_be_copied`, plus two UI smoke checks (the button, and the field filled in). |
+| L1 | The dump before a MariaDB rollback has no time limit, as normal backups don't. Cancel and the disk reserve still apply, and nothing is rolled back before the dump finishes. `DUMP_TIMEOUT` is removed. The no-dump message now says the writes stay in the `mysql-failed-*` folder and points to the recovery copy. The UI rollback warning says the same. | Existing dump tests still pass (they pass their own timeouts). `plan_dump` asserts the new wording. |
+| L2 | `root_link_blocker` refuses a production folder that is itself a junction or symbolic link. It runs in `production_link_blocker` (preflight, cutover, wizard) and, together with the rollback folder's parent, in `validate_inputs`. ([cutover.rs](../src/cutover.rs), [autopilot/prepare.rs](../src/autopilot/prepare.rs)) | `a_production_folder_that_is_itself_a_junction_is_refused` (Windows, `mklink /J`) |
+| L3 | HTTPS probes to this computer record the leaf certificate's SHA-256 (`tls_info`, new `certificate_sha256` field). After a full upgrade, a changed certificate is reported as a warning in the health-check summary. It isn't a regression. ([health.rs](../src/health.rs), [steps.rs](../src/cutover_wizard/steps.rs)) | `a_changed_https_certificate_is_a_warning_not_a_regression` |
+| L4 | A pin downloads to `<zip>.pin-candidate`. The candidate replaces the cached ZIP only after the pin is approved and recorded. A preview fills an empty slot but never replaces an existing file. A refusal deletes the candidate. ([release_discovery.rs](../src/release_discovery.rs)) | Not unit-testable without the network. Covered by the existing pin-gate tests. |
+| L5 | `guard_live_php` calls `ensure_no_full_upgrade_open_for(work_root, "changing PHP extensions")`. ([extension_repair.rs](../src/php_update/extension_repair.rs)) | One-line call to the helper Local HTTPS and the component switches already use. No new test. |
+| L6 | The sites config, including `httpd -S`, is built before the hosts file is read. The hosts file is read again and rebuilt immediately before it is written. ([local_sites/mod.rs](../src/local_sites/mod.rs)) | Existing local-domain tests and UI smoke pass. |
+| L7 | The MariaDB switch's two space gates use `checked_dir_size` and refuse before the stop if the data folder can't be measured. ([switch.rs](../src/mariadb_update/switch.rs)) | Existing switch tests pass. |
+| L8 | `require_desktop_account` uses `output_with_timeout(PROBE_TIMEOUT)`. A timeout gives the existing "nothing was changed" refusal. ([elevation.rs](../src/elevation.rs)) | Existing tests pass. |
+| L9 | CLI `stage` falls back to `discover::auto_detect_root()` for the overlap check when `--xampp-root` is absent. ([main.rs](../src/main.rs)) | No new test (CLI wiring). |
+| L10 | A re-wrap refuses a dirty tree, apart from `release-hashes.json` itself. It works out the record from the compiled file before copying it into `release\`, then checks the copy's hash. ([build-inno-setup.ps1](../installer/build-inno-setup.ps1)) | The packaging regression passes. The re-wrap path needs the real `release\` folder and an Inno compiler, so it was not run. |
+| L11 | `Assert-VersionsAgree` (in `release-guards.ps1`) compares `package.json`, `package-lock.json` (both entries), `tauri.conf.json`, both `Cargo.toml` files and both `Cargo.lock` entries. `build-gui-release.ps1` runs it before building. | A new case in `tests\packaging_regression.ps1` (a missed bump is refused). |
+| L12 | The seven messages are fixed. | `tests/message_spacing.rs` scans the non-test source for the pattern. It caught a planted example, and ignored an intended `\n` indent. |
+| L13 | The backspace byte is gone, and the path reads `scripts/build-gui-release.ps1`, matching the rest of the README. | — |
+
+One possible cause of L12 and L13, for whoever edits these files next: when a shell heredoc is passed through some agent tool runners, the runner collapses `\` escapes. That turned `\` + newline continuations into space runs, and `\b` into a backspace. Edit strings that contain backslashes with an editor, not with shell-quoted scripts.
+
+### Verification
+
+| Check | Result |
+| --- | --- |
+| `scripts\check.ps1 -IncludeUiSmoke` (from `D:\...`) | **All checks passed**, including 1,162 Rust tests passed and 0 failed, and the UI smoke test. |
+| `cargo clippy --workspace --all-targets --offline -- -D warnings` | Passed. |
+| `tests\packaging_regression.ps1` | Passed, including the new version-agreement case. |
+
+`cargo fmt --check` still reports differences in files these fixes didn't touch, so formatting isn't enforced and nothing was reformatted.
+
+### What the fixes do not cover
+
+- **M1:** a crash in the middle of a rollback, before its journal records `restored`, is unchanged. It was never relabelled.
+- **M2:** the pre-check sees programs *running from* `php`. It doesn't see handles held by programs elsewhere, such as an editor or a terminal's current folder. For those, the new restart path keeps the site up.
+- **M3:** a rehearsal on hardware much slower or faster than the live run's still sets the limit. The 3× factor is a margin, not a guarantee.
+- **L3:** a certificate change is a warning, not a blocker. A baseline taken before this change has no fingerprints, so nothing is compared until a new baseline is captured.
+- **L6:** a write by another program during the short time between the second read and the write is still possible. That window is now milliseconds, not seconds.

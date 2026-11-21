@@ -1114,7 +1114,13 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                 skip_backup_check,
                 allow_partial_backup,
                 force,
-                production_root: cli.xampp_root.clone(),
+                // Without --xampp-root, the detected install still counts:
+                // a work folder inside it would get a vendor tree extracted
+                // into the live install (pass 30 L9).
+                production_root: cli
+                    .xampp_root
+                    .clone()
+                    .or_else(|| xampp_toolbox::discover::auto_detect_root().ok()),
             })?;
             println!("Staged XAMPP at: {}", report.xampp_root.display());
             println!("Archive SHA256: {}", report.archive_sha256);

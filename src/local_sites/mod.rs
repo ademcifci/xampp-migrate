@@ -1070,33 +1070,43 @@ fn write_and_restart(
     let httpd_conf = conf_file(root, "httpd.conf");
     let sites_conf = conf_file(root, conf::SITES_CONF);
     let result = (|| -> Result<()> {
-        // Before anything is written, so a damaged hosts file changes nothing.
-        let (hosts_text, hosts_encoding) = hosts::read_hosts(hosts_file)?;
-        let domains: Vec<String> = sites.iter().map(|s| s.domain.clone()).collect();
-        let legacy: Vec<String> = sites_for(work_root, root)
-            .iter()
-            .map(|s| s.domain.clone())
-            .collect();
-        let new_hosts = hosts::with_owned_domains(&hosts_text, root, &domains, &legacy)?;
-        let httpd_text = std::fs::read_to_string(&httpd_conf)?;
-        if sites.is_empty() {
-            match std::fs::remove_file(&sites_conf) {
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                result => result?,
-            }
+        // The slow part first: `httpd -S` runs as its own process. Nothing
+        // slow may sit between reading the hosts file and writing it back,
+        // or an edit another program (Docker Desktop, a VPN client) makes
+        // in between is overwritten (pass 30 L6).
+        let sites_text = if sites.is_empty() {
+            None
         } else {
             let vhosts_text =
                 local_https::read_conf(root, "extra/httpd-vhosts.conf")?.unwrap_or_default();
             let default = !other_vhost_on(root, &vhosts_text, ports.http);
             let (crt, key) = local_https::certificate_files(root);
             let cert = conf::CertFiles { crt, key };
-            let text = conf::sites_conf(sites, &ports, Some(&cert), &root.join("htdocs"), default)?;
-            crate::safety_io::atomic_write(&sites_conf, text.as_bytes())?;
+            Some(conf::sites_conf(sites, &ports, Some(&cert), &root.join("htdocs"), default)?)
+        };
+        // Before anything is written, so a damaged hosts file changes nothing.
+        let domains: Vec<String> = sites.iter().map(|s| s.domain.clone()).collect();
+        let legacy: Vec<String> = sites_for(work_root, root)
+            .iter()
+            .map(|s| s.domain.clone())
+            .collect();
+        let (hosts_text, _) = hosts::read_hosts(hosts_file)?;
+        hosts::with_owned_domains(&hosts_text, root, &domains, &legacy)?;
+        let httpd_text = std::fs::read_to_string(&httpd_conf)?;
+        match &sites_text {
+            None => match std::fs::remove_file(&sites_conf) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                result => result?,
+            },
+            Some(text) => crate::safety_io::atomic_write(&sites_conf, text.as_bytes())?,
         }
         crate::safety_io::atomic_write(
             &httpd_conf,
             conf::with_include(&httpd_text, !sites.is_empty()).as_bytes(),
         )?;
+        // Read again and rebuilt from what is there now, right before writing.
+        let (hosts_text, hosts_encoding) = hosts::read_hosts(hosts_file)?;
+        let new_hosts = hosts::with_owned_domains(&hosts_text, root, &domains, &legacy)?;
         hosts::write_hosts(hosts_file, &new_hosts, hosts_encoding)?;
 
         crate::jobs::report_progress("Checking Apache's configuration");

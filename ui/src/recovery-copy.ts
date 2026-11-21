@@ -35,7 +35,8 @@ export type RecoveryHost = {
 };
 
 export type Recovery = {
-  enter(): Promise<void>;
+  /** `from`: a folder to copy, filled in for the operator (they still start it). */
+  enter(from?: string): Promise<void>;
   /** For each job-progress event; ignored unless a recovery job is running. */
   onProgress(message: string): void;
 };
@@ -241,7 +242,7 @@ export function initRecovery(host: RecoveryHost): Recovery {
     const needsSource = !overview?.copy;
     const from = field("recovery-from").value.trim();
     if (needsSource && !from) {
-      setFieldError("recovery-from", "Enter the moved-aside XAMPP folder.");
+      setFieldError("recovery-from", "Enter the moved-aside XAMPP or MariaDB folder.");
       field("recovery-from").focus();
       return;
     }
@@ -333,8 +334,9 @@ export function initRecovery(host: RecoveryHost): Recovery {
     if (!asked && busy) button("recovery-cancel").disabled = false;
   });
 
-  async function enter() {
+  async function enter(from?: string) {
     clearErrors();
+    if (from) field("recovery-from").value = from;
     document.title = `Get data back after a rollback — ${APP_TITLE}`;
     ($("recovery-title") as HTMLHeadingElement).focus();
     $("recovery-status").textContent = "Checking for a rollback and a recovery copy…";

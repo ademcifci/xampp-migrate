@@ -562,7 +562,7 @@ pub fn recover_with(
             save_run(&mut run)?;
         }
         return Err(MigrateError::GateBlocked(
-            "this upgrade was already accepted, so the old XAMPP can't be put back: that would undo              every change made since. The new XAMPP is the live one. Run Finalize again to finish              (it retries moving the old install aside), or restore what you need from a backup."
+            "this upgrade was already accepted, so the old XAMPP can't be put back: that would undo every change made since. The new XAMPP is the live one. Run Finalize again to finish (it retries moving the old install aside), or restore what you need from a backup."
                 .into(),
         ));
     }
@@ -2114,6 +2114,45 @@ mod tests {
             recover_with(&f.work(), f.auth.clone(), &exec).unwrap(),
             RecoverOutcome::Restarted
         );
+        assert_eq!(f.cutover().state, CutoverState::Failed);
+    }
+
+    /// Pass 30 M1: an earlier attempt's rollback journal stays for the rest of
+    /// the session. A second attempt that stopped production and then couldn't
+    /// restart it must not be relabelled "rolled back and running" because of
+    /// it: it stays Interrupted, and Recover starts the services again.
+    #[test]
+    fn an_earlier_rollback_does_not_hide_a_later_attempt_that_left_production_stopped() {
+        let f = fixture("second-attempt-stopped");
+        let exec = FakeExecutor::default();
+        exec.promote_renames.set(true);
+        exec.health_failure.set(Some(true));
+        start_cutover_with(&f.work(), Some(f.auth.clone()), None, false, true, &exec).unwrap_err();
+        record_wizard_rollback(&f);
+        exec.renamed.set(false);
+        assert_eq!(f.cutover().state, CutoverState::RolledBack);
+
+        // Attempt 2 starts later, stops production, fails before the rename,
+        // and the restart fails too.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        exec.promote_renames.set(false);
+        exec.health_failure.set(None);
+        exec.fail_at.set(Some(WizardStepId::ColdDbSnapshot));
+        exec.fail_restart.set(true);
+        let restarts = exec.restarts.get();
+        start_cutover_with(&f.work(), Some(f.auth.clone()), None, true, true, &exec).unwrap_err();
+        assert_eq!(
+            f.cutover().state,
+            CutoverState::Interrupted,
+            "attempt 1's rollback says nothing about attempt 2"
+        );
+
+        exec.fail_restart.set(false);
+        assert_eq!(
+            recover_with(&f.work(), f.auth.clone(), &exec).unwrap(),
+            RecoverOutcome::Restarted
+        );
+        assert!(exec.restarts.get() > restarts + 1, "Recover started the services");
         assert_eq!(f.cutover().state, CutoverState::Failed);
     }
 

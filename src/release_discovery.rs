@@ -199,7 +199,7 @@ fn check_repin(
     match existing_sha256 {
         Some(old) if !old.eq_ignore_ascii_case(new_sha256) && !independent => {
             Err(MigrateError::GateBlocked(format!(
-                "XAMPP {version} is already pinned with SHA-256 {old}, but this download is {new_sha256}.                  Not replacing the existing pin. If the file really changed, check the new hash against                  a source you trust and run the pin again with --expected-sha256 (GUI: Expected SHA-256)                  set to it."
+                "XAMPP {version} is already pinned with SHA-256 {old}, but this download is {new_sha256}. Not replacing the existing pin. If the file really changed, check the new hash against a source you trust and run the pin again with --expected-sha256 (GUI: Expected SHA-256) set to it."
             )))
         }
         _ => Ok(()),
@@ -242,14 +242,86 @@ pub fn pin_version_expecting(
     let archive_path = work_root.join(&found.zip_name);
     // Pinning makes this file the trusted one: always a fresh download,
     // never a file that was already in the work folder (stale, or put there).
-    match std::fs::remove_file(&archive_path) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        result => result?,
+    // The download goes to a candidate beside it, and replaces the cached
+    // archive only once every gate has passed: a refused re-pin or a preview
+    // must not swap a verified cached ZIP for the bytes it refused (pass 30 L4).
+    let candidate_path = pin_candidate_path(&archive_path);
+    remove_if_present(&candidate_path)?;
+    let outcome = check_and_pin(
+        work_root,
+        &found,
+        &candidate_path,
+        approve,
+        allow_without_feed_md5,
+        expected_sha256,
+    );
+    let place = match &outcome {
+        // Approved and recorded: the candidate is now the trusted file.
+        Ok(c) if c.pinned => true,
+        // A preview fills an empty slot (as before), but never replaces a
+        // file already there.
+        Ok(_) => !archive_path.exists(),
+        Err(_) => false,
+    };
+    if place {
+        crate::component_swap::rename_with_retry(
+            &candidate_path,
+            &archive_path,
+            crate::component_swap::JOURNAL_CLOSE_TIMEOUT,
+        )?;
+    } else {
+        let _ = remove_if_present(&candidate_path);
     }
-    crate::jobs::download_file(&found.download_url, &archive_path)?;
+    let checked = outcome?;
+    Ok(PinReport {
+        version: found.version,
+        archive_path,
+        archive_bytes: checked.archive_bytes,
+        sha256: checked.sha256,
+        sourceforge_md5_matched: checked.sourceforge_md5_matched,
+        sha256_verified_independently: checked.independent,
+        pinned: checked.pinned,
+        trust_note: checked.trust_note,
+    })
+}
 
-    let header = crate::stage::read_header(&archive_path, 8)
-        .map_err(|e| crate::stage::archive_locked_hint(&archive_path, e))?;
+/// Where a pin downloads before it is trusted.
+fn pin_candidate_path(archive_path: &Path) -> std::path::PathBuf {
+    let mut name = archive_path.as_os_str().to_owned();
+    name.push(".pin-candidate");
+    std::path::PathBuf::from(name)
+}
+
+fn remove_if_present(path: &Path) -> Result<()> {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        result => Ok(result?),
+    }
+}
+
+struct PinChecked {
+    archive_bytes: u64,
+    sha256: String,
+    sourceforge_md5_matched: bool,
+    independent: bool,
+    pinned: bool,
+    trust_note: String,
+}
+
+/// Downloads to `archive_path` (the candidate), runs every gate and, when
+/// approved, records the pin.
+fn check_and_pin(
+    work_root: &Path,
+    found: &DiscoveredRelease,
+    archive_path: &Path,
+    approve: bool,
+    allow_without_feed_md5: bool,
+    expected_sha256: Option<&str>,
+) -> Result<PinChecked> {
+    crate::jobs::download_file(&found.download_url, archive_path)?;
+
+    let header = crate::stage::read_header(archive_path, 8)
+        .map_err(|e| crate::stage::archive_locked_hint(archive_path, e))?;
     if !release::is_zip_magic(&header) {
         return Err(MigrateError::Other(format!(
             "downloaded file is not a ZIP archive: {}",
@@ -257,14 +329,14 @@ pub fn pin_version_expecting(
         )));
     }
 
-    let archive_bytes = std::fs::metadata(&archive_path)?.len();
-    let sha256 = sha256_file(&archive_path)
-        .map_err(|e| crate::stage::archive_locked_hint(&archive_path, e))?;
+    let archive_bytes = std::fs::metadata(archive_path)?.len();
+    let sha256 = sha256_file(archive_path)
+        .map_err(|e| crate::stage::archive_locked_hint(archive_path, e))?;
 
     let sourceforge_md5_matched = match &found.sourceforge_md5 {
         Some(expected_md5) => {
-            let actual_md5 = md5_file(&archive_path)
-                .map_err(|e| crate::stage::archive_locked_hint(&archive_path, e))?;
+            let actual_md5 = md5_file(archive_path)
+                .map_err(|e| crate::stage::archive_locked_hint(archive_path, e))?;
             if !actual_md5.eq_ignore_ascii_case(expected_md5) {
                 return Err(MigrateError::Other(format!(
                     "downloaded file's MD5 ({actual_md5}) does not match the MD5 the release feed published ({expected_md5}) for {}; refusing to pin",
@@ -323,13 +395,11 @@ pub fn pin_version_expecting(
         false
     };
 
-    Ok(PinReport {
-        version: found.version,
-        archive_path,
+    Ok(PinChecked {
         archive_bytes,
         sha256,
         sourceforge_md5_matched,
-        sha256_verified_independently: independent,
+        independent,
         pinned,
         trust_note,
     })
