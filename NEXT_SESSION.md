@@ -1,6 +1,57 @@
 # Pick-up notes
 
-## 2.0.33 built and verified (current)
+## 2.0.34 built and verified (current)
+
+Source commit: `c23d5e2716485e84c2b73efe871ff2f680dfb2c9` (clean). It contains
+the fixes from [pass 34](docs/PRODUCTION-READINESS-AUDIT-2026-11-21-pass34.md):
+
+- **L1:** a test port that Windows has reserved for Hyper-V, WSL or Docker is now
+  named as reserved, with its range and the `winnat` restart advice. Before, it
+  was reported as "in use by another program".
+- **L2:** the cold copy, promote and rollback process gates now see
+  `mariadbd.exe` as well as `mysqld.exe`.
+
+Pass 34 L3 (no rule-based accessibility scan in the UI smoke) was left as it
+is, by the owner's decision.
+
+Built with `scripts/build-gui-release.ps1`, without `-SkipTests` or
+`-AllowDirty`, using the repo's `target` directory, from `D:\`.
+`release-hashes.json` records:
+
+- version 2.0.34
+- commit `c23d5e2`
+- `dirty: false`
+- `msi_payload_matches_exe: true`
+- the embedded MSI SHA-256 `FDD26279…1A62`
+
+All five hashes were recomputed and match. The portable GUI and CLI match
+`target/release` byte for byte, and the CLI reports `xampp-toolbox 2.0.34`.
+`release/` holds exactly the five files below. The build script moved the 2.0.33
+files to `release archive/superseded-2.0.34-20261121-214604/`. Build log:
+`.local-work/release-2.0.34/build.log`. Nothing was pushed, published or
+installed.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| `xampp-toolbox-gui-2.0.34.exe` | `EAFF3E00804E743D956580ED1158C56B840DAFB4DC332F1B0F14AB8AB0AB17D8` |
+| `XAMPP Toolbox_2.0.34_x64_en-US.msi` | `FDD26279289BA5BDB349B7CF5C83EF75059A41035A0CE2ACF6BB3E735CCA1A62` |
+| `xampp-toolbox-2.0.34.exe` | `8CC4AF4D512BB3C1209FB573F20A6B7D1E56D78A02C34F2B9F04493A6B6A9AD6` |
+| `XAMPP-Toolbox-2.0.34-x64-setup.exe` | `4188B4ACF752DA05D9543BC385BC80FC250F631B633A3AE37C7CB25E699BF3E6` |
+| `THIRD-PARTY-NOTICES.txt` | `B6901CE27A328E93EC65928C108EF56E05E7EFDCE050392A31CB0B412CBE2648` |
+
+Gate results from the release build:
+
+- clippy clean
+- 1,172 Rust tests passed, 0 failed, 22 ignored
+- all UI smoke checks passed
+- build provenance, version agreement, MSI payload, Inno and packaging regressions passed
+- npm audit: 0 vulnerabilities
+- cargo audit: the same 7 allowed warnings
+
+Still open before publishing: the VM qualification in
+[PRODUCTION-LAUNCH-GATE.md](docs/PRODUCTION-LAUNCH-GATE.md), MSI first.
+
+## 2.0.33 built and verified (history; superseded by 2.0.34)
 
 Source commit: `8356184fae9f3d3ad331a7bc7e8d9e4412ea3dbe` (clean). Contains
 the fixes from [pass 31](docs/PRODUCTION-READINESS-AUDIT-2026-11-21-pass31.md)
