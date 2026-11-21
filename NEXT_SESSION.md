@@ -1,21 +1,40 @@
 # Pick-up notes
 
-## Pass 20 remediated (2.0.20)
+## Pass 20 remediated and built (2.0.20)
 
 [Pass 20](docs/PRODUCTION-READINESS-AUDIT-2026-11-21-pass20.md#remediation-in-2020)
 is the current audit. M1, M2 and L1 are fixed, with regression tests for
 nested/descendant junction routes, scan failures, hung/cancelled probes and
 listener enumeration errors. Manifests and lockfiles are **2.0.20**.
 
-Targeted regressions and the disposable vendor Apache authorization test
-passed. Clippy passed for the workspace and all targets with warnings denied.
-The complete test/build gate will run again in the release script.
+**Source commit:** `9b914701b41e58bbb81073a95bcd0228911e0eb4` on main.
+Built with `scripts\build-gui-release.ps1`, without skipping tests, from a
+clean tree and the repository's `target` folder. The full release gate passed:
+**1,119 Rust tests, zero failures, 20 opt-in tests ignored**, clippy with
+warnings denied, UI typecheck/build, every UI smoke check, packaging
+regressions, current notices, and dependency audits (zero vulnerabilities;
+the same seven allowed Rust advisory warnings remain). The expanded
+disposable vendor Apache authorization test also passed explicitly.
 
-Release build is pending: commit the source, then use
-`scripts\build-gui-release.ps1` with its complete test gate. Record the final
-artifact verification here after it completes. The older sections below
-describe previous releases. No remote push or publication is authorized by
-this local fix/commit/build request.
+`release-hashes.json` records source `9b91470`, `dirty: false` and
+`msi_payload_matches_exe: true`. All five artifact hashes and sizes were
+independently recomputed after the build. The shipped GUI and CLI match
+`target\release`; the shipped notices match the source file. The CLI reports
+`xampp-toolbox 2.0.20`. `release\` contains exactly those five recorded files.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| `xampp-toolbox-gui-2.0.20.exe` | `F013EB75CEC63F72B92BBA81F4F7D491AD9B4EB0298EA7E323EA1C7A6A907DE5` |
+| `XAMPP Toolbox_2.0.20_x64_en-US.msi` | `E2CCBF517CF3F657E4F97B75F5742D5FADBC23DDAD6D0F335378873CF5D0EDA4` |
+| `xampp-toolbox-2.0.20.exe` | `A531BB11E3D11D0FE35B8E1098B1C293269E34040F2B4C6AB89677533C1B8499` |
+| `XAMPP-Toolbox-2.0.20-x64-setup.exe` | `B9103F068A3B807A2529CAC511BC78103EFD03CFE4D0348F634BFD1CE8B39ED8` |
+| `THIRD-PARTY-NOTICES.txt` | `B6901CE27A328E93EC65928C108EF56E05E7EFDCE050392A31CB0B412CBE2648` |
+
+Logs are in sibling `xampp-migrate-scratch/pass20-release-2.0.20.log`,
+`pass20-full-tests.log`, and `pass20-apache.log`. The old release is preserved
+in sibling `xampp-migrate-scratch/release-2.0.19-preserved/`.
+The older sections below describe previous releases. This was a local
+fix/commit/build; no remote push or publication was performed.
 
 ## Pass 19 remediated and built (2.0.19)
 

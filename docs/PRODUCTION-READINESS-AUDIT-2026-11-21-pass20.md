@@ -25,7 +25,13 @@ Regression coverage includes nested/descendant/mixed-case junctions, a cycle,
 scan limits, hung PHP and Apache helpers, cancellation and a subsequent job,
 and successful-empty versus failed listener queries. The disposable Apache
 test also exercises the previously exposed routes and an unrelated public
-route. Current build verification is recorded in [NEXT_SESSION.md](../NEXT_SESSION.md).
+route. The release build from source commit `9b91470` passed the complete
+gate: 1,119 Rust tests, zero failures, 20 opt-in tests ignored, clippy, UI
+build/smoke, packaging regressions, notices and vulnerability checks. The
+expanded disposable Apache test passed explicitly. All five release hashes
+and sizes were verified, including GUI/CLI agreement with `target/release`;
+the MSI payload matches the built executable. Full artifact hashes and build
+verification are recorded in [NEXT_SESSION.md](../NEXT_SESSION.md).
 
 **Two MEDIUM findings and one LOW finding. No CRITICAL or HIGH issue was confirmed in this pass.** The most important remaining issue is that a site marked “this computer only” can still be reached through certain existing junctions under `htdocs`.
 
