@@ -89,8 +89,8 @@ pub fn sites_conf(
     htdocs: &std::path::Path,
     default_htdocs: bool,
 ) -> Result<String> {
-    // Inspect once for all restricted sites. Never follow a link while walking:
-    // its target may be outside htdocs, enormous, or lead back into this tree.
+    // Inspect every reachable URL route once for all restricted sites.
+    // Bound traversal and refuse cycles rather than silently skipping routes.
     let links = if sites.iter().any(|site| site.local_only) {
         htdocs_links(htdocs, 250_000)?
     } else {
@@ -193,7 +193,7 @@ fn htdocs_location(folder: &std::path::Path, htdocs: &std::path::Path) -> Result
     Ok(format!("<LocationMatch \"(?i)^{route}(?:/|$)\">\n    AuthMerging And\n    Require local\n</LocationMatch>\n"))
 }
 
-/// Links below ordinary htdocs directories, with their physical targets.
+/// Links reachable through htdocs, preserving URL paths and physical targets.
 /// An incomplete scan must not silently promise local-only protection.
 fn htdocs_links(
     htdocs: &std::path::Path,
@@ -213,39 +213,56 @@ fn htdocs_links(
         Ok(_) => {}
     }
     let mut links = Vec::new();
-    let mut walker = walkdir::WalkDir::new(htdocs)
-        .follow_links(false)
-        .into_iter();
+    // Keep ancestry per URL route: a global visited set would miss a second
+    // junction exposing the same physical directory at a different address.
+    let mut pending = vec![(htdocs.to_path_buf(), Vec::new())];
     let mut count = 0;
-    while let Some(entry) = walker.next() {
+    while let Some((route, mut ancestors)) = pending.pop() {
         crate::jobs::check_cancelled()?;
-        let entry = entry.map_err(|e| refuse(e.to_string()))?;
-        if entry.depth() == 0 {
-            continue;
+        let reached = crate::safety_io::normalized(&route)
+            .map_err(|e| refuse(format!("{}: {e}", route.display())))?;
+        if ancestors.contains(&reached) {
+            return Err(refuse(format!("cycle at {}", route.display())));
         }
-        count += 1;
-        if count > limit {
-            return Err(refuse(format!("the scan exceeded {limit} entries")));
+        if ancestors.len() >= 128 {
+            return Err(refuse(format!(
+                "directory depth exceeded 128 at {}",
+                route.display()
+            )));
         }
-        let metadata = std::fs::symlink_metadata(entry.path())
-            .map_err(|e| refuse(format!("{}: {e}", entry.path().display())))?;
-        let linked = metadata.file_type().is_symlink();
-        #[cfg(windows)]
-        let linked = {
-            use std::os::windows::fs::MetadataExt;
-            linked || metadata.file_attributes() & 0x400 != 0
-        };
-        if linked {
-            // WalkDir already refuses symlink traversal. Calling this for
-            // a symlink would skip its parent and miss sibling routes.
-            if entry.file_type().is_dir() {
-                walker.skip_current_dir();
+        ancestors.push(reached);
+        let entries =
+            std::fs::read_dir(&route).map_err(|e| refuse(format!("{}: {e}", route.display())))?;
+        for entry in entries {
+            crate::jobs::check_cancelled()?;
+            let entry = entry.map_err(|e| refuse(format!("{}: {e}", route.display())))?;
+            let path = entry.path();
+            count += 1;
+            if count > limit {
+                return Err(refuse(format!(
+                    "the scan exceeded {limit} entries at {}",
+                    path.display()
+                )));
             }
-            // Resolve even dangling/unknown links as an error: their target
-            // cannot be classified safely, and may become available later.
-            let reached = std::fs::canonicalize(entry.path())
-                .map_err(|e| refuse(format!("{}: {e}", entry.path().display())))?;
-            links.push((entry.into_path(), crate::safety_io::normalized(&reached)?));
+            let metadata = std::fs::symlink_metadata(&path)
+                .map_err(|e| refuse(format!("{}: {e}", path.display())))?;
+            let linked = metadata.file_type().is_symlink();
+            #[cfg(windows)]
+            let linked = {
+                use std::os::windows::fs::MetadataExt;
+                linked || metadata.file_attributes() & 0x400 != 0
+            };
+            let metadata = if linked {
+                let reached = std::fs::canonicalize(&path)
+                    .map_err(|e| refuse(format!("{}: {e}", path.display())))?;
+                links.push((path.clone(), crate::safety_io::normalized(&reached)?));
+                std::fs::metadata(&path).map_err(|e| refuse(format!("{}: {e}", path.display())))?
+            } else {
+                metadata
+            };
+            if metadata.is_dir() {
+                pending.push((path, ancestors.clone()));
+            }
         }
     }
     Ok(links)
@@ -574,6 +591,9 @@ mod tests {
             http: 80,
             https: None,
         };
+        let error = sites_conf(&[restricted.clone()], &ports, None, &htdocs, false).unwrap_err();
+        assert!(error.to_string().contains("cycle"), "{error}");
+        std::fs::remove_dir(htdocs.join("cycle")).unwrap();
         let text = sites_conf(&[restricted.clone()], &ports, None, &htdocs, false).unwrap();
         // The vhost's own rule plus one for each route through htdocs; the
         // plain folder isn't a route.

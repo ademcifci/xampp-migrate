@@ -1,5 +1,16 @@
 # Pick-up notes
 
+## 2.0.21 release preparation
+
+Pass 21 fixes now inspect redirected PHP response bodies and traverse chained
+htdocs junction routes with cycle and size/depth refusal. The CI Windows job
+now installs cargo-audit before check.ps1; run #3 failed because that command
+was missing, after Rust tests, clippy and the UI build had passed.
+
+All version manifests and lockfiles are 2.0.21. The full release script must
+run from this source commit without skipping tests. Release artifacts and
+release-hashes.json still describe 2.0.20 until that build succeeds.
+
 ## CI follow-up: private-file ACL test and SID aliases
 
 The reported 2.0.19 CI failure returned

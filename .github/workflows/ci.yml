@@ -24,6 +24,9 @@ jobs:
         run: npm ci
       - name: Install Playwright Chromium
         run: npx playwright install chromium
+      # Each job has its own runner; check.ps1 also runs the Rust audit.
+      - name: Install Rust dependency auditor
+        run: cargo install cargo-audit --locked
       - name: check.ps1 (tests, clippy, UI build, smoke)
         shell: pwsh
         run: ./scripts/check.ps1 -IncludeUiSmoke

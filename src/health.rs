@@ -62,10 +62,11 @@ pub struct HttpProbe {
     pub redirect_to: Option<String>,
     /// For a redirect on this machine: the status of the page it pointed
     /// to, fetched once (HTTPS certificates aren't checked: local ones are
-    /// self-signed, and only the status is compared).
+    /// self-signed). Its bounded body is also checked for PHP errors.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub redirect_status: Option<u16>,
-    /// For a 2xx page: whether its body shows a PHP fatal or parse error.
+    /// For a 2xx page (including a followed local redirect destination):
+    /// whether its bounded body shows a PHP fatal or parse error.
     /// XAMPP ships `display_errors = On`, and with that PHP answers 200 even
     /// when the script died, so the status alone can't tell. `None`: not a
     /// 2xx page, the body couldn't be read, or a baseline from before this
@@ -225,7 +226,7 @@ fn follow_once(
     client: &reqwest::blocking::Client,
     target: &reqwest::Url,
     probe: &HttpProbeTarget,
-) -> Option<u16> {
+) -> FollowedResponse {
     let mut url = target.clone();
     let mut host_header = None;
     let header_host = probe
@@ -245,11 +246,47 @@ fn follow_once(
     if let Some(host) = host_header {
         req = req.header("Host", host);
     }
-    req.send().ok().map(|r| r.status().as_u16())
+    match req.send() {
+        Ok(response) => {
+            let status = Some(response.status().as_u16());
+            if is_redirect(status) {
+                return FollowedResponse {
+                    status,
+                    php_error: None,
+                    error: Some(
+                        "local redirect checking incomplete: more than one redirect".into(),
+                    ),
+                };
+            }
+            match bounded_body_text(response) {
+                Ok(body) => FollowedResponse {
+                    status,
+                    php_error: is_success(status).then(|| shows_php_error(&body)),
+                    error: None,
+                },
+                Err(e) => FollowedResponse {
+                    status,
+                    php_error: None,
+                    error: Some(format!("local redirect body could not be checked: {e}")),
+                },
+            }
+        }
+        Err(e) => FollowedResponse {
+            status: None,
+            php_error: None,
+            error: Some(format!("local redirect could not be checked: {e}")),
+        },
+    }
+}
+
+struct FollowedResponse {
+    status: Option<u16>,
+    php_error: Option<bool>,
+    error: Option<String>,
 }
 
 fn probe_passes(probe: &HttpProbe) -> bool {
-    if !is_ok_status(probe.status) || probe.php_error == Some(true) {
+    if !is_ok_status(probe.status) || probe.php_error == Some(true) || probe.error.is_some() {
         return false;
     }
     match &probe.required_body_contains {
@@ -350,9 +387,7 @@ pub fn allow_remote_health_urls_status() -> crate::file_inventory::OperatorBoolS
 }
 
 fn remote_health_urls_allowed() -> bool {
-    if let Some(from_env) =
-        crate::file_inventory::operator_env_flag(ALLOW_REMOTE_HEALTH_URLS_ENV)
-    {
+    if let Some(from_env) = crate::file_inventory::operator_env_flag(ALLOW_REMOTE_HEALTH_URLS_ENV) {
         return from_env;
     }
     ALLOW_REMOTE_HEALTH_URLS_SETTINGS
@@ -726,9 +761,16 @@ pub fn probe_http(targets: &[HttpProbeTarget]) -> Vec<HttpProbe> {
                     let php_error = is_success(status)
                         .then(|| body.as_deref().map(shows_php_error))
                         .flatten();
-                    let redirect_status = match (&target, &follower) {
+                    let followed = match (&target, &follower) {
                         (Some(target), Some(follower)) if is_local_target(target, t) => {
-                            follow_once(follower, target, t)
+                            Some(follow_once(follower, target, t))
+                        }
+                        (Some(target), None) if is_local_target(target, t) => {
+                            Some(FollowedResponse {
+                                status: None,
+                                php_error: None,
+                                error: Some("local redirect client could not be built".into()),
+                            })
                         }
                         _ => None,
                     };
@@ -736,12 +778,12 @@ pub fn probe_http(targets: &[HttpProbeTarget]) -> Vec<HttpProbe> {
                         url: t.url.clone(),
                         host_header: t.host_header.clone(),
                         status,
-                        error: None,
+                        error: followed.as_ref().and_then(|r| r.error.clone()),
                         required_body_contains: t.body_contains.clone(),
                         body_contains_match: body_match,
                         redirect_to: target.map(|u| u.to_string()),
-                        redirect_status,
-                        php_error,
+                        redirect_status: followed.as_ref().and_then(|r| r.status),
+                        php_error: followed.as_ref().map_or(php_error, |r| r.php_error),
                     }
                 }
                 Err(e) => HttpProbe {
@@ -935,6 +977,46 @@ mod bounded_tests {
     }
 
     #[test]
+    fn redirected_bodies_are_compared_and_longer_chains_are_incomplete() {
+        fn capture(body: &str, destination_status: u16) -> HttpProbe {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}/", listener.local_addr().unwrap());
+            let body = body.to_owned();
+            let server = std::thread::spawn(move || {
+                for status in [302, destination_status] {
+                    let (mut socket, _) = listener.accept().unwrap();
+                    let mut request = [0; 2048];
+                    assert!(socket.read(&mut request).unwrap() > 0);
+                    write!(socket, "HTTP/1.1 {status} Fixture\r\nLocation: /page\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+                }
+            });
+            let result = probe_http(&[HttpProbeTarget::with_url(url)]).remove(0);
+            server.join().unwrap();
+            result
+        }
+        let before = capture("healthy", 200);
+        assert!(probe_passes(&before));
+        for body in [
+            "<b>Fatal error</b>: Uncaught Error",
+            "<b>Parse error</b>: syntax error",
+        ] {
+            let mut now = capture(body, 200);
+            assert_eq!(now.redirect_status, Some(200));
+            assert_eq!(now.php_error, Some(true));
+            now.url = before.url.clone();
+            now.redirect_to = before.redirect_to.clone();
+            let regressions = regressions_http_probes(std::slice::from_ref(&before), &[now]);
+            assert_eq!(regressions.len(), 1);
+            assert!(regressions[0].contains("PHP fatal error"));
+        }
+        let mut chained = capture("redirect again", 302);
+        assert!(!probe_passes(&chained));
+        assert!(chained.error.as_deref().unwrap().contains("incomplete"));
+        chained.url = before.url.clone();
+        assert_eq!(regressions_http_probes(&[before], &[chained]).len(), 1);
+    }
+
+    #[test]
     fn redirect_targets_resolve_and_only_this_machine_is_followed() {
         let target = redirect_target("http://127.0.0.1/shop/", Some("/shop/wp-login.php")).unwrap();
         assert_eq!(target.as_str(), "http://127.0.0.1/shop/wp-login.php");
@@ -1030,7 +1112,12 @@ mod bounded_tests {
                     let _ = socket.write_all(&body);
                 }
             });
-            let response = crate::local_http::client_builder().build().unwrap().get(&url).send().unwrap();
+            let response = crate::local_http::client_builder()
+                .build()
+                .unwrap()
+                .get(&url)
+                .send()
+                .unwrap();
             assert!(bounded_body_contains(response, "needle").unwrap());
             server.join().unwrap();
         }
@@ -1205,6 +1292,7 @@ pub(crate) fn regressions_http_probes(
                     "HTTP {} but the page shows a PHP fatal error",
                     p.status.unwrap_or_default()
                 ),
+                Some(p) if p.error.is_some() => p.error.clone().unwrap_or_default(),
                 Some(p) if p.required_body_contains.is_some() => {
                     "body no longer contains the required substring".into()
                 }
