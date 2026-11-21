@@ -512,17 +512,21 @@ pub fn run_gates_scoped(opts: &CutoverOptions, scope: GateScope) -> Result<Cutov
     );
 
     if let Ok(_install) = discover(Some(&opts.production_root)) {
-        let needle = opts.production_root.to_string_lossy().to_lowercase();
-        let n = list_services_via_sc()
-            .unwrap_or_default()
-            .iter()
-            .filter(|s| s.image_path.to_lowercase().contains(&needle))
-            .count();
+        // A listing that failed isn't "0 registrations".
+        let detail = match list_services_via_sc() {
+            Ok(services) => format!(
+                "{} registration(s) reference production path",
+                crate::services::registrations_under_root(&services, &opts.production_root).len()
+            ),
+            Err(e) => format!(
+                "Windows services couldn't be listed ({e}); check which services use the production path by hand"
+            ),
+        };
         push(
             &mut checks,
             "Production services",
             CheckStatus::Review,
-            format!("{n} registration(s) reference production path"),
+            detail,
         );
     }
 
@@ -614,15 +618,23 @@ pub fn run_backup_services(
 /// step. Mirrors the filter used by the "Production services" gate check
 /// above, but returns the full list instead of just a count, so the
 /// operator can see which registrations they're confirming.
+///
+/// Matched as paths on a folder boundary, so another install whose folder
+/// name starts with production's (`D:\xampp-old`) isn't listed. A listing
+/// that fails is an error, never "no services" (pass 33 L1).
 pub fn list_production_service_registrations(
     production_root: &Path,
-) -> Vec<crate::discover::ServiceInfo> {
-    let needle = production_root.to_string_lossy().to_lowercase();
-    list_services_via_sc()
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|s| s.image_path.to_lowercase().contains(&needle))
-        .collect()
+) -> Result<Vec<crate::discover::ServiceInfo>> {
+    let services = list_services_via_sc().map_err(|e| {
+        MigrateError::GateBlocked(format!(
+            "Windows services couldn't be listed ({e}), so the registrations that use the \
+             production folder can't be reviewed; retry, or check them by hand with sc.exe"
+        ))
+    })?;
+    Ok(crate::services::registrations_under_root(
+        &services,
+        production_root,
+    ))
 }
 
 fn latest_config_package(work_root: &Path) -> Option<PathBuf> {

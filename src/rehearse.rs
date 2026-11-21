@@ -155,14 +155,11 @@ pub fn run_rehearsal(opts: RehearseOptions) -> Result<RehearsalReport> {
     }
 
     if let Ok(_install) = discover(Some(&opts.production_root)) {
-        let needle = opts.production_root.to_string_lossy().to_lowercase();
         // A listing that failed isn't "0 services".
         match list_services_via_sc() {
             Ok(svcs) => {
-                let count = svcs
-                    .iter()
-                    .filter(|s| s.image_path.to_lowercase().contains(&needle))
-                    .count();
+                let count =
+                    crate::services::registrations_under_root(&svcs, &opts.production_root).len();
                 checks.push(check(
                     "Windows services",
                     CheckStatus::Review,

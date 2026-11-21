@@ -490,6 +490,11 @@ fn check_before_incoming_copy(
     if !super::test_instance::is_test_instance(root) {
         crate::services::require_apache_running(root)?;
     }
+    if let Some(problem) = inventory::php_folder_link_blocker(root) {
+        return Err(MigrateError::GateBlocked(format!(
+            "{problem}; nothing was stopped or copied"
+        )));
+    }
     if let Some(reason) = crate::services::component_program_block_reason(&root.join("php"), &[]) {
         return Err(MigrateError::GateBlocked(format!(
             "{reason}; nothing was stopped or copied"

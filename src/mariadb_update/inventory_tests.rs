@@ -505,3 +505,48 @@ fn a_my_ini_without_an_error_log_blocks_before_the_server_is_stopped() {
         );
     }
 }
+
+/// Makes `link` a junction to `target`.
+#[cfg(windows)]
+fn junction(link: &Path, target: &Path) {
+    let made = crate::platform::command("cmd.exe")
+        .args(["/C", "mklink", "/J"])
+        .arg(link)
+        .arg(target)
+        .output()
+        .expect("mklink /J");
+    assert!(made.status.success(), "junction fixture: {made:?}");
+}
+
+/// Pass 31 M1: a data folder that is itself a junction is refused before
+/// anything is stopped; the copy that follows the stop would refuse it.
+#[cfg(windows)]
+#[test]
+fn a_data_folder_that_is_a_junction_is_a_blocker_before_the_stop() {
+    let f = Fixture::new();
+    assert_eq!(external_tablespace_blocker(&f.root), None);
+    let real = f.root.parent().unwrap().join("moved-data");
+    std::fs::rename(f.root.join("mysql/data"), &real).unwrap();
+    junction(&f.root.join("mysql").join("data"), &real);
+    let reason = external_tablespace_blocker(&f.root).expect("the data junction is refused");
+    assert!(reason.contains("junction or symbolic link"), "{reason}");
+    assert!(reason.contains("data"), "{reason}");
+    assert!(data_outside_datadir(&f.root)
+        .iter()
+        .any(|p| p.contains("junction")));
+    std::fs::remove_dir(f.root.join("mysql/data")).unwrap();
+}
+
+/// Pass 31 L1: a `mysql` folder that is itself a junction would be renamed as
+/// a link, moving the databases to the install's drive.
+#[cfg(windows)]
+#[test]
+fn a_mysql_folder_that_is_a_junction_is_a_blocker() {
+    let f = Fixture::new();
+    let real = f.root.parent().unwrap().join("moved-mysql");
+    std::fs::rename(f.root.join("mysql"), &real).unwrap();
+    junction(&f.root.join("mysql"), &real);
+    let reason = external_tablespace_blocker(&f.root).expect("the mysql junction is refused");
+    assert!(reason.contains("junction or symbolic link"), "{reason}");
+    std::fs::remove_dir(f.root.join("mysql")).unwrap();
+}

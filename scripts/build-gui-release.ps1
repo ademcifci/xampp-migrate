@@ -151,12 +151,16 @@ try {
     [System.IO.File]::WriteAllText($hashesFile, $json, [System.Text.UTF8Encoding]::new($false))
     Write-Host ""
     Write-Host "Wrote $(Split-Path -Leaf $hashesFile) (commit this with release builds)" -ForegroundColor Green
-    # Only what release-hashes.json records may be published: name anything
-    # else here (an earlier version's files) so it isn't uploaded with them.
+    # Only what release-hashes.json records may be published: anything else
+    # in the output folder (an earlier version's files) is moved to
+    # "release archive" so an upload of the folder can't carry it (pass 31 L2).
     $unrecorded = @(Get-ChildItem -LiteralPath $OutDir -File | Where-Object { $artifactNames -notcontains $_.Name })
     if ($unrecorded.Count -gt 0) {
-        Write-Warning ("$OutDir holds files release-hashes.json doesn't record; move them to 'release archive' " +
-            "before publishing: " + (($unrecorded | ForEach-Object Name) -join ", "))
+        $archive = Join-Path (Split-Path -Parent (Resolve-Path -LiteralPath $OutDir).Path) ("release archive\superseded-" + $ver + "-" + (Get-Date -Format "yyyyMMdd-HHmmss"))
+        New-Item -ItemType Directory -Force -Path $archive | Out-Null
+        foreach ($file in $unrecorded) { Move-Item -LiteralPath $file.FullName -Destination $archive }
+        Write-Warning ("Moved files release-hashes.json doesn't record out of $OutDir into '$archive': " +
+            (($unrecorded | ForEach-Object Name) -join ", "))
     }
 } finally {
     Pop-Location

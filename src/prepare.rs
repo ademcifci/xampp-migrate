@@ -210,10 +210,9 @@ pub fn run_prepare(opts: PrepareOptions) -> Result<PrepareReport> {
         ));
     }
 
-    let needle = opts.source_root.to_string_lossy().to_lowercase();
     match list_services_via_sc() {
         Ok(services) => {
-            if services.iter().any(|s| s.image_path.to_lowercase().contains(&needle)) {
+            if !crate::services::registrations_under_root(&services, &opts.source_root).is_empty() {
                 warnings.push("Windows services still reference the existing XAMPP path.".into());
             }
         }

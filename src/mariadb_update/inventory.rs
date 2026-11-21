@@ -595,7 +595,21 @@ pub fn data_outside_datadir(root: &Path) -> Vec<String> {
 }
 
 pub(crate) fn external_tablespace_blocker(root: &Path) -> Option<String> {
-    external_tablespace_blocker_in(&root.join("mysql/data"))
+    mysql_folder_link_blocker(&root.join("mysql"))
+        .or_else(|| external_tablespace_blocker_in(&root.join("mysql/data")))
+}
+
+/// A MariaDB folder that is itself a junction or symbolic link. The swap
+/// renames the link and writes a real folder in its place, so the databases
+/// would silently move to the install's drive and the copy the link points
+/// to would be left stale (pass 31 L1).
+pub(crate) fn mysql_folder_link_blocker(mysql: &Path) -> Option<String> {
+    crate::cutover::is_link(mysql).then(|| {
+        format!(
+            "{} is a junction or symbolic link. The update renames this folder, so it would move the link and put the new MariaDB and its data on this drive, leaving the folder the link points to out of date. Run it on a real folder instead",
+            mysql.display()
+        )
+    })
 }
 
 /// [`external_tablespace_blocker`] for a data folder given directly, such as
@@ -604,6 +618,15 @@ pub(crate) fn external_tablespace_blocker_in(data: &Path) -> Option<String> {
     let data = data.to_path_buf();
     if !data.exists() {
         return None;
+    }
+    // The walk below starts inside the folder, so a data folder that is
+    // itself a junction needs its own check. The copy refuses it, but only
+    // after MariaDB has been stopped (pass 31 M1).
+    if crate::cutover::is_link(&data) {
+        return Some(format!(
+            "{} is a junction or symbolic link. The update copies the data folder and can't copy through a link, so it would only find out after stopping MariaDB. Move the databases into a real mysql\\data folder or upgrade this layout manually",
+            data.display()
+        ));
     }
     for entry in walkdir::WalkDir::new(&data).min_depth(1) {
         let entry = match entry {

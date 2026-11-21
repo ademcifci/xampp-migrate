@@ -456,7 +456,7 @@ fn run_plan_step(session: &CutoverWizardSession) -> Result<StepRunReport> {
 fn run_review_service_registrations_step(
     session: &mut CutoverWizardSession,
 ) -> Result<StepRunReport> {
-    let found = crate::cutover::list_production_service_registrations(&session.production_root);
+    let found = crate::cutover::list_production_service_registrations(&session.production_root)?;
     if session.confirmed_service_registrations.is_empty() {
         if found.len() == 2 {
             session.confirmed_service_registrations =
@@ -2993,13 +2993,41 @@ fn run_start_actions<'a>(
     actions.iter().try_for_each(exec)
 }
 
+/// How long `mariadb-upgrade` may run after the full upgrade's swap. It
+/// checks every table, so the short client limit killed it part-way on any
+/// sizeable install and the upgrade rolled back on every attempt. Nothing
+/// rehearses it on a copy here, so the limit is a guess, and it errs long:
+/// a limit that's too short fails a working upgrade on every attempt, while
+/// one that's too long only delays the rollback of a hung tool. Twice MariaDB
+/// mode's floor, which has a rehearsal to size it (pass 32 M1).
+const SYSTEM_TABLES_UPGRADE_TIMEOUT: Duration = Duration::from_secs(60 * 60);
+
 fn upgrade_system_tables(root: &std::path::Path, password: Option<&str>) -> Result<()> {
-    crate::jobs::report_progress("Upgrading MariaDB's system tables");
+    crate::jobs::report_progress(&format!(
+        "Upgrading MariaDB's system tables (this checks every table and can take up to {} minutes on a large install)",
+        SYSTEM_TABLES_UPGRADE_TIMEOUT.as_secs() / 60
+    ));
     let mut command = crate::platform::command(crate::mariadb_update::upgrade_tool(root));
     let _defaults = crate::production_endpoints::configure_client(&mut command, root, password)?;
-    crate::mariadb_update::prepare::run(&mut command)
+    crate::mariadb_update::prepare::run_with_timeout(&mut command, SYSTEM_TABLES_UPGRADE_TIMEOUT)
         .map(drop)
-        .map_err(|e| MigrateError::GateBlocked(format!("mariadb-upgrade failed: {e}")))
+        .map_err(|e| system_tables_upgrade_error(&e, SYSTEM_TABLES_UPGRADE_TIMEOUT))
+}
+
+/// Says when the limit was the cause, and the route that works for an
+/// install too large to upgrade in that time.
+fn system_tables_upgrade_error(e: &MigrateError, limit: Duration) -> MigrateError {
+    let text = e.to_string();
+    if text.contains("did not finish within") {
+        MigrateError::GateBlocked(format!(
+            "mariadb-upgrade didn't finish within {} minutes and was stopped ({text}). For an install this \
+             large, update MariaDB first with the MariaDB update, to the series the new XAMPP ships (it times \
+             the upgrade on a copy of your data and allows for it), then run the full upgrade again",
+            limit.as_secs() / 60
+        ))
+    } else {
+        MigrateError::GateBlocked(format!("mariadb-upgrade failed: {text}"))
+    }
 }
 
 fn run_start_production(
@@ -3497,6 +3525,54 @@ mod tests {
         assert!(!ran.contains(&StartAction::Start("Apache2.4")));
     }
 
+    /// Pass 32 M1: the full upgrade's mariadb-upgrade isn't held to the short
+    /// client limit, and never gets less time than MariaDB mode's live switch.
+    #[test]
+    fn system_table_upgrade_gets_at_least_the_live_switch_limit() {
+        use crate::mariadb_update::prepare::{CLIENT_TIMEOUT, UPGRADE_TIMEOUT};
+        assert!(SYSTEM_TABLES_UPGRADE_TIMEOUT >= UPGRADE_TIMEOUT);
+        assert!(SYSTEM_TABLES_UPGRADE_TIMEOUT > CLIENT_TIMEOUT);
+    }
+
+    #[test]
+    fn a_system_table_upgrade_timeout_says_so_and_names_the_mariadb_update() {
+        let limit = Duration::from_secs(30 * 60);
+        let timed_out = MigrateError::Other(
+            "the database tool did not finish within 1800 seconds and was stopped".into(),
+        );
+        let message = system_tables_upgrade_error(&timed_out, limit).to_string();
+        assert!(
+            message.contains("didn't finish within 30 minutes"),
+            "{message}"
+        );
+        assert!(message.contains("MariaDB update"), "{message}");
+
+        let other = MigrateError::Other("Access denied for user 'root'".into());
+        let message = system_tables_upgrade_error(&other, limit).to_string();
+        assert!(
+            message.contains("mariadb-upgrade failed: Access denied"),
+            "{message}"
+        );
+        assert!(!message.contains("didn't finish"), "{message}");
+    }
+
+    /// A real child that outlives the old 120-second client limit isn't
+    /// needed: `run_with_timeout` is what enforces the limit given here.
+    #[cfg(windows)]
+    #[test]
+    fn the_upgrade_limit_is_what_stops_a_slow_tool() {
+        let mut slow = crate::platform::command("powershell.exe");
+        slow.args(["-NoProfile", "-Command", "Start-Sleep -Seconds 5"]);
+        let err =
+            crate::mariadb_update::prepare::run_with_timeout(&mut slow, Duration::from_secs(1))
+                .unwrap_err();
+        let message = system_tables_upgrade_error(&err, Duration::from_secs(30 * 60)).to_string();
+        assert!(
+            message.contains("didn't finish within 30 minutes"),
+            "{message}"
+        );
+    }
+
     #[test]
     fn sc_already_in_state_is_not_a_failure() {
         for ok in [0, 1056, 1061, 1062] {
@@ -3989,13 +4065,8 @@ mod tests {
                 .contains("run Assembly preview again"),
             "a preview without a production record must be rebuilt"
         );
-        let fingerprint =
-            crate::config_diff::production_fingerprint(&session.production_root).unwrap();
-        crate::safety_io::atomic_write(
-            &preview_fingerprint_path(&session),
-            &serde_json::to_vec(&fingerprint).unwrap(),
-        )
-        .unwrap();
+        let fingerprint = crate::config_diff::production_fingerprint(&session.production_root).unwrap();
+        crate::safety_io::atomic_write(&preview_fingerprint_path(&session), &serde_json::to_vec(&fingerprint).unwrap()).unwrap();
         let report = run_review_config_differences(&session).unwrap();
         assert!(
             report
@@ -4080,8 +4151,13 @@ mod tests {
         let report = crate::config_diff::compare(&session.production_root, &preview);
         crate::config_diff::save(&report, &config_differences_path(&session)).unwrap();
         let baseline = std::fs::read(config_differences_path(&session)).unwrap();
-        let fingerprint = crate::config_diff::production_fingerprint(&session.production_root).unwrap();
-        crate::safety_io::atomic_write(&preview_fingerprint_path(&session), &serde_json::to_vec(&fingerprint).unwrap()).unwrap();
+        let fingerprint =
+            crate::config_diff::production_fingerprint(&session.production_root).unwrap();
+        crate::safety_io::atomic_write(
+            &preview_fingerprint_path(&session),
+            &serde_json::to_vec(&fingerprint).unwrap(),
+        )
+        .unwrap();
         run_review_config_differences(&session).unwrap();
         std::fs::write(mail.join("new.msg"), "new mail").unwrap();
         for _ in 0..2 {
@@ -4401,11 +4477,7 @@ mod tests {
         save_session_baseline(&session, &baseline).unwrap();
         let report = run_health_check(&session, false, true).unwrap();
         assert!(!report.skipped && !report.dry_run);
-        assert!(
-            report.summary.contains("No regressions"),
-            "{}",
-            report.summary
-        );
+        assert!(report.summary.contains("No regressions"), "{}", report.summary);
         let _ = std::fs::remove_dir_all(&session.work_root);
     }
 
@@ -4509,7 +4581,11 @@ mod tests {
         assert!(refused(&session).contains("after production was last stopped"));
         save_session_baseline(&session, &quiet_snapshot(now - chrono::Duration::minutes(5))).unwrap();
         let report = run_health_check(&session, false, true).unwrap();
-        assert!(report.summary.contains("No regressions"), "{}", report.summary);
+        assert!(
+            report.summary.contains("No regressions"),
+            "{}",
+            report.summary
+        );
         let _ = std::fs::remove_dir_all(&session.work_root);
     }
 

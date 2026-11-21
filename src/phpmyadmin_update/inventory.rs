@@ -107,7 +107,7 @@ pub fn inspect(root: &Path, website_php: Option<&str>) -> Result<CheckReport> {
         findings: Vec::new(),
     };
     let folder = root.join("phpMyAdmin");
-    if std::fs::symlink_metadata(&folder).is_ok_and(|m| m.file_type().is_symlink())
+    if crate::cutover::is_link(&folder)
         || !crate::safety_io::path_is_strictly_nested(&folder, root)?
     {
         report.add(Level::Blocker, "phpMyAdmin must be a real folder inside this XAMPP install, without a link or junction.");

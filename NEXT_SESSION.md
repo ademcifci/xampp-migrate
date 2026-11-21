@@ -1,5 +1,42 @@
 # Pick-up notes
 
+## 2.0.30 built and verified; pass 31 fixes are source-only
+
+Shipped build: source commit `9cd4f614cc6744c916b8b038f14179dcaadac59d` (clean),
+recorded in `release-hashes.json` with `dirty: false` and
+`msi_payload_matches_exe: true`. Built with `scripts/build-gui-release.ps1`.
+`release/` holds exactly the five recorded files; the 2.0.28 files are in
+`release archive/2.0.28-before-2.0.30/`.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| `xampp-toolbox-gui-2.0.30.exe` | `D3B8BF7C3D930E7912B769A887C08E239595DB73C3E03E06B2ADA5AEFD25EB19` |
+| `XAMPP Toolbox_2.0.30_x64_en-US.msi` | `E63452303A164A9B2B90D703A382CF2548B5A0664BE3EC741B1A871345474EBD` |
+| `xampp-toolbox-2.0.30.exe` | `51464C61A7868F17265552E8A70C4CBC0776684B4CDFBD009799C4C6E6CB2D32` |
+| `XAMPP-Toolbox-2.0.30-x64-setup.exe` | `55373E9B0B5236EEB8CCB29626F51F2145DE4E7D6FF8F8A246C85E4A097CA081` |
+| `THIRD-PARTY-NOTICES.txt` | `B6901CE27A328E93EC65928C108EF56E05E7EFDCE050392A31CB0B412CBE2648` |
+
+Gate on 2.0.30 (pass 31): clippy clean, 1,162 Rust tests passed, 0 failed,
+22 ignored; UI smoke and packaging regression passed; npm audit 0
+vulnerabilities; cargo audit the same 7 allowed warnings.
+
+**Pass 31 fixes are in the working tree only, not in the 2.0.30 binaries.**
+[Pass 31](docs/PRODUCTION-READINESS-AUDIT-2026-11-21-pass31.md) M1 and L1
+(a `mysql\data`, `mysql` or `php` folder that is a junction is refused before
+anything stops) and L2 (the build script now moves unrecorded files out of
+`release/`) are fixed in source. Shipping them needs a version bump (eight
+places: `package.json`, both `package-lock.json` entries, `tauri.conf.json`,
+both `Cargo.toml` files and both `Cargo.lock` entries) and a full
+`scripts\build-gui-release.ps1` run.
+
+[Pass 32](docs/PRODUCTION-READINESS-AUDIT-2026-11-21-pass32.md) M1 is also
+fixed in source only: the full upgrade's `mariadb-upgrade` after a MariaDB
+series change now gets 60 minutes (was the 120-second client limit), and a
+timeout names the MariaDB update as the route for large installs. Gate:
+clippy clean, 1,168 Rust tests passed, 0 failed, 22 ignored.
+
+Everything below this line is history. The 2.0.22 notes are not current.
+
 ## 2.0.22 built and verified
 
 Source commit: `3009c9be2f63e03d099b7622a92486eb1cb66e87` (clean).

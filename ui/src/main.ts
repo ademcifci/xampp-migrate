@@ -1098,10 +1098,19 @@ async function renderServiceRegistrationsPanel(currentStepId: string, ids: Panel
     panel.hidden = true;
     return;
   }
-  const services = await invoke<ServiceRegistration[]>("cutover_wizard_list_service_registrations");
   panel.hidden = false;
   const list = $(ids.serviceRegList);
   list.replaceChildren();
+  let services: ServiceRegistration[];
+  try {
+    services = await invoke<ServiceRegistration[]>("cutover_wizard_list_service_registrations");
+  } catch (e) {
+    // A failed listing isn't "no services" (pass 33 L1): say why.
+    const li = document.createElement("li");
+    li.textContent = String(e);
+    list.appendChild(li);
+    return;
+  }
   if (services.length === 0) {
     const li = document.createElement("li");
     li.textContent = "No service registrations reference the production path.";

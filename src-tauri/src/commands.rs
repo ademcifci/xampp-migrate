@@ -1577,7 +1577,8 @@ pub async fn cutover_wizard_list_service_registrations(
 ) -> Result<Vec<xampp_toolbox::discover::ServiceInfo>, String> {
     off_ui_thread(&app, |state| {
         let session = ensure_session(&state.work_root()).map_err(map_err)?;
-        Ok(xampp_toolbox::cutover::list_production_service_registrations(&session.production_root))
+        xampp_toolbox::cutover::list_production_service_registrations(&session.production_root)
+            .map_err(map_err)
     })
     .await?
 }

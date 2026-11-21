@@ -232,6 +232,20 @@ fn service_executable(command: &str) -> Option<PathBuf> {
     Some(PathBuf::from(executable))
 }
 
+/// The services in `services` whose program is inside `root`, compared as
+/// paths on a folder boundary ([`service_runs_from`]): a text match counted
+/// `D:\xampp-old\apache\bin\httpd.exe` as under `D:\xampp` (pass 33 L1).
+pub fn registrations_under_root(
+    services: &[crate::discover::ServiceInfo],
+    root: &Path,
+) -> Vec<crate::discover::ServiceInfo> {
+    services
+        .iter()
+        .filter(|s| service_runs_from(s, root))
+        .cloned()
+        .collect()
+}
+
 fn image_path_matches(image_path: &str, markers: &[&str]) -> bool {
     let p = image_path.to_lowercase();
     markers.iter().any(|m| p.contains(m))
@@ -1630,6 +1644,66 @@ mod tests {
         let words_only = "SERVICE_NAME: mysql\r\n        STATE              : RUNNING\r\n";
         assert_eq!(service_running_from(words_only), None);
         assert!(!state_matches(words_only, true));
+    }
+
+    /// Pass 33 L1: a service is production's only when its program is
+    /// inside the production folder, on a folder boundary.
+    #[test]
+    fn services_are_matched_to_the_install_on_a_folder_boundary() {
+        let base =
+            std::env::temp_dir().join(format!("svc-boundary-{:016x}", rand::random::<u64>()));
+        let root = base.join("xampp");
+        let sibling = base.join("xampp-old");
+        std::fs::create_dir_all(root.join("apache/bin")).unwrap();
+        std::fs::create_dir_all(sibling.join("apache/bin")).unwrap();
+        let svc = |name: &str, image_path: String| crate::discover::ServiceInfo {
+            name: name.into(),
+            state: "RUNNING".into(),
+            image_path,
+        };
+        let services = vec![
+            svc(
+                "Apache2.4",
+                format!(
+                    "\"{}\" -k runservice",
+                    root.join("apache/bin/httpd.exe").display()
+                ),
+            ),
+            svc(
+                "mysql",
+                format!(
+                    "{} --defaults-file=x mysql",
+                    root.join("mysql/bin/mysqld.exe").display()
+                ),
+            ),
+            svc(
+                "OldApache",
+                format!(
+                    "\"{}\" -k runservice",
+                    sibling.join("apache/bin/httpd.exe").display()
+                ),
+            ),
+            svc(
+                "Unrelated",
+                r"C:\Windows\system32\svchost.exe -k netsvcs".into(),
+            ),
+        ];
+        let names: Vec<_> = registrations_under_root(&services, &root)
+            .into_iter()
+            .map(|s| s.name)
+            .collect();
+        assert_eq!(names, ["Apache2.4", "mysql"]);
+        assert!(!service_runs_from(&services[2], &root));
+        assert!(service_runs_from(&services[2], &sibling));
+        // Case and separator style don't matter.
+        let upper = root
+            .join("apache/bin/httpd.exe")
+            .display()
+            .to_string()
+            .to_uppercase()
+            .replace('\\', "/");
+        assert!(service_runs_from(&svc("Upper", upper), &root));
+        std::fs::remove_dir_all(base).unwrap();
     }
 
     #[test]

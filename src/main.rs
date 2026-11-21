@@ -1462,7 +1462,7 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                         WizardCommands::ServiceRegistrations => {
                             let session = ensure_session(&work_root)?;
                             let registrations =
-                                list_production_service_registrations(&session.production_root);
+                                list_production_service_registrations(&session.production_root)?;
                             println!("{}", serde_json::to_string_pretty(&registrations)?);
                         }
                         WizardCommands::ConfirmServiceRegistrations { confirmed } => {

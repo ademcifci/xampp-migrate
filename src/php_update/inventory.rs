@@ -190,6 +190,12 @@ pub fn run_php_check(xampp_root: Option<&Path>, work_root: &Path) -> Result<PhpC
         update_supported: false,
     };
     report.findings = findings(&report, today);
+    if let Some(message) = php_folder_link_blocker(&report.xampp_root) {
+        report.findings.push(PhpFinding {
+            level: FindingLevel::Blocker,
+            message,
+        });
+    }
     if let Some(message) = crate::component_swap::leftover_warning(&report.xampp_root) {
         report.findings.push(PhpFinding {
             level: FindingLevel::Warning,
@@ -201,6 +207,20 @@ pub fn run_php_check(xampp_root: Option<&Path>, work_root: &Path) -> Result<PhpC
         .iter()
         .any(|f| f.level == FindingLevel::Blocker);
     Ok(report)
+}
+
+/// A `php` folder that is itself a junction or symbolic link. The switch
+/// renames the link and writes a real folder in its place, so PHP would
+/// silently move to the install's drive and the folder the link points to
+/// would be left out of date (pass 31 L1).
+pub(crate) fn php_folder_link_blocker(root: &Path) -> Option<String> {
+    let php = root.join("php");
+    crate::cutover::is_link(&php).then(|| {
+        format!(
+            "{} is a junction or symbolic link. The update renames this folder, so it would move the link and put the new PHP on this drive, leaving the folder the link points to out of date. Run it on a real folder instead",
+            php.display()
+        )
+    })
 }
 
 pub fn write_php_check_report(report: &PhpCheckReport, work_root: &Path) -> Result<PathBuf> {
@@ -892,6 +912,33 @@ fn findings(r: &PhpCheckReport, today: NaiveDate) -> Vec<PhpFinding> {
 
 #[cfg(test)]
 mod tests {
+    /// Pass 31 L1: a `php` folder that is itself a junction is a blocker.
+    #[cfg(windows)]
+    #[test]
+    fn a_php_folder_that_is_a_junction_is_a_blocker() {
+        let base =
+            std::env::temp_dir().join(format!("xampp-php-link-{:016x}", rand::random::<u64>()));
+        let root = base.join("xampp");
+        let real = base.join("moved-php");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&real).unwrap();
+        assert_eq!(super::php_folder_link_blocker(&root), None);
+        std::fs::create_dir_all(root.join("php")).unwrap();
+        assert_eq!(super::php_folder_link_blocker(&root), None);
+        std::fs::remove_dir(root.join("php")).unwrap();
+        let made = crate::platform::command("cmd.exe")
+            .args(["/C", "mklink", "/J"])
+            .arg(root.join("php"))
+            .arg(&real)
+            .output()
+            .expect("mklink /J");
+        assert!(made.status.success(), "junction fixture");
+        let reason = super::php_folder_link_blocker(&root).expect("refused");
+        assert!(reason.contains("junction or symbolic link"), "{reason}");
+        std::fs::remove_dir(root.join("php")).unwrap();
+        let _ = std::fs::remove_dir_all(base);
+    }
+
     #[cfg(windows)]
     #[test]
     fn hung_php_probes_time_out_or_cancel_and_release_the_job() {
