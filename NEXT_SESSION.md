@@ -1,27 +1,24 @@
 # Pick-up notes
 
-## To do before the next build: make the code rustfmt-clean
+## Done 2026-11-22: the code is rustfmt-clean (not built yet)
 
-The owner decided on 2026-11-21 to do this before the next version is built.
-2.0.35 was deliberately built without it. Nothing checks formatting today, so
-`cargo fmt --all -- --check` reports differences in 56 files: about 1,700
-lines added and 650 removed, all layout only. Do it as the first change of the
-next version:
+- `87428dc` "Apply cargo fmt": layout only, 56 files. Clippy was clean and
+  1,174 tests passed, 0 failed, 22 ignored, the same as 2.0.35.
+- `.git-blame-ignore-revs` lists that commit. Run
+  `git config blame.ignoreRevsFile .git-blame-ignore-revs` in a fresh clone.
+- `scripts/check.ps1` and `.github/workflows/ci.yml` now run
+  `cargo fmt --all -- --check`, so the release build refuses unformatted code.
 
-1. Run `cargo fmt --all`.
-2. Run clippy and the full test suite. rustfmt changes layout only, so they
-   must pass unchanged.
-3. Commit it **on its own** ("Apply cargo fmt"), with nothing else in the
-   commit.
-4. Add that commit's full hash to `.git-blame-ignore-revs` (create it) and
-   commit that, so `git blame` skips the reformat.
-5. Add `cargo fmt --all -- --check` to `scripts/check.ps1` and to
-   `.github/workflows/ci.yml`, so it can't drift again.
+Expect every release hash to change in the next version. Panic messages carry
+line numbers, and reformatting moves them.
 
-Expect every release hash to change in that version. Panic messages carry line
-numbers, and reformatting moves them.
-
-Once done, move on to docs/TABLE_REBUILD_1707_PLAN.md
+Next: [docs/TABLE_REBUILD_1707_PLAN.md](docs/TABLE_REBUILD_1707_PLAN.md).
+Its step 4 needs a decision first. The automatic preflight's MariaDB-downgrade
+check (`src/autopilot/preflight.rs`) reads the version from the *staged*
+XAMPP, which doesn't exist yet on a fresh run, so it passes silently. Staging
+comes after the backup and requires one (`PrepareTask::Stage` passes
+`backup_path`), so "check before the backup" means either reordering staging
+or getting the bundled MariaDB version without extracting.
 
 ## 2.0.35 built and verified (current)
 

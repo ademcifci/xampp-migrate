@@ -44,6 +44,7 @@ function Step([string]$Name, [scriptblock]$Action) {
     }
 }
 
+Step "cargo fmt (workspace, check only)" { cargo fmt --all -- --check }
 Step "cargo test (workspace)" { cargo test --workspace }
 Step "cargo clippy (workspace, deny warnings)" { cargo clippy --workspace --all-targets -- -D warnings }
 Step "UI typecheck + build" { npm.cmd run build }

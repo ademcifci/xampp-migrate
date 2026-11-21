@@ -15,6 +15,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      # Also in check.ps1; a separate step so a formatting slip is named as such.
+      - name: Formatting (cargo fmt --check)
+        run: cargo fmt --all -- --check
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
