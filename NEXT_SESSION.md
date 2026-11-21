@@ -21,6 +21,8 @@ next version:
 Expect every release hash to change in that version. Panic messages carry line
 numbers, and reformatting moves them.
 
+Once done, move on to docs/TABLE_REBUILD_1707_PLAN.md
+
 ## 2.0.35 built and verified (current)
 
 Source commit: `df155847d9c1572fccf6291eb58c0185d3556bf9` (clean). It contains
