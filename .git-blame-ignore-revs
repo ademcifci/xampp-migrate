@@ -1,0 +1,6 @@
+# Layout-only commits for `git blame` to skip. Use with
+#   git config blame.ignoreRevsFile .git-blame-ignore-revs
+# (GitHub's blame view reads this file automatically.)
+
+# Apply cargo fmt (2026-11-22)
+87428dc8f3b8e547b9eccafa038c42ae580e1048
