@@ -21,7 +21,7 @@ for test, build and publication status.
 | Using the app | [GUI.md](GUI.md), [OPERATOR.md](OPERATOR.md) |
 | Updating one component | [PHP_ONLY_MODE_PLAN.md](PHP_ONLY_MODE_PLAN.md), [MARIADB_ONLY_MODE_PLAN.md](MARIADB_ONLY_MODE_PLAN.md), [PHPMYADMIN_UPDATE_MODE_PLAN.md](PHPMYADMIN_UPDATE_MODE_PLAN.md), [PHPMYADMIN_UPDATE_GUIDE.md](PHPMYADMIN_UPDATE_GUIDE.md) |
 | Local domains and HTTPS | [LOCAL_DOMAINS_PLAN.md](LOCAL_DOMAINS_PLAN.md), [LOCAL_HTTPS_PLAN.md](LOCAL_HTTPS_PLAN.md) |
-| Cutover and rollback | [CUTOVER_WIZARD.md](CUTOVER_WIZARD.md), [MIGRATION-SAFETY.md](MIGRATION-SAFETY.md), [HEALTH_CHECKS.md](HEALTH_CHECKS.md) |
+| Cutover and rollback | [CUTOVER_WIZARD.md](CUTOVER_WIZARD.md), [MIGRATION-SAFETY.md](MIGRATION-SAFETY.md), [HEALTH_CHECKS.md](HEALTH_CHECKS.md). Future feature, not started: [RESTORE_AFTER_FINALIZE_PLAN.md](RESTORE_AFTER_FINALIZE_PLAN.md) (put the old XAMPP back after Finalize) |
 | Troubleshooting | [DIAGNOSTICS.md](DIAGNOSTICS.md) |
 
 ## Local site access (like stock XAMPP)
