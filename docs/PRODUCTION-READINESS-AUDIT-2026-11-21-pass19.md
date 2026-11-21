@@ -32,7 +32,7 @@ release verification and publication state are recorded in `NEXT_SESSION.md`.
 | L3 | MariaDB preparation records hashes of carried source files. Switch checks them before downtime and immediately before the swap; missing evidence requires preparation again. |
 | L4 | MariaDB `bind-address` and `skip-networking` are carryable. |
 | L5 | Mutexes have an explicit current-user/Administrators/SYSTEM DACL and owner. Existing ownership is inspected; foreign ownership produces an account-specific refusal. |
-| L6 | CI push/PR triggers are restored. Check the current handoff for integration, tag and remote publication state; publication still needs the owner's VM qualification. |
+| L6 | CI push/PR triggers are restored; source and the verified build record are integrated into main, with the annotated v2.0.19 tag identifying the build record. Public binary publication still needs the owner's VM qualification. |
 
 Regression coverage includes public missing-folder recovery/authorization, complete
 Apache access-rule replacement, authorization generation, bracket refusal, PHP
@@ -43,6 +43,12 @@ Pre-build gate: **1,115 Rust tests passed, zero failures, 20 opt-in tests
 skipped**; clippy, UI build, notices, audits (zero vulnerabilities), packaging
 regressions and all UI smoke checks passed. The new opt-in disposable Apache
 authorization test passed when run explicitly against extracted vendor binaries.
+
+**Built:** 2.0.19 from `5eedcbd`, with the full gate repeated before packaging.
+The updated `release-hashes.json` records `dirty: false` and
+`msi_payload_matches_exe: true`; all five artifact hashes and sizes were verified
+again, including GUI/CLI agreement with `target\release` and shipped notices
+agreement with the source file. The built CLI reports 2.0.19.
 
 **Original 2.0.17 verdict:** one HIGH (H1), no CRITICAL. See the remediation status above for 2.0.19.
 

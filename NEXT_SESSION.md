@@ -1,6 +1,6 @@
 # Pick-up notes
 
-## Pass 19 remediation (2.0.19)
+## Pass 19 remediated and built (2.0.19)
 
 [Pass 19](docs/PRODUCTION-READINESS-AUDIT-2026-11-21-pass19.md#remediation-status-2019)
 is the current audit. H1, M1–M6 and L1–L5 are fixed in source; all manifests
@@ -11,6 +11,18 @@ The full test gate must pass before the release build. Build only with
 `scripts\build-gui-release.ps1`, without skipping tests, using the repo's `target`.
 Verification logs are in sibling `xampp-migrate-scratch/pass19-*` files.
 CI push/PR triggers are restored as part of L6 release preparation.
+
+**Built from `5eedcbd` on main** with `scripts\build-gui-release.ps1`, including
+its full test gate again. `release-hashes.json` records that source commit,
+`dirty: false` and `msi_payload_matches_exe: true`. All five artifact hashes
+and sizes were independently recomputed and match; the shipped GUI/CLI match
+`target\release`, and the shipped notices match the source file. The CLI reports
+`xampp-toolbox 2.0.19`. `release\` contains exactly those five recorded files.
+Build log: sibling `xampp-migrate-scratch/pass19-release-2.0.19.log`.
+
+L6 release provenance: source and the verified build record are integrated into
+`main`; the annotated `v2.0.19` tag identifies the build record. Public binary
+publication remains pending the owner's VM qualification.
 
 Pre-build verification passed: **1,115 Rust tests, zero failures, 20 opt-in
 tests skipped**, clippy with warnings denied, UI typecheck/build, current
@@ -26,7 +38,7 @@ VM qualification remains the owner's task. Include all pass 19 checks, plus
 project `.htaccess` grants in nested folders and the bare `/shop` htdocs route,
 PHP custom session/log output paths, a crash/reboot before MariaDB's first start,
 and changed carried MariaDB certificate/script files between Prepare and Switch.
-Use the 2.0.19 MSI once its verified build is recorded here. Never change `D:\xampp`.
+Use the verified 2.0.19 MSI in `release\`. Never change `D:\xampp`.
 
 Short on purpose. The full log up to 2026-11-20 is in [docs/archive/NEXT-SESSION-HISTORY-2026-11-20.md](docs/archive/NEXT-SESSION-HISTORY-2026-11-20.md). Current documents are listed in [docs/README.md](docs/README.md).
 
