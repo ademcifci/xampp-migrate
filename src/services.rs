@@ -457,39 +457,6 @@ fn code_pending(code: Option<u32>, want_running: bool) -> bool {
     code == Some(pending)
 }
 
-/// True if `tasklist` output lists `image_name` as a running process.
-/// Split out from `mysqld_process_running` so it's testable without a real
-/// `tasklist.exe` call.
-fn tasklist_reports_running(tasklist_csv_output: &str, image_name: &str) -> bool {
-    tasklist_csv_output
-        .to_lowercase()
-        .contains(&image_name.to_lowercase())
-}
-
-/// True if any `mysqld.exe` process is currently running, checked via
-/// `tasklist` independent of port state. `is_port_free(3306)` alone proves
-/// nothing: it says nothing about a process that crashed into a zombie
-/// state and is still flushing/closing datadir file handles, or one bound
-/// to a non-default port or socket. Used as a second, independent signal
-/// before trusting a cold datadir copy or a production tree swap — see
-/// `cutover_wizard::steps::run_cold_db_snapshot` / `run_promote_tree`.
-///
-/// Fails closed: if `tasklist.exe` itself can't be run, this returns `true`
-/// (assume it might still be running) rather than silently skipping the
-/// check — the whole point is to block an unsafe cold copy, not to
-/// optimistically allow one past a step that errored out.
-pub fn mysqld_process_running() -> bool {
-    match crate::platform::output_with_timeout(
-        crate::platform::command("tasklist.exe").args(["/FI", "IMAGENAME eq mysqld.exe", "/FO", "CSV", "/NH"]),
-        crate::platform::SHORT_TIMEOUT,
-    ) {
-        Ok(out) if out.status.success() => {
-            tasklist_reports_running(&String::from_utf8_lossy(&out.stdout), "mysqld.exe")
-        }
-        _ => true,
-    }
-}
-
 /// Runs a PowerShell script with a hard timeout (a stalled WMI repository
 /// must not hang the UI) that also honours job cancellation.
 fn powershell_output(script: &str) -> std::io::Result<std::process::Output> {
@@ -505,20 +472,23 @@ pub struct MysqldProcess {
     pub executable_path: String,
 }
 
-/// Running `mysqld.exe` instances with executable paths when Windows
-/// exposes them.
-pub fn list_mysqld_processes() -> Result<Vec<MysqldProcess>> {
-    let out = powershell_output(
-        "Get-CimInstance Win32_Process -Filter \"Name='mysqld.exe'\" | ForEach-Object { Write-Output (\"{0}`t{1}\" -f $_.ProcessId, $_.ExecutablePath) }",
-    )
+/// `PID<TAB>path` of every MariaDB server process, under either program
+/// name. Shared so the process gates can't drift apart again (pass 34 L2).
+const MARIADB_PROCESS_QUERY: &str = "Get-CimInstance Win32_Process -Filter \"Name='mysqld.exe' OR Name='mariadbd.exe'\" | ForEach-Object { Write-Output (\"{0}`t{1}\" -f $_.ProcessId, $_.ExecutablePath) }";
+
+/// Running MariaDB servers (`mysqld.exe`, or `mariadbd.exe` as MariaDB
+/// 10.5+ names it) with executable paths when Windows exposes them. Both
+/// names, as in [`database_processes_under`] and discovery (pass 34 L2).
+pub fn list_mariadb_processes() -> Result<Vec<MysqldProcess>> {
+    let out = powershell_output(MARIADB_PROCESS_QUERY)
         .map_err(|e| MigrateError::Other(format!(
-            "could not verify whether mysqld.exe is still running (failed to run PowerShell: {e}); \
+            "could not verify whether MariaDB (mysqld.exe or mariadbd.exe) is still running (failed to run PowerShell: {e}); \
              stop MariaDB manually and retry"
         )))?;
     if !out.status.success() {
         let detail = String::from_utf8_lossy(&out.stderr).trim().to_string();
         return Err(MigrateError::Other(format!(
-            "could not verify whether mysqld.exe is still running (PowerShell failed: {detail}); \
+            "could not verify whether MariaDB (mysqld.exe or mariadbd.exe) is still running (PowerShell failed: {detail}); \
              stop MariaDB manually and retry, or fix PowerShell execution"
         )));
     }
@@ -600,9 +570,9 @@ pub(crate) fn path_unreadable(path: &str) -> bool {
 /// ruled out; one that isn't a service, or whose program can't be read
 /// unambiguously, still counts.
 pub fn database_processes_under(root: &Path) -> Result<Vec<u32>> {
-    let out = powershell_output(
-        "$ErrorActionPreference='Stop'; Get-CimInstance Win32_Process -Filter \"Name='mysqld.exe' OR Name='mariadbd.exe'\" | ForEach-Object { Write-Output (\"{0}`t{1}\" -f $_.ProcessId, $_.ExecutablePath) }",
-    )
+    let out = powershell_output(&format!(
+        "$ErrorActionPreference='Stop'; {MARIADB_PROCESS_QUERY}"
+    ))
     .map_err(|e| MigrateError::Other(format!("could not list MariaDB processes (failed to run PowerShell: {e})")))?;
     if !out.status.success() {
         return Err(MigrateError::Other(
@@ -794,7 +764,7 @@ pub(crate) fn cutover_pre_stop_database_block_reason(
     work: &Path,
     production: &Path,
 ) -> Option<String> {
-    let processes = match list_mysqld_processes() {
+    let processes = match list_mariadb_processes() {
         Ok(processes) => processes,
         Err(e) => return Some(e.to_string()),
     };
@@ -808,7 +778,7 @@ pub(crate) fn cutover_pre_stop_database_block_reason(
 /// When set, a cold snapshot or promote must not proceed. Fails closed when
 /// processes can't be listed or a path can't be classified.
 pub fn cutover_mysqld_block_reason(work_root: &Path, production_root: &Path) -> Option<String> {
-    let processes = match list_mysqld_processes() {
+    let processes = match list_mariadb_processes() {
         Ok(p) => p,
         Err(e) => return Some(e.to_string()),
     };
@@ -839,8 +809,8 @@ fn cutover_block_from(
     for p in processes {
         if path_unreadable(&p.executable_path) {
             return Some(format!(
-                "mysqld.exe is still running (PID {}) but its path could not be read; stop every \
-                 mysqld.exe before continuing",
+                "a MariaDB server (mysqld.exe or mariadbd.exe) is still running (PID {}) but its path \
+                 could not be read; stop every MariaDB server before continuing",
                 p.pid
             ));
         }
@@ -848,7 +818,7 @@ fn cutover_block_from(
     None
 }
 
-/// Before a rollback's renames. Only a `mysqld.exe` running from the
+/// Before a rollback's renames. Only a MariaDB server running from the
 /// install or from the old install being put back can hold their files, so
 /// unlike the cold copy and the promote, an unrelated MariaDB elsewhere (or
 /// the work folder's test copy) doesn't stop an emergency rollback. Fails
@@ -857,7 +827,7 @@ pub fn rollback_mysqld_block_reason(
     production_root: &Path,
     rollback_root: &Path,
 ) -> Option<String> {
-    match list_mysqld_processes() {
+    match list_mariadb_processes() {
         Ok(processes) => rollback_block_from(&processes, production_root, rollback_root),
         Err(e) => Some(e.to_string()),
     }
@@ -871,8 +841,8 @@ fn rollback_block_from(
     processes.iter().find_map(|p| {
         if path_unreadable(&p.executable_path) {
             Some(format!(
-                "mysqld.exe is still running (PID {}) but its path could not be read; stop it before \
-                 rolling back",
+                "a MariaDB server (mysqld.exe or mariadbd.exe) is still running (PID {}) but its path \
+                 could not be read; stop it before rolling back",
                 p.pid
             ))
         } else if executable_under_root(&p.executable_path, production_root)
@@ -899,7 +869,7 @@ pub fn assert_production_mariadb_service_stopped(production_root: &Path) -> Resu
     Ok(())
 }
 
-/// Service STOPPED, production port free, and no blocking mysqld.exe (see `cutover_mysqld_block_reason`).
+/// Service STOPPED, production port free, and no blocking MariaDB server (see `cutover_mysqld_block_reason`).
 pub fn assert_production_mariadb_stopped_for_cutover(
     work_root: &Path,
     production_root: &Path,
@@ -1370,6 +1340,28 @@ mod tests {
         assert!(rollback_block_from(&[p("")], prod, rollback).is_some());
     }
 
+    /// Pass 34 L2: the cold copy, promote and rollback gates must see a
+    /// server that runs as `mariadbd.exe`, not only `mysqld.exe`.
+    #[test]
+    fn mariadbd_counts_as_a_mariadb_server_in_every_process_gate() {
+        assert!(MARIADB_PROCESS_QUERY.contains("Name='mysqld.exe'"));
+        assert!(MARIADB_PROCESS_QUERY.contains("Name='mariadbd.exe'"));
+        let prod = Path::new(r"D:\xampp");
+        let work = Path::new(r"D:\xampp-work");
+        let rollback = Path::new(r"D:\xampp-rollback");
+        let p = |path: &str| MysqldProcess {
+            pid: 9,
+            executable_path: path.into(),
+        };
+        let live = [p(r"D:\xampp\mysql\bin\mariadbd.exe")];
+        assert!(cutover_block_from(&live, work, prod).is_some());
+        assert!(rollback_block_from(&live, prod, rollback).is_some());
+        let test_copy = [p(r"D:\xampp-work\isolated\mysql\bin\mariadbd.exe")];
+        assert!(cutover_block_from(&test_copy, work, prod).is_some());
+        let hidden = cutover_block_from(&[p("")], work, prod).unwrap();
+        assert!(hidden.contains("mariadbd.exe"), "{hidden}");
+    }
+
     #[test]
     fn mysqld_under_xampp_original_is_not_production() {
         let prod = Path::new(r"D:\xampp");
@@ -1490,18 +1482,6 @@ mod tests {
         );
         assert!(service_backup_exists(&work_root));
         let _ = std::fs::remove_dir_all(&work_root);
-    }
-
-    #[test]
-    fn tasklist_detects_running_process() {
-        let csv = "\"mysqld.exe\",\"12345\",\"Services\",\"0\",\"123,456 K\"\r\n";
-        assert!(tasklist_reports_running(csv, "mysqld.exe"));
-    }
-
-    #[test]
-    fn tasklist_detects_no_matching_process() {
-        let no_match = "INFO: No tasks are running which match the specified criteria.\r\n";
-        assert!(!tasklist_reports_running(no_match, "mysqld.exe"));
     }
 
     #[test]

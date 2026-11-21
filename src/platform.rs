@@ -164,9 +164,10 @@ pub fn output_with_timeout(
 /// folder before System32, so a `powershell.exe` placed next to a CLI copy
 /// in a folder anyone can write to would otherwise run in its place, with
 /// this tool's (often elevated) rights.
-const SYSTEM_TOOLS: [(&str, &str); 7] = [
+const SYSTEM_TOOLS: [(&str, &str); 8] = [
     ("cmd.exe", "cmd.exe"),
     ("ipconfig.exe", "ipconfig.exe"),
+    ("netsh.exe", "netsh.exe"),
     ("ping.exe", "PING.EXE"),
     ("powershell.exe", r"WindowsPowerShell\v1.0\powershell.exe"),
     ("robocopy.exe", "Robocopy.exe"),

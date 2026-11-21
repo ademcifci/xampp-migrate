@@ -326,8 +326,13 @@ pub fn port_checks_for_production(
     };
 
     let is_free = |p: u16| crate::ports::is_port_free(p);
+    // Read once, and only if a test port turns out to be unusable.
+    let ranges = std::cell::OnceCell::new();
+    let reserved = |p: u16| {
+        crate::ports::reserved_range_for(ranges.get_or_init(crate::ports::windows_reserved_ranges), p)
+    };
     let apache_ports = production_apache_ports(production_root);
-    let test_ports = test_ports_check(&is_free, ours, &apache_ports, db_ep.port);
+    let test_ports = test_ports_check(&is_free, &reserved, ours, &apache_ports, db_ep.port);
     let standard_ports = standard_ports_check(&apache_ports, db_ep.port);
 
     vec![production_db, production_web, test_ports, standard_ports]
@@ -393,9 +398,11 @@ fn standard_ports_check(apache_ports: &[u16], db_port: u16) -> PreflightCheck {
 
 /// The test copy's ports must be free, except where this tool's own leftover
 /// test stack holds them. A port production itself uses is named as such:
-/// stopping it would stop the user's own server.
+/// stopping it would stop the user's own server. A port Windows has
+/// reserved is named as such: there's no program to stop (pass 34 L1).
 fn test_ports_check(
     is_free: &dyn Fn(u16) -> bool,
+    reserved: &dyn Fn(u16) -> Option<(u16, u16)>,
     ours: OurTestStack,
     production_apache_ports: &[u16],
     production_db_port: u16,
@@ -418,6 +425,24 @@ fn test_ports_check(
                  your server for this: the full upgrade only supports XAMPP's standard ports (see \
                  the check below).",
                 production_owned.join(" and ")
+            ),
+        );
+    }
+    // Before "ours": a reserved port can't be bound by our test stack either.
+    let reserved_ports: Vec<(u16, (u16, u16))> = TEST_WEB_PORTS
+        .iter()
+        .chain(std::iter::once(&TEST_DB_PORT))
+        .filter(|p| !is_free(**p))
+        .filter_map(|p| reserved(*p).map(|range| (*p, range)))
+        .collect();
+    if !reserved_ports.is_empty() {
+        return PreflightCheck::new(
+            "test_ports",
+            "Ports for the test copy",
+            CheckStatus::Fail,
+            format!(
+                "The test copy of the new version runs on 8080, 8443 and 3307. {}.",
+                crate::ports::reserved_ports_message(&reserved_ports)
             ),
         );
     }
@@ -499,7 +524,7 @@ fn port_checks(is_free: &dyn Fn(u16) -> bool, ours: OurTestStack) -> Vec<Preflig
             "Port 80 is in use, as expected while the current Apache is running",
         )
     };
-    let test_ports = test_ports_check(is_free, ours, &[80, 443], STANDARD_MARIADB_PORT);
+    let test_ports = test_ports_check(is_free, &|_| None, ours, &[80, 443], STANDARD_MARIADB_PORT);
     vec![production_db, production_web, test_ports]
 }
 
@@ -878,17 +903,39 @@ mod tests {
     fn production_mariadb_on_3307_is_named_not_reported_as_a_stranger() {
         // Production MariaDB on 3307 and Apache on 80: both busy.
         let busy = |p: u16| ![80, 3307].contains(&p);
-        let c = test_ports_check(&busy, OurTestStack::default(), &[80, 443], 3307);
+        let c = test_ports_check(&busy, &|_| None, OurTestStack::default(), &[80, 443], 3307);
         assert_eq!(c.status, CheckStatus::Fail);
         assert!(c.detail.contains("your MariaDB uses 3307"), "{}", c.detail);
         assert!(!c.detail.contains("Stop it"), "{}", c.detail);
         assert!(c.detail.contains("Don't stop"), "{}", c.detail);
     }
 
+    /// Pass 34 L1: a test port inside a Windows-reserved range is named as
+    /// reserved, with advice that works, not "stop that program".
+    #[test]
+    fn a_reserved_test_port_is_named_as_reserved_not_as_another_program() {
+        let busy = |p: u16| ![80, 3306, 8080].contains(&p);
+        let reserved = |p: u16| (8040..=8139).contains(&p).then_some((8040, 8139));
+        // Even with our own test site recorded: it can't hold a reserved port.
+        let web = OurTestStack {
+            database: false,
+            web: true,
+        };
+        let c = test_ports_check(&busy, &reserved, web, &[80, 443], 3306);
+        assert_eq!(c.status, CheckStatus::Fail);
+        assert!(c.detail.contains("8080 (in its reserved ports 8040-8139)"), "{}", c.detail);
+        assert!(c.detail.contains("net stop winnat"), "{}", c.detail);
+        assert!(!c.detail.contains("another program"), "{}", c.detail);
+        // A busy port outside any reserved range keeps the old message.
+        let busy_8443 = |p: u16| ![80, 3306, 8443].contains(&p);
+        let c = test_ports_check(&busy_8443, &reserved, OurTestStack::default(), &[80, 443], 3306);
+        assert!(c.detail.contains("another program"), "{}", c.detail);
+    }
+
     #[test]
     fn production_apache_on_8080_is_named_not_reported_as_a_stranger() {
         let busy = |p: u16| ![8080, 3306].contains(&p);
-        let c = test_ports_check(&busy, OurTestStack::default(), &[8080], 3306);
+        let c = test_ports_check(&busy, &|_| None, OurTestStack::default(), &[8080], 3306);
         assert_eq!(c.status, CheckStatus::Fail);
         assert!(c.detail.contains("your Apache uses 8080"), "{}", c.detail);
         assert!(!c.detail.contains("stop that program"), "{}", c.detail);

@@ -260,8 +260,8 @@ pub(crate) fn pid_is_process(pid: u32, exe: &str) -> bool {
 
 /// True if the isolated test MariaDB (port 3307) has a live mysqld.exe
 /// process recorded in its PID file. Used to give a specific, actionable
-/// message when `services::mysqld_process_running()` — which checks for
-/// *any* mysqld.exe on the machine, not just production's — blocks a cold
+/// message when `services::cutover_mysqld_block_reason` — which counts a
+/// MariaDB server under the work folder as well as production's — blocks a cold
 /// snapshot or promote: "a forgotten test DB" is a far more likely cause
 /// of that block than a second real XAMPP install, and the generic
 /// message alone gave no hint which one it was.
