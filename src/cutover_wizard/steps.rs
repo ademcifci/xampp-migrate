@@ -600,7 +600,8 @@ fn run_assembly_preview(session: &CutoverWizardSession) -> Result<StepRunReport>
     // What the person chose to carry forward (settings, files, folders the
     // new install wouldn't otherwise have); the choices are made on the
     // review page and applied every time the preview is built.
-    let carry = crate::carry_forward::assemble(&session.work_root, &session.production_root, &preview)?;
+    let carry =
+        crate::carry_forward::assemble(&session.work_root, &session.production_root, &preview)?;
     carried_over.extend(carry.carried.iter().map(|id| format!("chosen: {id}")));
     let profile = load_profile(&session.work_root)?;
     let overlay = apply_htdocs_overlay(&session.work_root, &session.production_root, &preview)?;
@@ -717,7 +718,12 @@ pub fn refresh_config_differences(
         return Ok(None);
     }
     let differences = crate::config_diff::compare(&session.production_root, &preview);
-    crate::config_diff::save(&differences, &session.work_root.join("cutover-wizard/config-differences-current.json"))?;
+    crate::config_diff::save(
+        &differences,
+        &session
+            .work_root
+            .join("cutover-wizard/config-differences-current.json"),
+    )?;
     crate::diagnostics::record(
         "config_differences_refreshed",
         "cutover_wizard",
@@ -1126,8 +1132,7 @@ fn run_health_check(
     }
     // A changed HTTPS certificate isn't a regression (the page still loads),
     // but browsers may now refuse the site, so it's reported (pass 30 L3).
-    let certificate_changes =
-        crate::health::certificate_changes(&baseline.http, &current.http);
+    let certificate_changes = crate::health::certificate_changes(&baseline.http, &current.http);
     let certificate_note = if certificate_changes.is_empty() {
         String::new()
     } else {
@@ -1401,7 +1406,8 @@ fn run_promote_tree(
     let preview_htdocs = preview.join("htdocs");
     // As Assembly preview decided, not as the setting reads now: the preview
     // holds the new version's dashboard only if it was built that way.
-    let new_dashboard = super::assembly::load_dashboard_decision(&session.work_root).from_new_install
+    let new_dashboard = super::assembly::load_dashboard_decision(&session.work_root)
+        .from_new_install
         && super::assembly::replaces_dashboard(&prod_htdocs, &preview_htdocs, false);
     if prod_htdocs.is_dir() {
         let htdocs_resync_log = session
@@ -2772,8 +2778,8 @@ pub(crate) fn data_format_mismatch(
         (Ok(now), Ok(new)) => (now, new),
         (Err(e), _) | (_, Err(e)) => {
             return Some(format!(
-                "the my.ini files can't be compared for the settings the database files depend on: {e}"
-            ))
+            "the my.ini files can't be compared for the settings the database files depend on: {e}"
+        ))
         }
     };
     let value = |text: &str, name: &str| {
@@ -2813,7 +2819,11 @@ fn data_format_value_key(value: &str) -> String {
         .collect::<String>()
         .replace('\\', "/")
         .to_ascii_lowercase();
-    let (digits, unit) = value.split_at(value.find(|c: char| !c.is_ascii_digit()).unwrap_or(value.len()));
+    let (digits, unit) = value.split_at(
+        value
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(value.len()),
+    );
     let factor = match unit {
         "" => Some(1u64),
         "k" => Some(1 << 10),
@@ -3762,8 +3772,14 @@ mod tests {
         let kept = session.production_root.join("php-previous-8.2.12-ab12");
         std::fs::create_dir_all(&kept).unwrap();
         let err = run_promote_tree(&mut session, false, true).unwrap_err();
-        assert!(err.to_string().contains("php-previous-8.2.12-ab12"), "{err}");
-        assert!(kept.is_dir() && session.production_root.is_dir(), "nothing moved");
+        assert!(
+            err.to_string().contains("php-previous-8.2.12-ab12"),
+            "{err}"
+        );
+        assert!(
+            kept.is_dir() && session.production_root.is_dir(),
+            "nothing moved"
+        );
         assert!(!session.promote_live_completed);
         let _ = std::fs::remove_dir_all(&session.production_root);
         let _ = std::fs::remove_dir_all(&session.work_root);
@@ -4065,8 +4081,13 @@ mod tests {
                 .contains("run Assembly preview again"),
             "a preview without a production record must be rebuilt"
         );
-        let fingerprint = crate::config_diff::production_fingerprint(&session.production_root).unwrap();
-        crate::safety_io::atomic_write(&preview_fingerprint_path(&session), &serde_json::to_vec(&fingerprint).unwrap()).unwrap();
+        let fingerprint =
+            crate::config_diff::production_fingerprint(&session.production_root).unwrap();
+        crate::safety_io::atomic_write(
+            &preview_fingerprint_path(&session),
+            &serde_json::to_vec(&fingerprint).unwrap(),
+        )
+        .unwrap();
         let report = run_review_config_differences(&session).unwrap();
         assert!(
             report
@@ -4104,7 +4125,10 @@ mod tests {
     #[test]
     fn refreshing_the_display_preserves_the_saved_assembly_report() {
         let session = temp_session("refresh-report");
-        assert!(refresh_config_differences(&session).unwrap().is_none(), "no preview yet");
+        assert!(
+            refresh_config_differences(&session).unwrap().is_none(),
+            "no preview yet"
+        );
         let preview = session
             .work_root
             .join("cutover-wizard")
@@ -4114,7 +4138,13 @@ mod tests {
             std::fs::create_dir_all(root.join("tomcat/webapps/ROOT")).unwrap();
         }
         // Production's stock Tomcat file differs from the new one: vendor, not lost.
-        std::fs::write(session.production_root.join("tomcat/webapps/ROOT/tomcat.css"), "old").unwrap();
+        std::fs::write(
+            session
+                .production_root
+                .join("tomcat/webapps/ROOT/tomcat.css"),
+            "old",
+        )
+        .unwrap();
         std::fs::write(preview.join("tomcat/webapps/ROOT/tomcat.css"), "new").unwrap();
         let stale = crate::config_diff::ConfigDifferences {
             files_differing: vec!["tomcat/webapps/ROOT/tomcat.css".into()],
@@ -4123,14 +4153,19 @@ mod tests {
         crate::config_diff::save(&stale, &config_differences_path(&session)).unwrap();
         let fresh = refresh_config_differences(&session).unwrap().unwrap();
         assert!(fresh.files_differing.is_empty(), "{fresh:?}");
-        let saved: crate::config_diff::ConfigDifferences = serde_json::from_slice(
-            &std::fs::read(config_differences_path(&session)).unwrap(),
-        )
-        .unwrap();
+        let saved: crate::config_diff::ConfigDifferences =
+            serde_json::from_slice(&std::fs::read(config_differences_path(&session)).unwrap())
+                .unwrap();
         assert_eq!(saved.files_differing, stale.files_differing);
         let displayed: crate::config_diff::ConfigDifferences = serde_json::from_slice(
-            &std::fs::read(session.work_root.join("cutover-wizard/config-differences-current.json")).unwrap(),
-        ).unwrap();
+            &std::fs::read(
+                session
+                    .work_root
+                    .join("cutover-wizard/config-differences-current.json"),
+            )
+            .unwrap(),
+        )
+        .unwrap();
         assert!(displayed.files_differing.is_empty());
         let _ = std::fs::remove_dir_all(&session.production_root);
         let _ = std::fs::remove_dir_all(&session.work_root);
@@ -4139,8 +4174,14 @@ mod tests {
     #[test]
     fn opening_the_display_report_never_accepts_new_mail_in_an_omitted_folder() {
         let mut session = temp_session("immutable-review");
-        session.history.push(completed(WizardStepId::AssemblyPreview, StepOutcome::Completed));
-        let preview = session.work_root.join("cutover-wizard/promotion-preview").join(&session.staged_version);
+        session.history.push(completed(
+            WizardStepId::AssemblyPreview,
+            StepOutcome::Completed,
+        ));
+        let preview = session
+            .work_root
+            .join("cutover-wizard/promotion-preview")
+            .join(&session.staged_version);
         for root in [&session.production_root, &preview] {
             std::fs::create_dir_all(root.join("MercuryMail")).unwrap();
             std::fs::write(root.join("MercuryMail/mercury.ini"), "stock").unwrap();
@@ -4162,8 +4203,13 @@ mod tests {
         std::fs::write(mail.join("new.msg"), "new mail").unwrap();
         for _ in 0..2 {
             refresh_config_differences(&session).unwrap();
-            assert_eq!(std::fs::read(config_differences_path(&session)).unwrap(), baseline);
-            let refused = run_review_config_differences(&session).unwrap_err().to_string();
+            assert_eq!(
+                std::fs::read(config_differences_path(&session)).unwrap(),
+                baseline
+            );
+            let refused = run_review_config_differences(&session)
+                .unwrap_err()
+                .to_string();
             assert!(refused.contains("contents changed"), "{refused}");
         }
         let _ = std::fs::remove_dir_all(&session.production_root);
@@ -4242,7 +4288,10 @@ mod tests {
             skipped: Vec::new(),
         };
         crate::safety_io::atomic_write(
-            &session.work_root.join("cutover-wizard").join("carry-applied.json"),
+            &session
+                .work_root
+                .join("cutover-wizard")
+                .join("carry-applied.json"),
             &serde_json::to_vec(&applied).unwrap(),
         )
         .unwrap();
@@ -4477,7 +4526,11 @@ mod tests {
         save_session_baseline(&session, &baseline).unwrap();
         let report = run_health_check(&session, false, true).unwrap();
         assert!(!report.skipped && !report.dry_run);
-        assert!(report.summary.contains("No regressions"), "{}", report.summary);
+        assert!(
+            report.summary.contains("No regressions"),
+            "{}",
+            report.summary
+        );
         let _ = std::fs::remove_dir_all(&session.work_root);
     }
 
@@ -4497,7 +4550,10 @@ mod tests {
         }
     }
 
-    fn record_at(step: WizardStepId, at: chrono::DateTime<Utc>) -> crate::cutover_wizard::session::StepRecord {
+    fn record_at(
+        step: WizardStepId,
+        at: chrono::DateTime<Utc>,
+    ) -> crate::cutover_wizard::session::StepRecord {
         let mut record = completed(step, StepOutcome::Completed);
         record.at = at;
         record
@@ -4537,13 +4593,19 @@ mod tests {
         assert!(refused(&session).contains("earlier wizard session"));
         crate::health::save(&quiet_snapshot(Utc::now()), &health_baseline_path(&session)).unwrap();
         let old = refused(&session);
-        assert!(old.contains("older version") && old.contains("Capture health baseline again"), "{old}");
+        assert!(
+            old.contains("older version") && old.contains("Capture health baseline again"),
+            "{old}"
+        );
         save_session_baseline(&session, &quiet_snapshot(Utc::now())).unwrap();
         // Promote's own refusals are checked before the stop too (L1).
         assert!(refused(&session).contains("haven't been reviewed"));
         session.history.extend([
             completed(WizardStepId::AssemblyPreview, StepOutcome::Completed),
-            completed(WizardStepId::ReviewConfigDifferences, StepOutcome::Completed),
+            completed(
+                WizardStepId::ReviewConfigDifferences,
+                StepOutcome::Completed,
+            ),
         ]);
         std::fs::create_dir_all(&session.rollback_root).unwrap();
         assert!(refused(&session).contains("rollback folder"));
@@ -4557,11 +4619,16 @@ mod tests {
         let mut session = temp_session("health-foreign-baseline");
         let now = Utc::now();
         session.history.extend([
-            record_at(WizardStepId::StopProductionServices, now - chrono::Duration::minutes(1)),
+            record_at(
+                WizardStepId::StopProductionServices,
+                now - chrono::Duration::minutes(1),
+            ),
             record_at(WizardStepId::StartProductionServices, now),
         ]);
         let refused = |session: &CutoverWizardSession| {
-            run_health_check(session, false, true).unwrap_err().to_string()
+            run_health_check(session, false, true)
+                .unwrap_err()
+                .to_string()
         };
         crate::health::save(
             &quiet_snapshot(now - chrono::Duration::minutes(5)),
@@ -4579,7 +4646,11 @@ mod tests {
         );
         save_session_baseline(&session, &quiet_snapshot(now)).unwrap();
         assert!(refused(&session).contains("after production was last stopped"));
-        save_session_baseline(&session, &quiet_snapshot(now - chrono::Duration::minutes(5))).unwrap();
+        save_session_baseline(
+            &session,
+            &quiet_snapshot(now - chrono::Duration::minutes(5)),
+        )
+        .unwrap();
         let report = run_health_check(&session, false, true).unwrap();
         assert!(
             report.summary.contains("No regressions"),
@@ -4595,11 +4666,22 @@ mod tests {
         let now = Utc::now();
         session.promote_live_completed = true;
         session.history.extend([
-            record_at(WizardStepId::StartProductionServices, now - chrono::Duration::minutes(2)),
-            record_at(WizardStepId::PromoteTree, now - chrono::Duration::minutes(1)),
+            record_at(
+                WizardStepId::StartProductionServices,
+                now - chrono::Duration::minutes(2),
+            ),
+            record_at(
+                WizardStepId::PromoteTree,
+                now - chrono::Duration::minutes(1),
+            ),
         ]);
-        let error = run_health_check(&session, false, true).unwrap_err().to_string();
-        assert!(error.contains("since the new install was promoted"), "{error}");
+        let error = run_health_check(&session, false, true)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("since the new install was promoted"),
+            "{error}"
+        );
         let _ = std::fs::remove_dir_all(&session.work_root);
     }
 
@@ -4631,7 +4713,11 @@ mod tests {
             WizardStepId::StartProductionServices,
             now - chrono::Duration::minutes(1),
         ));
-        assert!(run_capture_health_baseline(&mut session, true, false).unwrap().dry_run);
+        assert!(
+            run_capture_health_baseline(&mut session, true, false)
+                .unwrap()
+                .dry_run
+        );
         let _ = std::fs::remove_dir_all(&session.work_root);
     }
 
@@ -4696,19 +4782,25 @@ mod tests {
         session.health_baseline_db_ok = false;
         let refused = weak_baseline_blocker(&session).unwrap();
         assert!(
-            refused.contains("MariaDB was not responding") && refused.contains("can't be checked automatically"),
+            refused.contains("MariaDB was not responding")
+                && refused.contains("can't be checked automatically"),
             "{refused}"
         );
         session.weak_baseline_acknowledged = true;
         assert_eq!(weak_baseline_blocker(&session), None);
         session.weak_baseline_acknowledged = false;
         session.health_baseline_db_ok = true;
-        assert_eq!(weak_baseline_blocker(&session), None, "a responding database is fine");
+        assert_eq!(
+            weak_baseline_blocker(&session),
+            None,
+            "a responding database is fine"
+        );
     }
 
     #[test]
     fn settings_the_database_files_depend_on_must_match_the_new_install() {
-        let base = std::env::temp_dir().join(format!("xampp-data-format-{:016x}", rand::random::<u64>()));
+        let base =
+            std::env::temp_dir().join(format!("xampp-data-format-{:016x}", rand::random::<u64>()));
         let (prod, preview) = (base.join("prod"), base.join("preview"));
         for root in [&prod, &preview] {
             std::fs::create_dir_all(root.join("mysql/bin")).unwrap();
@@ -4721,7 +4813,10 @@ mod tests {
         write(&preview, "[mysqld]\ninnodb_log_file_size=5242880\nmax_allowed_packet=1M\ninnodb_data_file_path=IBDATA1:10M:autoextend\n");
         assert_eq!(data_format_mismatch(&prod, &preview), None);
         // A data-binding option production sets and the new install doesn't.
-        write(&prod, "[mysqld]\ninnodb_page_size=32K\ninnodb_log_file_size=512M\n");
+        write(
+            &prod,
+            "[mysqld]\ninnodb_page_size=32K\ninnodb_log_file_size=512M\n",
+        );
         write(&preview, "[mysqld]\ninnodb_log_file_size=5M\n");
         let refused = data_format_mismatch(&prod, &preview).unwrap();
         assert!(

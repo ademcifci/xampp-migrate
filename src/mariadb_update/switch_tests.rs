@@ -81,22 +81,43 @@ fn recovery_dump_writer_failure_stops_the_child_and_cancellation_cleans_up() {
     let f = Fixture::new();
     let destination = f.work.join("dump.sql");
     std::fs::write(&destination, "completed dump").unwrap();
-    let output = crate::recovery_output::Output::new(&destination).unwrap().limited_to(0);
+    let output = crate::recovery_output::Output::new(&destination)
+        .unwrap()
+        .limited_to(0);
     let partial = output.partial().to_owned();
     let started = std::time::Instant::now();
-    let error = dump_command_into(&mut recovery_dump_child("timeout"), output, Duration::from_secs(10))
-        .unwrap_err().to_string();
+    let error = dump_command_into(
+        &mut recovery_dump_child("timeout"),
+        output,
+        Duration::from_secs(10),
+    )
+    .unwrap_err()
+    .to_string();
     assert!(error.contains("budget"), "{error}");
     assert!(started.elapsed() < Duration::from_secs(5));
     assert!(!partial.exists());
     let control = crate::jobs::JobControl::default();
-    control.cancel_flag().store(true, std::sync::atomic::Ordering::SeqCst);
-    let error = crate::jobs::with_job(control, || dump_command(
-        &mut recovery_dump_child("timeout"), &destination, Duration::from_secs(10)
-    )).unwrap_err();
+    control
+        .cancel_flag()
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let error = crate::jobs::with_job(control, || {
+        dump_command(
+            &mut recovery_dump_child("timeout"),
+            &destination,
+            Duration::from_secs(10),
+        )
+    })
+    .unwrap_err();
     assert!(matches!(error, MigrateError::Cancelled));
-    assert_eq!(std::fs::read_to_string(destination).unwrap(), "completed dump");
-    assert!(std::fs::read_dir(&f.work).unwrap().all(|e| !e.unwrap().path().extension().is_some_and(|x| x == "partial")));
+    assert_eq!(
+        std::fs::read_to_string(destination).unwrap(),
+        "completed dump"
+    );
+    assert!(std::fs::read_dir(&f.work).unwrap().all(|e| !e
+        .unwrap()
+        .path()
+        .extension()
+        .is_some_and(|x| x == "partial")));
 }
 
 #[cfg(windows)]
@@ -109,12 +130,23 @@ fn failed_compatibility_dump_publication_preserves_both_completed_dumps() {
     let original = "CREATE TABLE t (a TEXT) COLLATE utf8mb4_uca1400_ai_ci;\n";
     std::fs::write(&input, original).unwrap();
     std::fs::write(&destination, "previous complete compatibility dump").unwrap();
-    let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(&destination).unwrap();
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&destination)
+        .unwrap();
     assert!(write_dump_for_old_version(&input, &destination).is_err());
     drop(held);
     assert_eq!(std::fs::read_to_string(&input).unwrap(), original);
-    assert_eq!(std::fs::read_to_string(destination).unwrap(), "previous complete compatibility dump");
-    assert!(std::fs::read_dir(&f.work).unwrap().all(|e| !e.unwrap().path().extension().is_some_and(|x| x == "partial")));
+    assert_eq!(
+        std::fs::read_to_string(destination).unwrap(),
+        "previous complete compatibility dump"
+    );
+    assert!(std::fs::read_dir(&f.work).unwrap().all(|e| !e
+        .unwrap()
+        .path()
+        .extension()
+        .is_some_and(|x| x == "partial")));
 }
 
 // The fixture binaries contain text; the production entry point reads mysqld's
@@ -297,7 +329,10 @@ fn a_requested_dump_that_cannot_be_made_refuses_the_rollback() {
     }
     // Not asked for: never refused, and still explained.
     match plan_dump(false, Switched, true, false).unwrap() {
-        DumpPlan::Skip(reason) => assert!(reason.contains("mysql-failed-") && reason.contains("recovery copy"), "{reason}"),
+        DumpPlan::Skip(reason) => assert!(
+            reason.contains("mysql-failed-") && reason.contains("recovery copy"),
+            "{reason}"
+        ),
         DumpPlan::Dump => panic!("dumped without being asked"),
     }
 }
@@ -395,21 +430,41 @@ fn carried_mariadb_source_changes_and_missing_hashes_require_preparation_again()
     std::fs::write(&source, "old key").unwrap();
     let mut marker = PreparedMarker {
         rehearsal_safety_version: prepare::REHEARSAL_SAFETY_VERSION,
-        version: "10.11.19".into(), from_version: "10.4.32".into(),
-        install_root: f.root.clone(), prepared_dir: f.work.join("prepared"),
-        source_my_ini_sha256: String::new(), inventory_file: f.work.join("inventory"),
-        ini_changes: vec![], carried_over: vec!["certs/".into()],
-        carried_source_hashes: Some([(PathBuf::from("certs/client.key"), crate::hash::sha256_file(&source).unwrap())].into_iter().collect()),
-        rehearsal: Default::default(), estimated_downtime_seconds: 0,
-        ready: true, findings: vec![], prepared_at: Utc::now(),
+        version: "10.11.19".into(),
+        from_version: "10.4.32".into(),
+        install_root: f.root.clone(),
+        prepared_dir: f.work.join("prepared"),
+        source_my_ini_sha256: String::new(),
+        inventory_file: f.work.join("inventory"),
+        ini_changes: vec![],
+        carried_over: vec!["certs/".into()],
+        carried_source_hashes: Some(
+            [(
+                PathBuf::from("certs/client.key"),
+                crate::hash::sha256_file(&source).unwrap(),
+            )]
+            .into_iter()
+            .collect(),
+        ),
+        rehearsal: Default::default(),
+        estimated_downtime_seconds: 0,
+        ready: true,
+        findings: vec![],
+        prepared_at: Utc::now(),
     };
     verify_carried_source(&marker, &f.root).unwrap();
     std::fs::write(&source, "new key").unwrap();
-    assert!(verify_carried_source(&marker, &f.root).unwrap_err().to_string().contains("prepare again"));
+    assert!(verify_carried_source(&marker, &f.root)
+        .unwrap_err()
+        .to_string()
+        .contains("prepare again"));
     std::fs::remove_file(&source).unwrap();
     assert!(verify_carried_source(&marker, &f.root).is_err());
     marker.carried_source_hashes = None;
-    assert!(verify_carried_source(&marker, &f.root).unwrap_err().to_string().contains("no carried-file hashes"));
+    assert!(verify_carried_source(&marker, &f.root)
+        .unwrap_err()
+        .to_string()
+        .contains("no carried-file hashes"));
 }
 
 #[test]

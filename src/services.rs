@@ -169,7 +169,11 @@ pub(crate) fn find_owned_service(
 /// installer doesn't register services: they're added by ticking the Service
 /// box in the XAMPP Control Panel, so say that rather than "reinstall".
 fn not_registered_message(production_root: &Path, relative: &str, expected: &Path) -> String {
-    let component = if relative == MYSQLD_EXE { "MySQL" } else { "Apache" };
+    let component = if relative == MYSQLD_EXE {
+        "MySQL"
+    } else {
+        "Apache"
+    };
     format!(
         "{component} isn't installed as a Windows service for {root} (no service runs {exe}). The XAMPP \
          installer doesn't do this by itself. Open the XAMPP Control Panel as administrator (right-click it, \
@@ -573,7 +577,11 @@ pub fn database_processes_under(root: &Path) -> Result<Vec<u32>> {
     let out = powershell_output(&format!(
         "$ErrorActionPreference='Stop'; {MARIADB_PROCESS_QUERY}"
     ))
-    .map_err(|e| MigrateError::Other(format!("could not list MariaDB processes (failed to run PowerShell: {e})")))?;
+    .map_err(|e| {
+        MigrateError::Other(format!(
+            "could not list MariaDB processes (failed to run PowerShell: {e})"
+        ))
+    })?;
     if !out.status.success() {
         return Err(MigrateError::Other(
             "could not list MariaDB processes (PowerShell failed)".into(),
@@ -1033,7 +1041,10 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn the_service_manager_reports_a_running_service_and_its_command_line() {
-        assert_eq!(crate::discover::service_current_state("RpcSs").unwrap(), SERVICE_RUNNING);
+        assert_eq!(
+            crate::discover::service_current_state("RpcSs").unwrap(),
+            SERVICE_RUNNING
+        );
         assert!(crate::discover::service_image_path("RpcSs")
             .unwrap()
             .to_ascii_lowercase()
@@ -1080,7 +1091,10 @@ mod tests {
             "mysql",
         )
         .unwrap_err();
-        assert!(err.to_string().contains("mysql") && err.to_string().contains("access denied"), "{err}");
+        assert!(
+            err.to_string().contains("mysql") && err.to_string().contains("access denied"),
+            "{err}"
+        );
     }
 
     #[test]
@@ -1276,8 +1290,14 @@ mod tests {
         let err = resolve_services_from_list(&[], Path::new(r"D:\xampp"))
             .unwrap_err()
             .to_string();
-        assert!(err.contains("Apache isn't installed as a Windows service"), "{err}");
-        assert!(err.contains("XAMPP Control Panel") && err.contains("Service column"), "{err}");
+        assert!(
+            err.contains("Apache isn't installed as a Windows service"),
+            "{err}"
+        );
+        assert!(
+            err.contains("XAMPP Control Panel") && err.contains("Service column"),
+            "{err}"
+        );
         assert!(err.contains("Portable XAMPP"), "{err}");
         assert!(!err.contains("installer so"), "{err}");
 
@@ -1290,7 +1310,10 @@ mod tests {
         let err = resolve_services_from_list(&apache_only, Path::new(r"D:\xampp"))
             .unwrap_err()
             .to_string();
-        assert!(err.contains("MySQL isn't installed as a Windows service"), "{err}");
+        assert!(
+            err.contains("MySQL isn't installed as a Windows service"),
+            "{err}"
+        );
     }
 
     #[test]

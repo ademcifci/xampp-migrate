@@ -1309,7 +1309,11 @@ fn dump_to(root: &Path, password: Option<&str>, selection: &[String], file: &Pat
     // longer than any fixed limit, and one that ran out would refuse the
     // rollback the same way every time (pass 30 L1). Nothing has been rolled
     // back yet, so Cancel still stops it, and the disk reserve still applies.
-    crate::jobs::dump_command_into(&mut command, crate::recovery_output::Output::new(file)?, None)
+    crate::jobs::dump_command_into(
+        &mut command,
+        crate::recovery_output::Output::new(file)?,
+        None,
+    )
 }
 
 /// Stream SQL through the capacity-limited writer, keeping stderr drained and

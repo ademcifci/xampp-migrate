@@ -95,10 +95,16 @@ fn quick_files_check(backup_dir: &Path, cache: &VerifyCache) -> Result<(), Strin
     if inventory.schema_version != 1 {
         return Err("file inventory has no per-file hashes to check against".into());
     }
-    let recorded: HashMap<&Path, &FileMeta> =
-        cache.file_meta.iter().map(|m| (m.path.as_path(), m)).collect();
-    let hashes: HashMap<&Path, &crate::file_inventory::InventoryEntry> =
-        inventory.files.iter().map(|e| (e.path.as_path(), e)).collect();
+    let recorded: HashMap<&Path, &FileMeta> = cache
+        .file_meta
+        .iter()
+        .map(|m| (m.path.as_path(), m))
+        .collect();
+    let hashes: HashMap<&Path, &crate::file_inventory::InventoryEntry> = inventory
+        .files
+        .iter()
+        .map(|e| (e.path.as_path(), e))
+        .collect();
     let mut seen = 0usize;
     for entry in walkdir::WalkDir::new(&files_root).min_depth(1) {
         crate::jobs::check_cancelled().map_err(|e| e.to_string())?;
@@ -122,7 +128,9 @@ fn quick_files_check(backup_dir: &Path, cache: &VerifyCache) -> Result<(), Strin
             .metadata()
             .map_err(|e| format!("{shown} can't be read: {e}"))?;
         let Some(before) = recorded.get(rel) else {
-            return Err(format!("{shown} was not in the backup when it was verified"));
+            return Err(format!(
+                "{shown} was not in the backup when it was verified"
+            ));
         };
         if meta.len() != before.bytes {
             return Err(format!("backup content changed: {shown} (size)"));
@@ -352,11 +360,7 @@ fn verify_backup_inner(backup_dir: &Path, full: bool) -> VerifyReport {
     };
 
     let mut database_checks = Vec::new();
-    let sql_to_verify = manifest
-        .databases
-        .iter()
-        .filter(|r| r.success)
-        .count();
+    let sql_to_verify = manifest.databases.iter().filter(|r| r.success).count();
     let mut sql_verified = 0usize;
     for rec in &manifest.databases {
         if !rec.success {
@@ -592,11 +596,12 @@ fn verify_backup_inner(backup_dir: &Path, full: bool) -> VerifyReport {
     if integrity_ok && file_copy_ok == Some(true) && !file_verify_used_cache.get() {
         let _ = write_verify_cache(backup_dir, true, summary, manifest.is_full_install_scope());
     }
-    let excluded_databases = if manifest.scope == crate::manifest::BackupScope::FullExceptConfirmedCorrupt {
-        manifest.excluded_databases.clone()
-    } else {
-        Vec::new()
-    };
+    let excluded_databases =
+        if manifest.scope == crate::manifest::BackupScope::FullExceptConfirmedCorrupt {
+            manifest.excluded_databases.clone()
+        } else {
+            Vec::new()
+        };
     let (check_kind, last_full_verification) = if file_verify_used_cache.get() {
         (
             VerifyKind::Quick,
@@ -1067,7 +1072,10 @@ mod tests {
         let report = verify_backup(&dir);
         assert!(report.errors.is_empty(), "{report:?}");
         assert!(
-            report.caveats.iter().any(|c| c.contains("not point-in-time consistent")),
+            report
+                .caveats
+                .iter()
+                .any(|c| c.contains("not point-in-time consistent")),
             "{:?}",
             report.caveats
         );

@@ -261,12 +261,17 @@ mod tests {
         .unwrap();
         std::fs::write(
             work.join("latest-backup.json"),
-            serde_json::to_vec(&serde_json::json!({ "path": backup, "created_at": chrono::Utc::now() }))
-                .unwrap(),
+            serde_json::to_vec(
+                &serde_json::json!({ "path": backup, "created_at": chrono::Utc::now() }),
+            )
+            .unwrap(),
         )
         .unwrap();
         let preview = base.join("preview");
-        write(&preview.join("htdocs/dashboard/index.html"), "Welcome to XAMPP 8.2.0");
+        write(
+            &preview.join("htdocs/dashboard/index.html"),
+            "Welcome to XAMPP 8.2.0",
+        );
         write(&preview.join("htdocs/dashboard/new-page.html"), "new");
         write(&preview.join("htdocs/index.php"), "<?php // stock");
         (base, work, preview)
@@ -279,16 +284,23 @@ mod tests {
     #[test]
     fn the_new_dashboard_survives_the_htdocs_overlay_and_the_rest_is_the_operators() {
         let (base, work, preview) = fixture("replace");
-        let overlay = apply_htdocs_overlay(&work, &base.join("unused-production"), &preview).unwrap();
+        let overlay =
+            apply_htdocs_overlay(&work, &base.join("unused-production"), &preview).unwrap();
         let htdocs = preview.join("htdocs");
-        assert_eq!(read(&htdocs.join("dashboard/index.html")), "Welcome to XAMPP 8.2.0");
+        assert_eq!(
+            read(&htdocs.join("dashboard/index.html")),
+            "Welcome to XAMPP 8.2.0"
+        );
         assert!(htdocs.join("dashboard/new-page.html").is_file());
         assert!(!htdocs.join("dashboard/mine/notes.txt").exists());
         // Everything else under htdocs is still the operator's.
         assert_eq!(read(&htdocs.join("index.php")), "<?php // my redirect");
         assert!(htdocs.join("shop/index.php").is_file());
         assert!(overlay.dashboard.from_new_install);
-        assert_eq!(overlay.dashboard.only_in_current, [Path::new("mine").join("notes.txt")]);
+        assert_eq!(
+            overlay.dashboard.only_in_current,
+            [Path::new("mine").join("notes.txt")]
+        );
         // Promote reads the same decision back.
         let saved = load_dashboard_decision(&work);
         assert!(saved.from_new_install);
@@ -299,7 +311,10 @@ mod tests {
         // out) and the new dashboard still stays.
         // Spelled with forward slashes, as a typed root can be.
         let production = work.join("backups/b1/files/htdocs");
-        write(&production.join("shop/added.php"), "<?php // added since the backup");
+        write(
+            &production.join("shop/added.php"),
+            "<?php // added since the backup",
+        );
         std::fs::remove_file(production.join("index.php")).unwrap();
         let copy = crate::jobs::robocopy_mirror_excluding_scoped(
             &production,
@@ -313,7 +328,10 @@ mod tests {
         crate::jobs::require_robocopy_integrity(&copy, "test resync").unwrap();
         assert!(htdocs.join("shop/added.php").is_file());
         assert!(!htdocs.join("index.php").exists());
-        assert_eq!(read(&htdocs.join("dashboard/index.html")), "Welcome to XAMPP 8.2.0");
+        assert_eq!(
+            read(&htdocs.join("dashboard/index.html")),
+            "Welcome to XAMPP 8.2.0"
+        );
         assert!(htdocs.join("dashboard/new-page.html").is_file());
         assert!(!htdocs.join("dashboard/mine").exists());
         let _ = std::fs::remove_dir_all(&base);
@@ -325,11 +343,15 @@ mod tests {
         let old = work.join("backups/b1/files/htdocs");
         let new = preview.join("htdocs");
         assert!(replaces_dashboard(&old, &new, false));
-        assert!(!replaces_dashboard(&old, &new, true), "the setting keeps the current one");
+        assert!(
+            !replaces_dashboard(&old, &new, true),
+            "the setting keeps the current one"
+        );
         // Deleted in production: it stays deleted (the mirror removes the new one).
         std::fs::remove_dir_all(old.join("dashboard")).unwrap();
         assert!(!replaces_dashboard(&old, &new, false));
-        let overlay = apply_htdocs_overlay(&work, &base.join("unused-production"), &preview).unwrap();
+        let overlay =
+            apply_htdocs_overlay(&work, &base.join("unused-production"), &preview).unwrap();
         assert!(!overlay.dashboard.from_new_install);
         assert!(!new.join("dashboard").exists());
         assert!(!load_dashboard_decision(&work).from_new_install);

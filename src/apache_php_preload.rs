@@ -98,9 +98,9 @@ pub fn apply_with_config_root(xampp_root: &Path, config_root: &Path) -> Result<V
         ),
     );
     if after != before {
-        let bytes = encoding.encode(&after).map_err(|e| {
-            crate::error::MigrateError::Other(format!("{}: {e}", conf.display()))
-        })?;
+        let bytes = encoding
+            .encode(&after)
+            .map_err(|e| crate::error::MigrateError::Other(format!("{}: {e}", conf.display())))?;
         crate::safety_io::atomic_write(&conf, &bytes)
             .map_err(|e| crate::error::MigrateError::io_at(&conf, &e))?;
     }

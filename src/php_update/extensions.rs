@@ -64,7 +64,10 @@ pub fn staged_php_root(work_root: &Path, staged_version: &str) -> PathBuf {
 
 fn read_ini(php_root: &Path) -> Result<String> {
     std::fs::read_to_string(php_root.join("php.ini")).map_err(|e| {
-        MigrateError::Other(format!("couldn't read {}: {e}", php_root.join("php.ini").display()))
+        MigrateError::Other(format!(
+            "couldn't read {}: {e}",
+            php_root.join("php.ini").display()
+        ))
     })
 }
 
@@ -178,9 +181,8 @@ pub struct ExtensionApplyReport {
 }
 
 pub fn apply_extensions(php_ini: &Path, selections: &[String]) -> Result<ExtensionApplyReport> {
-    let mut content = std::fs::read_to_string(php_ini).map_err(|e| {
-        MigrateError::Other(format!("couldn't read {}: {e}", php_ini.display()))
-    })?;
+    let mut content = std::fs::read_to_string(php_ini)
+        .map_err(|e| MigrateError::Other(format!("couldn't read {}: {e}", php_ini.display())))?;
     let already = enabled_extensions(&content)
         .iter()
         .map(|v| extension_key(v))
@@ -207,10 +209,7 @@ pub fn apply_extensions(php_ini: &Path, selections: &[String]) -> Result<Extensi
             MigrateError::Other(format!("couldn't write {}: {e}", php_ini.display()))
         })?;
     }
-    Ok(ExtensionApplyReport {
-        enabled,
-        skipped,
-    })
+    Ok(ExtensionApplyReport { enabled, skipped })
 }
 
 /// What PHP prints at startup with `php_root`'s own `php.ini` in place (an
@@ -384,7 +383,11 @@ fn append_extension(content: &mut String, ini_value: &str) -> bool {
     } else {
         format!("{key}={ini_value}")
     };
-    let eol = if content.contains("\r\n") { "\r\n" } else { "\n" };
+    let eol = if content.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
     if !content.ends_with('\n') && !content.is_empty() {
         content.push_str(eol);
     }
@@ -441,11 +444,7 @@ mod tests {
         )
         .unwrap();
         fs::write(new.join("ext/php_curl.dll"), b"x").unwrap();
-        fs::write(
-            new.join("php.ini"),
-            "[PHP]\n;extension=curl\n",
-        )
-        .unwrap();
+        fs::write(new.join("php.ini"), "[PHP]\n;extension=curl\n").unwrap();
         let report = reconcile(&old, &new, "test", true, None).unwrap();
         assert_eq!(report.items.len(), 2);
         let curl = report.items.iter().find(|i| i.ini_value == "curl").unwrap();
@@ -477,7 +476,8 @@ mod tests {
 
     #[test]
     fn enabling_extensions_keeps_the_files_line_endings() {
-        let dir = std::env::temp_dir().join(format!("xampp-ext-crlf-{:016x}", rand::random::<u64>()));
+        let dir =
+            std::env::temp_dir().join(format!("xampp-ext-crlf-{:016x}", rand::random::<u64>()));
         fs::create_dir_all(&dir).unwrap();
         let ini = dir.join("php.ini");
         fs::write(&ini, "[PHP]\r\n;extension=curl\r\nmemory_limit=128M\r\n").unwrap();
@@ -488,18 +488,25 @@ mod tests {
             !text.replace("\r\n", "").contains('\n'),
             "every line still ends CRLF: {text:?}"
         );
-        assert!(text.contains("\r\nextension=curl\r\nmemory_limit=128M\r\n"), "{text:?}");
+        assert!(
+            text.contains("\r\nextension=curl\r\nmemory_limit=128M\r\n"),
+            "{text:?}"
+        );
         assert!(text.ends_with("extension=intl\r\n"), "{text:?}");
         // LF files stay LF, and a mixed file keeps each line's own ending.
         fs::write(&ini, "[PHP]\n;extension=curl\r\nx=1\n").unwrap();
         apply_extensions(&ini, &["curl".into()]).unwrap();
-        assert_eq!(fs::read_to_string(&ini).unwrap(), "[PHP]\nextension=curl\r\nx=1\n");
+        assert_eq!(
+            fs::read_to_string(&ini).unwrap(),
+            "[PHP]\nextension=curl\r\nx=1\n"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn nothing_to_enable_leaves_the_file_untouched() {
-        let dir = std::env::temp_dir().join(format!("xampp-ext-noop-{:016x}", rand::random::<u64>()));
+        let dir =
+            std::env::temp_dir().join(format!("xampp-ext-noop-{:016x}", rand::random::<u64>()));
         fs::create_dir_all(&dir).unwrap();
         let ini = dir.join("php.ini");
         fs::write(&ini, "[PHP]\r\nextension=curl").unwrap();

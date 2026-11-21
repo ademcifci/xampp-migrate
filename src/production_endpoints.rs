@@ -93,7 +93,11 @@ fn direct_include_paths(httpd_conf_text: &str, apache_root: &Path) -> Vec<PathBu
             .or_else(|| t.strip_prefix("Include"))
             .map(str::trim)
             // Stock XAMPP quotes some: `Include "conf/extra/httpd-xampp.conf"`.
-            .map(|p| p.strip_prefix('"').and_then(|p| p.strip_suffix('"')).unwrap_or(p))
+            .map(|p| {
+                p.strip_prefix('"')
+                    .and_then(|p| p.strip_suffix('"'))
+                    .unwrap_or(p)
+            })
             .filter(|p| !p.is_empty());
         if let Some(path_str) = path_str {
             if path_str.contains('*') || path_str.contains('?') {
@@ -575,7 +579,11 @@ mod tests {
             "xampp-toolbox-endpoints-quoted-{:016x}",
             rand::random::<u64>()
         ));
-        write(&root, "apache\\conf\\extra\\httpd-xampp.conf", "Listen 8081\r\n");
+        write(
+            &root,
+            "apache\\conf\\extra\\httpd-xampp.conf",
+            "Listen 8081\r\n",
+        );
         write(
             &root,
             "apache\\conf\\httpd.conf",

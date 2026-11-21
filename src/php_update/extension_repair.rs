@@ -12,10 +12,12 @@ use crate::php_update::extensions::{
     apply_extensions, extension_key, php_root_version, php_startup_problems,
     versions_allow_old_ext_copy, ExtensionApplyReport,
 };
+use crate::php_update::prepare::{
+    enabled_extensions, extension_file_name, file_version, shared_dlls,
+};
+use crate::php_update::release::{self, download_and_extract, extracted_dir, find_pinned};
 use crate::php_update::switch::SwitchStep;
 use crate::production_backup::ProductionBackup;
-use crate::php_update::prepare::{enabled_extensions, extension_file_name, file_version, shared_dlls};
-use crate::php_update::release::{self, download_and_extract, extracted_dir, find_pinned};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct CopiedArtifact {
@@ -81,7 +83,9 @@ impl UndoLog {
     /// Call before writing `dst`: notes that it is new, or saves what is there.
     fn before_write(&mut self, dst: &Path) -> Result<()> {
         if dst.is_file() {
-            let saved = self.dir.join(format!("replaced-{:04}", self.replaced.len()));
+            let saved = self
+                .dir
+                .join(format!("replaced-{:04}", self.replaced.len()));
             std::fs::copy(dst, &saved).map_err(|e| {
                 MigrateError::Other(format!(
                     "couldn't save {} before replacing it: {e}",
@@ -287,7 +291,10 @@ fn guard_live_php(
 )> {
     let root_lock = crate::safety_io::operation_lock(xampp_root)?;
     let work_lock = crate::safety_io::operation_lock(work_root)?;
-    crate::component_swap::ensure_no_other_update(work_root, crate::component_swap::Component::Php)?;
+    crate::component_swap::ensure_no_other_update(
+        work_root,
+        crate::component_swap::Component::Php,
+    )?;
     // A full-upgrade rollback would silently undo these edits to php.ini,
     // the extension DLLs and httpd-xampp.conf (pass 30 L5).
     crate::component_swap::ensure_no_full_upgrade_open_for(work_root, "changing PHP extensions")?;
@@ -331,7 +338,11 @@ fn failed_live_change(
     if let Err(e) = backup.restore() {
         left.push(e.to_string());
     }
-    crate::diagnostics::record("extension_change_failed", "php_extensions", &error.to_string());
+    crate::diagnostics::record(
+        "extension_change_failed",
+        "php_extensions",
+        &error.to_string(),
+    );
     if left.is_empty() {
         MigrateError::GateBlocked(format!(
             "{error}; the previous php.ini, httpd-xampp.conf and extension files were put back. \
@@ -374,9 +385,7 @@ pub fn apply_extensions_to_install(
 pub fn repair_extensions(opts: ExtensionRepairOptions<'_>) -> Result<ExtensionRepairReport> {
     let _guards = guard_live_php(opts.xampp_root, opts.work_root, opts.new_php)?;
     let ini = opts.new_php.join("php.ini");
-    let conf = opts
-        .xampp_root
-        .join("apache/conf/extra/httpd-xampp.conf");
+    let conf = opts.xampp_root.join("apache/conf/extra/httpd-xampp.conf");
     let backup = ProductionBackup::take(
         opts.work_root,
         "php-extensions",
@@ -435,11 +444,8 @@ fn repair_extensions_unchecked(
 
     let mut warnings = Vec::new();
     let official_tree = if needs_official {
-        let (tree, w) = ensure_official_php_tree(
-            opts.work_root,
-            &new_ver,
-            opts.allow_line_download,
-        )?;
+        let (tree, w) =
+            ensure_official_php_tree(opts.work_root, &new_ver, opts.allow_line_download)?;
         warnings.extend(w);
         Some(tree)
     } else {
@@ -560,14 +566,17 @@ mod tests {
             SwitchStep::ConfigEdited,
             SwitchStep::ApacheStarted,
         ] {
-            let refused = require_repairable_php_state(Some(step)).unwrap_err().to_string();
+            let refused = require_repairable_php_state(Some(step))
+                .unwrap_err()
+                .to_string();
             assert!(refused.contains("roll it back or recover"), "{refused}");
         }
     }
 
     #[test]
     fn a_failed_repair_removes_what_it_created_and_restores_what_it_replaced() {
-        let base = std::env::temp_dir().join(format!("xampp-ext-undo-{:016x}", rand::random::<u64>()));
+        let base =
+            std::env::temp_dir().join(format!("xampp-ext-undo-{:016x}", rand::random::<u64>()));
         let saved = base.join("saved");
         std::fs::create_dir_all(&saved).unwrap();
         let created = base.join("php_new.dll");
@@ -587,7 +596,8 @@ mod tests {
 
     #[test]
     fn live_changes_refuse_a_folder_that_is_not_the_installs_own_php() {
-        let base = std::env::temp_dir().join(format!("xampp-ext-live-{:016x}", rand::random::<u64>()));
+        let base =
+            std::env::temp_dir().join(format!("xampp-ext-live-{:016x}", rand::random::<u64>()));
         let root = base.join("xampp");
         let work = base.join("work");
         for dir in ["php", "apache/bin", "apache/conf/extra", "mysql", "htdocs"] {
@@ -596,15 +606,17 @@ mod tests {
         std::fs::create_dir_all(base.join("elsewhere")).unwrap();
         std::fs::create_dir_all(&work).unwrap();
         let error = guard_live_php(&root, &work, &base.join("elsewhere"))
-            
             .expect_err("another folder is refused")
             .to_string();
         assert!(error.contains("this install's own PHP folder"), "{error}");
         guard_live_php(&root, &work, &root.join("php")).unwrap();
         // An unrelated open component update blocks it too.
-        std::fs::write(work.join("mariadb-update-journal.json"), br#"{"step":"switched"}"#).unwrap();
+        std::fs::write(
+            work.join("mariadb-update-journal.json"),
+            br#"{"step":"switched"}"#,
+        )
+        .unwrap();
         let error = guard_live_php(&root, &work, &root.join("php"))
-            
             .expect_err("an open MariaDB update blocks it")
             .to_string();
         assert!(error.contains("still open"), "{error}");

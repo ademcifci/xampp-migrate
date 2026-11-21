@@ -367,7 +367,8 @@ datadir = \"C:/xampp/mysql/data\"\r\n";
     #[test]
     fn the_stock_tomcat_connector_include_is_off_while_testing_and_back_for_production() {
         for eol in ["\n", "\r\n"] {
-            let base = std::env::temp_dir().join(format!("xampp-ajp-{:016x}", rand::random::<u64>()));
+            let base =
+                std::env::temp_dir().join(format!("xampp-ajp-{:016x}", rand::random::<u64>()));
             let staged = base.join("staged");
             std::fs::create_dir_all(staged.join("apache\\conf")).unwrap();
             let httpd = staged.join("apache\\conf\\httpd.conf");
@@ -383,7 +384,9 @@ datadir = \"C:/xampp/mysql/data\"\r\n";
             crate::isolate::patch_httpd_conf(&httpd, &staged).unwrap();
             let isolated = read(httpd);
             assert!(
-                !isolated.lines().any(|l| l.trim_start().starts_with("Include")),
+                !isolated
+                    .lines()
+                    .any(|l| l.trim_start().starts_with("Include")),
                 "{isolated}"
             );
             assert!(isolated.contains(AJP_INCLUDE_DISABLED_NOTE), "{isolated}");
@@ -397,7 +400,12 @@ datadir = \"C:/xampp/mysql/data\"\r\n";
             assert!(!back.contains(AJP_INCLUDE_DISABLED_NOTE), "{back}");
             assert_eq!(
                 non_empty_lines(&back),
-                ["Listen 80", "<IfModule mod_proxy_ajp.c>", "Include \"conf/extra/httpd-ajp.conf\"", "</IfModule>"]
+                [
+                    "Listen 80",
+                    "<IfModule mod_proxy_ajp.c>",
+                    "Include \"conf/extra/httpd-ajp.conf\"",
+                    "</IfModule>"
+                ]
             );
             assert_eq!(back.contains("\r\n"), eol == "\r\n", "line endings kept");
             let _ = std::fs::remove_dir_all(base);
@@ -544,18 +552,26 @@ Alias /xampp \"/xampp/htdocs/xampp\"\r\n\
 LoadFile \"/xampp/php/libpq.dll\"\r\n";
         let staged = Path::new(r"D:\work\staged\xampp-9.9.9\xampp");
         for prod in [r"E:\custom-folder", r"D:\dev\xampp", r"C:\xampp"] {
-            let out = to_production_config(
-                "apache\\conf\\httpd.conf",
-                vendor,
-                staged,
-                Path::new(prod),
-            );
+            let out =
+                to_production_config("apache\\conf\\httpd.conf", vendor, staged, Path::new(prod));
             let fwd = prod.replace('\\', "/");
-            assert!(out.contains(&format!("DocumentRoot \"{fwd}/htdocs\"")), "{out}");
-            assert!(out.contains(&format!("<Directory \"{fwd}/htdocs\">")), "{out}");
-            assert!(out.contains(&format!("LoadFile \"{fwd}/php/libpq.dll\"")), "{out}");
+            assert!(
+                out.contains(&format!("DocumentRoot \"{fwd}/htdocs\"")),
+                "{out}"
+            );
+            assert!(
+                out.contains(&format!("<Directory \"{fwd}/htdocs\">")),
+                "{out}"
+            );
+            assert!(
+                out.contains(&format!("LoadFile \"{fwd}/php/libpq.dll\"")),
+                "{out}"
+            );
             // URL arguments are not filesystem paths.
-            assert!(out.contains(&format!("Alias /xampp \"{fwd}/htdocs/xampp\"")), "{out}");
+            assert!(
+                out.contains(&format!("Alias /xampp \"{fwd}/htdocs/xampp\"")),
+                "{out}"
+            );
             assert!(out.contains("<Location /xampp>"), "{out}");
             assert!(
                 crate::path_rewrite::stock_drive_relative_root_references(&out).is_empty(),
@@ -576,8 +592,11 @@ LoadFile \"/xampp/php/libpq.dll\"\r\n";
         let my_ini = preview.join("mysql\\bin\\my.ini");
         std::fs::create_dir_all(httpd.parent().unwrap()).unwrap();
         std::fs::create_dir_all(my_ini.parent().unwrap()).unwrap();
-        std::fs::write(&httpd, "DocumentRoot \"/xampp/htdocs\"\nAlias /xampp \"E:/p/htdocs/x\"\n")
-            .unwrap();
+        std::fs::write(
+            &httpd,
+            "DocumentRoot \"/xampp/htdocs\"\nAlias /xampp \"E:/p/htdocs/x\"\n",
+        )
+        .unwrap();
         std::fs::write(&my_ini, "[mysqld]\nport=3306\n").unwrap();
         let problems = production_config_problems(&preview, &work.join("work"));
         let _ = std::fs::remove_dir_all(&work);
@@ -586,6 +605,9 @@ LoadFile \"/xampp/php/libpq.dll\"\r\n";
             "{problems:?}"
         );
         // Only the filesystem value is reported, not the URL alias.
-        assert!(!problems.iter().any(|p| p.contains("Alias")), "{problems:?}");
+        assert!(
+            !problems.iter().any(|p| p.contains("Alias")),
+            "{problems:?}"
+        );
     }
 }

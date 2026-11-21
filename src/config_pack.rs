@@ -269,7 +269,10 @@ mod tests {
     fn extension_dir_edit_keeps_line_endings_newline_and_bom() {
         let ini = "php\\php.ini";
         let crlf = adjust_ini_extensions("\u{feff}extension_dir=\"x\"\r\na=1\r\n", ini, "C:/xampp");
-        assert_eq!(crlf, "\u{feff}extension_dir = \"C:/xampp/php/ext\"\r\na=1\r\n");
+        assert_eq!(
+            crlf,
+            "\u{feff}extension_dir = \"C:/xampp/php/ext\"\r\na=1\r\n"
+        );
         let lf = adjust_ini_extensions("a=1\nextension_dir=\"x\"", ini, "C:/xampp");
         assert_eq!(lf, "a=1\nextension_dir = \"C:/xampp/php/ext\"");
         let added = adjust_ini_extensions("a=1\n", ini, "C:/xampp");
@@ -278,10 +281,8 @@ mod tests {
 
     #[test]
     fn an_ansi_php_ini_is_packaged_with_its_bytes_intact() {
-        let base = std::env::temp_dir().join(format!(
-            "config-pack-ansi-{:016x}",
-            rand::random::<u64>()
-        ));
+        let base =
+            std::env::temp_dir().join(format!("config-pack-ansi-{:016x}", rand::random::<u64>()));
         let work = base.join("work");
         let staged = crate::stage::staged_xampp_root(&work, "8.2.12");
         std::fs::create_dir_all(staged.join("php")).unwrap();

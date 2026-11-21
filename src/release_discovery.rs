@@ -415,8 +415,13 @@ mod tests {
         let b = "b".repeat(64);
         assert!(check_repin("8.2.12", None, &b, false).is_ok());
         assert!(check_repin("8.2.12", Some(&a), &a.to_uppercase(), false).is_ok());
-        let e = check_repin("8.2.12", Some(&a), &b, false).unwrap_err().to_string();
-        assert!(e.contains("already pinned") && e.contains(&a) && e.contains(&b), "{e}");
+        let e = check_repin("8.2.12", Some(&a), &b, false)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.contains("already pinned") && e.contains(&a) && e.contains(&b),
+            "{e}"
+        );
         assert!(check_repin("8.2.12", Some(&a), &b, true).is_ok());
     }
 

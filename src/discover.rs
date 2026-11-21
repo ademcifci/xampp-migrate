@@ -383,8 +383,8 @@ unsafe fn service_binary_path(
 #[cfg(windows)]
 pub fn service_current_state(name: &str) -> std::io::Result<u32> {
     use windows_sys::Win32::System::Services::{
-        CloseServiceHandle, OpenSCManagerW, OpenServiceW, QueryServiceStatusEx,
-        SC_MANAGER_CONNECT, SC_STATUS_PROCESS_INFO, SERVICE_QUERY_STATUS, SERVICE_STATUS_PROCESS,
+        CloseServiceHandle, OpenSCManagerW, OpenServiceW, QueryServiceStatusEx, SC_MANAGER_CONNECT,
+        SC_STATUS_PROCESS_INFO, SERVICE_QUERY_STATUS, SERVICE_STATUS_PROCESS,
     };
     let wide: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
     // SAFETY: null machine and database names mean the local active database.
@@ -435,7 +435,9 @@ pub fn service_current_state(_name: &str) -> std::io::Result<u32> {
 /// (Unicode, untranslated), or an error when the service can't be opened.
 #[cfg(windows)]
 pub fn service_image_path(name: &str) -> std::io::Result<String> {
-    use windows_sys::Win32::System::Services::{CloseServiceHandle, OpenSCManagerW, SC_MANAGER_CONNECT};
+    use windows_sys::Win32::System::Services::{
+        CloseServiceHandle, OpenSCManagerW, SC_MANAGER_CONNECT,
+    };
     let wide: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
     // SAFETY: null machine and database names mean the local active database.
     let scm = unsafe { OpenSCManagerW(std::ptr::null(), std::ptr::null(), SC_MANAGER_CONNECT) };
@@ -481,17 +483,21 @@ fn list_services_via_scm() -> std::io::Result<Vec<ServiceInfo>> {
 fn xampp_root_from_image_path(image_path: &str) -> Option<PathBuf> {
     // ASCII lowercasing keeps byte offsets valid for slicing the original.
     let lower = image_path.to_ascii_lowercase();
-    ["\\apache\\bin\\httpd.exe", "\\mysql\\bin\\mysqld.exe", "\\mysql\\bin\\mariadbd.exe"]
-        .iter()
-        .filter_map(|suffix| lower.find(suffix))
-        .min()
-        .and_then(|i| {
-            let root = image_path[..i].trim().trim_start_matches('"');
-            // A drive letter or UNC share, then at least one folder.
-            let b = root.as_bytes();
-            let rooted = (b.len() > 3 && b[1] == b':' && b[2] == b'\\') || root.starts_with("\\\\");
-            rooted.then(|| PathBuf::from(root))
-        })
+    [
+        "\\apache\\bin\\httpd.exe",
+        "\\mysql\\bin\\mysqld.exe",
+        "\\mysql\\bin\\mariadbd.exe",
+    ]
+    .iter()
+    .filter_map(|suffix| lower.find(suffix))
+    .min()
+    .and_then(|i| {
+        let root = image_path[..i].trim().trim_start_matches('"');
+        // A drive letter or UNC share, then at least one folder.
+        let b = root.as_bytes();
+        let rooted = (b.len() > 3 && b[1] == b':' && b[2] == b'\\') || root.starts_with("\\\\");
+        rooted.then(|| PathBuf::from(root))
+    })
 }
 
 /// Lists user databases via local mysql client. Requires reachable server and credentials.

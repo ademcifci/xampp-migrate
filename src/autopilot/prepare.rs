@@ -182,8 +182,8 @@ pub fn validate_inputs(inputs: &AutopilotInputs) -> Result<()> {
     }
     // Promote renames these; a link would be moved instead of the install,
     // and the new install written to another drive (pass 30 L2).
-    if let Some(problem) = crate::cutover::root_link_blocker(&inputs.production_root, "XAMPP folder")
-        .or_else(|| {
+    if let Some(problem) =
+        crate::cutover::root_link_blocker(&inputs.production_root, "XAMPP folder").or_else(|| {
             inputs.rollback_root.parent().and_then(|parent| {
                 crate::cutover::root_link_blocker(parent, "folder the rollback copy goes in")
             })
@@ -702,7 +702,11 @@ mod tests {
     fn continue_after_tests_is_refused_unless_the_run_is_paused_for_tests() {
         let exec = FakeExecutor::default();
         let f = paused("continue-gate", &exec);
-        for state in [RunState::ReadyForReview, RunState::Failed, RunState::Preparing] {
+        for state in [
+            RunState::ReadyForReview,
+            RunState::Failed,
+            RunState::Preparing,
+        ] {
             let mut run = f.run();
             run.state = state;
             save_run(&mut run).unwrap();
@@ -735,7 +739,11 @@ mod tests {
         let run = f.run();
         let pause = run.record(PrepareTask::PauseForManualTesting);
         assert_eq!(pause.status, TaskStatus::Skipped);
-        assert!(pause.message.contains("without trying"), "{}", pause.message);
+        assert!(
+            pause.message.contains("without trying"),
+            "{}",
+            pause.message
+        );
         assert!(run.tests_skipped && !run.tests_reviewed);
     }
 

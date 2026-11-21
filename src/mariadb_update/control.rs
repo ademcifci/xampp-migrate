@@ -280,8 +280,9 @@ impl DbControl for InstanceMariaDb {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        let asked = crate::platform::output_with_timeout(&mut admin, crate::platform::PROBE_TIMEOUT)
-            .is_ok_and(|o| o.status.success());
+        let asked =
+            crate::platform::output_with_timeout(&mut admin, crate::platform::PROBE_TIMEOUT)
+                .is_ok_and(|o| o.status.success());
         let deadline = Instant::now() + if asked { STOP_TIMEOUT } else { Duration::ZERO };
         while process.matches() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(200));

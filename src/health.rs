@@ -908,15 +908,20 @@ fn loopback_tls_plan(url: &str, host_header: Option<&str>) -> Option<LoopbackTls
     }
     let port = parsed.port_or_known_default()?;
     let name = host_header
-        .map(|h| h.trim().rsplit_once(':').map_or(h.trim(), |(n, p)| {
-            if p.chars().all(|c| c.is_ascii_digit()) {
-                n
-            } else {
-                h.trim()
-            }
-        }))
+        .map(|h| {
+            h.trim().rsplit_once(':').map_or(h.trim(), |(n, p)| {
+                if p.chars().all(|c| c.is_ascii_digit()) {
+                    n
+                } else {
+                    h.trim()
+                }
+            })
+        })
         .filter(|n| !n.is_empty() && n.parse::<std::net::IpAddr>().is_err())
-        .filter(|n| n.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.'));
+        .filter(|n| {
+            n.chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
+        });
     match name {
         Some(name) if parsed.set_host(Some(name)).is_ok() => Some(LoopbackTlsPlan {
             url: parsed.to_string(),
@@ -976,7 +981,10 @@ mod bounded_tests {
         assert!(regressions_http_probes(&before, &changed).is_empty());
         let warnings = certificate_changes(&before, &changed);
         assert_eq!(warnings.len(), 1);
-        assert!(warnings[0].contains("different HTTPS certificate"), "{warnings:?}");
+        assert!(
+            warnings[0].contains("different HTTPS certificate"),
+            "{warnings:?}"
+        );
         assert!(certificate_changes(&before, &[with_cert(Some(&a.to_uppercase()))]).is_empty());
         // A baseline from before fingerprints, or a plain HTTP page, has
         // nothing to compare.
@@ -1040,8 +1048,14 @@ mod bounded_tests {
         let plan = loopback_tls_plan("https://127.0.0.1/", Some("shop.test:443")).unwrap();
         assert_eq!(plan.resolve.unwrap().0, "shop.test");
         // No name to send, or localhost: still tolerated, nothing to resolve.
-        assert!(loopback_tls_plan("https://127.0.0.1/", None).unwrap().resolve.is_none());
-        assert!(loopback_tls_plan("https://localhost:8443/x", None).unwrap().resolve.is_none());
+        assert!(loopback_tls_plan("https://127.0.0.1/", None)
+            .unwrap()
+            .resolve
+            .is_none());
+        assert!(loopback_tls_plan("https://localhost:8443/x", None)
+            .unwrap()
+            .resolve
+            .is_none());
         // HTTP, and HTTPS to another computer, keep the normal checks.
         assert!(loopback_tls_plan("http://127.0.0.1/", Some("a.test")).is_none());
         assert!(loopback_tls_plan("https://example.com/", None).is_none());

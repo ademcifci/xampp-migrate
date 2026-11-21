@@ -44,7 +44,10 @@ pub(crate) fn is_corruption_signature(error: &str) -> bool {
     let code = CODE.get_or_init(|| {
         regex::Regex::new(r"(?i)\berror\b[^0-9\r\n]{0,20}\b1932\b").expect("static regex")
     });
-    code.is_match(error) || error.to_ascii_lowercase().contains("doesn't exist in engine")
+    code.is_match(error)
+        || error
+            .to_ascii_lowercase()
+            .contains("doesn't exist in engine")
 }
 
 /// Databases whose export failed at backup time with the corruption
@@ -216,7 +219,9 @@ pub(crate) fn judge_target(
         },
     }
     match &evidence.reported {
-        Err(e) => unknown.push(format!("the server's data folder and port weren't readable ({e})")),
+        Err(e) => unknown.push(format!(
+            "the server's data folder and port weren't readable ({e})"
+        )),
         Ok((dir, port)) => {
             if clean_dir(dir) != clean_dir(expected_data_dir) {
                 mismatch.push(format!(
@@ -271,7 +276,10 @@ pub(crate) fn check_repair_target(
     .and_then(|out| {
         let line = out.lines().next().unwrap_or("").trim_end_matches('\r');
         let (dir, port) = line.rsplit_once('\t').ok_or("unexpected reply")?;
-        Ok((dir.to_owned(), port.trim().parse().map_err(|_| "unexpected port")?))
+        Ok((
+            dir.to_owned(),
+            port.trim().parse().map_err(|_| "unexpected port")?,
+        ))
     });
     let after = gather_listeners(endpoint.port);
     let mut evidence = TargetEvidence {
@@ -442,7 +450,11 @@ pub(crate) fn run_handle_corrupt_databases_step(
         .clone()
         .unwrap_or_default()
         .into_iter()
-        .filter(|a| candidate_names.iter().any(|n| n.eq_ignore_ascii_case(&a.name)))
+        .filter(|a| {
+            candidate_names
+                .iter()
+                .any(|n| n.eq_ignore_ascii_case(&a.name))
+        })
         .collect();
     if staged.is_empty() {
         return Err(MigrateError::GateBlocked(format!(
@@ -492,7 +504,9 @@ pub(crate) fn run_handle_corrupt_databases_step(
                     entry.allow_unverified_server,
                 ) {
                     Ok(outcome) if outcome.repaired => repaired.push(entry.name.clone()),
-                    Ok(outcome) => still_broken.push(format!("{} ({})", entry.name, outcome.detail)),
+                    Ok(outcome) => {
+                        still_broken.push(format!("{} ({})", entry.name, outcome.detail))
+                    }
                     Err(e) => still_broken.push(format!("{} ({e})", entry.name)),
                 }
             }
@@ -573,10 +587,16 @@ mod tests {
         ] {
             assert!(!is_corruption_signature(text), "{text}");
         }
-        assert!(is_corruption_signature("mysqldump: Got error: 1932: Table 'a.b' x"));
+        assert!(is_corruption_signature(
+            "mysqldump: Got error: 1932: Table 'a.b' x"
+        ));
     }
 
-    fn record(name: &str, success: bool, error: Option<&str>) -> crate::manifest::DatabaseExportRecord {
+    fn record(
+        name: &str,
+        success: bool,
+        error: Option<&str>,
+    ) -> crate::manifest::DatabaseExportRecord {
         crate::manifest::DatabaseExportRecord {
             name: name.into(),
             sql_file: PathBuf::new(),
@@ -596,9 +616,15 @@ mod tests {
     ) -> TargetEvidence {
         TargetEvidence {
             listeners: listeners
-                .map(|l| l.into_iter().map(|(p, e)| (p, e.map(PathBuf::from))).collect())
+                .map(|l| {
+                    l.into_iter()
+                        .map(|(p, e)| (p, e.map(PathBuf::from)))
+                        .collect()
+                })
                 .map_err(str::to_owned),
-            reported: reported.map(|(d, p)| (d.to_owned(), p)).map_err(str::to_owned),
+            reported: reported
+                .map(|(d, p)| (d.to_owned(), p))
+                .map_err(str::to_owned),
         }
     }
 
@@ -610,7 +636,10 @@ mod tests {
 
     #[test]
     fn the_selected_servers_own_listener_and_data_folder_verify() {
-        let e = evidence(Ok(vec![(10, Some(OWN_EXE))]), Ok((r"d:/audit-A/xampp/mysql/data/", 3306)));
+        let e = evidence(
+            Ok(vec![(10, Some(OWN_EXE))]),
+            Ok((r"d:/audit-A/xampp/mysql/data/", 3306)),
+        );
         assert_eq!(judge(&e), TargetIdentity::Verified);
     }
 
@@ -652,11 +681,18 @@ mod tests {
         for e in [
             evidence(Ok(vec![(10, Some(OWN_EXE))]), Err("access denied")),
             evidence(Ok(vec![]), Ok((DATA, 3306))),
-            evidence(Ok(vec![(10, Some(OWN_EXE)), (11, Some(OWN_EXE))]), Ok((DATA, 3306))),
+            evidence(
+                Ok(vec![(10, Some(OWN_EXE)), (11, Some(OWN_EXE))]),
+                Ok((DATA, 3306)),
+            ),
             evidence(Ok(vec![(10, None)]), Ok((DATA, 3306))),
             evidence(Err("lookup failed"), Ok((DATA, 3306))),
         ] {
-            assert!(matches!(judge(&e), TargetIdentity::Unverifiable(_)), "{:?}", judge(&e));
+            assert!(
+                matches!(judge(&e), TargetIdentity::Unverifiable(_)),
+                "{:?}",
+                judge(&e)
+            );
         }
     }
 
@@ -664,11 +700,14 @@ mod tests {
     fn only_unverifiable_targets_can_be_overridden() {
         // No server runs for this root, so the real check can only come back
         // unverifiable (nothing to identify), never verified or mismatched.
-        let root = std::env::temp_dir().join(format!("xampp-repair-id-{:016x}", rand::random::<u64>()));
+        let root =
+            std::env::temp_dir().join(format!("xampp-repair-id-{:016x}", rand::random::<u64>()));
         std::fs::create_dir_all(root.join("mysql").join("bin")).unwrap();
         // A port nothing listens on, so no client or server is involved.
         std::fs::write(root.join("mysql/bin/my.ini"), "[mysqld]\nport=1\n").unwrap();
-        let refused = require_repair_target(&root, None, false).unwrap_err().to_string();
+        let refused = require_repair_target(&root, None, false)
+            .unwrap_err()
+            .to_string();
         assert!(refused.contains("couldn't confirm"), "{refused}");
         assert!(refused.contains("override"), "{refused}");
         assert!(require_repair_target(&root, None, true).is_ok());
@@ -681,7 +720,11 @@ mod tests {
             // Exported fine; a later verification mismatch must not matter.
             record("mysql", true, None),
             record("1932", false, Some("export failed at backup time")),
-            record("shop", false, Some("mysqldump: Got error: 1932: Table 'shop.o' doesn't exist in engine")),
+            record(
+                "shop",
+                false,
+                Some("mysqldump: Got error: 1932: Table 'shop.o' doesn't exist in engine"),
+            ),
         ];
         let found = candidates_from_records(&records);
         assert_eq!(found.len(), 1);

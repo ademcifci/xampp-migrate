@@ -236,7 +236,12 @@ fn copy_sql(work: &Path, source: &Source, password: Option<&str>, args: &[&str])
 /// The server on the recorded port must be serving the copy's own data
 /// folder. Checked before anything that reads or stops it.
 fn confirm_copy_server(work: &Path, source: &Source, password: Option<&str>) -> Result<()> {
-    let reported = copy_sql(work, source, password, &["-N", "--raw", "-e", "SELECT @@datadir"])?;
+    let reported = copy_sql(
+        work,
+        source,
+        password,
+        &["-N", "--raw", "-e", "SELECT @@datadir"],
+    )?;
     let expected = root(work).join("mysql").join("data");
     if !same_datadir(reported.trim(), &expected) {
         return Err(MigrateError::GateBlocked(format!(
@@ -450,7 +455,10 @@ pub fn remove(work: &Path, password: Option<&str>) -> Result<()> {
 
 fn resolve_source(opts: &StartOptions) -> Result<(PathBuf, Option<PathBuf>)> {
     // A damaged record only matters when it would have supplied the folder.
-    let recorded = match (crate::cutover_wizard::rolled_back_displaced_checked(opts.work_root), opts.from) {
+    let recorded = match (
+        crate::cutover_wizard::rolled_back_displaced_checked(opts.work_root),
+        opts.from,
+    ) {
         (Ok(recorded), _) => recorded,
         (Err(e), None) => return Err(e),
         (Err(_), Some(_)) => None,
@@ -509,7 +517,9 @@ fn is_kept_failed_mariadb(from: &Path, production: &Path) -> bool {
         .is_some_and(|n| n.to_ascii_lowercase().starts_with("mysql-failed-"));
     named
         && is_bare_mariadb_folder(from)
-        && from.parent().is_some_and(|parent| same_path(parent, production))
+        && from
+            .parent()
+            .is_some_and(|parent| same_path(parent, production))
 }
 
 /// The source must be a stopped XAMPP tree (or kept MariaDB folder) that is
@@ -646,7 +656,9 @@ fn check_source_datadir(ini_text: &str, from: &Path, production: Option<&Path>) 
     // A bare MariaDB folder ran as `<install>\mysql` before it was set aside,
     // so its my.ini names that install's `mysql\data`, which stands for its
     // own `data` (as the live root does for a moved-aside install).
-    let ran_as = is_bare_mariadb_folder(from).then(|| from.parent()).flatten();
+    let ran_as = is_bare_mariadb_folder(from)
+        .then(|| from.parent())
+        .flatten();
     if same_datadir(&fwd(&lexically_clean(&resolved)), &mysql.join("data"))
         || production.is_some_and(standard)
         || ran_as.is_some_and(standard)
@@ -1240,7 +1252,10 @@ mod tests {
         ));
         assert!(!same_datadir("", expected));
         // The mysql client's batch output doubles every backslash.
-        assert!(same_datadir(r"C:\\work\\recovery-copy\\mysql\\data\\", expected));
+        assert!(same_datadir(
+            r"C:\\work\\recovery-copy\\mysql\\data\\",
+            expected
+        ));
     }
 
     fn fake_source(base: &Path) -> PathBuf {
@@ -1488,14 +1503,27 @@ mod tests {
 
     #[test]
     fn a_damaged_rollback_record_is_named_not_read_as_nothing_to_recover() {
-        let work = std::env::temp_dir().join(format!("xampp-recovery-record-{:016x}", rand::random::<u64>()));
+        let work = std::env::temp_dir().join(format!(
+            "xampp-recovery-record-{:016x}",
+            rand::random::<u64>()
+        ));
         std::fs::create_dir_all(work.join("cutover-wizard")).unwrap();
-        assert!(overview(&work).rollback_record_problem.is_none(), "no record at all is fine");
-        std::fs::write(work.join("cutover-wizard/rollback-recovery.json"), "{ truncated").unwrap();
+        assert!(
+            overview(&work).rollback_record_problem.is_none(),
+            "no record at all is fine"
+        );
+        std::fs::write(
+            work.join("cutover-wizard/rollback-recovery.json"),
+            "{ truncated",
+        )
+        .unwrap();
         let o = overview(&work);
         assert!(o.recorded_from.is_none());
         let problem = o.rollback_record_problem.expect("the damage is reported");
-        assert!(problem.contains("is damaged") && problem.contains("name that folder"), "{problem}");
+        assert!(
+            problem.contains("is damaged") && problem.contains("name that folder"),
+            "{problem}"
+        );
         // Naming the folder explicitly still works.
         let opts = StartOptions {
             work_root: &work,

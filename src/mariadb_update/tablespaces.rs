@@ -367,7 +367,8 @@ fn server_decoded_names<'a>(
             )
         };
         let query = format!("SELECT {}, {}", part(schema), part(table));
-        let Ok(listed) = super::switch::sql(root, "mysql.exe", password, &["-N", "-B", "-e", &query])
+        let Ok(listed) =
+            super::switch::sql(root, "mysql.exe", password, &["-N", "-B", "-e", &query])
         else {
             continue;
         };
@@ -888,10 +889,21 @@ pub fn recover(
     let decode = |encoded: &str| server_decoded_names(&root, root_password, [encoded]);
     let tables = PendingTables::new(journal.pending_names.clone(), &decode);
     let check = |statement: &str| {
-        super::switch::sql(&root, "mysql.exe", root_password, &["-N", "-B", "-e", statement])
+        super::switch::sql(
+            &root,
+            "mysql.exe",
+            root_password,
+            &["-N", "-B", "-e", statement],
+        )
     };
     let import = |file: &str, table: &str| {
-        reimport(&root, root_password, table, &data.join(file), &copies.join(file))
+        reimport(
+            &root,
+            root_password,
+            table,
+            &data.join(file),
+            &copies.join(file),
+        )
     };
     let probe = |file: &str| tables.probe(file, &check);
     let retry = |file: &str| tables.retry(file, &copies, &import);
@@ -1348,13 +1360,15 @@ mod tests {
         );
         assert_eq!(lookups.get(), 1, "the name is decided once");
         assert_eq!(std::fs::read(&live).unwrap(), b"ibd bytes + a newer row");
-        assert!(open_repair(&work).unwrap().is_some(), "the repair stays open");
+        assert!(
+            open_repair(&work).unwrap().is_some(),
+            "the repair stays open"
+        );
 
         // The name the repair recorded is used as is: no lookup at all.
-        journal.pending_names.insert(
-            "shop/caf@0p.ibd".into(),
-            ("shop".into(), "café".into()),
-        );
+        journal
+            .pending_names
+            .insert("shop/caf@0p.ibd".into(), ("shop".into(), "café".into()));
         let no_lookup = |encoded: &str| -> ServerNames { panic!("asked the server for {encoded}") };
         let tables = PendingTables::new(journal.pending_names.clone(), &no_lookup);
         let check = |sql: &str| {
@@ -1364,7 +1378,11 @@ mod tests {
         let probe = |file: &str| tables.probe(file, &check);
         let retry = |file: &str| tables.retry(file, &copies, &no_import);
         let report = recover_with(&work, &mut journal, &db, &probe, &retry).unwrap();
-        assert!(report.message.contains("already been imported"), "{}", report.message);
+        assert!(
+            report.message.contains("already been imported"),
+            "{}",
+            report.message
+        );
         assert!(journal.pending_names.is_empty());
         assert!(open_repair(&work).unwrap().is_none());
         std::fs::remove_dir_all(base).unwrap();
@@ -1388,7 +1406,9 @@ mod tests {
             TableState::Unknown(_)
         ));
         let (done, detail, resolved) =
-            tables.retry(r"shop\#sql-1a2b_3.ibd", Path::new("copies"), &|_, t| panic!("{t}"));
+            tables.retry(r"shop\#sql-1a2b_3.ibd", Path::new("copies"), &|_, t| {
+                panic!("{t}")
+            });
         assert!(!done && !resolved && detail.contains("by hand"), "{detail}");
     }
 
@@ -1674,8 +1694,11 @@ mod tests {
         );
         assert_eq!(quoted_table_of(r"shop\#sql-1a2b_3.ibd", &none), None);
         assert_eq!(quoted_table_of(r"shop\caf@0p.ibd", &none), None);
-        let server: ServerNames =
-            [("shop/caf@0p".to_owned(), ("shop".to_owned(), "café".to_owned()))].into();
+        let server: ServerNames = [(
+            "shop/caf@0p".to_owned(),
+            ("shop".to_owned(), "café".to_owned()),
+        )]
+        .into();
         assert_eq!(
             quoted_table_of(r"shop\caf@0p.ibd", &server).as_deref(),
             Some("`shop`.`café`")
@@ -1693,8 +1716,16 @@ mod tests {
         // An unknown sequence comes back as `?` and doesn't round-trip.
         assert_eq!(parse_server_names("73686F70\t1\t783F7A7A\t0\n"), None);
         assert_eq!(parse_server_names("\t1\t636166C3A9\t1"), None, "empty name");
-        assert_eq!(parse_server_names("FF\t1\t636166C3A9\t1"), None, "not UTF-8");
-        assert_eq!(parse_server_names("73686F70\t1\t636166C3A9"), None, "short row");
+        assert_eq!(
+            parse_server_names("FF\t1\t636166C3A9\t1"),
+            None,
+            "not UTF-8"
+        );
+        assert_eq!(
+            parse_server_names("73686F70\t1\t636166C3A9"),
+            None,
+            "short row"
+        );
         assert_eq!(parse_server_names(""), None);
     }
 
@@ -1743,13 +1774,22 @@ mod tests {
             space_id: 5,
             files: vec![r"shop\caf@0p.ibd".into(), r"shop\stra@1je.ibd".into()],
         }];
-        let dictionary: BTreeMap<String, u32> =
-            [("shop/caf@0p".to_owned(), 9), ("shop/stra@1je".to_owned(), 5)].into();
+        let dictionary: BTreeMap<String, u32> = [
+            ("shop/caf@0p".to_owned(), 9),
+            ("shop/stra@1je".to_owned(), 5),
+        ]
+        .into();
         let without = decide(&clashes, &dictionary, &ServerNames::new(), |_| 1);
         assert_eq!(without[0].action, Action::Manual, "unread name: by hand");
         let server: ServerNames = [
-            ("shop/caf@0p".to_owned(), ("shop".to_owned(), "café".to_owned())),
-            ("shop/stra@1je".to_owned(), ("shop".to_owned(), "straße".to_owned())),
+            (
+                "shop/caf@0p".to_owned(),
+                ("shop".to_owned(), "café".to_owned()),
+            ),
+            (
+                "shop/stra@1je".to_owned(),
+                ("shop".to_owned(), "straße".to_owned()),
+            ),
         ]
         .into();
         let with = decide(&clashes, &dictionary, &server, |_| 1);

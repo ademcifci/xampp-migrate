@@ -198,7 +198,10 @@ fn run_gates_step_fails_and_stays_current_on_preflight_no_go() {
     run_step(&mut session, WizardStepId::Initialize, &DRY_RUN_CTX).unwrap();
     // Initialize is now followed by ReviewServiceRegistrations and
     // HandleCorruptDatabases, both ahead of RunGates in the fixed order.
-    assert_eq!(session.current_step, WizardStepId::ReviewServiceRegistrations);
+    assert_eq!(
+        session.current_step,
+        WizardStepId::ReviewServiceRegistrations
+    );
 
     let err = run_step(&mut session, WizardStepId::RunGates, &DRY_RUN_CTX)
         .expect_err("NO_GO must fail the step, not just be reported");
@@ -209,7 +212,10 @@ fn run_gates_step_fails_and_stays_current_on_preflight_no_go() {
     // never ReviewServiceRegistrations's turn to run here, so it's still
     // the current step, not RunGates (which was invoked explicitly out of
     // order and then failed).
-    assert_eq!(session.current_step, WizardStepId::ReviewServiceRegistrations);
+    assert_eq!(
+        session.current_step,
+        WizardStepId::ReviewServiceRegistrations
+    );
     assert!(matches!(
         session.history.last().unwrap().outcome,
         StepOutcome::Failed

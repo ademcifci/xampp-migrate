@@ -116,7 +116,8 @@ impl Repairer for RealRepairer {
         password: Option<&str>,
         allow_unverified_server: bool,
     ) -> Result<Option<String>> {
-        let outcome = repair_database(production_root, database, password, allow_unverified_server)?;
+        let outcome =
+            repair_database(production_root, database, password, allow_unverified_server)?;
         Ok((!outcome.repaired).then_some(outcome.detail))
     }
 }
@@ -146,7 +147,8 @@ pub fn resolve_failed_exports_with(
     if let Some(session) = crate::cutover_wizard::checked_session(work_root)? {
         if crate::cutover_wizard::recovery_pending(&session)? {
             return Err(MigrateError::GateBlocked(
-                "recover the pending upgrade before resolving failed exports. Nothing was changed".into(),
+                "recover the pending upgrade before resolving failed exports. Nothing was changed"
+                    .into(),
             ));
         }
     }
@@ -168,7 +170,10 @@ pub fn resolve_failed_exports_with(
     })?;
     let mut chosen: Vec<(String, CorruptDbAction, bool)> = Vec::new();
     for entry in &actions {
-        let Some(item) = failed.iter().find(|f| f.name.eq_ignore_ascii_case(&entry.name)) else {
+        let Some(item) = failed
+            .iter()
+            .find(|f| f.name.eq_ignore_ascii_case(&entry.name))
+        else {
             return Err(MigrateError::GateBlocked(format!(
                 "{} isn't a database whose export failed in this backup. Nothing was changed",
                 entry.name
@@ -181,13 +186,20 @@ pub fn resolve_failed_exports_with(
                 item.name, item.error
             )));
         }
-        if chosen.iter().any(|(n, _, _)| n.eq_ignore_ascii_case(&item.name)) {
+        if chosen
+            .iter()
+            .any(|(n, _, _)| n.eq_ignore_ascii_case(&item.name))
+        {
             return Err(MigrateError::GateBlocked(format!(
                 "{} was given two choices. Nothing was changed",
                 item.name
             )));
         }
-        chosen.push((item.name.clone(), entry.action, entry.allow_unverified_server));
+        chosen.push((
+            item.name.clone(),
+            entry.action,
+            entry.allow_unverified_server,
+        ));
     }
     let repairing = chosen.iter().any(|(_, a, _)| *a == CorruptDbAction::Repair);
     if repairing
@@ -201,7 +213,9 @@ pub fn resolve_failed_exports_with(
     }
     if repairing {
         crate::install_registry::claim(
-            &run.inputs.production_root, work_root, crate::install_registry::Scope::Upgrade,
+            &run.inputs.production_root,
+            work_root,
+            crate::install_registry::Scope::Upgrade,
         )?;
     }
 
@@ -267,7 +281,8 @@ mod tests {
     use crate::manifest::{BackupManifest, DatabaseExportRecord};
     use std::cell::RefCell;
 
-    const CORRUPT: &str = "mysqldump: Got error: 1932: \"Table 'shop.orders' doesn't exist in engine\"";
+    const CORRUPT: &str =
+        "mysqldump: Got error: 1932: \"Table 'shop.orders' doesn't exist in engine\"";
     const NO_SPACE: &str = "not enough free space is left on the work folder's drive to export big";
 
     struct Fixture {
@@ -296,7 +311,10 @@ mod tests {
     /// A run that stopped with a backup holding one healthy export, one
     /// corrupt database and one that didn't fit on the drive.
     fn fixture(tag: &str) -> Fixture {
-        let base = std::env::temp_dir().join(format!("xampp-failed-exports-{tag}-{:016x}", rand::random::<u64>()));
+        let base = std::env::temp_dir().join(format!(
+            "xampp-failed-exports-{tag}-{:016x}",
+            rand::random::<u64>()
+        ));
         let (work, prod) = (base.join("work"), base.join("xampp"));
         let backup = work.join("backups").join("20261114-000000");
         std::fs::create_dir_all(&backup).unwrap();
@@ -352,7 +370,13 @@ mod tests {
     }
 
     impl Repairer for FakeRepairer {
-        fn repair(&self, _: &Path, database: &str, _: Option<&str>, _: bool) -> Result<Option<String>> {
+        fn repair(
+            &self,
+            _: &Path,
+            database: &str,
+            _: Option<&str>,
+            _: bool,
+        ) -> Result<Option<String>> {
             self.asked.borrow_mut().push(database.to_owned());
             Ok(self
                 .still_broken
@@ -388,12 +412,18 @@ mod tests {
         });
         ready_rx.recv().unwrap();
         let result = resolve_failed_exports_with(
-            &f.work, vec![entry("shop", CorruptDbAction::Repair)],
-            Some(&authorization(&f)), &Secrets::default(), &fake,
+            &f.work,
+            vec![entry("shop", CorruptDbAction::Repair)],
+            Some(&authorization(&f)),
+            &Secrets::default(),
+            &fake,
         );
         done_tx.send(()).unwrap();
         holder.join().unwrap();
-        assert!(result.unwrap_err().to_string().contains("another migration operation"));
+        assert!(result
+            .unwrap_err()
+            .to_string()
+            .contains("another migration operation"));
         assert!(fake.asked.borrow().is_empty());
         assert_eq!(std::fs::read(&run_path).unwrap(), before);
     }
@@ -411,10 +441,18 @@ mod tests {
             let path = f.work.join(rel);
             std::fs::write(&path, body).unwrap();
             let refused = resolve_failed_exports_with(
-                &f.work, vec![entry("shop", CorruptDbAction::Repair)],
-                Some(&authorization(&f)), &Secrets::default(), &fake,
-            ).unwrap_err().to_string();
-            assert!(refused.contains("still open") || refused.contains("storage repair journal"), "{refused}");
+                &f.work,
+                vec![entry("shop", CorruptDbAction::Repair)],
+                Some(&authorization(&f)),
+                &Secrets::default(),
+                &fake,
+            )
+            .unwrap_err()
+            .to_string();
+            assert!(
+                refused.contains("still open") || refused.contains("storage repair journal"),
+                "{refused}"
+            );
             assert!(fake.asked.borrow().is_empty());
             assert_eq!(std::fs::read(&run_path).unwrap(), before);
             std::fs::remove_file(path).unwrap();
@@ -429,23 +467,47 @@ mod tests {
         std::fs::create_dir_all(&other).unwrap();
         {
             let _guard = crate::safety_io::operation_lock(&f.prod).unwrap();
-            crate::install_registry::claim(&f.prod, &other, crate::install_registry::Scope::Upgrade).unwrap();
+            crate::install_registry::claim(
+                &f.prod,
+                &other,
+                crate::install_registry::Scope::Upgrade,
+            )
+            .unwrap();
         }
-        std::fs::write(other.join("php-update-journal.json"), r#"{"step":"switched"}"#).unwrap();
+        std::fs::write(
+            other.join("php-update-journal.json"),
+            r#"{"step":"switched"}"#,
+        )
+        .unwrap();
         let refused = resolve_failed_exports_with(
-            &f.work, vec![entry("shop", CorruptDbAction::Repair)],
-            Some(&authorization(&f)), &Secrets::default(), &fake,
-        ).unwrap_err().to_string();
+            &f.work,
+            vec![entry("shop", CorruptDbAction::Repair)],
+            Some(&authorization(&f)),
+            &Secrets::default(),
+            &fake,
+        )
+        .unwrap_err()
+        .to_string();
         assert!(refused.contains("unfinished update"), "{refused}");
         assert!(fake.asked.borrow().is_empty());
-        assert_eq!(existing_run(&f.work).unwrap().record(PrepareTask::BackupDatabases).status, TaskStatus::Failed);
+        assert_eq!(
+            existing_run(&f.work)
+                .unwrap()
+                .record(PrepareTask::BackupDatabases)
+                .status,
+            TaskStatus::Failed
+        );
     }
 
     #[test]
     fn every_failed_export_is_listed_with_its_error_and_whether_repair_applies() {
         let f = fixture("list");
         let view = failed_exports(&f.work).unwrap().expect("failures");
-        let shown: Vec<(&str, bool)> = view.items.iter().map(|i| (i.name.as_str(), i.can_repair)).collect();
+        let shown: Vec<(&str, bool)> = view
+            .items
+            .iter()
+            .map(|i| (i.name.as_str(), i.can_repair))
+            .collect();
         assert_eq!(shown, [("shop", true), ("big", false)]);
         assert!(view.items[0].error.contains("1932"));
         assert!(view.items[1].error.contains("not enough free space"));
@@ -465,14 +527,21 @@ mod tests {
         )
         .unwrap();
         assert_eq!(report.excluded, ["shop"]);
-        assert!(fake.asked.borrow().is_empty(), "an exclusion sends nothing to the server");
+        assert!(
+            fake.asked.borrow().is_empty(),
+            "an exclusion sends nothing to the server"
+        );
 
         let run = existing_run(&f.work).unwrap();
         assert_eq!(run.confirmed_corrupt_exclusions, ["shop"]);
         for task in [PrepareTask::BackupDatabases, PrepareTask::VerifyBackup] {
             assert_eq!(run.record(task).status, TaskStatus::Pending, "{task:?}");
         }
-        assert_eq!(run.record(PrepareTask::BackupFiles).status, TaskStatus::Done, "the file copy is kept");
+        assert_eq!(
+            run.record(PrepareTask::BackupFiles).status,
+            TaskStatus::Done,
+            "the file copy is kept"
+        );
 
         // The next export leaves it out as a confirmed exclusion: still a
         // full backup for the upgrade's purposes.
@@ -494,11 +563,21 @@ mod tests {
         )
         .unwrap_err()
         .to_string();
-        assert!(refused.contains("administrator rights") && refused.contains("Nothing was changed"), "{refused}");
+        assert!(
+            refused.contains("administrator rights") && refused.contains("Nothing was changed"),
+            "{refused}"
+        );
         assert!(fake.asked.borrow().is_empty());
-        assert_eq!(existing_run(&f.work).unwrap().record(PrepareTask::BackupDatabases).status, TaskStatus::Failed);
+        assert_eq!(
+            existing_run(&f.work)
+                .unwrap()
+                .record(PrepareTask::BackupDatabases)
+                .status,
+            TaskStatus::Failed
+        );
 
-        let other = ProductionAuthorization::granted_for_install_for_test(&f.base.join("another-xampp"));
+        let other =
+            ProductionAuthorization::granted_for_install_for_test(&f.base.join("another-xampp"));
         assert!(resolve_failed_exports_with(
             &f.work,
             vec![entry("shop", CorruptDbAction::Repair)],
@@ -507,7 +586,10 @@ mod tests {
             &fake,
         )
         .is_err());
-        assert!(fake.asked.borrow().is_empty(), "an authorization for another install repairs nothing");
+        assert!(
+            fake.asked.borrow().is_empty(),
+            "an authorization for another install repairs nothing"
+        );
 
         let report = resolve_failed_exports_with(
             &f.work,
@@ -520,8 +602,14 @@ mod tests {
         assert_eq!(report.repaired, ["shop"]);
         assert_eq!(*fake.asked.borrow(), ["shop"]);
         let run = existing_run(&f.work).unwrap();
-        assert!(run.confirmed_corrupt_exclusions.is_empty(), "a repaired database is backed up, not excluded");
-        assert_eq!(run.record(PrepareTask::BackupDatabases).status, TaskStatus::Pending);
+        assert!(
+            run.confirmed_corrupt_exclusions.is_empty(),
+            "a repaired database is backed up, not excluded"
+        );
+        assert_eq!(
+            run.record(PrepareTask::BackupDatabases).status,
+            TaskStatus::Pending
+        );
 
         // A repair that doesn't fix it is said so; the export still runs
         // again and will show whether it is exportable now.
@@ -536,7 +624,10 @@ mod tests {
         )
         .unwrap();
         assert!(report.repaired.is_empty());
-        assert!(report.still_broken[0].contains("shop") && report.still_broken[0].contains("still broken"));
+        assert!(
+            report.still_broken[0].contains("shop")
+                && report.still_broken[0].contains("still broken")
+        );
     }
 
     #[test]
@@ -544,28 +635,58 @@ mod tests {
         let f = fixture("refuse");
         let fake = repairer(&[]);
         for (actions, needle) in [
-            (vec![entry("big", CorruptDbAction::Exclude)], "didn't fail because of table corruption"),
-            (vec![entry("big", CorruptDbAction::Repair)], "didn't fail because of table corruption"),
-            (vec![entry("blog", CorruptDbAction::Exclude)], "isn't a database whose export failed"),
-            (vec![entry("nosuch", CorruptDbAction::Exclude)], "isn't a database whose export failed"),
             (
-                vec![entry("shop", CorruptDbAction::Exclude), entry("shop", CorruptDbAction::Repair)],
+                vec![entry("big", CorruptDbAction::Exclude)],
+                "didn't fail because of table corruption",
+            ),
+            (
+                vec![entry("big", CorruptDbAction::Repair)],
+                "didn't fail because of table corruption",
+            ),
+            (
+                vec![entry("blog", CorruptDbAction::Exclude)],
+                "isn't a database whose export failed",
+            ),
+            (
+                vec![entry("nosuch", CorruptDbAction::Exclude)],
+                "isn't a database whose export failed",
+            ),
+            (
+                vec![
+                    entry("shop", CorruptDbAction::Exclude),
+                    entry("shop", CorruptDbAction::Repair),
+                ],
                 "two choices",
             ),
             // One bad entry stops the whole request, the good one included.
             (
-                vec![entry("shop", CorruptDbAction::Exclude), entry("big", CorruptDbAction::Exclude)],
+                vec![
+                    entry("shop", CorruptDbAction::Exclude),
+                    entry("big", CorruptDbAction::Exclude),
+                ],
                 "didn't fail because of table corruption",
             ),
         ] {
-            let refused = resolve_failed_exports_with(&f.work, actions, Some(&authorization(&f)), &Secrets::default(), &fake)
-                .unwrap_err()
-                .to_string();
-            assert!(refused.contains(needle) && refused.contains("Nothing was changed"), "{refused}");
+            let refused = resolve_failed_exports_with(
+                &f.work,
+                actions,
+                Some(&authorization(&f)),
+                &Secrets::default(),
+                &fake,
+            )
+            .unwrap_err()
+            .to_string();
+            assert!(
+                refused.contains(needle) && refused.contains("Nothing was changed"),
+                "{refused}"
+            );
         }
         let run = existing_run(&f.work).unwrap();
         assert!(run.confirmed_corrupt_exclusions.is_empty());
-        assert_eq!(run.record(PrepareTask::BackupDatabases).status, TaskStatus::Failed);
+        assert_eq!(
+            run.record(PrepareTask::BackupDatabases).status,
+            TaskStatus::Failed
+        );
         assert!(fake.asked.borrow().is_empty());
 
         // Leaving one as it is needs no corruption signature.
@@ -596,6 +717,9 @@ mod tests {
         .unwrap_err()
         .to_string();
         assert!(refused.contains("nothing to decide"), "{refused}");
-        assert!(existing_run(&f.work).unwrap().confirmed_corrupt_exclusions.is_empty());
+        assert!(existing_run(&f.work)
+            .unwrap()
+            .confirmed_corrupt_exclusions
+            .is_empty());
     }
 }

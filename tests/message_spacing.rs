@@ -27,7 +27,11 @@ fn no_message_carries_a_wrapped_lines_indentation() {
     let mut files = Vec::new();
     rust_files(&root.join("src"), &mut files);
     rust_files(&root.join("src-tauri").join("src"), &mut files);
-    assert!(files.len() > 50, "the source wasn't found under {}", root.display());
+    assert!(
+        files.len() > 50,
+        "the source wasn't found under {}",
+        root.display()
+    );
     // The letter before the run must not be an escape (`\n        Header`
     // in a generated config is intended).
     let garbled = regex::Regex::new(r#""[^"]*?(?:^|[^\\])[a-z.;,] {6,}[A-Za-z(]"#).unwrap();

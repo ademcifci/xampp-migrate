@@ -233,9 +233,13 @@ impl FileInventory {
                 max_files,
             );
         }
-        crate::jobs::report_progress("Checking the copied htdocs against production (hashing production's files)");
+        crate::jobs::report_progress(
+            "Checking the copied htdocs against production (hashing production's files)",
+        );
         let prod = Self::capture_walk(production_htdocs, max_depth, max_files, true)?;
-        crate::jobs::report_progress("Checking the copied htdocs against production (hashing the copy)");
+        crate::jobs::report_progress(
+            "Checking the copied htdocs against production (hashing the copy)",
+        );
         let preview = Self::capture_limited(preview_htdocs, max_depth, max_files)?;
         // Matched by path without regard to case, as Windows does: a folder
         // renamed only in case after the backup is the same folder.
@@ -325,9 +329,7 @@ impl FileInventory {
             crate::jobs::check_cancelled().map_err(std::io::Error::other)?;
             let n = index + 1;
             if n == 1 || n == total || n % 5_000 == 0 {
-                crate::jobs::report_progress(&format!(
-                    "Verifying backed-up files {n} of {total}"
-                ));
+                crate::jobs::report_progress(&format!("Verifying backed-up files {n} of {total}"));
             }
             verify_entry(root, entry)?;
         }
@@ -449,9 +451,7 @@ fn count_files_and_bytes(root: &Path) -> std::io::Result<(u64, u64)> {
             count += 1;
             bytes += entry.metadata()?.len();
             if count.is_multiple_of(25_000) {
-                crate::jobs::report_progress(&format!(
-                    "Counting backed-up files… {count} so far"
-                ));
+                crate::jobs::report_progress(&format!("Counting backed-up files… {count} so far"));
             }
         }
     }
@@ -493,7 +493,8 @@ fn quick_listing(
             )));
         }
         if entry.path_is_symlink() {
-            if carry_htdocs_links && crate::htdocs_links::internal_link(root, entry.path()).is_some()
+            if carry_htdocs_links
+                && crate::htdocs_links::internal_link(root, entry.path()).is_some()
             {
                 continue;
             }
@@ -894,7 +895,10 @@ mod tests {
         );
         // The limits still refuse instead of skipping.
         let err = quick_htdocs_missing_from_preview(&prod, &preview, 12, 2).unwrap_err();
-        assert!(err.to_string().contains(HTDOCS_RECONCILE_LIMIT_PREFIX), "{err}");
+        assert!(
+            err.to_string().contains(HTDOCS_RECONCILE_LIMIT_PREFIX),
+            "{err}"
+        );
         let _ = std::fs::remove_dir_all(&base);
     }
 

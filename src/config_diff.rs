@@ -1407,12 +1407,25 @@ mod tests {
     fn packages_modules_and_helper_libraries_are_counted_as_content_requiring_review() {
         let prod = temp_root("packages-prod");
         let preview = temp_root("packages-preview");
-        for folder in ["php", "perl"] { std::fs::create_dir_all(preview.join(folder)).unwrap(); }
-        let files = ["php/pear/.registry/mail.reg", "php/pear/Mail.php", "perl/site/lib/Custom.pm", "php/CORE_RL_helper.dll"];
-        for file in files { write(&prod, file, "operator addition"); }
+        for folder in ["php", "perl"] {
+            std::fs::create_dir_all(preview.join(folder)).unwrap();
+        }
+        let files = [
+            "php/pear/.registry/mail.reg",
+            "php/pear/Mail.php",
+            "perl/site/lib/Custom.pm",
+            "php/CORE_RL_helper.dll",
+        ];
+        for file in files {
+            write(&prod, file, "operator addition");
+        }
         let diff = compare(&prod, &preview);
         for file in files {
-            assert!(diff.content_only_in_current.iter().any(|p| p == file), "missing {file}: {:?}", diff.content_only_in_current);
+            assert!(
+                diff.content_only_in_current.iter().any(|p| p == file),
+                "missing {file}: {:?}",
+                diff.content_only_in_current
+            );
         }
         assert!(diff.not_carried_over_count() >= files.len());
         let _ = std::fs::remove_dir_all(prod);

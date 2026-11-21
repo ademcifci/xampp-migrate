@@ -175,7 +175,10 @@ fn an_unfinished_stage_is_replaced_without_force_and_a_finished_one_is_kept() {
     std::fs::write(report.xampp_root.join("leftover.txt"), "half-extracted").unwrap();
     assert!(!xampp_toolbox::stage::stage_is_complete(&report.xampp_root));
     let again = run_stage(opts(false)).expect("an unfinished tree is replaced without --force");
-    assert!(again.warnings.iter().any(|w| w.contains("unfinished staged tree")));
+    assert!(again
+        .warnings
+        .iter()
+        .any(|w| w.contains("unfinished staged tree")));
     assert!(marker.is_file());
     assert!(!report.xampp_root.join("leftover.txt").exists());
 

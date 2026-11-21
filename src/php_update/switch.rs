@@ -844,9 +844,8 @@ fn rollback_journal_manual(
             }
         }
     }
-    crate::jobs::uncancellable(|| rollback_steps(journal, work_root, control, true)).map_err(
-        |e| MigrateError::GateBlocked(format!("{e}. {}", apache_state_phrase(control))),
-    )
+    crate::jobs::uncancellable(|| rollback_steps(journal, work_root, control, true))
+        .map_err(|e| MigrateError::GateBlocked(format!("{e}. {}", apache_state_phrase(control))))
 }
 
 fn rollback_steps(
@@ -1660,7 +1659,11 @@ mod tests {
         };
         // Unchanged file, preload lines already there: still backed up, so a
         // rollback isn't mistaken for an old journal that lacks its backup.
-        assert!(config_backup_needed(&prepared("same", "same", vec!["a.dll".into()])));
+        assert!(config_backup_needed(&prepared(
+            "same",
+            "same",
+            vec!["a.dll".into()]
+        )));
         assert!(config_backup_needed(&prepared("old", "new", Vec::new())));
         assert!(!config_backup_needed(&prepared("same", "same", Vec::new())));
     }

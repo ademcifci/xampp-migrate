@@ -411,7 +411,8 @@ fn require_server_is_the_installs(
 
 /// Each database's data and index size as the server reports it. Counts
 /// InnoDB tables kept in the shared `ibdata1` too, which a folder size misses.
-pub(crate) const DATABASE_SIZES_SQL: &str = "SELECT TABLE_SCHEMA, COALESCE(SUM(DATA_LENGTH + INDEX_LENGTH), 0) \
+pub(crate) const DATABASE_SIZES_SQL: &str =
+    "SELECT TABLE_SCHEMA, COALESCE(SUM(DATA_LENGTH + INDEX_LENGTH), 0) \
      FROM information_schema.TABLES GROUP BY TABLE_SCHEMA";
 
 /// [`DATABASE_SIZES_SQL`] from the install's server; `None` if it can't be
@@ -528,7 +529,9 @@ fn export_databases(
         .clone()
         .or_else(|| std::env::var("XAMPP_TOOLBOX_DB_PASSWORD").ok());
     let server_datadir = require_server_is_the_installs(&install.root, password.as_deref())?;
-    let datadir = PathBuf::from(crate::phpmyadmin_update::schema::expected_data_dir(&install.root));
+    let datadir = PathBuf::from(crate::phpmyadmin_update::schema::expected_data_dir(
+        &install.root,
+    ));
     let sizes = server_datadir
         .as_ref()
         .and_then(|_| server_database_sizes(&install.root, password.as_deref()));
@@ -913,7 +916,10 @@ mod tests {
         let mut opts = base_opts();
         opts.exclude_databases = vec!["broken".into()];
         let manifest = build_manifest(fake_install(), &opts, vec![], None);
-        assert_eq!(manifest.scope, crate::manifest::BackupScope::SelectedDatabases);
+        assert_eq!(
+            manifest.scope,
+            crate::manifest::BackupScope::SelectedDatabases
+        );
         assert!(!manifest.is_full_install_scope());
     }
 
@@ -950,7 +956,10 @@ mod tests {
         opts.exclude_databases = vec!["broken".into(), "not_confirmed".into()];
         opts.confirmed_corrupt_exclusions = vec!["broken".into()];
         let manifest = build_manifest(fake_install(), &opts, vec![], None);
-        assert_eq!(manifest.scope, crate::manifest::BackupScope::SelectedDatabases);
+        assert_eq!(
+            manifest.scope,
+            crate::manifest::BackupScope::SelectedDatabases
+        );
     }
 
     #[test]
@@ -1338,13 +1347,25 @@ mod tests {
     fn the_server_must_report_this_installs_own_data_folder() {
         let install = r"D:\xampp\mysql\data";
         assert!(same_datadir(r"D:\xampp\mysql\data\", install));
-        assert!(same_datadir("d:/xampp/mysql/data/", install), "slash style and case");
+        assert!(
+            same_datadir("d:/xampp/mysql/data/", install),
+            "slash style and case"
+        );
         assert!(same_datadir(r"D:\xampp\mysql\data", install));
-        assert!(!same_datadir(r"E:\xampp-copy\mysql\data\", install), "a sibling install's");
+        assert!(
+            !same_datadir(r"E:\xampp-copy\mysql\data\", install),
+            "a sibling install's"
+        );
         assert!(!same_datadir(r"D:\xampp\mysql\data-old\", install));
-        assert!(!same_datadir("", install), "an unreadable reply is never a match");
+        assert!(
+            !same_datadir("", install),
+            "an unreadable reply is never a match"
+        );
         // The mysql client's batch output doubles every backslash.
-        assert!(same_datadir(r"D:\\xampp\\mysql\\data\\", install), "escaped batch output");
+        assert!(
+            same_datadir(r"D:\\xampp\\mysql\\data\\", install),
+            "escaped batch output"
+        );
         assert!(
             same_datadir(r"C:\\xampp\\mysql\\data\\", "C:/xampp/mysql/data"),
             "the case seen on the VM"
@@ -1357,15 +1378,22 @@ mod tests {
 
     #[test]
     fn each_export_is_sized_by_the_servers_figures_or_its_encoded_folder_never_zero() {
-        let datadir = std::env::temp_dir().join(format!("xampp-export-names-{:016x}", rand::random::<u64>()));
+        let datadir =
+            std::env::temp_dir().join(format!("xampp-export-names-{:016x}", rand::random::<u64>()));
         // MariaDB keeps `my-site` in `my@002dsite` and `my site` in `my@0020site`.
         std::fs::create_dir_all(datadir.join("my@002dsite")).unwrap();
         std::fs::write(datadir.join("my@002dsite/t.ibd"), vec![0u8; 300]).unwrap();
         std::fs::create_dir_all(datadir.join("my@0020site")).unwrap();
         std::fs::write(datadir.join("my@0020site/t.ibd"), vec![0u8; 100]).unwrap();
         std::fs::write(datadir.join("ibdata1"), vec![0u8; 600]).unwrap();
-        assert_eq!(mariadb_folder_name("my-site").as_deref(), Some("my@002dsite"));
-        assert_eq!(mariadb_folder_name("a.b c").as_deref(), Some("a@002eb@0020c"));
+        assert_eq!(
+            mariadb_folder_name("my-site").as_deref(),
+            Some("my@002dsite")
+        );
+        assert_eq!(
+            mariadb_folder_name("a.b c").as_deref(),
+            Some("a@002eb@0020c")
+        );
         assert_eq!(mariadb_folder_name("café"), None);
 
         // Without the server's figures: the encoded folder, doubled.
@@ -1389,7 +1417,10 @@ mod tests {
     #[test]
     fn a_database_is_exported_only_if_the_drive_still_has_room_for_it() {
         // Blob-heavy dumps can double: the estimate is twice the files.
-        let datadir = std::env::temp_dir().join(format!("xampp-export-estimate-{:016x}", rand::random::<u64>()));
+        let datadir = std::env::temp_dir().join(format!(
+            "xampp-export-estimate-{:016x}",
+            rand::random::<u64>()
+        ));
         std::fs::create_dir_all(datadir.join("shop")).unwrap();
         std::fs::write(datadir.join("shop/data.ibd"), vec![0u8; 1000]).unwrap();
         assert_eq!(export_estimate(None, &datadir, "shop"), 2000);
@@ -1398,19 +1429,30 @@ mod tests {
         let estimate = 4 << 30;
         let needed = estimate + BACKUP_MARGIN;
         check_export_space(Some(needed), estimate, "shop").unwrap();
-        let refused = check_export_space(Some(needed - 1), estimate, "shop").unwrap_err().to_string();
+        let refused = check_export_space(Some(needed - 1), estimate, "shop")
+            .unwrap_err()
+            .to_string();
         assert!(
-            refused.contains("not enough free space") && refused.contains("Exports made so far are kept"),
+            refused.contains("not enough free space")
+                && refused.contains("Exports made so far are kept"),
             "{refused}"
         );
-        let unreadable = check_export_space(None, estimate, "shop").unwrap_err().to_string();
+        let unreadable = check_export_space(None, estimate, "shop")
+            .unwrap_err()
+            .to_string();
         assert!(unreadable.contains("can't be read"), "{unreadable}");
     }
 
     #[test]
     fn a_damaged_newest_manifest_is_reported_not_skipped_for_an_older_backup() {
-        let work = std::env::temp_dir().join(format!("xampp-latest-damaged-{:016x}", rand::random::<u64>()));
-        for (name, manifest) in [("20260101-000000", EMPTY_MANIFEST), ("20260102-000000", "{ truncated")] {
+        let work = std::env::temp_dir().join(format!(
+            "xampp-latest-damaged-{:016x}",
+            rand::random::<u64>()
+        ));
+        for (name, manifest) in [
+            ("20260101-000000", EMPTY_MANIFEST),
+            ("20260102-000000", "{ truncated"),
+        ] {
             let dir = work.join("backups").join(name);
             std::fs::create_dir_all(dir.join("sql")).unwrap();
             std::fs::write(BackupManifest::path_in(&dir), manifest).unwrap();
@@ -1430,7 +1472,10 @@ mod tests {
     fn the_manifest_says_the_backup_was_taken_while_the_server_ran() {
         let manifest = build_manifest(fake_install(), &base_opts(), vec![], None);
         assert!(
-            manifest.notes.iter().any(|n| n == HOT_BACKUP_NOTE && n.contains("not point-in-time consistent")),
+            manifest
+                .notes
+                .iter()
+                .any(|n| n == HOT_BACKUP_NOTE && n.contains("not point-in-time consistent")),
             "{:?}",
             manifest.notes
         );
@@ -1454,12 +1499,9 @@ mod tests {
 
         let dir = new_backup_dir(&work).unwrap();
         assert!(dacl_sddl(&dir).starts_with("D:P"), "{}", dacl_sddl(&dir));
-        let copy = crate::jobs::robocopy_mirror(
-            &source,
-            &dir.join("files"),
-            &base.join("robocopy.log"),
-        )
-        .unwrap();
+        let copy =
+            crate::jobs::robocopy_mirror(&source, &dir.join("files"), &base.join("robocopy.log"))
+                .unwrap();
         crate::jobs::require_robocopy_integrity(&copy, "test copy").unwrap();
         assert_private(&dir.join("files/apache/conf/ssl.key/server.key"));
         assert!(

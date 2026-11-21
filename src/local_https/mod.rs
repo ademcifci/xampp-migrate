@@ -2581,7 +2581,10 @@ mod tests {
 
     #[test]
     fn another_install_cannot_take_over_a_work_folders_https_setup() {
-        let base = std::env::temp_dir().join(format!("xampp-https-takeover-{:016x}", rand::random::<u64>()));
+        let base = std::env::temp_dir().join(format!(
+            "xampp-https-takeover-{:016x}",
+            rand::random::<u64>()
+        ));
         let (a, b, work) = (base.join("a"), base.join("b"), base.join("work"));
         probable_xampp(&a);
         probable_xampp(&b);
@@ -2599,15 +2602,26 @@ mod tests {
         })
         .unwrap_err()
         .to_string();
-        assert!(refused.contains("was set up for") && refused.contains("Local HTTPS"), "{refused}");
-        assert!(!cert_dir(&b).exists(), "nothing was written to the other install");
-        assert_eq!(std::fs::read(state_path(&work)).unwrap(), before, "the record is untouched");
+        assert!(
+            refused.contains("was set up for") && refused.contains("Local HTTPS"),
+            "{refused}"
+        );
+        assert!(
+            !cert_dir(&b).exists(),
+            "nothing was written to the other install"
+        );
+        assert_eq!(
+            std::fs::read(state_path(&work)).unwrap(),
+            before,
+            "the record is untouched"
+        );
         std::fs::remove_dir_all(base).unwrap();
     }
 
     #[test]
     fn an_unauthorized_https_change_says_it_is_about_https_not_php() {
-        let base = std::env::temp_dir().join(format!("xampp-https-auth-{:016x}", rand::random::<u64>()));
+        let base =
+            std::env::temp_dir().join(format!("xampp-https-auth-{:016x}", rand::random::<u64>()));
         let (root, work) = (base.join("xampp"), base.join("work"));
         probable_xampp(&root);
         std::fs::create_dir_all(&work).unwrap();

@@ -57,7 +57,11 @@ pub fn require_desktop_account(action: &str) -> Result<()> {
     // A stalled WMI repository must not hang the HTTPS page, Trust or Remove
     // (pass 30 L8); a timeout is the same refusal as any other failure.
     let out = crate::platform::output_with_timeout(&mut cmd, crate::platform::PROBE_TIMEOUT)
-    .map_err(|e| crate::MigrateError::GateBlocked(format!("{action}: couldn't check which account this is ({e}); nothing was changed")))?;
+        .map_err(|e| {
+            crate::MigrateError::GateBlocked(format!(
+                "{action}: couldn't check which account this is ({e}); nothing was changed"
+            ))
+        })?;
     let text = String::from_utf8_lossy(&out.stdout);
     let (me, desktop) = text.trim().split_once('\t').unwrap_or((text.trim(), ""));
     let desktop: Vec<String> = desktop

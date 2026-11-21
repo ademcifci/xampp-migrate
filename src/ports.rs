@@ -238,7 +238,10 @@ mod tests {
         let name = exe.file_name().unwrap().to_string_lossy().to_string();
         assert!(holder.contains(&name), "{holder}");
         let refused = assert_ports_free(&[port]).unwrap_err();
-        assert!(refused.contains(&format!("port {port}")) && refused.contains(&name), "{refused}");
+        assert!(
+            refused.contains(&format!("port {port}")) && refused.contains(&name),
+            "{refused}"
+        );
         drop(listener);
         assert_eq!(port_holder(port), None);
     }
@@ -247,11 +250,17 @@ mod tests {
     fn a_listing_that_fails_counts_as_in_use() {
         let failed = port_holder_from(8080, Err(std::io::Error::other("timed out")), true, || None)
             .expect("fail closed");
-        assert!(failed.contains("couldn't be read") && failed.contains("timed out"), "{failed}");
+        assert!(
+            failed.contains("couldn't be read") && failed.contains("timed out"),
+            "{failed}"
+        );
         assert_eq!(port_holder_from(8080, Ok(vec![]), true, || None), None);
         assert!(port_holder_from(8080, Ok(vec![]), false, || None).is_some());
         let named = port_holder_from(8080, Ok(vec![std::process::id()]), true, || None).unwrap();
-        assert!(named.starts_with(&format!("PID {}", std::process::id())), "{named}");
+        assert!(
+            named.starts_with(&format!("PID {}", std::process::id())),
+            "{named}"
+        );
     }
 
     /// Pass 34 L1: a port Windows has reserved isn't "a program", and the
@@ -290,8 +299,14 @@ mod tests {
     #[test]
     fn several_reserved_test_ports_share_one_piece_of_advice() {
         let message = reserved_ports_message(&[(8080, (8040, 8139)), (3307, (3307, 3307))]);
-        assert!(message.contains("8080 (in its reserved ports 8040-8139)"), "{message}");
-        assert!(message.contains("3307 (in its reserved port 3307)"), "{message}");
+        assert!(
+            message.contains("8080 (in its reserved ports 8040-8139)"),
+            "{message}"
+        );
+        assert!(
+            message.contains("3307 (in its reserved port 3307)"),
+            "{message}"
+        );
         assert_eq!(message.matches("net stop winnat").count(), 1, "{message}");
     }
 }

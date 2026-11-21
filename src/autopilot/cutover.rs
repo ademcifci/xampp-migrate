@@ -469,10 +469,11 @@ fn roll_back(
     match result {
         Ok(report) => {
             crate::jobs::report_progress(ROLLBACK_HEALTH_TITLE);
-            let health = match crate::jobs::uncancellable_guarded(|| exec.health_after_rollback(run)) {
-                Ok(summary) => summary,
-                Err(e) => format!("Couldn't check the sites after the rollback: {e}"),
-            };
+            let health =
+                match crate::jobs::uncancellable_guarded(|| exec.health_after_rollback(run)) {
+                    Ok(summary) => summary,
+                    Err(e) => format!("Couldn't check the sites after the rollback: {e}"),
+                };
             let c = cutover(run)?;
             c.state = CutoverState::RolledBack;
             let rb = c.rollback.as_mut().ok_or_else(|| {
@@ -740,8 +741,7 @@ pub fn finalize_with(
             // promote refused them can have moved them here).
             let retained = crate::component_swap::retained_component_dirs(&old)?;
             if !retained.is_empty() {
-                let names: Vec<String> =
-                    retained.iter().map(|d| d.display().to_string()).collect();
+                let names: Vec<String> = retained.iter().map(|d| d.display().to_string()).collect();
                 return Err(MigrateError::GateBlocked(format!(
                     "not deleting {}: it holds {} kept from an earlier PHP, MariaDB or phpMyAdmin update \
                      that no backup includes ({}). Move {} out of that folder, or delete {} yourself, then \
@@ -887,10 +887,7 @@ pub fn acknowledge_weak_baseline_if_chosen(
     session: &mut crate::cutover_wizard::CutoverWizardSession,
 ) -> bool {
     if !run.inputs.accept_weak_baseline
-        || !crate::cutover_wizard::step_completed(
-            session,
-            WizardStepId::CaptureHealthBaseline,
-        )
+        || !crate::cutover_wizard::step_completed(session, WizardStepId::CaptureHealthBaseline)
         || (!session.health_baseline_weak && session.health_baseline_db_ok)
     {
         return false;
@@ -898,7 +895,11 @@ pub fn acknowledge_weak_baseline_if_chosen(
     match crate::cutover_wizard::acknowledge_weak_health_baseline(session) {
         Ok(()) => true,
         Err(e) => {
-            crate::diagnostics::record("weak_baseline_not_acknowledged", "autopilot", &e.to_string());
+            crate::diagnostics::record(
+                "weak_baseline_not_acknowledged",
+                "autopilot",
+                &e.to_string(),
+            );
             false
         }
     }
@@ -949,8 +950,8 @@ impl CutoverExecutor for RealCutoverExecutor {
         // promote would leave only in the rollback folder refuses. The saved
         // report is recomputed first: one from an older build can list files
         // the current rules know aren't lost.
-        let report = crate::cutover_wizard::refresh_config_differences(&session)?
-            .ok_or_else(|| {
+        let report =
+            crate::cutover_wizard::refresh_config_differences(&session)?.ok_or_else(|| {
                 MigrateError::GateBlocked(
                     "the differences report is missing or damaged; run preparation again".into(),
                 )
@@ -969,7 +970,8 @@ impl CutoverExecutor for RealCutoverExecutor {
         // the new install, or say they'll handle it. Anything undecided, or
         // chosen to carry but not in the preview, keeps the upgrade from
         // starting. The report above is only used for what can't be decided.
-        let undecided = crate::carry_forward::unsettled(&i.work_root, &i.production_root, &preview)?;
+        let undecided =
+            crate::carry_forward::unsettled(&i.work_root, &i.production_root, &preview)?;
         if !undecided.is_empty() {
             let shown: Vec<String> = undecided.iter().map(|c| c.title.clone()).collect();
             return Err(MigrateError::GateBlocked(format!(
@@ -981,7 +983,9 @@ impl CutoverExecutor for RealCutoverExecutor {
         // Settings the existing database files were created with must match
         // the new install's my.ini, or MariaDB may refuse the data after the
         // swap (found here, not after the stop).
-        if let Some(reason) = crate::cutover_wizard::data_format_mismatch(&i.production_root, &preview) {
+        if let Some(reason) =
+            crate::cutover_wizard::data_format_mismatch(&i.production_root, &preview)
+        {
             return Err(MigrateError::GateBlocked(format!(
                 "{reason}. Nothing was stopped"
             )));
@@ -1434,7 +1438,10 @@ mod tests {
         assert!(c.point_of_no_return_passed);
         assert!(rolled_back(&exec));
         assert_eq!(c.state, CutoverState::RolledBack);
-        assert_eq!(c.record(CutoverTask::PromoteTree).status, TaskStatus::Failed);
+        assert_eq!(
+            c.record(CutoverTask::PromoteTree).status,
+            TaskStatus::Failed
+        );
     }
 
     #[test]
@@ -2039,9 +2046,17 @@ mod tests {
         std::fs::create_dir_all(kept.join("data")).unwrap();
         let notice = finalize_notice(&f.work()).unwrap();
         assert_eq!(notice.retained.len(), 1, "{notice:?}");
-        let prod = f.run().inputs.production_root.to_string_lossy().into_owned();
+        let prod = f
+            .run()
+            .inputs
+            .production_root
+            .to_string_lossy()
+            .into_owned();
         let err = finalize_with(&f.work(), true, Some(&prod)).unwrap_err();
-        assert!(err.to_string().contains("mysql-previous-10.4.32-ab12"), "{err}");
+        assert!(
+            err.to_string().contains("mysql-previous-10.4.32-ab12"),
+            "{err}"
+        );
         assert!(kept.is_dir());
         assert!(f.cutover().finalized_at.is_none(), "nothing was finalized");
 
@@ -2152,7 +2167,10 @@ mod tests {
             recover_with(&f.work(), f.auth.clone(), &exec).unwrap(),
             RecoverOutcome::Restarted
         );
-        assert!(exec.restarts.get() > restarts + 1, "Recover started the services");
+        assert!(
+            exec.restarts.get() > restarts + 1,
+            "Recover started the services"
+        );
         assert_eq!(f.cutover().state, CutoverState::Failed);
     }
 

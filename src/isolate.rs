@@ -123,13 +123,12 @@ pub fn run_isolate(
     // Into a file whose pristine copy was saved above, so production's
     // configs (rebuilt from those copies) never get this block.
     let xampp_conf_rel = "apache\\conf\\extra\\httpd-xampp.conf";
-    let lock_target = if stage.join(xampp_conf_rel).is_file()
-        && backup_dir.join(xampp_conf_rel).is_file()
-    {
-        stage.join(xampp_conf_rel)
-    } else {
-        httpd_conf.clone()
-    };
+    let lock_target =
+        if stage.join(xampp_conf_rel).is_file() && backup_dir.join(xampp_conf_rel).is_file() {
+            stage.join(xampp_conf_rel)
+        } else {
+            httpd_conf.clone()
+        };
     lock_php_auto_includes(&lock_target)?;
 
     // Belt-and-suspenders: the generic root rewrite above should already
@@ -208,15 +207,17 @@ fn stage_config_problems(stage: &Path) -> Vec<String> {
         &|line: &str| line.to_string(),
     ) {
         Ok(found) => found,
-        Err(e) => vec![format!("the staged Apache configuration can't be checked: {e}")],
+        Err(e) => vec![format!(
+            "the staged Apache configuration can't be checked: {e}"
+        )],
     };
     // An ANSI (Windows-1252) php.ini is read as such, not refused.
     let ini = stage.join("php").join("php.ini");
     if ini.is_file() {
         match crate::error::read_text_file(&ini) {
-            Ok((text, _)) => problems.extend(
-                crate::php_update::test_instance::php_ini_problems(&text, stage),
-            ),
+            Ok((text, _)) => problems.extend(crate::php_update::test_instance::php_ini_problems(
+                &text, stage,
+            )),
             Err(e) => problems.push(format!("the staged php.ini can't be read: {e}")),
         }
     }
@@ -460,7 +461,10 @@ fn overlay_production_apache_php_configs(stage: &Path, production_root: &Path) -
             std::fs::create_dir_all(parent)?;
         }
         std::fs::copy(&src, &dest).map_err(|e| {
-            MigrateError::Other(format!("couldn't copy {} for the test stack: {e}", src.display()))
+            MigrateError::Other(format!(
+                "couldn't copy {} for the test stack: {e}",
+                src.display()
+            ))
         })?;
     }
     Ok(())
@@ -489,19 +493,18 @@ pub(crate) fn patch_httpd_conf(path: &Path, stage: &Path) -> Result<()> {
     let ssl_inc = Regex::new(r"(?m)^\s*Include\s+conf/extra/httpd-ssl\.conf\s*$").unwrap();
     let vhost_inc = Regex::new(r"(?m)^\s*Include\s+conf/extra/httpd-vhosts\.conf\s*$").unwrap();
     let ajp_inc =
-        Regex::new(r#"(?m)^[ \t]*Include[ \t]+"?conf/extra/httpd-ajp\.conf"?[ \t]*(\r?)$"#).unwrap();
+        Regex::new(r#"(?m)^[ \t]*Include[ \t]+"?conf/extra/httpd-ajp\.conf"?[ \t]*(\r?)$"#)
+            .unwrap();
 
     out = srv
-        .replace_all(
-            &out,
-            |c: &regex::Captures| format!("Define SRVROOT \"{}\"{}", apache_root, &c[1]),
-        )
+        .replace_all(&out, |c: &regex::Captures| {
+            format!("Define SRVROOT \"{}\"{}", apache_root, &c[1])
+        })
         .to_string();
     out = root
-        .replace_all(
-            &out,
-            |c: &regex::Captures| format!("ServerRoot \"{}\"{}", apache_root, &c[1]),
-        )
+        .replace_all(&out, |c: &regex::Captures| {
+            format!("ServerRoot \"{}\"{}", apache_root, &c[1])
+        })
         .to_string();
     out = listen
         .replace_all(&out, "Listen 127.0.0.1:8080")
@@ -558,7 +561,9 @@ pub(crate) fn lock_php_auto_includes(path: &Path) -> Result<()> {
     }
     out.push_str(PHP_AUTO_INCLUDES_LOCKED_NOTE);
     out.push_str(eol);
-    out.push_str("# (a site's .htaccess can't override php_admin_value; production keeps its own file)");
+    out.push_str(
+        "# (a site's .htaccess can't override php_admin_value; production keeps its own file)",
+    );
     out.push_str(eol);
     for module in ["php_module", "php7_module", "php5_module"] {
         out.push_str(&format!("<IfModule {module}>{eol}"));
@@ -671,7 +676,8 @@ mod tests {
     /// 8.2.0 ZIP, which Windows resolves on the current drive: production.
     #[test]
     fn stock_forward_slash_roots_are_moved_into_the_stage() {
-        let base = std::env::temp_dir().join(format!("xampp-iso-root-{:016x}", rand::random::<u64>()));
+        let base =
+            std::env::temp_dir().join(format!("xampp-iso-root-{:016x}", rand::random::<u64>()));
         let stage = base.join("stage");
         std::fs::create_dir_all(stage.join("apache/conf")).unwrap();
         let conf = stage.join("apache/conf/httpd.conf");
@@ -696,7 +702,10 @@ mod tests {
             "DocumentRoot {} escaped the stage:\n{text}",
             doc_root.display()
         );
-        assert!(!text.contains("\"/xampp/htdocs\"") && !text.contains("\"/xampp/cgi-bin"), "{text}");
+        assert!(
+            !text.contains("\"/xampp/htdocs\"") && !text.contains("\"/xampp/cgi-bin"),
+            "{text}"
+        );
         // URL paths are not folders.
         assert!(text.contains("Alias /xampp \""), "{text}");
         assert!(text.contains("<Location /xampp>"), "{text}");
@@ -854,9 +863,14 @@ $cfg['Servers'][2] = $cfg['Servers'][1];
         let lf = patch_my_ini_text("[mysqld]\nport=3306\n").unwrap();
         assert_eq!(lf, "[mysqld]\nbind-address = 127.0.0.1\nport=3307\n");
         let mariadb = patch_my_ini_text("[client]\r\nport=3306\r\n[mariadb]\r\nx=1\r\n").unwrap();
-        assert!(mariadb.contains("[mariadb]\r\nbind-address = 127.0.0.1\r\nx=1\r\n"), "{mariadb}");
+        assert!(
+            mariadb.contains("[mariadb]\r\nbind-address = 127.0.0.1\r\nx=1\r\n"),
+            "{mariadb}"
+        );
         assert!(!mariadb.replace("\r\n", "").contains('\n'));
-        let none = patch_my_ini_text("[client]\nport=3306\n").unwrap_err().to_string();
+        let none = patch_my_ini_text("[client]\nport=3306\n")
+            .unwrap_err()
+            .to_string();
         assert!(none.contains("[mysqld]"), "{none}");
     }
 
@@ -928,7 +942,8 @@ $cfg['Servers'][2] = $cfg['Servers'][1];
                 .expect("set XAMPP_TOOLBOX_TEST_REAL_XAMPP_ROOT to a real XAMPP folder"),
         );
         let vendor = std::env::var_os("XAMPP_TOOLBOX_TEST_VENDOR_XAMPP_ROOT").map(PathBuf::from);
-        let base = std::env::temp_dir().join(format!("xampp-iso-real-{:016x}", rand::random::<u64>()));
+        let base =
+            std::env::temp_dir().join(format!("xampp-iso-real-{:016x}", rand::random::<u64>()));
         let stage = base.join("staged").join("xampp-9.9.9").join("xampp");
         let copy_files = |from: &Path, to: &Path| {
             for entry in walkdir::WalkDir::new(from) {
@@ -943,7 +958,10 @@ $cfg['Servers'][2] = $cfg['Servers'][1];
         match &vendor {
             Some(vendor) => copy_files(vendor, &stage),
             None => {
-                copy_files(&real.join("apache").join("conf"), &stage.join("apache").join("conf"));
+                copy_files(
+                    &real.join("apache").join("conf"),
+                    &stage.join("apache").join("conf"),
+                );
                 for rel in ["php\\php.ini", "mysql\\bin\\my.ini"] {
                     let to = stage.join(rel);
                     std::fs::create_dir_all(to.parent().unwrap()).unwrap();
@@ -981,10 +999,16 @@ $cfg['Servers'][2] = $cfg['Servers'][1];
         }
         let work = base.join("work");
         let left = crate::production_config::production_config_problems(&preview, &work);
-        assert!(left.is_empty(), "the promoted configs still carry the test stack: {}", left.join("\n"));
+        assert!(
+            left.is_empty(),
+            "the promoted configs still carry the test stack: {}",
+            left.join("\n")
+        );
         let httpd = std::fs::read_to_string(preview.join("apache\\conf\\httpd.conf")).unwrap();
         assert!(
-            httpd.lines().any(|l| l.trim() == "Include \"conf/extra/httpd-ajp.conf\""),
+            httpd
+                .lines()
+                .any(|l| l.trim() == "Include \"conf/extra/httpd-ajp.conf\""),
             "the Tomcat connector include is back for production"
         );
         assert!(
@@ -999,15 +1023,21 @@ $cfg['Servers'][2] = $cfg['Servers'][1];
         use crate::carry_forward::{assemble, plan, save_decisions, Choice, Decisions, Kind};
         let is_setting = |k: Kind| !matches!(k, Kind::Content | Kind::ReplacedFile);
         let offered = plan(&real, &preview).unwrap();
-        let unreadable: Vec<&str> =
-            offered.iter().filter(|c| c.id.ends_with("|unreadable")).map(|c| c.title.as_str()).collect();
+        let unreadable: Vec<&str> = offered
+            .iter()
+            .filter(|c| c.id.ends_with("|unreadable"))
+            .map(|c| c.title.as_str())
+            .collect();
         assert!(unreadable.is_empty(), "{unreadable:#?}");
         for c in offered.iter().filter(|c| is_setting(c.kind)) {
             eprintln!(
                 "{} {}{}",
                 if c.carryable { "carry " } else { "LEAVE " },
                 c.title,
-                c.why_not.as_ref().map(|w| format!("  [{w}]")).unwrap_or_default()
+                c.why_not
+                    .as_ref()
+                    .map(|w| format!("  [{w}]"))
+                    .unwrap_or_default()
             );
         }
         let decisions = Decisions {
@@ -1021,8 +1051,16 @@ $cfg['Servers'][2] = $cfg['Servers'][1];
         let chosen = decisions.choices.len();
         save_decisions(&work, &decisions).unwrap();
         let report = assemble(&work, &real, &preview).unwrap();
-        let skipped: Vec<String> = report.skipped.iter().map(|s| format!("{}: {}", s.title, s.reason)).collect();
-        eprintln!("chosen {chosen}, carried {}, skipped {}", report.carried.len(), skipped.len());
+        let skipped: Vec<String> = report
+            .skipped
+            .iter()
+            .map(|s| format!("{}: {}", s.title, s.reason))
+            .collect();
+        eprintln!(
+            "chosen {chosen}, carried {}, skipped {}",
+            report.carried.len(),
+            skipped.len()
+        );
         let still: Vec<String> = plan(&real, &preview)
             .unwrap()
             .into_iter()
@@ -1031,13 +1069,18 @@ $cfg['Servers'][2] = $cfg['Servers'][1];
             .collect();
         let _ = std::fs::remove_dir_all(&base);
         assert!(skipped.is_empty(), "{}", skipped.join("\n"));
-        assert!(still.is_empty(), "carried but still listed as dropped:\n{}", still.join("\n"));
+        assert!(
+            still.is_empty(),
+            "carried but still listed as dropped:\n{}",
+            still.join("\n")
+        );
     }
 
     /// A staged tree whose overlaid production configs reach a live folder:
     /// an `Alias` in httpd-xampp.conf and `session.save_path` in php.ini.
     fn stage_reaching_outside(tag: &str) -> (PathBuf, PathBuf, PathBuf) {
-        let base = std::env::temp_dir().join(format!("xampp-iso-{tag}-{:016x}", rand::random::<u64>()));
+        let base =
+            std::env::temp_dir().join(format!("xampp-iso-{tag}-{:016x}", rand::random::<u64>()));
         let work = base.join("work");
         let live = base.join("live");
         std::fs::create_dir_all(live.join("projects")).unwrap();
@@ -1079,7 +1122,8 @@ $cfg['Servers'][2] = $cfg['Servers'][1];
         );
         let refused = require_isolated_stage(&stage).unwrap_err().to_string();
         assert!(
-            refused.contains("would still reach outside itself") && refused.contains("Nothing was started"),
+            refused.contains("would still reach outside itself")
+                && refused.contains("Nothing was started"),
             "{refused}"
         );
 
@@ -1092,7 +1136,8 @@ $cfg['Servers'][2] = $cfg['Servers'][1];
             .map(|e| std::fs::read_to_string(e.path().join("validate-report.json")).unwrap())
             .expect("validate report");
         assert!(
-            report.contains("Alias reaches outside") && report.contains("session.save_path reaches outside"),
+            report.contains("Alias reaches outside")
+                && report.contains("session.save_path reaches outside"),
             "{report}"
         );
 
@@ -1100,7 +1145,10 @@ $cfg['Servers'][2] = $cfg['Servers'][1];
         let error = crate::apache_smoke::start_test_apache(&work, "9.9.9")
             .unwrap_err()
             .to_string();
-        assert!(error.contains("would still reach outside itself"), "{error}");
+        assert!(
+            error.contains("would still reach outside itself"),
+            "{error}"
+        );
         assert!(!crate::apache_smoke::test_apache_is_running(&work));
         assert_eq!(
             std::fs::read_to_string(base.join("live/sentinel.txt")).unwrap(),
@@ -1193,7 +1241,8 @@ $cfg['Servers'][2] = $cfg['Servers'][1];
 
     #[test]
     fn php_auto_includes_are_locked_for_the_test_stack_only() {
-        let base = std::env::temp_dir().join(format!("xampp-iso-lock-{:016x}", rand::random::<u64>()));
+        let base =
+            std::env::temp_dir().join(format!("xampp-iso-lock-{:016x}", rand::random::<u64>()));
         let work = base.join("work");
         let production = base.join("production");
         let stage = staged_xampp_root(&work, "fixture");
@@ -1208,10 +1257,20 @@ $cfg['Servers'][2] = $cfg['Servers'][1];
         lock_php_auto_includes(&conf).unwrap();
         let once = std::fs::read(&conf).unwrap();
         lock_php_auto_includes(&conf).unwrap();
-        assert_eq!(std::fs::read(&conf).unwrap(), once, "a second call changes nothing");
-        assert!(once.starts_with(stock), "the original text and its encoding are kept");
+        assert_eq!(
+            std::fs::read(&conf).unwrap(),
+            once,
+            "a second call changes nothing"
+        );
+        assert!(
+            once.starts_with(stock),
+            "the original text and its encoding are kept"
+        );
         let (text, _) = crate::error::read_text_file(&conf).unwrap();
-        assert!(!text.replace("\r\n", "").contains('\n'), "CRLF kept: {text:?}");
+        assert!(
+            !text.replace("\r\n", "").contains('\n'),
+            "CRLF kept: {text:?}"
+        );
         for module in ["php_module", "php7_module", "php5_module"] {
             assert!(
                 text.contains(&format!(
@@ -1234,9 +1293,7 @@ $cfg['Servers'][2] = $cfg['Servers'][1];
         .unwrap();
         std::fs::write(
             &conf,
-            format!(
-                "<IfModule php_module>\n    PHPINIDir \"{stage_fwd}/php\"\n</IfModule>\n"
-            ),
+            format!("<IfModule php_module>\n    PHPINIDir \"{stage_fwd}/php\"\n</IfModule>\n"),
         )
         .unwrap();
         lock_php_auto_includes(&conf).unwrap();
@@ -1249,7 +1306,10 @@ $cfg['Servers'][2] = $cfg['Servers'][1];
             .unwrap();
         let promoted = std::fs::read(preview.join(rel)).unwrap();
         let promoted = String::from_utf8_lossy(&promoted);
-        assert!(!promoted.contains(PHP_AUTO_INCLUDES_LOCKED_NOTE), "{promoted}");
+        assert!(
+            !promoted.contains(PHP_AUTO_INCLUDES_LOCKED_NOTE),
+            "{promoted}"
+        );
         assert!(!promoted.contains("php_admin_value"), "{promoted}");
         std::fs::remove_dir_all(base).unwrap();
     }
@@ -1264,7 +1324,9 @@ $cfg['Servers'][2] = $cfg['Servers'][1];
         )
         .unwrap();
         let mut ini = b"[PHP]\r\n; caf\xE9 (Windows-1252)\r\n".to_vec();
-        ini.extend_from_slice(format!("error_log = \"{stage_fwd}/php/logs/php_error_log\"\r\n").as_bytes());
+        ini.extend_from_slice(
+            format!("error_log = \"{stage_fwd}/php/logs/php_error_log\"\r\n").as_bytes(),
+        );
         std::fs::write(stage.join("php/php.ini"), &ini).unwrap();
         assert_eq!(stage_isolation_problems(&stage), Vec::<String>::new());
         std::fs::remove_dir_all(base).unwrap();
@@ -1272,13 +1334,16 @@ $cfg['Servers'][2] = $cfg['Servers'][1];
 
     #[test]
     fn isolate_refuses_a_staged_tree_that_never_finished_extracting() {
-        let base = std::env::temp_dir().join(format!("xampp-iso-unmarked-{:016x}", rand::random::<u64>()));
+        let base =
+            std::env::temp_dir().join(format!("xampp-iso-unmarked-{:016x}", rand::random::<u64>()));
         let (work, production) = (base.join("work"), base.join("production"));
         std::fs::create_dir_all(&production).unwrap();
         let stage = staged_xampp_root(&work, "9.9.9");
         std::fs::create_dir_all(stage.join("php")).unwrap();
         std::fs::write(stage.join("php/php.exe"), b"half").unwrap();
-        let refused = run_isolate(&work, "9.9.9", &production).unwrap_err().to_string();
+        let refused = run_isolate(&work, "9.9.9", &production)
+            .unwrap_err()
+            .to_string();
         assert!(refused.contains("isn't a finished stage"), "{refused}");
         std::fs::remove_dir_all(base).unwrap();
     }

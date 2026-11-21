@@ -359,11 +359,11 @@ fn check_stage_capacity(free: Option<u64>, needed: u64) -> Result<()> {
 /// Entry count and total uncompressed size the archive declares, checked
 /// against the safety ceilings.
 fn zip_declared_totals(archive: &Path) -> Result<(usize, u64)> {
-    let file = crate::component_swap::retry_io_value(
-        crate::component_swap::FILE_LOCK_TIMEOUT,
-        || File::open(archive),
-    )
-    .map_err(|e| archive_locked_hint(archive, e))?;
+    let file =
+        crate::component_swap::retry_io_value(crate::component_swap::FILE_LOCK_TIMEOUT, || {
+            File::open(archive)
+        })
+        .map_err(|e| archive_locked_hint(archive, e))?;
     let mut zip = zip::ZipArchive::new(file).map_err(|e| MigrateError::Other(e.to_string()))?;
     declared_totals(&mut zip)
 }
@@ -381,10 +381,10 @@ fn declared_totals(zip: &mut zip::ZipArchive<File>) -> Result<(usize, u64)> {
 }
 
 pub(crate) fn read_header(path: &Path, len: usize) -> std::io::Result<Vec<u8>> {
-    let mut file = crate::component_swap::retry_io_value(
-        crate::component_swap::FILE_LOCK_TIMEOUT,
-        || File::open(path),
-    )?;
+    let mut file =
+        crate::component_swap::retry_io_value(crate::component_swap::FILE_LOCK_TIMEOUT, || {
+            File::open(path)
+        })?;
     let mut buf = vec![0u8; len];
     let n = file.read(&mut buf)?;
     buf.truncate(n);
@@ -504,9 +504,10 @@ pub(crate) fn zip_entry_name_problem(name: &str) -> Option<&'static str> {
         if part.ends_with(['.', ' ']) {
             return Some("a name ending in a dot or space");
         }
-        if part.chars().any(|c| {
-            c.is_control() || matches!(c, '\\' | ':' | '<' | '>' | '"' | '|' | '?' | '*')
-        }) {
+        if part
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '\\' | ':' | '<' | '>' | '"' | '|' | '?' | '*'))
+        {
             return Some("a character Windows doesn't allow in a name");
         }
         let stem = part.split('.').next().unwrap_or("").to_ascii_uppercase();
@@ -521,11 +522,11 @@ pub(crate) fn zip_entry_name_problem(name: &str) -> Option<&'static str> {
 }
 
 pub(crate) fn extract_zip(archive: &Path, dest: &Path) -> Result<()> {
-    let file = crate::component_swap::retry_io_value(
-        crate::component_swap::FILE_LOCK_TIMEOUT,
-        || File::open(archive),
-    )
-    .map_err(|e| archive_locked_hint(archive, e))?;
+    let file =
+        crate::component_swap::retry_io_value(crate::component_swap::FILE_LOCK_TIMEOUT, || {
+            File::open(archive)
+        })
+        .map_err(|e| archive_locked_hint(archive, e))?;
     let mut zip = zip::ZipArchive::new(file).map_err(|e| MigrateError::Other(e.to_string()))?;
     let (_, declared_total) = declared_totals(&mut zip)?;
     let mut written_total: u64 = 0;
@@ -586,8 +587,11 @@ pub(crate) fn extract_zip(archive: &Path, dest: &Path) -> Result<()> {
             // past what this entry declared, and at the archive's declared
             // total, so a lying entry can't write more than was checked.
             let declared = entry.size();
-            let written = copy(&mut (&mut entry).take(declared.saturating_add(1)), &mut outfile)
-                .map_err(MigrateError::from)?;
+            let written = copy(
+                &mut (&mut entry).take(declared.saturating_add(1)),
+                &mut outfile,
+            )
+            .map_err(MigrateError::from)?;
             written_total = written_total.saturating_add(written);
             if written > declared || written_total > declared_total {
                 return Err(MigrateError::Other(format!(
@@ -690,10 +694,17 @@ mod tests {
         let needed = 4096 + STAGE_MARGIN;
 
         for free in [None, Some(needed - 1)] {
-            let refused =
-                replace_stage(&archive, &stage_parent, &iso_backup, &work, "8.2.0", "abc", |_| free)
-                    .unwrap_err()
-                    .to_string();
+            let refused = replace_stage(
+                &archive,
+                &stage_parent,
+                &iso_backup,
+                &work,
+                "8.2.0",
+                "abc",
+                |_| free,
+            )
+            .unwrap_err()
+            .to_string();
             assert!(refused.contains("nothing was removed"), "{refused}");
             assert_eq!(
                 std::fs::read(stage_parent.join("xampp/php/php.exe")).unwrap(),
@@ -702,9 +713,15 @@ mod tests {
             );
         }
 
-        replace_stage(&archive, &stage_parent, &iso_backup, &work, "8.2.0", "abc", |_| {
-            Some(needed)
-        })
+        replace_stage(
+            &archive,
+            &stage_parent,
+            &iso_backup,
+            &work,
+            "8.2.0",
+            "abc",
+            |_| Some(needed),
+        )
         .unwrap();
         assert_eq!(
             std::fs::read(stage_parent.join("xampp/php/php.exe")).unwrap(),
@@ -730,7 +747,10 @@ mod tests {
             "xampp/a*b",
             "xampp/a\u{1}b",
         ] {
-            assert!(zip_entry_name_problem(bad).is_some(), "{bad} should be refused");
+            assert!(
+                zip_entry_name_problem(bad).is_some(),
+                "{bad} should be refused"
+            );
         }
         for good in [
             "xampp/",
@@ -746,7 +766,8 @@ mod tests {
     }
 
     #[test]
-    fn extraction_refuses_an_entry_that_would_write_a_data_stream_and_writes_nothing_else_after_it() {
+    fn extraction_refuses_an_entry_that_would_write_a_data_stream_and_writes_nothing_else_after_it()
+    {
         use std::io::Write;
         let work =
             std::env::temp_dir().join(format!("xampp-extract-name-{:016x}", rand::random::<u64>()));
@@ -765,7 +786,10 @@ mod tests {
         std::fs::create_dir_all(&dest).unwrap();
 
         let err = extract_zip(&archive, &dest).unwrap_err().to_string();
-        assert!(err.contains("unsafe ZIP entry path") && err.contains("ok.txt:hidden"), "{err}");
+        assert!(
+            err.contains("unsafe ZIP entry path") && err.contains("ok.txt:hidden"),
+            "{err}"
+        );
         assert!(!dest.join("xampp").join("after.txt").exists());
         std::fs::remove_dir_all(work).unwrap();
     }
@@ -788,7 +812,10 @@ mod tests {
         std::fs::create_dir_all(&dest).unwrap();
 
         extract_zip(&archive, &dest).unwrap();
-        assert_eq!(std::fs::read(dest.join("xampp/php/php.exe")).unwrap().len(), 10_000);
+        assert_eq!(
+            std::fs::read(dest.join("xampp/php/php.exe")).unwrap().len(),
+            10_000
+        );
         assert!(dest.join("xampp/empty.txt").is_file());
         std::fs::remove_dir_all(work).unwrap();
     }
@@ -803,7 +830,8 @@ mod tests {
     #[test]
     fn an_extraction_cut_short_is_never_taken_for_a_finished_stage() {
         use std::io::Write;
-        let work = std::env::temp_dir().join(format!("xampp-stage-marker-{:016x}", rand::random::<u64>()));
+        let work =
+            std::env::temp_dir().join(format!("xampp-stage-marker-{:016x}", rand::random::<u64>()));
         let stage_parent = work.join("staged").join("xampp-8.2.0");
         let stage_xampp = stage_parent.join("xampp");
         let iso_backup = work.join("isolate-backup");
@@ -813,28 +841,46 @@ mod tests {
         let reason = stage_incomplete_reason(&stage_xampp).unwrap();
         assert!(reason.contains("no completion marker"), "{reason}");
         assert!(!stage_is_complete(&stage_xampp));
-        let refused = require_complete_stage(&stage_xampp).unwrap_err().to_string();
-        assert!(refused.contains("isn't a finished stage") && refused.contains("Stage it again"), "{refused}");
+        let refused = require_complete_stage(&stage_xampp)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refused.contains("isn't a finished stage") && refused.contains("Stage it again"),
+            "{refused}"
+        );
 
         let archive = work.join("xampp.zip");
         let mut zip = zip::ZipWriter::new(File::create(&archive).unwrap());
         for name in ["xampp/php/php.exe", "xampp/phpMyAdmin/index.php"] {
-            zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            zip.start_file(name, zip::write::SimpleFileOptions::default())
+                .unwrap();
             zip.write_all(b"fixture").unwrap();
         }
         zip.finish().unwrap();
-        replace_stage(&archive, &stage_parent, &iso_backup, &work, "8.2.0", "deadbeef", |_| {
-            Some(u64::MAX)
-        })
+        replace_stage(
+            &archive,
+            &stage_parent,
+            &iso_backup,
+            &work,
+            "8.2.0",
+            "deadbeef",
+            |_| Some(u64::MAX),
+        )
         .unwrap();
         assert!(stage_is_complete(&stage_xampp));
         let marker: StageMarker =
-            serde_json::from_slice(&std::fs::read(stage_parent.join(STAGE_MARKER)).unwrap()).unwrap();
-        assert_eq!((marker.archive_sha256.as_str(), marker.entries), ("deadbeef", 2));
+            serde_json::from_slice(&std::fs::read(stage_parent.join(STAGE_MARKER)).unwrap())
+                .unwrap();
+        assert_eq!(
+            (marker.archive_sha256.as_str(), marker.entries),
+            ("deadbeef", 2)
+        );
 
         // The marker is what makes it finished: without it, or damaged, it isn't.
         std::fs::write(stage_parent.join(STAGE_MARKER), b"{ truncated").unwrap();
-        assert!(stage_incomplete_reason(&stage_xampp).unwrap().contains("damaged"));
+        assert!(stage_incomplete_reason(&stage_xampp)
+            .unwrap()
+            .contains("damaged"));
         std::fs::remove_file(stage_parent.join(STAGE_MARKER)).unwrap();
         assert!(!stage_is_complete(&stage_xampp));
         std::fs::remove_dir_all(work).unwrap();
@@ -842,7 +888,10 @@ mod tests {
 
     #[test]
     fn a_work_folder_inside_the_install_is_refused_before_anything_is_written() {
-        let base = std::env::temp_dir().join(format!("xampp-stage-overlap-{:016x}", rand::random::<u64>()));
+        let base = std::env::temp_dir().join(format!(
+            "xampp-stage-overlap-{:016x}",
+            rand::random::<u64>()
+        ));
         let production = base.join("xampp");
         let work = production.join("htdocs").join("work");
         std::fs::create_dir_all(&work).unwrap();
@@ -859,7 +908,10 @@ mod tests {
         .unwrap_err()
         .to_string();
         assert!(refused.contains("must not overlap"), "{refused}");
-        assert!(!work.join("staged").exists(), "nothing was written into the install");
+        assert!(
+            !work.join("staged").exists(),
+            "nothing was written into the install"
+        );
         std::fs::remove_dir_all(base).unwrap();
     }
 }

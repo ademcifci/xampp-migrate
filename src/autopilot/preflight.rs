@@ -329,7 +329,10 @@ pub fn port_checks_for_production(
     // Read once, and only if a test port turns out to be unusable.
     let ranges = std::cell::OnceCell::new();
     let reserved = |p: u16| {
-        crate::ports::reserved_range_for(ranges.get_or_init(crate::ports::windows_reserved_ranges), p)
+        crate::ports::reserved_range_for(
+            ranges.get_or_init(crate::ports::windows_reserved_ranges),
+            p,
+        )
     };
     let apache_ports = production_apache_ports(production_root);
     let test_ports = test_ports_check(&is_free, &reserved, ours, &apache_ports, db_ep.port);
@@ -347,10 +350,11 @@ const TEST_WEB_PORTS: &[u16] = &[8080, 8443];
 const TEST_DB_PORT: u16 = 3307;
 
 fn production_apache_ports(production_root: &Path) -> Vec<u16> {
-    let mut ports: Vec<u16> = crate::production_endpoints::parse_apache_listen_endpoints(production_root)
-        .iter()
-        .map(|e| e.port)
-        .collect();
+    let mut ports: Vec<u16> =
+        crate::production_endpoints::parse_apache_listen_endpoints(production_root)
+            .iter()
+            .map(|e| e.port)
+            .collect();
     ports.sort_unstable();
     ports.dedup();
     ports
@@ -810,8 +814,16 @@ mod tests {
         std::fs::create_dir_all(root.join("phpMyAdmin-failed-5.2.2-cd34")).unwrap();
         let check = retained_component_copies_check(&root).unwrap();
         assert_eq!(check.status, CheckStatus::Fail);
-        assert!(check.detail.contains("mysql-previous-10.4.32-ab12"), "{}", check.detail);
-        assert!(check.detail.contains("phpMyAdmin-failed-5.2.2-cd34"), "{}", check.detail);
+        assert!(
+            check.detail.contains("mysql-previous-10.4.32-ab12"),
+            "{}",
+            check.detail
+        );
+        assert!(
+            check.detail.contains("phpMyAdmin-failed-5.2.2-cd34"),
+            "{}",
+            check.detail
+        );
         assert!(!check.detail.contains("php-incoming"), "{}", check.detail);
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -923,12 +935,22 @@ mod tests {
         };
         let c = test_ports_check(&busy, &reserved, web, &[80, 443], 3306);
         assert_eq!(c.status, CheckStatus::Fail);
-        assert!(c.detail.contains("8080 (in its reserved ports 8040-8139)"), "{}", c.detail);
+        assert!(
+            c.detail.contains("8080 (in its reserved ports 8040-8139)"),
+            "{}",
+            c.detail
+        );
         assert!(c.detail.contains("net stop winnat"), "{}", c.detail);
         assert!(!c.detail.contains("another program"), "{}", c.detail);
         // A busy port outside any reserved range keeps the old message.
         let busy_8443 = |p: u16| ![80, 3306, 8443].contains(&p);
-        let c = test_ports_check(&busy_8443, &reserved, OurTestStack::default(), &[80, 443], 3306);
+        let c = test_ports_check(
+            &busy_8443,
+            &reserved,
+            OurTestStack::default(),
+            &[80, 443],
+            3306,
+        );
         assert!(c.detail.contains("another program"), "{}", c.detail);
     }
 
@@ -956,17 +978,17 @@ mod tests {
         );
         assert!(!c.detail.contains("Apache on 443"), "{}", c.detail);
         assert_eq!(
-            status_of(
-                &[standard_ports_check(&[81], 3306)],
-                "standard_ports"
-            ),
+            status_of(&[standard_ports_check(&[81], 3306)], "standard_ports"),
             CheckStatus::Fail
         );
     }
 
     #[test]
     fn custom_ports_in_a_production_folder_are_read_from_its_configs() {
-        let root = std::env::temp_dir().join(format!("xampp-preflight-ports-{:016x}", rand::random::<u64>()));
+        let root = std::env::temp_dir().join(format!(
+            "xampp-preflight-ports-{:016x}",
+            rand::random::<u64>()
+        ));
         std::fs::create_dir_all(root.join("apache/conf")).unwrap();
         std::fs::create_dir_all(root.join("mysql/bin")).unwrap();
         std::fs::write(root.join("apache/conf/httpd.conf"), "Listen 8080\n").unwrap();
@@ -1007,9 +1029,17 @@ mod tests {
         // Only Apache registered: MySQL is named, with the Control Panel fix.
         let half = services_check(&services[..1], Path::new(r"D:\xampp"));
         assert_eq!(half.status, CheckStatus::Fail);
-        assert!(half.detail.starts_with("MySQL isn't installed"), "{}", half.detail);
+        assert!(
+            half.detail.starts_with("MySQL isn't installed"),
+            "{}",
+            half.detail
+        );
         assert!(half.detail.contains("Service column"), "{}", half.detail);
-        assert!(!half.detail.contains("No Windows services"), "{}", half.detail);
+        assert!(
+            !half.detail.contains("No Windows services"),
+            "{}",
+            half.detail
+        );
     }
 
     #[test]

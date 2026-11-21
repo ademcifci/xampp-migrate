@@ -162,7 +162,11 @@ pub fn relaunch_with_env(
 /// (unlike [`relaunch_with_env`]) — Windows process command lines are
 /// readable by other local processes/Task Manager, and a password must
 /// never land there.
-pub fn relaunch_with_db_password(exe: &Path, work_root: &Path, password: &str) -> Result<(), String> {
+pub fn relaunch_with_db_password(
+    exe: &Path,
+    work_root: &Path,
+    password: &str,
+) -> Result<(), String> {
     std::process::Command::new(exe)
         .arg("--work-root")
         .arg(work_root)

@@ -91,9 +91,7 @@ fn resolve(value: &str, preview: &Path, production_root: &Path) -> PathBuf {
     let prod_n = norm(&production_root.to_string_lossy());
     let prod_n = prod_n.trim_end_matches('/');
     let lower = value_n.to_ascii_lowercase();
-    if lower.starts_with(&prod_n.to_ascii_lowercase())
-        && value_n[prod_n.len()..].starts_with('/')
-    {
+    if lower.starts_with(&prod_n.to_ascii_lowercase()) && value_n[prod_n.len()..].starts_with('/') {
         return preview.join(&value_n[prod_n.len() + 1..]);
     }
     if let Some(rest) = lower

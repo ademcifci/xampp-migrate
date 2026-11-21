@@ -164,10 +164,8 @@ fn junction_substitute(target: &Path) -> std::io::Result<(String, String)> {
     let text = absolute.to_string_lossy().into_owned();
     let print = text.strip_prefix(r"\\?\").unwrap_or(&text).to_string();
     let bytes = print.as_bytes();
-    let drive_rooted = bytes.len() >= 3
-        && bytes[0].is_ascii_alphabetic()
-        && bytes[1] == b':'
-        && bytes[2] == b'\\';
+    let drive_rooted =
+        bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'\\';
     if !drive_rooted {
         return Err(std::io::Error::other(format!(
             "a junction needs a folder on a local drive, not {print}"
@@ -188,7 +186,9 @@ fn junction_buffer(target: &Path) -> std::io::Result<Vec<u8>> {
     // Offsets and lengths (4 × u16) come before the names.
     let data_len = 8 + path_bytes;
     if data_len > u16::MAX as usize || 8 + data_len > 16 * 1024 {
-        return Err(std::io::Error::other("the folder path is too long for a junction"));
+        return Err(std::io::Error::other(
+            "the folder path is too long for a junction",
+        ));
     }
     const IO_REPARSE_TAG_MOUNT_POINT: u32 = 0xA000_0003;
     let mut buf = Vec::with_capacity(8 + data_len);
@@ -254,7 +254,9 @@ pub fn make_junction(at: &Path, target: &Path) -> std::io::Result<()> {
 
 #[cfg(not(windows))]
 pub fn make_junction(_at: &Path, _target: &Path) -> std::io::Result<()> {
-    Err(std::io::Error::other("junctions are only available on Windows"))
+    Err(std::io::Error::other(
+        "junctions are only available on Windows",
+    ))
 }
 
 /// The `mklink` line that makes `link` again inside the XAMPP folder at
@@ -308,7 +310,10 @@ mod tests {
         std::fs::create_dir_all(&outside).unwrap();
         junction(&htdocs.join("app").join("ext"), &outside);
         // A loop back to a folder holding the link: refused.
-        junction(&htdocs.join("app").join("node_modules").join("loop"), &htdocs.join("app"));
+        junction(
+            &htdocs.join("app").join("node_modules").join("loop"),
+            &htdocs.join("app"),
+        );
 
         let (internal, other) = scan(&htdocs).unwrap();
         assert_eq!(
@@ -341,7 +346,9 @@ mod tests {
             target: PathBuf::from(r"app\packages\shared"),
         }];
         recreate(&htdocs, &links).unwrap();
-        assert!(htdocs.join(r"app\node_modules\@me\shared\index.js").is_file());
+        assert!(htdocs
+            .join(r"app\node_modules\@me\shared\index.js")
+            .is_file());
         recreate(&htdocs, &links).unwrap();
         // Something else in the way: refused, not replaced.
         let blocked = vec![HtdocsLink {
@@ -378,7 +385,11 @@ mod tests {
             recreate(&htdocs, &links).unwrap();
             let made = htdocs.join(odd).join(r"node_modules\@me\shared");
             assert!(made.join("index.js").is_file(), "{odd}");
-            assert_eq!(internal_link(&htdocs, &made).unwrap().target, links[0].target, "{odd}");
+            assert_eq!(
+                internal_link(&htdocs, &made).unwrap().target,
+                links[0].target,
+                "{odd}"
+            );
         }
         // Nothing stray was made beside them.
         let mut names: Vec<String> = std::fs::read_dir(&htdocs)

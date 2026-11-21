@@ -624,15 +624,27 @@ fn a_published_site_is_not_rehearsed_without_checking_its_database_credentials()
     use xampp_toolbox::autopilot::RealExecutor;
     let mut f = fixture("published-is-not-verified");
     f.inputs.wordpress_sites = vec!["shop".into()];
-    let served = xampp_toolbox::stage::staged_xampp_root(&f.inputs.work_root, &f.inputs.staged_version).join("htdocs/shop");
+    let served =
+        xampp_toolbox::stage::staged_xampp_root(&f.inputs.work_root, &f.inputs.staged_version)
+            .join("htdocs/shop");
     std::fs::create_dir_all(&served).unwrap();
-    std::fs::write(served.join("wp-config.php"), "<?php // stale credentials from an earlier database").unwrap();
+    std::fs::write(
+        served.join("wp-config.php"),
+        "<?php // stale credentials from an earlier database",
+    )
+    .unwrap();
     let mut run = AutopilotRun::new(f.inputs.clone());
-    run.tasks.iter_mut().find(|record| record.task == PrepareTask::AssembleTestSites).unwrap().output = serde_json::json!({"assembled": ["shop"]});
+    run.tasks
+        .iter_mut()
+        .find(|record| record.task == PrepareTask::AssembleTestSites)
+        .unwrap()
+        .output = serde_json::json!({"assembled": ["shop"]});
     // No rollout catalog/configuration or verified database is available.
     // Merely finding the previously published config must never count as a
     // successful rehearsal or allow manual testing to claim this site works.
-    let result = RealExecutor.execute(PrepareTask::WordPressRehearsal, &run, &Secrets::default()).unwrap();
+    let result = RealExecutor
+        .execute(PrepareTask::WordPressRehearsal, &run, &Secrets::default())
+        .unwrap();
     assert!(result.blocked);
     assert_eq!(result.output["rehearsed"], serde_json::json!([]));
     assert_eq!(result.output["skipped"][0]["site"], "shop");

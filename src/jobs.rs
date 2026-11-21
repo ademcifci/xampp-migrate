@@ -548,20 +548,16 @@ fn run_robocopy(
         .spawn()
         .map_err(|e| MigrateError::ToolMissing(e.to_string()))?;
     let log_for_heartbeat = log_path.to_path_buf();
-    let status = wait_cancellable_with_heartbeat(
-        &mut child,
-        Duration::from_secs(30),
-        || {
-            let mb = std::fs::metadata(&log_for_heartbeat)
-                .map(|m| m.len() as f64 / (1024.0 * 1024.0))
-                .unwrap_or(0.0);
-            Some(format!(
-                "Copy still running (robocopy log {:.1} MB) — {}",
-                mb,
-                destination.display()
-            ))
-        },
-    )?;
+    let status = wait_cancellable_with_heartbeat(&mut child, Duration::from_secs(30), || {
+        let mb = std::fs::metadata(&log_for_heartbeat)
+            .map(|m| m.len() as f64 / (1024.0 * 1024.0))
+            .unwrap_or(0.0);
+        Some(format!(
+            "Copy still running (robocopy log {:.1} MB) — {}",
+            mb,
+            destination.display()
+        ))
+    })?;
     let code = status.code().unwrap_or(8);
     let summary = parse_robocopy_log(log_path);
 
@@ -859,7 +855,14 @@ pub fn robocopy_mirror_excluding_scoped(
     work_root: Option<&Path>,
 ) -> Result<RobocopyResult> {
     let flags = if preserve_acls { "DATSO" } else { "DAT" };
-    run_robocopy(source, destination, log_path, exclude_dirs, flags, work_root)
+    run_robocopy(
+        source,
+        destination,
+        log_path,
+        exclude_dirs,
+        flags,
+        work_root,
+    )
 }
 
 pub fn mysqldump_database(

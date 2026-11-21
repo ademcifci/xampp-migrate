@@ -66,7 +66,9 @@ mod tests {
                      `{DOWNLOAD_MARKER}` on the line above"
                 ));
             } else if !DOWNLOAD_FILES.contains(&rel) {
-                found.push(format!("{at}: only the download modules may build a client that uses a proxy"));
+                found.push(format!(
+                    "{at}: only the download modules may build a client that uses a proxy"
+                ));
             }
         }
         found
@@ -108,8 +110,16 @@ mod tests {
         let builder = ["let c = reqwest::blocking::Client", "::builder()"].concat();
         let marked = format!("{DOWNLOAD_MARKER}\n{builder}");
         assert!(unmarked_clients("src/jobs.rs", &marked).is_empty());
-        assert_eq!(unmarked_clients("src/jobs.rs", &builder).len(), 1, "unmarked, in a download module");
-        assert_eq!(unmarked_clients("src/health.rs", &marked).len(), 1, "marked, outside the download modules");
+        assert_eq!(
+            unmarked_clients("src/jobs.rs", &builder).len(),
+            1,
+            "unmarked, in a download module"
+        );
+        assert_eq!(
+            unmarked_clients("src/health.rs", &marked).len(),
+            1,
+            "marked, outside the download modules"
+        );
         let get = ["reqwest::blocking", "::get(url)"].concat();
         assert_eq!(unmarked_clients("src/jobs.rs", &get).len(), 1);
         let new = ["reqwest::Client", "::new()"].concat();
@@ -135,10 +145,16 @@ mod tests {
                 .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
                 .unwrap();
         });
-        let saved: Vec<_> = ["HTTP_PROXY", "http_proxy", "ALL_PROXY", "NO_PROXY", "no_proxy"]
-            .iter()
-            .map(|k| (*k, std::env::var_os(k)))
-            .collect();
+        let saved: Vec<_> = [
+            "HTTP_PROXY",
+            "http_proxy",
+            "ALL_PROXY",
+            "NO_PROXY",
+            "no_proxy",
+        ]
+        .iter()
+        .map(|k| (*k, std::env::var_os(k)))
+        .collect();
         std::env::set_var("HTTP_PROXY", "http://127.0.0.1:9");
         std::env::set_var("ALL_PROXY", "http://127.0.0.1:9");
         std::env::remove_var("NO_PROXY");

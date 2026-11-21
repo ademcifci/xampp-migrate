@@ -245,7 +245,11 @@ fn record_preview_fingerprint(f: &Fixture) {
     // must not update it, even in a test fixture.
     let preview = f.work.join("cutover-wizard/promotion-preview/9.9.9");
     let report = xampp_toolbox::config_diff::compare(&f.production, &preview);
-    xampp_toolbox::config_diff::save(&report, &f.work.join("cutover-wizard/config-differences.json")).unwrap();
+    xampp_toolbox::config_diff::save(
+        &report,
+        &f.work.join("cutover-wizard/config-differences.json"),
+    )
+    .unwrap();
     let fingerprint = xampp_toolbox::config_diff::production_fingerprint(&f.production).unwrap();
     std::fs::write(
         f.work
@@ -263,18 +267,29 @@ fn automatic_mode_refuses_an_extra_apache_conf_only_production_has() {
     let conf = f.production.join("apache/conf/extra");
     std::fs::create_dir_all(&conf).unwrap();
     // The new install has Apache too, just not this file or the Include.
-    let preview_conf = f.work.join("cutover-wizard/promotion-preview/9.9.9/apache/conf");
+    let preview_conf = f
+        .work
+        .join("cutover-wizard/promotion-preview/9.9.9/apache/conf");
     std::fs::create_dir_all(&preview_conf).unwrap();
-    std::fs::write(preview_conf.join("httpd.conf"), "Listen 80
-").unwrap();
+    std::fs::write(
+        preview_conf.join("httpd.conf"),
+        "Listen 80
+",
+    )
+    .unwrap();
     std::fs::write(
         f.production.join("apache/conf/httpd.conf"),
         "Include conf/extra/httpd-mysites.conf\n",
     )
     .unwrap();
-    std::fs::write(conf.join("httpd-mysites.conf"), "<VirtualHost *:80>\nServerName shop.test\n</VirtualHost>\n").unwrap();
+    std::fs::write(
+        conf.join("httpd-mysites.conf"),
+        "<VirtualHost *:80>\nServerName shop.test\n</VirtualHost>\n",
+    )
+    .unwrap();
     record_preview_fingerprint(&f);
-    xampp_toolbox::cutover_wizard::refresh_config_differences(&load_session(&f.work).unwrap()).unwrap();
+    xampp_toolbox::cutover_wizard::refresh_config_differences(&load_session(&f.work).unwrap())
+        .unwrap();
     let error = start_cutover(&f.work, None, &Secrets::default(), false, true)
         .unwrap_err()
         .to_string();
@@ -298,7 +313,8 @@ fn automatic_mode_refuses_settings_in_production_php_ini_the_new_install_would_d
         std::fs::write(root.join("php/php.ini"), text).unwrap();
     }
     record_preview_fingerprint(&f);
-    xampp_toolbox::cutover_wizard::refresh_config_differences(&load_session(&f.work).unwrap()).unwrap();
+    xampp_toolbox::cutover_wizard::refresh_config_differences(&load_session(&f.work).unwrap())
+        .unwrap();
     let error = start_cutover(&f.work, None, &Secrets::default(), false, true)
         .unwrap_err()
         .to_string();
@@ -322,7 +338,8 @@ fn automatic_mode_refuses_data_format_settings_the_new_my_ini_would_change() {
         std::fs::write(root.join("mysql/bin/my.ini"), text).unwrap();
     }
     record_preview_fingerprint(&f);
-    xampp_toolbox::cutover_wizard::refresh_config_differences(&load_session(&f.work).unwrap()).unwrap();
+    xampp_toolbox::cutover_wizard::refresh_config_differences(&load_session(&f.work).unwrap())
+        .unwrap();
     let error = start_cutover(&f.work, None, &Secrets::default(), false, true)
         .unwrap_err()
         .to_string();
@@ -371,9 +388,15 @@ fn reading_the_results_never_reuses_a_leave_decision_for_new_mail() {
     record_preview_fingerprint(&f);
     leave_everything(&f);
     std::fs::write(mail.join("new.msg"), "new mail after review").unwrap();
-    xampp_toolbox::cutover_wizard::refresh_config_differences(&load_session(&f.work).unwrap()).unwrap();
-    let error = start_cutover(&f.work, None, &Secrets::default(), false, true).unwrap_err().to_string();
-    assert!(error.contains("contents changed") && error.contains("Nothing was stopped"), "{error}");
+    xampp_toolbox::cutover_wizard::refresh_config_differences(&load_session(&f.work).unwrap())
+        .unwrap();
+    let error = start_cutover(&f.work, None, &Secrets::default(), false, true)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("contents changed") && error.contains("Nothing was stopped"),
+        "{error}"
+    );
     assert!(load_run(&f.work).unwrap().unwrap().cutover.is_none());
 }
 
@@ -383,27 +406,43 @@ fn automatic_mode_goes_ahead_once_every_dropped_item_has_a_decision() {
     std::fs::create_dir_all(f.production.join("projects")).unwrap();
     std::fs::write(f.production.join("projects/app.txt"), "mine").unwrap();
     std::fs::create_dir_all(f.production.join("php")).unwrap();
-    std::fs::write(f.production.join("php/php.ini"), "[PHP]
+    std::fs::write(
+        f.production.join("php/php.ini"),
+        "[PHP]
 extension=intl
-").unwrap();
+",
+    )
+    .unwrap();
     let preview = f.work.join("cutover-wizard/promotion-preview/9.9.9");
     std::fs::create_dir_all(preview.join("php")).unwrap();
-    std::fs::write(preview.join("php/php.ini"), "[PHP]
+    std::fs::write(
+        preview.join("php/php.ini"),
+        "[PHP]
 ;extension=intl
-").unwrap();
+",
+    )
+    .unwrap();
     record_preview_fingerprint(&f);
-    xampp_toolbox::cutover_wizard::refresh_config_differences(&load_session(&f.work).unwrap()).unwrap();
+    xampp_toolbox::cutover_wizard::refresh_config_differences(&load_session(&f.work).unwrap())
+        .unwrap();
     let error = start_cutover(&f.work, None, &Secrets::default(), false, true)
         .unwrap_err()
         .to_string();
-    assert!(error.contains("2 item(s)") && error.contains("need a decision"), "{error}");
+    assert!(
+        error.contains("2 item(s)") && error.contains("need a decision"),
+        "{error}"
+    );
     leave_everything(&f);
     let outcome = start_cutover(&f.work, None, &Secrets::default(), false, true).unwrap();
     assert_eq!(outcome, CutoverOutcome::Rehearsed);
 }
 
 /// A session whose baseline was just captured, as the cutover step leaves it.
-fn captured_baseline(f: &Fixture, weak: bool, db_ok: bool) -> xampp_toolbox::cutover_wizard::CutoverWizardSession {
+fn captured_baseline(
+    f: &Fixture,
+    weak: bool,
+    db_ok: bool,
+) -> xampp_toolbox::cutover_wizard::CutoverWizardSession {
     let mut session = load_session(&f.work).unwrap();
     session.history.push(StepRecord {
         step: WizardStepId::CaptureHealthBaseline,
@@ -428,32 +467,59 @@ fn run_accepting(f: &Fixture, accept: bool) -> AutopilotRun {
 fn a_weak_baseline_is_acknowledged_only_when_the_person_chose_to_go_ahead() {
     let f = prepared("weak-baseline");
     std::fs::create_dir_all(f.work.join("cutover-wizard")).unwrap();
-    xampp_toolbox::health::save_extra_health_urls(&f.work, &["http://127.0.0.1/app/".into()]).unwrap();
+    xampp_toolbox::health::save_extra_health_urls(&f.work, &["http://127.0.0.1/app/".into()])
+        .unwrap();
 
     // No sites answered, MariaDB did, addresses listed: acknowledged if chosen.
     let mut session = captured_baseline(&f, true, true);
-    assert!(!xampp_toolbox::autopilot::acknowledge_weak_baseline_if_chosen(&run_accepting(&f, false), &mut session));
+    assert!(
+        !xampp_toolbox::autopilot::acknowledge_weak_baseline_if_chosen(
+            &run_accepting(&f, false),
+            &mut session
+        )
+    );
     assert!(!session.weak_baseline_acknowledged);
-    assert!(xampp_toolbox::autopilot::acknowledge_weak_baseline_if_chosen(&run_accepting(&f, true), &mut session));
+    assert!(
+        xampp_toolbox::autopilot::acknowledge_weak_baseline_if_chosen(
+            &run_accepting(&f, true),
+            &mut session
+        )
+    );
     assert!(session.weak_baseline_acknowledged);
 
     // The sites answered but MariaDB didn't: acknowledged too, no addresses needed.
     xampp_toolbox::health::save_extra_health_urls(&f.work, &[]).unwrap();
     let mut session = captured_baseline(&f, false, false);
-    assert!(xampp_toolbox::autopilot::acknowledge_weak_baseline_if_chosen(&run_accepting(&f, true), &mut session));
+    assert!(
+        xampp_toolbox::autopilot::acknowledge_weak_baseline_if_chosen(
+            &run_accepting(&f, true),
+            &mut session
+        )
+    );
 
     // A sound baseline needs nothing.
     let mut session = captured_baseline(&f, false, true);
-    assert!(!xampp_toolbox::autopilot::acknowledge_weak_baseline_if_chosen(&run_accepting(&f, true), &mut session));
+    assert!(
+        !xampp_toolbox::autopilot::acknowledge_weak_baseline_if_chosen(
+            &run_accepting(&f, true),
+            &mut session
+        )
+    );
 }
 
 #[test]
 fn the_choice_to_go_ahead_never_covers_a_broken_database_with_no_working_sites() {
     let f = prepared("weak-and-down");
-    xampp_toolbox::health::save_extra_health_urls(&f.work, &["http://127.0.0.1/app/".into()]).unwrap();
+    xampp_toolbox::health::save_extra_health_urls(&f.work, &["http://127.0.0.1/app/".into()])
+        .unwrap();
     // Nothing answered at all: not something to wave through.
     let mut session = captured_baseline(&f, true, false);
-    assert!(!xampp_toolbox::autopilot::acknowledge_weak_baseline_if_chosen(&run_accepting(&f, true), &mut session));
+    assert!(
+        !xampp_toolbox::autopilot::acknowledge_weak_baseline_if_chosen(
+            &run_accepting(&f, true),
+            &mut session
+        )
+    );
     assert!(!session.weak_baseline_acknowledged);
 }
 

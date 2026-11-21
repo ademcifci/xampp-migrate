@@ -928,7 +928,10 @@ mod tests {
         let scope = htdocs.join(r"site\node_modules\@me");
         std::fs::create_dir_all(&scope).unwrap();
         // A top-level one too: the promote's entry check must pass over it.
-        for (at, to) in [(scope.join("shared"), pkg.clone()), (htdocs.join("shared-top"), pkg.clone())] {
+        for (at, to) in [
+            (scope.join("shared"), pkg.clone()),
+            (htdocs.join("shared-top"), pkg.clone()),
+        ] {
             let made = crate::platform::command("cmd.exe")
                 .args(["/C", "mklink", "/J"])
                 .arg(&at)
@@ -962,7 +965,9 @@ mod tests {
         assert!(other.is_empty(), "{other:?}");
         assert_eq!(links.len(), 2);
         crate::htdocs_links::recreate(&copy.join("htdocs"), &links).unwrap();
-        assert!(copy.join(r"htdocs\site\node_modules\@me\shared\index.js").is_file());
+        assert!(copy
+            .join(r"htdocs\site\node_modules\@me\shared\index.js")
+            .is_file());
         assert!(copy.join(r"htdocs\shared-top\index.js").is_file());
         let _ = std::fs::remove_dir_all(&copy);
         let _ = std::fs::remove_dir_all(&root);
@@ -1038,7 +1043,10 @@ mod tests {
         let files = htdocs_limit_blocker_with(&root, 12, 3).unwrap();
         assert!(files.contains("more than 3 files"), "{files}");
         // The way through is named where a GUI user can find it.
-        assert!(files.contains("Settings → Promote / htdocs reconcile limits"), "{files}");
+        assert!(
+            files.contains("Settings → Promote / htdocs reconcile limits"),
+            "{files}"
+        );
         assert!(htdocs_limit_blocker_with(&root, 2, 100)
             .unwrap()
             .contains("deeper than 2 folder levels"));

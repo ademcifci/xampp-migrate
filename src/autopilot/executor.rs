@@ -75,7 +75,10 @@ pub(super) fn backup_dir_from_run(run: &AutopilotRun) -> Result<PathBuf> {
     ))
 }
 
-pub(super) fn backup_options(run: &AutopilotRun, secrets: &Secrets) -> crate::backup::BackupOptions {
+pub(super) fn backup_options(
+    run: &AutopilotRun,
+    secrets: &Secrets,
+) -> crate::backup::BackupOptions {
     let i = &run.inputs;
     let password = secrets
         .db_password

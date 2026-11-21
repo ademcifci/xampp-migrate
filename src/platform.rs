@@ -28,7 +28,9 @@ pub fn suppress_windows_error_ui<R>(f: impl FnOnce() -> R) -> R {
     // SAFETY: Win32 error-mode toggles; restored before return.
     unsafe {
         let prev = GetErrorMode();
-        SetErrorMode(prev | SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
+        SetErrorMode(
+            prev | SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX,
+        );
         let result = f();
         SetErrorMode(prev);
         result

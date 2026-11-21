@@ -60,7 +60,9 @@ fn migrate_legacy_access(state: &mut serde_json::Value) {
         return;
     };
     for site in sites {
-        let Some(map) = site.as_object_mut() else { continue };
+        let Some(map) = site.as_object_mut() else {
+            continue;
+        };
         if map.contains_key("local_only") {
             continue;
         }
@@ -713,7 +715,10 @@ pub fn check_configuration(
     // the site gained since). Not a blocker for this site: the old path
     // keeps working, but it hides that folder.
     for saved in sites_for(work_root, &root) {
-        if replacing_domain.as_deref().is_some_and(|d| d.eq_ignore_ascii_case(&saved.domain)) {
+        if replacing_domain
+            .as_deref()
+            .is_some_and(|d| d.eq_ignore_ascii_case(&saved.domain))
+        {
             continue;
         }
         let Ok(prefixes) = paths::validate_prefix_syntax(&saved.path_prefixes) else {
@@ -1082,7 +1087,13 @@ fn write_and_restart(
             let default = !other_vhost_on(root, &vhosts_text, ports.http);
             let (crt, key) = local_https::certificate_files(root);
             let cert = conf::CertFiles { crt, key };
-            Some(conf::sites_conf(sites, &ports, Some(&cert), &root.join("htdocs"), default)?)
+            Some(conf::sites_conf(
+                sites,
+                &ports,
+                Some(&cert),
+                &root.join("htdocs"),
+                default,
+            )?)
         };
         // Before anything is written, so a damaged hosts file changes nothing.
         let domains: Vec<String> = sites.iter().map(|s| s.domain.clone()).collect();
@@ -1145,9 +1156,7 @@ fn vhost_map_has_other_on(map: &str, port: u16) -> bool {
     apache_conf::parse_vhost_map(map)
         .iter()
         .filter(|r| r.port == port)
-        .any(|r| {
-            r.default.iter().any(|l| !ours(l)) || r.names.iter().any(|(_, l)| !ours(l))
-        })
+        .any(|r| r.default.iter().any(|l| !ours(l)) || r.names.iter().any(|(_, l)| !ours(l)))
 }
 
 /// Apache's own listing maps the name to this app's sites file, and it
@@ -1358,8 +1367,11 @@ mod other_vhost_tests {
          port 80 namevhost a.test (D:/xampp/apache/conf/extra/xampp-toolbox-sites.conf:4)
 ";
         assert!(!vhost_map_has_other_on(ours, 80));
-        assert!(!vhost_map_has_other_on("VirtualHost configuration:
-", 80));
+        assert!(!vhost_map_has_other_on(
+            "VirtualHost configuration:
+",
+            80
+        ));
     }
 }
 
@@ -1393,16 +1405,31 @@ mod tests {
         });
         super::migrate_legacy_access(&mut state);
         assert_eq!(state["sites"][0]["local_only"], true);
-        assert_eq!(state["sites"][1]["local_only"], false, "an explicit old choice is kept");
+        assert_eq!(
+            state["sites"][1]["local_only"], false,
+            "an explicit old choice is kept"
+        );
     }
 
     #[test]
     fn a_site_outside_htdocs_is_this_computer_only_unless_opened() {
         let root = Path::new(r"D:\xampp");
-        assert!(!super::default_local_only(root, Path::new(r"D:\xampp\htdocs\shop")));
-        assert!(!super::default_local_only(root, Path::new(r"D:\xampp\htdocs")));
-        assert!(super::default_local_only(root, Path::new(r"D:\projects\shop")));
-        assert!(super::default_local_only(root, Path::new(r"D:\xampp\htdocs-old\shop")));
+        assert!(!super::default_local_only(
+            root,
+            Path::new(r"D:\xampp\htdocs\shop")
+        ));
+        assert!(!super::default_local_only(
+            root,
+            Path::new(r"D:\xampp\htdocs")
+        ));
+        assert!(super::default_local_only(
+            root,
+            Path::new(r"D:\projects\shop")
+        ));
+        assert!(super::default_local_only(
+            root,
+            Path::new(r"D:\xampp\htdocs-old\shop")
+        ));
     }
 
     /// The served check accepts only an answer carrying this site's marker,
@@ -1416,13 +1443,17 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(other.contains("old.test"), "{other}");
-        let none = super::answered_by_this_site("shop.test", a, None, true).unwrap_err().to_string();
+        let none = super::answered_by_this_site("shop.test", a, None, true)
+            .unwrap_err()
+            .to_string();
         assert!(none.contains("VirtualHost 127.0.0.1"), "{none}");
         assert!(super::answered_by_this_site("shop.test", a, None, false).is_ok());
         assert!(super::headers_module_loaded(
             "LoadModule alias_module modules/mod_alias.so\nLoadModule headers_module modules/mod_headers.so\n"
         ));
-        assert!(!super::headers_module_loaded("#LoadModule headers_module modules/mod_headers.so\n"));
+        assert!(!super::headers_module_loaded(
+            "#LoadModule headers_module modules/mod_headers.so\n"
+        ));
     }
 
     #[test]
@@ -1435,7 +1466,10 @@ mod tests {
         };
         assert!(!resolve(None, inside));
         assert!(resolve(None, outside));
-        assert!(!resolve(Some(false), outside), "ticking the box opens an outside folder");
+        assert!(
+            !resolve(Some(false), outside),
+            "ticking the box opens an outside folder"
+        );
         assert!(resolve(Some(true), inside));
     }
 

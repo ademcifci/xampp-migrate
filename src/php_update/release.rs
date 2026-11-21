@@ -793,13 +793,21 @@ mod tests {
 
     #[test]
     fn a_damaged_pin_file_is_never_replaced_by_a_new_pin() {
-        let work = std::env::temp_dir().join(format!("xampp-php-pins-damaged-{:016x}", rand::random::<u64>()));
+        let work = std::env::temp_dir().join(format!(
+            "xampp-php-pins-damaged-{:016x}",
+            rand::random::<u64>()
+        ));
         std::fs::create_dir_all(&work).unwrap();
         save_pin(&work, release("8.2.35-1", "a")).unwrap();
         let path = known_php_releases_path(&work);
         std::fs::write(&path, "[ { truncated").unwrap();
-        let refused = save_pin(&work, release("8.3.1-1", "b")).unwrap_err().to_string();
-        assert!(refused.contains("is damaged") && refused.contains("left as it is"), "{refused}");
+        let refused = save_pin(&work, release("8.3.1-1", "b"))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refused.contains("is damaged") && refused.contains("left as it is"),
+            "{refused}"
+        );
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "[ { truncated");
         let _ = std::fs::remove_dir_all(&work);
     }

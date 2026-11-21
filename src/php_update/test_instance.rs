@@ -504,7 +504,12 @@ fn setting_reaches_outside(
     let items: Vec<String> = match name {
         "include_path" => value.split(';').map(|i| i.trim().to_string()).collect(),
         "sendmail_path" => split_args(value).into_iter().take(1).collect(),
-        "session.save_path" => vec![value.rsplit(';').next().unwrap_or_default().trim().to_string()],
+        "session.save_path" => vec![value
+            .rsplit(';')
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .to_string()],
         "auto_prepend_file" | "auto_append_file" if value.trim().eq_ignore_ascii_case("none") => {
             return None
         }
@@ -630,11 +635,19 @@ fn htaccess_problems_within(
         let text = match crate::error::read_text_file(file) {
             Ok((text, _)) => text,
             Err(e) => {
-                problems.push(format!("{} can't be read to check it ({e})", file.display()));
+                problems.push(format!(
+                    "{} can't be read to check it ({e})",
+                    file.display()
+                ));
                 continue;
             }
         };
-        problems.extend(htaccess_text_problems(&text, &file.display().to_string(), &served_dir, &inside));
+        problems.extend(htaccess_text_problems(
+            &text,
+            &file.display().to_string(),
+            &served_dir,
+            &inside,
+        ));
     }
     problems
 }
@@ -659,16 +672,21 @@ fn htaccess_text_problems(
         match directive.to_ascii_lowercase().as_str() {
             "php_value" | "php_admin_value" | "php_flag" | "php_admin_flag" => {
                 let parts = split_args(args);
-                let setting = parts.first().map(|n| n.to_ascii_lowercase()).unwrap_or_default();
+                let setting = parts
+                    .first()
+                    .map(|n| n.to_ascii_lowercase())
+                    .unwrap_or_default();
                 if PHP_PATH_SETTINGS.contains(&setting.as_str()) {
                     let value = parts.get(1).cloned().unwrap_or_default();
-                    if let Some(why) = setting_reaches_outside(inside, served_dir, &setting, &value) {
+                    if let Some(why) = setting_reaches_outside(inside, served_dir, &setting, &value)
+                    {
                         problems.push(format!("{at}: {directive} {setting} {why} ({value})"));
                     }
                 }
             }
             "proxypass" | "proxypassmatch"
-                if split_args(args).last().map(String::as_str) != Some("!") => {
+                if split_args(args).last().map(String::as_str) != Some("!") =>
+            {
                 problems.push(format!(
                     "{at}: {directive} hands requests to another server ({args})"
                 ));
@@ -1109,7 +1127,10 @@ mod tests {
             std::env::var_os("XAMPP_TOOLBOX_TEST_REAL_XAMPP_ROOT")
                 .expect("set XAMPP_TOOLBOX_TEST_REAL_XAMPP_ROOT to a real XAMPP folder"),
         );
-        let base = std::env::temp_dir().join(format!("xampp-instance-real-{:016x}", rand::random::<u64>()));
+        let base = std::env::temp_dir().join(format!(
+            "xampp-instance-real-{:016x}",
+            rand::random::<u64>()
+        ));
         std::fs::create_dir_all(&base).unwrap();
         let outcome = create(&real, &base.join("instance"), 8091, Some(8491));
         let _ = std::fs::remove_dir_all(&base);
@@ -1129,14 +1150,22 @@ mod tests {
             isolated.contains("# test instance: Include \"conf/extra/httpd-ajp.conf\""),
             "{isolated}"
         );
-        assert!(!isolated.lines().any(|l| l.starts_with("Include")), "{isolated}");
+        assert!(
+            !isolated.lines().any(|l| l.starts_with("Include")),
+            "{isolated}"
+        );
 
         let dest = Path::new(r"C:\work\instance");
         assert!(php_ini_problems("[soap]\nsoap.wsdl_cache_dir=\"/tmp\"\n", dest).is_empty());
         // Only the built-in default is let through; a chosen folder elsewhere isn't.
-        let elsewhere = php_ini_problems("[soap]\nsoap.wsdl_cache_dir=\"D:/live/cache\"\n", dest).join("\n");
-        assert!(elsewhere.contains("soap.wsdl_cache_dir reaches outside"), "{elsewhere}");
-        let no_drive = php_ini_problems("[soap]\nsoap.wsdl_cache_dir=\"/var/cache\"\n", dest).join("\n");
+        let elsewhere =
+            php_ini_problems("[soap]\nsoap.wsdl_cache_dir=\"D:/live/cache\"\n", dest).join("\n");
+        assert!(
+            elsewhere.contains("soap.wsdl_cache_dir reaches outside"),
+            "{elsewhere}"
+        );
+        let no_drive =
+            php_ini_problems("[soap]\nsoap.wsdl_cache_dir=\"/var/cache\"\n", dest).join("\n");
         assert!(no_drive.contains("no drive letter"), "{no_drive}");
     }
 
@@ -1291,7 +1320,11 @@ mod tests {
             rand::random::<u64>()
         ));
         std::fs::create_dir_all(live.join("shared")).unwrap();
-        std::fs::write(live.join("shared/bootstrap.php"), "<?php // live bootstrap\n").unwrap();
+        std::fs::write(
+            live.join("shared/bootstrap.php"),
+            "<?php // live bootstrap\n",
+        )
+        .unwrap();
         std::fs::write(live.join("sentinel.txt"), "live data").unwrap();
         let live_fwd = live.display().to_string().replace('\\', "/");
         let cases: Vec<(String, &str)> = vec![
@@ -1375,7 +1408,10 @@ mod tests {
                 std::fs::remove_dir_all(base).unwrap();
             }
         }
-        assert_eq!(std::fs::read_to_string(live.join("sentinel.txt")).unwrap(), "live data");
+        assert_eq!(
+            std::fs::read_to_string(live.join("sentinel.txt")).unwrap(),
+            "live data"
+        );
         std::fs::remove_dir_all(live).unwrap();
     }
 
@@ -1400,7 +1436,10 @@ mod tests {
         let dest = base.join("instance");
         create(&source, &dest, 8181, None).unwrap();
         let ini = std::fs::read_to_string(dest.join("php/php.ini")).unwrap();
-        assert!(super::super::prepare::auto_include_settings(&ini).is_empty(), "{ini}");
+        assert!(
+            super::super::prepare::auto_include_settings(&ini).is_empty(),
+            "{ini}"
+        );
         let dest_fwd = dest.display().to_string().replace('\\', "/");
         for key in [
             "session.save_path",
@@ -1420,7 +1459,9 @@ mod tests {
                 .collect();
             assert!(!active.is_empty(), "{key} missing: {ini}");
             assert!(
-                active.iter().all(|l| l.contains(&dest_fwd) && !l.contains(&shared_fwd)),
+                active
+                    .iter()
+                    .all(|l| l.contains(&dest_fwd) && !l.contains(&shared_fwd)),
                 "{key}: {active:?}"
             );
         }
@@ -1450,10 +1491,8 @@ mod tests {
 
     #[test]
     fn php_ini_settings_are_checked_against_the_folder_they_must_stay_in() {
-        let dest = std::env::temp_dir().join(format!(
-            "xampp-ini-problems-{:016x}",
-            rand::random::<u64>()
-        ));
+        let dest =
+            std::env::temp_dir().join(format!("xampp-ini-problems-{:016x}", rand::random::<u64>()));
         std::fs::create_dir_all(dest.join("php")).unwrap();
         let fwd = dest.display().to_string().replace('\\', "/");
         let inside = format!(
@@ -1477,10 +1516,8 @@ mod tests {
 
     #[test]
     fn a_session_save_path_with_levels_and_the_opcache_error_log_are_checked() {
-        let dest = std::env::temp_dir().join(format!(
-            "xampp-ini-levels-{:016x}",
-            rand::random::<u64>()
-        ));
+        let dest =
+            std::env::temp_dir().join(format!("xampp-ini-levels-{:016x}", rand::random::<u64>()));
         std::fs::create_dir_all(dest.join("php")).unwrap();
         let fwd = dest.display().to_string().replace('\\', "/");
         // PHP writes to the part after the last `;`.
@@ -1496,8 +1533,11 @@ mod tests {
             let ini = format!("[Session]\nsession.save_path = \"{value}\"\n");
             assert!(php_ini_problems(&ini, &dest).is_empty(), "{value}");
         }
-        let opcache = php_ini_problems("[opcache]\nopcache.error_log = E:/live/opcache.log\n", &dest)
-            .join("\n");
+        let opcache = php_ini_problems(
+            "[opcache]\nopcache.error_log = E:/live/opcache.log\n",
+            &dest,
+        )
+        .join("\n");
         assert!(
             opcache.contains("php.ini opcache.error_log reaches outside"),
             "{opcache}"

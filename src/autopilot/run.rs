@@ -656,14 +656,20 @@ mod tests {
         assert!(running);
         let c = shown.cutover.unwrap();
         assert_eq!(c.state, CutoverState::Running);
-        assert_eq!(c.record(CutoverTask::PromoteTree).status, TaskStatus::Running);
+        assert_eq!(
+            c.record(CutoverTask::PromoteTree).status,
+            TaskStatus::Running
+        );
 
         std::fs::remove_file(&lock).unwrap();
         let (shown, running) = load_run_view(&work).unwrap().unwrap();
         assert!(!running);
         let c = shown.cutover.unwrap();
         assert_eq!(c.state, CutoverState::Interrupted);
-        assert_eq!(c.record(CutoverTask::PromoteTree).status, TaskStatus::Failed);
+        assert_eq!(
+            c.record(CutoverTask::PromoteTree).status,
+            TaskStatus::Failed
+        );
         // load_run itself always settles.
         std::fs::write(&lock, std::process::id().to_string()).unwrap();
         assert_eq!(

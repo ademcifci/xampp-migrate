@@ -723,7 +723,9 @@ pub(crate) const UPGRADE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 /// part-way and roll back on every attempt, though the rehearsal had shown
 /// how long it needs (pass 30 M3).
 pub(crate) fn live_upgrade_timeout(rehearsal_upgrade_ms: u64) -> Duration {
-    UPGRADE_TIMEOUT.max(Duration::from_millis(rehearsal_upgrade_ms.saturating_mul(3)))
+    UPGRADE_TIMEOUT.max(Duration::from_millis(
+        rehearsal_upgrade_ms.saturating_mul(3),
+    ))
 }
 
 /// [`run`] with an explicit deadline: the child is killed when it passes and
@@ -1603,7 +1605,10 @@ mod tests {
             live_upgrade_timeout(40 * 60 * 1000),
             Duration::from_secs(120 * 60)
         );
-        assert_eq!(live_upgrade_timeout(u64::MAX), Duration::from_millis(u64::MAX));
+        assert_eq!(
+            live_upgrade_timeout(u64::MAX),
+            Duration::from_millis(u64::MAX)
+        );
     }
 
     #[cfg(windows)]

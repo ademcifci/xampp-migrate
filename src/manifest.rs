@@ -164,12 +164,16 @@ impl BackupManifest {
         // The dumps are written with --hex-blob, so a row with a large binary
         // value becomes one INSERT twice its size. Stock XAMPP's my.ini allows
         // 1 MB packets; the client's own limit is raised on its command line.
-        let client = format!("{mysql} --protocol=tcp --port={port} -u root -p --max-allowed-packet=1G");
+        let client =
+            format!("{mysql} --protocol=tcp --port={port} -u root -p --max-allowed-packet=1G");
         let mut lines: Vec<String> = vec![
             "How to restore this XAMPP Toolbox backup".into(),
             "=========================================".into(),
             String::new(),
-            format!("Made:          {}", self.created_at.format("%Y-%m-%d %H:%M UTC")),
+            format!(
+                "Made:          {}",
+                self.created_at.format("%Y-%m-%d %H:%M UTC")
+            ),
             format!("XAMPP folder:  {root}"),
             format!("MariaDB:       {version}"),
             format!("Database port: {port}"),
@@ -183,24 +187,30 @@ impl BackupManifest {
                 }
             ),
             String::new(),
-            "XAMPP Toolbox has no \"restore from backup\" command. Follow these steps by hand.".into(),
+            "XAMPP Toolbox has no \"restore from backup\" command. Follow these steps by hand."
+                .into(),
             "If you can, practise on a spare copy of XAMPP first.".into(),
             String::new(),
             "Before you start".into(),
             "----------------".into(),
-            "- Your databases (step 1) can go into the same MariaDB version this backup came".into(),
-            "  from (above) or a newer one. Only the accounts (step 2) need the same version.".into(),
-            "- MariaDB must be running. Stop Apache in the XAMPP Control Panel, so your sites".into(),
+            "- Your databases (step 1) can go into the same MariaDB version this backup came"
+                .into(),
+            "  from (above) or a newer one. Only the accounts (step 2) need the same version."
+                .into(),
+            "- MariaDB must be running. Stop Apache in the XAMPP Control Panel, so your sites"
+                .into(),
             "  don't write while you restore.".into(),
             "- Restoring a database replaces the tables in this backup with their backed-up".into(),
             "  contents. Anything written to them since is lost. Tables created after the".into(),
             "  backup (by a plugin installed since, say) are left as they are. To get a".into(),
-            "  database exactly as it was, drop it first (DROP DATABASE name;), then restore.".into(),
+            "  database exactly as it was, drop it first (DROP DATABASE name;), then restore."
+                .into(),
             "  If in doubt, make a fresh backup first.".into(),
             String::new(),
             "1. Your databases".into(),
             "-----------------".into(),
-            "Open Command Prompt (not PowerShell) in this folder, the one holding this file.".into(),
+            "Open Command Prompt (not PowerShell) in this folder, the one holding this file."
+                .into(),
             "For each database you want back, run the line shown for it. At the password".into(),
             "prompt, type MariaDB's root password, or just press Enter if root has none".into(),
             "(XAMPP's default).".into(),
@@ -208,7 +218,8 @@ impl BackupManifest {
             "First, once, let the server accept large rows. Binary data (images or files".into(),
             "stored in a table) is written as hex, so one row can exceed XAMPP's default".into(),
             "1 MB limit, and the import would stop half-way with \"Got a packet bigger than".into(),
-            "'max_allowed_packet'\" or \"MySQL server has gone away\". This lasts until MariaDB".into(),
+            "'max_allowed_packet'\" or \"MySQL server has gone away\". This lasts until MariaDB"
+                .into(),
             "restarts; run it again if you restart it before you finish:".into(),
             String::new(),
             format!("  {client} -e \"SET GLOBAL max_allowed_packet=1073741824;\""),
@@ -222,7 +233,9 @@ impl BackupManifest {
             .filter(|d| d.success && !d.name.eq_ignore_ascii_case("mysql"))
             .collect();
         if restorable.is_empty() {
-            lines.push("This backup holds no database exports apart from accounts and grants.".into());
+            lines.push(
+                "This backup holds no database exports apart from accounts and grants.".into(),
+            );
         }
         for d in &restorable {
             lines.push(format!("{}:", d.name));
@@ -252,27 +265,26 @@ impl BackupManifest {
                 ),
                 format!("  {client} -e \"FLUSH PRIVILEGES;\""),
             ]),
-            None => lines.push(
-                "Not in this backup. Recreate any accounts your sites use by hand.".into(),
-            ),
+            None => lines
+                .push("Not in this backup. Recreate any accounts your sites use by hand.".into()),
         }
-        lines.extend([
-            String::new(),
-            "3. Files".into(),
-            "--------".into(),
-        ]);
+        lines.extend([String::new(), "3. Files".into(), "--------".into()]);
         if let Some(copy) = &self.file_copy {
             lines.extend([
-                "The files folder is a copy of your XAMPP folder, without mysql\\data. Copy back".into(),
+                "The files folder is a copy of your XAMPP folder, without mysql\\data. Copy back"
+                    .into(),
                 "only what you need, such as a site from files\\htdocs or a config from".into(),
                 "files\\apache\\conf. Don't copy the whole folder over a working XAMPP.".into(),
             ]);
             if !copy.htdocs_links.is_empty() {
                 lines.extend([
                     String::new(),
-                    "Links in htdocs (such as npm workspace links) aren't in the copy: what they".into(),
-                    "point to is, as a normal folder. After copying a site back, make its links".into(),
-                    "again from Command Prompt (only the ones inside the site you restored):".into(),
+                    "Links in htdocs (such as npm workspace links) aren't in the copy: what they"
+                        .into(),
+                    "point to is, as a normal folder. After copying a site back, make its links"
+                        .into(),
+                    "again from Command Prompt (only the ones inside the site you restored):"
+                        .into(),
                     String::new(),
                 ]);
                 for link in &copy.htdocs_links {
@@ -466,7 +478,8 @@ mod tests {
 
     #[test]
     fn the_restore_guide_raises_the_packet_limit_before_the_first_import() {
-        let guide = manifest(vec![record("shop", "sql/database-0001.sql", true)]).restore_guide(3306);
+        let guide =
+            manifest(vec![record("shop", "sql/database-0001.sql", true)]).restore_guide(3306);
         let set_global = guide
             .find(r#"-u root -p --max-allowed-packet=1G -e "SET GLOBAL max_allowed_packet=1073741824;""#)
             .unwrap_or_else(|| panic!("{guide}"));
@@ -482,8 +495,14 @@ mod tests {
             record("shop", "sql/database-0002.sql", true),
         ])
         .restore_guide(3306);
-        assert!(!guide.contains("- Restore into the same MariaDB version"), "{guide}");
-        assert!(guide.contains("or a newer one. Only the accounts (step 2) need the same version."), "{guide}");
+        assert!(
+            !guide.contains("- Restore into the same MariaDB version"),
+            "{guide}"
+        );
+        assert!(
+            guide.contains("or a newer one. Only the accounts (step 2) need the same version."),
+            "{guide}"
+        );
         assert!(guide.contains("Import it only into the same"), "{guide}");
     }
 
@@ -495,18 +514,28 @@ mod tests {
         ]);
         m.excluded_databases = vec!["crm".into()];
         let guide = m.restore_guide(3306);
-        assert!(guide.contains("- blog: the export failed (mysqldump exited with 2)"), "{guide}");
+        assert!(
+            guide.contains("- blog: the export failed (mysqldump exited with 2)"),
+            "{guide}"
+        );
         assert!(guide.contains("- crm: left out of this backup"), "{guide}");
         assert!(!guide.contains("database-0002.sql"), "{guide}");
-        assert!(guide.contains("Not in this backup. Recreate any accounts"), "{guide}");
+        assert!(
+            guide.contains("Not in this backup. Recreate any accounts"),
+            "{guide}"
+        );
     }
 
     #[test]
     fn the_restore_guide_says_newer_tables_stay_and_how_to_start_clean() {
-        let guide = manifest(vec![record("shop", "sql/database-0001.sql", true)]).restore_guide(3306);
+        let guide =
+            manifest(vec![record("shop", "sql/database-0001.sql", true)]).restore_guide(3306);
         assert!(guide.contains("Tables created after the"), "{guide}");
         assert!(guide.contains("DROP DATABASE name;"), "{guide}");
-        assert!(!guide.contains("Restoring a database replaces its tables"), "{guide}");
+        assert!(
+            !guide.contains("Restoring a database replaces its tables"),
+            "{guide}"
+        );
     }
 
     #[test]

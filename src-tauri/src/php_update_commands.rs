@@ -5,9 +5,7 @@ use serde::Serialize;
 use std::path::PathBuf;
 use tauri::{AppHandle, State};
 use xampp_toolbox::php_update::extension_repair::{self, ExtensionRepairReport};
-use xampp_toolbox::php_update::extensions::{
-    self, ExtensionApplyReport, ExtensionReconcileReport,
-};
+use xampp_toolbox::php_update::extensions::{self, ExtensionApplyReport, ExtensionReconcileReport};
 use xampp_toolbox::php_update::inventory::{run_php_check, write_php_check_report, PhpCheckReport};
 use xampp_toolbox::php_update::prepare::{
     run_php_prepare, write_php_prepare_report, PhpPrepareReport, PrepareOptions,
@@ -321,8 +319,7 @@ pub async fn php_extension_apply(
 ) -> Result<ExtensionApplyReport, String> {
     let work_root = state.work_root();
     let root = install_root(&state, &work_root)?;
-    let _allow =
-        component_allow_production_writes(&state, &work_root, &typed_path, &root)?;
+    let _allow = component_allow_production_writes(&state, &work_root, &typed_path, &root)?;
     // A job like every other production write: one at a time, cancellable at
     // its safe points, recorded in the session log, and the window won't
     // close under it.
@@ -347,8 +344,7 @@ pub async fn php_extension_repair(
 ) -> Result<ExtensionRepairReport, String> {
     let work_root = state.work_root();
     let root = install_root(&state, &work_root)?;
-    let _allow =
-        component_allow_production_writes(&state, &work_root, &typed_path, &root)?;
+    let _allow = component_allow_production_writes(&state, &work_root, &typed_path, &root)?;
     run_job(app, &state, move || {
         extension_repair::repair_extensions(extension_repair::ExtensionRepairOptions {
             xampp_root: &root,
