@@ -1,15 +1,27 @@
 # Pick-up notes
 
-## 2.0.21 release preparation
+## 2.0.21 built and verified
 
-Pass 21 fixes now inspect redirected PHP response bodies and traverse chained
-htdocs junction routes with cycle and size/depth refusal. The CI Windows job
-now installs cargo-audit before check.ps1; run #3 failed because that command
-was missing, after Rust tests, clippy and the UI build had passed.
+Source commit: `2295f9a4b443134046a7144a8f9edc1709552551` (clean).
+Pass 21 fixes inspect redirected PHP bodies and protect chained htdocs
+junction routes with cycle and traversal-limit refusal. CI now installs
+cargo-audit in the Windows job before invoking check.ps1.
 
-All version manifests and lockfiles are 2.0.21. The full release script must
-run from this source commit without skipping tests. Release artifacts and
-release-hashes.json still describe 2.0.20 until that build succeeds.
+Built with scripts/build-gui-release.ps1, without skipping tests or allowing
+a dirty tree. Full Rust workspace: 1,121 passed, 0 failed,
+21 ignored, 14 filtered across binaries. The five checks previously
+blocked by the sandbox passed outside it. Clippy, UI build, notices,
+npm/cargo audits, packaging regression and all UI smoke checks passed.
+Cargo audit retained seven allowed informational warnings.
+
+release-hashes.json records 2.0.21 and msi_payload_matches_exe=true.
+All five artifact hashes and sizes were independently checked; published
+GUI and CLI executables match target/release. MSI app payload and bundled
+notices were verified by the release script. CLI reports 2.0.21.
+release/ contains exactly the five recorded artifacts; old 2.0.20 binaries
+are under release archive/2.0.20-before-2.0.21/.
+Build log: .local-work/release-2.0.21/build.log.
+No remote push, GitHub CI rerun, publication or installation was performed.
 
 ## CI follow-up: private-file ACL test and SID aliases
 
