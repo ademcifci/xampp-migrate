@@ -46,6 +46,7 @@ Thumbs.db
 /xampp-toolbox-ui-settings.json
 /migration-plan.json
 /wordpress-rollout-catalog.json
+/release archive/
 
 # --- Personal data: an old local catalog seed, no longer built in; keep it out of git ---
 /src/wordpress-rollout-catalog.default.json
