@@ -187,7 +187,7 @@ pub fn start_cutover_with(
     }
     run.inputs.rollback_on_http_regression = rollback_on_http_regression;
     save_run(&mut run)?;
-    crate::health::save_extra_health_urls(&run.inputs.work_root, &run.inputs.extra_health_urls)?;
+    crate::health::add_extra_health_urls(&run.inputs.work_root, &run.inputs.extra_health_urls)?;
     run.begin_cutover(CutoverRun::new(
         rehearsal,
         auto_rollback && !rehearsal,

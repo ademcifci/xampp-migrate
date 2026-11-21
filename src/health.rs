@@ -194,9 +194,26 @@ fn redirect_regression(before: &HttpProbe, now: &HttpProbe) -> Option<String> {
     None
 }
 
-/// The absolute target of a redirect's `Location`, if it has one.
-fn redirect_target(from: &str, location: Option<&str>) -> Option<reqwest::Url> {
-    let base = reqwest::Url::parse(from).ok()?;
+/// The authority the application saw, while retaining the connection's port
+/// when a generated Host override contains only a name.
+fn effective_probe_url(probe: &HttpProbeTarget) -> Option<reqwest::Url> {
+    let mut base = reqwest::Url::parse(&probe.url).ok()?;
+    if let Some(header) = &probe.host_header {
+        let authority = reqwest::Url::parse(&format!("{}://{header}/", base.scheme())).ok()?;
+        base.set_host(authority.host_str()).ok()?;
+        // Url normalizes an explicitly written default port away. Read it
+        // from the header as well so `name:80` still overrides another port.
+        if let Some(port) = header.rsplit_once(':').and_then(|(_, p)| p.parse().ok()) {
+            base.set_port(Some(port)).ok()?;
+        }
+    }
+    Some(base)
+}
+
+/// Resolve relative redirects against the application's authority, rather
+/// than the physical loopback address used to reach its virtual host.
+fn redirect_target(probe: &HttpProbeTarget, location: Option<&str>) -> Option<reqwest::Url> {
+    let base = effective_probe_url(probe)?;
     base.join(location?.trim()).ok()
 }
 
@@ -211,10 +228,10 @@ fn is_local_target(target: &reqwest::Url, probe: &HttpProbeTarget) -> bool {
         u.host_str()
             .map(|h| h.trim_matches(['[', ']']).to_ascii_lowercase())
     });
-    let header_host = probe
-        .host_header
-        .as_deref()
-        .map(|h| h.split(':').next().unwrap_or(h).to_ascii_lowercase());
+    let header_host = effective_probe_url(probe).and_then(|u| {
+        u.host_str()
+            .map(|h| h.trim_matches(['[', ']']).to_ascii_lowercase())
+    });
     matches!(host.as_str(), "localhost" | "127.0.0.1" | "::1")
         || probe_host.as_deref() == Some(host.as_str())
         || header_host.as_deref() == Some(host.as_str())
@@ -229,17 +246,21 @@ fn follow_once(
 ) -> FollowedResponse {
     let mut url = target.clone();
     let mut host_header = None;
-    let header_host = probe
-        .host_header
-        .as_deref()
-        .map(|h| h.split(':').next().unwrap_or(h).to_ascii_lowercase());
-    if header_host.as_deref() == target.host_str().map(|h| h.to_ascii_lowercase()).as_deref() {
-        if let Some(address) = reqwest::Url::parse(&probe.url)
-            .ok()
-            .and_then(|u| u.host_str().map(str::to_owned))
-        {
-            host_header = target.host_str().map(str::to_owned);
-            let _ = url.set_host(Some(&address));
+    if let (Some(effective), Ok(physical)) =
+        (effective_probe_url(probe), reqwest::Url::parse(&probe.url))
+    {
+        if probe.host_header.is_some() && effective.host() == target.host() {
+            host_header = target.host().map(|host| match target.port() {
+                Some(port) => format!("{host}:{port}"),
+                None => host.to_string(),
+            });
+            // A Host override may describe a different public port (e.g.
+            // shop.test:80 reached through loopback:8088). Same-origin
+            // redirects must keep using that physical connection endpoint.
+            if effective.origin() == target.origin() {
+                let _ = url.set_port(physical.port());
+            }
+            let _ = url.set_host(physical.host_str());
         }
     }
     let mut req = client.get(url);
@@ -307,14 +328,18 @@ struct HealthProbesFile {
     probes: Vec<HealthProbeSpec>,
 }
 
-/// Refuses a `health-probes.json` that exists but can't be read or parsed:
-/// loading it falls back to no configured URLs, which would quietly drop
-/// the sites the person asked to have checked.
+/// Refuse an existing unreadable/invalid configuration instead of dropping
+/// the sites the operator asked to check. A missing file is supported.
 pub fn require_readable_probe_file(work_root: &Path) -> crate::Result<()> {
+    load_health_probe_specs_checked(work_root).map(drop)
+}
+
+/// Read once: only a missing file means there are no configured checks.
+fn load_health_probe_specs_checked(work_root: &Path) -> Result<Vec<HealthProbeSpec>> {
     let path = health_probes_path(work_root);
     let raw = match std::fs::read_to_string(&path) {
         Ok(raw) => raw,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => {
             return Err(crate::MigrateError::GateBlocked(format!(
             "{} can't be read ({e}), so the extra site URLs to check are unknown; fix or delete it",
@@ -322,23 +347,12 @@ pub fn require_readable_probe_file(work_root: &Path) -> crate::Result<()> {
         )))
         }
     };
-    serde_json::from_str::<HealthProbesFile>(&raw)
-        .map(drop)
-        .map_err(|e| {
-            crate::MigrateError::GateBlocked(format!(
+    let file = serde_json::from_str::<HealthProbesFile>(&raw).map_err(|e| {
+        crate::MigrateError::GateBlocked(format!(
             "{} isn't valid ({e}), so the extra site URLs to check are unknown; fix or delete it",
             path.display()
         ))
-        })
-}
-
-pub fn load_health_probe_specs(work_root: &Path) -> Vec<HealthProbeSpec> {
-    let path = health_probes_path(work_root);
-    if !path.is_file() {
-        return Vec::new();
-    }
-    let raw = std::fs::read_to_string(&path).unwrap_or_default();
-    let file: HealthProbesFile = serde_json::from_str(&raw).unwrap_or_default();
+    })?;
     let mut out = file.probes;
     for url in file.urls {
         let u = url.trim();
@@ -353,7 +367,13 @@ pub fn load_health_probe_specs(work_root: &Path) -> Vec<HealthProbeSpec> {
             });
         }
     }
-    out
+    Ok(out)
+}
+
+/// Best-effort listing for display. Operational target generation uses the
+/// checked reader and propagates errors instead of discarding safeguards.
+pub fn load_health_probe_specs(work_root: &Path) -> Vec<HealthProbeSpec> {
+    load_health_probe_specs_checked(work_root).unwrap_or_default()
 }
 
 pub fn configured_health_probe_urls(work_root: &Path) -> Vec<String> {
@@ -434,30 +454,44 @@ pub fn validate_health_probe_url(url: &str) -> Result<()> {
 }
 
 pub fn save_extra_health_urls(work_root: &Path, urls: &[String]) -> Result<()> {
+    write_extra_health_urls(work_root, urls, false)
+}
+
+/// Automatic upgrade URLs augment the operator's existing advanced probes.
+/// The wizard editor uses replacement semantics via `save_extra_health_urls`.
+pub fn add_extra_health_urls(work_root: &Path, urls: &[String]) -> Result<()> {
+    write_extra_health_urls(work_root, urls, true)
+}
+
+fn write_extra_health_urls(work_root: &Path, urls: &[String], append: bool) -> Result<()> {
     let path = health_probes_path(work_root);
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
     // Merging into a file that can't be read would drop its probes (and
     // their Host headers and body checks) for good.
-    require_readable_probe_file(work_root)?;
-    let existing = load_health_probe_specs(work_root);
+    let existing = load_health_probe_specs_checked(work_root)?;
     let mut probes = Vec::new();
     for u in urls.iter().map(|u| u.trim()).filter(|u| !u.is_empty()) {
         validate_health_probe_url(u)?;
-        let spec = existing
-            .iter()
-            .find(|p| p.url == *u)
-            .cloned()
-            .unwrap_or(HealthProbeSpec {
+        if probes.iter().any(|p: &HealthProbeSpec| p.url == u) {
+            continue;
+        }
+        // A single URL can have multiple Host or content checks. Keep all
+        // of them when its URL remains in the editor.
+        let retained: Vec<_> = existing.iter().filter(|p| p.url == u).cloned().collect();
+        if retained.is_empty() {
+            probes.push(HealthProbeSpec {
                 url: u.to_string(),
                 host_header: None,
                 body_contains: None,
             });
-        probes.push(spec);
+        } else {
+            probes.extend(retained);
+        }
     }
     for spec in existing {
-        if !probes.iter().any(|p| p.url == spec.url) {
+        if append && !probes.contains(&spec) {
             validate_health_probe_url(&spec.url)?;
             probes.push(spec);
         }
@@ -471,7 +505,8 @@ pub fn save_extra_health_urls(work_root: &Path, urls: &[String]) -> Result<()> {
 }
 
 /// Default vhost URLs plus name-based vhosts (`Host` header) and optional extras from `health-probes.json`.
-pub fn health_targets(production_root: &Path, work_root: &Path) -> Vec<HttpProbeTarget> {
+pub fn health_targets(production_root: &Path, work_root: &Path) -> Result<Vec<HttpProbeTarget>> {
+    let configured = load_health_probe_specs_checked(work_root)?;
     let listens = parse_apache_listen_endpoints(production_root);
     let primary_port = listens
         .iter()
@@ -479,10 +514,24 @@ pub fn health_targets(production_root: &Path, work_root: &Path) -> Vec<HttpProbe
         .map(|e| e.port)
         .or_else(|| listens.first().map(|e| e.port))
         .unwrap_or(80);
-    let mut seen = HashSet::new();
-    let mut out = Vec::new();
+    // Explicit content checks take precedence over automatically generated
+    // defaults. Distinct configured requirements remain separate checks.
+    let mut out: Vec<HttpProbeTarget> = Vec::new();
+    for spec in &configured {
+        let target = HttpProbeTarget {
+            url: spec.url.clone(),
+            host_header: spec.host_header.clone(),
+            body_contains: spec.body_contains.clone(),
+        };
+        if !out.contains(&target) {
+            out.push(target);
+        }
+    }
     let mut push = |t: HttpProbeTarget| {
-        if seen.insert((t.url.clone(), t.host_header.clone())) {
+        if !out
+            .iter()
+            .any(|p| p.url == t.url && p.host_header == t.host_header)
+        {
             out.push(t);
         }
     };
@@ -529,31 +578,14 @@ pub fn health_targets(production_root: &Path, work_root: &Path) -> Vec<HttpProbe
         });
     }
 
-    for name in vhost_server_names(production_root)
+    for target in vhost_targets(production_root, primary_port)
         .into_iter()
         .take(MAX_VHOST_NAMES)
     {
-        let port = vhost_port_for_name(&name, primary_port);
-        let url = match port {
-            80 => "http://127.0.0.1/".to_string(),
-            p => format!("http://127.0.0.1:{p}/"),
-        };
-        push(HttpProbeTarget {
-            url,
-            host_header: Some(host_name_only(&name)),
-            body_contains: None,
-        });
+        push(target);
     }
 
-    for spec in load_health_probe_specs(work_root) {
-        push(HttpProbeTarget {
-            url: spec.url,
-            host_header: spec.host_header,
-            body_contains: spec.body_contains,
-        });
-    }
-
-    out
+    Ok(out)
 }
 
 fn vhost_port_for_name(server_name: &str, default: u16) -> u16 {
@@ -571,27 +603,19 @@ fn host_name_only(server_name: &str) -> String {
         .unwrap_or_else(|| server_name.to_string())
 }
 
+#[cfg(test)]
 fn vhost_server_names(production_root: &Path) -> Vec<String> {
-    let mut names = Vec::new();
-    for file in apache_config_files_to_scan(production_root) {
-        let text = std::fs::read_to_string(&file).unwrap_or_default();
-        names.extend(parse_server_names(&text));
-    }
+    let mut names: Vec<_> = vhost_targets(production_root, 80)
+        .into_iter()
+        .filter_map(|target| target.host_header)
+        .collect();
     names.sort();
     names.dedup();
-    names
-        .into_iter()
-        .filter(|n| {
-            let h = host_name_only(n).to_lowercase();
-            // The `example.com` names XAMPP's own SSL and vhost samples use
-            // aren't sites.
-            !h.is_empty()
-                && h != "localhost"
-                && !h.starts_with("localhost:")
-                && !crate::local_https::apache_conf::is_placeholder(&h)
-        })
-        .collect()
+    names.into_iter().filter(|n| n != "localhost").collect()
 }
+
+mod vhosts;
+use vhosts::vhost_targets;
 
 /// The most files followed from `httpd.conf`'s `Include`s: a loop or a
 /// huge folder must not stall the health baseline.
@@ -742,7 +766,7 @@ pub fn probe_http(targets: &[HttpProbeTarget]) -> Vec<HttpProbe> {
                     let target = is_redirect(status)
                         .then(|| {
                             redirect_target(
-                                &t.url,
+                                t,
                                 resp.headers()
                                     .get(reqwest::header::LOCATION)
                                     .and_then(|v| v.to_str().ok()),
@@ -1042,7 +1066,11 @@ mod bounded_tests {
 
     #[test]
     fn redirect_targets_resolve_and_only_this_machine_is_followed() {
-        let target = redirect_target("http://127.0.0.1/shop/", Some("/shop/wp-login.php")).unwrap();
+        let target = redirect_target(
+            &HttpProbeTarget::with_url("http://127.0.0.1/shop/"),
+            Some("/shop/wp-login.php"),
+        )
+        .unwrap();
         assert_eq!(target.as_str(), "http://127.0.0.1/shop/wp-login.php");
         let probe = HttpProbeTarget {
             url: "http://127.0.0.1/".into(),
@@ -1061,6 +1089,37 @@ mod bounded_tests {
             &reqwest::Url::parse("https://accounts.example.com/").unwrap(),
             &probe
         ));
+    }
+
+    #[test]
+    fn redirect_resolution_uses_the_effective_authority_and_honors_authority_changes() {
+        let probe = HttpProbeTarget {
+            url: "http://127.0.0.1:8088/start/".into(),
+            host_header: Some("shop.test:80".into()),
+            body_contains: None,
+        };
+        assert_eq!(
+            redirect_target(&probe, Some("next")).unwrap().as_str(),
+            "http://shop.test/start/next"
+        );
+        assert_eq!(
+            redirect_target(&probe, Some("?next=1")).unwrap().as_str(),
+            "http://shop.test/start/?next=1"
+        );
+        let other = redirect_target(&probe, Some("http://localhost:9000/other")).unwrap();
+        assert_eq!(other.host_str(), Some("localhost"));
+        assert_eq!(other.port(), Some(9000));
+        assert!(is_local_target(&other, &probe));
+        let remote = redirect_target(&probe, Some("//unrelated.example/path")).unwrap();
+        assert!(!is_local_target(&remote, &probe));
+        let ipv6 = HttpProbeTarget {
+            host_header: Some("[::1]:8090".into()),
+            ..probe
+        };
+        assert_eq!(
+            redirect_target(&ipv6, Some("/next")).unwrap().as_str(),
+            "http://[::1]:8090/next"
+        );
     }
 
     #[test]
@@ -1249,15 +1308,15 @@ fn probe_db_at(addr: SocketAddr) -> DbProbe {
     }
 }
 
-pub fn capture(production_root: &Path, work_root: &Path) -> HealthSnapshot {
-    let targets = health_targets(production_root, work_root);
+pub fn capture(production_root: &Path, work_root: &Path) -> Result<HealthSnapshot> {
+    let targets = health_targets(production_root, work_root)?;
     let listens = parse_apache_listen_endpoints(production_root);
     let apache_listen_endpoints = listens
         .iter()
         .map(|e| format!("{}:{}", e.host, e.port))
         .collect();
     let db = parse_mariadb_endpoint(production_root);
-    capture_with(&targets, &db, apache_listen_endpoints)
+    Ok(capture_with(&targets, &db, apache_listen_endpoints))
 }
 
 fn capture_with(
@@ -1311,8 +1370,12 @@ pub fn recheck(baseline: &HealthSnapshot) -> HealthSnapshot {
     }
 }
 
-fn probe_key(p: &HttpProbe) -> (String, Option<String>) {
-    (p.url.clone(), p.host_header.clone())
+fn probe_key(p: &HttpProbe) -> (String, Option<String>, Option<String>) {
+    (
+        p.url.clone(),
+        p.host_header.clone(),
+        p.required_body_contains.clone(),
+    )
 }
 
 /// HTTP-only regressions (for rollback policy).
@@ -1659,7 +1722,7 @@ mod tests {
             std::fs::create_dir_all(htdocs.join(dir)).unwrap();
             std::fs::write(htdocs.join(dir).join(file), "x").unwrap();
         }
-        let targets = health_targets(&root, &root);
+        let targets = health_targets(&root, &root).unwrap();
         let urls = targets.iter().map(|t| t.url.clone()).collect::<Vec<_>>();
         assert!(urls.contains(&"http://127.0.0.1/".to_string()));
         assert!(urls.contains(&"http://localhost/dashboard/".to_string()));
@@ -1686,7 +1749,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            health_targets(&root, &root)[0].url,
+            health_targets(&root, &root).unwrap()[0].url,
             "http://127.0.0.1:8081/"
         );
         let _ = std::fs::remove_dir_all(&root);
@@ -1703,7 +1766,7 @@ mod tests {
         )
         .unwrap();
         std::fs::write(root.join("apache\\conf\\httpd.conf"), "Listen 80\r\n").unwrap();
-        let targets = health_targets(&root, &root);
+        let targets = health_targets(&root, &root).unwrap();
         assert!(
             targets
                 .iter()
@@ -1785,12 +1848,7 @@ mod tests {
         let names = vhost_server_names(&root);
         assert_eq!(
             names,
-            [
-                "blog.test:8080",
-                "nested.test",
-                "shop.test",
-                "www.shop.test"
-            ],
+            ["blog.test", "nested.test", "shop.test", "www.shop.test"],
             "{names:?}"
         );
         std::fs::remove_dir_all(root).unwrap();

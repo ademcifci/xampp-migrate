@@ -904,62 +904,99 @@ fn mysqldump_database_from(
     ]);
     cmd.arg(database);
 
-    // Stream straight to a file (no whole-dump buffer in memory); stderr
-    // is drained on a thread so a chatty dump can't fill the pipe and stall.
-    // The dump goes to a `.partial` file that replaces `output_sql` only once
-    // it is complete: a retry over an earlier backup must not empty, or on
-    // failure delete, an export that was good.
-    let mut partial_name = output_sql.as_os_str().to_owned();
-    partial_name.push(".partial");
-    let partial = PathBuf::from(partial_name);
-    let out_file = std::fs::File::create(&partial)?;
-    let mut child = cmd
-        .stdout(std::process::Stdio::from(out_file))
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .map_err(|e| MigrateError::ToolMissing(e.to_string()))?;
-    let mut stderr = child.stderr.take();
-    let stderr_reader = std::thread::spawn(move || {
-        let mut s = String::new();
-        if let Some(e) = stderr.as_mut() {
-            let _ = std::io::Read::read_to_string(e, &mut s);
-        }
-        s
-    });
+    // Pre-export estimates are not output limits. Stream through the same
+    // private, bounded writer as rollback, retaining 1 GiB during each dump.
+    dump_command_into(
+        &mut cmd,
+        crate::recovery_output::Output::new(output_sql)?,
+        None,
+    )
+    .map_err(|e| match e {
+        MigrateError::Cancelled => MigrateError::Cancelled,
+        e => MigrateError::Other(format!("mysqldump {database}: {e}")),
+    })
+}
 
-    let status = match wait_cancellable(&mut child) {
-        Ok(status) => status,
-        Err(e) => {
-            let _ = std::fs::remove_file(&partial);
-            return Err(e);
+/// Stream SQL with a runtime disk reserve; stop and reap the child on writer
+/// failure, cancellation or timeout. No timeout preserves normal backups'
+/// support for large databases; rollback supplies its existing deadline.
+pub(crate) fn dump_command_into(
+    command: &mut Command,
+    mut output: crate::recovery_output::Output,
+    timeout: Option<Duration>,
+) -> Result<()> {
+    use std::process::Stdio;
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let mut stdout = child.stdout.take().unwrap();
+    let stderr = crate::platform::drain_pipe(child.stderr.take());
+    let mut worker = Some(std::thread::spawn(move || -> Result<_> {
+        std::io::copy(&mut stdout, &mut output)?;
+        Ok(output)
+    }));
+    let mut written = None;
+    let started = std::time::Instant::now();
+    let status = loop {
+        if worker.as_ref().is_some_and(|w| w.is_finished()) {
+            let result = worker
+                .take()
+                .unwrap()
+                .join()
+                .map_err(|_| MigrateError::Other("SQL dump writer failed".into()))
+                .and_then(|r| r);
+            match result {
+                Ok(output) => written = Some(output),
+                Err(e) => break Err(e),
+            }
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => break Ok(status),
+            Err(e) => break Err(MigrateError::from(e)),
+            Ok(None) => {}
+        }
+        if cancel_requested() {
+            break Err(MigrateError::Cancelled);
+        }
+        if timeout.is_some_and(|timeout| started.elapsed() >= timeout) {
+            break Err(MigrateError::Other(
+                "the SQL dump timed out and was stopped".into(),
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    if status.is_err() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    let output = match worker {
+        Some(worker) => worker
+            .join()
+            .map_err(|_| MigrateError::Other("SQL dump writer failed".into()))
+            .and_then(|r| r),
+        None => {
+            written.ok_or_else(|| MigrateError::Other("SQL dump writer did not complete".into()))
         }
     };
-    let err = stderr_reader.join().unwrap_or_default();
-    // A failed or truncated dump is removed: it isn't a usable export, and
-    // left behind it keeps filling the drive (the live install's, perhaps).
+    let stderr = crate::platform::collect_pipe(stderr);
+    let status = status?;
+    let output = output?;
     if !status.success() {
-        let _ = std::fs::remove_file(&partial);
         return Err(MigrateError::Other(format!(
-            "mysqldump {} failed: {}",
-            database,
-            err.trim()
+            "SQL dump failed: {}",
+            String::from_utf8_lossy(&stderr).trim()
         )));
     }
-    finish_dump(&partial, output_sql)
-        .map_err(|e| MigrateError::Other(format!("mysqldump {database}: {e}")))
+    finish_dump(output)
 }
 
 /// Puts a finished dump in place: only a complete one replaces `output_sql`;
 /// an incomplete one is removed and whatever was at `output_sql` is kept.
-fn finish_dump(partial: &Path, output_sql: &Path) -> Result<()> {
-    if let Err(e) = require_complete_dump(partial) {
-        let _ = std::fs::remove_file(partial);
-        return Err(e);
-    }
-    crate::safety_io::replace_with_retry(partial, output_sql).map_err(|e| {
-        let _ = std::fs::remove_file(partial);
-        MigrateError::from(e)
-    })
+fn finish_dump(output: crate::recovery_output::Output) -> Result<()> {
+    require_complete_dump(output.partial())?;
+    output.finish()
 }
 
 /// The closing comment mysqldump writes after the last statement. Its exit
@@ -1022,17 +1059,19 @@ mod tests {
     /// export before dumping, and deleted it when the new dump failed.
     #[test]
     fn a_failed_redump_keeps_the_earlier_good_export() {
+        use std::io::Write;
         let dir =
             std::env::temp_dir().join(format!("xampp-dump-retry-{:016x}", rand::random::<u64>()));
         std::fs::create_dir_all(&dir).unwrap();
-        let (sql, partial) = (
-            dir.join("database-0001.sql"),
-            dir.join("database-0001.sql.partial"),
-        );
+        let sql = dir.join("database-0001.sql");
         let good = "-- MariaDB dump\nINSERT INTO t VALUES (1);\n-- Dump completed on 2026-11-05 10:00:00\n";
         std::fs::write(&sql, good).unwrap();
-        std::fs::write(&partial, "-- MariaDB dump\nINSERT INTO t VALU").unwrap();
-        assert!(finish_dump(&partial, &sql).is_err());
+        let mut output = crate::recovery_output::Output::new(&sql).unwrap();
+        output
+            .write_all(b"-- MariaDB dump\nINSERT INTO t VALU")
+            .unwrap();
+        let partial = output.partial().to_owned();
+        assert!(finish_dump(output).is_err());
         assert_eq!(
             std::fs::read_to_string(&sql).unwrap(),
             good,
@@ -1040,8 +1079,10 @@ mod tests {
         );
         assert!(!partial.exists(), "the incomplete dump is removed");
         let newer = good.replace("(1)", "(2)");
-        std::fs::write(&partial, &newer).unwrap();
-        finish_dump(&partial, &sql).unwrap();
+        let mut output = crate::recovery_output::Output::new(&sql).unwrap();
+        let partial = output.partial().to_owned();
+        output.write_all(newer.as_bytes()).unwrap();
+        finish_dump(output).unwrap();
         assert_eq!(
             std::fs::read_to_string(&sql).unwrap(),
             newer,
@@ -1049,6 +1090,131 @@ mod tests {
         );
         assert!(!partial.exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bounded_dump_child_fixture() {
+        let Ok(mode) = std::env::var("XAMPP_TOOLBOX_BOUNDED_DUMP_TEST") else {
+            return;
+        };
+        use std::io::Write;
+        std::fs::write(
+            std::env::var_os("XAMPP_TOOLBOX_BOUNDED_DUMP_PID").unwrap(),
+            std::process::id().to_string(),
+        )
+        .unwrap();
+        // More than a pipe buffer, with stderr drained concurrently.
+        std::io::stderr()
+            .write_all(&vec![b'e'; 256 * 1024])
+            .unwrap();
+        std::io::stdout()
+            .write_all(&vec![b'x'; 1024 * 1024])
+            .unwrap();
+        std::io::stdout().flush().unwrap();
+        if mode == "stall" {
+            std::thread::sleep(Duration::from_secs(30));
+        } else {
+            println!("\n-- Dump completed on 2026-11-21");
+        }
+    }
+
+    #[test]
+    fn shared_dump_enforces_runtime_capacity_and_reaps_failed_children() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static CHECKS: AtomicUsize = AtomicUsize::new(0);
+        static MODE: AtomicUsize = AtomicUsize::new(0);
+        fn space(_: &Path) -> Option<u64> {
+            let check = CHECKS.fetch_add(1, Ordering::SeqCst);
+            // Constructor and first write pass; later writes see the drop.
+            if check < 2 {
+                Some(crate::recovery_output::RESERVE + (4 << 20))
+            } else if MODE.load(Ordering::SeqCst) == 0 {
+                Some(crate::recovery_output::RESERVE)
+            } else {
+                None
+            }
+        }
+        let dir =
+            std::env::temp_dir().join(format!("xampp-bounded-dump-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir(&dir).unwrap();
+        let destination = dir.join("database.sql");
+        let pid_file = dir.join("child.pid");
+        let command = |mode: &str| {
+            let mut command = crate::platform::command(std::env::current_exe().unwrap());
+            command
+                .args([
+                    "--exact",
+                    "jobs::tests::bounded_dump_child_fixture",
+                    "--nocapture",
+                ])
+                .env("XAMPP_TOOLBOX_BOUNDED_DUMP_TEST", mode)
+                .env("XAMPP_TOOLBOX_BOUNDED_DUMP_PID", &pid_file);
+            command
+        };
+        for mode in 0..3 {
+            CHECKS.store(0, Ordering::SeqCst);
+            MODE.store(mode, Ordering::SeqCst);
+            std::fs::write(&destination, "earlier completed export").unwrap();
+            let output = if mode < 2 {
+                crate::recovery_output::Output::with_space(&destination, space).unwrap()
+            } else {
+                crate::recovery_output::Output::new(&destination)
+                    .unwrap()
+                    .limited_to(8192)
+            };
+            let partial = output.partial().to_owned();
+            let started = std::time::Instant::now();
+            let error = dump_command_into(&mut command("stall"), output, None)
+                .unwrap_err()
+                .to_string();
+            let expected = ["not enough free disk space", "can't be read", "budget"][mode];
+            assert!(error.contains(expected), "{error}");
+            assert!(started.elapsed() < Duration::from_secs(10));
+            if mode < 2 {
+                assert!(
+                    CHECKS.load(Ordering::SeqCst) >= 3,
+                    "must fail after writing began"
+                );
+            }
+            assert!(!partial.exists());
+            assert_eq!(
+                std::fs::read_to_string(&destination).unwrap(),
+                "earlier completed export"
+            );
+            #[cfg(windows)]
+            {
+                use windows_sys::Win32::{
+                    Foundation::CloseHandle,
+                    System::Threading::{
+                        GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+                    },
+                };
+                let pid: u32 = std::fs::read_to_string(&pid_file).unwrap().parse().unwrap();
+                // The process may already be gone. If its handle still exists,
+                // its exit code must show that it was stopped, not left asleep.
+                unsafe {
+                    let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+                    if !process.is_null() {
+                        let mut exit = 259;
+                        let ok = GetExitCodeProcess(process, &mut exit);
+                        CloseHandle(process);
+                        assert_ne!(ok, 0);
+                        assert_ne!(exit, 259, "failed dumper is still running");
+                    }
+                }
+            }
+        }
+        // The estimate is not a cap: a dump larger than an earlier estimate
+        // still completes when actual capacity and its byte budget allow it.
+        let output = crate::recovery_output::Output::new(&destination)
+            .unwrap()
+            .limited_to(2 << 20);
+        let partial = output.partial().to_owned();
+        dump_command_into(&mut command("complete"), output, None).unwrap();
+        assert!(std::fs::metadata(&destination).unwrap().len() > 1024 * 1024);
+        require_complete_dump(&destination).unwrap();
+        assert!(!partial.exists());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

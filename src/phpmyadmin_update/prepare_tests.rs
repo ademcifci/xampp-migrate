@@ -510,3 +510,151 @@ fn cancelled_preparation_publishes_neither_files_nor_a_ready_marker() {
     });
     assert!(!f.work.join("phpmyadmin-prepared").exists());
 }
+
+#[cfg(windows)]
+#[test]
+fn configuration_outputs_are_private_for_every_preparation_fix() {
+    use crate::safety_io::tests::{assert_private, grant_users_read};
+
+    for fix in ["none", "cookie-secret", "cookie-auth", "retired-settings"] {
+        let f = Fixture::new();
+        grant_users_read(&f.work);
+        grant_users_read(&f.root);
+        let source = f.root.join("phpMyAdmin/config.inc.php");
+        crate::safety_io::restrict_to_owner_and_admins(&source).unwrap();
+        let source_acl = crate::safety_io::tests::dacl_sddl(&source);
+        let original = std::fs::read(&source).unwrap();
+        // The retired-setting fix reads vendor defaults, which belong in
+        // the inventory just as they do in a real archive.
+        write(&f.raw.extracted_dir, "libraries/config.default.php",
+            "<?php\n$cfg['Servers'][$i]['auth_type'] = 'cookie';\n$cfg['Servers'][$i]['password'] = '';\n$cfg['blowfish_secret'] = '';\n");
+        FileInventory::capture(&f.raw.extracted_dir)
+            .unwrap()
+            .save(&f.raw.inventory_path)
+            .unwrap();
+        let options = PrepareOptions {
+            fix_cookie_secret: fix == "cookie-secret",
+            fix_cookie_auth: fix == "cookie-auth",
+            fix_retired_settings: fix == "retired-settings",
+            ..f.options(false)
+        };
+        let report = build(
+            &f.root,
+            "8.2.12",
+            &f.pin,
+            &f.raw,
+            Some(&f.baseline),
+            &options,
+        )
+        .unwrap();
+        assert_private(&report.prepared_dir);
+        assert_private(&report.prepared_dir.join("config.inc.php"));
+        let backup = f
+            .work
+            .join("phpmyadmin-prepared/phpMyAdmin-5.2.3.config-original.php");
+        if fix == "none" {
+            assert!(!backup.exists());
+        } else {
+            assert_private(&backup);
+            assert_eq!(std::fs::read(backup).unwrap(), original);
+        }
+        assert_eq!(std::fs::read(&source).unwrap(), original);
+        assert_eq!(crate::safety_io::tests::dacl_sddl(&source), source_acl);
+        let marker: PreparedMarker =
+            serde_json::from_slice(&std::fs::read(report.marker_path).unwrap()).unwrap();
+        marker.verify_files_and_source().unwrap();
+        // The switch's shared copier uses the install's destination
+        // permissions, rather than transplanting the private work-file DACL.
+        // Thus work privacy does not remove an Apache account's existing
+        // inherited access to the installed tree.
+        let incoming = f.root.join("phpMyAdmin-incoming-acl-test");
+        crate::component_swap::copy_verified(
+            &marker.prepared_dir,
+            &incoming,
+            &marker.prepared_files,
+        )
+        .unwrap();
+        assert!(
+            crate::safety_io::tests::dacl_sddl(&incoming.join("config.inc.php")).contains(";;;BU)")
+        );
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn existing_explicitly_readable_configs_are_secured_even_when_preparation_fails() {
+    use crate::safety_io::tests::{assert_private, dacl_sddl, grant_users_read};
+
+    let f = Fixture::new();
+    grant_users_read(&f.work);
+    let report = f.build(true);
+    let config = report.prepared_dir.join("config.inc.php");
+    let backup = f
+        .work
+        .join("phpmyadmin-prepared/phpMyAdmin-5.2.3.config-original.php");
+    let original_config = std::fs::read(&config).unwrap();
+    let original_backup = std::fs::read(&backup).unwrap();
+    for path in [&config, &backup] {
+        let output = std::process::Command::new("icacls")
+            .arg(path)
+            .args(["/grant", "*S-1-5-32-545:R"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert!(dacl_sddl(path).contains(";;;BU)"));
+    }
+    // Fail after writing the new scratch config, before publication.
+    let sql = f.raw.extracted_dir.join("sql/create_tables.sql");
+    std::fs::write(sql, [0xff, 0xfe]).unwrap();
+    FileInventory::capture(&f.raw.extracted_dir)
+        .unwrap()
+        .save(&f.raw.inventory_path)
+        .unwrap();
+    // No optional fixes: the pre-existing original-config backup must still
+    // be protected, without rewriting or deleting its useful contents.
+    assert!(build(
+        &f.root,
+        "8.2.12",
+        &f.pin,
+        &f.raw,
+        Some(&f.baseline),
+        &f.options(false),
+    )
+    .is_err());
+    assert_private(&config);
+    assert_private(&backup);
+    assert_eq!(std::fs::read(config).unwrap(), original_config);
+    assert_eq!(std::fs::read(backup).unwrap(), original_backup);
+    assert!(!std::fs::read_dir(f.work.join("phpmyadmin-prepared"))
+        .unwrap()
+        .any(|e| e
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".prepare-")));
+}
+
+#[test]
+fn an_unusable_private_preparation_directory_refuses_before_copying_secrets() {
+    let f = Fixture::new();
+    let before = FileInventory::capture(&f.root).unwrap();
+    write(
+        &f.work,
+        "phpmyadmin-prepared",
+        "a file blocks directory creation",
+    );
+    assert!(build(
+        &f.root,
+        "8.2.12",
+        &f.pin,
+        &f.raw,
+        Some(&f.baseline),
+        &f.options(true),
+    )
+    .is_err());
+    before.verify(&f.root).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(f.work.join("phpmyadmin-prepared")).unwrap(),
+        "a file blocks directory creation"
+    );
+}

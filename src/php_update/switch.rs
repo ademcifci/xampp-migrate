@@ -299,7 +299,7 @@ pub fn run_php_switch(opts: SwitchOptions) -> Result<SwitchReport> {
         prepared.marker.verify_files(&incoming)?;
 
         crate::jobs::report_progress("Checking the website before the switch");
-        let targets = crate::health::health_targets(&root, work_root);
+        let targets = crate::health::health_targets(&root, work_root)?;
         let baseline = crate::health::probe_http(&targets);
         let website_php_before = website_php(&targets);
         // Last point to cancel (plan §7): nothing in the install has changed

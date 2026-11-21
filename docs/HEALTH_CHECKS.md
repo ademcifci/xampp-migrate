@@ -2,14 +2,15 @@
 
 ## What is probed
 
-`health_targets(production_root)` builds URLs from:
+`health_targets(production_root, work_root)` builds URLs from:
 
 1. `http://localhost` or `http://localhost:<Listen-port>` from production `httpd.conf`
-2. One URL per **top-level** folder under `htdocs` that looks like a site (`index.php`, `index.html`, or `wp-config.php` in that folder)
+2. Each **top-level** folder under `htdocs` that looks like a site (`index.php`, `index.html`, `index.htm`, or `wp-config.php` in that folder), both without a Host override and with `Host: localhost`.
+3. Named virtual hosts and their concrete aliases, using their `<VirtualHost>` address and port and `SSLEngine` protocol. Included configuration is expanded in place so included names retain their enclosing bindings.
 
-Maximum **40** site URLs. Name-based virtual hosts are **not** probed unless they happen to match the default vhost.
+Automatic discovery is bounded to **40** site folders and **30** virtual-host endpoint/name combinations. Wildcard names and hostname-based bindings that cannot be mapped to an IP are not guessed; configure explicit probes for those layouts. Wildcard/unspecified bindings use loopback; explicit IPv4/IPv6 bindings retain their address. This is a bounded config scan, not Apache's complete configuration interpreter.
 
-MariaDB is checked with a TCP handshake on port **3306** (from production config).
+MariaDB is checked with a TCP handshake on its configured address and port (default **3306**).
 
 ### Extra probes (`cutover-wizard/health-probes.json`)
 
@@ -18,7 +19,6 @@ The automatic upgrade and wizard can add URLs beyond the auto-discovered set. Fo
 ```json
 {
   "probes": [
-    { "url": "http://127.0.0.1/my-site/" },
     { "url": "http://127.0.0.1/", "host_header": "shop.example.test" },
     { "url": "http://127.0.0.1/my-site/", "body_contains": "wp-content" }
   ]
@@ -26,6 +26,16 @@ The automatic upgrade and wizard can add URLs beyond the auto-discovered set. Fo
 ```
 
 Legacy `{ "urls": ["http://..."] }` is still read. Optional `body_contains` requires a 2xx/3xx response whose body includes that substring (first 256 KiB).
+
+An existing probe file that cannot be read or parsed blocks operational health capture, including PHP, MariaDB, and phpMyAdmin switches, before services are stopped or live folders are swapped. A missing file is supported. A later phpMyAdmin capture that encounters a damaged file fails the check and follows the selected rollback policy.
+
+Explicit probes take precedence over automatically generated defaults for the same URL and Host header. Multiple distinct content requirements are retained and compared separately. Rechecks preserve the captured requirements, including when the baseline is saved and reloaded.
+
+**Save probe URLs** in the wizard replaces the listed URLs: removing a URL removes all its saved Host/content variants; keeping it preserves every variant and its metadata. Clearing the list removes all extra probes. Automatic upgrade's additional addresses augment existing probes, so leaving that form empty does not erase checks configured separately.
+
+Direct HTTPS requests retain certificate validation. Local HTTP-to-HTTPS redirects use the existing local redirect policy, which permits self-signed certificates for the followed local request. A direct HTTPS target that cannot validate its certificate is recorded as failed, rather than checked as plain HTTP on another port. For a self-signed site, an explicit HTTP entry that redirects to its HTTPS page can use that existing policy.
+
+Relative redirect locations resolve against the application's Host authority. Named-host probes keep that routing identity when following the redirect through the physical local endpoint, including non-default ports. Absolute redirects to another allowed authority use the destination's identity. Only one local redirect is followed; existing timeouts and body limits still apply.
 
 ## Baseline and regression
 

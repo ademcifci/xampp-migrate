@@ -160,7 +160,7 @@ pub fn run_php_check(xampp_root: Option<&Path>, work_root: &Path) -> Result<PhpC
                 Err(e) => (None, Some(e.to_string())),
             }
         };
-    let targets: Vec<_> = crate::health::health_targets(&root, work_root)
+    let targets: Vec<_> = crate::health::health_targets(&root, work_root)?
         .into_iter()
         .take(MAX_WEBSITE_PROBES)
         .collect();

@@ -194,6 +194,7 @@ impl Monitor for RealMonitor<'_> {
         Ok(())
     }
     fn capture(&self, root: &Path, work: &Path, version: &str) -> Result<Health> {
+        let targets = crate::health::health_targets(root, work)?;
         if inventory::installed_version(root).as_deref() != Some(version) {
             return Err(blocked(
                 "the live phpMyAdmin version is not the expected release",
@@ -217,7 +218,7 @@ impl Monitor for RealMonitor<'_> {
             config.text(true, "auth_type").unwrap_or("cookie") == "config",
             Some(version),
         )?;
-        let http = crate::health::probe_http(&crate::health::health_targets(root, work));
+        let http = crate::health::probe_http(&targets);
         Ok(Health { http })
     }
 }

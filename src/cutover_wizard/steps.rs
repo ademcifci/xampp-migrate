@@ -968,7 +968,7 @@ fn run_capture_health_baseline(
         return Err(MigrateError::GateBlocked(reason));
     }
     crate::health::require_readable_probe_file(&session.work_root)?;
-    let planned = crate::health::health_targets(&session.production_root, &session.work_root)
+    let planned = crate::health::health_targets(&session.production_root, &session.work_root)?
         .into_iter()
         .map(|t| t.url)
         .collect::<Vec<_>>();
@@ -984,7 +984,7 @@ fn run_capture_health_baseline(
     }
     require_reads(reads_ok, "Capture health baseline")?;
     crate::jobs::report_progress("Checking production sites and MariaDB");
-    let snapshot = crate::health::capture(&session.production_root, &session.work_root);
+    let snapshot = crate::health::capture(&session.production_root, &session.work_root)?;
     let path = save_session_baseline(session, &snapshot)?;
     session.health_baseline_weak = snapshot.weak_http_baseline;
     session.health_baseline_db_ok = snapshot.db.responding;

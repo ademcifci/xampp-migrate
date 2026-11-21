@@ -327,8 +327,10 @@ pub fn export(work: &Path, databases: &[String], password: Option<&str>) -> Resu
         crate::disk::free_space(&exports_root(work)),
         chosen.iter().map(estimate).fold(0u64, u64::saturating_add),
     )?;
-    let dir = exports_root(work).join(chrono::Local::now().format("%Y%m%d-%H%M%S").to_string());
-    std::fs::create_dir_all(&dir)?;
+    let dir = crate::recovery_output::directory(
+        &exports_root(work),
+        &chrono::Local::now().format("%Y%m%d-%H%M%S").to_string(),
+    )?;
     let mut files = Vec::new();
     for (i, name) in chosen.iter().enumerate() {
         crate::jobs::check_cancelled()?;
@@ -392,7 +394,7 @@ fn parse_database_sizes(listed: &str) -> Result<std::collections::HashMap<String
 
 /// Room kept free beyond an export's estimate: the exports share a drive
 /// with the work folder, often the live install's.
-const EXPORT_MARGIN: u64 = 512 << 20;
+const EXPORT_MARGIN: u64 = crate::recovery_output::RESERVE;
 
 fn check_export_capacity(free: Option<u64>, estimate: u64) -> Result<()> {
     let needed = estimate.saturating_add(EXPORT_MARGIN);

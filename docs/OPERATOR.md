@@ -91,7 +91,7 @@ Rolling back a full upgrade restores the old install as it was at the cutover, i
   xampp-toolbox recovery-copy remove                  # stops it and deletes the copy; exports are kept
   ```
 
-  `start` prints the databases it found. Exports go to `recovery-copy-exports\<time>\` in the work folder, one SQL file per database. Then import or re-enter the rows you need on the live install. `--port` changes the port (default 3310), and `recovery-copy stop` stops the server but keeps the copy for later.
+  `start` prints the databases it found. Exports go to `recovery-copy-exports\<time>-<random>\` in the work folder, one SQL file per database. Each attempt gets a separate folder with the same owner/Administrators/SYSTEM access restriction as normal backups (on filesystems supporting permissions). Then import or re-enter the rows you need on the live install. `--port` changes the port (default 3310), and `recovery-copy stop` stops the server but keeps the copy for later.
 
   What it guarantees:
   - The displaced folder is only read. `start` refuses a folder that anything is running from, or that overlaps the live XAMPP or the work folder.
@@ -101,6 +101,8 @@ Rolling back a full upgrade restores the old install as it was at the cutover, i
   **Never start the displaced MariaDB yourself with its own `my.ini`.** XAMPP's `my.ini` holds absolute paths, and after a rollback those paths point at the live data folder.
 
   If the new XAMPP had a newer MariaDB than the old one, the dump may need collation edits before the older server accepts it (see the MariaDB plan §0.1).
+
+For a **MariaDB-only rollback with a dump first**, output goes into a separate private `reports\mariadb-rollback-<time>-<random>\` folder. The app budgets for the full dump, user-database dump, and compatibility copy before it starts, including a 1 GiB operating reserve. It checks space again between phases and during writes. Insufficient or unreadable capacity stops the dump without rolling back the database folders. Failed or cancelled attempts remove incomplete temporary output; completed dumps are kept, and errors identify their folder. On conversion failure, the completed unconverted user dump is also kept. Existing recovery exports created by earlier builds keep their previous permissions; review those separately if the work folder is shared.
 
 ## Local domains and the hosts file
 
@@ -255,6 +257,7 @@ A backup exports **every database** the server lists except `information_schema`
 - Backups made before the scope was recorded didn't include `mysql`, `phpmyadmin` or `test`. They verify as "older backup" and no longer qualify for staging or a full upgrade; take a new backup.
 - The backup checks free space on the work folder's drive first (the file copy, plus the data folder's size for the exports, plus 1 GiB). Unknown free space refuses too. Before each export it checks again against twice that database's data and index size as the server reports it (`--hex-blob` can double binary data), or twice its folder's size (MariaDB's encoded name, so `my-site` is `my@002dsite`) when the server's figures can't be read, or the whole data folder's size when neither is known. A failed backup run is removed.
 - The `backup` summary says what the backup holds; only `verify` says whether it checks out.
+- During each SQL export, a bounded writer also checks free space before every write and retains 1 GiB. If the export reaches its disk-space budget or capacity cannot be read, it stops and removes the incomplete output while preserving any earlier completed destination. This protects normal backups, recovery-copy exports, and dump-before-rollback. Recovery-copy preflight also retains 1 GiB.
 
 ### Restoring a standalone backup by hand
 

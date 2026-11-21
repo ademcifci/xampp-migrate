@@ -752,7 +752,7 @@ pub fn run_switch(opts: SwitchOptions) -> Result<SwitchReport> {
     // the dumps use space the data copy (after the stop) needs.
     require_copy_space(&root, crate::disk::dir_size(&data)).map_err(cleanup_incoming)?;
     task(3, "Recording website pages before the switch");
-    let targets = crate::health::health_targets(&root, &work);
+    let targets = crate::health::health_targets(&root, &work).map_err(cleanup_incoming)?;
     let baseline_http = crate::health::probe_http(&targets);
     // Site logins that work now, on the running server: only these must
     // work after the upgrade (one already failing says nothing about it).
@@ -1283,10 +1283,22 @@ fn dump_to(root: &Path, password: Option<&str>, selection: &[String], file: &Pat
             "--hex-blob",
             "--default-character-set=utf8mb4",
         ])
-        .arg(format!("--result-file={}", file.display()))
         .args(selection);
-    prepare::run_with_timeout(&mut command, prepare::DUMP_TIMEOUT)?;
-    crate::jobs::require_complete_dump(file)
+    dump_command(&mut command, file, prepare::DUMP_TIMEOUT)
+}
+
+/// Stream SQL through the capacity-limited writer, keeping stderr drained and
+/// cancellation/timeout active even when the server stops producing output.
+fn dump_command(command: &mut std::process::Command, file: &Path, timeout: Duration) -> Result<()> {
+    dump_command_into(command, crate::recovery_output::Output::new(file)?, timeout)
+}
+
+fn dump_command_into(
+    command: &mut std::process::Command,
+    output: crate::recovery_output::Output,
+    timeout: Duration,
+) -> Result<()> {
+    crate::jobs::dump_command_into(command, output, Some(timeout))
 }
 
 /// Two dumps from the running new server, before rolling back:
@@ -1307,11 +1319,23 @@ fn dump_all(
             "the dump before rolling back failed, so nothing was rolled back: {e}"
         ))
     };
-    let dir = work.join("reports").join(format!(
-        "mariadb-rollback-{}",
-        Utc::now().format("%Y%m%d-%H%M%S")
-    ));
-    std::fs::create_dir_all(&dir)?;
+    let estimate = crate::disk::checked_dir_size(&root.join("mysql/data"))
+        .map_err(MigrateError::from)
+        .map_err(failed)?
+        .saturating_mul(2);
+    crate::recovery_output::capacity(crate::disk::free_space(work), estimate.saturating_mul(3))
+        .map_err(failed)?;
+    let dir = crate::recovery_output::directory(
+        &work.join("reports"),
+        &format!("mariadb-rollback-{}", Utc::now().format("%Y%m%d-%H%M%S")),
+    )
+    .map_err(failed)?;
+    let failed = |e: MigrateError| {
+        MigrateError::GateBlocked(format!(
+        "the dump before rolling back failed, so nothing was rolled back: {e}; completed recovery dumps were kept in {}",
+        dir.display()
+    ))
+    };
     let full = dir.join(format!("all-databases-mariadb-{}.sql", journal.to_version));
     dump_to(root, password, &["--all-databases".into()], &full).map_err(failed)?;
 
@@ -1330,12 +1354,21 @@ fn dump_all(
     let user = dir.join(format!("user-databases-mariadb-{}.sql", journal.to_version));
     let mut selection = vec!["--databases".to_string()];
     selection.extend(databases);
+    // Actual dump size can exceed the estimate; budget the remaining pair
+    // again before writing either one. The writer also enforces a reserve.
+    let remaining = std::fs::metadata(&full)
+        .map_err(MigrateError::from)
+        .map_err(failed)?
+        .len()
+        .max(estimate)
+        .saturating_mul(2);
+    crate::recovery_output::capacity(crate::disk::free_space(&dir), remaining).map_err(failed)?;
     dump_to(root, password, &selection, &user).map_err(failed)?;
     let old = dir.join(format!(
         "user-databases-for-mariadb-{}.sql",
         journal.from_version
     ));
-    write_dump_for_old_version(&user, &old)?;
+    write_dump_for_old_version(&user, &old).map_err(failed)?;
     let _ = std::fs::remove_file(&user);
     Ok((full, Some(old)))
 }
@@ -1455,8 +1488,12 @@ impl SqlCollationRewriter {
 }
 
 pub(crate) fn write_dump_for_old_version(from: &Path, to: &Path) -> Result<()> {
+    crate::recovery_output::capacity(
+        crate::disk::free_space(to.parent().unwrap_or(to)),
+        std::fs::metadata(from)?.len().saturating_mul(2),
+    )?;
     let mut reader = std::io::BufReader::new(std::fs::File::open(from)?);
-    let mut writer = std::io::BufWriter::new(std::fs::File::create(to)?);
+    let mut writer = std::io::BufWriter::new(crate::recovery_output::Output::new(to)?);
     let mut lexer = SqlCollationRewriter::default();
     let mut line = Vec::new();
     let mut first = true;
@@ -1471,7 +1508,10 @@ pub(crate) fn write_dump_for_old_version(from: &Path, to: &Path) -> Result<()> {
         line.clear();
     }
     writer.flush()?;
-    Ok(())
+    writer
+        .into_inner()
+        .map_err(|e| MigrateError::Other(e.to_string()))?
+        .finish()
 }
 
 #[derive(Debug, Clone, Serialize)]

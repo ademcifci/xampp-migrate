@@ -1,6 +1,122 @@
 use super::*;
 use std::cell::RefCell;
 
+// Runs only in a subprocess explicitly selected by the dump tests below.
+// SQL and errors are synthetic; no database or service is contacted.
+#[test]
+fn recovery_dump_child_fixture() {
+    let Ok(mode) = std::env::var("XAMPP_TOOLBOX_ROLLBACK_DUMP_TEST") else {
+        return;
+    };
+    std::io::stdout()
+        .write_all(b"-- synthetic dump\nINSERT INTO t VALUES ('keep me');\n")
+        .unwrap();
+    std::io::stdout().flush().unwrap();
+    match mode.as_str() {
+        "complete" => println!("-- Dump completed on 2026-11-21"),
+        "failure" => std::process::exit(23),
+        "timeout" => std::thread::sleep(Duration::from_secs(30)),
+        "truncated" => {}
+        _ => panic!("unknown synthetic dump mode"),
+    }
+}
+
+fn recovery_dump_child(mode: &str) -> std::process::Command {
+    let mut command = crate::platform::command(std::env::current_exe().unwrap());
+    command
+        .args([
+            "--exact",
+            "mariadb_update::switch::tests::recovery_dump_child_fixture",
+            "--nocapture",
+        ])
+        .env("XAMPP_TOOLBOX_ROLLBACK_DUMP_TEST", mode);
+    command
+}
+
+#[test]
+fn recovery_dump_streams_complete_output_and_cleans_failed_or_timed_out_attempts() {
+    let f = Fixture::new();
+    let destination = f.work.join("dump.sql");
+    for mode in ["failure", "truncated", "timeout"] {
+        std::fs::write(&destination, "previous complete dump").unwrap();
+        let timeout = if mode == "timeout" {
+            Duration::from_millis(250)
+        } else {
+            Duration::from_secs(10)
+        };
+        let started = std::time::Instant::now();
+        let error = dump_command(&mut recovery_dump_child(mode), &destination, timeout)
+            .unwrap_err()
+            .to_string();
+        if mode == "timeout" {
+            assert!(error.contains("timed out"), "{error}");
+            assert!(started.elapsed() < Duration::from_secs(10));
+        }
+        assert_eq!(
+            std::fs::read_to_string(&destination).unwrap(),
+            "previous complete dump"
+        );
+        assert!(std::fs::read_dir(&f.work).unwrap().all(|e| !e
+            .unwrap()
+            .path()
+            .extension()
+            .is_some_and(|x| x == "partial")));
+    }
+    dump_command(
+        &mut recovery_dump_child("complete"),
+        &destination,
+        Duration::from_secs(10),
+    )
+    .unwrap();
+    assert!(std::fs::read_to_string(&destination)
+        .unwrap()
+        .contains("-- Dump completed"));
+    assert!(std::fs::read_to_string(&destination)
+        .unwrap()
+        .contains("keep me"));
+}
+
+#[test]
+fn recovery_dump_writer_failure_stops_the_child_and_cancellation_cleans_up() {
+    let f = Fixture::new();
+    let destination = f.work.join("dump.sql");
+    std::fs::write(&destination, "completed dump").unwrap();
+    let output = crate::recovery_output::Output::new(&destination).unwrap().limited_to(0);
+    let partial = output.partial().to_owned();
+    let started = std::time::Instant::now();
+    let error = dump_command_into(&mut recovery_dump_child("timeout"), output, Duration::from_secs(10))
+        .unwrap_err().to_string();
+    assert!(error.contains("budget"), "{error}");
+    assert!(started.elapsed() < Duration::from_secs(5));
+    assert!(!partial.exists());
+    let control = crate::jobs::JobControl::default();
+    control.cancel_flag().store(true, std::sync::atomic::Ordering::SeqCst);
+    let error = crate::jobs::with_job(control, || dump_command(
+        &mut recovery_dump_child("timeout"), &destination, Duration::from_secs(10)
+    )).unwrap_err();
+    assert!(matches!(error, MigrateError::Cancelled));
+    assert_eq!(std::fs::read_to_string(destination).unwrap(), "completed dump");
+    assert!(std::fs::read_dir(&f.work).unwrap().all(|e| !e.unwrap().path().extension().is_some_and(|x| x == "partial")));
+}
+
+#[cfg(windows)]
+#[test]
+fn failed_compatibility_dump_publication_preserves_both_completed_dumps() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let f = Fixture::new();
+    let input = f.work.join("user.sql");
+    let destination = f.work.join("old.sql");
+    let original = "CREATE TABLE t (a TEXT) COLLATE utf8mb4_uca1400_ai_ci;\n";
+    std::fs::write(&input, original).unwrap();
+    std::fs::write(&destination, "previous complete compatibility dump").unwrap();
+    let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(&destination).unwrap();
+    assert!(write_dump_for_old_version(&input, &destination).is_err());
+    drop(held);
+    assert_eq!(std::fs::read_to_string(&input).unwrap(), original);
+    assert_eq!(std::fs::read_to_string(destination).unwrap(), "previous complete compatibility dump");
+    assert!(std::fs::read_dir(&f.work).unwrap().all(|e| !e.unwrap().path().extension().is_some_and(|x| x == "partial")));
+}
+
 // The fixture binaries contain text; the production entry point reads mysqld's
 // version, while these tests exercise the same locked finalization with the
 // fixture's version provider.

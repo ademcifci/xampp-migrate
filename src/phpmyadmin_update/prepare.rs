@@ -365,7 +365,32 @@ fn build(
             rand::random::<u64>()
         ),
     )?;
-    std::fs::create_dir_all(scratch.parent().unwrap())?;
+    crate::safety_io::create_private_dir(
+        scratch.parent().unwrap(),
+        "phpMyAdmin preparation files",
+    )?;
+    // Older preparations may have explicit or protected file permissions,
+    // which changing the parent's inherited rules cannot remove. Protect the
+    // selected version's existing secrets even when no optional fix is used.
+    for relative in [
+        format!("phpmyadmin-prepared/phpMyAdmin-{version}.config-original.php"),
+        format!("phpmyadmin-prepared/phpMyAdmin-{version}/config.inc.php"),
+    ] {
+        let path = artifact::work_path(options.work_root, &relative)?;
+        match std::fs::symlink_metadata(&path) {
+            Ok(meta) if meta.is_file() && !meta.file_type().is_symlink() => {
+                crate::safety_io::restrict_to_owner_and_admins(&path)?;
+            }
+            Ok(_) => {
+                return Err(MigrateError::GateBlocked(format!(
+                    "{} is not a regular configuration file; no new preparation was written",
+                    path.display()
+                )));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
     let mut report = PrepareReport {
         from_version: check.installed_version.unwrap(),
         target_version: version.clone(),
@@ -396,6 +421,9 @@ fn build(
     let result = (|| -> Result<()> {
         crate::jobs::report_progress("Building phpMyAdmin's new files in the work folder");
         crate::component_swap::copy_verified(&raw.extracted_dir, &scratch, &new_inventory)?;
+        // Only vendor files have been copied so far. Restrict the scratch
+        // tree before carrying over any configuration or custom files.
+        crate::safety_io::restrict_dir_to_owner_and_admins(&scratch)?;
         let mut vendor_changed = false;
         for old in old_files.keys().filter(|k| !source_files.contains_key(*k)) {
             if baseline.is_some_and(|b| b.baseline_cli_stubs.contains(old)) {
@@ -488,7 +516,7 @@ fn build(
                 options.work_root,
                 &format!("phpmyadmin-prepared/phpMyAdmin-{version}.config-original.php"),
             )?;
-            crate::safety_io::atomic_write(&backup, original_config.as_bytes())?;
+            crate::safety_io::atomic_write_private(&backup, original_config.as_bytes())?;
         }
         let mut config = if options.fix_cookie_secret {
             report.applied_fixes.push("cookie-secret".into());
@@ -539,7 +567,7 @@ fn build(
         {
             report.findings.push(finding(inventory::Level::Warning, "The custom TempDir setting was preserved. Only the prepared copy's own tmp folder was tested for writability; the configured path was not written to."));
         }
-        std::fs::write(scratch.join("config.inc.php"), config)?;
+        crate::safety_io::atomic_write_private(&scratch.join("config.inc.php"), config.as_bytes())?;
         let tmp = scratch.join("tmp");
         std::fs::create_dir_all(&tmp)?;
         let probe = tmp.join(format!(".writable-{:016x}", rand::random::<u64>()));

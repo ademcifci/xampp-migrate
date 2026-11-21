@@ -85,6 +85,72 @@ impl Monitor for Mock {
         Ok(Health { http: vec![] })
     }
 }
+
+#[test]
+fn damaged_health_configuration_refuses_before_creating_a_switch_journal_or_moving_live_files() {
+    let f = Fixture::new();
+    let path = crate::health::health_probes_path(&f.work);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, "{\"probes\":[").unwrap();
+    let before = FileInventory::capture(&f.root).unwrap();
+    let error = execute(
+        &f.root,
+        &f.work,
+        &f.marker,
+        true,
+        &RealMonitor {
+            password: None,
+            runtime: None,
+        },
+    )
+    .err()
+    .expect("damaged checks must block the switch")
+    .to_string();
+    assert!(error.contains("isn't valid"), "{error}");
+    before.verify(&f.root).unwrap();
+    assert!(load_journal(&f.work).unwrap().is_none());
+}
+
+#[test]
+fn damaged_health_configuration_during_the_post_swap_capture_triggers_recovery() {
+    struct DamageAfterSwap(AtomicUsize);
+    impl Monitor for DamageAfterSwap {
+        fn capture(&self, root: &Path, work: &Path, version: &str) -> Result<Health> {
+            if self.0.fetch_add(1, Ordering::SeqCst) == 0 {
+                return Ok(Health { http: vec![] });
+            }
+            let path = crate::health::health_probes_path(work);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "{\"probes\":[").unwrap();
+            RealMonitor {
+                password: None,
+                runtime: None,
+            }
+            .capture(root, work, version)
+        }
+    }
+    let f = Fixture::new();
+    let report = execute(
+        &f.root,
+        &f.work,
+        &f.marker,
+        true,
+        &DamageAfterSwap(AtomicUsize::new(0)),
+    )
+    .unwrap();
+    assert_eq!(report.outcome, "rolled_back");
+    assert!(report.reason.as_deref().unwrap().contains("isn't valid"));
+    assert_eq!(
+        inventory::installed_version(&f.root).as_deref(),
+        Some("5.2.1")
+    );
+    assert!(report.failed_dir.is_some_and(|p| p.exists()));
+    assert_eq!(
+        load_journal(&f.work).unwrap().unwrap().step,
+        Step::RolledBack
+    );
+}
+
 #[test]
 fn switch_keeps_config_and_previous_copy_rollback_preserves_new_copy_and_finalize_deletes_only_owned_backup(
 ) {
