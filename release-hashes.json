@@ -1,40 +1,35 @@
 {
-    "version":  "2.0.28",
-    "commit":  "b19d8264247ff04b408de3f033273a226e2aae38",
+    "version":  "2.0.30",
+    "commit":  "9cd4f614cc6744c916b8b038f14179dcaadac59d",
     "dirty":  false,
     "msi_payload_matches_exe":  true,
-    "generated_utc":  "2026-11-21T04:33:52.3444866Z",
+    "setup_embeds_msi_sha256":  "E63452303A164A9B2B90D703A382CF2548B5A0664BE3EC741B1A871345474EBD",
+    "generated_utc":  "2026-11-21T09:05:28.5286789Z",
     "artifacts":  [
                       {
-                          "name":  "xampp-toolbox-gui-2.0.28.exe",
-                          "sha256":  "69A8BDC7BBD4FD31DD213BA90CD8697B876910AB199511E34EF102730C356D51",
-                          "size_bytes":  19928064
+                          "name":  "xampp-toolbox-gui-2.0.30.exe",
+                          "sha256":  "D3B8BF7C3D930E7912B769A887C08E239595DB73C3E03E06B2ADA5AEFD25EB19",
+                          "size_bytes":  19957760
                       },
                       {
-                          "name":  "XAMPP Toolbox_2.0.28_x64_en-US.msi",
-                          "sha256":  "5D553DE610DD354DF244D9157A54E1C9C76E423EDFA5DCD269A959F94E756CDF",
-                          "size_bytes":  7606272
+                          "name":  "XAMPP Toolbox_2.0.30_x64_en-US.msi",
+                          "sha256":  "E63452303A164A9B2B90D703A382CF2548B5A0664BE3EC741B1A871345474EBD",
+                          "size_bytes":  7622656
                       },
                       {
-                          "name":  "xampp-toolbox-2.0.28.exe",
-                          "sha256":  "3B88999B2C3B34C237A1525D71D22408BA2FD5181C32230DD13390C25EF91584",
-                          "size_bytes":  10158080
+                          "name":  "xampp-toolbox-2.0.30.exe",
+                          "sha256":  "51464C61A7868F17265552E8A70C4CBC0776684B4CDFBD009799C4C6E6CB2D32",
+                          "size_bytes":  10188800
                       },
                       {
-                          "name":  "XAMPP-Toolbox-2.0.28-x64-setup.exe",
-                          "sha256":  "E428A7BC45CCCF13E69C8C99B06D899A4C31CE1B3E603E26A5151423AA119D5D",
-                          "size_bytes":  9439333
+                          "name":  "XAMPP-Toolbox-2.0.30-x64-setup.exe",
+                          "sha256":  "55373E9B0B5236EEB8CCB29626F51F2145DE4E7D6FF8F8A246C85E4A097CA081",
+                          "size_bytes":  9449568
                       },
                       {
                           "name":  "THIRD-PARTY-NOTICES.txt",
                           "sha256":  "B6901CE27A328E93EC65928C108EF56E05E7EFDCE050392A31CB0B412CBE2648",
                           "size_bytes":  769436
                       }
-                  ],
-    "bootstrapper_repackage":  {
-                                   "compiler":  "Inno Setup",
-                                   "compiler_version":  "7.1.1",
-                                   "commit":  "ea5da37cf47e63e6c432682a9397e7028423ad6b",
-                                   "generated_utc":  "2026-11-21T05:08:34.7893922Z"
-                               }
+                  ]
 }
