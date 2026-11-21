@@ -32,7 +32,7 @@ release verification and publication state are recorded in `NEXT_SESSION.md`.
 | L3 | MariaDB preparation records hashes of carried source files. Switch checks them before downtime and immediately before the swap; missing evidence requires preparation again. |
 | L4 | MariaDB `bind-address` and `skip-networking` are carryable. |
 | L5 | Mutexes have an explicit current-user/Administrators/SYSTEM DACL and owner. Existing ownership is inspected; foreign ownership produces an account-specific refusal. |
-| L6 | CI push/PR triggers are restored; source and the verified build record are integrated into main, with the annotated v2.0.19 tag identifying the build record. Public binary publication still needs the owner's VM qualification. |
+| L6 | CI push/PR triggers are restored; source and the verified build record are integrated into local main, with annotated v2.0.19 identifying the build record. Remote push awaits explicit destination approval after automatic review rejected it. Public binary publication still needs the owner's VM qualification. |
 
 Regression coverage includes public missing-folder recovery/authorization, complete
 Apache access-rule replacement, authorization generation, bracket refusal, PHP

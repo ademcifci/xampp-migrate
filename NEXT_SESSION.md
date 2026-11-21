@@ -24,6 +24,13 @@ L6 release provenance: source and the verified build record are integrated into
 `main`; the annotated `v2.0.19` tag identifies the build record. Public binary
 publication remains pending the owner's VM qualification.
 
+**Remote push pending explicit approval.** The local build-record commit is
+`7d38463`; `v2.0.19` points there. Automatic approval review rejected
+`git push --atomic origin main refs/tags/v2.0.19` because updating shared main
+and publishing source history/tag to `https://github.com/ademcifci/xampp-migrate.git`
+requires explicit destination approval beyond the local commit/build request.
+No push ran. Do not retry via another tool or workaround without approval.
+
 Pre-build verification passed: **1,115 Rust tests, zero failures, 20 opt-in
 tests skipped**, clippy with warnings denied, UI typecheck/build, current
 notices, npm/cargo audits (zero vulnerabilities), packaging regressions and
