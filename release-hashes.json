@@ -22,13 +22,19 @@
                       },
                       {
                           "name":  "XAMPP-Toolbox-2.0.28-x64-setup.exe",
-                          "sha256":  "59B1E9A7754364FE79B3626F17AD2CEF5B75CEDDA3AC7358B74F83998105AD06",
-                          "size_bytes":  9439153
+                          "sha256":  "E428A7BC45CCCF13E69C8C99B06D899A4C31CE1B3E603E26A5151423AA119D5D",
+                          "size_bytes":  9439333
                       },
                       {
                           "name":  "THIRD-PARTY-NOTICES.txt",
                           "sha256":  "B6901CE27A328E93EC65928C108EF56E05E7EFDCE050392A31CB0B412CBE2648",
                           "size_bytes":  769436
                       }
-                  ]
+                  ],
+    "bootstrapper_repackage":  {
+                                   "compiler":  "Inno Setup",
+                                   "compiler_version":  "7.1.1",
+                                   "commit":  "ea5da37cf47e63e6c432682a9397e7028423ad6b",
+                                   "generated_utc":  "2026-11-21T05:08:34.7893922Z"
+                               }
 }
