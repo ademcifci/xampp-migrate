@@ -158,7 +158,12 @@ fn apache_control_confirmed(
     typed_root: &str,
     allow_production_writes: bool,
 ) -> Result<Box<dyn ApacheControl>> {
-    apache_control_checked(root, Some(typed_root), allow_production_writes, "Changing its PHP")
+    apache_control_checked(
+        root,
+        Some(typed_root),
+        allow_production_writes,
+        "Changing its PHP",
+    )
 }
 
 fn apache_control_checked(
@@ -368,6 +373,7 @@ pub fn run_php_switch(opts: SwitchOptions) -> Result<SwitchReport> {
         // or Apache was stopping. Refuse before moving the live PHP tree.
         prepared.marker.verify_source(&root)?;
 
+        super::prepare::refresh_runtime_files(&root.join("php"), &incoming)?;
         crate::jobs::report_progress("Swapping in the new PHP");
         crate::component_swap::rename_with_retry(
             &root.join("php"),
@@ -441,7 +447,7 @@ pub fn run_php_switch(opts: SwitchOptions) -> Result<SwitchReport> {
             let reason = e.to_string();
             journal.message = Some(reason.clone());
             let _ = journal.save(work_root);
-            if opts.auto_rollback || journal.step < SwitchStep::OldMovedAside {
+            if opts.auto_rollback || journal.step <= SwitchStep::OldMovedAside {
                 match rollback_journal(&mut journal, work_root, control.as_ref()) {
                     Ok(()) => SwitchOutcome::RolledBack { reason },
                     Err(rollback_error) => SwitchOutcome::NeedsRollback {
@@ -620,7 +626,13 @@ pub fn update_status(xampp_root: Option<&Path>, work_root: &Path) -> PhpUpdateSt
         journal,
         ready_to_switch: Vec::new(),
     };
-    let root = match inventory::resolve_xampp_root(xampp_root) {
+    let root = match crate::component_swap::recovery_root(
+        xampp_root,
+        work_root,
+        crate::component_swap::Component::Php,
+    )
+    .or_else(|_| inventory::resolve_xampp_root(xampp_root))
+    {
         Ok(root) => root,
         Err(e) => {
             status.error.get_or_insert(e.to_string());
@@ -861,7 +873,7 @@ fn rollback_steps(
     }
     if !php.exists() && journal.previous_dir.exists() {
         crate::component_swap::rename_with_retry(&journal.previous_dir, &php, RENAME_TIMEOUT)
-            .map_err(with_stop)?;
+            .map_err(|e| with_stop(MigrateError::Other(format!("{e}. Manual recovery: rename {} to {}, then start Apache; do not create an empty php folder", journal.previous_dir.display(), php.display()))))?;
     }
     verify_php_identity(
         &php,
@@ -893,7 +905,11 @@ pub fn rollback(
     typed_root: &str,
     allow_production_writes: bool,
 ) -> Result<SwitchJournal> {
-    let root = std::path::absolute(inventory::resolve_xampp_root(xampp_root)?)?;
+    let root = crate::component_swap::recovery_root(
+        xampp_root,
+        work_root,
+        crate::component_swap::Component::Php,
+    )?;
     let _production = crate::safety_io::operation_lock(&root)?;
     let _work = crate::safety_io::operation_lock(work_root)?;
     let mut journal = load_journal(work_root)?
@@ -1404,6 +1420,28 @@ mod tests {
     }
 
     #[test]
+    fn public_recovery_keeps_missing_php_visible_and_reaches_authorization() {
+        let f = RecoveryFixture::new();
+        let mut j = f.journal(SwitchStep::OldMovedAside);
+        std::fs::rename(f.root.join("php"), &j.previous_dir).unwrap();
+        j.save(&f.work).unwrap();
+        let status = update_status(None, &f.work);
+        assert_eq!(status.xampp_root.as_ref(), Some(&f.root));
+        assert!(status.journal.is_some());
+        let error = rollback(None, &f.work, &f.root.to_string_lossy(), false)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("authorization"), "{error}");
+        assert!(j.previous_dir.join("php.exe").is_file());
+        assert!(crate::component_swap::recovery_root(
+            Some(&f.base.join("other")),
+            &f.work,
+            crate::component_swap::Component::Php
+        )
+        .is_err());
+    }
+
+    #[test]
     fn recovery_restores_php_when_either_rename_outpaces_the_journal() {
         for step in [SwitchStep::ApacheStopped, SwitchStep::OldMovedAside] {
             let f = RecoveryFixture::new();
@@ -1565,7 +1603,7 @@ mod tests {
         let extra_paths = [
             "pear/Package.php",
             "extras/browscap.ini",
-            "logs/current.log",
+            "custom/current.txt",
         ];
         for relative in extra_paths {
             let source = f.root.join("php").join(relative);
@@ -1871,7 +1909,8 @@ mod tests {
                 Ok(())
             }
             fn running(&self) -> Result<bool> {
-                self.0.ok_or_else(|| MigrateError::Other("service list unreadable".into()))
+                self.0
+                    .ok_or_else(|| MigrateError::Other("service list unreadable".into()))
             }
             fn config_test(&self) -> Result<()> {
                 Ok(())
@@ -1880,9 +1919,15 @@ mod tests {
                 "fixture Apache".into()
             }
         }
-        assert_eq!(apache_state_phrase(&Apache(Some(true))), "fixture Apache is running");
+        assert_eq!(
+            apache_state_phrase(&Apache(Some(true))),
+            "fixture Apache is running"
+        );
         let stopped = apache_state_phrase(&Apache(Some(false)));
-        assert!(stopped.contains("is stopped, so the sites are down"), "{stopped}");
+        assert!(
+            stopped.contains("is stopped, so the sites are down"),
+            "{stopped}"
+        );
         assert!(apache_state_phrase(&Apache(None)).contains("can't be told"));
     }
 }

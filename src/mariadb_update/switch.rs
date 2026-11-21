@@ -454,6 +454,7 @@ fn check_prepared_for_install(work: &Path, root: &Path, version: &str) -> Result
             pin.version
         )));
     }
+    verify_carried_source(&marker, root)?;
     if crate::safety_io::normalized(&marker.install_root)? != crate::safety_io::normalized(root)? {
         return Err(MigrateError::GateBlocked(format!(
             "MariaDB {} was prepared for {}, not this install",
@@ -483,6 +484,31 @@ fn check_prepared_for_install(work: &Path, root: &Path, version: &str) -> Result
         ));
     }
     Ok(marker)
+}
+
+fn verify_carried_source(marker: &PreparedMarker, root: &Path) -> Result<()> {
+    let hashes = marker.carried_source_hashes.as_ref().ok_or_else(|| {
+        MigrateError::GateBlocked(
+            "MariaDB preparation has no carried-file hashes; prepare again".into(),
+        )
+    })?;
+    for (rel, expected) in hashes {
+        if rel.is_absolute()
+            || !rel
+                .components()
+                .all(|c| matches!(c, std::path::Component::Normal(_)))
+            || crate::hash::sha256_file(&root.join("mysql").join(rel))
+                .ok()
+                .as_ref()
+                != Some(expected)
+        {
+            return Err(MigrateError::GateBlocked(format!(
+                "MariaDB carried file {} changed or is missing; prepare again",
+                rel.display()
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Plan §5.5: an SQL backup of every database (including `phpmyadmin`) from
@@ -793,6 +819,7 @@ pub fn run_switch(opts: SwitchOptions) -> Result<SwitchReport> {
         journal.set(&work, SwitchStep::DataCopied)?;
 
         // Step 6: the swap.
+        verify_carried_source(&marker, &root)?;
         task(6, "Swapping in the new MariaDB");
         component_swap::rename_with_retry(
             &root.join("mysql"),
@@ -800,6 +827,7 @@ pub fn run_switch(opts: SwitchOptions) -> Result<SwitchReport> {
             RENAME_TIMEOUT,
         )?;
         journal.switched_at = Some(Utc::now());
+        journal.new_server_ran = None;
         journal.set(&work, SwitchStep::OldMovedAside)?;
         component_swap::rename_with_retry(&incoming, &root.join("mysql"), RENAME_TIMEOUT)?;
         journal.set(&work, SwitchStep::NewInPlace)?;
@@ -911,7 +939,7 @@ pub fn run_switch(opts: SwitchOptions) -> Result<SwitchReport> {
             journal.message = Some(reason.clone());
             let _ = journal.save(&work);
             // Before the swap nothing has changed but the stop; always undo that.
-            if opts.auto_rollback || journal.step < SwitchStep::OldMovedAside {
+            if opts.auto_rollback || journal.step <= SwitchStep::OldMovedAside {
                 match rollback_journal(&mut journal, &work, control.as_ref()) {
                     Ok(()) => SwitchOutcome::RolledBack { reason },
                     Err(rollback_error) => SwitchOutcome::NeedsRollback {
@@ -1048,6 +1076,10 @@ fn rollback_with(
     let _ = control.stop();
     // The second rename may have completed before its journal write.
     if mysql.exists() && journal.previous_dir.exists() {
+        // Includes journals from older builds: Windows may have auto-started
+        // the new server after a reboot before our first-start checkpoint.
+        journal.new_server_ran = None;
+        journal.switched_at.get_or_insert(Utc::now());
         let failed = root.join(format!(
             "{FAILED_PREFIX}{}-{}",
             journal.to_version,
@@ -1058,7 +1090,8 @@ fn rollback_with(
         component_swap::rename_with_retry(&mysql, &failed, RENAME_TIMEOUT)?;
     }
     if !mysql.exists() && journal.previous_dir.exists() {
-        component_swap::rename_with_retry(&journal.previous_dir, &mysql, RENAME_TIMEOUT)?;
+        component_swap::rename_with_retry(&journal.previous_dir, &mysql, RENAME_TIMEOUT)
+            .map_err(|e| MigrateError::Other(format!("{e}. Manual recovery: rename {} to {}, then start MariaDB; do not create an empty mysql folder", journal.previous_dir.display(), mysql.display())))?;
     }
     if journal.incoming_dir.exists() {
         let _ = std::fs::remove_dir_all(&journal.incoming_dir);
@@ -1173,9 +1206,7 @@ pub fn rollback(
     dump_first: bool,
     root_password: Option<&str>,
 ) -> Result<RollbackReport> {
-    let root = std::path::absolute(crate::php_update::inventory::resolve_xampp_root(
-        xampp_root,
-    )?)?;
+    let root = component_swap::recovery_root(xampp_root, work_root, Component::MariaDb)?;
     let work = std::path::absolute(work_root)?;
     with_rollback_journal(&root, &work, |mut journal| {
         let control = db_control(&root, typed_root, allow_production_writes, root_password)?;
@@ -1475,7 +1506,14 @@ pub fn finalize(
 ) -> Result<FinalizeReport> {
     let delete = delete_old.then_some((typed_path, allow_production_writes));
     let check = LiveCheck {
-        version: &|root| sql(root, "mysql.exe", root_password, &["-N", "-e", "SELECT VERSION()"]),
+        version: &|root| {
+            sql(
+                root,
+                "mysql.exe",
+                root_password,
+                &["-N", "-e", "SELECT VERSION()"],
+            )
+        },
         tables: &|root| tables(root, root_password).map(|t| t.len()),
         password_given: root_password.is_some(),
     };
@@ -1573,7 +1611,14 @@ fn finalize_with_version(
     discard_newer_writes: bool,
     version_of: &dyn Fn(&Path) -> Option<String>,
 ) -> Result<FinalizeReport> {
-    finalize_checked(xampp_root, work_root, delete, discard_newer_writes, version_of, None)
+    finalize_checked(
+        xampp_root,
+        work_root,
+        delete,
+        discard_newer_writes,
+        version_of,
+        None,
+    )
 }
 
 /// `delete`: the typed folder and production-write authorization, when the
@@ -1619,14 +1664,12 @@ fn finalize_checked(
         return Err(MigrateError::GateBlocked(format!("live MariaDB does not match the finished journal ({expected}); recover before finalizing")));
     }
     let server_check = match (delete_old, journal.step, probe) {
-        (true, SwitchStep::Switched, Some(probe)) => {
-            Some(probe_new_server(
-                &root,
-                &journal.to_version,
-                journal.baseline_table_count,
-                probe,
-            )?)
-        }
+        (true, SwitchStep::Switched, Some(probe)) => Some(probe_new_server(
+            &root,
+            &journal.to_version,
+            journal.baseline_table_count,
+            probe,
+        )?),
         _ => None,
     };
     let old = match journal.step {
@@ -1709,7 +1752,9 @@ pub struct UpdateStatus {
 }
 
 pub fn status(xampp_root: Option<&Path>, work_root: &Path) -> UpdateStatus {
-    let root = match crate::php_update::inventory::resolve_xampp_root(xampp_root) {
+    let root = match component_swap::recovery_root(xampp_root, work_root, Component::MariaDb)
+        .or_else(|_| crate::php_update::inventory::resolve_xampp_root(xampp_root))
+    {
         Ok(r) => std::path::absolute(&r).unwrap_or(r),
         Err(e) => {
             return UpdateStatus {

@@ -10,10 +10,7 @@ use xampp_toolbox::{
     autopilot::{RealRepairer, Repairer},
     backup::{run_backup, BackupOptions},
     cutover_wizard::{CorruptDbAction, CorruptDbActionEntry},
-    mariadb_update::{
-        failed_exports,
-        prepare::PreparedMarker,
-    },
+    mariadb_update::{failed_exports, prepare::PreparedMarker},
 };
 
 struct Fixture {
@@ -175,6 +172,7 @@ fn real_corruption_repair_exclusion_and_verified_remaining_backup() {
         inventory_file: f.work.join("unused-inventory"),
         ini_changes: vec![],
         carried_over: vec![],
+        carried_source_hashes: Some(Default::default()),
         rehearsal: Default::default(),
         estimated_downtime_seconds: 0,
         ready: true,

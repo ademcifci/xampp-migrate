@@ -272,6 +272,79 @@ fn the_dump_for_the_old_version_leaves_out_every_system_database() {
 }
 
 #[test]
+fn carried_mariadb_source_changes_and_missing_hashes_require_preparation_again() {
+    let f = Fixture::new();
+    std::fs::create_dir_all(f.root.join("mysql/certs")).unwrap();
+    let source = f.root.join("mysql/certs/client.key");
+    std::fs::write(&source, "old key").unwrap();
+    let mut marker = PreparedMarker {
+        rehearsal_safety_version: prepare::REHEARSAL_SAFETY_VERSION,
+        version: "10.11.19".into(), from_version: "10.4.32".into(),
+        install_root: f.root.clone(), prepared_dir: f.work.join("prepared"),
+        source_my_ini_sha256: String::new(), inventory_file: f.work.join("inventory"),
+        ini_changes: vec![], carried_over: vec!["certs/".into()],
+        carried_source_hashes: Some([(PathBuf::from("certs/client.key"), crate::hash::sha256_file(&source).unwrap())].into_iter().collect()),
+        rehearsal: Default::default(), estimated_downtime_seconds: 0,
+        ready: true, findings: vec![], prepared_at: Utc::now(),
+    };
+    verify_carried_source(&marker, &f.root).unwrap();
+    std::fs::write(&source, "new key").unwrap();
+    assert!(verify_carried_source(&marker, &f.root).unwrap_err().to_string().contains("prepare again"));
+    std::fs::remove_file(&source).unwrap();
+    assert!(verify_carried_source(&marker, &f.root).is_err());
+    marker.carried_source_hashes = None;
+    assert!(verify_carried_source(&marker, &f.root).unwrap_err().to_string().contains("no carried-file hashes"));
+}
+
+#[test]
+fn public_recovery_keeps_missing_mysql_visible_and_reaches_authorization() {
+    let f = Fixture::new();
+    for name in ["apache", "php", "htdocs"] {
+        std::fs::create_dir_all(f.root.join(name)).unwrap();
+    }
+    f.mysql_folder("mysql-previous-10.4.32", "10.4.32", "original");
+    f.journal(SwitchStep::OldMovedAside).save(&f.work).unwrap();
+    let state = status(None, &f.work);
+    assert_eq!(state.xampp_root, f.root);
+    assert!(state.journal.is_some());
+    let error = rollback(None, &f.work, &f.root.to_string_lossy(), false, false, None)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("authorization"), "{error}");
+    assert!(f.root.join("mysql-previous-10.4.32/data/marker").is_file());
+}
+
+#[test]
+fn legacy_crash_after_swap_requires_review_before_deleting_newer_writes() {
+    let f = Fixture::new();
+    for name in ["apache", "php", "htdocs"] {
+        std::fs::create_dir_all(f.root.join(name)).unwrap();
+    }
+    f.mysql_folder("mysql", "10.11.19", "writes after reboot");
+    f.mysql_folder("mysql-previous-10.4.32", "10.4.32", "original");
+    let mut journal = f.journal(SwitchStep::NewInPlace);
+    assert_eq!(journal.new_server_ran, Some(false));
+    f.rollback(&mut journal, &FakeDb::default()).unwrap();
+    assert!(journal.failed_copy_may_hold_newer_writes());
+    let failed = journal.failed_dir.unwrap();
+    let typed = f.root.to_string_lossy();
+    let error = finalize_with_version(
+        Some(&f.root),
+        &f.work,
+        Some((Some(&typed), true)),
+        false,
+        &|root| std::fs::read_to_string(root.join("mysql/VERSION")).ok(),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(
+        error.contains("discard") || error.contains("newer writes"),
+        "{error}"
+    );
+    assert!(failed.join("data/marker").is_file());
+}
+
+#[test]
 fn interrupted_between_the_renames_puts_the_old_folder_back() {
     let f = Fixture::new();
     f.mysql_folder("mysql-previous-10.4.32", "10.4.32", "original");
@@ -584,7 +657,9 @@ fn a_non_ascii_database_name_reads_back_as_the_backup_lists_it() {
     use crate::manifest::{BackupManifest, DatabaseExportRecord};
     // The client is asked for UTF-8 (10.4 would otherwise answer in latin1).
     assert_eq!(UTF8_CLIENT, "--default-character-set=utf8mb4");
-    let listed = prepare::decode_utf8_reply("café\nmysql\ninformation_schema\n".as_bytes().to_vec()).unwrap();
+    let listed =
+        prepare::decode_utf8_reply("café\nmysql\ninformation_schema\n".as_bytes().to_vec())
+            .unwrap();
     let expected = user_database_names(&listed);
     assert!(expected.contains("café"), "{expected:?}");
     let root = PathBuf::from(r"C:\xampp");
@@ -619,8 +694,13 @@ fn a_non_ascii_database_name_reads_back_as_the_backup_lists_it() {
     assert!(backup_covers_install(&manifest, &expected));
 
     // A latin1 reply is an error naming the problem, not `caf\u{FFFD}`.
-    let latin1 = prepare::decode_utf8_reply(b"caf\xe9\n".to_vec()).unwrap_err().to_string();
-    assert!(latin1.contains("isn't valid UTF-8") && latin1.contains("offset 3"), "{latin1}");
+    let latin1 = prepare::decode_utf8_reply(b"caf\xe9\n".to_vec())
+        .unwrap_err()
+        .to_string();
+    assert!(
+        latin1.contains("isn't valid UTF-8") && latin1.contains("offset 3"),
+        "{latin1}"
+    );
 }
 
 #[test]
@@ -765,11 +845,23 @@ fn backup_reuse_checks_every_sql_file_not_just_the_manifest() {
     manifest.scope = crate::manifest::BackupScope::FullExceptConfirmedCorrupt;
     manifest.excluded_databases = vec!["broken".into()];
     manifest.save(&backup).unwrap();
-    let expected = ["shop".to_string(), "broken".to_string()].into_iter().collect();
+    let expected = ["shop".to_string(), "broken".to_string()]
+        .into_iter()
+        .collect();
     assert!(!reusable_backup(&backup, &f.root, &expected));
-    assert!(reusable_backup_with_exclusions(&backup, &f.root, &expected, &["broken".into()]));
+    assert!(reusable_backup_with_exclusions(
+        &backup,
+        &f.root,
+        &expected,
+        &["broken".into()]
+    ));
     std::fs::write(&sql, vec![b'x'; contents.len()]).unwrap();
-    assert!(!reusable_backup_with_exclusions(&backup, &f.root, &expected, &["broken".into()]));
+    assert!(!reusable_backup_with_exclusions(
+        &backup,
+        &f.root,
+        &expected,
+        &["broken".into()]
+    ));
 }
 
 #[test]
@@ -1029,14 +1121,26 @@ fn needs_rollback_outcomes_say_whether_the_server_is_running() {
             "fixture".into()
         }
     }
-    assert_eq!(server_state_phrase(&State(Some(true))), "MariaDB is running");
-    assert!(server_state_phrase(&State(Some(false))).contains("MariaDB is stopped, so sites that use it are down"));
+    assert_eq!(
+        server_state_phrase(&State(Some(true))),
+        "MariaDB is running"
+    );
+    assert!(server_state_phrase(&State(Some(false)))
+        .contains("MariaDB is stopped, so sites that use it are down"));
     assert!(server_state_phrase(&State(None)).contains("can't be told"));
 }
 
 /// A live-server check whose version and table count are fixed answers.
-fn live<'a>(version: &'a ProbeFn<'a>, tables: &'a CountFn<'a>, password_given: bool) -> LiveCheck<'a> {
-    LiveCheck { version, tables, password_given }
+fn live<'a>(
+    version: &'a ProbeFn<'a>,
+    tables: &'a CountFn<'a>,
+    password_given: bool,
+) -> LiveCheck<'a> {
+    LiveCheck {
+        version,
+        tables,
+        password_given,
+    }
 }
 
 #[test]
@@ -1054,18 +1158,40 @@ fn finalize_refuses_to_delete_the_previous_mariadb_unless_the_new_one_answers() 
     let tables = |_: &Path| -> Result<usize> { Ok(12) };
     let down = |_: &Path| -> Result<String> { Err(MigrateError::Other("can't connect".into())) };
     let check = live(&down, &tables, false);
-    let refused = finalize_checked(Some(&f.root), &f.work, delete, false, &version, Some(&check))
-        .unwrap_err()
-        .to_string();
+    let refused = finalize_checked(
+        Some(&f.root),
+        &f.work,
+        delete,
+        false,
+        &version,
+        Some(&check),
+    )
+    .unwrap_err()
+    .to_string();
     assert!(refused.contains("rollback is still available"), "{refused}");
     assert!(f.root.join("mysql-previous-10.4.32").is_dir() && journal_path(&f.work).exists());
     let wrong = |_: &Path| Ok("10.4.32-MariaDB\n".to_string());
     let check = live(&wrong, &tables, false);
-    assert!(finalize_checked(Some(&f.root), &f.work, delete, false, &version, Some(&check)).is_err());
+    assert!(finalize_checked(
+        Some(&f.root),
+        &f.work,
+        delete,
+        false,
+        &version,
+        Some(&check)
+    )
+    .is_err());
     let up = |_: &Path| Ok("10.11.19-MariaDB\n".to_string());
     let check = live(&up, &tables, false);
-    let done =
-        finalize_checked(Some(&f.root), &f.work, delete, false, &version, Some(&check)).unwrap();
+    let done = finalize_checked(
+        Some(&f.root),
+        &f.work,
+        delete,
+        false,
+        &version,
+        Some(&check),
+    )
+    .unwrap();
     assert_eq!(done.deleted, [f.root.join("mysql-previous-10.4.32")]);
 }
 
@@ -1085,7 +1211,10 @@ fn rollback_source_check_restores_a_folder_set_aside_by_a_crashed_finalize() {
 #[test]
 fn a_reused_backup_message_states_its_age() {
     let m = backup_reuse_message(chrono::Duration::minutes(47));
-    assert!(m.contains("47 minutes ago") && m.contains("not in it"), "{m}");
+    assert!(
+        m.contains("47 minutes ago") && m.contains("not in it"),
+        "{m}"
+    );
 }
 
 #[test]
@@ -1093,19 +1222,34 @@ fn the_finalize_check_says_what_it_confirmed() {
     let root = Path::new(r"C:\no-such-xampp");
     let up = |_: &Path| Ok("10.11.19-MariaDB\n".to_string());
     let tables = |_: &Path| -> Result<usize> { Ok(12) };
-    let confirmed = probe_new_server(root, "10.11.19", Some(12), &live(&up, &tables, true)).unwrap();
-    assert!(confirmed.contains("reported version 10.11.19") && confirmed.contains("12 tables"), "{confirmed}");
+    let confirmed =
+        probe_new_server(root, "10.11.19", Some(12), &live(&up, &tables, true)).unwrap();
+    assert!(
+        confirmed.contains("reported version 10.11.19") && confirmed.contains("12 tables"),
+        "{confirmed}"
+    );
 
     let old = |_: &Path| Ok("10.6.4-MariaDB".to_string());
-    let wrong = probe_new_server(root, "10.11.19", Some(12), &live(&old, &tables, true)).unwrap_err();
-    assert!(wrong.to_string().contains("rollback is still available"), "{wrong}");
+    let wrong =
+        probe_new_server(root, "10.11.19", Some(12), &live(&old, &tables, true)).unwrap_err();
+    assert!(
+        wrong.to_string().contains("rollback is still available"),
+        "{wrong}"
+    );
 
     // An access-denied reply alone proves nothing without a MariaDB process
     // under this install.
     let denied_probe = |_: &Path| -> Result<String> {
-        Err(MigrateError::Other("ERROR 1045 (28000): Access denied for user 'root'".into()))
+        Err(MigrateError::Other(
+            "ERROR 1045 (28000): Access denied for user 'root'".into(),
+        ))
     };
-    let denied = probe_new_server(root, "10.11.19", Some(12), &live(&denied_probe, &tables, false));
+    let denied = probe_new_server(
+        root,
+        "10.11.19",
+        Some(12),
+        &live(&denied_probe, &tables, false),
+    );
     assert!(denied.is_err());
 }
 
@@ -1118,7 +1262,9 @@ fn finalize_refuses_when_the_new_server_holds_fewer_tables_than_the_old_one_did(
         .unwrap_err()
         .to_string();
     assert!(
-        refused.contains("9 tables") && refused.contains("12") && refused.contains("rollback is still available"),
+        refused.contains("9 tables")
+            && refused.contains("12")
+            && refused.contains("rollback is still available"),
         "{refused}"
     );
 
@@ -1132,15 +1278,21 @@ fn finalize_refuses_when_the_new_server_holds_fewer_tables_than_the_old_one_did(
 
     // A table count that can't be read blocks the delete.
     let broken = |_: &Path| -> Result<usize> { Err(MigrateError::Other("lost connection".into())) };
-    let refused = probe_new_server(root, "10.11.19", Some(12), &live(&up, &broken, true)).unwrap_err();
-    assert!(refused.to_string().contains("couldn't be counted"), "{refused}");
+    let refused =
+        probe_new_server(root, "10.11.19", Some(12), &live(&up, &broken, true)).unwrap_err();
+    assert!(
+        refused.to_string().contains("couldn't be counted"),
+        "{refused}"
+    );
 }
 
 #[test]
 fn finalize_names_a_refused_root_password() {
     let root = Path::new(r"C:\no-such-xampp");
     let denied = |_: &Path| -> Result<String> {
-        Err(MigrateError::Other("ERROR 1045 (28000): Access denied for user 'root'".into()))
+        Err(MigrateError::Other(
+            "ERROR 1045 (28000): Access denied for user 'root'".into(),
+        ))
     };
     let tables = |_: &Path| -> Result<usize> { Ok(1) };
     let refused = probe_new_server(root, "10.11.19", Some(1), &live(&denied, &tables, true))

@@ -482,8 +482,8 @@ fn lock_open_error(root: &Path, error: io::Error) -> io::Error {
         return io::Error::new(
             io::ErrorKind::PermissionDenied,
             format!(
-                "{} is in use by XAMPP Toolbox running as administrator (another window or a command prompt); \
-                 wait for it to finish or close it, or run this as administrator too",
+                "{} is in use by XAMPP Toolbox running as administrator (another window or a command prompt), or another Windows account holds this lock; \
+                 wait for it to finish, close it, or sign the other account out before retrying",
                 root.display()
             ),
         );
@@ -512,9 +512,51 @@ pub fn operation_lock(root: &Path) -> io::Result<OperationGuard> {
             .collect();
         // SAFETY: name is terminated and remains valid for the call. The
         // handle is owned here and closed either on failure or guard drop.
-        let handle = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
+        let sid = current_user_sid()?;
+        let sddl: Vec<u16> = format!("O:{sid}D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;{sid})")
+            .encode_utf16()
+            .chain([0])
+            .collect();
+        use windows_sys::Win32::Foundation::{GetLastError, LocalFree, ERROR_ALREADY_EXISTS};
+        use windows_sys::Win32::Security::Authorization::{
+            ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+        };
+        use windows_sys::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
+        let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+        if unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                sddl.as_ptr(),
+                SDDL_REVISION_1,
+                &mut descriptor,
+                std::ptr::null_mut(),
+            )
+        } == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        let attributes = SECURITY_ATTRIBUTES {
+            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: descriptor,
+            bInheritHandle: 0,
+        };
+        let handle = unsafe { CreateMutexW(&attributes, 0, name.as_ptr()) };
+        let error = unsafe { GetLastError() };
+        unsafe {
+            LocalFree(descriptor);
+        }
         if handle.is_null() {
-            return Err(lock_open_error(root, io::Error::last_os_error()));
+            return Err(lock_open_error(
+                root,
+                io::Error::from_raw_os_error(error as i32),
+            ));
+        }
+        if error == ERROR_ALREADY_EXISTS {
+            if let Err(error) = check_mutex_owner(handle, &sid) {
+                unsafe {
+                    CloseHandle(handle);
+                }
+                return Err(error);
+            }
         }
         let status = unsafe { WaitForSingleObject(handle, 0) };
         if status != WAIT_OBJECT_0 && status != WAIT_ABANDONED {
@@ -551,6 +593,93 @@ pub fn operation_lock(root: &Path) -> io::Result<OperationGuard> {
             .insert(key.clone(), std::rc::Rc::downgrade(&lock));
     });
     Ok(OperationGuard { key, _lock: lock })
+}
+
+#[cfg(windows)]
+fn current_user_sid() -> io::Result<String> {
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, HANDLE},
+        Security::{GetTokenInformation, TokenUser, TOKEN_QUERY, TOKEN_USER},
+        System::Threading::{GetCurrentProcess, OpenProcessToken},
+    };
+    unsafe {
+        let mut token: HANDLE = std::ptr::null_mut();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let mut needed = 0;
+        GetTokenInformation(token, TokenUser, std::ptr::null_mut(), 0, &mut needed);
+        let mut buf = vec![0u64; (needed as usize).div_ceil(8).max(1)];
+        let ok = GetTokenInformation(
+            token,
+            TokenUser,
+            buf.as_mut_ptr().cast(),
+            (buf.len() * 8) as u32,
+            &mut needed,
+        );
+        let error = io::Error::last_os_error();
+        CloseHandle(token);
+        if ok == 0 {
+            return Err(error);
+        }
+        sid_text((*(buf.as_ptr() as *const TOKEN_USER)).User.Sid)
+    }
+}
+
+#[cfg(windows)]
+unsafe fn sid_text(sid: windows_sys::Win32::Security::PSID) -> io::Result<String> {
+    use windows_sys::Win32::{
+        Foundation::LocalFree, Security::Authorization::ConvertSidToStringSidW,
+    };
+    let mut text = std::ptr::null_mut();
+    if ConvertSidToStringSidW(sid, &mut text) == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let len = (0..).take_while(|i| *text.add(*i) != 0).count();
+    let result = String::from_utf16_lossy(std::slice::from_raw_parts(text, len));
+    LocalFree(text.cast());
+    Ok(result)
+}
+
+#[cfg(windows)]
+fn check_mutex_owner(
+    handle: windows_sys::Win32::Foundation::HANDLE,
+    current_sid: &str,
+) -> io::Result<()> {
+    use windows_sys::Win32::{
+        Foundation::LocalFree,
+        Security::{
+            Authorization::{GetSecurityInfo, SE_KERNEL_OBJECT},
+            OWNER_SECURITY_INFORMATION,
+        },
+    };
+    unsafe {
+        let mut owner = std::ptr::null_mut();
+        let mut descriptor = std::ptr::null_mut();
+        let code = GetSecurityInfo(
+            handle,
+            SE_KERNEL_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            &mut owner,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut descriptor,
+        );
+        if code != 0 {
+            return Err(io::Error::from_raw_os_error(code as i32));
+        }
+        let sid = sid_text(owner);
+        LocalFree(descriptor);
+        let sid = sid?;
+        if sid != current_sid && sid != "S-1-5-18" && sid != "S-1-5-32-544" {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "another Windows account holds this lock; sign that account out and retry recovery",
+            ));
+        }
+    }
+    Ok(())
 }
 
 impl Drop for OperationGuard {
@@ -660,7 +789,11 @@ pub(crate) mod tests {
     pub(crate) fn assert_private(path: &Path) {
         let sddl = dacl_sddl(path);
         for broad in [";;;AU)", ";;;BU)", ";;;WD)", ";;;IU)"] {
-            assert!(!sddl.contains(broad), "{broad} in {sddl} ({})", path.display());
+            assert!(
+                !sddl.contains(broad),
+                "{broad} in {sddl} ({})",
+                path.display()
+            );
         }
         assert!(sddl.contains(";;;SY)") && sddl.contains(";;;BA)"), "{sddl}");
     }
@@ -679,7 +812,10 @@ pub(crate) mod tests {
         std::fs::write(dir.join("sql/early.sql"), b"before").unwrap();
         restrict_dir_to_owner_and_admins(&dir).unwrap();
         let sddl = dacl_sddl(&dir);
-        assert!(sddl.starts_with("D:P"), "inheritance from the drive removed: {sddl}");
+        assert!(
+            sddl.starts_with("D:P"),
+            "inheritance from the drive removed: {sddl}"
+        );
         assert_eq!(sddl.matches("(A;OICI;FA;;;").count(), 3, "{sddl}");
         std::fs::create_dir_all(dir.join("files/deep")).unwrap();
         std::fs::write(dir.join("files/deep/later.key"), b"after").unwrap();
@@ -747,6 +883,21 @@ pub(crate) mod tests {
             "no temp file left behind"
         );
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn operation_mutex_has_an_explicit_owner_and_rejects_foreign_owners() {
+        let root = std::env::temp_dir().join(format!("xt-mutex-{:016x}", rand::random::<u64>()));
+        let guard = operation_lock(&root).unwrap();
+        check_mutex_owner(guard._lock.handle, &current_user_sid().unwrap()).unwrap();
+        let error = check_mutex_owner(guard._lock.handle, "S-1-0-0")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("another Windows account holds this lock"),
+            "{error}"
+        );
     }
 
     #[test]

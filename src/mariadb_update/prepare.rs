@@ -106,6 +106,8 @@ pub struct PreparedMarker {
     pub inventory_file: PathBuf,
     pub ini_changes: Vec<IniChange>,
     pub carried_over: Vec<String>,
+    #[serde(default)]
+    pub carried_source_hashes: Option<std::collections::BTreeMap<PathBuf, String>>,
     pub rehearsal: Rehearsal,
     /// Estimated database downtime for the switch, from the rehearsal.
     pub estimated_downtime_seconds: u64,
@@ -185,9 +187,9 @@ pub fn prepare(options: &PrepareOptions) -> Result<PreparedMarker> {
     }
     recover_rehearsal(&root, &work, &to.to_string())?;
     let production_port = check.port.unwrap_or(3306);
-    let rehearsal_port = options.rehearsal_port.unwrap_or_else(|| {
-        choose_rehearsal_port(production_port, &crate::ports::is_port_free)
-    });
+    let rehearsal_port = options
+        .rehearsal_port
+        .unwrap_or_else(|| choose_rehearsal_port(production_port, &crate::ports::is_port_free));
     let resolved = PrepareOptions {
         rehearsal_port: Some(rehearsal_port),
         ..*options
@@ -222,7 +224,7 @@ pub fn prepare(options: &PrepareOptions) -> Result<PreparedMarker> {
     progress("Building the prepared MariaDB folder");
     copy_filtered(&staged, &partial, &|rel| !is_debug_symbols(rel))?;
     let mysql = root.join("mysql");
-    let carried_over = carry_over(&mysql, &partial)?;
+    let (carried_over, carried_source_hashes) = carry_over(&mysql, &partial)?;
     let source_ini = mysql.join("bin").join("my.ini");
     let source_text = std::fs::read_to_string(&source_ini)?;
     let source_my_ini_sha256 = crate::hash::sha256_file(&source_ini)?;
@@ -326,6 +328,7 @@ pub fn prepare(options: &PrepareOptions) -> Result<PreparedMarker> {
         inventory_file,
         ini_changes: prepared_ini.changes,
         carried_over,
+        carried_source_hashes: Some(carried_source_hashes),
         rehearsal,
         estimated_downtime_seconds,
         ready,
@@ -393,7 +396,10 @@ fn copy_filtered(from: &Path, to: &Path, keep: &dyn Fn(&Path) -> bool) -> Result
 /// (plan §3): never `data` (copied while stopped, at the switch), never the
 /// old build's programs or its `lib`, `share` and `include`, and never over a
 /// file from the release. Returns the top-level items copied.
-fn carry_over(mysql: &Path, prepared: &Path) -> Result<Vec<String>> {
+fn carry_over(
+    mysql: &Path,
+    prepared: &Path,
+) -> Result<(Vec<String>, std::collections::BTreeMap<PathBuf, String>)> {
     let release_items = |rel: &Path| -> bool {
         let mut parts = rel
             .components()
@@ -409,6 +415,7 @@ fn carry_over(mysql: &Path, prepared: &Path) -> Result<Vec<String>> {
             })
     };
     let mut carried = BTreeSet::new();
+    let mut hashes = std::collections::BTreeMap::new();
     for entry in walkdir::WalkDir::new(mysql).min_depth(1) {
         crate::jobs::check_cancelled()?;
         let entry = entry.map_err(|e| MigrateError::Other(e.to_string()))?;
@@ -433,6 +440,7 @@ fn carry_over(mysql: &Path, prepared: &Path) -> Result<Vec<String>> {
             std::fs::create_dir_all(parent)?;
         }
         std::fs::copy(entry.path(), &target)?;
+        hashes.insert(rel.to_owned(), crate::hash::sha256_file(&target)?);
         if let Some(top) = rel.components().next() {
             let top = top.as_os_str().to_string_lossy().into_owned();
             if !top.eq_ignore_ascii_case("bin")
@@ -450,7 +458,7 @@ fn carry_over(mysql: &Path, prepared: &Path) -> Result<Vec<String>> {
             }
         }
     }
-    Ok(carried.into_iter().collect())
+    Ok((carried.into_iter().collect(), hashes))
 }
 
 /// A server this module starts on the rehearsal copy and stops again.
@@ -769,10 +777,15 @@ fn run_with_timeout_bytes(command: &mut Command, limit: Duration) -> Result<Vec<
 }
 
 fn outcome(status: std::process::ExitStatus, stdout: &[u8], stderr: &[u8]) -> Result<String> {
-    outcome_bytes(status, stdout.to_vec(), stderr).map(|out| String::from_utf8_lossy(&out).into_owned())
+    outcome_bytes(status, stdout.to_vec(), stderr)
+        .map(|out| String::from_utf8_lossy(&out).into_owned())
 }
 
-fn outcome_bytes(status: std::process::ExitStatus, stdout: Vec<u8>, stderr: &[u8]) -> Result<Vec<u8>> {
+fn outcome_bytes(
+    status: std::process::ExitStatus,
+    stdout: Vec<u8>,
+    stderr: &[u8],
+) -> Result<Vec<u8>> {
     if status.success() {
         Ok(stdout)
     } else {
@@ -2079,7 +2092,7 @@ mod tests {
             std::fs::create_dir_all(new.join(path).parent().unwrap()).unwrap();
             std::fs::write(new.join(path), "new").unwrap();
         }
-        let carried = carry_over(&old, &new).unwrap();
+        let (carried, _) = carry_over(&old, &new).unwrap();
         assert_eq!(
             carried,
             ["backup\\", "data-staging-backup\\", "resetroot.bat"]

@@ -1,5 +1,33 @@
 # Pick-up notes
 
+## Pass 19 remediation (2.0.19)
+
+[Pass 19](docs/PRODUCTION-READINESS-AUDIT-2026-11-21-pass19.md#remediation-status-2019)
+is the current audit. H1, M1–M6 and L1–L5 are fixed in source; all manifests
+and lockfiles are **2.0.19** (2.0.18 is deliberately skipped at the owner's request).
+Older build notes below describe previous artifacts, not the current source.
+
+The full test gate must pass before the release build. Build only with
+`scripts\build-gui-release.ps1`, without skipping tests, using the repo's `target`.
+Verification logs are in sibling `xampp-migrate-scratch/pass19-*` files.
+CI push/PR triggers are restored as part of L6 release preparation.
+
+Pre-build verification passed: **1,115 Rust tests, zero failures, 20 opt-in
+tests skipped**, clippy with warnings denied, UI typecheck/build, current
+notices, npm/cargo audits (zero vulnerabilities), packaging regressions and
+all UI smoke checks. The new disposable Apache integration test was also run
+explicitly and passed, including nested `.htaccess` grants, case-insensitive
+Windows URL routes and preservation of project denials. Logs:
+`pass19-final-gate.log` and `pass19-apache-final.log` in the sibling scratch folder.
+The five verified 2.0.17 artifacts and their hash record are preserved in
+`xampp-migrate-scratch/release-2.0.17-preserved` (sibling folder).
+
+VM qualification remains the owner's task. Include all pass 19 checks, plus
+project `.htaccess` grants in nested folders and the bare `/shop` htdocs route,
+PHP custom session/log output paths, a crash/reboot before MariaDB's first start,
+and changed carried MariaDB certificate/script files between Prepare and Switch.
+Use the 2.0.19 MSI once its verified build is recorded here. Never change `D:\xampp`.
+
 Short on purpose. The full log up to 2026-11-20 is in [docs/archive/NEXT-SESSION-HISTORY-2026-11-20.md](docs/archive/NEXT-SESSION-HISTORY-2026-11-20.md). Current documents are listed in [docs/README.md](docs/README.md).
 
 ## Pass 17 and 18 built (2.0.17)

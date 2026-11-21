@@ -448,7 +448,10 @@ fn execute(
             if auto_rollback
                 || matches!(
                     journal.step,
-                    Step::Copying | Step::IncomingReady | Step::OldMovePending
+                    Step::Copying
+                        | Step::IncomingReady
+                        | Step::OldMovePending
+                        | Step::OldMovedAside
                 )
             {
                 match crate::jobs::uncancellable(|| restore(&mut journal, work)) {

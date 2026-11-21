@@ -358,6 +358,12 @@ pub(crate) fn prune_snapshots(work: &Path) -> Result<()> {
     let mut left = Vec::new();
     for entry in entries {
         let path = entry?.path();
+        if !path
+            .file_name()
+            .is_some_and(|n| n.to_string_lossy().starts_with("local-config-"))
+        {
+            continue;
+        }
         if keep
             .as_ref()
             .is_some_and(|k| crate::safety_io::normalized(&path).is_ok_and(|p| &p == k))
@@ -461,6 +467,26 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.base);
         }
+    }
+
+    #[test]
+    fn pruning_local_config_preserves_extension_repair_copies() {
+        let f = Fixture::new();
+        let saved = f
+            .work
+            .join("production-snapshots/php-extensions-pending/php.ini");
+        std::fs::create_dir_all(saved.parent().unwrap()).unwrap();
+        std::fs::write(&saved, "original configuration").unwrap();
+        std::fs::create_dir_all(f.work.join("production-snapshots/local-config-old")).unwrap();
+        prune_snapshots(&f.work).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(saved).unwrap(),
+            "original configuration"
+        );
+        assert!(!f
+            .work
+            .join("production-snapshots/local-config-old")
+            .exists());
     }
 
     #[test]

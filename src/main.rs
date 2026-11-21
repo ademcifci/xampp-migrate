@@ -1682,7 +1682,11 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                 if !approve {
                     anyhow::bail!("rolling back loses everything written since the switch; re-run with --approve");
                 }
-                let root = xampp_toolbox::mariadb_update::resolve_root(cli.xampp_root.as_deref())?;
+                let root = xampp_toolbox::component_swap::recovery_root(
+                    cli.xampp_root.as_deref(),
+                    &work_root,
+                    xampp_toolbox::component_swap::Component::MariaDb,
+                )?;
                 xampp_toolbox::component_swap::confirm_typed_root(&confirm_root, &root)?;
                 let password = std::env::var("XAMPP_TOOLBOX_DB_PASSWORD").ok();
                 let report = xampp_toolbox::mariadb_update::switch::rollback(
@@ -2327,7 +2331,11 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                 if !approve {
                     anyhow::bail!("rolling back changes the install; re-run with --approve");
                 }
-                let root = xampp_toolbox::mariadb_update::resolve_root(cli.xampp_root.as_deref())?;
+                let root = xampp_toolbox::component_swap::recovery_root(
+                    cli.xampp_root.as_deref(),
+                    &work_root,
+                    xampp_toolbox::component_swap::Component::Php,
+                )?;
                 xampp_toolbox::component_swap::confirm_typed_root(&confirm_root, &root)?;
                 let journal = xampp_toolbox::php_update::switch::rollback(
                     Some(&root),

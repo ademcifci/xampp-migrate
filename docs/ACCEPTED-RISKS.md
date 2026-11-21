@@ -22,6 +22,10 @@ Audits and reviews must **not** report anything listed here as a finding. They m
 
 ## AR-3. CI runs only by hand
 
+**Closed in 2.0.19 release preparation:** `push` (main/master) and
+`pull_request` triggers are restored alongside `workflow_dispatch`, as requested
+by pass 19 L6. The historical deferral and its re-open condition follow.
+
 - **Decided:** 2026-11-20 by the owner. Status: deferred.
 - **What it is:** `.github/workflows/ci.yml` has only the manual `workflow_dispatch` trigger. Tests run locally through `scripts\check.ps1`.
 - **Re-open when:** a public release is tagged or outside changes are accepted. Restore the `push` and `pull_request` triggers then.

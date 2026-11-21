@@ -574,6 +574,7 @@ const BUILD_DIRS: &[&str] = &["ext", "lib", "dev"];
 pub(crate) fn capture_carry_over_source(
     php: &Path,
 ) -> Result<std::collections::BTreeMap<PathBuf, (u64, String)>> {
+    let runtime = runtime_paths(php)?;
     let mut files = std::collections::BTreeMap::new();
     let walk = walkdir::WalkDir::new(php)
         .min_depth(1)
@@ -615,6 +616,16 @@ pub(crate) fn capture_carry_over_source(
             .strip_prefix(php)
             .map_err(|e| MigrateError::Other(e.to_string()))?
             .to_owned();
+        if runtime.iter().any(|p| {
+            let path = path
+                .to_string_lossy()
+                .replace('\\', "/")
+                .to_ascii_lowercase();
+            let p = p.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
+            path == p || path.starts_with(&format!("{p}/"))
+        }) {
+            continue;
+        }
         files.insert(
             path,
             (
@@ -627,6 +638,128 @@ pub(crate) fn capture_carry_over_source(
         );
     }
     Ok(files)
+}
+
+/// Runtime files are refreshed after Apache stops, rather than frozen at Prepare.
+fn runtime_paths(php: &Path) -> Result<Vec<PathBuf>> {
+    let mut paths = vec![PathBuf::from("logs")];
+    let ini = match std::fs::read_to_string(php.join("php.ini")) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(paths),
+        Err(e) => return Err(e.into()),
+    };
+    let forms = dir_reference_forms(php);
+    for line in ini
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.starts_with([';', '#']))
+    {
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let key = key.trim().to_ascii_lowercase();
+        if ![
+            "error_log",
+            "session.save_path",
+            "upload_tmp_dir",
+            "sys_temp_dir",
+            "xdebug.log",
+            "xdebug.output_dir",
+            "mail.log",
+            "opcache.file_cache",
+            "soap.wsdl_cache_dir",
+        ]
+        .contains(&key.as_str())
+        {
+            continue;
+        }
+        let value = value.trim();
+        let value = if let Some(quote) = value.chars().next().filter(|c| matches!(c, '\'' | '"')) {
+            value[1..].split(quote).next().unwrap_or_default()
+        } else {
+            value.split(';').next().unwrap_or_default().trim()
+        };
+        // PHP supports "N;MODE;path" for session storage.
+        let value = if key == "session.save_path" {
+            value.rsplit(';').next().unwrap_or(value)
+        } else {
+            value
+        };
+        let value = value.replace('\\', "/");
+        let Some(relative) = forms.iter().find_map(|form| {
+            let form = form.replace('\\', "/");
+            value
+                .get(..form.len())
+                .filter(|prefix| prefix.eq_ignore_ascii_case(&form))
+                .and_then(|_| value.get(form.len()..))
+                .and_then(|rest| rest.strip_prefix('/'))
+        }) else {
+            continue;
+        };
+        let rel = PathBuf::from(relative);
+        if rel.as_os_str().is_empty()
+            || !rel
+                .components()
+                .all(|c| matches!(c, std::path::Component::Normal(_)))
+            || relative
+                .split('/')
+                .next()
+                .is_some_and(|top| BUILD_DIRS.contains(&top.to_ascii_lowercase().as_str()))
+            || relative.eq_ignore_ascii_case("php.ini")
+            || [".exe", ".dll", ".lib"]
+                .iter()
+                .any(|ext| relative.to_ascii_lowercase().ends_with(ext))
+        {
+            return Err(MigrateError::GateBlocked(format!("{key} points at PHP program/configuration files; move its runtime output before preparing PHP")));
+        }
+        paths.push(rel);
+    }
+    paths.sort();
+    paths.dedup();
+    Ok(paths)
+}
+
+pub(crate) fn refresh_runtime_files(php: &Path, incoming: &Path) -> Result<()> {
+    let paths = runtime_paths(php)?;
+    for rel in paths {
+        let from = php.join(&rel);
+        let to = incoming.join(&rel);
+        // Validate every source and destination ancestor before deletion or copying.
+        for base in [php, incoming] {
+            let mut path = base.to_path_buf();
+            for part in rel.components() {
+                path.push(part);
+                if std::fs::symlink_metadata(&path).is_ok_and(|m| {
+                    #[cfg(windows)]
+                    {
+                        use std::os::windows::fs::MetadataExt;
+                        m.file_attributes() & 0x400 != 0
+                    }
+                    #[cfg(not(windows))]
+                    {
+                        m.file_type().is_symlink()
+                    }
+                }) {
+                    return Err(MigrateError::GateBlocked(format!(
+                        "runtime path contains a link: {}",
+                        path.display()
+                    )));
+                }
+            }
+        }
+        if to.is_dir() {
+            std::fs::remove_dir_all(&to)?;
+        } else if to.exists() {
+            std::fs::remove_file(&to)?;
+        }
+        if from.exists() {
+            if let Some(parent) = to.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            copy_tree(&from, &to)?;
+        }
+    }
+    Ok(())
 }
 
 /// Copies files under `from` that don't exist under `to`. Returns how many.
@@ -1987,6 +2120,51 @@ mod tests {
         assert_eq!(files, ["php_curl.dll", "php_openssl.dll", "php_xdebug.dll"]);
         assert_eq!(extension_file_name("opcache"), "php_opcache.dll");
         assert_eq!(extension_file_name("php_ftp"), "php_ftp.dll");
+    }
+
+    #[test]
+    fn runtime_logs_and_sessions_are_refreshed_after_stop_without_freezing_packages() {
+        let base = std::env::temp_dir().join(format!("xt-runtime-{:016x}", rand::random::<u64>()));
+        let php = base.join("php");
+        let incoming = base.join("incoming");
+        for dir in [
+            php.join("logs"),
+            php.join("runtime/sessions"),
+            php.join("pear"),
+            incoming.join("logs"),
+        ] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::write(php.join("php.ini"), format!("error_log=\"{}/runtime/errors.log\"\nsession.save_path=\"2;0600;{}/runtime/sessions\"\n", php.display(), php.display())).unwrap();
+        std::fs::write(php.join("pear/Mail.php"), "package").unwrap();
+        std::fs::write(php.join("logs/php_error_log"), "before").unwrap();
+        std::fs::write(incoming.join("logs/stale.log"), "stale").unwrap();
+        let recorded = capture_carry_over_source(&php).unwrap();
+        std::fs::write(
+            php.join("logs/php_error_log"),
+            "warning from baseline probe",
+        )
+        .unwrap();
+        std::fs::write(php.join("runtime/errors.log"), "custom error").unwrap();
+        std::fs::write(php.join("runtime/sessions/sess_1"), "latest session").unwrap();
+        assert_eq!(recorded, capture_carry_over_source(&php).unwrap());
+        refresh_runtime_files(&php, &incoming).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(incoming.join("logs/php_error_log")).unwrap(),
+            "warning from baseline probe"
+        );
+        assert_eq!(
+            std::fs::read_to_string(incoming.join("runtime/errors.log")).unwrap(),
+            "custom error"
+        );
+        assert_eq!(
+            std::fs::read_to_string(incoming.join("runtime/sessions/sess_1")).unwrap(),
+            "latest session"
+        );
+        assert!(!incoming.join("logs/stale.log").exists());
+        std::fs::write(php.join("pear/Mail.php"), "changed package").unwrap();
+        assert_ne!(recorded, capture_carry_over_source(&php).unwrap());
+        std::fs::remove_dir_all(base).unwrap();
     }
 
     #[test]

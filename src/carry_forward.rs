@@ -198,14 +198,22 @@ fn parse_apache(
             continue;
         }
         let head = normalize(&logical.split_whitespace().collect::<Vec<_>>().join(" "));
-        let raw = || lines[start..=end].iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let raw = || {
+            lines[start..=end]
+                .iter()
+                .map(|s| s.to_string())
+                .collect::<Vec<_>>()
+        };
         if logical.starts_with("</") {
             let frame = stack
                 .pop()
                 .ok_or_else(|| format!("line {}: a closing tag with no opening one", start + 1))?;
             let node = Node {
                 head: frame.head,
-                raw: lines[frame.start..=end].iter().map(|s| s.to_string()).collect(),
+                raw: lines[frame.start..=end]
+                    .iter()
+                    .map(|s| s.to_string())
+                    .collect(),
                 start: frame.start,
                 end,
                 children: Some(frame.children),
@@ -235,7 +243,10 @@ fn parse_apache(
         }
     }
     if let Some(open) = stack.last() {
-        return Err(format!("line {}: a block that is never closed", open.start + 1));
+        return Err(format!(
+            "line {}: a block that is never closed",
+            open.start + 1
+        ));
     }
     Ok(top)
 }
@@ -245,11 +256,50 @@ struct Found {
     node: Node,
 }
 
+const ACCESS_GROUP: &str = "Access control (replace complete rule set)";
+
+fn access_rule(node: &Node) -> bool {
+    let key = node
+        .head
+        .split_whitespace()
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    matches!(
+        key.as_str(),
+        "require" | "allow" | "deny" | "order" | "satisfy" | "authmerging"
+    ) || key.starts_with("<require")
+}
+
 /// What `prod` has that `new` lacks, descending into blocks both have (so a
 /// block's own `Listen`-style lines are never duplicated by carrying the
 /// whole block).
 fn diff_nodes(prod: &[Node], new: &[Node], parent: &mut Vec<String>, out: &mut Vec<Found>) {
+    let old_rules: Vec<_> = prod.iter().filter(|n| access_rule(n)).collect();
+    let new_rules: Vec<_> = new.iter().filter(|n| access_rule(n)).collect();
+    let signature = |rules: &[&Node]| {
+        rules
+            .iter()
+            .flat_map(|n| n.raw.iter())
+            .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
+            .collect::<Vec<_>>()
+    };
+    if signature(&old_rules) != signature(&new_rules) {
+        out.push(Found {
+            parent: parent.clone(),
+            node: Node {
+                head: ACCESS_GROUP.into(),
+                raw: old_rules.iter().flat_map(|n| n.raw.clone()).collect(),
+                start: 0,
+                end: 0,
+                children: None,
+            },
+        });
+    }
     for p in prod {
+        if access_rule(p) {
+            continue;
+        }
         match &p.children {
             None => {
                 if !new.iter().any(|n| n.children.is_none() && n.head == p.head) {
@@ -259,7 +309,10 @@ fn diff_nodes(prod: &[Node], new: &[Node], parent: &mut Vec<String>, out: &mut V
                     });
                 }
             }
-            Some(kids) => match new.iter().find(|n| n.children.is_some() && n.head == p.head) {
+            Some(kids) => match new
+                .iter()
+                .find(|n| n.children.is_some() && n.head == p.head)
+            {
                 Some(twin) => {
                     parent.push(p.head.clone());
                     diff_nodes(kids, twin.children.as_deref().unwrap_or(&[]), parent, out);
@@ -312,7 +365,11 @@ fn insert_lines(text: &str, at: usize, new_lines: &[String]) -> String {
     for (offset, line) in new_lines.iter().enumerate() {
         lines.insert(at + offset, line.clone());
     }
-    join_lines(&lines, eol, ends || !text.ends_with('\n') && text.is_empty())
+    join_lines(
+        &lines,
+        eol,
+        ends || !text.ends_with('\n') && text.is_empty(),
+    )
 }
 
 /// The production directive's lines as the promoted install needs them: its
@@ -349,6 +406,23 @@ fn apply_apache(
     };
     let raw = for_production(&found.node.raw, production);
 
+    if found.node.head == ACCESS_GROUP {
+        let mut lines: Vec<String> = preview_text.lines().map(str::to_string).collect();
+        for rule in scope.iter().filter(|n| access_rule(n)) {
+            for line in lines.iter_mut().take(rule.end + 1).skip(rule.start) {
+                *line = format!("# replaced access rule: {line}");
+            }
+        }
+        let text = join_lines(&lines, eol_of(preview_text), preview_text.ends_with('\n'));
+        let mut block = vec![CARRIED_NOTE.to_string()];
+        block.extend(raw);
+        return Ok(insert_lines(
+            &text,
+            parent.map_or(lines.len(), |p| p.end),
+            &block,
+        ));
+    }
+
     // A single directive the new file has commented out: switch it on where
     // it is, rather than adding a second copy.
     if found.node.children.is_none() && raw.len() == 1 {
@@ -364,7 +438,8 @@ fn apply_apache(
             };
             let rest = rest.trim_start_matches('#').trim();
             if !rest.is_empty()
-                && normalize(&rest.split_whitespace().collect::<Vec<_>>().join(" ")) == found.node.head
+                && normalize(&rest.split_whitespace().collect::<Vec<_>>().join(" "))
+                    == found.node.head
             {
                 let eol = eol_of(preview_text);
                 let ends = preview_text.ends_with('\n');
@@ -380,11 +455,17 @@ fn apply_apache(
     block.extend(raw);
     // LoadModule lines go with the other LoadModule lines.
     let after_modules = (found.node.children.is_none()
-        && found.node.head.to_ascii_lowercase().starts_with("loadmodule "))
+        && found
+            .node
+            .head
+            .to_ascii_lowercase()
+            .starts_with("loadmodule "))
     .then(|| {
         scope
             .iter()
-            .filter(|n| n.children.is_none() && n.head.to_ascii_lowercase().starts_with("loadmodule "))
+            .filter(|n| {
+                n.children.is_none() && n.head.to_ascii_lowercase().starts_with("loadmodule ")
+            })
             .map(|n| n.end + 1)
             .max()
     })
@@ -455,6 +536,8 @@ fn same_value(key: &str, a: &str, b: &str) -> bool {
 /// know stops it starting, so anything not listed has to be added by hand
 /// (and tested) after the upgrade.
 const SAFE_MY_INI_OPTIONS: &[&str] = &[
+    "bind_address",
+    "skip_networking",
     "character_set_server",
     "collation_server",
     "default_character_set",
@@ -510,10 +593,16 @@ fn ini_candidates(
     for p in &prod {
         let same_key = |e: &&IniEntry| e.section == p.section && e.key == p.key;
         let new_values: Vec<&IniEntry> = new.iter().filter(same_key).collect();
-        if new_values.iter().any(|n| same_value(&p.key, &n.value, &p.value)) {
+        if new_values
+            .iter()
+            .any(|n| same_value(&p.key, &n.value, &p.value))
+        {
             continue;
         }
-        let prod_count = prod.iter().filter(|e| e.section == p.section && e.key == p.key).count();
+        let prod_count = prod
+            .iter()
+            .filter(|e| e.section == p.section && e.key == p.key)
+            .count();
         let multi = is_extension_key(&p.key) || prod_count > 1 || new_values.len() > 1;
         let shown = format!("[{}] {} = {}", p.section, p.key, p.value);
         if !seen.insert(shown.clone()) {
@@ -591,7 +680,14 @@ fn ini_candidates(
 }
 
 /// `key = value` merged into `text`'s `[section]`.
-fn set_ini_value(text: &str, section: &str, key: &str, raw: &str, multi: bool, value: &str) -> String {
+fn set_ini_value(
+    text: &str,
+    section: &str,
+    key: &str,
+    raw: &str,
+    multi: bool,
+    value: &str,
+) -> String {
     let eol = eol_of(text);
     let ends = text.ends_with('\n');
     let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
@@ -631,7 +727,11 @@ fn set_ini_value(text: &str, section: &str, key: &str, raw: &str, multi: bool, v
             None => (false, t),
         };
         let (k, v) = t.split_once('=')?;
-        Some((commented, ini_key(k), v.trim().trim_matches('"').to_string()))
+        Some((
+            commented,
+            ini_key(k),
+            v.trim().trim_matches('"').to_string(),
+        ))
     };
     let mut last_active_same_key: Option<usize> = None;
     let mut commented_same: Option<usize> = None;
@@ -729,7 +829,13 @@ fn content_candidate(path: &str, replace: bool) -> Planned {
     let is_dir = path.ends_with('/');
     let lower = path.to_ascii_lowercase();
     // A binary from the old PHP or Apache belongs to that version.
-    let why_not = (lower.starts_with("php/ext/") || lower.starts_with("apache/modules/")).then(|| {
+    let program = ["php/", "perl/", "apache/", "mysql/"]
+        .iter()
+        .any(|p| lower.starts_with(p));
+    let binary = [".dll", ".exe", ".so", ".lib", ".pdb"]
+        .iter()
+        .any(|ext| lower.ends_with(ext));
+    let why_not = (lower.starts_with("php/ext/") || lower.starts_with("apache/modules/") || (program && binary)).then(|| {
         "this is a program file of the old version and won't work with the new one; get the build that matches the new version".to_string()
     });
     let title = if replace {
@@ -742,7 +848,11 @@ fn content_candidate(path: &str, replace: bool) -> Planned {
     Planned {
         candidate: Candidate {
             id: format!("{}|{path}", if replace { "replace" } else { "content" }),
-            kind: if replace { Kind::ReplacedFile } else { Kind::Content },
+            kind: if replace {
+                Kind::ReplacedFile
+            } else {
+                Kind::Content
+            },
             file: path.trim_end_matches('/').to_string(),
             title,
             detail: if replace && is_certificate_or_key(&lower) {
@@ -765,9 +875,9 @@ fn content_candidate(path: &str, replace: bool) -> Planned {
 
 /// A certificate or private key (by extension), lower-cased path.
 fn is_certificate_or_key(lower: &str) -> bool {
-    lower
-        .rsplit_once('.')
-        .is_some_and(|(_, ext)| matches!(ext, "crt" | "key" | "pem" | "cer" | "der" | "p12" | "pfx"))
+    lower.rsplit_once('.').is_some_and(|(_, ext)| {
+        matches!(ext, "crt" | "key" | "pem" | "cer" | "der" | "p12" | "pfx")
+    })
 }
 
 fn copy_tree(src: &Path, dst: &Path, replace: bool) -> Result<()> {
@@ -789,7 +899,10 @@ fn copy_tree(src: &Path, dst: &Path, replace: bool) -> Result<()> {
             std::fs::create_dir_all(parent)?;
         }
         // A private key keeps its restricted permissions in the preview too.
-        if from.extension().is_some_and(|e| e.eq_ignore_ascii_case("key")) {
+        if from
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("key"))
+        {
             crate::safety_io::atomic_write_private(to, &std::fs::read(from)?)?;
         } else {
             std::fs::copy(from, to)?;
@@ -803,7 +916,9 @@ fn copy_tree(src: &Path, dst: &Path, replace: bool) -> Result<()> {
     for entry in walkdir::WalkDir::new(src).min_depth(1).follow_links(false) {
         crate::jobs::check_cancelled()?;
         let entry = entry.map_err(|e| MigrateError::Other(e.to_string()))?;
-        let meta = entry.metadata().map_err(|e| MigrateError::Other(e.to_string()))?;
+        let meta = entry
+            .metadata()
+            .map_err(|e| MigrateError::Other(e.to_string()))?;
         if is_link(&meta) {
             return Err(MigrateError::GateBlocked(format!(
                 "{} is a link, which isn't copied",
@@ -899,7 +1014,9 @@ fn path_needs(
         };
         let wildcard = value.contains(['*', '?']);
         let target = if wildcard {
-            Path::new(value).parent().map(|p| p.to_string_lossy().into_owned())
+            Path::new(value)
+                .parent()
+                .map(|p| p.to_string_lossy().into_owned())
         } else {
             Some(value.clone())
         };
@@ -921,7 +1038,10 @@ fn path_needs(
         let covering = content_ids.iter().find(|id| {
             id.strip_prefix("content|").is_some_and(|p| {
                 rel.eq_ignore_ascii_case(p.trim_end_matches('/'))
-                    || (p.ends_with('/') && rel.to_ascii_lowercase().starts_with(&p.to_ascii_lowercase()))
+                    || (p.ends_with('/')
+                        && rel
+                            .to_ascii_lowercase()
+                            .starts_with(&p.to_ascii_lowercase()))
             })
         });
         match covering {
@@ -943,7 +1063,11 @@ fn path_needs(
 /// `Listen 127.0.0.1:8080` and `ServerName localhost:8080`: what isolating
 /// the test stack writes, and what `production_config_problems` refuses.
 fn is_test_stack_value(head: &str) -> bool {
-    let head = head.split_whitespace().collect::<Vec<_>>().join(" ").to_ascii_lowercase();
+    let head = head
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_ascii_lowercase();
     head == "listen 127.0.0.1:8080" || head == "servername localhost:8080"
 }
 
@@ -977,7 +1101,9 @@ fn plan_internal(production: &Path, preview: &Path) -> Result<Vec<Planned>> {
     }
     let content_ids: Vec<String> = planned
         .iter()
-        .filter(|p| matches!(p.payload, Payload::Content { replace: false, .. }) && p.candidate.carryable)
+        .filter(|p| {
+            matches!(p.payload, Payload::Content { replace: false, .. }) && p.candidate.carryable
+        })
         .map(|p| p.candidate.id.clone())
         .collect();
 
@@ -991,14 +1117,19 @@ fn plan_internal(production: &Path, preview: &Path) -> Result<Vec<Planned>> {
         planned.extend(ini_candidates(rel, &prod, &new, preview, &normalize));
     }
 
-    for f in differences.files.iter().filter(|f| f.file.starts_with("apache/conf/")) {
+    for f in differences
+        .files
+        .iter()
+        .filter(|f| f.file.starts_with("apache/conf/"))
+    {
         let (Some(prod), Some(new)) = (
             read_text(&production.join(&f.file)),
             read_text(&preview.join(&f.file)),
         ) else {
             continue;
         };
-        let parsed = parse_apache(&prod, &normalize).and_then(|p| Ok((p, parse_apache(&new, &normalize)?)));
+        let parsed =
+            parse_apache(&prod, &normalize).and_then(|p| Ok((p, parse_apache(&new, &normalize)?)));
         let (prod_nodes, new_nodes) = match parsed {
             Ok(both) => both,
             Err(why) => {
@@ -1035,6 +1166,12 @@ fn plan_internal(production: &Path, preview: &Path) -> Result<Vec<Planned>> {
                 detail.push("...");
             }
             let mut why_not = (!problems.is_empty()).then(|| problems.join("; "));
+            if !item.parent.is_empty()
+                && item.node.head != ACCESS_GROUP
+                && access_control(&item.node)
+            {
+                why_not = Some("access-control rules must be reviewed and replaced as a complete set in the new block before starting Apache; adding them to the vendor rules can allow network access".into());
+            }
             // The isolated test stack's own address, left in a config by an
             // earlier upgrade: the promote check refuses a new install that
             // has it, so carrying it would only make the rebuild fail.
@@ -1048,7 +1185,11 @@ fn plan_internal(production: &Path, preview: &Path) -> Result<Vec<Planned>> {
             planned.push(Planned {
                 candidate: Candidate {
                     id: format!("apache|{}|{}", f.file, short_hash(&identity)),
-                    kind: if is_block { Kind::ApacheBlock } else { Kind::ApacheDirective },
+                    kind: if is_block {
+                        Kind::ApacheBlock
+                    } else {
+                        Kind::ApacheDirective
+                    },
                     file: f.file.clone(),
                     title: if is_block {
                         format!("{}: {head_shown} ({} lines)", f.file, item.node.raw.len())
@@ -1071,6 +1212,23 @@ fn plan_internal(production: &Path, preview: &Path) -> Result<Vec<Planned>> {
     planned.sort_by(|a, b| a.candidate.id.cmp(&b.candidate.id));
     planned.dedup_by(|a, b| a.candidate.id == b.candidate.id);
     Ok(planned)
+}
+
+fn access_control(node: &Node) -> bool {
+    let key = node
+        .head
+        .split_whitespace()
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    matches!(
+        key.as_str(),
+        "require" | "allow" | "deny" | "order" | "satisfy" | "authmerging"
+    ) || key.starts_with("<require")
+        || node
+            .children
+            .as_ref()
+            .is_some_and(|children| children.iter().any(access_control))
 }
 
 pub fn plan(production: &Path, preview: &Path) -> Result<Vec<Candidate>> {
@@ -1132,7 +1290,10 @@ fn apply_planned(
         Payload::Ini { .. } => 1,
         Payload::Apache { .. } => 2,
     };
-    let mut selected: Vec<&Planned> = chosen.iter().filter_map(|id| by_id.get(id.as_str()).copied()).collect();
+    let mut selected: Vec<&Planned> = chosen
+        .iter()
+        .filter_map(|id| by_id.get(id.as_str()).copied())
+        .collect();
     selected.sort_by_key(|p| (order(p), p.candidate.id.clone()));
     for p in selected {
         let skip = |report: &mut ApplyReport, reason: String| {
@@ -1165,7 +1326,13 @@ fn apply_planned(
                     e.to_string()
                 })
             })(),
-            Payload::Ini { file, section, key, raw, multi } => (|| {
+            Payload::Ini {
+                file,
+                section,
+                key,
+                raw,
+                multi,
+            } => (|| {
                 let path = preview.join(file);
                 let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
                 let raw_line = for_production(std::slice::from_ref(raw), production).remove(0);
@@ -1283,7 +1450,10 @@ fn saved_plan(work_root: &Path) -> Result<Vec<Candidate>> {
         )
     })?;
     let saved: Vec<Saved> = serde_json::from_slice(&bytes).map_err(|_| {
-        MigrateError::GateBlocked(format!("{} is damaged; build the preview again", path.display()))
+        MigrateError::GateBlocked(format!(
+            "{} is damaged; build the preview again",
+            path.display()
+        ))
     })?;
     Ok(saved
         .into_iter()
@@ -1323,7 +1493,8 @@ pub fn view(work_root: &Path, production: &Path, preview: &Path) -> Result<PlanV
     let remaining: BTreeSet<String> = current.iter().map(|c| c.id.clone()).collect();
     // A fresh candidate must not be invisible while the upgrade gate asks
     // for its decision. Rebuild first so choices refer to a saved plan.
-    let additions: Vec<Candidate> = current.into_iter()
+    let additions: Vec<Candidate> = current
+        .into_iter()
         .filter(|c| !all.iter().any(|old| old.id == c.id))
         .collect();
     let needs_rebuild = !additions.is_empty();
@@ -1339,7 +1510,9 @@ pub fn view(work_root: &Path, production: &Path, preview: &Path) -> Result<PlanV
                 (Some(Choice::Leave), true) => (State::Left, None),
                 // Carried along with something that needs it, whatever was
                 // chosen: it is in the preview, so that's what is shown.
-                (Some(Choice::Leave), false) | (Some(Choice::Carry), false) => (State::Carried, None),
+                (Some(Choice::Leave), false) | (Some(Choice::Carry), false) => {
+                    (State::Carried, None)
+                }
                 (Some(Choice::Carry), true) => (
                     State::NotApplied,
                     applied
@@ -1396,9 +1569,13 @@ pub fn stale_carried_content(work_root: &Path, production: &Path, preview: &Path
         let rel = path.trim_end_matches('/');
         let (src, dst) = (production.join(rel), preview.join(rel));
         let same = if path.ends_with('/') {
-            crate::config_diff::folder_fingerprint(&src) == crate::config_diff::folder_fingerprint(&dst)
+            crate::config_diff::folder_fingerprint(&src)
+                == crate::config_diff::folder_fingerprint(&dst)
         } else {
-            match (crate::hash::sha256_file(&src), crate::hash::sha256_file(&dst)) {
+            match (
+                crate::hash::sha256_file(&src),
+                crate::hash::sha256_file(&dst),
+            ) {
                 (Ok(a), Ok(b)) => a == b,
                 _ => false,
             }
@@ -1420,8 +1597,10 @@ pub fn apply_choices(work_root: &Path, choices: BTreeMap<String, Choice>) -> Res
     let _production = crate::safety_io::operation_lock(&initial.production_root)?;
     let _session = crate::cutover_wizard::lock::acquire_session_lock(work_root)?;
     let mut session = crate::cutover_wizard::ensure_session(work_root)?;
-    if session.created_at != initial.created_at || session.revision != initial.revision
-        || crate::safety_io::normalized(&session.work_root)? != crate::safety_io::normalized(work_root)?
+    if session.created_at != initial.created_at
+        || session.revision != initial.revision
+        || crate::safety_io::normalized(&session.work_root)?
+            != crate::safety_io::normalized(work_root)?
     {
         return Err(MigrateError::GateBlocked(
             "session changed or belongs to another work folder; reload before changing choices. Nothing was changed".into(),
@@ -1441,20 +1620,32 @@ pub fn apply_choices(work_root: &Path, choices: BTreeMap<String, Choice>) -> Res
         ));
     }
     if let Some(run) = crate::autopilot::load_run(work_root)? {
-        if run.cutover.as_ref().is_some_and(|c| !c.rehearsal && matches!(c.state,
-            crate::autopilot::CutoverState::Running | crate::autopilot::CutoverState::Interrupted
-            | crate::autopilot::CutoverState::NeedsRollback | crate::autopilot::CutoverState::SiteRegressions
-            | crate::autopilot::CutoverState::Completed))
-        {
+        if run.cutover.as_ref().is_some_and(|c| {
+            !c.rehearsal
+                && matches!(
+                    c.state,
+                    crate::autopilot::CutoverState::Running
+                        | crate::autopilot::CutoverState::Interrupted
+                        | crate::autopilot::CutoverState::NeedsRollback
+                        | crate::autopilot::CutoverState::SiteRegressions
+                        | crate::autopilot::CutoverState::Completed
+                )
+        }) {
             return Err(MigrateError::GateBlocked(
-                "the upgrade has started; recover it before changing choices. Nothing was changed".into(),
+                "the upgrade has started; recover it before changing choices. Nothing was changed"
+                    .into(),
             ));
         }
     }
     crate::install_registry::ensure_no_other_open_work(
-        &session.production_root, work_root, crate::install_registry::Scope::Upgrade,
+        &session.production_root,
+        work_root,
+        crate::install_registry::Scope::Upgrade,
     )?;
-    if !crate::cutover_wizard::step_completed(&session, crate::cutover_wizard::WizardStepId::RunGates) {
+    if !crate::cutover_wizard::step_completed(
+        &session,
+        crate::cutover_wizard::WizardStepId::RunGates,
+    ) {
         return Err(MigrateError::GateBlocked(
             "cutover pre-flight gates have not completed; run RunGates before changing choices. Nothing was changed".into(),
         ));
@@ -1481,7 +1672,9 @@ pub fn apply_choices(work_root: &Path, choices: BTreeMap<String, Choice>) -> Res
         kept.insert(id, choice);
     }
     if let Some(reason) = split_certificate_pair(&known, &kept) {
-        return Err(MigrateError::GateBlocked(format!("{reason}. Nothing was changed")));
+        return Err(MigrateError::GateBlocked(format!(
+            "{reason}. Nothing was changed"
+        )));
     }
     save_decisions(
         work_root,
@@ -1514,7 +1707,8 @@ pub fn apply_choices(work_root: &Path, choices: BTreeMap<String, Choice>) -> Res
 
 /// The replaced file a "replace|" candidate id names, lower-cased.
 fn replaced_file(id: &str) -> Option<String> {
-    id.strip_prefix("replace|").map(|p| p.replace('\\', "/").to_ascii_lowercase())
+    id.strip_prefix("replace|")
+        .map(|p| p.replace('\\', "/").to_ascii_lowercase())
 }
 
 /// A certificate and its private key (same file name, `.crt`/`.cer` and
@@ -1532,20 +1726,27 @@ fn split_certificate_pair(
         Some((stem.to_owned(), ext.to_owned()))
     };
     for cert in known {
-        let Some(cert_file) = replaced_file(&cert.id) else { continue };
-        let Some((stem, ext)) = stem_ext(&cert_file) else { continue };
+        let Some(cert_file) = replaced_file(&cert.id) else {
+            continue;
+        };
+        let Some((stem, ext)) = stem_ext(&cert_file) else {
+            continue;
+        };
         if !matches!(ext.as_str(), "crt" | "cer") {
             continue;
         }
         for key in known {
-            let Some(key_file) = replaced_file(&key.id) else { continue };
+            let Some(key_file) = replaced_file(&key.id) else {
+                continue;
+            };
             if stem_ext(&key_file) != Some((stem.clone(), "key".into())) {
                 continue;
             }
             let (c, k) = (choices.get(&cert.id), choices.get(&key.id));
             let split = matches!(
                 (c, k),
-                (Some(Choice::Carry), Some(Choice::Leave)) | (Some(Choice::Leave), Some(Choice::Carry))
+                (Some(Choice::Carry), Some(Choice::Leave))
+                    | (Some(Choice::Leave), Some(Choice::Carry))
             );
             if split {
                 return Some(format!(
@@ -1624,8 +1825,14 @@ mod tests {
         let shown = view(&work, &prod, &preview).unwrap();
         assert!(shown.needs_rebuild);
         assert_eq!(shown.unsettled, before.unsettled + 1);
-        assert!(shown.items.iter().any(|i| i.candidate.id == "content|new-project/" && i.state == State::Undecided));
-        assert_eq!(shown.unsettled, unsettled(&work, &prod, &preview).unwrap().len());
+        assert!(shown
+            .items
+            .iter()
+            .any(|i| i.candidate.id == "content|new-project/" && i.state == State::Undecided));
+        assert_eq!(
+            shown.unsettled,
+            unsettled(&work, &prod, &preview).unwrap().len()
+        );
         std::fs::remove_dir_all(base).unwrap();
     }
 
@@ -1634,7 +1841,14 @@ mod tests {
         let base = temp("choices-contention");
         let (work, prod) = (base.join("work"), base.join("prod"));
         std::fs::create_dir_all(&prod).unwrap();
-        crate::cutover_wizard::start_session(work.clone(), prod.clone(), "9.9.9".into(), base.join("old"), false).unwrap();
+        crate::cutover_wizard::start_session(
+            work.clone(),
+            prod.clone(),
+            "9.9.9".into(),
+            base.join("old"),
+            false,
+        )
+        .unwrap();
         let session_path = crate::cutover_wizard::session_path(&work);
         let before = std::fs::read(&session_path).unwrap();
         for target in [&work, &prod] {
@@ -1662,14 +1876,26 @@ mod tests {
         let base = temp("choices-recovery");
         let (work, prod) = (base.join("work"), base.join("prod"));
         std::fs::create_dir_all(&prod).unwrap();
-        crate::cutover_wizard::start_session(work.clone(), prod, "9.9.9".into(), base.join("old"), false).unwrap();
+        crate::cutover_wizard::start_session(
+            work.clone(),
+            prod,
+            "9.9.9".into(),
+            base.join("old"),
+            false,
+        )
+        .unwrap();
         for (rel, body) in [
             ("php-update-journal.json", r#"{"step":"switched"}"#),
             ("phpmyadmin-storage-repair.json", "broken recovery evidence"),
         ] {
             write(&work, rel, body, false);
-            let refused = apply_choices(&work, BTreeMap::new()).unwrap_err().to_string();
-            assert!(refused.contains("still open") || refused.contains("storage repair journal"), "{refused}");
+            let refused = apply_choices(&work, BTreeMap::new())
+                .unwrap_err()
+                .to_string();
+            assert!(
+                refused.contains("still open") || refused.contains("storage repair journal"),
+                "{refused}"
+            );
             assert!(!decisions_path(&work).exists());
             std::fs::remove_file(work.join(rel)).unwrap();
         }
@@ -1677,7 +1903,8 @@ mod tests {
     }
 
     fn temp(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("xampp-carry-{tag}-{:016x}", rand::random::<u64>()));
+        let dir =
+            std::env::temp_dir().join(format!("xampp-carry-{tag}-{:016x}", rand::random::<u64>()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }
@@ -1685,7 +1912,11 @@ mod tests {
     fn write(root: &Path, rel: &str, text: &str, crlf: bool) {
         let path = root.join(rel);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let text = if crlf { text.replace('\n', "\r\n") } else { text.to_string() };
+        let text = if crlf {
+            text.replace('\n', "\r\n")
+        } else {
+            text.to_string()
+        };
         std::fs::write(path, text).unwrap();
     }
 
@@ -1704,13 +1935,28 @@ mod tests {
         }
 
         write(&prod, "mysql/bin/my.ini", "[client]\nport=3306\ndefault-character-set=utf8mb4\n[mysqld]\nport=3306\ncharacter-set-server=utf8mb4\ncollation-server=utf8mb4_general_ci\nquery_cache_size=16M\n", crlf);
-        write(&preview, "mysql/bin/my.ini", "[client]\nport=3306\n[mysqld]\nport=3306\n[mysqldump]\nquick\n", crlf);
+        write(
+            &preview,
+            "mysql/bin/my.ini",
+            "[client]\nport=3306\n[mysqld]\nport=3306\n[mysqldump]\nquick\n",
+            crlf,
+        );
 
         write(&prod, "apache/conf/httpd.conf", "Listen 80\nLoadModule rewrite_module modules/mod_rewrite.so\nLoadModule version_module modules/mod_version.so\nInclude conf/extra/httpd-multilang-errordoc.conf\n", crlf);
         write(&preview, "apache/conf/httpd.conf", "Listen 80\nLoadModule rewrite_module modules/mod_rewrite.so\n#LoadModule version_module modules/mod_version.so\n#Include conf/extra/httpd-multilang-errordoc.conf\n", crlf);
         write(&preview, "apache/modules/mod_version.so", "so", false);
-        write(&prod, "apache/conf/extra/httpd-multilang-errordoc.conf", "# errordocs\n", false);
-        write(&preview, "apache/conf/extra/httpd-multilang-errordoc.conf", "# errordocs\n", false);
+        write(
+            &prod,
+            "apache/conf/extra/httpd-multilang-errordoc.conf",
+            "# errordocs\n",
+            false,
+        );
+        write(
+            &preview,
+            "apache/conf/extra/httpd-multilang-errordoc.conf",
+            "# errordocs\n",
+            false,
+        );
 
         let xampp_conf = |alias: bool| {
             let mut t = String::from("Alias /phpmyadmin \"{P}/phpMyAdmin/\"\n<Directory \"{P}/phpMyAdmin\">\n    AllowOverride AuthConfig\n</Directory>\n");
@@ -1719,9 +1965,24 @@ mod tests {
             }
             t.replace("{P}", &p)
         };
-        write(&prod, "apache/conf/extra/httpd-xampp.conf", &xampp_conf(true), crlf);
-        write(&preview, "apache/conf/extra/httpd-xampp.conf", &xampp_conf(false), crlf);
-        write(&prod, "htdocs/agency/crm/public_html/index.php", "<?php", false);
+        write(
+            &prod,
+            "apache/conf/extra/httpd-xampp.conf",
+            &xampp_conf(true),
+            crlf,
+        );
+        write(
+            &preview,
+            "apache/conf/extra/httpd-xampp.conf",
+            &xampp_conf(false),
+            crlf,
+        );
+        write(
+            &prod,
+            "htdocs/agency/crm/public_html/index.php",
+            "<?php",
+            false,
+        );
 
         let ssl = |custom: bool, stock_cache: bool| {
             let cache = if stock_cache {
@@ -1735,8 +1996,18 @@ mod tests {
             }
             t
         };
-        write(&prod, "apache/conf/extra/httpd-ssl.conf", &ssl(true, false), crlf);
-        write(&preview, "apache/conf/extra/httpd-ssl.conf", &ssl(false, true), crlf);
+        write(
+            &prod,
+            "apache/conf/extra/httpd-ssl.conf",
+            &ssl(true, false),
+            crlf,
+        );
+        write(
+            &preview,
+            "apache/conf/extra/httpd-ssl.conf",
+            &ssl(false, true),
+            crlf,
+        );
         write(&prod, "apache/ssl/cert.conf", "[req]\n", false);
         write(&prod, "apache/ssl/localhost/server.crt", "CERT", false);
         write(&prod, "apache/ssl/localhost/server.key", "KEY", false);
@@ -1749,7 +2020,12 @@ mod tests {
     fn by_title<'a>(plan: &'a [Candidate], needle: &str) -> &'a Candidate {
         plan.iter()
             .find(|c| c.title.contains(needle))
-            .unwrap_or_else(|| panic!("no candidate with {needle:?}: {:#?}", plan.iter().map(|c| &c.title).collect::<Vec<_>>()))
+            .unwrap_or_else(|| {
+                panic!(
+                    "no candidate with {needle:?}: {:#?}",
+                    plan.iter().map(|c| &c.title).collect::<Vec<_>>()
+                )
+            })
     }
 
     fn carry_all(plan: &[Candidate]) -> Decisions {
@@ -1769,8 +2045,17 @@ mod tests {
         let plan = plan(&prod, &preview).unwrap();
 
         // Files and folders.
-        for path in ["php7/", "tenon-bulk.zip", "apache/ssl/cert.conf", "apache/ssl/localhost/server.crt", "apache/ssl/localhost/server.key"] {
-            let c = plan.iter().find(|c| c.id == format!("content|{path}")).unwrap_or_else(|| panic!("{path}"));
+        for path in [
+            "php7/",
+            "tenon-bulk.zip",
+            "apache/ssl/cert.conf",
+            "apache/ssl/localhost/server.crt",
+            "apache/ssl/localhost/server.key",
+        ] {
+            let c = plan
+                .iter()
+                .find(|c| c.id == format!("content|{path}"))
+                .unwrap_or_else(|| panic!("{path}"));
             assert!(c.carryable && c.kind == Kind::Content, "{path}");
         }
         // The settings.
@@ -1780,22 +2065,45 @@ mod tests {
         assert!(by_title(&plan, "default_character_set = utf8mb4").carryable);
         assert!(by_title(&plan, "character_set_server = utf8mb4").carryable);
         let query_cache = by_title(&plan, "query_cache_size");
-        assert!(!query_cache.carryable, "an option that may not exist in the new MariaDB");
-        assert!(query_cache.why_not.as_deref().unwrap().contains("stops it starting"));
+        assert!(
+            !query_cache.carryable,
+            "an option that may not exist in the new MariaDB"
+        );
+        assert!(query_cache
+            .why_not
+            .as_deref()
+            .unwrap()
+            .contains("stops it starting"));
         // Apache: the site's alias and its directory block, the module and the include.
         assert!(by_title(&plan, "Alias /crm").carryable);
-        assert!(by_title(&plan, "<Directory \"<XAMPP>/htdocs/agency/crm/public_html\">").carryable);
+        assert!(
+            by_title(
+                &plan,
+                "<Directory \"<XAMPP>/htdocs/agency/crm/public_html\">"
+            )
+            .carryable
+        );
         assert!(by_title(&plan, "LoadModule version_module").carryable);
         assert!(by_title(&plan, "Include conf/extra/httpd-multilang-errordoc.conf").carryable);
         // The HTTPS virtual host brings its certificate files with it.
         let vhost = by_title(&plan, "<VirtualHost *:443>");
-        assert!(vhost.carryable && vhost.kind == Kind::ApacheBlock, "{vhost:?}");
+        assert!(
+            vhost.carryable && vhost.kind == Kind::ApacheBlock,
+            "{vhost:?}"
+        );
         assert_eq!(
             vhost.requires,
-            ["content|apache/ssl/localhost/server.crt", "content|apache/ssl/localhost/server.key"]
+            [
+                "content|apache/ssl/localhost/server.crt",
+                "content|apache/ssl/localhost/server.key"
+            ]
         );
         // The same cache path spelled two ways is not a difference.
-        assert!(plan.iter().all(|c| !c.title.contains("SSLSessionCache")), "{:#?}", plan.iter().map(|c| &c.title).collect::<Vec<_>>());
+        assert!(
+            plan.iter().all(|c| !c.title.contains("SSLSessionCache")),
+            "{:#?}",
+            plan.iter().map(|c| &c.title).collect::<Vec<_>>()
+        );
         std::fs::remove_dir_all(base).unwrap();
     }
 
@@ -1814,41 +2122,92 @@ mod tests {
             // php.ini: the commented extensions are switched on where they were, once.
             let ini = read("php/php.ini");
             for ext in ["gd", "intl", "sqlite3", "zip"] {
-                assert_eq!(ini.matches(&format!("\nextension={ext}")).count(), 1, "{ext}: {ini}");
+                assert_eq!(
+                    ini.matches(&format!("\nextension={ext}")).count(),
+                    1,
+                    "{ext}: {ini}"
+                );
                 assert!(!ini.contains(&format!(";extension={ext}")), "{ext}: {ini}");
             }
             assert!(ini.contains("mail.mixed_lf_and_crlf=Off"), "{ini}");
-            assert!(!ini.replace("\r\n", "").contains('\n') || !crlf, "line endings kept");
+            assert!(
+                !ini.replace("\r\n", "").contains('\n') || !crlf,
+                "line endings kept"
+            );
             // my.ini: each option in its own group.
             let my = read("mysql/bin/my.ini");
             let client = my.split("[mysqld]").next().unwrap();
             assert!(client.contains("default-character-set=utf8mb4"), "{my}");
-            let mysqld = my.split("[mysqld]").nth(1).unwrap().split("[mysqldump]").next().unwrap();
-            assert!(mysqld.contains("character-set-server=utf8mb4") && mysqld.contains("collation-server=utf8mb4_general_ci"), "{my}");
-            assert!(!my.contains("query_cache_size"), "the unchecked option is not carried");
+            let mysqld = my
+                .split("[mysqld]")
+                .nth(1)
+                .unwrap()
+                .split("[mysqldump]")
+                .next()
+                .unwrap();
+            assert!(
+                mysqld.contains("character-set-server=utf8mb4")
+                    && mysqld.contains("collation-server=utf8mb4_general_ci"),
+                "{my}"
+            );
+            assert!(
+                !my.contains("query_cache_size"),
+                "the unchecked option is not carried"
+            );
             // httpd.conf: switched on in place, no second copy.
             let httpd = read("apache/conf/httpd.conf");
-            assert!(httpd.contains(&format!("{eol}LoadModule version_module modules/mod_version.so")), "{httpd}");
+            assert!(
+                httpd.contains(&format!(
+                    "{eol}LoadModule version_module modules/mod_version.so"
+                )),
+                "{httpd}"
+            );
             assert_eq!(httpd.matches("version_module").count(), 1, "{httpd}");
-            assert_eq!(httpd.matches("httpd-multilang-errordoc.conf").count(), 1, "{httpd}");
-            assert!(!httpd.contains("#Include conf/extra/httpd-multilang"), "{httpd}");
+            assert_eq!(
+                httpd.matches("httpd-multilang-errordoc.conf").count(),
+                1,
+                "{httpd}"
+            );
+            assert!(
+                !httpd.contains("#Include conf/extra/httpd-multilang"),
+                "{httpd}"
+            );
             // httpd-xampp.conf: the alias and the directory block, once each.
             let xampp = read("apache/conf/extra/httpd-xampp.conf");
             assert_eq!(xampp.matches("Alias /crm").count(), 1, "{xampp}");
-            assert_eq!(xampp.matches("htdocs/agency/crm/public_html\">").count(), 1, "{xampp}");
+            assert_eq!(
+                xampp.matches("htdocs/agency/crm/public_html\">").count(),
+                1,
+                "{xampp}"
+            );
             assert!(xampp.contains(CARRIED_NOTE), "{xampp}");
             // httpd-ssl.conf: the custom host, and the files it names are there.
             let ssl = read("apache/conf/extra/httpd-ssl.conf");
             assert_eq!(ssl.matches("<VirtualHost *:443>").count(), 1, "{ssl}");
-            assert_eq!(ssl.matches("Listen 443").count(), 1, "no duplicate Listen: {ssl}");
+            assert_eq!(
+                ssl.matches("Listen 443").count(),
+                1,
+                "no duplicate Listen: {ssl}"
+            );
             assert_eq!(read("apache/ssl/localhost/server.crt"), "CERT");
             assert_eq!(read("apache/ssl/localhost/server.key"), "KEY");
             assert_eq!(read("php7/php.exe"), "old php");
             assert_eq!(read("tenon-bulk.zip"), "zip bytes");
             // Nothing is left to decide, and production is byte for byte as it was.
-            let remaining: Vec<String> = plan(&prod, &preview).unwrap().into_iter().map(|c| c.title).collect();
-            assert_eq!(remaining, ["MariaDB setting: [mysqld] query_cache_size = 16M"], "{remaining:?}");
-            assert_eq!(crate::config_diff::production_fingerprint(&prod).unwrap(), production_before);
+            let remaining: Vec<String> = plan(&prod, &preview)
+                .unwrap()
+                .into_iter()
+                .map(|c| c.title)
+                .collect();
+            assert_eq!(
+                remaining,
+                ["MariaDB setting: [mysqld] query_cache_size = 16M"],
+                "{remaining:?}"
+            );
+            assert_eq!(
+                crate::config_diff::production_fingerprint(&prod).unwrap(),
+                production_before
+            );
             std::fs::remove_dir_all(base).unwrap();
         }
     }
@@ -1862,8 +2221,18 @@ mod tests {
         let (prod, preview) = (base.join("prod"), base.join("preview"));
         write(&prod, "apache/conf/ssl.crt/server.crt", "MY CERT", false);
         write(&prod, "apache/conf/ssl.key/server.key", "MY KEY", false);
-        write(&preview, "apache/conf/ssl.crt/server.crt", "STOCK CERT", false);
-        write(&preview, "apache/conf/ssl.key/server.key", "STOCK KEY", false);
+        write(
+            &preview,
+            "apache/conf/ssl.crt/server.crt",
+            "STOCK CERT",
+            false,
+        );
+        write(
+            &preview,
+            "apache/conf/ssl.key/server.key",
+            "STOCK KEY",
+            false,
+        );
         let known: Vec<Candidate> = plan_internal(&prod, &preview)
             .unwrap()
             .into_iter()
@@ -1884,7 +2253,10 @@ mod tests {
             split_certificate_pair(&known, &m)
         };
         let refused = pick(Some(Choice::Carry), Some(Choice::Leave)).unwrap();
-        assert!(refused.contains("server.crt") && refused.contains("server.key"), "{refused}");
+        assert!(
+            refused.contains("server.crt") && refused.contains("server.key"),
+            "{refused}"
+        );
         assert!(pick(Some(Choice::Leave), Some(Choice::Carry)).is_some());
         assert!(pick(Some(Choice::Carry), Some(Choice::Carry)).is_none());
         assert!(pick(Some(Choice::Leave), Some(Choice::Leave)).is_none());
@@ -1896,23 +2268,54 @@ mod tests {
     fn a_hand_installed_localhost_certificate_is_offered_and_carried_over_the_stock_one() {
         let base = temp("stockcert");
         let (prod, preview) = (base.join("prod"), base.join("preview"));
-        write(&prod, "apache/conf/ssl.crt/server.crt", "MY TRUSTED CERT", false);
+        write(
+            &prod,
+            "apache/conf/ssl.crt/server.crt",
+            "MY TRUSTED CERT",
+            false,
+        );
         write(&prod, "apache/conf/ssl.key/server.key", "MY KEY", false);
-        write(&preview, "apache/conf/ssl.crt/server.crt", "STOCK CERT", false);
-        write(&preview, "apache/conf/ssl.key/server.key", "STOCK KEY", false);
+        write(
+            &preview,
+            "apache/conf/ssl.crt/server.crt",
+            "STOCK CERT",
+            false,
+        );
+        write(
+            &preview,
+            "apache/conf/ssl.key/server.key",
+            "STOCK KEY",
+            false,
+        );
         // Identical in both: nothing to decide.
         write(&prod, "apache/conf/mime.types", "text/html html\n", false);
-        write(&preview, "apache/conf/mime.types", "text/html html\n", false);
+        write(
+            &preview,
+            "apache/conf/mime.types",
+            "text/html html\n",
+            false,
+        );
 
         let planned = plan_internal(&prod, &preview).unwrap();
         let ids: Vec<&str> = planned.iter().map(|p| p.candidate.id.as_str()).collect();
         assert_eq!(
             ids,
-            ["replace|apache/conf/ssl.crt/server.crt", "replace|apache/conf/ssl.key/server.key"],
+            [
+                "replace|apache/conf/ssl.crt/server.crt",
+                "replace|apache/conf/ssl.key/server.key"
+            ],
         );
         for p in &planned {
-            assert!(p.candidate.carryable && p.candidate.kind == Kind::ReplacedFile, "{:?}", p.candidate);
-            assert!(p.candidate.detail.contains("https://localhost"), "{}", p.candidate.detail);
+            assert!(
+                p.candidate.carryable && p.candidate.kind == Kind::ReplacedFile,
+                "{:?}",
+                p.candidate
+            );
+            assert!(
+                p.candidate.detail.contains("https://localhost"),
+                "{}",
+                p.candidate.detail
+            );
         }
         let candidates: Vec<Candidate> = planned.iter().map(|p| p.candidate.clone()).collect();
         let report = apply_planned(&planned, &carry_all(&candidates), &prod, &preview);
@@ -1928,11 +2331,19 @@ mod tests {
     fn choosing_a_virtual_host_carries_its_certificate_files_with_it() {
         let (base, prod, preview) = fixture(false);
         let planned = plan_internal(&prod, &preview).unwrap();
-        let vhost = planned.iter().find(|p| p.candidate.title.contains("<VirtualHost *:443>")).unwrap();
+        let vhost = planned
+            .iter()
+            .find(|p| p.candidate.title.contains("<VirtualHost *:443>"))
+            .unwrap();
         let mut decisions = Decisions::default();
-        decisions.choices.insert(vhost.candidate.id.clone(), Choice::Carry);
+        decisions
+            .choices
+            .insert(vhost.candidate.id.clone(), Choice::Carry);
         // The certificate files themselves were left, yet are carried along.
-        decisions.choices.insert("content|apache/ssl/localhost/server.crt".into(), Choice::Leave);
+        decisions.choices.insert(
+            "content|apache/ssl/localhost/server.crt".into(),
+            Choice::Leave,
+        );
         let report = apply_planned(&planned, &decisions, &prod, &preview);
         assert!(report.skipped.is_empty(), "{:?}", report.skipped);
         assert!(preview.join("apache/ssl/localhost/server.crt").is_file());
@@ -1946,16 +2357,44 @@ mod tests {
         let (base, prod, preview) = fixture(false);
         // An extension DLL from the old PHP, an old LoadFile, a missing DLL.
         write(&prod, "php/ext/php_old.dll", "old build", false);
-        write(&prod, "apache/conf/extra/httpd-xampp.conf", &format!("{}\nLoadFile \"{}/php/libeay32.dll\"\n", std::fs::read_to_string(prod.join("apache/conf/extra/httpd-xampp.conf")).unwrap(), prod.to_string_lossy().replace('\\', "/")), false);
+        write(
+            &prod,
+            "apache/conf/extra/httpd-xampp.conf",
+            &format!(
+                "{}\nLoadFile \"{}/php/libeay32.dll\"\n",
+                std::fs::read_to_string(prod.join("apache/conf/extra/httpd-xampp.conf")).unwrap(),
+                prod.to_string_lossy().replace('\\', "/")
+            ),
+            false,
+        );
         let current = std::fs::read_to_string(prod.join("php/php.ini")).unwrap();
-        std::fs::write(prod.join("php/php.ini"), format!("{current}extension=mysterious\n")).unwrap();
+        std::fs::write(
+            prod.join("php/php.ini"),
+            format!("{current}extension=mysterious\n"),
+        )
+        .unwrap();
         let plan = plan(&prod, &preview).unwrap();
         let dll = by_title(&plan, "php/ext/php_old.dll");
         assert!(!dll.carryable && dll.why_not.as_deref().unwrap().contains("old version"));
         let load_file = by_title(&plan, "LoadFile");
-        assert!(!load_file.carryable && load_file.why_not.as_deref().unwrap().contains("libeay32.dll"), "{load_file:?}");
+        assert!(
+            !load_file.carryable
+                && load_file
+                    .why_not
+                    .as_deref()
+                    .unwrap()
+                    .contains("libeay32.dll"),
+            "{load_file:?}"
+        );
         let mystery = by_title(&plan, "Enable PHP extension mysterious");
-        assert!(!mystery.carryable && mystery.why_not.as_deref().unwrap().contains("php_mysterious.dll"));
+        assert!(
+            !mystery.carryable
+                && mystery
+                    .why_not
+                    .as_deref()
+                    .unwrap()
+                    .contains("php_mysterious.dll")
+        );
 
         // Asking for them anyway is skipped with the reason, never applied.
         let planned = plan_internal(&prod, &preview).unwrap();
@@ -1964,9 +2403,14 @@ mod tests {
             decisions.choices.insert(c.id.clone(), Choice::Carry);
         }
         let report = apply_planned(&planned, &decisions, &prod, &preview);
-        assert!(report.carried.is_empty() && report.skipped.len() == 3, "{report:?}");
+        assert!(
+            report.carried.is_empty() && report.skipped.len() == 3,
+            "{report:?}"
+        );
         assert!(!preview.join("php/ext/php_old.dll").exists());
-        assert!(!std::fs::read_to_string(preview.join("php/php.ini")).unwrap().contains("mysterious"));
+        assert!(!std::fs::read_to_string(preview.join("php/php.ini"))
+            .unwrap()
+            .contains("mysterious"));
         std::fs::remove_dir_all(base).unwrap();
     }
 
@@ -1985,11 +2429,16 @@ mod tests {
         if status.is_ok_and(|o| o.status.success()) {
             let planned = plan_internal(&prod, &preview).unwrap();
             let mut decisions = Decisions::default();
-            decisions.choices.insert("content|php7/".into(), Choice::Carry);
+            decisions
+                .choices
+                .insert("content|php7/".into(), Choice::Carry);
             let report = apply_planned(&planned, &decisions, &prod, &preview);
             assert!(report.carried.is_empty(), "{report:?}");
             assert!(report.skipped[0].reason.contains("link"), "{report:?}");
-            assert!(!preview.join("php7").exists(), "the partial copy is removed");
+            assert!(
+                !preview.join("php7").exists(),
+                "the partial copy is removed"
+            );
             assert!(!preview.join("php7/linked/secret.txt").exists());
             let _ = std::process::Command::new("cmd")
                 .args(["/C", "rmdir"])
@@ -2025,8 +2474,12 @@ mod tests {
         let work = temp("decisions");
         assert!(load_decisions(&work).unwrap().choices.is_empty());
         let mut decisions = Decisions::default();
-        decisions.choices.insert("content|php7/".into(), Choice::Carry);
-        decisions.choices.insert("content|tenon-bulk.zip".into(), Choice::Leave);
+        decisions
+            .choices
+            .insert("content|php7/".into(), Choice::Carry);
+        decisions
+            .choices
+            .insert("content|tenon-bulk.zip".into(), Choice::Leave);
         save_decisions(&work, &decisions).unwrap();
         let loaded = load_decisions(&work).unwrap();
         assert_eq!(loaded.choices, decisions.choices);
@@ -2034,6 +2487,48 @@ mod tests {
         let refused = load_decisions(&work).unwrap_err().to_string();
         assert!(refused.contains("is damaged"), "{refused}");
         std::fs::remove_dir_all(work).unwrap();
+    }
+
+    #[test]
+    fn access_rules_replace_the_complete_set_and_database_bindings_are_carryable() {
+        let (base, prod, preview) = fixture(false);
+        write(
+            &prod,
+            "apache/conf/httpd.conf",
+            "<Directory \"/xampp/htdocs\">\nRequire local\n</Directory>\n",
+            false,
+        );
+        write(
+            &preview,
+            "apache/conf/httpd.conf",
+            "<Directory \"/xampp/htdocs\">\nRequire all granted\n</Directory>\n",
+            false,
+        );
+        write(
+            &prod,
+            "mysql/bin/my.ini",
+            "[mysqld]\nbind-address=127.0.0.1\nskip-networking\n",
+            false,
+        );
+        write(&preview, "mysql/bin/my.ini", "[mysqld]\n", false);
+        let items = plan(&prod, &preview).unwrap();
+        let rule = by_title(&items, ACCESS_GROUP);
+        assert!(rule.carryable);
+        assert!(rule.detail.contains("Require local"));
+        let work = base.join("work");
+        save_decisions(&work, &carry_all(&items)).unwrap();
+        assemble(&work, &prod, &preview).unwrap();
+        let merged = std::fs::read_to_string(preview.join("apache/conf/httpd.conf")).unwrap();
+        let active: Vec<_> = merged
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.starts_with('#'))
+            .collect();
+        assert!(active.contains(&"Require local"), "{merged}");
+        assert!(!active.contains(&"Require all granted"), "{merged}");
+        assert!(by_title(&items, "bind_address").carryable);
+        assert!(by_title(&items, "skip_networking").carryable);
+        std::fs::remove_dir_all(base).unwrap();
     }
 
     #[test]
@@ -2047,15 +2542,23 @@ mod tests {
         assert_eq!(nodes.len(), 3);
         assert_eq!(nodes[1].head, "<VirtualHost *:80>");
         assert_eq!(nodes[1].children.as_ref().unwrap().len(), 2);
-        assert_eq!(nodes[2].head, "Alias /a \"/b\"", "a continued line is one directive");
+        assert_eq!(
+            nodes[2].head, "Alias /a \"/b\"",
+            "a continued line is one directive"
+        );
         assert_eq!((nodes[2].start, nodes[2].end), (8, 9));
         assert!(parse_apache("<IfModule x>\nListen 80\n", &plain).is_err());
         assert!(parse_apache("</IfModule>\n", &plain).is_err());
 
         // A block both files have is compared inside, so a carried line
         // lands in the new file's own block and nothing is duplicated.
-        let new = parse_apache("<Directory \"/x\">\n  Options None\n</Directory>\n", &plain).unwrap();
-        let old = parse_apache("<Directory \"/x\">\n  Options None\n  AllowOverride All\n</Directory>\n", &plain).unwrap();
+        let new =
+            parse_apache("<Directory \"/x\">\n  Options None\n</Directory>\n", &plain).unwrap();
+        let old = parse_apache(
+            "<Directory \"/x\">\n  Options None\n  AllowOverride All\n</Directory>\n",
+            &plain,
+        )
+        .unwrap();
         let mut found = Vec::new();
         diff_nodes(&old, &new, &mut Vec::new(), &mut found);
         assert_eq!(found.len(), 1);
@@ -2069,7 +2572,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(merged.matches("<Directory").count(), 1, "{merged}");
-        assert!(merged.find("AllowOverride All").unwrap() < merged.find("</Directory>").unwrap(), "{merged}");
+        assert!(
+            merged.find("AllowOverride All").unwrap() < merged.find("</Directory>").unwrap(),
+            "{merged}"
+        );
     }
 
     #[test]
@@ -2079,23 +2585,60 @@ mod tests {
         let out = set_ini_value(text, "php", "extension", "extension=gd", true, "gd");
         assert_eq!(out, "[PHP]\nextension=curl\nextension=gd\n\n[Date]\n");
         // One that isn't there goes after the last of its kind.
-        let out = set_ini_value("[PHP]\nextension=curl\nextension=zip\nx=1\n", "php", "extension", "extension=intl", true, "intl");
-        assert_eq!(out, "[PHP]\nextension=curl\nextension=zip\nextension=intl\nx=1\n");
+        let out = set_ini_value(
+            "[PHP]\nextension=curl\nextension=zip\nx=1\n",
+            "php",
+            "extension",
+            "extension=intl",
+            true,
+            "intl",
+        );
+        assert_eq!(
+            out,
+            "[PHP]\nextension=curl\nextension=zip\nextension=intl\nx=1\n"
+        );
         // Already on: untouched.
         let same = "[PHP]\nextension=php_gd.dll\n";
-        assert_eq!(set_ini_value(same, "php", "extension", "extension=gd", true, "gd"), same);
+        assert_eq!(
+            set_ini_value(same, "php", "extension", "extension=gd", true, "gd"),
+            same
+        );
         // A single value replaces the active one; a missing section is added.
         assert_eq!(
-            set_ini_value("[PHP]\nmemory_limit=128M\n", "php", "memory_limit", "memory_limit=512M", false, "512M"),
+            set_ini_value(
+                "[PHP]\nmemory_limit=128M\n",
+                "php",
+                "memory_limit",
+                "memory_limit=512M",
+                false,
+                "512M"
+            ),
             "[PHP]\nmemory_limit=512M\n"
         );
         assert_eq!(
-            set_ini_value("[PHP]\nx=1\n", "mail function", "mail.log", "mail.log=\"c:/m.log\"", false, "c:/m.log"),
+            set_ini_value(
+                "[PHP]\nx=1\n",
+                "mail function",
+                "mail.log",
+                "mail.log=\"c:/m.log\"",
+                false,
+                "c:/m.log"
+            ),
             "[PHP]\nx=1\n\n[mail function]\nmail.log=\"c:/m.log\"\n"
         );
         // CRLF stays CRLF.
-        let crlf = set_ini_value("[client]\r\nport=3306\r\n", "client", "default_character_set", "default-character-set=utf8mb4", false, "utf8mb4");
-        assert_eq!(crlf, "[client]\r\nport=3306\r\ndefault-character-set=utf8mb4\r\n");
+        let crlf = set_ini_value(
+            "[client]\r\nport=3306\r\n",
+            "client",
+            "default_character_set",
+            "default-character-set=utf8mb4",
+            false,
+            "utf8mb4",
+        );
+        assert_eq!(
+            crlf,
+            "[client]\r\nport=3306\r\ndefault-character-set=utf8mb4\r\n"
+        );
     }
 
     #[test]
@@ -2115,7 +2658,11 @@ mod tests {
         // from scratch (as Assembly preview does) with those choices.
         let mut decisions = Decisions::default();
         for item in &before.items {
-            let choice = if item.candidate.carryable { Choice::Carry } else { Choice::Leave };
+            let choice = if item.candidate.carryable {
+                Choice::Carry
+            } else {
+                Choice::Leave
+            };
             decisions.choices.insert(item.candidate.id.clone(), choice);
         }
         save_decisions(&work, &decisions).unwrap();
@@ -2125,11 +2672,29 @@ mod tests {
         let report = assemble(&work, &prod, &preview).unwrap();
         assert!(report.skipped.is_empty(), "{:?}", report.skipped);
         let after = view(&work, &prod, &preview).unwrap();
-        assert_eq!(after.unsettled, 0, "{:#?}", after.items.iter().filter(|i| matches!(i.state, State::Undecided | State::NotApplied)).map(|i| &i.candidate.title).collect::<Vec<_>>());
+        assert_eq!(
+            after.unsettled,
+            0,
+            "{:#?}",
+            after
+                .items
+                .iter()
+                .filter(|i| matches!(i.state, State::Undecided | State::NotApplied))
+                .map(|i| &i.candidate.title)
+                .collect::<Vec<_>>()
+        );
         assert!(after.items.iter().any(|i| i.state == State::Carried));
-        let left: Vec<&str> = after.items.iter().filter(|i| i.state == State::Left).map(|i| i.candidate.title.as_str()).collect();
+        let left: Vec<&str> = after
+            .items
+            .iter()
+            .filter(|i| i.state == State::Left)
+            .map(|i| i.candidate.title.as_str())
+            .collect();
         assert_eq!(left, ["MariaDB setting: [mysqld] query_cache_size = 16M"]);
-        assert!(unsettled(&work, &prod, &preview).unwrap().iter().all(|c| c.title.contains("query_cache_size")));
+        assert!(unsettled(&work, &prod, &preview)
+            .unwrap()
+            .iter()
+            .all(|c| c.title.contains("query_cache_size")));
         std::fs::remove_dir_all(base).unwrap();
     }
 
@@ -2149,7 +2714,10 @@ mod tests {
         let mut read = 0;
         for entry in walkdir::WalkDir::new(real.join("apache").join("conf")) {
             let entry = entry.unwrap();
-            let is_conf = entry.path().extension().is_some_and(|e| e.eq_ignore_ascii_case("conf"));
+            let is_conf = entry
+                .path()
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("conf"));
             if !entry.file_type().is_file() || !is_conf {
                 continue;
             }
@@ -2161,7 +2729,11 @@ mod tests {
         }
         assert!(read > 5, "only {read} config file(s) found");
         assert!(failed.is_empty(), "{}", failed.join("\n"));
-        let unsettled: Vec<String> = plan(&real, &real).unwrap().into_iter().map(|c| c.title).collect();
+        let unsettled: Vec<String> = plan(&real, &real)
+            .unwrap()
+            .into_iter()
+            .map(|c| c.title)
+            .collect();
         assert!(unsettled.is_empty(), "{unsettled:#?}");
     }
 
@@ -2176,7 +2748,11 @@ mod tests {
         let plan = plan(&prod, &preview).unwrap();
         let c = by_title(&plan, "ServerName localhost:8080");
         assert!(!c.carryable);
-        assert!(c.why_not.as_deref().unwrap().contains("test stack"), "{:?}", c.why_not);
+        assert!(
+            c.why_not.as_deref().unwrap().contains("test stack"),
+            "{:?}",
+            c.why_not
+        );
         assert!(is_test_stack_value("Listen   127.0.0.1:8080"));
         assert!(!is_test_stack_value("ServerName localhost:80"));
         assert!(!is_test_stack_value("Listen 8080"));
@@ -2191,7 +2767,9 @@ mod tests {
         save_decisions(&work, &carry_all(&plan)).unwrap();
         let report = assemble(&work, &prod, &preview).unwrap();
         assert!(report.carried.contains(&"content|php7/".to_string()));
-        assert!(report.carried.contains(&"content|tenon-bulk.zip".to_string()));
+        assert!(report
+            .carried
+            .contains(&"content|tenon-bulk.zip".to_string()));
         assert!(stale_carried_content(&work, &prod, &preview).is_empty());
 
         std::fs::write(prod.join("php7/php.exe"), "patched old php").unwrap();
@@ -2224,7 +2802,10 @@ mod tests {
             false,
         )
         .unwrap();
-        let preview = work.join("cutover-wizard").join("promotion-preview").join("9.9.9");
+        let preview = work
+            .join("cutover-wizard")
+            .join("promotion-preview")
+            .join("9.9.9");
         std::fs::create_dir_all(&preview).unwrap();
 
         // A staged tree from before completion markers: it can't be rebuilt
@@ -2247,7 +2828,9 @@ mod tests {
 
         // The rebuild itself needs a staged tree this test doesn't have; what
         // matters is that the missing list isn't what stops it.
-        let err = apply_choices(&work, BTreeMap::new()).unwrap_err().to_string();
+        let err = apply_choices(&work, BTreeMap::new())
+            .unwrap_err()
+            .to_string();
         assert!(!err.contains("nothing to decide"), "{err}");
         std::fs::remove_dir_all(base).unwrap();
     }
@@ -2268,10 +2851,14 @@ mod tests {
         .unwrap();
         session.promote_live_completed = true;
         crate::cutover_wizard::save_session(&mut session).unwrap();
-        let refused = apply_choices(&work, BTreeMap::new()).unwrap_err().to_string();
-        assert!(refused.contains("swapped in") && refused.contains("can't change"), "{refused}");
+        let refused = apply_choices(&work, BTreeMap::new())
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refused.contains("swapped in") && refused.contains("can't change"),
+            "{refused}"
+        );
         assert!(!decisions_path(&work).exists(), "nothing was saved");
         std::fs::remove_dir_all(base).unwrap();
     }
 }
-

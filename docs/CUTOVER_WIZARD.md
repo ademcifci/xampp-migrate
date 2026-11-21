@@ -1,5 +1,17 @@
 # Guided cutover wizard
 
+From 2.0.19, the content review also counts files only the current install has
+inside program folders, including PEAR packages/registry entries, Perl modules
+and helper DLLs. These require a Carry or Leave decision before Automatic mode
+can continue. Old binaries need a build compatible with the new component;
+the tool refuses to carry those binaries automatically. Review Leave items in
+the finalize confirmation before deleting the retained install.
+
+Apache access-control directives are carried as a complete set within their
+block: carrying `Require local` replaces the stock grant instead of adding to it.
+Local-only sites also enforce the restriction after `.htaccess` authorization;
+folders containing `[` or `]` must be renamed before adding a local site.
+
 Requires a **standard Windows XAMPP** install with Apache and MariaDB registered as Windows services. **Portable XAMPP is not supported.**
 
 The cutover wizard runs **one step at a time** from the desktop app. It persists progress in:

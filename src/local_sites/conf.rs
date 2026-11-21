@@ -43,6 +43,11 @@ fn fwd(p: &std::path::Path) -> String {
 
 /// Apache `"..."` path token; rejects `"` so the config can't break.
 pub fn apache_quoted_path(path: &str) -> Result<String> {
+    if path.contains(['[', ']']) {
+        return Err(MigrateError::GateBlocked(format!(
+            "The folder path contains [ or ], which Apache treats as a wildcard; rename the folder before adding this site: {path}"
+        )));
+    }
     if path.contains('"') {
         return Err(MigrateError::GateBlocked(format!(
             "The folder path contains a double quote (\") character, which Apache can't use in a site: {path}"
@@ -112,16 +117,21 @@ pub fn sites_conf(
             })
             .collect();
         let dir = directory_block(&folder, site.local_only)?;
+        let location = if site.local_only {
+            local_location("/")
+        } else {
+            String::new()
+        };
         let marker = site_marker(&site.domain);
         out.push_str(&format!(
-            "<VirtualHost *:{}>\n    ServerName {}\n    DocumentRoot \"{folder}\"\n{marker}{aliases}{dir}</VirtualHost>\n",
+            "<VirtualHost *:{}>\n    ServerName {}\n    DocumentRoot \"{folder}\"\n{marker}{aliases}{dir}{location}</VirtualHost>\n",
             ports.http,
             site.domain,
         ));
         if let (true, Some(port), Some(cert)) = (site.https, ports.https, cert) {
             out.push_str(&format!(
                 "<VirtualHost *:{port}>\n    ServerName {}\n    DocumentRoot \"{folder}\"\n    SSLEngine on\n    \
-                 SSLCertificateFile \"{}\"\n    SSLCertificateKeyFile \"{}\"\n{marker}{aliases}{dir}</VirtualHost>\n",
+                 SSLCertificateFile \"{}\"\n    SSLCertificateKeyFile \"{}\"\n{marker}{aliases}{dir}{location}</VirtualHost>\n",
                 site.domain,
                 cert.crt,
                 cert.key,
@@ -132,6 +142,7 @@ pub fn sites_conf(
         // network. For a this-computer-only site, restrict the folder itself
         // (outside any virtual host), so every route to it is local.
         if site.local_only && super::lexically_under(&site.folder, htdocs) {
+            out.push_str(&htdocs_location(&site.folder, htdocs)?);
             out.push_str(&format!(
                 "# {} is for this computer only, so is its folder at http://<this computer>/…/\n\
                  <Directory \"{folder}\">\n    Require local\n</Directory>\n",
@@ -143,6 +154,7 @@ pub fn sites_conf(
         // <Directory> by the path it served, not the junction's target.
         if site.local_only {
             for route in htdocs_routes_to(&site.folder, htdocs) {
+                out.push_str(&htdocs_location(&route, htdocs)?);
                 let route = apache_quoted_path(&fwd(&route))?;
                 out.push_str(&format!(
                     "# {} is for this computer only, so is the link to its folder in htdocs\n\
@@ -154,6 +166,24 @@ pub fn sites_conf(
         out.push('\n');
     }
     Ok(out)
+}
+
+/// Location authorization is merged after .htaccess, so project grants
+/// cannot replace the network restriction. Keep project denials intact.
+fn local_location(path: &str) -> String {
+    format!("    <Location \"{path}\">\n        AuthMerging And\n        Require local\n    </Location>\n")
+}
+
+fn htdocs_location(folder: &std::path::Path, htdocs: &std::path::Path) -> Result<String> {
+    let root = fwd(htdocs);
+    let folder = fwd(folder);
+    let relative = folder
+        .get(root.trim_end_matches('/').len()..)
+        .ok_or_else(|| MigrateError::GateBlocked("site route is outside htdocs".into()))?;
+    // A Location without a trailing slash covers both /shop and /shop/.
+    // Regex boundaries also avoid restricting /shop-other by accident.
+    let route = regex::escape(&format!("/{}", relative.trim_matches('/')));
+    Ok(format!("<LocationMatch \"(?i)^{route}(?:/|$)\">\n    AuthMerging And\n    Require local\n</LocationMatch>\n"))
 }
 
 /// Paths under `htdocs` that reach `folder` through a link (junction or
@@ -419,7 +449,7 @@ mod tests {
         // outside the virtual hosts too (its http://<pc>/<folder>/ address).
         assert_eq!(
             restricted_part.matches("Require local").count(),
-            3,
+            6,
             "{text}"
         );
         assert!(
@@ -460,7 +490,7 @@ mod tests {
             false,
         )
         .unwrap();
-        assert_eq!(text.matches("Require local").count(), 1, "{text}");
+        assert_eq!(text.matches("Require local").count(), 2, "{text}");
     }
 
     /// A folder outside htdocs that a junction in htdocs leads to (directly,
@@ -489,7 +519,7 @@ mod tests {
         let text = sites_conf(&[restricted.clone()], &ports, None, &htdocs, false).unwrap();
         // The vhost's own rule plus one for each route through htdocs; the
         // plain folder isn't a route.
-        assert_eq!(text.matches("Require local").count(), 3, "{text}");
+        assert_eq!(text.matches("Require local").count(), 6, "{text}");
         assert!(
             text.contains("/htdocs/shoplink\">\n    Require local\n</Directory>"),
             "{text}"
@@ -587,6 +617,53 @@ mod tests {
             "##<VirtualHost *:80>\n<VirtualHost *:443>\n",
             80
         ));
+    }
+
+    #[test]
+    fn local_authorization_is_merged_after_project_htaccess_grants() {
+        let mut restricted = site("shop.test", true);
+        restricted.local_only = true;
+        let ports = Ports {
+            http: 80,
+            https: Some(443),
+        };
+        let text = sites_conf(
+            &[restricted],
+            &ports,
+            Some(&CertFiles {
+                crt: "cert.pem".into(),
+                key: "key.pem".into(),
+            }),
+            Path::new(r"D:\xampp\htdocs"),
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            text.matches("<Location \"/\">\n        AuthMerging And\n        Require local")
+                .count(),
+            2
+        );
+        assert!(
+            text.contains(
+                "<LocationMatch \"(?i)^/shop(?:/|$)\">\n    AuthMerging And\n    Require local"
+            ),
+            "{text}"
+        );
+        assert_eq!(
+            text.matches("AllowOverride All").count(),
+            2,
+            "project denials must still work"
+        );
+        for path in [
+            r"D:\xampp\htdocs\site [old]",
+            r"D:\projects\site]",
+            r"D:\projects\site[",
+        ] {
+            assert!(apache_quoted_path(path)
+                .unwrap_err()
+                .to_string()
+                .contains("wildcard"));
+        }
     }
 
     #[test]

@@ -357,8 +357,14 @@ pub(crate) fn folder_fingerprint(dir: &Path) -> String {
             Err(err) => lines.push(format!("error|{err}")),
         }
     }
-    crate::hash::sha256_bytes(lines.join("
-").as_bytes())
+    crate::hash::sha256_bytes(
+        lines
+            .join(
+                "
+",
+            )
+            .as_bytes(),
+    )
 }
 
 /// This tool's own set-aside folders at the top of an install: not content.
@@ -618,7 +624,10 @@ fn apache_conf_files_differing(
             .to_string_lossy()
             .replace('/', "\\")
             .to_ascii_lowercase();
-        if CARRIED_OVER.iter().any(|c| c.eq_ignore_ascii_case(&rel_lower)) {
+        if CARRIED_OVER
+            .iter()
+            .any(|c| c.eq_ignore_ascii_case(&rel_lower))
+        {
             continue;
         }
         let new = preview_root.join(rel);
@@ -693,6 +702,9 @@ fn scan_shared_folder(
             continue;
         }
         if program && !extension_in(&name, SETTINGS_EXTENSIONS) {
+            if !preview_root.join(rel).is_file() && !is_vendor_managed(&rel_lower) {
+                only_in_current.push(shown(rel));
+            }
             continue;
         }
         let new = preview_root.join(rel);
@@ -769,9 +781,9 @@ fn same_content(current: &Path, new: &Path, production_root: &Path) -> std::io::
         return Ok(false);
     }
     let normalize = |bytes: Vec<u8>| {
-        String::from_utf8(bytes).ok().map(|text| {
-            normalize_roots(&text, production_root).replace("\r\n", "\n")
-        })
+        String::from_utf8(bytes)
+            .ok()
+            .map(|text| normalize_roots(&text, production_root).replace("\r\n", "\n"))
     };
     Ok(
         match (
@@ -896,7 +908,11 @@ pub fn production_drift(
 /// `unreadable` (forward slashes, relative to `report_root`), never skipped
 /// silently: it would otherwise be left in the rollback folder unlisted. A
 /// missing `dir` has no files.
-fn relative_files(dir: &Path, report_root: &Path, unreadable: &mut Vec<String>) -> BTreeSet<String> {
+fn relative_files(
+    dir: &Path,
+    report_root: &Path,
+    unreadable: &mut Vec<String>,
+) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     if !dir.exists() {
         return out;
@@ -1064,7 +1080,11 @@ mod tests {
                 "apache/conf/ssl.key/server.key",
             ],
         );
-        assert!(d.files_only_in_current.is_empty(), "{:?}", d.files_only_in_current);
+        assert!(
+            d.files_only_in_current.is_empty(),
+            "{:?}",
+            d.files_only_in_current
+        );
         // Recorded as reviewed: nothing new; a later certificate change is.
         assert!(content_added_since(&prod, &preview, &d).is_empty());
         write(&prod, "apache/conf/ssl.csr/server.csr", "CHANGED");
@@ -1196,12 +1216,20 @@ mod tests {
             format!("LoadFile \"{fwd}/php/php8ts.dll\""),
             format!("Alias /xampp \"{fwd}/htdocs/xampp\""),
         ];
-        write(&prod, "apache/conf/extra/httpd-xampp.conf", &production_conf.join("\n"));
+        write(
+            &prod,
+            "apache/conf/extra/httpd-xampp.conf",
+            &production_conf.join("\n"),
+        );
         let stock_conf = [
             "LoadFile \"/xampp/php/php8ts.dll\"",
             "Alias /xampp \"/xampp/htdocs/xampp\"",
         ];
-        write(&preview, "apache/conf/extra/httpd-xampp.conf", &stock_conf.join("\n"));
+        write(
+            &preview,
+            "apache/conf/extra/httpd-xampp.conf",
+            &stock_conf.join("\n"),
+        );
         let d = compare(&prod, &preview);
         assert!(d.files.is_empty(), "{:?}", d.files);
         let _ = std::fs::remove_dir_all(&prod);
@@ -1213,7 +1241,13 @@ mod tests {
         let prod = temp_root("vendor-prod");
         let preview = temp_root("vendor-preview");
         for root in [&prod, &preview] {
-            for dir in ["htdocs", "tmp", "mysql/data", "tomcat/webapps/ROOT", "phpMyAdmin/vendor"] {
+            for dir in [
+                "htdocs",
+                "tmp",
+                "mysql/data",
+                "tomcat/webapps/ROOT",
+                "phpMyAdmin/vendor",
+            ] {
                 std::fs::create_dir_all(root.join(dir)).unwrap();
             }
         }
@@ -1228,9 +1262,14 @@ mod tests {
         write(&prod, "tomcat/webapps/myapp/index.jsp", "mine");
         write(&prod, "tenon-bulk.zip", "mine");
         let d = compare(&prod, &preview);
-        assert_eq!(d.content_only_in_current, ["tenon-bulk.zip", "tomcat/webapps/myapp/"]);
+        assert_eq!(
+            d.content_only_in_current,
+            ["tenon-bulk.zip", "tomcat/webapps/myapp/"]
+        );
         assert!(d.files_differing.is_empty(), "{:?}", d.files_differing);
-        assert!(d.files_differing_for_review.contains(&"uninstall.exe".to_string()));
+        assert!(d
+            .files_differing_for_review
+            .contains(&"uninstall.exe".to_string()));
         assert_eq!(d.not_carried_over_count(), 2, "{d:?}");
         let _ = std::fs::remove_dir_all(&prod);
         let _ = std::fs::remove_dir_all(&preview);
@@ -1364,9 +1403,24 @@ mod tests {
         let _ = std::fs::remove_dir_all(&preview);
     }
 
-    /// Identical files, a vendor file relocated to production's folder, old
-    /// vendor program files, scratch folders and what the promote carries
-    /// aren't reported.
+    #[test]
+    fn packages_modules_and_helper_libraries_are_counted_as_content_requiring_review() {
+        let prod = temp_root("packages-prod");
+        let preview = temp_root("packages-preview");
+        for folder in ["php", "perl"] { std::fs::create_dir_all(preview.join(folder)).unwrap(); }
+        let files = ["php/pear/.registry/mail.reg", "php/pear/Mail.php", "perl/site/lib/Custom.pm", "php/CORE_RL_helper.dll"];
+        for file in files { write(&prod, file, "operator addition"); }
+        let diff = compare(&prod, &preview);
+        for file in files {
+            assert!(diff.content_only_in_current.iter().any(|p| p == file), "missing {file}: {:?}", diff.content_only_in_current);
+        }
+        assert!(diff.not_carried_over_count() >= files.len());
+        let _ = std::fs::remove_dir_all(prod);
+        let _ = std::fs::remove_dir_all(preview);
+    }
+
+    /// Vendor files present in both builds, relocated settings and scratch
+    /// files aren't reported; missing program files still require review.
     #[test]
     fn identical_vendor_and_scratch_files_are_not_reported() {
         let prod = temp_root("quiet-prod");
@@ -1409,7 +1463,8 @@ mod tests {
         // A new vendor sendmail.exe and docs: expected to change.
         write(&prod, "sendmail/sendmail.exe", "old build");
         write(&preview, "sendmail/sendmail.exe", "new build");
-        // Old vendor program files the new version dropped.
+        // Files missing from the new program folders need an explicit decision:
+        // they could be installed packages, modules or helper DLLs.
         write(&prod, "phpMyAdmin/libraries/Old.php", "x");
         write(&prod, "perl/lib/Old.pm", "x");
         write(&prod, "apache/bin/libssl-1_1-x64.dll", "x");
@@ -1424,7 +1479,7 @@ mod tests {
 
         let d = compare(&prod, &preview);
         assert!(
-            d.content_only_in_current.is_empty(),
+            d.content_only_in_current == ["apache/bin/libssl-1_1-x64.dll", "perl/lib/Old.pm"],
             "{:?}",
             d.content_only_in_current
         );
@@ -1445,7 +1500,11 @@ mod tests {
         );
         assert_eq!(
             compare(&prod, &preview).content_only_in_current,
-            ["php/extras/ssl/cacert.pem"]
+            [
+                "apache/bin/libssl-1_1-x64.dll",
+                "perl/lib/Old.pm",
+                "php/extras/ssl/cacert.pem"
+            ]
         );
         let _ = std::fs::remove_dir_all(&prod);
         let _ = std::fs::remove_dir_all(&preview);

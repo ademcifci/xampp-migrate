@@ -69,7 +69,14 @@ pub(crate) fn explicit_xampp_root_setting(state: &AppState) -> Result<PathBuf, S
         .filter(|p| !p.is_empty())
         .ok_or_else(|| EXPLICIT_XAMPP_ROOT_MSG.to_string())?;
     let path = PathBuf::from(raw);
-    if !xampp_toolbox::discover::is_probable_xampp(&path) {
+    let work = PathBuf::from(&s.work_root);
+    let recovering = [
+        xampp_toolbox::component_swap::Component::Php,
+        xampp_toolbox::component_swap::Component::MariaDb,
+    ]
+    .into_iter()
+    .any(|c| xampp_toolbox::component_swap::recovery_root(Some(&path), &work, c).is_ok());
+    if !xampp_toolbox::discover::is_probable_xampp(&path) && !recovering {
         return Err(format!(
             "{} doesn't look like an XAMPP folder (no Apache, MariaDB, or PHP in it)",
             path.display()
@@ -1562,9 +1569,7 @@ pub async fn cutover_wizard_list_service_registrations(
 ) -> Result<Vec<xampp_toolbox::discover::ServiceInfo>, String> {
     off_ui_thread(&app, |state| {
         let session = ensure_session(&state.work_root()).map_err(map_err)?;
-        Ok(xampp_toolbox::cutover::list_production_service_registrations(
-            &session.production_root,
-        ))
+        Ok(xampp_toolbox::cutover::list_production_service_registrations(&session.production_root))
     })
     .await?
 }
@@ -1828,7 +1833,10 @@ mod tests {
         use xampp_toolbox::cutover_wizard::WizardStepId;
         assert!(super::current_step_matches(&WizardStepId::HealthCheck, "health_check").is_ok());
         let err = super::current_step_matches(&WizardStepId::Complete, "health_check").unwrap_err();
-        assert!(err.contains("complete") && err.contains("nothing was run"), "{err}");
+        assert!(
+            err.contains("complete") && err.contains("nothing was run"),
+            "{err}"
+        );
         assert!(super::current_step_matches(&WizardStepId::Complete, "").is_err());
     }
 

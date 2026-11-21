@@ -348,6 +348,7 @@ mod tests {
                 inventory_file: work.join("inventory"),
                 ini_changes: vec![],
                 carried_over: vec![],
+                carried_source_hashes: Some(Default::default()),
                 rehearsal: Default::default(),
                 estimated_downtime_seconds: 0,
                 ready: true,

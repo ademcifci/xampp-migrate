@@ -6,6 +6,67 @@ use std::time::{Duration, Instant};
 use crate::error::{MigrateError, Result};
 use crate::file_inventory::FileInventory;
 
+/// Resolve the recorded install during recovery, including a half-finished swap.
+pub fn recovery_root(root: Option<&Path>, work: &Path, component: Component) -> Result<PathBuf> {
+    let (recorded, copies, live) = match component {
+        Component::Php => {
+            let j = crate::php_update::switch::load_journal(work)?
+                .filter(|j| j.is_open())
+                .ok_or_else(|| MigrateError::GateBlocked("no open PHP recovery journal".into()))?;
+            (
+                j.xampp_root,
+                vec![
+                    j.previous_dir,
+                    j.incoming_dir,
+                    j.failed_dir.unwrap_or_default(),
+                ],
+                "php",
+            )
+        }
+        Component::MariaDb => {
+            let j = crate::mariadb_update::switch::load_journal(work)?
+                .filter(|j| j.is_open())
+                .ok_or_else(|| {
+                    MigrateError::GateBlocked("no open MariaDB recovery journal".into())
+                })?;
+            (
+                j.xampp_root,
+                vec![
+                    j.previous_dir,
+                    j.incoming_dir,
+                    j.failed_dir.unwrap_or_default(),
+                ],
+                "mysql",
+            )
+        }
+        _ => {
+            return Err(MigrateError::GateBlocked(
+                "unsupported recovery component".into(),
+            ))
+        }
+    };
+    let root = std::path::absolute(root.unwrap_or(&recorded))?;
+    if crate::safety_io::normalized(&root)? != crate::safety_io::normalized(&recorded)? {
+        return Err(MigrateError::GateBlocked(
+            "recovery journal belongs to a different XAMPP folder".into(),
+        ));
+    }
+    if !root.join("apache").is_dir()
+        || !root.join("htdocs").is_dir()
+        || !(root.join(live).is_dir()
+            || copies.iter().any(|p| {
+                p.is_dir()
+                    && p.parent().is_some_and(|parent| {
+                        crate::safety_io::normalized(parent).ok()
+                            == crate::safety_io::normalized(&root).ok()
+                    })
+            }))
+    {
+        return Err(MigrateError::InstallNotFound(root.display().to_string()));
+    }
+    Ok(root)
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Component {
     Php,
@@ -743,7 +804,10 @@ mod tests {
         assert!(!previous.exists());
         assert!(find_set_aside(&previous).is_some());
         assert!(restore_set_aside(&previous).unwrap());
-        assert_eq!(std::fs::read_to_string(previous.join("marker")).unwrap(), "old");
+        assert_eq!(
+            std::fs::read_to_string(previous.join("marker")).unwrap(),
+            "old"
+        );
         assert!(!restore_set_aside(&previous).unwrap());
         std::fs::remove_dir_all(root).unwrap();
     }
