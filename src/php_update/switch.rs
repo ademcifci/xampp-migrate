@@ -320,7 +320,7 @@ pub fn run_php_switch(opts: SwitchOptions) -> Result<SwitchReport> {
             incoming_dir: incoming.clone(),
             failed_dir: None,
             config_backup: None,
-            config_after_sha256: (prepared.apache_config.before != prepared.apache_config.after)
+            config_after_sha256: config_backup_needed(&prepared)
                 .then(|| crate::hash::sha256_bytes(prepared.apache_config.after.as_bytes())),
             preload: prepared.marker.preload.clone(),
             step: SwitchStep::Started,
@@ -332,7 +332,7 @@ pub fn run_php_switch(opts: SwitchOptions) -> Result<SwitchReport> {
         // its failed copy is) instead of overwriting it.
         crate::component_swap::archive_history(work_root, &journal_path(work_root))?;
         // Persist the backup reference before any live mutation.
-        if prepared.apache_config.before != prepared.apache_config.after {
+        if config_backup_needed(&prepared) {
             backup_config(&mut journal, work_root)?;
         }
         journal.save(work_root)?;
@@ -689,6 +689,16 @@ pub(crate) fn http_regressions(
     after: &[crate::health::HttpProbe],
 ) -> Vec<String> {
     crate::health::regressions_http_probes(before, after)
+}
+
+/// Whether this switch records a backup of `httpd-xampp.conf`. A switch with
+/// preload lines always does, even when the file doesn't change: rollback
+/// reads "preload lines but no backup" as an old journal and then demands a
+/// backup that was never made (or restores a stale one from an earlier,
+/// unfinalized switch).
+fn config_backup_needed(prepared: &Prepared) -> bool {
+    prepared.apache_config.before != prepared.apache_config.after
+        || !prepared.marker.preload.is_empty()
 }
 
 fn backup_config(journal: &mut SwitchJournal, work_root: &Path) -> Result<()> {
@@ -1546,6 +1556,58 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(f.root.join("php/php.exe")).unwrap(),
             "new PHP"
+        );
+    }
+
+    #[test]
+    fn a_switch_with_preloads_records_a_backup_even_when_the_config_is_unchanged() {
+        let prepared = |before: &str, after: &str, preload: Vec<String>| Prepared {
+            dir: PathBuf::from("php-incoming"),
+            marker: super::super::prepare::PreparedMarker {
+                version: "8.3.30".into(),
+                xampp_root: PathBuf::from("root"),
+                from_version: "8.2.12".into(),
+                ready: true,
+                preload,
+                prepared_at: Utc::now(),
+                files: None,
+                source_ini_sha256: None,
+                source_apache_sha256: None,
+                apache_config_sha256: None,
+                source_carry_over: None,
+            },
+            apache_config: super::super::preload::Plan {
+                before: before.into(),
+                after: after.into(),
+                test_preloads: Vec::new(),
+            },
+        };
+        // Unchanged file, preload lines already there: still backed up, so a
+        // rollback isn't mistaken for an old journal that lacks its backup.
+        assert!(config_backup_needed(&prepared("same", "same", vec!["a.dll".into()])));
+        assert!(config_backup_needed(&prepared("old", "new", Vec::new())));
+        assert!(!config_backup_needed(&prepared("same", "same", Vec::new())));
+    }
+
+    #[test]
+    fn rollback_works_when_preload_lines_were_already_in_the_unchanged_config() {
+        // A same-line switch: the managed preload block is already there, so
+        // the switch doesn't rewrite the file but still records a backup.
+        let f = RecoveryFixture::new();
+        let mut j = f.journal(SwitchStep::NewInPlace);
+        j.preload = vec!["new.dll".into()];
+        j.config_after_sha256 = Some(crate::hash::sha256_bytes(b"old config"));
+        backup_config(&mut j, &f.work).unwrap();
+        f.swap_without_recording(&j);
+        let control = FakeApache::default();
+        rollback_journal(&mut j, &f.work, &control).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(f.root.join("php/php.exe")).unwrap(),
+            "old PHP"
+        );
+        assert_eq!(
+            std::fs::read_to_string(httpd_xampp_conf(&f.root)).unwrap(),
+            "old config"
         );
     }
 

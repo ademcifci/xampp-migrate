@@ -292,6 +292,15 @@ impl CheckReport {
         if has("wsrep") {
             self.add(Level::Blocker, "my.ini configures Galera clustering (wsrep). Clusters aren't supported by this mode.");
         }
+        // The switch proves a clean shutdown from new lines in this log. With
+        // no name here MariaDB writes to <datadir>\<computer>.err, which the
+        // switch would not read, and it would stop the server for nothing.
+        if option(&["log-error"]).is_none_or(str::is_empty) {
+            self.add(
+                Level::Blocker,
+                "my.ini doesn't name an error log. Add log_error = \"mysql_error.log\" under [mysqld] (XAMPP's                  default) and restart MariaDB; the update proves a clean shutdown from that log.",
+            );
+        }
         // Exact name: XAMPP's own my.ini sets log_bin_trust_function_creators.
         if option(&["log-bin"]).is_some() || has("relay-log") || has("master-") {
             self.add(Level::Warning, "my.ini enables binary logging or replication. Replicas aren't updated by this mode; review them separately.");

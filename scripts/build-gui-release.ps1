@@ -104,7 +104,7 @@ try {
     Write-Host "Checked $($msi.Name): it installs this build's app and license notices." -ForegroundColor Green
     Copy-Item -LiteralPath $notices -Destination $OutDir -Force
 
-    powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root "installer\build-inno-setup.ps1") -MsiPath $msi.FullName -Version $ver -OutDir $OutDir
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root "installer\build-inno-setup.ps1") -MsiPath $msi.FullName -Version $ver -OutDir $OutDir -Fresh
     if ($LASTEXITCODE -ne 0) { throw "Inno Setup packaging failed with exit code $LASTEXITCODE" }
 
     $artifactNames = @(
@@ -138,6 +138,9 @@ try {
         dirty         = $provenance.dirty
         # Checked above: the MSI's app is this build's (bundle-type marker aside).
         msi_payload_matches_exe = $true
+        # What the setup executable wraps: the MSI hashed above, unchanged
+        # (build-inno-setup.ps1 refuses an MSI that changed while packaging).
+        setup_embeds_msi_sha256 = ($artifacts | Where-Object { $_.name -eq $msi.Name } | Select-Object -First 1).sha256
         generated_utc = [DateTime]::UtcNow.ToString("o")
         artifacts     = $artifacts
     }

@@ -135,7 +135,7 @@ impl Fixture {
     fn write_ini(&self, extra_server_lines: &str) {
         let r = self.slash();
         let ini = format!(
-            "[client]\nport=3306\n[mysqld]\nport= 3306\nbasedir = \"{r}/mysql\"\ndatadir = \"{r}/mysql/data\"\nkey_buffer = 16M\n\
+            "[client]\nport=3306\n[mysqld]\nport= 3306\nbasedir = \"{r}/mysql\"\ndatadir = \"{r}/mysql/data\"\nlog_error = \"mysql_error.log\"\nkey_buffer = 16M\n\
              sql_mode=NO_ZERO_IN_DATE,NO_ZERO_DATE,NO_ENGINE_SUBSTITUTION\nlog_bin_trust_function_creators = 1\n{extra_server_lines}\n\
              [mysqldump]\nmax_allowed_packet = 16M\n"
         );
@@ -478,4 +478,30 @@ fn a_my_ini_that_isnt_utf8_is_named_as_such() {
     std::fs::write(&ini, "[mysqld]\nport=3306\n").unwrap();
     assert!(read_my_ini(&ini).is_ok());
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_my_ini_without_an_error_log_blocks_before_the_server_is_stopped() {
+    let f = Fixture::new();
+    f.write_ini("");
+    assert!(f.inspect().update_supported);
+    // The fixture carries XAMPP's stock log_error line; take it out, or leave it empty or bare.
+    let path = f.root.join("mysql/bin/my.ini");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let without = text.replace("log_error = \"mysql_error.log\"\n", "");
+    assert_ne!(text, without);
+    for variant in [
+        without.clone(),
+        without.replace("[mysqld]\n", "[mysqld]\nlog-error\n"),
+        without.replace("[mysqld]\n", "[mysqld]\nlog_error=\n"),
+    ] {
+        std::fs::write(&path, variant).unwrap();
+        let report = f.inspect();
+        assert!(!report.update_supported);
+        assert!(
+            blockers(&report).iter().any(|m| m.contains("error log")),
+            "{:?}",
+            blockers(&report)
+        );
+    }
 }

@@ -538,6 +538,34 @@ pub fn recover_with(
             "there's no stopped upgrade to recover from".into(),
         ));
     }
+    // Finalize accepts the new install before it moves the old one aside, so
+    // a finalize that stopped part-way leaves an accepted upgrade. Rolling
+    // that back is refused for good (it would undo every later change), and
+    // trying must not leave the run stuck at "needs rollback": the new install
+    // is live and finalize is the way forward.
+    let accepted = load_session(work_root).is_some_and(|s| {
+        s.accepted_at.is_some()
+            && s.production_root == run.inputs.production_root
+            && s.rollback_root == run.inputs.rollback_root
+    });
+    if accepted {
+        let healed = {
+            let c = cutover(&mut run)?;
+            let healed = c.state == CutoverState::NeedsRollback && c.finalized_at.is_none();
+            if healed {
+                c.state = CutoverState::Completed;
+                c.rollback = None;
+            }
+            healed
+        };
+        if healed {
+            save_run(&mut run)?;
+        }
+        return Err(MigrateError::GateBlocked(
+            "this upgrade was already accepted, so the old XAMPP can't be put back: that would undo              every change made since. The new XAMPP is the live one. Run Finalize again to finish              (it retries moving the old install aside), or restore what you need from a backup."
+                .into(),
+        ));
+    }
     let ctx = WizardContext {
         allow_production_writes: false,
         allow_production_reads: false,
@@ -2160,5 +2188,42 @@ mod tests {
         drop(run_lock);
         finalize_with(&f.work(), false, None).unwrap();
         assert!(crate::component_swap::ensure_no_full_upgrade_open(&f.work()).is_ok());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn recovering_an_accepted_upgrade_is_refused_without_wedging_the_run() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let f = fixture("accepted-recover");
+        start_cutover_with(
+            &f.work(),
+            Some(f.auth.clone()),
+            None,
+            true,
+            true,
+            &FakeExecutor::default(),
+        )
+        .unwrap();
+        // Finalize accepts the session, then fails to save the run.
+        let run_lock = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(crate::autopilot::run_path(&f.work()))
+            .unwrap();
+        assert!(finalize_with(&f.work(), false, None).is_err());
+        drop(run_lock);
+        assert!(load_session(&f.work()).unwrap().accepted_at.is_some());
+        let error = recover_with(&f.work(), f.auth.clone(), &FakeExecutor::default())
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("already accepted"), "{error}");
+        assert_eq!(f.cutover().state, CutoverState::Completed);
+        // A run an older build left at "needs rollback" is healed too.
+        let mut run = existing_run(&f.work()).unwrap();
+        run.cutover.as_mut().unwrap().state = CutoverState::NeedsRollback;
+        save_run(&mut run).unwrap();
+        assert!(recover_with(&f.work(), f.auth.clone(), &FakeExecutor::default()).is_err());
+        assert_eq!(f.cutover().state, CutoverState::Completed);
+        finalize_with(&f.work(), false, None).unwrap();
     }
 }

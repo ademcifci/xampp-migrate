@@ -220,8 +220,10 @@ pub fn run_stage(opts: StageOptions) -> Result<StageReport> {
     let archive_sha256 = sha256_file(&archive).map_err(|e| archive_locked_hint(&archive, e))?;
     if !archive_sha256.eq_ignore_ascii_case(&release.expected_sha256) {
         return Err(MigrateError::Other(format!(
-            "ZIP SHA256 mismatch. Expected {} but got {}. Do not extract.",
-            release.expected_sha256, archive_sha256
+            "ZIP SHA256 mismatch. Expected {} but got {}. Do not extract. Delete {} and run this again              to download a fresh copy; the same file is reused until you do.",
+            release.expected_sha256,
+            archive_sha256,
+            archive.display()
         )));
     }
 
@@ -378,7 +380,7 @@ fn declared_totals(zip: &mut zip::ZipArchive<File>) -> Result<(usize, u64)> {
     Ok((zip.len(), total_uncompressed))
 }
 
-fn read_header(path: &Path, len: usize) -> std::io::Result<Vec<u8>> {
+pub(crate) fn read_header(path: &Path, len: usize) -> std::io::Result<Vec<u8>> {
     let mut file = crate::component_swap::retry_io_value(
         crate::component_swap::FILE_LOCK_TIMEOUT,
         || File::open(path),
@@ -394,7 +396,7 @@ fn read_header(path: &Path, len: usize) -> std::io::Result<Vec<u8>> {
 /// Also logs attributes `File::open` never surfaces (readonly, reparse
 /// point, cloud placeholder) so a repeat failure is diagnosable from the
 /// session log alone, without reproducing it live.
-fn archive_locked_hint(path: &Path, e: std::io::Error) -> MigrateError {
+pub(crate) fn archive_locked_hint(path: &Path, e: std::io::Error) -> MigrateError {
     let detail = format!(
         "path={} raw_os_error={:?} kind={:?} {} err={e}",
         path.display(),

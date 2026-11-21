@@ -1125,6 +1125,8 @@ async function autopilotMock(cmd, args, state) {
       return [
         "MariaDB 10.4.32 is end of life: MariaDB 10.4 stopped getting security fixes on 2024-06-18. Use Update MariaDB only to move to a supported long-term release.",
       ];
+    case "suggest_rollback_path":
+      return "D:\\xampp-original-2";
     case "autopilot_finalize":
       state.finalizeArgs = args;
       state.cutover = { ...state.cutover, finalized_at: new Date().toISOString(), old_install_deleted: args.deleteOldInstall };
@@ -1768,6 +1770,7 @@ async function testUpgradeRun(browser) {
   await page.waitForSelector("#ap-finish-support:not([hidden])");
   check("an end-of-life MariaDB in the new XAMPP is pointed out", (await page.textContent("#ap-finish-support")).includes("Update MariaDB only"));
   check("deleting the old install is off by default", !(await page.isChecked("#ap-delete-old")));
+  check("another upgrade isn't offered before finalizing", await page.isHidden("#ap-finish-new"));
 
   await page.click("#ap-finalize");
   await page.waitForTimeout(300);
@@ -1775,6 +1778,12 @@ async function testUpgradeRun(browser) {
   check("finalized note shown", (await page.textContent("#ap-finalized")).includes("still in D:\\xampp-before-upgrade"));
   check("finalize controls gone", await page.isHidden("#ap-finalize"));
   check("focus moves to the finalized note", (await focusedId(page)) === "ap-finalized");
+  check("another upgrade is offered once finalized", await page.isVisible("#ap-finish-new"));
+  await page.click("#ap-finish-new");
+  await page.waitForSelector("#ap-rollback-root");
+  await page.waitForTimeout(200);
+  check("another upgrade starts at the folders step", await page.isVisible("#ap-rollback-root"));
+  check("another upgrade suggests a rollback folder that isn't taken", (await page.inputValue("#ap-rollback-root")) === "D:\\xampp-original-2");
   await page.close();
 }
 

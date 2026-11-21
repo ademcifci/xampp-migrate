@@ -386,8 +386,17 @@ fn download(url: &str, dest: &Path, https_only: bool) -> Result<()> {
     })();
     match result {
         Ok(()) => {
-            std::fs::rename(&part, dest)?;
-            Ok(())
+            // Antivirus often opens a file the moment it is closed.
+            match crate::component_swap::retry_io_value(
+                crate::component_swap::FILE_LOCK_TIMEOUT,
+                || std::fs::rename(&part, dest),
+            ) {
+                Ok(()) => Ok(()),
+                Err(e) => {
+                    let _ = std::fs::remove_file(&part);
+                    Err(e.into())
+                }
+            }
         }
         Err(e) => {
             let _ = std::fs::remove_file(&part);

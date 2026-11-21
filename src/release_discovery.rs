@@ -1,7 +1,5 @@
 use regex::Regex;
 use serde::{Deserialize, Serialize};
-use std::fs::File;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -190,6 +188,24 @@ pub fn pin_approve_allowed(
     Ok(())
 }
 
+/// Refuses to replace an existing pin with a different hash unless the
+/// operator supplied that hash independently (`--expected-sha256`).
+fn check_repin(
+    version: &str,
+    existing_sha256: Option<&str>,
+    new_sha256: &str,
+    independent: bool,
+) -> Result<()> {
+    match existing_sha256 {
+        Some(old) if !old.eq_ignore_ascii_case(new_sha256) && !independent => {
+            Err(MigrateError::GateBlocked(format!(
+                "XAMPP {version} is already pinned with SHA-256 {old}, but this download is {new_sha256}.                  Not replacing the existing pin. If the file really changed, check the new hash against                  a source you trust and run the pin again with --expected-sha256 (GUI: Expected SHA-256)                  set to it."
+            )))
+        }
+        _ => Ok(()),
+    }
+}
+
 pub fn pin_version(
     work_root: &Path,
     version: &str,
@@ -232,7 +248,8 @@ pub fn pin_version_expecting(
     }
     crate::jobs::download_file(&found.download_url, &archive_path)?;
 
-    let header = read_header(&archive_path, 8)?;
+    let header = crate::stage::read_header(&archive_path, 8)
+        .map_err(|e| crate::stage::archive_locked_hint(&archive_path, e))?;
     if !release::is_zip_magic(&header) {
         return Err(MigrateError::Other(format!(
             "downloaded file is not a ZIP archive: {}",
@@ -241,11 +258,13 @@ pub fn pin_version_expecting(
     }
 
     let archive_bytes = std::fs::metadata(&archive_path)?.len();
-    let sha256 = sha256_file(&archive_path).map_err(MigrateError::from)?;
+    let sha256 = sha256_file(&archive_path)
+        .map_err(|e| crate::stage::archive_locked_hint(&archive_path, e))?;
 
     let sourceforge_md5_matched = match &found.sourceforge_md5 {
         Some(expected_md5) => {
-            let actual_md5 = md5_file(&archive_path).map_err(MigrateError::from)?;
+            let actual_md5 = md5_file(&archive_path)
+                .map_err(|e| crate::stage::archive_locked_hint(&archive_path, e))?;
             if !actual_md5.eq_ignore_ascii_case(expected_md5) {
                 return Err(MigrateError::Other(format!(
                     "downloaded file's MD5 ({actual_md5}) does not match the MD5 the release feed published ({expected_md5}) for {}; refusing to pin",
@@ -270,6 +289,18 @@ pub fn pin_version_expecting(
         approve,
         allow_without_feed_md5,
     )?;
+    // A version that is already pinned (or built in) has a hash the app
+    // trusts. A download that disagrees replaces it only on the strength of a
+    // hash the operator supplied from somewhere else.
+    if approve {
+        let existing = release::by_version(work_root, &found.version);
+        check_repin(
+            &found.version,
+            existing.as_ref().map(|r| r.expected_sha256.as_str()),
+            &sha256,
+            independent,
+        )?;
+    }
     let trust_note = pin_trust_note(
         sourceforge_md5_matched,
         independent,
@@ -304,17 +335,20 @@ pub fn pin_version_expecting(
     })
 }
 
-fn read_header(path: &Path, len: usize) -> std::io::Result<Vec<u8>> {
-    let mut file = File::open(path)?;
-    let mut buf = vec![0u8; len];
-    let n = file.read(&mut buf)?;
-    buf.truncate(n);
-    Ok(buf)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_existing_pin_is_replaced_only_with_an_independently_supplied_hash() {
+        let a = "a".repeat(64);
+        let b = "b".repeat(64);
+        assert!(check_repin("8.2.12", None, &b, false).is_ok());
+        assert!(check_repin("8.2.12", Some(&a), &a.to_uppercase(), false).is_ok());
+        let e = check_repin("8.2.12", Some(&a), &b, false).unwrap_err().to_string();
+        assert!(e.contains("already pinned") && e.contains(&a) && e.contains(&b), "{e}");
+        assert!(check_repin("8.2.12", Some(&a), &b, true).is_ok());
+    }
 
     #[test]
     fn expected_sha256_must_match_and_notes_are_explicit() {

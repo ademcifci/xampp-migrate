@@ -22,8 +22,12 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File installer/build-inno-set
 ```
 
 For a different compiler location, pass `-CompilerPath "C:\path\ISCC.exe"`.
-Repackaging alone does not update the release hash manifest; verify the MSI
-against the existing manifest before repackaging and record the new EXE hash.
+Repackaging the real `release` folder checks the MSI against
+`release-hashes.json` first and refuses one that differs. It then updates the
+setup EXE's hash there and writes a `bootstrapper_repackage` entry (compiler
+version, embedded MSI SHA-256, commit). Commit that file with the new EXE; don't
+edit it by hand. A full build by `scriptsuild-gui-release.ps1` passes `-Fresh`,
+which skips the check because that run just built the MSI.
 
 Silent installation supports Inno Setup's `/VERYSILENT /SUPPRESSMSGBOXES
 /NORESTART /RESTARTEXITCODE=3010`. The bootstrapper forwards silent operation

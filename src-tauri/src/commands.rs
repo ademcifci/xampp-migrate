@@ -1245,9 +1245,17 @@ pub async fn cutover_automation_policy_cmd(
 
 /// Without a configured XAMPP folder this runs discovery (services, maybe the database).
 #[tauri::command]
-pub async fn suggest_rollback_path(app: AppHandle) -> Result<String, String> {
-    off_ui_thread(&app, |state| {
-        let prod = production_root(state)?;
+pub async fn suggest_rollback_path(
+    app: AppHandle,
+    install_root: Option<String>,
+) -> Result<String, String> {
+    off_ui_thread(&app, move |state| {
+        // A caller that knows the install it means (an upgrade run's own
+        // folder) passes it; the saved setting may since point elsewhere.
+        let prod = match install_root.filter(|p| !p.trim().is_empty()) {
+            Some(p) => std::path::PathBuf::from(p),
+            None => production_root(state)?,
+        };
         Ok(xampp_toolbox::default_rollback_root(&prod)
             .display()
             .to_string())

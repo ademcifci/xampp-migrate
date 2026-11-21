@@ -1578,6 +1578,8 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     $("ap-delete-old-path").textContent = i.rollback_root;
     const finalized = !!c?.finalized_at;
     button("ap-finish-rollback").hidden = finalized;
+    // Until it's finalized, the backend refuses a new preparation anyway.
+    button("ap-finish-new").hidden = !finalized;
     $("ap-finalize-form").hidden = finalized;
     const note = $("ap-finalized");
     note.hidden = !finalized;
@@ -2037,6 +2039,29 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     $("ap-recover").hidden = false;
     $("ap-recover-path-expected").textContent = current().production_root;
     showAdminOrForm("ap-recover-admin", "ap-recover-form").catch((e) => showError(String(e)));
+  });
+  button("ap-finish-new").addEventListener("click", () => {
+    (async () => {
+      if (!run) return;
+      const ok = await ask(
+        "Start another upgrade? It begins at the first step with the same folders. This upgrade's record " +
+          "is archived when the new preparation starts. Your XAMPP isn't changed until you confirm the new upgrade.",
+        { title: "Start another upgrade?", kind: "info", okLabel: "Start", cancelLabel: "Cancel" },
+      );
+      if (!ok) return;
+      const next = { ...run.inputs };
+      // The last rollback folder may still hold the old install; suggest one that doesn't exist.
+      try {
+        next.rollback_root = await invoke<string>("suggest_rollback_path", {
+          installRoot: run.inputs.production_root,
+        });
+      } catch {
+        // Keep the old path; the locations page says if it's taken.
+      }
+      inputs = next;
+      writeInputs(inputs);
+      showPage("locations");
+    })().catch((e) => showError(String(e)));
   });
   field("ap-delete-old").addEventListener("change", () => {
     $("ap-finalize-path-row").hidden = !field("ap-delete-old").checked;

@@ -1087,7 +1087,7 @@ fn write_and_restart(
         } else {
             let vhosts_text =
                 local_https::read_conf(root, "extra/httpd-vhosts.conf")?.unwrap_or_default();
-            let default = !conf::has_vhost_on(&vhosts_text, ports.http);
+            let default = !other_vhost_on(root, &vhosts_text, ports.http);
             let (crt, key) = local_https::certificate_files(root);
             let cert = conf::CertFiles { crt, key };
             let text = conf::sites_conf(sites, &ports, Some(&cert), &root.join("htdocs"), default)?;
@@ -1111,6 +1111,33 @@ fn write_and_restart(
         Ok(())
     })();
     result
+}
+
+/// Whether a virtual host that isn't this app's already answers on `port`,
+/// so it, not our `localhost` entry, must stay the default there. Asks
+/// Apache (`httpd -S`), which sees every included file and ignores a commented
+/// `Include`; if that can't be run, falls back to reading `httpd-vhosts.conf`.
+fn other_vhost_on(root: &Path, vhosts_text: &str, port: u16) -> bool {
+    let httpd = root.join("apache").join("bin").join("httpd.exe");
+    let path = InstanceApache::for_root(root).map(|i| i.path_env());
+    match crate::php_update::test_instance::vhost_map(&httpd, root, path) {
+        Ok(map) => vhost_map_has_other_on(&map, port),
+        Err(_) => conf::has_vhost_on(vhosts_text, port),
+    }
+}
+
+fn vhost_map_has_other_on(map: &str, port: u16) -> bool {
+    // Not ours, and not `httpd.conf` itself (where Apache would list the main
+    // server if it ever shows it, which isn't a virtual host).
+    let ours = |loc: &apache_conf::VhostLoc| {
+        loc.file.ends_with(conf::SITES_CONF) || loc.file.ends_with("/conf/httpd.conf")
+    };
+    apache_conf::parse_vhost_map(map)
+        .iter()
+        .filter(|r| r.port == port)
+        .any(|r| {
+            r.default.iter().any(|l| !ours(l)) || r.names.iter().any(|(_, l)| !ours(l))
+        })
 }
 
 /// Apache's own listing maps the name to this app's sites file, and it
@@ -1300,6 +1327,30 @@ pub fn remove(
         site,
         all_removed: state.sites.is_empty(),
     })
+}
+
+#[cfg(test)]
+mod other_vhost_tests {
+    use super::*;
+
+    #[test]
+    fn a_vhost_in_any_included_file_keeps_localhost_as_its_default() {
+        let other = "VirtualHost configuration:
+*:80                   is a NameVirtualHost
+         default server app.test (D:/xampp/apache/conf/extra/httpd-mysites.conf:3)
+         port 80 namevhost app.test (D:/xampp/apache/conf/extra/httpd-mysites.conf:3)
+";
+        assert!(vhost_map_has_other_on(other, 80));
+        assert!(!vhost_map_has_other_on(other, 8080));
+        let ours = "VirtualHost configuration:
+*:80                   is a NameVirtualHost
+         default server a.test (D:/xampp/apache/conf/extra/xampp-toolbox-sites.conf:4)
+         port 80 namevhost a.test (D:/xampp/apache/conf/extra/xampp-toolbox-sites.conf:4)
+";
+        assert!(!vhost_map_has_other_on(ours, 80));
+        assert!(!vhost_map_has_other_on("VirtualHost configuration:
+", 80));
+    }
 }
 
 #[cfg(test)]

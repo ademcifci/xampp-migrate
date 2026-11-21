@@ -756,7 +756,31 @@ pub fn probe_http(targets: &[HttpProbeTarget]) -> Vec<HttpProbe> {
     targets
         .iter()
         .map(|t| {
-            let mut req = client.get(&t.url);
+            // An HTTPS page on this computer is served with XAMPP's own
+            // certificate or the local authority's, which this client's
+            // built-in roots don't know. The request never leaves the
+            // machine, so it is made without certificate checks, and with the
+            // site's name as SNI so Apache picks the right virtual host.
+            let loopback = loopback_tls_plan(&t.url, t.host_header.as_deref()).and_then(|plan| {
+                let mut builder = crate::local_http::client_builder()
+                    .redirect(reqwest::redirect::Policy::none())
+                    .timeout(HTTP_TIMEOUT)
+                    .danger_accept_invalid_certs(true);
+                if let Some((name, addr)) = plan.resolve {
+                    builder = builder.resolve(&name, addr);
+                }
+                builder.build().ok().map(|c| (c, plan.url))
+            });
+            let (own, url);
+            let (client, url): (&reqwest::blocking::Client, &str) = match loopback {
+                Some((c, u)) => {
+                    own = c;
+                    url = u;
+                    (&own, url.as_str())
+                }
+                None => (&client, t.url.as_str()),
+            };
+            let mut req = client.get(url);
             if let Some(host) = &t.host_header {
                 req = req.header("Host", host);
             }
@@ -835,6 +859,59 @@ pub fn probe_http(targets: &[HttpProbeTarget]) -> Vec<HttpProbe> {
         .collect()
 }
 
+/// How to reach an `https://` page on this computer.
+struct LoopbackTlsPlan {
+    /// The URL to request: the site's name in place of the loopback address,
+    /// so the TLS handshake carries it as SNI.
+    url: String,
+    /// The name to point at the loopback address and where.
+    resolve: Option<(String, std::net::SocketAddr)>,
+}
+
+/// `Some` for an HTTPS URL whose host is this computer (a loopback address or
+/// `localhost`); `None` for anything else, which is checked normally.
+fn loopback_tls_plan(url: &str, host_header: Option<&str>) -> Option<LoopbackTlsPlan> {
+    let mut parsed = reqwest::Url::parse(url).ok()?;
+    if parsed.scheme() != "https" {
+        return None;
+    }
+    let host = parsed
+        .host_str()?
+        .trim_matches(['[', ']'])
+        .to_ascii_lowercase();
+    if host == "localhost" {
+        return Some(LoopbackTlsPlan {
+            url: url.to_string(),
+            resolve: None,
+        });
+    }
+    let ip: std::net::IpAddr = host.parse().ok()?;
+    if !ip.is_loopback() {
+        return None;
+    }
+    let port = parsed.port_or_known_default()?;
+    let name = host_header
+        .map(|h| h.trim().rsplit_once(':').map_or(h.trim(), |(n, p)| {
+            if p.chars().all(|c| c.is_ascii_digit()) {
+                n
+            } else {
+                h.trim()
+            }
+        }))
+        .filter(|n| !n.is_empty() && n.parse::<std::net::IpAddr>().is_err())
+        .filter(|n| n.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.'));
+    match name {
+        Some(name) if parsed.set_host(Some(name)).is_ok() => Some(LoopbackTlsPlan {
+            url: parsed.to_string(),
+            resolve: Some((name.to_string(), std::net::SocketAddr::new(ip, port))),
+        }),
+        _ => Some(LoopbackTlsPlan {
+            url: url.to_string(),
+            resolve: None,
+        }),
+    }
+}
+
 /// Search only the bounded prefix. The reader never buffers the remainder,
 /// including for responses without Content-Length (chunked transfer).
 fn bounded_body_text(reader: impl Read) -> std::io::Result<String> {
@@ -911,6 +988,25 @@ mod bounded_tests {
             probe(302, Some("http://127.0.0.1/x"), None)
         )
         .is_empty());
+    }
+
+    #[test]
+    fn https_pages_on_this_computer_are_requested_by_name_so_sni_is_sent() {
+        let plan = loopback_tls_plan("https://127.0.0.1:8443/shop/", Some("shop.test")).unwrap();
+        assert_eq!(plan.url, "https://shop.test:8443/shop/");
+        let (name, addr) = plan.resolve.unwrap();
+        assert_eq!(name, "shop.test");
+        assert_eq!(addr, "127.0.0.1:8443".parse().unwrap());
+        // A Host header that carries a port still gives a bare name for SNI.
+        let plan = loopback_tls_plan("https://127.0.0.1/", Some("shop.test:443")).unwrap();
+        assert_eq!(plan.resolve.unwrap().0, "shop.test");
+        // No name to send, or localhost: still tolerated, nothing to resolve.
+        assert!(loopback_tls_plan("https://127.0.0.1/", None).unwrap().resolve.is_none());
+        assert!(loopback_tls_plan("https://localhost:8443/x", None).unwrap().resolve.is_none());
+        // HTTP, and HTTPS to another computer, keep the normal checks.
+        assert!(loopback_tls_plan("http://127.0.0.1/", Some("a.test")).is_none());
+        assert!(loopback_tls_plan("https://example.com/", None).is_none());
+        assert!(loopback_tls_plan("https://192.168.1.5/", Some("a.test")).is_none());
     }
 
     #[test]
