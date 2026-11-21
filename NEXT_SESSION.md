@@ -21,6 +21,55 @@ next version:
 Expect every release hash to change in that version. Panic messages carry line
 numbers, and reformatting moves them.
 
+## 2.0.35 built and verified (current)
+
+Source commit: `df155847d9c1572fccf6291eb58c0185d3556bf9` (clean). It contains
+the fixes from [pass 35](docs/PRODUCTION-READINESS-AUDIT-2026-11-21-pass35.md):
+
+- **L1:** the phpMyAdmin download waits out antivirus holding the verified
+  archive before moving it into place, and reports "Downloading: N of M MB".
+- **L2:** the CLI not holding a shutdown was accepted for now as AR-4 in
+  [ACCEPTED-RISKS.md](docs/ACCEPTED-RISKS.md). Only the docs changed.
+
+It was built deliberately before the rustfmt cleanup above.
+
+Built with `scripts/build-gui-release.ps1`, without `-SkipTests` or
+`-AllowDirty`, using the repo's `target` directory, from `D:\`.
+`release-hashes.json` records:
+
+- version 2.0.35
+- commit `df15584`
+- `dirty: false`
+- `msi_payload_matches_exe: true`
+- the embedded MSI SHA-256 `777D39F4…1DEE6`
+
+All five hashes were recomputed and match. The portable GUI and CLI match
+`target/release` byte for byte, and the CLI reports `xampp-toolbox 2.0.35`.
+`release/` holds exactly the five files below. The build script moved the 2.0.34
+files to `release archive/superseded-2.0.35-20261121-222337/`. Build log:
+`.local-work/release-2.0.35/build.log`. Nothing was pushed, published or
+installed.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| `xampp-toolbox-gui-2.0.35.exe` | `951278C012602AB0F06C912234A8F0F9FE85B29EA9A7B110C6071964585A034B` |
+| `XAMPP Toolbox_2.0.35_x64_en-US.msi` | `777D39F423262BBB1A6B02E9D3BAF971C6028BEE8180E594A85CBB5654D1DEE6` |
+| `xampp-toolbox-2.0.35.exe` | `9D5D3BA04D62BA061FAA6E92DC55F4F8508E8F8601574D88AC8A914402D0C8BE` |
+| `XAMPP-Toolbox-2.0.35-x64-setup.exe` | `C0CEF2E764BA998ED65224A16BD3D66BEC6BFEC5BE933D59D510B8D83059A8EA` |
+| `THIRD-PARTY-NOTICES.txt` | `B6901CE27A328E93EC65928C108EF56E05E7EFDCE050392A31CB0B412CBE2648` |
+
+Gate results from the release build:
+
+- clippy clean
+- 1,174 Rust tests passed, 0 failed, 22 ignored
+- all UI smoke checks passed
+- build provenance, version agreement, MSI payload, Inno and packaging regressions passed
+- npm audit: 0 vulnerabilities
+- cargo audit: the same 7 allowed warnings
+
+Still open before publishing: the VM qualification in
+[PRODUCTION-LAUNCH-GATE.md](docs/PRODUCTION-LAUNCH-GATE.md), MSI first.
+
 ## 2.0.34 built and verified (history; superseded by 2.0.35)
 
 Source commit: `c23d5e2716485e84c2b73efe871ff2f680dfb2c9` (clean). It contains

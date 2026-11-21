@@ -1,30 +1,30 @@
 {
-    "version":  "2.0.34",
-    "commit":  "c23d5e2716485e84c2b73efe871ff2f680dfb2c9",
+    "version":  "2.0.35",
+    "commit":  "df155847d9c1572fccf6291eb58c0185d3556bf9",
     "dirty":  false,
     "msi_payload_matches_exe":  true,
-    "setup_embeds_msi_sha256":  "FDD26279289BA5BDB349B7CF5C83EF75059A41035A0CE2ACF6BB3E735CCA1A62",
-    "generated_utc":  "2026-11-21T10:46:04.9076581Z",
+    "setup_embeds_msi_sha256":  "777D39F423262BBB1A6B02E9D3BAF971C6028BEE8180E594A85CBB5654D1DEE6",
+    "generated_utc":  "2026-11-21T11:23:37.5066522Z",
     "artifacts":  [
                       {
-                          "name":  "xampp-toolbox-gui-2.0.34.exe",
-                          "sha256":  "EAFF3E00804E743D956580ED1158C56B840DAFB4DC332F1B0F14AB8AB0AB17D8",
-                          "size_bytes":  19970048
+                          "name":  "xampp-toolbox-gui-2.0.35.exe",
+                          "sha256":  "951278C012602AB0F06C912234A8F0F9FE85B29EA9A7B110C6071964585A034B",
+                          "size_bytes":  19960320
                       },
                       {
-                          "name":  "XAMPP Toolbox_2.0.34_x64_en-US.msi",
-                          "sha256":  "FDD26279289BA5BDB349B7CF5C83EF75059A41035A0CE2ACF6BB3E735CCA1A62",
+                          "name":  "XAMPP Toolbox_2.0.35_x64_en-US.msi",
+                          "sha256":  "777D39F423262BBB1A6B02E9D3BAF971C6028BEE8180E594A85CBB5654D1DEE6",
                           "size_bytes":  7626752
                       },
                       {
-                          "name":  "xampp-toolbox-2.0.34.exe",
-                          "sha256":  "8CC4AF4D512BB3C1209FB573F20A6B7D1E56D78A02C34F2B9F04493A6B6A9AD6",
+                          "name":  "xampp-toolbox-2.0.35.exe",
+                          "sha256":  "9D5D3BA04D62BA061FAA6E92DC55F4F8508E8F8601574D88AC8A914402D0C8BE",
                           "size_bytes":  10194432
                       },
                       {
-                          "name":  "XAMPP-Toolbox-2.0.34-x64-setup.exe",
-                          "sha256":  "4188B4ACF752DA05D9543BC385BC80FC250F631B633A3AE37C7CB25E699BF3E6",
-                          "size_bytes":  9453632
+                          "name":  "XAMPP-Toolbox-2.0.35-x64-setup.exe",
+                          "sha256":  "C0CEF2E764BA998ED65224A16BD3D66BEC6BFEC5BE933D59D510B8D83059A8EA",
+                          "size_bytes":  9454049
                       },
                       {
                           "name":  "THIRD-PARTY-NOTICES.txt",
