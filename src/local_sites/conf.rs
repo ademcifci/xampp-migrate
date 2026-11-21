@@ -89,6 +89,13 @@ pub fn sites_conf(
     htdocs: &std::path::Path,
     default_htdocs: bool,
 ) -> Result<String> {
+    // Inspect once for all restricted sites. Never follow a link while walking:
+    // its target may be outside htdocs, enormous, or lead back into this tree.
+    let links = if sites.iter().any(|site| site.local_only) {
+        htdocs_links(htdocs, 250_000)?
+    } else {
+        Vec::new()
+    };
     let mut out = String::from(
         "# Managed by XAMPP Toolbox (Local domains). Changes made here are replaced\n\
          # the next time a site is added or removed in the app.\n\n",
@@ -149,11 +156,11 @@ pub fn sites_conf(
                 site.domain
             ));
         }
-        // A junction directly under htdocs that leads to the folder (or to a
-        // folder holding it) is another such address: Apache matches
+        // A junction anywhere under htdocs that exposes this folder or part
+        // of it is another such address: Apache matches
         // <Directory> by the path it served, not the junction's target.
         if site.local_only {
-            for route in htdocs_routes_to(&site.folder, htdocs) {
+            for route in htdocs_routes_to(&site.folder, &links)? {
                 out.push_str(&htdocs_location(&route, htdocs)?);
                 let route = apache_quoted_path(&fwd(&route))?;
                 out.push_str(&format!(
@@ -186,41 +193,85 @@ fn htdocs_location(folder: &std::path::Path, htdocs: &std::path::Path) -> Result
     Ok(format!("<LocationMatch \"(?i)^{route}(?:/|$)\">\n    AuthMerging And\n    Require local\n</LocationMatch>\n"))
 }
 
-/// Paths under `htdocs` that reach `folder` through a link (junction or
-/// directory symlink) directly in `htdocs`: `htdocs\proj` for a link to the
-/// folder itself, `htdocs\projects\shop` for a link to its parent. Only the
-/// top level of `htdocs` is looked at, so writing the file stays quick on a
-/// large `htdocs`; that is where such links are made by hand.
-pub(crate) fn htdocs_routes_to(
-    folder: &std::path::Path,
+/// Links below ordinary htdocs directories, with their physical targets.
+/// An incomplete scan must not silently promise local-only protection.
+fn htdocs_links(
     htdocs: &std::path::Path,
-) -> Vec<std::path::PathBuf> {
-    let Ok(target) = std::fs::canonicalize(folder) else {
-        return Vec::new();
+    limit: usize,
+) -> Result<Vec<(std::path::PathBuf, std::path::PathBuf)>> {
+    let refuse = |detail: String| {
+        MigrateError::GateBlocked(format!(
+        "Cannot verify this-computer-only access through htdocs links: {detail}. Check the folder's read access or simplify its layout before saving local domains"
+    ))
     };
-    let Ok(entries) = std::fs::read_dir(htdocs) else {
-        return Vec::new();
-    };
-    let mut routes = Vec::new();
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let is_link = std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink());
-        if !is_link {
+    match std::fs::symlink_metadata(htdocs) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(refuse(e.to_string())),
+        Ok(_) if !htdocs.is_dir() => {
+            return Err(refuse("htdocs is not a readable directory".into()))
+        }
+        Ok(_) => {}
+    }
+    let mut links = Vec::new();
+    let mut walker = walkdir::WalkDir::new(htdocs)
+        .follow_links(false)
+        .into_iter();
+    let mut count = 0;
+    while let Some(entry) = walker.next() {
+        crate::jobs::check_cancelled()?;
+        let entry = entry.map_err(|e| refuse(e.to_string()))?;
+        if entry.depth() == 0 {
             continue;
         }
-        let Ok(reached) = std::fs::canonicalize(&path) else {
-            continue;
+        count += 1;
+        if count > limit {
+            return Err(refuse(format!("the scan exceeded {limit} entries")));
+        }
+        let metadata = std::fs::symlink_metadata(entry.path())
+            .map_err(|e| refuse(format!("{}: {e}", entry.path().display())))?;
+        let linked = metadata.file_type().is_symlink();
+        #[cfg(windows)]
+        let linked = {
+            use std::os::windows::fs::MetadataExt;
+            linked || metadata.file_attributes() & 0x400 != 0
         };
-        if let Ok(rest) = target.strip_prefix(&reached) {
+        if linked {
+            // WalkDir already refuses symlink traversal. Calling this for
+            // a symlink would skip its parent and miss sibling routes.
+            if entry.file_type().is_dir() {
+                walker.skip_current_dir();
+            }
+            // Resolve even dangling/unknown links as an error: their target
+            // cannot be classified safely, and may become available later.
+            let reached = std::fs::canonicalize(entry.path())
+                .map_err(|e| refuse(format!("{}: {e}", entry.path().display())))?;
+            links.push((entry.into_path(), crate::safety_io::normalized(&reached)?));
+        }
+    }
+    Ok(links)
+}
+
+fn htdocs_routes_to(
+    folder: &std::path::Path,
+    links: &[(std::path::PathBuf, std::path::PathBuf)],
+) -> Result<Vec<std::path::PathBuf>> {
+    let target = crate::safety_io::normalized(folder)?;
+    let mut routes = Vec::new();
+    for (path, reached) in links {
+        if let Ok(rest) = target.strip_prefix(reached) {
             routes.push(if rest.as_os_str().is_empty() {
-                path
+                path.clone()
             } else {
                 path.join(rest)
             });
+        } else if reached.starts_with(&target) {
+            // A link to e.g. shop/uploads exposes part of the private site.
+            routes.push(path.clone());
         }
     }
     routes.sort();
-    routes
+    routes.dedup();
+    Ok(routes)
 }
 
 /// The response header each managed site adds, so the served-site check can
@@ -424,7 +475,9 @@ mod tests {
 
     #[test]
     fn only_a_site_restricted_to_this_computer_gets_require_local() {
+        let htdocs = std::env::temp_dir().join(format!("xt-conf-{:016x}", rand::random::<u64>()));
         let mut restricted = site("restricted.test", true);
+        restricted.folder = htdocs.join("restricted");
         restricted.local_only = true;
         let ports = Ports {
             http: 80,
@@ -438,7 +491,7 @@ mod tests {
             &[restricted, site("open.test", true)],
             &ports,
             Some(&cert),
-            Path::new(r"D:\xampp\htdocs"),
+            &htdocs,
             false,
         )
         .unwrap();
@@ -453,9 +506,10 @@ mod tests {
             "{text}"
         );
         assert!(
-            restricted_part.contains(
-                "<Directory \"D:/xampp/htdocs/restricted\">\n    Require local\n</Directory>"
-            ),
+            restricted_part.contains(&format!(
+                "<Directory \"{}/restricted\">\n    Require local\n</Directory>",
+                fwd(&htdocs)
+            )),
             "{text}"
         );
         assert_eq!(
@@ -475,6 +529,7 @@ mod tests {
     /// own `Require local` is enough.
     #[test]
     fn a_restricted_folder_outside_htdocs_gets_no_extra_block() {
+        let htdocs = std::env::temp_dir().join(format!("xt-conf-{:016x}", rand::random::<u64>()));
         let mut outside = site("outside.test", false);
         outside.folder = PathBuf::from(r"D:\projects\outside");
         outside.local_only = true;
@@ -482,14 +537,7 @@ mod tests {
             http: 80,
             https: None,
         };
-        let text = sites_conf(
-            &[outside],
-            &ports,
-            None,
-            Path::new(r"D:\xampp\htdocs"),
-            false,
-        )
-        .unwrap();
+        let text = sites_conf(&[outside], &ports, None, &htdocs, false).unwrap();
         assert_eq!(text.matches("Require local").count(), 2, "{text}");
     }
 
@@ -508,6 +556,16 @@ mod tests {
         std::fs::create_dir_all(htdocs.join("plain")).unwrap();
         crate::htdocs_links::make_junction(&htdocs.join("shoplink"), &shop).unwrap();
         crate::htdocs_links::make_junction(&htdocs.join("projects"), &projects).unwrap();
+        std::fs::create_dir_all(htdocs.join("group")).unwrap();
+        std::fs::create_dir_all(shop.join("public")).unwrap();
+        crate::htdocs_links::make_junction(&htdocs.join("group/nested"), &shop).unwrap();
+        crate::htdocs_links::make_junction(&htdocs.join("child"), &shop.join("public")).unwrap();
+        crate::htdocs_links::make_junction(
+            &htdocs.join("mixed"),
+            &PathBuf::from(shop.to_string_lossy().to_uppercase()),
+        )
+        .unwrap();
+        crate::htdocs_links::make_junction(&htdocs.join("cycle"), &htdocs).unwrap();
 
         let mut restricted = site("shop.test", false);
         restricted.folder = shop.clone();
@@ -519,7 +577,17 @@ mod tests {
         let text = sites_conf(&[restricted.clone()], &ports, None, &htdocs, false).unwrap();
         // The vhost's own rule plus one for each route through htdocs; the
         // plain folder isn't a route.
-        assert_eq!(text.matches("Require local").count(), 6, "{text}");
+        assert_eq!(text.matches("Require local").count(), 12, "{text}");
+        for route in ["group/nested", "child", "mixed"] {
+            assert!(
+                text.contains(&format!("^/{}(?:/|$)", regex::escape(route))),
+                "{text}"
+            );
+        }
+        assert!(
+            !text.contains("^/cycle"),
+            "cycles are inspected, not followed"
+        );
         assert!(
             text.contains("/htdocs/shoplink\">\n    Require local\n</Directory>"),
             "{text}"
@@ -535,6 +603,26 @@ mod tests {
         let open = sites_conf(&[restricted], &ports, None, &htdocs, false).unwrap();
         assert_eq!(open.matches("Require local").count(), 0, "{open}");
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn incomplete_htdocs_scans_refuse_instead_of_claiming_local_only() {
+        let base =
+            std::env::temp_dir().join(format!("xt-route-limit-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir_all(&base).unwrap();
+        for name in ["one", "two", "three"] {
+            std::fs::write(base.join(name), "fixture").unwrap();
+        }
+        assert!(htdocs_links(&base, 2)
+            .unwrap_err()
+            .to_string()
+            .contains("exceeded 2 entries"));
+        assert!(
+            htdocs_links(&base.join("one"), 10).is_err(),
+            "unreadable directory scan"
+        );
+        assert!(htdocs_links(&base, 10).unwrap().is_empty());
+        std::fs::remove_dir_all(base).unwrap();
     }
 
     /// Every virtual host marks its answers, so the served check can tell
@@ -621,7 +709,9 @@ mod tests {
 
     #[test]
     fn local_authorization_is_merged_after_project_htaccess_grants() {
+        let htdocs = std::env::temp_dir().join(format!("xt-conf-{:016x}", rand::random::<u64>()));
         let mut restricted = site("shop.test", true);
+        restricted.folder = htdocs.join("shop");
         restricted.local_only = true;
         let ports = Ports {
             http: 80,
@@ -634,7 +724,7 @@ mod tests {
                 crt: "cert.pem".into(),
                 key: "key.pem".into(),
             }),
-            Path::new(r"D:\xampp\htdocs"),
+            &htdocs,
             false,
         )
         .unwrap();

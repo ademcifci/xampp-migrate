@@ -280,6 +280,7 @@ pub fn run_php_prepare(opts: PrepareOptions) -> Result<PhpPrepareReport> {
         _ => Vec::new(),
     };
 
+    crate::jobs::check_cancelled()?;
     let vc_runtime = installed_vc_runtime();
     let vc_runtime_needed = vc_runtime_needed(&release.build);
 
@@ -312,6 +313,7 @@ pub fn run_php_prepare(opts: PrepareOptions) -> Result<PhpPrepareReport> {
     )?;
     std::fs::write(test_dir.join("htdocs").join(TEST_PAGE), TEST_PAGE_SOURCE)?;
     let apache_config_test = Some(apache_config_test(&httpd, &env, &conf_path));
+    crate::jobs::check_cancelled()?;
 
     let test_server = if opts.run_test_server && apache_config_test.as_ref().is_some_and(|t| t.ok) {
         crate::jobs::check_cancelled()?;
@@ -1498,15 +1500,16 @@ pub(crate) fn parse_file_version(text: &str) -> Option<(u32, u32)> {
 
 /// File version of the system `vcruntime140.dll` (read-only).
 fn installed_vc_runtime() -> Option<(u32, u32)> {
-    let out = crate::platform::command("powershell.exe")
-        .args([
+    let out = crate::platform::output_with_timeout(
+        crate::platform::command("powershell.exe").args([
             "-NoProfile",
             "-NonInteractive",
             "-Command",
             "(Get-Item \"$env:SystemRoot\\System32\\vcruntime140.dll\").VersionInfo.FileVersion",
-        ])
-        .output()
-        .ok()?;
+        ]),
+        crate::platform::PROBE_TIMEOUT,
+    )
+    .ok()?;
     parse_file_version(&String::from_utf8_lossy(&out.stdout))
 }
 
@@ -1573,18 +1576,23 @@ pub(crate) fn test_httpd_conf(
 
 fn apache_config_test(httpd: &Path, env: &inventory::ProbeEnv, conf: &Path) -> CommandOutcome {
     let test_dir = env.cwd;
-    match crate::platform::command(httpd)
-        .args([
-            "-t",
-            "-d",
-            &test_dir.to_string_lossy(),
-            "-f",
-            &conf.to_string_lossy(),
-        ])
-        .current_dir(test_dir)
-        .env("PATH", &env.path)
-        .output()
-    {
+    apache_config_output(
+        crate::platform::command(httpd)
+            .args([
+                "-t",
+                "-d",
+                &test_dir.to_string_lossy(),
+                "-f",
+                &conf.to_string_lossy(),
+            ])
+            .current_dir(test_dir)
+            .env("PATH", &env.path),
+        crate::platform::SHORT_TIMEOUT,
+    )
+}
+
+fn apache_config_output(command: &mut std::process::Command, timeout: Duration) -> CommandOutcome {
+    match crate::platform::output_with_timeout(command, timeout) {
         Ok(out) => {
             let text = format!(
                 "{}{}",
@@ -1600,7 +1608,7 @@ fn apache_config_test(httpd: &Path, env: &inventory::ProbeEnv, conf: &Path) -> C
         }
         Err(e) => CommandOutcome {
             ok: false,
-            output: format!("couldn't run {}: {e}", httpd.display()),
+            output: format!("Apache configuration probe failed: {e}"),
         },
     }
 }
@@ -2029,6 +2037,50 @@ fn findings(
 
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
+    #[test]
+    fn hung_apache_config_probes_time_out_or_cancel() {
+        use std::sync::atomic::Ordering;
+        use std::time::{Duration, Instant};
+        for cancel in [false, true] {
+            let control = crate::jobs::JobControl::default();
+            let flag = control.cancel_flag();
+            let request = std::thread::spawn(move || {
+                if cancel {
+                    std::thread::sleep(Duration::from_millis(500));
+                    flag.store(true, Ordering::SeqCst);
+                }
+            });
+            let start = Instant::now();
+            let outcome = crate::jobs::with_job(control, || {
+                super::apache_config_output(
+                    crate::platform::command("powershell.exe").args([
+                        "-NoProfile",
+                        "-NonInteractive",
+                        "-Command",
+                        "Start-Sleep -Seconds 30",
+                    ]),
+                    if cancel {
+                        Duration::from_secs(30)
+                    } else {
+                        Duration::from_millis(500)
+                    },
+                )
+            });
+            request.join().unwrap();
+            assert!(!outcome.ok);
+            assert!(
+                outcome
+                    .output
+                    .contains(if cancel { "cancelled" } else { "timed out" }),
+                "{}",
+                outcome.output
+            );
+            assert!(start.elapsed() < Duration::from_secs(10));
+            assert!(!crate::jobs::cancel_requested());
+        }
+    }
+
     #[test]
     fn the_test_web_server_moves_off_8080_only_when_production_apache_uses_it() {
         let all_free = |_: u16| true;

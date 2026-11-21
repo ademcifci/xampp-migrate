@@ -143,6 +143,7 @@ pub fn run_php_check(xampp_root: Option<&Path>, work_root: &Path) -> Result<PhpC
         Ok(cli) => (Some(cli), None),
         Err(e) => (None, Some(e.to_string())),
     };
+    crate::jobs::check_cancelled()?;
     let apache = read_apache_wiring(&root);
     let (apache_service, apache_service_error) =
         if let Some(instance) = super::test_instance::load(&root) {
@@ -246,6 +247,15 @@ pub(crate) fn probe_php(
     extra_args: &[&str],
     env: Option<&ProbeEnv>,
 ) -> Result<PhpCli> {
+    probe_php_with_timeout(php_exe, extra_args, env, crate::platform::SHORT_TIMEOUT)
+}
+
+fn probe_php_with_timeout(
+    php_exe: &Path,
+    extra_args: &[&str],
+    env: Option<&ProbeEnv>,
+    timeout: std::time::Duration,
+) -> Result<PhpCli> {
     if !php_exe.is_file() {
         return Err(MigrateError::Other(format!(
             "{} not found",
@@ -260,16 +270,18 @@ pub(crate) fn probe_php(
         cmd.args(extra_args).args(args);
         cmd
     };
-    let out = command(&[
-        "-d",
-        "log_errors=0",
-        "-d",
-        "display_startup_errors=1",
-        "-r",
-        PROBE_SCRIPT,
-    ])
-    .output()
-    .map_err(|e| MigrateError::ToolMissing(format!("{}: {e}", php_exe.display())))?;
+    let out = crate::platform::output_with_timeout(
+        &mut command(&[
+            "-d",
+            "log_errors=0",
+            "-d",
+            "display_startup_errors=1",
+            "-r",
+            PROBE_SCRIPT,
+        ]),
+        timeout,
+    )
+    .map_err(|e| MigrateError::Other(format!("PHP probe {} failed: {e}", php_exe.display())))?;
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
     let (before, json) = stdout.split_once(PROBE_MARKER).ok_or_else(|| {
@@ -287,10 +299,15 @@ pub(crate) fn probe_php(
         .filter(|l| !l.is_empty())
         .map(str::to_string)
         .collect();
-    let version_output = command(&["-d", "log_errors=0", "-v"])
-        .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-        .unwrap_or_default();
+    let version_output =
+        crate::platform::output_with_timeout(&mut command(&["-d", "log_errors=0", "-v"]), timeout)
+            .map_err(|e| {
+                MigrateError::Other(format!(
+                    "PHP version probe {} failed: {e}",
+                    php_exe.display()
+                ))
+            })?;
+    let version_output = String::from_utf8_lossy(&version_output.stdout);
     let build = parse_build_line(&version_output);
     Ok(PhpCli {
         version: probe.version,
@@ -875,6 +892,55 @@ fn findings(r: &PhpCheckReport, today: NaiveDate) -> Vec<PhpFinding> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
+    #[test]
+    fn hung_php_probes_time_out_or_cancel_and_release_the_job() {
+        use std::sync::atomic::Ordering;
+        use std::time::{Duration, Instant};
+        let powershell =
+            std::path::PathBuf::from(crate::platform::command("powershell.exe").get_program());
+        // PowerShell stands in for a PHP extension stuck during startup. Its
+        // trailing comment ignores the PHP flags appended by the real probe.
+        let args = [
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "Start-Sleep -Seconds 30 #",
+        ];
+        let start = Instant::now();
+        let error =
+            super::probe_php_with_timeout(&powershell, &args, None, Duration::from_millis(500))
+                .unwrap_err();
+        assert!(error.to_string().contains("timed out"), "{error}");
+        assert!(start.elapsed() < Duration::from_secs(10));
+
+        let control = crate::jobs::JobControl::default();
+        let flag = control.cancel_flag();
+        let cancel = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(500));
+            flag.store(true, Ordering::SeqCst);
+        });
+        let start = Instant::now();
+        let error = crate::jobs::with_job(control, || {
+            super::probe_php_with_timeout(&powershell, &args, None, Duration::from_secs(30))
+        })
+        .unwrap_err();
+        cancel.join().unwrap();
+        assert!(error.to_string().contains("cancelled"), "{error}");
+        assert!(start.elapsed() < Duration::from_secs(10));
+        assert!(
+            !crate::jobs::cancel_requested(),
+            "the cancelled job was released"
+        );
+        assert!(crate::platform::output_with_timeout(
+            crate::platform::command("cmd.exe").args(["/C", "echo next-job"]),
+            Duration::from_secs(5),
+        )
+        .unwrap()
+        .status
+        .success());
+    }
+
     use super::*;
 
     const XAMPP_CONF: &str = r#"

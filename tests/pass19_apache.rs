@@ -33,6 +33,13 @@ fn htaccess_grants_cannot_override_local_only_on_vhost_or_htdocs_routes() {
     for name in ["index.html", "probe.txt", "plugin/probe.txt", "private.txt"] {
         std::fs::write(shop.join(name), "fixture").unwrap();
     }
+    std::fs::create_dir_all(htdocs.join("group")).unwrap();
+    std::fs::create_dir_all(htdocs.join("unrelated")).unwrap();
+    std::fs::write(htdocs.join("unrelated/probe.txt"), "public control").unwrap();
+    xampp_toolbox::htdocs_links::make_junction(&htdocs.join("direct"), &shop).unwrap();
+    xampp_toolbox::htdocs_links::make_junction(&htdocs.join("group/nested"), &shop).unwrap();
+    xampp_toolbox::htdocs_links::make_junction(&htdocs.join("child"), &shop.join("plugin")).unwrap();
+    xampp_toolbox::htdocs_links::make_junction(&htdocs.join("mixed"), &std::path::PathBuf::from(shop.to_string_lossy().to_uppercase())).unwrap();
     let client = reqwest::blocking::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_secs(2)).build().unwrap();
     for (local_only, emulate_network) in [(true, true), (true, false), (false, false)] {
         let reservation = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -46,7 +53,7 @@ fn htaccess_grants_cannot_override_local_only_on_vhost_or_htdocs_routes() {
         }
         let modules = ["authz_core", "authz_host", "mime", "dir"]
             .iter().map(|m| format!("LoadModule {m}_module \"{}/modules/mod_{m}.so\"\n", fwd(&apache))).collect::<String>();
-        let conf = format!("ServerRoot \"{}\"\nServerName localhost\nListen 127.0.0.1:{port}\nPidFile \"{}/httpd.pid\"\nErrorLog \"{}/error.log\"\n{modules}TypesConfig \"{}/conf/mime.types\"\nDocumentRoot \"{}\"\n<Directory \"{}\">\nAllowOverride All\nRequire all granted\n</Directory>\n{generated}", fwd(&apache), fwd(&base), fwd(&base), fwd(&apache), fwd(&htdocs), fwd(&htdocs));
+        let conf = format!("ServerRoot \"{}\"\nServerName localhost\nListen 127.0.0.1:{port}\nPidFile \"{}/httpd.pid\"\nErrorLog \"{}/error.log\"\n{modules}TypesConfig \"{}/conf/mime.types\"\nDocumentRoot \"{}\"\n<Directory \"{}\">\nOptions FollowSymLinks\nAllowOverride All\nRequire all granted\n</Directory>\n{generated}", fwd(&apache), fwd(&base), fwd(&base), fwd(&apache), fwd(&htdocs), fwd(&htdocs));
         let config = base.join("httpd.conf");
         std::fs::write(&config, conf).unwrap();
         drop(reservation);
@@ -60,13 +67,15 @@ fn htaccess_grants_cannot_override_local_only_on_vhost_or_htdocs_routes() {
             assert!(Instant::now() < deadline, "Apache did not start");
             std::thread::sleep(Duration::from_millis(50));
         }
-        for (host, paths) in [("shop.test", vec!["/probe.txt", "/plugin/probe.txt"]), ("localhost", vec!["/shop", "/shop/probe.txt", "/SHOP/probe.txt", "/shop/plugin/probe.txt"])] {
+        for (host, paths) in [("shop.test", vec!["/probe.txt", "/plugin/probe.txt"]), ("localhost", vec!["/shop", "/shop/probe.txt", "/SHOP/probe.txt", "/shop/plugin/probe.txt", "/direct/probe.txt", "/group/nested/probe.txt", "/GROUP/NESTED/probe.txt", "/child/probe.txt", "/mixed/probe.txt"])] {
             for path in paths {
                 let response = client.get(format!("http://127.0.0.1:{port}{path}")).header("Host", host).send().unwrap();
                 if emulate_network { assert_eq!(response.status().as_u16(), 403, "{host}{path}"); }
                 else { assert!(response.status().is_success() || response.status().is_redirection(), "{host}{path}: {}", response.status()); }
             }
         }
+        let public = client.get(format!("http://127.0.0.1:{port}/unrelated/probe.txt")).header("Host", "localhost").send().unwrap();
+        assert_eq!(public.status().as_u16(), 200, "unrelated content stays public");
         let denied = client.get(format!("http://127.0.0.1:{port}/private.txt")).header("Host", "shop.test").send().unwrap();
         assert_eq!(denied.status().as_u16(), 403, "project's own denial survives");
         drop(server);

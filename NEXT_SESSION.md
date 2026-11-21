@@ -1,5 +1,22 @@
 # Pick-up notes
 
+## Pass 20 remediated (2.0.20)
+
+[Pass 20](docs/PRODUCTION-READINESS-AUDIT-2026-11-21-pass20.md#remediation-in-2020)
+is the current audit. M1, M2 and L1 are fixed, with regression tests for
+nested/descendant junction routes, scan failures, hung/cancelled probes and
+listener enumeration errors. Manifests and lockfiles are **2.0.20**.
+
+Targeted regressions and the disposable vendor Apache authorization test
+passed. Clippy passed for the workspace and all targets with warnings denied.
+The complete test/build gate will run again in the release script.
+
+Release build is pending: commit the source, then use
+`scripts\build-gui-release.ps1` with its complete test gate. Record the final
+artifact verification here after it completes. The older sections below
+describe previous releases. No remote push or publication is authorized by
+this local fix/commit/build request.
+
 ## Pass 19 remediated and built (2.0.19)
 
 [Pass 19](docs/PRODUCTION-READINESS-AUDIT-2026-11-21-pass19.md#remediation-status-2019)

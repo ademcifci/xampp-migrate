@@ -343,9 +343,19 @@ pub struct OwnedProcess {
 /// number is interpolated into the PowerShell program. An error means the
 /// listing itself failed, not that nothing is listening.
 pub(crate) fn listening_pids(port: u16) -> std::io::Result<Vec<u32>> {
+    listening_pids_with_script(&format!(
+        "Get-NetTCPConnection -ErrorAction Stop | Where-Object {{ $_.State -eq 'Listen' -and $_.LocalPort -eq {port} }} | Select-Object -ExpandProperty OwningProcess -Unique"
+    ))
+}
+
+fn listening_pids_with_script(query: &str) -> std::io::Result<Vec<u32>> {
     let out = crate::platform::output_with_timeout(
-        crate::platform::command("powershell.exe")
-            .args(["-NoProfile", "-NonInteractive", "-Command", &format!("@(Get-NetTCPConnection -State Listen -LocalPort {port} -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique) -join ','")]),
+        crate::platform::command("powershell.exe").args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            &format!("try {{ @({query}) -join ',' }} catch {{ Write-Error $_; exit 1 }}"),
+        ]),
         crate::platform::PROBE_TIMEOUT,
     )?;
     if !out.status.success() {
@@ -354,11 +364,33 @@ pub(crate) fn listening_pids(port: u16) -> std::io::Result<Vec<u32>> {
     let mut pids: Vec<u32> = String::from_utf8_lossy(&out.stdout)
         .trim()
         .split(',')
-        .filter_map(|p| p.trim().parse().ok())
-        .collect();
+        .filter(|p| !p.trim().is_empty())
+        .map(|p| {
+            p.trim()
+                .parse()
+                .map_err(|_| std::io::Error::other("invalid listener lookup output"))
+        })
+        .collect::<std::io::Result<_>>()?;
     pids.sort_unstable();
     pids.dedup();
     Ok(pids)
+}
+
+#[cfg(all(test, windows))]
+mod listener_tests {
+    #[test]
+    fn empty_results_and_failed_queries_are_distinct() {
+        assert!(super::listening_pids_with_script("@()").unwrap().is_empty());
+        assert_eq!(
+            super::listening_pids_with_script("Write-Output @(41, 9, 41)").unwrap(),
+            vec![9, 41]
+        );
+        assert!(super::listening_pids_with_script(
+            "Write-Error 'provider denied' -ErrorAction Stop"
+        )
+        .is_err());
+        assert!(super::listening_pids_with_script("Write-Output 'not-a-pid'").is_err());
+    }
 }
 
 /// Executable path for a live Windows process, when queryable.
@@ -428,11 +460,7 @@ impl OwnedProcess {
         }
         // All interpolation is numeric; no executable/config text enters
         // the PowerShell program. Check the listener before protocol shutdown.
-        crate::platform::output_with_timeout(
-            crate::platform::command("powershell.exe")
-                .args(["-NoProfile", "-NonInteractive", "-Command", &format!("@(Get-NetTCPConnection -State Listen -LocalPort {port} -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique) -join ','")]),
-            crate::platform::PROBE_TIMEOUT,
-        ).is_ok_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).trim() == self.pid.to_string())
+        listening_pids(port).is_ok_and(|pids| pids == [self.pid])
     }
     pub fn stop(&self) -> crate::Result<()> {
         // An identity query that fails for any reason other than "process
