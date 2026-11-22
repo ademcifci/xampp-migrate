@@ -10,8 +10,9 @@ mod steps;
 
 pub use assembly::{load_profile, profile_path, write_default_profile, AssemblyProfile};
 pub use repair::{
-    classify_export_failure, repair_candidates, repair_target_status, stage_corrupt_db_actions,
-    tables_named_in_error, ExportFix, RepairCandidate, RepairTargetStatus,
+    classify_export_failure, export_hint, repair_candidates, repair_target_status,
+    stage_corrupt_db_actions, tables_named_in_error, ExportFix, RepairCandidate,
+    RepairTargetStatus,
 };
 pub(crate) use safety::normalize_typed_path;
 pub use safety::{

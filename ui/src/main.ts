@@ -118,7 +118,7 @@ type WizardSession = {
   promote_live_completed?: boolean;
 };
 
-type RepairCandidate = { name: string; detail: string; fix: "rebuild" | "repair" };
+type RepairCandidate = { name: string; detail: string; fix: "rebuild" | "crashed" | "repair" };
 type ServiceRegistration = { name: string; state: string; image_path: string };
 
 type GuideStepDef = {
@@ -1036,6 +1036,11 @@ const CORRUPT_DB_ACTIONS: Record<RepairCandidate["fix"], [string, string][]> = {
     ["exclude", "Exclude (no backup for this database)"],
     ["leave_failing", "Leave failing"],
   ],
+  crashed: [
+    ["repair", "Repair (recommended)"],
+    ["exclude", "Exclude (no backup for this database)"],
+    ["leave_failing", "Leave failing"],
+  ],
   repair: [
     ["repair", "Repair"],
     ["exclude", "Exclude (no backup for this database)"],
@@ -1085,7 +1090,8 @@ async function renderCorruptDbPanel(currentStepId: string, ids: PanelIds) {
   for (const c of candidates) {
     const li = document.createElement("li");
     const label = document.createElement("span");
-    const kind = c.fix === "rebuild" ? "tables need a rebuild" : "damaged tables";
+    const kind =
+      c.fix === "rebuild" ? "tables need a rebuild" : c.fix === "crashed" ? "tables marked as crashed" : "damaged tables";
     label.textContent = `${c.name} (${kind}) — ${c.detail}`;
     const select = document.createElement("select");
     select.dataset.dbName = c.name;

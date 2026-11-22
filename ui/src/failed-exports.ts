@@ -7,7 +7,7 @@
 // cause. The library does the work and enforces the rules; this only collects
 // the choices and the confirmations.
 
-export type ExportFix = "rebuild" | "repair" | "none";
+export type ExportFix = "rebuild" | "crashed" | "repair" | "none";
 
 export type FailedExport = {
   name: string;
@@ -17,6 +17,8 @@ export type FailedExport = {
   can_repair?: boolean;
   /** Tables the error names (a rebuild may find more). */
   tables?: string[];
+  /** What the failure means and what to do, when the raw error doesn't say. */
+  hint?: string | null;
 };
 
 export type FailedExportsView = { backup_dir: string; items: FailedExport[]; excluded: string[] };
@@ -74,7 +76,7 @@ export function renderFailedExports(host: HTMLElement, view: FailedExportsView, 
   host.replaceChildren();
   const prefix = options.idPrefix;
   const rebuildable = view.items.filter((i) => fixOf(i) === "rebuild");
-  const repairable = view.items.filter((i) => fixOf(i) === "repair");
+  const repairable = view.items.filter((i) => fixOf(i) === "repair" || fixOf(i) === "crashed");
   const other = view.items.filter((i) => fixOf(i) === "none");
 
   host.appendChild(el("h3", "block-title", "Databases that couldn't be backed up"));
@@ -117,6 +119,8 @@ export function renderFailedExports(host: HTMLElement, view: FailedExportsView, 
             : "The rebuild checks the whole database first to find every table that needs it.",
         ),
       );
+    } else if (item.hint) {
+      fieldset.appendChild(el("p", "field-hint", item.hint));
     }
     const more = el("details", "carry-detail");
     more.appendChild(el("summary", undefined, `What the export of ${item.name} reported`));
@@ -170,9 +174,9 @@ export function renderFailedExports(host: HTMLElement, view: FailedExportsView, 
       el(
         "p",
         undefined,
-        "These have damaged tables. For each, choose what to do. Repairing changes your live database and often " +
-          "can't fix this kind of damage in InnoDB tables. Leaving a database out means nothing could restore it: " +
-          "the upgrade still touches its files.",
+        "These have damaged tables. For each, choose what to do. Repairing changes your live database. It " +
+          "normally fixes tables marked as crashed (MyISAM and Aria), but often can't fix damaged InnoDB tables. " +
+          "Leaving a database out means nothing could restore it: the upgrade still touches its files.",
       ),
     );
     repairable.forEach((item, index) => addGroup(item, index, "repair"));
@@ -191,7 +195,16 @@ export function renderFailedExports(host: HTMLElement, view: FailedExportsView, 
     const list = el("ul", "difference-list");
     for (const item of other) {
       const li = el("li");
-      li.append(el("strong", undefined, item.name), document.createTextNode(`: ${item.error}`));
+      if (item.hint) {
+        // Plain words first; the export's own text stays available.
+        li.append(el("strong", undefined, item.name), document.createTextNode(`: ${item.hint}`));
+        const more = el("details", "carry-detail");
+        more.appendChild(el("summary", undefined, `What the export of ${item.name} reported`));
+        more.appendChild(el("pre", undefined, item.error));
+        li.appendChild(more);
+      } else {
+        li.append(el("strong", undefined, item.name), document.createTextNode(`: ${item.error}`));
+      }
       list.appendChild(li);
     }
     host.appendChild(list);

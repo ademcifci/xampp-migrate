@@ -12,7 +12,28 @@
 Expect every release hash to change in the next version. Panic messages carry
 line numbers, and reformatting moves them.
 
-## 2.0.36 built and verified (current)
+## After 2.0.36: crashed tables and plain-words export errors (source only, not built)
+
+Committed after the 2.0.36 build, so they aren't in its binaries:
+
+- MyISAM/Aria tables marked as crashed now get a repair. These are errors
+  1194 and 1034, and engine errors 126/127/134/145 inside 1030; their kind is
+  `fix: crashed`.
+- Error 1195 (a repair already failed) is offered a repair too, with cautious
+  wording.
+- Errors 1286, 2013 and 1615 are explained in plain words, with no action.
+
+`scripts\check.ps1` passed: 1,088 library tests, 0 failed, 17 ignored. All UI
+smoke checks passed from `D:\`.
+
+**Next:** bump to 2.0.37 (eight places), then build with
+`scripts\build-gui-release.ps1`.
+
+VM check: kill `mysqld` while a MyISAM table is being written, then export. The
+database should show under **Damaged** with "A repair normally fixes this", and
+a repair should clear it.
+
+## 2.0.36 built and verified
 
 Source commit: `86da2b336cc4934f68b65f3ed5d76e52a6fca897` (clean, branch
 `audit/pass-30`). It implements

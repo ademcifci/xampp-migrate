@@ -33,7 +33,7 @@ use crate::error::{MigrateError, Result};
 pub struct RepairCandidate {
     pub name: String,
     pub detail: String,
-    /// `rebuild` or `repair`; never `none` here.
+    /// `rebuild`, `crashed` or `repair`; never `none` here.
     pub fix: ExportFix,
 }
 
@@ -72,6 +72,51 @@ pub(crate) fn is_rebuild_signature(error: &str) -> bool {
             .contains("table rebuild required")
 }
 
+/// Whether the dump recorded server error `code`: after the word "error"
+/// with no other number between (`Got error: 1194:`, `Error 2013:`), or in
+/// brackets closing the message (`… repair it (1034)`). A bare number in a
+/// size, hash, path or name doesn't count.
+fn has_error_code(error: &str, code: u32) -> bool {
+    regex::Regex::new(&format!(
+        r"(?i)\berror\b[^0-9\r\n]{{0,20}}\b{code}\b|\({code}\)\s*$"
+    ))
+    .expect("code regex")
+    .is_match(error.trim_end())
+}
+
+/// A storage-engine error number inside error 1030 (`Got error 145 "…" from
+/// storage engine MyISAM`): 126 index corrupted, 127 record file crashed,
+/// 134 record deleted or crashed, 145 marked as crashed.
+fn has_crashed_engine_error(error: &str) -> bool {
+    static CODE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    CODE.get_or_init(|| {
+        regex::Regex::new(r#"(?i)\bgot error (126|127|134|145)\b[^\r\n]*\bfrom storage engine\b"#)
+            .expect("static regex")
+    })
+    .is_match(error)
+}
+
+/// Error 1195: marked as crashed, and an automatic repair already failed.
+fn is_crashed_after_failed_repair(error: &str) -> bool {
+    has_error_code(error, 1195)
+        || error
+            .to_ascii_lowercase()
+            .contains("marked as crashed and last")
+}
+
+/// A MyISAM or Aria table marked as crashed or with a corrupt index: errors
+/// 1194 and 1034, or engine errors 126, 127, 134 and 145. Common after
+/// MariaDB was stopped uncleanly, and a repair normally fixes it.
+pub(crate) fn is_crashed_signature(error: &str) -> bool {
+    let lower = error.to_ascii_lowercase();
+    has_error_code(error, 1194)
+        || has_error_code(error, 1034)
+        || has_crashed_engine_error(error)
+        || lower.contains("marked as crashed and should be repaired")
+        || lower.contains("is corrupt; try to repair it")
+        || lower.contains("incorrect key file for table")
+}
+
 /// What can be done about one failed export, decided from the error the dump
 /// recorded and nothing else.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -79,20 +124,77 @@ pub(crate) fn is_rebuild_signature(error: &str) -> bool {
 pub enum ExportFix {
     /// Error 1707: tables in an old format. Rebuilding them keeps the data.
     Rebuild,
-    /// Error 1932: damaged tables. Auto-repair may help.
+    /// MyISAM/Aria tables marked as crashed (1194, 1034, engine 126/127/134/145).
+    /// A repair normally fixes them.
+    Crashed,
+    /// Error 1932, or a crashed table whose automatic repair already failed
+    /// (1195). A repair may help, but often doesn't.
     Repair,
     /// Anything else: fix the cause.
     None,
 }
 
+impl ExportFix {
+    /// Whether the repair path applies.
+    pub fn repairable(self) -> bool {
+        matches!(self, Self::Crashed | Self::Repair)
+    }
+}
+
 pub fn classify_export_failure(error: &str) -> ExportFix {
     if is_rebuild_signature(error) {
         ExportFix::Rebuild
+    } else if is_crashed_after_failed_repair(error) {
+        ExportFix::Repair
+    } else if is_crashed_signature(error) {
+        ExportFix::Crashed
     } else if is_corruption_signature(error) {
         ExportFix::Repair
     } else {
         ExportFix::None
     }
+}
+
+/// What the failure means and what to do, in plain words, when the raw error
+/// doesn't say it well. `None` when the error speaks for itself (a rebuild's
+/// text is on the screen already, and causes like disk space are worded by
+/// whoever recorded them).
+pub fn export_hint(error: &str) -> Option<&'static str> {
+    let lower = error.to_ascii_lowercase();
+    Some(match classify_export_failure(error) {
+        ExportFix::Rebuild => return None,
+        ExportFix::Crashed => {
+            "A table is marked as crashed (MyISAM or Aria), usually after MariaDB was stopped \
+             without shutting down cleanly. A repair normally fixes this."
+        }
+        ExportFix::Repair if is_crashed_after_failed_repair(error) => {
+            "A table is marked as crashed and an automatic repair already failed on it, so \
+             another repair may not fix it."
+        }
+        ExportFix::Repair => {
+            "A table's data is missing from its storage engine (usually InnoDB). A repair often \
+             can't fix this kind of damage."
+        }
+        ExportFix::None
+            if has_error_code(error, 1286) || lower.contains("unknown storage engine") =>
+        {
+            "A table uses a storage engine this MariaDB doesn't load. Turn that engine on in \
+             mysql\\bin\\my.ini, or convert or drop the table, then try again."
+        }
+        ExportFix::None if has_error_code(error, 2013) || lower.contains("lost connection to") => {
+            "The database server stopped while this database was being exported, often because a \
+             table is damaged badly enough to crash it. Check MariaDB's error log in mysql\\data \
+             (the .err file) for which table, make sure MariaDB is running again, then try again."
+        }
+        ExportFix::None
+            if has_error_code(error, 1615)
+                || lower.contains("prepared statement needs to be re-prepared") =>
+        {
+            "A temporary condition on the server, not damage. Trying the export again usually \
+             works."
+        }
+        ExportFix::None => return None,
+    })
 }
 
 /// Tables a 1707 message names, for display only (the rebuild finds its own
@@ -569,8 +671,8 @@ pub(crate) fn run_handle_corrupt_databases_step(
                 entry.action,
                 match fix {
                     ExportFix::Rebuild => "its tables need a rebuild (error 1707), not a repair",
-                    ExportFix::Repair =>
-                        "it has damaged tables (error 1932); a rebuild doesn't apply",
+                    ExportFix::Repair | ExportFix::Crashed =>
+                        "it has damaged or crashed tables; a rebuild doesn't apply",
                     ExportFix::None => "its failure isn't one this step can act on",
                 }
             )));
@@ -773,6 +875,72 @@ mod tests {
         );
     }
 
+    /// mysqldump's ways of reporting a crashed MyISAM/Aria table.
+    const CRASHED: [&str; 6] = [
+        "mysqldump: Got error: 1194: \"Table 'orders' is marked as crashed and should be repaired\" when using LOCK TABLES",
+        "mysqldump: Couldn't execute 'SELECT /*!40001 SQL_NO_CACHE */ * FROM `orders`': Index for table 'orders' is corrupt; try to repair it (1034)",
+        "mysqldump: Couldn't execute 'show create table `orders`': Incorrect key file for table 'orders'; try to repair it (1034)",
+        "mysqldump: Error 1030: Got error 145 \"Table was marked as crashed and should be repaired\" from storage engine MyISAM when dumping table `orders` at row: 0",
+        "mysqldump: Error 1030: Got error 126 \"Index is corrupted\" from storage engine Aria when dumping table `orders` at row: 12",
+        "mysqldump: Error 1030: Got error 127 \"Record file is crashed\" from storage engine MyISAM when dumping table `orders` at row: 3",
+    ];
+
+    #[test]
+    fn crashed_myisam_and_aria_tables_are_their_own_repairable_kind() {
+        for text in CRASHED {
+            assert_eq!(classify_export_failure(text), ExportFix::Crashed, "{text}");
+            assert!(
+                export_hint(text).unwrap().contains("normally fixes"),
+                "{text}"
+            );
+        }
+        // A repair already failed: still repairable, but said cautiously.
+        let failed_before = "mysqldump: Got error: 1195: \"Table 'orders' is marked as crashed and last (automatic?) repair failed\" when using LOCK TABLES";
+        assert_eq!(classify_export_failure(failed_before), ExportFix::Repair);
+        assert!(export_hint(failed_before)
+            .unwrap()
+            .contains("already failed"));
+        assert!(ExportFix::Crashed.repairable() && ExportFix::Repair.repairable());
+        assert!(!ExportFix::Rebuild.repairable() && !ExportFix::None.repairable());
+        for text in [
+            "size mismatch: expected 1194 got 4",
+            "missing file D:\\backups\\1034\\database-0001.sql",
+            "mysqldump: Got error: 1045: Access denied for user 'a1194'",
+            "copied 145 files from storage engine folder",
+            "Got error 28 \"No space left on device\" from storage engine MyISAM",
+        ] {
+            assert_eq!(classify_export_failure(text), ExportFix::None, "{text}");
+        }
+    }
+
+    #[test]
+    fn other_table_failures_get_plain_words_but_no_action() {
+        for (text, needle) in [
+            (
+                "mysqldump: Got error: 1286: \"Unknown storage engine 'TokuDB'\" when using LOCK TABLES",
+                "storage engine this MariaDB doesn't load",
+            ),
+            (
+                "mysqldump: Error 2013: Lost connection to MySQL server during query when dumping table `orders` at row: 1052",
+                "error log",
+            ),
+            (
+                "mysqldump: Couldn't execute 'show create table `x`': Prepared statement needs to be re-prepared (1615)",
+                "Trying the export again usually works",
+            ),
+        ] {
+            assert_eq!(classify_export_failure(text), ExportFix::None, "{text}");
+            assert!(export_hint(text).unwrap().contains(needle), "{text}");
+        }
+        assert_eq!(export_hint("not enough free space on the drive"), None);
+        assert_eq!(export_hint(JOOMLA_1707), None);
+        assert!(export_hint("mysqldump: Got error: 1932: x")
+            .unwrap()
+            .contains("often can't"));
+        // Digits alone are no diagnosis.
+        assert_eq!(export_hint("exported 2013 rows, then 1615 more"), None);
+    }
+
     #[test]
     fn tables_are_read_from_the_hint_and_the_query() {
         assert_eq!(
@@ -831,6 +999,7 @@ mod tests {
                 "{action:?}"
             );
             assert_eq!(action.allowed_for(ExportFix::Repair), repair, "{action:?}");
+            assert_eq!(action.allowed_for(ExportFix::Crashed), repair, "{action:?}");
             assert_eq!(action.allowed_for(ExportFix::None), none, "{action:?}");
         }
         assert!(Rebuild.changes_production() && Repair.changes_production());

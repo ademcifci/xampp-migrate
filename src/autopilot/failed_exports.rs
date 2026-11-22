@@ -27,7 +27,7 @@ use serde::Serialize;
 
 use crate::cutover_wizard::rebuild::rebuild_database;
 use crate::cutover_wizard::repair::{
-    classify_export_failure, repair_database, tables_named_in_error, ExportFix,
+    classify_export_failure, export_hint, repair_database, tables_named_in_error, ExportFix,
 };
 use crate::cutover_wizard::{CorruptDbAction, CorruptDbActionEntry, ProductionAuthorization};
 use crate::error::{MigrateError, Result};
@@ -41,13 +41,17 @@ pub struct FailedExport {
     pub name: String,
     /// What the export recorded.
     pub error: String,
-    /// `rebuild` (error 1707), `repair` (error 1932) or `none`: anything
-    /// else has to be fixed at its cause before resuming.
+    /// `rebuild` (error 1707), `crashed` (MyISAM/Aria marked as crashed),
+    /// `repair` (error 1932, or a crashed table whose repair already failed)
+    /// or `none`: anything else has to be fixed at its cause before resuming.
     pub fix: ExportFix,
-    /// Kept for one release for older readers: `fix == repair`.
+    /// Kept for one release for older readers: `crashed` or `repair`.
     pub can_repair: bool,
     /// Tables the error names (for a rebuild; there may be more).
     pub tables: Vec<String>,
+    /// What the failure means and what to do, in plain words, when the raw
+    /// error doesn't say it well.
+    pub hint: Option<String>,
 }
 
 impl FailedExport {
@@ -57,7 +61,8 @@ impl FailedExport {
         FailedExport {
             name: name.to_owned(),
             fix,
-            can_repair: fix == ExportFix::Repair,
+            can_repair: fix.repairable(),
+            hint: export_hint(error).map(str::to_owned),
             tables: if fix == ExportFix::Rebuild {
                 tables_named_in_error(error, name)
             } else {
@@ -206,8 +211,8 @@ pub(crate) fn choice_mismatch(item: &FailedExport, action: CorruptDbAction) -> O
             "{}'s tables need a rebuild (error 1707), not a repair; choose Rebuild",
             item.name
         ),
-        ExportFix::Repair => format!(
-            "{} has damaged tables (error 1932); a rebuild doesn't apply, choose Repair",
+        ExportFix::Repair | ExportFix::Crashed => format!(
+            "{} has damaged or crashed tables; a rebuild doesn't apply, choose Repair",
             item.name
         ),
     })
@@ -826,6 +831,64 @@ mod tests {
             &fake,
         )
         .unwrap();
+    }
+
+    #[test]
+    fn a_crashed_myisam_table_is_offered_a_repair_with_its_own_wording() {
+        let f = fixture("crashed");
+        let backup = f.work.join("backups").join("20261114-000000");
+        let mut manifest = BackupManifest::load(&backup).unwrap();
+        manifest.databases.push(record(
+            "legacy",
+            Some("mysqldump: Got error: 1194: \"Table 'orders' is marked as crashed and should be repaired\" when using LOCK TABLES"),
+        ));
+        manifest.databases.push(record(
+            "toku",
+            Some("mysqldump: Got error: 1286: \"Unknown storage engine 'TokuDB'\" when using LOCK TABLES"),
+        ));
+        manifest.save(&backup).unwrap();
+        let view = failed_exports(&f.work).unwrap().unwrap();
+        let legacy = view.items.iter().find(|i| i.name == "legacy").unwrap();
+        assert_eq!(legacy.fix, ExportFix::Crashed);
+        assert!(legacy.can_repair);
+        assert!(legacy.hint.as_deref().unwrap().contains("normally fixes"));
+        assert_eq!(serde_json::to_value(legacy).unwrap()["fix"], "crashed");
+        let toku = view.items.iter().find(|i| i.name == "toku").unwrap();
+        assert_eq!(toku.fix, ExportFix::None);
+        assert!(toku.hint.as_deref().unwrap().contains("storage engine"));
+
+        let fake = repairer(&[]);
+        for (actions, needle) in [
+            (
+                vec![entry("legacy", CorruptDbAction::Rebuild)],
+                "a rebuild doesn't apply",
+            ),
+            (
+                vec![entry("toku", CorruptDbAction::Repair)],
+                "didn't fail because of damaged tables",
+            ),
+        ] {
+            let refused = resolve_failed_exports_with(
+                &f.work,
+                actions,
+                Some(&authorization(&f)),
+                &Secrets::default(),
+                &fake,
+            )
+            .unwrap_err()
+            .to_string();
+            assert!(refused.contains(needle), "{refused}");
+        }
+        assert!(fake.asked.borrow().is_empty());
+        let report = resolve_failed_exports_with(
+            &f.work,
+            vec![entry("legacy", CorruptDbAction::Repair)],
+            Some(&authorization(&f)),
+            &Secrets::default(),
+            &fake,
+        )
+        .unwrap();
+        assert_eq!(report.repaired, ["legacy"]);
     }
 
     #[test]

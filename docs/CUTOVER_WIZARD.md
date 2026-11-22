@@ -64,13 +64,19 @@ Cold snapshot copies **to** `work-root/mysql-data-recovery/` (satisfies gate mar
 **Handle corrupt databases** addresses two export failures that otherwise fail the "Backup verify" gate outright with no way through it: mysqldump error 1932 ("table doesn't exist in engine"), real MyISAM/InnoDB-level corruption, and error 1707 ("Table rebuild required"), tables an older server wrote in a format this one won't export (data intact). GUI: the step shows each affected database, with its kind, and a per-database choice that fits the kind:
 
 - **Rebuild** (1707 only; listed first and recommended) — lists every table needing a rebuild with a read-only `CHECK TABLE … FOR UPGRADE`, checks the data drive has room for a copy of them plus a margin, then runs `ALTER TABLE … FORCE` on each, one at a time, stopping at the first failure. Keeps the data. Same server-identity check as Repair, made again just before the first `ALTER`.
-- **Repair** (1932 only) — runs `mariadb-check`/`mysqlcheck --auto-repair` against production. This reliably fixes MyISAM/Aria corruption; it often **cannot** fix the InnoDB dictionary-mismatch case (which normally needs `DISCARD`/`IMPORT TABLESPACE` or a known-good source).
+- **Repair** (1932, 1195 and crashed MyISAM/Aria tables) — runs `mariadb-check`/`mysqlcheck --auto-repair` against production. This reliably fixes MyISAM/Aria corruption; it often **cannot** fix the InnoDB dictionary-mismatch case (which normally needs `DISCARD`/`IMPORT TABLESPACE` or a known-good source).
 - **Exclude** — leaves that database out of the backup with an explicit, confirmed exclusion. This makes the backup count as a full-install backup for the gate/Promote (`BackupScope::FullExceptConfirmedCorrupt` in `manifest.rs`) even though it's missing that one database — but it does **not** exclude the database from the live upgrade itself, which still touches the whole data directory. If the upgrade damages an excluded database further, there is no backup to recover it from.
 - **Leave failing** — do nothing; the database stays an ordinary "Backup verify" failure for next time.
 
 After acting on the selections, the step always reruns a full backup + verify, whether or not everything was fixed.
 
-**Which databases are offered.** Only databases whose export itself failed at backup time with mysqldump error 1932 (or "doesn't exist in engine") or error 1707 (or "Table rebuild required") are candidates; `corrupt-db-candidates` reports each one's `fix` (`repair` or `rebuild`). A size or hash mismatch in an export file, or digits `1932`/`1707` in a size, hash, path or database name, is not a diagnosis and offers nothing. A choice that doesn't fit its database's kind (Repair for 1707, Rebuild for 1932) stops the step before anything runs.
+**Which databases are offered.** Only databases whose export itself failed at backup time are candidates, with one of these:
+
+- mysqldump error 1932 (or "doesn't exist in engine"), or 1195 (`fix: repair`);
+- a MyISAM/Aria table marked as crashed: 1194, 1034, or engine error 126/127/134/145 (`fix: crashed`; Repair applies and normally works);
+- error 1707 or "Table rebuild required" (`fix: rebuild`).
+
+`corrupt-db-candidates` reports each one's `fix`. A size or hash mismatch in an export file, or digits `1932`/`1707` in a size, hash, path or database name, is not a diagnosis and offers nothing. A choice that doesn't fit its database's kind (Repair for 1707, Rebuild for a damaged or crashed table) stops the step before anything runs.
 
 **Repair checks which server it will reach.** `mysqlcheck` connects to whatever answers on the install's configured MariaDB port, so before launching it the tool checks that server is this install's: the listening process must run from this install's `mysql` folder, and the server must itself report this install's data folder and port (read on one connection, with the listener re-read afterwards). Results:
 

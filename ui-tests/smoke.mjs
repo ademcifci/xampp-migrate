@@ -1583,6 +1583,50 @@ async function testRebuildAndStandingBlocker(browser) {
   await page.close();
 }
 
+async function testCrashedTablesAndPlainWords(browser) {
+  console.log("Automatic upgrade: crashed tables are offered a repair, and other failures are explained in plain words");
+  const section = "#ap-resume-failed-exports";
+  const view = {
+    backup_dir: "D:\\xampp-toolbox-work\\backups\\20261122-100000",
+    items: [
+      {
+        name: "legacy",
+        error: "mysqldump: Got error: 1194: \"Table 'orders' is marked as crashed and should be repaired\" when using LOCK TABLES",
+        fix: "crashed",
+        can_repair: true,
+        tables: [],
+        hint: "A table is marked as crashed (MyISAM or Aria), usually after MariaDB was stopped without shutting down cleanly. A repair normally fixes this.",
+      },
+      {
+        name: "toku",
+        error: "mysqldump: Got error: 1286: \"Unknown storage engine 'TokuDB'\" when using LOCK TABLES",
+        fix: "none",
+        can_repair: false,
+        tables: [],
+        hint: "A table uses a storage engine this MariaDB doesn't load. Turn that engine on in mysql\\bin\\my.ini, or convert or drop the table, then try again.",
+      },
+    ],
+    excluded: [],
+  };
+  const page = await openAutopilotPage(browser, { ...stoppedOnExports, failedExports: view, elevated: true });
+  await page.waitForTimeout(300);
+  const order = await page.locator(`${section} h4`).allTextContents();
+  check("a crashed table is listed under Damaged", JSON.stringify(order) === JSON.stringify(["Damaged", "Fix the cause first"]));
+  check("it is offered a repair", await page.isEnabled("#apr-export-0-repair"));
+  check("its group says a repair normally fixes it", (await page.textContent(`${section} fieldset`)).includes("A repair normally fixes this"));
+  check("the Damaged text no longer says repair only rarely helps", (await page.textContent(section)).includes("normally fixes tables marked as crashed"));
+  const listed = await page.textContent(`${section} ul`);
+  check("another failure is explained in plain words", listed.includes("toku: A table uses a storage engine this MariaDB doesn't load"));
+  check("and its raw error is still available", listed.includes("Unknown storage engine 'TokuDB'"));
+  await page.check("#apr-export-0-repair");
+  await page.fill("#apr-export-path", "D:\\xampp");
+  await page.click(`${section} button:has-text("Apply and continue preparing")`);
+  await page.waitForTimeout(600);
+  const sent = (await mockState(page)).resolveArgs;
+  check("the repair is sent", JSON.stringify(sent?.actions) === JSON.stringify([{ name: "legacy", action: "repair" }]));
+  await page.close();
+}
+
 async function testCopiedRunOnLaunch(browser) {
   console.log("Automatic upgrade: a run copied from another work folder isn't offered for Resume");
   const launch = {
@@ -4708,6 +4752,7 @@ async function main() {
       await testAutomaticRunSafeguards(browser);
       await testFailedExportsDecidedInAutomaticMode(browser);
       await testRebuildAndStandingBlocker(browser);
+      await testCrashedTablesAndPlainWords(browser);
       await testCarryDecisions(browser);
       await testCarryRebuildForOlderPreview(browser);
       await testCarryRebuildForOlderPreview(browser, true);

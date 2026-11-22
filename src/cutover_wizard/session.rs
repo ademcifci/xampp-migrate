@@ -175,14 +175,14 @@ impl CorruptDbAction {
     }
 
     /// Whether the choice fits a failure of this kind: a rebuild only for
-    /// 1707, a repair only for 1932, leaving it out for either, and leaving
-    /// it failing always.
+    /// 1707, a repair only for damaged or crashed tables, leaving it out for
+    /// any of those, and leaving it failing always.
     pub fn allowed_for(self, fix: crate::cutover_wizard::repair::ExportFix) -> bool {
         use crate::cutover_wizard::repair::ExportFix;
         match self {
             Self::LeaveFailing => true,
             Self::Exclude => fix != ExportFix::None,
-            Self::Repair => fix == ExportFix::Repair,
+            Self::Repair => fix.repairable(),
             Self::Rebuild => fix == ExportFix::Rebuild,
         }
     }

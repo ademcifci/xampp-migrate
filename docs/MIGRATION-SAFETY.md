@@ -11,8 +11,12 @@ The partial-export option permits continuing with successfully exported database
 A failed export is classified from the error the dump recorded, never from a later verification result:
 
 - **Error 1707, "Table rebuild required"**: tables written by an older server in a format this one won't export. The data is intact. **Rebuild** runs `ALTER TABLE … FORCE` on each table the server lists. That is the fix the server names, and it keeps the data. Before the first change it lists every table needing a rebuild (read-only `CHECK TABLE … FOR UPGRADE`, since the dump stops at the first bad table). It then refuses unless the data drive has room for a copy of all of them plus a margin (10%, at least 64 MB). Tables are rebuilt one at a time, with a cancel honoured between tables, and the first failure stops the rebuild. The report names what was rebuilt, what failed, what wasn't reached, and what a check afterwards still finds. Leaving the database out of the backup is offered only second: one safe command would make it backable.
-- **Error 1932, "doesn't exist in engine"**: damaged tables. **Repair** (`--auto-repair`) is best-effort and often can't fix InnoDB dictionary damage.
-- **Anything else** (disk space, credentials, …) has to be fixed at its cause. Neither action, nor exclusion, is accepted for it.
+- **A MyISAM or Aria table marked as crashed**: error 1194 ("marked as crashed and should be repaired"), 1034 ("Index for table … is corrupt" / "Incorrect key file"), or engine error 126, 127, 134 or 145 inside error 1030. This usually follows an unclean MariaDB shutdown. **Repair** (`--auto-repair`) normally fixes it, and the screen says so.
+- **Error 1932, "doesn't exist in engine"**, or **1195**, a crashed table whose automatic repair already failed: **Repair** is offered too, but is best-effort. It often can't fix InnoDB dictionary damage, and a failed repair may fail again.
+- **Anything else** (disk space, credentials, …) has to be fixed at its cause. Neither action, nor exclusion, is accepted for it. Three of these get a plain-words explanation in place of the raw error, which stays available:
+  - 1286 "Unknown storage engine": turn the engine on, or convert or drop the table.
+  - 2013 "Lost connection" mid-export: the server stopped, often because a table crashed it; check its error log.
+  - 1615 "Prepared statement needs to be re-prepared": temporary; trying again usually works.
 
 Rebuild and repair change the live database. Both need administrator rights, the XAMPP folder typed to confirm, and the same server-identity check (rebuild checks again just before its first `ALTER`). Each choice is checked against its database's kind before anything runs: a repair of a 1707 table or a rebuild of a 1932 one is refused, with nothing applied. SQL goes to the client on standard input, never on its command line, so accented database and table names reach the server intact.
 
