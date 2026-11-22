@@ -156,12 +156,36 @@ pub enum StepOutcome {
 pub enum CorruptDbAction {
     /// Attempt `mysqlcheck`/`mariadb-check --auto-repair` against production.
     Repair,
+    /// Rewrite every table that needs a rebuild (error 1707) with
+    /// `ALTER TABLE … FORCE` on production. Keeps the data.
+    Rebuild,
     /// Leave the database out of the backup, with an explicit, confirmed
     /// exclusion (see `BackupScope::FullExceptConfirmedCorrupt`). Does NOT
     /// exclude the database from the live upgrade itself.
     Exclude,
     /// Do neither; the database stays a backup-verify failure.
     LeaveFailing,
+}
+
+impl CorruptDbAction {
+    /// Whether the choice sends a change to the live database, and so needs
+    /// administrator rights and the XAMPP folder typed to confirm.
+    pub fn changes_production(self) -> bool {
+        matches!(self, Self::Repair | Self::Rebuild)
+    }
+
+    /// Whether the choice fits a failure of this kind: a rebuild only for
+    /// 1707, a repair only for 1932, leaving it out for either, and leaving
+    /// it failing always.
+    pub fn allowed_for(self, fix: crate::cutover_wizard::repair::ExportFix) -> bool {
+        use crate::cutover_wizard::repair::ExportFix;
+        match self {
+            Self::LeaveFailing => true,
+            Self::Exclude => fix != ExportFix::None,
+            Self::Repair => fix == ExportFix::Repair,
+            Self::Rebuild => fix == ExportFix::Rebuild,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

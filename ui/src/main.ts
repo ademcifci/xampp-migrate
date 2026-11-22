@@ -118,7 +118,7 @@ type WizardSession = {
   promote_live_completed?: boolean;
 };
 
-type RepairCandidate = { name: string; detail: string };
+type RepairCandidate = { name: string; detail: string; fix: "rebuild" | "repair" };
 type ServiceRegistration = { name: string; state: string; image_path: string };
 
 type GuideStepDef = {
@@ -1029,11 +1029,19 @@ async function renderWizardSteps(session: WizardSession | null) {
   }
 }
 
-const CORRUPT_DB_ACTIONS: [string, string][] = [
-  ["repair", "Repair"],
-  ["exclude", "Exclude (no backup for this database)"],
-  ["leave_failing", "Leave failing"],
-];
+// The choices that fit each kind of failure; the library refuses any other.
+const CORRUPT_DB_ACTIONS: Record<RepairCandidate["fix"], [string, string][]> = {
+  rebuild: [
+    ["rebuild", "Rebuild the tables (recommended)"],
+    ["exclude", "Exclude (no backup for this database)"],
+    ["leave_failing", "Leave failing"],
+  ],
+  repair: [
+    ["repair", "Repair"],
+    ["exclude", "Exclude (no backup for this database)"],
+    ["leave_failing", "Leave failing"],
+  ],
+};
 
 // Advanced mode and the "Run a step out of sequence" screen each have their
 // own copy of these two panels (different element ids), so the same session
@@ -1070,18 +1078,19 @@ async function renderCorruptDbPanel(currentStepId: string, ids: PanelIds) {
   list.replaceChildren();
   if (candidates.length === 0) {
     const li = document.createElement("li");
-    li.textContent = "No corruption-signature failures in the latest backup.";
+    li.textContent = "No database in the latest backup failed with damaged tables or tables needing a rebuild.";
     list.appendChild(li);
     return;
   }
   for (const c of candidates) {
     const li = document.createElement("li");
     const label = document.createElement("span");
-    label.textContent = `${c.name} — ${c.detail}`;
+    const kind = c.fix === "rebuild" ? "tables need a rebuild" : "damaged tables";
+    label.textContent = `${c.name} (${kind}) — ${c.detail}`;
     const select = document.createElement("select");
     select.dataset.dbName = c.name;
     select.setAttribute("aria-label", `Action for ${c.name}`);
-    for (const [value, text] of CORRUPT_DB_ACTIONS) {
+    for (const [value, text] of CORRUPT_DB_ACTIONS[c.fix] ?? CORRUPT_DB_ACTIONS.repair) {
       const opt = document.createElement("option");
       opt.value = value;
       opt.textContent = text;
@@ -1653,6 +1662,7 @@ const autopilot = initAutopilot({
     showMode("choose");
   },
   openRecovery,
+  openParts,
 });
 
 const phpUpdate = initPhpUpdate({
@@ -2197,8 +2207,9 @@ function wireActions() {
         name: select.dataset.dbName!,
         action: select.value,
       }));
-      if (actions.some((a) => a.action === "repair")) {
-        // Repair sends mysqlcheck --auto-repair to whatever answers on the
+      const changesLive = (a: { action: string }) => a.action === "repair" || a.action === "rebuild";
+      if (actions.some(changesLive)) {
+        // Repair and rebuild send changes to whatever answers on the
         // production port, so confirm that is this install's server first.
         let target: { status: string; detail: string };
         try {
@@ -2228,7 +2239,7 @@ function wireActions() {
           );
           if (!proceed) return false;
           for (const a of actions) {
-            if (a.action === "repair") a.allow_unverified_server = true;
+            if (changesLive(a)) a.allow_unverified_server = true;
           }
         }
       }

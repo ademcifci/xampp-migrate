@@ -204,6 +204,8 @@ export type AutopilotHost = {
   changeMode(): void;
   /** The screen that reads back data from the version a rollback moved aside. */
   openRecovery(): void;
+  /** "Update part of XAMPP". */
+  openParts(): void;
 };
 
 export type Autopilot = {
@@ -920,7 +922,26 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     $("ap-run-outcome").hidden = false;
     text.setAttribute("tabindex", "-1");
     text.focus();
-    void renderFailedExportsSection("ap-failed-exports", "ap-retry-password", "ap");
+    void renderFailedExportsSection("ap-failed-exports", "ap-retry-password", "ap", "ap-blocker", "ap-retry");
+  }
+
+  /**
+   * A blocker no choice here can clear (today: the full upgrade would
+   * downgrade MariaDB). It leads the page with a way to "Update part of
+   * XAMPP", and Resume is hidden while it stands: resuming would only stop
+   * on it again. Returns whether one stands.
+   */
+  async function renderStandingBlocker(blockId: string, resumeId: string): Promise<boolean> {
+    const block = $(blockId);
+    let blockers: string[] = [];
+    if (run?.id && (run.state === "failed" || run.state === "cancelled")) {
+      blockers = await invoke<string[]>("autopilot_standing_blockers").catch(() => []);
+    }
+    const blocked = Array.isArray(blockers) && blockers.length > 0;
+    $(`${blockId}-text`).textContent = blocked ? blockers.join(" ") : "";
+    block.hidden = !blocked;
+    button(resumeId).hidden = blocked;
+    return blocked;
   }
 
   /**
@@ -928,10 +949,17 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
    * here (repair, or leave out of the backup) instead of in Advanced mode.
    * Applying the choices sets the export to run again, then resumes.
    */
-  async function renderFailedExportsSection(hostId: string, passwordId: string, idPrefix: string) {
+  async function renderFailedExportsSection(
+    hostId: string,
+    passwordId: string,
+    idPrefix: string,
+    blockId: string,
+    resumeId: string,
+  ) {
     const host = $(hostId);
     host.hidden = true;
     host.replaceChildren();
+    const blocked = await renderStandingBlocker(blockId, resumeId);
     if (!run?.id || !(run.state === "failed" || run.state === "cancelled")) return;
     let view: FailedExportsView | null = null;
     try {
@@ -945,6 +973,11 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     const shownRun = run.id;
     renderFailedExports(host, view, {
       idPrefix,
+      leadNote: blocked
+        ? "Fixing these alone won't let the full upgrade go ahead. The same databases will also stop a " +
+          "MariaDB-only update until they're fixed, so a rebuild or repair here still helps."
+        : undefined,
+      applyLabel: blocked ? "Apply my choices" : undefined,
       expectedRoot: run.inputs.production_root,
       elevated,
       normalizePath,
@@ -973,6 +1006,12 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
           setBusy(false);
         }
         if (!report) return;
+        if (blocked) {
+          // Resuming would only stop on the blocker again.
+          $("ap-live").textContent =
+            `${describeResolve(report)} The full upgrade still can't go ahead; use Update part of XAMPP.`;
+          return;
+        }
         $("ap-live").textContent = `${describeResolve(report)} Exporting the databases again.`;
         await resumePreparation();
       },
@@ -1982,6 +2021,9 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
       showPage("locations");
     })().catch((e) => showError(String(e)));
   });
+  for (const id of ["ap-blocker-parts", "ap-resume-blocker-parts"]) {
+    button(id).addEventListener("click", () => host.openParts());
+  }
   button("ap-resume").addEventListener("click", () => {
     dbPassword = field("ap-resume-password").value;
     resumePreparation().catch((e) => showError(String(e)));
@@ -2155,7 +2197,13 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
       showPage("resume", false);
       // The same decisions as where the preparation stopped, so reopening
       // the app (or restarting it as administrator) lands on them.
-      void renderFailedExportsSection("ap-resume-failed-exports", "ap-resume-password", "apr");
+      void renderFailedExportsSection(
+        "ap-resume-failed-exports",
+        "ap-resume-password",
+        "apr",
+        "ap-resume-blocker",
+        "ap-resume",
+      );
     },
 
     onProgress,

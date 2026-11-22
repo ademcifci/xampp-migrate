@@ -1,14 +1,15 @@
 //! Failed SQL exports of one MariaDB preparation. Decisions never apply to
-//! another install or a newer preparation, and only recorded corruption can
-//! be excluded. The fresh backup still has to verify before production stops.
+//! another install or a newer preparation, and only recorded corruption or a
+//! table needing a rebuild (error 1707) can be acted on or excluded. The fresh
+//! backup still has to verify before production stops.
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use super::prepare::{self, PreparedMarker};
+use crate::autopilot::failed_exports::{choice_mismatch, record_rebuild};
 use crate::autopilot::{FailedExport, FailedExportsView, Repairer, ResolveReport};
-use crate::cutover_wizard::repair::is_corruption_signature;
 use crate::cutover_wizard::{CorruptDbAction, CorruptDbActionEntry, ProductionAuthorization};
 use crate::error::{MigrateError, Result};
 use crate::manifest::{BackupManifest, BackupScope};
@@ -112,17 +113,7 @@ pub fn failed_exports(
                     .iter()
                     .any(|n| n.eq_ignore_ascii_case(&d.name))
         })
-        .map(|d| {
-            let error = d
-                .error
-                .clone()
-                .unwrap_or_else(|| "the export failed without recording why".into());
-            FailedExport {
-                name: d.name.clone(),
-                can_repair: is_corruption_signature(&error),
-                error,
-            }
-        })
+        .map(|d| FailedExport::from_record(&d.name, d.error.as_deref()))
         .collect();
     Ok(Some(FailedExportsView {
         backup_dir: state.backup_dir,
@@ -228,13 +219,11 @@ pub fn resolve_with(
                     entry.name
                 ))
             })?;
-        if entry.action != CorruptDbAction::LeaveFailing
-            && !is_corruption_signature(item.error.as_deref().unwrap_or_default())
-        {
-            return Err(MigrateError::GateBlocked(format!(
-                "{} didn't fail because of table corruption; fix the export error and retry",
-                item.name
-            )));
+        if let Some(why) = choice_mismatch(
+            &FailedExport::from_record(&item.name, item.error.as_deref()),
+            entry.action,
+        ) {
+            return Err(MigrateError::GateBlocked(why));
         }
         if chosen
             .iter()
@@ -250,14 +239,15 @@ pub fn resolve_with(
             ..entry
         });
     }
-    let repairing = chosen.iter().any(|e| e.action == CorruptDbAction::Repair);
+    let repairing = chosen.iter().any(|e| e.action.changes_production());
     if repairing
         && !opts
             .authorization
             .is_some_and(|a| a.covers_install_root(opts.root))
     {
         return Err(MigrateError::GateBlocked(
-            "repairing needs administrator rights and the XAMPP folder typed to confirm".into(),
+            "repairing or rebuilding needs administrator rights and the XAMPP folder typed to confirm"
+                .into(),
         ));
     }
     if repairing {
@@ -290,6 +280,14 @@ pub fn resolve_with(
                     Err(e) => report.still_broken.push(format!("{} ({e})", entry.name)),
                 }
             }
+            CorruptDbAction::Rebuild => record_rebuild(
+                &mut report,
+                repairer,
+                opts.root,
+                &entry.name,
+                opts.password,
+                entry.allow_unverified_server,
+            )?,
             CorruptDbAction::Exclude => {
                 if !state
                     .excluded
@@ -308,9 +306,11 @@ pub fn resolve_with(
         "failed_exports_resolved",
         "mariadb",
         &format!(
-            "repaired {}, still broken {}, excluded {}",
+            "repaired {}, still broken {}, rebuilt {}, still need rebuild {}, excluded {}",
             report.repaired.len(),
             report.still_broken.len(),
+            report.rebuilt.len(),
+            report.still_need_rebuild.len(),
             report.excluded.len()
         ),
     );
@@ -438,6 +438,64 @@ mod tests {
             self.0.borrow_mut().push(database.into());
             Ok(Some("InnoDB still damaged".into()))
         }
+
+        fn rebuild(
+            &self,
+            _: &Path,
+            database: &str,
+            password: Option<&str>,
+            _: bool,
+        ) -> Result<std::result::Result<String, String>> {
+            assert_eq!(password, Some("secret"));
+            self.0.borrow_mut().push(format!("rebuild {database}"));
+            Ok(Ok("rebuilt trip_comments".into()))
+        }
+    }
+
+    #[test]
+    fn a_1707_export_offers_a_rebuild_on_the_mariadb_update_too() {
+        let f = Fixture::new();
+        let mut manifest = BackupManifest::load(&f.backup).unwrap();
+        manifest.databases.push(export(
+            "work_db",
+            Some("mysqldump: Got error: 1707: Table rebuild required. Please do \"ALTER TABLE `work_db`.`trip_comments` FORCE\""),
+        ));
+        manifest.save(&f.backup).unwrap();
+        let view = failed_exports(&f.root, &f.work, &f.marker.version)
+            .unwrap()
+            .unwrap();
+        let item = view.items.iter().find(|i| i.name == "work_db").unwrap();
+        assert_eq!(item.fix, crate::cutover_wizard::ExportFix::Rebuild);
+        assert_eq!(item.tables, ["trip_comments"]);
+
+        let repair = Repair::default();
+        let before = f.bytes();
+        for actions in [
+            vec![action("work_db", CorruptDbAction::Rebuild)],
+            vec![action("work_db", CorruptDbAction::Repair)],
+            vec![action("shop", CorruptDbAction::Rebuild)],
+        ] {
+            let auth = ProductionAuthorization::granted_for_install_for_test(&f.root);
+            let needs_auth =
+                actions[0].action == CorruptDbAction::Rebuild && actions[0].name == "work_db";
+            let opts = if needs_auth {
+                f.opts(None)
+            } else {
+                f.opts(Some(&auth))
+            };
+            assert!(resolve_with(opts, actions, &repair).is_err());
+            assert_eq!(f.bytes(), before);
+        }
+        assert!(repair.0.borrow().is_empty());
+        let auth = ProductionAuthorization::granted_for_install_for_test(&f.root);
+        let report = resolve_with(
+            f.opts(Some(&auth)),
+            vec![action("work_db", CorruptDbAction::Rebuild)],
+            &repair,
+        )
+        .unwrap();
+        assert_eq!(*repair.0.borrow(), ["rebuild work_db"]);
+        assert_eq!(report.rebuilt, ["work_db (rebuilt trip_comments)"]);
     }
 
     #[test]

@@ -5,7 +5,7 @@
 
 mod cutover;
 mod executor;
-mod failed_exports;
+pub(crate) mod failed_exports;
 mod preflight;
 mod prepare;
 mod run;
@@ -26,7 +26,8 @@ pub use failed_exports::{
     Repairer, ResolveReport,
 };
 pub use preflight::{
-    component_support_notes, run_preflight, CheckStatus, PreflightCheck, PreflightReport,
+    component_support_notes, run_preflight, standing_blockers, CheckStatus, PreflightCheck,
+    PreflightReport,
 };
 pub use prepare::{
     continue_after_tests_with, resume_prepare_with, run_belongs_elsewhere, skip_tests_with,

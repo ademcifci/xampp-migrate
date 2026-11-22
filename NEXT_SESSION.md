@@ -12,13 +12,13 @@
 Expect every release hash to change in the next version. Panic messages carry
 line numbers, and reformatting moves them.
 
-Next: [docs/TABLE_REBUILD_1707_PLAN.md](docs/TABLE_REBUILD_1707_PLAN.md).
-Its step 4 needs a decision first. The automatic preflight's MariaDB-downgrade
-check (`src/autopilot/preflight.rs`) reads the version from the *staged*
-XAMPP, which doesn't exist yet on a fresh run, so it passes silently. Staging
-comes after the backup and requires one (`PrepareTask::Stage` passes
-`backup_path`), so "check before the backup" means either reordering staging
-or getting the bundled MariaDB version without extracting.
+## Done 2026-11-22: 1707 "table rebuild required" (source only, not committed or built)
+
+[docs/TABLE_REBUILD_1707_PLAN.md](docs/TABLE_REBUILD_1707_PLAN.md) is implemented
+in source. Its "Implementation notes" say where it differs from the plan. Step 4
+reads the bundled MariaDB version from the zip at pre-flight, and warns when it
+can't. `scripts\check.ps1` passed: 1,085 library tests, 0 failed, 17 ignored.
+The UI smoke checks passed from `D:\`. Next: commit, bump the version, and build.
 
 ## 2.0.35 built and verified (current)
 

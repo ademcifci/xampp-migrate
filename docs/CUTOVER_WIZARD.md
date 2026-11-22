@@ -38,7 +38,7 @@ Cold snapshot copies **to** `work-root/mysql-data-recovery/` (satisfies gate mar
 
 1. Initialize session  
 2. **Review service registrations** — lists every Windows service registration whose path references the production root and either auto-confirms the common case (exactly 2 matches) or requires you to confirm which are expected; anything left unconfirmed is named in the step's summary rather than silently assumed correct. Informational only (nothing is changed) — see [Corrupt databases and service registrations](#corrupt-databases-and-service-registrations).  
-3. **Handle corrupt databases** — a no-op when the latest backup has no database that failed verification with real table-level corruption (mysqldump error 1932). Otherwise lets you repair or exclude each affected database, then reruns the backup. See [below](#corrupt-databases-and-service-registrations).  
+3. **Handle corrupt databases** — a no-op when the latest backup has no database whose export failed with damaged tables (mysqldump error 1932) or tables needing a rebuild (error 1707). Otherwise lets you rebuild, repair or exclude each affected database, then reruns the backup. See [below](#corrupt-databases-and-service-registrations).  
 4. Run cutover gates — **pre-flight** scope: everything except the cold DB snapshot (which can only be taken once production is stopped, and which Promote requires). `NO_GO` fails the step and the wizard stays on it. The CLI `cutover gates` and the GUI readiness tab still run the full set.  
 5. Write cutover plan JSON  
 6. Backup Windows service configs  
@@ -61,15 +61,16 @@ Cold snapshot copies **to** `work-root/mysql-data-recovery/` (satisfies gate mar
 
 **Review service registrations** and **Handle corrupt databases** run before the pre-flight gates so that whatever they produce — a fresh backup, a confirmed list of expected services — is what the gates and Promote actually see. Neither one changes the gates' own pass/fail logic.
 
-**Handle corrupt databases** addresses mysqldump error 1932 ("table doesn't exist in engine"), a real MyISAM/InnoDB-level corruption that otherwise fails the "Backup verify" gate outright with no way through it. GUI: the step shows each affected database with a per-database choice:
+**Handle corrupt databases** addresses two export failures that otherwise fail the "Backup verify" gate outright with no way through it: mysqldump error 1932 ("table doesn't exist in engine"), real MyISAM/InnoDB-level corruption, and error 1707 ("Table rebuild required"), tables an older server wrote in a format this one won't export (data intact). GUI: the step shows each affected database, with its kind, and a per-database choice that fits the kind:
 
-- **Repair** — runs `mariadb-check`/`mysqlcheck --auto-repair` against production. This reliably fixes MyISAM/Aria corruption; it often **cannot** fix the InnoDB dictionary-mismatch case (which normally needs `DISCARD`/`IMPORT TABLESPACE` or a known-good source).
+- **Rebuild** (1707 only; listed first and recommended) — lists every table needing a rebuild with a read-only `CHECK TABLE … FOR UPGRADE`, checks the data drive has room for a copy of them plus a margin, then runs `ALTER TABLE … FORCE` on each, one at a time, stopping at the first failure. Keeps the data. Same server-identity check as Repair, made again just before the first `ALTER`.
+- **Repair** (1932 only) — runs `mariadb-check`/`mysqlcheck --auto-repair` against production. This reliably fixes MyISAM/Aria corruption; it often **cannot** fix the InnoDB dictionary-mismatch case (which normally needs `DISCARD`/`IMPORT TABLESPACE` or a known-good source).
 - **Exclude** — leaves that database out of the backup with an explicit, confirmed exclusion. This makes the backup count as a full-install backup for the gate/Promote (`BackupScope::FullExceptConfirmedCorrupt` in `manifest.rs`) even though it's missing that one database — but it does **not** exclude the database from the live upgrade itself, which still touches the whole data directory. If the upgrade damages an excluded database further, there is no backup to recover it from.
 - **Leave failing** — do nothing; the database stays an ordinary "Backup verify" failure for next time.
 
 After acting on the selections, the step always reruns a full backup + verify, whether or not everything was fixed.
 
-**Which databases are offered.** Only databases whose export itself failed at backup time with mysqldump error 1932 (or "doesn't exist in engine") are candidates. A size or hash mismatch in an export file, or digits `1932` in a size, hash, path or database name, is not a corruption diagnosis and offers nothing.
+**Which databases are offered.** Only databases whose export itself failed at backup time with mysqldump error 1932 (or "doesn't exist in engine") or error 1707 (or "Table rebuild required") are candidates; `corrupt-db-candidates` reports each one's `fix` (`repair` or `rebuild`). A size or hash mismatch in an export file, or digits `1932`/`1707` in a size, hash, path or database name, is not a diagnosis and offers nothing. A choice that doesn't fit its database's kind (Repair for 1707, Rebuild for 1932) stops the step before anything runs.
 
 **Repair checks which server it will reach.** `mysqlcheck` connects to whatever answers on the install's configured MariaDB port, so before launching it the tool checks that server is this install's: the listening process must run from this install's `mysql` folder, and the server must itself report this install's data folder and port (read on one connection, with the listener re-read afterwards). Results:
 
@@ -83,7 +84,7 @@ CLI:
 
 ```powershell
 xampp-toolbox cutover wizard corrupt-db-candidates --work-root $work
-xampp-toolbox cutover wizard stage-corrupt-db-actions --work-root $work --repair dbone --exclude dbtwo --leave-failing dbthree
+xampp-toolbox cutover wizard stage-corrupt-db-actions --work-root $work --repair dbone --rebuild joomla15 --exclude dbtwo --leave-failing dbthree
 xampp-toolbox cutover wizard run --work-root $work --step handle_corrupt_databases --force-step
 
 xampp-toolbox cutover wizard service-registrations --work-root $work

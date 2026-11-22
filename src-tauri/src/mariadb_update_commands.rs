@@ -208,10 +208,7 @@ pub async fn mariadb_resolve_failed_exports(
     crate::commands::register_password(password.as_deref());
     let root = explicit_xampp_root_setting(&state)?;
     let work = state.work_root();
-    let authorization = if actions
-        .iter()
-        .any(|a| a.action == xampp_toolbox::cutover_wizard::CorruptDbAction::Repair)
-    {
+    let authorization = if actions.iter().any(|a| a.action.changes_production()) {
         Some(
             xampp_toolbox::cutover_wizard::ProductionAuthorization::by_confirmation_for_install(
                 typed_path.as_deref().unwrap_or_default(),

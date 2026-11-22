@@ -1,6 +1,7 @@
 # Plan: "Table rebuild required" (1707) export failures, and the stopped full upgrade
 
-Status: proposed, 2026-11-22. Nothing implemented yet.
+Status: implemented in source on 2026-11-22. Not built or released yet. See [Implementation notes](#implementation-notes)
+for where it differs from the plan below.
 
 ## What happened
 
@@ -193,6 +194,42 @@ To clear the 1707 errors by hand, on the install's own MariaDB:
 4. Confirm the export now works:
    `mysql\bin\mysqldump.exe -u root -p joomla15 > NUL` (and the same for `work_db`).
 5. In the toolbox, start again from **Update part of XAMPP**.
+
+## Implementation notes
+
+- **Step 4, checking the downgrade before the backup (owner's decision, 2026-11-22):** the version is read
+  from the package itself. Staging stays where it is. At pre-flight, `stage::bundled_mariadb_version`
+  checks the zip against its pinned SHA-256 before running anything from it, as staging does. It then
+  extracts only `mysql\bin\mysqld.exe` and the DLLs beside it into a temporary folder in the work folder,
+  runs `--no-defaults --version`, and removes the folder. The DLLs come along because a clean machine may
+  lack the VC++ runtime. A finished stage, when there is one, is read directly instead. When the version
+  can't be read, the check **warns** and says why; it never passes silently. The commonest reason is that
+  the zip isn't downloaded yet, because staging still does the download. The gates check again after
+  staging. Measured on the real 8.2.0 zip: 10.4.27 read in about 4.6 s in a debug build, most of it
+  hashing the 250 MB file. The phpMyAdmin downgrade check was not moved: it only warns, and reading its
+  version from the zip means parsing PHP.
+- **Finding the tables to rebuild** uses `CHECK TABLE … FOR UPGRADE` per table, sent through the `mysql`
+  client, instead of running `mariadb-check --check-upgrade`. It is the same check, but `mariadb-check`
+  takes the database name on its command line. Windows hands a console program its arguments in the ANSI
+  code page, so an accented name reaches the server as an invalid utf8mb4 string (`ERROR 1300`), which
+  was seen on a real 10.4 server. All the rebuild's SQL goes on standard input as UTF-8, and table names
+  come back hex-encoded.
+- **Resume page:** `autopilot::standing_blockers` asks the library directly whether the MariaDB downgrade
+  stands, rather than reading it out of the gates report. While it stands, the page leads with it, offers
+  **Update part of XAMPP**, and hides Resume. Applying failed-export choices there no longer resumes into
+  the blocker.
+- **Repair for 1707** is refused; only Rebuild is accepted, as recommended.
+- **`can_repair`** stays on `FailedExport` for one release (`fix == "repair"`). The UI reads `fix`.
+- **Integration test:** no genuine 1707 fixture was produced. The opt-in test
+  `cutover_wizard::rebuild::tests::the_real_server_half_runs_against_a_disposable_mariadb` (set
+  `XAMPP_TOOLBOX_TEST_VENDOR_ROOT`) runs the real server half on a disposable loopback MariaDB, with
+  programs copied from the vendor tree and a fresh data folder. It covers the identity check, the check
+  output, the size query, and `ALTER … FORCE` on a name with a backtick and an accent with its data kept.
+  1707 recognition and the rebuild order are covered by unit tests.
+- **Found, not fixed (outside this plan):** the existing repair passes the database name to
+  `mariadb-check --databases` on the command line, and the tablespace repair sends `ALTER TABLE …` with
+  `-e`. They pass names the same way that failed here, so accented names very likely fail there too.
+  That was not tested on those paths.
 
 ## Open questions
 

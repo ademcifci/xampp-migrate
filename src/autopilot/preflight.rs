@@ -170,16 +170,8 @@ pub fn run_preflight(inputs: &AutopilotInputs, secrets: &Secrets) -> Result<Pref
             message,
         ));
     }
-    if let Some(message) = crate::mariadb_update::downgrade_blocker(
-        &inputs.production_root,
-        &crate::stage::staged_xampp_root(&inputs.work_root, &inputs.staged_version),
-    ) {
-        checks.push(PreflightCheck::new(
-            "mariadb_downgrade",
-            "MariaDB version after the upgrade",
-            CheckStatus::Fail,
-            message,
-        ));
+    if let Some(check) = mariadb_downgrade_check(inputs) {
+        checks.push(check);
     }
 
     crate::jobs::check_cancelled()?;
@@ -202,6 +194,83 @@ pub fn run_preflight(inputs: &AutopilotInputs, secrets: &Secrets) -> Result<Pref
     ));
 
     Ok(PreflightReport { checks })
+}
+
+/// The full upgrade would replace a newer MariaDB with the package's older
+/// one. Checked here, before the backup, so the run stops in seconds instead
+/// of after a full backup. A finished stage is read directly; otherwise the
+/// version is read from the package itself. When it can't be read, this
+/// warns rather than passing: the same check runs again after staging.
+fn mariadb_downgrade_check(inputs: &AutopilotInputs) -> Option<PreflightCheck> {
+    const ID: &str = "mariadb_downgrade";
+    const TITLE: &str = "MariaDB version after the upgrade";
+    let installed = crate::mariadb_update::installed_version(&inputs.production_root);
+    downgrade_check_from(installed.as_ref(), package_mariadb(inputs))
+        .map(|(status, message)| PreflightCheck::new(ID, TITLE, status, message))
+}
+
+/// The MariaDB the full upgrade would install: the finished stage's, or the
+/// package's when nothing is staged yet.
+fn package_mariadb(
+    inputs: &AutopilotInputs,
+) -> std::result::Result<crate::mariadb_update::MariaDbVersion, String> {
+    let staged_root = crate::stage::staged_xampp_root(&inputs.work_root, &inputs.staged_version);
+    match crate::mariadb_update::installed_version(&staged_root) {
+        Some(staged) => Ok(staged),
+        None => crate::stage::bundled_mariadb_version(
+            &inputs.work_root,
+            &inputs.staged_version,
+            inputs.archive_path.as_deref(),
+        ),
+    }
+}
+
+/// Blockers that no choice on the page where a preparation stopped can
+/// clear, in plain words, each naming where to go instead. Today: the full
+/// upgrade would replace a newer MariaDB with the package's older one. Empty
+/// when none is known (including when a version can't be read: the gates
+/// still check).
+pub fn standing_blockers(inputs: &AutopilotInputs) -> Vec<String> {
+    let installed = crate::mariadb_update::installed_version(&inputs.production_root);
+    match (installed, package_mariadb(inputs)) {
+        (Some(installed), Ok(package)) if package < installed => {
+            vec![standing_downgrade_message(&installed, &package)]
+        }
+        _ => Vec::new(),
+    }
+}
+
+fn standing_downgrade_message(
+    installed: &crate::mariadb_update::MariaDbVersion,
+    package: &crate::mariadb_update::MariaDbVersion,
+) -> String {
+    format!(
+        "The full upgrade can't run on this install: your MariaDB {installed} is newer than the \
+         {package} in this XAMPP package. Use 'Update part of XAMPP' instead."
+    )
+}
+
+fn downgrade_check_from(
+    installed: Option<&crate::mariadb_update::MariaDbVersion>,
+    bundled: std::result::Result<crate::mariadb_update::MariaDbVersion, String>,
+) -> Option<(CheckStatus, String)> {
+    let later =
+        "It is checked again after the package is unpacked, and the run stops there if the \
+                 package's MariaDB is older than yours.";
+    match (installed, bundled) {
+        (Some(installed), Ok(bundled)) => {
+            crate::mariadb_update::downgrade_message(installed, &bundled)
+                .map(|message| (CheckStatus::Fail, message))
+        }
+        (None, Ok(_)) => Some((
+            CheckStatus::Warn,
+            format!("Your installed MariaDB version couldn't be read, so it isn't known yet whether the package's would be older. {later}"),
+        )),
+        (_, Err(why)) => Some((
+            CheckStatus::Warn,
+            format!("The MariaDB version in the XAMPP package couldn't be checked before the backup: {why}. {later}"),
+        )),
+    }
 }
 
 /// An old install an earlier finalize set aside (next to the rollback
@@ -1114,5 +1183,81 @@ mod support_note_tests {
         let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 20).unwrap();
         assert!(super::component_support_notes(&root, &root, today).is_empty());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn mdb(s: &str) -> crate::mariadb_update::MariaDbVersion {
+        crate::mariadb_update::MariaDbVersion::parse_release(s).unwrap()
+    }
+
+    /// The incident: 10.4.32 installed, the package has 10.4.28. Known
+    /// before the backup, so it fails here.
+    #[test]
+    fn an_older_mariadb_in_the_package_fails_before_the_backup() {
+        let (status, message) =
+            super::downgrade_check_from(Some(&mdb("10.4.32")), Ok(mdb("10.4.28"))).unwrap();
+        assert_eq!(status, super::CheckStatus::Fail);
+        assert!(
+            message.contains("10.4.32") && message.contains("10.4.28"),
+            "{message}"
+        );
+        assert!(super::downgrade_check_from(Some(&mdb("10.4.28")), Ok(mdb("10.4.32"))).is_none());
+        assert!(super::downgrade_check_from(Some(&mdb("10.4.32")), Ok(mdb("10.4.32"))).is_none());
+    }
+
+    #[test]
+    fn the_standing_blocker_names_both_versions_and_where_to_go() {
+        let message = super::standing_downgrade_message(&mdb("10.4.32"), &mdb("10.4.28"));
+        assert_eq!(
+            message,
+            "The full upgrade can't run on this install: your MariaDB 10.4.32 is newer than the \
+             10.4.28 in this XAMPP package. Use 'Update part of XAMPP' instead."
+        );
+    }
+
+    #[test]
+    fn a_version_that_cant_be_read_warns_instead_of_passing() {
+        let (status, message) = super::downgrade_check_from(
+            Some(&mdb("10.4.32")),
+            Err("the XAMPP package isn't downloaded yet".into()),
+        )
+        .unwrap();
+        assert_eq!(status, super::CheckStatus::Warn);
+        assert!(
+            message.contains("isn't downloaded yet") && message.contains("checked again"),
+            "{message}"
+        );
+        let (status, _) = super::downgrade_check_from(None, Ok(mdb("10.4.28"))).unwrap();
+        assert_eq!(status, super::CheckStatus::Warn);
+    }
+
+    #[test]
+    fn a_missing_or_unpinned_package_is_never_run_and_says_why() {
+        let work =
+            std::env::temp_dir().join(format!("xampp-bundled-mdb-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir_all(&work).unwrap();
+        let missing = crate::stage::bundled_mariadb_version(&work, "8.2.12", None).unwrap_err();
+        assert!(missing.contains("isn't downloaded yet"), "{missing}");
+        let unpinned = crate::stage::bundled_mariadb_version(&work, "0.0.1", None).unwrap_err();
+        assert!(unpinned.contains("isn't a pinned release"), "{unpinned}");
+        // A file that isn't the pinned package: refused by hash, nothing extracted.
+        let fake = work.join("fake.zip");
+        std::fs::write(&fake, b"PK\x03\x04 not the package").unwrap();
+        let tampered =
+            crate::stage::bundled_mariadb_version(&work, "8.2.12", Some(&fake)).unwrap_err();
+        assert!(
+            tampered.contains("doesn't match the pinned SHA-256"),
+            "{tampered}"
+        );
+        let leftovers = std::fs::read_dir(&work)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with(".bundled-mariadb-")
+            })
+            .count();
+        assert_eq!(leftovers, 0);
+        let _ = std::fs::remove_dir_all(&work);
     }
 }

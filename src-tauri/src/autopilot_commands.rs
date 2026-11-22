@@ -463,6 +463,22 @@ pub async fn autopilot_failed_exports(
     .await?
 }
 
+/// Blockers that no choice on the stopped-preparation page can clear (today:
+/// the full upgrade would downgrade MariaDB), each saying where to go
+/// instead. Reads only; empty without a run.
+#[tauri::command]
+pub async fn autopilot_standing_blockers(app: AppHandle) -> Result<Vec<String>, String> {
+    off_ui_thread(&app, |state| {
+        Ok(
+            match autopilot::load_run(&state.work_root()).map_err(map_err)? {
+                Some(run) => autopilot::standing_blockers(&run.inputs),
+                None => Vec::new(),
+            },
+        )
+    })
+    .await?
+}
+
 /// Read-only: whether the database server a repair would reach is positively
 /// this run's install (`verified`, `mismatch`, or `unverifiable`).
 #[tauri::command]
@@ -502,9 +518,7 @@ pub async fn autopilot_resolve_failed_exports(
 ) -> Result<autopilot::ResolveReport, String> {
     let work_root = state.work_root();
     ensure_shown_run(&work_root, run_id.as_deref())?;
-    let repairing = actions
-        .iter()
-        .any(|a| a.action == xampp_toolbox::cutover_wizard::CorruptDbAction::Repair);
+    let repairing = actions.iter().any(|a| a.action.changes_production());
     let authorization = if repairing {
         Some(resolve_production_authorization(
             &state,

@@ -8,6 +8,14 @@ Older backups remain on disk and their manifests remain readable. A backup witho
 
 The partial-export option permits continuing with successfully exported databases. It does not permit corrupted files, a missing manifest, or failed integrity checks. Production database discovery and exports use the same explicit server endpoint and in-memory credential. Configuration includes that prevent unambiguous endpoint selection require manual review.
 
+A failed export is classified from the error the dump recorded, never from a later verification result:
+
+- **Error 1707, "Table rebuild required"**: tables written by an older server in a format this one won't export. The data is intact. **Rebuild** runs `ALTER TABLE … FORCE` on each table the server lists. That is the fix the server names, and it keeps the data. Before the first change it lists every table needing a rebuild (read-only `CHECK TABLE … FOR UPGRADE`, since the dump stops at the first bad table). It then refuses unless the data drive has room for a copy of all of them plus a margin (10%, at least 64 MB). Tables are rebuilt one at a time, with a cancel honoured between tables, and the first failure stops the rebuild. The report names what was rebuilt, what failed, what wasn't reached, and what a check afterwards still finds. Leaving the database out of the backup is offered only second: one safe command would make it backable.
+- **Error 1932, "doesn't exist in engine"**: damaged tables. **Repair** (`--auto-repair`) is best-effort and often can't fix InnoDB dictionary damage.
+- **Anything else** (disk space, credentials, …) has to be fixed at its cause. Neither action, nor exclusion, is accepted for it.
+
+Rebuild and repair change the live database. Both need administrator rights, the XAMPP folder typed to confirm, and the same server-identity check (rebuild checks again just before its first `ALTER`). Each choice is checked against its database's kind before anything runs: a repair of a 1707 table or a rebuild of a 1932 one is refused, with nothing applied. SQL goes to the client on standard input, never on its command line, so accented database and table names reach the server intact.
+
 ## Isolated databases and sites
 
 The disposable database uses a generated administration credential distinct from the production password. Windows DPAPI protects that credential for the Windows account that initialized the test database. It is stored separately from run/session JSON; production passwords remain session-only. Restarting elevated under the same account is supported. If another account cannot decrypt the disposable credential, rebuild the isolated database using the owning account; do not change production accounts.

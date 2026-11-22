@@ -27,11 +27,14 @@ use crate::cutover_wizard::steps::{StepRunReport, WizardContext};
 use crate::error::{MigrateError, Result};
 
 /// A database from the latest backup's verify report that failed with the
-/// mysqldump 1932 signature. Read-only — nothing here mutates anything.
+/// mysqldump 1932 (damaged) or 1707 (needs a rebuild) signature. Read-only:
+/// nothing here changes anything.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct RepairCandidate {
     pub name: String,
     pub detail: String,
+    /// `rebuild` or `repair`; never `none` here.
+    pub fix: ExportFix,
 }
 
 /// Whether a mysqldump failure message carries the server's error 1932 (or
@@ -48,6 +51,92 @@ pub(crate) fn is_corruption_signature(error: &str) -> bool {
         || error
             .to_ascii_lowercase()
             .contains("doesn't exist in engine")
+}
+
+/// Whether a mysqldump failure carries the server's error 1707
+/// (`ER_TABLE_NEEDS_REBUILD`): a table whose definition an older server wrote
+/// in a format this one won't describe. The data is intact and
+/// `ALTER TABLE … FORCE` rewrites it. The code must follow the word "error"
+/// with no other number between (mysqldump's `Got error: 1707:`) or close the
+/// message in brackets (`… fix it! (1707)`); a bare 1707 in a size, hash, path
+/// or name is not a diagnosis. The server's own text counts too.
+pub(crate) fn is_rebuild_signature(error: &str) -> bool {
+    static CODE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let code = CODE.get_or_init(|| {
+        regex::Regex::new(r"(?i)\berror\b[^0-9\r\n]{0,20}\b1707\b|\(1707\)\s*$")
+            .expect("static regex")
+    });
+    code.is_match(error.trim_end())
+        || error
+            .to_ascii_lowercase()
+            .contains("table rebuild required")
+}
+
+/// What can be done about one failed export, decided from the error the dump
+/// recorded and nothing else.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ExportFix {
+    /// Error 1707: tables in an old format. Rebuilding them keeps the data.
+    Rebuild,
+    /// Error 1932: damaged tables. Auto-repair may help.
+    Repair,
+    /// Anything else: fix the cause.
+    None,
+}
+
+pub fn classify_export_failure(error: &str) -> ExportFix {
+    if is_rebuild_signature(error) {
+        ExportFix::Rebuild
+    } else if is_corruption_signature(error) {
+        ExportFix::Repair
+    } else {
+        ExportFix::None
+    }
+}
+
+/// Tables a 1707 message names, for display only (the rebuild finds its own
+/// list). Reads the `ALTER TABLE … FORCE` hint (`` `db.t` `` or
+/// `` `db`.`t` ``) and the `show create table` mysqldump was running.
+pub fn tables_named_in_error(error: &str, database: &str) -> Vec<String> {
+    static HINT: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    static SHOW: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let hint = HINT.get_or_init(|| {
+        regex::Regex::new(r"(?i)ALTER TABLE\s+`((?:[^`]|``)+)`(?:\.`((?:[^`]|``)+)`)?\s+FORCE")
+            .expect("static regex")
+    });
+    let show = SHOW.get_or_init(|| {
+        regex::Regex::new(r"(?i)show create table\s+`((?:[^`]|``)+)`").expect("static regex")
+    });
+    let unquote = |s: &str| s.replace("``", "`");
+    let mut found: Vec<String> = Vec::new();
+    let mut add = |name: String| {
+        if !name.is_empty() && !found.iter().any(|f| f.eq_ignore_ascii_case(&name)) {
+            found.push(name);
+        }
+    };
+    for c in hint.captures_iter(error) {
+        match c.get(2) {
+            Some(table) => add(unquote(table.as_str())),
+            None => {
+                let whole = unquote(&c[1]);
+                let prefix = format!("{database}.");
+                let stripped = match (whole.get(..prefix.len()), whole.get(prefix.len()..)) {
+                    (Some(head), Some(rest))
+                        if !rest.is_empty() && head.eq_ignore_ascii_case(&prefix) =>
+                    {
+                        Some(rest.to_owned())
+                    }
+                    _ => None,
+                };
+                add(stripped.unwrap_or(whole));
+            }
+        }
+    }
+    for c in show.captures_iter(error) {
+        add(unquote(&c[1]));
+    }
+    found
 }
 
 /// Databases whose export failed at backup time with the corruption
@@ -80,9 +169,11 @@ fn candidates_from_records(
         .filter(|r| !r.success)
         .filter_map(|r| {
             let error = r.error.as_deref()?;
-            is_corruption_signature(error).then(|| RepairCandidate {
+            let fix = classify_export_failure(error);
+            (fix != ExportFix::None).then(|| RepairCandidate {
                 name: r.name.clone(),
                 detail: error.to_owned(),
+                fix,
             })
         })
         .collect()
@@ -438,7 +529,7 @@ pub(crate) fn run_handle_corrupt_databases_step(
         return Ok(StepRunReport {
             step: WizardStepId::HandleCorruptDatabases,
             skipped: true,
-            summary: "No corruption-signature database failures in the latest backup; nothing to repair or exclude".into(),
+            summary: "No database in the latest backup failed with damaged tables or tables needing a rebuild; nothing to do".into(),
             dry_run: false,
             report_path: None,
             planned_commands: vec![],
@@ -459,11 +550,31 @@ pub(crate) fn run_handle_corrupt_databases_step(
     if staged.is_empty() {
         return Err(MigrateError::GateBlocked(format!(
             "{} database(s) failed backup verification with a repair-eligible signature ({}); \
-             stage repair/exclude/leave-failing for each (cutover_wizard_stage_corrupt_db_actions) \
+             stage rebuild/repair/exclude/leave-failing for each (cutover_wizard_stage_corrupt_db_actions) \
              before running this step",
             candidates.len(),
             candidate_names.join(", ")
         )));
+    }
+    // Every choice must fit its database's failure before anything runs.
+    for entry in &staged {
+        let fix = candidates
+            .iter()
+            .find(|c| c.name.eq_ignore_ascii_case(&entry.name))
+            .map_or(ExportFix::None, |c| c.fix);
+        if !entry.action.allowed_for(fix) {
+            return Err(MigrateError::GateBlocked(format!(
+                "{} can't be given {:?}: {}. Nothing was changed",
+                entry.name,
+                entry.action,
+                match fix {
+                    ExportFix::Rebuild => "its tables need a rebuild (error 1707), not a repair",
+                    ExportFix::Repair =>
+                        "it has damaged tables (error 1932); a rebuild doesn't apply",
+                    ExportFix::None => "its failure isn't one this step can act on",
+                }
+            )));
+        }
     }
     let planned: Vec<String> = staged
         .iter()
@@ -490,6 +601,8 @@ pub(crate) fn run_handle_corrupt_databases_step(
     let password = ctx.db_password();
     let mut repaired = Vec::new();
     let mut still_broken = Vec::new();
+    let mut rebuilt = Vec::new();
+    let mut still_need_rebuild = Vec::new();
     let mut excluded = Vec::new();
     let mut left_failing = Vec::new();
     for entry in &staged {
@@ -508,6 +621,23 @@ pub(crate) fn run_handle_corrupt_databases_step(
                         still_broken.push(format!("{} ({})", entry.name, outcome.detail))
                     }
                     Err(e) => still_broken.push(format!("{} ({e})", entry.name)),
+                }
+            }
+            CorruptDbAction::Rebuild => {
+                crate::jobs::report_progress(&format!("Rebuilding tables in: {}", entry.name));
+                match crate::cutover_wizard::rebuild::rebuild_database(
+                    &session.production_root,
+                    &entry.name,
+                    password.as_deref(),
+                    entry.allow_unverified_server,
+                ) {
+                    Ok(outcome) if outcome.done() => {
+                        rebuilt.push(format!("{} ({})", entry.name, outcome.detail()))
+                    }
+                    Ok(outcome) => {
+                        still_need_rebuild.push(format!("{} ({})", entry.name, outcome.detail()))
+                    }
+                    Err(e) => still_need_rebuild.push(format!("{} ({e})", entry.name)),
                 }
             }
             CorruptDbAction::Exclude => excluded.push(entry.name.clone()),
@@ -539,6 +669,15 @@ pub(crate) fn run_handle_corrupt_databases_step(
     }
     if !still_broken.is_empty() {
         summary.push_str(&format!(" Still broken: {}.", still_broken.join("; ")));
+    }
+    if !rebuilt.is_empty() {
+        summary.push_str(&format!(" Rebuilt: {}.", rebuilt.join("; ")));
+    }
+    if !still_need_rebuild.is_empty() {
+        summary.push_str(&format!(
+            " Still need a rebuild: {}.",
+            still_need_rebuild.join("; ")
+        ));
     }
     if !excluded.is_empty() {
         summary.push_str(&format!(
@@ -590,6 +729,112 @@ mod tests {
         assert!(is_corruption_signature(
             "mysqldump: Got error: 1932: Table 'a.b' x"
         ));
+    }
+
+    /// mysqldump's two ways of reporting a failed query, as the incident's
+    /// two databases would have recorded them.
+    const JOOMLA_1707: &str = "mysqldump: Couldn't execute 'show create table `jos_categories`': \
+        Table rebuild required. Please do \"ALTER TABLE `joomla15.jos_categories` FORCE\" or \
+        dump/reload to fix it! (1707)";
+    const WORK_1707: &str = "mysqldump: Got error: 1707: \"Table rebuild required. Please do \
+        \"ALTER TABLE `work_db`.`trip_comments` FORCE\" or dump/reload to fix it!\" when using LOCK TABLES";
+
+    #[test]
+    fn rebuild_signature_matches_the_incident_and_only_a_real_1707() {
+        assert!(is_rebuild_signature(JOOMLA_1707));
+        assert!(is_rebuild_signature(WORK_1707));
+        assert!(is_rebuild_signature("mysqldump: Got error: 1707"));
+        assert!(is_rebuild_signature("Error 1707 while dumping"));
+        for text in [
+            "size mismatch: expected 1707 got 4",
+            "sha256 mismatch (got 17071707abcdef)",
+            "missing file D:\\backups\\1707\\database-0001.sql",
+            "mysqldump: Got error: 1146: Table 'db1707.t' doesn't exist",
+            "mysqldump: Got error: 1045: Access denied for user 'a1707'",
+            "copied (1707) of 2000 files, then the drive was full",
+        ] {
+            assert!(!is_rebuild_signature(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn failures_are_classified_by_what_fixes_them() {
+        assert_eq!(classify_export_failure(JOOMLA_1707), ExportFix::Rebuild);
+        assert_eq!(classify_export_failure(WORK_1707), ExportFix::Rebuild);
+        assert_eq!(
+            classify_export_failure(
+                "mysqldump: Got error: 1932: Table 'a.b' doesn't exist in engine"
+            ),
+            ExportFix::Repair
+        );
+        assert_eq!(
+            classify_export_failure("not enough free space is left on the work folder's drive"),
+            ExportFix::None
+        );
+    }
+
+    #[test]
+    fn tables_are_read_from_the_hint_and_the_query() {
+        assert_eq!(
+            tables_named_in_error(JOOMLA_1707, "joomla15"),
+            ["jos_categories"]
+        );
+        assert_eq!(
+            tables_named_in_error(WORK_1707, "work_db"),
+            ["trip_comments"]
+        );
+        assert_eq!(
+            tables_named_in_error("ALTER TABLE `a``b` FORCE", "db"),
+            ["a`b"],
+            "doubled backticks are one"
+        );
+        assert_eq!(
+            tables_named_in_error("ALTER TABLE `café.tàble` FORCE", "CAFÉ"),
+            ["café.tàble"],
+            "only an ASCII-case prefix is stripped; nothing panics on accents"
+        );
+        assert!(tables_named_in_error("not enough free space", "db").is_empty());
+    }
+
+    #[test]
+    fn rebuild_candidates_say_which_fix_applies() {
+        let records = [
+            record("joomla15", false, Some(JOOMLA_1707)),
+            record("shop", false, Some("mysqldump: Got error: 1932: x")),
+            record("big", false, Some("not enough free space")),
+        ];
+        let found: Vec<(String, ExportFix)> = candidates_from_records(&records)
+            .into_iter()
+            .map(|c| (c.name, c.fix))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("joomla15".to_owned(), ExportFix::Rebuild),
+                ("shop".to_owned(), ExportFix::Repair)
+            ]
+        );
+    }
+
+    #[test]
+    fn each_choice_fits_only_its_kind_of_failure() {
+        use CorruptDbAction::*;
+        for (action, rebuild, repair, none) in [
+            (Rebuild, true, false, false),
+            (Repair, false, true, false),
+            (Exclude, true, true, false),
+            (LeaveFailing, true, true, true),
+        ] {
+            assert_eq!(
+                action.allowed_for(ExportFix::Rebuild),
+                rebuild,
+                "{action:?}"
+            );
+            assert_eq!(action.allowed_for(ExportFix::Repair), repair, "{action:?}");
+            assert_eq!(action.allowed_for(ExportFix::None), none, "{action:?}");
+        }
+        assert!(Rebuild.changes_production() && Repair.changes_production());
+        assert!(!Exclude.changes_production() && !LeaveFailing.changes_production());
     }
 
     fn record(

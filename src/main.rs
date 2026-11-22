@@ -833,16 +833,23 @@ enum WizardCommands {
     /// Acknowledge a weak HTTP health baseline so Promote can proceed (DB-only regressions).
     AcknowledgeWeakBaseline,
     /// List databases from the latest backup's verify report that failed
-    /// with the mysqldump 1932 corruption signature (read-only).
+    /// with damaged tables (mysqldump error 1932, `fix: repair`) or tables
+    /// needing a rebuild (error 1707, `fix: rebuild`). Read-only.
     CorruptDbCandidates,
-    /// Stage repair/exclude/leave-failing choices for `cutover wizard run
-    /// --step handle_corrupt_databases --force-step` to act on. Each name
+    /// Stage rebuild/repair/exclude/leave-failing choices for `cutover wizard
+    /// run --step handle_corrupt_databases --force-step` to act on. Each name
     /// must also appear in `corrupt-db-candidates`; anything else is
     /// ignored by the step itself, not by this command.
     StageCorruptDbActions {
-        /// Database to attempt `mariadb-check`/`mysqlcheck --auto-repair` on.
+        /// Database to attempt `mariadb-check`/`mysqlcheck --auto-repair` on
+        /// (only for `fix: repair`).
         #[arg(long)]
         repair: Vec<String>,
+        /// Database whose tables need a rebuild (only for `fix: rebuild`):
+        /// each one the server lists is rewritten with `ALTER TABLE … FORCE`,
+        /// keeping its data, after a free-space check.
+        #[arg(long)]
+        rebuild: Vec<String>,
         /// Database to leave out of the backup with an explicit, confirmed
         /// exclusion. The live upgrade still touches it; if the upgrade
         /// damages it further, there is no backup to recover it from.
@@ -851,7 +858,7 @@ enum WizardCommands {
         /// Database to leave as an ordinary backup-verify failure for now.
         #[arg(long)]
         leave_failing: Vec<String>,
-        /// Allow --repair when the server on the configured port can't be
+        /// Allow --repair or --rebuild when the server on the configured port can't be
         /// positively identified as this install's (for instance its listener
         /// or data folder can't be read). Never overrides evidence that a
         /// different server answers there.
@@ -1433,6 +1440,7 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                         }
                         WizardCommands::StageCorruptDbActions {
                             repair,
+                            rebuild,
                             exclude,
                             leave_failing,
                             allow_unverified_server,
@@ -1445,6 +1453,11 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                                     action: CorruptDbAction::Repair,
                                     allow_unverified_server,
                                 })
+                                .chain(rebuild.into_iter().map(|name| CorruptDbActionEntry {
+                                    name,
+                                    action: CorruptDbAction::Rebuild,
+                                    allow_unverified_server,
+                                }))
                                 .chain(exclude.into_iter().map(|name| CorruptDbActionEntry {
                                     name,
                                     action: CorruptDbAction::Exclude,

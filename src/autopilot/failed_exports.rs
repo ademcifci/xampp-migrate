@@ -4,9 +4,12 @@
 //! Every failed export is shown with the error the dump recorded, because
 //! the cause decides what helps: a database that didn't fit on the drive
 //! needs space, not a repair. Only a failure with the table-corruption
-//! signature (the same one the cutover wizard's "Repair or exclude" step
-//! acts on) can be repaired or excluded here:
+//! signature, or with tables needing a rebuild (both of which the cutover
+//! wizard's "Repair or exclude" step also acts on), gets a choice here:
 //!
+//! * **Rebuild** (error 1707 only) rewrites each table the server says needs
+//!   it with `ALTER TABLE … FORCE`, keeping its data, after checking there is
+//!   room for the copy. Gated like a repair.
 //! * **Repair** runs the same `mariadb-check --auto-repair` the wizard runs,
 //!   against production. It changes the live database, so it needs
 //!   administrator rights and the XAMPP folder typed, like the upgrade.
@@ -22,7 +25,10 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use crate::cutover_wizard::repair::{is_corruption_signature, repair_database};
+use crate::cutover_wizard::rebuild::rebuild_database;
+use crate::cutover_wizard::repair::{
+    classify_export_failure, repair_database, tables_named_in_error, ExportFix,
+};
 use crate::cutover_wizard::{CorruptDbAction, CorruptDbActionEntry, ProductionAuthorization};
 use crate::error::{MigrateError, Result};
 
@@ -35,9 +41,35 @@ pub struct FailedExport {
     pub name: String,
     /// What the export recorded.
     pub error: String,
-    /// The failure is table corruption, so repair or exclusion applies.
-    /// Anything else has to be fixed at its cause before resuming.
+    /// `rebuild` (error 1707), `repair` (error 1932) or `none`: anything
+    /// else has to be fixed at its cause before resuming.
+    pub fix: ExportFix,
+    /// Kept for one release for older readers: `fix == repair`.
     pub can_repair: bool,
+    /// Tables the error names (for a rebuild; there may be more).
+    pub tables: Vec<String>,
+}
+
+impl FailedExport {
+    pub(crate) fn from_record(name: &str, error: Option<&str>) -> Self {
+        let error = error.unwrap_or_default();
+        let fix = classify_export_failure(error);
+        FailedExport {
+            name: name.to_owned(),
+            fix,
+            can_repair: fix == ExportFix::Repair,
+            tables: if fix == ExportFix::Rebuild {
+                tables_named_in_error(error, name)
+            } else {
+                Vec::new()
+            },
+            error: if error.is_empty() {
+                "the export failed without recording why".into()
+            } else {
+                error.to_owned()
+            },
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -55,18 +87,7 @@ fn failures(run: &AutopilotRun) -> Option<(PathBuf, Vec<FailedExport>)> {
         .databases
         .iter()
         .filter(|r| !r.success)
-        .map(|r| {
-            let error = r.error.clone().unwrap_or_default();
-            FailedExport {
-                name: r.name.clone(),
-                can_repair: is_corruption_signature(&error),
-                error: if error.is_empty() {
-                    "the export failed without recording why".into()
-                } else {
-                    error
-                },
-            }
-        })
+        .map(|r| FailedExport::from_record(&r.name, r.error.as_deref()))
         .collect();
     Some((dir, items))
 }
@@ -91,6 +112,10 @@ pub struct ResolveReport {
     pub repaired: Vec<String>,
     /// Repair ran but tables are still broken (or it couldn't run), with why.
     pub still_broken: Vec<String>,
+    /// Rebuilt, with the tables: `db (rebuilt t1, t2)`.
+    pub rebuilt: Vec<String>,
+    /// The rebuild stopped or tables still need one, with why.
+    pub still_need_rebuild: Vec<String>,
     pub excluded: Vec<String>,
 }
 
@@ -104,6 +129,15 @@ pub trait Repairer {
         password: Option<&str>,
         allow_unverified_server: bool,
     ) -> Result<Option<String>>;
+
+    /// `Ok(Ok(detail))`: every table rebuilt. `Ok(Err(detail))`: some weren't.
+    fn rebuild(
+        &self,
+        production_root: &Path,
+        database: &str,
+        password: Option<&str>,
+        allow_unverified_server: bool,
+    ) -> Result<std::result::Result<String, String>>;
 }
 
 pub struct RealRepairer;
@@ -120,6 +154,63 @@ impl Repairer for RealRepairer {
             repair_database(production_root, database, password, allow_unverified_server)?;
         Ok((!outcome.repaired).then_some(outcome.detail))
     }
+
+    fn rebuild(
+        &self,
+        production_root: &Path,
+        database: &str,
+        password: Option<&str>,
+        allow_unverified_server: bool,
+    ) -> Result<std::result::Result<String, String>> {
+        let outcome =
+            rebuild_database(production_root, database, password, allow_unverified_server)?;
+        Ok(if outcome.done() {
+            Ok(outcome.detail())
+        } else {
+            Err(outcome.detail())
+        })
+    }
+}
+
+/// Runs one rebuild through `repairer` and files the result in `report`.
+pub(crate) fn record_rebuild(
+    report: &mut ResolveReport,
+    repairer: &dyn Repairer,
+    production_root: &Path,
+    name: &str,
+    password: Option<&str>,
+    allow_unverified: bool,
+) -> Result<()> {
+    crate::jobs::check_cancelled()?;
+    crate::jobs::report_progress(&format!("Rebuilding tables in: {name}"));
+    match repairer.rebuild(production_root, name, password, allow_unverified) {
+        Ok(Ok(detail)) => report.rebuilt.push(format!("{name} ({detail})")),
+        Ok(Err(detail)) => report.still_need_rebuild.push(format!("{name} ({detail})")),
+        Err(e) => report.still_need_rebuild.push(format!("{name} ({e})")),
+    }
+    Ok(())
+}
+
+/// Why a choice doesn't fit the failure, or `None` when it does.
+pub(crate) fn choice_mismatch(item: &FailedExport, action: CorruptDbAction) -> Option<String> {
+    if action.allowed_for(item.fix) {
+        return None;
+    }
+    Some(match item.fix {
+        ExportFix::None => format!(
+            "{} didn't fail because of damaged tables or tables needing a rebuild ({}), so it can't be \
+             repaired, rebuilt or excluded here; fix the cause and resume",
+            item.name, item.error
+        ),
+        ExportFix::Rebuild => format!(
+            "{}'s tables need a rebuild (error 1707), not a repair; choose Rebuild",
+            item.name
+        ),
+        ExportFix::Repair => format!(
+            "{} has damaged tables (error 1932); a rebuild doesn't apply, choose Repair",
+            item.name
+        ),
+    })
 }
 
 /// Applies the choices and leaves the run ready to resume: repairs first
@@ -179,11 +270,9 @@ pub fn resolve_failed_exports_with(
                 entry.name
             )));
         };
-        if entry.action != CorruptDbAction::LeaveFailing && !item.can_repair {
+        if let Some(why) = choice_mismatch(item, entry.action) {
             return Err(MigrateError::GateBlocked(format!(
-                "{} didn't fail because of table corruption ({}), so it can't be repaired or excluded here; fix \
-                 the cause and resume. Nothing was changed",
-                item.name, item.error
+                "{why}. Nothing was changed"
             )));
         }
         if chosen
@@ -201,13 +290,13 @@ pub fn resolve_failed_exports_with(
             entry.allow_unverified_server,
         ));
     }
-    let repairing = chosen.iter().any(|(_, a, _)| *a == CorruptDbAction::Repair);
+    let repairing = chosen.iter().any(|(_, a, _)| a.changes_production());
     if repairing
         && !authorization.is_some_and(|a| a.covers_install_root(&run.inputs.production_root))
     {
         return Err(MigrateError::GateBlocked(
-            "repairing changes your live database, so it needs administrator rights and the XAMPP folder typed to \
-             confirm. Nothing was changed"
+            "repairing or rebuilding changes your live database, so it needs administrator rights and the XAMPP \
+             folder typed to confirm. Nothing was changed"
                 .into(),
         ));
     }
@@ -240,6 +329,14 @@ pub fn resolve_failed_exports_with(
                     Err(e) => report.still_broken.push(format!("{name} ({e})")),
                 }
             }
+            CorruptDbAction::Rebuild => record_rebuild(
+                &mut report,
+                repairer,
+                &run.inputs.production_root,
+                name,
+                password.as_deref(),
+                *allow_unverified,
+            )?,
             CorruptDbAction::Exclude => report.excluded.push(name.clone()),
             CorruptDbAction::LeaveFailing => {}
         }
@@ -265,9 +362,11 @@ pub fn resolve_failed_exports_with(
         "failed_exports_resolved",
         "autopilot",
         &format!(
-            "repaired {}, still broken {}, excluded {}",
+            "repaired {}, still broken {}, rebuilt {}, still need rebuild {}, excluded {}",
             report.repaired.len(),
             report.still_broken.len(),
+            report.rebuilt.len(),
+            report.still_need_rebuild.len(),
             report.excluded.len()
         ),
     );
@@ -284,6 +383,8 @@ mod tests {
     const CORRUPT: &str =
         "mysqldump: Got error: 1932: \"Table 'shop.orders' doesn't exist in engine\"";
     const NO_SPACE: &str = "not enough free space is left on the work folder's drive to export big";
+    const REBUILD: &str = "mysqldump: Couldn't execute 'show create table `jos_categories`': Table \
+        rebuild required. Please do \"ALTER TABLE `joomla15.jos_categories` FORCE\" or dump/reload to fix it! (1707)";
 
     struct Fixture {
         base: PathBuf,
@@ -325,6 +426,7 @@ mod tests {
             record("blog", None),
             record("shop", Some(CORRUPT)),
             record("big", Some(NO_SPACE)),
+            record("joomla15", Some(REBUILD)),
         ];
         manifest.save(&backup).unwrap();
 
@@ -382,6 +484,21 @@ mod tests {
                 .still_broken
                 .contains(&database)
                 .then(|| "still broken after repair: shop.orders".to_owned()))
+        }
+
+        fn rebuild(
+            &self,
+            _: &Path,
+            database: &str,
+            _: Option<&str>,
+            _: bool,
+        ) -> Result<std::result::Result<String, String>> {
+            self.asked.borrow_mut().push(format!("rebuild {database}"));
+            Ok(if self.still_broken.contains(&database) {
+                Err("rebuilt jos_banner; rebuilding jos_categories failed: table is full".into())
+            } else {
+                Ok("rebuilt jos_categories".into())
+            })
         }
     }
 
@@ -503,14 +620,25 @@ mod tests {
     fn every_failed_export_is_listed_with_its_error_and_whether_repair_applies() {
         let f = fixture("list");
         let view = failed_exports(&f.work).unwrap().expect("failures");
-        let shown: Vec<(&str, bool)> = view
+        let shown: Vec<(&str, ExportFix, bool)> = view
             .items
             .iter()
-            .map(|i| (i.name.as_str(), i.can_repair))
+            .map(|i| (i.name.as_str(), i.fix, i.can_repair))
             .collect();
-        assert_eq!(shown, [("shop", true), ("big", false)]);
+        assert_eq!(
+            shown,
+            [
+                ("shop", ExportFix::Repair, true),
+                ("big", ExportFix::None, false),
+                ("joomla15", ExportFix::Rebuild, false),
+            ]
+        );
         assert!(view.items[0].error.contains("1932"));
         assert!(view.items[1].error.contains("not enough free space"));
+        assert_eq!(view.items[2].tables, ["jos_categories"]);
+        assert!(view.items[0].tables.is_empty());
+        let json = serde_json::to_value(&view.items[2]).unwrap();
+        assert_eq!(json["fix"], "rebuild");
         assert!(view.backup_dir.ends_with("20261114-000000"));
     }
 
@@ -637,11 +765,11 @@ mod tests {
         for (actions, needle) in [
             (
                 vec![entry("big", CorruptDbAction::Exclude)],
-                "didn't fail because of table corruption",
+                "didn't fail because of damaged tables",
             ),
             (
                 vec![entry("big", CorruptDbAction::Repair)],
-                "didn't fail because of table corruption",
+                "didn't fail because of damaged tables",
             ),
             (
                 vec![entry("blog", CorruptDbAction::Exclude)],
@@ -664,7 +792,7 @@ mod tests {
                     entry("shop", CorruptDbAction::Exclude),
                     entry("big", CorruptDbAction::Exclude),
                 ],
-                "didn't fail because of table corruption",
+                "didn't fail because of damaged tables",
             ),
         ] {
             let refused = resolve_failed_exports_with(
@@ -696,6 +824,106 @@ mod tests {
             None,
             &Secrets::default(),
             &fake,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_rebuild_fits_only_1707_needs_the_authorization_and_reports_its_tables() {
+        let f = fixture("rebuild");
+        let fake = repairer(&[]);
+        let run_path = super::super::run::run_path(&f.work);
+        let before = std::fs::read(&run_path).unwrap();
+        for (actions, needle) in [
+            (
+                vec![entry("joomla15", CorruptDbAction::Repair)],
+                "need a rebuild (error 1707), not a repair",
+            ),
+            (
+                vec![entry("shop", CorruptDbAction::Rebuild)],
+                "a rebuild doesn't apply",
+            ),
+            (
+                vec![entry("big", CorruptDbAction::Rebuild)],
+                "didn't fail because of damaged tables",
+            ),
+            // A good rebuild choice doesn't carry a bad one with it.
+            (
+                vec![
+                    entry("joomla15", CorruptDbAction::Rebuild),
+                    entry("shop", CorruptDbAction::Rebuild),
+                ],
+                "a rebuild doesn't apply",
+            ),
+        ] {
+            let refused = resolve_failed_exports_with(
+                &f.work,
+                actions,
+                Some(&authorization(&f)),
+                &Secrets::default(),
+                &fake,
+            )
+            .unwrap_err()
+            .to_string();
+            assert!(
+                refused.contains(needle) && refused.contains("Nothing was changed"),
+                "{refused}"
+            );
+        }
+        let refused = resolve_failed_exports_with(
+            &f.work,
+            vec![entry("joomla15", CorruptDbAction::Rebuild)],
+            None,
+            &Secrets::default(),
+            &fake,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(refused.contains("administrator rights"), "{refused}");
+        assert!(fake.asked.borrow().is_empty());
+        assert_eq!(std::fs::read(&run_path).unwrap(), before);
+
+        let report = resolve_failed_exports_with(
+            &f.work,
+            vec![
+                entry("joomla15", CorruptDbAction::Rebuild),
+                entry("shop", CorruptDbAction::Exclude),
+            ],
+            Some(&authorization(&f)),
+            &Secrets::default(),
+            &fake,
+        )
+        .unwrap();
+        assert_eq!(*fake.asked.borrow(), ["rebuild joomla15"]);
+        assert_eq!(report.rebuilt, ["joomla15 (rebuilt jos_categories)"]);
+        assert!(report.still_need_rebuild.is_empty());
+        assert_eq!(report.excluded, ["shop"]);
+        let run = existing_run(&f.work).unwrap();
+        assert_eq!(run.confirmed_corrupt_exclusions, ["shop"]);
+        assert_eq!(
+            run.record(PrepareTask::BackupDatabases).status,
+            TaskStatus::Pending
+        );
+
+        // Exclusion stays allowed for 1707; a rebuild that stops says so.
+        let f2 = fixture("rebuild-fails");
+        let stubborn = repairer(&["joomla15"]);
+        let report = resolve_failed_exports_with(
+            &f2.work,
+            vec![entry("joomla15", CorruptDbAction::Rebuild)],
+            Some(&authorization(&f2)),
+            &Secrets::default(),
+            &stubborn,
+        )
+        .unwrap();
+        assert!(report.rebuilt.is_empty());
+        assert!(report.still_need_rebuild[0].contains("table is full"));
+        resolve_failed_exports_with(
+            &f2.work,
+            vec![entry("joomla15", CorruptDbAction::Exclude)],
+            None,
+            &Secrets::default(),
+            &stubborn,
         )
         .unwrap();
     }

@@ -1134,13 +1134,21 @@ async function autopilotMock(cmd, args, state) {
       return state.currentRun;
     case "autopilot_failed_exports":
       return state.failedExports ?? null;
+    case "autopilot_standing_blockers":
+      return state.standingBlockers ?? [];
     case "autopilot_check_repair_target":
       return state.repairTarget ?? { status: "verified", detail: "" };
     case "autopilot_resolve_failed_exports": {
       state.resolveArgs = args;
       const names = (action) => args.actions.filter((a) => a.action === action).map((a) => a.name);
       state.failedExports = null;
-      return { repaired: names("repair"), still_broken: [], excluded: names("exclude") };
+      return {
+        repaired: names("repair"),
+        still_broken: [],
+        rebuilt: names("rebuild").map((n) => `${n} (rebuilt jos_categories)`),
+        still_need_rebuild: [],
+        excluded: names("exclude"),
+      };
     }
     case "autopilot_carry_plan":
       if (state.carryDelay) await new Promise((resolve) => setTimeout(resolve, state.carryDelay));
@@ -1494,6 +1502,84 @@ async function testFailedExportsDecidedInAutomaticMode(browser) {
   page = await openAutopilotPage(browser, { launchRun: stoppedOnExports.launchRun });
   await page.waitForTimeout(300);
   check("no section when no export failed", await page.isHidden(section));
+  await page.close();
+}
+
+const rebuildExports = {
+  backup_dir: "D:\\xampp-toolbox-work\\backups\\20261121-134607",
+  items: [
+    { name: "shop", error: "mysqldump: Got error: 1932: \"Table 'shop.orders' doesn't exist in engine\"", fix: "repair", can_repair: true, tables: [] },
+    { name: "big", error: "not enough free space is left on the work folder's drive to export big", fix: "none", can_repair: false, tables: [] },
+    {
+      name: "joomla15",
+      error: "mysqldump: Couldn't execute 'show create table `jos_categories`': Table rebuild required. Please do \"ALTER TABLE `joomla15.jos_categories` FORCE\" or dump/reload to fix it! (1707)",
+      fix: "rebuild",
+      can_repair: false,
+      tables: ["jos_categories"],
+    },
+  ],
+  excluded: [],
+};
+const DOWNGRADE_BLOCKER =
+  "The full upgrade can't run on this install: your MariaDB 10.4.32 is newer than the 10.4.28 in this XAMPP package. Use 'Update part of XAMPP' instead.";
+
+async function testRebuildAndStandingBlocker(browser) {
+  console.log("Automatic upgrade: tables needing a rebuild come first, and a downgrade blocker leads the page");
+  const section = "#ap-resume-failed-exports";
+  let page = await openAutopilotPage(browser, { ...stoppedOnExports, failedExports: rebuildExports, elevated: true });
+  await page.waitForTimeout(300);
+  const order = await page.locator(`${section} h4`).allTextContents();
+  check("groups are in order: rebuild, damaged, fix the cause", JSON.stringify(order) === JSON.stringify(["Need a rebuild", "Damaged", "Fix the cause first"]));
+  check("the rebuild group comes first and names the database", (await page.locator(`${section} legend`).first().textContent()).startsWith("joomla15"));
+  check("rebuild is the first, recommended choice", (await page.textContent("label[for=apr-export-rebuild-0-rebuild]")) === "Rebuild the tables (recommended)");
+  check("nothing is pre-selected", !(await page.isChecked("#apr-export-rebuild-0-rebuild")) && !(await page.isChecked("#apr-export-rebuild-0-exclude")));
+  check("the tables found so far are named, with a note there may be more", (await page.textContent(section)).includes("Found so far: jos_categories") && (await page.textContent(section)).includes("may find more"));
+  check("damaged databases keep their repair ids", await page.isEnabled("#apr-export-0-repair"));
+  check("no Resume hidden without a blocker", await page.isVisible("#ap-resume") && await page.isHidden("#ap-resume-blocker"));
+
+  await page.click(`${section} button:has-text("Apply and continue preparing")`);
+  await page.waitForTimeout(200);
+  check("a rebuild group without a choice is flagged first", (await page.textContent("#apr-export-rebuild-0-error")).includes("Choose what to do with joomla15"));
+  check("focus moves to the rebuild choice", (await focusedId(page)) === "apr-export-rebuild-0-rebuild");
+
+  await page.check("#apr-export-rebuild-0-rebuild");
+  await page.check("#apr-export-0-exclude");
+  await page.click(`${section} button:has-text("Apply and continue preparing")`);
+  await page.waitForTimeout(200);
+  check("a rebuild needs the folder typed", (await page.textContent("#apr-export-path-error")).includes("to confirm the rebuild"));
+  await page.fill("#apr-export-path", "D:\\xampp");
+  await page.click(`${section} button:has-text("Apply and continue preparing")`);
+  await page.waitForTimeout(600);
+  const sent = (await mockState(page)).resolveArgs;
+  check("the server is checked before a rebuild", await page.evaluate(() => window.__invokeLog.some((c) => c.cmd === "autopilot_check_repair_target")));
+  check("rebuild and exclusion are sent as chosen", JSON.stringify(sent?.actions) === JSON.stringify([{ name: "joomla15", action: "rebuild" }, { name: "shop", action: "exclude" }]));
+  check("the typed folder goes with a rebuild", sent?.typedPath === "D:\\xampp");
+  check("the preparation resumes when nothing else blocks it", (await mockState(page)).resumeArgs !== undefined);
+  await page.close();
+
+  // The MariaDB downgrade: leads the page, Resume is gone, the button goes to Update part of XAMPP.
+  page = await openAutopilotPage(browser, { ...stoppedOnExports, failedExports: rebuildExports, elevated: true, standingBlockers: [DOWNGRADE_BLOCKER] });
+  await page.waitForTimeout(300);
+  check("the blocker is shown", await page.isVisible("#ap-resume-blocker"));
+  check("it names both versions", (await page.textContent("#ap-resume-blocker-text")).includes("10.4.32 is newer than the 10.4.28"));
+  const blockerFirst = await page.evaluate(() => {
+    const b = document.getElementById("ap-resume-blocker");
+    const f = document.getElementById("ap-resume-failed-exports");
+    return !!(b && f && b.compareDocumentPosition(f) & Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+  check("it comes before the failed exports", blockerFirst);
+  check("Resume isn't offered while it stands", await page.isHidden("#ap-resume"));
+  check("the failed exports say fixing them alone won't help", (await page.textContent(section)).includes("won't let the full upgrade go ahead"));
+  await page.check("#apr-export-rebuild-0-rebuild");
+  await page.check("#apr-export-0-exclude");
+  await page.fill("#apr-export-path", "D:\\xampp");
+  await page.click(`${section} button:has-text("Apply my choices")`);
+  await page.waitForTimeout(600);
+  check("choices still apply", (await mockState(page)).resolveArgs?.actions?.[0]?.action === "rebuild");
+  check("but the run isn't resumed into the blocker", (await mockState(page)).resumeArgs === undefined);
+  await page.click("#ap-resume-blocker-parts");
+  await page.waitForTimeout(300);
+  check("the button opens Update part of XAMPP", await page.isVisible("#parts-app"));
   await page.close();
 }
 
@@ -4621,6 +4707,7 @@ async function main() {
       await testTestSiteThatWontStart(browser);
       await testAutomaticRunSafeguards(browser);
       await testFailedExportsDecidedInAutomaticMode(browser);
+      await testRebuildAndStandingBlocker(browser);
       await testCarryDecisions(browser);
       await testCarryRebuildForOlderPreview(browser);
       await testCarryRebuildForOlderPreview(browser, true);

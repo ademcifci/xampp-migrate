@@ -1378,6 +1378,13 @@
             <ol id="ap-tasks" class="task-list" aria-label="Preparation tasks"></ol>
             <div id="ap-run-outcome" class="outcome" hidden>
               <p id="ap-run-outcome-text"></p>
+              <div id="ap-blocker" class="callout warning-notice" hidden>
+                <h3 class="block-title">The full upgrade can't go ahead</h3>
+                <p id="ap-blocker-text"></p>
+                <div class="action-row">
+                  <button type="button" id="ap-blocker-parts" class="primary-action">Update part of XAMPP</button>
+                </div>
+              </div>
               <div id="ap-failed-exports" hidden></div>
               <div class="field">
                 <label for="ap-retry-password">MariaDB root password</label>
@@ -1617,6 +1624,13 @@
           <!-- Shown on launch when an earlier run stopped part-way -->
           <div class="auto-page" data-auto-page="resume" hidden>
             <p id="ap-resume-text" class="lead"></p>
+            <div id="ap-resume-blocker" class="callout warning-notice" hidden>
+              <h3 class="block-title">The full upgrade can't go ahead</h3>
+              <p id="ap-resume-blocker-text"></p>
+              <div class="action-row">
+                <button type="button" id="ap-resume-blocker-parts" class="primary-action">Update part of XAMPP</button>
+              </div>
+            </div>
             <div id="ap-resume-failed-exports" hidden></div>
             <div class="field">
               <label for="ap-resume-password">MariaDB root password</label>

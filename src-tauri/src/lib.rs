@@ -226,6 +226,7 @@ pub fn run() {
             autopilot_commands::autopilot_start_test_site,
             autopilot_commands::autopilot_config_differences,
             autopilot_commands::autopilot_failed_exports,
+            autopilot_commands::autopilot_standing_blockers,
             autopilot_commands::autopilot_check_repair_target,
             autopilot_commands::autopilot_resolve_failed_exports,
             autopilot_commands::autopilot_carry_plan,

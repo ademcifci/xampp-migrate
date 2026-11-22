@@ -616,6 +616,86 @@ fn write_stage_report(layout: &WorkspaceLayout, report: &StageReport) -> std::io
     Ok(())
 }
 
+/// Whether a ZIP entry is one the bundled-version check needs: the package's
+/// `mysqld.exe`, or a DLL beside it (the runtime a clean machine may lack).
+/// Returns the file name to write it under.
+fn bundled_server_entry(name: &str) -> Option<&str> {
+    let lower = name.to_ascii_lowercase();
+    let file = lower.strip_prefix("xampp/mysql/bin/")?;
+    if file.is_empty() || file.contains('/') || zip_entry_name_problem(file).is_some() {
+        return None;
+    }
+    (file == "mysqld.exe" || file.ends_with(".dll")).then(|| &name[name.len() - file.len()..])
+}
+
+/// The MariaDB version inside the XAMPP package, read before anything is
+/// staged so a downgrade can stop the run before the backup. Verifies the
+/// archive against its pinned SHA-256 (as staging does) before running
+/// anything from it, then extracts only `mysql\bin\mysqld.exe` and its DLLs to
+/// a temporary folder in the work folder, asks it for `--version`, and
+/// removes the folder. `Err` says why the version couldn't be read (for
+/// instance, the package isn't downloaded yet); it is never a pass.
+pub fn bundled_mariadb_version(
+    work_root: &Path,
+    version: &str,
+    archive_path: Option<&Path>,
+) -> std::result::Result<crate::mariadb_update::MariaDbVersion, String> {
+    const MAX_ENTRY: u64 = 256 * 1024 * 1024;
+    let release = by_version(work_root, version)
+        .ok_or_else(|| format!("XAMPP {version} isn't a pinned release"))?;
+    let archive = archive_path
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| work_root.join(&release.zip_name));
+    if !archive.is_file() {
+        return Err(format!(
+            "the XAMPP package isn't downloaded yet ({} is downloaded during staging)",
+            archive.display()
+        ));
+    }
+    crate::jobs::report_progress("Checking the MariaDB version in the XAMPP package");
+    let sha =
+        sha256_file(&archive).map_err(|e| format!("{} can't be read ({e})", archive.display()))?;
+    if !sha.eq_ignore_ascii_case(&release.expected_sha256) {
+        return Err(format!(
+            "{} doesn't match the pinned SHA-256, so nothing in it was run (staging will refuse it too)",
+            archive.display()
+        ));
+    }
+    let file = File::open(&archive).map_err(|e| e.to_string())?;
+    let mut zip = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
+    let temp = work_root.join(format!(".bundled-mariadb-{:016x}", rand::random::<u64>()));
+    let bin = temp.join("mysql").join("bin");
+    let result = (|| {
+        std::fs::create_dir_all(&bin).map_err(|e| e.to_string())?;
+        let mut found = false;
+        for i in 0..zip.len() {
+            let mut entry = zip.by_index(i).map_err(|e| e.to_string())?;
+            let raw = entry.name().map_err(|e| e.to_string())?.into_owned();
+            let Some(file_name) = bundled_server_entry(&raw).map(str::to_owned) else {
+                continue;
+            };
+            if entry.is_dir() || entry.size() > MAX_ENTRY {
+                continue;
+            }
+            found |= file_name.eq_ignore_ascii_case("mysqld.exe");
+            let mut out = File::create(bin.join(&file_name)).map_err(|e| e.to_string())?;
+            let declared = entry.size();
+            let written = copy(&mut (&mut entry).take(declared.saturating_add(1)), &mut out)
+                .map_err(|e| e.to_string())?;
+            if written > declared {
+                return Err(format!("{raw} is larger than the archive declares"));
+            }
+        }
+        if !found {
+            return Err("the package has no mysql\\bin\\mysqld.exe".to_owned());
+        }
+        crate::mariadb_update::folder_version(&temp.join("mysql"))
+            .ok_or_else(|| "the package's mysqld.exe didn't report a MariaDB version".to_owned())
+    })();
+    let _ = std::fs::remove_dir_all(&temp);
+    result
+}
+
 pub fn staged_xampp_root(work_root: &Path, version: &str) -> PathBuf {
     WorkspaceLayout::new(work_root.to_path_buf())
         .staged
@@ -652,6 +732,58 @@ pub fn estimated_staged_tree_bytes(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_packages_server_and_its_dlls_are_taken_for_the_version_check() {
+        assert_eq!(
+            bundled_server_entry("xampp/mysql/bin/mysqld.exe"),
+            Some("mysqld.exe")
+        );
+        assert_eq!(
+            bundled_server_entry("xampp/mysql/bin/VCRUNTIME140.dll"),
+            Some("VCRUNTIME140.dll")
+        );
+        for name in [
+            "xampp/mysql/bin/mysql.exe",
+            "xampp/mysql/bin/plugin/x.dll",
+            "xampp/php/mysqld.exe",
+            "other/mysql/bin/mysqld.exe",
+            "xampp/mysql/bin/",
+            "xampp/mysql/bin/nul.dll",
+            "xampp/mysql/bin/a:b.dll",
+        ] {
+            assert_eq!(bundled_server_entry(name), None, "{name}");
+        }
+    }
+
+    /// Reads the real MariaDB version out of a real XAMPP package, pinned to
+    /// its own hash in a throwaway work folder. Reads the zip only.
+    #[test]
+    #[ignore = "requires XAMPP_TOOLBOX_TEST_XAMPP_ZIP (a real XAMPP .zip) and XAMPP_TOOLBOX_TEST_XAMPP_ZIP_MARIADB (its MariaDB version)"]
+    fn the_bundled_mariadb_version_is_read_from_a_real_package() {
+        let zip = PathBuf::from(std::env::var("XAMPP_TOOLBOX_TEST_XAMPP_ZIP").unwrap());
+        let expected = std::env::var("XAMPP_TOOLBOX_TEST_XAMPP_ZIP_MARIADB").unwrap();
+        let work =
+            std::env::temp_dir().join(format!("xampp-bundled-real-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir_all(&work).unwrap();
+        let release = crate::release::XamppRelease {
+            version: "99.0.0".into(),
+            zip_name: "unused.zip".into(),
+            download_url: "https://example.invalid/unused.zip".into(),
+            expected_sha256: sha256_file(&zip).unwrap(),
+            zip_size_bytes: None,
+        };
+        std::fs::write(
+            crate::release::known_releases_path(&work),
+            serde_json::to_vec(&[release]).unwrap(),
+        )
+        .unwrap();
+        let started = std::time::Instant::now();
+        let version = bundled_mariadb_version(&work, "99.0.0", Some(&zip)).unwrap();
+        eprintln!("read {version} in {:?}", started.elapsed());
+        assert_eq!(version.to_string(), expected);
+        let _ = std::fs::remove_dir_all(&work);
+    }
 
     #[test]
     fn rejects_too_many_entries() {
