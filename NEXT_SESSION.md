@@ -12,15 +12,57 @@
 Expect every release hash to change in the next version. Panic messages carry
 line numbers, and reformatting moves them.
 
-## Done 2026-11-22: 1707 "table rebuild required" (source only, not committed or built)
+## 2.0.36 built and verified (current)
 
-[docs/TABLE_REBUILD_1707_PLAN.md](docs/TABLE_REBUILD_1707_PLAN.md) is implemented
-in source. Its "Implementation notes" say where it differs from the plan. Step 4
-reads the bundled MariaDB version from the zip at pre-flight, and warns when it
-can't. `scripts\check.ps1` passed: 1,085 library tests, 0 failed, 17 ignored.
-The UI smoke checks passed from `D:\`. Next: commit, bump the version, and build.
+Source commit: `86da2b336cc4934f68b65f3ed5d76e52a6fca897` (clean, branch
+`audit/pass-30`). It implements
+[docs/TABLE_REBUILD_1707_PLAN.md](docs/TABLE_REBUILD_1707_PLAN.md); its
+"Implementation notes" say where it differs from the plan:
 
-## 2.0.35 built and verified (current)
+- error 1707 exports get a **Rebuild**
+- pre-flight reads the bundled MariaDB version from the verified zip
+- the resume page leads with a MariaDB-downgrade blocker
+
+Built with `scripts/build-gui-release.ps1`, without `-SkipTests` or
+`-AllowDirty`, using the repo's `target` directory, from `D:\`.
+`release-hashes.json` records:
+
+- version 2.0.36
+- commit `86da2b3`
+- `dirty: false`
+- `msi_payload_matches_exe: true`
+
+All five hashes were recomputed and match. The portable GUI and CLI match
+`target/release` byte for byte, and the CLI reports `xampp-toolbox 2.0.36`.
+The 2.0.35 files moved to
+`release archive/superseded-2.0.36-20261122-132441/`. Build log:
+`.local-work/release-2.0.36/build.log`. Nothing was pushed, published or
+installed.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| `xampp-toolbox-gui-2.0.36.exe` | `4029538BC248849425D034F56138EB7BB679C0834F0519FDE6B3A1854FEC560B` |
+| `XAMPP Toolbox_2.0.36_x64_en-US.msi` | `2583934015EC6CAAC3FAFEB585DB1AAF4B07E36FD1144045D8F9362C0E157AC8` |
+| `xampp-toolbox-2.0.36.exe` | `AB561977B3FE2E1D39CC5607BA662295F55BE2B08ECCFC32D29C99456A6A0F81` |
+| `XAMPP-Toolbox-2.0.36-x64-setup.exe` | `E6AE2033F0E6F3CBEB9AE464D3DCC3F06101DEA927161EDE98D7BD2A31BE03F9` |
+| `THIRD-PARTY-NOTICES.txt` | `B6901CE27A328E93EC65928C108EF56E05E7EFDCE050392A31CB0B412CBE2648` |
+
+Gate: clippy clean; 1,085 library tests passed, 0 failed, 17 ignored; all UI
+smoke checks passed; packaging regressions passed; npm audit 0
+vulnerabilities; cargo audit the same 7 allowed warnings.
+
+VM checks for 2.0.36:
+
+- On an install whose MariaDB is newer than the package's, pre-flight should
+  fail at once, before any backup.
+- With the zip not downloaded yet, pre-flight should warn.
+- A database with a 1707 table should offer **Rebuild** first. Rebuilding
+  should name the tables, and the next export should succeed.
+
+Still open before publishing: the VM qualification in
+[PRODUCTION-LAUNCH-GATE.md](docs/PRODUCTION-LAUNCH-GATE.md), MSI first.
+
+## 2.0.35 built and verified (history; superseded by 2.0.36)
 
 Source commit: `df155847d9c1572fccf6291eb58c0185d3556bf9` (clean). It contains
 the fixes from [pass 35](docs/PRODUCTION-READINESS-AUDIT-2026-11-21-pass35.md):
