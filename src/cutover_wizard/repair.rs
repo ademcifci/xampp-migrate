@@ -3,10 +3,14 @@
 //! in engine" — a MyISAM/InnoDB dictionary mismatch, not a transient
 //! failure). Exposed as the cutover wizard's `HandleCorruptDatabases` step.
 //!
-//! Repair tries `mariadb-check`/`mysqlcheck --auto-repair` against
-//! production (best-effort: this reliably fixes MyISAM/Aria corruption but
+//! Repair checks the database's tables on production with `CHECK TABLE`; if
+//! any is wrong it copies the database's files into the work folder first
+//! (`safety_copy`), sends `REPAIR TABLE` for each failing table and checks
+//! them again (best-effort: this usually fixes MyISAM/Aria corruption but
 //! often cannot fix the InnoDB dictionary-mismatch case, which normally
-//! needs DISCARD/IMPORT TABLESPACE or a known-good source). Exclude leaves
+//! needs DISCARD/IMPORT TABLESPACE or a known-good source). A repair rewrites
+//! a damaged table from the rows that can be read, so it can lose rows; hence
+//! the copy. All SQL goes on standard input, so accented names work. Exclude leaves
 //! a database out of the backup with an explicit, confirmed exclusion
 //! (`BackupScope::FullExceptConfirmedCorrupt`) — it does NOT exclude that
 //! database from the live upgrade, which still touches the whole data
@@ -15,15 +19,16 @@
 //! (`cutover::run_gates`'s "Backup verify") untouched: they just change what
 //! the fresh backup it reads contains.
 
-use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 
 use crate::backup::{BackupOptions, LatestBackupPolicy};
+use crate::cutover_wizard::rebuild::ProductionServer;
+use crate::cutover_wizard::safety_copy::Attempt;
 use crate::cutover_wizard::session::{
     save_session, CorruptDbAction, CorruptDbActionEntry, CutoverWizardSession, WizardStepId,
 };
 use crate::cutover_wizard::steps::{StepRunReport, WizardContext};
+use crate::cutover_wizard::table_sql::{quote_identifier, TableReply, TableVerdict};
 use crate::error::{MigrateError, Result};
 
 /// A database from the latest backup's verify report that failed with the
@@ -106,7 +111,7 @@ fn is_crashed_after_failed_repair(error: &str) -> bool {
 
 /// A MyISAM or Aria table marked as crashed or with a corrupt index: errors
 /// 1194 and 1034, or engine errors 126, 127, 134 and 145. Common after
-/// MariaDB was stopped uncleanly, and a repair normally fixes it.
+/// MariaDB was stopped uncleanly, and a repair usually fixes it.
 pub(crate) fn is_crashed_signature(error: &str) -> bool {
     let lower = error.to_ascii_lowercase();
     has_error_code(error, 1194)
@@ -125,7 +130,7 @@ pub enum ExportFix {
     /// Error 1707: tables in an old format. Rebuilding them keeps the data.
     Rebuild,
     /// MyISAM/Aria tables marked as crashed (1194, 1034, engine 126/127/134/145).
-    /// A repair normally fixes them.
+    /// A repair usually fixes them (and can drop rows it can't read).
     Crashed,
     /// Error 1932, or a crashed table whose automatic repair already failed
     /// (1195). A repair may help, but often doesn't.
@@ -165,7 +170,8 @@ pub fn export_hint(error: &str) -> Option<&'static str> {
         ExportFix::Rebuild => return None,
         ExportFix::Crashed => {
             "A table is marked as crashed (MyISAM or Aria), usually after MariaDB was stopped \
-             without shutting down cleanly. A repair normally fixes this."
+             without shutting down cleanly. A repair usually fixes this, but can leave out rows \
+             it can't read; the toolbox keeps a copy of the database's files first."
         }
         ExportFix::Repair if is_crashed_after_failed_repair(error) => {
             "A table is marked as crashed and an automatic repair already failed on it, so \
@@ -301,56 +307,6 @@ pub fn stage_corrupt_db_actions(
     }
     session.staged_corrupt_db_actions = Some(actions);
     save_session(session)
-}
-
-pub(crate) struct RepairOutcome {
-    pub(crate) repaired: bool,
-    pub(crate) detail: String,
-}
-
-fn repair_binary(production_root: &Path) -> Result<PathBuf> {
-    let bin = production_root.join("mysql").join("bin");
-    for name in ["mariadb-check.exe", "mysqlcheck.exe"] {
-        let candidate = bin.join(name);
-        if candidate.is_file() {
-            return Ok(candidate);
-        }
-    }
-    Err(MigrateError::ToolMissing(
-        "mariadb-check.exe/mysqlcheck.exe".into(),
-    ))
-}
-
-/// `schema.table` names whose check didn't end in OK. Mirrors
-/// `mariadb_update::prepare::table_errors`'s line-scanning shape (that one
-/// is private to its module, and this reads mysqlcheck/mariadb-check output
-/// the same way).
-fn table_errors(check_output: &str) -> std::collections::BTreeSet<String> {
-    let mut errors = std::collections::BTreeSet::new();
-    let mut current: Option<&str> = None;
-    for line in check_output.lines() {
-        let trimmed = line.trim_end();
-        let first = trimmed.split_whitespace().next().unwrap_or("");
-        let message = trimmed
-            .split_once(':')
-            .map(|(k, _)| k.trim().to_ascii_lowercase());
-        if matches!(message.as_deref(), Some("error")) {
-            if let Some(name) = current {
-                errors.insert(name.to_owned());
-            }
-        } else if !matches!(
-            message.as_deref(),
-            Some("warning" | "note" | "status" | "info")
-        ) && first.contains('.')
-        {
-            current = Some(first);
-            let status = trimmed[first.len()..].trim();
-            if !status.is_empty() && status != "OK" {
-                errors.insert(first.to_owned());
-            }
-        }
-    }
-    errors
 }
 
 /// What the checks say about the server on the install's configured port.
@@ -541,77 +497,228 @@ pub(crate) fn require_repair_target(
     }
 }
 
-/// Runs `--auto-repair` against one database on production. Cancellable,
-/// same as the rehearsal tools in `mariadb_update::prepare` — a repair pass
-/// over a large database can run for a while.
-pub(crate) fn repair_database(
-    production_root: &Path,
+/// What a repair did.
+#[derive(Debug)]
+pub(crate) struct RepairOutcome {
+    pub(crate) repaired: bool,
+    pub(crate) detail: String,
+    /// Where the copy of the database's files from before the repair is. `None`
+    /// when nothing needed repairing, so nothing was copied or changed. (The
+    /// `Attempt` around it carries the path too, even when the repair errors.)
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) safety_copy: Option<PathBuf>,
+}
+
+/// The server-facing half of a repair, so the order of the steps can be tested
+/// without a server: identity, then a check; and only when something is wrong,
+/// identity again, a copy of the files, a repair of each failing table, and a
+/// check of those tables again.
+pub(crate) trait RepairServer {
+    /// Refuses unless the server on the port is the install's own.
+    fn require_target(&self) -> Result<()>;
+    /// The database's base tables.
+    fn list_tables(&self, database: &str) -> Result<Vec<String>>;
+    /// Read-only `CHECK TABLE` of these tables.
+    fn check(&self, database: &str, tables: &[String]) -> Result<TableReply>;
+    /// Copies the database's files into the work folder, consistently, and
+    /// says where. `Err` means nothing was changed.
+    fn safety_copy(&self, database: &str) -> Result<PathBuf>;
+    /// Sends `REPAIR TABLE db.t`. Its own answer is never read as the result:
+    /// InnoDB replies with a note and `OK` while repairing nothing. Only a
+    /// statement that couldn't be sent at all is an `Err`.
+    fn repair_table(&self, database: &str, table: &str) -> Result<()>;
+}
+
+fn table_problem(verdict: &TableVerdict) -> String {
+    match verdict {
+        TableVerdict::Ok => "OK".into(),
+        TableVerdict::NeedsRebuild => "needs a rebuild".into(),
+        TableVerdict::Problem(text) => text.trim().to_owned(),
+    }
+}
+
+/// `CHECK TABLE`s `database`, copies its files, `REPAIR TABLE`s every table
+/// that didn't check OK and checks those again. Success is judged only by that
+/// last check. Cancellable between tables. `kept` is told about the safety copy
+/// the moment it exists, so a later error can still name it.
+fn repair_kept(
+    server: &dyn RepairServer,
     database: &str,
-    password: Option<&str>,
-    allow_unverified_server: bool,
+    kept: &mut Option<PathBuf>,
 ) -> Result<RepairOutcome> {
     if database.starts_with('-') {
         return Err(MigrateError::GateBlocked(format!(
             "database name {database:?} starts with '-'; repair it by hand"
         )));
     }
-    let exe = repair_binary(production_root)?;
-    // Last thing before the client is launched.
-    require_repair_target(production_root, password, allow_unverified_server)?;
-    let mut cmd = crate::platform::command(&exe);
-    let _client_defaults =
-        crate::production_endpoints::configure_client(&mut cmd, production_root, password)?;
-    cmd.args(["--auto-repair", "--databases", database]);
-    let mut child = cmd
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| MigrateError::ToolMissing(e.to_string()))?;
-    let drain = |pipe: Option<Box<dyn Read + Send>>| {
-        std::thread::spawn(move || {
-            let mut bytes = Vec::new();
-            if let Some(mut pipe) = pipe {
-                let _ = pipe.read_to_end(&mut bytes);
-            }
-            bytes
-        })
-    };
-    let stdout = drain(
-        child
-            .stdout
-            .take()
-            .map(|p| Box::new(p) as Box<dyn Read + Send>),
-    );
-    let stderr = drain(
-        child
-            .stderr
-            .take()
-            .map(|p| Box::new(p) as Box<dyn Read + Send>),
-    );
-    let status = crate::jobs::wait_cancellable(&mut child)?;
-    let stdout = String::from_utf8_lossy(&stdout.join().unwrap_or_default()).into_owned();
-    let stderr = String::from_utf8_lossy(&stderr.join().unwrap_or_default()).into_owned();
-    if !status.success() {
-        return Err(MigrateError::Other(format!(
-            "auto-repair {database} failed: {}",
-            stderr.trim()
-        )));
-    }
-    let broken = table_errors(&stdout);
-    if broken.is_empty() {
-        Ok(RepairOutcome {
+    server.require_target()?;
+    let tables = server.list_tables(database)?;
+    if tables.is_empty() {
+        return Ok(RepairOutcome {
             repaired: true,
-            detail: "all tables OK after repair".into(),
+            detail: "the database has no tables; nothing needed repairing".into(),
+            safety_copy: None,
+        });
+    }
+    crate::jobs::report_progress(&format!("Checking the tables of {database}"));
+    let reply = server.check(database, &tables)?;
+    reply.ensure_complete().map_err(|why| {
+        MigrateError::GateBlocked(format!(
+            "{database} wasn't repaired: {why}. Nothing was changed"
+        ))
+    })?;
+    let failing: Vec<String> = tables
+        .iter()
+        .filter(|t| reply.verdicts.get(*t).is_some_and(|v| !v.is_ok()))
+        .cloned()
+        .collect();
+    if failing.is_empty() {
+        return Ok(RepairOutcome {
+            repaired: true,
+            detail: "every table checks OK; nothing needed repairing".into(),
+            safety_copy: None,
+        });
+    }
+
+    // The check was read-only; check the server again before anything is
+    // copied or changed.
+    server.require_target()?;
+    let copy = server.safety_copy(database).map_err(|e| match e {
+        MigrateError::Cancelled => e,
+        other => MigrateError::GateBlocked(format!(
+            "{database} wasn't repaired: {}",
+            super::safety_copy::plain(&other)
+        )),
+    })?;
+    *kept = Some(copy.clone());
+
+    let mut unsent = Vec::new();
+    for (index, table) in failing.iter().enumerate() {
+        crate::jobs::check_cancelled()?;
+        crate::jobs::report_progress(&format!(
+            "Repairing {database}.{table} ({} of {})",
+            index + 1,
+            failing.len()
+        ));
+        match server.repair_table(database, table) {
+            Ok(()) => {}
+            Err(MigrateError::Cancelled) => return Err(MigrateError::Cancelled),
+            // The check below decides whether the table is fine.
+            Err(e) => unsent.push(format!("{table}: {e}")),
+        }
+    }
+
+    crate::jobs::report_progress(&format!("Checking {database} again after the repair"));
+    let after = match server.check(database, &failing) {
+        Ok(after) => after,
+        Err(MigrateError::Cancelled) => return Err(MigrateError::Cancelled),
+        Err(e) => {
+            return Ok(RepairOutcome {
+                repaired: false,
+                detail: format!(
+                    "the check after the repair failed ({}), so it isn't known whether the repair worked",
+                    super::safety_copy::plain(&e)
+                ),
+                safety_copy: Some(copy),
+            })
+        }
+    };
+    let mut broken: Vec<String> = failing
+        .iter()
+        .filter_map(|t| match after.verdicts.get(t) {
+            Some(v) if v.is_ok() => None,
+            Some(v) => Some(format!("{t} ({})", table_problem(v))),
+            None => Some(format!("{t} (no answer from the check afterwards)")),
         })
-    } else {
-        Ok(RepairOutcome {
-            repaired: false,
+        .collect();
+    if !unsent.is_empty() && !broken.is_empty() {
+        broken.push(format!("repair couldn't be sent for {}", unsent.join("; ")));
+    }
+    Ok(if broken.is_empty() {
+        RepairOutcome {
+            repaired: true,
             detail: format!(
-                "still broken after repair: {}",
-                broken.into_iter().collect::<Vec<_>>().join(", ")
+                "repaired {}; every table checks OK afterwards",
+                failing.join(", ")
             ),
-        })
+            safety_copy: Some(copy),
+        }
+    } else {
+        RepairOutcome {
+            repaired: false,
+            detail: format!("still broken after repair: {}", broken.join(", ")),
+            safety_copy: Some(copy),
+        }
+    })
+}
+
+/// [`repair_kept`] for the result alone.
+#[cfg(test)]
+pub(crate) fn repair_with(server: &dyn RepairServer, database: &str) -> Result<RepairOutcome> {
+    let mut kept = None;
+    repair_kept(server, database, &mut kept)
+}
+
+impl RepairServer for ProductionServer<'_> {
+    fn require_target(&self) -> Result<()> {
+        require_repair_target(self.root, self.password, self.allow_unverified)
+    }
+
+    fn list_tables(&self, database: &str) -> Result<Vec<String>> {
+        self.live().list_tables(database)
+    }
+
+    fn check(&self, database: &str, tables: &[String]) -> Result<TableReply> {
+        self.live().per_table("CHECK", "", database, tables)
+    }
+
+    fn safety_copy(&self, database: &str) -> Result<PathBuf> {
+        super::safety_copy::copy_database_files(
+            self.root,
+            self.work_root,
+            self.password,
+            database,
+            "repair",
+        )
+        .map(|copy| copy.dir)
+    }
+
+    fn repair_table(&self, database: &str, table: &str) -> Result<()> {
+        // One statement per client run, so a cancel can land between tables.
+        // The statement errors on a table it can't repair, which the check
+        // afterwards reports; only a client that couldn't run matters here.
+        let statement = format!(
+            "REPAIR TABLE {}.{};\n",
+            quote_identifier(database),
+            quote_identifier(table)
+        );
+        self.live().run_sql(&statement, &["--force"]).map(|_| ())
+    }
+}
+
+/// Repairs the damaged tables of one database on production: `CHECK TABLE`,
+/// then (only if something is wrong) a copy of the database's files in
+/// `work_root`, `REPAIR TABLE` of each failing table, and `CHECK TABLE` again.
+/// All SQL goes on standard input, so accented names reach the server intact.
+/// Cancellable between tables.
+pub(crate) fn repair_database(
+    production_root: &Path,
+    work_root: &Path,
+    database: &str,
+    password: Option<&str>,
+    allow_unverified_server: bool,
+) -> Attempt<RepairOutcome> {
+    let server = ProductionServer {
+        root: production_root,
+        work_root,
+        password,
+        allow_unverified: allow_unverified_server,
+    };
+    let mut kept = None;
+    let result = repair_kept(&server, database, &mut kept);
+    Attempt {
+        safety_copy: kept,
+        result,
     }
 }
 
@@ -707,17 +814,23 @@ pub(crate) fn run_handle_corrupt_databases_step(
     let mut still_need_rebuild = Vec::new();
     let mut excluded = Vec::new();
     let mut left_failing = Vec::new();
+    let mut copies: Vec<String> = Vec::new();
     for entry in &staged {
         crate::jobs::check_cancelled()?;
         match entry.action {
             CorruptDbAction::Repair => {
                 crate::jobs::report_progress(&format!("Repairing database: {}", entry.name));
-                match repair_database(
+                let attempt = repair_database(
                     &session.production_root,
+                    &session.work_root,
                     &entry.name,
                     password.as_deref(),
                     entry.allow_unverified_server,
-                ) {
+                );
+                if let Some(copy) = &attempt.safety_copy {
+                    copies.push(format!("{}: {}", entry.name, copy.display()));
+                }
+                match attempt.result {
                     Ok(outcome) if outcome.repaired => repaired.push(entry.name.clone()),
                     Ok(outcome) => {
                         still_broken.push(format!("{} ({})", entry.name, outcome.detail))
@@ -727,12 +840,17 @@ pub(crate) fn run_handle_corrupt_databases_step(
             }
             CorruptDbAction::Rebuild => {
                 crate::jobs::report_progress(&format!("Rebuilding tables in: {}", entry.name));
-                match crate::cutover_wizard::rebuild::rebuild_database(
+                let attempt = crate::cutover_wizard::rebuild::rebuild_database(
                     &session.production_root,
+                    &session.work_root,
                     &entry.name,
                     password.as_deref(),
                     entry.allow_unverified_server,
-                ) {
+                );
+                if let Some(copy) = &attempt.safety_copy {
+                    copies.push(format!("{}: {}", entry.name, copy.display()));
+                }
+                match attempt.result {
                     Ok(outcome) if outcome.done() => {
                         rebuilt.push(format!("{} ({})", entry.name, outcome.detail()))
                     }
@@ -779,6 +897,12 @@ pub(crate) fn run_handle_corrupt_databases_step(
         summary.push_str(&format!(
             " Still need a rebuild: {}.",
             still_need_rebuild.join("; ")
+        ));
+    }
+    if !copies.is_empty() {
+        summary.push_str(&format!(
+            " Copies of the files from before: {}.",
+            copies.join("; ")
         ));
     }
     if !excluded.is_empty() {
@@ -890,7 +1014,7 @@ mod tests {
         for text in CRASHED {
             assert_eq!(classify_export_failure(text), ExportFix::Crashed, "{text}");
             assert!(
-                export_hint(text).unwrap().contains("normally fixes"),
+                export_hint(text).unwrap().contains("usually fixes"),
                 "{text}"
             );
         }
@@ -1145,17 +1269,196 @@ mod tests {
         assert_eq!(found[0].name, "shop");
     }
 
-    #[test]
-    fn table_errors_reports_only_tables_that_did_not_check_ok() {
-        let output = "shop.orders\tOK\nshop.customers\tError\nshop.customers\terror    : Corrupt\nshop.products\tOK\n";
-        let broken = table_errors(output);
-        assert_eq!(broken.len(), 1);
-        assert!(broken.contains("shop.customers"));
+    use std::cell::RefCell;
+
+    /// A server whose tables answer the way a test says; logs what it is asked.
+    struct FakeServer {
+        events: RefCell<Vec<String>>,
+        /// Tables that fail the first check.
+        broken: Vec<&'static str>,
+        /// Tables that still fail after the repair.
+        stays_broken: Vec<&'static str>,
+        copy_fails: bool,
+        second_check_fails: bool,
+        incomplete_first_check: bool,
+    }
+
+    impl FakeServer {
+        fn new(broken: &[&'static str]) -> Self {
+            Self {
+                events: RefCell::new(Vec::new()),
+                broken: broken.to_vec(),
+                stays_broken: vec![],
+                copy_fails: false,
+                second_check_fails: false,
+                incomplete_first_check: false,
+            }
+        }
+        fn log(&self, e: impl Into<String>) {
+            self.events.borrow_mut().push(e.into());
+        }
+        fn reply(&self, tables: &[String], broken: &[&str]) -> TableReply {
+            let mut reply = TableReply::default();
+            for t in tables {
+                let verdict = if broken.contains(&t.as_str()) {
+                    TableVerdict::Problem("Corrupt".into())
+                } else {
+                    TableVerdict::Ok
+                };
+                reply.verdicts.insert(t.clone(), verdict);
+            }
+            reply
+        }
+    }
+
+    impl RepairServer for FakeServer {
+        fn require_target(&self) -> Result<()> {
+            self.log("target");
+            Ok(())
+        }
+        fn list_tables(&self, _: &str) -> Result<Vec<String>> {
+            Ok(vec!["customers".into(), "orders".into(), "products".into()])
+        }
+        fn check(&self, _: &str, tables: &[String]) -> Result<TableReply> {
+            let first = !self.events.borrow().iter().any(|e| e == "check");
+            self.log("check");
+            if first {
+                if self.incomplete_first_check {
+                    return Ok(TableReply {
+                        unanswered: vec!["products".into()],
+                        ..TableReply::default()
+                    });
+                }
+                Ok(self.reply(tables, &self.broken))
+            } else if self.second_check_fails {
+                Err(MigrateError::Other("lost connection".into()))
+            } else {
+                Ok(self.reply(tables, &self.stays_broken))
+            }
+        }
+        fn safety_copy(&self, _: &str) -> Result<PathBuf> {
+            self.log("copy");
+            if self.copy_fails {
+                Err(MigrateError::GateBlocked(
+                    "a safety copy of shop's files couldn't be made (disk full). Nothing was changed"
+                        .into(),
+                ))
+            } else {
+                Ok(PathBuf::from("copies/shop-1"))
+            }
+        }
+        fn repair_table(&self, _: &str, table: &str) -> Result<()> {
+            self.log(format!("repair {table}"));
+            Ok(())
+        }
     }
 
     #[test]
-    fn table_errors_is_empty_when_everything_checks_ok() {
-        let output = "shop.orders\tOK\nshop.customers\tOK\n";
-        assert!(table_errors(output).is_empty());
+    fn nothing_to_repair_changes_nothing_and_makes_no_copy() {
+        let fake = FakeServer::new(&[]);
+        let outcome = repair_with(&fake, "shop").unwrap();
+        assert!(outcome.repaired);
+        assert_eq!(outcome.safety_copy, None);
+        assert!(outcome.detail.contains("nothing needed repairing"));
+        assert_eq!(*fake.events.borrow(), ["target", "check"]);
+    }
+
+    #[test]
+    fn the_copy_is_made_before_the_first_repair_and_success_is_judged_by_the_second_check() {
+        let fake = FakeServer::new(&["orders", "products"]);
+        let outcome = repair_with(&fake, "shop").unwrap();
+        assert!(outcome.repaired, "{}", outcome.detail);
+        assert_eq!(outcome.safety_copy, Some(PathBuf::from("copies/shop-1")));
+        assert_eq!(
+            *fake.events.borrow(),
+            [
+                "target",
+                "check",
+                "target",
+                "copy",
+                "repair orders",
+                "repair products",
+                "check"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_copy_that_cant_be_made_sends_no_repair() {
+        let mut fake = FakeServer::new(&["orders"]);
+        fake.copy_fails = true;
+        let refused = repair_with(&fake, "shop").unwrap_err().to_string();
+        assert!(
+            refused.contains("safety copy") && refused.contains("Nothing was changed"),
+            "{refused}"
+        );
+        assert!(!fake.events.borrow().iter().any(|e| e.starts_with("repair")));
+    }
+
+    #[test]
+    fn a_table_still_failing_the_second_check_is_named_and_the_repair_isnt_reported_as_done() {
+        let mut fake = FakeServer::new(&["orders", "customers"]);
+        fake.stays_broken = vec!["orders"];
+        let mut kept = None;
+        let outcome = repair_kept(&fake, "shop", &mut kept).unwrap();
+        assert!(!outcome.repaired);
+        assert_eq!(
+            outcome.detail,
+            "still broken after repair: orders (Corrupt)"
+        );
+        assert_eq!(kept, Some(PathBuf::from("copies/shop-1")));
+        assert_eq!(outcome.safety_copy, kept);
+    }
+
+    #[test]
+    fn a_repair_that_goes_through_but_cannot_be_confirmed_is_not_a_success() {
+        let mut fake = FakeServer::new(&["orders"]);
+        fake.second_check_fails = true;
+        let outcome = repair_with(&fake, "shop").unwrap();
+        assert!(!outcome.repaired);
+        assert!(
+            outcome
+                .detail
+                .contains("isn't known whether the repair worked"),
+            "{}",
+            outcome.detail
+        );
+        assert!(outcome.safety_copy.is_some());
+    }
+
+    #[test]
+    fn a_first_check_that_didnt_finish_changes_nothing() {
+        let mut fake = FakeServer::new(&[]);
+        fake.incomplete_first_check = true;
+        let refused = repair_with(&fake, "shop").unwrap_err().to_string();
+        assert!(
+            refused.contains("didn't finish") && refused.contains("Nothing was changed"),
+            "{refused}"
+        );
+        assert_eq!(*fake.events.borrow(), ["target", "check"]);
+        assert!(repair_with(&FakeServer::new(&[]), "-x").is_err());
+    }
+
+    #[test]
+    fn a_crashed_table_that_repair_fixes_is_reported_as_repaired_not_still_damaged() {
+        // The transcript the old `--auto-repair` reading got wrong: the check
+        // pass shows the crash, and the repair pass says OK.
+        let crashed = "shop.orders\tcheck\twarning\tTable is marked as crashed\n\
+shop.orders\tcheck\terror\tCorrupt\n";
+        let first = crate::cutover_wizard::table_sql::parse_table_reply(
+            crashed,
+            "",
+            "shop",
+            &["orders".to_owned()],
+        );
+        assert!(!first.verdicts["orders"].is_ok());
+        let fixed = "shop.orders\tcheck\tstatus\tOK\n";
+        let second = crate::cutover_wizard::table_sql::parse_table_reply(
+            fixed,
+            "",
+            "shop",
+            &["orders".to_owned()],
+        );
+        assert!(second.verdicts["orders"].is_ok());
     }
 }

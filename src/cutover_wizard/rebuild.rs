@@ -10,11 +10,17 @@
 //! read-only scan and again just before the first `ALTER`), and the callers
 //! require administrator rights and the XAMPP folder typed. It refuses before
 //! changing anything when the data drive lacks room for a copy of the tables.
+//! Before the first `ALTER` it copies the database's files into the work
+//! folder (see `safety_copy`): MariaDB 10.4 has no atomic DDL, so a stop in the
+//! middle of an `ALTER` can leave orphaned `#sql-*` files.
 
 use std::collections::BTreeSet;
-use std::path::Path;
-use std::process::{Command, ExitStatus};
+use std::path::{Path, PathBuf};
 
+use super::safety_copy::{plain, Attempt};
+#[cfg(test)]
+use super::table_sql::parse_table_reply;
+use super::table_sql::{quote_identifier, utf8_literal, LiveServer, TableReply, TableVerdict};
 use crate::error::{MigrateError, Result};
 
 /// What a rebuild did. Table names are without the database prefix.
@@ -27,6 +33,8 @@ pub(crate) struct RebuildOutcome {
     pub(crate) not_attempted: Vec<String>,
     /// What the check after the rebuild still reports as needing one.
     pub(crate) still_needing: Vec<String>,
+    /// Where the copy of the database's files from before the rebuild is.
+    pub(crate) safety_copy: Option<PathBuf>,
 }
 
 impl RebuildOutcome {
@@ -69,79 +77,37 @@ pub(crate) struct UpgradeCheck {
     pub(crate) other: BTreeSet<String>,
 }
 
-fn says_rebuild(text: &str) -> bool {
-    let t = text.to_ascii_lowercase();
-    t.contains("rebuild required")
-        || t.contains("upgrade required")
-        || (t.contains("alter table") && t.contains("force"))
-}
-
+#[cfg(test)]
 /// Reads the reply to a script of `CHECK TABLE … FOR UPGRADE` statements, one
-/// per line, for `tables` in that order. `stdout` holds the result rows
-/// (`db.table`, `check`, type, text, tab-separated); a statement the server
-/// refused outright shows only on `stderr`, as `ERROR … at line N: …`, and
-/// line N is `tables[N - 1]`.
+/// per line, for `tables` in that order (see [`parse_table_reply`]). `Err`
+/// says the check didn't finish, naming the tables that got no answer: a
+/// table nobody answered for is not a table that is fine.
 pub(crate) fn parse_check_reply(
     stdout: &str,
     stderr: &str,
     database: &str,
     tables: &[String],
-) -> UpgradeCheck {
+) -> std::result::Result<UpgradeCheck, String> {
+    let reply = parse_table_reply(stdout, stderr, database, tables);
+    upgrade_check_from(reply)
+}
+
+fn upgrade_check_from(reply: TableReply) -> std::result::Result<UpgradeCheck, String> {
+    reply.ensure_complete()?;
     let mut result = UpgradeCheck::default();
-    let prefix = format!("{database}.");
-    let mut file = |table: &str, kind: &str, text: &str| {
-        if says_rebuild(text) {
-            result.needs_rebuild.insert(table.to_owned());
-        } else if kind.eq_ignore_ascii_case("error")
-            || (kind.eq_ignore_ascii_case("status") && !text.eq_ignore_ascii_case("OK"))
-        {
-            result.other.insert(table.to_owned());
-        }
-    };
-    for line in stdout.lines() {
-        let mut cols = line.trim_end_matches('\r').splitn(4, '\t');
-        let (Some(name), Some(_op), Some(kind), Some(text)) =
-            (cols.next(), cols.next(), cols.next(), cols.next())
-        else {
-            continue;
-        };
-        // The server echoes the name as the statement gave it.
-        let table = match (name.get(..prefix.len()), name.get(prefix.len()..)) {
-            (Some(head), Some(rest)) if head == prefix => rest,
-            _ => continue,
-        };
-        if tables.iter().any(|t| t == table) {
-            file(table, kind, text);
-        }
-    }
-    static AT_LINE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    let at_line = AT_LINE.get_or_init(|| {
-        regex::Regex::new(r"^ERROR \d+ \([^)]*\) at line (\d+): (.*)$").expect("static regex")
-    });
-    for line in stderr.lines() {
-        if let Some(c) = at_line.captures(line.trim_end_matches('\r')) {
-            let index: usize = c[1].parse().unwrap_or(0);
-            if let Some(table) = index.checked_sub(1).and_then(|i| tables.get(i)) {
-                file(table, "error", &c[2]);
+    for (table, verdict) in reply.verdicts {
+        match verdict {
+            TableVerdict::Ok => {}
+            TableVerdict::NeedsRebuild => {
+                result.needs_rebuild.insert(table);
+            }
+            TableVerdict::Problem(_) => {
+                result.other.insert(table);
             }
         }
     }
-    let needs = result.needs_rebuild.clone();
-    result.other.retain(|t| !needs.contains(t));
-    result
+    Ok(result)
 }
-
-/// `` `name` `` with backticks doubled, for an identifier in SQL.
-pub(crate) fn quote_identifier(name: &str) -> String {
-    format!("`{}`", name.replace('`', "``"))
-}
-
-/// `text` as a utf8mb4 string from its UTF-8 bytes in hex, so no quoting or
-/// escaping can go wrong whatever the name holds.
-fn utf8_literal(text: &str) -> String {
-    format!("CONVERT(X'{}' USING utf8mb4)", hex::encode(text.as_bytes()))
-}
-
 pub(crate) const MIN_MARGIN: u64 = 64 * 1024 * 1024;
 
 /// Room needed to rebuild tables of these sizes: `ALTER … FORCE` writes a
@@ -186,46 +152,14 @@ pub(crate) fn space_needed(
     }
 }
 
-/// Runs a client to the end (or a cancel), without the short client timeout
-/// (an `ALTER` on a big table can take a while), feeding it `input` on
-/// standard input. SQL goes there rather than on the command line: Windows
-/// hands a console program's arguments over in the ANSI code page, so an
-/// accented name in `-e` reaches the server as an invalid utf8mb4 string.
-pub(crate) fn run_cancellable(
-    mut command: Command,
-    input: &str,
-) -> Result<(ExitStatus, String, String)> {
-    use std::io::Write;
-    use std::process::Stdio;
-    let mut child = command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| MigrateError::ToolMissing(e.to_string()))?;
-    if let Some(mut stdin) = child.stdin.take() {
-        let bytes = input.as_bytes().to_vec();
-        // Written from its own thread so a full output pipe can't deadlock it.
-        std::thread::spawn(move || {
-            let _ = stdin.write_all(&bytes);
-        });
-    }
-    let stdout = crate::platform::drain_pipe(child.stdout.take());
-    let stderr = crate::platform::drain_pipe(child.stderr.take());
-    let status = crate::jobs::wait_cancellable(&mut child)?;
-    let text = |bytes: Vec<u8>| String::from_utf8_lossy(&bytes).into_owned();
-    Ok((
-        status,
-        text(stdout.recv().unwrap_or_default()),
-        text(stderr.recv().unwrap_or_default()),
-    ))
-}
-
 /// The server-facing half of a rebuild, so the order of steps can be tested
 /// without a server.
 pub(crate) trait RebuildServer {
     /// Refuses unless the server on the port is the install's own.
     fn require_target(&self) -> Result<()>;
+    /// Copies the database's files into the work folder, consistently, and
+    /// says where. `Err` means nothing was changed.
+    fn safety_copy(&self, database: &str) -> Result<PathBuf>;
     /// Read-only `CHECK TABLE … FOR UPGRADE` over every table of the database.
     fn check_upgrade(&self, database: &str) -> Result<UpgradeCheck>;
     /// Sizes of these tables as the server reports them.
@@ -237,10 +171,24 @@ pub(crate) trait RebuildServer {
     fn alter_force(&self, database: &str, table: &str) -> std::result::Result<(), String>;
 }
 
-/// Finds every table needing a rebuild, checks there's room, rebuilds them
-/// one at a time (cancellable between tables, stopping at the first failure)
-/// and checks again.
+/// Finds every table needing a rebuild, copies the database's files, checks
+/// there's room, rebuilds the tables one at a time (cancellable between
+/// tables, stopping at the first failure) and checks again.
+#[cfg(test)]
 pub(crate) fn rebuild_with(server: &dyn RebuildServer, database: &str) -> Result<RebuildOutcome> {
+    let mut kept = None;
+    let mut outcome = rebuild_kept(server, database, &mut kept)?;
+    outcome.safety_copy = kept;
+    Ok(outcome)
+}
+
+/// [`rebuild_with`], telling the caller through `kept` about the safety copy
+/// as soon as there is one, so a later refusal or error can still name it.
+fn rebuild_kept(
+    server: &dyn RebuildServer,
+    database: &str,
+    kept: &mut Option<PathBuf>,
+) -> Result<RebuildOutcome> {
     if database.starts_with('-') {
         return Err(MigrateError::GateBlocked(format!(
             "database name {database:?} starts with '-'; rebuild its tables by hand"
@@ -248,11 +196,25 @@ pub(crate) fn rebuild_with(server: &dyn RebuildServer, database: &str) -> Result
     }
     server.require_target()?;
     crate::jobs::report_progress(&format!("Finding tables to rebuild in {database}"));
-    let found = server.check_upgrade(database)?;
+    let found = server.check_upgrade(database).map_err(|e| match e {
+        MigrateError::Cancelled => e,
+        other => MigrateError::GateBlocked(format!(
+            "{database} wasn't rebuilt: {}. Nothing was changed",
+            plain(&other).trim_end_matches('.')
+        )),
+    })?;
     let tables: Vec<String> = found.needs_rebuild.iter().cloned().collect();
     if tables.is_empty() {
         return Ok(RebuildOutcome::default());
     }
+    // The scan above was read-only; check again before anything is copied.
+    server.require_target()?;
+    let copy = server.safety_copy(database).map_err(|e| match e {
+        MigrateError::Cancelled => e,
+        other => MigrateError::GateBlocked(format!("{database} wasn't rebuilt: {}", plain(&other))),
+    })?;
+    *kept = Some(copy);
+    // Read after the copy, so a copy on the same drive is counted.
     let sizes = server.table_sizes(database, &tables);
     let folder = if sizes.iter().any(|(_, s)| s.is_none()) {
         server.folder_size(database)
@@ -261,12 +223,12 @@ pub(crate) fn rebuild_with(server: &dyn RebuildServer, database: &str) -> Result
     };
     space_needed(&sizes, folder, server.free_space()).map_err(|why| {
         MigrateError::GateBlocked(format!(
-            "{database} wasn't rebuilt: {why}. Nothing was changed"
+            "{database} wasn't rebuilt: {why}. Nothing was changed in the database; the copy of its files is kept"
         ))
     })?;
 
     let mut outcome = RebuildOutcome::default();
-    // The scan above was read-only; check again right before the first change.
+    // And again right before the first change.
     server.require_target()?;
     for (index, table) in tables.iter().enumerate() {
         if crate::jobs::check_cancelled().is_err() {
@@ -290,7 +252,9 @@ pub(crate) fn rebuild_with(server: &dyn RebuildServer, database: &str) -> Result
     }
     match server.check_upgrade(database) {
         Ok(after) => outcome.still_needing = after.needs_rebuild.into_iter().collect(),
-        Err(e) => outcome.still_needing = vec![format!("(the check afterwards failed: {e})")],
+        Err(e) => {
+            outcome.still_needing = vec![format!("(the check afterwards failed: {})", plain(&e))]
+        }
     }
     Ok(outcome)
 }
@@ -298,63 +262,21 @@ pub(crate) fn rebuild_with(server: &dyn RebuildServer, database: &str) -> Result
 /// The real server: the install's own client programs and data folder.
 pub(crate) struct ProductionServer<'a> {
     pub(crate) root: &'a Path,
+    /// Where safety copies go.
+    pub(crate) work_root: &'a Path,
     pub(crate) password: Option<&'a str>,
     pub(crate) allow_unverified: bool,
 }
 
 impl ProductionServer<'_> {
-    fn client(
-        &self,
-        exe: &str,
-    ) -> Result<(
-        Command,
-        Option<crate::production_endpoints::MysqlClientDefaults>,
-    )> {
-        let mut command = crate::platform::command(self.root.join("mysql").join("bin").join(exe));
-        let defaults =
-            crate::production_endpoints::configure_client(&mut command, self.root, self.password)?;
-        command.arg(crate::mariadb_update::switch::UTF8_CLIENT);
-        Ok((command, defaults))
-    }
-
-    /// Runs `script` (UTF-8, on standard input) in batch mode.
-    fn run_sql(&self, script: &str, extra: &[&str]) -> Result<(ExitStatus, String, String)> {
-        let (mut command, _defaults) = self.client("mysql.exe")?;
-        command.args(["-N", "-B", "--raw"]).args(extra);
-        run_cancellable(command, script)
-    }
-
-    /// The database's base tables, names read back as hex so a tab, newline
-    /// or accent in one can't split or garble it.
-    fn list_tables(&self, database: &str) -> Result<Vec<String>> {
-        let script = format!(
-            "SELECT HEX(table_name) FROM information_schema.TABLES WHERE table_schema = {} \
-             AND table_type = 'BASE TABLE' ORDER BY table_name;\n",
-            utf8_literal(database)
-        );
-        let (status, stdout, stderr) = self.run_sql(&script, &[])?;
-        if !status.success() {
-            return Err(MigrateError::Other(format!(
-                "listing the tables of {database} failed: {}",
-                stderr.trim()
-            )));
+    pub(crate) fn live(&self) -> LiveServer<'_> {
+        LiveServer {
+            root: self.root,
+            password: self.password,
         }
-        stdout
-            .lines()
-            .map(str::trim)
-            .filter(|l| !l.is_empty())
-            .map(|l| {
-                hex::decode(l)
-                    .ok()
-                    .and_then(|b| String::from_utf8(b).ok())
-                    .ok_or_else(|| {
-                        MigrateError::Other(format!("a table name in {database} couldn't be read"))
-                    })
-            })
-            .collect()
     }
 
-    fn data_dir(&self) -> std::path::PathBuf {
+    fn data_dir(&self) -> PathBuf {
         crate::phpmyadmin_update::schema::expected_data_dir(self.root).into()
     }
 }
@@ -364,27 +286,29 @@ impl RebuildServer for ProductionServer<'_> {
         super::repair::require_repair_target(self.root, self.password, self.allow_unverified)
     }
 
+    fn safety_copy(&self, database: &str) -> Result<PathBuf> {
+        super::safety_copy::copy_database_files(
+            self.root,
+            self.work_root,
+            self.password,
+            database,
+            "rebuild",
+        )
+        .map(|copy| copy.dir)
+    }
+
     fn check_upgrade(&self, database: &str) -> Result<UpgradeCheck> {
         // The same check `mariadb-check --check-upgrade` sends, without its
         // command line (which can't carry an accented name; see
-        // `run_cancellable`). Read-only.
-        let tables = self.list_tables(database)?;
+        // `table_sql`). Read-only. `per_table` runs with --force, so one table
+        // the server refuses doesn't stop the others.
+        let live = self.live();
+        let tables = live.list_tables(database)?;
         if tables.is_empty() {
             return Ok(UpgradeCheck::default());
         }
-        let script: String = tables
-            .iter()
-            .map(|t| {
-                format!(
-                    "CHECK TABLE {}.{} FOR UPGRADE;\n",
-                    quote_identifier(database),
-                    quote_identifier(t)
-                )
-            })
-            .collect();
-        // --force: one table the server refuses doesn't stop the others.
-        let (_status, stdout, stderr) = self.run_sql(&script, &["--force"])?;
-        Ok(parse_check_reply(&stdout, &stderr, database, &tables))
+        let reply = live.per_table("CHECK", " FOR UPGRADE", database, &tables)?;
+        upgrade_check_from(reply).map_err(MigrateError::Other)
     }
 
     fn table_sizes(&self, database: &str, tables: &[String]) -> Vec<(String, Option<u64>)> {
@@ -393,7 +317,7 @@ impl RebuildServer for ProductionServer<'_> {
              WHERE table_schema = {};\n",
             utf8_literal(database)
         );
-        let reply = match self.run_sql(&script, &[]) {
+        let reply = match self.live().run_sql(&script, &[]) {
             Ok((status, stdout, _)) if status.success() => stdout,
             _ => String::new(),
         };
@@ -440,7 +364,10 @@ impl RebuildServer for ProductionServer<'_> {
             quote_identifier(database),
             quote_identifier(table)
         );
-        let (status, _stdout, stderr) = self.run_sql(&statement, &[]).map_err(|e| e.to_string())?;
+        let (status, _stdout, stderr) = self
+            .live()
+            .run_sql(&statement, &[])
+            .map_err(|e| e.to_string())?;
         if status.success() {
             Ok(())
         } else {
@@ -449,26 +376,37 @@ impl RebuildServer for ProductionServer<'_> {
     }
 }
 
-/// Rebuilds every table of `database` on production that needs it.
+/// Rebuilds every table of `database` on production that needs it, after
+/// copying its files into `work_root`.
 pub(crate) fn rebuild_database(
     production_root: &Path,
+    work_root: &Path,
     database: &str,
     password: Option<&str>,
     allow_unverified_server: bool,
-) -> Result<RebuildOutcome> {
-    rebuild_with(
-        &ProductionServer {
-            root: production_root,
-            password,
-            allow_unverified: allow_unverified_server,
-        },
-        database,
-    )
+) -> Attempt<RebuildOutcome> {
+    let server = ProductionServer {
+        root: production_root,
+        work_root,
+        password,
+        allow_unverified: allow_unverified_server,
+    };
+    let mut kept = None;
+    let result = rebuild_kept(&server, database, &mut kept).map(|mut outcome| {
+        outcome.safety_copy = kept.clone();
+        outcome
+    });
+    Attempt {
+        safety_copy: kept,
+        result,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cutover_wizard::repair::repair_database;
+    use crate::cutover_wizard::table_sql::run_cancellable;
     use std::cell::RefCell;
 
     fn names(list: &[&str]) -> Vec<String> {
@@ -486,7 +424,7 @@ joomla15.jos_users\tcheck\terror\tCorrupt\n";
     #[test]
     fn the_upgrade_check_finds_every_table_needing_a_rebuild_and_nothing_else() {
         let tables = names(&["jos_banner", "jos_categories", "jos_old", "jos_users"]);
-        let found = parse_check_reply(ROWS, "", "joomla15", &tables);
+        let found = parse_check_reply(ROWS, "", "joomla15", &tables).unwrap();
         assert_eq!(
             found.needs_rebuild.into_iter().collect::<Vec<_>>(),
             ["jos_categories", "jos_old"]
@@ -494,7 +432,7 @@ joomla15.jos_users\tcheck\terror\tCorrupt\n";
         assert_eq!(found.other.into_iter().collect::<Vec<_>>(), ["jos_users"]);
         let clean = "work_db.trip_comments\tcheck\tstatus\tOK\n";
         assert_eq!(
-            parse_check_reply(clean, "", "work_db", &names(&["trip_comments"])),
+            parse_check_reply(clean, "", "work_db", &names(&["trip_comments"])).unwrap(),
             UpgradeCheck::default()
         );
     }
@@ -505,7 +443,9 @@ joomla15.jos_users\tcheck\terror\tCorrupt\n";
         let stderr = "ERROR 1707 (HY000) at line 2: Table rebuild required. Please do \"ALTER TABLE `work_db`.`trip_comments` FORCE\" or dump/reload to fix it!\r\n\
 ERROR 1146 (42S02) at line 3: Table 'work_db.c' doesn't exist\n\
 ERROR 2013 (HY000) at line 9: Lost connection\n";
-        let found = parse_check_reply("", stderr, "work_db", &tables);
+        let stdout = "work_db.a	check	status	OK
+";
+        let found = parse_check_reply(stdout, stderr, "work_db", &tables).unwrap();
         assert_eq!(
             found.needs_rebuild.into_iter().collect::<Vec<_>>(),
             ["trip_comments"]
@@ -514,25 +454,41 @@ ERROR 2013 (HY000) at line 9: Lost connection\n";
     }
 
     #[test]
+    fn a_check_that_stopped_part_way_is_an_error_not_a_clean_result() {
+        let tables = names(&["a", "b", "c"]);
+        let lost = "ERROR 2013 (HY000) at line 2: Lost connection to server during query
+";
+        let err = parse_check_reply(
+            "work_db.a	check	status	OK
+",
+            lost,
+            "work_db",
+            &tables,
+        )
+        .unwrap_err();
+        assert!(
+            err.contains("didn't finish") && err.contains("b, c"),
+            "{err}"
+        );
+        let refused = "ERROR 2002 (HY000): Can't connect to MySQL server on '127.0.0.1' (10061)
+";
+        let err = parse_check_reply("", refused, "work_db", &tables).unwrap_err();
+        assert!(err.contains("a, b, c"), "{err}");
+    }
+
+    #[test]
     fn a_row_is_never_credited_to_another_databases_or_an_unlisted_table() {
         let rows = "other.t\tcheck\terror\tTable rebuild required\n\
 work_db.ghost\tcheck\terror\tTable rebuild required\n\
 work_db.trip_comments\tcheck\tError\tTable rebuild required. Please do \"ALTER TABLE `work_db.trip_comments` FORCE\"\n\
 work_db.café.x\tcheck\tstatus\tOK\n";
-        let found = parse_check_reply(rows, "", "work_db", &names(&["trip_comments", "café.x"]));
+        let found =
+            parse_check_reply(rows, "", "work_db", &names(&["trip_comments", "café.x"])).unwrap();
         assert_eq!(
             found.needs_rebuild.into_iter().collect::<Vec<_>>(),
             ["trip_comments"]
         );
         assert!(found.other.is_empty());
-    }
-
-    #[test]
-    fn identifiers_and_literals_are_escaped() {
-        assert_eq!(quote_identifier("a`b"), "`a``b`");
-        assert_eq!(quote_identifier("café"), "`café`");
-        assert_eq!(utf8_literal("it's"), "CONVERT(X'69742773' USING utf8mb4)");
-        assert_eq!(utf8_literal("é"), "CONVERT(X'c3a9' USING utf8mb4)");
     }
 
     const MB: u64 = 1024 * 1024;
@@ -580,6 +536,7 @@ work_db.café.x\tcheck\tstatus\tOK\n";
         free: Option<u64>,
         fail_on: Option<&'static str>,
         target_ok: bool,
+        copy_fails: bool,
     }
 
     impl Fake {
@@ -591,6 +548,7 @@ work_db.café.x\tcheck\tstatus\tOK\n";
                 free: Some(u64::MAX),
                 fail_on: None,
                 target_ok: true,
+                copy_fails: false,
             }
         }
         fn log(&self, e: impl Into<String>) {
@@ -605,6 +563,17 @@ work_db.café.x\tcheck\tstatus\tOK\n";
                 Ok(())
             } else {
                 Err(MigrateError::GateBlocked("another server".into()))
+            }
+        }
+        fn safety_copy(&self, _: &str) -> Result<PathBuf> {
+            self.log("copy");
+            if self.copy_fails {
+                Err(MigrateError::GateBlocked(
+                    "a safety copy of db's files couldn't be made (disk full). Nothing was changed"
+                        .into(),
+                ))
+            } else {
+                Ok(PathBuf::from("copies/db-1"))
             }
         }
         fn check_upgrade(&self, _: &str) -> Result<UpgradeCheck> {
@@ -649,11 +618,14 @@ work_db.café.x\tcheck\tstatus\tOK\n";
         let outcome = rebuild_with(&fake, "joomla15").unwrap();
         assert!(outcome.done(), "{outcome:?}");
         assert_eq!(outcome.rebuilt, ["jos_categories", "jos_old"]);
+        assert_eq!(outcome.safety_copy, Some(PathBuf::from("copies/db-1")));
         assert_eq!(
             *fake.events.borrow(),
             [
                 "target",
                 "check",
+                "target",
+                "copy",
                 "target",
                 "alter jos_categories",
                 "alter jos_old",
@@ -678,6 +650,56 @@ work_db.café.x\tcheck\tstatus\tOK\n";
         let dash = Fake::new(&["t"]);
         assert!(rebuild_with(&dash, "-x").is_err());
         assert!(dash.events.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_copy_that_cant_be_made_stops_the_rebuild_before_any_alter() {
+        let mut fake = Fake::new(&["a", "b"]);
+        fake.copy_fails = true;
+        let refused = rebuild_with(&fake, "db").unwrap_err().to_string();
+        assert!(
+            refused.contains("safety copy") && refused.contains("Nothing was changed"),
+            "{refused}"
+        );
+        assert_eq!(*fake.events.borrow(), ["target", "check", "target", "copy"]);
+    }
+
+    #[test]
+    fn a_check_that_cannot_finish_refuses_the_rebuild_with_nothing_changed() {
+        struct Broken(Fake);
+        impl RebuildServer for Broken {
+            fn require_target(&self) -> Result<()> {
+                self.0.require_target()
+            }
+            fn safety_copy(&self, d: &str) -> Result<PathBuf> {
+                self.0.safety_copy(d)
+            }
+            fn check_upgrade(&self, _: &str) -> Result<UpgradeCheck> {
+                self.0.log("check");
+                Err(MigrateError::Other(
+                    "the check didn't finish: no answer for b, c".into(),
+                ))
+            }
+            fn table_sizes(&self, d: &str, t: &[String]) -> Vec<(String, Option<u64>)> {
+                self.0.table_sizes(d, t)
+            }
+            fn folder_size(&self, d: &str) -> Option<u64> {
+                self.0.folder_size(d)
+            }
+            fn free_space(&self) -> Option<u64> {
+                self.0.free_space()
+            }
+            fn alter_force(&self, d: &str, t: &str) -> std::result::Result<(), String> {
+                self.0.alter_force(d, t)
+            }
+        }
+        let broken = Broken(Fake::new(&["a"]));
+        let refused = rebuild_with(&broken, "db").unwrap_err().to_string();
+        assert!(
+            refused.contains("didn't finish") && refused.contains("Nothing was changed"),
+            "{refused}"
+        );
+        assert_eq!(*broken.0.events.borrow(), ["target", "check"]);
     }
 
     #[test]
@@ -712,8 +734,12 @@ work_db.café.x\tcheck\tstatus\tOK\n";
     /// `--check-upgrade` output for healthy tables parses to nothing to do,
     /// the size query answers, `ALTER TABLE … FORCE` runs on names with a
     /// backtick and an accent and keeps the data, and a database with nothing
-    /// to rebuild is left alone. The 1707 recognition and the rebuild order
-    /// are covered by the unit tests above.
+    /// to rebuild is left alone. It also runs the safety copy (the real
+    /// `FLUSH TABLES WITH READ LOCK` path, an accented database name), the
+    /// repair of a healthy database (nothing sent, no copy) and the repair of
+    /// a MyISAM table whose data file was cut short (copy first, then repaired).
+    /// The 1707 recognition and the rebuild order are covered by the unit
+    /// tests above.
     #[test]
     #[ignore = "requires XAMPP_TOOLBOX_TEST_VENDOR_ROOT (an extracted XAMPP with mysql\\bin and mysql\\share); disposable loopback database only"]
     fn the_real_server_half_runs_against_a_disposable_mariadb() {
@@ -788,7 +814,7 @@ work_db.café.x\tcheck\tstatus\tOK\n";
             assert!(Instant::now() < deadline, "fixture server start timed out");
             std::thread::sleep(Duration::from_millis(100));
         }
-        // On standard input, like the code under test (see `run_cancellable`).
+        // On standard input, like the code under test (see `table_sql::run_cancellable`).
         let sql = |statement: &str| {
             let mut command = std::process::Command::new(mysql.join("bin/mysql.exe"));
             command.args([
@@ -810,8 +836,10 @@ work_db.café.x\tcheck\tstatus\tOK\n";
              INSERT INTO `odd``db`.`t``é` VALUES (1, 12.50), (2, 7.25); \
              CREATE TABLE `odd``db`.plain (id INT PRIMARY KEY) ENGINE=InnoDB;");
 
+        let work = base.join("work");
         let server = ProductionServer {
             root: &root,
+            work_root: &work,
             password: None,
             allow_unverified: false,
         };
@@ -844,6 +872,107 @@ work_db.café.x\tcheck\tstatus\tOK\n";
 
         let outcome = rebuild_with(&server, "odd`db").unwrap();
         assert!(outcome.done() && outcome.rebuilt.is_empty(), "{outcome:?}");
+        assert_eq!(
+            outcome.safety_copy, None,
+            "a rebuild with nothing to do copies nothing"
+        );
+
+        // (a) The safety copy, through the real FLUSH TABLES WITH READ LOCK
+        // path: every file of the folder is copied with its size, the notes
+        // are written, and the server takes writes again afterwards.
+        let copy = server
+            .safety_copy("odd`db")
+            .expect("a safety copy of a database with awkward names");
+        let source = data.join("odd@0060db");
+        let mut compared = 0;
+        for entry in std::fs::read_dir(&source).unwrap() {
+            let entry = entry.unwrap();
+            let copied = copy.join(entry.file_name());
+            assert_eq!(
+                std::fs::metadata(&copied).unwrap().len(),
+                entry.metadata().unwrap().len(),
+                "{}",
+                copied.display()
+            );
+            compared += 1;
+        }
+        assert!(compared >= 4, "the MyISAM and InnoDB files were copied");
+        assert!(copy.join("COPY-INFO.txt").is_file());
+        assert!(copy.starts_with(work.join("mariadb-repair-copies")));
+        sql("INSERT INTO `odd``db`.`t``é` VALUES (3, 1.00)");
+        assert_eq!(
+            sql("SELECT COUNT(*) FROM `odd``db`.`t``é`"),
+            "3",
+            "the lock was released, so writes go through"
+        );
+
+        // (b) An accented database name: the folder name is the server's.
+        sql("CREATE DATABASE `café_db`; CREATE TABLE `café_db`.t (id INT) ENGINE=MyISAM;");
+        let accented = server.safety_copy("café_db").expect("accented name");
+        let folder = accented
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .split('-')
+            .next()
+            .unwrap()
+            .to_owned();
+        assert!(
+            folder.starts_with("caf@") && data.join(&folder).is_dir(),
+            "the folder name {folder} comes from the server and exists"
+        );
+
+        // (c) Repair of a healthy database: nothing to do, no copy.
+        let before: Vec<_> = std::fs::read_dir(work.join("mariadb-repair-copies"))
+            .unwrap()
+            .collect();
+        let healthy = repair_database(&root, &work, "odd`db", None, false);
+        let healthy = healthy.result.unwrap();
+        assert!(
+            healthy.repaired && healthy.safety_copy.is_none(),
+            "{healthy:?}"
+        );
+        assert!(healthy.detail.contains("nothing needed repairing"));
+        assert_eq!(
+            std::fs::read_dir(work.join("mariadb-repair-copies"))
+                .unwrap()
+                .count(),
+            before.len(),
+            "no copy was made"
+        );
+
+        // A genuinely damaged MyISAM table: the data file cut short while the
+        // server has it closed.
+        sql("CREATE DATABASE crash_db; CREATE TABLE crash_db.c (id INT PRIMARY KEY, pad CHAR(200)) ENGINE=MyISAM;");
+        sql("USE crash_db; INSERT INTO c SELECT seq, REPEAT('x', 200) FROM seq_1_to_50");
+        sql("FLUSH TABLES");
+        let data_file = data.join("crash_db").join("c.MYD");
+        let length = std::fs::metadata(&data_file).unwrap().len();
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&data_file)
+            .unwrap();
+        file.set_len(length / 2).unwrap();
+        drop(file);
+        sql("FLUSH TABLES");
+        let damaged = repair_database(&root, &work, "crash_db", None, false);
+        let copied = damaged
+            .safety_copy
+            .clone()
+            .expect("a copy before the repair");
+        assert_eq!(
+            std::fs::metadata(copied.join("c.MYD")).unwrap().len(),
+            length / 2,
+            "the copy holds the table as it was before the repair"
+        );
+        assert!(copied.join("COPY-INFO.txt").is_file());
+        let repaired = damaged.result.unwrap();
+        assert!(repaired.repaired, "{}", repaired.detail);
+        assert_eq!(repaired.safety_copy.as_ref(), Some(&copied));
+        let after = repair_database(&root, &work, "crash_db", None, false)
+            .result
+            .unwrap();
+        assert!(after.repaired && after.safety_copy.is_none(), "{after:?}");
         drop(cleanup);
     }
 
@@ -854,5 +983,9 @@ work_db.café.x\tcheck\tstatus\tOK\n";
         assert!(outcome.done());
         assert_eq!(outcome.detail(), "no table needed a rebuild");
         assert_eq!(*fake.events.borrow(), ["target", "check"]);
+        assert_eq!(
+            outcome.safety_copy, None,
+            "nothing to rebuild, nothing copied"
+        );
     }
 }

@@ -732,7 +732,8 @@ pub(crate) fn live_upgrade_timeout(rehearsal_upgrade_ms: u64) -> Duration {
 /// the call fails, so a hung client can't freeze an uncancellable step.
 /// Output is drained on threads so a chatty client can't block on a full pipe.
 pub(crate) fn run_with_timeout(command: &mut Command, limit: Duration) -> Result<String> {
-    run_with_timeout_bytes(command, limit).map(|out| String::from_utf8_lossy(&out).into_owned())
+    run_with_timeout_bytes(command, limit, None)
+        .map(|out| String::from_utf8_lossy(&out).into_owned())
 }
 
 /// [`run`] for a client whose reply holds names (databases, tables) that are
@@ -740,7 +741,15 @@ pub(crate) fn run_with_timeout(command: &mut Command, limit: Duration) -> Result
 /// and decoded strictly, so a reply in another character set is an error
 /// that says so rather than a name with `\u{FFFD}` in it.
 pub(crate) fn run_utf8(command: &mut Command) -> Result<String> {
-    let bytes = run_with_timeout_bytes(command, CLIENT_TIMEOUT)?;
+    let bytes = run_with_timeout_bytes(command, CLIENT_TIMEOUT, None)?;
+    decode_utf8_reply(bytes)
+}
+
+/// [`run_utf8`] with `script` (UTF-8) on the client's standard input. Windows
+/// hands a console program's arguments over in the ANSI code page, so a SQL
+/// statement naming an accented database or table must not travel in `-e`.
+pub(crate) fn run_utf8_stdin(command: &mut Command, script: &str) -> Result<String> {
+    let bytes = run_with_timeout_bytes(command, CLIENT_TIMEOUT, Some(script.as_bytes()))?;
     decode_utf8_reply(bytes)
 }
 
@@ -754,13 +763,30 @@ pub(crate) fn decode_utf8_reply(bytes: Vec<u8>) -> Result<String> {
     })
 }
 
-fn run_with_timeout_bytes(command: &mut Command, limit: Duration) -> Result<Vec<u8>> {
+fn run_with_timeout_bytes(
+    command: &mut Command,
+    limit: Duration,
+    input: Option<&[u8]>,
+) -> Result<Vec<u8>> {
     let mut child = command
-        .stdin(Stdio::null())
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| MigrateError::ToolMissing(e.to_string()))?;
+    if let (Some(bytes), Some(mut stdin)) = (input, child.stdin.take()) {
+        use std::io::Write;
+        let bytes = bytes.to_vec();
+        // Written from its own thread so a full output pipe can't deadlock it;
+        // dropping the handle at the end closes stdin and ends the script.
+        std::thread::spawn(move || {
+            let _ = stdin.write_all(&bytes);
+        });
+    }
     let stdout = crate::platform::drain_pipe(child.stdout.take());
     let stderr = crate::platform::drain_pipe(child.stderr.take());
     let started = Instant::now();

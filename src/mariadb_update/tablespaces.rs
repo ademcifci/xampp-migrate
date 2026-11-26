@@ -888,12 +888,18 @@ pub fn recover(
     // can decode a name the journal doesn't record.
     let decode = |encoded: &str| server_decoded_names(&root, root_password, [encoded]);
     let tables = PendingTables::new(journal.pending_names.clone(), &decode);
+    // On standard input: the statement names a table, possibly an accented
+    // one, and a command line would hand it over in the ANSI code page.
     let check = |statement: &str| {
-        super::switch::sql(
+        super::switch::sql_stdin(
             &root,
             "mysql.exe",
             root_password,
-            &["-N", "-B", "-e", statement],
+            &["-N", "-B"],
+            &format!(
+                "{statement};
+"
+            ),
         )
     };
     let import = |file: &str, table: &str| {
@@ -1127,17 +1133,18 @@ fn reimport(
     target: &Path,
     copy: &Path,
 ) -> (bool, String, bool) {
+    // The statements name the table, so they go on standard input, not `-e`.
     let sql = |statement: &str| {
-        super::switch::sql(
+        super::switch::sql_stdin(
             root,
             "mysql.exe",
             password,
-            &[
-                "-N",
-                "-B",
-                "-e",
-                &format!("SET SESSION foreign_key_checks = 0; {statement}"),
-            ],
+            &["-N", "-B"],
+            &format!(
+                "SET SESSION foreign_key_checks = 0;
+{statement};
+"
+            ),
         )
     };
     let kept = format!("The original file is kept at {}.", copy.display());

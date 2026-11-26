@@ -5,8 +5,10 @@ mod maintenance;
 pub(crate) mod rebuild;
 pub mod repair;
 mod safety;
+pub(crate) mod safety_copy;
 mod session;
 mod steps;
+pub(crate) mod table_sql;
 
 pub use assembly::{load_profile, profile_path, write_default_profile, AssemblyProfile};
 pub use repair::{
@@ -20,6 +22,7 @@ pub use safety::{
     production_reads_allowed, production_writes_allowed, require_production_reads,
     require_production_writes, ProductionAuthorization, ProductionPathRelation,
 };
+pub use safety_copy::Attempt;
 pub use session::{
     acknowledge_weak_health_baseline, checked_session, ensure_session, load_session, parse_step_id,
     save_session, session_path, session_status, start_session, step_completed, CorruptDbAction,

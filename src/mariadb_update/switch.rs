@@ -298,6 +298,39 @@ pub(crate) fn sql(root: &Path, exe: &str, password: Option<&str>, args: &[&str])
     prepare::run_utf8(&mut command)
 }
 
+/// [`sql`] with the statements on standard input instead of `-e`, for any
+/// statement that names a database or table: an accented name in `args` would
+/// reach the server in the ANSI code page. `args` holds only options.
+pub(crate) fn sql_stdin(
+    root: &Path,
+    exe: &str,
+    password: Option<&str>,
+    args: &[&str],
+    script: &str,
+) -> Result<String> {
+    let (mut command, _defaults) = stdin_command(root, exe, password, args)?;
+    prepare::run_utf8_stdin(&mut command, script)
+}
+
+/// The command [`sql_stdin`] runs, and the guard that keeps its credentials
+/// file alive until it has. Split out so a test can see that the arguments
+/// carry no statement.
+fn stdin_command(
+    root: &Path,
+    exe: &str,
+    password: Option<&str>,
+    args: &[&str],
+) -> Result<(
+    std::process::Command,
+    Option<crate::production_endpoints::MysqlClientDefaults>,
+)> {
+    let mut command = crate::platform::command(root.join("mysql").join("bin").join(exe));
+    let defaults = crate::production_endpoints::configure_client(&mut command, root, password)?;
+    command.arg(UTF8_CLIENT);
+    command.args(args);
+    Ok((command, defaults))
+}
+
 /// A data folder as a comparison key: slash style, case, a trailing
 /// separator and doubled backslashes don't matter. The mysql client's batch
 /// output escapes every backslash, so a reply read without `--raw` must

@@ -8,7 +8,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use super::prepare::{self, PreparedMarker};
-use crate::autopilot::failed_exports::{choice_mismatch, record_rebuild};
+use crate::autopilot::failed_exports::{choice_mismatch, record_rebuild, record_repair};
 use crate::autopilot::{FailedExport, FailedExportsView, Repairer, ResolveReport};
 use crate::cutover_wizard::{CorruptDbAction, CorruptDbActionEntry, ProductionAuthorization};
 use crate::error::{MigrateError, Result};
@@ -266,24 +266,20 @@ pub fn resolve_with(
     let mut report = ResolveReport::default();
     for entry in chosen {
         match entry.action {
-            CorruptDbAction::Repair => {
-                crate::jobs::check_cancelled()?;
-                crate::jobs::report_progress(&format!("Repairing database: {}", entry.name));
-                match repairer.repair(
-                    opts.root,
-                    &entry.name,
-                    opts.password,
-                    entry.allow_unverified_server,
-                ) {
-                    Ok(None) => report.repaired.push(entry.name),
-                    Ok(Some(why)) => report.still_broken.push(format!("{} ({why})", entry.name)),
-                    Err(e) => report.still_broken.push(format!("{} ({e})", entry.name)),
-                }
-            }
+            CorruptDbAction::Repair => record_repair(
+                &mut report,
+                repairer,
+                opts.root,
+                opts.work,
+                &entry.name,
+                opts.password,
+                entry.allow_unverified_server,
+            )?,
             CorruptDbAction::Rebuild => record_rebuild(
                 &mut report,
                 repairer,
                 opts.root,
+                opts.work,
                 &entry.name,
                 opts.password,
                 entry.allow_unverified_server,
@@ -306,12 +302,13 @@ pub fn resolve_with(
         "failed_exports_resolved",
         "mariadb",
         &format!(
-            "repaired {}, still broken {}, rebuilt {}, still need rebuild {}, excluded {}",
+            "repaired {}, still broken {}, rebuilt {}, still need rebuild {}, excluded {}, safety copies {}",
             report.repaired.len(),
             report.still_broken.len(),
             report.rebuilt.len(),
             report.still_need_rebuild.len(),
-            report.excluded.len()
+            report.excluded.len(),
+            report.safety_copies.len()
         ),
     );
     Ok(report)
@@ -320,6 +317,7 @@ pub fn resolve_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cutover_wizard::Attempt;
     use crate::manifest::DatabaseExportRecord;
     use std::cell::RefCell;
 
@@ -430,25 +428,33 @@ mod tests {
         fn repair(
             &self,
             _: &Path,
+            work: &Path,
             database: &str,
             password: Option<&str>,
             _: bool,
-        ) -> Result<Option<String>> {
+        ) -> Attempt<Option<String>> {
             assert_eq!(password, Some("secret"));
             self.0.borrow_mut().push(database.into());
-            Ok(Some("InnoDB still damaged".into()))
+            Attempt {
+                safety_copy: Some(work.join("copy").join(database)),
+                result: Ok(Some("InnoDB still damaged".into())),
+            }
         }
 
         fn rebuild(
             &self,
             _: &Path,
+            work: &Path,
             database: &str,
             password: Option<&str>,
             _: bool,
-        ) -> Result<std::result::Result<String, String>> {
+        ) -> Attempt<std::result::Result<String, String>> {
             assert_eq!(password, Some("secret"));
             self.0.borrow_mut().push(format!("rebuild {database}"));
-            Ok(Ok("rebuilt trip_comments".into()))
+            Attempt {
+                safety_copy: Some(work.join("copy").join(database)),
+                result: Ok(Ok("rebuilt trip_comments".into())),
+            }
         }
     }
 
@@ -567,6 +573,8 @@ mod tests {
         assert_eq!(*repair.0.borrow(), ["shop"]);
         assert!(report.repaired.is_empty());
         assert!(report.still_broken[0].contains("InnoDB still damaged"));
+        assert_eq!(report.safety_copies.len(), 1, "{:?}", report.safety_copies);
+        assert!(report.safety_copies[0].starts_with("shop: "));
         assert!(load(&f.work, &f.marker)
             .unwrap()
             .unwrap()

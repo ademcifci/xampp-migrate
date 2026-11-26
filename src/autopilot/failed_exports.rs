@@ -10,9 +10,11 @@
 //! * **Rebuild** (error 1707 only) rewrites each table the server says needs
 //!   it with `ALTER TABLE … FORCE`, keeping its data, after checking there is
 //!   room for the copy. Gated like a repair.
-//! * **Repair** runs the same `mariadb-check --auto-repair` the wizard runs,
-//!   against production. It changes the live database, so it needs
-//!   administrator rights and the XAMPP folder typed, like the upgrade.
+//! * **Repair** runs the same check, copy, `REPAIR TABLE` and check again that
+//!   the wizard runs, against production. It changes the live database, so it
+//!   needs administrator rights and the XAMPP folder typed, like the upgrade.
+//!   A copy of the database's files is kept in the work folder first, because
+//!   a repair can leave out rows it can't read.
 //! * **Exclude** leaves the database out of the backup, recorded as a
 //!   confirmed exclusion. The upgrade still touches its files, and nothing
 //!   could restore it.
@@ -29,7 +31,9 @@ use crate::cutover_wizard::rebuild::rebuild_database;
 use crate::cutover_wizard::repair::{
     classify_export_failure, export_hint, repair_database, tables_named_in_error, ExportFix,
 };
-use crate::cutover_wizard::{CorruptDbAction, CorruptDbActionEntry, ProductionAuthorization};
+use crate::cutover_wizard::{
+    Attempt, CorruptDbAction, CorruptDbActionEntry, ProductionAuthorization,
+};
 use crate::error::{MigrateError, Result};
 
 use super::prepare::{existing_run, lock, PrepareTask};
@@ -122,27 +126,34 @@ pub struct ResolveReport {
     /// The rebuild stopped or tables still need one, with why.
     pub still_need_rebuild: Vec<String>,
     pub excluded: Vec<String>,
+    /// Copies of a database's files kept before a repair or rebuild,
+    /// `<database>: <folder>`. Includes those of repairs that then failed.
+    pub safety_copies: Vec<String>,
 }
 
-/// How a repair is carried out; the real one reaches production.
+/// How a repair is carried out; the real one reaches production. Both kinds
+/// copy the database's files into `work_root` first and say where, even when
+/// they then fail.
 pub trait Repairer {
     /// `Ok(None)`: repaired. `Ok(Some(why))`: still broken.
     fn repair(
         &self,
         production_root: &Path,
+        work_root: &Path,
         database: &str,
         password: Option<&str>,
         allow_unverified_server: bool,
-    ) -> Result<Option<String>>;
+    ) -> Attempt<Option<String>>;
 
     /// `Ok(Ok(detail))`: every table rebuilt. `Ok(Err(detail))`: some weren't.
     fn rebuild(
         &self,
         production_root: &Path,
+        work_root: &Path,
         database: &str,
         password: Option<&str>,
         allow_unverified_server: bool,
-    ) -> Result<std::result::Result<String, String>>;
+    ) -> Attempt<std::result::Result<String, String>>;
 }
 
 pub struct RealRepairer;
@@ -151,30 +162,83 @@ impl Repairer for RealRepairer {
     fn repair(
         &self,
         production_root: &Path,
+        work_root: &Path,
         database: &str,
         password: Option<&str>,
         allow_unverified_server: bool,
-    ) -> Result<Option<String>> {
-        let outcome =
-            repair_database(production_root, database, password, allow_unverified_server)?;
-        Ok((!outcome.repaired).then_some(outcome.detail))
+    ) -> Attempt<Option<String>> {
+        let attempt = repair_database(
+            production_root,
+            work_root,
+            database,
+            password,
+            allow_unverified_server,
+        );
+        Attempt {
+            safety_copy: attempt.safety_copy,
+            result: attempt
+                .result
+                .map(|outcome| (!outcome.repaired).then_some(outcome.detail)),
+        }
     }
 
     fn rebuild(
         &self,
         production_root: &Path,
+        work_root: &Path,
         database: &str,
         password: Option<&str>,
         allow_unverified_server: bool,
-    ) -> Result<std::result::Result<String, String>> {
-        let outcome =
-            rebuild_database(production_root, database, password, allow_unverified_server)?;
-        Ok(if outcome.done() {
-            Ok(outcome.detail())
-        } else {
-            Err(outcome.detail())
-        })
+    ) -> Attempt<std::result::Result<String, String>> {
+        let attempt = rebuild_database(
+            production_root,
+            work_root,
+            database,
+            password,
+            allow_unverified_server,
+        );
+        Attempt {
+            safety_copy: attempt.safety_copy,
+            result: attempt.result.map(|outcome| {
+                if outcome.done() {
+                    Ok(outcome.detail())
+                } else {
+                    Err(outcome.detail())
+                }
+            }),
+        }
     }
+}
+
+/// Notes the copy a repair or rebuild made, if it made one.
+fn note_copy(report: &mut ResolveReport, name: &str, copy: Option<PathBuf>) {
+    if let Some(copy) = copy {
+        report
+            .safety_copies
+            .push(format!("{name}: {}", copy.display()));
+    }
+}
+
+/// Runs one repair through `repairer` and files the result in `report`.
+pub(crate) fn record_repair(
+    report: &mut ResolveReport,
+    repairer: &dyn Repairer,
+    production_root: &Path,
+    work_root: &Path,
+    name: &str,
+    password: Option<&str>,
+    allow_unverified: bool,
+) -> Result<()> {
+    crate::jobs::check_cancelled()?;
+    crate::jobs::report_progress(&format!("Repairing database: {name}"));
+    let attempt = repairer.repair(production_root, work_root, name, password, allow_unverified);
+    note_copy(report, name, attempt.safety_copy);
+    match attempt.result {
+        Ok(None) => report.repaired.push(name.to_owned()),
+        Ok(Some(why)) => report.still_broken.push(format!("{name} ({why})")),
+        Err(e) => report.still_broken.push(format!("{name} ({e})")),
+    }
+    Ok(())
 }
 
 /// Runs one rebuild through `repairer` and files the result in `report`.
@@ -182,13 +246,16 @@ pub(crate) fn record_rebuild(
     report: &mut ResolveReport,
     repairer: &dyn Repairer,
     production_root: &Path,
+    work_root: &Path,
     name: &str,
     password: Option<&str>,
     allow_unverified: bool,
 ) -> Result<()> {
     crate::jobs::check_cancelled()?;
     crate::jobs::report_progress(&format!("Rebuilding tables in: {name}"));
-    match repairer.rebuild(production_root, name, password, allow_unverified) {
+    let attempt = repairer.rebuild(production_root, work_root, name, password, allow_unverified);
+    note_copy(report, name, attempt.safety_copy);
+    match attempt.result {
         Ok(Ok(detail)) => report.rebuilt.push(format!("{name} ({detail})")),
         Ok(Err(detail)) => report.still_need_rebuild.push(format!("{name} ({detail})")),
         Err(e) => report.still_need_rebuild.push(format!("{name} ({e})")),
@@ -320,24 +387,20 @@ pub fn resolve_failed_exports_with(
     let mut report = ResolveReport::default();
     for (name, action, allow_unverified) in &chosen {
         match action {
-            CorruptDbAction::Repair => {
-                crate::jobs::check_cancelled()?;
-                crate::jobs::report_progress(&format!("Repairing database: {name}"));
-                match repairer.repair(
-                    &run.inputs.production_root,
-                    name,
-                    password.as_deref(),
-                    *allow_unverified,
-                ) {
-                    Ok(None) => report.repaired.push(name.clone()),
-                    Ok(Some(why)) => report.still_broken.push(format!("{name} ({why})")),
-                    Err(e) => report.still_broken.push(format!("{name} ({e})")),
-                }
-            }
+            CorruptDbAction::Repair => record_repair(
+                &mut report,
+                repairer,
+                &run.inputs.production_root,
+                work_root,
+                name,
+                password.as_deref(),
+                *allow_unverified,
+            )?,
             CorruptDbAction::Rebuild => record_rebuild(
                 &mut report,
                 repairer,
                 &run.inputs.production_root,
+                work_root,
                 name,
                 password.as_deref(),
                 *allow_unverified,
@@ -367,12 +430,13 @@ pub fn resolve_failed_exports_with(
         "failed_exports_resolved",
         "autopilot",
         &format!(
-            "repaired {}, still broken {}, rebuilt {}, still need rebuild {}, excluded {}",
+            "repaired {}, still broken {}, rebuilt {}, still need rebuild {}, excluded {}, safety copies {}",
             report.repaired.len(),
             report.still_broken.len(),
             report.rebuilt.len(),
             report.still_need_rebuild.len(),
-            report.excluded.len()
+            report.excluded.len(),
+            report.safety_copies.len()
         ),
     );
     Ok(report)
@@ -480,30 +544,41 @@ mod tests {
         fn repair(
             &self,
             _: &Path,
+            work: &Path,
             database: &str,
             _: Option<&str>,
             _: bool,
-        ) -> Result<Option<String>> {
+        ) -> Attempt<Option<String>> {
             self.asked.borrow_mut().push(database.to_owned());
-            Ok(self
-                .still_broken
-                .contains(&database)
-                .then(|| "still broken after repair: shop.orders".to_owned()))
+            Attempt {
+                safety_copy: Some(work.join("mariadb-repair-copies").join(database)),
+                result: Ok(self
+                    .still_broken
+                    .contains(&database)
+                    .then(|| "still broken after repair: shop.orders".to_owned())),
+            }
         }
 
         fn rebuild(
             &self,
             _: &Path,
+            work: &Path,
             database: &str,
             _: Option<&str>,
             _: bool,
-        ) -> Result<std::result::Result<String, String>> {
+        ) -> Attempt<std::result::Result<String, String>> {
             self.asked.borrow_mut().push(format!("rebuild {database}"));
-            Ok(if self.still_broken.contains(&database) {
-                Err("rebuilt jos_banner; rebuilding jos_categories failed: table is full".into())
-            } else {
-                Ok("rebuilt jos_categories".into())
-            })
+            Attempt {
+                safety_copy: Some(work.join("mariadb-repair-copies").join(database)),
+                result: Ok(if self.still_broken.contains(&database) {
+                    Err(
+                        "rebuilt jos_banner; rebuilding jos_categories failed: table is full"
+                            .into(),
+                    )
+                } else {
+                    Ok("rebuilt jos_categories".into())
+                }),
+            }
         }
     }
 
@@ -734,6 +809,14 @@ mod tests {
         .unwrap();
         assert_eq!(report.repaired, ["shop"]);
         assert_eq!(*fake.asked.borrow(), ["shop"]);
+        assert_eq!(
+            report.safety_copies,
+            [format!(
+                "shop: {}",
+                f.work.join("mariadb-repair-copies").join("shop").display()
+            )],
+            "the copy's path is in the report"
+        );
         let run = existing_run(&f.work).unwrap();
         assert!(
             run.confirmed_corrupt_exclusions.is_empty(),
@@ -851,7 +934,7 @@ mod tests {
         let legacy = view.items.iter().find(|i| i.name == "legacy").unwrap();
         assert_eq!(legacy.fix, ExportFix::Crashed);
         assert!(legacy.can_repair);
-        assert!(legacy.hint.as_deref().unwrap().contains("normally fixes"));
+        assert!(legacy.hint.as_deref().unwrap().contains("usually fixes"));
         assert_eq!(serde_json::to_value(legacy).unwrap()["fix"], "crashed");
         let toku = view.items.iter().find(|i| i.name == "toku").unwrap();
         assert_eq!(toku.fix, ExportFix::None);
@@ -981,6 +1064,11 @@ mod tests {
         .unwrap();
         assert!(report.rebuilt.is_empty());
         assert!(report.still_need_rebuild[0].contains("table is full"));
+        assert_eq!(
+            report.safety_copies.len(),
+            1,
+            "a rebuild that then failed still names its copy"
+        );
         resolve_failed_exports_with(
             &f2.work,
             vec![entry("joomla15", CorruptDbAction::Exclude)],

@@ -31,6 +31,8 @@ export type ResolveReport = {
   rebuilt?: string[];
   still_need_rebuild?: string[];
   excluded: string[];
+  /** `<database>: <folder>` for each copy of a database's files kept before a repair or rebuild. */
+  safety_copies?: string[];
 };
 
 export type RepairTarget = { status: "verified" | "mismatch" | "unverifiable"; detail: string };
@@ -162,7 +164,7 @@ export function renderFailedExports(host: HTMLElement, view: FailedExportsView, 
         undefined,
         "These tables were created by an older database server, in a format this one won't export. Rebuilding " +
           "rewrites each table in the current format and keeps its data. It changes your live database, so the " +
-          "toolbox checks free disk space first.",
+          "toolbox checks free disk space first. A copy of the database's files is kept in the work folder first.",
       ),
     );
     rebuildable.forEach((item, index) => addGroup(item, index, "rebuild"));
@@ -174,9 +176,11 @@ export function renderFailedExports(host: HTMLElement, view: FailedExportsView, 
       el(
         "p",
         undefined,
-        "These have damaged tables. For each, choose what to do. Repairing changes your live database. It " +
-          "normally fixes tables marked as crashed (MyISAM and Aria), but often can't fix damaged InnoDB tables. " +
-          "Leaving a database out means nothing could restore it: the upgrade still touches its files.",
+        "These have damaged tables. For each, choose what to do. Repairing changes your live database: it " +
+          "rewrites damaged tables from what can be read, and can leave out rows it can't read. A copy of the " +
+          "database's files is kept in the work folder first. It usually fixes tables marked as crashed (MyISAM " +
+          "and Aria), but often can't fix damaged InnoDB tables. Leaving a database out means nothing could " +
+          "restore it: the upgrade still touches its files.",
       ),
     );
     repairable.forEach((item, index) => addGroup(item, index, "repair"));
@@ -377,5 +381,6 @@ export function describeResolve(report: ResolveReport): string {
   if (report.repaired.length) parts.push(`Repaired: ${report.repaired.join(", ")}.`);
   if (report.still_broken.length) parts.push(`Still damaged after the repair: ${report.still_broken.join("; ")}.`);
   if (report.excluded.length) parts.push(`Left out of the backup: ${report.excluded.join(", ")}.`);
+  if (report.safety_copies?.length) parts.push(`Copies of the files from before the change: ${report.safety_copies.join("; ")}.`);
   return parts.join(" ");
 }

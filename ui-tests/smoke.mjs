@@ -1148,6 +1148,9 @@ async function autopilotMock(cmd, args, state) {
         rebuilt: names("rebuild").map((n) => `${n} (rebuilt jos_categories)`),
         still_need_rebuild: [],
         excluded: names("exclude"),
+        safety_copies: [...names("repair"), ...names("rebuild")].map(
+          (n) => `${n}: D:\\xampp-toolbox-work\\mariadb-repair-copies\\${n}-20261126-101500-ab12`,
+        ),
       };
     }
     case "autopilot_carry_plan":
@@ -1533,6 +1536,7 @@ async function testRebuildAndStandingBlocker(browser) {
   check("the rebuild group comes first and names the database", (await page.locator(`${section} legend`).first().textContent()).startsWith("joomla15"));
   check("rebuild is the first, recommended choice", (await page.textContent("label[for=apr-export-rebuild-0-rebuild]")) === "Rebuild the tables (recommended)");
   check("nothing is pre-selected", !(await page.isChecked("#apr-export-rebuild-0-rebuild")) && !(await page.isChecked("#apr-export-rebuild-0-exclude")));
+  check("the rebuild text says a copy of the files is kept first", (await page.textContent(section)).includes("A copy of the database's files is kept in the work folder first."));
   check("the tables found so far are named, with a note there may be more", (await page.textContent(section)).includes("Found so far: jos_categories") && (await page.textContent(section)).includes("may find more"));
   check("damaged databases keep their repair ids", await page.isEnabled("#apr-export-0-repair"));
   check("no Resume hidden without a blocker", await page.isVisible("#ap-resume") && await page.isHidden("#ap-resume-blocker"));
@@ -1595,7 +1599,7 @@ async function testCrashedTablesAndPlainWords(browser) {
         fix: "crashed",
         can_repair: true,
         tables: [],
-        hint: "A table is marked as crashed (MyISAM or Aria), usually after MariaDB was stopped without shutting down cleanly. A repair normally fixes this.",
+        hint: "A table is marked as crashed (MyISAM or Aria), usually after MariaDB was stopped without shutting down cleanly. A repair usually fixes this, but can leave out rows it can't read; the toolbox keeps a copy of the database's files first.",
       },
       {
         name: "toku",
@@ -1613,8 +1617,9 @@ async function testCrashedTablesAndPlainWords(browser) {
   const order = await page.locator(`${section} h4`).allTextContents();
   check("a crashed table is listed under Damaged", JSON.stringify(order) === JSON.stringify(["Damaged", "Fix the cause first"]));
   check("it is offered a repair", await page.isEnabled("#apr-export-0-repair"));
-  check("its group says a repair normally fixes it", (await page.textContent(`${section} fieldset`)).includes("A repair normally fixes this"));
-  check("the Damaged text no longer says repair only rarely helps", (await page.textContent(section)).includes("normally fixes tables marked as crashed"));
+  check("its group says a repair usually fixes it, can leave out rows, and a copy is kept", (await page.textContent(`${section} fieldset`)).includes("A repair usually fixes this, but can leave out rows it can't read"));
+  const damagedText = await page.textContent(section);
+  check("the Damaged text says repair can leave out rows and that a copy is kept first", damagedText.includes("can leave out rows it can't read") && damagedText.includes("A copy of the database's files is kept in the work folder first") && damagedText.includes("usually fixes tables marked as crashed"));
   const listed = await page.textContent(`${section} ul`);
   check("another failure is explained in plain words", listed.includes("toku: A table uses a storage engine this MariaDB doesn't load"));
   check("and its raw error is still available", listed.includes("Unknown storage engine 'TokuDB'"));
@@ -1624,6 +1629,7 @@ async function testCrashedTablesAndPlainWords(browser) {
   await page.waitForTimeout(600);
   const sent = (await mockState(page)).resolveArgs;
   check("the repair is sent", JSON.stringify(sent?.actions) === JSON.stringify([{ name: "legacy", action: "repair" }]));
+  check("the report shows where the copy of the files is", (await page.textContent("#ap-live")).includes("Copies of the files from before the change: legacy: D:\\xampp-toolbox-work\\mariadb-repair-copies\\legacy-20261126-101500-ab12."));
   await page.close();
 }
 
@@ -2025,7 +2031,10 @@ async function testAutoRollbackAndRecovery(browser) {
   await page.close();
 
   page = await openAutopilotPage(browser, { ...readyRun, elevated: true, release: true, upgradeOutcome: "needs_rollback" });
-  await page.check("#ap-auto-rollback", { force: true });
+  // Wait for the section to be shown instead of forcing the click: `force`
+  // skips Playwright's visibility wait, and the `uncheck` after it doesn't.
+  await page.waitForSelector("#ap-auto-rollback", { state: "visible" });
+  await page.check("#ap-auto-rollback");
   await page.uncheck("#ap-auto-rollback");
   await page.check("#ap-reviewed");
   await page.fill("#ap-confirm-path", "D:\\xampp");

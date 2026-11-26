@@ -198,7 +198,15 @@ fn real_corruption_repair_exclusion_and_verified_remaining_backup() {
     assert!(view.items[0].can_repair);
     // Exercise the shared real repair tool against fixture data. Typed-folder
     // elevation enforcement is tested separately; this calls the repairer.
-    let remaining_damage = RealRepairer.repair(&f.root, "broken", None, false).unwrap();
+    let attempt = RealRepairer.repair(&f.root, &f.work, "broken", None, false);
+    assert!(
+        attempt
+            .safety_copy
+            .as_ref()
+            .is_some_and(|dir| dir.join("COPY-INFO.txt").is_file()),
+        "a repair of damaged tables keeps a copy of the files first"
+    );
+    let remaining_damage = attempt.result.unwrap();
     assert!(
         remaining_damage.is_some(),
         "an orphan InnoDB table must not be claimed repaired"

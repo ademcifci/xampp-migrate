@@ -1514,3 +1514,30 @@ fn pages_are_checked_again_after_the_restart_before_reporting_a_regression() {
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(found[0].contains("http://localhost/shop/"), "{found:?}");
 }
+
+#[test]
+fn a_statement_naming_an_accented_table_goes_on_stdin_not_the_command_line() {
+    let root = std::env::temp_dir().join(format!("xampp-sqlstdin-{:016x}", rand::random::<u64>()));
+    std::fs::create_dir_all(root.join("mysql").join("bin")).unwrap();
+    std::fs::write(root.join("mysql/bin/my.ini"), "[mysqld]\nport=3399\n").unwrap();
+    let (command, _guard) = stdin_command(&root, "mysql.exe", None, &["-N", "-B"]).unwrap();
+    let args: Vec<String> = command
+        .get_args()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    assert!(args.contains(&"-N".to_owned()) && args.contains(&UTF8_CLIENT.to_owned()));
+    assert!(
+        !args
+            .iter()
+            .any(|a| a.contains("café") || a.contains("TABLE")),
+        "{args:?}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+
+    // The script itself reaches the client's standard input, bytes intact.
+    let mut echo = std::process::Command::new("findstr");
+    echo.arg("^");
+    let script = "ALTER TABLE `café`.`t``é` DISCARD TABLESPACE;\n";
+    let reply = prepare::run_utf8_stdin(&mut echo, script).unwrap();
+    assert_eq!(reply.trim_end(), script.trim_end());
+}
