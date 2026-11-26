@@ -164,7 +164,9 @@ export function renderFailedExports(host: HTMLElement, view: FailedExportsView, 
         undefined,
         "These tables were created by an older database server, in a format this one won't export. Rebuilding " +
           "rewrites each table in the current format and keeps its data. It changes your live database, so the " +
-          "toolbox checks free disk space first. A copy of the database's files is kept in the work folder first.",
+          "toolbox checks free disk space first. Before the first change, the toolbox copies the database's files to the " +
+          "work folder. That copy can put MyISAM and Aria tables back, but not InnoDB tables (most tables that " +
+          "need a rebuild); rebuilding keeps their data.",
       ),
     );
     rebuildable.forEach((item, index) => addGroup(item, index, "rebuild"));
@@ -178,7 +180,8 @@ export function renderFailedExports(host: HTMLElement, view: FailedExportsView, 
         undefined,
         "These have damaged tables. For each, choose what to do. Repairing changes your live database: it " +
           "rewrites damaged tables from what can be read, and can leave out rows it can't read. A copy of the " +
-          "database's files is kept in the work folder first. It usually fixes tables marked as crashed (MyISAM " +
+          "database's files is kept in the work folder first; MyISAM and Aria tables can be put back from it, " +
+          "InnoDB tables can't. It usually fixes tables marked as crashed (MyISAM " +
           "and Aria), but often can't fix damaged InnoDB tables. Leaving a database out means nothing could " +
           "restore it: the upgrade still touches its files.",
       ),

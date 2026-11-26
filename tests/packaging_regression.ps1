@@ -76,6 +76,21 @@ try {
     if ($message -notlike "*don't agree*Cargo.toml: 0.0.1*") { throw "A missed version bump was not refused: $message" }
     Write-Host 'Version agreement regression passed: a bump that misses a file is refused.'
 
+    # Audit 2026-11-26 pass 37 L2: a released version isn't rebuilt from another commit.
+    $released = Join-Path $fixturePath 'released'
+    New-Item -ItemType Directory -Path $released -Force | Out-Null
+    $oldCommit = 'b925cd0e9f4d0b5fe902fab3bb633fc03281007a'
+    $newCommit = 'af9e3e7000000000000000000000000000000000'
+    Assert-VersionNotReleased $released '2.0.37' $newCommit
+    [System.IO.File]::WriteAllText((Join-Path $released 'release-hashes.json'), "{`"version`":`"2.0.37`",`"commit`":`"$oldCommit`"}")
+    Assert-VersionNotReleased $released '2.0.37' $oldCommit
+    Assert-VersionNotReleased $released '2.0.38' $newCommit
+    $message = ''
+    try { Assert-VersionNotReleased $released '2.0.37' $newCommit } catch { $message = $_.Exception.Message }
+    if ($message -notlike '*2.0.37 was already built from b925cd0; HEAD is af9e3e7*Bump the version first*-RebuildSameVersion*') { throw "A reused version was not refused: $message" }
+    Assert-VersionNotReleased $released '2.0.37' $newCommit -RebuildSameVersion -WarningAction SilentlyContinue
+    Write-Host 'Released-version regression passed: a different commit under a recorded version is refused unless -RebuildSameVersion.'
+
     # The MSI's app may differ from the build only by Tauri's bundle-type marker.
     $built = Join-Path $fixturePath 'built.exe'
     $bundled = Join-Path $fixturePath 'bundled.exe'

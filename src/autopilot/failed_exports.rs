@@ -14,7 +14,8 @@
 //!   the wizard runs, against production. It changes the live database, so it
 //!   needs administrator rights and the XAMPP folder typed, like the upgrade.
 //!   A copy of the database's files is kept in the work folder first, because
-//!   a repair can leave out rows it can't read.
+//!   a repair can leave out rows it can't read. It can put MyISAM and Aria
+//!   tables back, but not InnoDB tables.
 //! * **Exclude** leaves the database out of the backup, recorded as a
 //!   confirmed exclusion. The upgrade still touches its files, and nothing
 //!   could restore it.

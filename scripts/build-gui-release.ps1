@@ -10,7 +10,10 @@ param(
     [switch]$SkipTests,
     # For a local experiment only: a build from uncommitted changes can't be
     # rebuilt from a commit, so it must never be shipped.
-    [switch]$AllowDirty
+    [switch]$AllowDirty,
+    # Rebuild a version release-hashes.json already records for a different
+    # commit. Never for a build that changes source: bump the version instead.
+    [switch]$RebuildSameVersion
 )
 
 $ErrorActionPreference = "Stop"
@@ -25,7 +28,9 @@ $provenance = Get-BuildProvenance $root.Path
 Assert-CleanTree $provenance -AllowDirty:$AllowDirty
 # Before anything is built: a version bump that missed a file would ship a CLI
 # and About view that report the old version (pass 30 L11).
-$null = Assert-VersionsAgree $root.Path
+$buildVersion = Assert-VersionsAgree $root.Path
+# Two different builds must not share one version number.
+Assert-VersionNotReleased $root.Path $buildVersion $provenance.commit -RebuildSameVersion:$RebuildSameVersion
 $target = Join-Path $root "target"
 $env:CARGO_TARGET_DIR = $target
 $hashesFile = Join-Path $root "release-hashes.json"

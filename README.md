@@ -56,6 +56,7 @@ Building the GUI, CLI and installer via different commands, or with different `C
 4. Do **not** pass `-SkipTests` for a build you intend to ship.
 5. Do **not** run `npm run tauri:build` on its own and then copy the MSI from a different `target\` than the portable exe — `build-gui-release.ps1` builds all four artifacts (desktop exe, MSI, CLI exe, Inno setup exe) from one `target\` in one pass; nothing else should.
 6. If `check.ps1` fails on Playwright, run `npx playwright install chromium`, then rerun the script.
+7. The script refuses to build a version that `release-hashes.json` already records for a different commit: bump the version first. The `-RebuildSameVersion` switch rebuilds the same version on purpose (for example the same commit, to rule out a stale build); never pass it for a build that changes source. `scripts\release-status.ps1` is a read-only check of whether `release\` is CURRENT or STALE against HEAD.
 
 Before shipping, verify:
 

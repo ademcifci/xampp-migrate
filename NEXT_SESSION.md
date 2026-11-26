@@ -9,6 +9,37 @@
 - `scripts/check.ps1` and `.github/workflows/ci.yml` now run
   `cargo fmt --all -- --check`, so the release build refuses unformatted code.
 
+## 2.0.38: source ready, not built
+
+The 2.0.37 files in `release\` predate the pass 36 and pass 37 fixes. Do not
+VM-qualify or publish them. HEAD carries both sets of fixes, and the version is
+bumped to 2.0.38 in all eight places (`package.json`, both `package-lock.json`
+entries, `src-tauri/tauri.conf.json`, `Cargo.toml`, `src-tauri/Cargo.toml`, and
+`xampp-toolbox` and `xampp-toolbox-gui` in `Cargo.lock`).
+
+Pass 37 fixes (see `docs/PRODUCTION-READINESS-AUDIT-2026-11-26-pass37.md`):
+
+- M1: the safety copy now restores per table. MyISAM/Aria files stay in the
+  copy's root and `COPY-INFO.txt` lists them; InnoDB files go in
+  `innodb-do-not-restore\` and are never copied back; reports say when a copy
+  can't put anything back.
+- L1: the `mysql.exe` holding the read lock is tied to the app, so a crash
+  can't leave the server's writes blocked.
+- L2: `scripts\build-gui-release.ps1` refuses to rebuild a version already
+  recorded for a different commit unless `-RebuildSameVersion` is passed.
+
+Next steps:
+
+1. Commit.
+2. Run `scripts\build-gui-release.ps1`, then verify per CLAUDE.md.
+3. VM-qualify 2.0.38, MSI first. That includes the 2.0.37 VM check and pass
+   36's "still to qualify" items.
+
+`scripts\release-status.ps1` (read-only) says whether `release\` is CURRENT or
+STALE against HEAD. Run it before qualifying anything.
+
+Source changed since the last build: yes (2.0.37 was built from `b925cd0`).
+
 ## 2.0.37 built and verified
 
 Source commit: `b925cd0e9f4d0b5fe902fab3bb633fc03281007a` (clean, branch
@@ -61,8 +92,8 @@ VM check for 2.0.37: kill `mysqld` while a MyISAM table is being written, then
 export. The database should show under **Damaged** with "A repair normally
 fixes this", and a repair should clear it. The 2.0.36 checks below still apply.
 
-Still open before publishing: the VM qualification in
-[PRODUCTION-LAUNCH-GATE.md](docs/PRODUCTION-LAUNCH-GATE.md), MSI first.
+2.0.37 is superseded by 2.0.38 and is not to be published: its binaries predate the
+pass 36 and pass 37 fixes.
 
 ## 2.0.36 built and verified (history; superseded by 2.0.37)
 

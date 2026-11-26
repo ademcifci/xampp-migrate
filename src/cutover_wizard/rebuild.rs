@@ -887,7 +887,13 @@ work_db.café.x\tcheck\tstatus\tOK\n";
         let mut compared = 0;
         for entry in std::fs::read_dir(&source).unwrap() {
             let entry = entry.unwrap();
-            let copied = copy.join(entry.file_name());
+            // InnoDB tables' files are kept apart; the rest are in the root.
+            let name = entry.file_name();
+            let copied = if copy.join(&name).exists() {
+                copy.join(&name)
+            } else {
+                copy.join("innodb-do-not-restore").join(&name)
+            };
             assert_eq!(
                 std::fs::metadata(&copied).unwrap().len(),
                 entry.metadata().unwrap().len(),

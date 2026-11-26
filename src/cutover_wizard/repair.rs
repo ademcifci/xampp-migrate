@@ -171,7 +171,8 @@ pub fn export_hint(error: &str) -> Option<&'static str> {
         ExportFix::Crashed => {
             "A table is marked as crashed (MyISAM or Aria), usually after MariaDB was stopped \
              without shutting down cleanly. A repair usually fixes this, but can leave out rows \
-             it can't read; the toolbox keeps a copy of the database's files first."
+             it can't read; the toolbox copies the database's files first (MyISAM and Aria tables \
+             can be put back from that copy)."
         }
         ExportFix::Repair if is_crashed_after_failed_repair(error) => {
             "A table is marked as crashed and an automatic repair already failed on it, so \
@@ -828,7 +829,12 @@ pub(crate) fn run_handle_corrupt_databases_step(
                     entry.allow_unverified_server,
                 );
                 if let Some(copy) = &attempt.safety_copy {
-                    copies.push(format!("{}: {}", entry.name, copy.display()));
+                    copies.push(format!(
+                        "{}: {}{}",
+                        entry.name,
+                        copy.display(),
+                        super::safety_copy::no_restore_note(copy)
+                    ));
                 }
                 match attempt.result {
                     Ok(outcome) if outcome.repaired => repaired.push(entry.name.clone()),
@@ -848,7 +854,12 @@ pub(crate) fn run_handle_corrupt_databases_step(
                     entry.allow_unverified_server,
                 );
                 if let Some(copy) = &attempt.safety_copy {
-                    copies.push(format!("{}: {}", entry.name, copy.display()));
+                    copies.push(format!(
+                        "{}: {}{}",
+                        entry.name,
+                        copy.display(),
+                        super::safety_copy::no_restore_note(copy)
+                    ));
                 }
                 match attempt.result {
                     Ok(outcome) if outcome.done() => {

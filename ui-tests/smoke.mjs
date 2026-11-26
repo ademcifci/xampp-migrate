@@ -1536,7 +1536,7 @@ async function testRebuildAndStandingBlocker(browser) {
   check("the rebuild group comes first and names the database", (await page.locator(`${section} legend`).first().textContent()).startsWith("joomla15"));
   check("rebuild is the first, recommended choice", (await page.textContent("label[for=apr-export-rebuild-0-rebuild]")) === "Rebuild the tables (recommended)");
   check("nothing is pre-selected", !(await page.isChecked("#apr-export-rebuild-0-rebuild")) && !(await page.isChecked("#apr-export-rebuild-0-exclude")));
-  check("the rebuild text says a copy of the files is kept first", (await page.textContent(section)).includes("A copy of the database's files is kept in the work folder first."));
+  check("the rebuild text says a copy of the files is kept first", (await page.textContent(section)).includes("That copy can put MyISAM and Aria tables back, but not InnoDB tables"));
   check("the tables found so far are named, with a note there may be more", (await page.textContent(section)).includes("Found so far: jos_categories") && (await page.textContent(section)).includes("may find more"));
   check("damaged databases keep their repair ids", await page.isEnabled("#apr-export-0-repair"));
   check("no Resume hidden without a blocker", await page.isVisible("#ap-resume") && await page.isHidden("#ap-resume-blocker"));
@@ -1619,7 +1619,7 @@ async function testCrashedTablesAndPlainWords(browser) {
   check("it is offered a repair", await page.isEnabled("#apr-export-0-repair"));
   check("its group says a repair usually fixes it, can leave out rows, and a copy is kept", (await page.textContent(`${section} fieldset`)).includes("A repair usually fixes this, but can leave out rows it can't read"));
   const damagedText = await page.textContent(section);
-  check("the Damaged text says repair can leave out rows and that a copy is kept first", damagedText.includes("can leave out rows it can't read") && damagedText.includes("A copy of the database's files is kept in the work folder first") && damagedText.includes("usually fixes tables marked as crashed"));
+  check("the Damaged text says repair can leave out rows and that a copy is kept first", damagedText.includes("can leave out rows it can't read") && damagedText.includes("A copy of the database's files is kept in the work folder first; MyISAM and Aria tables can be put back from it, InnoDB tables can't") && damagedText.includes("usually fixes tables marked as crashed"));
   const listed = await page.textContent(`${section} ul`);
   check("another failure is explained in plain words", listed.includes("toku: A table uses a storage engine this MariaDB doesn't load"));
   check("and its raw error is still available", listed.includes("Unknown storage engine 'TokuDB'"));

@@ -119,3 +119,22 @@ function Find-MsiFile([string]$Folder, [string]$Name, [string]$Msi) {
     }
     $found[0].FullName
 }
+
+# release-hashes.json records the version and commit of the last build. A build
+# of a different commit under that same version would give two different sets of
+# installers one version number (diagnostics, About, --version and any shared
+# hash couldn't tell them apart, and the MSI installs over the first without
+# complaint), so refuse it unless -RebuildSameVersion says it's on purpose
+# (CLAUDE.md: rebuilding the same commit to rule out a stale build).
+function Assert-VersionNotReleased([string]$Root, [string]$Version, [string]$Commit, [switch]$RebuildSameVersion) {
+    $file = Join-Path $Root 'release-hashes.json'
+    if (-not (Test-Path -LiteralPath $file)) { return }
+    $recorded = Get-Content -LiteralPath $file -Raw | ConvertFrom-Json
+    if ([string]$recorded.version -ne $Version -or [string]$recorded.commit -eq $Commit) { return }
+    $short = { param($c) ([string]$c).Substring(0, [Math]::Min(7, ([string]$c).Length)) }
+    $message = "$Version was already built from $(& $short $recorded.commit); HEAD is $(& $short $Commit)."
+    if (-not $RebuildSameVersion) {
+        throw "$message Bump the version first (see NEXT_SESSION.md for the eight places), or pass -RebuildSameVersion to rebuild the same version on purpose."
+    }
+    Write-Warning "$message Rebuilding the same version on purpose (-RebuildSameVersion)."
+}

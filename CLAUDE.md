@@ -18,6 +18,10 @@ for the incident.
    MSI from a different `target\` than the portable exe.
 6. If `check.ps1` fails on Playwright, run `npx playwright install chromium`,
    then rerun the script.
+7. The script refuses to reuse a version `release-hashes.json` already records
+   for a different commit; bump the version instead. Never pass
+   `-RebuildSameVersion` for a build that changes source. `scripts\release-status.ps1`
+   (read-only) says whether `release\` is CURRENT or STALE against HEAD.
 
 Before reporting a release build done, verify and report:
 
