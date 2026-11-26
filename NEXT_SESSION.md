@@ -9,15 +9,11 @@
 - `scripts/check.ps1` and `.github/workflows/ci.yml` now run
   `cargo fmt --all -- --check`, so the release build refuses unformatted code.
 
-## 2.0.38: source ready, not built
+## 2.0.38 built and verified
 
-The 2.0.37 files in `release\` predate the pass 36 and pass 37 fixes. Do not
-VM-qualify or publish them. HEAD carries both sets of fixes, and the version is
-bumped to 2.0.38 in all eight places (`package.json`, both `package-lock.json`
-entries, `src-tauri/tauri.conf.json`, `Cargo.toml`, `src-tauri/Cargo.toml`, and
-`xampp-toolbox` and `xampp-toolbox-gui` in `Cargo.lock`).
-
-Pass 37 fixes (see `docs/PRODUCTION-READINESS-AUDIT-2026-11-26-pass37.md`):
+Source commit: `1cf8376f5d4ab13328442d286b679f1a5ba689a3` (clean, branch
+`audit/pass-30`). It carries the pass 36 and pass 37 fixes. Pass 37 (see
+`docs/PRODUCTION-READINESS-AUDIT-2026-11-26-pass37.md`):
 
 - M1: the safety copy now restores per table. MyISAM/Aria files stay in the
   copy's root and `COPY-INFO.txt` lists them; InnoDB files go in
@@ -28,17 +24,35 @@ Pass 37 fixes (see `docs/PRODUCTION-READINESS-AUDIT-2026-11-26-pass37.md`):
 - L2: `scripts\build-gui-release.ps1` refuses to rebuild a version already
   recorded for a different commit unless `-RebuildSameVersion` is passed.
 
-Next steps:
+Built with `scripts\build-gui-release.ps1`, without `-SkipTests` or
+`-AllowDirty`, using the repo's `target` directory, from `D:\`, first attempt.
+`release-hashes.json` records version 2.0.38, commit `1cf8376`, `dirty: false`
+and `msi_payload_matches_exe: true`. All five hashes were recomputed and match.
+The portable GUI and CLI match `target/release` byte for byte, and the CLI
+reports `xampp-toolbox 2.0.38`. The 2.0.37 files moved to
+`release archive/superseded-2.0.38-20261126-195501/`. Build log:
+`.local-work/release-2.0.38/build.log`. Nothing was pushed, published or
+installed.
 
-1. Commit.
-2. Run `scripts\build-gui-release.ps1`, then verify per CLAUDE.md.
-3. VM-qualify 2.0.38, MSI first. That includes the 2.0.37 VM check and pass
-   36's "still to qualify" items.
+| Artifact | SHA-256 |
+| --- | --- |
+| `xampp-toolbox-gui-2.0.38.exe` | `212027805482F4E26C9C56380440ADE657D26363AF306DAA6126A625C304EF6C` |
+| `XAMPP Toolbox_2.0.38_x64_en-US.msi` | `B7D74B52D575A7F5C9DBEE7FF1372FD9A10C45568E3833585ED1FE932F36612A` |
+| `xampp-toolbox-2.0.38.exe` | `7ED61AA74FA0C3B6DC63154393C28EAFC3F61A6D424EE8389358A18C380B03F6` |
+| `XAMPP-Toolbox-2.0.38-x64-setup.exe` | `480D48E85180F443ECA7286AD31C2C531FF6DD797BAC13FF2930B8AD39B5B7EF` |
+| `THIRD-PARTY-NOTICES.txt` | `1D1215A7D47CAE98AE31B1A2453D58D95F6787D0BD63C98344C6090FD86F3B1C` |
+
+Gate: clippy clean; 1,114 library tests passed, 0 failed, 17 ignored; all UI
+smoke checks passed; packaging regressions passed (including the new
+released-version check); npm audit 0 vulnerabilities; cargo audit passed.
+
+Next: VM-qualify 2.0.38, MSI first. That includes the 2.0.37 VM check below,
+pass 36's "still to qualify" items, and pass 37's: repair a mixed
+MyISAM/InnoDB database on XAMPP's MariaDB 10.4, check the copy's layout and
+`COPY-INFO.txt`, and put a MyISAM table back by following it.
 
 `scripts\release-status.ps1` (read-only) says whether `release\` is CURRENT or
 STALE against HEAD. Run it before qualifying anything.
-
-Source changed since the last build: yes (2.0.37 was built from `b925cd0`).
 
 ## 2.0.37 built and verified
 
