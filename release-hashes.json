@@ -1,34 +1,34 @@
 {
-    "version":  "2.0.36",
-    "commit":  "86da2b336cc4934f68b65f3ed5d76e52a6fca897",
+    "version":  "2.0.37",
+    "commit":  "b925cd0e9f4d0b5fe902fab3bb633fc03281007a",
     "dirty":  false,
     "msi_payload_matches_exe":  true,
-    "setup_embeds_msi_sha256":  "2583934015EC6CAAC3FAFEB585DB1AAF4B07E36FD1144045D8F9362C0E157AC8",
-    "generated_utc":  "2026-11-22T02:24:41.5202488Z",
+    "setup_embeds_msi_sha256":  "A39F6FCEE136B27FF9B64926EB8C18F7B395020CE8918356E86607180BF45C8C",
+    "generated_utc":  "2026-11-26T06:54:42.7756388Z",
     "artifacts":  [
                       {
-                          "name":  "xampp-toolbox-gui-2.0.36.exe",
-                          "sha256":  "4029538BC248849425D034F56138EB7BB679C0834F0519FDE6B3A1854FEC560B",
-                          "size_bytes":  20048384
+                          "name":  "xampp-toolbox-gui-2.0.37.exe",
+                          "sha256":  "E83DDB37116B0A38C9674627DB935E76725EC2435561950364AD41483D741B0B",
+                          "size_bytes":  20042752
                       },
                       {
-                          "name":  "XAMPP Toolbox_2.0.36_x64_en-US.msi",
-                          "sha256":  "2583934015EC6CAAC3FAFEB585DB1AAF4B07E36FD1144045D8F9362C0E157AC8",
-                          "size_bytes":  7655424
+                          "name":  "XAMPP Toolbox_2.0.37_x64_en-US.msi",
+                          "sha256":  "A39F6FCEE136B27FF9B64926EB8C18F7B395020CE8918356E86607180BF45C8C",
+                          "size_bytes":  7659520
                       },
                       {
-                          "name":  "xampp-toolbox-2.0.36.exe",
-                          "sha256":  "AB561977B3FE2E1D39CC5607BA662295F55BE2B08ECCFC32D29C99456A6A0F81",
-                          "size_bytes":  10242560
+                          "name":  "xampp-toolbox-2.0.37.exe",
+                          "sha256":  "24B2E9E55259284B23F8EEDD8EB1AA9CCD1E958B292BDF2433E92F96FB5721F1",
+                          "size_bytes":  10242048
                       },
                       {
-                          "name":  "XAMPP-Toolbox-2.0.36-x64-setup.exe",
-                          "sha256":  "E6AE2033F0E6F3CBEB9AE464D3DCC3F06101DEA927161EDE98D7BD2A31BE03F9",
-                          "size_bytes":  9484109
+                          "name":  "XAMPP-Toolbox-2.0.37-x64-setup.exe",
+                          "sha256":  "73BF2D2CDFF6BFF9C8011C8071AC4E44329A21A36AAD12B7F629DCF88EEF0FD5",
+                          "size_bytes":  9489117
                       },
                       {
                           "name":  "THIRD-PARTY-NOTICES.txt",
-                          "sha256":  "B6901CE27A328E93EC65928C108EF56E05E7EFDCE050392A31CB0B412CBE2648",
+                          "sha256":  "1D1215A7D47CAE98AE31B1A2453D58D95F6787D0BD63C98344C6090FD86F3B1C",
                           "size_bytes":  769436
                       }
                   ]

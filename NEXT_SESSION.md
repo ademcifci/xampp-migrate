@@ -9,31 +9,62 @@
 - `scripts/check.ps1` and `.github/workflows/ci.yml` now run
   `cargo fmt --all -- --check`, so the release build refuses unformatted code.
 
-Expect every release hash to change in the next version. Panic messages carry
-line numbers, and reformatting moves them.
+## 2.0.37 built and verified
 
-## After 2.0.36: crashed tables and plain-words export errors (source only, not built)
+Source commit: `b925cd0e9f4d0b5fe902fab3bb633fc03281007a` (clean, branch
+`audit/pass-30`). It ships the source-only work committed after 2.0.36:
 
-Committed after the 2.0.36 build, so they aren't in its binaries:
-
-- MyISAM/Aria tables marked as crashed now get a repair. These are errors
-  1194 and 1034, and engine errors 126/127/134/145 inside 1030; their kind is
-  `fix: crashed`.
-- Error 1195 (a repair already failed) is offered a repair too, with cautious
+- MyISAM/Aria tables marked as crashed get a repair (errors 1194 and 1034,
+  and engine errors 126/127/134/145 inside 1030; kind `fix: crashed`).
+- Error 1195 (a repair already failed) is offered a repair, with cautious
   wording.
 - Errors 1286, 2013 and 1615 are explained in plain words, with no action.
 
-`scripts\check.ps1` passed: 1,088 library tests, 0 failed, 17 ignored. All UI
-smoke checks passed from `D:\`.
+Two dependency advisories appeared after 2.0.36 and failed `cargo audit`, so
+`b925cd0` updates them (Cargo.lock only):
 
-**Next:** bump to 2.0.37 (eight places), then build with
-`scripts\build-gui-release.ps1`.
+- `url` 2.5.8 to 2.5.9 for RUSTSEC-2026-0592 (stack overflow in
+  `Url::origin()` on nested `blob:` URLs); `form_urlencoded` 1.2.3 comes with it.
+- `cookie` 0.18.2 to 0.18.3 for RUSTSEC-2026-0594 (private-cookie nonces can
+  repeat after a fork).
 
-VM check: kill `mysqld` while a MyISAM table is being written, then export. The
-database should show under **Damaged** with "A repair normally fixes this", and
-a repair should clear it.
+Built with `scripts/build-gui-release.ps1`, without `-SkipTests` or
+`-AllowDirty`, using the repo's `target` directory, from `D:\`.
+`release-hashes.json` records version 2.0.37, commit `b925cd0`,
+`dirty: false` and `msi_payload_matches_exe: true`. All five hashes were
+recomputed and match. The portable GUI and CLI match `target/release` byte for
+byte, and the CLI reports `xampp-toolbox 2.0.37`. The 2.0.36 files moved to
+`release archive/superseded-2.0.37-20261126-175442/`. Build log:
+`.local-work/release-2.0.37/build.log`; the two failed attempts are beside it.
+Nothing was pushed, published or installed.
 
-## 2.0.36 built and verified
+| Artifact | SHA-256 |
+| --- | --- |
+| `xampp-toolbox-gui-2.0.37.exe` | `E83DDB37116B0A38C9674627DB935E76725EC2435561950364AD41483D741B0B` |
+| `XAMPP Toolbox_2.0.37_x64_en-US.msi` | `A39F6FCEE136B27FF9B64926EB8C18F7B395020CE8918356E86607180BF45C8C` |
+| `xampp-toolbox-2.0.37.exe` | `24B2E9E55259284B23F8EEDD8EB1AA9CCD1E958B292BDF2433E92F96FB5721F1` |
+| `XAMPP-Toolbox-2.0.37-x64-setup.exe` | `73BF2D2CDFF6BFF9C8011C8071AC4E44329A21A36AAD12B7F629DCF88EEF0FD5` |
+| `THIRD-PARTY-NOTICES.txt` | `1D1215A7D47CAE98AE31B1A2453D58D95F6787D0BD63C98344C6090FD86F3B1C` |
+
+Gate: clippy clean; 1,088 library tests passed, 0 failed, 17 ignored; all UI
+smoke checks passed; packaging regressions passed; npm audit 0
+vulnerabilities; cargo audit the same 7 allowed warnings.
+
+**Flaky UI smoke test (open):** the second build attempt failed in
+`testAutoRollbackAndRecovery` (`ui-tests/smoke.mjs:2029`): clicking
+`#ap-auto-rollback` timed out with "element is not visible". `npm run test:ui`
+alone passed straight after, and so did the third build. Find why the
+checkbox is sometimes hidden at that point, and wait for the right state
+instead of clicking early. Log: `.local-work/release-2.0.37/build-attempt2-ui-timeout.log`.
+
+VM check for 2.0.37: kill `mysqld` while a MyISAM table is being written, then
+export. The database should show under **Damaged** with "A repair normally
+fixes this", and a repair should clear it. The 2.0.36 checks below still apply.
+
+Still open before publishing: the VM qualification in
+[PRODUCTION-LAUNCH-GATE.md](docs/PRODUCTION-LAUNCH-GATE.md), MSI first.
+
+## 2.0.36 built and verified (history; superseded by 2.0.37)
 
 Source commit: `86da2b336cc4934f68b65f3ed5d76e52a6fca897` (clean, branch
 `audit/pass-30`). It implements
