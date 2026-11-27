@@ -468,4 +468,4 @@ Each later version gets its own audit pass and VM qualification before release, 
 | O4 | Version numbers for Parts B and C? | **Separate releases:** Part B is 3.1, C1 3.2, C2 3.3 and C3 3.4, each with its own audit and VM qualification. |
 | O5 | Opt-in notices for new PHP and MariaDB patch releases on the Servers screen? | **Decide with Part B.** If built, they are opt-in and off by default, because they make network calls. |
 | O6 | Carry Mailpit's messages through a full upgrade? (2026-11-28) | **Ask each time:** a checkbox on the review page, off by default. |
-| O7 | After a full upgrade, re-grant Local Service access to Mailpit's folders, or tell the user to turn Start with Windows off and on? (2026-11-28) | **Re-grant automatically**, journalled with the promote; a failure is only a warning. |
+| O7 | After a full upgrade, re-grant Local Service access to Mailpit's folders, or tell the user to turn Start with Windows off and on? (2026-11-28) | **Re-grant automatically** in the promote step (safe to repeat); a failure is only a warning. |
