@@ -1,6 +1,6 @@
 # Production readiness audit: pass 40
 
-> **STATUS: FIXED IN SOURCE** (2026-11-27). M1 was fixed the same day and the version bumped to 2.0.41. Nothing is committed or built yet. See [Remediation](#remediation).
+> **STATUS: FIXED AND BUILT** (2026-11-27). M1 was fixed the same day, committed as `3d71d62` and built as 2.0.41. See [Remediation](#remediation).
 
 - **Date:** 2026-11-27
 - **Application:** XAMPP Toolbox **2.0.40**, source HEAD `c6943bb` on `audit/pass-30`. It differs from the build commit `3cdae93` only in `NEXT_SESSION.md`. The working tree was clean.
