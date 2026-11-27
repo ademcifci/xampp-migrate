@@ -654,17 +654,7 @@ fn copy_xampp_files(
         // A copy of the database taken while Mailpit writes it may be
         // incomplete.
         let exe = crate::mailpit_update::layout::exe(xampp_root);
-        let running = crate::module_process::ProcessControl::find(
-            &crate::module_process::LiveProcesses,
-            &exe,
-        )
-        .map(|f| !f.is_empty())
-        .unwrap_or(false);
-        if running {
-            return Err(std::io::Error::other(
-                "Mailpit is running, so a copy of its messages could be incomplete. Stop Mailpit first (Update other components, Stop), or leave its messages out of the backup",
-            ));
-        }
+        refuse_if_mailpit_runs(&crate::module_process::LiveProcesses, &exe)?;
     }
     let copy = robocopy_backup_files(
         xampp_root,
@@ -693,6 +683,22 @@ fn copy_xampp_files(
         files_failed: copy.files_failed,
         htdocs_links,
     })
+}
+
+/// Refuses when Mailpit runs, and when that can't be checked (fail closed).
+fn refuse_if_mailpit_runs(
+    procs: &dyn crate::module_process::ProcessControl,
+    exe: &Path,
+) -> std::io::Result<()> {
+    match procs.find(exe) {
+        Ok(found) if found.is_empty() => Ok(()),
+        Ok(_) => Err(std::io::Error::other(
+            "Mailpit is running, so a copy of its messages could be incomplete. Stop Mailpit first (Update other components, Stop), or leave its messages out of the backup",
+        )),
+        Err(_) => Err(std::io::Error::other(
+            "I couldn't check whether Mailpit is running, so its messages were not copied. Try again, or leave its messages out of the backup",
+        )),
+    }
 }
 
 /// A MariaDB data folder inside the install other than `mysql\data`: the
@@ -914,6 +920,32 @@ pub(crate) const EMPTY_MANIFEST_FOR_TESTS: &str = r#"{"schema_version":2,"create
 
 #[cfg(test)]
 mod tests {
+    struct BrokenProcesses;
+    impl crate::module_process::ProcessControl for BrokenProcesses {
+        fn start_detached(
+            &self,
+            _: &Path,
+            _: &[String],
+            _: &Path,
+        ) -> crate::Result<crate::module_process::Started> {
+            unreachable!()
+        }
+        fn find(&self, _: &Path) -> crate::Result<Vec<crate::module_process::Running>> {
+            Err(crate::error::MigrateError::Other("no listing".into()))
+        }
+        fn stop(&self, _: &Path) -> crate::Result<crate::module_process::StopOutcome> {
+            unreachable!()
+        }
+    }
+
+    #[test]
+    fn mailpit_messages_are_refused_when_the_running_check_fails() {
+        let err = refuse_if_mailpit_runs(&BrokenProcesses, Path::new("mailpit.exe"))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("couldn't check"), "{err}");
+    }
+
     use super::*;
 
     /// A full-install backup's manifest (every database and the file copy).

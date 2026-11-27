@@ -109,6 +109,19 @@ pub fn previous_dir(root: &Path, from: &str) -> PathBuf {
     root.join(format!("{}{from}", layout::PREVIOUS_PREFIX))
 }
 
+/// The newest pinned release that is strictly newer than the installed
+/// Mailpit, or None. Reads only the installed `mailpit.json` and the pins.
+pub fn available_update(root: &Path, work: &Path) -> Option<MailpitRelease> {
+    let json = layout::load_json(root).ok().flatten()?;
+    let installed = ComponentVersion::parse_release(&layout::normalize_version(&json.version))?;
+    release::load_pinned(work)
+        .into_iter()
+        .filter_map(|r| ComponentVersion::parse_release(&r.version).map(|v| (v, r)))
+        .filter(|(v, _)| *v > installed)
+        .max_by_key(|(v, _)| *v)
+        .map(|(_, r)| r)
+}
+
 pub fn run_update(opts: UpdateOptions) -> Result<UpdateReport> {
     update_with(&LiveEnv::new(opts.work_root), &LiveNet, &opts)
 }
@@ -201,7 +214,13 @@ fn gather(
     let same = layout::normalize_version(&json.version) == release.version;
     let newer = match (from, to) {
         (Some(f), Some(t)) => t > f,
-        _ => !same,
+        _ if same && opts.allow_same_version => false,
+        _ => {
+            return Err(MigrateError::GateBlocked(format!(
+                "I can't tell whether Mailpit {} is newer than {}. Nothing was changed.",
+                json.version, release.version
+            )))
+        }
     };
     if !newer && !(same && opts.allow_same_version) {
         return Err(MigrateError::GateBlocked(format!(
@@ -655,6 +674,9 @@ fn put_old_back(
     if j.data_backed_up && backup.is_dir() {
         let result = (|| -> Result<()> {
             std::fs::create_dir_all(dir.join("data"))?;
+            // The new version's database files must not sit beside the old
+            // database (SQLite would replay a newer `-wal` onto it).
+            set_aside_database_files(root, &dir.join("data"), report)?;
             for entry in std::fs::read_dir(&backup)? {
                 let entry = entry?;
                 crate::component_swap::copy_with_retry(
@@ -675,6 +697,46 @@ fn put_old_back(
                 .push(format!("The database copy couldn't be put back: {e}")),
         }
     }
+}
+
+/// Moves every `mailpit.db*` file (the database, `-wal`, `-shm`, `-journal`)
+/// out of `data` into a folder that is kept: `data.after-update` inside the
+/// folder rollback set aside, or a fresh `mailpit-failed-<time>-data` when
+/// there is none. Nothing is deleted.
+fn set_aside_database_files(root: &Path, data: &Path, report: &mut RollbackReport) -> Result<()> {
+    let mut strays: Vec<PathBuf> = Vec::new();
+    for entry in std::fs::read_dir(data)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        if name.starts_with("mailpit.db") && entry.file_type()?.is_file() {
+            strays.push(entry.path());
+        }
+    }
+    if strays.is_empty() {
+        return Ok(());
+    }
+    let aside = match report.failed_dirs.first().filter(|d| d.is_dir()) {
+        Some(failed) => failed.join("data.after-update"),
+        None => super::unused_name(root, layout::FAILED_PREFIX, "-data"),
+    };
+    crate::component_swap::create_dir_all_with_retry(&aside, FILE_TIMEOUT)?;
+    for path in strays {
+        let to = aside.join(path.file_name().unwrap_or_default());
+        match crate::component_swap::rename_with_retry(&path, &to, RENAME_TIMEOUT) {
+            Ok(()) => report.restored.push(format!(
+                "{} was written by the new version, so it was moved to {} (nothing was deleted).",
+                path.display(),
+                to.display()
+            )),
+            Err(e) => {
+                report
+                    .problems
+                    .push(format!("{} couldn't be moved aside: {e}", path.display()));
+                return Err(e);
+            }
+        }
+    }
+    Ok(())
 }
 
 // ---- finalize ----------------------------------------------------------------------

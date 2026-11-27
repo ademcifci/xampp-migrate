@@ -382,6 +382,65 @@ fn a_rollback_puts_the_old_database_back_as_it_was_even_if_the_new_version_chang
     );
 }
 
+#[test]
+fn a_rollback_moves_the_new_versions_wal_aside_and_keeps_only_the_old_database_files() {
+    let f = Fixture::new(false, false);
+    std::fs::write(
+        layout::db_path(&f.root).with_extension("db-shm"),
+        b"old shm",
+    )
+    .unwrap();
+    done(&f.update().unwrap());
+    let data = layout::dir(&f.root).join("data");
+    std::fs::write(data.join("mailpit.db"), b"migrated by 1.35.0").unwrap();
+    std::fs::write(data.join("mailpit.db-wal"), b"new wal").unwrap();
+    let mut j = journal::load_journal(&f.work).unwrap().unwrap();
+    j.step = Step::Moved;
+    let r = update::rollback_with(&f.env, &mut j, &f.work).unwrap();
+    assert!(r.problems.is_empty(), "{:?}", r.problems);
+    let mut names: Vec<String> = std::fs::read_dir(layout::dir(&f.root).join("data"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    assert_eq!(names, vec!["mailpit.db", "mailpit.db-shm"]);
+    assert_eq!(std::fs::read(layout::db_path(&f.root)).unwrap(), OLD_DB);
+    assert_eq!(
+        std::fs::read(data.join("mailpit.db-shm")).unwrap(),
+        b"old shm"
+    );
+    let failed = r.failed_dirs.first().expect("a failed folder");
+    assert_eq!(
+        std::fs::read(failed.join("data.after-update").join("mailpit.db-wal")).unwrap(),
+        b"new wal"
+    );
+}
+
+#[test]
+fn a_version_that_cant_be_compared_is_refused() {
+    let f = Fixture::new(false, false);
+    let mut json = layout::load_json(&f.root).unwrap().unwrap();
+    json.version = "nightly".into();
+    std::fs::write(
+        layout::json_path(&f.root),
+        serde_json::to_vec_pretty(&json).unwrap(),
+    )
+    .unwrap();
+    assert_refused(&f, "can't tell whether");
+}
+
+#[test]
+fn available_update_is_the_newest_pinned_version_newer_than_the_installed_one() {
+    let f = Fixture::new(false, false);
+    let got = update::available_update(&f.root, &f.work).unwrap();
+    assert_eq!(got.version, "1.35.0");
+    // Up to date after the update.
+    done(&f.update().unwrap());
+    assert!(update::available_update(&f.root, &f.work).is_none());
+    // Nothing installed.
+    assert!(update::available_update(&f.base.join("nowhere"), &f.work).is_none());
+}
+
 // ---- crash and recover ------------------------------------------------------------------
 
 #[test]

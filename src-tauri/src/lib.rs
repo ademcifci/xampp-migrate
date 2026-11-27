@@ -5,6 +5,7 @@ mod elevated_launch;
 mod extra_components_commands;
 mod filezilla_commands;
 mod https_commands;
+mod mailpit_commands;
 mod mariadb_update_commands;
 mod php_update_commands;
 mod phpmyadmin_update_commands;
@@ -195,6 +196,17 @@ pub fn run() {
             filezilla_commands::filezilla_guide,
             filezilla_commands::filezilla_save_copy,
             filezilla_commands::filezilla_verify,
+            mailpit_commands::mailpit_status,
+            mailpit_commands::mailpit_pin_newest,
+            mailpit_commands::mailpit_setup,
+            mailpit_commands::mailpit_start,
+            mailpit_commands::mailpit_stop,
+            mailpit_commands::mailpit_task,
+            mailpit_commands::mailpit_update,
+            mailpit_commands::mailpit_finalize,
+            mailpit_commands::mailpit_switch_back,
+            mailpit_commands::mailpit_remove,
+            mailpit_commands::mailpit_recover,
             tomcat_update_commands::tomcat_check,
             tomcat_update_commands::tomcat_list_versions,
             tomcat_update_commands::tomcat_download,

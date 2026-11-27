@@ -189,7 +189,7 @@ xampp-toolbox stage --work-root $work --archive-path 'D:\Downloads\xampp-windows
 | `detect` | JSON install snapshot |
 | `audit` | Read-only audit report |
 | `plan` | Write `migration-plan.json` |
-| `backup` | SQL dumps + Robocopy files; writes `HOW-TO-RESTORE.txt` (restore steps for that backup) into the backup folder |
+| `backup [--include-mailpit-messages]` | SQL dumps + Robocopy files; writes `HOW-TO-RESTORE.txt` (restore steps for that backup) into the backup folder. Mailpit's messages (`mailpit\data\mailpit.db*`) are left out unless `--include-mailpit-messages` is given, which refuses while Mailpit runs |
 | `verify [--quick]` | Full verification hashes every backed-up file. `--quick` compares paths, sizes and modification times with the last full verification (changed files are re-hashed) and reports it as a quick check, not fresh proof. Routine resumes and eligibility checks use the quick form; the GUI Verify button is the full form. Same-size corruption that keeps its timestamp is found only by a full verification. |
 | `release list` / `release list --online` | Pinned (trusted) versions / live SourceForge list |
 | `php check` / `release` / `download` / `prepare` / `switch` / `rollback` / `finalize` / `status` | PHP-only update: check, pin and verify a windows.php.net build, prepare and try it under a test Apache, swap it in with automatic rollback ([PHP plan](docs/PHP_ONLY_MODE_PLAN.md)) |
@@ -199,6 +199,15 @@ xampp-toolbox stage --work-root $work --archive-path 'D:\Downloads\xampp-windows
 | `filezilla save-settings` | Copies 0.9's `FileZilla Server.xml` into a private folder under `<work>\filezilla-migration\`; reads the install, never overwrites a copy |
 | `filezilla guide` | Prints the numbered steps for moving to FileZilla Server 1.x, naming this install's ports, users and folders; XAMPP Toolbox never downloads, installs or configures 1.x ([plan](docs/EXTRA_COMPONENTS_UPDATE_PLAN.md)) |
 | `filezilla verify` | After the move: is 1.x answering on the FTP port with 0.9 turned off; exit 0 if so, 2 if not |
+| `mailpit check [--json]` | Read-only: whether Mailpit is set up and running, who holds ports 25 and 8025, the Start with Windows task, Mercury, and where PHP sends mail |
+| `mailpit release list [--online]` / `mailpit release pin <version> [--approve]` | List the pinned Mailpit releases (or what GitHub lists now); download a release (1.34.0 or newer), check it against the SHA-256 GitHub publishes and, with `--approve`, pin it |
+| `mailpit setup <version> --approve --confirm-root <install> [--start-with-windows] [--php-test] [--no-auto-rollback]` | Mailpit in place of Mercury for test mail: Mercury is turned off (nothing is deleted), Mailpit is installed from a pinned release and started on 127.0.0.1:25 (mail) and :8025 (web page, loopback only), and a test message is sent. A failed step puts everything back. Needs administrator rights only when a Mercury service or the task is involved |
+| `mailpit start` / `mailpit stop` | Start Mailpit (through its task when it has one, otherwise detached) or stop it (only the program at this install's `mailpit\mailpit.exe`) |
+| `mailpit task on` / `mailpit task off` (each `--approve --confirm-root <install>`) | Turn Start with Windows on (a Local Service task at startup; needs administrator rights) or off |
+| `mailpit update <version> --approve --confirm-root <install> [--no-auto-rollback]` | Update to a newer pinned release: the old one is kept in `mailpit-previous-<version>`, messages and logs are moved across, it is started again if it was running, and a failure puts the old one back |
+| `mailpit finalize [--delete-old] --approve --confirm-root <install>` | Keep, or with `--delete-old` delete, the earlier Mailpit an update kept |
+| `mailpit switch-back --approve --confirm-root <install>` / `mailpit remove --approve --confirm-root <install>` | Stop Mailpit, remove its task and turn Mercury back on (Mailpit and its messages are kept); or delete Mailpit's files and the two `.bat` files it wrote |
+| `mailpit recover --approve --confirm-root <install>` | Finish an interrupted set up or update (rolled back), switch back or remove (carried through) |
 | `mariadb check` / `release` / `download` / `prepare` / `switch` / `rollback [--dump-first]` / `finalize` / `status` | MariaDB-only update: rehearse on a `mariabackup` copy, then swap with a cold data copy; rollback loses writes made since the switch ([OPERATOR.md](docs/OPERATOR.md)) |
 | `mariadb repair-tablespaces` | Repair InnoDB files that share a tablespace ID (they stop preparing); copies every file to the work folder first |
 | `https status` / `apply` / `trust` / `remove` | Local HTTPS: certificate, HTTPS virtual hosts and Windows trust ([plan](docs/LOCAL_HTTPS_PLAN.md)) |
