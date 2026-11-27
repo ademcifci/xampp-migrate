@@ -1,5 +1,112 @@
 # Pick-up notes
 
+## 3.0 in progress: B1–B5 done (Tomcat complete), B6–B8 to do
+
+Branch `feature/v3-components` (local only, not pushed), built on
+`feature/extra-components` (2.0.42). The version is still **2.0.42**; B8
+changes it to **3.0.0**. Plan, decisions and research:
+`docs/EXTRA_COMPONENTS_UPDATE_PLAN.md` §13–§15. Mercury's trust on first
+use is recorded as AR-5 in `docs/ACCEPTED-RISKS.md`.
+
+Owner decisions (2026-11-27):
+- Tomcat: all supported lines (9.0, 10.1, 11.0), with `javax` apps
+  converted through `webapps-javaee`. A Tomcat service is updated
+  automatically. B4 repoints the service in place rather than deleting
+  and recreating it (see below).
+- Mercury: accept trust on first use; run its installer silently into an
+  empty work folder only.
+- FileZilla: guided migration only.
+- One mode card, **Update other components**.
+
+Working method: the main session (Opus) plans and reviews, and each step
+is implemented by a Sonnet agent from a written brief. Every step was
+gated before committing: fmt, clippy `-D warnings`, `cargo test`,
+`npm run build`, `npm run test:ui` (from `D:\`) and
+`tests\packaging_regression.ps1`.
+
+| Step | Commit | What |
+| --- | --- | --- |
+| Plan | `b27d0f6` | Decisions, research results, build order, AR-5 |
+| B1 | `f563cc8` | Support data file with override; `component_service` (start type through the Win32 API, behind a trait); **Turn off / Turn back on** for all three (services set to Disabled, Control Panel `[Autostart]` cleared, journalled, refuses to end programs it didn't start; a Control Panel Tomcat is detected by its `server.xml` ports); CLI `other check / turn-off / turn-on`; the card and page |
+| B2 | `384e822` | Tomcat check: Java detection emulating XAMPP's `catalina_start.bat` (first JavaSoft/AdoptOpenJDK key, last `JavaHome`), the service's procrun Jvm, unseen newer Java, and a 32-bit registry view warning; targets with refusal reasons; Apache release listing; pin only on a published SHA-512 match; hardened extraction. Live check: 9.0.124 pinned against Apache's hash |
+| B3 | `e662761` | Prepare in `<work>\tomcat-prepared\<ver>`: conf carried (patch) or merged (line change), own apps carried (to `webapps-javaee` on 10.1+), XAMPP scripts carried with the service name rewritten; `configtest` through `java.exe Bootstrap`; a `server.xml` fallback with the old ports; a test instance on free ports (own apps opt-in). Real run on a copy: 9.0.124 ready, `/` answered 200 |
+| B4 | `acb128f` | Switch, rollback, recover and finalize (`Component::Tomcat`, `tomcat-update-journal.json`). Line change: `xampp-control.ini [BinaryNames]` and `catalina_service.bat` rewritten with byte backups; the service is **repointed in place** (ImagePath to `tomcat<N>.exe //RS//<name>`, display name, `Options9`). Control Panel mode test-starts the new Tomcat and leaves it stopped. Automatic rollback on regression. Rollback deletes nothing. Administrator rights in both modes. Full-upgrade downgrade warning. Real run on a copy: switch, rollback (byte-identical), switch, finalize |
+| B5 | `731c8a9` | Tomcat GUI: Ready to switch, Switching, Finished, Recover, launch prompt |
+
+Gate at B5: 1,272 library tests passed, 0 failed, 17 ignored; UI smoke
+and packaging passed. `D:\xampp` was never written; real runs used copies
+under `.local-work\v3-b*\fakeroot`.
+
+### Next: B6, B7, B8 (see plan §15)
+
+- **B6 Mercury:** check; pin (AR-5, an "Unverified first pin" note and
+  an optional expected SHA-256); the Inno installer run with
+  `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NOICONS /DIR=<empty work
+  folder> /LOG=…` under a job object with a deadline; copy only the
+  program files out; remove the uninstall entry it created, after
+  checking it points into the work folder; a guided fallback (user
+  installs, app takes the program files); switch with data folders
+  (`MAIL`, `QUEUE`, `LOGS`, `SCRATCH`, `MERCURY`, `DAEMONS`, `MLSS`,
+  `MERCURY.INI`, `PMAIL.CFG`, policy and filter files) **moved, not
+  copied**, at switch time; rollback moves them back first; GUI. Mercury
+  from the Control Panel is `mercury.exe` under `MercuryMail\`, so B1's
+  process detection applies. Version stamp: 4.62 is file version 4.6.2.0
+  (`mercury_display`).
+- **B7 FileZilla:** check, plus a guided migration page (keep a copy of
+  `FileZilla Server.xml`; import with 1.9+; 0.9.41 stores MD5 passwords,
+  so expect to set them again; the 1.x service name is
+  `filezilla-server`), plus a check afterwards (1.x answers on the port,
+  the 0.9 service is disabled through Turn off).
+- **B8:**
+  - Docs: README (Commands, modes), OPERATOR, GUI.md, and plan §14 notes.
+  - Version **3.0.0** in all eight places.
+  - My full audit pass on everything since 2.0.41, as
+    `docs/PRODUCTION-READINESS-AUDIT-*-pass41.md`.
+  - Fixes from the audit.
+  - `scripts\build-gui-release.ps1`.
+
+### Open items found during B1–B5 (fix in B8)
+
+- `extra_components::detect` should also report Tomcat when an open
+  `tomcat-update-journal.json` exists. After a crash between the two
+  renames there is no `tomcat` folder. B5 works around this in the UI
+  only.
+- Restart as administrator loses the in-memory prepared state, so the
+  user has to prepare again before the Ready panel shows. PHP behaves
+  the same. Consider rebuilding the Ready panel from the prepared
+  marker, which needs the `javax` and own-apps details stored in it.
+- XAMPP's `tomcat_service_uninstall.bat` says `Tomcat7` (XAMPP's own
+  bug). It is carried unchanged.
+
+### VM checklist additions for 3.0 (nothing here can be proven locally)
+
+- **Turn off / on** against real services: start-type changes including
+  Automatic (Delayed), stop and start waits, `[Autostart]` edits, and
+  the refusal when started from the Control Panel (Mercury, FileZilla,
+  and Tomcat by port).
+- **Java:**
+  - Does the 32-bit Control Panel see only the 32-bit registry view, so
+    that Tomcat can't find a 64-bit-only Java?
+  - Java 11 and 17 installed through Oracle and through Temurin (the
+    unseen-Java warning).
+- **Tomcat service mode:**
+  - A `Tomcat8` service repointed in place to `tomcat9.exe`, with the
+    account untouched.
+  - `Options9` REG_MULTI_SZ in both registry views, and procrun starting
+    with Java 9+ options.
+  - Stop and start waits; baseline and recheck; Apache AJP-proxied
+    probes.
+  - Account types: LocalSystem, LocalService, NetworkService, and a
+    password account (must refuse).
+- **Tomcat Control Panel mode:**
+  - The Control Panel starts the new `tomcat9.exe` after the
+    `[BinaryNames]` edit.
+  - The refusal when Tomcat is running.
+- **Moves to 10.1 and 11.0** with a `javax` app in `webapps-javaee`.
+- **Antivirus or indexer** holding files during the renames.
+- **Crash at each switch step** (kill the app), then Recover from the
+  launch prompt.
+
 ## 2.0.42 built and verified (FileZilla, Mercury and Tomcat warning)
 
 Source commit: `56c3af5ff898b3c7463634dc8ace4a6c16298c42` (clean, branch
