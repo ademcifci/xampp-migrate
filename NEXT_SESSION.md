@@ -45,7 +45,7 @@ under `.local-work\v3-b*\fakeroot`.
   keeps Check and Turn off only, and test mail moves to Mailpit on
   127.0.0.1:25 / 8025, with "Start with Windows" as a scheduled task
   (Local Service). Full plan: `docs/SERVERS_AND_MAILPIT_PLAN.md`
-  Part A. Open decisions there: O1 (withdraw AR-5), O2, O3.
+  Part A. Decisions O1–O5 taken 2026-11-27 (AR-5 withdrawn).
 - **B7 FileZilla:** check, plus a guided migration page (keep a copy of
   `FileZilla Server.xml`; import with 1.9+; 0.9.41 stores MD5 passwords,
   so expect to set them again; the 1.x service name is

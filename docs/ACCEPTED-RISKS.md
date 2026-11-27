@@ -39,9 +39,10 @@ by pass 19 L6. The historical deferral and its re-open condition follow.
 - **Design if it is ever wanted:** move the window subclass from `power.rs` into the library. The CLI then creates a hidden top-level window (not `HWND_MESSAGE`, which misses the broadcast) on a thread with its own message loop, held inside `OperationGuard`, and refuses `WM_QUERYENDSESSION` with `ShutdownBlockReasonCreate` while a job runs.
 - **Code:** `src/jobs.rs` (`console_job`), `src/keep_awake.rs`, `src-tauri/src/power.rs`.
 
-## AR-5. Mercury downloads are trust on first use
+## AR-5. Mercury downloads are trust on first use (withdrawn)
 
-- **Decided:** 2026-11-27 by the owner, for 3.0. Status: accepted.
+- **Withdrawn:** 2026-11-27 by the owner. XAMPP Toolbox no longer downloads or updates Mercury: it keeps Check and Turn off only, and test mail moves to Mailpit, whose downloads are checked against GitHub's published SHA-256 ([SERVERS_AND_MAILPIT_PLAN.md](SERVERS_AND_MAILPIT_PLAN.md) D1 and O1). The original entry is kept below for the record. Re-open it only if a Mercury update mode is ever built.
+- **Decided:** 2026-11-27 by the owner, for 3.0. Status: withdrawn the same day (see above).
 - **What it is:** Mercury/32 ships only as an Inno Setup installer from pmail.com (`downloads/m32-<ver>.exe`), and pmail.com publishes no hash or signature for it. The first pin of a Mercury version records the SHA-256 of the app's own download. Every later use is checked against that pin.
 - **Why accepted:** there is no independent source to check against, as with AR-1. The attack needs a compromised pmail.com or network position over HTTPS, against one person updating their own machine. Very few XAMPP users run Mercury.
 - **What stays in place as the mitigation:**

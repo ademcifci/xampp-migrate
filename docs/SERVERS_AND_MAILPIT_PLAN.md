@@ -455,12 +455,12 @@ Each later version gets its own audit pass and VM qualification before release, 
 
 ---
 
-## 7. Decisions still open
+## 7. Decisions (taken by the owner, 2026-11-27)
 
-| | Question | Recommendation |
+| | Question | Decision |
 | --- | --- | --- |
-| O1 | Withdraw AR-5 (Mercury trust on first use), now that Mercury isn't downloaded? | Yes. Mark it "withdrawn 2026-11-27: Mercury is no longer updated (D1)" rather than deleting it, so its history stays. |
-| O2 | Keep Mailpit's messages across restarts (`--database` in `mailpit\data\`)? | Yes, capped at 500 messages. Mail that disappears on reboot surprises people. |
-| O3 | Include Mailpit's messages in backups? | No by default (test mail), with a checkbox. |
-| O4 | Version numbers for Parts B and C (3.1 to 3.4), or bundle B and C1 into 3.1? | Separate. Smaller releases are easier to qualify. |
-| O5 | Opt-in notices for new PHP and MariaDB patch releases (from the Modern XAMPP CP review) on the Servers screen? | Decide with Part B. It makes network calls, so it should be opt-in and off by default. |
+| O1 | Withdraw AR-5 (Mercury trust on first use), now that Mercury isn't downloaded? | **Withdrawn.** It is marked withdrawn in [ACCEPTED-RISKS.md](ACCEPTED-RISKS.md) rather than deleted, so its history stays. |
+| O2 | Keep Mailpit's messages across restarts (`--database` in `mailpit\data\`)? | **Yes,** capped at 500 messages (`--max 500`). |
+| O3 | Include Mailpit's messages in backups? | **No by default,** with a checkbox to include them. |
+| O4 | Version numbers for Parts B and C? | **Separate releases:** Part B is 3.1, C1 3.2, C2 3.3 and C3 3.4, each with its own audit and VM qualification. |
+| O5 | Opt-in notices for new PHP and MariaDB patch releases on the Servers screen? | **Decide with Part B.** If built, they are opt-in and off by default, because they make network calls. |
