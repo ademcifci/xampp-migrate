@@ -509,6 +509,8 @@ mod tests {
             autostart: None,
             power_journal_state: None,
             support_warning: None,
+            turn_off_blocked: None,
+            turn_on_blocked: None,
         }
     }
 

@@ -389,7 +389,53 @@ pub fn detect(root: &Path) -> Vec<ExtraComponent> {
 /// override applied (when `work_root` is given and the file is readable).
 pub fn detect_with(root: &Path, work_root: Option<&Path>) -> Vec<ExtraComponent> {
     let table = load_support(work_root);
-    detect_on(root, &table, chrono::Local::now().date_naive())
+    let mut found = detect_on(root, &table, chrono::Local::now().date_naive());
+    if let Some(work) = work_root {
+        if !found.iter().any(|c| c.id == "tomcat") {
+            if let Some(c) = interrupted_tomcat(root, work) {
+                found.push(c);
+            }
+        }
+    }
+    found
+}
+
+/// Tomcat as it is while an update stopped between moving the old folder
+/// aside and putting the new one in place: there's no `tomcat` folder, but an
+/// open update journal for this install says where the files are.
+fn interrupted_tomcat(root: &Path, work: &Path) -> Option<ExtraComponent> {
+    if root.join("tomcat").is_dir() {
+        return None;
+    }
+    let journal = crate::tomcat_update::switch::load_journal(work)
+        .ok()
+        .flatten()
+        .filter(crate::tomcat_update::switch::SwitchJournal::is_open)?;
+    if crate::safety_io::normalized(&journal.xampp_root).ok()?
+        != crate::safety_io::normalized(root).ok()?
+    {
+        return None;
+    }
+    let version = [&journal.previous_dir, &journal.incoming_dir]
+        .into_iter()
+        .filter(|d| d.is_dir())
+        .find_map(|d| tomcat_version(d))
+        .unwrap_or_else(|| journal.from_version.clone());
+    Some(ExtraComponent {
+        id: "tomcat",
+        name: "Apache Tomcat",
+        folder: "tomcat",
+        version: Some(version),
+        status: ExtraStatus::Unknown,
+        note: interrupted_note(&journal.to_version),
+    })
+}
+
+/// The sentence shown for Tomcat while its update is unfinished.
+pub fn interrupted_note(to_version: &str) -> String {
+    format!(
+        "An update to Tomcat {to_version} didn't finish; open Update other components to recover it."
+    )
 }
 
 fn detect_on(root: &Path, table: &[LineSupport], today: NaiveDate) -> Vec<ExtraComponent> {
@@ -761,5 +807,82 @@ mod tests {
         assert_eq!(tomcat_listening_port(&root, &|p| p == 8080), Some(8080));
         assert_eq!(tomcat_listening_port(&root, &|_| false), None);
         std::fs::remove_dir_all(root).unwrap();
+    }
+    fn write_journal(work: &Path, root: &Path, step: &str) {
+        let now = chrono::Utc::now();
+        let journal = serde_json::json!({
+            "xampp_root": root,
+            "mode": "service",
+            "from_version": "8.5.96",
+            "to_version": "9.0.124",
+            "from_major": 8,
+            "to_major": 9,
+            "line_change": true,
+            "javax_conversion": false,
+            "was_running": false,
+            "previous_dir": root.join("tomcat-previous-8.5.96"),
+            "incoming_dir": root.join("tomcat-incoming-9.0.124"),
+            "auto_rollback": true,
+            "step": step,
+            "started_at": now,
+            "updated_at": now,
+        });
+        std::fs::create_dir_all(work).unwrap();
+        std::fs::write(
+            work.join(crate::tomcat_update::switch::JOURNAL_FILE),
+            serde_json::to_vec(&journal).unwrap(),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn open_journal_without_a_tomcat_folder_still_shows_tomcat() {
+        let root = temp_root();
+        let work = temp_root();
+        write_journal(&work, &root, "old_moved_aside");
+        // Without a work folder nothing changes.
+        assert!(detect(&root).is_empty());
+        let found = detect_with(&root, Some(&work));
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].id, "tomcat");
+        assert_eq!(found[0].version.as_deref(), Some("8.5.96"));
+        assert_eq!(found[0].status, ExtraStatus::Unknown);
+        assert_eq!(
+            found[0].note,
+            "An update to Tomcat 9.0.124 didn't finish; open Update other components to recover it."
+        );
+        // The version comes from the moved-aside folder when it can be read.
+        let prev = root.join("tomcat-previous-8.5.96");
+        std::fs::create_dir_all(&prev).unwrap();
+        std::fs::write(
+            prev.join("RELEASE-NOTES"),
+            "Apache Tomcat Version 8.5.99
+",
+        )
+        .unwrap();
+        let found = detect_with(&root, Some(&work));
+        assert_eq!(found[0].version.as_deref(), Some("8.5.99"));
+        std::fs::remove_dir_all(root).unwrap();
+        std::fs::remove_dir_all(work).unwrap();
+    }
+
+    #[test]
+    fn journal_for_another_root_or_closed_does_not_show_tomcat() {
+        let root = temp_root();
+        let other = temp_root();
+        let work = temp_root();
+        write_journal(&work, &other, "old_moved_aside");
+        assert!(detect_with(&root, Some(&work)).is_empty());
+        write_journal(&work, &root, "rolled_back");
+        assert!(detect_with(&root, Some(&work)).is_empty());
+        // A present tomcat folder is judged as usual, journal or not.
+        write_journal(&work, &root, "old_moved_aside");
+        std::fs::create_dir_all(root.join("tomcat")).unwrap();
+        let found = detect_with(&root, Some(&work));
+        assert_eq!(found.len(), 1);
+        assert!(!found[0].note.contains("didn't finish"));
+        for d in [root, other, work] {
+            std::fs::remove_dir_all(d).unwrap();
+        }
     }
 }

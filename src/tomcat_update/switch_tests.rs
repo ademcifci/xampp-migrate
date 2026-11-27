@@ -366,6 +366,8 @@ impl Env for FakeEnv {
             autostart: None,
             power_journal_state: None,
             support_warning: None,
+            turn_off_blocked: None,
+            turn_on_blocked: None,
         };
         let mut reg = FakeRegistry::default();
         let java = self.java8.to_string_lossy().into_owned();

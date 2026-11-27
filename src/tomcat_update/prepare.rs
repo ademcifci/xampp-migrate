@@ -70,7 +70,7 @@ pub enum ServerXmlMode {
     NewWithOldPorts,
 }
 
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ConfigTestSummary {
     pub java: String,
     pub exit_code: Option<i32>,
@@ -87,7 +87,7 @@ impl ConfigTestSummary {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TomcatPrepareReport {
     pub created_at: DateTime<Utc>,
     pub xampp_root: PathBuf,
@@ -321,6 +321,94 @@ pub fn write_report(report: &TomcatPrepareReport, work: &Path) -> Result<PathBuf
     }
     crate::safety_io::atomic_write(&path, &serde_json::to_vec_pretty(report)?)?;
     Ok(path)
+}
+
+/// What the Ready panel needs after the app was restarted: the saved prepare
+/// report, or why it can't be used.
+#[derive(Debug, Clone, Serialize)]
+pub struct PreparedReview {
+    pub report: Option<TomcatPrepareReport>,
+    pub reason: Option<String>,
+}
+
+impl PreparedReview {
+    fn no(reason: &str) -> Self {
+        Self {
+            report: None,
+            reason: Some(reason.to_owned()),
+        }
+    }
+}
+
+/// The saved prepare report of the most recent prepared Tomcat (or of
+/// `version`), only while its marker is still valid: the prepared copy is
+/// unchanged, production's Tomcat is what the prepare saw, and the report
+/// says ready. A report that can't be read, or lacks something the Ready
+/// panel needs, means "prepare it again".
+pub fn prepared_review(root: &Path, work: &Path, version: Option<&str>) -> PreparedReview {
+    let again = "no prepared version";
+    let marker = match version {
+        Some(v) => load_marker(work, v),
+        None => std::fs::read_dir(prepared_root(work))
+            .ok()
+            .into_iter()
+            .flatten()
+            .filter_map(|e| e.ok())
+            .filter_map(|e| {
+                let name = e.file_name().to_string_lossy().into_owned();
+                let v = name.strip_suffix(".prepared.json")?.to_owned();
+                load_marker(work, &v)
+            })
+            .max_by_key(|m| m.prepared_at),
+    };
+    let Some(marker) = marker else {
+        return PreparedReview::no(again);
+    };
+    let same_root = matches!(
+        (
+            crate::safety_io::normalized(&marker.xampp_root),
+            crate::safety_io::normalized(root)
+        ),
+        (Ok(a), Ok(b)) if a == b
+    );
+    if !same_root {
+        return PreparedReview::no(&format!(
+            "Tomcat {} was prepared for another XAMPP folder; prepare it again",
+            marker.version
+        ));
+    }
+    if !marker.ready {
+        return PreparedReview::no(&format!(
+            "Tomcat {} didn't pass prepare; fix the problems and prepare it again",
+            marker.version
+        ));
+    }
+    if marker.verify_source(root).is_err() {
+        return PreparedReview::no("Tomcat changed since it was prepared; prepare it again");
+    }
+    if marker
+        .verify_files(&prepared_dir(work, &marker.version))
+        .is_err()
+    {
+        return PreparedReview::no("the prepared copy changed; prepare it again");
+    }
+    let report: Option<TomcatPrepareReport> = std::fs::read(report_path(work))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok());
+    match report {
+        Some(r)
+            if r.ready
+                && r.target_version == marker.version
+                && r.from_version == marker.from_version
+                && r.created_at == marker.prepared_at =>
+        {
+            PreparedReview {
+                report: Some(r),
+                reason: None,
+            }
+        }
+        _ => PreparedReview::no("the saved review can't be used; prepare it again"),
+    }
 }
 
 /// A fingerprint of what a prepare reads from production: everything under
@@ -1895,6 +1983,109 @@ mod tests {
         assert!(!marker_path(&w.work, "9.0.1").exists());
         assert!(root.join("someone-elses/x").exists());
         assert!(prepared_dir(&w.work, "9.0.124").is_dir());
+        let _ = std::fs::remove_dir_all(&w.base);
+    }
+    fn prepared_world(tag: &str) -> World {
+        let (w, net) = world_with_zip(tag);
+        let runner = FakeRunner::new(vec![(
+            0,
+            "27-Nov-2026 10:00:00.000 INFO [main] ok
+",
+        )]);
+        let r = prepare_with(&w.root, &opts(&w, false), &w.check, &net, &runner).unwrap();
+        assert!(r.ready, "{:?}", r.blockers);
+        w
+    }
+
+    #[test]
+    fn review_of_a_valid_marker_returns_the_report() {
+        let w = prepared_world("rev-ok");
+        for v in [None, Some("9.0.124")] {
+            let r = prepared_review(&w.root, &w.work, v);
+            assert_eq!(r.reason, None);
+            let report = r.report.unwrap();
+            assert!(report.ready && report.line_change);
+            assert_eq!(report.target_version, "9.0.124");
+            assert!(!report.own_apps.is_empty());
+        }
+        let _ = std::fs::remove_dir_all(&w.base);
+    }
+
+    #[test]
+    fn review_says_no_prepared_version_when_none_exists() {
+        let w = world("rev-none");
+        let r = prepared_review(&w.root, &w.work, None);
+        assert!(r.report.is_none());
+        assert_eq!(r.reason.as_deref(), Some("no prepared version"));
+        let _ = std::fs::remove_dir_all(&w.base);
+    }
+
+    #[test]
+    fn review_refuses_after_production_drift() {
+        let w = prepared_world("rev-drift");
+        write(
+            &w.root.join("tomcat"),
+            "conf/tomcat-users.xml",
+            "<changed/>",
+        );
+        let r = prepared_review(&w.root, &w.work, None);
+        assert!(r.report.is_none());
+        assert_eq!(
+            r.reason.as_deref(),
+            Some("Tomcat changed since it was prepared; prepare it again")
+        );
+        let _ = std::fs::remove_dir_all(&w.base);
+    }
+
+    #[test]
+    fn review_refuses_when_the_prepared_files_changed() {
+        let w = prepared_world("rev-files");
+        write(&prepared_dir(&w.work, "9.0.124"), "conf/extra.txt", "x");
+        std::fs::write(
+            prepared_dir(&w.work, "9.0.124").join("lib/catalina.jar"),
+            "tampered",
+        )
+        .unwrap();
+        let r = prepared_review(&w.root, &w.work, None);
+        assert!(r.report.is_none());
+        assert_eq!(
+            r.reason.as_deref(),
+            Some("the prepared copy changed; prepare it again")
+        );
+        let _ = std::fs::remove_dir_all(&w.base);
+    }
+
+    #[test]
+    fn review_refuses_a_marker_that_is_not_ready_or_a_report_that_is_not() {
+        let w = prepared_world("rev-notready");
+        let mut marker = load_marker(&w.work, "9.0.124").unwrap();
+        marker.ready = false;
+        std::fs::write(
+            marker_path(&w.work, "9.0.124"),
+            serde_json::to_vec(&marker).unwrap(),
+        )
+        .unwrap();
+        let r = prepared_review(&w.root, &w.work, None);
+        assert!(r.report.is_none());
+        assert!(r.reason.unwrap().contains("didn't pass prepare"));
+        marker.ready = true;
+        std::fs::write(
+            marker_path(&w.work, "9.0.124"),
+            serde_json::to_vec(&marker).unwrap(),
+        )
+        .unwrap();
+        // A report that says not ready, or lacks fields, means prepare again.
+        let path = report_path(&w.work);
+        let mut value: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        value["ready"] = serde_json::json!(false);
+        std::fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
+        let r = prepared_review(&w.root, &w.work, None);
+        assert!(r.report.is_none() && r.reason.is_some());
+        value.as_object_mut().unwrap().remove("own_apps");
+        std::fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
+        let r = prepared_review(&w.root, &w.work, None);
+        assert!(r.report.is_none() && r.reason.is_some());
         let _ = std::fs::remove_dir_all(&w.base);
     }
 }

@@ -195,6 +195,7 @@ pub fn run() {
             tomcat_update_commands::tomcat_download,
             tomcat_update_commands::tomcat_prepare,
             tomcat_update_commands::tomcat_update_status,
+            tomcat_update_commands::tomcat_prepared_review,
             tomcat_update_commands::tomcat_switch,
             tomcat_update_commands::tomcat_rollback,
             tomcat_update_commands::tomcat_recover,

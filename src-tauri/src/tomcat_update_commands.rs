@@ -194,6 +194,28 @@ pub async fn tomcat_update_status(
         .map_err(|e| e.to_string())
 }
 
+/// The saved prepare review for the most recent prepared Tomcat (or
+/// `version`), only while the prepared copy and production's Tomcat are
+/// unchanged. Lets the Ready panel survive a restart as administrator.
+/// Read-only.
+#[tauri::command]
+pub async fn tomcat_prepared_review(
+    state: State<'_, AppState>,
+    version: Option<String>,
+) -> Result<xampp_toolbox::tomcat_update::prepare::PreparedReview, String> {
+    let root = explicit_xampp_root_setting(&state)?;
+    let work_root = state.work_root();
+    tauri::async_runtime::spawn_blocking(move || {
+        xampp_toolbox::tomcat_update::prepare::prepared_review(
+            &root,
+            &work_root,
+            version.as_deref(),
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
 /// The folder a typed confirmation has to match: the open update's install,
 /// else the saved XAMPP folder.
 fn install_root(state: &AppState, work_root: &std::path::Path) -> Result<PathBuf, String> {

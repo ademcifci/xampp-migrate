@@ -376,6 +376,10 @@ pub struct ComponentCheck {
     pub power_journal_state: Option<PowerState>,
     /// A problem with the support-data override, if any.
     pub support_warning: Option<String>,
+    /// Set while the component's update is open: why Turn off can't run.
+    pub turn_off_blocked: Option<String>,
+    /// Set while the component's update is open: why Turn back on can't run.
+    pub turn_on_blocked: Option<String>,
 }
 
 /// Read-only report for one component, or `None` when its folder is missing.
@@ -433,6 +437,8 @@ pub fn check_with(
         autostart: read_autostart(&ctx.ini_path, spec.autostart_key).unwrap_or(None),
         power_journal_state: load_journal(work, id).ok().flatten().map(|j| j.state),
         support_warning: crate::extra_components::override_problem(work),
+        turn_off_blocked: update_block(root, work, id, true),
+        turn_on_blocked: update_block(root, work, id, false),
     }))
 }
 
@@ -535,9 +541,58 @@ fn same_root(a: &Path, b: &Path) -> bool {
     }
 }
 
+/// The component's update journal in `work`, when one is open for this
+/// install (or can't be read): `Ok(Some(state))` for an open one, `Err` with
+/// the reason for an unreadable one. Only Tomcat has an update journal so far.
+fn open_update(root: &Path, work: &Path, id: &str) -> std::result::Result<Option<String>, String> {
+    use crate::component_swap::Component;
+    let component = match id {
+        "tomcat" => Component::Tomcat,
+        _ => return Ok(None),
+    };
+    let bytes = match std::fs::read(work.join(component.journal_file())) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.to_string()),
+    };
+    let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    let step = value
+        .get("step")
+        .and_then(|s| s.as_str())
+        .ok_or_else(|| "it has no step".to_owned())?;
+    if component.is_closed(step) {
+        return Ok(None);
+    }
+    if let Some(other) = value.get("xampp_root").and_then(|r| r.as_str()) {
+        if !same_root(Path::new(other), root) {
+            return Ok(None);
+        }
+    }
+    Ok(Some(step.replace('_', " ")))
+}
+
+/// Why Turn off (`turning_off`) or Turn back on can't run while the
+/// component's update is open, or `None`.
+pub fn update_block(root: &Path, work: &Path, id: &str, turning_off: bool) -> Option<String> {
+    let name = spec(id).ok()?.name;
+    match open_update(root, work, id) {
+        Ok(None) => None,
+        Ok(Some(state)) => Some(format!(
+            "An update to {name} is still open ({state}). Finish it first, with Finish or Put my old {name} back, then turn it {}.",
+            if turning_off { "off" } else { "back on" }
+        )),
+        Err(e) => Some(format!(
+            "the {name} update record can't be read ({e}); open Update other components to recover it first"
+        )),
+    }
+}
+
 /// Turn off, without authorization or locks (callers hold both).
 pub fn turn_off_with(root: &Path, work: &Path, id: &str, ctx: &Context) -> Result<PowerReport> {
     let spec = spec(id)?;
+    if let Some(reason) = update_block(root, work, id, true) {
+        return Err(MigrateError::GateBlocked(reason));
+    }
     let mut journal = match load_journal(work, id)? {
         Some(j) if j.state != PowerState::On => {
             if !same_root(&j.xampp_root, root) {
@@ -671,6 +726,9 @@ pub fn turn_off_with(root: &Path, work: &Path, id: &str, ctx: &Context) -> Resul
 /// Turn back on, without authorization or locks (callers hold both).
 pub fn turn_on_with(root: &Path, work: &Path, id: &str, ctx: &Context) -> Result<PowerReport> {
     let spec = spec(id)?;
+    if let Some(reason) = update_block(root, work, id, false) {
+        return Err(MigrateError::GateBlocked(reason));
+    }
     let mut journal = load_journal(work, id)?
         .filter(|j| j.state != PowerState::On)
         .ok_or_else(|| {
@@ -1066,6 +1124,88 @@ mod tests {
         assert!(check_with(&f.root, &f.work, "mercury", &ctx)
             .unwrap()
             .is_none());
+    }
+
+    fn tomcat_update_journal(f: &Fixture, step: &str) {
+        let now = chrono::Utc::now();
+        std::fs::write(
+            f.work.join(crate::tomcat_update::switch::JOURNAL_FILE),
+            serde_json::to_vec(&serde_json::json!({
+                "xampp_root": f.root, "mode": "service", "from_version": "8.5.96",
+                "to_version": "9.0.124", "from_major": 8, "to_major": 9,
+                "line_change": true, "javax_conversion": false, "was_running": true,
+                "previous_dir": f.root.join("tomcat-previous-8.5.96"),
+                "incoming_dir": f.root.join("tomcat-incoming-9.0.124"),
+                "auto_rollback": true, "step": step, "started_at": now, "updated_at": now,
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn turn_off_and_on_refuse_while_an_update_is_open_and_change_nothing() {
+        for step in ["switched", "swapped"] {
+            let f = Fixture::new();
+            std::fs::write(f.ini(), b"[Autostart]\nTomcat=1\n").unwrap();
+            let fake = tomcat_fake(StartType::Automatic, true);
+            let ctx = f.ctx(&fake, vec![(7, SVC_EXE.to_owned())]);
+            tomcat_update_journal(&f, step);
+            let error = turn_off_with(&f.root, &f.work, "tomcat", &ctx)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.contains(&format!(
+                    "An update to Tomcat is still open ({step}). Finish it first, with Finish or Put my old Tomcat back, then turn it off."
+                )),
+                "{error}"
+            );
+            let error = turn_on_with(&f.root, &f.work, "tomcat", &ctx)
+                .unwrap_err()
+                .to_string();
+            assert!(error.ends_with("then turn it back on."), "{error}");
+            assert_eq!(fake.state("Tomcat8").start_type, StartType::Automatic);
+            assert!(fake.state("Tomcat8").running);
+            assert!(load_journal(&f.work, "tomcat").unwrap().is_none());
+            assert_eq!(std::fs::read(f.ini()).unwrap(), b"[Autostart]\nTomcat=1\n");
+            let check = check_with(&f.root, &f.work, "tomcat", &ctx)
+                .unwrap()
+                .unwrap();
+            assert!(check.turn_off_blocked.is_some() && check.turn_on_blocked.is_some());
+        }
+    }
+
+    #[test]
+    fn an_unreadable_update_record_refuses_and_a_closed_one_does_not() {
+        let f = Fixture::new();
+        let fake = tomcat_fake(StartType::Automatic, true);
+        let ctx = f.ctx(&fake, vec![(7, SVC_EXE.to_owned())]);
+        std::fs::write(
+            f.work.join(crate::tomcat_update::switch::JOURNAL_FILE),
+            b"{ not json",
+        )
+        .unwrap();
+        let error = turn_off_with(&f.root, &f.work, "tomcat", &ctx)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("the Tomcat update record can't be read ("),
+            "{error}"
+        );
+        assert!(error.contains("open Update other components to recover it first"));
+        // Closed: rolled back (a finalized update has no journal at all).
+        tomcat_update_journal(&f, "rolled_back");
+        assert!(
+            turn_off_with(&f.root, &f.work, "tomcat", &ctx)
+                .unwrap()
+                .changed
+        );
+        std::fs::remove_file(f.work.join(crate::tomcat_update::switch::JOURNAL_FILE)).unwrap();
+        assert!(
+            turn_on_with(&f.root, &f.work, "tomcat", &ctx)
+                .unwrap()
+                .changed
+        );
     }
 
     #[test]

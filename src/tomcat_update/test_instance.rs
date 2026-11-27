@@ -8,7 +8,7 @@
 //! own web apps are left out unless the person asked for them, because they
 //! may connect to the user's databases. The process is tied to this app with
 //! a job object, so it can't outlive it, and is killed when the test ends.
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
@@ -39,7 +39,7 @@ pub struct TestContext<'a> {
     pub own_apps: &'a [OwnApp],
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppTest {
     pub name: String,
     pub context: String,
@@ -49,7 +49,7 @@ pub struct AppTest {
     pub detail: Option<String>,
 }
 
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct TestOutcome {
     /// An instance was started.
     pub started: bool,

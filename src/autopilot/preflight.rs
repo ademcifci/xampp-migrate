@@ -1520,6 +1520,52 @@ mod extra_components_tests {
     }
 
     #[test]
+    fn an_interrupted_tomcat_update_warns_with_the_recovery_sentence() {
+        let base =
+            std::env::temp_dir().join(format!("xampp-extra-int-{:016x}", rand::random::<u64>()));
+        let (root, work) = (base.join("xampp"), base.join("work"));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&work).unwrap();
+        let now = chrono::Utc::now();
+        let journal = serde_json::json!({
+            "xampp_root": root, "mode": "service", "from_version": "9.0.100",
+            "to_version": "9.0.124", "from_major": 9, "to_major": 9,
+            "line_change": false, "javax_conversion": false, "was_running": false,
+            "previous_dir": root.join("tomcat-previous-9.0.100"),
+            "incoming_dir": root.join("tomcat-incoming-9.0.124"),
+            "auto_rollback": true, "step": "old_moved_aside",
+            "started_at": now, "updated_at": now,
+        });
+        std::fs::write(
+            work.join(crate::tomcat_update::switch::JOURNAL_FILE),
+            serde_json::to_vec(&journal).unwrap(),
+        )
+        .unwrap();
+        let inputs = AutopilotInputs {
+            work_root: work.clone(),
+            production_root: root.clone(),
+            rollback_root: root.clone(),
+            staged_version: "8.2.12".into(),
+            archive_path: None,
+            databases: vec![],
+            exclude_databases: vec![],
+            allow_partial_backup: false,
+            wordpress_sites: vec![],
+            preserve_acls: false,
+            keep_test_stack_running: false,
+            rollback_on_http_regression: true,
+            extra_health_urls: vec![],
+            accept_weak_baseline: false,
+        };
+        let check = extra_components_check(&inputs).unwrap();
+        assert_eq!(check.status, CheckStatus::Warn);
+        assert!(check.detail.contains(
+            "An update to Tomcat 9.0.124 didn't finish; open Update other components to recover it."
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
     fn an_end_of_life_tomcat_warns_with_its_note() {
         let tomcat = comp(
             "tomcat",

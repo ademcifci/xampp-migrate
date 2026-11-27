@@ -27,6 +27,8 @@ export type ComponentCheck = {
   autostart: string | null;
   power_journal_state: PowerState | null;
   support_warning: string | null;
+  turn_off_blocked?: string | null;
+  turn_on_blocked?: string | null;
 };
 
 type PowerReport = {
@@ -83,6 +85,7 @@ type TomcatDownloadReport = {
 type TomcatOwnApp = { name: string; entries: string[]; destination: string; note: string | null };
 
 type TomcatPrepareReport = {
+  created_at: string;
   from_version: string;
   target_version: string;
   line_change: boolean;
@@ -111,6 +114,8 @@ type TomcatPrepareReport = {
   ready: boolean;
   report_path: string | null;
 };
+
+export type PreparedReview = { report: TomcatPrepareReport | null; reason: string | null };
 
 /** What the Tomcat prepare step leaves for the switch step: the version
  *  prepared, and whether the person confirmed they'll test each web app after a
@@ -438,13 +443,10 @@ export function initOtherComponents(host: OtherComponentsHost): OtherComponents 
   }
 
   async function fillTomcatUpdate(wrap: HTMLElement, status: HTMLElement, c: ComponentCheck) {
-    const check = await invoke<TomcatCheck>("tomcat_check");
-    if (!check?.installed) {
-      status.textContent = "Tomcat wasn't found.";
-      return;
-    }
     // An update that's open (switched, or stopped part-way) takes over the
-    // section: Finished or Recover, nothing else to start.
+    // section: Finished or Recover, nothing else to start. It's read first:
+    // after a crash between the two renames there's no tomcat folder, so the
+    // check below wouldn't find Tomcat.
     const open = await invoke<TomcatUpdateStatus>("tomcat_update_status").catch(() => null);
     const stateHost = document.createElement("div");
     stateHost.id = "tomcat-state-host";
@@ -455,6 +457,11 @@ export function initOtherComponents(host: OtherComponentsHost): OtherComponents 
           : `An update to Tomcat ${open.journal.to_version} didn't finish.`
         : "";
       wrap.append(stateHost);
+      return;
+    }
+    const check = await invoke<TomcatCheck>("tomcat_check");
+    if (!check?.installed) {
+      status.textContent = "Tomcat wasn't found.";
       return;
     }
     status.textContent = "Reading Apache's version lists…";
@@ -589,7 +596,20 @@ export function initOtherComponents(host: OtherComponentsHost): OtherComponents 
     const prepareHost = document.createElement("div");
     prepareHost.id = "tomcat-prepare-host";
     wrap.append(actions, result, prepareHost);
-    if (open?.ready_to_switch.length) {
+    // After Restart as administrator the in-memory prepare state is gone; the
+    // saved review comes back while the prepared copy and Tomcat are unchanged.
+    const saved = await invoke<PreparedReview>("tomcat_prepared_review", {}).catch(() => null);
+    if (saved?.report) {
+      prepareHost.replaceChildren(
+        renderSavedPrepare(saved.report, c.services.map((s) => s.name)),
+      );
+    } else if (saved?.reason && saved.reason !== "no prepared version") {
+      const reason = document.createElement("p");
+      reason.id = "tomcat-prepared-reason";
+      reason.textContent = saved.reason.charAt(0).toUpperCase() + saved.reason.slice(1) + (/[.!?]$/.test(saved.reason) ? "" : ".");
+      prepareHost.replaceChildren(reason);
+    }
+    if (open?.ready_to_switch.length && !saved?.report) {
       const note = document.createElement("p");
       note.id = "tomcat-already-prepared";
       note.textContent =
@@ -768,6 +788,41 @@ export function initOtherComponents(host: OtherComponentsHost): OtherComponents 
     return section;
   }
 
+  /** The Ready to switch panel rebuilt from the saved prepare report. The
+   *  javax acknowledgement is asked for again in this session. */
+  function renderSavedPrepare(report: TomcatPrepareReport, services: string[]): HTMLElement {
+    const section = document.createElement("section");
+    section.id = "tomcat-prepared-section";
+    section.setAttribute("aria-labelledby", "tomcat-prepared-heading");
+    const heading = document.createElement("h4");
+    heading.id = "tomcat-prepared-heading";
+    heading.textContent = `Tomcat ${report.target_version} is prepared`;
+    const when = document.createElement("p");
+    when.id = "tomcat-prepared-earlier";
+    const time = new Date(report.created_at);
+    when.textContent = `Prepared earlier: ${Number.isNaN(time.getTime()) ? report.created_at : time.toLocaleString()}.`;
+    const reviewHost = document.createElement("div");
+    reviewHost.id = "tomcat-prepare-result";
+    reviewHost.append(renderPrepareReview(report));
+    const switchHost = document.createElement("div");
+    switchHost.id = "tomcat-switch-host";
+    section.append(heading, when, reviewHost, switchHost);
+    tomcatPrepareState.version = report.target_version;
+    tomcatPrepareState.ready = true;
+    tomcatPrepareState.javaxConversion = report.javax_conversion;
+    tomcatPrepareState.javaxAcknowledged = false;
+    void tomcatSwitch.renderReady(switchHost, {
+      fromVersion: report.from_version,
+      targetVersion: report.target_version,
+      lineChange: report.line_change,
+      javaxConversion: report.javax_conversion,
+      hasOwnApps: report.own_apps.length > 0,
+      javaxAcknowledged: false,
+      serviceNames: services,
+    });
+    return section;
+  }
+
   /** Only the open update's panel, for an install whose tomcat folder is gone. */
   function renderMissingTomcat(open: TomcatUpdateStatus): HTMLElement {
     const section = document.createElement("section");
@@ -873,11 +928,25 @@ export function initOtherComponents(host: OtherComponentsHost): OtherComponents 
     on.textContent = "Turn back on";
     on.setAttribute("aria-describedby", hint.id);
     row.append(off, on);
+    // While the component's update is open, both buttons stay unavailable and
+    // the sentence says why.
+    const blockedOff = c.turn_off_blocked ?? null;
+    const blockedOn = c.turn_on_blocked ?? null;
+    const blockNotes: HTMLElement[] = [];
+    for (const [button, reason, key] of [[off, blockedOff, "off"], [on, blockedOn, "on"]] as const) {
+      if (!reason) continue;
+      const note = document.createElement("p");
+      note.id = `other-${key}-blocked-${id}`;
+      note.className = "callout warning-notice";
+      note.textContent = reason.charAt(0).toUpperCase() + reason.slice(1) + (/[.!?]$/.test(reason) ? "" : ".");
+      button.setAttribute("aria-describedby", `${hint.id} ${note.id}`);
+      blockNotes.push(note);
+    }
 
     const sync = () => {
       const matches = normalizePath(input.value) === normalizePath(xamppRoot) && xamppRoot !== "";
-      off.disabled = !(canTurnOff && matches);
-      on.disabled = !(canTurnOn && matches);
+      off.disabled = !(canTurnOff && matches) || !!blockedOff;
+      on.disabled = !(canTurnOn && matches) || !!blockedOn;
     };
     input.addEventListener("input", sync);
     sync();
@@ -921,7 +990,7 @@ export function initOtherComponents(host: OtherComponentsHost): OtherComponents 
     off.addEventListener("click", () => void run("extra_components_turn_off", "Turn off")().catch((e) => showError(String(e))));
     on.addEventListener("click", () => void run("extra_components_turn_on", "Turn back on")().catch((e) => showError(String(e))));
 
-    form.append(field, row);
+    form.append(field, ...blockNotes, row);
     section.append(form);
 
     const result = document.createElement("p");
@@ -960,12 +1029,13 @@ export function initOtherComponents(host: OtherComponentsHost): OtherComponents 
       const list = $("other-list");
       pendingFills = [];
       const sections = checks.map(renderComponent);
-      // A swap that stopped between moving the old Tomcat aside and putting
-      // the new one in place leaves no tomcat folder to detect, but the
-      // update is still open and must be recoverable.
+      // The library reports Tomcat while an update's journal is open, even
+      // with no tomcat folder (a swap that stopped between the two renames).
+      // This is the fallback for a journal it can't read, which it can't
+      // match to this install.
       if (!checks.some((c) => c.component.id === "tomcat")) {
         const open = await invoke<TomcatUpdateStatus>("tomcat_update_status").catch(() => null);
-        if (open?.journal || open?.journal_unreadable) sections.push(renderMissingTomcat(open));
+        if (open?.journal_unreadable) sections.push(renderMissingTomcat(open));
       }
       list.replaceChildren(...sections);
       if (waitForTomcat) {

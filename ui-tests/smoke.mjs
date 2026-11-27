@@ -2712,6 +2712,8 @@ async function tomcatSwitchMock(cmd, args, state) {
         component: { id: "tomcat", name: "Apache Tomcat", folder: "tomcat", version: state.step === "switched" ? "9.0.124" : "8.5.96", status: "end_of_life", note: "x" },
         services: state.noService ? [] : [{ name: "Tomcat9", start_type: "automatic", running: true }],
         control_panel_processes: [], autostart: "1", power_journal_state: null, support_warning: null,
+        turn_off_blocked: state.step && state.step !== "rolled_back" ? "An update to Tomcat is still open (" + state.step + "). Finish it first, with Finish or Put my old Tomcat back, then turn it off." : null,
+        turn_on_blocked: state.step && state.step !== "rolled_back" ? "An update to Tomcat is still open (" + state.step + "). Finish it first, with Finish or Put my old Tomcat back, then turn it back on." : null,
       }];
     case "tomcat_check": {
       const java = { path: "C:\\Java\\jdk-17", version: "17.0.9", feature: 17, read_from: "release file" };
@@ -2743,6 +2745,14 @@ async function tomcatSwitchMock(cmd, args, state) {
         own_apps_not_run_note: null, deploy_own_apps: false, blockers: [], warnings: [], ready: true, report_path: null,
       };
     }
+    case "tomcat_prepared_review":
+      if (state.savedReview === "valid") {
+        const r = await tomcatSwitchMock("tomcat_prepare", { version: "10.1.62" }, state);
+        r.created_at = "2026-11-27T10:00:00Z";
+        return { report: r, reason: null };
+      }
+      if (state.savedReview === "drift") return { report: null, reason: "Tomcat changed since it was prepared; prepare it again" };
+      return { report: null, reason: "no prepared version" };
     case "tomcat_update_status":
       return {
         xampp_root: "D:\\xampp", error: state.unreadable ? "the Tomcat recovery journal is unreadable" : null,
@@ -2953,6 +2963,35 @@ async function testTomcatSwitch(browser) {
   await page.click("#tomcat-switch-run");
   await page.waitForSelector("#tomcat-finish");
   check("the javax acknowledgement is passed", (await page.evaluate(() => window.__mockState.switchArgs.acceptJavaxConversion)) === true);
+  await page.close();
+
+  // Restart as administrator: the saved review brings the Ready panel back.
+  page = await newPage({ savedReview: "valid" });
+  await page.click("#mode-other");
+  await page.waitForSelector("#tomcat-switch-run");
+  check("saved review shows the Ready panel", (await page.textContent("#tomcat-switch-heading")) === "Ready to switch");
+  check("saved review says when it was prepared", (await page.textContent("#tomcat-prepared-earlier")).startsWith("Prepared earlier: "));
+  check("saved review leaves the javax box unticked and required", !(await page.isChecked("#tomcat-switch-javax-ack")) && (await page.getAttribute("#tomcat-switch-javax-ack", "aria-required")) === "true");
+  check("saved review has auto-rollback checked", await page.isChecked("#tomcat-switch-auto-rollback"));
+  await page.fill("#tomcat-switch-confirm", "D:\\xampp");
+  check("Switch needs the javax box ticked again", await page.isDisabled("#tomcat-switch-run"));
+  await page.check("#tomcat-switch-javax-ack");
+  check("Switch enabled once acknowledged", await page.isEnabled("#tomcat-switch-run"));
+  await page.close();
+
+  // Turn off and Turn back on stay unavailable while the update is open.
+  page = await newPage({ step: "switched" });
+  await page.waitForSelector("#other-off-tomcat");
+  await page.fill("#other-confirm-tomcat", "D:\\xampp");
+  check("Turn off and Turn back on are unavailable while an update is open", (await page.isDisabled("#other-off-tomcat")) && (await page.isDisabled("#other-on-tomcat")));
+  check("Turn off is described by the open-update sentence", (await page.getAttribute("#other-off-tomcat", "aria-describedby")).includes("other-off-blocked-tomcat") && (await page.textContent("#other-off-blocked-tomcat")).includes("An update to Tomcat is still open (switched). Finish it first, with Finish or Put my old Tomcat back, then turn it off."));
+  await page.close();
+
+  page = await newPage({ savedReview: "drift" });
+  await page.click("#mode-other");
+  await page.waitForSelector("#tomcat-prepared-reason");
+  check("a changed Tomcat shows the reason as text", (await page.textContent("#tomcat-prepared-reason")).includes("Tomcat changed since it was prepared; prepare it again"));
+  check("a changed Tomcat shows no Ready panel", (await page.$("#tomcat-switch-run")) === null);
   await page.close();
 
   // A Control Panel switch shows the app's own start-and-check in words.
