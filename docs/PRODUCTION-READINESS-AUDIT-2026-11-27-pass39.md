@@ -1,6 +1,6 @@
 # Production readiness audit: pass 39
 
-> **STATUS: FIXED IN SOURCE** (2026-11-27). Both LOW findings were fixed the same day and the version was bumped to 2.0.40. Nothing was committed or built. See [Remediation](#remediation).
+> **STATUS: FIXED AND BUILT** (2026-11-27). Both LOW findings were fixed the same day, committed as `3cdae93` and built as 2.0.40. See [Remediation](#remediation).
 
 - **Date:** 2026-11-27
 - **Application:** XAMPP Toolbox **2.0.39**, source HEAD `b058ae9` on `audit/pass-30`. It differs from the build commit `ee4940e` only in the build record. `scripts\release-status.ps1` reports `release\` as **CURRENT**. The working tree was clean.

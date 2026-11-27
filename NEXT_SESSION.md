@@ -1,10 +1,29 @@
 # Pick-up notes
 
-## 2.0.40 in source, not built (pass 39 fixes)
+## 2.0.40 built and verified (pass 39 fixes)
+
+Source commit: `3cdae9355d7b94b112bc287ee31567b2d8c3b221` (clean, branch
+`audit/pass-30`, pushed). Built with `scripts\build-gui-release.ps1`, without
+`-SkipTests` or `-AllowDirty`, using the repo's `target` directory, from `D:\`,
+first attempt. `release-hashes.json` records version 2.0.40, commit `3cdae93`,
+`dirty: false` and `msi_payload_matches_exe: true`. All five hashes were
+recomputed and match. The portable GUI and CLI match `target/release` byte for
+byte, and the CLI reports `xampp-toolbox 2.0.40`. The 2.0.39 files moved to
+`release archive/superseded-2.0.40-20261127-160125/`. Build log:
+`.local-work/release-2.0.40/build.log`. Nothing was published or installed.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| `xampp-toolbox-gui-2.0.40.exe` | `3867B7EFE49BD48FC2BB0B9D814DD35B051BFC2F90A19700EC1EB2B16C91DA9D` |
+| `XAMPP Toolbox_2.0.40_x64_en-US.msi` | `9EF97D7620FEE57B8199DE0FA186B9C5B476AB265BA8C8C2AAE941C70EC8A184` |
+| `xampp-toolbox-2.0.40.exe` | `07B9352ABA06167F90713809FDCAF48C6EBB46C39C5C8A300FD0EADA064FBBF6` |
+| `XAMPP-Toolbox-2.0.40-x64-setup.exe` | `A2A9C5CEBF4E0FF803EE5208257B33870FF32295D6ED05FA0ED9987917F3BE31` |
+| `THIRD-PARTY-NOTICES.txt` | `1D1215A7D47CAE98AE31B1A2453D58D95F6787D0BD63C98344C6090FD86F3B1C` |
+
+2.0.39 is superseded by 2.0.40 and is not to be published.
 
 Pass 39 (`docs/PRODUCTION-READINESS-AUDIT-2026-11-27-pass39.md`) audited 2.0.39
-as built and found 2 LOW, both fixed in source on 2026-11-27, version bumped to
-2.0.40. **Nothing committed or built yet.**
+as built and found 2 LOW, both fixed in 2.0.40:
 
 - L1: install, `my.ini` data and work folders whose path isn't plain ASCII are
   refused up front by `safety_io::require_supported_paths`, at every live entry
@@ -14,7 +33,7 @@ as built and found 2 LOW, both fixed in source on 2026-11-27, version bumped to
 - L2: the MariaDB rollback tells "version couldn't be read" apart from a
   mismatch, says when the old folder is already back, and gives that read 60 s.
 
-Gate after the fixes: fmt and clippy clean; 1,125 library tests passed, 0
+Gate (the release build): fmt and clippy clean; 1,125 library tests passed, 0
 failed, 17 ignored; UI smoke and packaging regressions passed.
 
 Next: commit, run `scripts\build-gui-release.ps1`, and VM-qualify **2.0.40**
