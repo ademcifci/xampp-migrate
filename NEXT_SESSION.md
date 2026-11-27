@@ -36,13 +36,13 @@ as built and found 2 LOW, both fixed in 2.0.40:
 Gate (the release build): fmt and clippy clean; 1,125 library tests passed, 0
 failed, 17 ignored; UI smoke and packaging regressions passed.
 
-Next: commit, run `scripts\build-gui-release.ps1`, and VM-qualify **2.0.40**
+Next: VM-qualify **2.0.40**
 instead of 2.0.39, MSI first. It carries all the 2.0.39 checks below, plus one
 new check: put a copy of XAMPP under an accented folder name, and check that
 backup, the full-upgrade pre-flight and the phpMyAdmin update each refuse with
 the path sentence before stopping anything.
 
-## 2.0.39 built and verified (superseded by 2.0.40 once built)
+## 2.0.39 built and verified (superseded by 2.0.40)
 
 Source commit: `ee4940eaf0ca0d5ebf700f9b1faee5d564f8ec13` (clean, branch
 `audit/pass-30`). It carries the pass 38 fixes. Built with
